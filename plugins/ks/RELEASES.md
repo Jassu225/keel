@@ -1,5 +1,9 @@
 # Releases
 
+## 2026-11-26
+
+- **`grain` works again (ks 1.4.3):** every `grain` command failed with "fetch failed". Node tries each of a host's addresses for only 250 ms; IPv6 to api.grain.com is unreachable here, and its IPv4 handshake takes about 280 ms, so every attempt was cut off. The KS CLIs (`grain`, `linear`, `slack`, `ks-start-ticket`, `ks-start-project`) now wait up to 1 s per address. Found by B:karmasuite on Mac B.
+
 ## 2026-11-20
 
 - **Shared memory syncs on any file change (ks-flow 0.9.2):** the daemon's watcher on the memory clone now reacts to every file in it, not only each project's `MEMORY.md`, so a memory edited without touching the index is pushed 2 min later instead of waiting for the next index change. git's own `.git/` and Finder's `.DS_Store` are ignored. The sync's own pull and commit start a window too, which finds a clean tree and stops at `git status`, with no network.

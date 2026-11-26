@@ -1,9 +1,16 @@
 import dotenv from 'dotenv';
 import { execFileSync } from 'child_process';
 import { readFileSync } from 'fs';
+import { setDefaultAutoSelectFamilyAttemptTimeout } from 'net';
 import { homedir } from 'os';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
+
+// Node tries each of a host's addresses for only 250 ms (happy eyeballs). Where
+// IPv6 is unreachable and the IPv4 handshake takes longer than that (api.grain.com:
+// ~280 ms), every attempt is cut off and fetch fails ("fetch failed", ETIMEDOUT).
+// Every KS CLI loads this file, so one longer per-address wait covers them all.
+setDefaultAutoSelectFamilyAttemptTimeout(1000);
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 

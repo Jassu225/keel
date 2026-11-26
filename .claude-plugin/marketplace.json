@@ -25,7 +25,7 @@
       "name": "ks",
       "source": "./plugins/ks",
       "description": "KarmaSuite development tools and workflows",
-      "version": "1.4.2",
+      "version": "1.4.3",
       "author": {
         "name": "Jaswanth Sai Sattenapalli"
       },
