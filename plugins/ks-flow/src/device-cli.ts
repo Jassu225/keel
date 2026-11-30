@@ -7,13 +7,22 @@
 //                                       device.json, else generated); --json:
 //     { deviceId, defaultName, source: env | config | hardware | hostname | device.json,
 //       hardwareMatches: the id is this machine's hardware id (null: none) }
-//   ks-flow card-owner <unit> [--json]  which device a card is on:
-//     { unitId, exists, deviceId, device, self, selfName, local,
+//   ks-flow card-owner <unit> [--project <id|name>] [--json]
+//                                       which device a card is on:
+//     { uid, projectId, unitId, exists, deviceId, device, self, selfName, local,
 //       ownerHasWorktree, ownerHasLiveSession, ownerLastSeenAt, ownerForgotten,
 //       decision: none | refuse | move, message }
-//   ks-flow card-move <unit> [--json]   move the card to this device, when its
+//   ks-flow card-move <unit> [--project <id|name>] [--json]
+//                                       move the card to this device, when its
 //                                       owner no longer has its worktree or a
 //                                       live session (else refuse)
+//     The card is `<project>~<unit>` (docs/ks-flow-multi-project-spec.md D6):
+//     the project from --project, else the current folder's (the daemon's
+//     <dataDir>/tracked.json), else the only project this Mac follows.
+//   ks-flow projects find --remote <r> [--remote <r>…] [--json]
+//                                       the store's projects/<id> row that shares
+//                                       a git remote with these (ks-project add
+//                                       joins its id); --json: the row, or {}
 //   ks-flow devices [--json] [--live]   every device on the board (this device
 //                                       first, then by label), from the daemon's
 //                                       cache <dataDir>/devices.json (instant,
@@ -35,14 +44,17 @@
 //       rows: [{ device: { deviceId, label, name, self, stale, lastSeenAt },
 //                session: PeerSession | null (a device with none), state,
 //                address, you (this is the asking session: $CLAUDE_PID) }] }
-//   ks-flow device-run <device> <command> [<ticket|dir|unit>] [--from <who>]
-//                      [--note <why>] [--wait [<seconds>]] [--json]
+//   ks-flow device-run <device> <command> [<ticket|dir|unit>] [--project <id|name>]
+//                      [--from <who>] [--note <why>] [--wait [<seconds>]] [--json]
 //                                       the message board (lib/device-commands.ts):
 //                                       ask <device>'s daemon (its label A/B, name,
 //                                       id, or "self") to run one command: ping,
 //                                       start-ticket <KAR-123|URL>, new-session
 //                                       <absolute dir on that device>,
 //                                       restart-session <KAR-123>, backup [<unit>].
+//                                       --project: which project (an id, or a name
+//                                       resolved through the store's projects rows);
+//                                       needed when that device follows several.
 //                                       --from: who asks (your peer name;
 //                                       default $KS_COMMAND_FROM, else "cli").
 //                                       --wait: until it finishes (default 180 s)
@@ -60,7 +72,17 @@ import { agoText, formatDevices, listDevices, readDevicesCache, refreshRows } fr
 import { formatPeers, formatPeersMarkdown, peerRows, type PeerRow } from './lib/peers.js';
 import { randomUUID } from 'node:crypto';
 import { COMMANDS, isCommandName } from './lib/device-commands.js';
-import type { DeviceCommandDoc, DeviceDoc } from './lib/db/types.js';
+import type { DeviceCommandDoc, DeviceDoc, DeviceStore, ProjectDoc } from './lib/db/types.js';
+import {
+  gitCommonDirOf,
+  projectForCli,
+  readTracked,
+  resolveProjectArg,
+  findProjectByRemotes,
+  safeCardUid,
+  trackedProjects,
+  type NamedProject,
+} from './lib/projects.js';
 
 const READ_TIMEOUT_MS = 10_000;
 
@@ -76,10 +98,27 @@ function timed<T>(p: Promise<T>): Promise<T> {
   ]);
 }
 
+/** The store's projects rows, or [] when it can't answer (in time). */
+async function projectRows(store: DeviceStore): Promise<ProjectDoc[]> {
+  try {
+    return await timed(store.getProjects());
+  } catch {
+    return [];
+  }
+}
+
+/** Project id → name: this Mac's tracked.json, then the store's rows (when given). */
+function projectNames(rows: readonly ProjectDoc[] = []): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const r of rows) out.set(r.uid, r.name);
+  for (const p of trackedProjects(readTracked(dataDir()))) out.set(p.id, p.name);
+  return out;
+}
+
 async function main(): Promise<void> {
   const [cmd, ...rest] = process.argv.slice(2);
   const json = rest.includes('--json');
-  const unit = rest.find((a) => !a.startsWith('-'));
+  const unit = positional(rest, ['--project'])[0];
   loadConfig(); // <dataDir>/.env first: a KS_DEVICE_ID pinned there must name this device
   const self = deviceIdentity(dataDir());
 
@@ -119,9 +158,13 @@ async function main(): Promise<void> {
     let source: 'store' | 'cache' = 'store';
     let updatedAt = new Date(now).toISOString();
     let rows: PeerRow[];
+    let names = projectNames();
     try {
-      const devices = await timed(createProvider(loadConfig()).devices().getDevices());
+      const store = createProvider(loadConfig()).devices();
+      const devices = await timed(store.getDevices());
       rows = peerRows(devices, self.deviceId, now, callerPid);
+      // Names for the Project column, only needed with two or more projects in the rows.
+      if (new Set(rows.map((r) => r.session?.projectId).filter(Boolean)).size > 1) names = projectNames(await projectRows(store));
     } catch (e) {
       const cache = readDevicesCache(dataDir());
       if (!cache) fail(2, `can't read the store (${(e as Error).message}) and the daemon has no devices cache yet`);
@@ -131,21 +174,23 @@ async function main(): Promise<void> {
     }
     if (json) console.log(JSON.stringify({ source, updatedAt, self: self.deviceId, rows }, null, 2));
     else if (rest.includes('--md')) {
-      console.log(formatPeersMarkdown(rows, now));
+      console.log(formatPeersMarkdown(rows, now, names));
       if (source === 'cache') console.log(`\n(as of ${agoText(updatedAt, now)}: the daemon's cache, the store could not be read)`);
-    } else console.log(formatPeers(rows, now, source === 'cache' ? updatedAt : null));
+    } else console.log(formatPeers(rows, now, source === 'cache' ? updatedAt : null, names));
     process.exit(0);
   }
   if (cmd === 'device-run') return deviceRun(rest, self.deviceId, json);
   if (cmd === 'commands') return listCommands(rest, self.deviceId, json);
-  if (cmd !== 'card-owner' && cmd !== 'card-move') fail(2, 'usage: device-cli.js {device-id|devices|peers|device-run|commands|card-owner <unit>|card-move <unit>} [--json]');
-  if (!unit) fail(2, `usage: ks-flow ${cmd} <unit> [--json]`);
+  if (cmd === 'projects') return projectsCmd(rest, json);
+  if (cmd !== 'card-owner' && cmd !== 'card-move') fail(2, 'usage: device-cli.js {device-id|devices|peers|device-run|commands|projects find --remote <r>|card-owner <unit>|card-move <unit>} [--project <id|name>] [--json]');
+  if (!unit) fail(2, `usage: ks-flow ${cmd} <unit> [--project <id|name>] [--json]`);
 
   const store = createProvider(loadConfig()).devices();
+  const uid = await cardUidForCli(store, unit, flag(rest, '--project'));
   if (cmd === 'card-owner') {
     let info;
     try {
-      info = await timed(cardOwner(store, self, unit));
+      info = await timed(cardOwner(store, self, uid));
     } catch (e) {
       fail(2, `can't read the store (${(e as Error).message})`);
     }
@@ -157,7 +202,7 @@ async function main(): Promise<void> {
 
   let res;
   try {
-    res = await timed(moveCard(store, self, unit));
+    res = await timed(moveCard(store, self, uid));
   } catch (e) {
     fail(2, `can't move the card (${(e as Error).message})`);
   }
@@ -165,6 +210,41 @@ async function main(): Promise<void> {
   if (json) console.log(JSON.stringify({ moved: res.moved, refused, message: res.message, ...res.info }, null, 2));
   else console.log(res.message);
   process.exit(refused ? 1 : 0);
+}
+
+/**
+ * The card a unit names here: `<project>~<unit>`, the project from --project
+ * (tracked.json, then the store's rows), else the cwd's, else the only one.
+ * Refuses (exit 2) when no project can be chosen.
+ */
+async function cardUidForCli(store: DeviceStore, unit: string, arg: string | undefined): Promise<string> {
+  const tracked = readTracked(dataDir());
+  let rows: NamedProject[] = [];
+  if (arg && !resolveProjectArg(arg, trackedProjects(tracked))) rows = (await projectRows(store)).map((r) => ({ id: r.uid, name: r.name }));
+  const p = projectForCli({ arg, cwdCommonDir: gitCommonDirOf(process.cwd()), tracked, rows });
+  if ('error' in p) fail(2, p.error);
+  const uid = safeCardUid(p.id, unit.trim());
+  if (!uid) fail(2, `not a unit id: ${JSON.stringify(unit)}`);
+  return uid;
+}
+
+/** `ks-flow projects find --remote <r>…`: the store's project row sharing a remote, or {} (exit 0); 2 when the store can't answer. */
+async function projectsCmd(rest: string[], json: boolean): Promise<void> {
+  const [sub] = positional(rest, ['--remote']);
+  const remotes: string[] = [];
+  for (let i = 0; i < rest.length; i++) if (rest[i] === '--remote' && i + 1 < rest.length) remotes.push(rest[++i]);
+  if (sub !== 'find' || remotes.length === 0) fail(2, 'usage: ks-flow projects find --remote <remote> [--remote <remote>…] [--json]');
+  let rows: ProjectDoc[];
+  try {
+    rows = await timed(createProvider(loadConfig()).devices().getProjects());
+  } catch (e) {
+    fail(2, `can't read the store (${(e as Error).message})`);
+  }
+  const found = findProjectByRemotes(rows, remotes);
+  if (json) console.log(JSON.stringify(found ?? {}, null, 2));
+  else if (found) console.log(`${found.uid}\t${found.name}`);
+  else console.log('no project in the store shares these remotes');
+  process.exit(0);
 }
 
 /** The value after a flag, or undefined. */
@@ -202,16 +282,16 @@ function findDevice(devices: DeviceDoc[], key: string, self: string): DeviceDoc 
 const TERMINAL = new Set(['ok', 'failed', 'refused', 'expired']);
 
 function describe(c: DeviceCommandDoc, names: Map<string, string>): string {
-  const arg = c.args?.ticket ?? c.args?.dir ?? c.args?.unit ?? '';
+  const arg = `${c.args?.ticket ?? c.args?.dir ?? c.args?.unit ?? ''}${c.args?.project ? ` (${c.args.project})` : ''}`.trim();
   const to = names.get(c.to) ?? c.to.slice(0, 8);
   return `${c.createdAt.slice(0, 16).replace('T', ' ')}  ${c.from?.by ?? '?'} → ${to}: ${c.command}${arg ? ` ${arg}` : ''}  [${c.status}]${c.message ? ` ${c.message}` : ''}`;
 }
 
 async function deviceRun(rest: string[], selfId: string, json: boolean): Promise<void> {
-  const valued = ['--from', '--note', '--wait'];
+  const valued = ['--from', '--note', '--wait', '--project'];
   const [deviceKey, command, arg] = positional(rest, valued);
   if (!deviceKey || !command) {
-    fail(2, `usage: ks-flow device-run <device> <command> [<ticket|dir|unit>] [--from <who>] [--note <why>] [--wait [<s>]] [--json]\ncommands:\n${Object.entries(COMMANDS).map(([n, d]) => `  ${n.padEnd(16)} ${d}`).join('\n')}`);
+    fail(2, `usage: ks-flow device-run <device> <command> [<ticket|dir|unit>] [--project <id|name>] [--from <who>] [--note <why>] [--wait [<s>]] [--json]\ncommands:\n${Object.entries(COMMANDS).map(([n, d]) => `  ${n.padEnd(16)} ${d}`).join('\n')}`);
   }
   if (!isCommandName(command)) fail(2, `unknown command "${command}" (one of: ${Object.keys(COMMANDS).join(', ')})`);
   const store = createProvider(loadConfig()).devices();
@@ -232,6 +312,16 @@ async function deviceRun(rest: string[], selfId: string, json: boolean): Promise
     if (!arg) fail(2, 'new-session needs an absolute folder on that device');
     args.dir = arg;
   } else if (command === 'backup' && arg) args.unit = arg;
+  const projectArg = flag(rest, '--project');
+  if (projectArg !== undefined) {
+    if (command === 'ping') fail(2, 'ping takes no --project');
+    // A name goes through the store's projects rows (and this Mac's tracked.json); unknown: refused here.
+    const rows = (await projectRows(store)).map((r) => ({ id: r.uid, name: r.name }));
+    const known = [...rows, ...trackedProjects(readTracked(dataDir())).filter((t) => !rows.some((r) => r.id === t.id))];
+    const p = resolveProjectArg(projectArg, known);
+    if (!p) fail(2, `no project "${projectArg}" (known: ${known.map((k) => `${k.name} (${k.id})`).join(', ') || 'none'})`);
+    args.project = p.id;
+  } else if (rest.includes('--project')) fail(2, '--project needs a project id or name');
   const doc: DeviceCommandDoc = {
     uid: randomUUID(),
     to: target.deviceId,

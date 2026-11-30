@@ -20,7 +20,7 @@
 # ks, KS_EXTRA_PLUGINS and each --local-plugin, the rules as
 # --append-system-prompt-file, and the legacy scripts/.env exported.
 #
-# Both: CLAUDE_CODE_TASK_LIST_ID from the branch when unset, KS_MOD_STATUSLINE=1,
+# Both: CLAUDE_CODE_TASK_LIST_ID when unset (the checkout's settings.local.json id, else the branch), KS_MOD_STATUSLINE=1,
 # --name from the checkout's workflow unit unless the caller names or resumes
 # the session (prefixed with this Mac's ks-flow device label once 2+ devices
 # share the board: B:KAR-123; lib/peer-name.sh), and --rc when the config key
@@ -63,8 +63,19 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+# The task list: whatever the caller exported; else the id the checkout's own
+# settings.local.json already carries (create-worktree writes <project id>-<branch>
+# there for a new worktree, and the bare branch name before projects), so a launch
+# never gives a worktree a different list than the one its settings name; else
+# the branch, as before (a main checkout, or a worktree from before create-worktree
+# wrote one: changing their id would hide their tasks).
 BRANCH_NAME=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
-[ -n "${CLAUDE_CODE_TASK_LIST_ID:-}" ] || { [ -n "$BRANCH_NAME" ] && export CLAUDE_CODE_TASK_LIST_ID="${BRANCH_NAME//\//-}"; }
+if [ -z "${CLAUDE_CODE_TASK_LIST_ID:-}" ]; then
+  _TOP="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+  _TASK_ID="$(jq -r '.env.CLAUDE_CODE_TASK_LIST_ID // empty | strings' "$_TOP/.claude/settings.local.json" 2>/dev/null || true)"
+  [ -n "$_TASK_ID" ] || { [ -n "$BRANCH_NAME" ] && _TASK_ID="${BRANCH_NAME//\//-}"; }
+  [ -z "$_TASK_ID" ] || export CLAUDE_CODE_TASK_LIST_ID="$_TASK_ID"
+fi
 # The statusline is split: scripts/statusline draws the static half and the ks
 # mod (hooks/register.tsx) the interactive half; this tells the script to stop
 # after its half. (ks-setup claude-settings also sets it in settings env.)

@@ -1,15 +1,18 @@
 'use client';
-// The header every page shares: ks-flow + project, the page tabs, then the
+// The header every page shares: ks-flow + the project switcher, the page tabs, then the
 // bell (briefing items hot or overdue), the Inbox button, the master chip, and
 // the Processes / Settings icons. A page's own controls go in `toolbar`, a
 // slim second row under it (the board's swimlanes, refresh, backup, kill…).
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import type { ReactNode } from 'react';
-import { useShared } from '@/lib/boardData';
+import { useMemo, type ReactNode } from 'react';
+import { inboxWaiting, useShared } from '@/lib/boardData';
+import { cardsOfProject } from '@/lib/projects';
+import { useSelectedProject } from '@/lib/selectedProject';
 import type { DeviceMasterStatus, MasterStatus } from '@/lib/types';
 import { versionNotices } from '@/lib/versioning';
 import { DeviceChip, agoText, deviceLabel, isDeviceStale } from './DeviceChip';
+import { ProjectSwitcher } from './ProjectSwitcher';
 import { BellIcon, GearIcon, InboxIcon, ProcessesIcon, WarningIcon } from './icons';
 
 const TABS: { href: string; label: string; notesOnly?: boolean }[] = [
@@ -24,8 +27,6 @@ const TABS: { href: string; label: string; notesOnly?: boolean }[] = [
 function isActive(pathname: string, href: string): boolean {
   return href === '/' ? pathname === '/' : pathname === href || pathname.startsWith(`${href}/`);
 }
-
-const basename = (p: string): string => p.replace(/\/+$/, '').split('/').pop() || p;
 
 export function masterLabel(m: MasterStatus | null): { text: string; dot: string; cls: string } {
   switch (m?.state) {
@@ -186,19 +187,35 @@ function DevBuildChip() {
   );
 }
 
+/** "TRY" beside the name: this board is the test setup (KS_TRY=1, bin/ks-flow-try), not the normal ks-flow. */
+export function TryChip() {
+  const { tryMode } = useShared();
+  if (!tryMode) return null;
+  return (
+    <span
+      className="rounded border border-amber-700 px-1.5 py-0.5 text-[11px] font-bold tracking-wide text-amber-300"
+      title="Try mode: a separate test board; your normal ks-flow is untouched"
+    >
+      TRY
+    </span>
+  );
+}
+
 export function AppHeader({ toolbar }: { toolbar?: ReactNode }) {
   const pathname = usePathname() ?? '/';
-  const { config, board, notesEnabled, bellCount, inboxCount, version, boardVersion, ksVersion, errorCount } = useShared();
+  const { board, notesEnabled, bellCount, version, boardVersion, ksVersion, errorCount } = useShared();
   // The board's own version; amber when its daemon runs another one (the board
   // wasn't rebuilt: `ks-flow open` does it).
   const daemonVersion = version?.version ?? null;
   const boardStale = !!boardVersion && !!daemonVersion && boardVersion !== daemonVersion;
-  // This device's record: its project path and its own (localhost) Inbox.
+  // This device's record: its own (localhost) Inbox.
   const me = board.devices.find((d) => d.deviceId === board.self);
-  const projectPath = me?.projectPath ?? config.projectPath;
   const inboxUrl = me?.inboxUrl ?? null;
   const inboxRunning = me?.inboxRunning ?? false;
   const hot = bellCount > 0;
+  // The Inbox button counts what waits on you across the selected project's cards.
+  const { id: projectId } = useSelectedProject();
+  const inboxCount = useMemo(() => inboxWaiting(cardsOfProject(board.workUnits, projectId)), [board.workUnits, projectId]);
 
   const iconLink = (href: string, label: string, icon: ReactNode) => (
     <Link
@@ -253,11 +270,8 @@ export function AppHeader({ toolbar }: { toolbar?: ReactNode }) {
               · ks {ksVersion}
             </span>
           )}
-          {projectPath && (
-            <span className="font-mono text-xs text-slate-400" title={projectPath}>
-              {basename(projectPath)}
-            </span>
-          )}
+          <TryChip />
+          <ProjectSwitcher />
         </div>
         <nav aria-label="Pages" className="flex flex-wrap gap-1">
           {TABS.filter((t) => !t.notesOnly || notesEnabled || pathname === t.href).map((t) => {

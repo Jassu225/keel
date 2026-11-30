@@ -2,6 +2,8 @@
 // Kept in sync with src/lib/db/types.ts (the daemon-side source of truth).
 // Types are erased at compile time, so this duplication carries no runtime risk.
 
+import type { TrackedProject } from './projects';
+
 export interface PhaseRef {
   number: number;
   name: string;
@@ -86,10 +88,13 @@ export interface DeviceDoc {
   platform: string;
   daemonVersion: string;
   lastSeenAt: string;
-  projectPath: string;
-  commonDir: string;
+  /** Retired: one project per device. The daemon no longer writes them; see `projects`. */
+  projectPath?: string;
+  commonDir?: string;
   /** This device's CURRENT git worktrees: its cards show only when their worktreeDir is in here. */
   worktreePaths: string[];
+  /** Every project this device follows, by project id (multi-project; optional until the daemon writes it). */
+  projects?: Record<string, { path: string; commonDir: string; worktreePaths: string[] }>;
   inboxUrl: string | null;
   inboxRunning: boolean;
   /** Its Plannotator Inbox's id and the Inboxes linked with it (src/lib/db/types.ts DeviceDoc). */
@@ -157,8 +162,12 @@ export interface VersionStatus {
   storeSchemaVersion: number;
   versionBehind: boolean;
   schemaBehind: boolean;
+  /** Waiting for the one-time project move (src/lib/versioning.ts Standing); absent from an older daemon's file. */
+  needsProjectMove?: boolean;
   /** No store writes from this device: the board answers 409 to every store write. */
   readOnly: boolean;
+  /** Why it is read-only (absent/null when it is not). */
+  readOnlyWhy?: 'schema-behind' | 'needs-project-move' | null;
   update: UpdateState | null;
   /** The daemon's last release check; null: none, out of date, or a dev build (absent from an older daemon). */
   release?: ReleaseStatus | null;
@@ -174,8 +183,18 @@ export interface MasterRequestDoc {
   createdAt: string;
 }
 
-/** RETIRED (meta/project): legacy daemons still write it until the device backfill. */
+/** A project's shared row, `projects/{id}` (src/lib/db/types.ts ProjectDoc). */
 export interface ProjectDoc {
+  uid: string;
+  name: string;
+  colour: string;
+  remotes: string[];
+  createdAt: string;
+  createdBy: string;
+}
+
+/** RETIRED (meta/project): legacy daemons still write it until the device backfill. */
+export interface LegacyProjectDoc {
   projectId: string;
   projectPath: string;
   commonDir: string;
@@ -191,11 +210,17 @@ export interface ProjectDoc {
 
 export interface WorkUnitDoc {
   unitId: string;
+  /** `<projectId>~<unitId>` = the doc id (multi-project; optional until the daemon writes it). */
+  uid?: string;
+  /** The project this card belongs to (multi-project; optional until the daemon writes it). */
+  projectId?: string;
   /** The device that owns the card (only its daemon writes it). */
   deviceId?: string;
-  type: 'ticket' | 'project';
+  type: 'ticket' | 'project' | 'unit';
   identifier: string;
   title: string;
+  /** Where a unit card (type 'unit') came from: state.yaml's `unit.source`; absent on other cards. */
+  source?: { kind: string; ref?: string; url?: string } | null;
   linearStatus: string | null;
   /** Linear's colour for the status (hex) and its workflow type (backlog,
    * unstarted, started, completed, canceled, triage) — set once the daemon has
@@ -242,6 +267,8 @@ export interface LiveSession {
 
 export interface SessionDoc {
   sessionId: string;
+  /** The project the session's folder belongs to (multi-project; optional until the daemon writes it). */
+  projectId?: string;
   deviceId?: string;
   unitId: string | null;
   title: string | null;
@@ -283,9 +310,9 @@ export interface ReminderDoc {
 /** Client-SDK config for the browser (cloud mode). projectId is shared with
  * the daemon; authDomain/storageBucket derive from it unless overridden. */
 export interface BoardConfig {
-  projectId: string;
-  projectPath: string;
-  /** The data dir this board is reading (for diagnostics when no project is found). */
+  /** The projects this Mac follows (<dataDir>/tracked.json, read per request): no single project any more. */
+  tracked: TrackedProject[];
+  /** The data dir this board is reading (one per Mac). */
   dataDir: string;
   /** Which backend the daemon is writing to — drives how useBoard reads.
    * Resolved identically on the daemon side (see src/lib/config.ts). */
@@ -399,7 +426,8 @@ export interface DeviceCommandDoc {
   to: string;
   from: { deviceId: string; by: string };
   command: 'ping' | 'start-ticket' | 'new-session' | 'restart-session' | 'backup';
-  args: { ticket?: string; dir?: string; unit?: string };
+  /** `project`: the registry id of the project the command is about (absent for a ping or `new-session <dir>`). */
+  args: { ticket?: string; dir?: string; unit?: string; project?: string };
   note?: string | null;
   createdAt: string;
   status: 'queued' | 'running' | 'ok' | 'failed' | 'refused' | 'expired';

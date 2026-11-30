@@ -1,6 +1,7 @@
 // lib/ownership.ts — card ownership (one ks-flow board for several devices).
 //
-// A card (workUnits/{unitId}) belongs to the device in its `deviceId`. A
+// A card (workUnits/{uid}, uid = `<projectId>~<unit>`) belongs to the device in
+// its `deviceId`; every key below is that uid (the card's doc id). A
 // daemon NEVER writes a card another device owns: no takeover, ever. A ticket
 // is worked in one session on one device; the only way a card changes device
 // is `ks-flow card-move` (run by ks-start-ticket once the owner has no live
@@ -23,7 +24,7 @@ export interface OwnershipDecision {
 }
 
 export class CardOwners {
-  /** unitId → stored owner (null: the card exists with no owner, or doesn't exist yet). */
+  /** uid → stored owner (null: the card exists with no owner, or doesn't exist yet). */
   private owners = new Map<string, string | null>();
   private skipped = new Set<string>(); // logged once each
   private readFailed = new Set<string>();
@@ -34,9 +35,12 @@ export class CardOwners {
     private log: (msg: string) => void = () => {},
   ) {}
 
-  /** What the store holds (startup read, or the listener's snapshot). */
-  seed(cards: Array<{ unitId: string; deviceId?: string | null }>): void {
-    for (const c of cards) this.set(c.unitId, c.deviceId ?? null);
+  /** What the store holds (startup read, or the listener's snapshot): keyed by the card's uid (a bare unit for a card from before projects). */
+  seed(cards: Array<{ uid?: string; unitId?: string; deviceId?: string | null }>): void {
+    for (const c of cards) {
+      const key = c.uid || c.unitId;
+      if (key) this.set(key, c.deviceId ?? null);
+    }
   }
 
   /** One card's stored owner changed (listener, card-move). */

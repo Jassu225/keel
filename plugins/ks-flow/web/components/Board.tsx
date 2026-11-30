@@ -4,29 +4,32 @@ import { BackupStatusProvider, useBackupStatus } from '@/lib/backupStatus';
 import { SeeLogs, useStreams } from '@/components/StreamPanel';
 import { BACKUP_ALL, backupRunAliases } from '@/lib/backupStreams';
 import { useShared } from '@/lib/boardData';
-import { isDone } from '@/lib/units';
+import { isDone, laneOf } from '@/lib/units';
 import { derivePhaseModel } from '@/lib/phasemodel';
 import { liveCardTest } from '@/lib/liveunits';
+import { cardsOfProject, remindersOfProject, sessionsOfProject, uidOf } from '@/lib/projects';
+import { useSelectedProject } from '@/lib/selectedProject';
 import type { BoardConfig, SessionDoc, WorkUnitDoc } from '@/lib/types';
 import { AppHeader } from './AppHeader';
 import { Column } from './Column';
 import { CloudIcon, PowerIcon, RefreshIcon } from './icons';
 
 // Ticket workflow runs only a subset of phases (init + context/research +
-// plan/implement), so the ticket lane shows just these columns. Mirrors
-// TICKET_TEMPLATE in src/lib/phasemodel.ts.
+// plan/implement), so the ticket lane shows just these columns (units, work
+// that did not come from a tracker, run the same phases and sit in that lane).
+// Mirrors TICKET_TEMPLATE in src/lib/phasemodel.ts.
 const TICKET_PHASES = new Set([0, 1, 2, 9, 10]);
 
 
 
 /**
- * Manual "back up now" for the whole project — transcript + workflow for every
+ * Manual "back up now" for the selected project — transcript + workflow for every
  * unit whose sessions changed in the last 24h, the same window and the same rule
  * as the daemon's end-of-day sweep. Exists because the sweep runs on a clock: if
  * you are about to shut the machine down, or want a checkpoint before leaving a
  * session for a month, you should not have to wait for 23:45.
  */
-function BackupNowButton() {
+function BackupNowButton({ projectId }: { projectId: string | null }) {
   const { lastSweepAt, refresh } = useBackupStatus();
   const { run, anyRunning } = useStreams();
   // Any backup running (this one or a card's) holds the bucket: the CLI would refuse a second.
@@ -40,14 +43,15 @@ function BackupNowButton() {
         void run(BACKUP_ALL, {
           title: 'Backing up all worktrees',
           url: '/api/transcript-backup',
+          body: { projectId },
           successNote: '✓ backup complete',
           onSuccess: refresh,
           aliasesFrom: backupRunAliases,
         })
       }
-      disabled={busy}
+      disabled={busy || !projectId}
       title={
-        'Back up now (this device): transcript + workflow for every unit of this device whose sessions changed in the last 24h' +
+        'Back up now (this device, this project): transcript + workflow for every unit of this device whose sessions changed in the last 24h' +
         (lastSweepAt ? ` — last sweep ${new Date(lastSweepAt).toLocaleString()}` : ' — no sweep yet')
       }
       className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-slate-400 hover:text-slate-200 disabled:opacity-50"
@@ -64,7 +68,12 @@ export function Board({ config }: { config: BoardConfig }) {
   // The one live subscription and shared clock, from the layout's provider
   // (lib/boardData.tsx) — the header and the other pages read the same.
   const { board, now } = useShared();
-  const { devices, settings, self, workUnits, sessions, reminders, connected, refresh } = board;
+  const { devices, settings, self, connected, refresh } = board;
+  // The selected project's rows only: the stream carries every project's, each with its `projectId`.
+  const { id: projectId, project } = useSelectedProject();
+  const workUnits = useMemo(() => cardsOfProject(board.workUnits, projectId), [board.workUnits, projectId]);
+  const sessions = useMemo(() => sessionsOfProject(board.sessions, projectId), [board.sessions, projectId]);
+  const reminders = useMemo(() => remindersOfProject(board.reminders, projectId), [board.reminders, projectId]);
   const me = useMemo(() => devices.find((d) => d.deviceId === self) ?? null, [devices, self]);
   const [swimlanes, setSwimlanes] = useState(true);
   const [showRemoved, setShowRemoved] = useState(false);
@@ -174,9 +183,6 @@ export function Board({ config }: { config: BoardConfig }) {
       <AppHeader
         toolbar={
         <>
-          <span className="truncate font-mono text-[11px] text-slate-500" title="Tracked project">
-            {me?.projectPath ?? config.projectPath}
-          </span>
           <div className="grow" />
           <span
             className="rounded bg-slate-800 px-2 py-0.5 font-mono text-[11px] text-slate-400"
@@ -228,7 +234,7 @@ export function Board({ config }: { config: BoardConfig }) {
             <RefreshIcon size={14} className={refreshing ? 'animate-spin' : ''} />
             refresh
           </button>
-          <BackupNowButton />
+          <BackupNowButton projectId={projectId} />
           <button
             type="button"
             onClick={onKill}
@@ -253,18 +259,29 @@ export function Board({ config }: { config: BoardConfig }) {
       />
 
       <main className="flex-1 overflow-y-auto overflow-x-hidden p-4">
-        {columns.length === 0 ? (
+        {!projectId ? (
+          <div className="grid h-full place-items-center text-center text-sm text-slate-500">
+            <div className="max-w-md">
+              <p>No project yet.</p>
+              <p className="mt-1 text-xs">
+                Add one in the project&apos;s folder with <code className="rounded bg-slate-800 px-1">ks-project add</code>; the daemon then
+                follows it and it shows up here.
+              </p>
+            </div>
+          </div>
+        ) : columns.length === 0 ? (
           <div className="grid h-full place-items-center text-sm text-slate-500">
-            No phases yet — the daemon hasn’t ingested a state.yaml for this project.
+            No phases yet — the daemon hasn’t ingested a state.yaml for {project?.name ?? 'this project'}.
           </div>
         ) : (
           types.map((t) => {
-            const unitsForLane = t ? visibleUnits.filter((u) => u.type === t) : visibleUnits;
-            const doneForLane = t ? doneUnits.filter((u) => u.type === t) : doneUnits;
+            // A unit sits in the Tickets lane: laneOf maps it there.
+            const unitsForLane = t ? visibleUnits.filter((u) => laneOf(u) === t) : visibleUnits;
+            const doneForLane = t ? doneUnits.filter((u) => laneOf(u) === t) : doneUnits;
             // Hide an empty lane so a ticket-only (or project-only) repo doesn't
             // render a wide band of empty columns for the other type.
             if (t && unitsForLane.length === 0 && doneForLane.length === 0) return null;
-            const laneSet = new Set(unitsForLane.map((u) => u.unitId));
+            const laneSet = new Set(unitsForLane.map(uidOf));
             // Ticket lane shows only ticket phases; project lane (and the
             // combined view) shows the full phase model.
             const laneColumns =
@@ -282,7 +299,7 @@ export function Board({ config }: { config: BoardConfig }) {
                       key={c.number}
                       number={c.number}
                       name={c.name}
-                      units={(byPhase.get(c.number) ?? []).filter((u) => laneSet.has(u.unitId))}
+                      units={(byPhase.get(c.number) ?? []).filter((u) => laneSet.has(uidOf(u)))}
                       sessions={latestSessions}
                       reminders={reminders}
                       now={now}

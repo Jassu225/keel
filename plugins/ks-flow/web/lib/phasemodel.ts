@@ -35,7 +35,7 @@ const PROJECT_TEMPLATE: PhaseRef[] = [
 
 /** What derivePhaseModel reads of a card. */
 export interface PhaseModelUnit {
-  type: 'ticket' | 'project';
+  type: 'ticket' | 'project' | 'unit';
   phases?: PhaseRef[] | null;
 }
 
@@ -45,7 +45,8 @@ export function derivePhaseModel(units: PhaseModelUnit[]): PhaseRef[] {
 
   // Seed from the relevant template(s) first (lowest precedence).
   const seeds: PhaseRef[] = [];
-  if (types.has('ticket') || types.size === 0) seeds.push(...TICKET_TEMPLATE);
+  // A unit (work that did not come from a tracker) runs the ticket phases.
+  if (types.has('ticket') || types.has('unit') || types.size === 0) seeds.push(...TICKET_TEMPLATE);
   if (types.has('project')) seeds.push(...PROJECT_TEMPLATE);
   for (const s of seeds) if (!byNumber.has(s.number)) byNumber.set(s.number, s.name);
 

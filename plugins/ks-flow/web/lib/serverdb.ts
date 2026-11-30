@@ -8,21 +8,20 @@
 // Firestore: firebase-admin (emulator honors FIRESTORE_EMULATOR_HOST; cloud
 // uses a service-account, mirroring src/lib/db/providers/firestore.ts).
 import { readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import PocketBase from 'pocketbase';
 import { isNetworkError, outboxEntries, overlay, withTimeout, writeOrQueue, type StoreOp } from './outbox';
 import { readScopeCache } from './storeCache';
 import { deviceId } from './device';
 import { pocketbaseUrl } from './pbEndpoint';
-import type { BriefingItemDoc, DeviceDoc, MasterEventDoc, MasterRequestDoc, ReminderDoc, SettingsDoc } from './types';
+import type { BriefingItemDoc, DeviceDoc, MasterEventDoc, MasterRequestDoc, ProjectDoc, ReminderDoc, SettingsDoc } from './types';
 import { loadDataEnv } from '@/lib/envfile';
+import { defaultDataDir, isTry } from '@/lib/tryMode';
 
 const REMINDERS = 'reminders';
 const SLACK_NAMES = 'slack_names';
 
 export interface ServerConfig {
-  projectId: string;
   dataDir: string;
   dbProvider: 'pocketbase' | 'firestore';
   pocketbaseUrl: string;
@@ -37,14 +36,8 @@ export function serverConfig(): ServerConfig {
   const dataDir =
     process.env.KS_FLOW_DATA ||
     process.env.CLAUDE_PLUGIN_DATA ||
-    join(homedir(), '.claude', 'plugins', 'data', 'ks-flow-karmasuite');
+    defaultDataDir();
   loadDataEnv(join(dataDir, '.env'));
-  let projectId = '';
-  try {
-    projectId = JSON.parse(readFileSync(join(dataDir, 'project.conf'), 'utf8')).projectId ?? '';
-  } catch {
-    /* not written yet */
-  }
   const mode =
     (process.env.CLAUDE_PLUGIN_OPTION_firestore_mode as 'emulator' | 'cloud') ||
     (process.env.FIRESTORE_MODE as 'emulator' | 'cloud') ||
@@ -52,14 +45,15 @@ export function serverConfig(): ServerConfig {
   const rawGcp =
     process.env.CLAUDE_PLUGIN_OPTION_gcp_project_id || process.env.FIREBASE_PROJECT_ID;
   const explicit = process.env.CLAUDE_PLUGIN_OPTION_db_provider || process.env.DB_PROVIDER;
-  const dbProvider: 'pocketbase' | 'firestore' =
-    explicit === 'firestore' || explicit === 'pocketbase'
+  // Try mode (KS_TRY=1) is PocketBase only: this board must never open the shared Firestore.
+  const dbProvider: 'pocketbase' | 'firestore' = isTry()
+    ? 'pocketbase'
+    : explicit === 'firestore' || explicit === 'pocketbase'
       ? explicit
       : mode === 'cloud' && rawGcp
         ? 'firestore'
         : 'pocketbase';
   return {
-    projectId,
     dataDir,
     dbProvider,
     pocketbaseUrl: pocketbaseUrl(),
@@ -72,10 +66,6 @@ export function serverConfig(): ServerConfig {
     credentials:
       process.env.CLAUDE_PLUGIN_OPTION_firestore_credentials || process.env.FIRESTORE_CREDENTIALS,
   };
-}
-
-export function getProjectId(): string {
-  return serverConfig().projectId;
 }
 
 // ── PocketBase ────────────────────────────────────────────────────────────────
@@ -98,9 +88,8 @@ async function pbUpsert(cfg: ServerConfig, doc: ReminderDoc): Promise<void> {
 
 async function pbList(cfg: ServerConfig): Promise<ReminderDoc[]> {
   const pb = pbClient(cfg);
-  const recs = await pb
-    .collection(REMINDERS)
-    .getFullList({ filter: pb.filter('projectKey={:k}', { k: cfg.projectId }) });
+  // Every project's reminders (the Notes page keeps kind:'note': about the person).
+  const recs = await pb.collection(REMINDERS).getFullList();
   return recs.map((r) => r.data as ReminderDoc).filter(Boolean);
 }
 
@@ -210,7 +199,7 @@ const FS_BRIEFING_ITEMS = 'briefingItems';
 /** uids per PocketBase OR filter, so the request URL stays short. */
 const PB_UID_CHUNK = 50;
 
-/** The current project's briefing items with these uids (missing ones are
+/** The briefing items with these uids (Briefing is about the person, not a project) (missing ones are
  * left out). One read per 50 uids (PocketBase), one batched read (Firestore). */
 export async function getBriefingItems(uids: string[]): Promise<BriefingItemDoc[]> {
   const cfg = serverConfig();
@@ -221,12 +210,12 @@ export async function getBriefingItems(uids: string[]): Promise<BriefingItemDoc[
     const out: BriefingItemDoc[] = [];
     for (let i = 0; i < unique.length; i += PB_UID_CHUNK) {
       const chunk = unique.slice(i, i + PB_UID_CHUNK);
-      const params: Record<string, string> = { k: cfg.projectId };
+      const params: Record<string, string> = {};
       chunk.forEach((u, j) => (params[`u${j}`] = u));
       const any = chunk.map((_, j) => `uid={:u${j}}`).join(' || ');
       const recs = await pb
         .collection(BRIEFING_ITEMS)
-        .getFullList({ filter: pb.filter(`projectKey={:k} && (${any})`, params) });
+        .getFullList({ filter: pb.filter(any, params) });
       for (const r of recs) if (r.data) out.push(r.data as BriefingItemDoc);
     }
     return out;
@@ -254,10 +243,10 @@ export async function putBriefingItem(doc: BriefingItemDoc): Promise<void> {
     const pb = pbClient(cfg);
     const rec = await pb
       .collection(BRIEFING_ITEMS)
-      .getFirstListItem(pb.filter('projectKey={:k} && uid={:u}', { k: cfg.projectId, u: doc.uid }));
+      .getFirstListItem(pb.filter('uid={:u}', { u: doc.uid }));
+    // The row keeps its own projectKey: Briefing is not about a project.
     await pb.collection(BRIEFING_ITEMS).update(rec.id, {
       uid: doc.uid,
-      projectKey: cfg.projectId,
       key: doc.key,
       groupKey: doc.groupKey,
       status: doc.status,
@@ -284,7 +273,7 @@ export async function addMasterEvent(doc: MasterEventDoc): Promise<void> {
   if (cfg.dbProvider === 'pocketbase') {
     await pbClient(cfg)
       .collection(MASTER_EVENTS)
-      .create({ uid: clean.uid, projectKey: cfg.projectId, at: clean.at, data: clean });
+      .create({ uid: clean.uid, projectKey: '', at: clean.at, data: clean });
     return;
   }
   await fsWrite(cfg, [
@@ -306,7 +295,7 @@ export async function deleteReminder(uid: string): Promise<void> {
   await fsWrite(cfg, [{ op: 'delete', path: `${projectPath(cfg, REMINDERS)}/${uid}` }]);
 }
 
-/** All reminder docs for the current project (the Notes page filters to kind:'note'). */
+/** Every reminder doc (the Notes page keeps kind:'note': about the person, not a project). */
 export async function listReminders(): Promise<ReminderDoc[]> {
   const cfg = serverConfig();
   if (cfg.dbProvider === 'pocketbase') return pbList(cfg);
@@ -465,4 +454,39 @@ export async function addMasterRequestDoc(doc: MasterRequestDoc): Promise<void> 
   const cfg = serverConfig();
   if (cfg.dbProvider === 'pocketbase') throw new Error('masterRequests are not used on PocketBase (one device)');
   await fsWrite(cfg, [{ op: 'set', path: `${FS_MASTER_REQUESTS}/${doc.uid}`, data: plainData(doc) }]);
+}
+
+// ── projects/{id}: the shared row of a project (name, colour) ────────────────
+// Firestore: `projects/<id>`; PocketBase: a `projects` row keyed by `key`, the
+// doc in `data` (src/lib/db/providers/pocketbase.ts getProjects).
+const FS_PROJECTS = 'projects';
+const PB_PROJECTS = 'projects';
+
+/** A project's row, null when there is none; offline, from the board's last snapshot. */
+export async function getProjectDoc(id: string): Promise<ProjectDoc | null> {
+  const cfg = serverConfig();
+  if (cfg.dbProvider === 'pocketbase') {
+    const d = await pbRow(cfg, PB_PROJECTS, id).catch(() => null);
+    return d && typeof d.name === 'string' ? ({ ...(d as unknown as ProjectDoc), uid: id }) : null;
+  }
+  const fs = await adminFirestore(cfg);
+  return fsRead<ProjectDoc | null>(
+    async () => {
+      const snap = await fs.doc(`${FS_PROJECTS}/${id}`).get();
+      return snap.exists ? ({ ...(snap.data() as ProjectDoc), uid: id }) : null;
+    },
+    () => (cachedBoard(cfg, 'projects')?.find((x) => x.uid === id) as unknown as ProjectDoc | undefined) ?? null,
+  );
+}
+
+/** Merge a project's name and/or colour into its shared row (the row must exist: the daemon creates it). */
+export async function mergeProjectDoc(id: string, patch: Partial<Pick<ProjectDoc, 'name' | 'colour'>>): Promise<void> {
+  const cfg = serverConfig();
+  if (cfg.dbProvider === 'pocketbase') {
+    const pb = pbClient(cfg);
+    const rec = await pb.collection(PB_PROJECTS).getFirstListItem(pb.filter('key={:k}', { k: id }));
+    await pb.collection(PB_PROJECTS).update(rec.id, { data: { ...(rec.data ?? {}), ...plainData(patch) } });
+    return;
+  }
+  await fsWrite(cfg, [{ op: 'merge', path: `${FS_PROJECTS}/${id}`, data: plainData(patch) }]);
 }

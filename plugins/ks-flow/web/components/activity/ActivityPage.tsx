@@ -39,6 +39,8 @@ import {
 } from '@/lib/activity';
 import { backupRunKey } from '@/lib/backupStreams';
 import { useShared } from '@/lib/boardData';
+import { ofProjectOrNone } from '@/lib/projects';
+import { useSelectedProject } from '@/lib/selectedProject';
 import type { BriefingRunDoc, MasterEventDoc } from '@/lib/types';
 
 // ── formatting ──────────────────────────────────────────────────────────────
@@ -453,8 +455,14 @@ export function ActivityPage() {
   const params = useSearchParams();
   const typeParam = params?.get('type');
   const filter: ActivityFilter = isFilter(typeParam) ? typeParam : 'all';
+  const { id: projectId } = useSelectedProject();
   const setFilter = (f: ActivityFilter): void => {
-    router.replace(f === 'all' ? pathname : `${pathname}?type=${f}`, { scroll: false });
+    // Keep ?project=: the selected project (lib/selectedProject.tsx) must survive a filter change.
+    const q = new URLSearchParams(params?.toString() ?? '');
+    if (f === 'all') q.delete('type');
+    else q.set('type', f);
+    const qs = q.toString();
+    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
   };
 
   const [backups, setBackups] = useState<BackupRun[]>([]);
@@ -505,9 +513,11 @@ export function ActivityPage() {
     void activity.refresh();
   };
 
+  // Backup runs follow the project switcher (a run with no project shows under every one); Briefing and master rows are about you, never filtered.
+  const projectBackups = useMemo(() => ofProjectOrNone(backups, projectId), [backups, projectId]);
   const rows = useMemo(
-    () => activityRows(backups, briefing.runs, activity.masterEvents),
-    [backups, briefing.runs, activity.masterEvents],
+    () => activityRows(projectBackups, briefing.runs, activity.masterEvents),
+    [projectBackups, briefing.runs, activity.masterEvents],
   );
   const counts = useMemo(() => {
     const c = {} as Record<ActivityFilter, number>;

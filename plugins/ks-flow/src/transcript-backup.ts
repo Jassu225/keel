@@ -3,6 +3,12 @@
 //
 //   node dist/transcript-backup.js [options]
 //
+//   WHICH PROJECT (docs/ks-flow-multi-project-spec.md D8): the backup is per
+//   project, under <prefix>/<projectId>/ in the bucket.
+//     --project <id|name>      the project; else the one for --worktree's path,
+//                              else the current folder's (tracked.json), else
+//                              the only project this Mac follows; else refused
+//
 //   TARGET SELECTION (pick one; default = every live worktree of the project)
 //     --unit <identifier>      one unit, by its Linear identifier
 //     --worktree <path>        one worktree by path, live or about to be deleted
@@ -32,7 +38,8 @@
 //                           the board's Activity Log reads for its Backup rows)
 //
 // Every real sweep is recorded in the store (PocketBase backup_runs; see
-// lib/backup-runs.ts): when it started, what started it, and what it uploaded.
+// lib/backup-runs.ts), one row per project per sweep with its projectId: when it
+// started, what started it, and what it uploaded.
 // The upload index lives there too (backup_units; see lib/archive-index.ts), so
 // a sweep needs the store up — PocketBase runs with the daemon. Only a --force
 // run (a worktree removal) goes ahead without it: it ignores the index anyway,
@@ -45,7 +52,7 @@
 // 1 = enabled but misconfigured, or an upload failed.
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import { dataDir, loadConfig, readProjectConf } from './lib/config.js';
+import { dataDir, loadConfig } from './lib/config.js';
 import { loadDataEnv } from './lib/envfile.js';
 import { deviceId } from './lib/device.js';
 import {
@@ -63,6 +70,7 @@ import {
   type UnitTarget,
 } from './lib/transcript-archive.js';
 import { expandTilde } from './lib/paths.js';
+import { resolveBackupProject, type BackupProject } from './lib/backup-project.js';
 import { activeRun, lastSweepAt, listRuns } from './lib/backup-runs.js';
 import { createProvider, type BackupRunDoc, type BackupStore, type BackupTrigger } from './lib/db/index.js';
 import type { DeviceDoc } from './lib/db/types.js';
@@ -75,6 +83,7 @@ function err(m: string): void {
 }
 
 interface Args {
+  project?: string;
   unit?: string;
   worktree?: string;
   identifier?: string;
@@ -104,6 +113,9 @@ function parseArgs(argv: string[]): Args {
   };
   for (let i = 0; i < argv.length; i++) {
     switch (argv[i]) {
+      case '--project':
+        a.project = argv[++i];
+        break;
       case '--unit':
         a.unit = argv[++i];
         break;
@@ -222,8 +234,6 @@ async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
 
   loadDataEnv(join(dataDir(), '.env'));
-  const conf = readProjectConf();
-  const projectId = conf?.projectId ?? '';
   const provider = createProvider(loadConfig());
   const store = provider.backups();
   // Several devices share the store: runs and units carry the device they
@@ -231,9 +241,18 @@ async function main(): Promise<void> {
   const self = deviceId(dataDir());
   const devices = (): Promise<DeviceDoc[]> => provider.devices().getDevices().catch(() => []);
 
+  // Which project: --project, the worktree's, the current folder's, the only one (lib/backup-project.ts).
+  const chosen = await resolveBackupProject({
+    dataDir: dataDir(),
+    arg: args.project,
+    worktree: args.worktree ? expandTilde(args.worktree) : null,
+    getRows: async () => (await provider.devices().getProjects()).map((r) => ({ id: r.uid, name: r.name })),
+  });
+
   // History mode: read-only, so it answers whatever the archive settings say.
   if (args.runs) {
-    if (!conf) return fail(args, 'no project.conf — run `ks-flow start` in the project first.');
+    if ('error' in chosen) return fail(args, chosen.error);
+    const projectId = chosen.id;
     // Another device's unfinished run: running while its heartbeat is fresh (lib/backup-runs.ts).
     const lastSeen = new Map((await devices()).map((d) => [d.deviceId, d.lastSeenAt]));
     const runs = await listRuns(store, projectId, { self, lastSeen }).catch((e: Error) => e);
@@ -248,12 +267,16 @@ async function main(): Promise<void> {
     process.exit(0);
   }
 
+  if ('error' in chosen) return fail(args, chosen.error);
+  const project: BackupProject = chosen;
+  const projectId = project.id;
+
   // The store holds the upload index: without it a sweep cannot tell what is
   // already in the bucket and would re-upload every unit. Status only reads it
   // for extras; a --force run ignores it.
-  const isStoreUp = conf ? await store.getBackupRuns(projectId).then(() => true, () => false) : false;
+  const isStoreUp = await store.getBackupRuns(projectId).then(() => true, () => false);
   const isSweep = !args.status && !args.reindex;
-  if (!isStoreUp && conf && (args.reindex || (isSweep && !args.force))) {
+  if (!isStoreUp && (args.reindex || (isSweep && !args.force))) {
     return fail(args, 'the ks-flow store is not reachable, and it holds the backup index — is the daemon running (PocketBase: `ks-flow start`), or is this Mac offline (Firestore)?');
   }
   if (!isStoreUp && isSweep) log('WARNING: the ks-flow store is not reachable — this run is not recorded and the index is not updated.');
@@ -282,6 +305,7 @@ async function main(): Promise<void> {
       projectId,
       doc: {
         uid: randomUUID(),
+        projectId,
         deviceId: self,
         startedAt: new Date().toISOString(),
         trigger: triggerOf(args),
@@ -303,12 +327,10 @@ async function main(): Promise<void> {
     return fail(args, 'GCS archive is ENABLED but misconfigured:\n  - ' + blockers.join('\n  - '));
   }
 
-  if (!conf?.projectPath) return fail(args, 'no project.conf — run `ks-flow start` in the project first.');
-
   // Status mode: read-only, and deliberately bucket-derived — a unit archived
   // before this index existed (or on another machine) must still offer a Restore.
   if (args.status) {
-    const units = await unitStatuses(conf.projectPath, config, isStoreUp ? store : null, projectId);
+    const units = await unitStatuses(project.scope, config, isStoreUp ? store : null, projectId);
     // Every unit in the bucket, whichever device backed it up (a removed card of
     // another device still offers its Restore); the last sweep is this device's.
     const swept = isStoreUp ? lastSweepAt(await store.getBackupRuns(projectId).catch(() => []), self) : null;
@@ -319,7 +341,7 @@ async function main(): Promise<void> {
   // stamp each object with its source size/mtime (and the transcript dir it came
   // from), so the whole thing can be rebuilt from a listing. Uploads nothing.
   if (args.reindex) {
-    const res = await reindexAll(conf.projectPath, config, args.json ? () => {} : log, store, projectId, {
+    const res = await reindexAll(project.scope, config, args.json ? () => {} : log, store, projectId, {
       self,
       devices: await devices(),
     });
@@ -334,12 +356,15 @@ async function main(): Promise<void> {
     // A single worktree by path. The removal hook needs this: the worktree is
     // about to be deleted, and it may not be in `git worktree list` order or
     // resolvable from the project root by then.
-    targets = [targetForWorktree(expandTilde(args.worktree), args.identifier, conf.projectPath)];
+    targets = [targetForWorktree(expandTilde(args.worktree), args.identifier, project.scope)];
   } else if (args.completed) {
-    targets = discoverCompletedTargets(conf.projectPath);
+    targets = discoverCompletedTargets(project.scope);
   } else {
-    targets = discoverTargets(conf.projectPath);
+    targets = discoverTargets(project.scope);
     if (args.unit) targets = targets.filter((t) => t.identifier === args.unit);
+  }
+  if (targets.length === 0 && !args.worktree && project.scope.roots.length === 0) {
+    return fail(args, `this Mac has no checkout of ${project.name} (${projectId}) — nothing to back up here.`);
   }
   if (targets.length === 0) {
     return fail(args, args.unit ? `no live worktree for unit ${args.unit} — nothing to back up.` : 'no targets to back up.');

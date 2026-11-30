@@ -356,8 +356,8 @@ Small macOS scripts for things the Bash sandbox blocks (`osascript`, the process
 
 How long a ticket took, from hooks rather than a timer you remember to start.
 
-- **`time-log.sh`**: a hook on `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `Notification`, `SubagentStart`, `SubagentStop`, `Stop` and `SessionEnd`. Each event appends one line to `~/.claude/ks-time/<identifier>.jsonl` (`KS_TIME_DIR` overrides): time, event, session, subagent id, tool name (`PostToolUse`), and the phase in progress. The unit comes from `workflow-unit`, looked up when a session starts or a prompt is sent and cached per session in `~/.claude/ks-time/.sessions/`; the phase is read from that state.yaml on every event, since a phase can start mid-turn. Sessions outside a ks workflow are not logged. It only records events; it never fails one.
-- **`ks-time`**: turns the log into time. `ks-time` (this checkout's unit), `ks-time KAR-123`, `ks-time --all`, `--idle <minutes>`, `--json`.
+- **`time-log.sh`**: a hook on `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `Notification`, `SubagentStart`, `SubagentStop`, `Stop` and `SessionEnd`. Each event appends one line to `~/.claude/ks-time/<project id>/<identifier>.jsonl` (`KS_TIME_DIR` overrides; a log from before projects, `<identifier>.jsonl` in the folder itself, is moved into the project's folder, keeping its mtime, before the unit's first write, and never over a file already there): time, event, session, subagent id, tool name (`PostToolUse`), and the phase in progress. The unit comes from `workflow-unit`, looked up when a session starts or a prompt is sent and cached per session in `~/.claude/ks-time/.sessions/`; the phase is read from that state.yaml on every event, since a phase can start mid-turn. Sessions outside a ks workflow are not logged. It only records events; it never fails one.
+- **`ks-time`**: turns the log into time. `ks-time` (this checkout's unit), `ks-time KAR-123` (in this folder's project; elsewhere the only project that has a log for it, else it says which projects do), `ks-time --all` (every project's logs, and old ones), `--idle <minutes>`, `--json`. It reads the project's folder first, then the old flat name.
 
 ```
 KAR-13030
@@ -408,6 +408,8 @@ once per Mac; nothing registers by itself. Design: `docs/multi-project-design.md
 ```bash
 ks-project add [--name <name>] [--id <id>] [--no-board] [--no-backup] [--yes]
 ks-project remove [<id>] [--yes]   # this Mac only; stored cards and backups stay
+ks-project reid <old> <new>        # this Mac's project takes the id the board's store has (run by ks-flow's daemon; time logs follow)
+ks-project set <id> board|backup on|off   # one switch, no question (the board's "Stop showing on this Mac")
 ks-project list [--json]
 ks-project show [--json]           # the project this folder is in
 ks-project id | root               # one value, for scripts; exit 1 outside a project
@@ -441,13 +443,14 @@ git call, about 15 ms; `ks-project is` costs a node start):
 | `ksp_any_project` | whether the list holds any project |
 | `ksp_profile_file [dir]`, `ksp_profile_dir [dir]` | the project's `profile.json` and its folder; exit 1 without a profile (about 25 ms) |
 | `ksp_profile_get <jq filter> [dir]` | one value of the profile; exit 1 when it does not say |
-| `ksp_flow_tracks [dir]`, `ksp_switch board\|backup [dir]` | whether ks-flow tracks this project (only the `KS_PROJECT_ROOT_PATH` checkout, until the board reads the list), and the project's own switch. Ask both before handing ks-flow a folder: outside its project it falls back to "the only project I know" |
+| `ksp_project_id [dir]` | the registry id of the project `dir` is in; exit 1 outside one (no node, no second git call) |
+| `ksp_flow_follows [dir]`, `ksp_switch board\|backup [dir]` | whether ks-flow's daemon follows this project (its id is in `<ks-flow data dir>/tracked.json`; the data dir is `KS_FLOW_DATA`, else `~/.claude/plugins/data/ks-flow/mac`), and the project's own switch. Ask both before handing ks-flow a folder (TypeScript: `flowServes` in `lib/worktree.ts`) |
 
 | Any project on the list | Only what the project's profile says |
 |---|---|
 | `time-log.sh`, `session-title.sh` | |
 | `remove_worktree` (from the project's main checkout) | `create-worktree`: folder, copies, setup (`worktree`); without a profile, a plain worktree |
-| `lib/peer-name.sh` (the device label's data folder) | `worktree-create.sh`: the KS worktree for a ticket-like name (`worktree.ticket_names`) |
+| `lib/peer-name.sh` (the device label from `device.json` and, with 2+ projects followed, the project's name from `tracked.json`, both in ks-flow's per-Mac data folder) | `worktree-create.sh`: the KS worktree for a ticket-like name (`worktree.ticket_names`) |
 | `ensure-setup.sh` and `ks-claude`: the KS rules (`rules/ks-rules.md`) | the status line and the project pane: only the parts the project's `sources` call for |
 | `ensure-setup.sh`: the "run setup" line when the list is empty | `ensure-setup.sh`: the project's own rules (`rules`) |
 | the status line and the project pane (`project-context`): nothing outside a listed project | |

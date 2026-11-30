@@ -33,7 +33,8 @@ import {
   type BriefingEnv,
   type FindBy,
 } from './lib/briefing/cli.js';
-import { loadConfig, readProjectConf } from './lib/config.js';
+import { loadConfig } from './lib/config.js';
+import { ANY_PROJECT } from './lib/projects.js';
 import { createProvider } from './lib/db/index.js';
 
 const USAGE = `usage: ks-flow briefing <command>
@@ -109,12 +110,11 @@ async function main(): Promise<void> {
     process.exit(cmd ? 0 : 2);
   }
 
-  const conf = readProjectConf();
-  if (!conf) fail(2, 'no project.conf — run `ks-flow start` first');
   const provider = createProvider(loadConfig());
+  // The Briefing is about the person, not a project (spec D4): no project key.
   const env: BriefingEnv = {
     store: provider.briefing(),
-    projectId: conf.projectId,
+    projectId: ANY_PROJECT,
     settings: briefingSettings(),
     now: () => new Date(),
   };
@@ -124,8 +124,8 @@ async function main(): Promise<void> {
       const source = provider.source();
       const [devices, project, units] = await Promise.all([
         provider.devices().getDevices(),
-        source.getProject(conf.projectId),
-        source.getWorkUnits(conf.projectId),
+        source.getProject(ANY_PROJECT),
+        source.getWorkUnits(ANY_PROJECT),
       ]);
       out(await context(env, boardSummary(devices, units, project)));
       return;

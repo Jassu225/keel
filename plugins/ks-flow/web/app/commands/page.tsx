@@ -10,6 +10,8 @@ import { useMemo, useState } from 'react';
 import { AppHeader } from '@/components/AppHeader';
 import { DeviceChip } from '@/components/DeviceChip';
 import { useShared } from '@/lib/boardData';
+import { commandsOfProject } from '@/lib/projects';
+import { useSelectedProject } from '@/lib/selectedProject';
 import type { DeviceCommandDoc } from '@/lib/types';
 
 const STATUS_STYLE: Record<DeviceCommandDoc['status'], string> = {
@@ -41,11 +43,14 @@ function argOf(c: DeviceCommandDoc): string {
 
 export default function CommandsPage() {
   const { activity, config } = useShared();
+  const { id: projectId } = useSelectedProject();
   const [open, setOpen] = useState<string | null>(null);
   const [status, setStatus] = useState<'all' | 'problems'>('all');
+  // Commands about the selected project (args.project) or about none (a ping, a new session in a folder).
+  const ofProject = useMemo(() => commandsOfProject(activity.deviceCommands, projectId), [activity.deviceCommands, projectId]);
   const rows = useMemo(
-    () => activity.deviceCommands.filter((c) => status === 'all' || c.status === 'failed' || c.status === 'refused' || c.status === 'expired'),
-    [activity.deviceCommands, status],
+    () => ofProject.filter((c) => status === 'all' || c.status === 'failed' || c.status === 'refused' || c.status === 'expired'),
+    [ofProject, status],
   );
 
   return (
@@ -98,7 +103,7 @@ export default function CommandsPage() {
               {rows.length === 0 && (
                 <tr>
                   <td colSpan={6} className="px-4 py-6 text-center text-slate-500">
-                    {activity.deviceCommands.length ? 'Nothing to show with this filter.' : 'No commands yet.'}
+                    {ofProject.length ? 'Nothing to show with this filter.' : 'No commands yet.'}
                   </td>
                 </tr>
               )}

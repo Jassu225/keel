@@ -16,7 +16,7 @@ import type {
   DueChange,
   DueRule,
   DeviceDoc,
-  ProjectDoc,
+  LegacyProjectDoc,
   SlackRef,
   WorkUnitDoc,
 } from '../db/types.js';
@@ -91,7 +91,7 @@ export interface BoardSummary {
  * device — Done ones too — across every device) and any unit with a Claude
  * process running, in the shape the master reads. `project` is the retired
  * meta/project, for cards with no owner yet (before the device backfill). */
-export function boardSummary(devices: DeviceDoc[], units: WorkUnitDoc[], project: ProjectDoc | null = null): BoardSummary {
+export function boardSummary(devices: DeviceDoc[], units: WorkUnitDoc[], project: LegacyProjectDoc | null = null): BoardSummary {
   const byId = deviceMap(devices);
   const legacy = project ? new Set(project.worktreePaths ?? []) : null;
   const shown = units

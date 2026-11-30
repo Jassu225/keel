@@ -28,6 +28,8 @@ export interface BackupRun {
   uid: string;
   /** The device the sweep ran on. */
   deviceId?: string;
+  /** The project the sweep was for (a run from before projects has none: it shows under every project). */
+  projectId?: string;
   startedAt: string;
   endedAt?: string;
   trigger: 'daily' | 'manual' | 'unit' | 'removal' | 'completed';

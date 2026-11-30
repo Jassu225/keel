@@ -41,6 +41,10 @@ export function compareSemver(a: unknown, b: unknown): number {
   return 0;
 }
 
+/** Twin of src/lib/versioning.ts NEEDS_PROJECT_MOVE_MESSAGE. */
+export const NEEDS_PROJECT_MOVE_MESSAGE =
+  'Your data needs the one-time project move: run `ks-flow migrate-projects` in a terminal on one Mac.';
+
 export interface VersionNotice {
   key: string;
   /** red: this board is read-only · amber: a device is behind or an update failed. */
@@ -89,7 +93,10 @@ export function versionNotices(input: {
         : inProgress
           ? 'updating'
           : 'an update starts by itself shortly, or run ks-flow update';
-    if (local.readOnly) {
+    if (local.readOnly && local.needsProjectMove) {
+      // Not behind: this code is newer than the data. Only the one-time move helps, not an update.
+      out.push({ key: 'self-project-move', tone: 'red', text: NEEDS_PROJECT_MOVE_MESSAGE });
+    } else if (local.readOnly) {
       out.push({
         key: 'self-schema',
         tone: 'red',

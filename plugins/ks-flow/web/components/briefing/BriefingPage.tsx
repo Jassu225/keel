@@ -739,7 +739,7 @@ function TodayCard({ items, now }: { items: BriefingItemDoc[]; now: number }) {
 
 // ── the page ──────────────────────────────────────────────────────────────────
 export function BriefingPage() {
-  const { config, board, briefing, master, now } = useShared();
+  const { board, briefing, master, now } = useShared();
   const [dialog, setDialog] = useState<DialogState>(null);
 
   const groups = useMemo(() => buildGroups(briefing.items, now), [briefing.items, now]);
@@ -792,15 +792,6 @@ export function BriefingPage() {
   ]
     .filter(Boolean)
     .join(' · ');
-
-  if (!config.projectId) {
-    return (
-      <div className="min-h-screen bg-slate-950 text-slate-200">
-        <AppHeader />
-        <p className="p-6 text-sm text-slate-400">No project configured — set one in Settings.</p>
-      </div>
-    );
-  }
 
   return (
     <div className="min-h-screen bg-slate-950 text-[14px] leading-normal text-slate-200">

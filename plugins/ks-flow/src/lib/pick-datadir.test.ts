@@ -1,29 +1,47 @@
-// Tests for lib/pick-datadir.ts: the backfill script finds the configured data dir from anywhere.
+// Tests for lib/pick-datadir.ts and lib/datadir.mjs: one data folder per Mac
+// (docs/ks-flow-multi-project-spec.md D5), KS_FLOW_DATA still overriding.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { configuredDataDirs, pickDataDir } from './pick-datadir.js';
+import { fileURLToPath } from 'node:url';
+import { pickDataDir } from './pick-datadir.js';
+import { macDataDir, resolveDataDir } from './datadir.mjs';
 
-test('pickDataDir: flag, then KS_FLOW_DATA, then the project path option', () => {
-  const derive = (cwd: string) => `/derived${cwd}`;
-  assert.equal(pickDataDir({ flag: '/x', env: { KS_FLOW_DATA: '/y' }, derive }).dir, '/x');
-  assert.equal(pickDataDir({ env: { KS_FLOW_DATA: '/y' }, derive }).dir, '/y');
-  assert.equal(pickDataDir({ env: { CLAUDE_PLUGIN_OPTION_project_path: '/repo' }, derive }).dir, '/derived/repo');
+test('pickDataDir: flag, then KS_FLOW_DATA, then the per-Mac folder', () => {
+  assert.equal(pickDataDir({ flag: '/x', env: { KS_FLOW_DATA: '/y' } }).dir, '/x');
+  assert.equal(pickDataDir({ env: { KS_FLOW_DATA: '/y' } }).dir, '/y');
+  const p = pickDataDir({ env: {}, home: '/Users/q' });
+  assert.deepEqual(p, { dir: '/Users/q/.claude/plugins/data/ks-flow/mac', why: 'this Mac’s data folder', ambiguous: false });
+  // A project path option no longer picks a per-repo folder.
+  assert.equal(pickDataDir({ env: { CLAUDE_PLUGIN_OPTION_project_path: '/repo' }, home: '/h' }).dir, '/h/.claude/plugins/data/ks-flow/mac');
 });
 
-test('pickDataDir: the cwd project when configured, else the only configured one, else the cwd (ambiguous with several)', () => {
-  const root = mkdtempSync(join(tmpdir(), 'ksflow-dd-'));
-  const here = join(root, 'here');
-  mkdirSync(here);
-  const derive = () => here;
-  // Not configured here, one configured elsewhere → that one (from any directory).
-  assert.deepEqual(pickDataDir({ env: {}, derive, configured: ['/only'] }), { dir: '/only', why: 'the only configured project', ambiguous: false });
-  // Several → the cwd's, flagged.
-  assert.equal(pickDataDir({ env: {}, derive, configured: ['/a', '/b'] }).ambiguous, true);
-  // Configured here → here.
-  writeFileSync(join(here, 'project.conf'), '{}');
-  assert.equal(pickDataDir({ env: {}, derive, configured: ['/a', '/b'] }).dir, here);
-  assert.deepEqual(configuredDataDirs(root), [here]);
+test('resolveDataDir: KS_FLOW_DATA, else the mac folder, whatever cwd it is given', () => {
+  const saved = process.env.KS_FLOW_DATA;
+  try {
+    delete process.env.KS_FLOW_DATA;
+    assert.equal(resolveDataDir({ cwd: '/some/repo' }), macDataDir());
+    assert.equal(resolveDataDir(), macDataDir());
+    process.env.KS_FLOW_DATA = '/override';
+    assert.equal(resolveDataDir({ cwd: '/some/repo' }), '/override');
+  } finally {
+    if (saved === undefined) delete process.env.KS_FLOW_DATA;
+    else process.env.KS_FLOW_DATA = saved;
+  }
+});
+
+test('datadir.mjs CLI: --cwd / --project still accepted, print the per-Mac folder', () => {
+  const home = mkdtempSync(join(tmpdir(), 'ksf-dd-home-'));
+  const mjs = join(fileURLToPath(new URL('.', import.meta.url)), 'datadir.mjs');
+  // The test may run from dist/ (compiled) or src: datadir.mjs sits beside this file in src/lib only.
+  const src = mjs.includes('/dist/') ? mjs.replace('/dist/', '/') : mjs;
+  const env = { ...process.env, HOME: home };
+  delete (env as Record<string, string | undefined>).KS_FLOW_DATA;
+  for (const args of [[], ['--cwd', '/repo'], ['--project', '/repo']]) {
+    const out = execFileSync(process.execPath, [src, ...args], { env, encoding: 'utf8' });
+    assert.equal(out, join(home, '.claude', 'plugins', 'data', 'ks-flow', 'mac'));
+  }
 });

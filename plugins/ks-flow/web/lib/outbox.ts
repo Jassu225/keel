@@ -3,7 +3,10 @@
 // <dataDir>/outbox/ and the daemon syncs it later. The FILE FORMAT and the
 // queueing rules must stay identical to src/lib/db/outbox.ts:
 //   - one JSON file per write, `<epoch-ms>-<pid>-<seq>.json` (name sort = FIFO);
-//   - entry { op: 'set'|'delete'|'merge', path, data?, at, reason };
+//   - entry { op: 'set'|'delete'|'merge', path, data?, at, reason, schemaVersion };
+//     schemaVersion is the data format of the code that queued it: the
+//     daemon's flush never writes an entry below the store's (one without it
+//     counts as 1).
 //   - WRITE_TIMEOUT_MS per write; a network failure or the timeout queues it;
 //   - while the outbox holds anything, every new write is queued too.
 // The board never flushes; it also reads the queue to overlay pending writes on
@@ -20,7 +23,12 @@ export interface OutboxEntry {
   data?: Record<string, unknown>;
   at: string;
   reason: 'timeout' | 'network' | 'order';
+  /** The data format of the code that queued it (src/lib/db/outbox.ts). */
+  schemaVersion?: number;
 }
+
+/** = src/lib/versioning.ts SCHEMA_VERSION (src/lib/db/outbox.test.ts checks the two agree). */
+export const SCHEMA_VERSION = 2;
 
 export interface StoreOp {
   op: OutboxOp;
@@ -102,7 +110,7 @@ function enqueue(dataDir: string, ops: StoreOp[], reason: OutboxEntry['reason'])
   const at = new Date().toISOString();
   for (const o of ops) {
     const name = `${Date.now()}-${String(process.pid).padStart(7, '0')}-${String(seq++).padStart(6, '0')}.json`;
-    const entry: OutboxEntry = { op: o.op, path: o.path, at, reason };
+    const entry: OutboxEntry = { op: o.op, path: o.path, at, reason, schemaVersion: SCHEMA_VERSION };
     if (o.data !== undefined) entry.data = o.data;
     const tmp = join(dir, `.${name}.tmp`);
     writeFileSync(tmp, JSON.stringify(entry));

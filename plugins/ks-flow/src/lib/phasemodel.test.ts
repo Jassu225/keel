@@ -6,7 +6,7 @@ import type { PhaseEntry, WorkUnitDoc } from './db/types.js';
 import { derivePhaseModel } from './phasemodel.js';
 import { derivePhaseModel as boardDerivePhaseModel } from '../../web/lib/phasemodel.ts';
 
-const unit = (type: 'ticket' | 'project', phases: Array<[number, string]>): WorkUnitDoc =>
+const unit = (type: 'ticket' | 'project' | 'unit', phases: Array<[number, string]>): WorkUnitDoc =>
   ({
     unitId: `${type}-${phases.length}`,
     type,
@@ -22,6 +22,8 @@ const cases: Array<[string, WorkUnitDoc[]]> = [
     unit('project', [[2, 'research B'], [7, 'TAD']]),
   ]],
   ['a card with no phases', [unit('ticket', [])]],
+  ['units only', [unit('unit', [[1, 'Context'], [10, 'Implementation']])]],
+  ['unit and project', [unit('unit', [[2, 'research U']]), unit('project', [[3, 'PRD']])]],
 ];
 
 for (const [name, units] of cases) {
@@ -34,4 +36,14 @@ test('derivePhaseModel: seeded by the template, observed names override, sorted'
   const cols = derivePhaseModel([unit('ticket', [[1, 'Context'], [5, 'odd']])]);
   assert.deepEqual(cols.map((c) => c.number), [0, 1, 2, 5, 9, 10]);
   assert.equal(cols.find((c) => c.number === 1)!.name, 'Context');
+});
+
+test('derivePhaseModel: a unit card seeds the ticket phases, like a ticket', () => {
+  const asTicket = derivePhaseModel([unit('ticket', [])]);
+  const asUnit = derivePhaseModel([unit('unit', [])]);
+  assert.deepEqual(asUnit, asTicket);
+  assert.deepEqual(asUnit.map((c) => c.number), [0, 1, 2, 9, 10]);
+  assert.deepEqual(boardDerivePhaseModel([unit('unit', [])]), asUnit);
+  // Next to a project, the union of both.
+  assert.deepEqual(derivePhaseModel([unit('unit', []), unit('project', [])]).map((c) => c.number), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
 });

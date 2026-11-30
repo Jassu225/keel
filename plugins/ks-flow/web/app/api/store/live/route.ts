@@ -74,10 +74,12 @@ interface Source {
 const desc = (field: string, max: number) => (list: Doc[]) =>
   [...list].sort((a, b) => String(b[field] ?? '').localeCompare(String(a[field] ?? ''))).slice(0, max);
 
-function sources(fs: Firestore, projectId: string, scope: Scope): Source[] {
-  // Flat collections at the database root (see src/lib/db/providers/firestore.ts);
-  // `projectId` is not part of any path.
-  void projectId;
+function sources(fs: Firestore, scope: Scope): Source[] {
+  // Flat collections at the database root (see src/lib/db/providers/firestore.ts).
+  // Several projects: every project's rows are sent, each carries its
+  // `projectId`, and the board filters them by the selected project (the stream
+  // keeps sending everything: the rows are small, and the switcher then flips
+  // with no reload).
   const col = (name: string) => fs.collection(name);
   const path = (name: string) => name;
   if (scope === 'board') {
@@ -87,7 +89,9 @@ function sources(fs: Firestore, projectId: string, scope: Scope): Source[] {
     return [
       { key: 'devices', query: col('devices'), coll: path('devices'), idField: 'deviceId' },
       { key: 'settings', doc: 'meta/settings' },
-      { key: 'workUnits', query: col('workUnits'), coll: path('workUnits'), idField: 'unitId' },
+      { key: 'projects', query: col('projects'), coll: path('projects'), idField: 'uid' },
+      // The doc id is the card's uid (`<projectId>~<unit>`): two projects can both have a KAR-12.
+      { key: 'workUnits', query: col('workUnits'), coll: path('workUnits'), idField: 'uid' },
       {
         key: 'sessions',
         query: col('sessions').where('inProject', '==', true),
@@ -164,7 +168,6 @@ export async function GET(req: Request): Promise<Response> {
   if (cfg.dbProvider !== 'firestore') {
     return new Response('the store is not Firestore', { status: 409 });
   }
-  if (!cfg.projectId) return new Response('no project configured', { status: 409 });
 
   let fs: Firestore;
   try {
@@ -216,7 +219,7 @@ export async function GET(req: Request): Promise<Response> {
       req.signal.addEventListener('abort', close);
 
       const list = scopes.flatMap((sc) =>
-        sources(fs, cfg.projectId, sc).map((s) => ({ ...s, key: `${sc}.${s.key}` })),
+        sources(fs, sc).map((s) => ({ ...s, key: `${sc}.${s.key}` })),
       );
       /** The cache stays one file per scope, with the scope's own keys. */
       const writeCaches = (): void => {

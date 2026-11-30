@@ -1,9 +1,15 @@
 #!/usr/bin/env node
 // transcript-restore.ts — CLI: pull a unit's backed-up transcripts back to disk.
 //
-//   node dist/transcript-restore.js --unit <identifier> [--dry-run] [--json]
+//   node dist/transcript-restore.js --unit <identifier> [--project <id|name>]
+//                                  [--dry-run] [--json]
 //                                  [--overwrite] [--workflow] [--overwrite-time-log]
 //                                  [--workflow-only] [--workflow-dir <path>]
+//
+// The unit is looked up in its PROJECT's folder of the bucket
+// (<prefix>/<projectId>/<unit>/). The project is --project, else the current
+// folder's (tracked.json), else the only project this Mac follows, else the
+// restore is refused (lib/backup-project.ts).
 //
 // The counterpart to transcript-backup.ts, invoked by the board's Restore
 // button. LOCAL FILES WIN by default: only sessions missing from
@@ -21,14 +27,15 @@
 // unless `--overwrite`. `--workflow-only` restores just that folder (no
 // sessions, no time log) and `--workflow-dir` names where it goes: ks-start-ticket
 // restores the folder before it writes state.yaml, and the sessions only once
-// the worktree they belong to exists.
+// the worktree they belong to exists. The time log is written to
+// <KS_TIME_DIR>/<projectId>/<unit>.jsonl.
 //
 // Restores the CONVERSATION, not the worktree. If the worktree is gone, the
 // encoded transcript path matches no live directory and `--resume` still won't
 // list the session until that worktree exists again — the board says so.
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { dataDir, loadConfig, readProjectConf } from './lib/config.js';
+import { dataDir, loadConfig } from './lib/config.js';
 import { loadDataEnv } from './lib/envfile.js';
 import { listObjects, readArchiveSettings, resolveBinary, resolveGcsConfig } from './lib/archive-core.js';
 import {
@@ -41,6 +48,7 @@ import {
 import { loadArchiveIndex } from './lib/archive-index.js';
 import { createProvider } from './lib/db/index.js';
 import { CLAUDE_PROJECTS_DIR, encodeProjectDir } from './lib/paths.js';
+import { flagValue, resolveBackupProject } from './lib/backup-project.js';
 
 function log(m: string): void {
   process.stdout.write(`[ks-flow restore] ${m}\n`);
@@ -60,6 +68,7 @@ async function main(): Promise<void> {
   const workflowDirAt = argv.indexOf('--workflow-dir');
   const workflowDir = workflowDirAt >= 0 ? argv[workflowDirAt + 1] : undefined;
   const json = argv.includes('--json');
+  const projectArg = flagValue(argv, '--project');
   const fail = (msg: string, code = 1): never => {
     if (json) process.stdout.write(JSON.stringify({ ok: false, error: msg }) + '\n');
     else err(msg);
@@ -83,14 +92,21 @@ async function main(): Promise<void> {
   // offer (unitStatuses): the completed-unit record in the main checkout's
   // workflow/ tree, the location stamped on the objects, then the backup index.
   // Resolving any narrower here would show a Restore button that then fails.
-  const conf = readProjectConf();
-  let target: UnitTarget | undefined = conf?.projectPath
-    ? (discoverTargets(conf.projectPath).find((t) => t.identifier === unit) ??
-      discoverCompletedTargets(conf.projectPath).find((t) => t.identifier === unit))
-    : undefined;
+  const provider = createProvider(loadConfig());
+  const chosen = await resolveBackupProject({
+    dataDir: dataDir(),
+    arg: projectArg,
+    getRows: async () => (await provider.devices().getProjects()).map((r) => ({ id: r.uid, name: r.name })),
+  });
+  if ('error' in chosen) fail(chosen.error, 2);
+  const project = chosen as Exclude<typeof chosen, { error: string }>;
+  const projectId = project.id;
+  let target: UnitTarget | undefined =
+    discoverTargets(project.scope).find((t) => t.identifier === unit) ??
+    discoverCompletedTargets(project.scope).find((t) => t.identifier === unit);
   if (!target) {
     // Objects uploaded since stamping began carry their source location.
-    const objects = await listObjects(config!, `${unitPrefix(config!, unit)}transcript/`).catch(() => []);
+    const objects = await listObjects(config!, `${unitPrefix(config!, projectId, unit)}transcript/`).catch(() => []);
     const stamped = objects.find((o) => o.srcTranscriptDir || o.srcWorktree);
     if (stamped) {
       target = {
@@ -105,9 +121,7 @@ async function main(): Promise<void> {
   }
   if (!target) {
     // The backup index (in the store) remembers where the unit's transcripts lived.
-    const index = conf?.projectId
-      ? await loadArchiveIndex(createProvider(loadConfig()).backups(), conf.projectId).catch(() => null)
-      : null;
+    const index = await loadArchiveIndex(provider.backups(), projectId).catch(() => null);
     const remembered = index?.units[unit];
     if (remembered) {
       target = {
@@ -128,6 +142,7 @@ async function main(): Promise<void> {
   }
 
   const res = await restoreUnit({
+    projectId,
     target: target!,
     gcs: config!,
     zstdPath: zstdPath!,
@@ -136,7 +151,7 @@ async function main(): Promise<void> {
     workflow,
     sessions: !workflowOnly,
     workflowDir,
-    projectPath: conf?.projectPath ?? null,
+    projectPath: project.root,
     dryRun,
     log: json ? () => {} : log,
   });

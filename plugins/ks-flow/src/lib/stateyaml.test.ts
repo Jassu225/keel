@@ -1,6 +1,9 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { worktreeHolding } from './stateyaml.js';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { parseStateYaml, worktreeHolding } from './stateyaml.js';
 
 const MAIN = '/Users/x/karmasuite/karmasuite';
 const WT = '/Users/x/karmasuite/karmasuite-worktree/x/kar-13509-enable-default';
@@ -23,4 +26,79 @@ test('worktreeHolding: never the main checkout, an unknown worktree, or a look-a
   assert.equal(worktreeHolding(STATE(WT), 'KAR-13509', [MAIN], MAIN), null);
   const lookAlike = '/Users/x/karmasuite/karmasuite-worktree/x/kar-135090-x';
   assert.equal(worktreeHolding(STATE(lookAlike), 'KAR-13509', [MAIN, lookAlike], MAIN), null);
+});
+
+// ── unit: (work that did not come from a tracker) ───────────────────────────
+
+const writeState = (rel: string, yaml: string): string => {
+  const root = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'ks-flow-state-'));
+  const path = join(root, rel);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, yaml);
+  return path;
+};
+
+const PHASES = `phases:
+  - number: 1
+    name: context-creation
+    status: COMPLETED
+  - number: 2
+    name: codebase-research
+    status: IN_PROGRESS
+`;
+
+test('parseStateYaml: a unit: block reads as a unit', () => {
+  const path = writeState(
+    'workflow/x/units/shared-board/state.yaml',
+    `worktree_dir: ~/code/p-worktree/shared-board
+unit:
+  identifier: shared-board
+  name: Share the board listeners
+  url: https://example.com/backlog#shared-board
+  description: As asked
+  source:
+    kind: backlog
+    ref: "docs/backlog.md: Share the board listeners"
+    url: null
+${PHASES}`,
+  );
+  const d = parseStateYaml(path)!.doc;
+  assert.equal(d.type, 'unit');
+  assert.equal(d.unitId, 'shared-board');
+  assert.equal(d.identifier, 'shared-board');
+  assert.equal(d.title, 'Share the board listeners');
+  assert.equal(d.linearUrl, 'https://example.com/backlog#shared-board');
+  assert.deepEqual(d.source, { kind: 'backlog', ref: 'docs/backlog.md: Share the board listeners' });
+  assert.deepEqual(d.phases.map((p) => [p.number, p.status]), [[1, 'COMPLETED'], [2, 'IN_PROGRESS']]);
+  assert.equal(d.linearStatus, null);
+});
+
+test('parseStateYaml: a unit with no source, or none of the fields, still parses', () => {
+  const none = parseStateYaml(writeState('workflow/x/units/fix-typo/state.yaml', `unit:\n  name: Fix the typo\n${PHASES}`))!.doc;
+  assert.equal(none.type, 'unit');
+  assert.equal(none.identifier, 'fix-typo', 'the folder name when the file gives no identifier');
+  assert.equal(none.title, 'Fix the typo');
+  assert.equal(none.source, null);
+  assert.equal(none.linearUrl, null);
+  const prompt = parseStateYaml(
+    writeState('workflow/x/units/a/state.yaml', `unit:\n  identifier: a\n  name: A\n  source:\n    kind: prompt\n    url: https://x.test/p\n${PHASES}`),
+  )!.doc;
+  assert.deepEqual(prompt.source, { kind: 'prompt', url: 'https://x.test/p' });
+  const noKind = parseStateYaml(writeState('workflow/x/units/b/state.yaml', `unit:\n  identifier: b\n  name: B\n  source: {}\n${PHASES}`))!.doc;
+  assert.equal(noKind.source, null);
+});
+
+test('parseStateYaml: ticket and project files are read as before (no source, never a unit)', () => {
+  const ticket = parseStateYaml(
+    writeState('workflow/x/tickets/KAR-1/state.yaml', `ticket:\n  identifier: KAR-1\n  name: A ticket\n  url: https://linear.app/t/KAR-1\n  status:\n    name: In Progress\n${PHASES}`),
+  )!.doc;
+  assert.equal(ticket.type, 'ticket');
+  assert.equal(ticket.linearStatus, 'In Progress');
+  assert.equal('source' in ticket, false);
+  const project = parseStateYaml(writeState('workflow/x/proj/state.yaml', `project:\n  identifier: proj\n  name: A project\n${PHASES}`))!.doc;
+  assert.equal(project.type, 'project');
+  assert.equal('source' in project, false);
+  // Neither key: the path decides, as before.
+  assert.equal(parseStateYaml(writeState('workflow/x/tickets/KAR-2/state.yaml', PHASES))!.doc.type, 'ticket');
+  assert.equal(parseStateYaml(writeState('workflow/x/other/state.yaml', PHASES))!.doc.type, 'project');
 });

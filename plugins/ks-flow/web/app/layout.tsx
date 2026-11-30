@@ -3,7 +3,7 @@ import './globals.css';
 import { loadBoardConfig } from '@/lib/boardConfig';
 import { Providers } from './providers';
 
-// The config (project.conf, provider env) is read per request, never baked at build.
+// The config (the projects this Mac follows, provider env) is read per request, never baked at build.
 export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {

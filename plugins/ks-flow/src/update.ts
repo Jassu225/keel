@@ -22,13 +22,16 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { dataDir, readProjectConf } from './lib/config.js';
+import { dataDir } from './lib/config.js';
+import { firstTrackedRoot } from './lib/projects.js';
 import { ksPluginRoot, liveRoot, rootContext, type RootContext } from './lib/ksroot.js';
 import { pluginVersion, readBuildFile, realGit } from './lib/build-info.js';
 import { newestCachedRoot, planUpdate, runUpdate, type RunResult, type Step } from './lib/update.js';
 import { readUpdateState, writeUpdateState } from './lib/versioning.js';
+import { launchdLabel, tryBoardPort, tryMode } from './lib/trymode.js';
 
-const LABEL = 'com.ksflow.ingester';
+// Try mode (KS_TRY=1) addresses its own job; main() refuses to update at all.
+const LABEL = launchdLabel();
 const LOGIN_PRELUDE =
   '{ [ -f "$HOME/.zprofile" ] && source "$HOME/.zprofile"; ' +
   '[ -f "$HOME/.zshrc" ] && source "$HOME/.zshrc"; } 2>/dev/null;';
@@ -58,9 +61,10 @@ const daemonDir = join(dirname(fileURLToPath(import.meta.url)), '..');
 const build = readBuildFile(daemonDir);
 const pluginRoot = build?.pluginRoot || ksPluginRoot('ks-flow');
 const fromVersion = build?.version || (pluginRoot ? pluginVersion(pluginRoot) : null) || 'unknown';
-const projectPath = readProjectConf()?.projectPath ?? null;
+// The first followed project's checkout (tracked.json), where ks-setup resolves the installs; else none (home).
+const projectPath = firstTrackedRoot(DATA_DIR);
 
-/** The resolver's context as seen from the KarmaSuite checkout (its installed entries win). */
+/** The resolver's context as seen from the first followed project's checkout (its installed entries win). */
 function checkoutContext(): RootContext {
   const ctx = rootContext();
   return {
@@ -137,7 +141,7 @@ function restartDaemon(): RunResult {
 }
 
 function restartBoard(root: string): RunResult | null {
-  const port = process.env.CLAUDE_PLUGIN_OPTION_board_port || plistOptions().CLAUDE_PLUGIN_OPTION_board_port || '4317';
+  const port = String(tryBoardPort() ?? (process.env.CLAUDE_PLUGIN_OPTION_board_port || plistOptions().CLAUDE_PLUGIN_OPTION_board_port || '4317'));
   const up = spawnSync('lsof', ['-ti', `tcp:${port}`], { encoding: 'utf8' });
   if (!(up.stdout ?? '').trim()) {
     log(`board not running on port ${port}: not started`);
@@ -154,6 +158,10 @@ function restartBoard(root: string): RunResult | null {
 }
 
 function main(): number {
+  if (tryMode()) {
+    log('try mode (KS_TRY=1): ks-flow update is off; the try setup runs this clone as it is (no self-update, no restart)');
+    return 0;
+  }
   const noFetch = has('--no-fetch');
   const ksSetup = noFetch ? null : findKsSetup();
   const plan = planUpdate({ pluginRoot, projectPath, git: realGit, home, ksSetup, auto: by === 'auto', noFetch });

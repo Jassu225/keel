@@ -1,10 +1,11 @@
 import * as fs from 'fs';
+import { homedir } from 'os';
 import * as path from 'path';
 import chalk from 'chalk';
 import { execSync, spawn, spawnSync } from 'child_process';
 import * as readline from 'readline';
 import { SCRIPTS_DIR } from './env.js';
-import { mainRoot, resolveProject } from './project.js';
+import { resolveProject, type ResolveOptions } from './project.js';
 
 /** Seconds the reuse notice stays on screen before launching on its own. */
 const REUSE_NOTICE_SECONDS = 10;
@@ -138,28 +139,54 @@ function confirm(question: string): Promise<boolean> {
   });
 }
 
+/** ks-flow's data folder on this Mac: one per Mac; KS_FLOW_DATA overrides it (lib/project.sh ksp_flow_data_dir, ks-flow's datadir.mjs). */
+export function flowDataDir(env: NodeJS.ProcessEnv = process.env): string {
+  // KS_TRY=1 (try mode): ks-flow's own try folder, never the normal one.
+  return env.KS_FLOW_DATA || path.join(env.HOME || homedir(), '.claude', 'plugins', 'data', 'ks-flow', env.KS_TRY === '1' ? 'try' : 'mac');
+}
+
+/**
+ * The project ids ks-flow's daemon follows, from <data dir>/tracked.json
+ * (`{ "<commonDir>": {id, name, root, backup} }`, one entry per followed root).
+ * Empty when the file is missing or unreadable: ks-flow is not set up here, or
+ * its daemon has not written it yet.
+ */
+export function flowTrackedIds(dataDir: string = flowDataDir()): Set<string> {
+  const ids = new Set<string>();
+  try {
+    const data = JSON.parse(fs.readFileSync(path.join(dataDir, 'tracked.json'), 'utf8')) as unknown;
+    if (data && typeof data === 'object') {
+      for (const e of Object.values(data as Record<string, unknown>)) {
+        const id = e && typeof e === 'object' ? (e as { id?: unknown }).id : undefined;
+        if (typeof id === 'string' && id) ids.add(id);
+      }
+    }
+  } catch {
+    /* none */
+  }
+  return ids;
+}
+
 /**
  * Whether ks-flow may be handed this folder's project, for `board` (its card)
- * or `backup` (its sessions and workflow in the bucket).
- *
- * ks-flow still knows one project, the checkout named by KS_PROJECT_ROOT_PATH,
- * and outside it falls back to "the only project I know". Asked about another
- * project's folder it would file that project's card, sessions and workflow
- * under the one it tracks. So: only for that checkout, and only with the
- * project's own switch on (`ks-project add --no-board / --no-backup`).
- * TODO(multi-project): ks-flow reading the list (step 3) ends the first half.
+ * or `backup` (its sessions and workflow in the bucket): the folder is in a
+ * listed project, that project's `what` switch is on, and ks-flow's tracked.json
+ * lists the project's id (ks-flow is set up on this Mac and follows it).
+ * Same rule as `ksp_flow_follows` + `ksp_switch` in lib/project.sh.
  */
-export function flowServes(cwd: string, what: 'board' | 'backup'): boolean {
-  const tracked = process.env.KS_PROJECT_ROOT_PATH;
-  if (!tracked) return false;
+export function flowServes(
+  cwd: string,
+  what: 'board' | 'backup',
+  opts: { dataDir?: string; resolve?: ResolveOptions } = {},
+): boolean {
   let here: ReturnType<typeof resolveProject>;
   try {
-    here = resolveProject(cwd);
+    here = resolveProject(cwd, opts.resolve);
   } catch {
     return false;
   }
   if (!here || here.project[what] === false) return false;
-  return mainRoot(tracked)?.root === here.root;
+  return flowTrackedIds(opts.dataDir).has(here.project.id);
 }
 
 const ksFlow = (args: string[], cwd: string, inherit = false) =>

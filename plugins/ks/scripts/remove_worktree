@@ -222,10 +222,10 @@ cd "$KS_PROJECT_ROOT"
 # when ks-flow's cloud (GCS) backup is switched on — the same step the ks-flow
 # board runs before its Remove. The board sets KS_FLOW_BACKED_UP=1 once it has
 # done so, which skips a second upload. A failed backup aborts the removal.
-# Only for the project ks-flow tracks, with its backup switched on (`ks-project
-# add`): anywhere else ks-flow would file this worktree's sessions under the one
-# project it knows, in that project's bucket.
-if ! ksp_flow_tracks "$KS_PROJECT_ROOT" || ! ksp_switch backup "$KS_PROJECT_ROOT"; then
+# Only for a project ks-flow follows (its id is in ks-flow's tracked.json) with
+# its backup switched on (`ks-project add`): ks-flow files the worktree's
+# sessions under that project's folder in the bucket.
+if ! ksp_flow_follows "$KS_PROJECT_ROOT" || ! ksp_switch backup "$KS_PROJECT_ROOT"; then
     info "This project is not backed up to the cloud — skipping the backup"
 elif [[ "${KS_FLOW_BACKED_UP:-}" == "1" ]]; then
     info "Cloud backup done above by the ks-flow board (its first step) — skipping a second upload"

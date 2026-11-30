@@ -313,10 +313,12 @@ async function closePane($: EngineInterface): Promise<void> {
  * call for. Asked of scripts/project-context (jq and git, no node start).
  */
 let projectSources: string[] | null = null
+/** The listed project's id (the time log's folder); null outside one. */
+let projectId: string | null = null
 
 async function loadProjectContext($: EngineInterface): Promise<void> {
   const json = await run($, [`${$.plugin.root}/scripts/project-context`])
-  let context: { listed?: boolean; sources?: unknown } | null = null
+  let context: { listed?: boolean; id?: unknown; sources?: unknown } | null = null
   try {
     context = json ? JSON.parse(json) : null
   } catch {
@@ -328,6 +330,7 @@ async function loadProjectContext($: EngineInterface): Promise<void> {
         ? context.sources.filter((s): s is string => typeof s === 'string')
         : []
       : null
+  projectId = context?.listed === true && typeof context.id === 'string' && context.id ? context.id : null
 }
 
 async function discoverUnit($: EngineInterface): Promise<void> {
@@ -503,7 +506,10 @@ async function loadPhaseTime($: EngineInterface): Promise<void> {
   // The name time-log.sh gives the file: the identifier, else the workflow folder, object-name safe.
   const id = (info.identifier ?? info.workflowDir.split('/').pop() ?? '').replace(/[^A-Za-z0-9._-]/g, '_')
   const dir = (await $.env.get('KS_TIME_DIR')) ?? `${(await $.env.get('HOME')) ?? ''}/.claude/ks-time`
-  const text = id ? await $.fs.read(`${dir}/${id}.jsonl`).catch(() => null) : null
+  // <dir>/<project id>/<id>.jsonl; a log from before projects sits at <dir>/<id>.jsonl until time-log.sh moves it.
+  const read1 = (file: string) => $.fs.read(file).catch(() => null)
+  let text = id && projectId ? await read1(`${dir}/${projectId}/${id}.jsonl`) : null
+  if (!text && id) text = await read1(`${dir}/${id}.jsonl`)
   // Which phase each event fell in, from state.yaml's phase runs (older logs stamped the phase a turn began in).
   const spans = info.phases.flatMap(p =>
     p.runs.map(r => ({ phase: String(p.number), start: Date.parse(r.startedAt), end: r.endedAt ? Date.parse(r.endedAt) : null })),

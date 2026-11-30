@@ -1,44 +1,47 @@
 # lib/peer-name.sh — the session (peer) name the KS launchers give Claude. Source
-# it after lib/ks-config.sh and lib/ks-root.sh (it sources lib/project.sh itself):
+# it after lib/ks-config.sh (it sources lib/project.sh itself):
 #   name="$(ks_peer_name "$(session-title.sh --print)")"
 #
 # The name is the one ListAgents prints and SendMessage takes. When two or more
 # Macs share the ks-flow board and this one has a label, it is prefixed with the
 # label so agents on different Macs can be told apart: `B:KAR-123`, or with no
-# workflow unit `B:<git toplevel or cwd folder name>`. Otherwise it is the unit
-# alone (KAR-123), or nothing outside a workflow checkout.
+# workflow unit `B:<git toplevel or cwd folder name>`. When this Mac's ks-flow
+# follows two or more projects, the project's name goes before the unit:
+# `B:karmasuite/KAR-123` (a session started after that; running ones keep their
+# name). Otherwise it is the unit alone (KAR-123), or nothing outside a workflow
+# checkout.
 #
-# The label comes from <ks-flow dataDir>/device.json ({ deviceId, defaultName,
-# label, name, deviceCount }), which ks-flow's daemon writes. The data dir is
-# KS_FLOW_DATA, else ks-flow's datadir.mjs for the project the current folder is
-# in (lib/project.sh). ks-flow still keeps its data per project and tracks only
-# the checkout named by KS_PROJECT_ROOT_PATH, so when the current project's
-# folder has no device.json, that checkout's is read: the label is about the
-# Mac, not the project. Silent and empty when ks-flow isn't there.
+# Both come from ks-flow's data folder, one per Mac (KS_FLOW_DATA, else
+# ~/.claude/plugins/data/ks-flow/mac; lib/project.sh ksp_flow_data_dir): the
+# label from device.json ({ deviceId, defaultName, label, name, deviceCount }),
+# the projects from tracked.json ({ "<commonDir>": {id, name, root, backup} }),
+# both written by ks-flow's daemon. jq only, no node. Silent and empty when
+# ks-flow isn't there.
 
 declare -F ksp_project_root >/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/project.sh"
 
 # This device's label, only while 2+ devices share the board; else nothing.
 ks_device_label() {
-  local dd="${KS_FLOW_DATA:-}" flow proj legacy
-  if [ -z "$dd" ]; then
-    flow="$(ksr_live_root ks-flow 2>/dev/null)" || return 0
-    [ -f "$flow/src/lib/datadir.mjs" ] || return 0
-    if proj="$(ksp_project_root 2>/dev/null)"; then
-      dd="$(node "$flow/src/lib/datadir.mjs" --project "$proj" 2>/dev/null)"
-    fi
-    # TODO(multi-project): one data folder per Mac (step 3) ends this fallback.
-    if [ -z "$dd" ] || [ ! -f "$dd/device.json" ]; then
-      if legacy="$(ksc_project_root 2>/dev/null)" && [ -d "$legacy" ]; then
-        dd="$(node "$flow/src/lib/datadir.mjs" --project "$legacy" 2>/dev/null)"
-      else
-        dd="$(node "$flow/src/lib/datadir.mjs" --cwd "$PWD" 2>/dev/null)"
-      fi
-    fi
-  fi
-  [ -n "$dd" ] && [ -f "$dd/device.json" ] || return 0
+  local dd
+  dd="$(ksp_flow_data_dir)"
+  [ -f "$dd/device.json" ] || return 0
   jq -r 'select((.deviceCount // 0) >= 2) | .label // empty | strings | gsub("\\s"; "")' \
     "$dd/device.json" 2>/dev/null || true
+}
+
+# The current folder's project name, only while this Mac's ks-flow follows 2+
+# projects (the distinct ids in tracked.json) and the folder is in one of them;
+# else nothing. Made safe for a name: anything but letters, digits, . _ - is -.
+ks_peer_project() {
+  local tracked n id name
+  tracked="$(ksp_flow_data_dir)/tracked.json"
+  [ -s "$tracked" ] || return 0
+  n="$(jq -r '[.[]? | objects | .id // empty] | unique | length' "$tracked" 2>/dev/null)" || return 0
+  [ "${n:-0}" -ge 2 ] 2>/dev/null || return 0
+  id="$(ksp_project_id 2>/dev/null)" || return 0
+  name="$(jq -r --arg id "$id" '[.[]? | objects | select(.id == $id) | .name | strings][0] // empty' "$tracked" 2>/dev/null)"
+  [ -n "$name" ] || return 0
+  printf '%s\n' "$name" | sed -e 's/[^A-Za-z0-9._-][^A-Za-z0-9._-]*/-/g' -e 's/^-*//' -e 's/-*$//'
 }
 
 # The name a claude-ks session started in folder $1 gets (ks-claude names it
@@ -49,13 +52,17 @@ ks_peer_name_in() {
   printf '%s\n' "${name:-$(basename "$1")}"
 }
 
-# The peer name for this checkout: [<label>:]<unit>. $1 = the workflow unit's
-# name (session-title.sh --print), or empty.
+# The peer name for this checkout: [<label>:][<project>/]<unit>. $1 = the
+# workflow unit's name (session-title.sh --print), or empty.
 ks_peer_name() {
-  local base="${1:-}" label
+  local base="${1:-}" label project
   label="$(ks_device_label)"
+  project="$(ks_peer_project)"
   if [ -n "$label" ]; then
     [ -n "$base" ] || base="$(basename "$(git rev-parse --show-toplevel 2>/dev/null || pwd)")"
+  fi
+  [ -z "$base" ] || [ -z "$project" ] || base="$project/$base"
+  if [ -n "$label" ]; then
     printf '%s:%s\n' "$label" "$base"
   elif [ -n "$base" ]; then
     printf '%s\n' "$base"

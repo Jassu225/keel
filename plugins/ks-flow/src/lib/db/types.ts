@@ -114,10 +114,13 @@ export interface DeviceDoc {
   platform: string;
   daemonVersion: string;
   lastSeenAt: string;
-  projectPath: string;
-  commonDir: string;
-  /** This device's CURRENT git worktrees: the board shows a card of this device only if its worktreeDir is in here. */
+  /** Retired (one project per device): a daemon on schema 2 no longer writes them; `projects` holds each project's. */
+  projectPath?: string;
+  commonDir?: string;
+  /** This device's CURRENT git worktrees, every project's: the board shows a card of this device only if its worktreeDir is in here. */
   worktreePaths: string[];
+  /** Every project this device follows, by project id: its first existing root (`path`), its common git dir and worktrees. */
+  projects?: Record<string, { path: string; commonDir: string; worktreePaths: string[] }>;
   /** This device's Plannotator Inbox (a localhost address) and whether it answers. */
   inboxUrl: string | null;
   inboxRunning: boolean;
@@ -172,6 +175,21 @@ export interface SettingsDoc {
   releases?: Record<string, string> | null;
   releasesBy?: string | null;
   releasesAt?: string | null;
+  /** `ks-flow migrate-projects`' claim (lib/project-move.ts): while `running`, every daemon on code past the move waits read-only. */
+  projectMove?: ProjectMoveClaim | null;
+}
+
+/** meta/settings.projectMove: the one-time move of the data into the per-project format. */
+export interface ProjectMoveClaim {
+  /** The device that runs (or ran) the move; only it may resume a `running` one. */
+  by: string;
+  startedAt: string;
+  state: 'running' | 'done';
+  /** The project the rows were given. */
+  projectId: string;
+  /** When the move raised schemaVersion to 2 (the 90 s wait counts from here); null when it was already 2. */
+  schemaRaisedAt?: string | null;
+  doneAt?: string | null;
 }
 
 /** `masterRequests/{uid}`: a board on another device asking the master device's daemon for a pass. */
@@ -207,7 +225,7 @@ export interface DeviceCommandDoc {
    * hand a Claude session its first message. A session starts with the fixed
    * project-manager prompt ks-start-ticket prints, or none.
    */
-  args: { ticket?: string; dir?: string; unit?: string };
+  args: { ticket?: string; dir?: string; unit?: string; project?: string };
   /** Why, in a few words (shown on the Commands page). */
   note?: string | null;
   createdAt: string;
@@ -229,8 +247,13 @@ export type OwnedCollection = (typeof OWNED_COLLECTIONS)[number];
 export interface DeviceStore {
   getDevices(): Promise<DeviceDoc[]>;
   getDevice(deviceId: string): Promise<DeviceDoc | null>;
-  /** A merge: only the given fields change. Never a whole-doc set. */
-  mergeDevice(deviceId: string, patch: Partial<DeviceDoc>): Promise<void>;
+  /**
+   * A merge (deep, like Firestore's `set(…, {merge: true})`): only the given
+   * fields change. Never a whole-doc set. `replace`: fields written whole
+   * instead (a map loses the keys it no longer has); one named but missing
+   * from `patch` is deleted (lib/db/merge.ts).
+   */
+  mergeDevice(deviceId: string, patch: Partial<DeviceDoc>, opts?: { replace?: Array<keyof DeviceDoc & string> }): Promise<void>;
   getSettings(): Promise<SettingsDoc | null>;
   mergeSettings(patch: Partial<SettingsDoc>): Promise<void>;
   /** Create meta/settings unless it exists (atomic, not queued): false when it already did. */
@@ -238,21 +261,25 @@ export interface DeviceStore {
   getMasterRequests(): Promise<MasterRequestDoc[]>;
   addMasterRequest(doc: MasterRequestDoc): Promise<void>;
   deleteMasterRequest(uid: string): Promise<void>;
-  /** One card (the ownership check), or null when there is none. */
-  getWorkUnit(unitId: string): Promise<WorkUnitDoc | null>;
-  /** Move a card to a device: a merge of `{deviceId}` (ks-flow card-move). */
-  setWorkUnitOwner(unitId: string, deviceId: string): Promise<void>;
+  /** One card by its doc id (`<projectId>~<unit>`; a bare unit before the project move), or null when there is none. */
+  getWorkUnit(uid: string): Promise<WorkUnitDoc | null>;
+  /** Move a card (by its doc id) to a device: a merge of `{deviceId}` (ks-flow card-move). */
+  setWorkUnitOwner(uid: string, deviceId: string): Promise<void>;
+  /** Every project row (`projects/{id}`, shared by all devices). */
+  getProjects(): Promise<ProjectDoc[]>;
+  /** Create `projects/{doc.uid}` unless it exists (atomic, not queued): false when it already did. */
+  createProjectIfAbsent(doc: ProjectDoc): Promise<boolean>;
   /** The retired meta/project (legacy daemons write it until the backfill). */
-  getLegacyProject(): Promise<ProjectDoc | null>;
+  getLegacyProject(): Promise<LegacyProjectDoc | null>;
   deleteLegacyProject(): Promise<void>;
   /**
    * The cards another device owns, live (`deviceId != self`; the first call
-   * delivers them all). A card that leaves the list was moved to this device
-   * (or deleted). Absent where the store can't listen.
+   * delivers them all), by doc id (`uid`). A card that leaves the list was
+   * moved to this device (or deleted). Absent where the store can't listen.
    */
   watchForeignCards?(
     self: string,
-    onChange: (cards: Array<{ unitId: string; deviceId: string }>) => void,
+    onChange: (cards: Array<{ uid: string; deviceId: string }>) => void,
     onError?: (e: Error) => void,
   ): Unsubscribe;
   /** Every device, live. Absent where the store can't listen. */
@@ -280,10 +307,24 @@ export interface DeviceStore {
   watchMasterRequests?(onChange: (requests: MasterRequestDoc[]) => void, onError?: (e: Error) => void): Unsubscribe;
 }
 
+/** A project's shared row, `projects/{id}` (id = the `ks-project` registry id, e.g. `karmasuite-k3f9x2`). */
+export interface ProjectDoc {
+  /** = doc id; the project's registry id. */
+  uid: string;
+  name: string;
+  /** Hex colour of the project's dot on the board (PROJECT_COLOURS in lib/projects.ts). */
+  colour: string;
+  /** Git remotes that identify the project across Macs. */
+  remotes: string[];
+  createdAt: string;
+  /** The device id that created the row. */
+  createdBy: string;
+}
+
 /** Project-level document — RETIRED as `meta/project` once the device backfill
  * ran (its facts moved to devices/{id}, its columns to the board). Legacy
  * daemons (no meta/settings yet) still write it; PocketBase keeps its row. */
-export interface ProjectDoc {
+export interface LegacyProjectDoc {
   projectId: string; // stable hash of PROJECT_COMMON_DIR
   projectPath: string;
   commonDir: string;
@@ -300,12 +341,18 @@ export interface ProjectDoc {
 
 /** A work-unit = a card. Its column is currentPhase. */
 export interface WorkUnitDoc {
-  unitId: string; // ticket identifier (KAR-####) or project slug
+  /** `<projectId>~<unitId>` = the doc id (lib/projects.ts cardUid). */
+  uid: string;
+  /** The project this card belongs to (a registry id; projects/<id>). */
+  projectId: string;
+  unitId: string; // ticket identifier (KAR-####), project slug, or unit id
   /** The device that owns the card: only its daemon writes it (lib/ownership.ts). */
   deviceId?: string;
-  type: 'ticket' | 'project';
+  type: 'ticket' | 'project' | 'unit';
   identifier: string;
   title: string;
+  /** Where a unit card (type 'unit') came from: state.yaml's `unit.source`; absent on other cards. */
+  source?: { kind: string; ref?: string; url?: string } | null;
   linearStatus: string | null;
   /** Linear's colour for the status (hex) and its workflow type (backlog,
    * unstarted, started, completed, canceled, triage) — set once the daemon has
@@ -357,6 +404,8 @@ export interface PeerSession {
   pid: number;
   /** The card it works on (ticket id or project slug) and the card's title; null off any card. */
   unitId: string | null;
+  /** The followed project its folder is in (the card's, else its folder's); null in none. Absent from older daemons. */
+  projectId?: string | null;
   title: string | null;
   /** The folder's name (not the path). */
   folder: string;
@@ -399,6 +448,8 @@ export interface OverlayWait {
 /** JSONL-derived session activity, joined to a unit by worktree. */
 export interface SessionDoc {
   sessionId: string;
+  /** The project the session's folder belongs to (multi-project; optional until the daemon writes it). */
+  projectId?: string;
   /** The device whose ~/.claude/projects holds the transcript. */
   deviceId?: string;
   unitId: string | null;
@@ -478,6 +529,8 @@ export interface ArchivedSession {
  * `--reindex` rebuilds it from one. */
 export interface BackupUnitDoc {
   uid: string; // object-name-safe identifier (safeId) — doc id
+  /** The project the unit belongs to (multi-project; optional until the backup writes it). */
+  projectId?: string;
   /** The device that last backed the unit up. */
   deviceId?: string;
   identifier: string;
@@ -516,6 +569,8 @@ export interface RunUnit {
 /** One sweep. Written as it starts; the end fields arrive when it finishes. */
 export interface BackupRunDoc {
   uid: string; // run id — doc id
+  /** The project the sweep ran for (multi-project; optional until the backup writes it). */
+  projectId?: string;
   /** The device the sweep ran on (its `pid` means something only there). */
   deviceId?: string;
   startedAt: string;
@@ -708,7 +763,7 @@ export interface SessionWriter {
   upsertSession(projectId: string, doc: SessionDoc): Promise<void>;
   upsertMany(projectId: string, docs: SessionDoc[]): Promise<void>; // batched (backfill)
   upsertWorkUnit(projectId: string, doc: WorkUnitDoc): Promise<void>;
-  upsertProject(doc: ProjectDoc): Promise<void>;
+  upsertProject(doc: LegacyProjectDoc): Promise<void>;
   markArchived(projectId: string, id: string): Promise<void>;
   // reminders: the daemon polls (getReminders) + writes back (upsert/delete).
   getReminders(projectId: string): Promise<ReminderDoc[]>;
@@ -719,7 +774,7 @@ export interface SessionWriter {
 
 /** Board (UI) side. */
 export interface SessionSource {
-  getProject(projectId: string): Promise<ProjectDoc | null>;
+  getProject(projectId: string): Promise<LegacyProjectDoc | null>;
   getWorkUnits(projectId: string): Promise<WorkUnitDoc[]>;
   getSessions(projectId: string): Promise<SessionDoc[]>;
   getReminders(projectId: string): Promise<ReminderDoc[]>;
@@ -761,7 +816,8 @@ export interface DocDb {
   list(coll: string, fields?: string[]): Promise<Array<{ id: string; data: Record<string, unknown> }>>;
   /** Create unless it exists, directly (never queued): false when it did. */
   create(path: string, data: Record<string, unknown>): Promise<boolean>;
-  /** Through the offline outbox where there is one; ≤ 500 ops form one batch. */
+  /** Through the offline outbox where there is one; ≤ 500 ops form one batch. A
+   * `merge` merges deep, its `replace` fields written whole (lib/db/merge.ts). */
   write(ops: StoreOp[]): Promise<void>;
   /**
    * Live doc changes of a collection, optionally filtered (`where`): ids + the
@@ -776,7 +832,7 @@ export interface DocDb {
     onError?: (e: Error) => void,
     query?: WatchQuery,
   ): Unsubscribe;
-  /** Read one doc and merge `fn(current)` into it atomically (no write when fn returns null).
+  /** Read one doc and merge `fn(current)` into it (deep) atomically (no write when fn returns null).
    * Resolves to the merged doc, or null when nothing was written. Direct, never queued. */
   transact?(path: string, fn: (current: Record<string, unknown> | null) => Record<string, unknown> | null): Promise<Record<string, unknown> | null>;
   /** Live changes of one doc (null while it does not exist); `onError` as for watch. */

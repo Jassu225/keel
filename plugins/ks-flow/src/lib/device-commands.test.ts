@@ -6,10 +6,18 @@ import { test } from 'node:test';
 import { MemoryDocDb } from './db/docdb.js';
 import { docDeviceStore } from './db/devicestore.js';
 import type { DeviceCommandDoc } from './db/types.js';
-import { DeviceCommandQueue, EXPIRE_MS, KEEP_MS, printed, refusal, runCommand, type Step } from './device-commands.js';
+import { DeviceCommandQueue, EXPIRE_MS, KEEP_MS, pickProject, printed, refusal, runCommand, type CommandContext, type Step } from './device-commands.js';
 
 const root = mkdtempSync(join(tmpdir(), 'ksf-cmd-'));
-const ctx = { projectPath: root, worktrees: () => [join(root, 'wt')] };
+const ctx: CommandContext = { projects: () => [{ id: 'karmasuite-k3f9x2', name: 'karmasuite', roots: [root], worktrees: [join(root, 'wt')] }] };
+const root2 = mkdtempSync(join(tmpdir(), 'ksf-cmd2-'));
+const two: CommandContext = {
+  projects: () => [
+    { id: 'karmasuite-k3f9x2', name: 'karmasuite', roots: [root], worktrees: [join(root, 'wt')] },
+    { id: 'other-a1b2c3', name: 'other', roots: [root2], worktrees: [join(root2, 'wt')] },
+  ],
+};
+const none: CommandContext = { projects: () => [] };
 const NOW = Date.parse('2026-11-17T12:00:00Z');
 
 function cmd(over: Partial<DeviceCommandDoc>): DeviceCommandDoc {
@@ -32,7 +40,7 @@ test('refusal: only known commands with checked arguments', () => {
   assert.equal(refusal({ command: 'start-ticket', args: { ticket: 'https://linear.app/karmasuite/issue/KAR-1/x' } }, ctx), null);
   assert.match(refusal({ command: 'start-ticket', args: { ticket: 'KAR-1; rm -rf ~' } }, ctx)!, /needs a ticket/);
   assert.equal(refusal({ command: 'new-session', args: { dir: root } }, ctx), null);
-  assert.match(refusal({ command: 'new-session', args: { dir: '/etc' } }, ctx)!, /not the KarmaSuite checkout/);
+  assert.match(refusal({ command: 'new-session', args: { dir: '/etc' } }, ctx)!, /not a followed project's checkout/);
   assert.match(refusal({ command: 'new-session', args: { dir: 'wt' } }, ctx)!, /absolute/);
   assert.match(refusal({ command: 'restart-session', args: { ticket: '../x' } }, ctx)!, /needs a ticket/);
   assert.match(refusal({ command: 'backup', args: { unit: 'a b' } }, ctx)!, /unit/);
@@ -62,6 +70,55 @@ test('start-ticket: prepares, then opens the worktree printed by ks-start-ticket
   assert.equal(steps[0].cwd, root);
   assert.equal(out.status, 'ok');
   assert.match(out.message, /KAR-9: a new session in its worktree \/wt\/kar-9/);
+});
+
+test('pickProject: args.project, else the only project; several or none refused', () => {
+  assert.equal((pickProject(undefined, ctx) as { id: string }).id, 'karmasuite-k3f9x2');
+  assert.equal((pickProject('other-a1b2c3', two) as { id: string }).id, 'other-a1b2c3');
+  assert.match((pickProject(undefined, two) as { error: string }).error, /several projects: name one with --project/);
+  assert.match((pickProject(undefined, none) as { error: string }).error, /follows no project/);
+  assert.match((pickProject('nope-x', two) as { error: string }).error, /does not follow project nope-x/);
+  assert.match((pickProject('Not An Id', two) as { error: string }).error, /project id/);
+});
+
+test('refusal with projects: a command about a project needs one when several are followed (D13)', () => {
+  // One project: no --project needed.
+  assert.equal(refusal({ command: 'restart-session', args: { ticket: 'KAR-1' } }, ctx), null);
+  // Several: start-ticket, restart-session and backup name one.
+  for (const c of [
+    { command: 'start-ticket' as const, args: { ticket: 'KAR-1' } },
+    { command: 'restart-session' as const, args: { ticket: 'KAR-1' } },
+    { command: 'backup' as const, args: {} },
+  ]) {
+    assert.match(refusal(c, two)!, /several projects: name one with --project/, c.command);
+    assert.equal(refusal({ ...c, args: { ...c.args, project: 'other-a1b2c3' } }, two), null, c.command);
+    assert.match(refusal({ ...c, args: { ...c.args, project: 'missing-x' } }, two)!, /does not follow project missing-x/);
+  }
+  // new-session needs no project: any followed project's root or worktree.
+  assert.equal(refusal({ command: 'new-session', args: { dir: root2 } }, two), null);
+  assert.equal(refusal({ command: 'new-session', args: { dir: join(root, 'wt') } }, two), null);
+  // ...unless one is named: then that project's only.
+  assert.match(refusal({ command: 'new-session', args: { dir: root2, project: 'karmasuite-k3f9x2' } }, two)!, /not a followed project's checkout/);
+  // ping takes none; a project must be an id.
+  assert.match(refusal({ command: 'ping', args: { project: 'other-a1b2c3' } }, two)!, /takes no project/);
+  assert.match(refusal({ command: 'backup', args: { project: '../x' } }, two)!, /project id/);
+  // No project followed: start-ticket is refused.
+  assert.match(refusal({ command: 'start-ticket', args: { ticket: 'KAR-1' } }, none)!, /follows no project/);
+});
+
+test('start-ticket / restart-session / backup run in the chosen project', async () => {
+  const steps: Step[] = [];
+  const exec = async (s: Step) => {
+    steps.push(s);
+    return s.name === 'ks-start-ticket' ? { code: 0, output: 'KS_WORKTREE=/wt/x\nKS_PROMPT=p\n' } : { code: 0, output: 'done' };
+  };
+  const about = { version: '0.11.0', device: 'B' };
+  await runCommand({ command: 'start-ticket', args: { ticket: 'OTH-1', project: 'other-a1b2c3' } }, two, exec, about);
+  await runCommand({ command: 'restart-session', args: { ticket: 'oth-1', project: 'other-a1b2c3' } }, two, exec, about);
+  await runCommand({ command: 'backup', args: { unit: 'OTH-1', project: 'other-a1b2c3' } }, two, exec, about);
+  assert.equal(steps[0].cwd, root2, 'ks-start-ticket in that project root');
+  assert.deepEqual(steps[2], { kind: 'ks', name: 'claude-ks-restart', args: ['OTH-1'], cwd: root2 });
+  assert.deepEqual(steps[3], { kind: 'backup', name: 'transcript-backup', args: ['--unit', 'OTH-1', '--project', 'other-a1b2c3'], cwd: root2 });
 });
 
 test('start-ticket: no worktree printed → failed with the last line, nothing opened', async () => {

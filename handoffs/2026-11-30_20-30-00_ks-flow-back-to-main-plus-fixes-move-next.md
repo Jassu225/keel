@@ -1,6 +1,6 @@
 ---
 date: 2026-11-30T20:30:00+05:30
-git_commit: 41c4f85 (the variant commit; everything below is uncommitted on top of it)
+git_commit: 9b58ce4 (on top of 5d2abf5 and the variant commit 41c4f85); pushed to jassu
 branch: multi-project
 task: ks-flow for more than one Mac = one shared Firestore (spec sections 39 and 40). ks-flow is main's 0.9.2 plus eleven fixes and a small store move (0.10.0); the link parts are out of the ks plugin; one check round done and its High fixed; docs done. Next: the owner's word on the commit, then the two-Mac try.
 ---
@@ -35,7 +35,7 @@ task: ks-flow for more than one Mac = one shared Firestore (spec sections 39 and
 
 ## Next steps
 
-1. **The commit**, on the owner's word only (asked in the Inbox, see below): new commits on top of `41c4f85`, never squashed into it; push to `jassu` only unless they say otherwise. The ks-flow reset is staged, the rest is unstaged and untracked: stage everything (`git add -A` is right here: the tree holds nothing else).
+1. **Committed and pushed on the owner's word (2026-11-30):** `5d2abf5` (ks-flow and ks-master back to `main`, the link parts out of `ks`) and `9b58ce4` (the eleven fixes, the move, the docs), on top of `41c4f85`; pushed to `jassu` only, not to `origin`. The owner also confirmed "only add". This line itself is an uncommitted edit of the handoff: let it ride with the next commit.
 2. **The two-Mac try:** both Macs on the branch from `jassu`. They are both on Firestore already, so the move command is not part of that try; it needs a Mac (or a throwaway data folder) on PocketBase.
 3. Later, not this work: multi-project step 3 (ks-flow reads the project list; decision 4's one-time migration of card ids, backup paths and time-log names).
 
@@ -43,7 +43,7 @@ task: ks-flow for more than one Mac = one shared Firestore (spec sections 39 and
 
 Inbox thread **"Multi-project KS"** (`msg_01M8HA6X37PCPSXJQCMJ3Y0KKD`):
 
-1. The commit question and the "only adds" choice (asked after round 23; see the newest messages of the thread).
+1. Nothing new: the commit question and the "only add" choice were answered (yes, two commits, push to `jassu`; only add).
 2. `msg_01M8K1SGQQMVQXVJC08Q5KPZ2A/q-8df27154`: the read-only Neon role, from earlier.
 
 ## Working rules (short)

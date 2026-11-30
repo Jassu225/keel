@@ -11,9 +11,11 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { NextResponse } from 'next/server';
+import { launchdLabel, tryPocketbasePort } from '@/lib/tryMode';
 
 const pexec = promisify(execFile);
-const LABEL = 'com.ksflow.ingester';
+// Try mode (KS_TRY=1) stops its own job and its own PocketBase only.
+const LABEL = launchdLabel();
 
 export const dynamic = 'force-dynamic';
 
@@ -36,7 +38,9 @@ export async function POST(): Promise<NextResponse> {
   // 2. Kill any orphaned PocketBase server (no-op if the daemon already did, or
   //    when the store is Firestore and none runs: reported as 'none running').
   try {
-    await pexec('pkill', ['-f', 'pocketbase serve']);
+    // Try mode: only the server on the try port (the live PocketBase runs `pocketbase serve` too).
+    const tryPort = tryPocketbasePort();
+    await pexec('pkill', ['-f', tryPort === null ? 'pocketbase serve' : `pocketbase serve --http=127.0.0.1:${tryPort}`]);
     result.pocketbase = 'stopped';
   } catch {
     result.pocketbase = 'none running';

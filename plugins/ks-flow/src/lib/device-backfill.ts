@@ -4,7 +4,9 @@
 // its daemon:
 //   1. claims meta/settings with a create() (refused when it exists): the
 //      shared blocks of this device's board-settings.json, masterDeviceId =
-//      this device, and a `backfill` marker (running → done);
+//      this device, a `backfill` marker (running → done), and schemaVersion
+//      (2 when the store holds no card, session or backup row, else 1:
+//      lib/versioning.ts initialSchemaVersion);
 //   2. tags every doc of the owned collections that has no `deviceId` with
 //      this device: merge ops, at most 500 per batch, through the outbox;
 //   3. copies meta/project's device facts into devices/{self} (merge), then
@@ -14,6 +16,7 @@
 // Pure over a DocDb, so the tests run it against the in-memory fake.
 import type { DeviceDoc, DocDb, OwnedCollection, SettingsDoc } from './db/types.js';
 import { OWNED_COLLECTIONS } from './db/types.js';
+import { initialSchemaVersion } from './versioning.js';
 import { DEVICES, LEGACY_PROJECT_PATH, SETTINGS_PATH } from './db/devicestore.js';
 import type { StoreOp } from './db/outbox.js';
 
@@ -124,11 +127,16 @@ export async function backfillDevices(db: DocDb, opts: BackfillOptions): Promise
   let startedAt = existing?.backfill?.startedAt ?? now().toISOString();
   if (!existing) {
     startedAt = now().toISOString();
+    // A store with old project rows starts on data format 1 (they still need
+    // `ks-flow migrate-projects`); an empty one on 2 (spec section 3).
+    const counts: Record<string, number> = {};
+    for (const coll of OWNED_COLLECTIONS) counts[coll] = res.tagged[coll] + res.alreadyTagged[coll];
     const settings: SettingsDoc = {
       ...opts.shared,
       masterDeviceId: self,
       sharedUpdatedAt: startedAt,
       backfill: { by: self, startedAt, state: 'running' },
+      schemaVersion: initialSchemaVersion(counts),
     };
     if (!(await db.create(SETTINGS_PATH, JSON.parse(JSON.stringify(settings)) as Record<string, unknown>))) {
       // Another run claimed it between the read and the create.

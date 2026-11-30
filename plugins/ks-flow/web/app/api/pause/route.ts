@@ -1,12 +1,13 @@
 // /api/pause — pause / resume the stop-nudge for a session (server-side DB write).
 //
-// POST { sessionId, unitId?, paused: boolean }
+// POST { sessionId, unitId?, projectId (when pausing), paused: boolean }
 //   paused=true  → write a `kind:'pause'` record (uid = `pause:<sessionId>`)
 //   paused=false → delete it
 // The daemon skips nudging paused sessions, and auto-deletes the pause record
 // when the session resumes (so the badge returns to Active on its own).
 import { NextResponse } from 'next/server';
-import { deleteReminder, getProjectId, upsertReminder } from '@/lib/serverdb';
+import { deleteReminder, upsertReminder } from '@/lib/serverdb';
+import { isProjectId } from '@/lib/projects';
 import type { ReminderDoc } from '@/lib/types';
 import { readOnlyResponse } from '@/lib/readonly';
 
@@ -18,7 +19,7 @@ export async function POST(req: Request): Promise<NextResponse> {
   // Read-only while this device is behind the store's data format (lib/readonly.ts).
   const readOnly = readOnlyResponse();
   if (readOnly) return readOnly;
-  let body: { sessionId?: string; unitId?: string; paused?: boolean };
+  let body: { sessionId?: string; unitId?: string; projectId?: string; paused?: boolean };
   try {
     body = await req.json();
   } catch {
@@ -29,9 +30,11 @@ export async function POST(req: Request): Promise<NextResponse> {
 
   try {
     if (body.paused) {
+      const projectId = (body.projectId ?? '').trim();
+      if (!isProjectId(projectId)) return NextResponse.json({ error: 'projectId is required (the card\'s project)' }, { status: 400 });
       const doc: ReminderDoc = {
         uid: pauseUid(sessionId),
-        projectId: getProjectId(),
+        projectId,
         kind: 'pause',
         sessionId,
         unitId: typeof body.unitId === 'string' ? body.unitId : undefined,

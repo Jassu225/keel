@@ -172,7 +172,7 @@ function checkout(
   on('process.run', (_$, e) => {
     const argv = e.argv.join(' ')
     const stdout = e.argv[0]?.endsWith('/scripts/project-context')
-      ? JSON.stringify({ listed: true, root: ROOT, sources: ['linear', 'slack', 'vercel'] })
+      ? JSON.stringify({ listed: true, id: 'karmasuite-abc123', root: ROOT, sources: ['linear', 'slack', 'vercel'] })
       : argv.startsWith('git rev-parse --show-toplevel')
       ? ROOT
       : argv.startsWith('git rev-parse --abbrev-ref HEAD')
@@ -195,7 +195,7 @@ function checkout(
   on('fs.read', (_$, e) => ({
     value: e.path === STATE
       ? 'ticket:\n  identifier: "KAR-13147"\n  url: "https://linear.app/x"\nphases:\n  - number: 9\n    name: "implementation-plan-creation"\n    status: "IN_PROGRESS"\n'
-      : e.path === '/home/u/.claude/ks-time/KAR-13147.jsonl'
+      : e.path === '/home/u/.claude/ks-time/karmasuite-abc123/KAR-13147.jsonl'
         ? timeLog()
         : '',
   }))

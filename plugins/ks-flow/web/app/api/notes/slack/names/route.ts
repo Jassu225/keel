@@ -8,11 +8,11 @@
 // misses hit Slack (needs `users:read` / `channels:read` etc.), and those are
 // written back. Note text in the DB is never rewritten — substitution is render-time.
 // Names are stored bare (no @/# sigil); the client adds the sigil per mention type.
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { NextResponse } from 'next/server';
 import { getSlackNames, putSlackNames } from '@/lib/serverdb';
 import { loadDataEnv } from '@/lib/envfile';
+import { defaultDataDir } from '@/lib/tryMode';
 
 export const dynamic = 'force-dynamic';
 
@@ -20,7 +20,7 @@ function dataDir(): string {
   return (
     process.env.KS_FLOW_DATA ||
     process.env.CLAUDE_PLUGIN_DATA ||
-    join(homedir(), '.claude', 'plugins', 'data', 'ks-flow-karmasuite')
+    defaultDataDir()
   );
 }
 

@@ -23,7 +23,7 @@ import { resolve } from 'node:path';
 import type { StoreOp } from './db/outbox.js';
 import type { SettingsDoc } from './db/types.js';
 import { sharedBlocks } from './device-backfill.js';
-import { SCHEMA_VERSION } from './versioning.js';
+import { initialSchemaVersion, PROJECT_ROW_COLLECTIONS, SCHEMA_VERSION } from './versioning.js';
 
 /** What PocketBase holds that the daemon cannot rebuild; each is a top-level Firestore collection. */
 export const COLLECTIONS = [
@@ -144,6 +144,8 @@ export interface SwitchDeps {
   readSource: () => Promise<Record<Collection, Row[]>>;
   /** The shared settings blocks this Mac holds (its PocketBase meta/settings, else board-settings.json). */
   sharedSettings: () => Promise<Partial<SettingsDoc>>;
+  /** This Mac's PocketBase meta/settings.schemaVersion, or null when it has none. */
+  sourceSchemaVersion: () => Promise<number | null>;
   target: Target;
   /** Run ks-setup with these arguments; its exit code. */
   runKsSetup: (bin: string, args: string[]) => number;
@@ -154,6 +156,28 @@ export interface SwitchDeps {
 }
 
 const msg = (e: unknown): string => (e as Error)?.message ?? String(e);
+
+/**
+ * The data format of this Mac's PocketBase: its meta/settings' schemaVersion,
+ * else what a new meta/settings would get from its rows (initialSchemaVersion:
+ * 1 when it holds backup rows, which are of a project, else 2).
+ */
+export function sourceSchema(stated: number | null, rows: Partial<Record<string, number>>): number {
+  return typeof stated === 'number' && Number.isFinite(stated) ? stated : initialSchemaVersion(rows);
+}
+
+/** The database's data format: its meta/settings' schemaVersion; one without it is from before projects (1). */
+function targetSchema(settings: SettingsDoc): number {
+  return typeof settings.schemaVersion === 'number' ? settings.schemaVersion : 1;
+}
+
+/** Why the two stores cannot be joined (their data formats differ), or null. */
+export function schemaMismatch(source: number, target: number, project: string): string | null {
+  if (source === target) return null;
+  return source < target
+    ? `This Mac's PocketBase is on data format ${source} and Firestore project ${project} on ${target}: run \`ks-flow migrate-projects\` on this Mac first (it moves this Mac's PocketBase data), then this again. Nothing written.`
+    : `Firestore project ${project} is on data format ${target} and this Mac's PocketBase on ${source}: run \`ks-flow migrate-projects\` on a Mac that uses Firestore project ${project} first, then this again. Nothing written.`;
+}
 
 /** Exit code: 0 moved, 1 refused, declined or failed, 2 usage. */
 export async function storeSwitch(args: SwitchArgs, d: SwitchDeps): Promise<number> {
@@ -227,6 +251,24 @@ export async function storeSwitch(args: SwitchArgs, d: SwitchDeps): Promise<numb
     say(preview.problem);
     return 1;
   }
+  // The two stores must be on the same data format (spec section 4): rows of the old shape must not land in a moved database, nor the other way round.
+  let stated: number | null;
+  try {
+    stated = await d.sourceSchemaVersion();
+  } catch (e) {
+    say(`PocketBase could not be read (${msg(e)}). Nothing written.`);
+    return 1;
+  }
+  const rowCounts = (sorted: Record<Collection, Sorted>): Record<string, number> =>
+    Object.fromEntries(PROJECT_ROW_COLLECTIONS.map((c) => [c, c in sorted ? sorted[c as Collection].add.length + sorted[c as Collection].there : 0]));
+  const fromSchema = sourceSchema(stated, rowCounts(preview.sorted));
+  if (settings) {
+    const why = schemaMismatch(fromSchema, targetSchema(settings), project);
+    if (why) {
+      say(why);
+      return 1;
+    }
+  }
   say(`This Mac's PocketBase against Firestore project ${project} (counted now; counted again when you answer):`);
   for (const coll of COLLECTIONS) {
     const s = preview.sorted[coll];
@@ -283,14 +325,24 @@ export async function storeSwitch(args: SwitchArgs, d: SwitchDeps): Promise<numb
     say('The database already has its settings: this Mac joins that board.');
   } else {
     try {
+      // The new database takes this Mac's data format (spec section 3: store-switch copies the source's).
       const doc: SettingsDoc = {
         ...sharedBlocks(await d.sharedSettings()),
         masterDeviceId: d.selfId,
         sharedUpdatedAt: d.now().toISOString(),
+        schemaVersion: sourceSchema(stated, rowCounts(fresh.sorted)),
       };
-      say((await d.target.createSettings(doc))
-        ? 'Created the database\'s settings from this Mac\'s: this Mac is the master device.'
-        : 'Another Mac created the database\'s settings just now: this Mac joins that board.');
+      if (await d.target.createSettings(doc)) {
+        say('Created the database\'s settings from this Mac\'s: this Mac is the master device.');
+      } else {
+        const theirs = await d.target.getSettings();
+        const why = theirs ? schemaMismatch(doc.schemaVersion as number, targetSchema(theirs), project) : null;
+        if (why) {
+          say(`Another Mac created the database's settings just now. ${why.replace(/ Nothing written\.$/, '')} The rows copied are harmless; this Mac is still on PocketBase.`);
+          return 1;
+        }
+        say('Another Mac created the database\'s settings just now: this Mac joins that board.');
+      }
     } catch (e) {
       say(`The database's settings could not be written (${msg(e)}). Nothing was switched; run the command again.`);
       return 1;

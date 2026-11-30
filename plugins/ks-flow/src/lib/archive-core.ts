@@ -277,40 +277,83 @@ export interface RemoteObject {
   srcMtimeMs?: number;
   srcWorktree?: string;
   srcTranscriptDir?: string;
+  /** The object's generation (a decimal string): what a precondition names. */
+  generation?: string;
+  /** Base64 checksums of the content as Cloud Storage keeps them (a composite object has no md5). */
+  crc32c?: string;
+  md5?: string;
+}
+
+/** A listed or fetched object's metadata as a RemoteObject. */
+function remoteObject(name: string, meta: Record<string, unknown> | undefined): RemoteObject {
+  const custom = (meta?.metadata ?? {}) as Record<string, string | undefined>;
+  const num = (v: string | undefined): number | undefined => {
+    const n = Number(v);
+    return v !== undefined && Number.isFinite(n) ? n : undefined;
+  };
+  const text = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : typeof v === 'number' ? String(v) : undefined);
+  return {
+    name,
+    size: Number(meta?.size ?? 0),
+    updated: (meta?.updated as string | undefined) ?? null,
+    srcSize: num(custom.srcSize),
+    srcMtimeMs: num(custom.srcMtimeMs),
+    srcWorktree: custom.srcWorktree,
+    srcTranscriptDir: custom.srcTranscriptDir,
+    generation: text(meta?.generation),
+    crc32c: text(meta?.crc32c),
+    md5: text(meta?.md5Hash),
+  };
 }
 
 /** List every object under `prefix`. Used by restore and by the status route to
  * answer "is there a cloud copy?" without trusting the backup index. */
 export async function listObjects(gcs: GcsConfig, prefix: string): Promise<RemoteObject[]> {
   const [files] = await makeStorage(gcs).bucket(gcs.bucket).getFiles({ prefix });
-  return files.map((f) => {
-    const custom = (f.metadata?.metadata ?? {}) as Record<string, string | undefined>;
-    const num = (v: string | undefined): number | undefined => {
-      const n = Number(v);
-      return v !== undefined && Number.isFinite(n) ? n : undefined;
-    };
-    return {
-      name: f.name,
-      size: Number(f.metadata?.size ?? 0),
-      updated: (f.metadata?.updated as string | undefined) ?? null,
-      srcSize: num(custom.srcSize),
-      srcMtimeMs: num(custom.srcMtimeMs),
-      srcWorktree: custom.srcWorktree,
-      srcTranscriptDir: custom.srcTranscriptDir,
-    };
-  });
+  return files.map((f) => remoteObject(f.name, f.metadata as Record<string, unknown> | undefined));
+}
+
+/** Preconditions on a copy or a delete (Cloud Storage answers 412 when one does not hold). */
+export interface ObjectPreconditions {
+  /** The destination's (copy) or the object's (delete) generation must be this; 0 = it must not exist. */
+  ifGenerationMatch?: number | string;
 }
 
 /** Server-side copy — no download/upload round trip, so a whole-bucket safety
- * copy costs no egress. */
-export async function copyObject(gcs: GcsConfig, src: string, dest: string): Promise<void> {
+ * copy costs no egress. `srcGeneration` copies that generation of the source
+ * (404 when it is no longer there); `ifGenerationMatch` is the destination's
+ * precondition (0: only while it does not exist). */
+export async function copyObject(
+  gcs: GcsConfig,
+  src: string,
+  dest: string,
+  opts: ObjectPreconditions & { srcGeneration?: number | string } = {},
+): Promise<void> {
   const bucket = makeStorage(gcs).bucket(gcs.bucket);
-  await bucket.file(src).copy(bucket.file(dest));
+  const from = opts.srcGeneration !== undefined && opts.srcGeneration !== '' ? bucket.file(src, { generation: opts.srcGeneration }) : bucket.file(src);
+  await from.copy(
+    bucket.file(dest),
+    opts.ifGenerationMatch !== undefined ? { preconditionOpts: { ifGenerationMatch: opts.ifGenerationMatch } } : {},
+  );
 }
 
-/** Delete one object. Used only after a verified copy exists. */
-export async function deleteObject(gcs: GcsConfig, object: string): Promise<void> {
-  await makeStorage(gcs).bucket(gcs.bucket).file(object).delete();
+/** One object's metadata (size, generation, checksums, updated), or null when it does not exist (any other failure throws). */
+export async function statObject(gcs: GcsConfig, object: string): Promise<RemoteObject | null> {
+  try {
+    const [meta] = await makeStorage(gcs).bucket(gcs.bucket).file(object).getMetadata();
+    return remoteObject(object, meta as Record<string, unknown> | undefined);
+  } catch (e) {
+    if ((e as { code?: unknown }).code === 404) return null;
+    throw e;
+  }
+}
+
+/** Delete one object (at `ifGenerationMatch` only, when given: else 412). Used only after a verified copy exists. */
+export async function deleteObject(gcs: GcsConfig, object: string, opts: ObjectPreconditions = {}): Promise<void> {
+  await makeStorage(gcs)
+    .bucket(gcs.bucket)
+    .file(object)
+    .delete(opts.ifGenerationMatch !== undefined ? { ifGenerationMatch: opts.ifGenerationMatch } : {});
 }
 
 /** Download one object to a local path. */

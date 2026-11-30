@@ -7,7 +7,7 @@
 // many writes wait in the offline outbox.
 //   node dist/store-check.js [--json]
 import { join } from 'node:path';
-import { dataDir, loadConfig, readProjectConf } from './lib/config.js';
+import { dataDir, loadConfig } from './lib/config.js';
 import { createProvider } from './lib/db/index.js';
 import { outboxCount } from './lib/db/outbox.js';
 import { deviceIdentity } from './lib/device.js';
@@ -16,7 +16,6 @@ const TIMEOUT_MS = 8_000;
 
 async function main(): Promise<void> {
   const cfg = loadConfig();
-  const conf = readProjectConf();
   const where =
     cfg.dbProvider === 'firestore'
       ? `${cfg.firestoreMode === 'cloud' ? cfg.gcpProjectId : 'emulator'}`
@@ -28,7 +27,7 @@ async function main(): Promise<void> {
   let name: string | null = null;
   let deviceCount: number | null = null;
   const self = deviceIdentity(dataDir());
-  if (conf) {
+  {
     try {
       const devices = createProvider(cfg).devices();
       const read = devices.getSettings();
@@ -55,8 +54,6 @@ async function main(): Promise<void> {
     } catch (e) {
       error = (e as Error).message;
     }
-  } else {
-    error = 'no project.conf';
   }
   const pending = cfg.dbProvider === 'firestore' ? outboxCount(join(dataDir(), 'outbox')) : 0;
   const failed = cfg.dbProvider === 'firestore' ? outboxCount(join(dataDir(), 'outbox', 'failed')) : 0;

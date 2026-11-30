@@ -14,7 +14,8 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { dataDir, loadConfig, readProjectConf, type Config } from './lib/config.js';
+import { dataDir, loadConfig, type Config } from './lib/config.js';
+import { ANY_PROJECT, firstTrackedRoot } from './lib/projects.js';
 import { deviceIdentity } from './lib/device.js';
 import { sharedBlocks } from './lib/device-backfill.js';
 import { createFirestoreProvider, directFirestoreStore } from './lib/db/providers/firestore.js';
@@ -22,6 +23,7 @@ import { createPocketbaseProvider, withTimeout } from './lib/db/providers/pocket
 import { expandHome } from './lib/ksconfig.js';
 import { ksPluginRoot, liveRoot, rootContext } from './lib/ksroot.js';
 import { keyPath, storeInEnv, storeSwitch, type Collection, type Row, type SwitchDeps } from './lib/store-switch.js';
+import { tryMode } from './lib/trymode.js';
 
 // The children get the environment this process started with: loading the data
 // folder's .env below would hand them the old store lines, which ks-setup is
@@ -43,7 +45,7 @@ function backfillCommand(): string {
 
 /** ks's scripts/ks-setup, found as `ks-flow update` finds it; or null. */
 function findKsSetup(): string | null {
-  const projectPath = readProjectConf()?.projectPath;
+  const projectPath = firstTrackedRoot(dataDir());
   const ctx = rootContext();
   const ks =
     liveRoot('ks', {
@@ -66,7 +68,7 @@ function ask(question: string): Promise<string> {
   });
 }
 
-function pocketbaseSource(cfg: Config, projectId: string): Pick<SwitchDeps, 'pocketbaseProblem' | 'readSource' | 'sharedSettings'> {
+function pocketbaseSource(cfg: Config, projectId: string): Pick<SwitchDeps, 'pocketbaseProblem' | 'readSource' | 'sharedSettings' | 'sourceSchemaVersion'> {
   const prov = createPocketbaseProvider(cfg);
   const pb = withTimeout(new PocketBase(cfg.pocketbaseUrl), 30_000);
   pb.autoCancellation(false);
@@ -79,7 +81,6 @@ function pocketbaseSource(cfg: Config, projectId: string): Pick<SwitchDeps, 'poc
     });
   return {
     async pocketbaseProblem() {
-      if (!projectId) return 'ks-flow has not been started on this Mac yet';
       try {
         await pb.health.check();
         return null;
@@ -92,7 +93,8 @@ function pocketbaseSource(cfg: Config, projectId: string): Pick<SwitchDeps, 'poc
         .map((r) => ({ uid: String(r.uid ?? ''), name: String(r.name ?? '') }))
         .filter((s) => s.uid && s.name);
       // Every page: getMasterEvents' one page is capped by PocketBase.
-      const events = (await pb.collection('master_events').getFullList({ filter: pb.filter('projectKey={:k}', { k: projectId }) })).map(
+      // Every row, whatever its projectKey (one Mac's own store: all of it moves).
+      const events = (await pb.collection('master_events').getFullList(projectId ? { filter: pb.filter('projectKey={:k}', { k: projectId }) } : {})).map(
         (r) => r.data as object,
       );
       return {
@@ -105,6 +107,10 @@ function pocketbaseSource(cfg: Config, projectId: string): Pick<SwitchDeps, 'poc
         backupUnits: rows('backupUnits', await prov.backups().getBackupUnits(projectId)),
         slack_names: rows('slack_names', slack),
       };
+    },
+    async sourceSchemaVersion() {
+      const v = (await prov.devices().getSettings())?.schemaVersion;
+      return typeof v === 'number' ? v : null;
     },
     async sharedSettings() {
       // The daemon made this Mac's PocketBase meta/settings from board-settings.json; that file is the fallback.
@@ -120,8 +126,11 @@ function pocketbaseSource(cfg: Config, projectId: string): Pick<SwitchDeps, 'poc
 }
 
 async function main(): Promise<number> {
+  if (tryMode()) {
+    console.error('[ks-flow store-switch] try mode (KS_TRY=1) is PocketBase only: it never moves onto the shared Firestore. Run this in your normal ks-flow, without ks-flow-try.');
+    return 1;
+  }
   const base = loadConfig();
-  const conf = readProjectConf();
   const project = arg('--project');
   // Absolute (or ~/…) from here on: the daemon and the board read the key from their own folders, not this terminal's.
   const typed = arg('--credentials');
@@ -159,7 +168,7 @@ async function main(): Promise<number> {
       }
     },
     ksSetup: findKsSetup(),
-    ...pocketbaseSource(base, conf?.projectId ?? ''),
+    ...pocketbaseSource(base, ANY_PROJECT),
     target: {
       async list(coll) {
         return (await firestore().docDb!().list(coll)).map((r) => ({ id: r.id, data: r.data }));

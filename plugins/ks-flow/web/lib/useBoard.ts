@@ -1,7 +1,7 @@
 'use client';
 // useBoard — the board's store subscription (one instance, in
 // lib/boardData.tsx's provider; pages read it with useBoardData()). It subscribes to the
-// devices, the shared settings, work-units, and in-project sessions in real time and keeps the board
+// devices, the shared settings, the projects, work-units, and in-project sessions in real time and keeps the board
 // components provider-agnostic: they never import a backend. Which backend it
 // talks to is decided by cfg.dbProvider (resolved identically on the daemon):
 //   - pocketbase (default): REST initial load + SSE realtime, local server.
@@ -11,18 +11,25 @@
 // worktrees, Inbox, last Linear read), `settings` is meta/settings (null until
 // the store is set up for devices: scripts/one-off/backfill-devices.ts), and
 // `self` is this device's id. The retired meta/project is not read.
+//
+// Several projects: every project's rows arrive (nothing is filtered by project
+// here, on either backend) and the board filters them by the selected project
+// (lib/projects.ts, lib/selectedProject.tsx).
 import { useEffect, useRef, useState } from 'react';
 import { openLive, type LiveStatus } from './liveStore';
 import { getPb } from './pocketbase';
-import type { BoardConfig, DeviceDoc, ReminderDoc, SessionDoc, SettingsDoc, WorkUnitDoc } from './types';
+import type { BoardConfig, DeviceDoc, ProjectDoc, ReminderDoc, SessionDoc, SettingsDoc, WorkUnitDoc } from './types';
 
 export interface BoardData {
   /** Every known device (any number), forgotten ones included. */
   devices: DeviceDoc[];
   /** meta/settings: the shared settings and masterDeviceId; null before the device backfill. */
   settings: SettingsDoc | null;
+  /** Every project's shared row (`projects/{id}`: name, colour), whichever Mac follows it. */
+  projects: ProjectDoc[];
   /** This device's id. */
   self: string;
+  /** Every project's cards (filter by the selected project: lib/projects.ts). */
   workUnits: WorkUnitDoc[];
   sessions: SessionDoc[];
   reminders: ReminderDoc[];
@@ -39,6 +46,7 @@ export interface BoardData {
 export function useBoard(cfg: BoardConfig): BoardData {
   const [devices, setDevices] = useState<DeviceDoc[]>([]);
   const [settings, setSettings] = useState<SettingsDoc | null>(null);
+  const [projects, setProjects] = useState<ProjectDoc[]>([]);
   const [workUnits, setWorkUnits] = useState<WorkUnitDoc[]>([]);
   const [sessions, setSessions] = useState<SessionDoc[]>([]);
   const [reminders, setReminders] = useState<ReminderDoc[]>([]);
@@ -49,9 +57,7 @@ export function useBoard(cfg: BoardConfig): BoardData {
   const reloadRef = useRef<() => Promise<void>>(async () => {});
 
   useEffect(() => {
-    // No project configured yet: nothing to subscribe to (the pages say so).
-    if (!cfg.projectId) return;
-    const setters = { setDevices, setSettings, setWorkUnits, setSessions, setReminders, setConnected, setStoreStatus };
+    const setters = { setDevices, setSettings, setProjects, setWorkUnits, setSessions, setReminders, setConnected, setStoreStatus };
     const register = (fn: () => Promise<void>): void => {
       reloadRef.current = fn;
     };
@@ -64,6 +70,7 @@ export function useBoard(cfg: BoardConfig): BoardData {
   return {
     devices,
     settings,
+    projects,
     self: cfg.deviceId,
     workUnits,
     sessions,
@@ -77,6 +84,7 @@ export function useBoard(cfg: BoardConfig): BoardData {
 interface Setters {
   setDevices: (d: DeviceDoc[]) => void;
   setSettings: (s: SettingsDoc | null) => void;
+  setProjects: (p: ProjectDoc[]) => void;
   setWorkUnits: (u: WorkUnitDoc[]) => void;
   setSessions: (s: SessionDoc[]) => void;
   setReminders: (r: ReminderDoc[]) => void;
@@ -91,12 +99,11 @@ type RegisterReload = (fn: () => Promise<void>) => void;
  * flicker-free compared with merging per-record deltas. */
 function subscribePocketbase(cfg: BoardConfig, s: Setters, register: RegisterReload): () => void {
   const pb = getPb(cfg);
-  const pid = cfg.projectId;
   let cancelled = false;
 
   const reload = async (): Promise<void> => {
     try {
-      const [devs, meta, wus, sess, rems] = await Promise.all([
+      const [devs, meta, projs, wus, sess, rems] = await Promise.all([
         pb
           .collection('devices')
           .getFullList()
@@ -108,16 +115,26 @@ function subscribePocketbase(cfg: BoardConfig, s: Setters, register: RegisterRel
           .then((r) => r.data as SettingsDoc)
           .catch(() => null),
         pb
+          .collection('projects')
+          .getFullList()
+          // The legacy meta/project row shares the table: it has no name or colour.
+          .then((rs) =>
+            rs
+              .map((r) => ({ ...(r.data as ProjectDoc), uid: String(r.key) }))
+              .filter((p) => typeof p.name === 'string' && typeof p.colour === 'string'),
+          )
+          .catch(() => [] as ProjectDoc[]),
+        pb
           .collection('work_units')
-          .getFullList({ filter: pb.filter('projectKey={:k}', { k: pid }) })
+          .getFullList()
           .then((rs) => rs.map((r) => r.data as WorkUnitDoc)),
         pb
           .collection('sessions')
-          .getFullList({ filter: pb.filter('projectKey={:k} && inProject=true', { k: pid }) })
+          .getFullList({ filter: 'inProject=true' })
           .then((rs) => rs.map((r) => r.data as SessionDoc)),
         pb
           .collection('reminders')
-          .getFullList({ filter: pb.filter('projectKey={:k}', { k: pid }) })
+          .getFullList()
           .then((rs) => rs.map((r) => r.data as ReminderDoc))
           .catch(() => [] as ReminderDoc[]),
       ]);
@@ -125,6 +142,7 @@ function subscribePocketbase(cfg: BoardConfig, s: Setters, register: RegisterRel
       s.setConnected(true);
       s.setDevices(devs);
       s.setSettings(meta);
+      s.setProjects(projs);
       s.setWorkUnits(wus);
       s.setSessions(sess);
       s.setReminders(rems);
@@ -136,17 +154,11 @@ function subscribePocketbase(cfg: BoardConfig, s: Setters, register: RegisterRel
   register(reload);
   void reload();
 
-  // devices / meta are not per project (PocketBase holds this device alone).
-  const cols: Array<[string, string | undefined]> = [
-    ['devices', undefined],
-    ['meta', undefined],
-    ['work_units', pb.filter('projectKey={:k}', { k: pid })],
-    ['sessions', pb.filter('projectKey={:k}', { k: pid })],
-    ['reminders', pb.filter('projectKey={:k}', { k: pid })],
-  ];
-  for (const [col, filter] of cols) {
+  // Every project's rows: the board filters on the client, as it does on Firestore.
+  const cols = ['devices', 'meta', 'projects', 'work_units', 'sessions', 'reminders'];
+  for (const col of cols) {
     pb.collection(col)
-      .subscribe('*', () => void reload(), filter ? { filter } : {})
+      .subscribe('*', () => void reload())
       .catch(() => {
         // realtime unavailable (or the collection predates the migration) — the initial load still rendered
       });
@@ -154,7 +166,7 @@ function subscribePocketbase(cfg: BoardConfig, s: Setters, register: RegisterRel
 
   return () => {
     cancelled = true;
-    for (const [col] of cols) pb.collection(col).unsubscribe().catch(() => {});
+    for (const col of cols) pb.collection(col).unsubscribe().catch(() => {});
   };
 }
 
@@ -165,6 +177,7 @@ function subscribeFirestore(cfg: BoardConfig, s: Setters, register: RegisterRelo
     onSnap: (key, docs) => {
       if (key === 'devices') s.setDevices(docs as DeviceDoc[]);
       else if (key === 'settings') s.setSettings((docs[0] as SettingsDoc | undefined) ?? null);
+      else if (key === 'projects') s.setProjects(docs as ProjectDoc[]);
       else if (key === 'workUnits') s.setWorkUnits(docs as WorkUnitDoc[]);
       else if (key === 'sessions') s.setSessions(docs as SessionDoc[]);
       else if (key === 'reminders') s.setReminders(docs as ReminderDoc[]);

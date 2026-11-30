@@ -2,27 +2,31 @@
 /**
  * ks-time — active time spent on a ks workflow unit (ticket or project).
  *
- * Reads the log time-log.sh writes (~/.claude/ks-time/<identifier>.jsonl) and
- * prints engaged and agent time, by phase and by day. See lib/time-tracking.ts
- * for what counts.
+ * Reads the log time-log.sh writes (~/.claude/ks-time/<project id>/<identifier>.jsonl;
+ * a log from before projects sits at ~/.claude/ks-time/<identifier>.jsonl until
+ * the hook moves it) and prints engaged and agent time, by phase and by day.
+ * See lib/time-tracking.ts for what counts, lib/time-log-files.ts for where the
+ * files are.
  *
  *   ks-time                 the unit this checkout belongs to
- *   ks-time KAR-123         a unit by identifier
- *   ks-time --all           every logged unit, most recent first
+ *   ks-time KAR-123         a unit by identifier: in this folder's project, else
+ *                           the only project that has a log for it (several: it says so)
+ *   ks-time --all           every logged unit of every project, most recent first
  *   ks-time --idle 15       a different idle cut-off, in minutes
  *   ks-time --write         also write the figures into this checkout's
  *                           state.yaml (phases[].engaged_minutes, time_spent);
  *                           the time-log.sh hook runs this on Stop and SessionEnd
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Command } from 'commander';
 import chalk from 'chalk';
 
+import { resolveProject } from './lib/project.js';
 import { phaseSpans, withTimeSpent } from './lib/state-time.js';
+import { findLog, listLogs, timeLogDir, type LogEntry } from './lib/time-log-files.js';
 import { DEFAULT_IDLE_MS, formatDuration, parseLog, summarize, withPhaseSpans } from './lib/time-tracking.js';
 import type { TimeSummary } from './lib/time-tracking.js';
 
@@ -33,7 +37,7 @@ process.stdout.on('error', (e: NodeJS.ErrnoException) => {
   if (e.code === 'EPIPE') process.exit(0);
   throw e;
 });
-const LOG_DIR = process.env.KS_TIME_DIR || join(homedir(), '.claude', 'ks-time');
+const LOG_DIR = timeLogDir();
 
 const PHASE_LABELS: Record<string, string> = {
   '1': 'Context',
@@ -49,9 +53,18 @@ const PHASE_LABELS: Record<string, string> = {
   '-': 'No phase',
 };
 
-/** The rule time-log.sh and ks-flow's safeId() apply to a file name. */
-function safeId(identifier: string): string {
-  return identifier.replace(/[^A-Za-z0-9._-]/g, '_');
+/** The id of the project this folder is in, or null (not in one, or the list cannot be read). */
+function currentProjectId(): string | null {
+  try {
+    return resolveProject(process.cwd())?.project.id ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** How a log is named on screen: the unit, and its project when it has one. */
+function labelOf(e: LogEntry): string {
+  return e.projectId ? `${e.unit} (${e.projectId})` : e.unit;
 }
 
 /** The unit this checkout belongs to, as time-log.sh names it, and its state.yaml. */
@@ -63,11 +76,11 @@ function currentUnit(): { id: string; stateFile: string } | null {
 }
 
 /**
+ * `file`: the log (lib/time-log-files.ts findLog).
  * `now`: count a session still going up to it (the screen); left out, only what the events close (the file).
  * `stateFile`: the unit's state.yaml, whose phase runs say which phase each event fell in.
  */
-function load(identifier: string, idleMs: number, now?: number, stateFile?: string): TimeSummary | null {
-  const file = join(LOG_DIR, `${safeId(identifier)}.jsonl`);
+function load(file: string, idleMs: number, now?: number, stateFile?: string): TimeSummary | null {
   if (!existsSync(file)) return null;
   const spans = stateFile && existsSync(stateFile) ? phaseSpans(readFileSync(stateFile, 'utf8')) : [];
   return summarize(withPhaseSpans(parseLog(readFileSync(file, 'utf8')), spans), idleMs, now);
@@ -131,24 +144,22 @@ const program = new Command()
     const idleMs = idleMinutes * 60_000;
 
     if (opts.all) {
-      const units = (existsSync(LOG_DIR) ? readdirSync(LOG_DIR) : [])
-        .filter(f => f.endsWith('.jsonl'))
-        .map(f => {
-          const id = f.slice(0, -'.jsonl'.length);
-          return { id, summary: load(id, idleMs, Date.now()) };
-        })
-        .filter((u): u is { id: string; summary: TimeSummary } => u.summary !== null)
+      const units = listLogs(LOG_DIR)
+        .map(entry => ({ entry, summary: load(entry.file, idleMs, Date.now()) }))
+        .filter((u): u is { entry: LogEntry; summary: TimeSummary } => u.summary !== null)
         .sort((a, b) => (b.summary.lastAt ?? 0) - (a.summary.lastAt ?? 0));
       if (opts.json) {
-        console.log(JSON.stringify(Object.fromEntries(units.map(u => [u.id, u.summary])), null, 2));
+        // Keyed by `<project id>/<unit>`; a log from before projects by its unit alone.
+        console.log(JSON.stringify(Object.fromEntries(units.map(u => [u.entry.projectId ? `${u.entry.projectId}/${u.entry.unit}` : u.entry.unit, u.summary])), null, 2));
         return;
       }
       if (units.length === 0) {
         console.log(`No time logged yet (${LOG_DIR}).`);
         return;
       }
-      for (const { id, summary } of units) {
-        console.log(`${id.padEnd(28)}${formatDuration(summary.engagedMs).padEnd(10)}${chalk.dim(`agent ${formatDuration(summary.agentMs).padEnd(9)} last ${when(summary.lastAt)}`)}`);
+      const width = Math.max(28, ...units.map(u => labelOf(u.entry).length + 2));
+      for (const { entry, summary } of units) {
+        console.log(`${labelOf(entry).padEnd(width)}${formatDuration(summary.engagedMs).padEnd(10)}${chalk.dim(`agent ${formatDuration(summary.agentMs).padEnd(9)} last ${when(summary.lastAt)}`)}`);
       }
       return;
     }
@@ -161,7 +172,9 @@ const program = new Command()
         process.exit(1);
       }
       // What the events close, not up to now: the file records finished time.
-      const summary = load(unit.id, idleMs, undefined, unit.stateFile);
+      const found = findLog(LOG_DIR, unit.id, currentProjectId());
+      if (found.kind !== 'found') return;
+      const summary = load(found.entry.file, idleMs, undefined, unit.stateFile);
       if (summary) writeState(unit.stateFile, summary);
       return;
     }
@@ -172,11 +185,16 @@ const program = new Command()
       console.error(chalk.red('Not in a ks workflow checkout; name the unit: ks-time KAR-123'));
       process.exit(1);
     }
+    const found = findLog(LOG_DIR, id, currentProjectId());
+    if (found.kind === 'ambiguous') {
+      console.error(chalk.yellow(`${id} has a log in more than one project: ${found.entries.map(e => e.projectId ?? 'from before projects').join(', ')}. Run ks-time in that project's folder.`));
+      process.exit(1);
+    }
     // Counted up to now: a session still going shows its running turn.
     // Phases from this checkout's state.yaml when it is the unit asked for; else as logged.
-    const summary = load(id, idleMs, Date.now(), here?.id === id ? here.stateFile : undefined);
+    const summary = found.kind === 'found' ? load(found.entry.file, idleMs, Date.now(), here?.id === id ? here.stateFile : undefined) : null;
     if (!summary) {
-      console.error(chalk.yellow(`No time logged for ${id} yet (${join(LOG_DIR, `${safeId(id)}.jsonl`)}).`));
+      console.error(chalk.yellow(`No time logged for ${id} yet (${LOG_DIR}).`));
       process.exit(1);
     }
     if (opts.json) console.log(JSON.stringify({ identifier: id, ...summary }, null, 2));

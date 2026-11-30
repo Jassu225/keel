@@ -2,17 +2,20 @@
 // (providers/firestore.ts) and the in-memory fake (docdb.ts) share this code.
 //
 // Paths (flat, at the database root, like every ks-flow collection):
-//   devices/{deviceId}       ← one per device; merge writes only
+//   devices/{deviceId}       ← one per device; merge writes only (deep; `replace` for whole fields)
 //   meta/settings            ← the shared settings + masterDeviceId
 //   masterRequests/{uid}     ← asks for the master device's daemon
-//   workUnits/{unitId}       ← the cards (owner = `deviceId`)
+//   workUnits/{uid}          ← the cards, uid = <projectId>~<unit> (owner = `deviceId`)
+//   projects/{projectId}     ← one per project (name, colour, remotes); created once, never replaced here
 //   meta/project             ← retired; read and deleted by the backfill
+import type { StoreOp } from './outbox.js';
 import type {
   DeviceCommandDoc,
   DeviceDoc,
   DeviceStore,
   DocDb,
   MasterRequestDoc,
+  LegacyProjectDoc,
   ProjectDoc,
   SettingsDoc,
   Unsubscribe,
@@ -25,6 +28,7 @@ export const LEGACY_PROJECT_PATH = 'meta/project';
 export const MASTER_REQUESTS = 'masterRequests';
 export const WORK_UNITS = 'workUnits';
 export const DEVICE_COMMANDS = 'deviceCommands';
+export const PROJECTS = 'projects';
 
 /** Firestore refuses `undefined` fields; a JSON round-trip drops them. */
 function plain<T extends object>(doc: T): Record<string, unknown> {
@@ -40,8 +44,10 @@ export function docDeviceStore(db: DocDb): DeviceStore {
       const d = await db.get(`${DEVICES}/${deviceId}`);
       return d ? ({ ...(d as unknown as DeviceDoc), deviceId }) : null;
     },
-    async mergeDevice(deviceId, patch) {
-      await db.write([{ op: 'merge', path: `${DEVICES}/${deviceId}`, data: plain({ ...patch, deviceId }) }]);
+    async mergeDevice(deviceId, patch, opts) {
+      const op: StoreOp = { op: 'merge', path: `${DEVICES}/${deviceId}`, data: plain({ ...patch, deviceId }) };
+      if (opts?.replace?.length) op.replace = [...opts.replace];
+      await db.write([op]);
     },
     async getSettings() {
       return (await db.get(SETTINGS_PATH)) as SettingsDoc | null;
@@ -63,14 +69,20 @@ export function docDeviceStore(db: DocDb): DeviceStore {
     async deleteMasterRequest(uid) {
       await db.write([{ op: 'delete', path: `${MASTER_REQUESTS}/${uid}` }]);
     },
-    async getWorkUnit(unitId) {
-      return (await db.get(`${WORK_UNITS}/${unitId}`)) as WorkUnitDoc | null;
+    async getWorkUnit(uid) {
+      return (await db.get(`${WORK_UNITS}/${uid}`)) as WorkUnitDoc | null;
     },
-    async setWorkUnitOwner(unitId, deviceId) {
-      await db.write([{ op: 'merge', path: `${WORK_UNITS}/${unitId}`, data: { deviceId } }]);
+    async setWorkUnitOwner(uid, deviceId) {
+      await db.write([{ op: 'merge', path: `${WORK_UNITS}/${uid}`, data: { deviceId } }]);
+    },
+    async getProjects() {
+      return (await db.list(PROJECTS)).map((d) => ({ ...(d.data as unknown as ProjectDoc), uid: d.id }));
+    },
+    async createProjectIfAbsent(doc) {
+      return db.create(`${PROJECTS}/${doc.uid}`, plain(doc));
     },
     async getLegacyProject() {
-      return (await db.get(LEGACY_PROJECT_PATH)) as ProjectDoc | null;
+      return (await db.get(LEGACY_PROJECT_PATH)) as LegacyProjectDoc | null;
     },
     async deleteLegacyProject() {
       await db.write([{ op: 'delete', path: LEGACY_PROJECT_PATH }]);
@@ -132,7 +144,7 @@ export function docDeviceStore(db: DocDb): DeviceStore {
           },
           watchForeignCards(
             self: string,
-            onChange: (cards: Array<{ unitId: string; deviceId: string }>) => void,
+            onChange: (cards: Array<{ uid: string; deviceId: string }>) => void,
             onError?: (e: Error) => void,
           ): Unsubscribe {
             return db.watch!(
@@ -142,7 +154,7 @@ export function docDeviceStore(db: DocDb): DeviceStore {
                 onChange(
                   docs
                     .filter((d) => typeof d.data.deviceId === 'string' && d.data.deviceId)
-                    .map((d) => ({ unitId: d.id, deviceId: d.data.deviceId as string })),
+                    .map((d) => ({ uid: d.id, deviceId: d.data.deviceId as string })),
                 ),
               onError,
               { where: [{ field: 'deviceId', op: '!=', value: self }] },

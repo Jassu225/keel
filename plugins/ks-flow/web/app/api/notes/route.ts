@@ -9,7 +9,7 @@
 // then re-nagged once a day until `cleared` (same path as kind:'custom').
 import { randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
-import { deleteReminder, getProjectId, listReminders, upsertReminder } from '@/lib/serverdb';
+import { deleteReminder, listReminders, upsertReminder } from '@/lib/serverdb';
 import type { ReminderDoc } from '@/lib/types';
 import { readOnlyResponse } from '@/lib/readonly';
 
@@ -104,7 +104,7 @@ export async function POST(req: Request): Promise<NextResponse> {
   }
   const doc: ReminderDoc = {
     uid: randomUUID(),
-    projectId: getProjectId(),
+    projectId: '', // a note is about the person, not a project
     kind: 'note',
     section,
     workType,

@@ -4,7 +4,7 @@
 # marks Claude starting, finishing or waiting, so `ks-time` can work out the
 # active time spent on each ticket.
 #
-#   ~/.claude/ks-time/<identifier>.jsonl
+#   ~/.claude/ks-time/<project id>/<identifier>.jsonl
 #   {"ts":1791460300518,"event":"Stop","session":"…","phase":"9"}
 #   {"ts":…,"event":"PostToolUse","session":"…","tool":"Bash","phase":"9"}
 #
@@ -15,9 +15,16 @@
 #
 # The identifier is the one ks-flow keys its backups on (the unit's
 # identifier, else its workflow folder name), so its sweep can upload the log
-# beside the unit's transcripts. A session outside any ks workflow is not logged,
+# beside the unit's transcripts; the folder is the project's registry id
+# (lib/project.sh). A log from before projects, ~/.claude/ks-time/<identifier>.jsonl,
+# is moved into the project's folder (mv keeps its mtime, which ks-flow's backup
+# index compares) before the first event is written for that unit, when the new
+# file does not exist yet; it is never moved over one. A session outside any ks
+# workflow is not logged,
 # and neither is one in a folder that is not a project on this Mac's list
-# (`ks-project add`; lib/project.sh).
+# (`ks-project add`; lib/project.sh). The per-session cache (.sessions/<session>:
+# unit, state.yaml, project id) is dropped and the unit looked up again when its
+# project id is not on the list any more; `ks-project reid` also rewrites it.
 #
 # On Stop and SessionEnd it also runs `ks-time --write` in the background,
 # which keeps the unit's state.yaml figures current.
@@ -39,18 +46,21 @@ cwd=$(jq -r '.cwd // empty' <<<"$input" 2>/dev/null)
 
 # Which unit the session is working on. Looking it up greps the checkout's
 # workflow/ tree, too slow for every tool call, so it runs when a session starts
-# or a prompt is sent and is cached per session (identifier, state.yaml) in between.
+# or a prompt is sent and is cached per session (identifier, state.yaml,
+# project id) in between.
 lookup() {
-    local unit_line state_file id
+    local unit_line state_file id root pid
     # Sourced here, not at the top: every other event only reads the cache.
     . "$scripts/lib/ks-config.sh" 2>/dev/null && . "$scripts/lib/project.sh" 2>/dev/null || return 1
-    ksp_project_root "${cwd:-$PWD}" >/dev/null || return 1
+    root=$(ksp_project_root "${cwd:-$PWD}") || return 1
+    pid=$(_ksp_entry "$root" "$(ksp_registry)" | cut -f2)
+    [ -n "$pid" ] || return 1
     unit_line=$(cd "${cwd:-.}" 2>/dev/null && "$scripts/workflow-unit" 2>/dev/null) || return 1
     state_file=$(cut -f1 <<<"$unit_line")
     id=$(cut -f3 <<<"$unit_line")
     # A unit without an identifier (a project) goes by its workflow folder, as in ks-flow.
     [ "$id" = "-" ] && id=$(basename "$(dirname "$state_file")")
-    printf '%s\t%s\n' "$id" "$state_file"
+    printf '%s\t%s\t%s\n' "$id" "$state_file" "$pid"
 }
 
 case "$event" in
@@ -64,8 +74,30 @@ case "$event" in
 esac
 
 [ -f "$cache/$session" ] || exit 0
-IFS=$'\t' read -r id state_file <"$cache/$session"
+IFS=$'\t' read -r id state_file pid <"$cache/$session"
 [ -n "$id" ] || exit 0
+# A cache line a session wrote before projects has no project id: look it up once.
+if [ -z "$pid" ]; then
+    . "$scripts/lib/ks-config.sh" 2>/dev/null && . "$scripts/lib/project.sh" 2>/dev/null || exit 0
+    pid=$(ksp_project_id "${cwd:-$PWD}") || exit 0
+    printf '%s\t%s\t%s\n' "$id" "$state_file" "$pid" >"$cache/$session"
+fi
+# A cached project id the list no longer has (`ks-project reid` renamed it, or
+# the project was removed): look the unit up again, as at a prompt, instead of
+# writing a folder for the old id. A list that cannot be read changes nothing.
+reg="${KS_CONFIG_DIR:-$HOME/.config/ks}/projects.json"
+jq -e --arg id "$pid" '(.projects[$id] | type) == "object"' "$reg" >/dev/null 2>&1
+if [ $? -eq 1 ]; then
+    if found=$(lookup); then
+        printf '%s\n' "$found" >"$cache/$session"
+        IFS=$'\t' read -r id state_file pid <"$cache/$session"
+        [ -n "$id" ] || exit 0
+    else
+        rm -f "$cache/$session"
+        exit 0
+    fi
+fi
+[[ "$pid" =~ ^[a-z0-9][a-z0-9-]*$ ]] || exit 0
 # The phase being worked, read on every event: a phase can start mid-turn
 # (/ks:project-manager moving on to Implement), and a phase cached at the prompt
 # logged that whole run under the one before. The first IN_PROGRESS or
@@ -77,7 +109,14 @@ phase=$(awk '
     p && /^ +status:/ && /IN_PROGRESS|REVISITING/ { print n; exit }
 ' "$state_file" 2>/dev/null)
 # Object-name safe, the rule ks-flow's safeId() applies.
-file="$dir/$(sed 's/[^A-Za-z0-9._-]/_/g' <<<"$id").jsonl"
+unit_safe=$(sed 's/[^A-Za-z0-9._-]/_/g' <<<"$id")
+mkdir -p "$dir/$pid" 2>/dev/null || exit 0
+file="$dir/$pid/$unit_safe.jsonl"
+old="$dir/$unit_safe.jsonl"
+# A log from before projects: into place, once, and never over a log already there.
+if [ ! -e "$file" ] && [ -f "$old" ]; then
+    mv -n "$old" "$file" 2>/dev/null
+fi
 
 # One compact line; jq stamps the time (ms) as the line is written.
 jq -c --arg phase "$phase" '{

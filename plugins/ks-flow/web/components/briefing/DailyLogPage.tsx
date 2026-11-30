@@ -84,7 +84,7 @@ function Card({ title, sub, children }: { title: string; sub?: string; children:
 }
 
 export function DailyLogPage() {
-  const { config, briefing, now } = useShared();
+  const { briefing, now } = useShared();
   const today = localDate(now);
   // ?date=YYYY-MM-DD opens that day (the Activity Log's log-in / log-off rows link here).
   const asked = useSearchParams()?.get('date');
@@ -146,15 +146,6 @@ export function DailyLogPage() {
   const open = s.stillOpen.filter((i) => !hidden.has(i.uid));
   const navBtn =
     'rounded-md border border-slate-700 px-3 py-1.5 text-slate-300 hover:bg-slate-800 disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400';
-
-  if (!config.projectId) {
-    return (
-      <div className="min-h-screen bg-slate-950 text-slate-200">
-        <AppHeader />
-        <p className="p-6 text-sm text-slate-400">No project configured — set one in Settings.</p>
-      </div>
-    );
-  }
 
   return (
     <div className="min-h-screen bg-slate-950 text-[14px] leading-normal text-slate-200">

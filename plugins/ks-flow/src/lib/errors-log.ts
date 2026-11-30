@@ -111,5 +111,6 @@ export function openErrors(dataDir: string): ErrorEntry[] {
 export function deadProblemKeys(open: Iterable<string>, live: { jobs: Iterable<string>; listeners: Iterable<string> }): string[] {
   const jobs = new Set(live.jobs);
   const listeners = new Set(live.listeners);
-  return [...open].filter((k) => (k.startsWith('job:') && !jobs.has(k.slice(4))) || (k.startsWith('listener:') && !listeners.has(k.slice(9))));
+  // A per-project job's key carries the project after the job's name (`job:linear:<projectId>`): the name decides.
+  return [...open].filter((k) => (k.startsWith('job:') && !jobs.has(k.slice(4).split(':')[0])) || (k.startsWith('listener:') && !listeners.has(k.slice(9))));
 }

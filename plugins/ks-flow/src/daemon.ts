@@ -1,9 +1,14 @@
 #!/usr/bin/env node
-// daemon.ts — the ks-flow ingester. Always-on (launchd), single project.
+// daemon.ts — the ks-flow ingester. Always-on (launchd), one per Mac, following
+// every project this Mac added with `ks-project add` (board switch on, root on
+// disk): its "contexts" (lib/projects.ts; docs/ks-flow-multi-project-spec.md
+// section 5). With none it still runs devices, Briefing, the master,
+// reminders and notes; it just has no cards.
 //
 // Pipeline:
-//   backfill (worktree-enumerated projects/ dirs) → chokidar tail of session
-//   JSONL + events.jsonl + workflow/**/state.yaml → derive → join → store.
+//   backfill (worktree-enumerated projects/ dirs of every context) → chokidar
+//   tail of session JSONL + events.jsonl + workflow/**/state.yaml → derive →
+//   join → store. A card's id is `<projectId>~<unit>` (cardUid).
 // Only the daemon writes to the DB. Ingestion bookkeeping stays local
 // (checkpoints.json); only derived documents go to the store.
 import chokidar from 'chokidar';
@@ -22,8 +27,9 @@ import {
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { spawn } from 'node:child_process';
-import { loadConfig, readProjectConf } from './lib/config.js';
+import { spawn, spawnSync } from 'node:child_process';
+import { loadConfig } from './lib/config.js';
+import { daemonGates, tryBackupAllowed, tryModeLogLine, tryStoreRefusal } from './lib/trymode.js';
 import { createProvider } from './lib/db/index.js';
 import { startOutboxFlusher } from './lib/db/outbox-flusher.js';
 import type {
@@ -32,6 +38,7 @@ import type {
   LiveSession,
   MasterEventDoc,
   MasterRequestDoc,
+  ProjectDoc,
   ReminderDoc,
   SessionDoc,
   SessionWriter,
@@ -96,6 +103,8 @@ import { announcePatch, marketplaceVersions, newerAnnounced } from './lib/releas
 import {
   currentRelease,
   decideRelease,
+  initialSchemaVersion,
+  readOnlyReason,
   updateTarget,
   decideVersion,
   newInRelease,
@@ -105,6 +114,7 @@ import {
   readVersionStatus,
   releaseCheckFrom,
   RELEASE_CHECK_FILE,
+  PROJECT_MOVE_SCHEMA,
   SCHEMA_VERSION,
   startupStatus,
   writeReleaseCheck,
@@ -121,7 +131,7 @@ import {
   type SessionAcc,
 } from './lib/derive.js';
 import { parseComplete, readRange } from './lib/jsonl.js';
-import { Checkpoints } from './lib/checkpoints.js';
+import { Checkpoints, decideFileProject } from './lib/checkpoints.js';
 import { startPocketbase, type PbHandle } from './lib/pbserver.js';
 import {
   currentPhase,
@@ -143,12 +153,28 @@ import {
   workflowDir,
 } from './lib/paths.js';
 import { isInProject, listWorktrees, toplevel } from './lib/worktree.js';
+import {
+  ANY_PROJECT,
+  diffContexts,
+  findKsProject,
+  loadContextsAsync,
+  mayWriteProjectRows,
+  pickColour,
+  registryFile,
+  registryStamp,
+  rowsSharingRemote,
+  safeCardUid,
+  splitUid,
+  writeTracked,
+  type ProjectContext,
+} from './lib/projects.js';
+import { dedupCards } from './lib/card-dedup.js';
 import { dayStr, fileDay, pruneRotations, rotateFile } from './lib/rotate.js';
 import { scheduler, type Scheduler } from './lib/schedule.js';
 import { LiveMirror, type LiveSpec } from './lib/live-mirror.js';
 import { liveSources } from './lib/live-sources.js';
 import { deadProblemKeys, openErrors, recordError, resolveError } from './lib/errors-log.js';
-import { DeviceCommandQueue, refusal, runCommand, type Step, type StepResult } from './lib/device-commands.js';
+import { DeviceCommandQueue, refusal, runCommand, type CommandContext, type Step, type StepResult } from './lib/device-commands.js';
 import { fetchLinearFacts, type LinearFacts } from './lib/linear-sync.js';
 import { MemorySync, type GitRun } from './lib/memory-sync.js';
 import { expandHome } from './lib/ksconfig.js';
@@ -163,14 +189,43 @@ import {
 } from './lib/inbox.js';
 
 const cfg = loadConfig();
-const conf = readProjectConf();
-if (!conf) {
-  console.error('[ks-flow] no project.conf — run bootstrap or `ks-flow set-project <path>`. Exiting.');
-  process.exit(0);
+// Try mode (KS_TRY=1, lib/trymode.ts): PocketBase only. Refused before any store is created.
+{
+  const refusal = tryStoreRefusal(cfg.dbProvider);
+  if (refusal) {
+    console.error(`[ks-flow] ${refusal}`);
+    process.exit(0);
+  }
 }
-const { projectId, commonDir: PROJECT_COMMON_DIR, projectPath } = conf;
+/** Which side effects this daemon may have (every one is off in try mode). */
+const GATES = daemonGates();
 const provider = createProvider(cfg);
 const writer: SessionWriter = provider.writer();
+
+// ── the followed projects (lib/projects.ts; spec D1, section 5) ─────────────
+// Loaded at start and again whenever the ks registry file changes (the
+// `projects` clock job: one stat per tick). Every per-project fact the daemon
+// once held in module constants (the checkout, its common dir and worktrees,
+// the workflow folder, the Linear switch) lives on a context.
+let contexts: ProjectContext[] = [];
+/** registryStamp() of the registry file at the last load attempt (null: none yet). */
+let registrySeen: string | null = null;
+/** The contexts have been loaded once (the first load logs the list and needs no follow-up). */
+let contextsLoaded = false;
+/** When the last load failed (0: it did not): retried after REGISTRY_RETRY_MS even with no change to the file. */
+let registryFailedAt = 0;
+const REGISTRY_RETRY_MS = 5 * 60_000;
+const REGISTRY_FILE = registryFile();
+/**
+ * Projects whose shared `projects/<id>` row is confirmed (found under this id,
+ * or created here): only their cards and sessions are written (D2: nothing is
+ * written under a local id that a realign would replace).
+ */
+const confirmedProjects = new Set<string>();
+/** Session dirs the watcher has (a new one is read once from the start). */
+const watchedDirs = new Set<string>();
+/** startWatchers' worktree rescan, for a change of the followed projects. */
+let rescanWorktreesNow: (() => void) | null = null;
 
 // ── this device (one board for several devices) ─────────────────────────────
 // Generated once and stored as ks.KS_DEVICE_ID (lib/device.ts; KS_DEVICE_ID in
@@ -263,6 +318,37 @@ function saveVersionStatus(): void {
   }
 }
 
+/**
+ * meta/settings has been read once in this run (found, or found missing). Until
+ * then nothing about a project is written (cards, sessions, meta/project, the
+ * backup sweep), whatever the last status file said (M2: the simplest rule): a
+ * new build must not write rows in a format the store may have left behind.
+ */
+let settingsRead = false;
+function markSettingsRead(): void {
+  if (settingsRead) return;
+  settingsRead = true;
+  if (!versionStatus.readOnly) releaseHeldWrites();
+}
+
+/**
+ * Writes held while project writes were off (before the first settings read,
+ * or read-only) go out now: each followed project's sessions as last built, its
+ * cards on the recompute (a skipped card kept no write-gate signature), the
+ * projects' store rows.
+ */
+function releaseHeldWrites(): void {
+  setTimeout(() => {
+    for (const c of contexts) {
+      if (!mayWriteProject(c.id)) continue;
+      const docs = [...sessionDocs.values()].filter((d) => d.projectId === c.id);
+      if (docs.length) writer.upsertMany(c.id, docs).catch((e) => log('sessions: held writes not written', (e as Error)?.message));
+    }
+    scheduleProjectRecompute();
+    void ensureProjectRows().catch(() => {});
+  }, 0);
+}
+
 /** Compare this code with meta/settings (null: not read / no meta/settings), then notice, gate and update. */
 function versionTick(settings: SettingsDoc | null): void {
   const wasReadOnly = versionStatus.readOnly;
@@ -279,9 +365,11 @@ function versionTick(settings: SettingsDoc | null): void {
   versionStatus = d.status;
   saveVersionStatus();
   if (d.status.readOnly !== wasReadOnly) {
+    // Writes held while read-only (projects' rows, sessions, cards) go out now.
+    if (!d.status.readOnly) releaseHeldWrites();
     log(
       d.status.readOnly
-        ? `version: the store's data format is ${d.status.storeSchemaVersion}, this code writes ${CODE.schemaVersion} — store writes are OFF (dropped, not queued) and the board is read-only until ks-flow updates`
+        ? `version: store writes are OFF (dropped, not queued) and the board is read-only: ${readOnlyReason(d.status) ?? `the store's data format is ${d.status.storeSchemaVersion}, this code writes ${CODE.schemaVersion}`}`
         : 'version: store writes are back on',
     );
   }
@@ -291,7 +379,7 @@ function versionTick(settings: SettingsDoc | null): void {
   }
   // Not while the release check holds ks-setup's lock (the update would find it
   // busy); the next tick, right after the check, starts it.
-  if (d.launchUpdate && !releaseChecking) launchUpdate();
+  if (d.launchUpdate && !releaseChecking && GATES.update) launchUpdate();
 }
 
 // ── the release check (lib/versioning.ts decideRelease) ─────────────────────
@@ -314,6 +402,7 @@ let releaseForce = false;
 let releasesSeen: string | null = null;
 /** meta/settings changed: a release newer than what is installed here → check now. */
 function onReleasesAnnounced(settings: SettingsDoc): void {
+  if (!GATES.update) return;
   const sig = JSON.stringify(settings.releases ?? {});
   if (sig === releasesSeen) return;
   releasesSeen = sig;
@@ -332,6 +421,7 @@ let announcedHead: string | null = null;
  * versions, only upward. Anything else announces nothing.
  */
 async function maybeAnnounceRelease(): Promise<void> {
+  if (!GATES.update) return;
   if (BUILD.mode !== 'clone' || !BUILD.pluginRoot || !devicesStore.raiseVersion) return;
   const st = cloneState(BUILD.pluginRoot, realGit);
   if (!st || st.branch !== 'main' || st.dirty) return;
@@ -357,9 +447,10 @@ async function maybeAnnounceRelease(): Promise<void> {
   if (next) log(`version: announced the pushed release in the store: ${Object.entries(next.releases ?? {}).map(([p, v]) => `${p} ${v}`).join(', ')}`);
 }
 
-/** The KarmaSuite checkout, when it exists (the cwd ks-setup and the resolver see). */
+/** The first followed project's checkout, when it exists (the cwd ks-setup and the resolver see); else null (home). */
 function checkoutDir(): string | null {
-  return projectPath && existsSync(projectPath) ? projectPath : null;
+  for (const c of contexts) for (const r of c.roots) if (existsSync(r.root)) return r.root;
+  return null;
 }
 
 /** ks's scripts/ks-setup, as `ks-flow update` finds it (src/update.ts), or null. */
@@ -367,7 +458,7 @@ function findKsSetup(): string | null {
   const ctx = rootContext();
   const cwd = checkoutDir();
   const ks =
-    liveRoot('ks', { ...ctx, cwd: cwd ?? ctx.cwd, projectPath: process.env.KS_PROJECT_ROOT_PATH || projectPath || undefined }) ??
+    liveRoot('ks', { ...ctx, cwd: cwd ?? ctx.cwd, projectPath: process.env.KS_PROJECT_ROOT_PATH || cwd || undefined }) ??
     ksPluginRoot('ks');
   const bin = ks ? join(ks, 'scripts', 'ks-setup') : null;
   return bin && existsSync(bin) ? bin : null;
@@ -383,7 +474,7 @@ function installedVersions(plugins: string[]): Record<string, string | null> {
     let v: string | null = null;
     try {
       const root =
-        liveRoot(p.plugin, { ...ctx, cwd: cwd ?? ctx.cwd, projectPath: process.env.KS_PROJECT_ROOT_PATH || projectPath || undefined }) ??
+        liveRoot(p.plugin, { ...ctx, cwd: cwd ?? ctx.cwd, projectPath: process.env.KS_PROJECT_ROOT_PATH || cwd || undefined }) ??
         ksPluginRoot(p.plugin);
       if (root) v = (JSON.parse(readFileSync(join(root, '.claude-plugin', 'plugin.json'), 'utf8')) as { version?: string }).version ?? null;
     } catch {
@@ -396,6 +487,7 @@ function installedVersions(plugins: string[]): Record<string, string | null> {
 
 /** Start the release check when it is due (async; its end re-runs versionTick). */
 function releaseTick(): void {
+  if (!GATES.update) return;
   if (releaseChecking || BUILD.mode === 'unknown') return;
   const prev = readReleaseCheck(DATA_DIR);
   const force = releaseForce;
@@ -538,19 +630,25 @@ async function checkDeviceMode(): Promise<void> {
     }
   }
   if (!settings && provider.name === 'pocketbase') {
+    // The data format it starts on (spec section 3): 2 on an empty store, 1
+    // when old project rows are there (they still need ks-flow migrate-projects).
+    const counts = await pocketbaseRowCounts();
+    const schemaVersion = initialSchemaVersion(counts);
     await devicesStore.createSettings({
       ...localSharedSettings(),
       masterDeviceId: SELF.deviceId,
       sharedUpdatedAt: nowIso(),
+      schemaVersion,
     });
     settings = await devicesStore.getSettings();
-    log('devices: created meta/settings in PocketBase (this device is the master device)');
+    log(`devices: created meta/settings in PocketBase (this device is the master device; data format ${schemaVersion})`);
   }
   if (!settings) {
     if (!backfillAsked) {
       backfillAsked = true;
       log(`devices: no meta/settings in the store — run the one-time backfill on this device: ${backfillCmd()} (see its header). Until then this daemon keeps writing meta/project and no device data.`);
     }
+    markSettingsRead(); // read: none there
     return;
   }
   if (!live) applySettings(settings);
@@ -560,6 +658,19 @@ async function checkDeviceMode(): Promise<void> {
     log(`devices: meta/settings found — device mode on (this device ${SELF.deviceId}, master device ${settings.masterDeviceId})`);
     await onDeviceModeOn();
   }
+}
+
+/** How many rows PocketBase holds in the collections the project move rewrites (initialSchemaVersion). */
+async function pocketbaseRowCounts(): Promise<Record<string, number>> {
+  const src = provider.source();
+  const bk = provider.backups();
+  const [workUnits, sessions, backupUnits, backupRuns] = await Promise.all([
+    src.getWorkUnits(ANY_PROJECT),
+    src.getSessions(ANY_PROJECT),
+    bk.getBackupUnits(ANY_PROJECT),
+    bk.getBackupRuns(ANY_PROJECT),
+  ]);
+  return { workUnits: workUnits.length, sessions: sessions.length, backupUnits: backupUnits.length, backupRuns: backupRuns.length };
 }
 
 // ── live copies of the store (lib/live-mirror.ts, lib/live-sources.ts) ──────
@@ -651,6 +762,7 @@ const live = LIVE
         tap(LIVE.settings, (s) => {
           settingsArrived();
           if (s) applySettings(s);
+          else markSettingsRead(); // no meta/settings (before the backfill): read, nothing there
         }),
       ),
       // Each change rewrites devices.json at once (peers, the board's master status).
@@ -668,6 +780,8 @@ const live = LIVE
       backupUnits: mirror.add(tap(LIVE.backupUnits, () => kickBackupStatus())),
       // The message board (lib/device-commands.ts): commands for this device.
       deviceCommands: mirror.add(tap(LIVE.deviceCommands, (list) => void commandQueue.take(list))),
+      // Each project's shared row (D2): a followed project's is created or realigned from it.
+      projects: mirror.add(tap(LIVE.projects, () => void ensureProjectRows().catch((e) => log('projects: rows not checked', (e as Error)?.message)))),
       // Only on the master device (syncMasterRequestsListener).
       masterRequests: mirror.add(
         tap(LIVE.masterRequests, (list) => {
@@ -699,8 +813,9 @@ function applySettings(settings: SettingsDoc): void {
   sharedSettings = settings;
   onReleasesAnnounced(settings);
   // First: a newer data format in the store turns this device's writes off
-  // before anything else here writes.
+  // before anything else here writes; then project writes may start (M2).
   versionTick(settings);
+  markSettingsRead();
   // masterDeviceId is followed whatever sharedUpdatedAt says: Settings →
   // Devices changes it alone, without a stamp (the stamp guards the blocks only).
   if (before !== settings.masterDeviceId) onMasterDeviceChanged(before ?? null, settings.masterDeviceId);
@@ -736,23 +851,24 @@ async function onDeviceModeOn(): Promise<void> {
 
 // ── card ownership (lib/ownership.ts) ───────────────────────────────────────
 // A card another device owns is never written here. Seeded by seedWriteGate,
-// kept current by the store's listener (another device's card-move).
+// kept current by the store's listener (another device's card-move). Keyed by
+// the card's uid (`<projectId>~<unit>`, its doc id).
 const owners = new CardOwners(
   SELF.deviceId,
-  async (unitId) => {
-    const card = await devicesStore.getWorkUnit(unitId);
+  async (uid) => {
+    const card = await devicesStore.getWorkUnit(uid);
     return { exists: !!card, deviceId: card?.deviceId ?? null };
   },
   (msg) => log(`ownership: ${msg}`),
 );
 
-/** The card is known to belong to another device. */
-function isForeign(unitId: string): boolean {
-  const o = owners.known(unitId);
+/** The card (by uid) is known to belong to another device. */
+function isForeign(uid: string): boolean {
+  const o = owners.known(uid);
   return !!o && o !== SELF.deviceId;
 }
 
-/** The cards other devices owned at the last snapshot. */
+/** The cards (uids) other devices owned at the last snapshot. */
 let foreignBefore = new Set<string>();
 
 /**
@@ -760,17 +876,17 @@ let foreignBefore = new Set<string>();
  * list was moved to this device (ks-flow card-move) or deleted: written here
  * again when this device has its worktree. One that joins it is left alone.
  */
-function onForeignCards(list: Array<{ unitId: string; deviceId: string }>): void {
+function onForeignCards(list: Array<{ uid: string; deviceId: string }>): void {
   const now = new Set<string>();
   let movedHere = false;
-  for (const { unitId, deviceId } of list) {
-    now.add(unitId);
-    if (owners.known(unitId) !== deviceId) owners.set(unitId, deviceId);
+  for (const { uid, deviceId } of list) {
+    now.add(uid);
+    if (owners.known(uid) !== deviceId) owners.set(uid, deviceId);
   }
-  for (const unitId of foreignBefore) {
-    if (now.has(unitId)) continue;
-    owners.set(unitId, SELF.deviceId);
-    lastUnitSig.delete(unitId); // its content is the other device's: write ours
+  for (const uid of foreignBefore) {
+    if (now.has(uid)) continue;
+    owners.set(uid, SELF.deviceId);
+    lastUnitSig.delete(uid); // its content is the other device's: write ours
     movedHere = true;
   }
   foreignBefore = now;
@@ -793,10 +909,10 @@ async function deviceHeartbeat(): Promise<void> {
     devBuild: BUILD.dev,
     devReason: BUILD.devReason,
     lastSeenAt: nowIso(),
-    projectPath,
-    commonDir: PROJECT_COMMON_DIR,
   };
   await devicesStore.mergeDevice(SELF.deviceId, beat);
+  // Each followed project's shared row (D2), once the store takes writes.
+  await ensureProjectRows().catch((e) => log('projects: rows not checked', (e as Error)?.message));
   await refreshDeviceLabel();
   await maybeAnnounceRelease().catch((e) => log('version: release announcement failed', (e as Error)?.message));
 }
@@ -929,9 +1045,11 @@ const accs = new Map<string, SessionAcc>(); // sessionId → accumulator
 const sessionDocs = new Map<string, SessionDoc>(); // last materialized doc
 const units = new Map<string, WorkUnitDoc>(); // stateYamlPath → work-unit
 const stateMtimes = new Map<string, number>(); // stateYamlPath → last-parsed mtimeMs (read-I/O gate)
-const lastUnitSig = new Map<string, string>(); // unitId → last-written doc signature (write gate)
+const lastUnitSig = new Map<string, string>(); // card uid → last-written doc signature (write gate)
+const sessionProject = new Map<string, string>(); // sessionId → the followed project its folder is in
 let lastProjectSig: string | null = null; // last-written meta/project signature (legacy mode write gate)
 let lastDeviceSig: string | null = null; // last-written devices/{self} facts signature (write gate)
+let retiredDeviceFieldsGone = false; // devices/{self}.projectPath / commonDir deleted by this run
 
 /** Fields that change without the doc changing: the write stamp, and a card's
  * time of the last Linear read (every 3 minutes, even when nothing in Linear
@@ -971,9 +1089,9 @@ async function seedWriteGate(): Promise<void> {
     const timeout = new Promise<never>((_, rej) => setTimeout(() => rej(new Error('timed out after 10s')), 10_000).unref());
     const [proj, self, units] = await Promise.race([
       Promise.all([
-        deviceMode ? Promise.resolve(null) : source.getProject(projectId),
+        deviceMode ? Promise.resolve(null) : source.getProject(ANY_PROJECT),
         deviceMode ? devicesStore.getDevice(SELF.deviceId) : Promise.resolve(null),
-        source.getWorkUnits(projectId),
+        source.getWorkUnits(ANY_PROJECT),
       ]),
       timeout,
     ]);
@@ -984,13 +1102,15 @@ async function seedWriteGate(): Promise<void> {
     if (self) linearCheckedAt = self.linearCheckedAt ?? null;
     owners.seed(units);
     for (const u of units) {
-      lastUnitSig.set(u.unitId, docSig(u));
+      // Keyed by the card's uid; a card from before projects (no uid) can't match one this daemon writes.
+      const key = u.uid || u.unitId;
+      lastUnitSig.set(key, docSig(u));
       // In-memory facts the cards carry, restored so the first recompute writes
       // the last known values instead of falling back to state.yaml's (an old
       // Linear status until the next Linear read) — which also kept every
       // ticket card failing the write gate.
-      if (u.type === 'ticket' && u.linearSyncedAt && !linearLive.has(u.identifier)) {
-        linearLive.set(u.identifier, {
+      if (u.type === 'ticket' && u.uid && u.linearSyncedAt && !linearLive.has(u.uid)) {
+        linearLive.set(u.uid, {
           title: u.title,
           url: u.linearUrl ?? '',
           // exact stored values (nulls included), so the rebuilt card matches the store
@@ -1003,8 +1123,8 @@ async function seedWriteGate(): Promise<void> {
           syncedAt: u.linearSyncedAt,
         });
       }
-      if (u.cardRefreshedAt && !cardRefresh.has(u.unitId)) {
-        cardRefresh.set(u.unitId, { at: u.cardRefreshedAt, error: u.cardRefreshError ?? null });
+      if (u.cardRefreshedAt && !cardRefresh.has(key)) {
+        cardRefresh.set(key, { at: u.cardRefreshedAt, error: u.cardRefreshError ?? null });
       }
     }
     log(`write gate: ${units.length} card(s) already in the store`);
@@ -1012,15 +1132,15 @@ async function seedWriteGate(): Promise<void> {
     log('write gate: store not readable, writing every card', (e as Error)?.message);
   }
 }
-const linearLive = new Map<string, LinearFacts>(); // identifier → last values read from Linear
+const linearLive = new Map<string, LinearFacts>(); // card uid → last values read from Linear
 let linearCheckedAt: string | null = null; // last successful Linear read of the board's tickets
-let boardTickets: string[] = []; // identifiers of the tickets the board shows as cards
-const lastJoined = new Map<string, WorkUnitDoc>(); // unitId → the card as last computed (sessions joined)
-const cardRefresh = new Map<string, { at: string; error: string | null }>(); // unitId → last card Refresh
+let boardTickets = new Map<string, string[]>(); // projectId → identifiers of its tickets the board shows as cards (projects with Linear only)
+const lastJoined = new Map<string, WorkUnitDoc>(); // card uid → the card as last computed (sessions joined)
+const cardRefresh = new Map<string, { at: string; error: string | null }>(); // card uid → last card Refresh
 let clock: Scheduler | null = null; // the one clock (startWatchers)
 const worktreePathCache = new Map<string, string | null>(); // cwd → toplevel
 const pendingOverlays = new Map<string, Array<{ id: string; kind: string; since: string }>>();
-let knownWorktrees: string[] = conf.worktreePaths ?? [];
+let knownWorktrees: string[] = []; // every followed project's current worktrees (the union; each context keeps its own)
 let liveSessions: LiveSession[] = []; // Claude processes running now, cards' fields (lib/claude-sessions)
 let liveProcs: LiveProcess[] = []; // the same with Remote Control id and busy/idle (peers)
 let eventsOffset = 0;
@@ -1028,12 +1148,21 @@ let pbHandle: PbHandle | null = null;
 
 // ── Plannotator Inbox (lib/inbox) ─────────────────────────────────────────
 const PLANNOTATOR_DIR = plannotatorDataDir();
-// Inbox projects are keyed by the main checkout's realpath.
-const inboxReader = new InboxReader(
-  PLANNOTATOR_DIR,
-  new Set([projectPath, realpathOr(projectPath)]),
-  (msg) => log(msg),
-);
+// Inbox projects are keyed by the main checkout's realpath: every followed
+// project's roots (the union). A new reader when they change (it remembers
+// the other repositories' folders it skipped).
+let inboxRoots = '';
+let inboxReader = new InboxReader(PLANNOTATOR_DIR, new Set<string>(), (msg) => log(msg));
+function syncInboxReader(): void {
+  const roots = [...new Set(contexts.flatMap((c) => c.roots.flatMap((r) => [r.root, realpathOr(r.root)])))].sort();
+  const key = roots.join('\n');
+  if (key === inboxRoots) return;
+  inboxRoots = key;
+  inboxReader = new InboxReader(PLANNOTATOR_DIR, new Set(roots), (msg) => log(msg));
+  // Its first read records what is already open (no notices for it).
+  inboxRead = false;
+  inboxPrimed = false;
+}
 let inboxThreads: ThreadSummary[] = []; // threads with something for the person
 let inboxUrl: string | null = null; // from inbox.json: the port changes on every restart
 /** This Inbox's id and the Inboxes linked with it (inbox/machines.json), for devices/{self}. */
@@ -1046,7 +1175,8 @@ const INBOX_HEALTH_MS = 60_000;
 const inboxAnnounced = new Set<string>(); // question ids already announced
 let inboxRead = false; // the Inbox has been read at least once
 let inboxPrimed = false; // the first read only records what was already open: no notices
-let pausedUnitIds = new Set<string>(); // cards paused on the board (reminderTick keeps it)
+let pausedUids = new Set<string>(); // cards (uids) paused on the board (reminderTick keeps it)
+let pausedUnitIds = new Set<string>(); // the same cards' bare units (a Briefing item names a bare unit)
 
 // ── reminders ─────────────────────────────────────────────────────────────
 interface StopState {
@@ -1082,6 +1212,9 @@ const JOB_TITLES: Record<string, string> = {
   masterRequests: 'Master requests',
   devices: 'Device heartbeat',
   memory: 'Shared memory sync',
+  projects: 'Followed projects (registry check)',
+  'projects-list': 'Followed projects (ks-project list)',
+  'project-reid': 'Project id realign (ks-project reid)',
 };
 const REMINDER_TICK_MS = 30_000; // 2 ticks
 const LINEAR_SYNC_MS = 180_000; // 12 ticks
@@ -1101,19 +1234,20 @@ function worktreePathFor(cwd: string | null): string | null {
 
 // ── session ingestion ───────────────────────────────────────────────────────
 /** Read new bytes of a session file, fold into its accumulator. Returns the
- * inProject decision (undefined = not yet determinable). `rebuild` forces a full
+ * followed project its cwd is in (null: none; undefined = not yet
+ * determinable). The decision is cached per file. `rebuild` forces a full
  * re-read from offset 0 to reconstruct the in-memory doc — used by startup
  * backfill, because a session file sits at its persisted EOF across a restart,
  * so the normal "no new bytes" fast path would never build its acc/SessionDoc.
  * Without the doc, stop-nudges can't match the session to its work-unit and
  * fall silent. The watcher keeps the fast path (rebuild=false). */
-function ingestSessionFile(path: string, rebuild = false): boolean | undefined {
+function ingestSessionFile(path: string, rebuild = false): string | null | undefined {
   let st;
   try {
     st = statSync(path);
   } catch {
     const cp = checkpoints.get(path);
-    if (cp) writer.markArchived(projectId, cp.sessionId).catch(() => {});
+    if (cp && cp.projectId && mayWriteProject(cp.projectId)) writer.markArchived(cp.projectId, cp.sessionId).catch(() => {});
     return undefined;
   }
   const cp = checkpoints.get(path);
@@ -1123,10 +1257,18 @@ function ingestSessionFile(path: string, rebuild = false): boolean | undefined {
     start = 0; // truncate/replace → idempotent replay from 0
     accs.delete(sessionId);
   }
-  if (rebuild && !accs.has(sessionId)) {
-    start = 0; // rebuild the in-memory doc from scratch after a restart
+  if (!accs.has(sessionId)) {
+    // No in-memory doc (a restart, or its project was dropped and is followed
+    // again): rebuild it from the start; one read from the middle would miss
+    // what came before.
+    start = 0;
   }
-  if (st.size <= start && cp) return cp.inProject;
+  if (st.size <= start && cp) {
+    const known = fileProject(cp, accs.get(sessionId));
+    // A decision made again (a project realigned or dropped): cache it.
+    if (known !== undefined && known !== cp.projectId) checkpoints.set(path, { ...cp, inProject: known !== null, projectId: known });
+    return known === undefined ? undefined : followedId(known);
+  }
 
   let acc = accs.get(sessionId);
   if (!acc) {
@@ -1140,10 +1282,7 @@ function ingestSessionFile(path: string, rebuild = false): boolean | undefined {
   for (const line of lines) applyLine(acc, line);
 
   // Membership is stable per file (cwd never changes). Cache once known.
-  let inProject = cp?.inProject;
-  if (inProject === undefined && acc.cwd) {
-    inProject = isInProject(acc.cwd, PROJECT_COMMON_DIR, knownWorktrees);
-  }
+  const projectId = fileProject(cp, acc);
 
   const newOffset = consumedBytes > 0 ? start + consumedBytes : start;
   checkpoints.set(path, {
@@ -1151,9 +1290,18 @@ function ingestSessionFile(path: string, rebuild = false): boolean | undefined {
     fileSize: st.size,
     inode: st.ino,
     sessionId,
-    inProject,
+    ...(projectId === undefined ? {} : { inProject: projectId !== null, projectId }),
   });
-  return inProject;
+  return projectId === undefined ? undefined : followedId(projectId);
+}
+
+/**
+ * A session file's project: the cached decision while it is "none" or names a
+ * project followed now, else decided from its cwd now (a project id realigned
+ * or dropped since: lib/checkpoints.ts decideFileProject). undefined: no cwd read yet.
+ */
+function fileProject(cp: { projectId?: string | null } | undefined, acc: SessionAcc | undefined): string | null | undefined {
+  return decideFileProject(cp, acc?.cwd, (id) => !!ctxById(id), (cwd) => isInProject(cwd, contexts));
 }
 
 function drainPendingOverlays(acc: SessionAcc): void {
@@ -1163,16 +1311,19 @@ function drainPendingOverlays(acc: SessionAcc): void {
   pendingOverlays.delete(acc.sessionId);
 }
 
-function snapshot(acc: SessionAcc, inProject: boolean): SessionDoc {
+/** The session's doc now, in project `projectId` (sessions outside every followed project are never written). */
+function snapshot(acc: SessionAcc, projectId: string): SessionDoc {
   const doc = materialize(acc, {
     nowMs: Date.now(),
     idleMs: IDLE_MS,
     overlayTtlMs: OVERLAY_TTL_MS,
     worktreePath: worktreePathFor(acc.cwd),
-    inProject,
+    inProject: true,
     nowIso: nowIso(),
   });
   doc.deviceId = SELF.deviceId;
+  doc.projectId = projectId;
+  sessionProject.set(acc.sessionId, projectId);
   sessionDocs.set(acc.sessionId, doc);
   return doc;
 }
@@ -1188,8 +1339,11 @@ function scheduleSessionUpsert(sessionId: string): void {
       sessionTimers.delete(sessionId);
       const acc = accs.get(sessionId);
       if (!acc) return;
-      const doc = snapshot(acc, true);
-      writer.upsertSession(projectId, doc).catch((e) => log('upsertSession failed', e?.message));
+      const projectId = followedId(sessionProject.get(sessionId) ?? (acc.cwd ? isInProject(acc.cwd, contexts) : null));
+      if (!projectId) return; // in no followed project (now): not written
+      const doc = snapshot(acc, projectId);
+      // Until the project's store row is confirmed (D2) the session waits; confirmProject writes it then.
+      if (mayWriteProject(projectId)) writer.upsertSession(projectId, doc).catch((e) => log('upsertSession failed', e?.message));
       scheduleProjectRecompute();
     }, 1000),
   );
@@ -1207,7 +1361,7 @@ function scheduleProjectRecompute(): void {
 // ── live Linear fields ───────────────────────────────────────────────────────
 /** A unit with the values last read from Linear laid over its state.yaml snapshot. */
 function withLinear(u: WorkUnitDoc): WorkUnitDoc {
-  const live = u.type === 'ticket' ? linearLive.get(u.identifier) : undefined;
+  const live = u.type === 'ticket' && u.uid ? linearLive.get(u.uid) : undefined;
   if (!live) return u;
   return {
     ...u,
@@ -1223,24 +1377,36 @@ function withLinear(u: WorkUnitDoc): WorkUnitDoc {
 }
 
 /**
- * The `linear` job: read every board ticket from Linear in one call and lay the
- * values over the cards. Only the board's cards (live worktree, not finished) —
+ * The `linear` job: for each followed project whose profile has a `linear`
+ * source (D11), read its board tickets from Linear in one call and lay the
+ * values over its cards. Only the board's cards (live worktree, not finished) —
  * a ticket moving to Done is seen here, and its card then leaves the board and
- * stops being polled. A failed call keeps the last good values.
+ * stops being polled. A failed call keeps the last good values; its problem
+ * carries the project (`job:linear:<id>`).
  */
 async function syncLinear(): Promise<void> {
-  try {
-    await readLinear(boardTickets);
-  } catch (e) {
-    log('linear sync failed (keeping last values):', (e as Error)?.message);
+  for (const c of contexts) {
+    if (!c.linear) continue;
+    const key = `job:linear:${c.id}`;
+    try {
+      await readLinear(c, boardTickets.get(c.id) ?? []);
+      problemSolved(key);
+    } catch (e) {
+      log(`linear sync failed for ${c.name} (keeping last values):`, (e as Error)?.message);
+      problem(key, `Linear refresh (${c.name})`, (e as Error)?.message ?? String(e));
+    }
   }
 }
 
-/** Read `ids` from Linear into linearLive. Throws on failure (last values stay). */
-async function readLinear(ids: string[]): Promise<void> {
+/** Read `ids` (one project's tickets) from Linear into linearLive. Throws on failure (last values stay). */
+async function readLinear(ctx: ProjectContext, ids: string[]): Promise<void> {
   if (ids.length === 0) return;
-  const facts = await fetchLinearFacts(ids);
-  for (const [id, f] of facts) linearLive.set(id, f);
+  // In the project's checkout: the linear CLI's source guard allows it there (its profile names linear).
+  const facts = await fetchLinearFacts(ids, { cwd: ctx.roots[0]?.root });
+  for (const [id, f] of facts) {
+    const uid = safeCardUid(ctx.id, id);
+    if (uid) linearLive.set(uid, f);
+  }
   // Only a read that succeeded moves it (a failure throws above).
   linearCheckedAt = [...facts.values()].reduce<string>((t, f) => (f.syncedAt > t ? f.syncedAt : t), '') || nowIso();
   scheduleProjectRecompute();
@@ -1293,32 +1459,34 @@ function noticeInbox(cards: WorkUnitDoc[]): void {
       .filter((q) => q.state === 'open' && !inboxAnnounced.has(q.id));
     if (fresh.length === 0) continue;
     for (const q of fresh) inboxAnnounced.add(q.id);
-    if (!inboxPrimed || !enabled || pausedUnitIds.has(card.unitId)) continue;
+    if (!inboxPrimed || !enabled || pausedUids.has(card.uid ?? card.unitId)) continue;
     const first = fresh.find((q) => q.stopped) ?? fresh[0]!;
     const what = first.kind === 'action' ? 'needs you to do something' : 'asked you';
     const subtitle = first.stopped ? `Stopped on you — ${what} in the Inbox` : `Claude ${what} in the Inbox`;
     const more = fresh.length > 1 ? ` (+${fresh.length - 1} more)` : '';
-    notify(`inbox-${card.unitId}`, subtitle, `${first.prompt}${more}`, card.identifier);
+    notify(`inbox-${card.uid ?? card.unitId}`, subtitle, `${first.prompt}${more}`, withProject(card.projectId, card.identifier));
   }
   inboxPrimed = true;
 }
 
-/** The `stateYaml` job for one card: re-parse its state.yaml copies even if their
+/** The `stateYaml` job for one card (by uid): re-parse its state.yaml copies even if their
  * mtime says unchanged (a Refresh is the user saying "look again"). */
-function rescanUnitStateYaml(unitId: string): void {
+function rescanUnitStateYaml(uid: string): void {
   for (const [path, u] of units) {
-    if (u.unitId !== unitId) continue;
+    if (u.uid !== uid) continue;
+    const ctx = ctxById(u.projectId);
+    if (!ctx) continue;
     try {
-      ingestStateYaml(path, statSync(path).mtimeMs);
+      ingestStateYaml(path, statSync(path).mtimeMs, ctx);
     } catch {
       // gone since the last scan — the next full scan drops it
     }
   }
 }
 
-/** Catch up one card's session transcripts (normally the watcher's job). */
-function catchUpUnitSessions(unitId: string): void {
-  for (const sessionId of lastJoined.get(unitId)?.sessionIds ?? []) {
+/** Catch up one card's (uid) session transcripts (normally the watcher's job). */
+function catchUpUnitSessions(uid: string): void {
+  for (const sessionId of lastJoined.get(uid)?.sessionIds ?? []) {
     const path = sessionDocs.get(sessionId)?.filePath;
     if (path) onSession(path);
   }
@@ -1331,11 +1499,11 @@ function catchUpUnitSessions(unitId: string): void {
  * cardRefreshedAt (and cardRefreshError when a step failed) so the board knows
  * it is done.
  */
-async function refreshCard(unitId: string): Promise<void> {
+async function refreshCard(uid: string): Promise<void> {
   if (!clock) return; // startup replay: the first tick refreshes everything anyway
-  const failed = await clock.runFor(unitId);
-  catchUpUnitSessions(unitId);
-  cardRefresh.set(unitId, {
+  const failed = await clock.runFor(uid);
+  catchUpUnitSessions(uid);
+  cardRefresh.set(uid, {
     at: nowIso(),
     error: failed.length ? failed.map((f) => `${f.name}: ${f.error}`).join('; ') : null,
   });
@@ -1350,9 +1518,18 @@ async function refreshCard(unitId: string): Promise<void> {
  */
 async function recomputeDevice(joined: WorkUnitDoc[], deduped: WorkUnitDoc[]): Promise<void> {
   if (deviceMode) {
+    // D7: each followed project (its first existing root, common dir and
+    // worktrees), and every project's worktrees at the top (the liveness test
+    // needs only the folder; an older board keeps working). No top-level
+    // projectPath / commonDir any more.
+    const projects: NonNullable<DeviceDoc['projects']> = {};
+    for (const c of contexts) {
+      const first = c.roots.find((r) => existsSync(r.root)) ?? c.roots[0];
+      if (!first) continue;
+      projects[c.id] = { path: first.root, commonDir: first.commonDir, worktreePaths: c.worktreePaths };
+    }
     const facts: Partial<DeviceDoc> = {
-      projectPath,
-      commonDir: PROJECT_COMMON_DIR,
+      projects,
       worktreePaths: knownWorktrees,
       inboxUrl,
       inboxRunning: inboxIsRunning,
@@ -1362,19 +1539,29 @@ async function recomputeDevice(joined: WorkUnitDoc[], deduped: WorkUnitDoc[]): P
     };
     const sig = docSig(facts);
     if (sig === lastDeviceSig) return;
+    // `projects` is written whole (a project no longer followed disappears from
+    // it); the retired top-level projectPath / commonDir are deleted by the
+    // first write of the run (lib/db/merge.ts `replace`).
+    const replace: Array<keyof DeviceDoc & string> = retiredDeviceFieldsGone ? ['projects'] : ['projects', 'projectPath', 'commonDir'];
     // Kept only once the write worked: a failed one is tried again by the next recompute.
     try {
-      await devicesStore.mergeDevice(SELF.deviceId, facts);
+      await devicesStore.mergeDevice(SELF.deviceId, facts, { replace });
       lastDeviceSig = sig;
+      retiredDeviceFieldsGone = true;
     } catch (e) {
       log('devices: facts not written', (e as Error)?.message);
     }
     return;
   }
+  // Before the device backfill (no meta/settings): the retired one-device
+  // meta/project, from the first followed project (none: nothing to write).
+  // Not before meta/settings was read (a store with devices has none), nor while read-only.
+  const first = contexts[0];
+  if (!first || !settingsRead || versionStatus.readOnly) return;
   const projectDoc = {
-    projectId,
-    projectPath,
-    commonDir: PROJECT_COMMON_DIR,
+    projectId: first.id,
+    projectPath: first.roots[0].root,
+    commonDir: first.roots[0].commonDir,
     workflowType: projectWorkflowType(joined),
     phaseModel: derivePhaseModel(deduped),
     worktreePaths: knownWorktrees,
@@ -1396,55 +1583,36 @@ async function recomputeDevice(joined: WorkUnitDoc[], deduped: WorkUnitDoc[]): P
 }
 
 async function recomputeProject(): Promise<void> {
-  const unitList = [...units.values()].map(withLinear);
+  // Only the followed projects' cards (a dropped project's stay in the store, unwritten).
+  const unitList = [...units.values()].filter((u) => followedId(u.projectId)).map(withLinear);
   const sessions = [...sessionDocs.values()].filter((s) => s.inProject);
   // phase model + per-card column
   const withPhase = unitList.map((u) => ({ ...u, currentPhase: currentPhase(u) }));
 
-  // Dedup per unitId by SOURCE precedence: the same unit can appear in the main
-  // checkout AND in a worktree. The lifecycle is: a ticket's state.yaml lives in
-  // its worktree while in progress (main has only a stale stub), then on
-  // completion the workflow is copied back to main and the worktree is deleted.
-  // So a worktree copy is authoritative and always overrides the main copy; the
-  // main copy only wins once no worktree carries that unit (i.e. after cleanup).
-  // Among multiple worktree copies (rare), prefer a live worktree then the
-  // more-advanced one.
+  // One card per uid (lib/card-dedup.ts): a worktree copy of a state.yaml wins
+  // over its project's main-checkout copy; per project, since the uid holds it.
   const live = new Set(knownWorktrees);
   const isLive = (wt: string | null): boolean => !!(wt && live.has(realpathOr(wt)));
-  const user = cfg.workflowUser ?? deriveWorkflowUser();
-  const mainRoot = workflowDir(projectPath, user);
-  const isMainCopy = (u: (typeof withPhase)[number]): boolean =>
-    u.stateYamlPath.startsWith(mainRoot);
-  // rank tuple (higher wins): [from-worktree, worktree-live, phase#, #phases]
-  const rank = (u: (typeof withPhase)[number]): [number, number, number, number] => [
-    isMainCopy(u) ? 0 : 1,
-    isLive(u.worktreeDir) ? 1 : 0,
-    u.currentPhase?.number ?? -1,
-    u.phases.length,
-  ];
-  const gt = (a: number[], b: number[]): boolean => {
-    for (let i = 0; i < a.length; i++) {
-      if (a[i] !== b[i]) return a[i] > b[i];
-    }
-    return false;
-  };
-  const best = new Map<string, (typeof withPhase)[number]>();
-  for (const u of withPhase) {
-    const cur = best.get(u.unitId);
-    if (!cur || gt(rank(u), rank(cur))) best.set(u.unitId, u);
-  }
-  const deduped = [...best.values()];
+  const mainRoots = new Map(contexts.map((c) => [c.id, c.roots.map((r) => workflowDir(r.root, c.workflowUser ?? 'unknown'))]));
+  const deduped = dedupCards(withPhase, {
+    isMainCopy: (u) => (mainRoots.get(u.projectId ?? '') ?? []).some((m) => u.stateYamlPath.startsWith(m)),
+    isLive,
+  });
   // join sessions onto each card, then their Inbox threads (by session id / worktree)
   const joined = deduped.map((u) => attachInbox(joinUnit(u, sessions, liveSessions), inboxThreads));
   lastJoined.clear();
-  for (const u of joined) lastJoined.set(u.unitId, u);
+  for (const u of joined) lastJoined.set(u.uid ?? u.unitId, u);
   // Every ticket with a live worktree, Done ones included: they sit in the Done
   // column until removed, and a reopened ticket must move back to its phase.
-  // Only this device's: another device's card is read from Linear by its own daemon.
-  boardTickets = joined
-    .filter((u) => u.type === 'ticket' && /^[A-Z]+-\d+$/.test(u.identifier) && isLive(u.worktreeDir))
-    .filter((u) => !isForeign(u.unitId))
-    .map((u) => u.identifier);
+  // Only this device's: another device's card is read from Linear by its own
+  // daemon. Per project, and only for a project whose profile has Linear (D11).
+  const tickets = new Map<string, string[]>();
+  for (const u of joined) {
+    if (u.type !== 'ticket' || !/^[A-Z]+-\d+$/.test(u.identifier) || !isLive(u.worktreeDir)) continue;
+    if (!u.projectId || !ctxById(u.projectId)?.linear || isForeign(u.uid ?? u.unitId)) continue;
+    tickets.set(u.projectId, [...(tickets.get(u.projectId) ?? []), u.identifier]);
+  }
+  boardTickets = tickets;
 
   // Write gate: only upsert docs that actually changed. recomputeProject runs on
   // every state.yaml/session change but touches every unit, so without this a
@@ -1456,8 +1624,10 @@ async function recomputeProject(): Promise<void> {
   // (old state.yaml records removed worktrees; leftover dirs still exist, so
   // existsSync isn't enough). Null it otherwise so the board hides the backlog.
   for (const u of joined) {
+    const uid = u.uid;
+    if (!uid || !u.projectId) continue;
     const worktreeDir = isLive(u.worktreeDir) ? u.worktreeDir : null;
-    const refreshed = cardRefresh.get(u.unitId);
+    const refreshed = cardRefresh.get(uid);
     const doc = {
       ...u,
       deviceId: SELF.deviceId,
@@ -1465,14 +1635,16 @@ async function recomputeProject(): Promise<void> {
       ...(refreshed ? { cardRefreshedAt: refreshed.at, cardRefreshError: refreshed.error } : {}),
     };
     const sig = docSig(doc);
-    if (lastUnitSig.get(u.unitId) === sig) continue; // unchanged → skip the DB write
+    if (lastUnitSig.get(uid) === sig) continue; // unchanged → skip the DB write
+    // The project's store row is not confirmed yet (D2): nothing is written under its id.
+    if (!mayWriteProject(u.projectId)) continue;
     // Another device's card (or an owner the store can't tell yet): never written here.
-    if (!(await owners.decide(u.unitId)).write) continue;
-    lastUnitSig.set(u.unitId, sig);
-    owners.wrote(u.unitId);
-    await writer.upsertWorkUnit(projectId, { ...doc, updatedAt: nowIso() });
+    if (!(await owners.decide(uid)).write) continue;
+    lastUnitSig.set(uid, sig);
+    owners.wrote(uid);
+    await writer.upsertWorkUnit(u.projectId, { ...doc, updatedAt: nowIso() });
   }
-  noticeInbox(joined.filter((u) => isLive(u.worktreeDir) && !isForeign(u.unitId)));
+  noticeInbox(joined.filter((u) => isLive(u.worktreeDir) && !isForeign(u.uid ?? u.unitId)));
 }
 
 /**
@@ -1496,7 +1668,7 @@ function rescanLiveSessions(): void {
 let lastPeerSig: string | null = null;
 function publishPeerSessions(): void {
   if (!deviceMode) return;
-  const sessions = peerSessions(liveProcs, [...lastJoined.values()], (id) => sessionDocs.get(id));
+  const sessions = peerSessions(liveProcs, [...lastJoined.values()], (id) => sessionDocs.get(id), projectOfCwd);
   const sig = peerSessionsSig(sessions);
   if (sig === lastPeerSig) return;
   lastPeerSig = sig;
@@ -1507,14 +1679,24 @@ function publishPeerSessions(): void {
 }
 
 // ── state.yaml ingestion ────────────────────────────────────────────────────
-function ingestStateYaml(path: string, mtimeMs: number): void {
+const badUnitIds = new Set<string>(); // logged once each
+function ingestStateYaml(path: string, mtimeMs: number, ctx: ProjectContext): void {
   const parsed = parseStateYaml(path);
   if (!parsed) return; // mid-write / malformed → keep last good, retry next tick (mtime NOT recorded)
+  const uid = safeCardUid(ctx.id, parsed.doc.unitId);
+  if (!uid) {
+    if (!badUnitIds.has(path)) log(`state.yaml ${path}: unit ${JSON.stringify(parsed.doc.unitId)} can't make a card id, skipped`);
+    badUnitIds.add(path);
+    return;
+  }
+  const mainCheckout = ctx.roots.find((r) => path.startsWith(`${r.root}/`))?.root ?? ctx.roots[0]?.root ?? null;
   const u: WorkUnitDoc = {
     ...parsed.doc,
+    uid,
+    projectId: ctx.id,
     // No worktree_dir recorded (a ticket start that stopped after making the
     // worktree): the unit's own worktree, when this state.yaml lives in it.
-    worktreeDir: parsed.doc.worktreeDir ?? worktreeHolding(path, parsed.doc.identifier, knownWorktrees, projectPath ?? null),
+    worktreeDir: parsed.doc.worktreeDir ?? worktreeHolding(path, parsed.doc.identifier, ctx.worktreePaths, mainCheckout),
     currentPhase: null,
     waiting: null,
     sessionIds: [],
@@ -1552,17 +1734,19 @@ function ingestEvents(): void {
     const ev = line as Record<string, unknown>;
     const kind = typeof ev.kind === 'string' ? ev.kind : null;
     // A card's Refresh (the board appends this): bring that card up to date now.
+    // By its uid; a bare unitId (an older board) only when it names one card.
     if (kind === 'RefreshCard') {
-      if (typeof ev.unitId === 'string') {
-        const unitId = ev.unitId;
-        refreshCard(unitId).catch((e) => log(`refresh ${unitId} failed`, (e as Error)?.message));
-      }
+      const uid = refreshTarget(ev);
+      if (uid) refreshCard(uid).catch((e) => log(`refresh ${uid} failed`, (e as Error)?.message));
       continue;
     }
     const sessionId = typeof ev.sessionId === 'string' ? ev.sessionId : null;
     const id = typeof ev.id === 'string' ? ev.id : null;
     const since = typeof ev.ts === 'string' ? ev.ts : nowIso();
     if (!sessionId || !kind || !id) continue;
+    // A project not followed (now): its events are ignored, unless the session's
+    // transcript put it in a followed project (a hook's cached id from before a realign).
+    if (typeof ev.projectId === 'string' && ev.projectId && !followedId(ev.projectId) && !followedId(sessionProject.get(sessionId))) continue;
     // Reminder lifecycle events (drive the stop-nudge, not the waiting overlay).
     if (kind === 'Stop') {
       // (Re)arm the stop-nudge. The hook fires NO immediate notice — the daemon
@@ -1585,6 +1769,8 @@ function ingestEvents(): void {
     // AskUserQuestion/ExitPlanMode are governed by the JSONL tool_use — ignore
     // them here to avoid double-counting (they carry no tool_use_id).
     if (kind !== 'PermissionRequest' && kind !== 'Elicitation') continue;
+    // The hooks name the session's project (tracked.json): a hint until its transcript says.
+    if (typeof ev.projectId === 'string' && followedId(ev.projectId) && !sessionProject.has(sessionId)) sessionProject.set(sessionId, ev.projectId);
     const acc = accs.get(sessionId);
     if (acc) {
       addOverlay(acc, id, kind, since);
@@ -1595,6 +1781,17 @@ function ingestEvents(): void {
       pendingOverlays.set(sessionId, arr);
     }
   }
+}
+
+/** The card a RefreshCard event names: `uid`, else a bare `unitId` that matches exactly one card; else null (logged). */
+function refreshTarget(ev: Record<string, unknown>): string | null {
+  if (typeof ev.uid === 'string' && ev.uid) return ev.uid;
+  if (typeof ev.unitId !== 'string' || !ev.unitId) return null;
+  const unitId = ev.unitId;
+  const matches = [...lastJoined.values()].filter((u) => u.unitId === unitId && u.uid);
+  if (matches.length === 1) return matches[0].uid!;
+  log(`refresh ${unitId}: ${matches.length ? `${matches.length} cards have that unit (one per project): the board must send the card's uid` : 'no such card'}; ignored`);
+  return null;
 }
 
 // ── log rotation ────────────────────────────────────────────────────────────
@@ -1628,9 +1825,11 @@ function rotateLogsIfNewDay(): void {
 }
 
 // ── reminders ─────────────────────────────────────────────────────────────
-function unitTitle(unitId: string | undefined): string | null {
+/** A custom reminder's card title: by its uid when the reminder names its project, else the first card with that unit. */
+function unitTitle(unitId: string | undefined, projectId?: string | null): string | null {
   if (!unitId) return null;
-  for (const u of units.values()) if (u.unitId === unitId) return u.title;
+  const uid = ctxById(projectId) ? safeCardUid(projectId, unitId) : null;
+  for (const u of units.values()) if (uid ? u.uid === uid : u.unitId === unitId) return u.title;
   return null;
 }
 
@@ -1643,9 +1842,10 @@ function unitTitle(unitId: string | undefined): string | null {
  * session title or branch. */
 function stopNotice(doc: SessionDoc | undefined): { label: string; detail: string } {
   const unit = doc ? [...units.values()].find((u) => sessionMatchesUnit(doc, u)) : undefined;
-  if (unit?.type === 'ticket') return { label: unit.identifier, detail: unit.title };
-  if (unit?.type === 'project')
-    return { label: unit.identifier, detail: unit.title || doc?.gitBranch || 'project' };
+  // With several projects followed, the label names the project ("karmasuite · KAR-123").
+  if (unit?.type === 'ticket') return { label: withProject(unit.projectId, unit.identifier), detail: unit.title };
+  if (unit?.type === 'project' || unit?.type === 'unit')
+    return { label: withProject(unit.projectId, unit.identifier), detail: unit.title || doc?.gitBranch || unit.type };
   return { label: 'ks-flow', detail: doc?.title ?? doc?.gitBranch ?? 'idle' };
 }
 
@@ -1751,7 +1951,7 @@ async function reminderTick(): Promise<void> {
     reminders = r;
   } else {
     try {
-      reminders = await writer.getReminders(projectId);
+      reminders = await writer.getReminders(ANY_PROJECT);
     } catch (e) {
       log('getReminders failed', (e as { message?: string })?.message);
       return; // transient — retry next tick
@@ -1770,14 +1970,21 @@ async function reminderTick(): Promise<void> {
   // A work-unit is paused if any of its sessions has a pause record (mirrors the
   // board's per-card Pause). Pausing a card silences ALL of its notices — the
   // stop-nudge AND its per-card custom reminders.
+  // Keyed by card uid; a reminder names its card by unit + projectId.
   const pausedUnits = new Set<string>();
   for (const u of units.values()) {
-    if (u.sessionIds?.some((sid) => paused.has(sid))) pausedUnits.add(u.unitId);
+    if (u.sessionIds?.some((sid) => paused.has(sid))) pausedUnits.add(u.uid ?? u.unitId);
   }
   // The Inbox notices read the joined cards (their sessionIds are filled in).
-  pausedUnitIds = new Set(
-    [...lastJoined.values()].filter((u) => u.sessionIds.some((sid) => paused.has(sid))).map((u) => u.unitId),
-  );
+  const pausedCards = [...lastJoined.values()].filter((u) => u.sessionIds.some((sid) => paused.has(sid)));
+  pausedUids = new Set(pausedCards.map((u) => u.uid ?? u.unitId));
+  pausedUnitIds = new Set(pausedCards.map((u) => u.unitId));
+  // A custom reminder's card: its uid (unit + projectId), else (older reminder, no project id) any paused card with that unit.
+  const reminderPaused = (r: ReminderDoc): boolean => {
+    if (!r.unitId) return false;
+    const uid = ctxById(r.projectId) ? safeCardUid(r.projectId, r.unitId) : null;
+    return uid !== null ? pausedUnits.has(uid) || pausedUids.has(uid) : pausedUnitIds.has(r.unitId);
+  };
 
   // Stop-nudges: a debounced first notice, then repeat every interval until
   // resume / cap / expiry. The gate is "time since last activity" (quiet
@@ -1806,7 +2013,7 @@ async function reminderTick(): Promise<void> {
       if (lastAct - stoppedMs > RESUME_MARGIN_MS) {
         stopState.delete(sid);
         const pauseRec = reminders.find((r) => r.kind === 'pause' && r.sessionId === sid);
-        if (pauseRec) await writer.deleteReminder(projectId, pauseRec.uid).catch((e) => log('reminders: pause record not deleted', (e as Error)?.message));
+        if (pauseRec) await writer.deleteReminder(pauseRec.projectId || ANY_PROJECT, pauseRec.uid).catch((e) => log('reminders: pause record not deleted', (e as Error)?.message));
         continue;
       }
       if (now - stoppedMs > maxAgeMs || st.count >= settings.capCount) {
@@ -1882,7 +2089,7 @@ async function reminderTick(): Promise<void> {
     for (const r of reminders) {
       if ((r.kind !== 'custom' && r.kind !== 'note') || r.cleared || r.done || !r.dueAt) continue;
       // Paused card → silence its custom reminder too (notes have no unit/pause).
-      if (r.kind === 'custom' && r.unitId && pausedUnits.has(r.unitId)) continue;
+      if (r.kind === 'custom' && reminderPaused(r)) continue;
       // First fire, or a day has passed since the last, or we woke / just started.
       if (!shouldFire(r, fired, now, { wake, startup })) continue;
       const subtitle =
@@ -1890,7 +2097,7 @@ async function reminderTick(): Promise<void> {
           ? `${r.workType === 'personal' ? 'Personal' : 'Professional'} ${
               r.section === 'slack' ? 'Slack note' : 'note'
             }`
-          : unitTitle(r.unitId) ?? r.unitId ?? 'reminder';
+          : withProject(r.projectId, unitTitle(r.unitId, r.projectId) ?? r.unitId ?? 'reminder');
       due.push({ r, subtitle });
       fired = recordFired(fired, r, now);
       firedChanged = true;
@@ -1908,10 +2115,299 @@ async function reminderTick(): Promise<void> {
   for (const { r, subtitle } of due) notify(r.uid, subtitle, r.note || r.text || 'Reminder due');
 }
 
+// ── the followed projects: load, drop, store rows ───────────────────────────
+function ctxById(id: string | null | undefined): ProjectContext | null {
+  return (id && contexts.find((c) => c.id === id)) || null;
+}
+
+/** cwd → the followed project it is in (null: none); emptied when the followed projects change. */
+const cwdProject = new Map<string, string | null>();
+/** The followed project a live session's folder is in, cached per folder (one git call each). */
+function projectOfCwd(cwd: string): string | null {
+  if (!cwdProject.has(cwd)) cwdProject.set(cwd, isInProject(cwd, contexts));
+  return cwdProject.get(cwd) ?? null;
+}
+
+/** `id` when it is a project this Mac follows now, else null. */
+function followedId(id: string | null | undefined): string | null {
+  return ctxById(id) ? id! : null;
+}
+
+/** A notice's label, with the project's name in front when this Mac follows several ("karmasuite · KAR-123"). */
+function withProject(projectId: string | null | undefined, label: string): string {
+  const c = contexts.length > 1 ? ctxById(projectId) : null;
+  return c ? `${c.name} · ${label}` : label;
+}
+
+function writeTrackedQuiet(): void {
+  try {
+    writeTracked(DATA_DIR, contexts);
+  } catch (e) {
+    log('projects: tracked.json not written', (e as Error)?.message);
+  }
+}
+
+/** The reload running now (one at a time), and whether another was asked for meanwhile. */
+let reloading: Promise<void> | null = null;
+let reloadAgain = false;
+
+/**
+ * (Re)load the followed projects when the registry file changed (`force`:
+ * always). When `ks-project list` can't be read, the last contexts stay, the
+ * problem goes to the Errors page (`job:projects-list`), and it is tried again
+ * in 5 minutes or when the file changes. `ks-project` runs without blocking
+ * (lib/projects.ts loadContextsAsync), and never twice at once: a forced
+ * reload asked for while one runs runs once more after it.
+ */
+function reloadContexts(force = false): Promise<void> {
+  if (reloading) {
+    if (force) reloadAgain = true;
+    return reloading;
+  }
+  reloading = (async () => {
+    try {
+      await reloadContextsOnce(force);
+      while (reloadAgain) {
+        reloadAgain = false;
+        await reloadContextsOnce(true);
+      }
+    } finally {
+      reloading = null;
+    }
+  })();
+  return reloading;
+}
+
+async function reloadContextsOnce(force: boolean): Promise<void> {
+  const stamp = registryStamp(REGISTRY_FILE);
+  const retry = registryFailedAt > 0 && Date.now() - registryFailedAt >= REGISTRY_RETRY_MS;
+  if (!force && !retry && stamp === registrySeen) return;
+  registrySeen = stamp;
+  let next: ProjectContext[];
+  try {
+    next = await loadContextsAsync();
+  } catch (e) {
+    // The last contexts stay (none at start: no cards, everything else runs); tried again in 5 min or on a change.
+    registryFailedAt = Date.now();
+    log('projects: the followed projects could not be read, keeping the last ones:', (e as Error)?.message);
+    problem('job:projects-list', 'Followed projects (ks-project list)', (e as Error)?.message ?? String(e));
+    if (!contextsLoaded) writeTrackedQuiet();
+    return;
+  }
+  registryFailedAt = 0;
+  problemSolved('job:projects-list');
+  const firstLoad = !contextsLoaded;
+  contextsLoaded = true;
+  for (const c of next) c.workflowUser = deriveWorkflowUser(c.roots[0].root);
+  const d = diffContexts(contexts, next);
+  contexts = next;
+  cwdProject.clear();
+  refreshWorktrees();
+  writeTrackedQuiet();
+  const describe = (c: ProjectContext): string => `${c.name} (${c.id}${c.linear ? ', Linear' : ''}${c.backup ? '' : ', no backup'})`;
+  if (firstLoad) log(`projects: following ${contexts.length ? contexts.map(describe).join(', ') : 'none (ks-project add, in a project folder)'}`);
+  // At startup the backfill that follows reads everything; nothing more to do here.
+  if (!clock) {
+    syncInboxReader();
+    return;
+  }
+  if (!d.added.length && !d.removed.length && !d.changed.length) return;
+  if (!firstLoad) {
+    log(
+      `projects: ${[
+        ...d.added.map((id) => `now following ${describe(ctxById(id)!)}`),
+        ...d.removed.map((id) => `no longer following ${id}`),
+        ...d.changed.map((id) => `${describe(ctxById(id)!)} changed`),
+      ].join('; ')}`,
+    );
+  }
+  for (const id of d.removed) dropProject(id);
+  // A session file decided "in no project" may be in a project followed now;
+  // one decided under a project not followed now (realigned to the store's id,
+  // or dropped) is decided again. Both are read once more, so they reach their cards.
+  const undecided = [
+    ...(d.added.length || d.changed.length ? checkpoints.forgetOutsiders() : []),
+    ...checkpoints.forgetUnfollowed(new Set(contexts.map((c) => c.id))),
+  ];
+  // Only files in folders already watched: a new folder is read whole by the rescan below.
+  const reread = undecided.filter((p) => watchedDirs.has(dirname(p)) && existsSync(p));
+  syncInboxReader();
+  lastDeviceSig = null; // devices/{self}.projects
+  rescanWorktreesNow?.(); // watch the new session dirs, read them once
+  if (reread.length) {
+    void ingestFiles(reread)
+      .then((n) => n && log(`sessions: ${n} read again under the projects followed now`))
+      .catch((e) => log('sessions: not read again', (e as Error)?.message));
+  }
+  clock?.kick('stateYaml', Date.now());
+  scheduleProjectRecompute();
+  void ensureProjectRows().catch((e) => log('projects: rows not checked', (e as Error)?.message));
+}
+
+/** A project dropped from the list (removed, board switch off, root gone): stop following it. Its rows stay in the store. */
+function dropProject(id: string): void {
+  let n = 0;
+  for (const [path, u] of units) {
+    if (u.projectId !== id) continue;
+    units.delete(path);
+    stateMtimes.delete(path);
+    n++;
+  }
+  for (const [uid, u] of lastJoined) if (u.projectId === id) lastJoined.delete(uid);
+  // Its sessions: the in-memory docs and accumulators (rebuilt from the file if
+  // it is followed again), stop-nudges, overlays waiting for them.
+  const sids = new Set<string>();
+  for (const [sid, pid] of sessionProject) if (pid === id) sids.add(sid);
+  for (const [sid, doc] of sessionDocs) if (doc.projectId === id) sids.add(sid);
+  for (const sid of sids) {
+    // The same folder in a project followed now (the id realigned to the
+    // store's): kept, and written under that project when the file is read again.
+    const cwd = accs.get(sid)?.cwd;
+    const now = cwd ? projectOfCwd(cwd) : null;
+    if (now) {
+      sessionProject.set(sid, now);
+      continue;
+    }
+    sessionProject.delete(sid);
+    sessionDocs.delete(sid);
+    accs.delete(sid);
+    stopState.delete(sid);
+    pendingOverlays.delete(sid);
+    const t = sessionTimers.get(sid);
+    if (t) clearTimeout(t);
+    sessionTimers.delete(sid);
+  }
+  // Its cards' per-uid facts (`<id>~<unit>`): Linear, Refresh, the write gate, the foreign and paused sets.
+  const mine = (uid: string): boolean => splitUid(uid).projectId === id;
+  for (const m of [linearLive, cardRefresh, lastUnitSig] as Array<Map<string, unknown>>) for (const uid of [...m.keys()]) if (mine(uid)) m.delete(uid);
+  for (const uid of [...foreignBefore]) if (mine(uid)) foreignBefore.delete(uid);
+  for (const uid of [...pausedUids]) if (mine(uid)) pausedUids.delete(uid);
+  backupLastAttemptDay.delete(id);
+  boardTickets.delete(id);
+  confirmedProjects.delete(id);
+  problemSolved(`job:linear:${id}`, true);
+  problemSolved(`job:backup:${id}`, true);
+  log(`projects: ${id} is no longer followed: its cards (${n} state.yaml cop${n === 1 ? 'y' : 'ies'} here) stay in the store, unwritten from now on`);
+}
+
+/** The store's project rows apply: device mode, and a store on the data format with projects. */
+function projectRowsApply(): boolean {
+  return deviceMode && (sharedSettings?.schemaVersion ?? 0) >= PROJECT_MOVE_SCHEMA;
+}
+
+/**
+ * May this daemon write rows under `projectId`? Followed; meta/settings read
+ * once in this run (M2); this device not read-only, on any store (behind on the
+ * data format, or waiting for the project move: the PocketBase provider and the
+ * outbox drop such writes too); and (where rows apply) its store row confirmed.
+ */
+function mayWriteProject(projectId: string | null | undefined): boolean {
+  const id = followedId(projectId);
+  return mayWriteProjectRows({
+    followed: !!id,
+    settingsRead,
+    readOnly: versionStatus.readOnly,
+    rowsApply: projectRowsApply(),
+    confirmed: !!id && confirmedProjects.has(id),
+  });
+}
+
+/** The project's row is there under its id: what waited for it is written now (its sessions; its cards on the recompute). */
+function confirmProject(id: string): void {
+  if (confirmedProjects.has(id)) return;
+  confirmedProjects.add(id);
+  const docs = [...sessionDocs.values()].filter((d) => d.projectId === id);
+  if (docs.length) writer.upsertMany(id, docs).catch((e) => log('projects: sessions not written', (e as Error)?.message));
+  scheduleProjectRecompute();
+}
+
+/** `ks-project <args>` in `cwd` through the login shell; its error's last lines when it fails. */
+function runKsProject(args: string[], cwd: string): { ok: true } | { ok: false; error: string } {
+  const bin = findKsProject();
+  if (!bin) return { ok: false, error: "the ks plugin's scripts/ks-project was not found" };
+  const r = spawnSync('/bin/zsh', ['-c', `${LOGIN_PRELUDE} exec "$0" "$@"`, bin, ...args], { cwd, encoding: 'utf8', timeout: 30_000 });
+  if (r.status === 0) return { ok: true };
+  const text = `${r.stderr ?? ''}${r.stdout ?? ''}`.trim() || r.error?.message || `exit ${r.status ?? 'signal'}`;
+  return { ok: false, error: text.split('\n').slice(-2).join(' ') };
+}
+
+let ensuringRows = false;
+/**
+ * D2, for each followed project whose row is not confirmed yet, with the store
+ * on the data format with projects and writable: its `projects/<id>` row is
+ * there → confirmed; else a row sharing a git remote under another id → this
+ * Mac takes the store's id (`ks-project reid <local> <store's>`, the ks
+ * plugin's; it failing is a problem `job:project-reid:<local>` and the project
+ * stays unwritten); else the row is created (name, the first free colour,
+ * remotes). Rows come from the `projects` listener (Firestore) or one read
+ * (PocketBase); never on a timer of its own.
+ */
+async function ensureProjectRows(): Promise<void> {
+  if (ensuringRows || !projectRowsApply() || versionStatus.readOnly) return;
+  const pending = contexts.filter((c) => !confirmedProjects.has(c.id));
+  if (pending.length === 0) return;
+  ensuringRows = true;
+  let realigned = false;
+  try {
+    let rows: ProjectDoc[];
+    if (live) {
+      const got = live.projects.get();
+      if (!got) return; // the listener has not delivered yet: its first snapshot calls this again
+      rows = got;
+    } else rows = await devicesStore.getProjects();
+    const used = rows.map((r) => r.colour).filter((c): c is string => typeof c === 'string');
+    for (const c of pending) {
+      if (rows.some((r) => r.uid === c.id)) {
+        confirmProject(c.id);
+        continue;
+      }
+      const match = rowsSharingRemote(rows, c.remotes)
+        .filter((r) => r.uid !== c.id)
+        .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)))[0];
+      if (match) {
+        const key = `job:project-reid:${c.id}`;
+        const out = runKsProject(['reid', c.id, match.uid], c.roots[0].root);
+        if (out.ok) {
+          log(`projects: ${c.name}: this Mac's id ${c.id} is now the store's ${match.uid} (ks-project reid)`);
+          problemSolved(key);
+          realigned = true;
+        } else {
+          problem(key, `Project id realign (${c.name})`, `ks-project reid ${c.id} ${match.uid} failed: ${out.error}. The project is not written to the store until it works`);
+        }
+        continue;
+      }
+      const doc: ProjectDoc = {
+        uid: c.id,
+        name: c.name,
+        colour: pickColour(used),
+        remotes: c.remotes,
+        createdAt: nowIso(),
+        createdBy: SELF.deviceId,
+      };
+      const created = await devicesStore.createProjectIfAbsent(doc);
+      used.push(doc.colour);
+      log(created ? `projects: created projects/${c.id} (${c.name}, ${doc.colour})` : `projects: projects/${c.id} is already there`);
+      confirmProject(c.id);
+    }
+  } finally {
+    ensuringRows = false;
+  }
+  // The registry now holds the store's id: load the contexts again (the next tick would too).
+  if (realigned) void reloadContexts(true).catch((e) => log('projects: reload after the realign failed', (e as Error)?.message));
+}
+
 // ── backfill ────────────────────────────────────────────────────────────────
+/** Each context's current worktrees (`git worktree list` per root; the main checkout is one), and their union. */
+function refreshWorktrees(): void {
+  for (const c of contexts) {
+    c.worktreePaths = [...new Set(c.roots.flatMap((r) => listWorktrees(r.root).map((w) => w.path)))];
+  }
+  knownWorktrees = [...new Set(contexts.flatMap((c) => c.worktreePaths))];
+}
+
+/** The ~/.claude/projects dirs of every followed project's worktrees (refreshing the worktree lists first). */
 function enumerateProjectDirs(): string[] {
-  const wts = listWorktrees(projectPath);
-  knownWorktrees = wts.map((w) => w.path);
+  refreshWorktrees();
   const dirs = new Set<string>();
   for (const w of knownWorktrees) {
     const d = join(CLAUDE_PROJECTS_DIR, encodeProjectDir(w));
@@ -1920,10 +2416,9 @@ function enumerateProjectDirs(): string[] {
   return [...dirs];
 }
 
-async function backfill(): Promise<void> {
-  const dirs = enumerateProjectDirs();
-  log(`backfill: ${dirs.length} in-project session dir(s)`);
-  const batch: SessionDoc[] = [];
+/** Read every session file in `dirs` from the start (rebuilding the in-memory docs), then write each followed project's sessions in batches. */
+async function ingestDirs(dirs: string[]): Promise<number> {
+  const paths: string[] = [];
   for (const dir of dirs) {
     let files: string[];
     try {
@@ -1931,42 +2426,61 @@ async function backfill(): Promise<void> {
     } catch {
       continue;
     }
-    for (const f of files) {
-      const path = join(dir, f);
-      const inProject = ingestSessionFile(path, true); // rebuild in-memory docs
-      if (inProject === true) {
-        const acc = accs.get(sessionIdFromPath(path));
-        if (acc) batch.push(snapshot(acc, true));
-      }
-    }
+    for (const f of files) paths.push(join(dir, f));
+  }
+  return ingestFiles(paths);
+}
+
+/** Read these session files (rebuilding a missing in-memory doc), then write each followed project's sessions in batches. */
+async function ingestFiles(paths: string[]): Promise<number> {
+  const batch = new Map<string, SessionDoc[]>();
+  let n = 0;
+  for (const path of paths) {
+    const projectId = ingestSessionFile(path, true); // rebuild in-memory docs
+    if (!projectId) continue;
+    const acc = accs.get(sessionIdFromPath(path));
+    if (!acc) continue;
+    batch.set(projectId, [...(batch.get(projectId) ?? []), snapshot(acc, projectId)]);
+    n++;
   }
   checkpoints.flush();
-  if (batch.length) await writer.upsertMany(projectId, batch);
-  log(`backfill: ${batch.length} session(s) ingested`);
+  for (const [projectId, docs] of batch) {
+    if (mayWriteProject(projectId)) await writer.upsertMany(projectId, docs);
+  }
+  return n;
+}
 
-  // workflow state.yaml backfill — across the main repo AND every worktree
+async function backfill(): Promise<void> {
+  const dirs = enumerateProjectDirs();
+  log(`backfill: ${dirs.length} in-project session dir(s) over ${contexts.length} project(s)`);
+  const n = await ingestDirs(dirs);
+  log(`backfill: ${n} session(s) ingested`);
+
+  // workflow state.yaml backfill — across every project's main checkout AND every worktree
   scanAllStateYaml();
   await recomputeProject();
 }
 
-/** Workflow roots to scan: the main repo plus each worktree. Each worktree
- * carries its own copy of workflow/** (gitignored; create-worktree copies the
- * main checkout's in), so a ticket's real progress lives in ITS worktree, not
- * the main checkout (which is often a stale stub). */
-function workflowRoots(): string[] {
-  const user = cfg.workflowUser ?? deriveWorkflowUser();
-  const roots = new Set<string>([workflowDir(projectPath, user)]);
-  for (const wt of knownWorktrees) roots.add(workflowDir(wt, user));
+/** Workflow roots to scan for one project: its main checkouts plus each
+ * worktree. Each worktree carries its own copy of workflow/** (gitignored;
+ * create-worktree copies the main checkout's in), so a ticket's real progress
+ * lives in ITS worktree, not the main checkout (which is often a stale stub). */
+function workflowRoots(ctx: ProjectContext): string[] {
+  const user = ctx.workflowUser ?? 'unknown';
+  const roots = new Set<string>(ctx.roots.map((r) => workflowDir(r.root, user)));
+  for (const wt of ctx.worktreePaths) roots.add(workflowDir(wt, user));
   return [...roots];
 }
 
 function scanAllStateYaml(): void {
-  for (const root of workflowRoots()) scanStateYaml(root);
+  for (const ctx of contexts) for (const root of workflowRoots(ctx)) scanStateYaml(root, ctx);
 }
 
-function deriveWorkflowUser(): string {
+/** The project's workflow/<user> folder name: the workflow_user option, else the first folder under its first root's workflow/. */
+function deriveWorkflowUser(root: string): string {
+  if (cfg.workflowUser) return cfg.workflowUser;
   // best-effort: first segment under workflow/ that exists
-  const wfBase = join(projectPath, 'workflow');
+  const wfBase = join(root, 'workflow');
   try {
     const subs = readdirSync(wfBase).filter((d) => {
       try {
@@ -1982,7 +2496,7 @@ function deriveWorkflowUser(): string {
   return 'unknown';
 }
 
-function scanStateYaml(root: string): void {
+function scanStateYaml(root: string, ctx: ProjectContext): void {
   if (!existsSync(root)) return;
   const stack = [root];
   while (stack.length) {
@@ -2008,7 +2522,7 @@ function scanStateYaml(root: string): void {
         // and completed tickets' state.yaml in the main checkout never change
         // yet accumulate forever. Unchanged + already-known → skip.
         if (stateMtimes.get(p) === s.mtimeMs && units.has(p)) continue;
-        ingestStateYaml(p, s.mtimeMs);
+        ingestStateYaml(p, s.mtimeMs, ctx);
       }
     }
   }
@@ -2018,7 +2532,8 @@ function scanStateYaml(root: string): void {
 // ks.KS_MEMORY_DIR: the clone of the person's private memory repo, which every
 // Mac's Claude Code reads through autoMemoryDirectory (ks-setup memory). Unset
 // or not a clone: off (no watcher, the job does nothing, no field written).
-const MEMORY_DIR = expandHome(process.env.KS_MEMORY_DIR ?? '');
+// Try mode: always off, even when the KS config store names a clone (GATES.memory).
+const MEMORY_DIR = GATES.memory ? expandHome(process.env.KS_MEMORY_DIR ?? '') : '';
 /** git through the login shell, so the person's SSH agent / Keychain / gh credentials work under launchd. */
 const loginGit: GitRun = (args, cwd) =>
   new Promise((resolve) => {
@@ -2129,7 +2644,7 @@ function startWatchers(): void {
   sessionWatcher.on('change', onSessionPath);
   sessionWatcher.on('unlink', (p) => {
     const cp = checkpoints.get(p);
-    if (cp) writer.markArchived(projectId, cp.sessionId).catch(() => {});
+    if (cp && cp.projectId && mayWriteProject(cp.projectId)) writer.markArchived(cp.projectId, cp.sessionId).catch(() => {});
   });
   sessionWatcher.on('error', (e) => log('session watcher error (continuing):', (e as Error)?.message));
 
@@ -2188,11 +2703,21 @@ function startWatchers(): void {
     const before = knownWorktrees.join('\n');
     const fresh = enumerateProjectDirs();
     sessionWatcher.add(fresh);
+    // A project followed since the last scan: read its existing session files once (the watcher only sees new lines).
+    const newDirs = fresh.filter((d) => !watchedDirs.has(d));
+    for (const d of fresh) watchedDirs.add(d);
+    if (newDirs.length) {
+      void ingestDirs(newDirs)
+        .then((n) => n && log(`sessions: ${n} read from ${newDirs.length} new session dir(s)`))
+        .catch((e) => log('sessions: new dirs not read', (e as Error)?.message));
+    }
     if (knownWorktrees.join('\n') !== before) {
       scheduleProjectRecompute();
       clock?.kick('stateYaml', Date.now());
     }
   };
+  for (const d of dirs) watchedDirs.add(d);
+  rescanWorktreesNow = rescanWorktrees;
 
   // Table order is also the order a card's Refresh runs the per-card forms
   // (runFor): worktrees, live Claude processes, state.yaml, then Linear.
@@ -2235,7 +2760,11 @@ function startWatchers(): void {
       linear: {
         every: LINEAR_SYNC_MS,
         run: syncLinear,
-        runFor: (unitId) => (/^[A-Z]+-\d+$/.test(unitId) ? readLinear([unitId]) : undefined),
+        runFor: (uid) => {
+          const { projectId, unit } = splitUid(uid);
+          const c = ctxById(projectId);
+          return c?.linear && /^[A-Z]+-\d+$/.test(unit) ? readLinear(c, [unit]) : undefined;
+        },
       },
 
       // Plannotator Inbox threads per card (lib/inbox): tails its project logs,
@@ -2263,6 +2792,11 @@ function startWatchers(): void {
       // index change has been quiet for 2 min, or another device pushed. Each
       // tick only looks at the clock unless one is due.
       memory: { every: TICK_MS, run: memoryTick },
+
+      // The followed projects (D1): the ks registry file's mtime and size;
+      // when they changed, the contexts are loaded again (ks-project list).
+      // A file stat per tick, no store read.
+      projects: { every: TICK_MS, run: () => reloadContexts() },
     },
     (name, e) => {
       log(`${name} failed`, (e as Error)?.message);
@@ -2272,7 +2806,7 @@ function startWatchers(): void {
     (name) => problemSolved(`job:${name}`),
   );
   // A problem left open by an earlier version for a job or listener that is not registered now can never resolve: drop it (no notice).
-  for (const key of deadProblemKeys(openProblems, { jobs: clock.names(), listeners: mirror.status().map((s) => s.name) })) {
+  for (const key of deadProblemKeys(openProblems, { jobs: [...clock.names(), 'project-reid', 'projects-list'], listeners: mirror.status().map((s) => s.name) })) {
     log(`errors: ${key} belongs to something this version does not have any more: closed`);
     problemSolved(key, true);
   }
@@ -2291,10 +2825,13 @@ function startWatchers(): void {
 }
 
 function onSession(path: string): void {
-  const inProject = ingestSessionFile(path);
+  const projectId = ingestSessionFile(path);
   checkpoints.flush();
   const sessionId = sessionIdFromPath(path);
-  if (inProject === true) scheduleSessionUpsert(sessionId);
+  if (projectId) {
+    sessionProject.set(sessionId, projectId);
+    scheduleSessionUpsert(sessionId);
+  }
 }
 
 // ── transcript backup (end-of-day sweep) ────────────────────────────────────
@@ -2310,7 +2847,31 @@ function onSession(path: string): void {
 // It is also the exact code path the board's manual buttons invoke, so there is
 // one implementation to reason about.
 let backupRunning = false;
-let backupLastAttemptDay: string | null = null;
+/** The read-only reason last logged for a held backup (logged once per reason). */
+let backupHeldWhy: string | null = null;
+
+/**
+ * Why no backup may run now, or null: this device is read-only (behind on the
+ * data format, or waiting for the project move, which renames the bucket's
+ * objects) or has not read meta/settings yet. Logged once per reason.
+ */
+function backupBlocked(what: string): string | null {
+  const why = versionStatus.readOnly
+    ? (readOnlyReason(versionStatus) ?? 'store writes are off on this device')
+    : !settingsRead
+      ? 'meta/settings not read yet'
+      : null;
+  if (!why) {
+    if (backupHeldWhy) log('backup: allowed again');
+    backupHeldWhy = null;
+    return null;
+  }
+  if (why !== backupHeldWhy) log(`backup: ${what} does not run: ${why}`);
+  backupHeldWhy = why;
+  return why;
+}
+/** Per project: the day its sweep was last started here (one a day at most). */
+const backupLastAttemptDay = new Map<string, string>();
 
 /** Where dist/transcript-backup.js sits relative to dist/daemon.js. */
 function backupScriptPath(): string {
@@ -2328,7 +2889,7 @@ async function backupRuns(): Promise<BackupRun[] | null> {
     return docs.map((d) => ({ ...d, status: runStatus(d, ctx) })).sort((a, b) => b.startedAt.localeCompare(a.startedAt));
   }
   try {
-    return await listRuns(provider.backups(), projectId, { self: backupSelf() });
+    return await listRuns(provider.backups(), ANY_PROJECT, { self: backupSelf() });
   } catch {
     return null; // store down: the sweep it would start reports that itself
   }
@@ -2393,8 +2954,19 @@ async function backupStatusTick(): Promise<void> {
       bucketListing = { sig, objects: await listObjects(config, root), at: nowIso() };
       out.listedAt = bucketListing.at;
     }
-    const index = { units: Object.fromEntries(unitDocs.map(({ uid: _uid, ...u }) => [u.identifier, u])) };
-    out.units = await unitStatuses(projectPath ?? null, config, null, projectId, { objects: bucketListing.objects, index });
+    // Per followed project with backup on: its checkout and its index rows
+    // (a row with no projectId, from before the project move, counts for each).
+    // The one listing covers the whole prefix; unitStatuses keeps the objects
+    // under <prefix>/<projectId>/ (D8).
+    const units: BackupStatusFile['units'] = [];
+    for (const c of contexts) {
+      if (!c.backup) continue;
+      const mine = unitDocs.filter((u) => !u.projectId || u.projectId === c.id);
+      const index = { units: Object.fromEntries(mine.map(({ uid: _uid, ...u }) => [u.identifier, u])) };
+      const statuses = await unitStatuses(c, config, null, c.id, { objects: bucketListing.objects, index });
+      units.push(...statuses.map((st) => ({ ...st, projectId: c.id })));
+    }
+    out.units = units;
   } catch (e) {
     out.ok = false;
     out.error = `could not read the bucket: ${(e as Error)?.message ?? e}`;
@@ -2409,14 +2981,24 @@ function backupSelf(): string | undefined {
   return deviceMode ? SELF.deviceId : undefined;
 }
 
+/**
+ * The `backup` job: each followed project with backup on gets its daily sweep
+ * (one at a time: the first project not yet swept today starts now, the next
+ * one on a later tick). The sweep is the backup CLI run in the project's
+ * checkout with `--project <id>` (P3 makes the CLI act on that project).
+ */
 async function backupTick(): Promise<void> {
   const s = backupSettings();
   if (!s.enabled || backupRunning || backupChecking) return;
+  // Try mode: only with a bucket named in this data folder's own settings.
+  if (!tryBackupAllowed(readArchiveSettings())) return;
+  if (backupBlocked('the daily backup')) return;
 
   const now = new Date();
   const today = dayStr();
-  // Once per calendar day at most, regardless of how the trigger fired.
-  if (backupLastAttemptDay === today) return;
+  const due = contexts.filter((c) => c.backup && backupLastAttemptDay.get(c.id) !== today);
+  // Once per calendar day per project at most, regardless of how the trigger fired.
+  if (due.length === 0) return;
 
   backupChecking = true;
   const runs = await backupRuns().finally(() => {
@@ -2428,25 +3010,37 @@ async function backupTick(): Promise<void> {
   // No snapshot of the runs yet: not knowing today's sweep, wait for it.
   if (live && !runs) return;
   if (runs && activeRun(runs, backupSelf())) return;
-  // Today's sweep is any full sweep of THIS device that started today and did
-  // its job — the daily one or a "Back up now". One card's backup is not the
-  // project's, and another device's sweep never covers this one's sessions.
-  const fullSweeps = doneSweeps(runs ?? [], backupSelf());
-  const lastSweptToday = fullSweeps.some((r) => dayStr(new Date(r.startedAt)) === today);
-  if (lastSweptToday) return;
-  const lastMs = fullSweeps.length ? Math.max(...fullSweeps.map((r) => Date.parse(r.startedAt))) : NaN;
   const dueByClock =
     now.getHours() > s.hour || (now.getHours() === s.hour && now.getMinutes() >= s.minute);
-  // Catch-up: a Mac asleep through the window would otherwise skip the day
-  // entirely, which is exactly when transcripts age past the cutoff unwatched.
-  const overdue = !Number.isFinite(lastMs) || Date.now() - lastMs >= 86_400_000;
-  if (!dueByClock && !overdue) return;
+  for (const c of due) {
+    // Today's sweep is any full sweep of THIS device for this project (a run
+    // with no projectId, from before the move, counts for each) that started
+    // today and did its job — the daily one or a "Back up now". One card's
+    // backup is not the project's, and another device's sweep never covers
+    // this one's sessions.
+    const fullSweeps = doneSweeps(runs ?? [], backupSelf()).filter((r) => !r.projectId || r.projectId === c.id);
+    const lastSweptToday = fullSweeps.some((r) => dayStr(new Date(r.startedAt)) === today);
+    if (lastSweptToday) {
+      backupLastAttemptDay.set(c.id, today);
+      continue;
+    }
+    const lastMs = fullSweeps.length ? Math.max(...fullSweeps.map((r) => Date.parse(r.startedAt))) : NaN;
+    // Catch-up: a Mac asleep through the window would otherwise skip the day
+    // entirely, which is exactly when transcripts age past the cutoff unwatched.
+    const overdue = !Number.isFinite(lastMs) || Date.now() - lastMs >= 86_400_000;
+    if (!dueByClock && !overdue) continue;
+    startBackupSweep(c, s.sinceHours, today);
+    return; // one sweep at a time
+  }
+}
 
+function startBackupSweep(c: ProjectContext, sinceHours: number, today: string): void {
   backupRunning = true;
-  backupLastAttemptDay = today;
+  backupLastAttemptDay.set(c.id, today);
   const script = backupScriptPath();
-  log(`transcript backup sweep starting (window ${s.sinceHours}h)`);
-  const child = spawn(process.execPath, [script, '--since-hours', String(s.sinceHours), '--trigger', 'daily'], {
+  log(`transcript backup sweep starting for ${c.name} (window ${sinceHours}h)`);
+  const child = spawn(process.execPath, [script, '--since-hours', String(sinceHours), '--trigger', 'daily', '--project', c.id], {
+    cwd: c.roots[0]?.root,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let tail = '';
@@ -2458,12 +3052,18 @@ async function backupTick(): Promise<void> {
   child.on('error', (e: Error) => {
     backupRunning = false;
     log('transcript backup failed to spawn:', e.message);
+    problem(`job:backup:${c.id}`, `Daily backup (${c.name})`, `failed to start: ${e.message}`);
   });
   child.on('close', (code: number | null) => {
     backupRunning = false;
     const summary = tail.trim().split('\n').slice(-3).join(' | ');
-    if (code === 0) log('transcript backup done:', summary || '(no output)');
-    else log(`transcript backup exited ${code}:`, summary || '(no output)');
+    if (code === 0) {
+      log(`transcript backup done for ${c.name}:`, summary || '(no output)');
+      problemSolved(`job:backup:${c.id}`);
+    } else {
+      log(`transcript backup for ${c.name} exited ${code}:`, summary || '(no output)');
+      problem(`job:backup:${c.id}`, `Daily backup (${c.name})`, `exited ${code}: ${summary || 'no output'}`);
+    }
   });
 }
 
@@ -2478,7 +3078,8 @@ const BRIEFING_TICK_MS = 60_000; // 4 ticks
 const briefingStore = provider.briefing();
 /** Record a master event (lib/master-events), stamped with this device. */
 function recordEvent(doc: MasterEventDoc, l: (...a: unknown[]) => void = log): Promise<void> {
-  return recordMasterEvent(briefingStore, projectId, { ...doc, deviceId: SELF.deviceId }, l);
+  // Master events are about the person, not a project (D4).
+  return recordMasterEvent(briefingStore, ANY_PROJECT, { ...doc, deviceId: SELF.deviceId }, l);
 }
 const MASTER_DIR = masterDir(DATA_DIR);
 let masterState: ReturnType<typeof readDaemonState> | null = null; // read on first use
@@ -2507,7 +3108,7 @@ function saveMasterState(): void {
  */
 async function briefingNoticeTick(): Promise<void> {
   // The open items listener's copy (Firestore); none yet: next minute.
-  const items = live ? live.openItems.get() : await briefingStore.getBriefingItems(projectId, { status: 'open' });
+  const items = live ? live.openItems.get() : await briefingStore.getBriefingItems(ANY_PROJECT, { status: 'open' });
   if (!items) return;
   const now = new Date();
   const sent = readNotices(MASTER_DIR);
@@ -2648,7 +3249,8 @@ function masterSuperviseTick(): void {
 
 /** This device runs the master. */
 function masterHere(): boolean {
-  return isMasterDevice(sharedSettings, SELF.deviceId, deviceMode);
+  // Try mode: no master session here, so no supervision, start, restart or request (GATES.master).
+  return GATES.master && isMasterDevice(sharedSettings, SELF.deviceId, deviceMode);
 }
 
 /** Store-side master work applies in device mode, and not on PocketBase (one device, the board uses local files). */
@@ -2708,7 +3310,7 @@ async function masterStatusTick(): Promise<void> {
     const st = readMasterStatus(MASTER_DIR, { briefing: { enabled: b.enabled, schedule: b.schedule } });
     const sig = masterStatusSig(st);
     if (sig === lastMasterSig) return;
-    await devicesStore.mergeDevice(SELF.deviceId, { master: st as unknown as DeviceMasterStatus });
+    await devicesStore.mergeDevice(SELF.deviceId, { master: st as unknown as DeviceMasterStatus }, { replace: ['master'] });
     lastMasterSig = sig;
   } finally {
     masterPublishing = false;
@@ -2784,10 +3386,15 @@ async function masterRequestsTick(): Promise<void> {
 // the deviceCommands listener; each is checked, taken once and run here, and
 // its outcome written back onto its doc (the board's Commands page).
 
-/** Where a command may open a session: the checkout and its live worktrees. */
-const commandContext = {
-  projectPath: projectPath && existsSync(projectPath) ? projectPath : null,
-  worktrees: () => knownWorktrees,
+/** Where a command may run: each followed project's checkouts and live worktrees (D13). */
+const commandContext: CommandContext = {
+  projects: () =>
+    contexts.map((c) => ({
+      id: c.id,
+      name: c.name,
+      roots: c.roots.map((r) => r.root).filter((r) => existsSync(r)),
+      worktrees: c.worktreePaths,
+    })),
 };
 
 /** A command's longest run (a ticket's worktree with its dependencies can take minutes). */
@@ -2817,7 +3424,7 @@ function execCommandStep(step: Step): Promise<StepResult> {
     let child;
     try {
       child = spawn('/bin/zsh', ['-c', `${prelude} exec "$0" "$@"`, ...argv], {
-        cwd: step.cwd ?? (commandContext.projectPath || undefined),
+        cwd: step.cwd ?? checkoutDir() ?? homedir(),
         stdio: ['ignore', 'pipe', 'pipe'],
         env: { ...process.env, KS_FLOW_NODE_DIR: dirname(process.execPath), KS_COMMAND: '1' },
       });
@@ -2846,15 +3453,26 @@ function execCommandStep(step: Step): Promise<StepResult> {
 const commandQueue = new DeviceCommandQueue(
   devicesStore,
   (doc) => runCommand(doc, commandContext, execCommandStep, { version: DAEMON_VERSION, device: SELF.defaultName }),
-  (doc) => refusal(doc, commandContext),
+  // The `backup` command waits like the daily sweep while this device is read-only.
+  (doc) => {
+    const held = doc.command === 'backup' ? backupBlocked('the backup command') : null;
+    return held ? `not run: ${held}` : refusal(doc, commandContext);
+  },
   (m) => log(m),
 );
 
 // ── lifecycle ───────────────────────────────────────────────────────────────
 async function main(): Promise<void> {
   checkpoints.load();
-  log(`project ${projectId} (${projectPath}) common-dir ${PROJECT_COMMON_DIR}`);
+  checkpoints.forgetOutsiders(); // the followed projects may have changed while the daemon was down
+  log(`data folder ${DATA_DIR}`);
+  const tryLine = tryModeLogLine();
+  if (tryLine) log(tryLine);
   log(`db_provider=${cfg.dbProvider} firestore_mode=${cfg.firestoreMode}`);
+  // The followed projects (none is fine: no cards, everything else runs).
+  await reloadContexts(true);
+  // A decision under a project not followed now (realigned or dropped while the daemon was down) is made again.
+  if (contextsLoaded) checkpoints.forgetUnfollowed(new Set(contexts.map((c) => c.id)));
   // PocketBase is a local server we own — start it (and its migrations) and
   // wait for health BEFORE any write. Dry-run uses the in-memory provider, so
   // skip it there.
@@ -2864,10 +3482,13 @@ async function main(): Promise<void> {
   // Versioning: publish this build's status first (the write gate reads it), so
   // code still behind on the data format writes nothing before its first read.
   saveVersionStatus();
-  log(`ks-flow ${CODE.version} (schema ${CODE.schemaVersion}, ${BUILD.mode}${CODE.dev ? `, dev build: ${CODE.devReason}` : ''})${versionStatus.readOnly ? ' — still behind on the data format: store writes off' : ''}`);
+  log(`ks-flow ${CODE.version} (schema ${CODE.schemaVersion}, ${BUILD.mode}${CODE.dev ? `, dev build: ${CODE.devReason}` : ''})${versionStatus.readOnly ? ` — store writes off: ${readOnlyReason(versionStatus) ?? 'read-only'}` : ''}`);
   // Offline mode (Firestore): writes that couldn't reach the store wait in
   // <dataDir>/outbox; the daemon is the one that syncs them.
   const outbox = provider.outbox?.();
+  // The flush compares each entry's data format with the store's: unknown
+  // until meta/settings is read (nothing flushed), none there counts as 0.
+  outbox?.setStoreSchema(() => (settingsRead ? (sharedSettings?.schemaVersion ?? 0) : null));
   if (outbox && process.env.KS_FLOW_BACKFILL_ONLY !== '1') startOutboxFlusher(outbox, log);
   eventsOffset = checkpoints.get(EVENTS_PATH)?.byteOffset ?? 0; // resume, don't replay
   ingestEvents(); // catch up overlay offset

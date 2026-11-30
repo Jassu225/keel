@@ -3,14 +3,14 @@
 // onSnapshot. The browser board never talks to Firestore: its server streams
 // the same collections to it (web/app/api/store/live).
 //
-// Collection tree: flat, at the top of the database. The GCP project holds
-// one ks-flow board (KarmaSuite), so there is no per-project level; the
-// `projectId` arguments are kept for the shared interface and ignored here.
+// Collection tree: flat, at the top of the database, with no per-project
+// level: the rows about a project carry `projectId` (and a card's id holds it),
+// so the `projectId` arguments are kept for the shared interface and ignored here.
 //   meta/project            ← RETIRED by the device backfill (legacy daemons still write it)
 //   meta/settings           ← shared settings + masterDeviceId (lib/db/devicestore.ts)
 //   devices/{deviceId}      ← one per device (merge writes only)
 //   masterRequests/{uid}    ← asks for the master device's daemon
-//   workUnits/{unitId}      ← the cards
+//   workUnits/{uid}         ← the cards (uid = <projectId>~<unit>; carries projectId)
 //   sessions/{sessionId}    ← JSONL-derived activity
 //   reminders/{uid}
 //   backupUnits/{uid}       ← what the GCS backup holds per unit
@@ -31,6 +31,8 @@ import {
   type Credential,
 } from 'firebase-admin/app';
 import {
+  FieldPath,
+  FieldValue,
   getFirestore,
   type Firestore,
   type CollectionReference,
@@ -45,6 +47,7 @@ import { dataDir, type Config } from '../../config.js';
 import { Outbox, type DocStore, type StoreOp } from '../outbox.js';
 import { docDeviceStore } from '../devicestore.js';
 import { storeWriteBlock } from '../../versioning.js';
+import { applyMerge } from '../merge.js';
 import type {
   BackupRunDoc,
   BackupStore,
@@ -58,7 +61,7 @@ import type {
   DeviceStore,
   DocDb,
   MasterEventDoc,
-  ProjectDoc,
+  LegacyProjectDoc,
   ReminderDoc,
   SessionDoc,
   SessionSource,
@@ -159,25 +162,37 @@ function setOp(ref: DocumentReference, doc: object): StoreOp {
   return { op: 'set', path: ref.path, data: plain(doc) as Record<string, unknown> };
 }
 
-/** The outbox's way into Firestore: one op directly, several in one batch. */
+/** The outbox's way into Firestore: one op directly, several in one batch. A
+ * merge is `set(…, {merge: true})` (deep); its `replace` fields go in a second
+ * write of the same batch, `mergeFields` naming each, so each is written whole
+ * (FieldValue.delete() for one missing from `data`). */
 export function firestoreStore(fs: Firestore): DocStore {
-  const one = (b: WriteBatch | null, o: StoreOp): Promise<unknown> | void => {
+  const one = (b: WriteBatch, o: StoreOp): void => {
     const ref = fs.doc(o.path);
     const data = o.data ?? {};
-    if (b) {
-      if (o.op === 'delete') b.delete(ref);
-      else if (o.op === 'merge') b.set(ref, data, { merge: true });
-      else b.set(ref, data);
-      return;
-    }
-    if (o.op === 'delete') return ref.delete();
-    if (o.op === 'merge') return ref.set(data, { merge: true });
-    return ref.set(data);
+    if (o.op === 'delete') b.delete(ref);
+    else if (o.op === 'merge') {
+      const replace = o.replace ?? [];
+      if (!replace.length) {
+        b.set(ref, data, { merge: true });
+        return;
+      }
+      const deep: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(data)) if (!replace.includes(k)) deep[k] = v;
+      const whole: Record<string, unknown> = {};
+      for (const k of replace) whole[k] = data[k] !== undefined ? data[k] : FieldValue.delete();
+      if (Object.keys(deep).length) b.set(ref, deep, { merge: true });
+      b.set(ref, whole, { mergeFields: replace.map((k) => new FieldPath(k)) });
+    } else b.set(ref, data);
   };
   return {
     async apply(ops) {
-      if (ops.length === 1) {
-        await one(null, ops[0]);
+      if (ops.length === 1 && !(ops[0].op === 'merge' && ops[0].replace?.length)) {
+        const o = ops[0];
+        const ref = fs.doc(o.path);
+        if (o.op === 'delete') await ref.delete();
+        else if (o.op === 'merge') await ref.set(o.data ?? {}, { merge: true });
+        else await ref.set(o.data ?? {});
         return;
       }
       const b = fs.batch();
@@ -355,10 +370,11 @@ class FirestoreWriter implements SessionWriter {
   }
 
   async upsertWorkUnit(projectId: string, doc: WorkUnitDoc): Promise<void> {
-    await this.ob.write([setOp(workUnitsCol(this.fs, projectId).doc(doc.unitId), doc)]);
+    // The doc id is the card's uid (`<projectId>~<unit>`, lib/projects.ts cardUid); a doc without one (older code) keeps its bare unit.
+    await this.ob.write([setOp(workUnitsCol(this.fs, projectId).doc(doc.uid || doc.unitId), doc)]);
   }
 
-  async upsertProject(doc: ProjectDoc): Promise<void> {
+  async upsertProject(doc: LegacyProjectDoc): Promise<void> {
     await this.ob.write([setOp(projectRef(this.fs, doc.projectId), doc)]);
   }
 
@@ -388,9 +404,9 @@ class FirestoreSource implements SessionSource {
     this.fs = db(cfg);
   }
 
-  async getProject(projectId: string): Promise<ProjectDoc | null> {
+  async getProject(projectId: string): Promise<LegacyProjectDoc | null> {
     const snap = await timed(projectRef(this.fs, projectId).get());
-    return snap.exists ? (snap.data() as ProjectDoc) : null;
+    return snap.exists ? (snap.data() as LegacyProjectDoc) : null;
   }
 
   async getWorkUnits(projectId: string): Promise<WorkUnitDoc[]> {
@@ -443,7 +459,7 @@ class FirestoreSource implements SessionSource {
 /** Firestore by path (lib/db/devicestore.ts, lib/device-backfill.ts). Reads
  * time out like every read here; `create` and the listener go direct; writes
  * go through the outbox. */
-export function firestoreDocDb(fs: Firestore, ob: Outbox): DocDb {
+export function firestoreDocDb(fs: Firestore, ob: Pick<Outbox, 'write' | 'writeBlock'>): DocDb {
   // The direct writes (create, transact) honour the outbox's write gate too.
   const blocked = (): boolean => !!ob.writeBlock();
   const rows = (docs: QueryDocumentSnapshot[]) =>
@@ -481,7 +497,7 @@ export function firestoreDocDb(fs: Firestore, ob: Outbox): DocDb {
           const patch = fn(cur);
           if (!patch) return null;
           tx.set(ref, patch, { merge: true });
-          return { ...(cur ?? {}), ...patch };
+          return applyMerge(cur, { data: patch });
         }),
       );
     },
@@ -505,6 +521,18 @@ export function firestoreDocDb(fs: Firestore, ob: Outbox): DocDb {
         .onSnapshot((snap) => onChange(snap.exists ? (snap.data() as Record<string, unknown>) : null), listenerError(path, onError));
     },
   };
+}
+
+/**
+ * Firestore by path with no outbox and no write gate: every write goes straight
+ * to Firestore, one batch per call, and a failure throws. For person-run
+ * one-offs that must write while this device's daemon is read-only
+ * (`ks-flow migrate-projects`, lib/project-move.ts); never for the daemon.
+ */
+export function directFirestoreDocDb(cfg: Config): DocDb {
+  const fs = db(cfg);
+  const store = firestoreStore(fs);
+  return firestoreDocDb(fs, { writeBlock: () => null, write: (ops) => store.apply(ops) });
 }
 
 export function createFirestoreProvider(cfg: Config): DbProvider {

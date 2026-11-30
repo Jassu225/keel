@@ -1,17 +1,22 @@
 // lib/backupStreams.ts — stream keys for the backup actions, in one place so the
 // button that starts a stream and every <SeeLogs> that reopens it agree.
 
-/** The whole project's backup (the board's header button). */
+/** The selected project's backup (the board's header button). */
 export const BACKUP_ALL = 'backup:all';
 
-/** One card's backup. */
-export function backupKey(unitId: string): string {
-  return `backup:${unitId}`;
+/** One card's backup. `uid` is the card's id (`<projectId>~<unit>`). */
+export function backupKey(uid: string): string {
+  return `backup:${uid}`;
 }
 
 /** One card's restore. */
-export function restoreKey(unitId: string): string {
-  return `restore:${unitId}`;
+export function restoreKey(uid: string): string {
+  return `restore:${uid}`;
+}
+
+/** One card's Remove. */
+export function removeKey(uid: string): string {
+  return `remove:${uid}`;
 }
 
 /** The key a backup stream also answers to once its run is recorded: an Activity Log (/activity) backup row's. */

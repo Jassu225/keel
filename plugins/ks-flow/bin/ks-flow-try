@@ -1,0 +1,292 @@
+#!/bin/bash
+# ks-flow-try — try THIS clone's ks and ks-flow on one project, beside your normal
+# ks-flow, without touching it ("try mode", KS_TRY=1).
+#
+#   ks-flow-try start <project folder> [-- <claude args>]
+#                   set the try setup up (once), add the folder to the try project
+#                   list (asks), print what is separate, then start Claude there
+#                   with this clone's plugins (--plugin-dir). The try daemon and
+#                   board start from that session's SessionStart hook.
+#   ks-flow-try open     open the try board (http://localhost:4318)
+#   ks-flow-try stop     stop the try daemon, board and PocketBase (and only those),
+#                   then print how to add each try project in normal mode
+#   ks-flow-try status   the try job, ports, data folder and project list
+#   ks-flow-try clean    after stop: delete the try data folder, config folder and plist
+#
+# What is separate (nothing of the normal setup is read for writing, stopped,
+# renamed or rewritten):
+#   data folder     ~/.claude/plugins/data/ks-flow/try        (normal: .../mac)
+#   KS config       ~/.config/ks-try   (a copy of ~/.config/ks/*.env without
+#                   KS_PROJECT_ROOT_PATH and KS_MEMORY_DIR; never projects.json;
+#                   secrets stay in the shared Keychain)
+#   launchd job     com.ksflow.ingester.try                   (normal: com.ksflow.ingester)
+#   ports           board 4318, PocketBase 8091               (normal: 4317, 8090)
+#   store           PocketBase only, a fresh one (a Firestore store is refused)
+#   daemon          no shared-memory sync, no master session, no self-update, no
+#                   release announce, no cloud backup sweep
+# Time logs still go to the real ~/.claude/ks-time, on purpose.
+#
+# bash 3.2 (macOS). Meant to be typed by a person: `start` asks before adding a project.
+set -euo pipefail
+
+# --- where this clone is (follow a symlink to the real file) -----------------
+SRC="${BASH_SOURCE[0]}"
+while [ -L "$SRC" ]; do
+  DIR="$(cd "$(dirname "$SRC")" && pwd)"
+  SRC="$(readlink "$SRC")"
+  case "$SRC" in /*) ;; *) SRC="$DIR/$SRC" ;; esac
+done
+FLOW_ROOT="$(cd "$(dirname "$SRC")/.." && pwd)"
+KS_DIR="$(cd "$FLOW_ROOT/../ks" 2>/dev/null && pwd)" || {
+  echo "ks-flow-try: the ks plugin was not found next to $FLOW_ROOT (expected plugins/ks): run this from a clone of the repository" >&2
+  exit 1
+}
+[ -x "$FLOW_ROOT/bin/ks-flow" ] || { echo "ks-flow-try: $FLOW_ROOT/bin/ks-flow is missing" >&2; exit 1; }
+
+# --- the try setup's own places (derived from HOME, never from the environment) -
+TRY_DATA="$HOME/.claude/plugins/data/ks-flow/try"
+TRY_CONFIG="$HOME/.config/ks-try"
+LIVE_CONFIG="$HOME/.config/ks"
+TRY_LABEL="com.ksflow.ingester.try"
+TRY_PLIST="$HOME/Library/LaunchAgents/$TRY_LABEL.plist"
+BOARD_PORT="${KS_TRY_BOARD_PORT:-4318}"
+PB_PORT="${KS_TRY_PB_PORT:-8091}"
+BOARD_URL="http://localhost:$BOARD_PORT"
+
+say() { printf '%s\n' "$*"; }
+die() { printf 'ks-flow-try: %s\n' "$*" >&2; exit 1; }
+
+# --- the try environment, for this process and everything it starts -----------
+try_env() {
+  # Anything of the normal setup's store or cloud that the shell might carry.
+  unset POCKETBASE_URL DB_PROVIDER FIRESTORE_MODE FIREBASE_PROJECT_ID FIRESTORE_CREDENTIALS \
+        FIREBASE_CLIENT_EMAIL FIREBASE_PRIVATE_KEY FIRESTORE_EMULATOR_HOST \
+        KS_MASTER_DIR \
+        CLAUDE_PLUGIN_OPTION_firestore_mode CLAUDE_PLUGIN_OPTION_gcp_project_id \
+        CLAUDE_PLUGIN_OPTION_firestore_credentials CLAUDE_PLUGIN_OPTION_firestore_client_email \
+        CLAUDE_PLUGIN_OPTION_firestore_private_key CLAUDE_PLUGIN_OPTION_project_path
+  export KS_TRY=1
+  export KS_FLOW_DATA="$TRY_DATA"
+  export KS_CONFIG_DIR="$TRY_CONFIG"
+  # Empty, and also absent from the try config's ks.env: ks-flow's and the ks
+  # readers' empty env value does NOT win over the store, so the stripped copy
+  # is what keeps them off.
+  export KS_PROJECT_ROOT_PATH=""
+  export KS_MEMORY_DIR=""
+  export KS_ROOT_KS="$KS_DIR"
+  export KS_ROOT_KS_FLOW="$FLOW_ROOT"
+  export CLAUDE_PLUGIN_OPTION_board_port="$BOARD_PORT"
+  export CLAUDE_PLUGIN_OPTION_pocketbase_port="$PB_PORT"
+  export CLAUDE_PLUGIN_OPTION_db_provider=pocketbase
+  export KS_TRY_BOARD_PORT="$BOARD_PORT"
+  export KS_TRY_PB_PORT="$PB_PORT"
+}
+
+# --- the try KS config folder -------------------------------------------------
+# On first run: a copy of the plain settings (*.env), minus the two keys that
+# would tie the try setup to the normal project and memory clone. Never
+# projects.json (the try list is its own).
+make_config() {
+  if [ -d "$TRY_CONFIG" ]; then
+    say "KS config: $TRY_CONFIG (exists, kept as it is)"
+    return 0
+  fi
+  mkdir -p "$TRY_CONFIG"
+  chmod 700 "$TRY_CONFIG" 2>/dev/null || true
+  local f base n=0 stripped=""
+  if [ -d "$LIVE_CONFIG" ]; then
+    for f in "$LIVE_CONFIG"/*.env; do
+      [ -f "$f" ] || continue
+      base="$(basename "$f")"
+      if [ "$base" = "ks.env" ]; then
+        # Not KS_PROJECT_ROOT_PATH, not KS_MEMORY_DIR (also as `export KEY=`).
+        grep -v -E '^[[:space:]]*(export[[:space:]]+)?(KS_PROJECT_ROOT_PATH|KS_MEMORY_DIR)[[:space:]]*=' "$f" >"$TRY_CONFIG/$base" || true
+        stripped=" (KS_PROJECT_ROOT_PATH and KS_MEMORY_DIR left out of ks.env)"
+      else
+        cp "$f" "$TRY_CONFIG/$base"
+      fi
+      chmod 600 "$TRY_CONFIG/$base" 2>/dev/null || true
+      n=$((n + 1))
+    done
+  fi
+  say "KS config: created $TRY_CONFIG from $LIVE_CONFIG: $n *.env file(s) copied$stripped; projects.json not copied; secrets stay in the shared Keychain"
+}
+
+# --- the try project list ------------------------------------------------------
+try_registry() { printf '%s/projects.json' "$TRY_CONFIG"; }
+
+# One line per try project: id <TAB> name <TAB> board <TAB> backup <TAB> first root (~/ expanded)
+try_projects() {
+  local reg
+  reg="$(try_registry)"
+  [ -s "$reg" ] || return 0
+  jq -r --arg h "$HOME" '
+    (.projects // {}) | to_entries[] | .value
+    | [.id, (.name // .id), (if .board == false then "false" else "true" end), (if .backup == false then "false" else "true" end),
+       ((.roots // [""])[0] | if startswith("~/") then $h + .[1:] else . end)]
+    | join("\u001f")' "$reg" 2>/dev/null || true
+}
+
+# The line that adds a try project in normal mode again, same id and switches.
+readd_line() { # id name board backup root
+  local line="cd $(printf '%q' "$5") && ks-project add --id $(printf '%q' "$1")"
+  [ "$3" = "false" ] && line="$line --no-board"
+  [ "$4" = "false" ] && line="$line --no-backup"
+  [ -n "$2" ] && [ "$2" != "$1" ] && line="$line --name $(printf '%q' "$2")"
+  printf '%s' "$line"
+}
+
+cmd_start() {
+  local folder="" extra=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --) shift; extra=("$@"); break ;;
+      -*) die "unknown option $1 (usage: ks-flow-try start <project folder> [-- <claude args>])" ;;
+      *) [ -z "$folder" ] && folder="$1" || die "one project folder only"; shift ;;
+    esac
+  done
+  [ -n "$folder" ] || die "usage: ks-flow-try start <project folder> [-- <claude args>]"
+  [ -d "$folder" ] || die "$folder is not a folder"
+  folder="$(cd "$folder" && pwd -P)"
+  git -C "$folder" rev-parse --git-dir >/dev/null 2>&1 || die "$folder is not a git repository"
+
+  try_env
+  say "ks-flow-try: this clone is $(cd "$FLOW_ROOT/../.." && pwd)"
+  make_config
+  mkdir -p "$TRY_DATA"
+
+  # The project list: ask once (a person typed this), in the try config.
+  if ( cd "$folder" && "$KS_DIR/scripts/ks-project" show >/dev/null 2>&1 ); then
+    say "project list: $folder is already a try project"
+  else
+    say "project list: $folder is not a try project yet; ks-project add asks:"
+    ( cd "$folder" && "$KS_DIR/scripts/ks-project" add ) || die "the folder was not added to the try project list: nothing started"
+  fi
+
+  # An installed ks / ks-flow at user scope can load instead of the --plugin-dir copies.
+  local ip="$HOME/.claude/plugins/installed_plugins.json"
+  if [ -f "$ip" ] && jq -e '[.plugins // {} | to_entries[] | select(.key | test("^(ks|ks-flow)@")) | .value[]? | select(.scope == "user")] | length > 0' "$ip" >/dev/null 2>&1; then
+    say "warning: ks or ks-flow is installed at user scope; Claude may load that copy instead of this clone's. Check with /plugin in the session."
+  fi
+
+  cat <<EOF
+
+TRY MODE
+  board       $BOARD_URL   (normal: http://localhost:4317, untouched)
+  data        $TRY_DATA
+  KS config   $TRY_CONFIG
+  job         $TRY_LABEL   (normal: com.ksflow.ingester, untouched)
+  store       PocketBase on port $PB_PORT, fresh; not shared with other Macs
+  off         shared memory sync, master session, self-update, release announce, cloud backup
+  stop        ks-flow-try stop      open the board: ks-flow-try open      remove all: ks-flow-try clean
+Starting Claude in $folder with this clone's ks and ks-flow...
+
+EOF
+  cd "$folder"
+  if [ "${#extra[@]}" -gt 0 ]; then
+    exec claude --plugin-dir "$KS_DIR" --plugin-dir "$FLOW_ROOT" "${extra[@]}"
+  fi
+  exec claude --plugin-dir "$KS_DIR" --plugin-dir "$FLOW_ROOT"
+}
+
+cmd_open() {
+  try_env
+  say "try board: $BOARD_URL"
+  "$FLOW_ROOT/bin/ks-flow" open || say "could not open the board here; visit $BOARD_URL"
+}
+
+cmd_stop() {
+  try_env
+  "$FLOW_ROOT/bin/ks-flow" stop || true
+  local rows
+  rows="$(try_projects)"
+  if [ -z "$rows" ]; then
+    say "no projects in the try list ($(try_registry))"
+    return 0
+  fi
+  say ""
+  say "To add the try projects in normal mode again (same id and switches), run each in a normal terminal:"
+  local id name board backup root
+  while IFS=$'\037' read -r id name board backup root; do
+    [ -n "$id" ] || continue
+    say "  $(readd_line "$id" "$name" "$board" "$backup" "$root")"
+  done <<<"$rows"
+}
+
+cmd_status() {
+  try_env
+  local uid state
+  uid="$(id -u)"
+  if launchctl print "gui/$uid/$TRY_LABEL" >/dev/null 2>&1; then
+    state="loaded ($(launchctl print "gui/$uid/$TRY_LABEL" 2>/dev/null | grep -E 'state =' | head -1 | sed 's/^[[:space:]]*//' || true))"
+  else
+    state="not loaded"
+  fi
+  say "try job   $TRY_LABEL: $state"
+  local p
+  for p in "board:$BOARD_PORT" "pocketbase:$PB_PORT"; do
+    if lsof -ti tcp:"${p#*:}" -sTCP:LISTEN >/dev/null 2>&1; then say "port      ${p#*:} (${p%%:*}): listening"; else say "port      ${p#*:} (${p%%:*}): free"; fi
+  done
+  say "board     $BOARD_URL"
+  if [ -d "$TRY_DATA" ]; then say "data      $TRY_DATA (exists)"; else say "data      $TRY_DATA (not created yet)"; fi
+  if [ -d "$TRY_CONFIG" ]; then say "config    $TRY_CONFIG (exists)"; else say "config    $TRY_CONFIG (not created yet)"; fi
+  say "plist     $TRY_PLIST$([ -f "$TRY_PLIST" ] && echo ' (exists)' || echo ' (none)')"
+  say "try project list ($(try_registry)):"
+  local rows id name board backup root
+  rows="$(try_projects)"
+  if [ -z "$rows" ]; then
+    say "  (none)"
+  else
+    while IFS=$'\037' read -r id name board backup root; do
+      [ -n "$id" ] || continue
+      say "  $name ($id): $root, board $board, backup $backup"
+    done <<<"$rows"
+  fi
+}
+
+# Delete one of the three try places, after checking it is exactly that place.
+remove_exact() { # path expected
+  [ "$1" = "$2" ] || die "refusing to delete $1 (expected $2)"
+  case "$1" in */ks-flow/try | */.config/ks-try | */LaunchAgents/com.ksflow.ingester.try.plist) ;; *) die "refusing to delete $1" ;; esac
+  if [ -e "$1" ] || [ -L "$1" ]; then
+    rm -rf "$1"
+    say "deleted $1"
+  else
+    say "nothing at $1"
+  fi
+}
+
+cmd_clean() {
+  cmd_stop
+  say ""
+  say "clean deletes:"
+  say "  $TRY_DATA"
+  say "  $TRY_CONFIG"
+  say "  $TRY_PLIST"
+  say "(the normal ks-flow, ~/.config/ks and your projects are not touched)"
+  [ -t 0 ] || die "clean asks once and needs a terminal; nothing deleted"
+  local a
+  printf 'Delete them? [y/N] '
+  read -r a
+  case "$a" in y | Y | yes | YES) ;; *) say "nothing deleted"; return 0 ;; esac
+  remove_exact "$TRY_DATA" "$HOME/.claude/plugins/data/ks-flow/try"
+  remove_exact "$TRY_CONFIG" "$HOME/.config/ks-try"
+  remove_exact "$TRY_PLIST" "$HOME/Library/LaunchAgents/com.ksflow.ingester.try.plist"
+}
+
+# Run only when executed, not when sourced (the tests source it to call remove_exact).
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  sub="${1:-}"
+  [ $# -gt 0 ] && shift
+  case "$sub" in
+    start) cmd_start "$@" ;;
+    open) cmd_open ;;
+    stop) cmd_stop ;;
+    status) cmd_status ;;
+    clean) cmd_clean ;;
+    *)
+      echo "usage: ks-flow-try {start <project folder> [-- <claude args>] | open | stop | status | clean}" >&2
+      exit 1
+      ;;
+  esac
+fi

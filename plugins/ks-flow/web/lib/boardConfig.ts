@@ -1,14 +1,15 @@
 // lib/boardConfig.ts — SERVER-only: resolves the board config at request time
-// (no NEXT_PUBLIC build-baking) from project.conf + the CLAUDE_PLUGIN_OPTION_*
-// environment the CLI passes to `next start`. Used by the root layout (which
+// (no NEXT_PUBLIC build-baking) from the CLAUDE_PLUGIN_OPTION_* environment the
+// CLI passes to `next start`, plus the projects this Mac follows
+// (<dataDir>/tracked.json: there is no project.conf any more). Used by the root layout (which
 // hands it to every page's shared data provider) and by app/page.tsx.
-import { readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { BoardConfig } from './types';
 import { loadDataEnv } from '@/lib/envfile';
 import { deviceId } from '@/lib/device';
 import { pocketbaseUrl } from '@/lib/pbEndpoint';
+import { readTrackedProjects } from '@/lib/trackedFile';
+import { defaultDataDir } from '@/lib/tryMode';
 
 /** The data dir this board reads. The launcher (bin/ks-flow open) pins
  * CLAUDE_PLUGIN_DATA to the derived dir; KS_FLOW_DATA overrides. See
@@ -17,7 +18,7 @@ export function boardDataDir(): string {
   return (
     process.env.KS_FLOW_DATA ||
     process.env.CLAUDE_PLUGIN_DATA ||
-    join(homedir(), '.claude', 'plugins', 'data', 'ks-flow-karmasuite')
+    defaultDataDir()
   );
 }
 
@@ -26,15 +27,6 @@ export function boardDataDir(): string {
 export function loadBoardConfig(): BoardConfig {
   const dataDir = boardDataDir();
   loadDataEnv(join(dataDir, '.env'));
-  let projectId = '';
-  let projectPath = '';
-  try {
-    const conf = JSON.parse(readFileSync(join(dataDir, 'project.conf'), 'utf8'));
-    projectId = conf.projectId ?? '';
-    projectPath = conf.projectPath ?? '';
-  } catch {
-    /* project.conf not written yet */
-  }
   const mode =
     (process.env.CLAUDE_PLUGIN_OPTION_firestore_mode as 'emulator' | 'cloud') ||
     (process.env.FIRESTORE_MODE as 'emulator' | 'cloud') ||
@@ -55,8 +47,7 @@ export function loadBoardConfig(): BoardConfig {
         : 'pocketbase';
 
   return {
-    projectId,
-    projectPath,
+    tracked: readTrackedProjects(dataDir),
     dataDir,
     dbProvider,
     firestoreMode: mode === 'cloud' ? 'cloud' : 'emulator',

@@ -14,8 +14,12 @@ import type { SettingsDoc } from './db/types.js';
 import { cloneState, detectBuild, devReason, installMode, type Git } from './build-info.js';
 import { marketplaceOf, newestCachedRoot, planUpdate, runUpdate, type Step } from './update.js';
 import {
+  initialSchemaVersion,
+  PROJECT_ROW_COLLECTIONS,
   behindMessage,
   compareSemver,
+  NEEDS_PROJECT_MOVE_MESSAGE,
+  readOnlyReason,
   currentRelease,
   decideRelease,
   decideVersion,
@@ -58,7 +62,9 @@ function status(over: Partial<VersionStatus> = {}): VersionStatus {
     storeSchemaVersion: 0,
     versionBehind: false,
     schemaBehind: false,
+    needsProjectMove: false,
     readOnly: false,
+    readOnlyWhy: null,
     update: null,
     release: null,
     notified: null,
@@ -99,13 +105,36 @@ test('raisePatch: only upward, stamped with who and when', () => {
   });
   assert.equal(raisePatch({ version: '1.5.0', schemaVersion: 1 }, release('1.4.2'), 'dev-a', AT), null);
   assert.equal(raisePatch({ version: '1.5.0', schemaVersion: 1 }, release('1.5.0'), 'dev-a', AT), null);
-  assert.deepEqual(raisePatch({ version: '1.5.0', schemaVersion: 1 }, release('1.5.0', 2), 'dev-a', AT), {
-    schemaVersion: 2,
+  assert.deepEqual(raisePatch({ version: '1.5.0', schemaVersion: 2 }, release('1.5.0', 3), 'dev-a', AT), {
+    schemaVersion: 3,
     versionBy: 'dev-a',
     versionAt: AT,
   });
   // An older schema never lowers the store's.
   assert.equal(raisePatch({ version: '1.5.0', schemaVersion: 3 }, release('1.5.0', 2), 'dev-a', AT), null);
+});
+
+test('raisePatch: never raises the data format from before the project move (1 → 2); a version raise may still happen', () => {
+  assert.equal(raisePatch({ version: '1.5.0', schemaVersion: 1 }, release('1.5.0', 2), 'dev-a', AT), null);
+  assert.deepEqual(raisePatch({ version: '1.4.0', schemaVersion: 1 }, release('1.5.0', 2), 'dev-a', AT), {
+    version: '1.5.0',
+    versionBy: 'dev-a',
+    versionAt: AT,
+  });
+  // A store with no schemaVersion at all is below 2 too.
+  assert.deepEqual(raisePatch({ version: '1.4.0' }, release('1.5.0', SCHEMA_VERSION), 'dev-a', AT), {
+    version: '1.5.0',
+    versionBy: 'dev-a',
+    versionAt: AT,
+  });
+  // Code past 2 does not skip the move either.
+  assert.equal(raisePatch({ version: '1.5.0', schemaVersion: 1 }, release('1.5.0', 3), 'dev-a', AT), null);
+  // From 2 upward it raises as before.
+  assert.deepEqual(raisePatch({ version: '1.5.0', schemaVersion: 2 }, release('1.5.0', 3), 'dev-a', AT), { schemaVersion: 3, versionBy: 'dev-a', versionAt: AT });
+});
+
+test('SCHEMA_VERSION is 2', () => {
+  assert.equal(SCHEMA_VERSION, 2);
 });
 
 test('raisePatch: a dev build never raises; nor does anything before meta/settings exists', () => {
@@ -140,6 +169,7 @@ test('standing: behind on version, on the data format, or neither', () => {
     storeSchemaVersion: 1,
     versionBehind: true,
     schemaBehind: false,
+    needsProjectMove: false,
   });
   assert.equal(standing({ version: '1.5.0', schemaVersion: 2 }, release('1.5.0')).schemaBehind, true);
   assert.equal(standing({ version: '1.4.0', schemaVersion: 1 }, release('1.5.0')).versionBehind, false);
@@ -709,4 +739,186 @@ test('updateTarget names the store version when behind, else the new release', (
   assert.equal(updateTarget({ versionBehind: false, schemaBehind: false, storeVersion: '0.3.2' }), null);
   const release = { checkedAt: '2026-11-16T18:00:00Z', state: 'available' as const, reason: null, plugins: [{ plugin: 'ks', installed: '1.1.0', latest: '1.2.0' }, { plugin: 'ks-flow', installed: '0.3.2', latest: '0.3.2' }] };
   assert.equal(updateTarget({ versionBehind: false, schemaBehind: false, storeVersion: '0.3.2', release }), 'release ks 1.2.0');
+});
+
+// ── the one-time project move (schema 1 → 2) ────────────────────────────────
+
+test('standing: needsProjectMove = a meta/settings below schema 2 under code at or past 2', () => {
+  assert.equal(standing({ version: '1.5.0', schemaVersion: 1 }, release('1.5.0', 2)).needsProjectMove, true);
+  assert.equal(standing({ version: '1.5.0' }, release('1.5.0', 2)).needsProjectMove, true, 'no schemaVersion in the store: below 2');
+  assert.equal(standing({}, release('1.5.0', 2)).needsProjectMove, true, 'an empty meta/settings still exists');
+  assert.equal(standing({ version: '1.5.0', schemaVersion: 2 }, release('1.5.0', 2)).needsProjectMove, false, 'moved');
+  assert.equal(standing({ version: '1.5.0', schemaVersion: 1 }, release('1.5.0', 1)).needsProjectMove, false, 'old code: not its business');
+  assert.equal(standing(null, release('1.5.0', 2)).needsProjectMove, false, 'no meta/settings: a new board');
+  assert.equal(standing(undefined as never, release('1.5.0', 2)).needsProjectMove, false);
+  const s = standing({ version: '1.5.0', schemaVersion: 1 }, release('1.5.0', 2));
+  assert.equal(s.schemaBehind, false, 'not "behind": the code is newer');
+});
+
+test('standing: needsProjectMove while a move is running, at any data format; not once it is done', () => {
+  const running = { by: 'mac-a', state: 'running' };
+  assert.equal(standing({ version: '1.5.0', schemaVersion: 2, projectMove: running }, release('1.5.0', 2)).needsProjectMove, true, 'raised first, rows not moved yet');
+  assert.equal(standing({ version: '1.5.0', schemaVersion: 1, projectMove: running }, release('1.5.0', 2)).needsProjectMove, true);
+  assert.equal(standing({ version: '1.5.0', schemaVersion: 2, projectMove: { state: 'done' } }, release('1.5.0', 2)).needsProjectMove, false);
+  assert.equal(standing({ version: '1.5.0', schemaVersion: 2, projectMove: null }, release('1.5.0', 2)).needsProjectMove, false);
+  const old = standing({ version: '1.5.0', schemaVersion: 2, projectMove: running }, release('1.5.0', 1));
+  assert.equal(old.needsProjectMove, false, 'old code: behind on the data format instead');
+  assert.equal(old.schemaBehind, true);
+});
+
+test('decideVersion: a running move (store already at 2) keeps the daemon read-only; done turns writes back on', () => {
+  const now = Date.parse(AT);
+  const settings: SettingsDoc = {
+    masterDeviceId: 'a',
+    version: '1.5.0',
+    schemaVersion: 2,
+    projectMove: { by: 'mac-a', startedAt: AT, state: 'running', projectId: 'karmasuite-k3f9x2' },
+  };
+  const d = decideVersion({ prev: status({ version: '1.5.0', schemaVersion: 2 }), settings, code: release('1.5.0', 2), mode: 'marketplace', update: null, now, alive: () => false });
+  assert.equal(d.status.readOnly, true);
+  assert.equal(d.status.readOnlyWhy, 'needs-project-move');
+  assert.equal(d.launchUpdate, false);
+  const done = { ...settings, projectMove: { ...settings.projectMove!, state: 'done' as const, doneAt: AT } };
+  const d2 = decideVersion({ prev: d.status, settings: done, code: release('1.5.0', 2), mode: 'marketplace', update: null, now: now + 15_000, alive: () => false });
+  assert.equal(d2.status.readOnly, false);
+  assert.equal(d2.status.needsProjectMove, false);
+});
+
+test('decideVersion: needs the project move → read-only, one notice, no update launched, reason needs-project-move', () => {
+  const now = Date.parse(AT);
+  const d = decideVersion({
+    prev: status({ version: '1.5.0', schemaVersion: 2 }),
+    settings: { version: '1.5.0', schemaVersion: 1 },
+    code: release('1.5.0', 2),
+    mode: 'marketplace',
+    update: null,
+    now,
+    alive: () => false,
+  });
+  assert.equal(d.status.needsProjectMove, true);
+  assert.equal(d.status.schemaBehind, false);
+  assert.equal(d.status.readOnly, true);
+  assert.equal(d.status.readOnlyWhy, 'needs-project-move');
+  assert.equal(d.launchUpdate, false, 'an update does not help: only the move does');
+  assert.equal(d.notice, NEEDS_PROJECT_MOVE_MESSAGE);
+  assert.equal(NEEDS_PROJECT_MOVE_MESSAGE, 'Your data needs the one-time project move: run `ks-flow migrate-projects` in a terminal on one Mac.');
+
+  // Same state on the next tick: no second notice.
+  const d2 = decideVersion({ prev: d.status, settings: { version: '1.5.0', schemaVersion: 1 }, code: release('1.5.0', 2), mode: 'marketplace', update: null, now: now + 15_000, alive: () => false });
+  assert.equal(d2.notice, null);
+  assert.equal(d2.status.readOnly, true);
+
+  // A heartbeat that could not read meta/settings keeps what is known.
+  const d3 = decideVersion({ prev: d.status, settings: null, code: release('1.5.0', 2), mode: 'marketplace', update: null, now: now + 30_000, alive: () => false });
+  assert.equal(d3.status.readOnly, true);
+  assert.equal(d3.status.needsProjectMove, true);
+
+  // The move ran (the store is at 2): writable again, notice cleared.
+  const d4 = decideVersion({ prev: d.status, settings: { version: '1.5.0', schemaVersion: 2 }, code: release('1.5.0', 2), mode: 'marketplace', update: null, now: now + 60_000, alive: () => false });
+  assert.equal(d4.status.readOnly, false);
+  assert.equal(d4.status.readOnlyWhy, null);
+  assert.equal(d4.status.needsProjectMove, false);
+  assert.equal(d4.status.notified, null);
+});
+
+test('decideVersion: no meta/settings (a new board) is writable; a dev build waits for the move too', () => {
+  const fresh = decideVersion({ prev: status(), settings: null, code: release('1.5.0', 2), mode: 'marketplace', update: null, now: Date.parse(AT), alive: () => false });
+  assert.equal(fresh.status.readOnly, false);
+  assert.equal(fresh.status.needsProjectMove, false);
+  const dev = decideVersion({
+    prev: status(),
+    settings: { version: '1.5.0', schemaVersion: 1 },
+    code: { ...release('1.5.0', 2), dev: true, devReason: 'uncommitted changes' },
+    mode: 'clone',
+    update: null,
+    now: Date.parse(AT),
+    alive: () => false,
+  });
+  assert.equal(dev.status.readOnly, true);
+  assert.equal(dev.launchUpdate, false);
+});
+
+test('needs the project move → the write gate drops every write, with its own message', async () => {
+  const dir = tmp();
+  const d = decideVersion({
+    prev: status({ version: '1.5.0', schemaVersion: 2 }),
+    settings: { version: '1.5.0', schemaVersion: 1 },
+    code: release('1.5.0', 2),
+    mode: 'marketplace',
+    update: null,
+    now: Date.parse(AT),
+    alive: () => false,
+  });
+  writeVersionStatus(dir, d.status);
+  assert.equal(storeWriteBlock(dir), NEEDS_PROJECT_MOVE_MESSAGE);
+  assert.equal(readOnlyReason(d.status), NEEDS_PROJECT_MOVE_MESSAGE);
+  assert.equal(readOnlyReason(status()), null);
+
+  const applied: StoreOp[][] = [];
+  const store: DocStore = {
+    async apply(ops) {
+      applied.push(ops);
+    },
+  };
+  const ob = new Outbox(join(dir, 'outbox'), store, { log: () => {}, blocked: () => storeWriteBlock(dir) });
+  await ob.write([{ op: 'set', path: 'workUnits/KAR-1', data: { a: 1 } }]);
+  assert.equal(applied.length, 0);
+  assert.equal(ob.pending(), 0, 'dropped, not queued');
+  assert.equal(ob.dropped, 1);
+
+  // After the move the next status lifts the gate.
+  writeVersionStatus(dir, { ...d.status, needsProjectMove: false, readOnly: false, readOnlyWhy: null });
+  assert.equal(storeWriteBlock(dir), null);
+});
+
+test('startupStatus: waiting for the move carries over only while the code is the same', () => {
+  const prev = status({ version: '1.5.0', schemaVersion: 2, storeVersion: '1.5.0', storeSchemaVersion: 1, needsProjectMove: true, readOnly: true, readOnlyWhy: 'needs-project-move' });
+  const base = { deviceId: 'dev-a', deviceName: 'Mac A', version: '1.5.0', schemaVersion: 2, dev: false, devReason: null, mode: 'marketplace' as const, update: null };
+  const same = startupStatus(prev, base, AT);
+  assert.equal(same.readOnly, true);
+  assert.equal(same.needsProjectMove, true);
+  assert.equal(same.readOnlyWhy, 'needs-project-move');
+  const newer = startupStatus(prev, { ...base, version: '1.6.0' }, AT);
+  assert.equal(newer.readOnly, false, 'new code finds out on its first read');
+  assert.equal(newer.needsProjectMove, false);
+  // A status that never read the store (schema 0) is not "needs the move".
+  assert.equal(startupStatus(status({ version: '1.5.0', schemaVersion: 2 }), base, AT).readOnly, false);
+  // An older daemon's status file has no needsProjectMove at all.
+  const old = { ...prev } as Partial<VersionStatus>;
+  delete old.needsProjectMove;
+  assert.equal(startupStatus(old as VersionStatus, base, AT).readOnly, false);
+});
+
+test('behindMessage: needs the project move says so, naming no update', () => {
+  const m = behindMessage(status({ version: '1.5.0', schemaVersion: 2, storeVersion: '1.5.0', storeSchemaVersion: 1, needsProjectMove: true }), false);
+  assert.equal(m, NEEDS_PROJECT_MOVE_MESSAGE);
+  assert.equal(behindMessage(status({ needsProjectMove: false }), false), null);
+});
+
+test('web versionNotices: waiting for the project move is one red notice with the move message', async () => {
+  const web = await import('../../web/lib/versioning.ts');
+  assert.equal(web.NEEDS_PROJECT_MOVE_MESSAGE, NEEDS_PROJECT_MOVE_MESSAGE, 'twins agree');
+  const settings = { masterDeviceId: 'a', version: '1.5.0', schemaVersion: 1 };
+  const local = status({
+    deviceId: 'a',
+    version: '1.5.0',
+    schemaVersion: 2,
+    storeVersion: '1.5.0',
+    storeSchemaVersion: 1,
+    needsProjectMove: true,
+    readOnly: true,
+    readOnlyWhy: 'needs-project-move',
+  });
+  const n = web.versionNotices({ devices: [], settings, self: 'a', local });
+  assert.deepEqual(n.map((x) => [x.key, x.tone, x.text]), [['self-project-move', 'red', NEEDS_PROJECT_MOVE_MESSAGE]]);
+  // The write refusal reads it too (web/lib/readonly.ts needs Next, so only the daemon side is called here).
+  assert.equal(web.versionNotices({ devices: [], settings, self: 'a', local: { ...local, needsProjectMove: false, readOnly: false } }).length, 0);
+});
+
+test('initialSchemaVersion: 2 when no card, session or backup row is in the store, else 1 (spec section 3)', () => {
+  assert.deepEqual([...PROJECT_ROW_COLLECTIONS], ['workUnits', 'sessions', 'backupUnits', 'backupRuns']);
+  assert.equal(initialSchemaVersion({}), 2);
+  assert.equal(initialSchemaVersion({ workUnits: 0, sessions: 0, backupUnits: 0, backupRuns: 0 }), 2);
+  assert.equal(initialSchemaVersion({ masterEvents: 5, reminders: 3 }), 2, 'rows about the person do not count');
+  for (const c of PROJECT_ROW_COLLECTIONS) assert.equal(initialSchemaVersion({ [c]: 1 }), 1, c);
 });

@@ -22,7 +22,7 @@ import type {
   DailyLogDoc,
   DbProvider,
   MasterEventDoc,
-  ProjectDoc,
+  LegacyProjectDoc,
   ReminderDoc,
   SessionDoc,
   SessionSource,
@@ -33,7 +33,7 @@ import type {
 class MemoryWriter implements SessionWriter {
   sessions = new Map<string, SessionDoc>();
   workUnits = new Map<string, WorkUnitDoc>();
-  project: ProjectDoc | null = null;
+  project: LegacyProjectDoc | null = null;
   writes = 0;
 
   async upsertSession(_p: string, doc: SessionDoc): Promise<void> {
@@ -45,10 +45,10 @@ class MemoryWriter implements SessionWriter {
     this.writes++;
   }
   async upsertWorkUnit(_p: string, doc: WorkUnitDoc): Promise<void> {
-    this.workUnits.set(doc.unitId, doc);
+    this.workUnits.set(doc.uid || doc.unitId, doc);
     this.writes++;
   }
-  async upsertProject(doc: ProjectDoc): Promise<void> {
+  async upsertProject(doc: LegacyProjectDoc): Promise<void> {
     this.project = doc;
     this.writes++;
   }

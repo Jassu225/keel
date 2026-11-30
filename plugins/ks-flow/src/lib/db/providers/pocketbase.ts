@@ -6,11 +6,17 @@
 //
 // Storage model: one collection per doc kind (projects / work_units /
 // sessions). The full provider-agnostic doc lives in the `data` json field;
-// `key` is our own id (projectId / unitId / sessionId), uniquely indexed so we
-// can upsert. `projectKey` + `inProject` mirror two fields out of `data` purely
-// so the board can filter server-side. Schema is provisioned by pb_migrations.
+// `key` is our own id (projectId / a card's uid `<projectId>~<unit>` /
+// sessionId), uniquely indexed so we can upsert. `projectKey` + `inProject`
+// mirror two fields out of `data` purely so the board can filter server-side.
+// A read called with ANY_PROJECT ('', lib/projects.ts) leaves the projectKey
+// filter out: the rows about the person (Briefing, master events, notes) and
+// the daemon's reads over every project. Schema is provisioned by pb_migrations.
 import PocketBase from 'pocketbase';
-import type { Config } from '../../config.js';
+import { dataDir, type Config } from '../../config.js';
+import { storeWriteBlock } from '../../versioning.js';
+import { applyMerge } from '../merge.js';
+import { WriteGate } from '../write-gate.js';
 import type {
   BackupRunDoc,
   BackupStore,
@@ -26,6 +32,7 @@ import type {
   MasterEventDoc,
   MasterRequestDoc,
   SettingsDoc,
+  LegacyProjectDoc,
   ProjectDoc,
   ReminderDoc,
   SessionDoc,
@@ -35,7 +42,16 @@ import type {
   WorkUnitDoc,
 } from '../types.js';
 
+// `projects` also holds the retired meta/project row (data = LegacyProjectDoc)
+// under LEGACY_PROJECT_KEY, which is never a project id; a project row
+// (ProjectDoc) has key = its id. Older code keyed the legacy row by a project
+// id (a hash, or the first followed project's id): read there too, and a
+// project row created later fills that row (createProjectIfAbsent).
 const PROJECTS = 'projects';
+export const LEGACY_PROJECT_KEY = 'legacy-meta-project';
+/** A `projects` row's data that is a project row (not the legacy meta/project). */
+const isProjectData = (d: unknown): boolean =>
+  !!d && typeof (d as { name?: unknown }).name === 'string' && typeof (d as { colour?: unknown }).colour === 'string';
 const WORK_UNITS = 'work_units';
 const SESSIONS = 'sessions';
 const REMINDERS = 'reminders';
@@ -48,6 +64,12 @@ const MASTER_EVENTS = 'master_events';
 const DEVICES = 'devices';
 const META = 'meta';
 const MASTER_REQUESTS = 'master_requests';
+
+/** `projectKey={:k}`, or no filter for ANY_PROJECT (''): every project's rows. */
+function projectFilter(pb: PocketBase, projectId: string, more = '', params: Record<string, unknown> = {}): string {
+  if (!projectId) return more ? pb.filter(more, params) : '';
+  return pb.filter(more ? `projectKey={:k} && ${more}` : 'projectKey={:k}', { ...params, k: projectId });
+}
 
 function statusOf(e: unknown): number {
   return (e as { status?: number } | null)?.status ?? 0;
@@ -123,7 +145,10 @@ class PocketbaseWriter implements SessionWriter {
   private pb: PocketBase;
   // key → PocketBase record id, so steady-state upserts are a single PATCH.
   private ids = new Map<string, string>();
-  constructor(cfg: Config) {
+  constructor(
+    cfg: Config,
+    private gate: WriteGate,
+  ) {
     this.pb = client(cfg);
   }
 
@@ -161,6 +186,7 @@ class PocketbaseWriter implements SessionWriter {
   }
 
   async upsertSession(projectId: string, doc: SessionDoc): Promise<void> {
+    if (this.gate.drop()) return;
     await this.upsert(SESSIONS, doc.sessionId, {
       projectKey: projectId,
       inProject: doc.inProject,
@@ -170,33 +196,38 @@ class PocketbaseWriter implements SessionWriter {
   }
 
   async upsertMany(projectId: string, docs: SessionDoc[]): Promise<void> {
+    if (docs.length && this.gate.drop(docs.length)) return;
     for (const doc of docs) await this.upsertSession(projectId, doc);
   }
 
   async upsertWorkUnit(projectId: string, doc: WorkUnitDoc): Promise<void> {
-    await this.upsert(WORK_UNITS, doc.unitId, { projectKey: projectId, data: doc });
+    // key = the card's uid (`<projectId>~<unit>`); a doc without one (older code) keeps its bare unit.
+    if (this.gate.drop()) return;
+    await this.upsert(WORK_UNITS, doc.uid || doc.unitId, { projectKey: projectId, data: doc });
   }
 
-  async upsertProject(doc: ProjectDoc): Promise<void> {
-    await this.upsert(PROJECTS, doc.projectId, { projectKey: doc.projectId, data: doc });
+  /** The retired meta/project row, under its own key: never a project id (a project row would be refused there). */
+  async upsertProject(doc: LegacyProjectDoc): Promise<void> {
+    if (this.gate.drop()) return;
+    await this.upsert(PROJECTS, LEGACY_PROJECT_KEY, { projectKey: doc.projectId, data: doc });
   }
 
   async markArchived(projectId: string, id: string): Promise<void> {
-    // Merge archived=true; leaves `data` untouched if the record exists.
-    await this.upsert(SESSIONS, id, { projectKey: projectId, archived: true });
+    // Merge archived=true; leaves `data` untouched if the record exists (and its projectKey, for ANY_PROJECT).
+    if (this.gate.drop()) return;
+    await this.upsert(SESSIONS, id, projectId ? { projectKey: projectId, archived: true } : { archived: true });
   }
 
   // ── reminders ─────────────────────────────────────────────────────────────
   // The reminders collection is keyed by `uid` (not `key`), so it can't use the
   // shared `key`-based upsert helper above.
   async getReminders(projectId: string): Promise<ReminderDoc[]> {
-    const recs = await this.pb
-      .collection(REMINDERS)
-      .getFullList({ filter: this.pb.filter('projectKey={:k}', { k: projectId }) });
+    const recs = await this.pb.collection(REMINDERS).getFullList({ filter: projectFilter(this.pb, projectId) });
     return recs.map((r) => r.data as ReminderDoc);
   }
 
   async upsertReminder(projectId: string, doc: ReminderDoc): Promise<void> {
+    if (this.gate.drop()) return;
     const cacheKey = `${REMINDERS}:${doc.uid}`;
     const body = {
       uid: doc.uid,
@@ -231,6 +262,7 @@ class PocketbaseWriter implements SessionWriter {
 
   /** Nothing happens when the reminder is already gone (404); any other failure is thrown, so an unreachable store is not taken for a removal. */
   async deleteReminder(_projectId: string, uid: string): Promise<void> {
+    if (this.gate.drop()) return;
     await deleteWhere(this.pb, REMINDERS, this.pb.filter('uid={:u}', { u: uid }), () => this.ids.delete(`${REMINDERS}:${uid}`));
   }
 }
@@ -241,35 +273,43 @@ class PocketbaseSource implements SessionSource {
     this.pb = client(cfg);
   }
 
-  async getProject(projectId: string): Promise<ProjectDoc | null> {
+  /** The retired meta/project row: under LEGACY_PROJECT_KEY, else where older code put it (keyed by a project id; ANY_PROJECT: any such row). */
+  async getProject(projectId: string): Promise<LegacyProjectDoc | null> {
+    const first = async (filter: string): Promise<LegacyProjectDoc | null> => {
+      try {
+        const rec = await this.pb.collection(PROJECTS).getFirstListItem(filter);
+        return isProjectData(rec.data) ? null : (rec.data as LegacyProjectDoc);
+      } catch {
+        return null;
+      }
+    };
+    const here = await first(this.pb.filter('key={:k}', { k: LEGACY_PROJECT_KEY }));
+    if (here) return here;
+    if (projectId) return first(this.pb.filter('key={:k}', { k: projectId }));
+    // ANY_PROJECT: the one row that is not a project row (the table is small).
     try {
-      const rec = await this.pb
-        .collection(PROJECTS)
-        .getFirstListItem(this.pb.filter('key={:k}', { k: projectId }));
-      return rec.data as ProjectDoc;
+      const recs = await this.pb.collection(PROJECTS).getFullList();
+      const old = recs.find((r) => !isProjectData(r.data) && typeof (r.data as { projectPath?: unknown })?.projectPath === 'string');
+      return old ? (old.data as LegacyProjectDoc) : null;
     } catch {
       return null;
     }
   }
 
   async getWorkUnits(projectId: string): Promise<WorkUnitDoc[]> {
-    const recs = await this.pb
-      .collection(WORK_UNITS)
-      .getFullList({ filter: this.pb.filter('projectKey={:k}', { k: projectId }) });
+    const recs = await this.pb.collection(WORK_UNITS).getFullList({ filter: projectFilter(this.pb, projectId) });
     return recs.map((r) => r.data as WorkUnitDoc);
   }
 
   async getSessions(projectId: string): Promise<SessionDoc[]> {
     const recs = await this.pb.collection(SESSIONS).getFullList({
-      filter: this.pb.filter('projectKey={:k} && inProject=true', { k: projectId }),
+      filter: projectFilter(this.pb, projectId, 'inProject=true'),
     });
     return recs.map((r) => r.data as SessionDoc);
   }
 
   async getReminders(projectId: string): Promise<ReminderDoc[]> {
-    const recs = await this.pb
-      .collection(REMINDERS)
-      .getFullList({ filter: this.pb.filter('projectKey={:k}', { k: projectId }) });
+    const recs = await this.pb.collection(REMINDERS).getFullList({ filter: projectFilter(this.pb, projectId) });
     return recs.map((r) => r.data as ReminderDoc);
   }
 
@@ -326,7 +366,10 @@ class PocketbaseSource implements SessionSource {
 class PocketbaseBackups implements BackupStore {
   private pb: PocketBase;
   private ids = new Map<string, string>();
-  constructor(cfg: Config) {
+  constructor(
+    cfg: Config,
+    private gate: WriteGate,
+  ) {
     this.pb = client(cfg);
   }
 
@@ -356,13 +399,12 @@ class PocketbaseBackups implements BackupStore {
   }
 
   async getBackupUnits(projectId: string): Promise<BackupUnitDoc[]> {
-    const recs = await this.pb
-      .collection(BACKUP_UNITS)
-      .getFullList({ filter: this.pb.filter('projectKey={:k}', { k: projectId }) });
+    const recs = await this.pb.collection(BACKUP_UNITS).getFullList({ filter: projectFilter(this.pb, projectId) });
     return recs.map((r) => r.data as BackupUnitDoc);
   }
 
   async upsertBackupUnit(projectId: string, doc: BackupUnitDoc): Promise<void> {
+    if (this.gate.drop()) return;
     await this.upsert(BACKUP_UNITS, this.pb.filter('projectKey={:k} && uid={:u}', { k: projectId, u: doc.uid }), {
       uid: doc.uid,
       projectKey: projectId,
@@ -372,13 +414,14 @@ class PocketbaseBackups implements BackupStore {
 
   async getBackupRuns(projectId: string): Promise<BackupRunDoc[]> {
     const recs = await this.pb.collection(BACKUP_RUNS).getFullList({
-      filter: this.pb.filter('projectKey={:k}', { k: projectId }),
+      filter: projectFilter(this.pb, projectId),
       sort: '-startedAt',
     });
     return recs.map((r) => r.data as BackupRunDoc);
   }
 
   async upsertBackupRun(projectId: string, doc: BackupRunDoc): Promise<void> {
+    if (this.gate.drop()) return;
     await this.upsert(BACKUP_RUNS, this.pb.filter('uid={:u}', { u: doc.uid }), {
       uid: doc.uid,
       projectKey: projectId,
@@ -396,7 +439,10 @@ class PocketbaseBackups implements BackupStore {
 class PocketbaseBriefing implements BriefingStore {
   private pb: PocketBase;
   private ids = new Map<string, string>();
-  constructor(cfg: Config) {
+  constructor(
+    cfg: Config,
+    private gate: WriteGate,
+  ) {
     this.pb = client(cfg);
   }
 
@@ -436,14 +482,19 @@ class PocketbaseBriefing implements BriefingStore {
   }
 
   private byUid(projectId: string, uid: string): string {
-    return this.pb.filter('projectKey={:k} && uid={:u}', { k: projectId, u: uid });
+    return projectFilter(this.pb, projectId, 'uid={:u}', { u: uid });
+  }
+
+  /** The projectKey a write sets: ANY_PROJECT leaves a row's own one alone (a new row gets ''). */
+  private keyField(projectId: string): Record<string, string> {
+    return projectId ? { projectKey: projectId } : {};
   }
 
   async getBriefingItems(projectId: string, filter: BriefingItemFilter = {}): Promise<BriefingItemDoc[]> {
     // Only pass params that are set: pb.filter() JSON-stringifies each value
     // and throws on `undefined` (JSON.stringify(undefined).replace …).
-    const parts = ['projectKey={:k}'];
-    const params: Record<string, string> = { k: projectId };
+    const parts = projectId ? ['projectKey={:k}'] : [];
+    const params: Record<string, string> = projectId ? { k: projectId } : {};
     if (filter.status) {
       parts.push('status={:s}');
       params.s = filter.status;
@@ -453,7 +504,7 @@ class PocketbaseBriefing implements BriefingStore {
       params.g = filter.groupKey;
     }
     const recs = await this.pb.collection(BRIEFING_ITEMS).getFullList({
-      filter: this.pb.filter(parts.join(' && '), params),
+      filter: parts.length ? this.pb.filter(parts.join(' && '), params) : '',
       sort: 'dueAt',
     });
     return recs.map((r) => r.data as BriefingItemDoc);
@@ -464,9 +515,10 @@ class PocketbaseBriefing implements BriefingStore {
   }
 
   async upsertBriefingItem(projectId: string, doc: BriefingItemDoc): Promise<void> {
+    if (this.gate.drop()) return;
     await this.upsert(BRIEFING_ITEMS, this.byUid(projectId, doc.uid), {
       uid: doc.uid,
-      projectKey: projectId,
+      ...this.keyField(projectId),
       key: doc.key,
       groupKey: doc.groupKey,
       status: doc.status,
@@ -478,7 +530,7 @@ class PocketbaseBriefing implements BriefingStore {
 
   async getBriefingRuns(projectId: string): Promise<BriefingRunDoc[]> {
     const recs = await this.pb.collection(BRIEFING_RUNS).getFullList({
-      filter: this.pb.filter('projectKey={:k}', { k: projectId }),
+      filter: projectFilter(this.pb, projectId),
       sort: '-startedAt',
     });
     return recs.map((r) => r.data as BriefingRunDoc);
@@ -489,9 +541,10 @@ class PocketbaseBriefing implements BriefingStore {
   }
 
   async upsertBriefingRun(projectId: string, doc: BriefingRunDoc): Promise<void> {
+    if (this.gate.drop()) return;
     await this.upsert(BRIEFING_RUNS, this.byUid(projectId, doc.uid), {
       uid: doc.uid,
-      projectKey: projectId,
+      ...this.keyField(projectId),
       startedAt: doc.startedAt,
       data: doc,
     });
@@ -503,16 +556,17 @@ class PocketbaseBriefing implements BriefingStore {
 
   async getDailyLogs(projectId: string): Promise<DailyLogDoc[]> {
     const recs = await this.pb.collection(DAILY_LOGS).getFullList({
-      filter: this.pb.filter('projectKey={:k}', { k: projectId }),
+      filter: projectFilter(this.pb, projectId),
       sort: '-date',
     });
     return recs.map((r) => r.data as DailyLogDoc);
   }
 
   async upsertDailyLog(projectId: string, doc: DailyLogDoc): Promise<void> {
+    if (this.gate.drop()) return;
     await this.upsert(DAILY_LOGS, this.byUid(projectId, doc.uid), {
       uid: doc.uid,
-      projectKey: projectId,
+      ...this.keyField(projectId),
       date: doc.date,
       data: doc,
     });
@@ -520,16 +574,17 @@ class PocketbaseBriefing implements BriefingStore {
 
   async getMasterEvents(projectId: string, limit = 200): Promise<MasterEventDoc[]> {
     const res = await this.pb.collection(MASTER_EVENTS).getList(1, limit, {
-      filter: this.pb.filter('projectKey={:k}', { k: projectId }),
+      filter: projectFilter(this.pb, projectId),
       sort: '-at',
     });
     return res.items.map((r) => r.data as MasterEventDoc);
   }
 
   async upsertMasterEvent(projectId: string, doc: MasterEventDoc): Promise<void> {
+    if (this.gate.drop()) return;
     await this.upsert(MASTER_EVENTS, this.byUid(projectId, doc.uid), {
       uid: doc.uid,
-      projectKey: projectId,
+      ...this.keyField(projectId),
       at: doc.at,
       data: doc,
     });
@@ -544,7 +599,10 @@ class PocketbaseBriefing implements BriefingStore {
  */
 class PocketbaseDevices implements DeviceStore {
   private pb: PocketBase;
-  constructor(cfg: Config) {
+  constructor(
+    cfg: Config,
+    private gate: WriteGate,
+  ) {
     this.pb = client(cfg);
   }
 
@@ -558,12 +616,19 @@ class PocketbaseDevices implements DeviceStore {
     }
   }
 
-  /** Read-modify-write merge of `data` (one writer per row: a device writes its own). */
-  private async merge(col: string, key: string, patch: Record<string, unknown>): Promise<void> {
+  /** Read-modify-write merge of `data`, deep like Firestore's, `replace` fields whole (lib/db/merge.ts; one writer per row: a device writes its own). */
+  private async merge(col: string, key: string, patch: Record<string, unknown>, replace?: string[]): Promise<void> {
+    if (this.gate.drop()) return;
     const clean = JSON.parse(JSON.stringify(patch)) as Record<string, unknown>;
     const cur = await this.row(col, 'key', key);
-    if (cur) await this.pb.collection(col).update(cur.id, { data: { ...cur.data, ...clean } });
-    else await this.pb.collection(col).create({ key, data: clean });
+    const data = applyMerge(cur?.data ?? null, { data: clean, replace });
+    if (cur) await this.pb.collection(col).update(cur.id, { data });
+    else await this.pb.collection(col).create({ key, data });
+  }
+
+  /** Writes are off (dropped and logged): `what` is not written; throws like Firestore's direct create does. */
+  private refuse(what: string): void {
+    if (this.gate.drop()) throw new Error(`${what} not written (${this.gate.reason() ?? 'store writes are off'})`);
   }
 
   async getDevices(): Promise<DeviceDoc[]> {
@@ -574,8 +639,8 @@ class PocketbaseDevices implements DeviceStore {
     const r = await this.row(DEVICES, 'key', deviceId);
     return r ? ({ ...(r.data as unknown as DeviceDoc), deviceId }) : null;
   }
-  async mergeDevice(deviceId: string, patch: Partial<DeviceDoc>): Promise<void> {
-    await this.merge(DEVICES, deviceId, { ...patch, deviceId });
+  async mergeDevice(deviceId: string, patch: Partial<DeviceDoc>, opts?: { replace?: Array<keyof DeviceDoc & string> }): Promise<void> {
+    await this.merge(DEVICES, deviceId, { ...patch, deviceId }, opts?.replace);
   }
   async getSettings(): Promise<SettingsDoc | null> {
     return ((await this.row(META, 'key', 'settings'))?.data as SettingsDoc | undefined) ?? null;
@@ -585,14 +650,17 @@ class PocketbaseDevices implements DeviceStore {
   }
   /** Read-modify-write (PocketBase is one device's own store: no second writer to race). */
   async raiseVersion(patch: (current: SettingsDoc | null) => Partial<SettingsDoc> | null): Promise<SettingsDoc | null> {
+    // Like Firestore's transaction while writes are off: nothing written.
+    if (this.gate.drop()) return null;
     const row = await this.row(META, 'key', 'settings');
     const p = patch((row?.data as SettingsDoc | undefined) ?? null);
     if (!p || !row) return null;
-    const next = { ...row.data, ...(JSON.parse(JSON.stringify(p)) as Record<string, unknown>) };
+    const next = applyMerge(row.data, { data: JSON.parse(JSON.stringify(p)) as Record<string, unknown> });
     await this.pb.collection(META).update(row.id, { data: next });
     return next as unknown as SettingsDoc;
   }
   async createSettings(doc: SettingsDoc): Promise<boolean> {
+    this.refuse('meta/settings');
     try {
       await this.pb.collection(META).create({ key: 'settings', data: JSON.parse(JSON.stringify(doc)) });
       return true;
@@ -607,20 +675,51 @@ class PocketbaseDevices implements DeviceStore {
     return recs.map((r) => r.data as MasterRequestDoc);
   }
   async addMasterRequest(doc: MasterRequestDoc): Promise<void> {
+    if (this.gate.drop()) return;
     await this.pb.collection(MASTER_REQUESTS).create({ uid: doc.uid, createdAt: doc.createdAt, data: doc });
   }
   async deleteMasterRequest(uid: string): Promise<void> {
+    if (this.gate.drop()) return;
     const r = await this.row(MASTER_REQUESTS, 'uid', uid);
     if (r) await this.pb.collection(MASTER_REQUESTS).delete(r.id);
   }
-  async getWorkUnit(unitId: string): Promise<WorkUnitDoc | null> {
-    return ((await this.row(WORK_UNITS, 'key', unitId))?.data as WorkUnitDoc | undefined) ?? null;
+  async getWorkUnit(uid: string): Promise<WorkUnitDoc | null> {
+    return ((await this.row(WORK_UNITS, 'key', uid))?.data as WorkUnitDoc | undefined) ?? null;
   }
-  async setWorkUnitOwner(unitId: string, deviceId: string): Promise<void> {
-    const cur = await this.row(WORK_UNITS, 'key', unitId);
+  async setWorkUnitOwner(uid: string, deviceId: string): Promise<void> {
+    if (this.gate.drop()) return;
+    const cur = await this.row(WORK_UNITS, 'key', uid);
     if (cur) await this.pb.collection(WORK_UNITS).update(cur.id, { data: { ...cur.data, deviceId } });
   }
-  async getLegacyProject(): Promise<ProjectDoc | null> {
+  async getProjects(): Promise<ProjectDoc[]> {
+    const recs = await this.pb.collection(PROJECTS).getFullList();
+    // Skip the legacy meta/project row (no name/colour in it).
+    return recs
+      .filter((r) => r.key !== LEGACY_PROJECT_KEY && isProjectData(r.data))
+      .map((r) => ({ ...(r.data as unknown as ProjectDoc), uid: String(r.key) }));
+  }
+  /**
+   * Create projects/<uid>; false when a project row is there already. A row
+   * under that key that is not a project row (the legacy meta/project, which
+   * older code keyed by a project id) is filled with the project instead.
+   */
+  async createProjectIfAbsent(doc: ProjectDoc): Promise<boolean> {
+    this.refuse(`projects/${doc.uid}`);
+    const data = JSON.parse(JSON.stringify(doc)) as Record<string, unknown>;
+    try {
+      await this.pb.collection(PROJECTS).create({ key: doc.uid, data });
+      return true;
+    } catch (e) {
+      // the unique index on `key` refuses a second one
+      if (statusOf(e) !== 400) throw e;
+      const cur = await this.row(PROJECTS, 'key', doc.uid);
+      if (!cur) throw e;
+      if (isProjectData(cur.data)) return false;
+      await this.pb.collection(PROJECTS).update(cur.id, { projectKey: doc.uid, data });
+      return true;
+    }
+  }
+  async getLegacyProject(): Promise<LegacyProjectDoc | null> {
     return null;
   }
   async deleteLegacyProject(): Promise<void> {
@@ -628,7 +727,15 @@ class PocketbaseDevices implements DeviceStore {
   }
 }
 
-export function createPocketbaseProvider(cfg: Config): DbProvider {
+/**
+ * The provider. Every write honours the write gate as the Firestore provider's
+ * outbox does (lib/versioning.ts storeWriteBlock, this device's status file):
+ * while this device is behind on the data format or waits for the project
+ * move, a write is dropped (logged at most every 5 min), a create throws, a
+ * version raise writes nothing. `gate` is for tests.
+ */
+export function createPocketbaseProvider(cfg: Config, gate?: WriteGate): DbProvider {
+  const g = gate ?? new WriteGate(() => storeWriteBlock(dataDir()), (...a) => console.error('[ks-flow pocketbase]', ...a));
   let writer: PocketbaseWriter | undefined;
   let source: PocketbaseSource | undefined;
   let backups: PocketbaseBackups | undefined;
@@ -636,10 +743,10 @@ export function createPocketbaseProvider(cfg: Config): DbProvider {
   let devices: PocketbaseDevices | undefined;
   return {
     name: 'pocketbase',
-    devices: () => (devices ??= new PocketbaseDevices(cfg)),
-    writer: () => (writer ??= new PocketbaseWriter(cfg)),
+    devices: () => (devices ??= new PocketbaseDevices(cfg, g)),
+    writer: () => (writer ??= new PocketbaseWriter(cfg, g)),
     source: () => (source ??= new PocketbaseSource(cfg)),
-    backups: () => (backups ??= new PocketbaseBackups(cfg)),
-    briefing: () => (briefing ??= new PocketbaseBriefing(cfg)),
+    backups: () => (backups ??= new PocketbaseBackups(cfg, g)),
+    briefing: () => (briefing ??= new PocketbaseBriefing(cfg, g)),
   };
 }

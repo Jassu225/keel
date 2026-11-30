@@ -3,6 +3,8 @@
  *
  *   ks-project add [--name <name>] [--id <id>] [--no-board] [--no-backup] [--yes]
  *   ks-project remove [<id>] [--yes]
+ *   ks-project reid <old> <new>   this Mac's project <old> takes the id <new> (run by ks-flow's daemon)
+ *   ks-project set <id> board|backup on|off   one switch of a project (the board's "Stop showing on this Mac")
  *   ks-project list [--json]
  *   ks-project show [--json]      the project this folder is in
  *   ks-project id | root          one value, for scripts
@@ -12,17 +14,24 @@
  *
  * A folder becomes a project only through `add`, run by a person: it asks
  * before writing, and refuses without --yes when there is no terminal to ask on.
+ * When ks-flow is set up, `add` first asks its store whether the repository is a
+ * project already (same remote) and joins that id. `reid` and `set` ask nothing:
+ * the daemon and the board run them without a terminal.
  * See lib/project.ts and docs/multi-project-design.md (sections 1 and 1a).
  */
 import { Command } from 'commander';
 import { createInterface } from 'readline';
 
 import { loadEnv } from './lib/env.js';
+import { findStoreProject } from './lib/flow-projects.js';
 import { brokenProfiles, findProfile } from './lib/profile.js';
+import { moveProjectLogs, renameSessionCache, timeLogDir } from './lib/time-log-files.js';
 import {
   planAdd,
   planImportLegacy,
+  planReid,
   planRemove,
+  planSet,
   planSetProfile,
   readRegistry,
   registryPath,
@@ -99,12 +108,22 @@ program
       // commander sets board/backup to true unless --no-… was given; pass a value
       // only when the flag was typed, so `add` on a known project keeps its switches.
       const typed = (flag: string) => process.argv.includes(flag);
-      const result = planAdd(cwd, {
-        name: o.name,
-        id: o.id,
-        board: typed('--no-board') ? false : undefined,
-        backup: typed('--no-backup') ? false : undefined,
-      });
+      const switches = { board: typed('--no-board') ? false : undefined, backup: typed('--no-backup') ? false : undefined };
+      let result = planAdd(cwd, { name: o.name, id: o.id, ...switches });
+      // A new project on a Mac with ks-flow: the board's store may know it already
+      // (another Mac added it). Join that id instead of making a second one.
+      let storeNote = '';
+      if (result.outcome === 'added' && o.id === undefined) {
+        const found = findStoreProject(result.project.remotes);
+        if (found.kind === 'row') {
+          result = planAdd(cwd, { name: o.name ?? (found.name || undefined), id: found.id, ...switches });
+          storeNote = `The board's store has this project already ("${found.name || found.id}"): joining it with its id ${found.id}.`;
+        } else if (found.kind === 'unavailable') {
+          storeNote =
+            "The board's store could not be asked; the daemon realigns the id later (ks-project reid). " +
+            `(${found.reason})`;
+        }
+      }
       const { outcome, project, root } = result;
       if (outcome === 'already') {
         save(result.registry);
@@ -120,6 +139,10 @@ program
         );
         console.log(describe(project));
         console.log('');
+        if (storeNote) {
+          console.log(storeNote);
+          console.log('');
+        }
         console.log('From then on, in this folder and its worktrees:');
         console.log('  - the KS hooks run: a time log per unit of work and the session title;');
         console.log(
@@ -134,21 +157,12 @@ program
             : '  - its session transcripts are not backed up.',
         );
         console.log('');
-        // TODO(multi-project): drop once ks-flow reads the list (step 3 of the design).
-        console.log('Note: the ks-flow board and the backup do not read this list yet. They still');
-        console.log('follow KS_PROJECT_ROOT_PATH, so for now a new project gets the hooks only.');
-        console.log('');
       }
       if (!(await confirm('Add it?', Boolean(o.yes)))) fail('not added.', 1);
       save(result.registry);
       if (o.json) console.log(JSON.stringify(project, null, 2));
       else {
         console.log(`Added. Undo with: ks-project remove${outcome === 'joined' ? '' : ' ' + project.id}`);
-        // TODO(multi-project): drop once the board's store shares the project list
-        // and a second Mac finds the id there by remote.
-        if (outcome === 'added') {
-          console.log(`On your other Macs, give it the same id:  ks-project add --id ${project.id}`);
-        }
       }
     }),
   );
@@ -168,6 +182,44 @@ program
       if (!(await confirm('Remove it?', Boolean(o.yes)))) fail('not removed.', 1);
       save(result.registry);
       console.log('Removed.');
+    }),
+  );
+
+program
+  .command('reid <old> <new>')
+  .description("Give this Mac's project <old> the id <new> (the one the board's store has); ks-flow's daemon runs it")
+  .action((oldId: string, newId: string) =>
+    run(() => {
+      const result = planReid(oldId, newId);
+      if (result.outcome !== 'already') save(result.registry);
+      // The time logs follow the id (also after an earlier run that stopped before this step).
+      let logs = '';
+      try {
+        const moved = moveProjectLogs(timeLogDir(), oldId, newId);
+        if (moved.how === 'renamed') logs = ` Its time logs moved to ${newId}/.`;
+        else if (moved.how === 'merged') {
+          logs = ` Its time logs were merged into ${newId}/ (${moved.moved.length} moved${moved.kept.length ? `, ${moved.kept.length} left in ${oldId}/ because ${newId}/ has that name` : ''}).`;
+        }
+        // Running sessions cache their project id: they follow too.
+        const cached = renameSessionCache(timeLogDir(), oldId, newId);
+        if (cached > 0) logs += ` ${cached} running session(s) now log under ${newId}.`;
+      } catch (e) {
+        console.error(`ks-project: the project is renamed, but its time logs could not be moved: ${e instanceof Error ? e.message : String(e)}`);
+      }
+      if (result.outcome === 'renamed') console.log(`Project ${oldId} is now ${newId}.${logs}`);
+      else if (result.outcome === 'merged') console.log(`Project ${oldId} was folded into ${newId} (same remotes): roots merged.${logs}`);
+      else console.log(`Nothing to do: ${newId} is already a project on this Mac and ${oldId} is not.${logs}`);
+    }),
+  );
+
+program
+  .command('set <id> <switch> <value>')
+  .description('Turn a switch of a project on or off: board or backup, on or off (no question asked)')
+  .action((id: string, key: string, value: string) =>
+    run(() => {
+      const result = planSet(id, key, value);
+      save(result.registry);
+      console.log(`Project ${id}: board ${result.project.board ? 'on' : 'off'}, backup ${result.project.backup ? 'on' : 'off'}.`);
     }),
   );
 

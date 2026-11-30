@@ -11,14 +11,14 @@
 // (?thread_ts=) → conversations.replies on the parent, picking the matching ts.
 // Needs the matching history scope for the channel type (channels|groups|im|mpim:history)
 // — the same read scope the ks slack-cli already uses.
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
-import { getProjectId, upsertReminder } from '@/lib/serverdb';
+import { upsertReminder } from '@/lib/serverdb';
 import type { ReminderDoc } from '@/lib/types';
 import { loadDataEnv } from '@/lib/envfile';
 import { readOnlyResponse } from '@/lib/readonly';
+import { defaultDataDir } from '@/lib/tryMode';
 
 export const dynamic = 'force-dynamic';
 
@@ -26,7 +26,7 @@ function dataDir(): string {
   return (
     process.env.KS_FLOW_DATA ||
     process.env.CLAUDE_PLUGIN_DATA ||
-    join(homedir(), '.claude', 'plugins', 'data', 'ks-flow-karmasuite')
+    defaultDataDir()
   );
 }
 
@@ -157,7 +157,7 @@ export async function POST(req: Request): Promise<NextResponse> {
   // Deterministic uid so re-pasting the same link updates rather than duplicates.
   const doc: ReminderDoc = {
     uid: `note:slack:${link.channel}:${link.ts}`,
-    projectId: getProjectId(),
+    projectId: '', // a note is about the person, not a project
     kind: 'note',
     section: 'slack',
     workType,

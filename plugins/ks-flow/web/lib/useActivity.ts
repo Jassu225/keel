@@ -35,7 +35,6 @@ export function useActivity(cfg: BoardConfig): ActivityData {
   const reloadRef = useRef<() => Promise<void>>(async () => {});
 
   useEffect(() => {
-    if (!cfg.projectId) return;
     const bump = (): void => setVersion((v) => v + 1);
     const emit = (docs: MasterEventDoc[]): void => {
       setMasterEvents(docs.filter(Boolean).sort(byAtDesc));
@@ -57,24 +56,23 @@ function subscribePocketbase(
   register: (fn: () => Promise<void>) => void,
 ): () => void {
   const pb = getPb(cfg);
-  const k = cfg.projectId;
   let cancelled = false;
   const load = async (): Promise<void> => {
+    // Master events are about the person, not a project: every row.
     const docs = await pb
       .collection('master_events')
-      .getList(1, EVENTS, { filter: pb.filter('projectKey={:k}', { k }), sort: '-at' })
+      .getList(1, EVENTS, { sort: '-at' })
       .then((res) => res.items.map((r) => r.data as MasterEventDoc))
       .catch(() => [] as MasterEventDoc[]); // collection missing until the migration runs
     if (!cancelled) emit(docs);
   };
   register(load);
   void load();
-  const filter = pb.filter('projectKey={:k}', { k });
   pb.collection('master_events')
-    .subscribe('*', () => void load(), { filter })
+    .subscribe('*', () => void load())
     .catch(() => {});
   pb.collection('backup_runs')
-    .subscribe('*', () => bump(), { filter })
+    .subscribe('*', () => bump())
     .catch(() => {});
   return () => {
     cancelled = true;

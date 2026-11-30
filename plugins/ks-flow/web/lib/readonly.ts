@@ -24,6 +24,8 @@ export function readVersionStatus(dataDir: string = boardDataDir()): VersionStat
 export function readOnlyReason(dataDir: string = boardDataDir()): string | null {
   const s = readVersionStatus(dataDir);
   if (!s?.readOnly) return null;
+  // Twin of src/lib/versioning.ts NEEDS_PROJECT_MOVE_MESSAGE (waiting for the one-time project move, not behind).
+  if (s.needsProjectMove) return 'This board is read-only: your data needs the one-time project move: run `ks-flow migrate-projects` in a terminal on one Mac.';
   return `This board is read-only: ks-flow on this device is behind on the data format (schema ${s.schemaVersion} < ${s.storeSchemaVersion}). Nothing is written until it updates (ks-flow update).`;
 }
 

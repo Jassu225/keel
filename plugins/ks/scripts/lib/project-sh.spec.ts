@@ -14,7 +14,7 @@
 // folder, and an environment with nothing of this Mac's KS setup in it.
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
@@ -93,6 +93,10 @@ function fixture() {
       const r = planAdd(dir, { file, home })
       writeRegistry(r.registry, file)
       return r.project
+    },
+    /** The registry id of the project this folder is in. */
+    id(dir: string) {
+      return resolveProject(dir, { file, home })!.project.id
     },
     /** Mark the one-time import as done, so a test about something else never triggers it. */
     imported() {
@@ -409,17 +413,17 @@ test('project-context: what the status line and the pane ask, without a node sta
   const wt = f.worktree(kar, 'kar-wt')
   const mine = f.repo('mine')
   const unlisted = f.repo('unlisted')
-  f.add(kar)
-  f.add(mine)
+  const karId = f.add(kar).id
+  const mineId = f.add(mine).id
   f.imported()
   f.profile('ks-kar', {
     project: { remotes: ['github.com/acme/kar'] },
     sources: ['linear', { name: 'slack', use: 'chat', can: ['context'] }, { backlog: 'docs/b.md' }],
   })
   const context = (cwd: string) => JSON.parse(f.run('project-context', [], { cwd }).out)
-  assert.deepEqual(context(kar), { listed: true, root: kar, sources: ['linear', 'slack'] })
-  assert.deepEqual(context(wt), { listed: true, root: kar, sources: ['linear', 'slack'] })
-  assert.deepEqual(context(mine), { listed: true, root: mine, sources: [] }, 'on the list, no profile: no sources')
+  assert.deepEqual(context(kar), { listed: true, id: karId, root: kar, sources: ['linear', 'slack'] })
+  assert.deepEqual(context(wt), { listed: true, id: karId, root: kar, sources: ['linear', 'slack'] })
+  assert.deepEqual(context(mine), { listed: true, id: mineId, root: mine, sources: [] }, 'on the list, no profile: no sources')
   assert.deepEqual(context(unlisted), { listed: false })
   assert.deepEqual(context(f.base), { listed: false })
 })
@@ -451,7 +455,7 @@ test('time-log.sh: logs in a project on the list, and nowhere else', () => {
   const unlisted = f.repo('unlisted')
   workflow(mine, 'ABC-1')
   workflow(unlisted, 'ABC-2')
-  f.add(mine)
+  const id = f.add(mine).id
   f.imported()
   const time = join(f.base, 'time')
   const env = { KS_TIME_DIR: time }
@@ -460,19 +464,119 @@ test('time-log.sh: logs in a project on the list, and nowhere else', () => {
 
   assert.equal(event(mine, 'SessionStart', 's1').status, 0)
   assert.equal(event(mine, 'PostToolUse', 's1').status, 0)
-  const lines = readFileSync(join(time, 'ABC-1.jsonl'), 'utf8').trim().split('\n')
+  // <dir>/<project id>/<unit>.jsonl
+  const log = join(time, id, 'ABC-1.jsonl')
+  const lines = readFileSync(log, 'utf8').trim().split('\n')
   assert.equal(lines.length, 2)
   assert.equal(JSON.parse(lines[1]).event, 'PostToolUse')
+  assert.equal(existsSync(join(time, 'ABC-1.jsonl')), false, 'nothing is written at the old place')
 
   assert.equal(event(unlisted, 'SessionStart', 's2').status, 0)
   assert.equal(event(unlisted, 'PostToolUse', 's2').status, 0)
   assert.equal(existsSync(join(time, 'ABC-2.jsonl')), false)
+  assert.deepEqual(readdirSync(join(time)).filter((n) => !n.startsWith('.')), [id])
 
   // Taken off the list: the next prompt stops the log.
   writeRegistry({ ...readRegistry(f.file), projects: {} }, f.file)
   event(mine, 'UserPromptSubmit', 's1')
   event(mine, 'PostToolUse', 's1')
-  assert.equal(readFileSync(join(time, 'ABC-1.jsonl'), 'utf8').trim().split('\n').length, 2)
+  assert.equal(readFileSync(log, 'utf8').trim().split('\n').length, 2)
+})
+
+test('time-log.sh: a log from before projects moves into the project folder and never over one', () => {
+  const f = fixture()
+  const mine = f.repo('mine')
+  const other = f.repo('other')
+  workflow(mine, 'ABC-1')
+  workflow(other, 'ABC-1')
+  const id = f.add(mine).id
+  const otherId = f.add(other).id
+  f.imported()
+  const time = join(f.base, 'time')
+  mkdirSync(time)
+  const old = join(time, 'ABC-1.jsonl')
+  writeFileSync(old, '{"ts":1,"event":"Stop"}\n')
+  const inode = statSync(old).ino
+  const event = (cwd: string, name: string, session: string) =>
+    f.run('time-log.sh', [], { cwd, env: { KS_TIME_DIR: time }, input: JSON.stringify({ session_id: session, hook_event_name: name, cwd }) })
+
+  // The first project that writes for the unit takes the old log, with its history.
+  assert.equal(event(mine, 'SessionStart', 's1').status, 0)
+  const moved = join(time, id, 'ABC-1.jsonl')
+  assert.equal(existsSync(old), false)
+  const lines = readFileSync(moved, 'utf8').trim().split('\n')
+  assert.deepEqual(lines.map((l) => JSON.parse(l).event), ['Stop', 'SessionStart'])
+  assert.equal(statSync(moved).ino, inode, 'moved (mv keeps the mtime until the event is appended), not copied')
+
+  // A second project with the same unit name starts its own file; nothing is moved over anything.
+  assert.equal(event(other, 'SessionStart', 's2').status, 0)
+  assert.equal(readFileSync(join(time, otherId, 'ABC-1.jsonl'), 'utf8').trim().split('\n').length, 1)
+  assert.equal(readFileSync(moved, 'utf8').trim().split('\n').length, 2)
+
+  // An old file next to an existing new one stays where it is.
+  writeFileSync(old, '{"ts":2,"event":"Stop"}\n')
+  assert.equal(event(mine, 'PostToolUse', 's1').status, 0)
+  assert.equal(readFileSync(old, 'utf8'), '{"ts":2,"event":"Stop"}\n')
+  assert.equal(readFileSync(moved, 'utf8').trim().split('\n').length, 3)
+})
+
+test('time-log.sh: a session whose cache line was written before projects gets its project id once', () => {
+  const f = fixture()
+  const mine = f.repo('mine')
+  const wf = workflow(mine, 'ABC-1')
+  const id = f.add(mine).id
+  f.imported()
+  const time = join(f.base, 'time')
+  mkdirSync(join(time, '.sessions'), { recursive: true })
+  writeFileSync(join(time, '.sessions', 's1'), `ABC-1\t${join(wf, 'state.yaml')}\n`)
+  const r = f.run('time-log.sh', [], { cwd: mine, env: { KS_TIME_DIR: time }, input: JSON.stringify({ session_id: 's1', hook_event_name: 'PostToolUse', cwd: mine }) })
+  assert.equal(r.status, 0)
+  assert.equal(readFileSync(join(time, id, 'ABC-1.jsonl'), 'utf8').trim().split('\n').length, 1)
+  assert.equal(readFileSync(join(time, '.sessions', 's1'), 'utf8').trim().split('\t')[2], id)
+})
+
+test('time-log.sh: a cached project id the list no longer has is looked up again', () => {
+  const f = fixture()
+  const mine = f.repo('mine', 'git@github.com:me/mine.git')
+  const wf = workflow(mine, 'ABC-1')
+  const id = f.add(mine).id
+  f.imported()
+  const time = join(f.base, 'time')
+  const env = { KS_TIME_DIR: time }
+  const event = (name: string, session = 's1') =>
+    f.run('time-log.sh', [], { cwd: mine, env, input: JSON.stringify({ session_id: session, hook_event_name: name, cwd: mine }) })
+  assert.equal(event('SessionStart').status, 0)
+  assert.equal(readFileSync(join(time, '.sessions', 's1'), 'utf8').trim().split('\t')[2], id)
+
+  // reid by hand (the registry only; the cache line is left on the old id): the next
+  // event of the running session writes under the new id, not a folder for the old one.
+  assert.equal(f.run('ks-project', ['reid', id, 'shared-id'], { cwd: mine, env: { KS_TIME_DIR: join(f.base, 'other-time') } }).status, 0)
+  assert.equal(event('PostToolUse').status, 0)
+  assert.equal(existsSync(join(time, id)), true, 'the old folder (made by the first event) is not written again')
+  assert.equal(readFileSync(join(time, id, 'ABC-1.jsonl'), 'utf8').trim().split('\n').length, 1)
+  assert.equal(readFileSync(join(time, 'shared-id', 'ABC-1.jsonl'), 'utf8').trim().split('\n').length, 1)
+  assert.equal(readFileSync(join(time, '.sessions', 's1'), 'utf8').trim().split('\t')[2], 'shared-id')
+  assert.equal(readFileSync(join(time, '.sessions', 's1'), 'utf8').trim().split('\t')[1], join(wf, 'state.yaml'))
+
+  // The project is gone from the list altogether: the cache goes, nothing is logged.
+  writeRegistry({ ...readRegistry(f.file), projects: {} }, f.file)
+  assert.equal(event('PostToolUse').status, 0)
+  assert.equal(existsSync(join(time, '.sessions', 's1')), false)
+  assert.equal(readFileSync(join(time, 'shared-id', 'ABC-1.jsonl'), 'utf8').trim().split('\n').length, 1)
+
+  // A list that cannot be read changes nothing for a session already logging.
+  const g = fixture()
+  const own = g.repo('own')
+  workflow(own, 'ABC-9')
+  const gid = g.add(own).id
+  g.imported()
+  const t2 = join(g.base, 'time')
+  const ev2 = (name: string) =>
+    g.run('time-log.sh', [], { cwd: own, env: { KS_TIME_DIR: t2 }, input: JSON.stringify({ session_id: 's1', hook_event_name: name, cwd: own }) })
+  ev2('SessionStart')
+  writeFileSync(g.file, '{ not json')
+  ev2('PostToolUse')
+  assert.equal(readFileSync(join(t2, gid, 'ABC-9.jsonl'), 'utf8').trim().split('\n').length, 2)
 })
 
 test('session-title.sh: names the session in a project on the list, and nowhere else', () => {
@@ -526,7 +630,7 @@ test('remove_worktree: runs in the main checkout of any project on the list', ()
   assert.equal(readFileSync(join(mine, 'workflow', 'tester', 'tickets', 'abc-1', 'notes.md'), 'utf8'), 'kept\n')
 })
 
-test('remove_worktree: only the project ks-flow tracks, with its backup on, is backed up to the cloud', () => {
+test('remove_worktree: only a project ks-flow follows, with its backup on, is backed up to the cloud', () => {
   const f = fixture()
   // A ks-flow that says the backup is on and records what it is asked to archive.
   const bin = join(f.base, 'bin')
@@ -535,10 +639,14 @@ test('remove_worktree: only the project ks-flow tracks, with its backup on, is b
   writeFileSync(join(bin, 'ks-flow'), `#!/bin/bash\necho "$*" >> "${calls}"\nexit 0\n`, { mode: 0o755 })
   const kar = workflowRepo(f, 'kar')
   const mine = workflowRepo(f, 'mine')
-  f.add(kar)
+  const karId = f.add(kar).id
   f.add(mine)
   f.imported()
-  const env = { KS_PROJECT_ROOT_PATH: kar, PATH: `${bin}:${process.env.PATH ?? ''}` }
+  // ks-flow's daemon follows kar only (tracked.json, in the per-Mac data folder).
+  const data = join(f.base, 'flow-data')
+  mkdirSync(data)
+  writeFileSync(join(data, 'tracked.json'), JSON.stringify({ [join(kar, '.git')]: { id: karId, name: 'kar', root: kar, backup: true } }))
+  const env = { KS_FLOW_DATA: data, PATH: `${bin}:${process.env.PATH ?? ''}` }
   const remove = (repo: string, name: string, id: string) => {
     const wt = f.worktree(repo, name)
     workflow(wt, id)
@@ -550,22 +658,64 @@ test('remove_worktree: only the project ks-flow tracks, with its backup on, is b
   const archived = () =>
     (existsSync(calls) ? readFileSync(calls, 'utf8') : '').split('\n').filter((l) => l.startsWith('archive '))
 
-  // Another project on the list: ks-flow is never handed its worktree.
+  // A project on the list that ks-flow does not follow: ks-flow is never handed its worktree.
   const other = remove(mine, 'mine-wt', 'ABC-1')
   assert.match(other.err + other.out, /not backed up to the cloud/)
   assert.deepEqual(archived(), [])
 
-  // The tracked project: backed up, as before.
+  // A followed project: backed up, as before. (No KS_PROJECT_ROOT_PATH anywhere: the list decides.)
   remove(kar, 'kar-1-x', 'KAR-1')
   assert.equal(archived().length, 1)
   assert.match(archived()[0], /kar-1-x KAR-1$/)
 
-  // The tracked project with its backup switched off: not backed up.
+  // The same project with its backup switched off: not backed up.
   const reg = readRegistry(f.file)
   for (const p of Object.values(reg.projects)) p.backup = false
   writeRegistry(reg, f.file)
   remove(kar, 'kar-2-x', 'KAR-2')
   assert.equal(archived().length, 1)
+
+  // ks-flow set up but not following it (no tracked.json): not backed up either.
+  for (const p of Object.values(reg.projects)) p.backup = true
+  writeRegistry(reg, f.file)
+  rmSync(join(data, 'tracked.json'))
+  remove(kar, 'kar-3-x', 'KAR-3')
+  assert.equal(archived().length, 1)
+})
+
+test('ksp_project_id and ksp_flow_follows: the list says the project, ks-flow\'s tracked.json says it is followed', () => {
+  const f = fixture()
+  const kar = f.repo('kar')
+  const wt = f.worktree(kar, 'kar-wt')
+  const mine = f.repo('mine')
+  const unlisted = f.repo('unlisted')
+  const karId = f.add(kar).id
+  const mineId = f.add(mine).id
+  f.imported()
+  const data = join(f.base, 'flow-data')
+  const env = { KS_FLOW_DATA: data }
+  const follows = (dir: string) => f.sh(`ksp_flow_follows "${dir}"`, { env }).status
+  assert.equal(f.sh(`ksp_project_id "${kar}"`).out, karId)
+  assert.equal(f.sh(`ksp_project_id "${wt}"`).out, karId, 'a worktree is its checkout\'s project')
+  assert.equal(f.sh(`ksp_project_id "${mine}"`).out, mineId)
+  assert.equal(f.sh(`ksp_project_id "${unlisted}"`).status, 1)
+  assert.equal(f.sh(`ksp_project_id "${f.base}"`).status, 1)
+  // The same answer as the TypeScript side.
+  assert.equal(resolveProject(wt, { file: f.file, home: f.home })?.project.id, karId)
+
+  // No tracked.json: ks-flow is not set up (or has not started).
+  assert.equal(follows(kar), 1)
+  mkdirSync(data)
+  writeFileSync(join(data, 'tracked.json'), JSON.stringify({ '/x/.git': { id: karId, name: 'kar', root: kar, backup: true } }))
+  assert.equal(follows(kar), 0)
+  assert.equal(follows(wt), 0)
+  assert.equal(follows(mine), 1, 'listed, but not followed')
+  assert.equal(follows(unlisted), 1, 'followed ids matter only for listed projects')
+  // The data folder defaults to the per-Mac one under HOME.
+  assert.equal(f.sh('ksp_flow_data_dir').out, join(f.home, '.claude', 'plugins', 'data', 'ks-flow', 'mac'))
+  // A broken file follows nothing.
+  writeFileSync(join(data, 'tracked.json'), 'not json')
+  assert.equal(follows(kar), 1)
 })
 
 // ── 5. the scripts that run a project's own commands: only from its profile ──
@@ -629,7 +779,7 @@ test('create-worktree: every project gets a worktree; the folder, copies and set
   assert.equal(readFileSync(join(wt, 'setup-ran'), 'utf8').trim(), wt)
   const settings = JSON.parse(readFileSync(join(wt, '.claude', 'settings.local.json'), 'utf8'))
   assert.deepEqual(settings.permissions, { allow: ['x'] })
-  assert.equal(settings.env.CLAUDE_CODE_TASK_LIST_ID, 'me-kar-1-thing')
+  assert.equal(settings.env.CLAUDE_CODE_TASK_LIST_ID, `${f.id(kar)}-me-kar-1-thing`, 'a new worktree: <project id>-<branch with / as ->')
 
   // No profile: beside the checkout, in <folder>-worktree, with nothing of another project's run.
   workflow(mine, 'ABC-1')
@@ -640,7 +790,7 @@ test('create-worktree: every project gets a worktree; the folder, copies and set
   assert.ok(existsSync(join(mineWt, 'workflow', 'tester', 'tickets', 'abc-1', 'state.yaml')))
   assert.equal(existsSync(join(mineWt, 'setup-ran')), false)
   const mineSettings = JSON.parse(readFileSync(join(mineWt, '.claude', 'settings.local.json'), 'utf8'))
-  assert.equal(mineSettings.env.CLAUDE_CODE_TASK_LIST_ID, 'abc-1')
+  assert.equal(mineSettings.env.CLAUDE_CODE_TASK_LIST_ID, `${f.id(mine)}-abc-1`)
 })
 
 test('create-worktree: a setup step that fails stops it, and the worktree and its path stay', () => {
@@ -830,46 +980,93 @@ test('ks-claude: --rc never takes the prompt as its name when nothing else is pa
   assert.deepEqual(args, ['--rc', '--settings', '{}', 'hello there'])
 })
 
-test('session name: the device label is read for the current project, else for the configured checkout', () => {
+test('session name: the label from the per-Mac data folder; the project name once ks-flow follows 2+ projects', () => {
   const f = fixture()
   const kar = f.repo('kar')
   const mine = f.repo('mine')
+  const spaced = f.repo('spaced')
   const unlisted = f.repo('unlisted')
-  f.add(kar)
-  f.add(mine)
+  const karId = f.add(kar).id
+  const mineId = f.add(mine).id
+  f.add(spaced)
   f.imported()
-  const env = { KS_PROJECT_ROOT_PATH: kar }
-  const name = (cwd: string) =>
+  const data = join(f.base, 'flow-data')
+  const name = (cwd: string, env: Record<string, string> = { KS_FLOW_DATA: data }) =>
     spawnSync(
       '/bin/bash',
-      ['-c', `. "${SCRIPTS_DIR}/lib/ks-config.sh"; . "${SCRIPTS_DIR}/lib/ks-root.sh"; . "${SCRIPTS_DIR}/lib/peer-name.sh"; ks_peer_name ABC-1`],
+      ['-c', `. "${SCRIPTS_DIR}/lib/ks-config.sh"; . "${SCRIPTS_DIR}/lib/peer-name.sh"; ks_peer_name ABC-1`],
       { cwd, env: f.env(env), encoding: 'utf8', timeout: 60_000 },
     ).stdout.trim()
-  const flow = spawnSync('/bin/bash', ['-c', `. "${SCRIPTS_DIR}/lib/ks-root.sh"; ksr_live_root ks-flow`], {
-    env: f.env(env),
-    encoding: 'utf8',
-  }).stdout.trim()
-  if (!flow) return // ks-flow is not beside this plugin: there is no label to read at all
-  const dataDir = (project: string) =>
-    execFileSync('node', [join(flow, 'src', 'lib', 'datadir.mjs'), '--project', project], {
-      env: f.env(env),
-      encoding: 'utf8',
-    }).trim()
-  const device = (project: string, label: string) => {
-    mkdirSync(dataDir(project), { recursive: true })
-    writeFileSync(join(dataDir(project), 'device.json'), JSON.stringify({ deviceCount: 2, label }))
+  const device = (count: number, label = 'B') => {
+    mkdirSync(data, { recursive: true })
+    writeFileSync(join(data, 'device.json'), JSON.stringify({ deviceCount: count, label }))
   }
+  const tracked = (...projects: [string, string, string][]) =>
+    writeFileSync(
+      join(data, 'tracked.json'),
+      JSON.stringify(Object.fromEntries(projects.map(([id, nm, root]) => [join(root, '.git'), { id, name: nm, root, backup: true }]))),
+    )
 
   assert.equal(name(mine), 'ABC-1', 'no board data anywhere: the unit alone')
-  // ks-flow tracks only the configured checkout for now: its label serves every folder.
-  device(kar, 'B')
+  // One data folder per Mac: its label serves every folder, whichever project it is in.
+  device(2)
   assert.equal(name(kar), 'B:ABC-1')
   assert.equal(name(mine), 'B:ABC-1')
   assert.equal(name(unlisted), 'B:ABC-1')
-  // Once the current project has board data of its own, that is the one read.
-  device(mine, 'C')
-  assert.equal(name(mine), 'C:ABC-1')
+  assert.equal(name(mine, { KS_FLOW_DATA: data, KS_PROJECT_ROOT_PATH: kar }), 'B:ABC-1', 'KS_PROJECT_ROOT_PATH plays no part')
+  device(1)
+  assert.equal(name(kar), 'ABC-1', 'one device: no label')
+  // The default folder (no KS_FLOW_DATA) is <home>/.claude/plugins/data/ks-flow/mac.
+  const mac = join(f.home, '.claude', 'plugins', 'data', 'ks-flow', 'mac')
+  mkdirSync(mac, { recursive: true })
+  writeFileSync(join(mac, 'device.json'), JSON.stringify({ deviceCount: 3, label: 'C' }))
+  assert.equal(name(kar, {}), 'C:ABC-1')
+
+  // One project followed: unchanged.
+  device(2)
+  tracked([karId, 'kar', kar])
   assert.equal(name(kar), 'B:ABC-1')
+  // Two or more: <label>:<project name>/<unit>, for the folder's own project.
+  tracked([karId, 'kar', kar], [mineId, 'mine', mine])
+  assert.equal(name(kar), 'B:kar/ABC-1')
+  assert.equal(name(mine), 'B:mine/ABC-1')
+  assert.equal(name(unlisted), 'B:ABC-1', 'a folder in no followed project gets no project')
+  // A project name is made safe for a peer name; it can be listed and not followed (then no name).
+  tracked([karId, 'kar', kar], [f.id(spaced), 'My App / v2', spaced])
+  assert.equal(name(spaced), 'B:My-App-v2/ABC-1')
+  assert.equal(name(mine), 'B:ABC-1')
+  // Without a label (one device) the project still goes first.
+  device(1)
+  tracked([karId, 'kar', kar], [mineId, 'mine', mine])
+  assert.equal(name(kar), 'kar/ABC-1')
+  // Two entries of one project (two roots) count as one.
+  tracked([karId, 'kar', kar], [karId, 'kar', mine])
+  assert.equal(name(kar), 'ABC-1')
+})
+
+test('ks-claude: the task list id stays what the checkout\'s settings say; else the branch', () => {
+  const f = fixture()
+  const mine = f.repo('mine')
+  const wt = f.worktree(mine, 'old-wt') // a worktree from before projects, with the bare-branch id
+  const fresh = f.worktree(mine, 'new-wt') // one create-worktree made now
+  f.add(mine)
+  f.imported()
+  const settings = (dir: string, id: string) => {
+    mkdirSync(join(dir, '.claude'), { recursive: true })
+    writeFileSync(join(dir, '.claude', 'settings.local.json'), JSON.stringify({ env: { CLAUDE_CODE_TASK_LIST_ID: id } }))
+  }
+  const bin = join(f.base, 'bin')
+  mkdirSync(bin, { recursive: true })
+  writeFileSync(join(bin, 'claude'), '#!/bin/bash\nprintf \'%s\' "${CLAUDE_CODE_TASK_LIST_ID:-}"\n', { mode: 0o755 })
+  const id = (cwd: string, env: Record<string, string> = {}) =>
+    f.run('ks-claude', [], { cwd, env: { ...env, PATH: `${bin}:${process.env.PATH ?? ''}` } }).out
+  assert.equal(id(wt), 'old-wt', 'no id in its settings: the branch, as before')
+  settings(wt, 'old-wt')
+  assert.equal(id(wt), 'old-wt')
+  settings(fresh, `${f.id(mine)}-new-wt`)
+  assert.equal(id(fresh), `${f.id(mine)}-new-wt`, 'a worktree keeps the id its settings carry, not the branch')
+  assert.equal(id(fresh, { CLAUDE_CODE_TASK_LIST_ID: 'chosen' }), 'chosen', 'one the caller exported wins')
+  assert.equal(id(mine), 'main', 'a main checkout keeps its branch name')
 })
 
 // ── 8. ks-setup doctor ──────────────────────────────────────────────────────
@@ -980,7 +1177,7 @@ test("KarmaSuite's profile: create-worktree copies, strips and builds as before"
   }
   const settings = JSON.parse(readFileSync(join(wt, '.claude', 'settings.local.json'), 'utf8'))
   assert.deepEqual(settings.enabledPlugins, { 'ks@karmasuite': true })
-  assert.equal(settings.env.CLAUDE_CODE_TASK_LIST_ID, 'kar-9-thing')
+  assert.equal(settings.env.CLAUDE_CODE_TASK_LIST_ID, `${f.id(kar)}-kar-9-thing`)
 
   for (const copied of ['apps/www/.env', 'packages/prisma/.env', 'thoughts/t.md', 'hack/run.sh', '.scripts/s.sh', 'CLAUDE.local.md', '.mcp.json']) {
     assert.ok(existsSync(join(wt, copied)), copied)
@@ -1555,7 +1752,7 @@ test('ks-start: plain words become a unit with its state, worktree and session p
   assert.equal(f.run('session-title.sh', ['--print'], { cwd: wt }).out, 'add-a-dark-mode-toggle')
   const time = join(f.base, 'time')
   f.run('time-log.sh', [], { cwd: wt, env: { KS_TIME_DIR: time }, input: JSON.stringify({ session_id: 's1', hook_event_name: 'SessionStart', cwd: wt }) })
-  assert.ok(existsSync(join(time, 'add-a-dark-mode-toggle.jsonl')))
+  assert.ok(existsSync(join(time, Object.keys(readRegistry(f.file).projects)[0], 'add-a-dark-mode-toggle.jsonl')))
 
   // Started again: the same unit and worktree. Not a reset. The session works in
   // the worktree, so the worktree's state.yaml is the live one: what the session
@@ -1712,4 +1909,210 @@ test("KarmaSuite's profile sends a Linear ticket to ks-start-ticket, and nothing
   }
   // Every source says how the agent uses it.
   for (const s of profile.sources) assert.ok(typeof s.name === 'string' && typeof s.use === 'string' && Array.isArray(s.can), s.name)
+})
+
+// ── 9. ks-project reid / set / add, and ks-time, as commands ────────────────
+
+test('ks-project reid: renames the entry, moves the time logs, and is safe to run again', () => {
+  const f = fixture()
+  const mine = f.repo('mine', 'git@github.com:me/mine.git')
+  const other = f.repo('other', 'git@github.com:me/other.git')
+  const id = f.add(mine).id
+  const otherId = f.add(other).id
+  f.imported()
+  const time = join(f.base, 'time')
+  mkdirSync(join(time, id), { recursive: true })
+  writeFileSync(join(time, id, 'ABC-1.jsonl'), '{"ts":1}\n')
+  const env = { KS_TIME_DIR: time }
+  const reid = (...args: string[]) => f.run('ks-project', ['reid', ...args], { cwd: mine, env })
+
+  const bad = reid(id, 'Not An Id')
+  assert.equal(bad.status, 2)
+  assert.match(bad.err, /not a project id/)
+  assert.equal(reid('nope-123', 'shared-id').status, 2)
+  const clash = reid(id, otherId)
+  assert.equal(clash.status, 2)
+  assert.match(clash.err, /other remotes/)
+  assert.equal(existsSync(join(time, id, 'ABC-1.jsonl')), true, 'a refusal moves nothing')
+
+  // A running session's cache line names the old id; reid rewrites it.
+  mkdirSync(join(time, '.sessions'), { recursive: true })
+  writeFileSync(join(time, '.sessions', 'live'), `ABC-1\t/wf/state.yaml\t${id}\n`)
+  writeFileSync(join(time, '.sessions', 'elsewhere'), 'XYZ-1\t/wf/state.yaml\tsome-other-project\n')
+  const done = reid(id, 'shared-id')
+  assert.equal(done.status, 0, done.err)
+  assert.match(done.out, new RegExp(`Project ${id} is now shared-id`))
+  assert.match(done.out, /1 running session/)
+  assert.equal(readFileSync(join(time, '.sessions', 'live'), 'utf8'), 'ABC-1\t/wf/state.yaml\tshared-id\n')
+  assert.equal(readFileSync(join(time, '.sessions', 'elsewhere'), 'utf8'), 'XYZ-1\t/wf/state.yaml\tsome-other-project\n')
+  assert.equal(f.id(mine), 'shared-id')
+  assert.equal(readFileSync(join(time, 'shared-id', 'ABC-1.jsonl'), 'utf8'), '{"ts":1}\n')
+  assert.equal(existsSync(join(time, id)), false)
+
+  // Again: already done, exit 0, nothing changes.
+  const again = reid(id, 'shared-id')
+  assert.equal(again.status, 0, again.err)
+  assert.match(again.out, /Nothing to do/)
+  // An earlier run that stopped before the logs moved: the next one finishes them.
+  mkdirSync(join(time, id), { recursive: true })
+  writeFileSync(join(time, id, 'ABC-2.jsonl'), '{"ts":2}\n')
+  assert.equal(reid(id, 'shared-id').status, 0)
+  assert.ok(existsSync(join(time, 'shared-id', 'ABC-2.jsonl')))
+})
+
+test('ks-project set: a switch, no question, the new switches printed', () => {
+  const f = fixture()
+  const mine = f.repo('mine')
+  const id = f.add(mine).id
+  f.imported()
+  const set = (...args: string[]) => f.run('ks-project', ['set', ...args], { cwd: mine })
+  const off = set(id, 'board', 'off')
+  assert.equal(off.status, 0, off.err)
+  assert.match(off.out, /board off, backup on/)
+  assert.equal(readRegistry(f.file).projects[id].board, false)
+  assert.match(set(id, 'board', 'on').out, /board on, backup on/)
+  assert.match(set(id, 'backup', 'off').out, /board on, backup off/)
+  assert.equal(set(id, 'colour', 'on').status, 2)
+  assert.equal(set(id, 'board', 'maybe').status, 2)
+  assert.equal(set('nope-123', 'board', 'off').status, 2)
+})
+
+/** A ks-flow plugin folder whose bin/ks-flow answers `projects find` with `answer` (and exit code `code`), seen through KS_ROOT_KS_FLOW. */
+function stubFlow(f: ReturnType<typeof fixture>, answer: string, code = 0) {
+  const root = join(f.base, 'ks-flow-stub')
+  mkdirSync(join(root, 'bin'), { recursive: true })
+  writeFileSync(join(root, 'bin', 'ks-flow'), `#!/bin/bash\necho "$*" >> "${root}/calls"\n[ ${code} = 0 ] || { echo "can't read the store (offline)" >&2; exit ${code}; }\necho '${answer}'\n`, { mode: 0o755 })
+  return { env: { KS_ROOT_KS_FLOW: root }, calls: () => (existsSync(join(root, 'calls')) ? readFileSync(join(root, 'calls'), 'utf8').trim().split('\n') : []) }
+}
+
+test('ks-project add: with ks-flow set up it joins the project the store already has for the same remote', () => {
+  const f = fixture()
+  const repo = f.repo('mine', 'git@github.com:acme/mine.git')
+  const flow = stubFlow(f, '{"uid":"mine-abc123","name":"The Mine","remotes":["github.com/acme/mine"]}')
+  const r = f.run('ks-project', ['add', '--yes'], { cwd: repo, env: flow.env })
+  assert.equal(r.status, 0, r.err + r.out)
+  assert.match(r.out, /store has this project already \("The Mine"\): joining it with its id mine-abc123/)
+  const entry = readRegistry(f.file).projects['mine-abc123']
+  assert.equal(entry.name, 'The Mine')
+  assert.deepEqual(entry.remotes, ['github.com/acme/mine'])
+  assert.deepEqual(flow.calls(), ['projects find --json --remote github.com/acme/mine'])
+  // The two old notes are gone.
+  assert.doesNotMatch(r.out, /do not read this list yet|On your other Macs/)
+})
+
+test('ks-project add: no row in the store, no ks-flow, or an unreachable store: a new id, with a note only for the last', () => {
+  const none = fixture()
+  const a = none.repo('a', 'git@github.com:acme/a.git')
+  const noRow = none.run('ks-project', ['add', '--yes'], { cwd: a, env: stubFlow(none, '{}').env })
+  assert.equal(noRow.status, 0, noRow.err + noRow.out)
+  assert.match(noRow.out, /becomes a project on this Mac/)
+  assert.doesNotMatch(noRow.out, /could not be asked/)
+  assert.equal(Object.keys(readRegistry(none.file).projects).length, 1)
+
+  const down = fixture()
+  const b = down.repo('b', 'git@github.com:acme/b.git')
+  const flow = stubFlow(down, '', 2)
+  const r = down.run('ks-project', ['add', '--yes'], { cwd: b, env: flow.env })
+  assert.equal(r.status, 0, r.err + r.out)
+  assert.match(r.out, /The board's store could not be asked; the daemon realigns the id later \(ks-project reid\)/)
+  assert.match(Object.keys(readRegistry(down.file).projects)[0], /^b-[a-z2-7]{6}$/)
+
+  // No remote: nothing to ask by, so ks-flow is not called.
+  const local = fixture()
+  const c = local.repo('c')
+  const flow2 = stubFlow(local, '{"uid":"x-abc123"}')
+  assert.equal(local.run('ks-project', ['add', '--yes'], { cwd: c, env: flow2.env }).status, 0)
+  assert.deepEqual(flow2.calls(), [])
+  // --id given: not asked either.
+  const given = fixture()
+  const d = given.repo('d', 'git@github.com:acme/d.git')
+  const flow3 = stubFlow(given, '{"uid":"x-abc123"}')
+  assert.equal(given.run('ks-project', ['add', '--yes', '--id', 'mine-zzz999'], { cwd: d, env: flow3.env }).status, 0)
+  assert.deepEqual(flow3.calls(), [])
+  assert.ok(readRegistry(given.file).projects['mine-zzz999'])
+})
+
+/** time-log lines: a session with a turn of `minutes`, from ts. */
+function turn(ts: number, minutes: number): string {
+  const ev = (t: number, event: string) => JSON.stringify({ ts: t, event, session: 's1', phase: '1' })
+  return [ev(ts, 'SessionStart'), ev(ts + 1000, 'UserPromptSubmit'), ev(ts + minutes * 60_000, 'Stop')].join('\n') + '\n'
+}
+
+test('ks-time: reads the project folder, then the old name; --all covers every project; an ambiguous unit is said', () => {
+  const f = fixture()
+  const mine = f.repo('mine')
+  const other = f.repo('other')
+  workflow(mine, 'ABC-1')
+  const id = f.add(mine).id
+  const otherId = f.add(other).id
+  f.imported()
+  const time = join(f.base, 'time')
+  const T = Date.UTC(2026, 10, 1, 9, 0)
+  const put = (rel: string, body: string) => {
+    mkdirSync(join(time, rel, '..'), { recursive: true })
+    writeFileSync(join(time, rel), body)
+  }
+  const env = { KS_TIME_DIR: time }
+  const agent = (minutes: number) => minutes * 60_000 - 1000 // the turn starts a second in
+  const json = (args: string[], cwd: string) => {
+    const r = f.run('ks-time', [...args, '--json'], { cwd, env })
+    return { ...r, data: r.out.startsWith('{') ? JSON.parse(r.out) : null }
+  }
+
+  // The unit's own folder (the current checkout's unit).
+  put(`${id}/ABC-1.jsonl`, turn(T, 10))
+  assert.equal(json([], mine).data.agentMs, agent(10))
+  assert.equal(json([], mine).data.identifier, 'ABC-1')
+  // By name, from the project's folder: the same log.
+  assert.equal(json(['ABC-1'], mine).data.identifier, 'ABC-1')
+
+  // The old flat file is read when the project's is not there; this folder's project first.
+  put('OLD-1.jsonl', turn(T, 5))
+  assert.equal(json(['OLD-1'], mine).status, 0)
+  assert.equal(json(['OLD-1'], mine).data.agentMs, agent(5))
+  // Outside a project: the only log of that unit, wherever it is.
+  assert.equal(json(['ABC-1'], f.base).data.agentMs, agent(10))
+
+  // Two projects with the same unit: outside a project it says so; in one it uses that one.
+  put(`${otherId}/ABC-1.jsonl`, turn(T, 20))
+  const amb = json(['ABC-1'], f.base)
+  assert.equal(amb.status, 1)
+  assert.match(amb.err, new RegExp(`more than one project: .*${id}.*${otherId}|more than one project: .*${otherId}.*${id}`))
+  assert.equal(json(['ABC-1'], mine).data.agentMs, agent(10))
+  assert.equal(json(['ABC-1'], other).data.agentMs, agent(20))
+
+  // --all: every project's logs and the old ones, each once.
+  const all = json(['--all'], f.base).data
+  assert.deepEqual(Object.keys(all).sort(), [`${id}/ABC-1`, `${otherId}/ABC-1`, 'OLD-1'].sort())
+  const text = f.run('ks-time', ['--all'], { cwd: f.base, env }).out
+  assert.match(text, new RegExp(`ABC-1 \\(${id}\\)`))
+  assert.match(text, /OLD-1/)
+
+  // Nothing logged for a unit: a message and exit 1.
+  const none = json(['NOPE-1'], mine)
+  assert.equal(none.status, 1)
+  assert.match(none.err, /No time logged for NOPE-1/)
+})
+
+test('ks-time --write: the figures go into state.yaml from the project\'s log, or the old one', () => {
+  const f = fixture()
+  const mine = f.repo('mine')
+  const dir = workflow(mine, 'ABC-1')
+  const id = f.add(mine).id
+  f.imported()
+  const time = join(f.base, 'time')
+  const T = Date.UTC(2026, 10, 1, 9, 0)
+  const env = { KS_TIME_DIR: time }
+  mkdirSync(time, { recursive: true })
+  // Only the old file exists: it is read.
+  writeFileSync(join(time, 'ABC-1.jsonl'), turn(T, 10))
+  assert.equal(f.run('ks-time', ['--write'], { cwd: mine, env }).status, 0)
+  const state = () => readFileSync(join(dir, 'state.yaml'), 'utf8')
+  assert.match(state(), /time_spent|engaged_minutes/)
+  // The project's own file wins once it is there.
+  const before = state()
+  mkdirSync(join(time, id))
+  writeFileSync(join(time, id, 'ABC-1.jsonl'), turn(T, 30))
+  assert.equal(f.run('ks-time', ['--write'], { cwd: mine, env }).status, 0)
+  assert.notEqual(state(), before)
 })

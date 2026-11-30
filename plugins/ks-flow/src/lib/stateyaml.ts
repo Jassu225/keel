@@ -91,15 +91,33 @@ function slackThreadUrl(slack: unknown): string | null {
   return typeof url === 'string' && url ? url : null;
 }
 
-/** Infer ticket vs project from the entity key, falling back to the path. */
-function inferType(doc: Record<string, unknown>, path: string): 'ticket' | 'project' {
+/**
+ * Infer ticket, project or unit from the entity key, falling back to the path.
+ * A `unit:` block (unit-state.schema.json: work that did not come from a
+ * tracker) is a unit, only when the file has neither of the others.
+ */
+function inferType(doc: Record<string, unknown>, path: string): 'ticket' | 'project' | 'unit' {
   if (doc.ticket) return 'ticket';
   if (doc.project) return 'project';
+  if (typeof doc.unit === 'object' && doc.unit !== null) return 'unit';
   return path.includes(`${sep}tickets${sep}`) ? 'ticket' : 'project';
 }
 
 export interface ParsedWorkUnit {
-  doc: Omit<WorkUnitDoc, 'currentPhase' | 'waiting' | 'sessionIds' | 'lastActivity' | 'updatedAt'>;
+  /** The card as state.yaml has it; the daemon adds the project (`projectId`, `uid`) it found the file in. */
+  doc: Omit<WorkUnitDoc, 'currentPhase' | 'waiting' | 'sessionIds' | 'lastActivity' | 'updatedAt' | 'uid' | 'projectId'>;
+}
+
+/** A unit's `source` ({kind, ref?, url?}); null when it has none or no kind. */
+function unitSource(raw: unknown): NonNullable<WorkUnitDoc['source']> | null {
+  if (typeof raw !== 'object' || raw === null) return null;
+  const o = raw as Record<string, unknown>;
+  if (typeof o.kind !== 'string' || !o.kind) return null;
+  return {
+    kind: o.kind,
+    ...(typeof o.ref === 'string' && o.ref ? { ref: o.ref } : {}),
+    ...(typeof o.url === 'string' && o.url ? { url: o.url } : {}),
+  };
 }
 
 /** Parse a state.yaml file. Returns null on read/parse failure. */
@@ -134,6 +152,7 @@ export function parseStateYaml(path: string): ParsedWorkUnit | null {
       type,
       identifier,
       title: typeof entity.name === 'string' ? entity.name : identifier,
+      ...(type === 'unit' ? { source: unitSource(entity.source) } : {}),
       linearStatus: status && typeof status.name === 'string' ? status.name : null,
       linearUrl: typeof entity.url === 'string' && entity.url ? entity.url : null,
       slackThreadUrl: slackThreadUrl(doc.slack),

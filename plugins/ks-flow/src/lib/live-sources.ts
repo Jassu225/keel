@@ -10,7 +10,8 @@
 //   backupUnits    backupUnits                      backup status (what the bucket holds per unit)
 //   masterRequests masterRequests                   the master device only
 //   deviceCommands deviceCommands where to == self  the message board: commands for this device
-import type { DeviceStore, DocDb, WatchQuery, DeviceCommandDoc, BackupRunDoc, BackupUnitDoc, BriefingItemDoc, DeviceDoc, MasterRequestDoc, ReminderDoc, SettingsDoc } from './db/types.js';
+//   projects       projects                         each followed project's shared row (D2: created or realigned)
+import type { DeviceStore, DocDb, WatchQuery, DeviceCommandDoc, BackupRunDoc, BackupUnitDoc, BriefingItemDoc, DeviceDoc, MasterRequestDoc, ProjectDoc, ReminderDoc, SettingsDoc } from './db/types.js';
 import type { LiveSpec } from './live-mirror.js';
 
 /** The newest backup runs the listener keeps: today's sweep check needs a few, Activity's history the rest. */
@@ -31,13 +32,14 @@ function collection<T>(db: DocDb, name: string, label: string, coll: string, que
 export interface LiveSources {
   settings: LiveSpec<SettingsDoc | null>;
   devices: LiveSpec<DeviceDoc[]>;
-  foreignCards: LiveSpec<Array<{ unitId: string; deviceId: string }>>;
+  foreignCards: LiveSpec<Array<{ uid: string; deviceId: string }>>;
   reminders: LiveSpec<ReminderDoc[]>;
   openItems: LiveSpec<BriefingItemDoc[]>;
   backupRuns: LiveSpec<BackupRunDoc[]>;
   backupUnits: LiveSpec<BackupUnitDoc[]>;
   masterRequests: LiveSpec<MasterRequestDoc[]>;
   deviceCommands: LiveSpec<DeviceCommandDoc[]>;
+  projects: LiveSpec<ProjectDoc[]>;
 }
 
 /** The listener specs, or null where the store can't listen (PocketBase: a local server, read directly as before). */
@@ -53,5 +55,6 @@ export function liveSources(db: DocDb | undefined, store: DeviceStore, self: str
     backupUnits: collection<BackupUnitDoc>(db, 'backupUnits', 'Backup index', 'backupUnits'),
     masterRequests: { name: 'masterRequests', label: 'Master requests', attach: (d, e) => store.watchMasterRequests!(d, e) },
     deviceCommands: { name: 'deviceCommands', label: 'Commands for this device', attach: (d, e) => store.watchDeviceCommands!(self, d, e) },
+    projects: collection<ProjectDoc>(db, 'projects', 'Projects', 'projects'),
   };
 }

@@ -1,8 +1,8 @@
 // lib/backup-runs.ts — history of backup sweeps, for the board's Activity Log (Backup rows).
 //
 // Every real sweep (daily, a board button, a removal, by hand) is one doc in the
-// store (PocketBase `backup_runs`, or Firestore projects/{id}/backupRuns),
-// written as it starts and rewritten whole as it ends. A run whose end never
+// store (PocketBase `backup_runs`, or Firestore's flat `backupRuns`) carrying
+// the `projectId` it ran for (one run per project per sweep), written as it starts and rewritten whole as it ends. A run whose end never
 // arrived shows up anyway — "running" while its process lives, "interrupted"
 // after — instead of vanishing. Status, reindex and dry runs upload nothing and
 // are not recorded.
@@ -71,13 +71,18 @@ export function runStatus(doc: BackupRunDoc, ctx: RunContext | ((pid: number) =>
   return fresh ? 'running' : 'interrupted';
 }
 
-/** Every recorded run (every device's), newest first. */
+/**
+ * Every recorded run (every device's) of `projectId`, newest first. Firestore
+ * ignores the project argument, so the rows are kept by their own `projectId`
+ * (a run without one, from before the project move, counts for each project;
+ * ANY_PROJECT, '', keeps them all).
+ */
 export async function listRuns(
   store: BackupStore,
   projectId: string,
   ctx: RunContext | ((pid: number) => boolean) = {},
 ): Promise<BackupRun[]> {
-  const docs = await store.getBackupRuns(projectId);
+  const docs = (await store.getBackupRuns(projectId)).filter((d) => !projectId || !d.projectId || d.projectId === projectId);
   return docs
     .map((doc) => ({ ...doc, status: runStatus(doc, ctx) }))
     .sort((a, b) => b.startedAt.localeCompare(a.startedAt));

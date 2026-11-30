@@ -8,6 +8,7 @@
 // `build`: this board's Next.js build id (.next/BUILD_ID): an open tab that
 // sees it change reloads itself (lib/boardData.tsx), so an update never leaves
 // a tab showing the old board.
+// `try`: this board runs in try mode (KS_TRY=1): the header shows a TRY chip.
 // Polled by the shared header (lib/boardData.tsx) for the version
 // banner and the version next to the ks-flow name.
 import { readFileSync } from 'node:fs';
@@ -15,6 +16,7 @@ import { join } from 'node:path';
 import { NextResponse } from 'next/server';
 import { readVersionStatus } from '@/lib/readonly';
 import { liveRoot, rootContext } from '@/lib/ksroot';
+import { isTry } from '@/lib/tryMode';
 
 export const dynamic = 'force-dynamic';
 
@@ -55,5 +57,5 @@ function ksVersion(): string | null {
 }
 
 export async function GET(): Promise<NextResponse> {
-  return NextResponse.json({ status: readVersionStatus(), board: boardVersion(), ks: ksVersion(), build: buildId() });
+  return NextResponse.json({ status: readVersionStatus(), board: boardVersion(), ks: ksVersion(), build: buildId(), try: isTry() });
 }

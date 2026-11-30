@@ -2,10 +2,12 @@
 // a fake store — no Firestore, no emulator.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Outbox, isNetworkError, type DocStore, type OutboxEntry, type StoreOp } from './outbox.js';
+import { Outbox, foldInto, isNetworkError, type DocStore, type OutboxEntry, type StoreOp } from './outbox.js';
+import { applyMerge } from './merge.js';
+import { SCHEMA_VERSION } from '../versioning.js';
 import { flushTick, type FlusherState } from './outbox-flusher.js';
 
 /** A fake Firestore: a map of path → doc. `mode` decides how apply() fails. */
@@ -23,14 +25,15 @@ class FakeStore implements DocStore {
     if (bad) throw Object.assign(new Error('3 INVALID_ARGUMENT: bad doc'), { code: 3 });
     for (const o of ops) {
       if (o.op === 'delete') this.docs.delete(o.path);
-      else if (o.op === 'merge') this.docs.set(o.path, { ...(this.docs.get(o.path) ?? {}), ...(o.data ?? {}) });
+      // Firestore's set merge: deep, `replace` fields whole (lib/db/merge.ts).
+      else if (o.op === 'merge') this.docs.set(o.path, applyMerge(this.docs.get(o.path), { data: o.data, replace: o.replace }));
       else this.docs.set(o.path, { ...(o.data ?? {}) });
     }
   }
 }
 
 const quiet = () => {};
-function setup(opts: { timeoutMs?: number; settleMs?: number; now?: () => number } = {}) {
+function setup(opts: { timeoutMs?: number; settleMs?: number; now?: () => number; storeSchema?: () => number | null } = {}) {
   const dir = join(mkdtempSync(join(tmpdir(), 'ksflow-outbox-')), 'outbox');
   const store = new FakeStore();
   const ob = new Outbox(dir, store, { log: quiet, timeoutMs: 50, settleMs: 0, ...opts });
@@ -189,4 +192,89 @@ test('flusher: backs off after a network failure, resets after success', async (
   assert.equal(r?.applied, 1);
   assert.equal(st.backoffMs, 0);
   assert.equal(await flushTick(ob, st, 91_000, quiet), null); // nothing queued
+});
+
+// ── data format (M1) and whole fields (M7) ──────────────────────────────────
+
+/** Put an entry in the outbox as older code would have (no schemaVersion) or with a given one. */
+function plant(dir: string, name: string, entry: Omit<OutboxEntry, 'at' | 'reason'> & { schemaVersion?: number }): void {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, name), JSON.stringify({ at: '2026-11-30T10:00:00.000Z', reason: 'network', ...entry }));
+}
+
+test('a queued entry carries the data format of the code that queued it', async () => {
+  const { dir, store, ob } = setup();
+  store.mode = 'offline';
+  await ob.write([set('reminders/a', { uid: 'a' })]);
+  assert.equal(entries(dir)[0].schemaVersion, SCHEMA_VERSION);
+});
+
+test('flush: an entry below the store\'s data format (or with none: format 1) goes to failed/ with its reason, never written', async () => {
+  const { dir, store, ob } = setup({ storeSchema: () => 2 });
+  plant(dir, '1-0000001-000001.json', { op: 'set', path: 'workUnits/KAR-1', data: { unitId: 'KAR-1' } }); // no format: 1
+  plant(dir, '2-0000001-000002.json', { op: 'set', path: 'workUnits/KAR-2', data: { unitId: 'KAR-2' }, schemaVersion: 1 });
+  plant(dir, '3-0000001-000003.json', { op: 'set', path: 'workUnits/p~KAR-3', data: { unitId: 'KAR-3' }, schemaVersion: 2 });
+  const r = await ob.flush();
+  assert.equal(r.applied, 1);
+  assert.equal(r.failed, 2);
+  assert.deepEqual([...store.docs.keys()], ['workUnits/p~KAR-3']);
+  assert.equal(ob.pending(), 0);
+  const failed = readdirSync(join(dir, 'failed')).sort();
+  assert.deepEqual(failed, ['1-0000001-000001.json', '2-0000001-000002.json']);
+  const parked = JSON.parse(readFileSync(join(dir, 'failed', failed[0]), 'utf8')) as Record<string, unknown>;
+  assert.equal(parked.path, 'workUnits/KAR-1');
+  assert.match(String(parked.failedReason), /data format 1, the store is in 2/);
+});
+
+test('flush: the same entries are written when the store is still in their format', async () => {
+  const { dir, store, ob } = setup({ storeSchema: () => 1 });
+  plant(dir, '1-0000001-000001.json', { op: 'set', path: 'workUnits/KAR-1', data: { unitId: 'KAR-1' } });
+  const r = await ob.flush();
+  assert.equal(r.applied, 1);
+  assert.ok(store.docs.has('workUnits/KAR-1'));
+});
+
+test('flush: nothing is flushed while the store\'s data format is not known (null)', async () => {
+  let known: number | null = null;
+  const { dir, store, ob } = setup({ storeSchema: () => known });
+  plant(dir, '1-0000001-000001.json', { op: 'set', path: 'workUnits/KAR-1', data: { unitId: 'KAR-1' } });
+  const r = await ob.flush();
+  assert.equal(r.applied, 0);
+  assert.equal(r.remaining, 1);
+  assert.equal(store.calls.length, 0);
+  known = 2;
+  assert.equal((await ob.flush()).failed, 1);
+});
+
+test('a merge with whole (`replace`) fields is queued with them and folded exactly: a dropped project leaves the map', async () => {
+  const { dir, store, ob } = setup();
+  store.docs.set('devices/d1', { deviceId: 'd1', projectPath: '/a', projects: { a: { path: '/a' }, old: { path: '/o' } } });
+  store.mode = 'offline';
+  await ob.write([{ op: 'merge', path: 'devices/d1', data: { lastSeenAt: 't1', projects: { a: { path: '/a' }, old: { path: '/o' } } } }]);
+  await ob.write([{ op: 'merge', path: 'devices/d1', data: { projects: { a: { path: '/a2' } } }, replace: ['projects', 'projectPath'] }]);
+  await ob.write([{ op: 'merge', path: 'devices/d1', data: { lastSeenAt: 't2' } }]);
+  assert.deepEqual(entries(dir)[1].replace, ['projects', 'projectPath']);
+  store.mode = 'ok';
+  store.calls = [];
+  const r = await ob.flush();
+  assert.equal(r.applied, 1);
+  assert.equal(store.calls.length, 1);
+  assert.equal(store.calls[0].length, 1, 'the three merges are one write');
+  assert.deepEqual(store.docs.get('devices/d1'), { deviceId: 'd1', lastSeenAt: 't2', projects: { a: { path: '/a2' } } });
+});
+
+test('foldInto: a merge after a delete is a set of the merge alone; two merges one can\'t say stay in order', () => {
+  const del: StoreOp = { op: 'delete', path: 'x/1' };
+  assert.deepEqual(foldInto([del], { op: 'merge', path: 'x/1', data: { a: { b: 1 } }, replace: ['gone'] }), [{ op: 'set', path: 'x/1', data: { a: { b: 1 } } }]);
+  const m1: StoreOp = { op: 'merge', path: 'x/1', data: { a: { b: 1 } } };
+  const m2: StoreOp = { op: 'merge', path: 'x/1', data: { a: { b: { c: 2 } } } };
+  assert.deepEqual(foldInto([m1], m2), [m1, m2]);
+});
+
+test("the board's outbox twin (web/lib/outbox.ts) stamps the same data format", () => {
+  const web = readFileSync(new URL('../../../web/lib/outbox.ts', import.meta.url), 'utf8');
+  const m = /export const SCHEMA_VERSION = (\d+);/.exec(web);
+  assert.ok(m, 'web/lib/outbox.ts declares SCHEMA_VERSION');
+  assert.equal(Number(m![1]), SCHEMA_VERSION);
+  assert.match(web, /schemaVersion: SCHEMA_VERSION/);
 });

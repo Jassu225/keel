@@ -1,0 +1,171 @@
+// lib/projects.ts — the board's view of several projects (docs/ks-flow-multi-
+// project-spec.md, section 6). Pure and dependency-free, so the browser, the
+// server routes and the tests all use it. Small twins of src/lib/projects.ts
+// (web can't import src/): the project id shape, the colours, the card uid, and
+// tracked.json's shape.
+//
+// The stream sends every project's rows; the board filters them here by the
+// selected project (D12). A row with no `projectId` belongs to no project.
+import type { DeviceCommandDoc, ProjectDoc, ReminderDoc, SessionDoc, WorkUnitDoc } from './types';
+
+// ── ids, uids, colours (twins of src/lib/projects.ts) ───────────────────────
+
+/** A project id as `ks-project` makes them. */
+export const PROJECT_ID_RE = /^[a-z0-9][a-z0-9-]{1,63}$/;
+export const isProjectId = (id: unknown): id is string => typeof id === 'string' && PROJECT_ID_RE.test(id);
+
+export const UID_SEPARATOR = '~';
+
+/** A card's id: `<projectId>~<unit>` (a project id never holds `~`). */
+export const cardUid = (projectId: string, unit: string): string => `${projectId}${UID_SEPARATOR}${unit}`;
+
+/** The card's key: its `uid`, else built from its project, else the bare unit (a card from before projects). */
+export function uidOf(u: Pick<WorkUnitDoc, 'unitId'> & { uid?: string; projectId?: string }): string {
+  if (u.uid) return u.uid;
+  return u.projectId ? cardUid(u.projectId, u.unitId) : u.unitId;
+}
+
+/** Eight mid-tone colours that read on a light and on a dark background (twin of PROJECT_COLOURS). */
+export const PROJECT_COLOURS: readonly string[] = [
+  '#3b82f6', // blue
+  '#10b981', // green
+  '#f59e0b', // amber
+  '#8b5cf6', // violet
+  '#ec4899', // pink
+  '#14b8a6', // teal
+  '#f97316', // orange
+  '#64748b', // slate
+];
+
+export const isProjectColour = (c: unknown): c is string =>
+  typeof c === 'string' && PROJECT_COLOURS.includes(c.toLowerCase());
+
+/** The dot colour of a project: its row's colour, else a neutral slate. */
+export const colourOf = (p: Pick<ProjectDoc, 'colour'> | null | undefined): string => p?.colour || '#64748b';
+
+// ── tracked.json (the daemon writes it; src/lib/projects.ts readTracked) ────
+
+/** The projects this Mac follows, one per id (a project can have two clones: `roots`). */
+export interface TrackedProject {
+  id: string;
+  name: string;
+  roots: string[];
+  backup: boolean;
+}
+
+/**
+ * tracked.json's content (`{ "<commonDir>": {id, name, root, backup} }`) as one
+ * entry per project id, in file order. Bad entries are dropped; a missing file
+ * or something that is not an object gives `[]`.
+ */
+export function parseTracked(raw: unknown): TrackedProject[] {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return [];
+  const byId = new Map<string, TrackedProject>();
+  for (const v of Object.values(raw as Record<string, unknown>)) {
+    if (typeof v !== 'object' || v === null) continue;
+    const e = v as Record<string, unknown>;
+    if (!isProjectId(e.id) || typeof e.name !== 'string' || typeof e.root !== 'string') continue;
+    const cur = byId.get(e.id);
+    if (cur) {
+      if (!cur.roots.includes(e.root)) cur.roots.push(e.root);
+    } else byId.set(e.id, { id: e.id, name: e.name, roots: [e.root], backup: e.backup !== false });
+  }
+  return [...byId.values()];
+}
+
+// ── which project shows ─────────────────────────────────────────────────────
+
+export interface NamedProject {
+  id: string;
+  name: string;
+}
+
+const byName = (a: NamedProject, b: NamedProject): number => a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
+
+/**
+ * The project the board shows: `?project=` in the address, else the last one
+ * chosen in this browser, else the first project this Mac follows (by name),
+ * else the first `projects` row (by name); null when there is none.
+ *
+ * A choice counts only when it names a `projects` row. While no row has
+ * arrived (the first snapshot, or a store with none) a well-formed id is taken
+ * as it is, so a link opens without flicker; the followed list then stands in.
+ */
+export function selectProject(input: {
+  url?: string | null;
+  stored?: string | null;
+  /** The projects this Mac follows (tracked.json plus this device's record). */
+  followed: readonly NamedProject[];
+  projects: readonly Pick<ProjectDoc, 'uid' | 'name'>[];
+}): string | null {
+  const rows = new Set(input.projects.map((p) => p.uid));
+  const ok = (id: string | null | undefined): id is string => !!id && isProjectId(id) && (rows.size === 0 || rows.has(id));
+  if (ok(input.url)) return input.url;
+  if (ok(input.stored)) return input.stored;
+  const followed = [...input.followed].sort(byName).find((p) => ok(p.id));
+  if (followed) return followed.id;
+  const first = [...input.projects].sort((a, b) => (a.name ?? '').localeCompare(b.name ?? '') || a.uid.localeCompare(b.uid))[0];
+  return first?.uid ?? null;
+}
+
+/** The ids of every project some device follows (`devices/*.projects`), plus those named in `extra` (this Mac's tracked.json). */
+export function followedIds(
+  devices: readonly { forgotten?: boolean; projects?: Record<string, unknown> }[],
+  extra: readonly string[] = [],
+): Set<string> {
+  const out = new Set<string>(extra);
+  for (const d of devices) {
+    if (d.forgotten) continue;
+    for (const id of Object.keys(d.projects ?? {})) out.add(id);
+  }
+  return out;
+}
+
+// ── filters ─────────────────────────────────────────────────────────────────
+
+/** Rows of this project; with no project selected, none. A row with no `projectId` belongs to no project. */
+export function inProject<T extends { projectId?: string | null }>(rows: readonly T[], projectId: string | null): T[] {
+  return projectId ? rows.filter((r) => r.projectId === projectId) : [];
+}
+
+/** The board's cards of this project. */
+export const cardsOfProject = (units: readonly WorkUnitDoc[], projectId: string | null): WorkUnitDoc[] => inProject(units, projectId);
+
+/** The board's sessions of this project. */
+export const sessionsOfProject = (sessions: readonly SessionDoc[], projectId: string | null): SessionDoc[] => inProject(sessions, projectId);
+
+/** Custom reminders and pauses of this project (notes are about the person: never here). */
+export const remindersOfProject = (reminders: readonly ReminderDoc[], projectId: string | null): ReminderDoc[] =>
+  inProject(
+    reminders.filter((r) => r.kind === 'custom' || r.kind === 'pause'),
+    projectId,
+  );
+
+/** Rows that are about this project or about none (Activity's backup runs). */
+export function ofProjectOrNone<T extends { projectId?: string | null }>(rows: readonly T[], projectId: string | null): T[] {
+  return rows.filter((r) => !r.projectId || r.projectId === projectId);
+}
+
+/** Commands about this project (`args.project`) or about none (a ping). */
+export function commandsOfProject(commands: readonly DeviceCommandDoc[], projectId: string | null): DeviceCommandDoc[] {
+  return commands.filter((c) => {
+    const p = c.args?.project;
+    return !p || p === projectId;
+  });
+}
+
+/** The project an error key names: `job:<name>:<projectId>` ends in it; `job:<name>` and `listener:<name>` name none. */
+export function errorProject(key: string): string | null {
+  const parts = key.split(':');
+  if (parts.length < 3) return null;
+  const last = parts[parts.length - 1];
+  return isProjectId(last) ? last : null;
+}
+
+/** Problems of this project or of none (a store listener, a job that is not per project). */
+export function errorsOfProject<T extends { key: string }>(errors: readonly T[], projectId: string | null): T[] {
+  return errors.filter((e) => {
+    const p = errorProject(e.key);
+    return !p || p === projectId;
+  });
+}

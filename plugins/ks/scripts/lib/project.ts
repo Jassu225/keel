@@ -463,3 +463,88 @@ export function planSetProfile(cwd: string, folder: string | null, opts: Resolve
   project.profile = tildePath(dir, home);
   return { project, registry: reg };
 }
+
+export interface ReidResult {
+  /** renamed: the entry took the new id; merged: it was folded into an existing project with the same remotes; already: nothing to do. */
+  outcome: 'renamed' | 'merged' | 'already';
+  /** The project that has the new id afterwards. */
+  project: ProjectEntry;
+  registry: Registry;
+}
+
+function sameRemotes(a: string[], b: string[]): boolean {
+  const x = [...new Set(a)].sort();
+  const y = [...new Set(b)].sort();
+  // No remote on either side says nothing about being one repository.
+  return x.length > 0 && x.length === y.length && x.every((r, i) => r === y[i]);
+}
+
+/**
+ * `ks-project reid <old> <new>` (docs/ks-flow-multi-project-spec.md D2): this
+ * Mac's project `old` takes the id `new`, the one the board's store already has
+ * for the same repository. The daemon runs it before its first write for the
+ * project.
+ *
+ * - `new` must be a valid id; `old` must be on the list unless `new` is (then
+ *   it was done already: outcome `already`, nothing changes);
+ * - `new` not on the list: the entry is renamed (key and `id`, its place in the
+ *   list kept);
+ * - `new` on the list with the same remotes (and at least one): the two are one
+ *   project, so the roots are merged and the earliest `addedAt` kept; with
+ *   different remotes, or none to compare, it is refused (two projects must not
+ *   be folded together by an id).
+ * The caller saves `registry` and moves the time logs (lib/time-log-files.ts).
+ */
+export function planReid(oldId: string, newId: string, opts: ResolveOptions = {}): ReidResult {
+  const home = opts.home ?? homedir();
+  if (!isValidId(newId)) {
+    throw new Error(`"${newId}" is not a project id (lower-case letters, digits and "-", 2 to 64 characters).`);
+  }
+  const reg = readRegistry(opts.file);
+  const old = reg.projects[oldId];
+  const existing = reg.projects[newId];
+  if (oldId === newId) {
+    if (!existing) throw new Error(`No project ${oldId} on this Mac.`);
+    return { outcome: 'already', project: existing, registry: reg };
+  }
+  if (!old) {
+    if (existing) return { outcome: 'already', project: existing, registry: reg };
+    throw new Error(`No project ${oldId} on this Mac.`);
+  }
+  if (existing) {
+    if (!sameRemotes(old.remotes, existing.remotes)) {
+      throw new Error(
+        `Project ${newId} is already on this Mac with other remotes (${existing.remotes.join(', ') || 'none'}) than ${oldId} (${old.remotes.join(', ') || 'none'}); not merging them.`,
+      );
+    }
+    const seen = new Set(existing.roots.map((r) => realRoot(r, home)));
+    for (const r of old.roots) {
+      if (!seen.has(realRoot(r, home))) {
+        existing.roots.push(r);
+        seen.add(realRoot(r, home));
+      }
+    }
+    if (old.addedAt < existing.addedAt) existing.addedAt = old.addedAt;
+    delete reg.projects[oldId];
+    return { outcome: 'merged', project: existing, registry: reg };
+  }
+  const renamed: ProjectEntry = { ...old, id: newId };
+  const projects: Record<string, ProjectEntry> = {};
+  for (const [key, value] of Object.entries(reg.projects)) {
+    if (key === oldId) projects[newId] = renamed;
+    else projects[key] = value;
+  }
+  reg.projects = projects;
+  return { outcome: 'renamed', project: renamed, registry: reg };
+}
+
+/** `ks-project set <id> board|backup on|off`: one switch of a project. The caller saves `registry`. */
+export function planSet(id: string, key: string, value: string, opts: ResolveOptions = {}): { project: ProjectEntry; registry: Registry } {
+  if (key !== 'board' && key !== 'backup') throw new Error(`"${key}" is not a switch: board or backup.`);
+  if (value !== 'on' && value !== 'off') throw new Error(`"${value}" is not on or off.`);
+  const reg = readRegistry(opts.file);
+  const project = reg.projects[id];
+  if (!project) throw new Error(`No project ${id} on this Mac.`);
+  project[key] = value === 'on';
+  return { project, registry: reg };
+}

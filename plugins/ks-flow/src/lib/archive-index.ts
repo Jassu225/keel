@@ -1,10 +1,12 @@
 // lib/archive-index.ts — what the transcript backup has uploaded, per unit.
 //
 // Which session file was last uploaded, at what size/mtime, and under which
-// object name. Lives in the store (PocketBase `backup_units`, or Firestore
-// projects/{id}/backupUnits), one doc per unit, keyed by its object-name-safe
-// identifier. The backup CLI is its only reader and writer; the board sees it
-// through `transcript-backup --status`.
+// object name. Lives in the store (PocketBase `backup_units`, or Firestore's
+// flat `backupUnits` collection), one doc per unit and project: its uid is
+// `<projectId>~<safeId(identifier)>` and the doc carries `projectId` (D4). The
+// backup CLI is its only reader and writer; the board sees it through
+// `transcript-backup --status`. Firestore ignores the project argument of
+// getBackupUnits, so loadArchiveIndex keeps only the project's own rows.
 //
 // The index is a CACHE, never the source of truth: a missing or stale entry
 // only costs a redundant upload, each sweep reconciles it against a bucket
@@ -18,6 +20,7 @@ import { join } from 'node:path';
 import { dataDir } from './config.js';
 import { deviceId } from './device.js';
 import type { ArchivedSession, BackupStore, BackupUnitDoc } from './db/types.js';
+import { UID_SEPARATOR, cardUid } from './projects.js';
 
 export type { ArchivedSession } from './db/types.js';
 
@@ -37,6 +40,20 @@ export function safeId(identifier: string): string {
   return identifier.replace(/[^A-Za-z0-9._-]/g, '_');
 }
 
+/** The index doc id for a unit of a project: `<projectId>~<safeId(identifier)>` (D4). */
+export function indexUid(projectId: string, identifier: string): string {
+  return cardUid(projectId, safeId(identifier));
+}
+
+/**
+ * The rows that belong to `projectId`: the `projectId` field says so, else (a
+ * row written without it) the uid's `<projectId>~` head. A row from before the
+ * project move (bare uid, no projectId) belongs to none: the move gives it one.
+ */
+export function unitsOfProject<T extends Pick<BackupUnitDoc, 'uid' | 'projectId'>>(docs: readonly T[], projectId: string): T[] {
+  return docs.filter((d) => (d.projectId ? d.projectId === projectId : d.uid.startsWith(`${projectId}${UID_SEPARATOR}`)));
+}
+
 /**
  * Every unit's entry for `projectId`. Throws when the store cannot be reached:
  * an empty index would make the next sweep re-upload every unit, so callers
@@ -44,7 +61,7 @@ export function safeId(identifier: string): string {
  */
 export async function loadArchiveIndex(store: BackupStore, projectId: string): Promise<ArchiveIndex> {
   const units: Record<string, UnitArchive> = {};
-  for (const { uid: _uid, ...unit } of await store.getBackupUnits(projectId)) units[unit.identifier] = unit;
+  for (const { uid: _uid, ...unit } of unitsOfProject(await store.getBackupUnits(projectId), projectId)) units[unit.identifier] = unit;
   await importLegacyIndex(store, projectId, units);
   return { units };
 }
@@ -61,7 +78,7 @@ export async function saveUnit(
   opts: { keepOwner?: boolean } = {},
 ): Promise<void> {
   const owner = opts.keepOwner ? unit.deviceId : (unit.deviceId ?? deviceId(dataDir()));
-  const doc = { uid: safeId(unit.identifier), ...unit } as BackupUnitDoc;
+  const doc = { ...unit, uid: indexUid(projectId, unit.identifier), projectId } as BackupUnitDoc;
   if (owner) doc.deviceId = owner;
   else delete doc.deviceId;
   await store.upsertBackupUnit(projectId, doc);

@@ -1,13 +1,14 @@
 // /api/run-command — run the user's configured worktree-removal command and
 // STREAM its output back to the board.
 //
-// POST { path, identifier?, title? }
+// POST { path, identifier?, title?, projectId? }
 //   If GCS archiving is enabled (board-settings.json gcsArchive.enabled), FIRST
 //   runs `dist/archive.js <path> <identifier> <title>` to zip the worktree's
 //   transcript + workflow folders and push them to GCS — and ABORTS the removal
 //   if that fails (so nothing is deleted un-archived). Then loads the stored
-//   removeCommand, substitutes the {{path}} / {{identifier}} / {{title}}
-//   placeholders, and runs it via `zsh -c` from the tracked project root.
+//   removeCommand, replaces the {{path}} / {{identifier}} / {{title}}
+//   placeholders by quoted references to KS_WORKTREE / KS_IDENTIFIER / KS_TITLE
+//   (lib/removeCommand.ts; the values never enter the command text), and runs it via `zsh -c` from the card's project root (tracked.json).
 //   Output is streamed as newline-delimited JSON (NDJSON):
 //     {"type":"stdout","data":"…"}  {"type":"stderr","data":"…"}
 //     {"type":"exit","code":0}
@@ -16,16 +17,19 @@
 // TRUST BOUNDARY: this executes a shell command authored by the user in their
 // own Settings page, on their own machine, against a localhost single-user
 // board. It is intentionally arbitrary — the user is running their own command.
-// The placeholder values are ALSO exposed as env vars so the command can avoid
-// string interpolation (KS_WORKTREE / KS_IDENTIFIER / KS_TITLE). KS_FLOW_BACKED_UP=1
+// The placeholder values reach the command only as env vars (KS_WORKTREE /
+// KS_IDENTIFIER / KS_TITLE): a ticket title is not trusted text. KS_FLOW_BACKED_UP=1
 // is set when step 1 archived the worktree, so a command that backs up on its
 // own (remove_worktree) skips a second upload.
 import { spawn, type SpawnOptions } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { NextResponse } from 'next/server';
 import { readOnlyResponse } from '@/lib/readonly';
+import { isProjectId } from '@/lib/projects';
+import { substitutePlaceholders } from '@/lib/removeCommand';
+import { projectRoot } from '@/lib/trackedFile';
+import { defaultDataDir } from '@/lib/tryMode';
 
 /** The remove command when Settings has none: the ks plugin's worktree remover. */
 const DEFAULT_REMOVE_COMMAND = 'remove_worktree -D {{path}}';
@@ -36,7 +40,7 @@ function dataDir(): string {
   return (
     process.env.KS_FLOW_DATA ||
     process.env.CLAUDE_PLUGIN_DATA ||
-    join(homedir(), '.claude', 'plugins', 'data', 'ks-flow-karmasuite')
+    defaultDataDir()
   );
 }
 
@@ -87,7 +91,7 @@ export async function POST(req: Request): Promise<Response> {
   // Read-only while this device is behind the store's data format (lib/readonly.ts).
   const readOnly = readOnlyResponse();
   if (readOnly) return readOnly;
-  let body: { path?: string; identifier?: string; title?: string };
+  let body: { path?: string; identifier?: string; title?: string; projectId?: string };
   try {
     body = await req.json();
   } catch {
@@ -111,14 +115,13 @@ export async function POST(req: Request): Promise<Response> {
 
   const identifier = (body.identifier ?? '').trim();
   const title = (body.title ?? '').trim();
-  const command = removeCommand
-    .replaceAll('{{path}}', worktree)
-    .replaceAll('{{identifier}}', identifier)
-    .replaceAll('{{title}}', title);
+  // Never the raw values: each placeholder becomes a quoted reference to its
+  // environment variable (set below), so a title cannot run shell.
+  const command = substitutePlaceholders(removeCommand);
 
-  // cwd = tracked project root so relative git invocations resolve.
-  const { projectPath } = readJson(join(dataDir(), 'project.conf'), { projectPath: '' });
-  const cwd = projectPath && existsSync(projectPath) ? projectPath : undefined;
+  // cwd = the card's project root on this Mac (tracked.json) so relative git invocations resolve.
+  const projectId = (body.projectId ?? '').trim();
+  const cwd = isProjectId(projectId) ? projectRoot(dataDir(), projectId) : undefined;
 
   // Compiled backup entrypoint (bootstrap copies src → $CLAUDE_PLUGIN_DATA/daemon).
   // One uploader for everything: --worktree archives this single worktree in the
@@ -159,7 +162,7 @@ export async function POST(req: Request): Promise<Response> {
           const code = await runStreaming(
             send,
             process.execPath, // the board's own node
-            [archiveScript, '--worktree', worktree, '--identifier', identifier, '--force'],
+            [archiveScript, '--worktree', worktree, '--identifier', identifier, ...(cwd ? ['--project', projectId] : []), '--force'],
             { cwd, env: process.env },
             600_000, // compressing a long transcript can take minutes
           );

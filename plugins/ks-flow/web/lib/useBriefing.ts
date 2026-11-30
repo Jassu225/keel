@@ -38,7 +38,6 @@ export function useBriefing(cfg: BoardConfig): BriefingData {
   const reloadRef = useRef<() => Promise<void>>(async () => {});
 
   useEffect(() => {
-    if (!cfg.projectId) return;
     const s: Setters = { setItems, setRuns, setDailyLogs, setLoaded };
     const register = (fn: () => Promise<void>): void => {
       reloadRef.current = fn;
@@ -67,7 +66,7 @@ function subscribePocketbase(
   register: (fn: () => Promise<void>) => void,
 ): () => void {
   const pb = getPb(cfg);
-  const k = cfg.projectId;
+  // Briefing is about the person, not a project: no projectKey filter.
   let cancelled = false;
   // A master run writes many records in a burst; coalesce into one trailing re-load.
   let inFlight: Promise<void> | null = null;
@@ -78,8 +77,7 @@ function subscribePocketbase(
       pb
         .collection('briefing_items')
         .getFullList({
-          filter: pb.filter("projectKey={:k} && (status='open' || archivedAt>={:since})", {
-            k,
+          filter: pb.filter("status='open' || archivedAt>={:since}", {
             since: sinceIso(),
           }),
         })
@@ -87,12 +85,12 @@ function subscribePocketbase(
         .catch(() => [] as BriefingItemDoc[]),
       pb
         .collection('briefing_runs')
-        .getList(1, RUNS, { filter: pb.filter('projectKey={:k}', { k }), sort: '-startedAt' })
+        .getList(1, RUNS, { sort: '-startedAt' })
         .then((res) => res.items.map((r) => r.data as BriefingRunDoc).filter(Boolean))
         .catch(() => [] as BriefingRunDoc[]),
       pb
         .collection('daily_logs')
-        .getFullList({ filter: pb.filter('projectKey={:k} && date>={:d}', { k, d: sinceDate() }) })
+        .getFullList({ filter: pb.filter('date>={:d}', { d: sinceDate() }) })
         .then((rs) => rs.map((r) => r.data as DailyLogDoc).filter(Boolean))
         .catch(() => [] as DailyLogDoc[]),
     ]);
@@ -125,7 +123,7 @@ function subscribePocketbase(
   const cols = ['briefing_items', 'briefing_runs', 'daily_logs'];
   for (const col of cols) {
     pb.collection(col)
-      .subscribe('*', () => void reload(), { filter: pb.filter('projectKey={:k}', { k }) })
+      .subscribe('*', () => void reload())
       .catch(() => {
         // collection missing (migration not applied yet) or realtime down
       });

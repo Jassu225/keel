@@ -6,6 +6,10 @@ import type { AddressInfo } from 'node:net';
 import { after, test } from 'node:test';
 import type { Config } from '../config.js';
 import { POCKETBASE_TIMEOUT_MS, PocketbaseTimeout, createPocketbaseProvider } from './providers/pocketbase.js';
+import { WriteGate } from './write-gate.js';
+
+/** An open write gate: the provider's default reads this machine's version-status.json. */
+const open = new WriteGate(() => null, () => {});
 
 const servers: Server[] = [];
 after(() => {
@@ -36,7 +40,7 @@ test('a call to a server that never answers throws a PocketbaseTimeout after the
   const srv = await listen(() => {
     /* never answers */
   });
-  const p = createPocketbaseProvider(cfgFor(srv.url, 150));
+  const p = createPocketbaseProvider(cfgFor(srv.url, 150), open);
   for (const call of [
     () => p.writer().getReminders('P'),
     () => p.writer().upsertReminder('P', { uid: 'r1', projectId: 'P', kind: 'note', createdAt: '2026-11-30T10:00:00.000Z' } as never),
@@ -55,7 +59,7 @@ test('a server that sends its headers and never the body is cut off too (the tim
     res.writeHead(200, { 'content-type': 'application/json' });
     res.write('{"page":1,');
   });
-  const p = createPocketbaseProvider(cfgFor(srv.url, 150));
+  const p = createPocketbaseProvider(cfgFor(srv.url, 150), open);
   await assert.rejects(p.writer().getReminders('P'), (e: unknown) => e instanceof PocketbaseTimeout);
 });
 
@@ -64,7 +68,7 @@ test('a server that answers in time is unaffected, and its timer does not keep t
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ page: 1, perPage: 500, totalItems: 0, totalPages: 1, items: [] }));
   });
-  const p = createPocketbaseProvider(cfgFor(srv.url, 150));
+  const p = createPocketbaseProvider(cfgFor(srv.url, 150), open);
   assert.deepEqual(await p.writer().getReminders('P'), []);
   await new Promise((r) => setTimeout(r, 300));
   assert.deepEqual(await p.writer().getReminders('P'), [], 'still fine after the first call’s timeout would have fired');
@@ -75,7 +79,7 @@ test('a refusal from the server is still the SDK’s own error with its status (
     res.writeHead(404, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ code: 404, message: 'not found', data: {} }));
   });
-  const p = createPocketbaseProvider(cfgFor(srv.url, 150));
+  const p = createPocketbaseProvider(cfgFor(srv.url, 150), open);
   assert.equal(await p.briefing().getBriefingItem('P', 'nope'), null, 'a 404 is "no such row" as ever');
 });
 
@@ -84,19 +88,19 @@ test('deleteReminder: a reminder that is already gone (404) is done; a server er
     res.writeHead(404, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ code: 404, message: 'not found', data: {} }));
   });
-  await createPocketbaseProvider(cfgFor(gone.url, 150)).writer().deleteReminder('P', 'r1');
+  await createPocketbaseProvider(cfgFor(gone.url, 150), open).writer().deleteReminder('P', 'r1');
 
   const broken = await listen((_req, res) => {
     res.writeHead(500, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ code: 500, message: 'boom', data: {} }));
   });
-  await assert.rejects(createPocketbaseProvider(cfgFor(broken.url, 150)).writer().deleteReminder('P', 'r1'), (e: unknown) => (e as { status?: number }).status === 500);
+  await assert.rejects(createPocketbaseProvider(cfgFor(broken.url, 150), open).writer().deleteReminder('P', 'r1'), (e: unknown) => (e as { status?: number }).status === 500);
 
   // Nothing listens: the connection is refused, which is not "gone".
   const dead = await listen(() => {});
   const deadUrl = dead.url;
   servers.pop()!.close();
-  await assert.rejects(createPocketbaseProvider(cfgFor(deadUrl, 150)).writer().deleteReminder('P', 'r1'));
+  await assert.rejects(createPocketbaseProvider(cfgFor(deadUrl, 150), open).writer().deleteReminder('P', 'r1'));
 });
 
 test('deleteReminder: the record found is deleted; a 404 on that delete is done, any other failure throws', async () => {
@@ -112,7 +116,7 @@ test('deleteReminder: the record found is deleted; a 404 on that delete is done,
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ page: 1, perPage: 1, totalItems: 1, totalPages: 1, items: [{ id: 'rec1', uid: 'r1' }] }));
   });
-  const w = createPocketbaseProvider(cfgFor(srv.url, 500)).writer();
+  const w = createPocketbaseProvider(cfgFor(srv.url, 500), open).writer();
   await w.deleteReminder('P', 'r1');
   assert.ok(calls.includes('DELETE /api/collections/reminders/records/rec1'), calls.join(', '));
   deleteStatus = 404;

@@ -99,6 +99,9 @@ _ksp_listed() { _ksp_entry "$1" "$2" >/dev/null; }
 # (session start and ks-setup).
 ksp_import_legacy() {
   local file legacy dir stamp err
+  # Try mode (KS_TRY=1, plugins/ks-flow/bin/ks-flow-try): a project comes onto the
+  # list only by `ks-project add`; the legacy checkout is never imported.
+  [ "${KS_TRY:-}" = 1 ] && return 0
   file="$(ksp_registry)"
   if [ -s "$file" ]; then
     jq -e '.legacyImported // empty' "$file" >/dev/null 2>&1 && return 0
@@ -220,18 +223,42 @@ ksp_has_profile() { ksp_profile_file "${1:-$PWD}" >/dev/null; }
 
 # ── ks-flow ─────────────────────────────────────────────────────────────────
 
-# Whether ks-flow tracks the project the folder $1 is in. ks-flow (the board,
-# the cloud backup) still knows one project, the checkout named by
-# KS_PROJECT_ROOT_PATH, and outside it falls back to "the only project I know".
-# So anything that hands ks-flow a folder (a backup, a restore, a card) must ask
-# this first, or another project's sessions go to that project's store and
-# bucket.
-# TODO(multi-project): ks-flow reading the list (step 3) ends this.
-ksp_flow_tracks() {
-  local root legacy
-  root="$(ksp_project_root "${1:-$PWD}")" || return 1
-  legacy="$(ksc_project_root 2>/dev/null)" || return 1
-  [ "$(ksp_main_root "$legacy")" = "$root" ]
+# The id of the project the folder $1 (default: the current one) is in, when
+# that project is on the list; exit 1 otherwise, printing nothing. Same lookup as
+# ksp_project_root (jq and one git call, no node), and the same registry id
+# `ks-project id` prints.
+ksp_project_id() {
+  local file root entry
+  file="$(ksp_registry)"
+  ksp_import_legacy || true
+  [ -s "$file" ] || return 1
+  root="$(ksp_main_root "${1:-$PWD}")" || return 1
+  entry="$(_ksp_entry "$root" "$file")" || return 1
+  printf '%s\n' "$entry" | cut -f2
+}
+
+# Where ks-flow keeps its data on this Mac: one folder per Mac (KS_FLOW_DATA
+# overrides it). The same answer as ks-flow's src/lib/datadir.mjs, without
+# starting node.
+ksp_flow_data_dir() {
+  # KS_TRY=1 (try mode): ks-flow's own try folder, never the normal one.
+  if [ "${KS_TRY:-}" = 1 ]; then printf '%s\n' "${KS_FLOW_DATA:-$HOME/.claude/plugins/data/ks-flow/try}"
+  else printf '%s\n' "${KS_FLOW_DATA:-$HOME/.claude/plugins/data/ks-flow/mac}"; fi
+}
+
+# Whether ks-flow follows the project the folder $1 (default: the current one)
+# is in: the folder is in a listed project and ks-flow's daemon lists that
+# project's id in <data dir>/tracked.json (it writes one entry for every project
+# whose board switch is on and whose root is on disk). Ask this before handing
+# ks-flow a folder (a backup, a restore, a card). The project's backup switch is
+# a separate question: ksp_switch backup. Same rule as flowServes in
+# lib/worktree.ts. jq and one git call; no node, no ks-project.
+ksp_flow_follows() {
+  local id tracked
+  id="$(ksp_project_id "${1:-$PWD}")" || return 1
+  tracked="$(ksp_flow_data_dir)/tracked.json"
+  [ -s "$tracked" ] || return 1
+  jq -e --arg id "$id" '[.[]? | objects | select(.id == $id)] | length > 0' "$tracked" >/dev/null 2>&1 || return 1
 }
 
 # A switch of the project the folder $2 is in, as `ks-project add` recorded it:

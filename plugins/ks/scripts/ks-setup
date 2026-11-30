@@ -50,10 +50,14 @@
 #                                  repo that holds Claude's memory for every Mac (default
 #                                  ~/git/claude-memory; an empty one is seeded) and set
 #                                  ks.KS_MEMORY_DIR; ks-flow keeps it in sync
-#   ks-setup memory link [<project dir>...] [--yes]   move a project's memory (default:
-#                                  the KarmaSuite checkout) into the repo, merged, home
-#                                  paths as ~/, and point the project at it
-#                                  (autoMemoryDirectory in .claude/settings.local.json)
+#   ks-setup memory link [<project dir>...] [--as <folder>] [--yes]   move a project's
+#                                  memory (default: the KarmaSuite checkout) into the repo,
+#                                  merged, home paths as ~/, and point the project at it
+#                                  (autoMemoryDirectory in .claude/settings.local.json).
+#                                  The folder in the repo is named after the checkout's
+#                                  folder; refused when another project linked on this Mac
+#                                  uses that name (--as <folder> names another; a folder
+#                                  already in the repo is never renamed)
 #   ks-setup memory status         the clone, linked projects, local memory not linked
 #
 # Without a terminal (from Claude's Bash tool) every question becomes a printed
@@ -294,6 +298,97 @@ machines_check() { # ks-flow data dir (or "")
 # This device's open ks-flow problems: <data-dir>/errors.json, written by the
 # daemon (a store listener that stopped, a job that keeps failing); the board's
 # Errors page (/errors) lists them.
+# The one-time project move (ks-flow README, "Moving to several projects"):
+# version-status.json says the daemon is waiting for it (needsProjectMove). Once
+# the store is in the per-project format, rows an older Mac wrote late can still
+# lack a project: `ks-flow migrate-projects --count-v1 --json` counts them (a
+# store read, bounded to 20 s; an older ks-flow without the command says nothing).
+schema_check() { # flow-root data-dir
+  local flow="$1" dd="$2" f need sv out n fbin=ks-flow
+  f="$dd/version-status.json"
+  [ -n "$dd" ] && [ -f "$f" ] || return 0   # version_check says it is unknown
+  need="$(jq -r '.needsProjectMove // false' "$f" 2>/dev/null)"
+  sv="$(jq -r '.storeSchemaVersion // 0' "$f" 2>/dev/null)"
+  if [ "$need" = true ]; then
+    check ks-flow:schema error 0 "the one-time project move is needed: run \`ks-flow migrate-projects\` in a terminal on one Mac (until then this device's board is read-only and its store writes are off)" "! ks-flow migrate-projects"
+    return 0
+  fi
+  [ "${sv:-0}" -ge 2 ] 2>/dev/null || return 0
+  have ks-flow || fbin="$flow/bin/ks-flow"
+  if have perl; then out="$(perl -e 'alarm shift; exec @ARGV' 20 "$fbin" migrate-projects --count-v1 --json 2>/dev/null)"
+  else out="$("$fbin" migrate-projects --count-v1 --json 2>/dev/null)"; fi
+  n="$(jq -r '.total // empty' <<<"$out" 2>/dev/null)"
+  [ -n "$n" ] || return 0
+  if [ "$n" -gt 0 ] 2>/dev/null; then
+    check ks-flow:schema warn 0 "$n row(s) in the store have no project yet (an older Mac wrote them after the move): run \`ks-flow migrate-projects --go\` again" "! ks-flow migrate-projects --go"
+  else
+    check ks-flow:schema info 1 "the store is in the per-project format (data format $sv); no rows left to move"
+  fi
+}
+# Data folders ks-flow used before there was one per Mac: one per project
+# (project.conf inside). The Mac's own folder is the one in use; the others are
+# only named, never deleted. A symlink there is the move's own link to the
+# Mac's folder (bootstrap leaves it for older sessions): not a leftover. Several
+# real folders and no folder of the Mac's own (bootstrap refuses to guess which
+# one is in use, and starts nothing): an error naming the command that picks one.
+datadir_check() { # data-dir
+  local dd="$1" root d old=()
+  root="$HOME/.claude/plugins/data/ks-flow"
+  [ -d "$root" ] || return 0
+  for d in "$root"/*/; do
+    d="${d%/}"
+    [ -L "$d" ] && continue
+    [ -f "$d/project.conf" ] || continue
+    [ "$d" = "${dd%/}" ] && continue
+    old+=("$d")
+  done
+  [ ${#old[@]} = 0 ] && return 0
+  if [ ${#old[@]} -gt 1 ] && [ -z "${KS_FLOW_DATA:-}" ] && [ ! -d "$dd" ]; then
+    check ks-flow:datadir error 0 "several per-repo ks-flow data folders and no per-Mac folder (${old[*]}): the daemon is not started until you pick the one in use" \
+      "mv <the folder in use> ${dd:-$root/mac}"
+    return 0
+  fi
+  check ks-flow:datadir info 0 "ks-flow folders left from before (one per project), real folders (an older session may have recreated one: it can hold newer data): ${old[*]}; safe to delete once the board works" \
+    "rm -rf the folder(s) named above, when you no longer need them (the doctor never deletes)"
+}
+# A project on this Mac's list with its board on that ks-flow's daemon does not
+# follow (its id is not in <data dir>/tracked.json): the cards of that project
+# never appear. Says why: its folder is gone, the daemon is not running, or the
+# daemon has not picked the list up yet.
+flow_projects_check() { # data-dir
+  local dd="$1" tracked ids="" up=0 id name roots r disk first miss=() why
+  tracked="$dd/tracked.json"
+  [ -s "$(ksp_registry)" ] || return 0
+  [ -s "$tracked" ] && ids="$(jq -r '[.[]? | objects | .id // empty] | unique | .[]' "$tracked" 2>/dev/null)"
+  launchctl print "gui/$(id -u)/com.ksflow.ingester" >/dev/null 2>&1 && up=1
+  while IFS=$'\t' read -r id name roots; do
+    [ -n "$id" ] || continue
+    case $'\n'"$ids"$'\n' in *$'\n'"$id"$'\n'*) continue ;; esac
+    disk=0 first=""
+    while IFS= read -r r; do
+      [ -n "$r" ] || continue
+      [ -n "$first" ] || first="$r"
+      [ -d "$r" ] && disk=1
+    done < <(printf '%s\n' "$roots" | tr '\037' '\n')
+    if [ "$disk" = 0 ]; then why="its folder is not on this Mac (${first:-no folder})"
+    elif [ "$up" = 0 ]; then why="ks-flow's daemon is not running"
+    elif [ ! -s "$tracked" ]; then why="the daemon has not written tracked.json yet"
+    else why="the daemon does not list it yet (it re-reads the project list within 15 s)"; fi
+    miss+=("$name ($id): $why")
+  done < <(_flow_project_roots)
+  if [ ${#miss[@]} = 0 ]; then check ks-flow:projects info 1 "ks-flow follows every project on this Mac's list that has its board on"
+  else
+    check ks-flow:projects warn 0 "the board does not show: $(printf '%s; ' "${miss[@]}" | sed 's/; $//')" \
+      "ks-flow start   (a folder that moved: ks-project add in the new place; a project to leave off the board: ks-project set <id> board off)"
+  fi
+}
+_flow_project_roots() { # the list's projects with the board on: id TAB name TAB roots (joined by \037, ~ expanded)
+  jq -r --arg home "$HOME" '
+    def home: if . == "~" then $home elif startswith("~/") then $home + .[1:] else . end;
+    select(.v == 1) | .projects | objects | to_entries[] | .value as $p | select($p.board != false)
+    | [$p.id, ($p.name // $p.id), ([($p.roots // [])[] | strings | home] | join("\u001f"))] | @tsv
+  ' "$(ksp_registry)" 2>/dev/null
+}
 errors_check() { # data-dir
   local dd="$1" f n list
   f="$dd/errors.json"
@@ -516,10 +611,11 @@ doctor() {
   else check secrets:deny warn 0 "the agent may run security and read the KS tokens (missing deny: ${dmiss[*]})" "$(cs_fix)"; fi
 
   local flow; flow="$(ks_root ks-flow 2>/dev/null)"
-  if [ -n "$flow" ] && [ -n "$proj" ]; then
-    local dd; dd="$(node "$flow/src/lib/datadir.mjs" --project "$proj" 2>/dev/null)"
-    if [ -n "$dd" ] && [ -f "$dd/project.conf" ]; then check ks-flow:data info 1 "ks-flow data $dd"
-    else check ks-flow:data warn 0 "ks-flow has not set up $proj yet" "start a Claude session in it, or: ks-flow set-project $proj"; fi
+  if [ -n "$flow" ]; then
+    # One data folder per Mac, whatever projects it follows (the daemon writes tracked.json there).
+    local dd; dd="$(node "$flow/src/lib/datadir.mjs" 2>/dev/null)"
+    if [ -n "$dd" ] && [ -d "$dd" ]; then check ks-flow:data info 1 "ks-flow data $dd"
+    else check ks-flow:data warn 0 "ks-flow has no data folder on this Mac yet" "ks-flow start"; fi
     local dbp="" cred="" fmode="" gproj=""
     if [ -n "$dd" ]; then
       dbp="$(ksc_file_value DB_PROVIDER "$dd/.env" 2>/dev/null || true)"
@@ -545,7 +641,10 @@ doctor() {
     else check ks-flow:daemon warn 0 "ks-flow daemon not loaded" "ks-flow start"; fi
     device_check "$flow" "$dd" "$dbp"
     version_check "$dd"
+    schema_check "$flow" "$dd"
     errors_check "$dd"
+    datadir_check "$dd"
+    flow_projects_check "$dd"
   fi
   if have tmux && { [ -d /Applications/Ghostty.app ] || [ -d /System/Applications/Utilities/Terminal.app ]; }; then
     check master info 1 "master can run (tmux + a viewer app)"
@@ -869,7 +968,7 @@ versions() {
   done
   # ks-flow's daemon and the shared store (version-status.json, written by the daemon).
   local flow; flow="$(ks_root ks-flow 2>/dev/null || true)"
-  dd=""; [ -n "$flow" ] && dd="$(ksc_project_root >/dev/null 2>&1 && node "$flow/src/lib/datadir.mjs" --project "$(ksc_project_root)" 2>/dev/null || true)"
+  dd=""; [ -n "$flow" ] && dd="$(node "$flow/src/lib/datadir.mjs" 2>/dev/null || true)"
   vs='null'; [ -n "$dd" ] && [ -f "$dd/version-status.json" ] && vs="$(jq -c '{daemon:.version, store:.storeVersion, schema:.schemaVersion, storeSchema:.storeSchemaVersion, dev:.dev, devReason:.devReason, behind:(.versionBehind or .schemaBehind), update:.update.state}' "$dd/version-status.json" 2>/dev/null || echo null)"
   local mdate; mdate="$(jq -r --arg m "$MARKETPLACE" '.[$m].lastUpdated // empty' "$(claude_plugins_dir)/known_marketplaces.json" 2>/dev/null)"
   local all; all="$(printf '%s\n' "${rows[@]}" | jq -s --argjson f "$vs" --arg md "$mdate" --arg mode "$(load_mode)" \
@@ -1467,14 +1566,13 @@ set_env_line() { # file key value
 }
 store() {
   local kind="${1:-}"; shift || true
-  local proj gcp="" cred=""
+  local gcp="" cred=""
   while [ $# -gt 0 ]; do
     case "$1" in --project) shift; gcp="${1:-}" ;; --credentials) shift; cred="${1:-}" ;; esac
     shift
   done
-  proj="$(ksc_project_root)" || { say "KS_PROJECT_ROOT_PATH is not set (ks-config set ks.KS_PROJECT_ROOT_PATH <path>)"; return 1; }
   local flow dd; flow="$(ks_root ks-flow)" || { say "ks-flow plugin not found"; return 1; }
-  dd="$(node "$flow/src/lib/datadir.mjs" --project "$proj")" || return 1
+  dd="$(node "$flow/src/lib/datadir.mjs")" || return 1
   mkdir -p "$dd"; touch "$dd/.env"
   case "$kind" in
     pocketbase) set_env_line "$dd/.env" DB_PROVIDER pocketbase ;;
@@ -1490,7 +1588,7 @@ store() {
       set_env_line "$dd/.env" DB_PROVIDER firestore ;;
     *) say "usage: ks-setup store pocketbase | firestore --project <gcp id> --credentials <key.json>"; return 2 ;;
   esac
-  say "ks-flow store for $proj → $kind ($dd/.env). Restart:  ks-flow restart && ks-flow open"
+  say "ks-flow store → $kind ($dd/.env). Restart:  ks-flow restart && ks-flow open"
 }
 
 # ── shared memory (optional; suggested from 2 devices) ─────────────────────
@@ -1594,9 +1692,9 @@ memory_merge_index() { # this Mac's index → the repo's: lines whose memory it 
     printf '%s\n' "$line" | memory_tilde >>"$2"
   done <"$1"
 }
-memory_link_one() { # clone main-checkout
-  local clone="$1" proj="$2" name dest src f base moved=0 kept=0 idx=new s want
-  name="$(basename "$proj")"; dest="$clone/$name"
+memory_link_one() { # clone main-checkout folder-name
+  local clone="$1" proj="$2" name="$3" dest src f base moved=0 kept=0 idx=new s want
+  dest="$clone/$name"
   src="$HOME/.claude/projects/$(claude_slug "$proj")/memory"
   mkdir -p "$dest"
   if [ -n "$(find "$src" -maxdepth 1 -type f -name '*.md' 2>/dev/null | head -1)" ]; then
@@ -1622,30 +1720,81 @@ memory_link_one() { # clone main-checkout
   jq --arg d "$want" '.autoMemoryDirectory = $d' "$s" >"$s.tmp.$$" && mv "$s.tmp.$$" "$s"
   say "  $name: $moved moved in, $kept kept, index $idx; autoMemoryDirectory = $want"
 }
+# The folder in the clone for a project's memory: --as, else the one the project
+# already links to inside the clone (never renamed), else its checkout's folder name.
+memory_folder_for() { # clone main-checkout [as]
+  local clone="$1" proj="$2" as="${3:-}" cur
+  if [ -n "$as" ]; then printf '%s' "$as"; return; fi
+  cur="$(jq -r '.autoMemoryDirectory // empty | strings' "$proj/.claude/settings.local.json" 2>/dev/null)"
+  cur="$(ksc_expand_home "$cur")"
+  case "$cur" in "$clone"/*/*|"$clone"/) ;; "$clone"/?*) printf '%s' "${cur#"$clone"/}"; return ;; esac
+  basename "$proj"
+}
+# Another project on this Mac's list, linked to the same folder of the clone:
+# prints its checkout; exit 0 when there is one. A folder that exists in the clone
+# with no such project is normal (the same project, linked on another Mac).
+memory_folder_user() { # clone main-checkout folder-name
+  local clone="$1" proj="$2" name="$3" r id rest other have
+  while IFS=$'\t' read -r r id rest; do
+    [ -n "$r" ] || continue
+    other="$(main_checkout "$r" 2>/dev/null)" || continue
+    [ "$other" = "$proj" ] && continue
+    have="$(jq -r '.autoMemoryDirectory // empty | strings' "$r/.claude/settings.local.json" 2>/dev/null)"
+    [ -n "$have" ] || continue
+    [ "$(ksc_expand_home "$have")" = "$clone/$name" ] && { printf '%s' "$r"; return 0; }
+  done < <(_ksp_entries "$(ksp_registry)")
+  return 1
+}
 memory_link() {
-  local dirs=() a d proj src n names=""
-  for a in "$@"; do case "$a" in --yes) YES=1 ;; -*) say "unknown option $a"; return 2 ;; *) dirs+=("$(ksc_expand_home "$a")") ;; esac; done
+  local dirs=() as="" a d proj src n names="" name other seen=""
+  while [ $# -gt 0 ]; do
+    a="$1"; shift
+    case "$a" in
+      --yes) YES=1 ;;
+      --as) [ $# -gt 0 ] || { say "--as needs a folder name"; return 2; }; as="$1"; shift ;;
+      -*) say "unknown option $a"; return 2 ;;
+      *) dirs+=("$(ksc_expand_home "$a")") ;;
+    esac
+  done
   local clone; clone="$(memory_dir)" && [ -d "$clone/.git" ] || { say "No shared memory clone yet: ks-setup memory init <git URL> first"; return 1; }
   if [ ${#dirs[@]} = 0 ]; then
-    d="$(ksc_project_root 2>/dev/null)" || { say "usage: ks-setup memory link <project folder>... [--yes]"; return 2; }
+    d="$(ksc_project_root 2>/dev/null)" || { say "usage: ks-setup memory link <project folder>... [--as <folder>] [--yes]"; return 2; }
     dirs=("$d")
   fi
+  if [ -n "$as" ]; then
+    [ ${#dirs[@]} = 1 ] || { say "--as names one folder: link one project at a time with it"; return 2; }
+    case "$as" in ""|.*|*[!A-Za-z0-9._-]*) say "--as: \"$as\" is not a plain folder name (letters, digits, . _ -; no leading dot)"; return 2 ;; esac
+  fi
+  # Every refusal before anything is written.
   for d in "${dirs[@]}"; do
     [ -d "$d" ] || { say "not a folder: $d"; return 1; }
     proj="$(main_checkout "$d")"
+    name="$(memory_folder_for "$clone" "$proj" "$as")"
+    if other="$(memory_folder_user "$clone" "$proj" "$name")"; then
+      say "$proj → $(tilde_path "$clone")/$name: refused, $other already keeps its memory in that folder."
+      say "Name another folder for this project:  ks-setup memory link $(printf '%q' "$proj") --as <folder>"
+      return 1
+    fi
+    case " $seen " in *" $name "*) say "$proj → $(tilde_path "$clone")/$name: refused, another project in this call uses that folder name. Link them one at a time, the second with --as <folder>."; return 1 ;; esac
+    seen="$seen $name"
+  done
+  for d in "${dirs[@]}"; do
+    proj="$(main_checkout "$d")"
+    name="$(memory_folder_for "$clone" "$proj" "$as")"
     src="$HOME/.claude/projects/$(claude_slug "$proj")/memory"
     n="$(find "$src" -maxdepth 1 -type f -name '*.md' 2>/dev/null | wc -l | tr -d ' ')"
-    say "$proj → $(tilde_path "$clone")/$(basename "$proj"): $n memory file(s) of this Mac moved in (nothing overwritten, MEMORY.md merged, home paths as ~/; the old folder kept as memory.linked-<date>), autoMemoryDirectory set in its .claude/settings.local.json"
+    say "$proj → $(tilde_path "$clone")/$name: $n memory file(s) of this Mac moved in (nothing overwritten, MEMORY.md merged, home paths as ~/; the old folder kept as memory.linked-<date>), autoMemoryDirectory set in its .claude/settings.local.json"
   done
   if ! ask "Apply?"; then
-    interactive || say "Once you agree:  ks-setup memory link$(printf ' %q' "${dirs[@]}") --yes"
+    interactive || say "Once you agree:  ks-setup memory link$(printf ' %q' "${dirs[@]}")${as:+ --as $as} --yes"
     return 1
   fi
   git -C "$clone" pull -q --rebase --autostash 2>/dev/null || true
   for d in "${dirs[@]}"; do
     proj="$(main_checkout "$d")"
-    memory_link_one "$clone" "$proj" || return 1
-    names="${names:+$names, }$(basename "$proj")"
+    name="$(memory_folder_for "$clone" "$proj" "$as")"
+    memory_link_one "$clone" "$proj" "$name" || return 1
+    names="${names:+$names, }$name"
   done
   memory_commit "$clone" "memory: link $names from $(hostname -s)" || return 1
   sync_worktree_plugins
@@ -1670,7 +1819,7 @@ memory_status() {
   memory_unlinked | sed 's/^/  /'
 }
 memory_check() { # ks-flow data dir (or "")
-  local dd="$1" n clone ahead proj s want un
+  local dd="$1" n clone ahead proj s want un have
   n="$( [ -n "$dd" ] && jq -r '.deviceCount // 0' "$dd/device.json" 2>/dev/null || echo 0)"
   if ! clone="$(memory_dir)"; then
     if [ "${n:-0}" -ge 2 ] 2>/dev/null; then
@@ -1685,9 +1834,12 @@ memory_check() { # ks-flow data dir (or "")
   elif [ "$ahead" != 0 ]; then check memory warn 0 "the shared memory clone has $ahead commit(s) not pushed (ks-flow pushes 2 min after the last change; the board's Errors page says why if this stays)" "cd $clone && git pull --rebase && git push"
   else check memory info 1 "shared memory: $(tilde_path "$clone") ($(git -C "$clone" remote get-url origin 2>/dev/null))"; fi
   if proj="$(ksc_project_root 2>/dev/null)"; then
-    s="$proj/.claude/settings.local.json"; want="$(tilde_path "$clone")/$(basename "$proj")"
-    if [ "$(jq -r '.autoMemoryDirectory // empty' "$s" 2>/dev/null)" = "$want" ]; then check memory:project info 1 "the KarmaSuite checkout keeps its memory in $want"
-    else check memory:project warn 0 "the KarmaSuite checkout's memory is not in the shared repo" "ks-setup memory link"; fi
+    s="$proj/.claude/settings.local.json"; want="$(tilde_path "$clone")"
+    have="$(jq -r '.autoMemoryDirectory // empty | strings' "$s" 2>/dev/null)"
+    case "$have" in
+      "$want"/?*|"$clone"/?*) check memory:project info 1 "the KarmaSuite checkout keeps its memory in $have" ;;
+      *) check memory:project warn 0 "the KarmaSuite checkout's memory is not in the shared repo" "ks-setup memory link" ;;
+    esac
   fi
   un="$(memory_unlinked | paste -sd ';' - | sed 's/;/; /g')"
   [ -z "$un" ] || check memory:projects info 0 "memory kept on this Mac only: $un" "ks-setup memory link <that project's folder> (only the projects you want on every Mac)"
@@ -1698,7 +1850,7 @@ memory_cmd() {
     init) memory_init "$@" ;;
     link) memory_link "$@" ;;
     status) memory_status ;;
-    *) say "usage: ks-setup memory init <git URL> [--dir <path>] | link [<project folder>...] | status"; return 2 ;;
+    *) say "usage: ks-setup memory init <git URL> [--dir <path>] | link [<project folder>...] [--as <folder>] | status"; return 2 ;;
   esac
 }
 

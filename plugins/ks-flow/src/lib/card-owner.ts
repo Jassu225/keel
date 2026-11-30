@@ -5,9 +5,15 @@
 // forgotten) neither lists the card's worktree among its current worktrees nor
 // has a Claude session live in it. Otherwise the ticket is still on that
 // device and must be removed there first.
+// The card is named by its uid (`<projectId>~<unit>`, lib/projects.ts): the
+// CLI builds it from the cwd's project or --project (D6).
 import type { DeviceDoc, DeviceStore, WorkUnitDoc } from './db/types.js';
+import { cardUid, splitUid } from './projects.js';
 
 export interface CardOwnerInfo {
+  /** The card's id: `<projectId>~<unit>`. */
+  uid: string;
+  projectId: string | null;
   unitId: string;
   /** False when the store has no such card. */
   exists: boolean;
@@ -32,20 +38,30 @@ export function deviceName(d: Pick<DeviceDoc, 'deviceId' | 'name' | 'defaultName
   return id ?? null;
 }
 
-/** The card's id as stored: exact, else upper-cased (KAR-123 typed as kar-123). */
-async function findCard(store: DeviceStore, unitId: string): Promise<WorkUnitDoc | null> {
-  return (await store.getWorkUnit(unitId)) ?? (unitId !== unitId.toUpperCase() ? await store.getWorkUnit(unitId.toUpperCase()) : null);
+/** The card by its uid as stored: exact, else with the unit upper-cased (KAR-123 typed as kar-123). */
+async function findCard(store: DeviceStore, uid: string): Promise<{ card: WorkUnitDoc | null; uid: string }> {
+  const exact = await store.getWorkUnit(uid);
+  if (exact) return { card: exact, uid };
+  const { projectId, unit } = splitUid(uid);
+  const upper = projectId ? cardUid(projectId, unit.toUpperCase()) : uid.toUpperCase();
+  if (upper === uid) return { card: null, uid };
+  const card = await store.getWorkUnit(upper);
+  return { card, uid: card ? upper : uid };
 }
 
-export async function cardOwner(store: DeviceStore, self: { deviceId: string; defaultName: string }, unitId: string): Promise<CardOwnerInfo> {
-  const card = await findCard(store, unitId);
+export async function cardOwner(store: DeviceStore, self: { deviceId: string; defaultName: string }, uid: string): Promise<CardOwnerInfo> {
+  const found = await findCard(store, uid);
+  const card = found.card;
+  const parts = splitUid(found.uid);
   const ownerId = card?.deviceId || null;
   const owner = ownerId ? await store.getDevice(ownerId) : null;
   const selfDoc = await store.getDevice(self.deviceId).catch(() => null);
   const forgotten = owner?.forgotten === true;
   const wt = card?.worktreeDir ?? null;
   return {
-    unitId: card?.unitId ?? unitId,
+    uid: found.uid,
+    projectId: card?.projectId ?? parts.projectId,
+    unitId: card?.unitId ?? parts.unit,
     exists: !!card,
     deviceId: ownerId,
     device: ownerId ? deviceName(owner, ownerId) : null,
@@ -81,11 +97,11 @@ export interface MoveResult {
   info: CardOwnerInfo;
 }
 
-/** Move the card to this device, when startDecision allows it. */
-export async function moveCard(store: DeviceStore, self: { deviceId: string; defaultName: string }, unitId: string): Promise<MoveResult> {
-  const info = await cardOwner(store, self, unitId);
+/** Move the card (by its uid) to this device, when startDecision allows it. */
+export async function moveCard(store: DeviceStore, self: { deviceId: string; defaultName: string }, uid: string): Promise<MoveResult> {
+  const info = await cardOwner(store, self, uid);
   const d = startDecision(info);
   if (d.action !== 'move') return { moved: false, message: d.message, info };
-  await store.setWorkUnitOwner(info.unitId, self.deviceId);
+  await store.setWorkUnitOwner(info.uid, self.deviceId);
   return { moved: true, message: d.message, info };
 }

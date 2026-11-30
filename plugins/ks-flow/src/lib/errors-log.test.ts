@@ -33,3 +33,8 @@ test('an entry left open by an earlier version is resolved on disk', () => {
   for (const key of deadProblemKeys(openErrors(dir).map((e) => e.key), { jobs: ['linear'], listeners: [] })) resolveError(dir, key);
   assert.deepEqual(openErrors(dir).map((e) => e.key), ['job:linear']);
 });
+
+test('deadProblemKeys: a per-project key (job:<name>:<projectId>) lives as long as its job does', () => {
+  const open = ['job:linear:karmasuite-k3f9x2', 'job:backup:other-a1b2c3', 'job:gone:karmasuite-k3f9x2'];
+  assert.deepEqual(deadProblemKeys(open, { jobs: ['linear', 'backup'], listeners: [] }), ['job:gone:karmasuite-k3f9x2']);
+});

@@ -1,12 +1,15 @@
 // session-info.ts — `ks-flow session [<unit>] [--json]`: which Claude Code
 // process is working a unit's worktree right now, as the daemon recorded it.
 //
-//   ks-flow session KAR-123 --json
-//     { unitId, worktreeDir, workflowDir, activeSession, liveSessions,
+//   ks-flow session KAR-123 [--project <id|name>] --json
+//     { uid, projectId, unitId, worktreeDir, workflowDir, activeSession, liveSessions,
 //       deviceId, device, local }
+//     The card is `<project>~<unit>`: the project from --project, else the
+//     current folder's (<dataDir>/tracked.json), else the only one this Mac
+//     follows (docs/ks-flow-multi-project-spec.md D6).
 //     activeSession: { pid, sessionId, cwd, procStart, startedAt, tmuxPane, name } | null
 //     deviceId/device: the card's owner device (id, name); local: it is this one
-//   ks-flow session            every unit with a live session, one per line
+//   ks-flow session            every unit with a live session (every project), one per line
 //
 // A card on another device: its pid and tmux pane are that device's, so the
 // plain output says "on <name>" and the exit is 1, as for no live session
@@ -16,11 +19,12 @@
 // is on another device; 2 usage, or the store or daemon can't answer. The record trails reality by up to one daemon
 // tick (15 s): a caller about to signal the pid re-checks it against `ps` first.
 import { dirname } from 'node:path';
-import { dataDir, loadConfig, readProjectConf } from './lib/config.js';
+import { dataDir, loadConfig } from './lib/config.js';
 import { createProvider } from './lib/db/index.js';
 import type { DeviceDoc, WorkUnitDoc } from './lib/db/types.js';
 import { deviceId } from './lib/device.js';
 import { deviceName } from './lib/card-owner.js';
+import { ANY_PROJECT, gitCommonDirOf, projectForCli, readTracked, resolveProjectArg, safeCardUid, trackedProjects } from './lib/projects.js';
 
 function fail(code: number, msg: string): never {
   console.error(`ks-flow session: ${msg}`);
@@ -35,6 +39,8 @@ let devices = new Map<string, DeviceDoc>();
 function summary(u: WorkUnitDoc) {
   const owner = u.deviceId ?? null;
   return {
+    uid: u.uid ?? null,
+    projectId: u.projectId ?? null,
     unitId: u.unitId,
     worktreeDir: u.worktreeDir,
     workflowDir: dirname(u.stateYamlPath),
@@ -50,15 +56,28 @@ function summary(u: WorkUnitDoc) {
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
   const json = argv.includes('--json');
-  const unitId = argv.find((a) => !a.startsWith('-'));
+  const pi = argv.indexOf('--project');
+  const projectArg = pi >= 0 ? argv[pi + 1] : undefined;
+  const unitId = argv.find((a, i) => !a.startsWith('-') && !(pi >= 0 && i === pi + 1));
 
-  const conf = readProjectConf();
-  if (!conf) fail(2, 'no project.conf — run `ks-flow start` first');
   let units: WorkUnitDoc[];
+  const provider = createProvider(loadConfig());
+  // With a unit: the card `<project>~<unit>` (refused when no project can be chosen).
+  let wantUid: string | null = null;
+  if (unitId) {
+    const tracked = readTracked(dataDir());
+    let rows: { id: string; name: string }[] = [];
+    if (projectArg && !resolveProjectArg(projectArg, trackedProjects(tracked))) {
+      rows = (await provider.devices().getProjects().catch(() => [])).map((r) => ({ id: r.uid, name: r.name }));
+    }
+    const p = projectForCli({ arg: projectArg, cwdCommonDir: gitCommonDirOf(process.cwd()), tracked, rows });
+    if ('error' in p) fail(2, p.error);
+    wantUid = safeCardUid(p.id, unitId);
+    if (!wantUid) fail(2, `not a unit id: ${JSON.stringify(unitId)}`);
+  }
   try {
-    const provider = createProvider(loadConfig());
     const [list, devs] = await Promise.all([
-      provider.source().getWorkUnits(conf.projectId),
+      provider.source().getWorkUnits(ANY_PROJECT),
       provider.devices().getDevices().catch(() => [] as DeviceDoc[]),
     ]);
     units = list;
@@ -81,8 +100,8 @@ async function main(): Promise<void> {
     process.exit(0);
   }
 
-  const unit = units.find((u) => u.unitId.toLowerCase() === unitId.toLowerCase());
-  if (!unit) fail(1, `no unit ${unitId} on the board`);
+  const unit = units.find((u) => (u.uid ?? '').toLowerCase() === wantUid!.toLowerCase());
+  if (!unit) fail(1, `no unit ${unitId} on the board (card ${wantUid})`);
   const out = summary(unit);
   if (json) console.log(JSON.stringify(out, null, 2));
   else if (!out.local) console.log(`${out.unitId}: on ${out.device}`);

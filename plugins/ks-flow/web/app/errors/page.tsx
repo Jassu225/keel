@@ -5,9 +5,11 @@
 // tries again; then the ones resolved in the last 7 days. The header's ⚠ links
 // here and lights up while any is open.
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AppHeader } from '@/components/AppHeader';
 import { RefreshIcon } from '@/components/icons';
+import { errorsOfProject } from '@/lib/projects';
+import { useSelectedProject } from '@/lib/selectedProject';
 
 interface ErrorEntry {
   key: string;
@@ -56,8 +58,11 @@ export default function ErrorsPage() {
     void load();
   }, [load]);
 
-  const open = entries.filter((e) => !e.resolvedAt);
-  const resolved = entries.filter((e) => e.resolvedAt);
+  // The selected project's problems, and those that are about no project (a store listener).
+  const { id: projectId } = useSelectedProject();
+  const shown = useMemo(() => errorsOfProject(entries, projectId), [entries, projectId]);
+  const open = shown.filter((e) => !e.resolvedAt);
+  const resolved = shown.filter((e) => e.resolvedAt);
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
@@ -84,7 +89,7 @@ export default function ErrorsPage() {
           Problems ks-flow ran into on <span className="text-slate-300">this device</span>: a store listener that
           stopped (the daemon attaches it again on its own, waiting longer after each failure) or a job that keeps
           failing. Each one also sent a macOS notice when it started and when it worked again. Resolved ones stay
-          here for 7 days.
+          here for 7 days. A job that runs per project shows under its own project; the header&apos;s count covers all of them.
         </p>
 
         {err && <p className="mt-3 text-sm text-rose-400">{err}</p>}

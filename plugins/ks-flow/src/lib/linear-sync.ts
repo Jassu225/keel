@@ -40,7 +40,8 @@ let linearBin: string | null | undefined;
  * Current Linear fields for `identifiers`, keyed by identifier. Throws when the
  * CLI is missing or the call fails, so the caller keeps its last good values.
  */
-export async function fetchLinearFacts(identifiers: string[]): Promise<Map<string, LinearFacts>> {
+/** `cwd`: the project's checkout the CLI runs in (its profile names the `linear` source, so the CLI's source guard lets it through). */
+export async function fetchLinearFacts(identifiers: string[], opts: { cwd?: string } = {}): Promise<Map<string, LinearFacts>> {
   const out = new Map<string, LinearFacts>();
   if (identifiers.length === 0) return out;
   // Resolved through the login shell once (launchd's PATH lacks it); retried
@@ -54,7 +55,7 @@ export async function fetchLinearFacts(identifiers: string[]): Promise<Map<strin
     execFile(
       linearBin!,
       ['issue', 'batch-get', ...identifiers, '--json'],
-      { env, timeout: 90_000, maxBuffer: 8 * 1024 * 1024 },
+      { env, timeout: 90_000, maxBuffer: 8 * 1024 * 1024, ...(opts.cwd ? { cwd: opts.cwd } : {}) },
       (err, so, se) => (err ? reject(new Error(`${err.message}${se ? ` — ${se.trim().slice(0, 300)}` : ''}`)) : resolve(so)),
     );
   });

@@ -14,14 +14,23 @@
 //   - While the outbox holds anything, every new write is queued too, so a late
 //     flush of an old entry can't overwrite a newer write.
 //   - Any other error (bad data) is thrown to the caller as before.
-//   - The flusher folds the queue per document (writes are whole-doc sets; a
-//     merge is folded into the set before it), applies in batches, deletes each
-//     file once applied, stops at the first network failure, and moves a file
-//     whose write is refused for any other reason to outbox/failed/.
+//   - The flusher folds the queue per document (a merge is folded into the
+//     set or delete before it, and into the merge before it whenever one merge
+//     can say both: lib/db/merge.ts composeMerge; else both stay, in order),
+//     applies in batches, deletes each file once applied, stops at the first
+//     network failure, and moves a file whose write is refused for any other
+//     reason to outbox/failed/.
 //   - A write that timed out may still land later (firebase-admin keeps
 //     retrying it until its deadline), so nothing is flushed until the newest
 //     timed-out entry is SETTLE_MS old: the late original can't then overwrite
 //     the flushed, newer state.
+//   - Every entry carries the data format (`schemaVersion`, lib/versioning.ts
+//     SCHEMA_VERSION) of the code that queued it; one without is from before
+//     that and counts as 1. The daemon tells the flusher the store's format
+//     (`storeSchema`): an entry below it is never written but moved to
+//     outbox/failed/ with the reason in it (old-format writes after the project
+//     move would bring the old shape back). Until the store's format is known
+//     (null) nothing is flushed.
 //   - The write gate (`blocked`, lib/versioning.ts storeWriteBlock): while this
 //     device is behind on the store's data format, a write is DROPPED, not
 //     queued (replaying old-format writes after the update would undo the new
@@ -36,6 +45,8 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
+import { SCHEMA_VERSION } from '../versioning.js';
+import { applyMerge, composeMerge } from './merge.js';
 
 export type OutboxOp = 'set' | 'delete' | 'merge';
 
@@ -50,12 +61,27 @@ export interface OutboxEntry {
   /** Why it was queued: the write timed out, failed on the network, or the
    * outbox was already non-empty. */
   reason: 'timeout' | 'network' | 'order';
+  /** A merge's fields written whole (StoreOp.replace). */
+  replace?: string[];
+  /** The data format of the code that queued it (absent: from before this field, counts as 1). */
+  schemaVersion?: number;
 }
 
 export interface StoreOp {
   op: OutboxOp;
   path: string;
   data?: Record<string, unknown>;
+  /**
+   * `merge` only: top-level fields written whole instead of merged deep; one
+   * named here but missing from `data` is deleted (lib/db/merge.ts). Plain
+   * field names (no dots).
+   */
+  replace?: string[];
+}
+
+/** An entry's data format: one queued before entries carried it is from format 1. */
+export function entrySchema(e: Pick<OutboxEntry, 'schemaVersion'>): number {
+  return typeof e.schemaVersion === 'number' && Number.isFinite(e.schemaVersion) ? e.schemaVersion : 1;
 }
 
 /** What the outbox writes through: Firestore in production, a fake in tests. */
@@ -128,6 +154,13 @@ export interface OutboxOptions {
   log?: (...a: unknown[]) => void;
   /** Why writes are off now (null: allowed). A blocked write is dropped; flushing waits. */
   blocked?: () => string | null;
+  /** The data format stamped on queued entries (default SCHEMA_VERSION; tests). */
+  schemaVersion?: number;
+  /**
+   * The store's data format as last read (null: not known yet, nothing is
+   * flushed). Absent: no check. The daemon sets it (setStoreSchema).
+   */
+  storeSchema?: () => number | null;
 }
 
 let seq = 0;
@@ -144,6 +177,8 @@ export class Outbox {
   private log: (...a: unknown[]) => void;
   private flushing: Promise<FlushResult> | null = null;
   private blocked: () => string | null;
+  private schemaVersion: number;
+  private storeSchema: (() => number | null) | null;
   /** Writes dropped by the gate (this process). */
   dropped = 0;
   private droppedUnlogged = 0;
@@ -161,6 +196,13 @@ export class Outbox {
     this.now = opts.now ?? Date.now;
     this.log = opts.log ?? ((...a) => console.error('[ks-flow outbox]', ...a));
     this.blocked = opts.blocked ?? (() => null);
+    this.schemaVersion = opts.schemaVersion ?? SCHEMA_VERSION;
+    this.storeSchema = opts.storeSchema ?? null;
+  }
+
+  /** The daemon's view of the store's data format, for the flush (null from `fn`: not known yet). */
+  setStoreSchema(fn: () => number | null): void {
+    this.storeSchema = fn;
   }
 
   /** Why store writes are off now, or null. */
@@ -214,8 +256,9 @@ export class Outbox {
     const at = new Date(this.now()).toISOString();
     for (const o of ops) {
       const name = `${this.now()}-${String(process.pid).padStart(7, '0')}-${String(seq++).padStart(6, '0')}.json`;
-      const entry: OutboxEntry = { op: o.op, path: o.path, at, reason };
+      const entry: OutboxEntry = { op: o.op, path: o.path, at, reason, schemaVersion: this.schemaVersion };
       if (o.data !== undefined) entry.data = o.data;
+      if (o.op === 'merge' && o.replace?.length) entry.replace = o.replace;
       // write-then-rename: a reader never sees a half-written entry
       const tmp = join(this.dir, `.${name}.tmp`);
       writeFileSync(tmp, JSON.stringify(entry));
@@ -262,6 +305,18 @@ export class Outbox {
     this.log(`write refused, moved to failed/${file}: ${why}`);
   }
 
+  /** An entry that must never be written: to failed/, with the reason inside it. */
+  private park(file: string, entry: OutboxEntry, why: string): void {
+    mkdirSync(this.failedDir, { recursive: true });
+    try {
+      writeFileSync(join(this.failedDir, file), JSON.stringify({ ...entry, failedReason: why, failedAt: new Date(this.now()).toISOString() }));
+      unlinkSync(join(this.dir, file));
+    } catch {
+      /* already gone */
+    }
+    this.log(`not written, moved to failed/${file}: ${why}`);
+  }
+
   private remove(files: string[]): void {
     for (const f of files) {
       try {
@@ -282,16 +337,31 @@ export class Outbox {
       res.remaining = files.length;
       return res;
     }
+    // The store's data format not known yet (the daemon has not read meta/settings): hold.
+    const storeSchema = this.storeSchema ? this.storeSchema() : undefined;
+    if (storeSchema === null) {
+      res.remaining = files.length;
+      return res;
+    }
 
     // Read; unreadable files are moved aside so they can't block the queue.
     const list: Array<{ file: string; entry: OutboxEntry }> = [];
     for (const file of files) {
+      let entry: OutboxEntry;
       try {
-        list.push({ file, entry: JSON.parse(readFileSync(join(this.dir, file), 'utf8')) as OutboxEntry });
+        entry = JSON.parse(readFileSync(join(this.dir, file), 'utf8')) as OutboxEntry;
       } catch (e) {
         this.moveToFailed(file, `unreadable: ${(e as Error).message}`);
         res.failed++;
+        continue;
       }
+      // Queued by code older than the store's data format: never written.
+      if (typeof storeSchema === 'number' && entrySchema(entry) < storeSchema) {
+        this.park(file, entry, `queued in data format ${entrySchema(entry)}, the store is in ${storeSchema}`);
+        res.failed++;
+        continue;
+      }
+      list.push({ file, entry });
     }
 
     const lastTimeout = list
@@ -304,27 +374,35 @@ export class Outbox {
     }
 
     // Fold per document, in queue order of each document's LAST entry.
-    const folded = new Map<string, { op: StoreOp; files: string[] }>();
+    const folded = new Map<string, { ops: StoreOp[]; files: string[] }>();
     for (const { file, entry } of list) {
       const prev = folded.get(entry.path);
-      let op: StoreOp;
-      if (entry.op === 'merge' && prev && prev.op.op === 'set') {
-        op = { op: 'set', path: entry.path, data: { ...(prev.op.data ?? {}), ...(entry.data ?? {}) } };
-      } else if (entry.op === 'merge' && prev && prev.op.op === 'merge') {
-        op = { op: 'merge', path: entry.path, data: { ...(prev.op.data ?? {}), ...(entry.data ?? {}) } };
-      } else {
-        op = { op: entry.op, path: entry.path, data: entry.data };
-      }
-      const filesFor = [...(prev?.files ?? []), file];
+      const op: StoreOp = { op: entry.op, path: entry.path, data: entry.data };
+      if (entry.op === 'merge' && entry.replace?.length) op.replace = entry.replace;
+      const ops = foldInto(prev?.ops ?? [], op);
       folded.delete(entry.path); // re-insert: Map order = last-entry order
-      folded.set(entry.path, { op, files: filesFor });
+      folded.set(entry.path, { ops, files: [...(prev?.files ?? []), file] });
     }
 
+    // Batches of whole documents, at most MAX_BATCH writes each.
     const groups = [...folded.values()];
-    for (let i = 0; i < groups.length; i += MAX_BATCH) {
-      const chunk = groups.slice(i, i + MAX_BATCH);
+    const batches: Array<typeof groups> = [];
+    let cur: typeof groups = [];
+    let size = 0;
+    for (const g of groups) {
+      if (cur.length && size + g.ops.length > MAX_BATCH) {
+        batches.push(cur);
+        cur = [];
+        size = 0;
+      }
+      cur.push(g);
+      size += g.ops.length;
+    }
+    if (cur.length) batches.push(cur);
+
+    for (const chunk of batches) {
       try {
-        await withTimeout(this.store.apply(chunk.map((g) => g.op)), this.timeoutMs * 2);
+        await this.applyOps(chunk.flatMap((g) => g.ops), this.timeoutMs * 2);
         this.remove(chunk.flatMap((g) => g.files));
         res.applied += chunk.length;
         continue;
@@ -334,10 +412,10 @@ export class Outbox {
           break;
         }
       }
-      // A refused batch: apply one by one to find the bad write(s).
+      // A refused batch: apply one document at a time to find the bad write(s).
       for (const g of chunk) {
         try {
-          await withTimeout(this.store.apply([g.op]), this.timeoutMs);
+          await this.applyOps(g.ops, this.timeoutMs);
           this.remove(g.files);
           res.applied++;
         } catch (e) {
@@ -354,6 +432,34 @@ export class Outbox {
     res.remaining = this.pending();
     return res;
   }
+
+  /** Apply `ops` in order: one call, or several of at most MAX_BATCH (one document's long run of merges). */
+  private async applyOps(ops: StoreOp[], ms: number): Promise<void> {
+    for (let i = 0; i < ops.length; i += MAX_BATCH) {
+      await withTimeout(this.store.apply(ops.slice(i, i + MAX_BATCH)), ms);
+    }
+  }
+}
+
+/**
+ * One document's queued writes with `op` added, as few as say the same: a set
+ * or delete replaces everything before it; a merge after a set or delete makes
+ * a set of the result; a merge after a merge becomes one merge when one can say
+ * both (lib/db/merge.ts composeMerge), else both stay in order.
+ */
+export function foldInto(ops: StoreOp[], op: StoreOp): StoreOp[] {
+  if (op.op !== 'merge' || ops.length === 0) return [op];
+  const last = ops[ops.length - 1];
+  const patch = { data: op.data, replace: op.replace };
+  if (last.op === 'set' || last.op === 'delete') {
+    const base = last.op === 'set' ? (last.data ?? {}) : null;
+    return [...ops.slice(0, -1), { op: 'set', path: op.path, data: applyMerge(base, patch) }];
+  }
+  const both = composeMerge({ data: last.data, replace: last.replace }, patch);
+  if (!both) return [...ops, op];
+  const merged: StoreOp = { op: 'merge', path: op.path, data: both.data };
+  if (both.replace?.length) merged.replace = both.replace;
+  return [...ops.slice(0, -1), merged];
 }
 
 /** Ensure the dir exists (for status readers that count files). */

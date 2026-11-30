@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { MemoryBriefing } from '../db/providers/memory.js';
-import type { BriefingItemDoc, DeviceDoc, ProjectDoc, SlackRef, WorkUnitDoc } from '../db/types.js';
+import type { BriefingItemDoc, DeviceDoc, LegacyProjectDoc, SlackRef, WorkUnitDoc } from '../db/types.js';
 import type { BriefingSettings } from '../boardsettings.js';
 import {
   add,

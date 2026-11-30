@@ -1,11 +1,13 @@
 // /api/reminders — set / clear a per-card custom reminder (server-side DB write).
 //
-// POST   { unitId, dueAt? (ISO) | relative? ("30m"|"2h"|"1d"), note? } → create
+// POST   { unitId, projectId, dueAt? (ISO) | relative? ("30m"|"2h"|"1d"), note? } → create
+//        (the card is `<projectId>~<unitId>`: two projects can both have a KAR-12)
 // DELETE { uid } → remove
 // The daemon polls the `reminders` collection and fires the notification.
 import { randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
-import { deleteReminder, getProjectId, upsertReminder } from '@/lib/serverdb';
+import { deleteReminder, upsertReminder } from '@/lib/serverdb';
+import { isProjectId } from '@/lib/projects';
 import type { ReminderDoc } from '@/lib/types';
 import { readOnlyResponse } from '@/lib/readonly';
 
@@ -31,7 +33,7 @@ export async function POST(req: Request): Promise<NextResponse> {
   // Read-only while this device is behind the store's data format (lib/readonly.ts).
   const readOnly = readOnlyResponse();
   if (readOnly) return readOnly;
-  let body: { unitId?: string; dueAt?: string; relative?: string; note?: string };
+  let body: { unitId?: string; projectId?: string; dueAt?: string; relative?: string; note?: string };
   try {
     body = await req.json();
   } catch {
@@ -39,6 +41,8 @@ export async function POST(req: Request): Promise<NextResponse> {
   }
   const unitId = (body.unitId ?? '').trim();
   if (!unitId) return NextResponse.json({ error: 'unitId is required' }, { status: 400 });
+  const projectId = (body.projectId ?? '').trim();
+  if (!isProjectId(projectId)) return NextResponse.json({ error: 'projectId is required (the card\'s project)' }, { status: 400 });
   const dueAt = resolveDueAt(body);
   if (!dueAt) {
     return NextResponse.json(
@@ -48,7 +52,7 @@ export async function POST(req: Request): Promise<NextResponse> {
   }
   const doc: ReminderDoc = {
     uid: randomUUID(),
-    projectId: getProjectId(),
+    projectId,
     kind: 'custom',
     unitId,
     dueAt,

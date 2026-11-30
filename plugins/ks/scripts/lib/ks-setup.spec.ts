@@ -2,13 +2,14 @@
 // `ks-setup doctor --json` is what /ks:setup reads: pin its shape, and that it
 // reports missing config without touching anything (throwaway HOME).
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
 import { SCRIPTS_DIR } from './env.js'
+import { planAdd, writeRegistry } from './project.js'
 
 test('doctor --json: mode, error count and well-formed checks', () => {
   const home = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'ks-setup-'))
@@ -680,4 +681,278 @@ test('shims: rewrites the v2 shims from this copy, prunes gone and marketplace r
   const shim = readFileSync(join(f.home, '.local', 'bin', 'ks-flow'), 'utf8')
   assert.match(shim, /^# ks-shim v2$/m)
   assert.deepEqual(lines(join(f.home, 'claude-calls')), [], 'never spawns claude')
+})
+
+// ── ks-flow:schema, ks-flow:datadir, ks-flow:projects (several projects) ────
+
+/** The doctor with a throwaway HOME, a fake `ks-flow`, a per-Mac data folder and a project list. */
+function multiDoctor(opts: {
+  version?: object | null
+  /** What the fake ks-flow prints for `migrate-projects --count-v1 --json`; null = the command does not exist. */
+  count?: object | null
+  tracked?: Record<string, { id: string; name: string; root: string; backup: boolean }> | null
+  /** Projects to list, as [folder (relative to HOME), board]. */
+  projects?: [string, boolean][]
+  oldFolders?: string[]
+  /** Symlinks to the per-Mac folder at old per-repo paths (what a move leaves behind). */
+  linkedFolders?: string[]
+  /** Remove the per-Mac folder before the doctor runs (bootstrap refused to create it). */
+  noMac?: boolean
+  /** Write tracked.json listing every project in `projects` (their ids are not known beforehand). */
+  trackAll?: boolean
+}) {
+  const home = realpathSync(mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'ks-setup-')))
+  mkdirSync(join(home, '.claude'), { recursive: true })
+  writeFileSync(join(home, '.claude', 'settings.json'), '{}')
+  const bin = join(home, 'bin')
+  mkdirSync(bin)
+  const count = opts.count === undefined ? null : opts.count
+  writeFileSync(
+    join(bin, 'ks-flow'),
+    `#!/bin/sh\n[ "$1 $2" = "device-id --json" ] && echo '{"deviceId":"0123456789abcdef","defaultName":"Test Mac"}' && exit 0\n` +
+      (count ? `[ "$1 $2 $3" = "migrate-projects --count-v1 --json" ] && echo '${JSON.stringify(count)}' && exit 0\n` : '') +
+      'exit 2\n',
+    { mode: 0o755 },
+  )
+  const data = join(home, '.claude', 'plugins', 'data', 'ks-flow', 'mac')
+  mkdirSync(data, { recursive: true })
+  writeFileSync(join(data, '.env'), 'DB_PROVIDER=pocketbase\n')
+  if (opts.version) writeFileSync(join(data, 'version-status.json'), JSON.stringify(opts.version))
+  if (opts.tracked) writeFileSync(join(data, 'tracked.json'), JSON.stringify(opts.tracked))
+  for (const old of opts.oldFolders ?? []) {
+    mkdirSync(join(home, '.claude', 'plugins', 'data', 'ks-flow', old), { recursive: true })
+    writeFileSync(join(home, '.claude', 'plugins', 'data', 'ks-flow', old, 'project.conf'), '{}')
+  }
+  for (const link of opts.linkedFolders ?? []) {
+    writeFileSync(join(data, 'project.conf'), '{}') // visible through the link, as a moved folder's was
+    symlinkSync(data, join(home, '.claude', 'plugins', 'data', 'ks-flow', link))
+  }
+  const cfg = join(home, '.config', 'ks')
+  const file = join(cfg, 'projects.json')
+  const ids: string[] = []
+  for (const [rel, board] of opts.projects ?? []) {
+    const dir = join(home, rel)
+    mkdirSync(dir, { recursive: true })
+    execFileSync('git', ['init', '-q', '-b', 'main', dir])
+    const r = planAdd(dir, { file, home, board })
+    writeRegistry(r.registry, file)
+    ids.push(r.project.id)
+  }
+  if (opts.trackAll) {
+    const tracked: Record<string, object> = {}
+    ;(opts.projects ?? []).forEach(([rel, board], i) => {
+      if (board) tracked[join(home, rel, '.git')] = { id: ids[i], name: rel, root: join(home, rel), backup: true }
+    })
+    writeFileSync(join(data, 'tracked.json'), JSON.stringify(tracked))
+  }
+  if (opts.noMac) rmSync(data, { recursive: true })
+  // The legacy import must not add anything on its own.
+  const reg = JSON.parse(existsSync(file) ? readFileSync(file, 'utf8') : '{"v":1,"projects":{}}')
+  reg.legacyImported = '2026-11-28T10:00:00.000Z'
+  mkdirSync(cfg, { recursive: true })
+  writeFileSync(file, JSON.stringify(reg))
+  const r = spawnSync(join(SCRIPTS_DIR, 'ks-setup'), ['doctor', '--json'], {
+    encoding: 'utf8',
+    env: {
+      PATH: `${bin}:${process.env.PATH ?? ''}`,
+      HOME: home,
+      KS_CONFIG_DIR: cfg,
+      KS_SECURITY_BIN: '/usr/bin/false',
+      KSC_LEGACY_FILES: '',
+      KS_CLAUDE_BIN: '/usr/bin/false',
+    },
+    timeout: 90_000,
+  })
+  const out = JSON.parse(r.stdout) as { checks: { id: string; level: string; ok: boolean; message: string; fix: string | null }[] }
+  const check = (id: string) => out.checks.find((c) => c.id === id)
+  return { home, data, ids, check }
+}
+
+const V2 = { version: '0.11.0', schemaVersion: 2, dev: false, storeVersion: '0.11.0', storeSchemaVersion: 2, versionBehind: false, schemaBehind: false, needsProjectMove: false, readOnly: false, update: null }
+
+test('ks-flow:schema: the move is needed → an error that names the command', () => {
+  const { check } = multiDoctor({ version: { ...V2, storeSchemaVersion: 1, needsProjectMove: true, readOnly: true, readOnlyWhy: 'needs-project-move' } })
+  const c = check('ks-flow:schema')
+  assert.equal(c?.level, 'error')
+  assert.equal(c?.ok, false)
+  assert.match(c?.message ?? '', /the one-time project move is needed: run `ks-flow migrate-projects` in a terminal on one Mac/)
+})
+
+test('ks-flow:schema: after the move, rows left without a project are counted; none is fine; no command or no status says nothing', () => {
+  const left = multiDoctor({ version: V2, count: { schemaVersion: 2, projectMove: 'done', rows: {}, total: 3 } }).check('ks-flow:schema')
+  assert.equal(left?.level, 'warn')
+  assert.equal(left?.ok, false)
+  assert.match(left?.message ?? '', /3 row\(s\) in the store have no project yet/)
+  assert.match(left?.message ?? '', /run `ks-flow migrate-projects --go` again/)
+  const clean = multiDoctor({ version: V2, count: { schemaVersion: 2, projectMove: 'done', rows: {}, total: 0 } }).check('ks-flow:schema')
+  assert.equal(clean?.ok, true)
+  assert.equal(multiDoctor({ version: V2 }).check('ks-flow:schema'), undefined, 'an older ks-flow without the command')
+  assert.equal(multiDoctor({ version: { ...V2, storeSchemaVersion: 1 }, count: { total: 5 } }).check('ks-flow:schema'), undefined, 'a store still on format 1 is not counted')
+  assert.equal(multiDoctor({}).check('ks-flow:schema'), undefined, 'no status file yet: ks-flow:version says so')
+})
+
+test('ks-flow:datadir: per-project folders left from before are named, never deleted; the Mac\'s own is not one', () => {
+  const none = multiDoctor({ version: V2 })
+  assert.equal(none.check('ks-flow:datadir'), undefined)
+  const old = multiDoctor({ version: V2, oldFolders: ['-Users-me-karmasuite-.git', 'other-folder'] })
+  const c = old.check('ks-flow:datadir')
+  assert.equal(c?.level, 'info')
+  assert.equal(c?.ok, false)
+  assert.match(c?.message ?? '', /left from before/)
+  assert.match(c?.message ?? '', /safe to delete once the board works/)
+  assert.ok(c?.message.includes('-Users-me-karmasuite-.git'))
+  assert.ok(existsSync(join(old.home, '.claude', 'plugins', 'data', 'ks-flow', '-Users-me-karmasuite-.git', 'project.conf')), 'nothing deleted')
+  assert.ok(!c?.message.includes('/mac'), 'the in-use folder is not listed')
+})
+
+test('ks-flow:datadir: a symlink to the per-Mac folder (the move leaves one) is not a leftover', () => {
+  assert.equal(multiDoctor({ version: V2, linkedFolders: ['-Users-me-karmasuite-.git'] }).check('ks-flow:datadir'), undefined)
+  const mixed = multiDoctor({ version: V2, linkedFolders: ['-Users-me-karmasuite-.git'], oldFolders: ['recreated'] }).check('ks-flow:datadir')
+  assert.equal(mixed?.level, 'info')
+  assert.ok(mixed?.message.includes('recreated'), 'a real folder next to the per-Mac one is named')
+  assert.ok(!mixed?.message.includes('karmasuite'), 'the symlink is not')
+})
+
+test('ks-flow:datadir: several per-repo folders and no per-Mac folder is an error naming the command', () => {
+  const c = multiDoctor({ version: V2, oldFolders: ['repo-a', 'repo-b'], noMac: true }).check('ks-flow:datadir')
+  assert.equal(c?.level, 'error')
+  assert.equal(c?.ok, false)
+  assert.match(c?.message ?? '', /repo-a/)
+  assert.match(c?.message ?? '', /repo-b/)
+  assert.match(c?.fix ?? '', /^mv <the folder in use> .*\/ks-flow\/mac$/)
+  // One folder and no per-Mac one: bootstrap moves it by itself; only named.
+  assert.equal(multiDoctor({ version: V2, oldFolders: ['repo-a'], noMac: true }).check('ks-flow:datadir')?.level, 'info')
+})
+
+test('ks-flow:projects: a listed project with its board on that the daemon does not follow is named, with why', () => {
+  const r = multiDoctor({ version: V2, projects: [['gone', true], ['kept', true], ['quiet', false]] })
+  // tracked.json is written after the ids exist: redo with it.
+  const home = r.home
+  const kept = join(home, 'kept')
+  const gone = join(home, 'gone')
+  writeFileSync(join(r.data, 'tracked.json'), JSON.stringify({ [join(kept, '.git')]: { id: r.ids[1], name: 'kept', root: kept, backup: true } }))
+  // Remove one folder from disk: its project cannot be followed.
+  execFileSync('rm', ['-rf', gone])
+  const doctor = spawnSync(join(SCRIPTS_DIR, 'ks-setup'), ['doctor', '--json'], {
+    encoding: 'utf8',
+    env: {
+      PATH: `${join(home, 'bin')}:${process.env.PATH ?? ''}`,
+      HOME: home,
+      KS_CONFIG_DIR: join(home, '.config', 'ks'),
+      KS_SECURITY_BIN: '/usr/bin/false',
+      KSC_LEGACY_FILES: '',
+      KS_CLAUDE_BIN: '/usr/bin/false',
+    },
+    timeout: 90_000,
+  })
+  const checks = (JSON.parse(doctor.stdout) as { checks: { id: string; level: string; ok: boolean; message: string }[] }).checks
+  const c = checks.find((x) => x.id === 'ks-flow:projects')
+  assert.equal(c?.ok, false)
+  assert.equal(c?.level, 'warn')
+  assert.match(c?.message ?? '', new RegExp(`gone \\(${r.ids[0]}\\): its folder is not on this Mac`))
+  assert.ok(!c?.message.includes(r.ids[1]), 'a followed project is not named')
+  assert.ok(!c?.message.includes(r.ids[2]), 'a project with its board off is not expected')
+})
+
+test('ks-flow:projects: not followed yet, followed → ok, and an empty list', () => {
+  const r = multiDoctor({ version: V2, projects: [['kept', true]] })
+  // Not followed yet: named, with the daemon as the reason (not a missing folder).
+  const c = r.check('ks-flow:projects')
+  assert.equal(c?.ok, false)
+  assert.ok(c?.message.includes(r.ids[0]))
+  assert.doesNotMatch(c?.message ?? '', /not on this Mac/)
+  // Followed: ok, and a project with its board off is not expected to be.
+  const ok = multiDoctor({ version: V2, projects: [['kept', true], ['quiet', false]], trackAll: true }).check('ks-flow:projects')
+  assert.equal(ok?.ok, true)
+  assert.equal(ok?.level, 'info')
+  // An empty list: nothing to follow.
+  assert.equal(multiDoctor({ version: V2 }).check('ks-flow:projects')?.ok, true)
+})
+
+// ── ks-setup memory link: one folder name per project ───────────────────────
+
+function memoryFixture() {
+  const home = realpathSync(mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'ks-memory-')))
+  const cfg = join(home, '.config', 'ks')
+  const file = join(cfg, 'projects.json')
+  const git = (cwd: string, ...a: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+  // A clone with a bare remote, so the link's push works.
+  const remote = join(home, 'remote.git')
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', remote])
+  const clone = join(home, 'claude-memory')
+  execFileSync('git', ['clone', '-q', remote, clone], { stdio: 'ignore' })
+  git(clone, 'checkout', '-q', '-b', 'main')
+  writeFileSync(join(clone, 'README.md'), 'x\n')
+  git(clone, 'add', '-A')
+  git(clone, 'commit', '-q', '-m', 'init')
+  git(clone, 'push', '-q', '-u', 'origin', 'main')
+  const project = (rel: string) => {
+    const dir = join(home, rel)
+    mkdirSync(dir, { recursive: true })
+    execFileSync('git', ['init', '-q', '-b', 'main', dir])
+    git(dir, 'commit', '-q', '--allow-empty', '-m', 'first')
+    const r = planAdd(dir, { file, home })
+    writeRegistry(r.registry, file)
+    return dir
+  }
+  const link = (args: string[]) =>
+    spawnSync(join(SCRIPTS_DIR, 'ks-setup'), ['memory', 'link', ...args, '--yes'], {
+      encoding: 'utf8',
+      env: { PATH: process.env.PATH ?? '', HOME: home, KS_CONFIG_DIR: cfg, KS_MEMORY_DIR: clone, KS_SECURITY_BIN: '/usr/bin/false', KSC_LEGACY_FILES: '' },
+      timeout: 90_000,
+    })
+  const auto = (dir: string): string | undefined => {
+    try {
+      return JSON.parse(readFileSync(join(dir, '.claude', 'settings.local.json'), 'utf8')).autoMemoryDirectory
+    } catch {
+      return undefined
+    }
+  }
+  return { home, clone, project, link, auto }
+}
+
+test('memory link: refused when another linked project on this Mac already uses the folder name; --as names another; nothing is renamed', () => {
+  const m = memoryFixture()
+  const a = m.project('a/app')
+  const b = m.project('b/app')
+  const first = m.link([a])
+  assert.equal(first.status, 0, first.stdout + first.stderr)
+  assert.equal(m.auto(a), '~/claude-memory/app')
+  assert.ok(existsSync(join(m.clone, 'app', 'MEMORY.md')))
+
+  // The second project of the same folder name: refused, and it says which one and how to go on.
+  const second = m.link([b])
+  assert.equal(second.status, 1)
+  assert.ok(second.stdout.includes(a), 'names the project that has the folder')
+  assert.match(second.stdout, /--as <folder>/)
+  assert.equal(m.auto(b), undefined, 'nothing written for it')
+
+  // --as: another folder.
+  const named = m.link([b, '--as', 'app-b'])
+  assert.equal(named.status, 0, named.stdout + named.stderr)
+  assert.equal(m.auto(b), '~/claude-memory/app-b')
+  assert.ok(existsSync(join(m.clone, 'app-b', 'MEMORY.md')))
+  // The first project's folder is untouched, and re-linking it keeps its name.
+  assert.equal(m.auto(a), '~/claude-memory/app')
+  assert.equal(m.link([a]).status, 0)
+  assert.equal(m.auto(a), '~/claude-memory/app')
+  // Re-linking the renamed one without --as keeps app-b (never renamed back to "app").
+  assert.equal(m.link([b]).status, 0)
+  assert.equal(m.auto(b), '~/claude-memory/app-b')
+  // --as that is taken, or not a plain name, or with two projects: refused.
+  const c = m.project('c/other')
+  assert.equal(m.link([c, '--as', 'app']).status, 1)
+  assert.equal(m.link([c, '--as', '../x']).status, 2)
+  assert.equal(m.link([a, c, '--as', 'x']).status, 2)
+})
+
+test('memory link: two projects of one folder name in one call are refused before anything is written', () => {
+  const m = memoryFixture()
+  const a = m.project('a/app')
+  const b = m.project('b/app')
+  const r = m.link([a, b])
+  assert.equal(r.status, 1)
+  assert.match(r.stdout, /another project in this call uses that folder name/)
+  assert.equal(m.auto(a), undefined)
+  assert.equal(existsSync(join(m.clone, 'app')), false)
 })

@@ -10,6 +10,8 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 
 export interface UnitBackupStatus {
   identifier: string;
+  /** The unit's project (a status row from before projects has none). */
+  projectId?: string;
   transcriptDir: string;
   worktreePath: string;
   worktreeExists: boolean;
@@ -26,6 +28,9 @@ export interface UnitBackupStatus {
   lastArchivedAt: string | null;
   workflowObject: string | null;
 }
+
+/** A status row's key: the project and the unit's identifier (two projects can both have a KAR-12). */
+export const statusKey = (projectId: string | null | undefined, identifier: string): string => `${projectId ?? ''}~${identifier}`;
 
 interface BackupState {
   byUnit: Map<string, UnitBackupStatus>;
@@ -49,7 +54,7 @@ export function BackupStatusProvider({ children }: { children: React.ReactNode }
     try {
       const r = await fetch('/api/transcript-backup');
       const j = (await r.json()) as { units?: UnitBackupStatus[]; lastSweepAt?: string | null };
-      setByUnit(new Map((j.units ?? []).map((u) => [u.identifier, u])));
+      setByUnit(new Map((j.units ?? []).map((u) => [statusKey(u.projectId, u.identifier), u])));
       setLastSweepAt(j.lastSweepAt ?? null);
     } catch {
       // board keeps working without backup status
@@ -66,11 +71,13 @@ export function BackupStatusProvider({ children }: { children: React.ReactNode }
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 
-export function useBackupStatus(unitId?: string): {
+/** The card's backup status: the row of its project and identifier (else a row with no project, from a status file written before projects). */
+export function useBackupStatus(unit?: { projectId?: string; identifier: string }): {
   status: UnitBackupStatus | undefined;
   lastSweepAt: string | null;
   refresh: () => Promise<void>;
 } {
   const { byUnit, lastSweepAt, refresh } = useContext(Ctx);
-  return { status: unitId ? byUnit.get(unitId) : undefined, lastSweepAt, refresh };
+  const status = unit ? (byUnit.get(statusKey(unit.projectId, unit.identifier)) ?? byUnit.get(statusKey(null, unit.identifier))) : undefined;
+  return { status, lastSweepAt, refresh };
 }

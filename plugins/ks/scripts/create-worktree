@@ -303,13 +303,19 @@ fi
 
 # A task list per worktree, set where every client reads it: the worktree's own
 # settings env (plain `claude`, the desktop app and IDEs; claude-ks used to
-# export it at launch). Named after the branch, as before.
+# export it at launch). Named <project id>-<branch> (the branch with / as -), so
+# two projects' branches of one name never share a list; outside a listed
+# project, the branch alone, as before. Only here, for a NEW worktree: an
+# existing worktree keeps the id it has (changing it would hide its tasks).
 mkdir -p "${WORKTREE_PATH}/.claude"
 _SL="${WORKTREE_PATH}/.claude/settings.local.json"
 [[ -s "$_SL" ]] || echo '{}' >"$_SL"
-if jq --arg id "${NEW_BRANCH_NAME//\//-}" '.env.CLAUDE_CODE_TASK_LIST_ID = $id' "$_SL" >"$_SL.tmp"; then
+_TASK_ID="${NEW_BRANCH_NAME//\//-}"
+_PROJECT_ID="$(ksp_project_id "$MAIN_REPO_DIR" 2>/dev/null || true)"
+[[ -z "$_PROJECT_ID" ]] || _TASK_ID="${_PROJECT_ID}-${_TASK_ID}"
+if jq --arg id "$_TASK_ID" '.env.CLAUDE_CODE_TASK_LIST_ID = $id' "$_SL" >"$_SL.tmp"; then
     mv "$_SL.tmp" "$_SL"
-    success "Task list for this worktree: ${NEW_BRANCH_NAME//\//-}"
+    success "Task list for this worktree: ${_TASK_ID}"
 else
     rm -f "$_SL.tmp"
     warn "Couldn't set CLAUDE_CODE_TASK_LIST_ID in ${_SL}"

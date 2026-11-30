@@ -28,7 +28,7 @@ export interface SharedData {
   notesEnabled: boolean;
   /** Open briefing items that are hot or overdue right now. */
   bellCount: number;
-  /** Inbox questions waiting + unseen messages, across every card. */
+  /** Inbox questions waiting + unseen messages, across every card of every project (the header counts the selected project's). */
   inboxCount: number;
   /** This device's version status (GET /api/version; null until its daemon wrote one). */
   version: VersionStatus | null;
@@ -36,6 +36,8 @@ export interface SharedData {
   boardVersion: string | null;
   /** The ks plugin's version on this Mac (GET /api/version `ks`). */
   ksVersion: string | null;
+  /** The board runs in try mode (KS_TRY=1; GET /api/version `try`): the header shows a TRY chip. */
+  tryMode: boolean;
   /** This device's open ks-flow problems (GET /api/errors `open`): the header's ⚠ lights up. */
   errorCount: number;
 }
@@ -88,6 +90,7 @@ export function BoardDataProvider({ config, children }: { config: BoardConfig; c
   const [version, setVersion] = useState<VersionStatus | null>(null);
   const [boardVersion, setBoardVersion] = useState<string | null>(null);
   const [ksVersion, setKsVersion] = useState<string | null>(null);
+  const [tryMode, setTryMode] = useState(false);
   // This device's open problems (the daemon's errors.json: a local file, no store read).
   const [errorCount, setErrorCount] = useState(0);
   // The board's build id when this tab loaded: a new one (an update rebuilt and
@@ -101,7 +104,7 @@ export function BoardDataProvider({ config, children }: { config: BoardConfig; c
         .catch(() => {});
       fetch('/api/version', { cache: 'no-store' })
         .then((r) => (r.ok ? r.json() : null))
-        .then((d: { status?: VersionStatus | null; board?: string | null; ks?: string | null; build?: string | null } | null) => {
+        .then((d: { status?: VersionStatus | null; board?: string | null; ks?: string | null; build?: string | null; try?: boolean } | null) => {
           if (d?.build) {
             if (!loadedBuild.current) loadedBuild.current = d.build;
             else if (d.build !== loadedBuild.current && !typing()) {
@@ -113,6 +116,7 @@ export function BoardDataProvider({ config, children }: { config: BoardConfig; c
             setVersion(d.status ?? null);
             setBoardVersion(d.board ?? null);
             setKsVersion(d.ks ?? null);
+            setTryMode(d.try === true);
           }
         })
         .catch(() => {});
@@ -153,8 +157,8 @@ export function BoardDataProvider({ config, children }: { config: BoardConfig; c
   const inboxCount = useMemo(() => inboxWaiting(board.workUnits), [board.workUnits]);
 
   const value = useMemo<SharedData>(
-    () => ({ config, board, briefing, activity, master, refreshMaster, now, notesEnabled, bellCount, inboxCount, version, boardVersion, ksVersion, errorCount }),
-    [config, board, briefing, activity, master, refreshMaster, now, notesEnabled, bellCount, inboxCount, version, boardVersion, ksVersion, errorCount],
+    () => ({ config, board, briefing, activity, master, refreshMaster, now, notesEnabled, bellCount, inboxCount, version, boardVersion, ksVersion, tryMode, errorCount }),
+    [config, board, briefing, activity, master, refreshMaster, now, notesEnabled, bellCount, inboxCount, version, boardVersion, ksVersion, tryMode, errorCount],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

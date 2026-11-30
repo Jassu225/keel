@@ -54,6 +54,7 @@ test('peerSessions: card by folder (deepest worktree wins), title, waiting, fold
     bridgeSessionId: 'session_x',
     pid: 2,
     unitId: 'KAR-1',
+    projectId: null,
     title: 'Fix export',
     folder: 'src',
     tmuxPane: '%3',
@@ -137,4 +138,35 @@ test('formatPeers: aligned text; "as of" only from the cache', () => {
   assert.equal(lines[1].indexOf('A:KAR-1'), lines[0].indexOf('PEER'));
   assert.doesNotMatch(formatPeers(rows, NOW), /as of/);
   assert.match(formatPeers(rows, NOW, ago(120_000)), /as of 2m ago/);
+});
+
+test('peers: a Project column only when the rows hold two or more projects; named by the map', () => {
+  const mk = (projectIds: Array<string | null>) =>
+    peerRows(
+      [{ deviceId: 'a', label: 'A', name: 'Mac', lastSeenAt: ago(1000), sessions: projectIds.map((projectId, i) => sess({ sessionId: `s${i}`, name: `A:X-${i}`, projectId })) }],
+      'a',
+      NOW,
+    );
+  const names = new Map([['karmasuite-k3f9x2', 'karmasuite']]);
+  const one = mk(['karmasuite-k3f9x2', 'karmasuite-k3f9x2', null]);
+  assert.doesNotMatch(formatPeers(one, NOW, null, names).split('\n')[0], /PROJECT/);
+  assert.doesNotMatch(formatPeersMarkdown(one, NOW, names).split('\n')[0], /Project/);
+  const two = mk(['karmasuite-k3f9x2', 'other-a1b2c3', null]);
+  const text = formatPeers(two, NOW, null, names).split('\n');
+  assert.match(text[0], /^DEVICE\s+PEER\s+PROJECT\s+TICKET/);
+  assert.match(text[1], /karmasuite/);
+  assert.match(text[2], /other-a1b2c3/, 'an id with no name shows as itself');
+  const md = formatPeersMarkdown(two, NOW, names).split('\n');
+  assert.equal(md[0], '| Device | Peer | Project | Ticket | Title | State | Address | Pane | Started |');
+  assert.match(md[2], /\| karmasuite \|/);
+});
+
+test('peerSessions: the project from the card, else from the folder', () => {
+  const out = peerSessions(
+    [proc({ pid: 1, cwd: '/k/wt/KAR-1' }), proc({ pid: 2, cwd: '/o/x', startedAt: ago(10) })],
+    [{ unitId: 'KAR-1', title: 't', worktreeDir: '/k/wt/KAR-1', projectId: 'karmasuite-k3f9x2' }],
+    () => undefined,
+    (cwd) => (cwd.startsWith('/o') ? 'other-a1b2c3' : null),
+  );
+  assert.deepEqual(out.map((s) => s.projectId), ['karmasuite-k3f9x2', 'other-a1b2c3']);
 });

@@ -2,6 +2,9 @@
 // migrate-legacy-archives.ts — convert whole-directory archives to per-file objects.
 //
 //   node dist/migrate-legacy-archives.js [options]
+//     --project <id|name>  the project whose folder of the bucket is migrated
+//                          (<prefix>/<projectId>/; else the current folder's,
+//                          else the only project this Mac follows)
 //     --unit <id>          migrate just this unit
 //     --dry-run            report the plan, touch nothing
 //     --backup-prefix <p>  where the safety copy goes (default: _legacy-backup/<ISO date>)
@@ -20,6 +23,10 @@
 // those units cannot be incrementally updated: any future backup of them
 // re-uploads from scratch, and they carry no manifest or source stamps.
 //
+// Only units under the project's own folder are looked at: the old flat layout
+// (<prefix>/<unit>/…) is moved under a project by `ks-flow migrate-projects`,
+// not here.
+//
 // SAFETY
 // Every object under a unit's prefix is server-side copied to the backup prefix
 // BEFORE anything is written or removed — no download, no egress, and the
@@ -30,7 +37,7 @@
 import { mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { dataDir, loadConfig, readProjectConf } from './lib/config.js';
+import { dataDir, loadConfig } from './lib/config.js';
 import { loadDataEnv } from './lib/envfile.js';
 import {
   copyObject,
@@ -56,6 +63,7 @@ import {
 } from './lib/transcript-archive.js';
 import { saveUnit, type ArchivedSession, type UnitArchive } from './lib/archive-index.js';
 import { createProvider } from './lib/db/index.js';
+import { flagValue, resolveBackupProject } from './lib/backup-project.js';
 
 function log(m: string): void {
   process.stdout.write(`[ks-flow migrate] ${m}\n`);
@@ -65,6 +73,7 @@ function err(m: string): void {
 }
 
 interface Args {
+  project?: string;
   unit?: string;
   dryRun: boolean;
   backupPrefix: string;
@@ -85,6 +94,9 @@ function parseArgs(argv: string[]): Args {
   };
   for (let i = 0; i < argv.length; i++) {
     switch (argv[i]) {
+      case '--project':
+        a.project = argv[++i];
+        break;
       case '--unit':
         a.unit = argv[++i];
         break;
@@ -149,20 +161,31 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
-  // Where each unit's transcripts belong, for the stamps and the manifest.
-  const conf = readProjectConf();
-  const known = new Map<string, UnitTarget>();
-  if (conf?.projectPath) {
-    for (const t of discoverCompletedTargets(conf.projectPath)) known.set(t.identifier, t);
-    for (const t of discoverTargets(conf.projectPath)) known.set(t.identifier, t);
+  // The project whose folder of the bucket this is about.
+  const provider = createProvider(loadConfig());
+  const chosen = await resolveBackupProject({
+    dataDir: dataDir(),
+    arg: flagValue(process.argv.slice(2), '--project'),
+    getRows: async () => (await provider.devices().getProjects()).map((r) => ({ id: r.uid, name: r.name })),
+  });
+  if ('error' in chosen) {
+    err(chosen.error);
+    process.exit(2);
   }
+  const project = chosen as Exclude<typeof chosen, { error: string }>;
+  const projectId = project.id;
+
+  // Where each unit's transcripts belong, for the stamps and the manifest.
+  const known = new Map<string, UnitTarget>();
+  for (const t of discoverCompletedTargets(project.scope)) known.set(t.identifier, t);
+  for (const t of discoverTargets(project.scope)) known.set(t.identifier, t);
 
   // ── plan ──────────────────────────────────────────────────────────────────
-  const ids = args.unit ? [args.unit] : await bucketUnits(config);
+  const ids = args.unit ? [args.unit] : await bucketUnits(config, projectId);
   const plans: UnitPlan[] = [];
   for (const id of ids) {
     if (id.startsWith('_legacy-backup')) continue; // never migrate a safety copy
-    const prefix = unitPrefix(config, id);
+    const prefix = unitPrefix(config, projectId, id);
     const objects = (await listObjects(config, prefix)).map((o) => o.name);
     const legacyObject = `${prefix}transcript.tar.zst`;
     if (!objects.includes(legacyObject)) continue; // already new-format or empty
@@ -182,15 +205,14 @@ async function main(): Promise<void> {
   }
 
   log(
-    `${plans.length} unit(s) with a legacy transcript.tar.zst` +
+    `${project.name} (${projectId}): ${plans.length} unit(s) with a legacy transcript.tar.zst` +
       `${args.dryRun ? ' — DRY RUN, nothing will be written' : ''}`,
   );
   if (!args.skipBackup) log(`safety copy → gs://${config.bucket}/${args.backupPrefix}/<unit>/…`);
 
   // ── run ───────────────────────────────────────────────────────────────────
   // The backup index lives in the store; a converted unit is recorded there.
-  const store = createProvider(loadConfig()).backups();
-  const projectId = conf?.projectId ?? '';
+  const store = provider.backups();
   const outcomes: UnitOutcome[] = [];
 
   for (const plan of plans) {
@@ -242,7 +264,7 @@ async function main(): Promise<void> {
         const rels = sessionFiles(src);
         log(`${plan.identifier}: ${rels.length} session file(s) in the tarball`);
         const target = known.get(plan.identifier);
-        const prefix = unitPrefix(config, plan.identifier);
+        const prefix = unitPrefix(config, projectId, plan.identifier);
 
         for (const rel of rels) {
           const abs = join(src, rel);
@@ -293,7 +315,6 @@ async function main(): Promise<void> {
           // successful conversion as a failure (and it did, on a read-only data
           // dir) — and a re-run would then redo every upload.
           try {
-            if (!projectId) throw new Error('no project.conf');
             await saveUnit(store, projectId, unit);
           } catch (e) {
             err(`${plan.identifier}: converted, but could not update the backup index — ${(e as Error).message}`);

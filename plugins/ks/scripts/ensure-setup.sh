@@ -21,6 +21,13 @@
 #      profile names Linear as a source
 # In a folder that is not a project on the list, steps 4 and 5 add nothing
 # (except the "no project yet" line).
+# TRY MODE (KS_TRY=1, set only by plugins/ks-flow/bin/ks-flow-try): a test run of
+# a clone with its own config folder (KS_CONFIG_DIR, ~/.config/ks-try). Nothing
+# is written outside the try folders: step 1 records the clone only in that
+# folder's plugins.json (and not at all without KS_CONFIG_DIR) and never
+# rewrites the ~/.local/bin shims, and step 3 never imports the legacy checkout
+# (a project comes onto the list only by `ks-project add`, which the launcher
+# runs). Step 2 installs the CLI dependencies into the clone itself, as always.
 # Never fails the session: every step is best effort.
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 SCRIPTS="$ROOT/scripts"
@@ -28,10 +35,17 @@ INPUT="$(cat)"
 CWD="$(jq -r '.cwd // empty' <<<"$INPUT" 2>/dev/null)"
 [ -n "$CWD" ] && [ -d "$CWD" ] || CWD="$PWD"
 
+TRY=0
+[ "${KS_TRY:-}" = 1 ] && TRY=1
+
 if . "$SCRIPTS/lib/ks-root.sh" 2>/dev/null; then
-  ks_register_root ks "$ROOT"
+  # Try mode: the registry is the try config folder's, or nothing.
+  if [ "$TRY" = 0 ] || [ -n "${KS_CONFIG_DIR:-}" ]; then
+    ks_register_root ks "$ROOT"
+  fi
   # One grep per session; the rewrite runs once (every shim gets the v2 marker).
-  if [ -f "$HOME/.local/bin/ks-root" ] && ! grep -qF "$KSR_SHIM_MARK" "$HOME/.local/bin/ks-root" 2>/dev/null; then
+  # Never in try mode: ~/.local/bin is the normal setup's.
+  if [ "$TRY" = 0 ] && [ -f "$HOME/.local/bin/ks-root" ] && ! grep -qF "$KSR_SHIM_MARK" "$HOME/.local/bin/ks-root" 2>/dev/null; then
     ksr_upgrade_shims "$HOME/.local/bin" >/dev/null 2>&1
   fi
 fi
@@ -59,7 +73,7 @@ fi
 # 3 - 5. the project list, then context for the session
 CTX=""
 if . "$SCRIPTS/lib/ks-config.sh" 2>/dev/null && . "$SCRIPTS/lib/project.sh" 2>/dev/null; then
-  ksp_import_legacy force
+  [ "$TRY" = 1 ] || ksp_import_legacy force
   LISTED=0; ksp_project_root "$CWD" >/dev/null && LISTED=1
   if [ "$LISTED" = 1 ] && [ "${KS_RULES_APPENDED:-}" != 1 ] && [ -f "$ROOT/rules/ks-rules.md" ]; then
     CTX="$(cat "$ROOT/rules/ks-rules.md")"

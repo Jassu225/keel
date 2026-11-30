@@ -6,6 +6,8 @@ import { TranscriptBackup } from '@/components/TranscriptBackup';
 import { useBackupStatus } from '@/lib/backupStatus';
 import { useShared } from '@/lib/boardData';
 import { DeviceChip, agoText, deviceLabel, isDeviceStale, showDeviceChips } from '@/components/DeviceChip';
+import { hasOverdueReminder } from '@/lib/needsYou';
+import { uidOf } from '@/lib/projects';
 
 // A session counts as "active" (glowing border) if it wrote within this window.
 // Derived client-side off a ticking clock (passed down from the board) so the
@@ -55,13 +57,13 @@ function absTime(iso: string | null): string {
 
 /** ⏰ control: set / list / clear per-card custom reminders. Writes go to the
  * board server (/api/reminders); the live subscription re-renders. */
-function ReminderControls({ unitId, reminders }: { unitId: string; reminders: ReminderDoc[] }) {
+function ReminderControls({ unitId, projectId, reminders }: { unitId: string; projectId: string; reminders: ReminderDoc[] }) {
   const [open, setOpen] = useState(false);
   const [val, setVal] = useState('');
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const mine = reminders
-    .filter((r) => r.kind === 'custom' && !r.cleared && r.unitId === unitId)
+    .filter((r) => r.kind === 'custom' && !r.cleared && r.unitId === unitId && r.projectId === projectId)
     .sort((a, b) => (a.dueAt ?? '').localeCompare(b.dueAt ?? ''));
 
   const add = async (e: React.FormEvent): Promise<void> => {
@@ -75,7 +77,7 @@ function ReminderControls({ unitId, reminders }: { unitId: string; reminders: Re
       await fetch('/api/reminders', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(isRel ? { unitId, relative: v, note } : { unitId, dueAt: v, note }),
+        body: JSON.stringify(isRel ? { unitId, projectId, relative: v, note } : { unitId, projectId, dueAt: v, note }),
       });
       setVal('');
       setNote('');
@@ -191,6 +193,9 @@ function statusColor(unit: WorkUnitDoc): string {
   return (type && STATUS_TYPE_COLOR[type]) || '#64748b';
 }
 
+/** A unit's ribbon (work that did not come from a tracker): one plain neutral grey, no label, no Linear. */
+const UNIT_RIBBON_COLOR = '#64748b';
+
 /** How long a Refresh waits for the daemon's answer before giving up. */
 const CARD_REFRESH_TIMEOUT_MS = 60_000;
 
@@ -239,7 +244,7 @@ function StatusRibbon({
     const res = await fetch('/api/card-refresh', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ unitId: unit.unitId }),
+      body: JSON.stringify({ uid: uidOf(unit) }),
     }).catch(() => null);
     if (!res?.ok) {
       setAskedAt(undefined);
@@ -247,7 +252,9 @@ function StatusRibbon({
     }
   };
 
-  const color = statusColor(unit);
+  // A unit has no Linear status: a plain grey band, no label, no colouring by status.
+  const isUnit = unit.type === 'unit';
+  const color = isUnit ? UNIT_RIBBON_COLOR : statusColor(unit);
   // A live ticket is read from Linear by its owner device's daemon with the
   // rest of that device's cards: the device records that read once
   // (devices/{id}.linearCheckedAt); a card only stamps its own time when its
@@ -261,8 +268,10 @@ function StatusRibbon({
     ? 'The daemon did not answer — see its log (ks-flow status). Click to retry.'
     : unit.cardRefreshError && !refreshing
       ? `Last refresh hit a problem: ${unit.cardRefreshError}. Click to retry.`
-      : `Refresh this card: worktree, state.yaml, Linear, sessions, backup status` +
-        (synced ? ` (Linear last read ${relTime(synced)})` : ' (Linear not read live yet)');
+      : isUnit
+        ? 'Refresh this card: worktree, state.yaml, sessions, backup status'
+        : `Refresh this card: worktree, state.yaml, Linear, sessions, backup status` +
+          (synced ? ` (Linear last read ${relTime(synced)})` : ' (Linear not read live yet)');
 
   return (
     <div
@@ -277,12 +286,16 @@ function StatusRibbon({
         title={
           elsewhere
             ? `On ${elsewhere}: only its daemon refreshes this card` +
-              (synced ? ` (Linear last read ${relTime(synced)})` : ' (Linear not read live yet)')
+              (isUnit ? '' : synced ? ` (Linear last read ${relTime(synced)})` : ' (Linear not read live yet)')
             : undefined
         }
       >
-        <span className="inline-block h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: color }} />
-        <span className="truncate">{unit.linearStatus ?? 'No status'}</span>
+        {!isUnit && (
+          <>
+            <span className="inline-block h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: color }} />
+            <span className="truncate">{unit.linearStatus ?? 'No status'}</span>
+          </>
+        )}
       </span>
       {!elsewhere && (
         <button
@@ -512,18 +525,11 @@ export function WorkUnitCard({
 
   // Overdue: any uncleared custom reminder on this card whose due time has passed
   // → red travelling-border glow (takes precedence over the active-session glow).
-  const overdue = reminders.some(
-    (r) =>
-      r.kind === 'custom' &&
-      !r.cleared &&
-      r.unitId === unit.unitId &&
-      r.dueAt != null &&
-      Date.parse(r.dueAt) <= now,
-  );
+  const overdue = hasOverdueReminder(unit, reminders, now);
 
   // Stop-nudge pause: paused if any of the unit's sessions has a pause record.
   const pauseRec = reminders.find(
-    (r) => r.kind === 'pause' && r.sessionId && unit.sessionIds.includes(r.sessionId),
+    (r) => r.kind === 'pause' && r.sessionId && unit.sessionIds.includes(r.sessionId) && r.projectId === unit.projectId,
   );
   // Pause the most-recently-active live session (fallback: first session id).
   const pauseTarget =
@@ -537,7 +543,7 @@ export function WorkUnitCard({
     await fetch('/api/pause', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sessionId: pauseTarget, unitId: unit.unitId, paused: !pauseRec }),
+      body: JSON.stringify({ sessionId: pauseTarget, unitId: unit.unitId, projectId: unit.projectId, paused: !pauseRec }),
     }).catch(() => {});
   };
 
@@ -578,17 +584,29 @@ export function WorkUnitCard({
       </p>
 
       <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
-        {unit.linearUrl && (
-          <a
-            href={unit.linearUrl}
-            target="_blank"
-            rel="noreferrer"
-            className="rounded bg-indigo-950 px-1.5 py-0.5 font-medium text-indigo-300 hover:bg-indigo-900"
-            title="Open in Linear"
-          >
-            Linear ↗
-          </a>
-        )}
+        {unit.linearUrl &&
+          (unit.type === 'unit' ? (
+            // A unit's own link (its source's page): a plain link, nothing of Linear.
+            <a
+              href={unit.linearUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="rounded bg-slate-800 px-1.5 py-0.5 font-medium text-slate-300 hover:bg-slate-700"
+              title="Open the link of this unit"
+            >
+              Link ↗
+            </a>
+          ) : (
+            <a
+              href={unit.linearUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="rounded bg-indigo-950 px-1.5 py-0.5 font-medium text-indigo-300 hover:bg-indigo-900"
+              title="Open in Linear"
+            >
+              Linear ↗
+            </a>
+          ))}
         {unit.slackThreadUrl && (
           <a
             href={unit.slackThreadUrl}
@@ -658,9 +676,9 @@ export function WorkUnitCard({
             Another device's card: only its own device backs it up; Restore is
             offered here once its worktree is gone (a removed card). */}
         {(isMine || !unit.worktreeDir) && (
-          <TranscriptBackup unitId={unit.unitId} restoreOnly={!unit.worktreeDir || !isMine} />
+          <TranscriptBackup unit={unit} restoreOnly={!unit.worktreeDir || !isMine} />
         )}
-        <ReminderControls unitId={unit.unitId} reminders={reminders} />
+        <ReminderControls unitId={unit.unitId} projectId={unit.projectId ?? ''} reminders={reminders} />
         {/* An open ticket's dialog warns before removing. Only the owner device removes its worktree. */}
         {isMine && <RemoveWorktree unit={unit} completed={done} onRemoved={onRemoved} />}
       </div>

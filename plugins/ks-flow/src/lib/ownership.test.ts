@@ -74,11 +74,11 @@ test('the store listener follows the cards other devices own', async () => {
     'workUnits/KAR-3': { unitId: 'KAR-3', title: 'legacy, no owner' },
   });
   const store = docDeviceStore(db);
-  const seen: Array<Array<{ unitId: string; deviceId: string }>> = [];
+  const seen: Array<Array<{ uid: string; deviceId: string }>> = [];
   const stop = store.watchForeignCards!('dev-a', (list) => seen.push(list));
   await store.setWorkUnitOwner('KAR-1', 'dev-a');
   stop();
-  assert.deepEqual(seen, [[{ unitId: 'KAR-1', deviceId: 'dev-b' }], []], 'moved here: it leaves the list');
+  assert.deepEqual(seen, [[{ uid: 'KAR-1', deviceId: 'dev-b' }], []], 'moved here: it leaves the list');
   assert.equal((await store.getWorkUnit('KAR-1'))!.title, 't', 'card-move only changes the owner');
 });
 

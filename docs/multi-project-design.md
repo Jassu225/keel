@@ -340,7 +340,7 @@ filter, never a separate store.*
 | Cards | `workUnits/{ticket key}`: two projects with the same key overwrite each other | `uid = <project id>~<unit>`, plus a `projectId` field on cards, backups, runs, reminders, commands |
 | Store layout | flat collections, `projectId` ignored (`firestore.ts:6-8` ✓) | still flat; new `projects/<id>` collection (name, known remotes, colour, phase model) |
 | Backup bucket | `<prefix>/<unit>/…` | `<prefix>/<project id>/<unit>/…` |
-| Board | one "Tracked project"; columns = union of all cards' phases | project switcher (one, several, all) and a project chip on each card; columns from the selected projects |
+| Board | one "Tracked project"; columns = union of all cards' phases | **a project switcher in the header; the board shows one project at a time, exactly as today** (owner, chat, 2026-11-30; decision 13). No "all" or "several" view, no project chips |
 | Device commands | `start-ticket KAR-123` runs in *the* checkout | optional `--project <id or name>`; needed only when the device tracks more than one |
 | Time logs, task-list ids, peer names, shared-memory folder | keyed by ticket, branch or folder name: silent collisions | prefixed with the project: its id in file and folder names, its short name where a person reads it (peer names) |
 | Master, Briefing, Notes | one per board | unchanged: they are about the person, not a project (decision 5) |
@@ -463,6 +463,7 @@ Each step ships on its own and KarmaSuite keeps working throughout.
 3. **ks-flow multi-project.** Daemon contexts, store format 2 and backfill,
    bucket layout, board switcher, device commands. Since 2026-11-29 also:
    what devices say to each other leaves the store (decision 12).
+   The spec: `docs/ks-flow-multi-project-spec.md` (2026-11-30).
 4. **Inbox.** A, then B, then C.
 5. **Leftovers.** Master's home folder, ks-browser's saved sign-in name,
    `docs-review` reading the knowledge path from the profile, and the
@@ -501,6 +502,7 @@ Answered by the owner in the Inbox thread "Multi-project KS", 2026-11-28.
 | 10 | Module split | Linear, Slack and Grain become their own plugins; per-project choice lives in the profile (section 2a). Raised by the owner; the shape was not objected to. |
 | 11 | The main session | Today's always-on master goes away. Briefing, log-in and log-off become fresh sessions on a schedule. We build our own thin orchestrator, one per project, after the multi-project parts (section 6). Claude Code Projects is not available on the owner's Team plan. |
 | 12 | How devices talk to each other (chat, 2026-11-29) | Not through the database. Each Mac keeps its own store; daemons are linked once and talk over Tailscale, as Plannotator's Inboxes do. Tailscale only for now. The existing data is ported. See the last section. **Reversed by the owner on 2026-11-30:** more than one Mac means one shared Firestore, one Mac may use PocketBase; no links and no Tailscale in ks-flow (`docs/ks-flow-links-spec.md`, sections 39 and 40). |
+| 13 | The board with several projects (chat, 2026-11-30) | A project switcher in the header; the board loads one project at a time and every page looks as it does today. The owner, choosing between a stacked "all projects" view, a merged board with project chips, and this: "I like the switcher thingy because that way we can have minimal changes on the board. Everything just stays almost the same. It's just that which project we load the data from changes." Designer's defaults, open to change: the switcher shows each project's "needs you" count; Notes, Briefing and the Daily log ignore the switcher; Activity, Commands and Errors show the selected project's rows and the rows that have no project. |
 
 Nothing is open here; the last section lists its own open points.
 

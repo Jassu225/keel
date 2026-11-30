@@ -41,6 +41,8 @@ function rig(opts: {
   ksSetupCode?: number;
   restartCode?: number;
   shared?: Record<string, unknown>;
+  /** This Mac's PocketBase meta/settings.schemaVersion (null: none). */
+  sourceSchema?: number | null;
   wrap?: (t: Target) => Target;
   over?: Partial<SwitchDeps>;
   /** Runs when the question is asked (the source and the database change while it is on screen). */
@@ -86,6 +88,7 @@ function rig(opts: {
     ksSetup: '/ks/scripts/ks-setup',
     readSource: async () => ({ ...empty(), ...source }),
     sharedSettings: async () => opts.shared ?? {},
+    sourceSchemaVersion: async () => opts.sourceSchema ?? null,
     target,
     runKsSetup: (bin, args) => {
       calls.push(`ks-setup ${args.join(' ')}`);
@@ -186,12 +189,14 @@ test('a run onto an empty database copies, creates the settings, then ks-setup, 
   assert.deepEqual(await r.db.get('slack_names/U1'), { uid: 'U1', name: 'Ann' });
   assert.equal((await r.db.get('backupUnits/u1'))?.deviceId, 'mac-a');
   assert.equal((await r.db.get('masterEvents/e1'))?.deviceId, 'mac-a');
-  // the settings: the shared blocks, this Mac as the master, now; no version fields
+  // the settings: the shared blocks, this Mac as the master, now; the data format from this Mac's rows
+  // (a backup row of the old shape: 1, the move still to do), no release fields
   assert.deepEqual(await r.db.get('meta/settings'), {
     briefing: { enabled: true },
     notes: { enabled: true },
     masterDeviceId: 'mac-a',
     sharedUpdatedAt: NOW.toISOString(),
+    schemaVersion: 1,
   });
   assert.ok(r.said.some((l) => /reminders +add 1, already there 0/.test(l)));
   assert.ok(r.said.some((l) => /ks-flow keeps running during the copy/.test(l)));
@@ -480,4 +485,65 @@ test('the key path is handed to ks-setup exactly as given', async () => {
   const r = rig({});
   assert.equal(await storeSwitch({ project: 'ks-flow', credentials: '~/keys/ks.json' }, r.deps), 0);
   assert.ok(r.calls.includes('ks-setup store firestore --project ks-flow --credentials ~/keys/ks.json'));
+});
+
+// ── the data format of the two stores (spec section 4) ──────────────────────
+
+test('the new database takes the PocketBase data format: stated, else from its rows', async () => {
+  const stated = rig({ sourceSchema: 2, source: { backupRuns: [row('run1', { projectId: 'karmasuite-k3f9x2' })] } });
+  assert.equal(await storeSwitch(ARGS, stated.deps), 0);
+  assert.equal((await stated.db.get('meta/settings'))?.schemaVersion, 2, 'copied as stated');
+
+  const noRows = rig({ source: { reminders: [row('n1', { kind: 'note' })] } });
+  assert.equal(await storeSwitch(ARGS, noRows.deps), 0);
+  assert.equal((await noRows.db.get('meta/settings'))?.schemaVersion, 2, 'nothing of a project: nothing to move');
+
+  const old = rig({ source: { backupUnits: [row('KAR-1')] } });
+  assert.equal(await storeSwitch(ARGS, old.deps), 0);
+  assert.equal((await old.db.get('meta/settings'))?.schemaVersion, 1, 'old backup rows: the move is still to do');
+});
+
+for (const [name, sourceSchema, target, text] of [
+  ['PocketBase not moved yet, Firestore moved', 1, 2, /PocketBase is on data format 1 and Firestore project ks-flow on 2: run `ks-flow migrate-projects` on this Mac first/],
+  ['PocketBase moved, Firestore not yet', 2, 1, /Firestore project ks-flow is on data format 1 and this Mac's PocketBase on 2: run `ks-flow migrate-projects` on a Mac that uses Firestore project ks-flow first/],
+] as const) {
+  test(`refusal: different data formats (${name}): nothing written, nothing asked`, async () => {
+    const r = rig({ sourceSchema, source: { reminders: [row('r1')] }, db: { 'meta/settings': { masterDeviceId: 'mac-b', schemaVersion: target } } });
+    const before = r.snapshot();
+    assert.equal(await storeSwitch(ARGS, r.deps), 1);
+    assert.match(r.said.join('\n'), text);
+    assert.equal(r.snapshot(), before);
+    assert.deepEqual(r.calls, []);
+  });
+}
+
+test('refusal: a PocketBase with no stated format but old backup rows is on format 1 against a moved database', async () => {
+  const r = rig({ source: { backupUnits: [row('KAR-1')] }, db: { 'meta/settings': { masterDeviceId: 'mac-b', schemaVersion: 2 } } });
+  assert.equal(await storeSwitch(ARGS, r.deps), 1);
+  assert.match(r.said.join('\n'), /run `ks-flow migrate-projects` on this Mac first/);
+  assert.deepEqual(r.calls, []);
+});
+
+test('a database settings doc without a schemaVersion counts as format 1', async () => {
+  const ok = rig({ sourceSchema: 1, db: { 'meta/settings': { masterDeviceId: 'mac-b' } } });
+  assert.equal(await storeSwitch(ARGS, ok.deps), 0);
+  const no = rig({ sourceSchema: 2, db: { 'meta/settings': { masterDeviceId: 'mac-b' } } });
+  assert.equal(await storeSwitch(ARGS, no.deps), 1);
+});
+
+test('settings created meanwhile by another Mac on another data format: stop before the switch', async () => {
+  const r = rig({
+    sourceSchema: 1,
+    wrap: (t) => ({
+      ...t,
+      createSettings: async () => false,
+      getSettings: (() => {
+        let n = 0;
+        return async () => (n++ === 0 ? null : ({ masterDeviceId: 'mac-b', schemaVersion: 2 } as never));
+      })(),
+    }),
+  });
+  assert.equal(await storeSwitch(ARGS, r.deps), 1);
+  assert.match(r.said.join('\n'), /Another Mac created the database's settings just now\. This Mac's PocketBase is on data format 1/);
+  assert.equal(r.calls.some((c) => c.startsWith('ks-setup') || c === 'restart'), false);
 });

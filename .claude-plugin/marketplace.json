@@ -25,7 +25,7 @@
       "name": "ks",
       "source": "./plugins/ks",
       "description": "KarmaSuite development tools and workflows",
-      "version": "1.5.1",
+      "version": "1.6.0",
       "author": {
         "name": "Jaswanth Sai Sattenapalli"
       },
@@ -55,7 +55,7 @@
       "name": "ks-flow",
       "source": "./plugins/ks-flow",
       "description": "Per-project Kanban board over your Claude Code sessions, with macOS notifications when a session blocks waiting for you",
-      "version": "0.10.0",
+      "version": "0.11.0",
       "author": {
         "name": "Jaswanth Sai Sattenapalli"
       },

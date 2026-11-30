@@ -1,10 +1,19 @@
 #!/bin/bash
-# bootstrap.sh — SessionStart hook. Idempotent; runs in every session (the
-# plugin is user-scope) but does heavy work only on first run / dependency
-# change. Steps:
-#   1. resolve PROJECT_COMMON_DIR + write project.conf  (skip rest if unset)
-#   2. node_modules diff-install + build into $CLAUDE_PLUGIN_DATA/daemon
+# bootstrap.sh — SessionStart hook. Idempotent; runs in every session but does
+# heavy work only on first run / dependency change. Steps:
+#   1. the per-Mac data folder (~/.claude/plugins/data/ks-flow/mac, KS_FLOW_DATA
+#      overrides; docs/ks-flow-multi-project-spec.md D5), renaming the old
+#      per-repo folder into it once. No project is chosen here: the daemon
+#      follows every project added with `ks-project add` (no project.conf).
+#   2. node_modules diff-install + build into <data folder>/daemon
 #   3. render + (re)load the launchd agent so the daemon runs 24/7
+# TRY MODE (KS_TRY=1, set only by bin/ks-flow-try): a second, separate ks-flow
+# for trying this clone on one project. Own data folder (~/.claude/plugins/data/
+# ks-flow/try, KS_FLOW_DATA overrides), own launchd job (com.ksflow.ingester.try),
+# own ports (board 4318, PocketBase 8091), PocketBase only (a Firestore store is
+# refused here: it is shared with the normal ks-flow). Step 1's move/rename/
+# symlink is skipped whole, and nothing of the normal setup is stopped,
+# renamed or rewritten: not its job, its plist, its folder or port 4317.
 # Run as the SessionStart hook (KS_FLOW_HOOK=1, hooks.json), it also prints one
 # line when this device is behind the store's ks-flow version (versioning:
 # <dataDir>/version-status.json, written by the daemon). KS_FLOW_NO_RESTART=1
@@ -12,8 +21,17 @@
 set -euo pipefail
 
 PLUGIN_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-PROJECT_PATH="${CLAUDE_PLUGIN_OPTION_project_path:-}"
-LABEL="com.ksflow.ingester"
+TRY=0
+[ "${KS_TRY:-}" = 1 ] && TRY=1
+if [ "$TRY" = 1 ]; then
+  LABEL="com.ksflow.ingester.try"
+  TRY_BOARD_PORT="${KS_TRY_BOARD_PORT:-4318}"
+  TRY_PB_PORT="${KS_TRY_PB_PORT:-8091}"
+  # Its own KS config folder (bin/ks-flow-try makes it): never ~/.config/ks.
+  export KS_CONFIG_DIR="${KS_CONFIG_DIR:-$HOME/.config/ks-try}"
+else
+  LABEL="com.ksflow.ingester"
+fi
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 
 # 0) tools + registry ----------------------------------------------------------
@@ -52,60 +70,143 @@ expand_home() {
   esac
 }
 
-# 1) project.conf ------------------------------------------------------------
-# project_path (userConfig) → KS_PROJECT_ROOT_PATH (env, ~/.config/ks/ks.env) →
-# the one project already set up here (its project.conf). Without a fallback a
-# session with no userConfig quietly never rebuilt after a plugin update.
-if [ -z "$PROJECT_PATH" ]; then
-  PROJECT_PATH="${KS_PROJECT_ROOT_PATH:-}"
-  [ -n "$PROJECT_PATH" ] || PROJECT_PATH="$(sed -n 's/^[[:space:]]*KS_PROJECT_ROOT_PATH[[:space:]]*=[[:space:]]*["'"'"']\{0,1\}\([^"'"'"']*\)["'"'"']\{0,1\}[[:space:]]*$/\1/p' "${KS_CONFIG_DIR:-$HOME/.config/ks}/ks.env" 2>/dev/null | tail -1)"
-  PROJECT_PATH="$(expand_home "$PROJECT_PATH")"
-  if [ -z "$PROJECT_PATH" ]; then
-    confs=("$HOME"/.claude/plugins/data/ks-flow/*/project.conf)
-    [ "${#confs[@]}" = 1 ] && [ -f "${confs[0]}" ] && PROJECT_PATH="$(jq -r '.projectPath // empty' "${confs[0]}" 2>/dev/null)"
-  fi
+# 1) the data folder ---------------------------------------------------------
+# One per Mac (src/lib/datadir.mjs): $KS_FLOW_DATA, else
+# ~/.claude/plugins/data/ks-flow/mac. The daemon decides which projects it
+# follows (the ks registry); bootstrap no longer needs KS_PROJECT_ROOT_PATH and
+# writes no project.conf (an old one is left where it is).
+DATA_ROOT="$HOME/.claude/plugins/data/ks-flow"
+if [ "$TRY" = 1 ]; then
+  DATA_DIR="${KS_FLOW_DATA:-$DATA_ROOT/try}"
+else
+  DATA_DIR="${KS_FLOW_DATA:-$DATA_ROOT/mac}"
 fi
-if [ -z "$PROJECT_PATH" ]; then
-  exit 0   # not configured for this machine/user — nothing to do
-fi
-PROJECT_PATH="${PROJECT_PATH/#\~/$HOME}"
-if [ ! -d "$PROJECT_PATH" ]; then
-  echo "[ks-flow] project_path does not exist: $PROJECT_PATH" >&2
+# Try mode must never run in the normal setup's folder (a stray KS_FLOW_DATA).
+if [ "$TRY" = 1 ] && [ "${DATA_DIR%/}" = "$DATA_ROOT/mac" ]; then
+  echo "[ks-flow] try mode (KS_TRY=1) is pointed at the normal data folder ($DATA_DIR): not started. Unset KS_FLOW_DATA, or use bin/ks-flow-try." >&2
   exit 0
 fi
 
-raw=$(git -C "$PROJECT_PATH" rev-parse --git-common-dir 2>/dev/null) || {
-  echo "[ks-flow] $PROJECT_PATH is not a git repo" >&2; exit 0;
-}
-case "$raw" in /*) abs="$raw" ;; *) abs="$PROJECT_PATH/$raw" ;; esac
-COMMON_DIR=$(cd "$(dirname "$abs")" && printf '%s/%s' "$(pwd -P)" "$(basename "$abs")")
-PROJECT_ID=$(printf '%s' "$COMMON_DIR" | shasum -a 256 | cut -c1-16)
-
-# Derive the data dir from the project (load-method independent — see
-# src/lib/datadir.mjs, the single source of truth shared with hooks/daemon/board).
-DATA_DIR="$(node "$PLUGIN_ROOT/src/lib/datadir.mjs" --project "$PROJECT_PATH")"
-[ -n "$DATA_DIR" ] || DATA_DIR="${CLAUDE_PLUGIN_DATA:-$HOME/.claude/plugins/data/ks-flow-karmasuite}"
-
-# One-time migration off the old CLAUDE_PLUGIN_DATA `<plugin>-<marketplace>`
-# layout: if the derived dir doesn't exist yet, move the richest legacy dir
-# (the one holding the daemon build / PocketBase store) into place.
-if [ ! -d "$DATA_DIR" ]; then
-  # Only the named old folders: ${CLAUDE_PLUGIN_DATA} is Claude's own data dir
-  # for an installed plugin and must never be moved away.
-  for legacy in "$HOME/.claude/plugins/data/ks-flow-karmasuite" \
-                "$HOME/.claude/plugins/data/ks-flow-inline"; do
-    [ -n "$legacy" ] && [ -d "$legacy" ] && [ "$legacy" != "$DATA_DIR" ] || continue
-    if [ -e "$legacy/daemon/dist" ] || [ -d "$legacy/pocketbase/pb_data" ]; then
-      mkdir -p "$(dirname "$DATA_DIR")"
-      mv "$legacy" "$DATA_DIR"
-      echo "[ks-flow] migrated data dir: $legacy -> $DATA_DIR" >&2
-      break
+# One-time move into the per-Mac folder, when it does not exist yet: the folder
+# the existing launchd plist's CLAUDE_PLUGIN_DATA names (the per-repo folder the
+# daemon ran from), else the one per-repo folder with a project.conf, else one
+# of the old `<plugin>-<marketplace>` folders (the move this script made
+# before). A rename, never a copy or a delete; anything else is left (the
+# doctor names leftovers). Right after the rename a symlink is left at the old
+# path pointing at the new folder: a session still running the old bootstrap
+# (SessionStart also runs on /clear and compaction) then reads and writes the
+# same folder instead of recreating an empty one. A symlink there is not a
+# leftover and is never renamed again.
+REFUSE_MOVE=0
+# Try mode: no move, no rename, no symlink, no board stop (none of it is the try setup's).
+if [ "$TRY" = 0 ] && [ ! -d "$DATA_DIR" ]; then
+  FROM=""
+  WHY=""
+  if [ -f "$PLIST" ]; then
+    PLIST_DATA="$(plutil -extract EnvironmentVariables.CLAUDE_PLUGIN_DATA raw -o - "$PLIST" 2>/dev/null || true)"
+    case "$PLIST_DATA" in
+      "$DATA_ROOT"/*)
+        if [ -d "$PLIST_DATA" ] && [ "$PLIST_DATA" != "$DATA_DIR" ]; then
+          FROM="$PLIST_DATA"
+          WHY="the launchd job's data folder"
+        fi
+        ;;
+    esac
+  fi
+  if [ -z "$FROM" ]; then
+    CONFS=()
+    for c in "$DATA_ROOT"/*/project.conf; do
+      # A symlink (left by an earlier move) is not a leftover folder.
+      [ -L "$(dirname "$c")" ] && continue
+      [ -f "$c" ] && [ "$(dirname "$c")" != "$DATA_DIR" ] && CONFS+=("$(dirname "$c")")
+    done
+    if [ "${#CONFS[@]}" -eq 1 ]; then
+      FROM="${CONFS[0]}"
+      WHY="the one per-repo data folder"
+    elif [ "${#CONFS[@]}" -gt 1 ] && [ -z "${KS_FLOW_DATA:-}" ]; then
+      # Never start the daemon on an empty per-Mac folder (it would also be
+      # created here, and the next run would take it for the real one): stop,
+      # name the folders, and say which command picks one.
+      REFUSE_MOVE=1
+      CONF_LIST="${CONFS[*]}"
+      MSG="several per-repo data folders under $DATA_ROOT and none named by the launchd job ($CONF_LIST): the daemon is not started. Pick the one in use: mv <folder> $DATA_DIR (then start a new session or run ks-flow start)"
+      echo "[ks-flow] $MSG" >&2
+      [ "${KS_FLOW_HOOK:-}" = 1 ] && jq -nc --arg m "ks-flow: $MSG" '{systemMessage: $m}'
+      exit 0
     fi
-  done
+  fi
+  if [ -z "$FROM" ] && [ "$REFUSE_MOVE" = 0 ]; then
+    # Only the named old folders: ${CLAUDE_PLUGIN_DATA} is Claude's own data dir
+    # for an installed plugin and must never be moved away.
+    for legacy in "$HOME/.claude/plugins/data/ks-flow-karmasuite" \
+                  "$HOME/.claude/plugins/data/ks-flow-inline"; do
+      [ -d "$legacy" ] || continue
+      [ -L "$legacy" ] && continue
+      if [ -e "$legacy/daemon/dist" ] || [ -d "$legacy/pocketbase/pb_data" ]; then
+        FROM="$legacy"
+        WHY="the old plugin data folder"
+        break
+      fi
+    done
+  fi
+  if [ -n "$FROM" ]; then
+    mkdir -p "$(dirname "$DATA_DIR")"
+    # The daemon runs from the old folder: stopped first, so it does not write
+    # there again mid-move. Step 3 below loads it again from the new folder
+    # (the plist changes with it).
+    if [ -f "$PLIST" ]; then
+      launchctl bootout "gui/$(id -u)" "$PLIST" 2>/dev/null || true
+    fi
+    # So is a board started from the old folder (`ks-flow open`): stopped the
+    # way `ks-flow close` does (whatever listens on the board port; here only a
+    # process whose working folder is the old one, or one lsof cannot place).
+    BOARD_PORT="${CLAUDE_PLUGIN_OPTION_board_port:-4317}"
+    for bpid in $(lsof -ti tcp:"$BOARD_PORT" -sTCP:LISTEN 2>/dev/null || true); do
+      bcwd="$(lsof -a -p "$bpid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1 || true)"
+      case "$bcwd" in
+        "" | "$FROM" | "$FROM"/*)
+          if kill "$bpid" 2>/dev/null; then
+            echo "[ks-flow] board stopped (port $BOARD_PORT): it ran from the old data folder; ks-flow open starts it again" >&2
+          fi
+          ;;
+      esac
+    done
+    if mv "$FROM" "$DATA_DIR"; then
+      # The old path stays valid (see above). Never over something that exists.
+      if [ ! -e "$FROM" ] && [ ! -L "$FROM" ]; then
+        ln -s "$DATA_DIR" "$FROM" 2>/dev/null \
+          || echo "[ks-flow] could not link $FROM -> $DATA_DIR (an older session may recreate it)" >&2
+      fi
+      echo "[ks-flow] data folder moved ($WHY): $FROM -> $DATA_DIR (a board still running from the old folder: ks-flow restart)" >&2
+    else
+      echo "[ks-flow] could not move $FROM to $DATA_DIR: starting it empty" >&2
+    fi
+  fi
 fi
 
 DAEMON_DIR="$DATA_DIR/daemon"
 mkdir -p "$DATA_DIR"
+
+# A per-repo folder that is a real directory again while the per-Mac folder
+# exists (recreated by an older bootstrap in an unreloaded session): left
+# untouched, logged once per set of folders; the doctor (ks-flow:datadir) names it.
+if [ "$TRY" = 0 ] && [ -z "${KS_FLOW_DATA:-}" ]; then
+  STALE=()
+  for d in "$DATA_ROOT"/*/; do
+    d="${d%/}"
+    [ -L "$d" ] && continue
+    [ -f "$d/project.conf" ] || continue
+    [ "$d" = "$DATA_DIR" ] && continue
+    STALE+=("$d")
+  done
+  if [ "${#STALE[@]}" -gt 0 ]; then
+    STALE_LIST="${STALE[*]}"
+    if [ "$(cat "$DATA_DIR/.stale-folders-logged" 2>/dev/null || true)" != "$STALE_LIST" ]; then
+      echo "[ks-flow] per-repo data folder(s) found next to $DATA_DIR, left as they are: $STALE_LIST (an older session may have recreated them; ks-setup doctor names them)" >&2
+      printf '%s' "$STALE_LIST" >"$DATA_DIR/.stale-folders-logged" 2>/dev/null || true
+    fi
+  fi
+fi
 
 # Versioning: one line for the session when this device is behind (or its last
 # update failed), as a systemMessage. Printed on exit, whatever step ends the run.
@@ -117,7 +218,9 @@ version_line() {
     def failed: ((.update.state // "") as $s | $s == "failed" or $s == "refused");
     # The daemon'"'"'s hourly release check (`ks-setup update --check`): what is newer.
     def newrel: [.release.plugins[]? | select(.latest != null and .installed != .latest)];
-    if (.versionBehind or .schemaBehind) then
+    if (.needsProjectMove // false) then
+      "ks-flow: your data needs the one-time project move: run `ks-flow migrate-projects` in a terminal on one Mac; until then this device'"'"'s board is read-only"
+    elif (.versionBehind or .schemaBehind) then
       "ks-flow on this device is "
       + (if .versionBehind then "behind (\(.version) → \(.storeVersion))"
          else "behind on the data format (schema \(.schemaVersion) → \(.storeSchemaVersion))" end)
@@ -136,18 +239,38 @@ version_line() {
 }
 trap version_line EXIT
 
-# worktree paths (realpath'd) as a JSON array
-WORKTREES_JSON=$(git -C "$PROJECT_PATH" worktree list --porcelain 2>/dev/null \
-  | awk '/^worktree /{print substr($0,10)}' \
-  | while read -r w; do [ -d "$w" ] && (cd "$w" && pwd -P); done \
-  | jq -R . | jq -sc .)
-[ -n "$WORKTREES_JSON" ] || WORKTREES_JSON="[]"
+# The store, decided before anything is built (try mode refuses Firestore here).
+# Resolve the effective provider the SAME way the daemon/board do (see
+# src/lib/config.ts): explicit db_provider wins; else firestore iff a cloud
+# project is configured; else pocketbase (the zero-config local default).
+# The raw names in $DATA_DIR/.env count too (the daemon and board load that file).
+# Always exit 0: a missing .env is "no value", and a failing $(envval …) in a
+# plain assignment would stop the script under set -e.
+envval() { [ -f "$DATA_DIR/.env" ] || return 0; sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*['\"]\{0,1\}\([^'\"]*\)['\"]\{0,1\}[[:space:]]*$/\1/p" "$DATA_DIR/.env" | tail -1; }
+# A file that does not end with a newline gets one before a line is appended to it.
+env_end_newline() {
+  [ -s "$1" ] || return 0
+  [ -z "$(tail -c 1 "$1")" ] || printf '\n' >>"$1"
+}
+: "${CLAUDE_PLUGIN_OPTION_db_provider:=$(envval DB_PROVIDER)}"
+: "${CLAUDE_PLUGIN_OPTION_firestore_mode:=$(envval FIRESTORE_MODE)}"
+: "${CLAUDE_PLUGIN_OPTION_gcp_project_id:=$(envval FIREBASE_PROJECT_ID)}"
+DBP="${CLAUDE_PLUGIN_OPTION_db_provider:-}"
+if [ -z "$DBP" ]; then
+  if [ "${CLAUDE_PLUGIN_OPTION_firestore_mode:-emulator}" = "cloud" ] \
+     && [ -n "${CLAUDE_PLUGIN_OPTION_gcp_project_id:-}" ]; then
+    DBP=firestore
+  else
+    DBP=pocketbase
+  fi
+fi
 
-jq -nc \
-  --arg path "$PROJECT_PATH" --arg cd "$COMMON_DIR" --arg id "$PROJECT_ID" \
-  --argjson wts "$WORKTREES_JSON" \
-  '{projectPath:$path, commonDir:$cd, projectId:$id, worktreePaths:$wts}' \
-  >"$DATA_DIR/project.conf"
+if [ "$TRY" = 1 ] && [ "$DBP" != "pocketbase" ]; then
+  MSG="try mode (KS_TRY=1) needs the PocketBase store, not $DBP: a Firestore database is shared with your normal ks-flow and a test board must not write into it. Nothing was started. Unset db_provider / DB_PROVIDER for the try setup."
+  echo "[ks-flow] $MSG" >&2
+  [ "${KS_FLOW_HOOK:-}" = 1 ] && jq -nc --arg m "ks-flow (try): $MSG" '{systemMessage: $m}'
+  exit 0
+fi
 
 # 2) dependency diff-install + build ----------------------------------------
 # Reinstall only when the bundled manifest differs from the installed copy
@@ -214,30 +337,7 @@ if [ "$NEED_BUILD" = "1" ] || [ "$BUILD_STALE" = "1" ]; then
 fi
 
 # 2b) PocketBase store -------------------------------------------------------
-# Resolve the effective provider the SAME way the daemon/board do (see
-# src/lib/config.ts): explicit db_provider wins; else firestore iff a cloud
-# project is configured; else pocketbase (the zero-config local default).
 PB_VERSION=0.39.2
-# The raw names in $DATA_DIR/.env count too (the daemon and board load that file).
-envval() { [ -f "$DATA_DIR/.env" ] && sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*['\"]\{0,1\}\([^'\"]*\)['\"]\{0,1\}[[:space:]]*$/\1/p" "$DATA_DIR/.env" | tail -1; }
-# A file that does not end with a newline gets one before a line is appended to it.
-env_end_newline() {
-  [ -s "$1" ] || return 0
-  [ -z "$(tail -c 1 "$1")" ] || printf '\n' >>"$1"
-}
-: "${CLAUDE_PLUGIN_OPTION_db_provider:=$(envval DB_PROVIDER)}"
-: "${CLAUDE_PLUGIN_OPTION_firestore_mode:=$(envval FIRESTORE_MODE)}"
-: "${CLAUDE_PLUGIN_OPTION_gcp_project_id:=$(envval FIREBASE_PROJECT_ID)}"
-DBP="${CLAUDE_PLUGIN_OPTION_db_provider:-}"
-if [ -z "$DBP" ]; then
-  if [ "${CLAUDE_PLUGIN_OPTION_firestore_mode:-emulator}" = "cloud" ] \
-     && [ -n "${CLAUDE_PLUGIN_OPTION_gcp_project_id:-}" ]; then
-    DBP=firestore
-  else
-    DBP=pocketbase
-  fi
-fi
-
 if [ "$DBP" = "pocketbase" ]; then
   PB_DIR="$DATA_DIR/pocketbase"
   mkdir -p "$PB_DIR"
@@ -303,6 +403,33 @@ DAEMON_JS="$DAEMON_DIR/dist/daemon.js"
 
 emit_env() {
   local k v
+  if [ "$TRY" = 1 ]; then
+    # Try mode: the try setup's own environment, and only that. The ports, the
+    # store and the KS config folder are the try ones whatever the session's
+    # options say; the memory clone and the project root are empty (a value in
+    # the launchd job beats the KS config store); the plugin folders are this
+    # clone's.
+    for k in workflow_user idle_minutes notify_throttle_sec; do
+      v="$(eval "printf '%s' \"\${CLAUDE_PLUGIN_OPTION_${k}:-}\"")"
+      [ -n "$v" ] || continue
+      printf '    <key>CLAUDE_PLUGIN_OPTION_%s</key><string>%s</string>\n' "$k" "$v"
+    done
+    printf '    <key>CLAUDE_PLUGIN_OPTION_db_provider</key><string>pocketbase</string>\n'
+    printf '    <key>CLAUDE_PLUGIN_OPTION_pocketbase_port</key><string>%s</string>\n' "$TRY_PB_PORT"
+    printf '    <key>CLAUDE_PLUGIN_OPTION_board_port</key><string>%s</string>\n' "$TRY_BOARD_PORT"
+    printf '    <key>KS_TRY</key><string>1</string>\n'
+    printf '    <key>KS_TRY_BOARD_PORT</key><string>%s</string>\n' "$TRY_BOARD_PORT"
+    printf '    <key>KS_TRY_PB_PORT</key><string>%s</string>\n' "$TRY_PB_PORT"
+    printf '    <key>KS_FLOW_DATA</key><string>%s</string>\n' "$DATA_DIR"
+    printf '    <key>KS_CONFIG_DIR</key><string>%s</string>\n' "$KS_CONFIG_DIR"
+    printf '    <key>KS_MEMORY_DIR</key><string></string>\n'
+    printf '    <key>KS_PROJECT_ROOT_PATH</key><string></string>\n'
+    printf '    <key>KS_ROOT_KS_FLOW</key><string>%s</string>\n' "${KS_ROOT_KS_FLOW:-$PLUGIN_ROOT}"
+    local ks_root="${KS_ROOT_KS:-}"
+    [ -n "$ks_root" ] || { [ -d "$PLUGIN_ROOT/../ks" ] && ks_root="$(cd "$PLUGIN_ROOT/../ks" && pwd)"; } || true
+    [ -z "$ks_root" ] || printf '    <key>KS_ROOT_KS</key><string>%s</string>\n' "$ks_root"
+    return 0
+  fi
   # firestore_client_email / firestore_private_key are left out on purpose: the
   # plist is a plain-text file, and a private key doesn't belong in it. Point
   # firestore_credentials (or FIRESTORE_CREDENTIALS in $CLAUDE_PLUGIN_DATA/.env,

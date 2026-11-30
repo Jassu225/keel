@@ -72,6 +72,7 @@ import {
 } from './archive-core.js';
 import {
   loadArchiveIndex,
+  unitsOfProject,
   needsUpload,
   safeId,
   reindexOwner,
@@ -83,10 +84,14 @@ import {
 import type { BackupStore, RunUpload } from './db/types.js';
 import { dataDir } from './config.js';
 import { deviceId } from './device.js';
-import { CLAUDE_PROJECTS_DIR, KS_TIME_DIR, encodeProjectDir } from './paths.js';
+import { CLAUDE_PROJECTS_DIR, encodeProjectDir, ksTimeDir } from './paths.js';
+import { isProjectId, type ProjectContext } from './projects.js';
 import { parseStateYaml } from './stateyaml.js';
 import { mergeLogs, missingLines } from './time-log-merge.js';
 import { listWorktrees } from './worktree.js';
+
+/** What the target discovery needs of a project: its main checkouts (the registry allows two clones). A `ProjectContext` fits. */
+export type ProjectScope = Pick<ProjectContext, 'roots'>;
 
 /** A unit the sweep can act on: one git worktree of the tracked project. */
 export interface UnitTarget {
@@ -104,44 +109,100 @@ export const MANIFEST_NAME = 'manifest.json';
 /** The unit's time log in the bucket, beside its transcript/ and workflow. */
 export const TIME_LOG_OBJECT = 'time-log.jsonl.zst';
 
-/** Where the ks plugin's time-log hook writes this unit's log. */
-export function timeLogPath(identifier: string): string {
-  return join(KS_TIME_DIR, `${safeId(identifier)}.jsonl`);
+/** Where this unit's time log is written now: `<KS_TIME_DIR>/<projectId>/<unit>.jsonl` (D9). Restore and merge write here. */
+export function timeLogPath(projectId: string, identifier: string): string {
+  return join(ksTimeDir(), projectId, `${safeId(identifier)}.jsonl`);
+}
+
+/** The flat path from before projects, `<KS_TIME_DIR>/<unit>.jsonl`: read when the new one is missing. */
+export function legacyTimeLogPath(identifier: string): string {
+  return join(ksTimeDir(), `${safeId(identifier)}.jsonl`);
+}
+
+/** The time log to read: the new path, else the old flat one, else the new path (which does not exist yet). */
+export function readableTimeLogPath(projectId: string, identifier: string): string {
+  const now = timeLogPath(projectId, identifier);
+  if (existsSync(now)) return now;
+  const old = legacyTimeLogPath(identifier);
+  return existsSync(old) ? old : now;
 }
 
 export { safeId };
 
-export function unitPrefix(gcs: GcsConfig, identifier: string): string {
-  return [gcs.prefix, safeId(identifier)].filter(Boolean).join('/') + '/';
+/** A project's folder in the bucket: `<prefix>/<projectId>/` (D8). Throws for a project id that is not one: an empty one would address the old flat layout. */
+export function projectRoot(gcs: GcsConfig, projectId: string): string {
+  if (!isProjectId(projectId)) throw new Error(`not a project id: ${JSON.stringify(projectId)}`);
+  return [gcs.prefix, projectId].filter(Boolean).join('/') + '/';
+}
+
+/** A unit's folder in the bucket: `<prefix>/<projectId>/<safeId(unit)>/`. */
+export function unitPrefix(gcs: GcsConfig, projectId: string, identifier: string): string {
+  return `${projectRoot(gcs, projectId)}${safeId(identifier)}/`;
+}
+
+/** Whether `tail` is a path a unit folder holds: its manifest, workflow, time log, a per-file transcript or the old tarball. */
+export function isUnitTail(tail: string): boolean {
+  return (
+    tail === MANIFEST_NAME ||
+    tail === 'workflow.tar.zst' ||
+    tail === TIME_LOG_OBJECT ||
+    tail === 'transcript.tar.zst' ||
+    (tail.startsWith('transcript/') && tail.endsWith('.zst') && tail.length > 'transcript/.zst'.length)
+  );
 }
 
 /**
- * Every worktree of the tracked project, as a sweep target.
+ * Split an object name of the D8 layout, `<prefix>/<projectId>/<unit>/<tail>`.
+ * Null for a name outside `gcs.prefix`, one with fewer than three parts, a
+ * first part that is not a project id, or a tail no unit folder holds
+ * (`isUnitTail`): the last test is what tells the OLD layout
+ * `<prefix>/<unit>/transcript/<id>.jsonl.zst` (a unit whose name happens to be
+ * a valid project id, such as `fix-login`) from the new one, since its tail
+ * would read `<id>.jsonl.zst`. `_legacy-backup/…` never parses.
+ */
+export function parseObjectName(gcs: GcsConfig, name: string): { projectId: string; unit: string; tail: string } | null {
+  const root = gcs.prefix ? `${gcs.prefix}/` : '';
+  if (!name.startsWith(root)) return null;
+  const parts = name.slice(root.length).split('/');
+  if (parts.length < 3) return null;
+  const [projectId, unit, ...rest] = parts;
+  const tail = rest.join('/');
+  if (!isProjectId(projectId) || !unit || !isUnitTail(tail)) return null;
+  return { projectId, unit, tail };
+}
+
+/**
+ * Every worktree of the project (each of its roots' `git worktree list`), as a sweep target.
  *
  * Scope is deliberately "reachable via a live worktree": a session whose
  * worktree is gone was removed through the board, which already archived it,
  * and its transcript can no longer grow. `git worktree list` is the authority —
- * project.conf's worktreePaths can lag.
+ * the daemon's last-known worktreePaths can lag.
  */
-export function discoverTargets(projectPath: string): UnitTarget[] {
-  const index = buildIdentityIndex(projectPath);
+export function discoverTargets(scope: ProjectScope): UnitTarget[] {
   const targets: UnitTarget[] = [];
-  for (const wt of listWorktrees(projectPath)) {
-    const found = index.get(realpathOr(wt.path)) ?? identityFromWorktree(wt.path);
-    // Prefer the worktree's OWN copy of the unit's workflow dir — that is the
-    // one being edited. But a worktree whose branch predates the commit that
-    // added its workflow dir does not have that copy, and returning null there
-    // meant the unit's workflow was never archived at all; fall back to the main
-    // checkout's copy, which is better than nothing.
-    const own = found ? join(wt.path, found.workflowRel) : null;
-    const shared = found ? join(projectPath, found.workflowRel) : null;
-    targets.push({
-      identifier: found?.identifier ?? basename(wt.path),
-      worktreePath: wt.path,
-      transcriptDir: join(CLAUDE_PROJECTS_DIR, encodeProjectDir(wt.path)),
-      workflowDir:
-        own && existsSync(own) ? own : shared && existsSync(shared) ? shared : null,
-    });
+  const seen = new Set<string>();
+  for (const { root: projectPath } of scope.roots) {
+    const index = buildIdentityIndex(projectPath);
+    for (const wt of listWorktrees(projectPath)) {
+      const real = realpathOr(wt.path);
+      if (seen.has(real)) continue;
+      seen.add(real);
+      const found = index.get(real) ?? identityFromWorktree(wt.path);
+      // Prefer the worktree's OWN copy of the unit's workflow dir — that is the
+      // one being edited. But a worktree whose branch predates the commit that
+      // added its workflow dir does not have that copy, and returning null there
+      // meant the unit's workflow was never archived at all; fall back to the main
+      // checkout's copy, which is better than nothing.
+      const own = found ? join(wt.path, found.workflowRel) : null;
+      const shared = found ? join(projectPath, found.workflowRel) : null;
+      targets.push({
+        identifier: found?.identifier ?? basename(wt.path),
+        worktreePath: wt.path,
+        transcriptDir: join(CLAUDE_PROJECTS_DIR, encodeProjectDir(wt.path)),
+        workflowDir: own && existsSync(own) ? own : shared && existsSync(shared) ? shared : null,
+      });
+    }
   }
   return targets;
 }
@@ -159,14 +220,17 @@ export function discoverTargets(projectPath: string): UnitTarget[] {
  * This is the old `backfill-archive` selection rule, kept as a target set rather
  * than a second uploader so everything funnels through one sweep().
  */
-export function discoverCompletedTargets(projectPath: string): UnitTarget[] {
-  const live = new Set(listWorktrees(projectPath).map((w) => realpathOr(w.path)));
+export function discoverCompletedTargets(scope: ProjectScope): UnitTarget[] {
+  const live = new Set(scope.roots.flatMap((r) => listWorktrees(r.root).map((w) => realpathOr(w.path))));
   const targets: UnitTarget[] = [];
-  for (const path of findStateYamls(join(projectPath, 'workflow'))) {
+  const seen = new Set<string>();
+  for (const path of scope.roots.flatMap((r) => findStateYamls(join(r.root, 'workflow')))) {
     const parsed = parseStateYaml(path);
     if (!parsed?.doc.identifier) continue;
     const { identifier, worktreeDir } = parsed.doc;
     if (!worktreeDir || live.has(realpathOr(worktreeDir))) continue;
+    if (seen.has(identifier)) continue; // two clones of one project hold the same record
+    seen.add(identifier);
     const transcriptDir = join(CLAUDE_PROJECTS_DIR, encodeProjectDir(worktreeDir));
     const workflowDir = dirname(path);
     // Nothing left on disk for either half → nothing this tool can archive.
@@ -299,24 +363,33 @@ function safeDirents(dir: string): import('node:fs').Dirent[] {
  * than a project root — notably the removal hook, which runs against a worktree
  * that is about to be deleted.
  */
-export function targetForWorktree(worktreePath: string, identifier?: string, projectPath?: string): UnitTarget {
+export function targetForWorktree(worktreePath: string, identifier?: string, scope?: ProjectScope): UnitTarget {
   const id = identifier?.trim() || null;
+  const roots = (scope?.roots ?? []).map((r) => r.root);
   // Older state.yamls carry no worktree_dir, so identityFromWorktree misses them;
   // the removal hook still hands us the identifier, which names the unit's dir.
   // Never fall back to the whole `workflow/` folder: it holds every unit's
   // tree (create-worktree copies it whole), and restoring that archive nested
   // the lot inside one ticket's folder.
-  const found =
-    identityFromWorktree(worktreePath) ??
-    (id ? identityByIdentifier(worktreePath, id) : null) ??
-    (id && projectPath ? identityByIdentifier(projectPath, id) : null);
+  let found: UnitIdentity | null = identityFromWorktree(worktreePath) ?? (id ? identityByIdentifier(worktreePath, id) : null);
+  // The main checkout's copy of the unit's workflow dir, from the first root that has one.
+  let shared: string | null = null;
+  for (const root of roots) {
+    const f = found ?? (id ? identityByIdentifier(root, id) : null);
+    if (!f) continue;
+    const dir = join(root, f.workflowRel);
+    if (found === null) found = f;
+    if (existsSync(dir)) {
+      shared = dir;
+      break;
+    }
+  }
   const own = found ? join(worktreePath, found.workflowRel) : null;
-  const shared = found && projectPath ? join(projectPath, found.workflowRel) : null;
   return {
     identifier: id || found?.identifier || basename(worktreePath),
     worktreePath,
     transcriptDir: join(CLAUDE_PROJECTS_DIR, encodeProjectDir(worktreePath)),
-    workflowDir: own && existsSync(own) ? own : shared && existsSync(shared) ? shared : null,
+    workflowDir: own && existsSync(own) ? own : shared,
   };
 }
 
@@ -469,7 +542,7 @@ export async function sweep(opts: SweepOpts): Promise<SweepResult> {
     };
     const prev = index.units[t.identifier];
     const sessions: Record<string, ArchivedSession> = { ...(prev?.sessions ?? {}) };
-    const prefix = unitPrefix(gcs, t.identifier);
+    const prefix = unitPrefix(gcs, projectId, t.identifier);
 
     // Reconcile the index against the BUCKET before trusting it. The index is a
     // cache, and an object deleted in the cloud (console, lifecycle rule, a
@@ -633,7 +706,7 @@ export async function sweep(opts: SweepOpts): Promise<SweepResult> {
     let timeLog = prev?.timeLog ?? null;
     const timeLogObject = `${prefix}${TIME_LOG_OBJECT}`;
     if (timeLog && !remote.has(timeLogObject)) timeLog = null; // deleted in the cloud: re-upload
-    const timeLogFile = timeLogPath(t.identifier);
+    const timeLogFile = readableTimeLogPath(projectId, t.identifier);
     let timeLogStat: { size: number; mtimeMs: number } | null = null;
     try {
       timeLogStat = statSync(timeLogFile);
@@ -751,12 +824,13 @@ async function persistUnit(
  * is the safe direction.
  */
 export async function reindexUnit(
+  projectId: string,
   identifier: string,
   target: Pick<UnitTarget, 'worktreePath' | 'transcriptDir'> | null,
   gcs: GcsConfig,
   log: (msg: string) => void,
 ): Promise<UnitArchive | null> {
-  const unitRoot = unitPrefix(gcs, identifier);
+  const unitRoot = unitPrefix(gcs, projectId, identifier);
 
   // The manifest is authoritative when present: it was written by the sweep that
   // uploaded the data, so it needs no reconstruction.
@@ -839,17 +913,26 @@ export async function reindexUnit(
   };
 }
 
-/** Every unit identifier that has objects in the bucket (top-level prefixes). */
-export async function bucketUnits(gcs: GcsConfig): Promise<string[]> {
-  const root = gcs.prefix ? `${gcs.prefix}/` : '';
-  const objects = await listObjects(gcs, root);
+/**
+ * The unit folders (names as the bucket has them: safe identifiers) that hold
+ * objects under `<prefix>/<projectId>/`, from a listing of the bucket or of
+ * that folder. Objects of other projects, and of the old flat layout, are not
+ * seen: they are not under the project's folder.
+ */
+export function unitsInObjects(gcs: GcsConfig, projectId: string, objects: readonly Pick<RemoteObject, 'name'>[]): string[] {
+  const root = projectRoot(gcs, projectId);
   const ids = new Set<string>();
   for (const o of objects) {
-    const rest = o.name.slice(root.length);
-    const id = rest.split('/')[0];
+    if (!o.name.startsWith(root)) continue;
+    const id = o.name.slice(root.length).split('/')[0];
     if (id) ids.add(id);
   }
   return [...ids].sort();
+}
+
+/** Every unit identifier that has objects under the project's folder in the bucket. */
+export async function bucketUnits(gcs: GcsConfig, projectId: string): Promise<string[]> {
+  return unitsInObjects(gcs, projectId, await listObjects(gcs, projectRoot(gcs, projectId)));
 }
 
 /**
@@ -860,7 +943,7 @@ export async function bucketUnits(gcs: GcsConfig): Promise<string[]> {
  * units recovered and skipped.
  */
 export async function reindexAll(
-  projectPath: string | null,
+  scope: ProjectScope | null,
   gcs: GcsConfig,
   log: (msg: string) => void,
   store: BackupStore,
@@ -879,21 +962,21 @@ export async function reindexAll(
   // could not be placed.
   const known = new Map<string, UnitTarget>();
   const liveHere = new Set<string>();
-  if (projectPath) {
-    for (const t of discoverCompletedTargets(projectPath)) known.set(t.identifier, t);
-    for (const t of discoverTargets(projectPath)) {
+  if (scope) {
+    for (const t of discoverCompletedTargets(scope)) known.set(t.identifier, t);
+    for (const t of discoverTargets(scope)) {
       known.set(t.identifier, t); // live wins
       liveHere.add(t.identifier);
     }
   }
   // Each entry keeps the device it already names; else the one with its live worktree.
   const existing = new Map<string, string | undefined>();
-  for (const u of await store.getBackupUnits(projectId).catch(() => [])) existing.set(u.identifier, u.deviceId);
+  for (const u of unitsOfProject(await store.getBackupUnits(projectId).catch(() => []), projectId)) existing.set(u.identifier, u.deviceId);
 
   let recovered = 0;
   let skipped = 0;
-  for (const id of await bucketUnits(gcs)) {
-    const unit = await reindexUnit(id, known.get(id) ?? null, gcs, log);
+  for (const id of await bucketUnits(gcs, projectId)) {
+    const unit = await reindexUnit(projectId, id, known.get(id) ?? null, gcs, log);
     if (!unit) {
       skipped++;
       continue;
@@ -928,7 +1011,7 @@ export interface UnitStatus {
   lastArchivedAt: string | null;
 }
 
-/** The project's prefix in the bucket ('' or `<prefix>/`): what unitStatuses lists. */
+/** The whole bucket's prefix ('' or `<prefix>/`): every project's folder is under it (the daemon lists it once). */
 export function bucketRoot(gcs: GcsConfig): string {
   return gcs.prefix ? `${gcs.prefix}/` : '';
 }
@@ -946,15 +1029,16 @@ export function bucketRoot(gcs: GcsConfig): string {
  * carry stamps.
  */
 export async function unitStatuses(
-  projectPath: string | null,
+  scope: ProjectScope | null,
   gcs: GcsConfig,
   store: BackupStore | null,
   projectId: string,
   /** Already in hand (the daemon: its cached bucket listing, the index from its listener): not read again. */
   known: { objects?: RemoteObject[]; index?: ArchiveIndex } = {},
 ): Promise<UnitStatus[]> {
-  const root = bucketRoot(gcs);
-  const objects = known.objects ?? (await listObjects(gcs, root));
+  // Only this project's folder: a listing of the whole bucket (the daemon's) is cut down to it.
+  const root = projectRoot(gcs, projectId);
+  const objects = (known.objects ?? (await listObjects(gcs, root))).filter((o) => o.name.startsWith(root));
   // The index only adds lastArchivedAt and a fallback location: status still answers without it.
   const index: ArchiveIndex =
     known.index ?? (store ? await loadArchiveIndex(store, projectId).catch(() => ({ units: {} })) : { units: {} });
@@ -962,9 +1046,9 @@ export async function unitStatuses(
   // Where each unit's transcripts live: live worktree, else completed-unit
   // record, else the location stamped on its objects, else the index.
   const targets = new Map<string, UnitTarget>();
-  if (projectPath) {
-    for (const t of discoverCompletedTargets(projectPath)) targets.set(t.identifier, t);
-    for (const t of discoverTargets(projectPath)) targets.set(t.identifier, t);
+  if (scope) {
+    for (const t of discoverCompletedTargets(scope)) targets.set(t.identifier, t);
+    for (const t of discoverTargets(scope)) targets.set(t.identifier, t);
   }
 
   interface Acc {
@@ -1051,6 +1135,8 @@ export async function unitStatuses(
 
 // ── restore ──────────────────────────────────────────────────────────────────
 export interface RestoreOpts {
+  /** The project the unit belongs to: its folder in the bucket, its time log folder. */
+  projectId: string;
   target: UnitTarget;
   gcs: GcsConfig;
   zstdPath: string;
@@ -1110,7 +1196,7 @@ function setMtime(file: string, mtimeMs: number): void {
 export async function restoreUnit(opts: RestoreOpts): Promise<RestoreResult> {
   const { target, gcs, zstdPath, overwrite = false, dryRun = false, log } = opts;
   const sessions = opts.sessions ?? true;
-  const unitRoot = unitPrefix(gcs, target.identifier);
+  const unitRoot = unitPrefix(gcs, opts.projectId, target.identifier);
   const prefix = `${unitRoot}transcript/`;
   const objects = sessions ? await listObjects(gcs, prefix) : [];
   const out: RestoreResult = {
@@ -1203,6 +1289,52 @@ export async function restoreUnit(opts: RestoreOpts): Promise<RestoreResult> {
   return out;
 }
 
+/** What bringing the cloud time log in will do, from what is on disk: nothing local → restored; local → merged (or overwritten). */
+function timeLogAction(projectId: string, identifier: string, mode: 'merge' | 'overwrite'): 'restored' | 'merged' | 'overwritten' {
+  const hasLocal = existsSync(timeLogPath(projectId, identifier)) || existsSync(legacyTimeLogPath(identifier));
+  return !hasLocal ? 'restored' : mode === 'overwrite' ? 'overwritten' : 'merged';
+}
+
+/**
+ * Put the cloud copy of a unit's time log (`cloud`, its text) on disk, always at
+ * the NEW path `<KS_TIME_DIR>/<projectId>/<unit>.jsonl` (the folder is created).
+ * A local log still at the old flat path counts as the local one: a merge
+ * starts from its content and writes the result to the new path (the old file
+ * is left as it is; the new one is read first from then on).
+ */
+export function applyCloudTimeLog(opts: {
+  projectId: string;
+  identifier: string;
+  cloud: string;
+  mode?: 'merge' | 'overwrite';
+  log: (msg: string) => void;
+}): NonNullable<RestoreResult['timeLog']> {
+  const { projectId, identifier, cloud, mode = 'merge', log } = opts;
+  const dest = timeLogPath(projectId, identifier);
+  const action = timeLogAction(projectId, identifier, mode);
+  if (action !== 'merged') {
+    mkdirSync(dirname(dest), { recursive: true });
+    writeFileSync(dest, cloud);
+    log(action === 'restored' ? 'restored the time log' : 'overwrote the local time log with the cloud copy');
+    return { action, added: missingLines('', cloud).length };
+  }
+  const inPlace = existsSync(dest);
+  const local = readFileSync(inPlace ? dest : legacyTimeLogPath(identifier), 'utf8');
+  const add = missingLines(local, cloud);
+  if (add.length === 0) {
+    log('time log: the local copy already has every cloud event');
+    return { action: 'current', added: 0 };
+  }
+  const sep = local && !local.endsWith('\n') ? '\n' : '';
+  if (inPlace) appendFileSync(dest, sep + add.join('\n') + '\n');
+  else {
+    mkdirSync(dirname(dest), { recursive: true });
+    writeFileSync(dest, local + sep + add.join('\n') + '\n');
+  }
+  log(`time log: merged ${add.length} cloud-only event(s) into the local copy`);
+  return { action: 'merged', added: add.length };
+}
+
 /**
  * Bring the unit's time log back from the bucket.
  *
@@ -1211,7 +1343,8 @@ export async function restoreUnit(opts: RestoreOpts): Promise<RestoreResult> {
  * lacks are APPENDED — not a rewrite, because the hook may be appending to this
  * file right now and a rewrite would drop whatever it wrote in between; ks-time
  * sorts by `ts`, so order on disk does not matter. 'overwrite' replaces the
- * local log with the cloud copy, discarding local-only events.
+ * local log with the cloud copy, discarding local-only events. Either way the
+ * result is at the new per-project path (applyCloudTimeLog).
  */
 async function restoreTimeLog(opts: RestoreOpts, unitRoot: string): Promise<RestoreResult['timeLog']> {
   const { target, gcs, zstdPath, timeLog: mode = 'merge', dryRun = false, log } = opts;
@@ -1220,10 +1353,9 @@ async function restoreTimeLog(opts: RestoreOpts, unitRoot: string): Promise<Rest
     log('no time log in the bucket');
     return null;
   }
-  const dest = timeLogPath(target.identifier);
-  const hasLocal = existsSync(dest);
-  const action = !hasLocal ? 'restored' : mode === 'overwrite' ? 'overwritten' : 'merged';
+  const action = timeLogAction(opts.projectId, target.identifier, mode);
   if (dryRun) {
+    const dest = timeLogPath(opts.projectId, target.identifier);
     log(`would ${action === 'restored' ? 'restore' : action === 'overwritten' ? 'overwrite' : 'merge into'} the time log → ${dest}`);
     return { action, added: 0 };
   }
@@ -1233,24 +1365,7 @@ async function restoreTimeLog(opts: RestoreOpts, unitRoot: string): Promise<Rest
   try {
     await downloadObject(gcs, object, tmpZst);
     await decompressFile(tmpZst, tmpOut, zstdPath);
-    const cloud = readFileSync(tmpOut, 'utf8');
-    mkdirSync(dirname(dest), { recursive: true });
-    if (action !== 'merged') {
-      // Not a rename: ~/.claude may sit on another volume than $TMPDIR.
-      copyFileSync(tmpOut, dest);
-      log(action === 'restored' ? 'restored the time log' : 'overwrote the local time log with the cloud copy');
-      return { action, added: missingLines('', cloud).length };
-    }
-    const local = readFileSync(dest, 'utf8');
-    const add = missingLines(local, cloud);
-    if (add.length === 0) {
-      log('time log: the local copy already has every cloud event');
-      return { action: 'current', added: 0 };
-    }
-    const sep = local && !local.endsWith('\n') ? '\n' : '';
-    appendFileSync(dest, sep + add.join('\n') + '\n');
-    log(`time log: merged ${add.length} cloud-only event(s) into the local copy`);
-    return { action: 'merged', added: add.length };
+    return applyCloudTimeLog({ projectId: opts.projectId, identifier: target.identifier, cloud: readFileSync(tmpOut, 'utf8'), mode, log });
   } finally {
     for (const f of [tmpZst, tmpOut]) {
       try {

@@ -1,11 +1,12 @@
 // lib/worktree.ts — git-common-dir membership + worktree enumeration.
 //
 // Membership key = the shared git-common-dir. All worktrees of a repo share
-// one common git dir, so a session belongs to the project iff its cwd's
-// resolved common-dir equals PROJECT_COMMON_DIR.
+// one common git dir, so a session belongs to a followed project iff its cwd's
+// resolved common-dir equals one of that project's roots' common dirs.
 import { execFileSync } from 'node:child_process';
 import { existsSync, realpathSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
+import { projectOfFolder, type ProjectContext } from './projects.js';
 
 function git(cwd: string, args: string[]): string | null {
   try {
@@ -73,17 +74,15 @@ export function listWorktrees(projectPath: string): Worktree[] {
 }
 
 /**
- * Decide whether a session cwd belongs to the tracked project.
- * Primary: common-dir equality. Fallback (cwd gone / not a repo): path-prefix
- * match against the last-known worktree paths.
+ * The followed project a session cwd belongs to (its id), or null for none
+ * (lib/projects.ts projectOfFolder). Primary: common-dir equality with one of
+ * a context's roots. Fallback (cwd gone / not a repo): path-prefix match
+ * against each context's last-known worktree paths.
  */
 export function isInProject(
   cwd: string,
-  projectCommonDir: string,
-  knownWorktrees: string[] = [],
-): boolean {
+  contexts: readonly Pick<ProjectContext, 'id' | 'roots' | 'worktreePaths'>[],
+): string | null {
   const cd = commonDir(cwd);
-  if (cd !== null) return cd === projectCommonDir;
-  const c = realpathSafe(cwd);
-  return knownWorktrees.some((w) => c === w || c.startsWith(w + '/'));
+  return projectOfFolder(cd === null ? realpathSafe(cwd) : cwd, cd, contexts);
 }

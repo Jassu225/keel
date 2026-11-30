@@ -2,6 +2,9 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { SeeLogs, useStreams } from '@/components/StreamPanel';
+import { removeKey } from '@/lib/backupStreams';
+import { uidOf } from '@/lib/projects';
+import { substitutePlaceholders } from '@/lib/removeCommand';
 import type { WorkUnitDoc } from '@/lib/types';
 
 interface BusyProc {
@@ -10,7 +13,7 @@ interface BusyProc {
   isClaude: boolean;
 }
 
-// Each Remove is a stream (components/StreamPanel.tsx) under `remove:<unitId>`,
+// Each Remove is a stream (components/StreamPanel.tsx) under `remove:<uid>`,
 // with its own bottom-right panel. Remove's two special cases are states of that
 // stream: `warn` for "no command configured", and `custom` for the "a live
 // process is still in this worktree" confirm prompt. Hidden, it comes back
@@ -37,7 +40,7 @@ export function RemoveWorktree({
   const [removeCommand, setRemoveCommand] = useState<string | null>(null);
   const [backupFirst, setBackupFirst] = useState(false);
   const { get, show, run, dismiss } = useStreams();
-  const key = `remove:${unit.unitId}`;
+  const key = removeKey(uidOf(unit));
   const stream = get(key);
   /** Running, or waiting on the kill-sessions confirmation. */
   const busy = Boolean(stream && (stream.isRunning || stream.view.kind === 'custom'));
@@ -79,7 +82,7 @@ export function RemoveWorktree({
     await run(key, {
       title: unit.identifier,
       url: '/api/run-command',
-      body: { path: unit.worktreeDir, identifier: unit.identifier, title: unit.title },
+      body: { path: unit.worktreeDir, identifier: unit.identifier, title: unit.title, projectId: unit.projectId },
       successNote: '✓ removed',
       onSuccess: async () => {
         await onRemoved?.();
@@ -238,10 +241,7 @@ function RemoveDialog({
   }, [onCancel]);
 
   const command = removeCommand?.trim()
-    ? removeCommand
-        .replaceAll('{{path}}', unit.worktreeDir ?? '')
-        .replaceAll('{{identifier}}', unit.identifier)
-        .replaceAll('{{title}}', unit.title)
+    ? substitutePlaceholders(removeCommand) // what the board runs: variable references, not the values
     : null;
 
   return createPortal(

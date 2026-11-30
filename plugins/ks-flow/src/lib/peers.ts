@@ -15,11 +15,16 @@ import type { LiveProcess } from './claude-sessions.js';
 import { sameOrUnder } from './join.js';
 import { DEVICE_STALE_MS, agoText, cleanSessions } from './device-list.js';
 
-/** This device's sessions as published: one per live process, oldest first. */
+/**
+ * This device's sessions as published: one per live process, oldest first.
+ * `projectOf` names the followed project a folder is in, for a session off
+ * any card (the card's own project wins).
+ */
 export function peerSessions(
   procs: readonly LiveProcess[],
-  cards: readonly Pick<WorkUnitDoc, 'unitId' | 'title' | 'worktreeDir'>[],
+  cards: readonly Pick<WorkUnitDoc, 'unitId' | 'title' | 'worktreeDir' | 'projectId'>[],
   sessionDoc: (sessionId: string) => Pick<SessionDoc, 'waitingTool' | 'waitingSince'> | undefined,
+  projectOf: (cwd: string) => string | null = () => null,
 ): PeerSession[] {
   return procs
     .map((p): PeerSession => {
@@ -34,6 +39,7 @@ export function peerSessions(
         bridgeSessionId: p.bridgeSessionId,
         pid: p.pid,
         unitId: card?.unitId ?? null,
+        projectId: card?.projectId ?? projectOf(p.cwd) ?? null,
         title: card?.title || null,
         folder: basename(p.cwd) || p.cwd,
         tmuxPane: p.tmuxPane,
@@ -145,19 +151,37 @@ export function peerRows(
   return rows;
 }
 
+/**
+ * The Project column's text per row, or null when the rows hold at most one
+ * project (the column is shown only with two or more). `names` maps a project
+ * id to its name (contexts, tracked.json or the store's projects rows); an
+ * unknown id shows as itself.
+ */
+export function projectColumn(rows: readonly PeerRow[], names: ReadonlyMap<string, string> = new Map()): string[] | null {
+  const ids = new Set(rows.map((r) => r.session?.projectId).filter((x): x is string => !!x));
+  if (ids.size < 2) return null;
+  return rows.map((r) => {
+    const id = r.session?.projectId;
+    return id ? names.get(id) ?? id : r.session ? '—' : '';
+  });
+}
+
 const deviceText = (d: PeerDevice): string => `${d.label ? `${d.label} · ` : ''}${d.name}${d.self ? ' (this Mac)' : ''}`;
 const cut = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 const peerName = (r: PeerRow): string => (r.session ? `${r.session.name ?? `(unnamed, ${r.session.folder})`}${r.you ? ' (you)' : ''}` : '—');
 const titleText = (s: PeerSession | null): string =>
   !s ? '' : s.title ?? (s.name === 'ks-master' ? 'master session' : `folder ${s.folder}`);
 
-/** The table as Markdown: what an agent shows the person as is. */
-export function formatPeersMarkdown(rows: readonly PeerRow[], now: number): string {
+/** The table as Markdown: what an agent shows the person as is. A Project column only with two or more projects. */
+export function formatPeersMarkdown(rows: readonly PeerRow[], now: number, projectNames: ReadonlyMap<string, string> = new Map()): string {
   if (rows.length === 0) return 'No device on the board yet.';
   const esc = (s: string): string => s.replace(/\|/g, '\\|');
-  const out = ['| Device | Peer | Ticket | Title | State | Address | Pane | Started |', '|---|---|---|---|---|---|---|---|'];
+  const proj = projectColumn(rows, projectNames);
+  const out = proj
+    ? ['| Device | Peer | Project | Ticket | Title | State | Address | Pane | Started |', '|---|---|---|---|---|---|---|---|---|']
+    : ['| Device | Peer | Ticket | Title | State | Address | Pane | Started |', '|---|---|---|---|---|---|---|---|'];
   let last = '';
-  for (const r of rows) {
+  for (const [i, r] of rows.entries()) {
     const dev = r.device.deviceId === last ? '' : deviceText(r.device);
     last = r.device.deviceId;
     const s = r.session;
@@ -165,6 +189,7 @@ export function formatPeersMarkdown(rows: readonly PeerRow[], now: number): stri
       `| ${[
         esc(dev),
         s ? `\`${esc(peerName(r))}\`` : '—',
+        ...(proj ? [esc(proj[i]) || '—'] : []),
         s?.unitId ?? '—',
         esc(cut(titleText(s), 60)),
         r.state,
@@ -177,19 +202,26 @@ export function formatPeersMarkdown(rows: readonly PeerRow[], now: number): stri
   return out.join('\n');
 }
 
-/** The table as aligned text, for a terminal. */
-export function formatPeers(rows: readonly PeerRow[], now: number, asOf: string | null = null): string {
+/** The table as aligned text, for a terminal. A PROJECT column only with two or more projects. */
+export function formatPeers(
+  rows: readonly PeerRow[],
+  now: number,
+  asOf: string | null = null,
+  projectNames: ReadonlyMap<string, string> = new Map(),
+): string {
   const footer = asOf ? `\nas of ${agoText(asOf, now)} (the daemon's cache: the store could not be read)` : '';
   if (rows.length === 0) return `No device on the board yet.${footer}`;
-  const head = ['DEVICE', 'PEER', 'TICKET', 'TITLE', 'STATE', 'ADDRESS', 'PANE', 'STARTED'];
+  const proj = projectColumn(rows, projectNames);
+  const head = ['DEVICE', 'PEER', ...(proj ? ['PROJECT'] : []), 'TICKET', 'TITLE', 'STATE', 'ADDRESS', 'PANE', 'STARTED'];
   let last = '';
-  const body = rows.map((r) => {
+  const body = rows.map((r, i) => {
     const dev = r.device.deviceId === last ? '' : deviceText(r.device);
     last = r.device.deviceId;
     const s = r.session;
     return [
       dev,
       peerName(r),
+      ...(proj ? [proj[i] === '—' ? '-' : proj[i]] : []),
       s?.unitId ?? (s ? '-' : ''),
       cut(titleText(s), 40),
       r.state,

@@ -26,7 +26,38 @@ import { readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 /** The data format this code writes. Raise it only for a change older code would break. */
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
+
+/**
+ * The first data format with projects (`<projectId>~<unit>` card ids, a
+ * projectId on every project row). A store below it is raised by nothing but
+ * `ks-flow migrate-projects` (raisePatch never does), and every device on code
+ * at or past it waits read-only until then (Standing.needsProjectMove).
+ */
+export const PROJECT_MOVE_SCHEMA = 2;
+
+/** The collections whose rows the project move rewrites (spec section 3, D4). */
+export const PROJECT_ROW_COLLECTIONS = ['workUnits', 'sessions', 'backupUnits', 'backupRuns'] as const;
+
+/**
+ * The `schemaVersion` a new `meta/settings` gets (spec section 3, "Rule for
+ * every place that creates meta/settings"): PROJECT_MOVE_SCHEMA when the store
+ * holds no row of PROJECT_ROW_COLLECTIONS (nothing to move), else 1 (the old
+ * rows still need `ks-flow migrate-projects`). `counts` maps a collection to
+ * how many rows it holds; a missing one counts as none.
+ */
+export function initialSchemaVersion(counts: Partial<Record<string, number>>): number {
+  const any = PROJECT_ROW_COLLECTIONS.some((c) => (counts[c] ?? 0) > 0);
+  return any ? 1 : PROJECT_MOVE_SCHEMA;
+}
+
+/** version-status.json's `readOnlyWhy`: why store writes are off here. */
+export type ReadOnlyWhy = 'schema-behind' | 'needs-project-move';
+export const NEEDS_PROJECT_MOVE: ReadOnlyWhy = 'needs-project-move';
+
+/** The message for a device waiting on the one-time project move (board banner, notice, doctor, 409). */
+export const NEEDS_PROJECT_MOVE_MESSAGE =
+  'Your data needs the one-time project move: run `ks-flow migrate-projects` in a terminal on one Mac.';
 
 export const VERSION_STATUS_FILE = 'version-status.json';
 export const UPDATE_STATE_FILE = 'update-state.json';
@@ -98,6 +129,8 @@ export interface StoreVersion {
   version?: string | null;
   versionBy?: string | null;
   versionAt?: string | null;
+  /** `ks-flow migrate-projects`' claim: while it is `running`, code past the move waits (Standing.needsProjectMove). */
+  projectMove?: { state?: string | null } | null;
 }
 
 const storeSchema = (s: StoreVersion | null | undefined): number =>
@@ -108,10 +141,14 @@ const storeSchema = (s: StoreVersion | null | undefined): number =>
  * never from a dev build, and never onto a store with no meta/settings (that
  * is the device backfill's to create).
  */
-export function raisePatch(store: StoreVersion | null, code: CodeVersion, by: string, at: string): StoreVersion | null {
+export function raisePatch(store: StoreVersion | null, code: CodeVersion, by: string, at: string): Omit<StoreVersion, 'projectMove'> | null {
   if (code.dev || !store) return null;
-  const patch: StoreVersion = {};
-  if (code.schemaVersion > storeSchema(store)) patch.schemaVersion = code.schemaVersion;
+  const patch: Omit<StoreVersion, 'projectMove'> = {};
+  // Never from before the project move (1 → 2): only `ks-flow migrate-projects` raises that.
+  const was = storeSchema(store);
+  if (code.schemaVersion > was && !(was < PROJECT_MOVE_SCHEMA && code.schemaVersion >= PROJECT_MOVE_SCHEMA)) {
+    patch.schemaVersion = code.schemaVersion;
+  }
   if (parseSemver(code.version) && compareSemver(code.version, store.version) > 0) patch.version = code.version;
   if (Object.keys(patch).length === 0) return null;
   return { ...patch, versionBy: by, versionAt: at };
@@ -124,16 +161,28 @@ export interface Standing {
   versionBehind: boolean;
   /** The store's data format is newer than this code's: no store writes here. */
   schemaBehind: boolean;
+  /**
+   * meta/settings exists but its data format is below the project move's while
+   * this code's is at or past it: the data is still in the one-project shape,
+   * so no store writes here either, until `ks-flow migrate-projects` ran.
+   * Also true, whatever the data format, while that move is running
+   * (`meta/settings.projectMove.state === 'running'`): it raises the format
+   * first and moves the rows after. Never true without a meta/settings (a new
+   * board has nothing to move).
+   */
+  needsProjectMove: boolean;
 }
 
 export function standing(store: StoreVersion | null, code: CodeVersion): Standing {
   const storeVersion = typeof store?.version === 'string' && store.version ? store.version : null;
   const storeSchemaVersion = storeSchema(store);
+  const moving = store?.projectMove?.state === 'running';
   return {
     storeVersion,
     storeSchemaVersion,
     versionBehind: !!storeVersion && compareSemver(storeVersion, code.version) > 0,
     schemaBehind: storeSchemaVersion > code.schemaVersion,
+    needsProjectMove: !!store && code.schemaVersion >= PROJECT_MOVE_SCHEMA && (storeSchemaVersion < PROJECT_MOVE_SCHEMA || moving),
   };
 }
 
@@ -345,8 +394,12 @@ export interface VersionStatus {
   storeSchemaVersion: number;
   versionBehind: boolean;
   schemaBehind: boolean;
+  /** Waiting for the one-time project move (see Standing); absent from a file an older daemon wrote. */
+  needsProjectMove?: boolean;
   /** No store writes from this device (its daemon drops them; its board answers 409). */
   readOnly: boolean;
+  /** Why it is read-only (null/absent when it is not). */
+  readOnlyWhy?: ReadOnlyWhy | null;
   update: UpdateState | null;
   /** The daemon's last release check (`ks-setup update --check`); null: none, out of date, or a dev build. */
   release: ReleaseStatus | null;
@@ -365,8 +418,9 @@ export function writeVersionStatus(dataDir: string, s: VersionStatus): void {
 }
 
 /** The reason store writes are off on this device, for a log line or a 409. */
-export function readOnlyReason(s: Pick<VersionStatus, 'readOnly' | 'schemaVersion' | 'storeSchemaVersion'> | null): string | null {
+export function readOnlyReason(s: Pick<VersionStatus, 'readOnly' | 'schemaVersion' | 'storeSchemaVersion' | 'needsProjectMove'> | null): string | null {
   if (!s?.readOnly) return null;
+  if (s.needsProjectMove) return NEEDS_PROJECT_MOVE_MESSAGE;
   return `ks-flow on this device is behind on the data format (schema ${s.schemaVersion} < ${s.storeSchemaVersion}): store writes are off until it updates (ks-flow update)`;
 }
 
@@ -397,22 +451,35 @@ export function storeWriteBlock(dataDir: string): string | null {
 /**
  * The status a daemon starts with, before it has read meta/settings: the last
  * file's read-only flag is kept only while the code is the same (still behind);
- * new code starts writable and finds out on its first read.
+ * new code starts writable and finds out on its first read. The daemon itself
+ * writes no project rows before that first read in any case (daemon.ts
+ * settingsRead, lib/projects.ts mayWriteProjectRows), and its outbox flushes
+ * nothing until it knows the store's format.
  */
-export function startupStatus(prev: VersionStatus | null, base: Omit<VersionStatus, 'storeVersion' | 'storeSchemaVersion' | 'versionBehind' | 'schemaBehind' | 'readOnly' | 'updatedAt'>, now: string): VersionStatus {
+export function startupStatus(prev: VersionStatus | null, base: Omit<VersionStatus, 'storeVersion' | 'storeSchemaVersion' | 'versionBehind' | 'schemaBehind' | 'needsProjectMove' | 'readOnly' | 'readOnlyWhy' | 'updatedAt'>, now: string): VersionStatus {
   const same = !!prev && prev.version === base.version && prev.schemaVersion === base.schemaVersion;
   const keep = same && prev ? prev : null;
   const st = keep ? standing({ version: keep.storeVersion, schemaVersion: keep.storeSchemaVersion }, base) : null;
+  // Not recomputed: a status that never read the store records schema 0, which is not "needs the move".
+  const needsMove = keep?.needsProjectMove ?? false;
+  const schemaBehind = st?.schemaBehind ?? false;
   return {
     ...base,
     storeVersion: keep?.storeVersion ?? null,
     storeSchemaVersion: keep?.storeSchemaVersion ?? 0,
     versionBehind: st?.versionBehind ?? false,
-    schemaBehind: st?.schemaBehind ?? false,
-    readOnly: st?.schemaBehind ?? false,
+    schemaBehind,
+    needsProjectMove: needsMove,
+    readOnly: schemaBehind || needsMove,
+    readOnlyWhy: readOnlyWhyOf(schemaBehind, needsMove),
     notified: keep?.notified ?? null,
     updatedAt: now,
   };
+}
+
+/** Why writes are off: the data format ahead of this code first, else the move still to do. */
+export function readOnlyWhyOf(schemaBehind: boolean, needsProjectMove: boolean): ReadOnlyWhy | null {
+  return schemaBehind ? 'schema-behind' : needsProjectMove ? NEEDS_PROJECT_MOVE : null;
 }
 
 /** What an update now would aim at: the store's version when behind it, else the
@@ -426,10 +493,13 @@ export function updateTarget(s: Pick<VersionStatus, 'versionBehind' | 'schemaBeh
 /** One line on this device's state, or null when it is up to date (macOS notice, SessionStart, doctor). */
 export function behindMessage(
   s: Pick<VersionStatus, 'deviceName' | 'version' | 'storeVersion' | 'schemaVersion' | 'storeSchemaVersion' | 'versionBehind' | 'schemaBehind' | 'dev' | 'devReason' | 'update'> & {
+    needsProjectMove?: boolean;
     release?: ReleaseStatus | null;
   },
   willUpdate: boolean,
 ): string | null {
+  // An update does not help (this code is new enough): only the move does.
+  if (s.needsProjectMove && !s.schemaBehind && !s.versionBehind) return NEEDS_PROJECT_MOVE_MESSAGE;
   const failed = s.update && (s.update.state === 'failed' || s.update.state === 'refused') ? (s.update.reason ?? 'see update.log') : null;
   // Another update holds ks-setup's lock: this device is being updated.
   const updating = willUpdate || (!s.dev && s.update?.state === 'busy');
@@ -481,7 +551,13 @@ export function decideVersion(input: {
   // No meta/settings yet (before the backfill, or not read): keep what is known.
   const st = input.settings
     ? standing(input.settings, code)
-    : { storeVersion: prev.storeVersion, storeSchemaVersion: prev.storeSchemaVersion, versionBehind: prev.versionBehind, schemaBehind: prev.schemaBehind };
+    : {
+        storeVersion: prev.storeVersion,
+        storeSchemaVersion: prev.storeSchemaVersion,
+        versionBehind: prev.versionBehind,
+        schemaBehind: prev.schemaBehind,
+        needsProjectMove: prev.needsProjectMove ?? false,
+      };
   // Behind the store, or a new release the check found.
   const behind = st.versionBehind || st.schemaBehind || (release?.state === 'available' && newInRelease(release).length > 0);
   // A dev build never updates itself; nor does a folder that is neither a clone nor an install.
@@ -497,7 +573,8 @@ export function decideVersion(input: {
     devReason: code.devReason,
     mode,
     ...st,
-    readOnly: st.schemaBehind,
+    readOnly: st.schemaBehind || st.needsProjectMove,
+    readOnlyWhy: readOnlyWhyOf(st.schemaBehind, st.needsProjectMove),
     update,
     release,
     updatedAt: new Date(now).toISOString(),

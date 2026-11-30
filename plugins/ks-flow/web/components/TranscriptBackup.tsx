@@ -4,6 +4,8 @@ import { createPortal } from 'react-dom';
 import { useBackupStatus, type UnitBackupStatus } from '@/lib/backupStatus';
 import { SeeLogs, useStreams } from '@/components/StreamPanel';
 import { backupKey, backupRunAliases, restoreKey } from '@/lib/backupStreams';
+import { uidOf } from '@/lib/projects';
+import type { WorkUnitDoc } from '@/lib/types';
 
 function absTime(iso: string | null): string {
   return iso ? new Date(iso).toLocaleString() : 'no activity recorded';
@@ -30,13 +32,23 @@ function absTime(iso: string | null): string {
  * Done unit whose worktree is gone (shown behind "show removed"):
  * the sweep only backs up live worktrees, so it would have nothing to send.
  */
-export function TranscriptBackup({ unitId, restoreOnly = false }: { unitId: string; restoreOnly?: boolean }) {
-  const { status, refresh } = useBackupStatus(unitId);
+export function TranscriptBackup({
+  unit,
+  restoreOnly = false,
+}: {
+  /** The card: its uid keys the streams, its project and unit (identifier) name what the backup CLI works on. */
+  unit: Pick<WorkUnitDoc, 'unitId' | 'identifier' | 'projectId' | 'uid'>;
+  restoreOnly?: boolean;
+}) {
+  const unitId = unit.identifier || unit.unitId;
+  const uid = uidOf(unit);
+  const projectId = unit.projectId;
+  const { status, refresh } = useBackupStatus({ projectId, identifier: unitId });
   const { run, anyRunning } = useStreams();
   // A backup anywhere (this card's or the whole project's) holds the bucket; a
   // restore only this card's transcripts.
   const isBackingUp = anyRunning('backup:');
-  const isRestoring = anyRunning(restoreKey(unitId));
+  const isRestoring = anyRunning(restoreKey(uid));
 
   // Output goes to the shared bottom-right log panel — the same one Remove uses
   // — because a backup is not instant: a long transcript spends real time in
@@ -44,10 +56,10 @@ export function TranscriptBackup({ unitId, restoreOnly = false }: { unitId: stri
   // did: a no-op click looked identical to a failure).
   const backup = (e: React.MouseEvent): void => {
     e.stopPropagation();
-    void run(backupKey(unitId), {
+    void run(backupKey(uid), {
       title: `Backing up ${unitId}`,
       url: '/api/transcript-backup',
-      body: { unit: unitId },
+      body: { unit: unitId, projectId },
       successNote: '✓ backup complete',
       onSuccess: refresh,
       aliasesFrom: backupRunAliases,
@@ -63,10 +75,10 @@ export function TranscriptBackup({ unitId, restoreOnly = false }: { unitId: stri
   };
   const restore = (choice: RestoreChoice): void => {
     setConfirming(false);
-    void run(restoreKey(unitId), {
+    void run(restoreKey(uid), {
       title: `Restoring ${unitId}`,
       url: '/api/transcript-restore',
-      body: { unit: unitId, workflow: choice.workflow },
+      body: { unit: unitId, projectId, workflow: choice.workflow },
       successNote: '✓ restore complete',
       onSuccess: refresh,
     });
@@ -108,7 +120,7 @@ export function TranscriptBackup({ unitId, restoreOnly = false }: { unitId: stri
           >
             ☁ backup{pending > 0 ? ` ${pending}` : ''}
           </button>
-          <SeeLogs streamKey={backupKey(unitId)} />
+          <SeeLogs streamKey={backupKey(uid)} />
         </>
       )}
       {/* Restore appears on its own the moment the bucket holds sessions this
@@ -135,7 +147,7 @@ export function TranscriptBackup({ unitId, restoreOnly = false }: { unitId: stri
         </button>
       )}
       {/* Outside the condition: a finished restore removes its own button, not its log. */}
-      <SeeLogs streamKey={restoreKey(unitId)} />
+      <SeeLogs streamKey={restoreKey(uid)} />
       {confirming && status && (
         <RestoreDialog unitId={unitId} status={status} onCancel={() => setConfirming(false)} onConfirm={restore} />
       )}

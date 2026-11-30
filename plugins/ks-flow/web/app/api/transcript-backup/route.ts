@@ -1,8 +1,10 @@
 // /api/transcript-backup — transcript backup status, and manual backup runs.
 //
-// GET  → { ok, lastSweepAt, units: [{ identifier, localSessions, cloudSessions,
-//          missingLocally, lastArchivedAt, transcriptDir }] }
-// POST { unit?: string } → run the sweep now (omit `unit` for the whole project),
+// GET  → { ok, lastSweepAt, units: [{ identifier, projectId?, localSessions, cloudSessions,
+//          missingLocally, lastArchivedAt, transcriptDir }] }   (?unit=<identifier>&project=<id> narrows)
+// POST { unit?: string, projectId?: string } → run the sweep now (`unit` = the
+//        identifier; omit it for the whole project), with `--project <id>` and the
+//        project's root on this Mac as the cwd,
 //        streaming the CLI's output as NDJSON so the board's log panel can show
 //        progress live. A backup can take minutes on a long transcript, and a
 //        button that just sits there looks broken.
@@ -18,13 +20,15 @@
 // daemon's end-of-day sweep runs) so there is one implementation of the upload
 // rules, not two.
 import { execFile } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { NextResponse } from 'next/server';
 import { streamProcess } from '@/lib/streamproc';
 import { readOnlyResponse } from '@/lib/readonly';
 import { readBackupStatusFile } from '@/lib/daemonFiles';
+import { isProjectId } from '@/lib/projects';
+import { projectRoot } from '@/lib/trackedFile';
+import { defaultDataDir } from '@/lib/tryMode';
 
 export const dynamic = 'force-dynamic';
 
@@ -32,16 +36,8 @@ function dataDir(): string {
   return (
     process.env.KS_FLOW_DATA ||
     process.env.CLAUDE_PLUGIN_DATA ||
-    join(homedir(), '.claude', 'plugins', 'data', 'ks-flow-karmasuite')
+    defaultDataDir()
   );
-}
-
-function readJson<T>(file: string, fallback: T): T {
-  try {
-    return JSON.parse(readFileSync(file, 'utf8')) as T;
-  } catch {
-    return fallback;
-  }
 }
 
 /**
@@ -57,6 +53,8 @@ function readJson<T>(file: string, fallback: T): T {
  */
 interface UnitStatus {
   identifier: string;
+  /** The project the unit belongs to (absent from a status file written before projects). */
+  projectId?: string;
   transcriptDir: string;
   worktreePath: string;
   worktreeExists: boolean;
@@ -119,9 +117,12 @@ async function readStatus(): Promise<StatusPayload> {
 }
 
 export async function GET(req: Request): Promise<NextResponse> {
-  const wanted = new URL(req.url).searchParams.get('unit');
+  const q = new URL(req.url).searchParams;
+  const wanted = q.get('unit');
+  const project = q.get('project');
   const status = await readStatus();
-  const units = wanted ? status.units.filter((u) => u.identifier === wanted) : status.units;
+  let units = wanted ? status.units.filter((u) => u.identifier === wanted) : status.units;
+  if (project) units = units.filter((u) => !u.projectId || u.projectId === project);
   return NextResponse.json({ ...status, units });
 }
 
@@ -130,9 +131,11 @@ export async function POST(req: Request): Promise<NextResponse> {
   const readOnly = readOnlyResponse();
   if (readOnly) return readOnly;
   let unit: string | undefined;
+  let projectId: string | undefined;
   try {
-    const body = (await req.json()) as { unit?: string };
+    const body = (await req.json()) as { unit?: string; projectId?: string };
     unit = typeof body?.unit === 'string' && body.unit ? body.unit : undefined;
+    projectId = isProjectId(body?.projectId) ? body.projectId : undefined;
   } catch {
     // no body → the whole project
   }
@@ -148,17 +151,17 @@ export async function POST(req: Request): Promise<NextResponse> {
   // No --since-hours: a manual backup should bring the target fully up to date,
   // not just whatever moved in the last day.
   const args = [script];
+  if (projectId) args.push('--project', projectId);
   if (unit) args.push('--unit', unit);
 
   cache = null; // a backup changes status; don't serve a stale card for 30s
-  const { projectPath } = readJson(join(dataDir(), 'project.conf'), { projectPath: '' });
   return streamProcess({
     command: process.execPath,
     args,
-    cwd: projectPath && existsSync(projectPath) ? projectPath : undefined,
+    cwd: projectRoot(dataDir(), projectId),
     timeoutMs: 30 * 60_000,
     banner: unit
       ? `[ks-flow] backing up ${unit} — transcript + workflow…\n`
-      : '[ks-flow] backing up every live worktree — transcript + workflow…\n',
+      : `[ks-flow] backing up every live worktree${projectId ? ` of ${projectId}` : ''} — transcript + workflow…\n`,
   });
 }

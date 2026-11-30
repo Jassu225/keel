@@ -1,9 +1,12 @@
 // lib/db/docdb.ts — the in-memory DocDb: the fake store the device tests run
 // against (lib/db/devicestore.ts, lib/device-backfill.ts, lib/ownership.ts,
 // the card-owner / card-move commands). Same semantics as the Firestore one
-// (providers/firestore.ts firestoreDocDb): `set` replaces, `merge` merges one
-// level deep, `create` fails on an existing doc, docs are copied in and out.
+// (providers/firestore.ts firestoreDocDb): `set` replaces, `merge` merges deep
+// like Firestore's `set(…, {merge: true})` with its `replace` fields written
+// whole (lib/db/merge.ts), `transact` merges deep too, `create` fails on an
+// existing doc, docs are copied in and out.
 // `memory.ts` is the daemon's dry-run writer, not this.
+import { applyMerge } from './merge.js';
 import type { StoreOp } from './outbox.js';
 import type { DocDb, Unsubscribe, WatchQuery } from './types.js';
 
@@ -53,7 +56,7 @@ export class MemoryDocDb implements DocDb {
     this.batches.push(ops.map((o) => structuredClone(o)));
     for (const o of ops) {
       if (o.op === 'delete') this.docs.delete(o.path);
-      else if (o.op === 'merge') this.docs.set(o.path, { ...(this.docs.get(o.path) ?? {}), ...structuredClone(o.data ?? {}) });
+      else if (o.op === 'merge') this.docs.set(o.path, applyMerge(this.docs.get(o.path), { data: o.data, replace: o.replace }));
       else this.docs.set(o.path, structuredClone(o.data ?? {}));
       this.notify(o.path);
     }
@@ -63,7 +66,7 @@ export class MemoryDocDb implements DocDb {
     const cur = this.docs.has(path) ? structuredClone(this.docs.get(path)!) : null;
     const patch = fn(cur);
     if (!patch) return null;
-    const next = { ...(cur ?? {}), ...structuredClone(patch) };
+    const next = applyMerge(cur, { data: patch });
     this.docs.set(path, next);
     this.notify(path);
     return structuredClone(next);

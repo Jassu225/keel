@@ -9,61 +9,56 @@
 #   ks-flow status            print daemon, store (PocketBase or Firestore + offline outbox) and board status
 #   ks-flow store-switch --go --project <gcp id> --credentials <key.json>
 #                             move this Mac from PocketBase onto the shared Firestore database: copy, switch, restart (asks first; needs a terminal)
+#   ks-flow migrate-projects [--project <id|name>] [--go [--take-over <device id>]]
+#                             the one-time move of the store and bucket into the per-project format (report; --go asks once, then moves; needs a terminal;
+#                             --take-over finishes a move another Mac claimed and left, once it has not been seen for 10 min)
 #   ks-flow daemon            run the ingester in the foreground (debug)
-#   ks-flow set-project PATH  re-point the tracked project (rewrites project.conf)
-#   ks-flow archive PATH      archive one worktree's transcript+workflow to GCS
-#   ks-flow backfill-archive  archive all completed (worktree-removed) workflows
-#   ks-flow backup-enabled    exit 0 if cloud (GCS) backup is on in board settings, else 1
-#   ks-flow session [UNIT]    the Claude process (pid, tmux pane) live in a unit's worktree; --json
+#   ks-flow set-project PATH  retired: projects are added with `ks-project add` (in the project's folder)
+#   ks-flow archive PATH      archive one worktree's transcript+workflow to GCS (its project's folder; --project <id|name> names it)
+#   ks-flow backup [--project <id|name>] [--unit U]   back up transcripts (per project; the cwd's project, else the only one)
+#   ks-flow restore --unit U [--project <id|name>]    restore a unit's transcripts from the cloud
+#   ks-flow backfill-archive  archive all completed (worktree-removed) workflows (--project <id|name>)
+#   ks-flow backup-enabled    exit 0 if cloud (GCS) backup is on in board settings, else 1 (--project <id|name>: and on for that project)
+#   ks-flow session [UNIT]    the Claude process (pid, tmux pane) live in a unit's worktree; --project <id|name>, --json
 #   ks-flow device-id         this device's id on the shared board; --json
 #   ks-flow devices           every device on the shared board: label, name, id, last seen, master (the daemon's cache; --live: the store); --json
 #   ks-flow peers             every running Claude session on every device: ticket, title, state, address (bridge:<id>), pane; --md, --json
-#   ks-flow device-run <device> <command> [<arg>] [--from <who>] [--wait [s]]
+#   ks-flow device-run <device> <command> [<arg>] [--project <id|name>] [--from <who>] [--wait [s]]
 #                             the message board: a device's daemon runs one command (ping, start-ticket, new-session, restart-session, backup)
 #   ks-flow commands          the newest commands on the message board, with their outcome
 #   ks-flow inbox-check       this Mac's Plannotator Inbox: running, on the tailnet, linked; fixes leftover Tailscale mappings and restarts it (--dry-run: only look)
-#   ks-flow card-owner UNIT   which device a card is on; --json
-#   ks-flow card-move UNIT    move a card to this device (only once its owner no longer works it)
+#   ks-flow card-owner UNIT   which device a card is on; --project <id|name> (else the cwd's project), --json
+#   ks-flow card-move UNIT    move a card to this device (only once its owner no longer works it); --project <id|name>
+#   ks-flow projects find --remote <r> [--remote <r>…] [--json]
+#                             the store's project row sharing a git remote ({} when none)
 #   ks-flow briefing CMD      the master's Briefing CLI: context, find, add, evidence, run, daily
 #   ks-flow update            update ks-flow to the newest release, rebuild, restart daemon + board (--dry-run; --no-fetch: rebuild + restart only)
 set -euo pipefail
 
 PLUGIN_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-# Derive the data dir the SAME way as hooks/daemon/board (src/lib/datadir.mjs):
-# from the project's git-common-dir, so it's independent of the load method.
-# Resolution order:
-#   1. KS_FLOW_DATA / project_path env  → explicit
-#   2. cwd is inside a configured project (its derived dir has project.conf)
-#   3. exactly ONE configured project exists anywhere → use it (run-from-anywhere)
-#   4. else cwd-derived (best effort); warn if it's ambiguous (multiple configured)
-DATA_ROOT="$HOME/.claude/plugins/data/ks-flow"
-
-# Collect every data dir that already has a project.conf.
-CONFIGURED=()
-if [ -d "$DATA_ROOT" ]; then
-  for d in "$DATA_ROOT"/*/; do
-    [ -f "${d}project.conf" ] && CONFIGURED+=("${d%/}")
-  done
-fi
-
-if [ -n "${KS_FLOW_DATA:-}" ]; then
-  DATA_DIR="$KS_FLOW_DATA"
-elif [ -n "${CLAUDE_PLUGIN_OPTION_project_path:-}" ]; then
-  DATA_DIR="$(node "$PLUGIN_ROOT/src/lib/datadir.mjs" --project "${CLAUDE_PLUGIN_OPTION_project_path/#\~/$HOME}")"
-else
-  CWD_DIR="$(node "$PLUGIN_ROOT/src/lib/datadir.mjs" --cwd "$PWD")"
-  if [ -f "$CWD_DIR/project.conf" ]; then
-    DATA_DIR="$CWD_DIR"                      # cwd is inside a configured project
-  elif [ "${#CONFIGURED[@]}" -eq 1 ]; then
-    DATA_DIR="${CONFIGURED[0]}"              # exactly one configured → use it anywhere
-  elif [ "${#CONFIGURED[@]}" -gt 1 ]; then
-    DATA_DIR="$CWD_DIR"
-    echo "ks-flow: multiple configured projects under $DATA_ROOT — using cwd's. Set CLAUDE_PLUGIN_OPTION_project_path or cd into the repo to pick one." >&2
-  else
-    DATA_DIR="$CWD_DIR"                      # none configured yet (fresh setup)
+# The data dir, the SAME as hooks/daemon/board (src/lib/datadir.mjs): one per
+# Mac (docs/ks-flow-multi-project-spec.md D5). KS_FLOW_DATA overrides, else
+# ~/.claude/plugins/data/ks-flow/mac, whatever the current folder. Which
+# project a command about a unit means comes from the cwd through the
+# daemon's <dataDir>/tracked.json, or --project (D6).
+#
+# TRY MODE (KS_TRY=1, set only by bin/ks-flow-try): a separate test setup. Its
+# own data folder (.../ks-flow/try), launchd job (com.ksflow.ingester.try),
+# board port (4318) and PocketBase port (8091); every command below addresses
+# those and nothing of the normal setup (not its job, folder, board or PocketBase).
+TRY=0
+[ "${KS_TRY:-}" = 1 ] && TRY=1
+if [ "$TRY" = 1 ]; then
+  DATA_DIR="${KS_FLOW_DATA:-$HOME/.claude/plugins/data/ks-flow/try}"
+  if [ "${DATA_DIR%/}" = "$HOME/.claude/plugins/data/ks-flow/mac" ]; then
+    echo "ks-flow: try mode (KS_TRY=1) is pointed at the normal data folder ($DATA_DIR): refusing. Unset KS_FLOW_DATA, or use bin/ks-flow-try." >&2
+    exit 1
   fi
+  # Its own KS config folder (bin/ks-flow-try makes it), never ~/.config/ks.
+  export KS_CONFIG_DIR="${KS_CONFIG_DIR:-$HOME/.config/ks-try}"
+else
+  DATA_DIR="${KS_FLOW_DATA:-$HOME/.claude/plugins/data/ks-flow/mac}"
 fi
-[ -n "$DATA_DIR" ] || DATA_DIR="${CLAUDE_PLUGIN_DATA:-$HOME/.claude/plugins/data/ks-flow-karmasuite}"
 # Hand the resolved dir to every child. Without this, node entrypoints re-derive
 # it from the CWD (src/lib/datadir.mjs), so running `ks-flow backup` from another
 # repo silently read a data dir with no board-settings.json and reported "GCS
@@ -71,11 +66,21 @@ fi
 # configured project" fallback, applied only to this shell script.
 export KS_FLOW_DATA="$DATA_DIR"
 DAEMON_DIR="$DATA_DIR/daemon"
-LABEL="com.ksflow.ingester"
-PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 UID_NUM="$(id -u)"
-BOARD_PORT="${CLAUDE_PLUGIN_OPTION_board_port:-4317}"
-PB_PORT="${CLAUDE_PLUGIN_OPTION_pocketbase_port:-8090}"
+if [ "$TRY" = 1 ]; then
+  LABEL="com.ksflow.ingester.try"
+  # The plugin options are ignored here: Claude may fill them with the normal ports.
+  BOARD_PORT="${KS_TRY_BOARD_PORT:-4318}"
+  PB_PORT="${KS_TRY_PB_PORT:-8091}"
+  # Only this setup's PocketBase (the normal one runs the same command on 8090).
+  PB_MATCH="pocketbase serve --http=127.0.0.1:$PB_PORT"
+else
+  LABEL="com.ksflow.ingester"
+  BOARD_PORT="${CLAUDE_PLUGIN_OPTION_board_port:-4317}"
+  PB_PORT="${CLAUDE_PLUGIN_OPTION_pocketbase_port:-8090}"
+  PB_MATCH="pocketbase serve"
+fi
+PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 
 cmd="${1:-status}"
 case "$cmd" in
@@ -155,26 +160,9 @@ case "$cmd" in
   start)
     # Start (or refresh) the daemon — bootstrap installs/builds on first run,
     # downloads PocketBase, and loads the always-on launchd agent that spawns it —
-    # then the board (no browser tab).
-    #
-    # bootstrap needs project_path; inside a Claude session it's in the env, but
-    # from a plain shell it isn't — fall back to the persisted project.conf so
-    # `ks-flow start` works standalone.
-    if [ -z "${CLAUDE_PLUGIN_OPTION_project_path:-}" ] && [ -f "$DATA_DIR/project.conf" ]; then
-      CLAUDE_PLUGIN_OPTION_project_path="$(jq -r '.projectPath // empty' "$DATA_DIR/project.conf")"
-      export CLAUDE_PLUGIN_OPTION_project_path
-    fi
-    # Last resort: running from inside a git repo configures that repo.
-    if [ -z "${CLAUDE_PLUGIN_OPTION_project_path:-}" ] && git -C "$PWD" rev-parse --git-dir >/dev/null 2>&1; then
-      CLAUDE_PLUGIN_OPTION_project_path="$PWD"
-      export CLAUDE_PLUGIN_OPTION_project_path
-    fi
-    if [ -z "${CLAUDE_PLUGIN_OPTION_project_path:-}" ]; then
-      echo "no project configured — run 'ks-flow set-project <path>' or set it on the board's settings page." >&2
-      exit 1
-    fi
-
-    echo "starting daemon (project: $CLAUDE_PLUGIN_OPTION_project_path)…"
+    # then the board (no browser tab). No project to pick: the daemon follows
+    # every project added on this Mac (ks-project add).
+    echo "starting daemon (data folder: $DATA_DIR)…"
     "$PLUGIN_ROOT/scripts/bootstrap.sh"
     sleep 1
 
@@ -206,11 +194,13 @@ case "$cmd" in
     ;;
 
   status)
-    echo "project.conf:"
-    if [ -f "$DATA_DIR/project.conf" ]; then
-      jq . "$DATA_DIR/project.conf"
+    [ "$TRY" = 1 ] && echo "TRY MODE (KS_TRY=1): job $LABEL, board port $BOARD_PORT, PocketBase port $PB_PORT"
+    echo "data folder: $DATA_DIR"
+    echo "followed projects (tracked.json, written by the daemon):"
+    if [ -f "$DATA_DIR/tracked.json" ] && [ "$(jq 'length' "$DATA_DIR/tracked.json" 2>/dev/null || echo 0)" != 0 ]; then
+      jq -r 'to_entries[] | "  \(.value.name) (\(.value.id)): \(.value.root)\(if .value.backup then "" else ", no backup" end)"' "$DATA_DIR/tracked.json"
     else
-      echo "  (none — set CLAUDE_PLUGIN_OPTION_project_path and start a session, or run: ks-flow set-project <path>)"
+      echo "  (none — run 'ks-project add' in a project's folder; the daemon picks it up within 15 s)"
     fi
 
     echo "daemon (launchd):"
@@ -226,7 +216,7 @@ case "$cmd" in
     else
       echo "  (daemon not built yet)"
     fi
-    if pgrep -f "pocketbase serve" >/dev/null 2>&1; then
+    if pgrep -f "$PB_MATCH" >/dev/null 2>&1; then
       echo "pocketbase (port $PB_PORT):"
       if curl -fsS "http://127.0.0.1:$PB_PORT/api/health" >/dev/null 2>&1; then
         echo "  healthy"
@@ -255,16 +245,40 @@ case "$cmd" in
     # Archive ONE worktree's transcript + workflow to GCS (the same step the
     # board runs before removing a completed worktree). Kept as a familiar verb;
     # there is only ONE uploader now, so it forwards to `backup --worktree`.
-    WT="${2:-}"
-    [ -n "$WT" ] || { echo "usage: ks-flow archive <worktree-path> [identifier]" >&2; exit 1; }
-    exec node "$DAEMON_DIR/dist/transcript-backup.js" --worktree "$2" ${3:+--identifier "$3"} --force
+    # The project is the one that holds the worktree (tracked.json), or --project
+    # <id|name> (anywhere after the path).
+    shift
+    WT=""; ARCH_ID=""; ARCH_PROJECT=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --project) ARCH_PROJECT="${2:-}"; [ $# -ge 2 ] && shift; shift ;;
+        --project=*) ARCH_PROJECT="${1#--project=}"; shift ;;
+        *) if [ -z "$WT" ]; then WT="$1"; elif [ -z "$ARCH_ID" ]; then ARCH_ID="$1"; fi; shift ;;
+      esac
+    done
+    [ -n "$WT" ] || { echo "usage: ks-flow archive <worktree-path> [identifier] [--project <id|name>]" >&2; exit 1; }
+    exec node "$DAEMON_DIR/dist/transcript-backup.js" --worktree "$WT" ${ARCH_ID:+--identifier "$ARCH_ID"} ${ARCH_PROJECT:+--project "$ARCH_PROJECT"} --force
     ;;
 
   backup-enabled)
     # The one switch other tools (remove_worktree, ks-start-ticket) check before
     # backing up to or restoring from the cloud: gcsArchive.enabled in this
-    # project's board-settings.json — the same flag the daemon and board read.
-    jq -e '.gcsArchive.enabled == true' "$DATA_DIR/board-settings.json" >/dev/null 2>&1
+    # Mac's board-settings.json — the same flag the daemon and board read. With
+    # --project <id>, that project must also be followed here with its backup
+    # switch on (tracked.json); a project this Mac does not follow is "off".
+    shift
+    BE_PROJECT=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --project) BE_PROJECT="${2:-}"; [ $# -ge 2 ] && shift; shift ;;
+        --project=*) BE_PROJECT="${1#--project=}"; shift ;;
+        *) shift ;;
+      esac
+    done
+    jq -e '.gcsArchive.enabled == true' "$DATA_DIR/board-settings.json" >/dev/null 2>&1 || exit 1
+    if [ -n "$BE_PROJECT" ]; then
+      jq -e --arg p "$BE_PROJECT" '[to_entries[] | select(.value.id == $p or (.value.name | ascii_downcase) == ($p | ascii_downcase)) | .value.backup != false] | any' "$DATA_DIR/tracked.json" >/dev/null 2>&1 || exit 1
+    fi
     ;;
 
   session)
@@ -290,7 +304,7 @@ case "$cmd" in
     exec node "$DAEMON_DIR/dist/inbox-check.js" "$@"
     ;;
 
-  devices|peers|card-owner|card-move|device-run|commands)
+  devices|peers|card-owner|card-move|device-run|commands|projects)
     # Every device on the board (label, name, id, last seen, master, stale;
     # from the daemon's devices.json cache, --live the store); every running
     # Claude session on every device (peers: the store, else that cache);
@@ -299,7 +313,8 @@ case "$cmd" in
     # no longer works it. ks-start-ticket runs card-owner and card-move.
     # device-run / commands: the message board (src/lib/device-commands.ts):
     # ask a device's daemon to run one command from a fixed list, and list
-    # the commands posted.
+    # the commands posted. projects find: the store's project sharing a remote
+    # (ks-project add joins its id).
     exec node "$DAEMON_DIR/dist/device-cli.js" "$@"
     ;;
 
@@ -367,6 +382,16 @@ case "$cmd" in
     KS_FLOW_BIN="$PLUGIN_ROOT/bin/ks-flow" exec node "$DAEMON_DIR/dist/store-switch.js" "$@"
     ;;
 
+  migrate-projects)
+    # Typed by a person in a terminal on one Mac: moves the existing cards,
+    # sessions, reminders, backup rows and bucket objects into the per-project
+    # format (schemaVersion 2). Without --go it only reports; with it, it asks
+    # once; --take-over <device id> finishes a move a gone Mac left. --count-v1
+    # --json: the rows still without a project, bucket objects left (the doctor).
+    shift
+    exec node "$DAEMON_DIR/dist/migrate-projects.js" "$@"
+    ;;
+
   install-daemon)
     # Back-compat alias for `start`.
     exec "$PLUGIN_ROOT/scripts/bootstrap.sh"
@@ -383,7 +408,7 @@ case "$cmd" in
     fi
     launchctl bootout "gui/$UID_NUM" "$PLIST" 2>/dev/null \
       && echo "daemon stopped" || echo "daemon not running"
-    pkill -f "pocketbase serve" 2>/dev/null && echo "pocketbase stopped" || true
+    pkill -f "$PB_MATCH" 2>/dev/null && echo "pocketbase stopped" || true
     ;;
 
   restart)
@@ -395,13 +420,13 @@ case "$cmd" in
     ;;
 
   set-project)
-    NEW="${2:-}"
-    [ -n "$NEW" ] || { echo "usage: ks-flow set-project <path>" >&2; exit 1; }
-    CLAUDE_PLUGIN_OPTION_project_path="$NEW" exec "$PLUGIN_ROOT/scripts/bootstrap.sh"
+    # Retired: ks-flow follows every project of the ks registry (D1).
+    echo "Projects are added with: ks-project add (in the project's folder)" >&2
+    exit 1
     ;;
 
   *)
-    echo "usage: ks-flow {start|open|close|stop|restart|status|daemon|set-project <path>|archive <worktree>|backup-enabled|session [<unit>] [--json]|device-id [--json]|devices [--json] [--live]|peers [--md|--json]|device-run <device> <command> [<arg>] [--wait]|commands [--json]|inbox-check [--dry-run]|card-owner <unit> [--json]|card-move <unit> [--json]|briefing <command>|backfill-archive [--dry-run] [--force]|backup [--unit <id>] [--dry-run]|restore --unit <id>|migrate-archives [--dry-run]|store-switch --go --project <id> --credentials <key.json>|update [--dry-run] [--no-fetch]}" >&2
+    echo "usage: ks-flow {start|open|close|stop|restart|status|daemon|set-project <path>|archive <worktree>|backup-enabled|session [<unit>] [--json]|device-id [--json]|devices [--json] [--live]|peers [--md|--json]|device-run <device> <command> [<arg>] [--wait]|commands [--json]|inbox-check [--dry-run]|card-owner <unit> [--project <id|name>] [--json]|card-move <unit> [--project <id|name>] [--json]|projects find --remote <r> [--json]|briefing <command>|backfill-archive [--dry-run] [--force]|backup [--unit <id>] [--dry-run]|restore --unit <id>|migrate-archives [--dry-run]|store-switch --go --project <id> --credentials <key.json>|update [--dry-run] [--no-fetch]}" >&2
     exit 1
     ;;
 esac

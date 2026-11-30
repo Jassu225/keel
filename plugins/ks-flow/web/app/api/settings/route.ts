@@ -19,13 +19,13 @@
 // (one device; its daemon pushes the file into its store) only the file is
 // written, as always.
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { NextResponse } from 'next/server';
 import { loadDataEnv } from '@/lib/envfile';
 import { getSettingsDoc, mergeSettingsDoc, serverConfig, SHARED_SETTINGS_BLOCKS } from '@/lib/serverdb';
 import type { SettingsDoc } from '@/lib/types';
 import { readOnlyResponse } from '@/lib/readonly';
+import { defaultDataDir } from '@/lib/tryMode';
 
 export const dynamic = 'force-dynamic';
 
@@ -33,7 +33,7 @@ function dataDir(): string {
   return (
     process.env.KS_FLOW_DATA ||
     process.env.CLAUDE_PLUGIN_DATA ||
-    join(homedir(), '.claude', 'plugins', 'data', 'ks-flow-karmasuite')
+    defaultDataDir()
   );
 }
 const settingsPath = (): string => join(dataDir(), 'board-settings.json');

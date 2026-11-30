@@ -10,8 +10,11 @@
 // it 30 days later.
 //
 // Never a shell command: each command maps to one KS script (or this daemon's
-// own backup CLI) with checked arguments, passed as argv. A folder must be the
-// KarmaSuite checkout or one of its live worktrees. And no free text: anyone
+// own backup CLI) with checked arguments, passed as argv. A folder must be a
+// followed project's checkout or one of its live worktrees. A command about a
+// project (start-ticket, restart-session, backup; new-session optionally) may
+// name it (`args.project`, a registry id): needed only when this Mac follows
+// several (docs/ks-flow-multi-project-spec.md D13). And no free text: anyone
 // who can write the store (the service-account key) must not be able to give a
 // Claude session its first message, so a new session starts with the fixed
 // project-manager prompt ks-start-ticket prints, or with none. Any other
@@ -19,6 +22,7 @@
 import { realpathSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import type { DeviceCommandDoc, DeviceCommandName, DeviceCommandStatus, DeviceStore } from './db/types.js';
+import { isProjectId } from './projects.js';
 
 /** A queued command older than this is not run (its asker has moved on). */
 export const EXPIRE_MS = 15 * 60_000;
@@ -30,7 +34,7 @@ export const OUTPUT_MAX = 8000;
 export const COMMANDS: Record<DeviceCommandName, string> = {
   ping: 'Check that the device answers: its ks-flow version.',
   'start-ticket': 'Start a ticket: prepare its worktree (ks-start-ticket) and open a claude-ks session there in a new window.',
-  'new-session': 'Open a new claude-ks session in a folder (the KarmaSuite checkout or a worktree), in a new window, with no first message.',
+  'new-session': "Open a new claude-ks session in a folder (a followed project's checkout or one of its worktrees), in a new window, with no first message.",
   'restart-session': "Replace a ticket's running session with a fresh one (claude-ks-restart), in the same tmux pane.",
   backup: "Back up the device's sessions now (one ticket's with a unit), as the daily sweep does.",
 };
@@ -43,13 +47,40 @@ const TICKET = /^[A-Za-z]+-\d+$/;
 const LINEAR_URL = /^https:\/\/linear\.app\/[^\s/]+\/issue\/[A-Za-z]+-\d+(?:\/[^\s]*)?$/;
 const UNIT = /^[A-Za-z0-9._-]+$/;
 /** The only arguments a command may carry. */
-const ARGS = new Set(['ticket', 'dir', 'unit']);
+const ARGS = new Set(['ticket', 'dir', 'unit', 'project']);
+/** The commands that may name a project (D13). */
+const TAKES_PROJECT = new Set<DeviceCommandName>(['start-ticket', 'new-session', 'restart-session', 'backup']);
+
+/** One project this device follows, as a command sees it. */
+export interface CommandProject {
+  id: string;
+  name: string;
+  /** Its main checkouts on this Mac (absolute paths; the first is where a ticket starts). */
+  roots: string[];
+  /** Its live worktrees (absolute paths). */
+  worktrees: string[];
+}
 
 export interface CommandContext {
-  /** The KarmaSuite checkout, or null. */
-  projectPath: string | null;
-  /** The checkout's live worktrees (absolute paths). */
-  worktrees: () => string[];
+  /** The projects this device follows now (the daemon's contexts). */
+  projects: () => CommandProject[];
+}
+
+/**
+ * The project a command runs in: `args.project` when given (it must be one this
+ * device follows), else the only one. `{error}` when there is none to choose.
+ */
+export function pickProject(project: unknown, ctx: CommandContext): CommandProject | { error: string } {
+  const all = ctx.projects();
+  if (project != null) {
+    if (!isProjectId(project)) return { error: 'project must be a project id (ks-project list)' };
+    const p = all.find((x) => x.id === project);
+    return p ?? { error: `this device does not follow project ${project}${all.length ? ` (it follows: ${all.map((x) => x.id).join(', ')})` : ''}` };
+  }
+  if (all.length === 1) return all[0];
+  return {
+    error: all.length === 0 ? 'this device follows no project (ks-project add)' : 'this Mac follows several projects: name one with --project',
+  };
 }
 
 function real(p: string): string {
@@ -66,6 +97,12 @@ export function refusal(doc: Pick<DeviceCommandDoc, 'command' | 'args'>, ctx: Co
   const a = doc.args ?? {};
   const extra = Object.keys(a).filter((k) => !ARGS.has(k));
   if (extra.length) return `unknown argument${extra.length > 1 ? 's' : ''} ${extra.join(', ')} (commands carry no free text: a session's first message is never taken from a command)`;
+  if (a.project != null && !TAKES_PROJECT.has(doc.command)) return `${doc.command} takes no project`;
+  if (a.project != null && !isProjectId(a.project)) return 'project must be a project id (ks-project list)';
+  const chosen = (): string | null => {
+    const p = pickProject(a.project, ctx);
+    return 'error' in p ? p.error : null;
+  };
   switch (doc.command) {
     case 'ping':
       return null;
@@ -73,16 +110,23 @@ export function refusal(doc: Pick<DeviceCommandDoc, 'command' | 'args'>, ctx: Co
       if (typeof a.ticket !== 'string' || !(TICKET.test(a.ticket.trim()) || LINEAR_URL.test(a.ticket.trim()))) {
         return 'start-ticket needs a ticket: KAR-123 or its Linear URL';
       }
-      return ctx.projectPath ? null : 'this device has no KarmaSuite checkout (project.conf)';
+      return chosen();
     case 'new-session': {
       if (typeof a.dir !== 'string' || !isAbsolute(a.dir)) return 'new-session needs an absolute folder (dir)';
-      const allowed = new Set([...(ctx.projectPath ? [ctx.projectPath] : []), ...ctx.worktrees()].map(real));
-      return allowed.has(real(a.dir)) ? null : `${a.dir} is not the KarmaSuite checkout or one of its worktrees on this device`;
+      // Any followed project's checkout or worktree; with a project named, that project's only.
+      let projects = ctx.projects();
+      if (a.project != null) {
+        const p = pickProject(a.project, ctx);
+        if ('error' in p) return p.error;
+        projects = [p];
+      }
+      const allowed = new Set(projects.flatMap((p) => [...p.roots, ...p.worktrees]).map(real));
+      return allowed.has(real(a.dir)) ? null : `${a.dir} is not a followed project's checkout or one of its worktrees on this device`;
     }
     case 'restart-session':
-      return typeof a.ticket === 'string' && TICKET.test(a.ticket.trim()) ? null : 'restart-session needs a ticket: KAR-123';
+      return typeof a.ticket === 'string' && TICKET.test(a.ticket.trim()) ? chosen() : 'restart-session needs a ticket: KAR-123';
     case 'backup':
-      return a.unit == null || (typeof a.unit === 'string' && UNIT.test(a.unit)) ? null : 'backup: unit must be a ticket or unit id';
+      return a.unit == null || (typeof a.unit === 'string' && UNIT.test(a.unit)) ? chosen() : 'backup: unit must be a ticket or unit id';
   }
 }
 
@@ -137,6 +181,12 @@ export async function runCommand(
   about: { version: string; device: string },
 ): Promise<Outcome> {
   const a = doc.args ?? {};
+  // refusal() has checked that a project can be chosen for the commands about one.
+  const proj = (): CommandProject => {
+    const p = pickProject(a.project, ctx);
+    if ('error' in p) throw new Error(p.error);
+    return p;
+  };
   const one = async (step: Step, ok: (r: StepResult) => string): Promise<Outcome> => {
     const r = await exec(step);
     return r.code === 0
@@ -148,7 +198,7 @@ export async function runCommand(
       return { status: 'ok', message: `ks-flow ${about.version} on ${about.device} answers`, output: '', exitCode: 0 };
     case 'start-ticket': {
       const ticket = a.ticket!.trim();
-      const prep = await exec({ kind: 'ks', name: 'ks-start-ticket', args: [ticket, '--no-launch'], cwd: ctx.projectPath! });
+      const prep = await exec({ kind: 'ks', name: 'ks-start-ticket', args: [ticket, '--no-launch'], cwd: proj().roots[0] });
       const worktree = printed(prep.output, 'KS_WORKTREE');
       const prompt = printed(prep.output, 'KS_PROMPT');
       if (!worktree || !prompt) {
@@ -168,9 +218,15 @@ export async function runCommand(
     case 'new-session':
       return one({ kind: 'ks', name: 'claude-ks-start', args: [a.dir!] }, () => `a new session in ${a.dir}, in a new window`);
     case 'restart-session':
-      return one({ kind: 'ks', name: 'claude-ks-restart', args: [a.ticket!.trim().toUpperCase()] }, (r) => lastLine(r.output) || `${a.ticket} restarted`);
-    case 'backup':
-      return one({ kind: 'backup', name: 'transcript-backup', args: a.unit ? ['--unit', a.unit] : [] }, (r) => lastLine(r.output) || 'backed up');
+      return one({ kind: 'ks', name: 'claude-ks-restart', args: [a.ticket!.trim().toUpperCase()], cwd: proj().roots[0] }, (r) => lastLine(r.output) || `${a.ticket} restarted`);
+    case 'backup': {
+      // The backup CLI takes the project from its folder (and --project, from P3 on).
+      const p = proj();
+      return one(
+        { kind: 'backup', name: 'transcript-backup', args: [...(a.unit ? ['--unit', a.unit] : []), '--project', p.id], cwd: p.roots[0] },
+        (r) => lastLine(r.output) || 'backed up',
+      );
+    }
   }
 }
 

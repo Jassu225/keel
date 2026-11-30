@@ -151,3 +151,17 @@ test('backfill without meta/project still records the device', async () => {
   assert.equal(res.project, 'none');
   assert.deepEqual(await docDeviceStore(db).getDevice('dev-a'), { deviceId: 'dev-a', defaultName: 'Laptop A', platform: 'darwin' });
 });
+
+test('backfill: meta/settings starts on data format 1 with project rows, 2 on an empty store (spec section 3)', async () => {
+  const withRows = seeded();
+  await backfillDevices(withRows, opts());
+  assert.equal((await docDeviceStore(withRows).getSettings())!.schemaVersion, 1, 'old cards still need the project move');
+
+  const onlyPersonal = new MemoryDocDb({ 'reminders/n1': { uid: 'n1', kind: 'note' }, 'masterEvents/e1': { uid: 'e1', at: 'x' } });
+  await backfillDevices(onlyPersonal, opts());
+  assert.equal((await docDeviceStore(onlyPersonal).getSettings())!.schemaVersion, 2, 'notes and master events are not project rows');
+
+  const empty = new MemoryDocDb();
+  await backfillDevices(empty, opts());
+  assert.equal((await docDeviceStore(empty).getSettings())!.schemaVersion, 2);
+});

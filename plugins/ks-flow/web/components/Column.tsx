@@ -1,4 +1,5 @@
 import type { InboxAddress, ReminderDoc, SessionDoc, WorkUnitDoc } from '@/lib/types';
+import { uidOf } from '@/lib/projects';
 import { WorkUnitCard } from './SessionCard';
 
 export function Column({
@@ -42,7 +43,7 @@ export function Column({
           .sort((a, b) => (a.worktreeDir ? 0 : 1) - (b.worktreeDir ? 0 : 1))
           .map((u) => (
             <WorkUnitCard
-              key={u.unitId}
+              key={uidOf(u)}
               unit={u}
               sessions={sessions}
               reminders={reminders}

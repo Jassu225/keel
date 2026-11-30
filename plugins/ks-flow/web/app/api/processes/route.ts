@@ -19,6 +19,8 @@ import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { NextResponse } from 'next/server';
 import { readVersionStatus } from '@/lib/readonly';
+import { boardDataDir } from '@/lib/boardConfig';
+import { belongsHere, tryBoardPort } from '@/lib/tryMode';
 
 export const dynamic = 'force-dynamic';
 
@@ -141,7 +143,9 @@ function classify(command: string, port: number | null, boardPort: number): stri
 // Scan `ps`/`lsof` and return the classified ks-flow processes. Throws if `ps`
 // itself fails so callers can distinguish "no matches" from "couldn't scan".
 function collectProcesses(): ProcInfo[] {
-  const boardPort = Number(process.env.PORT) || 4317;
+  // Try mode (KS_TRY=1): its own board port, and only its own processes (the live daemon is not listed, so it can't be killed from here).
+  const boardPort = tryBoardPort() ?? (Number(process.env.PORT) || 4317);
+  const here = boardDataDir();
   const ports = listeningPorts();
 
   const out = execFileSync('/bin/ps', ['-ax', '-o', 'pid=,lstart=,command='], {
@@ -164,6 +168,7 @@ function collectProcesses(): ProcInfo[] {
     const port = ports.get(pid) ?? null;
     const name = classify(command, port, boardPort);
     if (!name) continue;
+    if (name !== 'board (web)' && !belongsHere(command, here)) continue;
     let startedAt: string | null = null;
     try {
       const d = new Date(startedAtRaw);

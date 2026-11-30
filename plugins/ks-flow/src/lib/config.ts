@@ -1,10 +1,10 @@
-// lib/config.ts — resolves plugin configuration from the environment and
-// the persisted project.conf. userConfig values are exported to plugin
+// lib/config.ts — resolves plugin configuration from the environment (the
+// projects come from the ks registry: lib/projects.ts). userConfig values are exported to plugin
 // subprocesses as CLAUDE_PLUGIN_OPTION_<KEY> (see plugins-reference).
-import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { resolveDataDir } from './datadir.mjs';
 import { loadDataEnv } from './envfile.js';
+import { tryBoardPort, tryPocketbasePort } from './trymode.js';
 
 function opt(key: string): string | undefined {
   const v = process.env[`CLAUDE_PLUGIN_OPTION_${key}`];
@@ -19,36 +19,12 @@ function num(key: string, dflt: number): number {
 
 /**
  * The plugin data dir, resolved by the shared single-source-of-truth module
- * (src/lib/datadir.mjs): $KS_FLOW_DATA → derived → $CLAUDE_PLUGIN_DATA → legacy.
- * The daemon is launched by the launchd plist with CLAUDE_PLUGIN_DATA already
- * set to the derived dir, so no cwd is needed here.
+ * (src/lib/datadir.mjs): $KS_FLOW_DATA, else (KS_TRY=1, try mode) the try
+ * folder ~/.claude/plugins/data/ks-flow/try, else the per-Mac folder
+ * ~/.claude/plugins/data/ks-flow/mac.
  */
 export function dataDir(): string {
   return resolveDataDir();
-}
-
-export interface ProjectConf {
-  projectPath: string;
-  commonDir: string;
-  projectId: string;
-  worktreePaths: string[];
-}
-
-/** project.conf is written by bootstrap.sh / `ks-flow set-project`. */
-export function readProjectConf(): ProjectConf | null {
-  try {
-    const raw = readFileSync(join(dataDir(), 'project.conf'), 'utf8');
-    const conf = JSON.parse(raw) as Partial<ProjectConf>;
-    if (!conf.projectPath || !conf.commonDir || !conf.projectId) return null;
-    return {
-      projectPath: conf.projectPath,
-      commonDir: conf.commonDir,
-      projectId: conf.projectId,
-      worktreePaths: conf.worktreePaths ?? [],
-    };
-  } catch {
-    return null;
-  }
 }
 
 export interface Config {
@@ -101,7 +77,8 @@ export function loadConfig(): Config {
   // gcp_project_id (userConfig) with a raw-env fallback for manual runs
   const gcpProjectId = opt('gcp_project_id') ?? process.env.FIREBASE_PROJECT_ID;
   // Only the plugin option names the port the daemon starts PocketBase on (bootstrap puts it in the plist from the option alone); a raw POCKETBASE_PORT is not read, here or in the board.
-  const pocketbasePort = num('pocketbase_port', 8090);
+  // Try mode (KS_TRY=1) ignores the port options (Claude may fill them with the live ones): 8091 / 4318.
+  const pocketbasePort = tryPocketbasePort() ?? num('pocketbase_port', 8090);
   return {
     projectPath: opt('project_path'),
     workflowUser: opt('workflow_user'),
@@ -114,9 +91,10 @@ export function loadConfig(): Config {
     pocketbasePort,
     // An empty POCKETBASE_URL (a bare line in .env) is no URL: the server the daemon starts on pocketbasePort is the one to reach.
     // The board reads both the same way (web/lib/pbEndpoint.ts).
-    pocketbaseUrl: process.env.POCKETBASE_URL || `http://127.0.0.1:${pocketbasePort}`,
+    // Try mode never reads POCKETBASE_URL: its PocketBase is the one it starts itself.
+    pocketbaseUrl: (!tryPocketbasePort() && process.env.POCKETBASE_URL) || `http://127.0.0.1:${pocketbasePort}`,
     idleMinutes: num('idle_minutes', 30),
     notifyThrottleSec: num('notify_throttle_sec', 20),
-    boardPort: num('board_port', 4317),
+    boardPort: tryBoardPort() ?? num('board_port', 4317),
   };
 }

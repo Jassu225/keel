@@ -71,7 +71,7 @@ How:
 
 ## Peers
 
-Sessions started with `claude-ks` are named `<device label>:<unit>` (`B:ABC-123`) once two or more Macs share the ks-flow board; with one Mac, just the unit (`ABC-123`). The `ks-master` session has no prefix.
+Sessions started with `claude-ks` are named `<device label>:<unit>` (`B:ABC-123`) once two or more Macs share the ks-flow board; with one Mac, just the unit (`ABC-123`). A Mac that follows two or more projects puts the project's name before the unit (`B:acme/ABC-123`). The `ks-master` session has no prefix.
 
 To list peers (the running Claude sessions, on every Mac), run `ks-flow peers --md` (its own Bash command, nothing chained) and show its table as it is. Don't build the table from ListAgents. It covers every session ks-flow sees on every device sharing the board:
 - **Device** (`A · MacBook Pro (this Mac)`), **Peer** (its name; `(you)` marks this session), **Ticket** and the card's **Title**.
@@ -79,7 +79,7 @@ To list peers (the running Claude sessions, on every Mac), run `ks-flow peers --
 - **Address**: what to message, `bridge:session_…` (Remote Control's id). On this Mac the name works too. `— (no Remote Control)` means the session can't be reached from here.
 - **Pane** (tmux) and **Started**.
 
-To get something done on another Mac (start a ticket or a session there, restart a ticket's session, back up), don't ask a peer to do it: post it on the message board with `ks-flow device-run <device> <command> [<arg>] --from <your peer name> --wait` (its own Bash command). That Mac's daemon runs it.
+To get something done on another Mac (start a ticket or a session there, restart a ticket's session, back up), don't ask a peer to do it: post it on the message board with `ks-flow device-run <device> <command> [<arg>] [--project <id or name>] --from <your peer name> --wait` (its own Bash command). That Mac's daemon runs it; `--project` is needed only when that Mac follows more than one project.
 - **Devices:** `<device>` is a label from `ks-flow devices`, or `self`.
 - **Commands:** `start-ticket ABC-123`, `new-session <folder on that Mac>`, `restart-session ABC-123`, `backup [ABC-123]`, `ping`.
 - **Ask your user first** for anything but `ping` and `backup`.

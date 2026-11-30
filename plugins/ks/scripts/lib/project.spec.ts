@@ -5,7 +5,7 @@
 // Every case uses real git in a throwaway folder.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -17,13 +17,16 @@ import {
   normalizeRemote,
   planAdd,
   planImportLegacy,
+  planReid,
   planRemove,
+  planSet,
   readRegistry,
   remotesOf,
   resolveProject,
   tildePath,
   writeRegistry,
 } from './project.js'
+import { findLog, listLogs, moveProjectLogs, projectLogFile, renameSessionCache } from './time-log-files.js'
 
 function git(cwd: string, ...args: string[]) {
   return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
@@ -363,4 +366,177 @@ test('mainRoot: a repository whose git dir is kept elsewhere is its own folder, 
   const bare = join(f.home, 'bare.git')
   git(f.home, 'init', '-q', '--bare', bare)
   assert.equal(mainRoot(bare), null)
+})
+
+// ── reid and set (docs/ks-flow-multi-project-spec.md D2) ────────────────────
+
+test('reid: the entry takes the new id, key and id field, in its place in the list', () => {
+  const f = fixture()
+  const a = f.add(f.repo('a', { origin: 'git@github.com:acme/a.git' })).project
+  const b = f.add(f.repo('b', { origin: 'git@github.com:acme/b.git' })).project
+  const c = f.add(f.repo('c')).project
+  const r = planReid(b.id, 'shared-id', f.opts)
+  assert.equal(r.outcome, 'renamed')
+  assert.equal(r.project.id, 'shared-id')
+  assert.deepEqual(Object.keys(r.registry.projects), [a.id, 'shared-id', c.id])
+  assert.equal(r.registry.projects['shared-id'].name, b.name)
+  assert.deepEqual(r.registry.projects['shared-id'].roots, b.roots)
+  assert.equal(readRegistry(f.file).projects[b.id].id, b.id, 'planReid alone writes nothing')
+  writeRegistry(r.registry, f.file)
+  assert.equal(resolveProject(join(f.home, 'b'), f.opts)?.project.id, 'shared-id')
+})
+
+test('reid: refused for a malformed new id or an old id that is not there', () => {
+  const f = fixture()
+  const a = f.add(f.repo('a')).project
+  assert.throws(() => planReid(a.id, 'Bad Id', f.opts), /not a project id/)
+  assert.throws(() => planReid(a.id, 'a', f.opts), /not a project id/)
+  assert.throws(() => planReid('nope-123', 'other-id', f.opts), /No project nope-123/)
+  assert.throws(() => planReid('nope-123', '../x', f.opts), /not a project id/)
+})
+
+test('reid: already done (old gone, new there, or the same id) is not an error and changes nothing', () => {
+  const f = fixture()
+  const a = f.add(f.repo('a')).project
+  const done = planReid('gone-id1', a.id, f.opts)
+  assert.equal(done.outcome, 'already')
+  assert.deepEqual(done.registry, readRegistry(f.file))
+  assert.equal(planReid(a.id, a.id, f.opts).outcome, 'already')
+})
+
+test('reid: onto an id this Mac has with the same remotes merges the roots and keeps the earliest addedAt', () => {
+  const f = fixture()
+  const one = f.add(f.repo('one', { origin: 'git@github.com:acme/x.git' }), { now: () => new Date('2026-11-20T10:00:00Z'), id: 'same-id' })
+  const two = f.add(f.repo('home2/two', { origin: 'https://github.com/acme/x' }), { id: 'second-id' })
+  assert.equal(one.project.id, 'same-id')
+  assert.equal(two.project.id, 'second-id')
+  // add by remote joins the first; make the second a separate entry the way two Macs' ids would be
+  const reg = readRegistry(f.file)
+  assert.equal(Object.keys(reg.projects).length, 2)
+  const r = planReid('second-id', 'same-id', f.opts)
+  assert.equal(r.outcome, 'merged')
+  assert.deepEqual(Object.keys(r.registry.projects), ['same-id'])
+  assert.equal(r.registry.projects['same-id'].roots.length, 2)
+  assert.equal(r.registry.projects['same-id'].addedAt, '2026-11-20T10:00:00.000Z')
+  // The other way round: the entry being renamed is the older one; its addedAt wins.
+  const back = planReid('same-id', 'second-id', f.opts)
+  assert.equal(back.outcome, 'merged')
+  assert.equal(back.registry.projects['second-id'].addedAt, '2026-11-20T10:00:00.000Z')
+  assert.equal(back.registry.projects['second-id'].roots.length, 2)
+})
+
+test('reid: onto an id this Mac has with other remotes is refused', () => {
+  const f = fixture()
+  f.add(f.repo('one', { origin: 'git@github.com:acme/x.git' }), { id: 'same-id' })
+  f.add(f.repo('two', { origin: 'git@github.com:acme/y.git' }), { id: 'other-id' })
+  assert.throws(() => planReid('other-id', 'same-id', f.opts), /other remotes/)
+  assert.equal(Object.keys(readRegistry(f.file).projects).length, 2)
+})
+
+test('reid: two projects with no remote at all are not taken to be one', () => {
+  const f = fixture()
+  f.add(f.repo('one'), { id: 'one-id1' })
+  f.add(f.repo('two'), { id: 'two-id2' })
+  assert.throws(() => planReid('two-id2', 'one-id1', f.opts), /other remotes/)
+})
+
+test('set: board and backup, on and off, only for a project that is there', () => {
+  const f = fixture()
+  const p = f.add(f.repo('a')).project
+  assert.equal(p.board, true)
+  const off = planSet(p.id, 'board', 'off', f.opts)
+  assert.equal(off.project.board, false)
+  assert.equal(off.project.backup, true)
+  writeRegistry(off.registry, f.file)
+  assert.equal(readRegistry(f.file).projects[p.id].board, false)
+  const on = planSet(p.id, 'board', 'on', f.opts)
+  assert.equal(on.project.board, true)
+  assert.equal(planSet(p.id, 'backup', 'off', f.opts).project.backup, false)
+  assert.throws(() => planSet(p.id, 'colour', 'on', f.opts), /not a switch/)
+  assert.throws(() => planSet(p.id, 'board', 'maybe', f.opts), /not on or off/)
+  assert.throws(() => planSet('nope-123', 'board', 'off', f.opts), /No project nope-123/)
+})
+
+// ── time logs: where they are, and how reid moves them (D9) ─────────────────
+
+function logs() {
+  const dir = realpathSync(mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'ks-time-')))
+  const put = (rel: string, body = '{"ts":1}\n') => {
+    mkdirSync(join(dir, rel, '..'), { recursive: true })
+    writeFileSync(join(dir, rel), body)
+  }
+  return { dir, put }
+}
+
+test('time logs: the project folder first, then the old name; a unit in several projects is ambiguous without a project', () => {
+  const { dir, put } = logs()
+  put('proj-a/KAR-1.jsonl')
+  put('proj-b/KAR-1.jsonl')
+  put('proj-b/KAR-2.jsonl')
+  put('KAR-3.jsonl')
+  put('.sessions/abc', 'x')
+  assert.deepEqual(
+    listLogs(dir).map((e) => `${e.projectId ?? '-'}/${e.unit}`).sort(),
+    ['-/KAR-3', 'proj-a/KAR-1', 'proj-b/KAR-1', 'proj-b/KAR-2'],
+  )
+  const own = findLog(dir, 'KAR-1', 'proj-a')
+  assert.equal(own.kind === 'found' && own.entry.file, projectLogFile(dir, 'proj-a', 'KAR-1'))
+  assert.equal(findLog(dir, 'KAR-1', null).kind, 'ambiguous')
+  const only = findLog(dir, 'KAR-2', null)
+  assert.equal(only.kind === 'found' && only.entry.projectId, 'proj-b')
+  // In a project that has no log for it, but another project does: that one.
+  const other = findLog(dir, 'KAR-2', 'proj-a')
+  assert.equal(other.kind === 'found' && other.entry.projectId, 'proj-b')
+  // The old flat file counts as this project's own.
+  const old = findLog(dir, 'KAR-3', 'proj-a')
+  assert.equal(old.kind === 'found' && old.entry.projectId, null)
+  assert.equal(findLog(dir, 'KAR-9', 'proj-a').kind, 'none')
+  assert.equal(findLog(join(dir, 'missing'), 'KAR-1', null).kind, 'none')
+})
+
+test('moveProjectLogs: the folder is renamed when the new one is not there', () => {
+  const { dir, put } = logs()
+  put('old-id/KAR-1.jsonl', 'one\n')
+  const r = moveProjectLogs(dir, 'old-id', 'new-id')
+  assert.equal(r.how, 'renamed')
+  assert.equal(existsSync(join(dir, 'old-id')), false)
+  assert.equal(readFileSync(join(dir, 'new-id', 'KAR-1.jsonl'), 'utf8'), 'one\n')
+  assert.equal(moveProjectLogs(dir, 'old-id', 'new-id').how, 'none', 'run again: nothing to do')
+})
+
+test('moveProjectLogs: into an existing folder file by file, never over a file', () => {
+  const { dir, put } = logs()
+  put('old-id/KAR-1.jsonl', 'old one\n')
+  put('old-id/KAR-2.jsonl', 'old two\n')
+  put('new-id/KAR-1.jsonl', 'new one\n')
+  const r = moveProjectLogs(dir, 'old-id', 'new-id')
+  assert.equal(r.how, 'merged')
+  assert.deepEqual(r.moved, ['KAR-2.jsonl'])
+  assert.deepEqual(r.kept, ['KAR-1.jsonl'])
+  assert.equal(readFileSync(join(dir, 'new-id', 'KAR-1.jsonl'), 'utf8'), 'new one\n')
+  assert.equal(readFileSync(join(dir, 'new-id', 'KAR-2.jsonl'), 'utf8'), 'old two\n')
+  assert.equal(readFileSync(join(dir, 'old-id', 'KAR-1.jsonl'), 'utf8'), 'old one\n', 'the one that could not move stays')
+  // Without a clash the old folder goes.
+  put('a-id/X-1.jsonl')
+  put('b-id/Y-1.jsonl')
+  moveProjectLogs(dir, 'a-id', 'b-id')
+  assert.deepEqual(readdirSync(join(dir, 'b-id')).sort(), ['X-1.jsonl', 'Y-1.jsonl'])
+  assert.equal(existsSync(join(dir, 'a-id')), false)
+})
+
+test('renameSessionCache: lines naming the old project id get the new one, others stay', () => {
+  const { dir, put } = logs()
+  put('.sessions/s1', 'ABC-1\t/wf/ABC-1/state.yaml\told-id\n')
+  put('.sessions/s2', 'ABC-2\t/wf/ABC-2/state.yaml\tother-id\n')
+  put('.sessions/s3', 'ABC-3\t/wf/ABC-3/state.yaml\n') // from before projects: no id
+  put('.sessions/s4', 'ABC-4\t/wf/old-id/state.yaml\told-id') // no final newline
+  assert.equal(renameSessionCache(dir, 'old-id', 'new-id'), 2)
+  const read = (n: string) => readFileSync(join(dir, '.sessions', n), 'utf8')
+  assert.equal(read('s1'), 'ABC-1\t/wf/ABC-1/state.yaml\tnew-id\n')
+  assert.equal(read('s2'), 'ABC-2\t/wf/ABC-2/state.yaml\tother-id\n')
+  assert.equal(read('s3'), 'ABC-3\t/wf/ABC-3/state.yaml\n')
+  assert.equal(read('s4'), 'ABC-4\t/wf/old-id/state.yaml\tnew-id', 'only the id column')
+  assert.deepEqual(readdirSync(join(dir, '.sessions')).sort(), ['s1', 's2', 's3', 's4'], 'no temp file left')
+  assert.equal(renameSessionCache(dir, 'old-id', 'new-id'), 0, 'again: nothing to do')
+  assert.equal(renameSessionCache(join(dir, 'missing'), 'old-id', 'new-id'), 0)
 })

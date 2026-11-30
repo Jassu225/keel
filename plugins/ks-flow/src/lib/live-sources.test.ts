@@ -18,6 +18,7 @@ function seeded(): MemoryDocDb {
     'backupRuns/new': { uid: 'new', startedAt: '2026-11-16T00:00:00Z' },
     'backupUnits/u1': { identifier: 'KAR-1' },
     'masterRequests/m1': { trigger: 'button', from: 'dev-b', createdAt: '2026-11-17T11:59:00Z' },
+    'projects/karmasuite-k3f9x2': { name: 'karmasuite', colour: '#3b82f6', remotes: ['github.com/acme/karmasuite'] },
   });
 }
 
@@ -43,10 +44,11 @@ test('liveSources: each listener sees what its job reads', () => {
   const src = liveSources(db, docDeviceStore(db), 'dev-a')!;
   assert.equal(first(src.settings)?.masterDeviceId, 'dev-a');
   assert.deepEqual(first(src.devices).map((d) => d.deviceId), ['dev-a', 'dev-b']);
-  assert.deepEqual(first(src.foreignCards), [{ unitId: 'KAR-2', deviceId: 'dev-b' }]);
+  assert.deepEqual(first(src.foreignCards), [{ uid: 'KAR-2', deviceId: 'dev-b' }], 'by doc id (the card uid)');
   assert.deepEqual(first(src.reminders).map((r) => r.uid), ['r1']);
   assert.deepEqual(first(src.openItems).map((i) => i.uid), ['i1'], 'only open items');
   assert.deepEqual(first(src.backupRuns).map((r) => r.uid), ['new', 'old'], 'newest first');
   assert.deepEqual(first(src.backupUnits).map((u) => u.uid), ['u1'], 'uid from the doc id');
   assert.deepEqual(first(src.masterRequests).map((r) => r.uid), ['m1']);
+  assert.deepEqual(first(src.projects).map((p) => [p.uid, p.name]), [['karmasuite-k3f9x2', 'karmasuite']], 'projects: uid from the doc id');
 });
