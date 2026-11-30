@@ -722,6 +722,344 @@ into the new one, even with `KS_FLOW_DATA` set. So: a try mode.
   list. Kept: everything in the project (worktrees, branches, workflow
   files), session history, time logs (real `~/.claude/ks-time`).
 
+### 8.10 Unit ids: `<PREFIX>-<n>` (owner, chat, 2026-11-30)
+
+The owner: "When there is no ticketing system, we should still have some id
+to track and reference a task. So let's use repo name and take first 3
+letters when there is only 1 word and 1st 2 letters and next 1 letter when
+there are hyphenated / pascal-cased 2 words, 1st letter from every word when
+there are three words and use them as long as there are no conflicts. In case
+of conflicts, we can just ask the user to assign a var up to 4 chars. Then
+<var>-1, <var>-2 ... will be the task / ticket ids." Confirmed in the chat:
+four or more words → the first letters of the first four ("OK"); KarmaSuite
+keeps Linear's `KAR-123` for tickets, and its ticket-less units get a separate
+prefix ("separate prefix is good idea").
+
+- **Prefix**, uppercase: 1 word → first 3 letters (the whole word if
+  shorter); 2 words → first 2 letters of the first + first letter of the
+  second; 3 words → first letters; 4+ → first letters of the first four.
+  Words split on `-`, `_`, `.`, spaces and lower→upper case changes. Repo name
+  from the project's first remote (its last path segment, so every Mac
+  agrees), else the folder name. A person-chosen prefix: 1–4 letters or
+  digits, starting with a letter.
+- **Conflict**: another project's prefix (this Mac's list and the board's
+  shared `projects` rows), or a ticket key of the project itself (the
+  profile's `ticketPrefixes`, plus the keys of `workflow/*/tickets/<KEY>-<n>`
+  folders). KarmaSuite: `KAR` clashes → a person picks one.
+- **Where it is set**: `ks-project add` computes it; on a conflict it asks
+  (a terminal; `--prefix` gives it). `ks-project prefix <PREFIX>` sets or
+  changes it later. Stored in the registry (`unitPrefix`) and on
+  `projects/<id>.unitPrefix`; a Mac joining a project takes the store's.
+  `ks-start` never asks: with no prefix it computes one and keeps it when
+  there is no conflict; on a conflict it stops and says to run `ks-project
+  prefix <up to 4 chars>` once.
+- **Numbers**: handed out by the store (`projects/<id>.nextUnit`, in a
+  transaction, never below the highest number seen locally); when the store
+  can't be reached, the highest number in the project's unit folders and
+  branches plus one.
+- **The id is the unit's folder, worktree and branch name** (as a ticket
+  key is); the title stays the title. Existing slug-named units keep their
+  names.
+
+**As built (Sonnet slice plus one follow-up; designer's rerun: ks-flow `src`
+574, 573 pass + 1 skipped, type check clean; `web` 46 pass, build ok; `ks`
+221, 220 pass, the old shim test).**
+- `ks`: `lib/unit-prefix.ts` (the rule, conflicts, `PREFIX_RE`),
+  `lib/unit-prefix-io.ts`, registry `unitPrefix`, `ks-project add --prefix`,
+  `ks-project prefix <P>`, `ks-start` ids `<PREFIX>-<n>`. **Casing as tickets:**
+  identifier `AGW-1` (card, time-log file), folder/worktree/branch `agw-1`.
+  Profile `ticketPrefixes`; `ks-karmasuite` lists `KAR` (0.1.1).
+- `ks-flow`: `ProjectDoc.unitPrefix`/`nextUnit`; `DeviceStore.setUnitPrefix`
+  (transaction, refuses another project's prefix) and `nextUnitNumber`;
+  `ks-flow projects list | set-prefix | next-unit` (exit 1 refused, 2 store
+  can't answer). The daemon copies a registry-only prefix onto a row that has
+  none (`lib/unit-prefix-sync.ts`; a refusal → error `job:unit-prefix:<id>`);
+  the move carries it into the rows it creates. Settings → Projects shows it.
+- `ks-project prefix` asks no confirmation. Untested: the terminal branch of
+  `ks-project add`, real store transactions, the daemon wiring.
+
+### 8.11 Before the merge (2026-11-30)
+
+A side agent pointed out that try mode never runs the risky parts (the data
+folder rename, the shared Firestore, `ks-flow migrate-projects`); they first
+run on real data after the merge. The designer offered a rehearsal of the
+move on a copy of the real data (Firestore export in the emulator, the bucket
+copied to a scratch prefix); **the owner declined ("no need")**. What stays:
+finish the try on `agent-works`; one more independent check (round 25) of
+everything since round 24 (its fixes, try mode, unit ids, the board fixes,
+the full-height virtualized columns); back up Firestore and the bucket with
+the two commands `migrate-projects` prints; update both Macs, see the move
+banner on both, run the move once.
+
+### 8.12 Review round 25 (`ks-7c`, 2026-11-30)
+
+Frozen copy 23:34:08 IST (`fc92f9a` + uncommitted), diffed against the round
+24 copy; suites reproduced (src 573+1 skipped, web 49, ks 220/221). Round 24
+found closed: H2, M1, M3–M9, M10 in substance; H3 partly (L1 below).
+
+**High**
+- **H1** The `--take-over` liveness check can never refuse: it reads the
+  daemon's `devices/<by>.lastSeenAt`, but every new-code daemon is read-only
+  (heartbeat dropped) from the moment it sees schema 1, and the heartbeat says
+  nothing about the separate `migrate-projects` process. Two movers can then
+  write at once; the first's late relink merges stale `sessions` maps. Fix: the
+  mover beats `projectMove.beatAt` (transaction, `by === self`); take-over
+  refuses unless `beatAt` is stale, checked inside the transaction; the mover
+  re-checks ownership before each batch, object and relink.
+- **H2** Try mode can rewrite the LIVE launchd job when an installed ks-flow
+  loads in the try session (`ks-flow-try start ~/karmasuite/karmasuite`: the
+  local install blocks `--plugin-dir`; main's bootstrap honours `KS_FLOW_DATA`
+  and uses label `com.ksflow.ingester`). `start` only warned, and only for
+  user scope. Checked on the owner's Mac: the live plist is untouched and the
+  installs are local to KarmaSuite folders, so `agent-works` was safe. Fix:
+  refuse when an installed `ks`/`ks-flow` would load there.
+- **H3** Sessions started from inside try mode (`ks-start` → `ks-claude`,
+  the board's new-session/restart, `claude-ks --dir`) carry the try env but not
+  the clone's plugins: an installed copy loads with it (→ H2), or ks-flow is
+  absent. Fix: under `KS_TRY=1`, `ks-claude` always passes both
+  `--plugin-dir`s and runs H2's refusal.
+
+**Medium**
+- **M1** A fallback unit number can be handed out again (offline → local
+  highest+1, counter never raised; local branches only). Fix: the transaction
+  skips numbers whose card exists; the daemon raises `nextUnit` to the highest
+  number it sees; the fallback also reads remote branches.
+- **M2** A re-run of the move after `done` keeps the old `schemaRaisedAt`, so
+  no settle wait; step 5's create and relink's update act on earlier reads.
+  Fix: a fresh `settleFrom` on a new claim; Firestore preconditions.
+- **M3** Round 24's M2 only partly closed: new code publishes "writable"
+  before its first settings read (`startupStatus`), which the board's 409,
+  its outbox and the CLIs read; `recomputeDevice` writes without a
+  settings-read check. Fix: start read-only (`settings-unread`) until the
+  first read; gate `recomputeDevice`.
+
+**Low** L1 the board server's PocketBase writes have no gate
+(`serverdb.ts`); L2 `objectKind` says `ours` for an old unit folder named like
+a project id; L3 twin rows counted in `leftToMove`, so every run re-claims;
+L4 a session kept by `dropProject` stays under the old id until re-read;
+L5 try ports from the env unchecked (8090 would let try `stop` kill the live
+PocketBase); L6 `lsof` without `-sTCP:LISTEN` in stop/close (older); L7 the
+live `stop` and kill route match every PocketBase, the try one included;
+L8 CLIs can resolve Firestore in try mode (`config.ts:59`); L9 the daemon's
+Firestore refusal exits 0 under KeepAlive (respawn loop); L10 the re-add line
+has no `--prefix`; L11 a prefix change on one Mac doesn't reach others;
+L12 PocketBase `nextUnitNumber` read-modify-write; L13 restore by unit id is
+case-sensitive; L14 a portal dialog in a virtualized column clears the focus
+pin, so an SSE re-sort can unmount the card with its dialog; L15 one global
+`workflow_user` option for every project (fine while unset).
+
+**Not covered by the round:** `next build`; `ks-setup` under `KS_TRY`;
+`migrate-projects` under `KS_TRY`; the `ks` module's auto `/reload-plugins`
+in a try session; `ks-project prefix`; `store-switch` merging counters; every
+board write route's `readOnlyResponse()`; the backup / Briefing CLI gates;
+real firebase-admin / GCS behaviour.
+
+**Triage:** fix all three High, all three Medium, and every Low but L15
+(noted). Three slices: G1 the move (Opus), G2 try-mode safety (Sonnet), G3
+daemon, store, board and `ks-start` (Opus: versioning and store transactions).
+
+### 8.13 As built: the round 25 fixes (2026-12-01)
+
+G1 (Opus), G2 (Sonnet), G3 (Opus), plus the designer's port guard in
+`bootstrap.sh`. **Designer's rerun:** ks-flow `src` 607 (606 + 1 skipped),
+type check clean; `web` 56, type check clean, build ok; `ks` 233 (232 + the
+old shim test), type check clean; `bash -n` clean; `bin/ks-flow` 23 cases.
+
+- **H1** The mover beats `projectMove.beatAt` every 30 s in a transaction
+  checking `by` and a per-process `run` id; take-over decided inside its
+  transaction (beat ≥ 3 min old, or a pre-beat claim with `startedAt` ≥ 10
+  min); the mover re-checks ownership before each batch, object and relink,
+  and stops if lost. A second run on the same Mac resumes and the first
+  stops. A take-over can still land between a check and its batch; that
+  batch's writes are conditional (M2).
+- **M2** A claim over a `done` move sets a fresh `settleFrom` and waits 90 s;
+  new docs are `create`s; re-copies are guarded replaces; relink updates use
+  `lastUpdateTime` preconditions (PocketBase: record hash).
+- **L2** old-layout files under a folder named like a project: reported and
+  counted (`mixed`), never moved. **L3** twin rows left out, counted
+  (`twins`), not in `leftToMove`.
+- **H2/H3** `plugins/ks/scripts/lib/try-guard.sh` (`ktg_check`), used by
+  `ks-flow-try start`/`restart` and by `ks-claude` under `KS_TRY=1`: refuses
+  any folder where an installed `ks`/`ks-flow`/`ks-suite` would load (user or
+  managed scope; a local/project install for the folder, a parent, its main
+  checkout or any of its worktrees; `enabledPlugins` in the folder's or the
+  user's settings). Under `KS_TRY=1`, `ks-claude` always passes both
+  `--plugin-dir`s (never a cache path).
+- **L5** try ports refused when 4317, 8090, equal or not numbers
+  (`ks-flow-try`, `bin/ks-flow`, `bootstrap.sh`; `trymode.ts` falls back to
+  the defaults). **L6** `lsof -sTCP:LISTEN`. **L7** each PocketBase matched by
+  its port and data folder, live and try alike. **L8** `loadConfig` forces
+  PocketBase in try mode. **L10** the re-add line carries `--prefix`.
+- **M1** `nextUnitNumber` skips numbers whose card exists (inside the
+  transaction; `DocDb.transact` can read other docs); `raiseNextUnit`; the
+  daemon raises `nextUnit` from every card and unit folder it sees; `ks-start`
+  also counts remote branches and the store's cards (`ks-flow projects
+  units`).
+- **M3** new code starts read-only (`settings-unread`) until its first
+  settings read (a read finding none counts; on PocketBase it opens the
+  create); device-record, peer, memory, master and heartbeat writes wait;
+  the board shows an amber "starting" notice.
+- **L1** the board server's PocketBase writes 409 when read-only;
+  `mergeSettingsDoc` / `mergeProjectDoc` write only the fields asked, over a
+  fresh read (also `devicesdb.ts`). **L4** re-tagged at once. **L9** the daemon
+  idles (no store, hourly log) until `.env` changes — the plist's KeepAlive is
+  unconditional. **L11** the store's prefix wins (`ks-project prefix
+  --from-store`). **L12** a lock file around PocketBase's counter. **L13**
+  restore by unit id ignores case. **L14** the focus pin set from the card's
+  own `onFocus`, never cleared by a blur.
+- **Untested:** the daemon's new wiring as a running process; real Firestore
+  transactions and preconditions; `main()` of the move; the `VirtualCards`
+  component in a browser; `ks-project prefix --from-store` itself.
+
+### 8.14 Review round 26 (`ks-7c`, 2026-12-01)
+
+Frozen copy 00:05:09 IST; suites reproduced. **No High.** Closed: H2, H3
+(same-process sessions), M1 (but for the inherent offline window, accepted:
+a number taken offline can collide if another Mac asks before the offline
+Mac's card reaches the store), M3 (reported paths), L1–L4, L9.
+
+**Medium**
+- **M1** Take-over compares two Macs' clocks (`project-move.ts:779-781`): a
+  mover whose clock runs 4 min slow is taken over while alive. Fix:
+  clock-free (read the beat, wait on the taker's own clock, take over only if
+  unchanged) or server timestamps.
+- **M2** No fencing between the ownership check and the write; a failed beat
+  is ignored. A commit sent before a sleep can land after a take-over and
+  `done` (a stale doc back; a deleted object copied back). Fix: each chunk as
+  a transaction that checks the claim (or a precondition on `meta/settings`
+  in every batch); self-fence when the last good beat is too old.
+- **M3** Sessions the try setup opens in a **new window** lose try mode
+  (`claude-ks --dir` → a tmux window gets the server's environment;
+  `claude-ks-start` → Launch Services' env; the try board's start-ticket /
+  new-session go through them). The new session then runs the clone's
+  `ks-claude` without `KS_TRY`, against the live `~/.config/ks`. **It happened
+  in the owner's try:** the live `~/.config/ks/plugins.json` got `ks` →
+  the worktree clone (17:42:58Z) and the live `projects.json` was created
+  with KarmaSuite. Checked: `ks-root ks` still resolves to `~/git/ks` (the
+  directory marketplace wins), the next KarmaSuite session's
+  `ks_register_root` writes the right folder back, and the new code would
+  import the same KarmaSuite entry. Fix: carry the try variables into new
+  windows; the try daemon refuses commands that open sessions unless it can.
+- **M4** A re-run after `done` deletes a late old-format write without
+  copying it (`:1184`, `:1199-1200`): backup index entries lost. Fix: re-copy
+  under a guard when the new doc is unchanged since its copy, else a
+  conflict; never delete it unread.
+- **M5** PocketBase `meta/settings` read-modify-writes (the move, the board's
+  `pbMergeData`, the daemon's `raiseVersion`) race: a claim can be wiped.
+  Fix: the same lock file around every PocketBase read-modify-write of
+  `meta/settings`.
+- **M6** `settings-unread` after an offline or slow start: Firestore waits
+  only on the listener (backoff up to 15 min); meanwhile the board 409s and
+  the outbox **drops** writes, so "offline writes wait in the outbox" no
+  longer holds; the banner says "a few seconds". Fix: a timed `getSettings()`
+  fallback; queue, not drop, under `settings-unread`; banner text.
+
+**Low** L1 PocketBase `versionTick(null, true)` clears `settings-unread`
+before the create succeeds; L2 `file-lock.ts` stale take-over race between
+two waiters; L3 `try-guard.sh` fails open when `jq` is missing; L4 a
+`replace` through `update()` reads a dotted top-level key as a path.
+
+**Triage:** fix M1–M6 and L1–L4. Slices: H the move (M1, M2, M4, its M5
+part, L4; Opus), I try windows (M3, L3; Sonnet), J daemon, board and store
+(M5 board/daemon, M6, L1, L2; Opus).
+
+### 8.15 As built: the round 26 fixes (2026-12-01)
+
+H (Opus), I (Sonnet), J (Opus). **Designer's rerun:** ks-flow `src` 629
+(628 + 1 skipped) on two runs in a row, type check clean; `web` 61, type
+check clean, build ok; `ks` 246 (245 + the old shim test), type check
+clean; `bash -n` clean on every touched script; `bin/ks-flow` 23 cases.
+
+- **M1** clock-free take-over: a `beat` counter raised by the claim, every
+  beat, resume and take-over; `--take-over` waits 3 min (10 for a pre-beat
+  claim) on its own clock and takes the claim only if beat, beatAt, by, run,
+  state, project and startedAt are all unchanged, inside its transaction.
+- **M2** fencing: on Firestore every row batch (and the project create) is a
+  transaction that reads `meta/settings` and the batch's docs, checks the
+  claim and each op's condition, and writes only what passes (the op-by-op
+  fallback is gone); on PocketBase every write takes the meta-settings lock,
+  reads and checks the claim. Self-fence after 2 min without a landed beat.
+  Beat failures printed. **Remaining window:** a bucket copy or delete already
+  in flight when a take-over lands; it would have to hang over a minute and
+  still meet its generation preconditions.
+- **M4** `movedFrom.copy` (a hash of the copy as written): an old doc changed
+  since its copy is re-copied while the new doc is unchanged, else both are
+  kept and counted (`rowConflicts`; they neither hold the move open nor
+  re-claim). An old doc whose new doc has no `movedFrom` (written by new code)
+  is still deleted, as section 4 says. Copies from round-25 code count as
+  conflicts.
+- **M5** one lock file, `<dataDir>/locks/meta-settings.lock`, around every
+  PocketBase read-modify-write of `meta/settings`: the move, the daemon
+  (`mergeSettings`, `raiseVersion`, `createSettings`) and the board
+  (`web/lib/fileLock.ts`, a copy of `src/lib/db/file-lock.ts` that a test
+  keeps identical). The board's project-row merge also takes `next-unit.lock`.
+- **M3 (round 26)** the try variables travel into every new window or pane
+  (`ktg_try_env_args` in `try-guard.sh`; `claude-ks`, `lib/terminal.sh`,
+  `claude-ks-restart`, the daemon's command steps via `Step.env`); missing
+  variables refuse; the try board's start-ticket / new-session /
+  restart-session refuse without them. A Terminal.app escaping bug fixed.
+- **M6** Firestore: a direct timed read of `meta/settings` when the listener
+  has not delivered within 20 s or is in backoff, retried every 15 s. Under
+  `settings-unread` the daemon's and the board's outboxes **queue** (reason
+  `held`) instead of dropping; on Firestore these board routes queue: pause,
+  reminders, notes, notes/slack/resolve, briefing archive/due/request,
+  settings, projects, devices; still 409: run-command, transcript backup and
+  restore (and every PocketBase write, which has no outbox). Banner text
+  fixed.
+- **L1** PocketBase clears `settings-unread` only with the settings it
+  created; a failed create stays read-only and retries. **L2** the lock's
+  stale take-over is race-free (`link()` claim of the stale inode, a token
+  per holder; 6 processes × 8 rounds). **L3** try guard fails closed without
+  `jq` or with an unreadable install file. **L4** replace is a whole-doc
+  `set`; updates use `FieldPath`.
+- **Untested:** real firebase-admin transactions, real PocketBase, the
+  daemon's new wiring as a running process, `main()` of the move, the
+  board in a browser, `claude-ks-restart --apply` inside a real tmux server.
+
+### 8.16 Review round 27 (`ks-7c`, 2026-12-01)
+
+Frozen copy 00:32:36 IST; suites reproduced. **Closed:** M1, M2 (Firestore),
+M3, M4, M6 of round 26; no new hole in the clock-free take-over, the
+Firestore fencing, the try windows or the start-up queueing. Notes: the
+bucket window is reached by a Mac sleeping between the ownership check and
+the request, not only by a hang (generation preconditions still bound it);
+a late old-format write is still deleted when new code has rewritten the new
+doc since its copy (section 4's rule: the new doc is the fresher; the M4
+guard covers untouched copies only); a try window's shell after Claude exits
+is a plain live shell.
+
+**One Medium left (M5 partly):** the PocketBase lock is a time lease the
+holder never re-checks (stale by mtime before the pid test; lease lengths
+differ; the board's PocketBase client has no timeout; a Mac sleep makes every
+held lock stale), so a slow holder can write a stale read over a fresh one.
+PocketBase only (one Mac); the owner's two Macs are on Firestore. Fix slice
+K: stale only when the holder is dead (mtime only without a pid); a
+`stillMine()` check before every final write; the board's client timeout;
+one shared constants block; every other PocketBase `meta/settings` writer
+takes the lock; and the try windows' env prefix also unsets what
+`ks-flow-try` unsets.
+
+**No more check rounds** (owner, chat, 2026-12-01): "do not send for
+verification after this. I feel like you are fixing things in a loop." After
+slice K the designer reruns the suites, and the next step is the real run.
+
+**As built: K.** A lock is stale only when its holder is dead (`kill(pid,0)`
+→ ESRCH; age only without a readable pid); `withFileLock` hands `fn` a
+`stillMine()` checked right before every final write of `meta/settings` (the
+daemon's merge/raise/create, the next-unit counter, the board's merges, the
+move's claim, beats, project create and row writes); one shared constants
+block (30 s request timeout, 60 s merge budget), the web copy kept identical
+by a test; the board's PocketBase client times out. Writers of PocketBase
+`meta/settings`: the daemon's three paths, the board's two merges, the move;
+the backfill and retag scripts refuse PocketBase; `store-switch` only reads
+it. The try windows' env prefix also `env -u`s the 15 variables `ks-flow-try`
+unsets. Left: the daemon-built command prefix (`tryCarry`) has no `env -u`
+(the try daemon's own env never has them, and `loadConfig` forces PocketBase
+in try mode); the board's other PocketBase client (`web/lib/pocketbase.ts`)
+has no timeout; a reused pid looks alive. **Designer's final rerun:** `src`
+634 (633 + 1 skipped), type check clean; `web` 65, build ok; `ks` 248 (247 +
+the old shim test); `bash -n` clean; nothing staged.
+
 ## 9. Not in this step
 
 The Inbox work (step 4), the install clean-up (step 2), the master's home

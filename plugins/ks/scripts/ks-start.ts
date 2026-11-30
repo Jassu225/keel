@@ -7,8 +7,19 @@
  *                                             project's profile describes that source
  *   options: --name <title>  --id <unit id>  --no-launch  --list-backlog
  *
+ * A new unit's id is `<PREFIX>-<n>` (AGW-1, AGW-2, …: the identifier, upper case as
+ * a ticket's; its folder, worktree and branch are lower case, as a ticket's; lib/unit-prefix.ts,
+ * docs/ks-flow-multi-project-spec.md 8.10): the project's unit prefix, kept in
+ * its registry entry and on the board's store row, and the next number, handed
+ * out by the store (never below the highest one seen in this project's unit
+ * folders and branches, local and remote; never one whose card exists). When the
+ * store's row has a prefix other than this Mac's list's, the store's wins and the
+ * list takes it. A project without a prefix gets the rule's one when
+ * nothing clashes; when it clashes this stops and says to run `ks-project prefix`
+ * once in a terminal (it never asks).
+ *
  * Five steps, none of which names a product: find the project, name the unit,
- * write its state.yaml (workflow/<user>/units/<id>/), make its worktree, start
+ * write its state.yaml (workflow/<user>/units/<id in lower case>/), make its worktree, start
  * the session. It asks nothing on the terminal, so another session can call it;
  * with --no-launch it prints KS_WORKTREE= and KS_PROMPT= instead of starting
  * Claude. See lib/unit.ts and docs/multi-project-design.md (sections 2b, 2c).
@@ -27,20 +38,23 @@ import * as path from 'path';
 
 import { loadEnv, SCRIPTS_DIR } from './lib/env.js';
 import { findProfile } from './lib/profile.js';
-import { resolveProject } from './lib/project.js';
+import { nextStoreUnit, storeCardUnits } from './lib/flow-projects.js';
+import { planSetPrefix, readRegistry, resolveProject, writeRegistry } from './lib/project.js';
 import {
   findBacklogEntry,
+  findUnit,
   formatUnitYaml,
   freshUnitState,
-  newUnitId,
   parseBacklog,
   readUnitState,
   slugify,
-  takenUnitIds,
   titleOf,
+  unitFoldersIn,
   workflowUser,
   type UnitSource,
 } from './lib/unit.js';
+import { askStore, decidePrefix, pickUnitNumber, remoteBranchNames, saveToStore, storePrefixWins } from './lib/unit-prefix-io.js';
+import { highestNumber } from './lib/unit-prefix.js';
 import { claimTicketDevice, createWorktreeAndLaunchClaude, findExistingWorktree } from './lib/worktree.js';
 
 loadEnv();
@@ -52,7 +66,7 @@ const USAGE = `ks-start: start a unit of work in this folder's project
   ks-start <item>                         an item of a source the project's profile describes
 
   --name <title>    the unit's title (default: the first sentence of your words)
-  --id <unit id>    the unit's id: its folder, worktree and branch name (default: from the title)
+  --id <unit id>    the unit's id (default: <PREFIX>-<next number>); shown upper case, its folder, worktree and branch are lower case
   --no-launch       prepare everything, print KS_WORKTREE= and KS_PROMPT=, do not start Claude
   --list-backlog    print the backlog's entries and stop
 `;
@@ -68,6 +82,19 @@ function git(cwd: string, ...args: string[]): string | null {
   } catch {
     return null;
   }
+}
+
+/** The refusal text to the letter (the agent that called us relays it), without the usual prefix. */
+function failExact(message: string, code = 1): never {
+  console.error(message);
+  process.exit(code);
+}
+
+/** The checkout and its linked worktrees (`git worktree list`), main first. */
+function checkoutsOf(root: string): string[] {
+  const out = git(root, 'worktree', 'list', '--porcelain') ?? '';
+  const paths = out.split('\n').filter((l) => l.startsWith('worktree ')).map((l) => l.slice('worktree '.length));
+  return [root, ...paths.filter((p) => p !== root)];
 }
 
 interface Args {
@@ -201,7 +228,8 @@ async function main(): Promise<void> {
   // 3. The unit: an id nobody has, or the unit of the same name started before.
   const username = workflowUser(root, git(root, 'config', 'user.name') || process.env.USER || 'me');
   const unitsDir = path.join(root, 'workflow', username, 'units');
-  const stateOf = (id: string) => path.join(unitsDir, id, 'state.yaml');
+  // A unit's identifier is upper case (AGW-1), as a ticket's is; its folder, worktree and branch are lower case (agw-1), as a ticket's are.
+  const stateOf = (id: string) => path.join(unitsDir, id.toLowerCase(), 'state.yaml');
   // lib/worktree.ts works from the project's main checkout.
   process.env.KS_ORIGINAL_DIR = root;
   /**
@@ -211,28 +239,94 @@ async function main(): Promise<void> {
    * follows too). `file` is where it was read.
    */
   const startedBefore = (id: string) => {
-    const worktree = findExistingWorktree(id);
+    const worktree = findExistingWorktree(id.toLowerCase());
     const inWorktree = worktree ? path.join(worktree, path.relative(root, stateOf(id))) : null;
     const live = inWorktree ? readUnitState(inWorktree) : null;
     if (live && inWorktree) return { state: live, file: inWorktree };
     const main = readUnitState(stateOf(id));
     return main ? { state: main, file: stateOf(id) } : null;
   };
+  /**
+   * `<PREFIX>-<n>`: the project's unit prefix (made and kept now when it has
+   * none and nothing clashes), and the next number: the store's, never below
+   * the highest one in this project's unit folders (main checkout and
+   * worktrees) and local branches plus one; without the store, that plus one.
+   */
+  const newPrefixedId = (): string => {
+    let prefix = here.project.unitPrefix;
+    const board = here.project.board !== false;
+    const store = board || !prefix ? askStore() : { rows: null, note: '' };
+    /** Keep `p` in this Mac's list (the registry). */
+    const keep = (p: string, line: string): void => {
+      try {
+        writeRegistry(planSetPrefix(root, p, here.project.id).registry);
+        console.log(chalk.gray(`  ${line}`));
+      } catch (e) {
+        // A sandboxed shell cannot write the list: the store (or the same rule) gives the same prefix next time.
+        console.log(chalk.yellow(`  Could not keep the unit prefix ${p} in this Mac's list (${e instanceof Error ? e.message : String(e)}); run: ks-project prefix ${p}`));
+      }
+    };
+    // The store's prefix wins over this Mac's list (changed on another Mac, L11).
+    const theirs = storePrefixWins(prefix, store.rows, here.project.id);
+    if (theirs) {
+      keep(theirs, `This project's unit ids are ${theirs}-1, ${theirs}-2, … (the board's store's prefix${prefix ? `; this Mac had ${prefix}` : ''}).`);
+      prefix = theirs;
+    }
+    if (!prefix) {
+      const registry = readRegistry();
+      const dec = decidePrefix(here.project, root, registry, store.rows);
+      if (dec.kind === 'conflict') {
+        failExact(
+          dec.computed
+            ? `This project has no unit prefix yet, and "${dec.computed}" is taken (${dec.reason}). Run once in a terminal: ks-project prefix <up to 4 letters or digits>`
+            : `This project has no unit prefix yet, and ${dec.reason}. Run once in a terminal: ks-project prefix <up to 4 letters or digits>`,
+        );
+      }
+      prefix = dec.prefix;
+      if (dec.kind === 'computed') {
+        try {
+          const kept = saveToStore(here.project, prefix);
+          if (kept.note) console.log(chalk.gray(`  ${kept.note}`));
+        } catch (e) {
+          failExact(`This project has no unit prefix yet, and "${prefix}" is taken (${(e as Error).message}). Run once in a terminal: ks-project prefix <up to 4 letters or digits>`);
+        }
+      }
+      if (dec.kind !== 'have') keep(prefix, `This project's unit ids are ${prefix}-1, ${prefix}-2, … (change it: ks-project prefix <P>).`);
+    }
+    // This Mac's unit folders (main checkout and worktrees), its branches and the
+    // remote ones it knows (another Mac's units pushed), compared ignoring case.
+    const names = [
+      ...checkouts.flatMap((c) => unitFoldersIn(c).map((u) => u.id)),
+      ...(git(root, 'branch', '--list', '--format=%(refname:short)') ?? '').split('\n').filter(Boolean),
+      ...remoteBranchNames(git(root, 'branch', '-r', '--list', '--format=%(refname:short)') ?? ''),
+    ];
+    const localNext = highestNumber(prefix, names) + 1;
+    let n = localNext;
+    if (board) {
+      const picked = pickUnitNumber(prefix, localNext, nextStoreUnit(here.project.id, localNext), () => storeCardUnits(here.project.id));
+      n = picked.n;
+      if (picked.note) console.log(chalk.gray(`  ${picked.note}`));
+    }
+    return `${prefix}-${n}`;
+  };
   let id: string;
   let existing: ReturnType<typeof startedBefore> = null;
+  const checkouts = checkoutsOf(root);
   if (args.id) {
-    id = slugify(args.id, 60);
+    // A unit made before (its identifier in any case) keeps its own id; a new one is the given text as a slug, upper case.
+    const known = findUnit(checkouts, { id: args.id });
+    id = known ? known.identifier : slugify(args.id, 60).toUpperCase();
     if (!id) fail(`"${args.id}" is not a usable id (letters, digits and "-").`, 2);
     existing = startedBefore(id);
   } else {
-    const same = startedBefore(slugify(title));
-    if (same && same.state.unit.name === title) {
-      id = same.state.unit.identifier;
-      existing = same;
+    // The unit of the same title started before (any id, a slug from before prefixes too), else a new one.
+    const same = findUnit(checkouts, { title });
+    const legacy = same ? null : startedBefore(slugify(title));
+    if (same || (legacy && legacy.state.unit.name === title)) {
+      id = same ? same.identifier : legacy!.state.unit.identifier;
+      existing = startedBefore(id);
     } else {
-      const taken = takenUnitIds(root);
-      for (const b of (git(root, 'branch', '--list', '--format=%(refname:short)') ?? '').split('\n')) taken.add(b.toLowerCase());
-      id = newUnitId(title, taken);
+      id = newPrefixedId();
     }
   }
 
@@ -257,7 +351,7 @@ async function main(): Promise<void> {
 
   // 5. Its worktree and its session, from the project's main checkout.
   claimTicketDevice(id);
-  await createWorktreeAndLaunchClaude(id, workflowRelPath, outputPath);
+  await createWorktreeAndLaunchClaude(id.toLowerCase(), workflowRelPath, outputPath);
 }
 
 main().catch((e: unknown) => fail(e instanceof Error ? e.message : String(e)));

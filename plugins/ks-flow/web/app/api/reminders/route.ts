@@ -6,10 +6,9 @@
 // The daemon polls the `reminders` collection and fires the notification.
 import { randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
-import { deleteReminder, upsertReminder } from '@/lib/serverdb';
+import { deleteReminder, upsertReminder, queuedWriteRefusal } from '@/lib/serverdb';
 import { isProjectId } from '@/lib/projects';
 import type { ReminderDoc } from '@/lib/types';
-import { readOnlyResponse } from '@/lib/readonly';
 
 export const dynamic = 'force-dynamic';
 
@@ -30,8 +29,8 @@ function resolveDueAt(body: { dueAt?: string; relative?: string }): string | nul
 }
 
 export async function POST(req: Request): Promise<NextResponse> {
-  // Read-only while this device is behind the store's data format (lib/readonly.ts).
-  const readOnly = readOnlyResponse();
+  // 409 while behind the store's data format or waiting for the move; queued while the daemon starts (lib/serverdb.ts queuedWriteRefusal).
+  const readOnly = queuedWriteRefusal();
   if (readOnly) return readOnly;
   let body: { unitId?: string; projectId?: string; dueAt?: string; relative?: string; note?: string };
   try {
@@ -70,8 +69,8 @@ export async function POST(req: Request): Promise<NextResponse> {
 }
 
 export async function DELETE(req: Request): Promise<NextResponse> {
-  // Read-only while this device is behind the store's data format (lib/readonly.ts).
-  const readOnly = readOnlyResponse();
+  // 409 while behind the store's data format or waiting for the move; queued while the daemon starts (lib/serverdb.ts queuedWriteRefusal).
+  const readOnly = queuedWriteRefusal();
   if (readOnly) return readOnly;
   let body: { uid?: string };
   try {

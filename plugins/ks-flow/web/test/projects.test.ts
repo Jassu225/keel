@@ -15,6 +15,7 @@ import {
   selectProject,
   sessionsOfProject,
   uidOf,
+  unitIdsLine,
 } from '@/lib/projects';
 import { derivePhaseModel } from '@/lib/phasemodel';
 import type { DeviceCommandDoc, ReminderDoc, SessionDoc, WorkUnitDoc } from '@/lib/types';
@@ -164,4 +165,10 @@ test('phase model from the selected project’s cards only', () => {
   const b = derivePhaseModel(cardsOfProject(all, 'b-222')).map((p) => p.number);
   assert.deepEqual(a, [0, 1, 2, 9, 10]);
   assert.ok(b.includes(3) && b.includes(8), 'project template only for the project with a project card');
+});
+
+test('unitIdsLine: the prefix and the first ids, or how to set one', () => {
+  assert.deepEqual(unitIdsLine({ unitPrefix: 'AGW' }), { text: 'Unit ids: AGW-1, AGW-2, …', command: null });
+  assert.deepEqual(unitIdsLine({}), { text: 'no unit prefix yet:', command: 'ks-project prefix <up to 4 letters or digits>' });
+  assert.equal(unitIdsLine(null).command, 'ks-project prefix <up to 4 letters or digits>');
 });

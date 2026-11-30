@@ -7,12 +7,24 @@
 # window-save-state = always would add blank windows beside it) and quits when
 # its window closes. Terminal.app: `do script` with the command quoted.
 #
+# In try mode (KS_TRY=1) ks_start_window puts the try variables into the command
+# it builds (lib/try-guard.sh, ktg_try_env_*): a new window's environment is
+# Launch Services' or the tmux server's, never the caller's.
+#
 # `open` and `osascript` are blocked in the Bash sandbox: a script using this
 # must be in the sandbox's excludedCommands (ks-setup claude-settings).
 
+_KS_TERM_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$_KS_TERM_DIR/try-guard.sh"
+
 ks_open_terminal() {
   local app="" a
-  for a in /Applications/Ghostty.app "$HOME/Applications/Ghostty.app"; do [ -d "$a" ] && app="$a" && break; done
+  # KS_GHOSTTY_DIRS (a colon-separated list) is for tests; the default is the real places.
+  local dirs="${KS_GHOSTTY_DIRS:-/Applications:$HOME/Applications}" d
+  local IFS=:
+  for d in $dirs; do a="$d/Ghostty.app"; [ -d "$a" ] && app="$a" && break; done
+  IFS=$' \t\n'
+
   if [ -n "$app" ]; then
     open -na "$app" --args --window-save-state=never --quit-after-last-window-closed=true -e "$@" >/dev/null 2>&1 \
       && { echo Ghostty; return 0; }
@@ -20,8 +32,11 @@ ks_open_terminal() {
   fi
   local cmd
   cmd="$(printf '%q ' "$@")"
+  # An AppleScript string: backslashes (printf %q's escapes) and quotes escaped.
+  cmd="${cmd//\\/\\\\}"
+  cmd="${cmd//\"/\\\"}"
   osascript -e 'tell application "Terminal" to activate' \
-    -e "tell application \"Terminal\" to do script \"${cmd//\"/\\\"}\"" >/dev/null 2>&1 \
+    -e "tell application \"Terminal\" to do script \"$cmd\"" >/dev/null 2>&1 \
     && { echo Terminal; return 0; }
   return 1
 }
@@ -36,8 +51,11 @@ ks_open_terminal() {
 # command exits. Prints where it opened; 1 on failure.
 ks_start_window() {
   local dir="$1" title="$2"; shift 2
-  local sh="${SHELL:-/bin/zsh}" inner tmux sess base n=2 app
-  inner="cd $(printf '%q' "$dir") && $(printf '%q ' "$@"); exec $(printf '%q' "$sh") -l"
+  local sh="${SHELL:-/bin/zsh}" inner tmux sess base n=2 app pfx
+  # In try mode the new window must stay in it (refuse when it cannot).
+  ktg_try_env_args || return 1
+  pfx="$(ktg_try_env_quoted)"
+  inner="cd $(printf '%q' "$dir") && ${pfx}$(printf '%q ' "$@"); exec $(printf '%q' "$sh") -l"
   tmux="$(command -v tmux || true)"
   if [ -n "$tmux" ]; then
     base="$(tr ':.' '--' <<<"$title")"; sess="$base"

@@ -12,8 +12,8 @@
 //   device taken back onto a label another device holds gives it up (null).
 //   409 before the device backfill (no meta/settings).
 import { NextResponse } from 'next/server';
+import { queuedWriteRefusal } from '@/lib/serverdb';
 import { applyDevicesChanges, DevicesError, parseChanges, readDevices } from '@/lib/devicesdb';
-import { readOnlyResponse } from '@/lib/readonly';
 
 export const dynamic = 'force-dynamic';
 
@@ -31,8 +31,8 @@ export async function GET(): Promise<NextResponse> {
 }
 
 export async function POST(req: Request): Promise<NextResponse> {
-  // Read-only while this device is behind the store's data format (lib/readonly.ts).
-  const readOnly = readOnlyResponse();
+  // 409 while behind the store's data format or waiting for the move; queued while the daemon starts (lib/serverdb.ts queuedWriteRefusal).
+  const readOnly = queuedWriteRefusal();
   if (readOnly) return readOnly;
   let body: unknown;
   try {

@@ -8,12 +8,17 @@
 //     daemon's flush never writes an entry below the store's (one without it
 //     counts as 1).
 //   - WRITE_TIMEOUT_MS per write; a network failure or the timeout queues it;
-//   - while the outbox holds anything, every new write is queued too.
+//   - while the outbox holds anything, every new write is queued too;
+//   - while this device's daemon (new code) has not read meta/settings yet
+//     (`settings-unread`), a write is queued (reason `held`), not refused: the
+//     daemon's flush waits for that read and parks an entry below the store's
+//     data format (review round 26 M6). Behind on the data format or waiting
+//     for the project move, it is refused (409), never queued.
 // The board never flushes; it also reads the queue to overlay pending writes on
 // what it shows (app/api/store/live, serverdb reads while offline).
 import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ReadOnlyError, readOnlyReason } from './readonly';
+import { ReadOnlyError, readOnlyReason, settingsUnread } from './readonly';
 
 export type OutboxOp = 'set' | 'delete' | 'merge';
 
@@ -22,7 +27,7 @@ export interface OutboxEntry {
   path: string;
   data?: Record<string, unknown>;
   at: string;
-  reason: 'timeout' | 'network' | 'order';
+  reason: 'timeout' | 'network' | 'order' | 'held';
   /** The data format of the code that queued it (src/lib/db/outbox.ts). */
   schemaVersion?: number;
 }
@@ -125,8 +130,14 @@ export async function writeOrQueue(
   apply: (ops: StoreOp[]) => Promise<void>,
 ): Promise<void> {
   if (ops.length === 0) return;
-  // Behind on the store's data format (lib/readonly.ts): never written, never
-  // queued. The routes answer 409 before getting here; this is the backstop.
+  // The daemon has not read meta/settings yet: queued until it has (M6).
+  if (settingsUnread(dataDir)) {
+    enqueue(dataDir, ops, 'held');
+    return;
+  }
+  // Behind on the store's data format, or waiting for the project move
+  // (lib/readonly.ts): never written, never queued. The routes answer 409
+  // before getting here; this is the backstop.
   const readOnly = readOnlyReason(dataDir);
   if (readOnly) throw new ReadOnlyError(readOnly);
   if (outboxFiles(dataDir).length > 0) {

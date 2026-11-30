@@ -19,6 +19,7 @@ import {
   behindMessage,
   compareSemver,
   NEEDS_PROJECT_MOVE_MESSAGE,
+  SETTINGS_UNREAD_MESSAGE,
   readOnlyReason,
   currentRelease,
   decideRelease,
@@ -38,6 +39,8 @@ import {
   standing,
   startupStatus,
   storeWriteBlock,
+  storeWriteWaits,
+  SETTINGS_UNREAD_BANNER,
   UPDATE_RETRY_MS,
   writeVersionStatus,
   type CodeVersion,
@@ -239,8 +242,13 @@ test('startupStatus: read-only carries over only while the code is the same', ()
   const prev = status({ storeVersion: '1.5.0', storeSchemaVersion: 2, schemaBehind: true, readOnly: true, versionBehind: true });
   const base = { deviceId: 'dev-a', deviceName: 'Mac A', version: '1.4.2', schemaVersion: 1, dev: false, devReason: null, mode: 'marketplace' as const, update: null };
   assert.equal(startupStatus(prev, base, AT).readOnly, true, 'same code: still behind');
-  assert.equal(startupStatus(prev, { ...base, version: '1.5.0', schemaVersion: 2 }, AT).readOnly, false, 'updated code starts writable');
-  assert.equal(startupStatus(null, base, AT).readOnly, false);
+  const updated = startupStatus(prev, { ...base, version: '1.5.0', schemaVersion: 2 }, AT);
+  assert.equal(updated.readOnly, true, 'updated code starts read-only until its first settings read (round 25 M3)');
+  assert.equal(updated.readOnlyWhy, 'settings-unread');
+  assert.equal(updated.schemaBehind, false);
+  assert.equal(startupStatus(null, base, AT).readOnlyWhy, 'settings-unread', 'no file: new code too');
+  const writable = status({ storeVersion: '1.4.2', storeSchemaVersion: 1 });
+  assert.equal(startupStatus(writable, base, AT).readOnly, false, 'the same code that had read the store keeps writing (offline restarts)');
 });
 
 test('write/read the status file', () => {
@@ -879,7 +887,8 @@ test('startupStatus: waiting for the move carries over only while the code is th
   assert.equal(same.needsProjectMove, true);
   assert.equal(same.readOnlyWhy, 'needs-project-move');
   const newer = startupStatus(prev, { ...base, version: '1.6.0' }, AT);
-  assert.equal(newer.readOnly, false, 'new code finds out on its first read');
+  assert.equal(newer.readOnly, true, 'new code waits for its first read');
+  assert.equal(newer.readOnlyWhy, 'settings-unread');
   assert.equal(newer.needsProjectMove, false);
   // A status that never read the store (schema 0) is not "needs the move".
   assert.equal(startupStatus(status({ version: '1.5.0', schemaVersion: 2 }), base, AT).readOnly, false);
@@ -921,4 +930,107 @@ test('initialSchemaVersion: 2 when no card, session or backup row is in the stor
   assert.equal(initialSchemaVersion({ workUnits: 0, sessions: 0, backupUnits: 0, backupRuns: 0 }), 2);
   assert.equal(initialSchemaVersion({ masterEvents: 5, reminders: 3 }), 2, 'rows about the person do not count');
   for (const c of PROJECT_ROW_COLLECTIONS) assert.equal(initialSchemaVersion({ [c]: 1 }), 1, c);
+});
+
+// ── review round 25 M3: new code is read-only until its first meta/settings read ──
+
+test('settings-unread: the write gate and the 409 say "starting"; decideVersion keeps it until a read, a read (found or missing) clears it', () => {
+  const dir = tmp();
+  const base = { deviceId: 'dev-a', deviceName: 'Mac A', version: '1.6.0', schemaVersion: 2, dev: false, devReason: null, mode: 'marketplace' as const, update: null, release: null };
+  const start = startupStatus(null, base, AT);
+  writeVersionStatus(dir, start);
+  assert.equal(storeWriteBlock(dir), SETTINGS_UNREAD_MESSAGE);
+  assert.equal(readOnlyReason(start), "ks-flow is starting: waiting for the store's settings");
+  const now = Date.parse(AT);
+  const code = release('1.6.0', 2);
+  const tick = (prev: VersionStatus, settings: Parameters<typeof decideVersion>[0]['settings'], settingsRead?: boolean) =>
+    decideVersion({ prev, settings, code, mode: 'marketplace', update: null, now, alive: () => false, settingsRead }).status;
+  // A heartbeat before the read: still read-only, no notice.
+  const waiting = decideVersion({ prev: start, settings: null, code, mode: 'marketplace', update: null, now, alive: () => false, settingsRead: false });
+  assert.equal(waiting.status.readOnlyWhy, 'settings-unread');
+  assert.equal(waiting.notice, null);
+  // The read found no meta/settings (a new board): writable, so it can be created.
+  const none = tick(start, null, true);
+  assert.equal(none.readOnly, false);
+  assert.equal(none.readOnlyWhy, null);
+  // The read found it: on the data format with projects → writable; still waiting for the move → that reason instead.
+  assert.equal(tick(start, { version: '1.6.0', schemaVersion: 2 }, false).readOnly, false, 'a non-null read counts as read');
+  const move = tick(start, { version: '1.6.0', schemaVersion: 1 });
+  assert.equal(move.readOnlyWhy, 'needs-project-move');
+  assert.equal(readOnlyReason(move), NEEDS_PROJECT_MOVE_MESSAGE);
+  // Older callers that pass no settingsRead: counts as read (nothing kept read-only by it).
+  assert.equal(tick(start, null).readOnly, false);
+  // A restart of the same code before its first read: still unread.
+  assert.equal(startupStatus(start, base, AT).readOnlyWhy, 'settings-unread');
+});
+
+// ── review round 26 M6: settings-unread queues (outbox), the other reasons drop ──
+
+test('M6: under settings-unread an outbox QUEUES (reason held) and flushes after the read; behind or waiting for the move it still DROPS', async () => {
+  const dir = tmp();
+  const base = { deviceId: 'dev-a', deviceName: 'Mac A', version: '1.6.0', schemaVersion: 2, dev: false, devReason: null, mode: 'marketplace' as const, update: null, release: null };
+  writeVersionStatus(dir, startupStatus(null, base, AT));
+  assert.equal(storeWriteWaits(dir), true);
+  const applied: StoreOp[][] = [];
+  const store: DocStore = {
+    async apply(ops) {
+      applied.push(ops);
+    },
+  };
+  let storeSchema: number | null = null;
+  const ob = new Outbox(join(dir, 'outbox'), store, {
+    log: () => {},
+    settleMs: 0,
+    blocked: () => storeWriteBlock(dir),
+    waits: () => storeWriteWaits(dir),
+    storeSchema: () => storeSchema,
+  });
+  await ob.write([{ op: 'set', path: 'reminders/r1', data: { a: 1 } }]);
+  assert.equal(applied.length, 0, 'not written before the read');
+  assert.equal(ob.dropped, 0, 'not dropped');
+  assert.deepEqual(ob.entries().map((e) => [e.entry.reason, e.entry.schemaVersion]), [['held', 2]]);
+  assert.equal((await ob.flush()).applied, 0, 'the flush waits for the read');
+  // The read: same data format, writable.
+  writeVersionStatus(dir, { ...startupStatus(null, base, AT), readOnly: false, readOnlyWhy: null, storeSchemaVersion: 2 });
+  storeSchema = 2;
+  assert.equal(storeWriteWaits(dir), false);
+  assert.equal((await ob.flush()).applied, 1);
+  assert.equal(ob.pending(), 0);
+
+  // The read showed the store ahead: what was held is parked, never written.
+  await ob.write([{ op: 'set', path: 'reminders/r2', data: { a: 2 } }]); // written (writable)
+  writeVersionStatus(dir, startupStatus(null, base, AT));
+  await ob.write([{ op: 'set', path: 'reminders/r3', data: { a: 3 } }]);
+  writeVersionStatus(dir, { ...startupStatus(null, base, AT), readOnly: false, readOnlyWhy: null, storeSchemaVersion: 3 });
+  storeSchema = 3;
+  const r = await ob.flush();
+  assert.deepEqual([r.applied, r.failed], [0, 1]);
+
+  // Behind on the data format, or waiting for the move: dropped as before.
+  for (const st of [
+    { readOnly: true, readOnlyWhy: 'schema-behind' as const, schemaBehind: true, storeSchemaVersion: 3 },
+    { readOnly: true, readOnlyWhy: 'needs-project-move' as const, needsProjectMove: true, storeSchemaVersion: 1 },
+  ]) {
+    writeVersionStatus(dir, { ...startupStatus(null, base, AT), ...st });
+    assert.equal(storeWriteWaits(dir), false);
+    const before = ob.dropped;
+    await ob.write([{ op: 'set', path: 'reminders/r4', data: { a: 4 } }]);
+    assert.equal(ob.dropped, before + 1);
+    assert.equal(ob.pending(), 0);
+  }
+});
+
+test('M6: storeWriteWaits is false with no status file, or a writable one; the banner text says changes wait', () => {
+  const dir = tmp();
+  assert.equal(storeWriteWaits(dir), false);
+  writeVersionStatus(dir, status({ readOnly: false }));
+  assert.equal(storeWriteWaits(dir), false);
+  assert.doesNotMatch(SETTINGS_UNREAD_BANNER, /few seconds/);
+  assert.match(SETTINGS_UNREAD_BANNER, /your changes wait/);
+});
+
+test("M6: the board's banner says the same (web/lib/versioning.ts)", async () => {
+  const web = await import('../../web/lib/versioning.ts');
+  const n = web.versionNotices({ devices: [], settings: null, self: 'A', local: { ...status({ readOnly: true }), readOnlyWhy: 'settings-unread' } as never });
+  assert.equal(n[0].text, SETTINGS_UNREAD_BANNER);
 });

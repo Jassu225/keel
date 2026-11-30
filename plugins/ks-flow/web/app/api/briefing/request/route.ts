@@ -29,9 +29,8 @@ import {
   type BoardTrigger,
   type MasterTarget,
 } from '@/lib/masterFiles';
-import { addMasterEvent } from '@/lib/serverdb';
+import { addMasterEvent, queuedWriteRefusal } from '@/lib/serverdb';
 import type { MasterEventDoc } from '@/lib/types';
-import { readOnlyResponse } from '@/lib/readonly';
 
 export const dynamic = 'force-dynamic';
 
@@ -70,8 +69,8 @@ async function record(trigger: BoardTrigger, result: NonNullable<MasterEventDoc[
 }
 
 export async function POST(req: Request): Promise<NextResponse> {
-  // Read-only while this device is behind the store's data format (lib/readonly.ts).
-  const readOnly = readOnlyResponse();
+  // 409 while behind the store's data format or waiting for the move; queued while the daemon starts (lib/serverdb.ts queuedWriteRefusal).
+  const readOnly = queuedWriteRefusal();
   if (readOnly) return readOnly;
   let body: { trigger?: string };
   try {

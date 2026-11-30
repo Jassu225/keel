@@ -6,18 +6,17 @@
 // The daemon skips nudging paused sessions, and auto-deletes the pause record
 // when the session resumes (so the badge returns to Active on its own).
 import { NextResponse } from 'next/server';
-import { deleteReminder, upsertReminder } from '@/lib/serverdb';
+import { deleteReminder, upsertReminder, queuedWriteRefusal } from '@/lib/serverdb';
 import { isProjectId } from '@/lib/projects';
 import type { ReminderDoc } from '@/lib/types';
-import { readOnlyResponse } from '@/lib/readonly';
 
 export const dynamic = 'force-dynamic';
 
 const pauseUid = (sessionId: string): string => `pause:${sessionId}`;
 
 export async function POST(req: Request): Promise<NextResponse> {
-  // Read-only while this device is behind the store's data format (lib/readonly.ts).
-  const readOnly = readOnlyResponse();
+  // 409 while behind the store's data format or waiting for the move; queued while the daemon starts (lib/serverdb.ts queuedWriteRefusal).
+  const readOnly = queuedWriteRefusal();
   if (readOnly) return readOnly;
   let body: { sessionId?: string; unitId?: string; projectId?: string; paused?: boolean };
   try {

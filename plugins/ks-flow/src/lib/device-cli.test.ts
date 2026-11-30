@@ -43,6 +43,23 @@ test('ks-flow projects find --remote … --json: {} when the store has none; usa
   assert.match(bad.stderr, /usage: ks-flow projects find --remote/);
 });
 
+test('ks-flow projects list | set-prefix | next-unit: exit codes through the real CLI (empty in-memory store)', () => {
+  const list = cli(['projects', 'list', '--json']);
+  assert.equal(list.status, 0, list.stderr);
+  assert.deepEqual(JSON.parse(list.stdout), []);
+  const bad = cli(['projects', 'set-prefix', 'alpha-aaaaaa', 'a-b', '--json']);
+  assert.equal(bad.status, 1, 'a prefix that is not 1-4 letters or digits is refused');
+  assert.match(bad.stderr, /not a unit prefix/);
+  const missing = cli(['projects', 'set-prefix', 'alpha-aaaaaa', 'agw', '--json']);
+  assert.equal(missing.status, 2, 'no row for the project: the store cannot answer');
+  assert.match(missing.stderr, /no row for project alpha-aaaaaa/);
+  const noRow = cli(['projects', 'next-unit', 'alpha-aaaaaa', '--at-least', '4', '--json']);
+  assert.equal(noRow.status, 2);
+  assert.equal(cli(['projects', 'next-unit', 'alpha-aaaaaa', '--at-least', 'x']).status, 2);
+  assert.equal(cli(['projects', 'next-unit']).status, 2);
+  assert.equal(cli(['projects', 'set-prefix', 'alpha-aaaaaa']).status, 2);
+});
+
 test('ks-flow card-owner: refused with no project to choose; --project builds the card uid', () => {
   const none = cli(['card-owner', 'KAR-1', '--json']);
   assert.equal(none.status, 2);

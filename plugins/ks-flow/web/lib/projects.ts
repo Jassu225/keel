@@ -43,6 +43,17 @@ export const isProjectColour = (c: unknown): c is string =>
 /** The dot colour of a project: its row's colour, else a neutral slate. */
 export const colourOf = (p: Pick<ProjectDoc, 'colour'> | null | undefined): string => p?.colour || '#64748b';
 
+/**
+ * What Settings → Projects says of a project's unit ids: its prefix and the
+ * first two ids, or that it has none and the command that sets one (never an
+ * action of the board: `ks-project prefix` is run by a person).
+ */
+export function unitIdsLine(p: Pick<ProjectDoc, 'unitPrefix'> | null | undefined): { text: string; command: string | null } {
+  const prefix = p?.unitPrefix;
+  if (prefix) return { text: `Unit ids: ${prefix}-1, ${prefix}-2, …`, command: null };
+  return { text: 'no unit prefix yet:', command: 'ks-project prefix <up to 4 letters or digits>' };
+}
+
 // ── tracked.json (the daemon writes it; src/lib/projects.ts readTracked) ────
 
 /** The projects this Mac follows, one per id (a project can have two clones: `roots`). */

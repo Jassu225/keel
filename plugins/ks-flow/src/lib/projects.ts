@@ -90,6 +90,8 @@ export interface ProjectContext {
   linear: boolean;
   /** Its normalised git remotes (host/owner/repo), from the registry: how the store's `projects` row is matched across Macs (D2). */
   remotes: string[];
+  /** The prefix of its unit ids (`ks-project prefix`), from the registry; copied into a new `projects` row. */
+  unitPrefix?: string;
 }
 
 const asRecord = (v: unknown): Record<string, unknown> | null =>
@@ -152,6 +154,7 @@ export function contextsFromList(
       backup: e.backup !== false,
       linear: hasLinearSource(profiles[e.id]),
       remotes: Array.isArray(e.remotes) ? [...new Set(e.remotes.filter((r): r is string => typeof r === 'string' && !!r))] : [],
+      ...(typeof e.unitPrefix === 'string' && /^[A-Z][A-Z0-9]{0,3}$/.test(e.unitPrefix) ? { unitPrefix: e.unitPrefix } : {}),
     });
   }
   return out;
@@ -359,6 +362,23 @@ export async function loadContextsAsync(deps: LoadDepsAsync = {}): Promise<Proje
 export function mayWriteProjectRows(s: { followed: boolean; settingsRead: boolean; readOnly: boolean; rowsApply: boolean; confirmed: boolean }): boolean {
   if (!s.followed || !s.settingsRead || s.readOnly) return false;
   return !s.rowsApply || s.confirmed;
+}
+
+// ── the unit prefix on the project's row (spec 8.10) ────────────────────────
+
+/**
+ * What the daemon does about a project's unit prefix, from this Mac's registry
+ * entry and the store's row:
+ *   set      the row has none and the registry does: put it on the row (the
+ *            transaction refuses another project's prefix);
+ *   differs  both have one and they differ: leave the row alone (a person
+ *            changes it with `ks-project prefix`);
+ *   none     nothing to do (equal, or this Mac has none).
+ */
+export function unitPrefixAction(registryPrefix: string | undefined, rowPrefix: string | undefined): 'set' | 'differs' | 'none' {
+  if (!registryPrefix) return 'none';
+  if (!rowPrefix) return 'set';
+  return rowPrefix.toUpperCase() === registryPrefix.toUpperCase() ? 'none' : 'differs';
 }
 
 // ── tracked.json ────────────────────────────────────────────────────────────

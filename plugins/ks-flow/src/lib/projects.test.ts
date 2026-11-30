@@ -18,6 +18,7 @@ import {
   splitUid,
   TRACKED_FILE,
   trackedFrom,
+  unitPrefixAction,
   writeTracked,
   type ProjectContext,
   diffContexts,
@@ -88,6 +89,12 @@ test('contextsFromList: expands ~/, keeps a project with an existing root, fills
       remotes: ['github.com/acme/karmasuite'],
     },
   ]);
+});
+
+test('contextsFromList: the registry\'s unitPrefix comes along when it is a valid prefix', () => {
+  const root = `${HOME}/karmasuite/karmasuite`;
+  const out = contextsFromList([entry({ unitPrefix: 'AGW' }), entry({ id: 'bad-aaaaaa', unitPrefix: 'agw-1' })], {}, present(root), commonOf, HOME);
+  assert.deepEqual(out.map((c) => [c.id, c.unitPrefix]), [['karmasuite-k3f9x2', 'AGW'], ['bad-aaaaaa', undefined]]);
 });
 
 test('contextsFromList: board off, no root on disk, not a git repo, bad id: dropped', () => {
@@ -397,4 +404,13 @@ test('mayWriteProjectRows: nothing before the first meta/settings read (M2), not
   assert.equal(mayWriteProjectRows({ ...ok, followed: false }), false);
   assert.equal(mayWriteProjectRows({ ...ok, confirmed: false }), false, 'its store row not confirmed yet');
   assert.equal(mayWriteProjectRows({ ...ok, rowsApply: false, confirmed: false }), true, 'no project rows on this store (before the backfill)');
+});
+
+test('unitPrefixAction: set when the row has none, differs when it has another (never overwritten), none otherwise', () => {
+  assert.equal(unitPrefixAction('AGW', undefined), 'set');
+  assert.equal(unitPrefixAction('AGW', ''), 'set');
+  assert.equal(unitPrefixAction('AGW', 'agw'), 'none');
+  assert.equal(unitPrefixAction('AGW', 'BEE'), 'differs');
+  assert.equal(unitPrefixAction(undefined, 'BEE'), 'none');
+  assert.equal(unitPrefixAction(undefined, undefined), 'none');
 });

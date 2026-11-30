@@ -12,7 +12,7 @@ export { tryDataDir };
 /** launchd label of the live daemon, and of the try one. */
 export const LIVE_LABEL = 'com.ksflow.ingester';
 export const TRY_LABEL = 'com.ksflow.ingester.try';
-/** Ports: the live defaults and the try ones (KS_TRY_BOARD_PORT / KS_TRY_PB_PORT override, for tests). */
+/** Ports: the live defaults and the try ones (KS_TRY_BOARD_PORT / KS_TRY_PB_PORT override them, for tests; never to a live port). */
 export const LIVE_BOARD_PORT = 4317;
 export const LIVE_PB_PORT = 8090;
 export const TRY_BOARD_PORT = 4318;
@@ -23,22 +23,63 @@ export function tryMode(env: NodeJS.ProcessEnv = process.env): boolean {
   return tryModeOn(env);
 }
 
-function port(v: string | undefined, dflt: number): number {
+function validPort(v: string | undefined): number | null {
   const n = v === undefined || v === '' ? NaN : Number(v);
-  return Number.isInteger(n) && n > 0 && n < 65536 ? n : dflt;
+  return Number.isInteger(n) && n > 0 && n < 65536 ? n : null;
+}
+
+/**
+ * The try ports from the environment, and what is wrong with them. A try port
+ * is never the live one (4317 / 8090: `stop` and the board's kill route act on
+ * what listens or runs there, so the try setup must not own them), never the
+ * other try port, and a real port number; a value that fails any of that is
+ * not used, the default is (4318 / 8091), and `problem` says why. Only
+ * KS_TRY_BOARD_PORT / KS_TRY_PB_PORT are read: the plugin options are ignored
+ * in try mode (Claude may fill them with the live ports).
+ */
+export function tryPorts(env: NodeJS.ProcessEnv = process.env): { board: number; pb: number; problem: string | null } {
+  const problems: string[] = [];
+  const one = (name: string, raw: string | undefined, dflt: number): number => {
+    if (raw === undefined || raw === '') return dflt;
+    const n = validPort(raw);
+    if (n === null) {
+      problems.push(`${name}=${raw} is not a port number`);
+      return dflt;
+    }
+    if (n === LIVE_BOARD_PORT || n === LIVE_PB_PORT) {
+      problems.push(`${name}=${raw} is the live ks-flow's ${n === LIVE_BOARD_PORT ? 'board' : 'PocketBase'} port`);
+      return dflt;
+    }
+    return n;
+  };
+  let board = one('KS_TRY_BOARD_PORT', env.KS_TRY_BOARD_PORT, TRY_BOARD_PORT);
+  let pb = one('KS_TRY_PB_PORT', env.KS_TRY_PB_PORT, TRY_PB_PORT);
+  if (board === pb) {
+    problems.push(`the try board and PocketBase ports are both ${board}`);
+    board = TRY_BOARD_PORT;
+    pb = TRY_PB_PORT;
+  }
+  return { board, pb, problem: problems.length ? problems.join('; ') : null };
+}
+
+/** Why the try ports in the environment are refused (the defaults are used instead), or null. */
+export function tryPortsRefusal(env: NodeJS.ProcessEnv = process.env): string | null {
+  if (!tryMode(env)) return null;
+  const { problem } = tryPorts(env);
+  return problem && `try mode refuses its ports: ${problem}. Defaults: board ${TRY_BOARD_PORT}, PocketBase ${TRY_PB_PORT}.`;
 }
 
 /**
  * The board port in try mode: 4318, never the plugin option (which Claude may
- * fill with the live 4317). Null outside try mode.
+ * fill with the live 4317), never a live or shared port (tryPorts). Null outside try mode.
  */
 export function tryBoardPort(env: NodeJS.ProcessEnv = process.env): number | null {
-  return tryMode(env) ? port(env.KS_TRY_BOARD_PORT, TRY_BOARD_PORT) : null;
+  return tryMode(env) ? tryPorts(env).board : null;
 }
 
-/** The PocketBase port in try mode: 8091. Null outside try mode. */
+/** The PocketBase port in try mode: 8091 (tryPorts). Null outside try mode. */
 export function tryPocketbasePort(env: NodeJS.ProcessEnv = process.env): number | null {
-  return tryMode(env) ? port(env.KS_TRY_PB_PORT, TRY_PB_PORT) : null;
+  return tryMode(env) ? tryPorts(env).pb : null;
 }
 
 /** The launchd label for this mode. */

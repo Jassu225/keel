@@ -25,6 +25,11 @@
 # prompt: claude-ks --dir ~/wt/KAR-123 "Let's work on …". claude-ks-restart
 # uses --dir/--pane to put a fresh session in the old one's pane.
 #
+# In try mode (KS_TRY=1) the new window or pane gets the try variables in its
+# command (`env KS_TRY=1 KS_FLOW_DATA=… ks-claude …`, lib/try-guard.sh): a tmux
+# window's environment is the tmux server's, not this one's, and a session
+# without them would run against the live ~/.config/ks.
+#
 # With --dir it runs tmux, so a sandboxed agent needs claude-ks in the
 # sandbox's excludedCommands (ks-setup claude-settings).
 set -euo pipefail
@@ -69,7 +74,11 @@ fi
 
 CMD=(${RC_ENV[@]+"${RC_ENV[@]}"} "$SCRIPT_DIR/ks-claude" ${ARGS[@]+"${ARGS[@]}"})
 SH="${SHELL:-/bin/zsh}"
-INNER="cd $(printf '%q' "$DIR") && $(printf '%q ' "${CMD[@]}"); exec $(printf '%q' "$SH") -l"
+# Try mode: the window's command carries the try variables (refuses when it cannot).
+. "$SCRIPT_DIR/lib/try-guard.sh"
+ktg_try_env_args || { echo "claude-ks: not starting $NAME in $DIR" >&2; exit 1; }
+TRY_PFX="$(ktg_try_env_quoted)"
+INNER="cd $(printf '%q' "$DIR") && ${TRY_PFX}$(printf '%q ' "${CMD[@]}"); exec $(printf '%q' "$SH") -l"
 
 if [ -n "$PANE" ] && tmux display-message -p -t "$PANE" '#{pane_id}' >/dev/null 2>&1; then
   tmux respawn-pane -k -t "$PANE" -c "$DIR" "$SH" -lc "$INNER"

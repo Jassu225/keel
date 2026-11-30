@@ -7,7 +7,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync, chmodSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -231,8 +231,9 @@ test('bin/ks-flow under KS_TRY=1: status and stop address only the try job, fold
   const uid = process.getuid!();
   assert.ok(f.logOf('launchctl').includes(`bootout gui/${uid} ${join(f.agents, 'com.ksflow.ingester.try.plist')}`), f.logOf('launchctl').join('|'));
   assert.ok(f.logOf('lsof').every((l) => l.includes('tcp:4318')), f.logOf('lsof').join('|'));
-  assert.ok(f.logOf('pkill').every((l) => l === '-f pocketbase serve --http=127.0.0.1:8091'), f.logOf('pkill').join('|'));
-  assert.ok(f.logOf('pgrep').every((l) => l === '-f pocketbase serve --http=127.0.0.1:8091'), f.logOf('pgrep').join('|'));
+  const tryPb = `-f pocketbase serve --http=127.0.0.1:8091 --dir=${join(f.flowData, 'try')}/pocketbase/`;
+  assert.ok(f.logOf('pkill').length > 0 && f.logOf('pkill').every((l) => l === tryPb), f.logOf('pkill').join('|'));
+  assert.ok(f.logOf('pgrep').length > 0 && f.logOf('pgrep').every((l) => l === tryPb), f.logOf('pgrep').join('|'));
   assert.ok(![...f.logOf('launchctl'), ...f.logOf('lsof'), ...f.logOf('pkill')].some((l) => /4317|8090|ingester\.plist|ingester( |$)/.test(l)));
   // Pointed at the normal folder: refused.
   const bad = f.run(KS_FLOW, ['status'], { ...tryEnv, KS_FLOW_DATA: join(f.flowData, 'mac') });
@@ -246,7 +247,10 @@ test('bin/ks-flow without KS_TRY (control): the normal job, folder and ports as 
   assert.equal(st.status, 0, st.stderr);
   assert.ok(f.logOf('lsof').some((l) => l.includes('tcp:4317')));
   assert.ok(f.logOf('launchctl').includes(`bootout gui/${process.getuid!()} ${join(f.agents, 'com.ksflow.ingester.plist')}`));
-  assert.ok(f.logOf('pkill').includes('-f pocketbase serve'));
+  // L7: the live stop matches its own PocketBase (live port AND its own data folder), not every `pocketbase serve`.
+  assert.deepEqual(f.logOf('pkill'), [`-f pocketbase serve --http=127.0.0.1:8090 --dir=${join(f.flowData, 'mac')}/pocketbase/`]);
+  assert.ok(!f.logOf('pkill').some((l) => /8091|\/try\//.test(l)), 'never the try PocketBase');
+  assert.ok(f.logOf('lsof').every((l) => l.includes('-sTCP:LISTEN')), `L6: ${f.logOf('lsof').join('|')}`);
 });
 
 // --- the launcher ---------------------------------------------------------------
@@ -428,4 +432,156 @@ test('ks-flow-try clean: needs a terminal; with one and a yes it deletes the thr
   assert.ok(existsSync(live.plist), 'the normal plist stays');
   assert.ok(existsSync(live.repoDir), 'the normal data folder stays');
   assert.deepEqual(tree(f.cfgLive), before, 'the normal config stays');
+});
+
+// --- H2: an installed KS plugin that would load in the folder: refused ----------
+
+type Entry = { scope: string; projectPath?: string; installPath?: string; version?: string };
+/** A fake installed_plugins.json (the launcher reads ${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/). */
+function installs(f: ReturnType<typeof fixture>, plugins: Record<string, Entry[]>): void {
+  mkdirSync(join(f.home, '.claude', 'plugins'), { recursive: true });
+  writeFileSync(join(f.home, '.claude', 'plugins', 'installed_plugins.json'), JSON.stringify({ version: 2, plugins }));
+}
+
+test('ks-flow-try start refuses (never only warns) a folder an installed ks / ks-flow / ks-suite would load in', () => {
+  const f = launcherFixture();
+  mkdirSync(f.cfgTry, { recursive: true });
+  f.registry();
+  const git = (cwd: string, ...a: string[]) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { cwd, encoding: 'utf8' });
+  const wt = join(f.home, 'personal-wt');
+  assert.equal(git(f.repo, 'worktree', 'add', '-q', '-b', 'side', wt).status, 0);
+  const sibling = join(f.home, 'personal-wt2');
+  assert.equal(git(f.repo, 'worktree', 'add', '-q', '-b', 'side2', sibling).status, 0);
+  const parent = join(f.home, 'work');
+  const nested = join(parent, 'app');
+  mkdirSync(nested, { recursive: true });
+  git(nested, 'init', '-q', '-b', 'main');
+  git(nested, 'commit', '-q', '--allow-empty', '-m', 'init');
+  const gone = join(f.home, 'gone'); // a project path that no longer exists: compared as written
+
+  const refused = (folder: string, plugins: Record<string, Entry[]>, why: RegExp): void => {
+    installs(f, plugins);
+    const r = f.run(TRY_BIN, ['start', folder], {});
+    assert.notEqual(r.status, 0, `${JSON.stringify(plugins)} in ${folder}: ${r.stdout}`);
+    assert.match(r.stderr, /refusing to run try mode/);
+    assert.match(r.stderr, why);
+    assert.match(r.stderr, /try mode can only run where no KS plugin/i);
+    assert.deepEqual(f.logOf('claude-args'), [], 'Claude is not started');
+    assert.deepEqual(readdirSync(f.cfgTry), ['projects.json'], 'nothing was set up before the refusal');
+    assert.ok(!existsSync(join(f.flowData, 'try')), 'no try data folder');
+  };
+  const e = (scope: string, projectPath?: string): Entry[] => [{ scope, projectPath, installPath: '/x', version: '1.0.0' }];
+  refused(f.repo, { 'ks@karmasuite': e('user') }, /ks@karmasuite is installed at user scope/);
+  refused(f.repo, { 'ks-flow@some-other-marketplace': e('user') }, /ks-flow@some-other-marketplace is installed at user scope/);
+  refused(f.repo, { 'ks-suite@karmasuite': e('local', f.repo) }, /ks-suite@karmasuite is installed for .*personal \(scope local/);
+  refused(f.repo, { 'ks@karmasuite': e('project', f.repo) }, /scope project/);
+  refused(f.repo, { 'ks@karmasuite': e('local', f.home) }, /installed for .* \(scope local/); // a parent of the folder
+  refused(nested, { 'ks-flow@karmasuite': e('local', parent) }, /ks-flow@karmasuite is installed for/);
+  refused(wt, { 'ks@karmasuite': e('local', f.repo) }, /installed for .*personal \(scope local/); // the worktree's main checkout
+  refused(f.repo, { 'ks@karmasuite': e('local', wt) }, /personal-wt \(scope local/); // one of its worktrees
+  refused(sibling, { 'ks@karmasuite': e('local', wt) }, /personal-wt \(scope local/); // a sibling worktree
+  refused(f.repo, { 'ks@karmasuite': [...e('local', gone), ...e('local', f.repo)] }, /installed for/); // several entries
+  // The folder's own switches.
+  installs(f, {});
+  mkdirSync(join(f.repo, '.claude'), { recursive: true });
+  writeFileSync(join(f.repo, '.claude', 'settings.local.json'), JSON.stringify({ enabledPlugins: { 'ks-suite@karmasuite': true } }));
+  const r = f.run(TRY_BIN, ['start', f.repo], {});
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /ks-suite@karmasuite is enabled in .*settings\.local\.json/);
+  assert.deepEqual(f.logOf('claude-args'), []);
+  writeFileSync(join(f.repo, '.claude', 'settings.local.json'), JSON.stringify({ enabledPlugins: { 'ks@karmasuite': false } }));
+  writeFileSync(join(f.repo, '.claude', 'settings.json'), JSON.stringify({ enabledPlugins: { 'ks-flow@karmasuite': true } }));
+  assert.match(f.run(TRY_BIN, ['start', f.repo], {}).stderr, /ks-flow@karmasuite is enabled in .*settings\.json/);
+
+  // Not refused: an unrelated plugin, an install for another project, a sibling folder, a switch that is off.
+  rmSync(join(f.repo, '.claude'), { recursive: true });
+  installs(f, {
+    'other@karmasuite': e('user'),
+    'ks@karmasuite': e('local', join(f.home, 'karmasuite')),
+    'ks-flow@karmasuite': e('local', join(f.home, 'personal-elsewhere')),
+  });
+  const ok = f.run(TRY_BIN, ['start', f.repo], {});
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.equal(f.logOf('claude-args').length, 1);
+});
+
+test('ks-flow-try restart refuses when a try project\'s folder now has an installed KS plugin; nothing is stopped', () => {
+  const f = launcherFixture();
+  mkdirSync(f.cfgTry, { recursive: true });
+  f.registry();
+  installs(f, { 'ks-flow@karmasuite': [{ scope: 'local', projectPath: f.repo, installPath: '/x' }] });
+  const r = f.run(TRY_BIN, ['restart'], {});
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /restart \(Side project\): refusing to run try mode/);
+  assert.match(r.stderr, /restart refused: nothing was stopped or started/);
+  assert.deepEqual(f.logOf('launchctl'), []);
+  assert.deepEqual(f.logOf('pkill'), []);
+  assert.deepEqual(f.logOf('lsof'), []);
+});
+
+// --- L5: try ports are never the live ones or each other -------------------------
+
+test('try ports: 4317 / 8090 / each other / not a number are refused by ks-flow-try and bin/ks-flow, with nothing stopped', () => {
+  const f = launcherFixture();
+  mkdirSync(f.cfgTry, { recursive: true });
+  f.registry();
+  const cases: Array<[Record<string, string>, RegExp]> = [
+    [{ KS_TRY_PB_PORT: '8090' }, /PocketBase port 8090 is the normal ks-flow's port/],
+    [{ KS_TRY_BOARD_PORT: '4317' }, /board port 4317 is the normal ks-flow's port/],
+    [{ KS_TRY_BOARD_PORT: '8090' }, /board port 8090/],
+    [{ KS_TRY_BOARD_PORT: '5000', KS_TRY_PB_PORT: '5000' }, /both 5000/],
+    [{ KS_TRY_PB_PORT: 'abc' }, /not a number/],
+    [{ KS_TRY_BOARD_PORT: '70000' }, /not a port number/],
+  ];
+  for (const [env, why] of cases) {
+    for (const sub of ['stop', 'status', 'open', 'restart']) {
+      const r = f.run(TRY_BIN, [sub], env);
+      assert.notEqual(r.status, 0, `${sub} ${JSON.stringify(env)}`);
+      assert.match(r.stderr, why, `${sub} ${JSON.stringify(env)}: ${r.stderr}`);
+    }
+    for (const sub of ['stop', 'close', 'status']) {
+      const r = f.run(KS_FLOW, [sub], { KS_TRY: '1', KS_CONFIG_DIR: f.cfgTry, ...env });
+      assert.equal(r.status, 1, `bin/ks-flow ${sub} ${JSON.stringify(env)}`);
+      assert.match(r.stderr, /refusing/);
+    }
+    const s = f.run(TRY_BIN, ['start', f.repo], env);
+    assert.notEqual(s.status, 0);
+  }
+  assert.deepEqual(f.logOf('launchctl'), [], 'no launchctl call');
+  assert.deepEqual(f.logOf('pkill'), [], 'no pkill');
+  assert.deepEqual(f.logOf('lsof'), [], 'no lsof');
+  assert.deepEqual(f.logOf('claude-args'), []);
+  // Good overrides still work, and the plugin options stay ignored in try mode.
+  const ok = f.run(KS_FLOW, ['stop'], { KS_TRY: '1', KS_CONFIG_DIR: f.cfgTry, KS_TRY_BOARD_PORT: '5000', KS_TRY_PB_PORT: '5001' });
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.ok(f.logOf('lsof').every((l) => l.includes('tcp:5000')));
+  assert.ok(f.logOf('pkill').every((l) => l.includes('127.0.0.1:5001 ')));
+});
+
+// --- L6: lsof only for listeners ---------------------------------------------------
+
+test('bin/ks-flow close and stop look for LISTENing processes only, in both modes', () => {
+  const f = launcherFixture();
+  for (const env of [{}, { KS_TRY: '1', KS_CONFIG_DIR: f.cfgTry }]) {
+    for (const sub of ['close', 'stop', 'status']) {
+      const r = f.run(KS_FLOW, [sub], env);
+      assert.equal(r.status, 0, r.stderr);
+    }
+  }
+  const lines = f.logOf('lsof');
+  assert.ok(lines.length >= 6, lines.join('|'));
+  assert.ok(lines.every((l) => /-sTCP:LISTEN/.test(l)), lines.join('|'));
+});
+
+// --- L10: the re-add line keeps the unit prefix --------------------------------------
+
+test('ks-flow-try stop: the re-add line carries --prefix when the try entry has a unit prefix', () => {
+  const f = launcherFixture();
+  mkdirSync(f.cfgTry, { recursive: true });
+  f.registry({ unitPrefix: 'SIDE' });
+  const r = f.run(TRY_BIN, ['stop'], {});
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(r.stdout.includes(`cd ${f.repo} && ks-project add --id personal-a1b2c3 --no-board --no-backup --name Side\\ project --prefix SIDE`), r.stdout);
+  assert.ok(r.stdout.includes(`cd ${join(f.home, 'plain')} && ks-project add --id plain-d4e5f6\n`) || r.stdout.trimEnd().endsWith('ks-project add --id plain-d4e5f6'), 'no --prefix for an entry without one');
+  assert.ok(!/plain-d4e5f6 --prefix/.test(r.stdout));
 });

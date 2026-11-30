@@ -52,8 +52,18 @@ export function initialSchemaVersion(counts: Partial<Record<string, number>>): n
 }
 
 /** version-status.json's `readOnlyWhy`: why store writes are off here. */
-export type ReadOnlyWhy = 'schema-behind' | 'needs-project-move';
+export type ReadOnlyWhy = 'schema-behind' | 'needs-project-move' | 'settings-unread';
 export const NEEDS_PROJECT_MOVE: ReadOnlyWhy = 'needs-project-move';
+/**
+ * New code (a release or data format other than the last status file's, or no
+ * file) has not read meta/settings in this run yet: it does not know whether
+ * the store is ahead of it or waits for the project move, so it writes nothing
+ * until the first read (found, or found missing) clears this (review round 25 M3).
+ */
+export const SETTINGS_UNREAD: ReadOnlyWhy = 'settings-unread';
+export const SETTINGS_UNREAD_MESSAGE = "ks-flow is starting: waiting for the store's settings";
+/** The board's banner while `settings-unread` (web/lib/versioning.ts says the same; round 26 M6). */
+export const SETTINGS_UNREAD_BANNER = "ks-flow is starting and has not reached the store's settings yet; your changes wait and are sent once it does";
 
 /** The message for a device waiting on the one-time project move (board banner, notice, doctor, 409). */
 export const NEEDS_PROJECT_MOVE_MESSAGE =
@@ -418,13 +428,40 @@ export function writeVersionStatus(dataDir: string, s: VersionStatus): void {
 }
 
 /** The reason store writes are off on this device, for a log line or a 409. */
-export function readOnlyReason(s: Pick<VersionStatus, 'readOnly' | 'schemaVersion' | 'storeSchemaVersion' | 'needsProjectMove'> | null): string | null {
+export function readOnlyReason(
+  s: (Pick<VersionStatus, 'readOnly' | 'schemaVersion' | 'storeSchemaVersion' | 'needsProjectMove'> & { readOnlyWhy?: ReadOnlyWhy | null }) | null,
+): string | null {
   if (!s?.readOnly) return null;
   if (s.needsProjectMove) return NEEDS_PROJECT_MOVE_MESSAGE;
+  if (s.readOnlyWhy === SETTINGS_UNREAD) return SETTINGS_UNREAD_MESSAGE;
   return `ks-flow on this device is behind on the data format (schema ${s.schemaVersion} < ${s.storeSchemaVersion}): store writes are off until it updates (ks-flow update)`;
 }
 
-const blockCache = new Map<string, { mtimeMs: number; reason: string | null }>();
+/** Why store writes are off (the same order as readOnlyReason), or null. */
+function readOnlyWhyFrom(s: (Pick<VersionStatus, 'readOnly' | 'needsProjectMove'> & { readOnlyWhy?: ReadOnlyWhy | null }) | null): ReadOnlyWhy | null {
+  if (!s?.readOnly) return null;
+  if (s.needsProjectMove) return NEEDS_PROJECT_MOVE;
+  return s.readOnlyWhy === SETTINGS_UNREAD ? SETTINGS_UNREAD : 'schema-behind';
+}
+
+const blockCache = new Map<string, { mtimeMs: number; reason: string | null; why: ReadOnlyWhy | null }>();
+
+function blockOf(dataDir: string): { reason: string | null; why: ReadOnlyWhy | null } {
+  const path = join(dataDir, VERSION_STATUS_FILE);
+  let mtimeMs: number;
+  try {
+    mtimeMs = statSync(path).mtimeMs;
+  } catch {
+    blockCache.delete(dataDir);
+    return { reason: null, why: null };
+  }
+  const hit = blockCache.get(dataDir);
+  if (hit && hit.mtimeMs === mtimeMs) return hit;
+  const s = readVersionStatus(dataDir);
+  const entry = { mtimeMs, reason: readOnlyReason(s), why: readOnlyWhyFrom(s) };
+  blockCache.set(dataDir, entry);
+  return entry;
+}
 
 /**
  * The write gate: why this device may not write the store now, or null. Read
@@ -433,28 +470,32 @@ const blockCache = new Map<string, { mtimeMs: number; reason: string | null }>()
  * stops together.
  */
 export function storeWriteBlock(dataDir: string): string | null {
-  const path = join(dataDir, VERSION_STATUS_FILE);
-  let mtimeMs: number;
-  try {
-    mtimeMs = statSync(path).mtimeMs;
-  } catch {
-    blockCache.delete(dataDir);
-    return null;
-  }
-  const hit = blockCache.get(dataDir);
-  if (hit && hit.mtimeMs === mtimeMs) return hit.reason;
-  const reason = readOnlyReason(readVersionStatus(dataDir));
-  blockCache.set(dataDir, { mtimeMs, reason });
-  return reason;
+  return blockOf(dataDir).reason;
 }
 
 /**
- * The status a daemon starts with, before it has read meta/settings: the last
- * file's read-only flag is kept only while the code is the same (still behind);
- * new code starts writable and finds out on its first read. The daemon itself
- * writes no project rows before that first read in any case (daemon.ts
- * settingsRead, lib/projects.ts mayWriteProjectRows), and its outbox flushes
- * nothing until it knows the store's format.
+ * The write gate only waits: this device's daemon (new code) has not read
+ * meta/settings yet (`settings-unread`). An outbox QUEUES its writes then (the
+ * flush waits for the read, and parks an entry below the store's data format);
+ * behind on the data format or waiting for the project move, writes are
+ * DROPPED. Direct writes (create, transactions) are refused either way, but
+ * PocketBase's meta/settings create, which is that first read's outcome.
+ */
+export function storeWriteWaits(dataDir: string): boolean {
+  return blockOf(dataDir).why === SETTINGS_UNREAD;
+}
+
+/**
+ * The status a daemon starts with, before it has read meta/settings. The last
+ * file is kept only while the code is the same (its read-only flag and reason
+ * included: still behind, still waiting for the move, or still never read).
+ * New code (another release or data format, or no file) starts READ-ONLY,
+ * `settings-unread`, until its first read of meta/settings in this run (found,
+ * or found missing): the board, its outbox, the CLIs and the daemon's own
+ * store writers all read this file, so nothing is written in a format the store
+ * may have left behind (review round 25 M3; decideVersion clears it). Writes
+ * that go through an outbox are queued meanwhile, not dropped (storeWriteWaits,
+ * round 26 M6); the flush waits for the read.
  */
 export function startupStatus(prev: VersionStatus | null, base: Omit<VersionStatus, 'storeVersion' | 'storeSchemaVersion' | 'versionBehind' | 'schemaBehind' | 'needsProjectMove' | 'readOnly' | 'readOnlyWhy' | 'updatedAt'>, now: string): VersionStatus {
   const same = !!prev && prev.version === base.version && prev.schemaVersion === base.schemaVersion;
@@ -463,6 +504,7 @@ export function startupStatus(prev: VersionStatus | null, base: Omit<VersionStat
   // Not recomputed: a status that never read the store records schema 0, which is not "needs the move".
   const needsMove = keep?.needsProjectMove ?? false;
   const schemaBehind = st?.schemaBehind ?? false;
+  const unread = !keep || keep.readOnlyWhy === SETTINGS_UNREAD;
   return {
     ...base,
     storeVersion: keep?.storeVersion ?? null,
@@ -470,16 +512,16 @@ export function startupStatus(prev: VersionStatus | null, base: Omit<VersionStat
     versionBehind: st?.versionBehind ?? false,
     schemaBehind,
     needsProjectMove: needsMove,
-    readOnly: schemaBehind || needsMove,
-    readOnlyWhy: readOnlyWhyOf(schemaBehind, needsMove),
+    readOnly: schemaBehind || needsMove || unread,
+    readOnlyWhy: readOnlyWhyOf(schemaBehind, needsMove, unread),
     notified: keep?.notified ?? null,
     updatedAt: now,
   };
 }
 
-/** Why writes are off: the data format ahead of this code first, else the move still to do. */
-export function readOnlyWhyOf(schemaBehind: boolean, needsProjectMove: boolean): ReadOnlyWhy | null {
-  return schemaBehind ? 'schema-behind' : needsProjectMove ? NEEDS_PROJECT_MOVE : null;
+/** Why writes are off: the data format ahead of this code first, else the move still to do, else meta/settings not read yet. */
+export function readOnlyWhyOf(schemaBehind: boolean, needsProjectMove: boolean, settingsUnread = false): ReadOnlyWhy | null {
+  return schemaBehind ? 'schema-behind' : needsProjectMove ? NEEDS_PROJECT_MOVE : settingsUnread ? SETTINGS_UNREAD : null;
 }
 
 /** What an update now would aim at: the store's version when behind it, else the
@@ -545,6 +587,12 @@ export function decideVersion(input: {
   release?: ReleaseCheck | null;
   now: number;
   alive: (pid: number) => boolean;
+  /**
+   * meta/settings has been read in this run (found, or found missing). False
+   * (with `settings` null) keeps a `settings-unread` start read-only; absent
+   * counts as read. A non-null `settings` is a read.
+   */
+  settingsRead?: boolean;
 }): VersionDecision {
   const { prev, code, mode, update, now, alive } = input;
   const release = currentRelease(input.release ?? null, update, code);
@@ -565,6 +613,8 @@ export function decideVersion(input: {
   const running = updateRunning(update, alive);
   const target = updateTarget({ ...st, release });
   const launchUpdate = canAuto && !running && mayAutoUpdate(update, now, alive, target);
+  // Still waiting for the first read: a start's `settings-unread` stays.
+  const unread = !input.settings && input.settingsRead === false && prev.readOnlyWhy === SETTINGS_UNREAD;
   const status: VersionStatus = {
     ...prev,
     version: code.version,
@@ -573,8 +623,8 @@ export function decideVersion(input: {
     devReason: code.devReason,
     mode,
     ...st,
-    readOnly: st.schemaBehind || st.needsProjectMove,
-    readOnlyWhy: readOnlyWhyOf(st.schemaBehind, st.needsProjectMove),
+    readOnly: st.schemaBehind || st.needsProjectMove || unread,
+    readOnlyWhy: readOnlyWhyOf(st.schemaBehind, st.needsProjectMove, unread),
     update,
     release,
     updatedAt: new Date(now).toISOString(),

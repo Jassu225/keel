@@ -17,19 +17,38 @@ export function isTry(env: Env = process.env): boolean {
   return env.KS_TRY === '1';
 }
 
-function port(v: string | undefined, dflt: number): number {
+export const LIVE_BOARD_PORT = 4317;
+export const LIVE_PB_PORT = 8090;
+
+function validPort(v: string | undefined): number | null {
   const n = v === undefined || v === '' ? NaN : Number(v);
-  return Number.isInteger(n) && n > 0 && n < 65536 ? n : dflt;
+  return Number.isInteger(n) && n > 0 && n < 65536 ? n : null;
 }
 
-/** The try board port (KS_TRY_BOARD_PORT overrides, for tests); null outside try mode. */
+/**
+ * The try ports (src/lib/trymode.ts tryPorts is the daemon's copy): the
+ * defaults 4318 / 8091, or KS_TRY_BOARD_PORT / KS_TRY_PB_PORT; a value that is
+ * not a port number, is a live port (4317 or 8090, either way round) or equals the other try port
+ * is not used.
+ */
+function tryPorts(env: Env): { board: number; pb: number } {
+  const pick = (raw: string | undefined, dflt: number): number => {
+    const n = validPort(raw);
+    return n === null || n === LIVE_BOARD_PORT || n === LIVE_PB_PORT ? dflt : n;
+  };
+  const board = pick(env.KS_TRY_BOARD_PORT, TRY_BOARD_PORT);
+  const pb = pick(env.KS_TRY_PB_PORT, TRY_PB_PORT);
+  return board === pb ? { board: TRY_BOARD_PORT, pb: TRY_PB_PORT } : { board, pb };
+}
+
+/** The try board port; null outside try mode. */
 export function tryBoardPort(env: Env = process.env): number | null {
-  return isTry(env) ? port(env.KS_TRY_BOARD_PORT, TRY_BOARD_PORT) : null;
+  return isTry(env) ? tryPorts(env).board : null;
 }
 
 /** The try PocketBase port; null outside try mode. */
 export function tryPocketbasePort(env: Env = process.env): number | null {
-  return isTry(env) ? port(env.KS_TRY_PB_PORT, TRY_PB_PORT) : null;
+  return isTry(env) ? tryPorts(env).pb : null;
 }
 
 export function launchdLabel(env: Env = process.env): string {
@@ -53,4 +72,17 @@ export function defaultDataDir(env: Env = process.env, home: string = homedir())
 export function belongsHere(command: string, dataDir: string, env: Env = process.env): boolean {
   if (isTry(env)) return command.includes(dataDir);
   return !command.includes('/ks-flow/try/');
+}
+
+const ere = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * The `pkill -f` / `pgrep -f` pattern (an ERE) for THIS setup's PocketBase, in
+ * either mode: the daemon starts it as `pocketbase serve --http=127.0.0.1:<port>
+ * --dir=<data folder>/pocketbase/pb_data`, so the port AND the data folder both
+ * have to match. The live board's pattern therefore never matches the try
+ * PocketBase (other port, other folder) and the try board's never the live one.
+ */
+export function pocketbaseMatch(port: number, dataDir: string): string {
+  return `pocketbase serve --http=127\\.0\\.0\\.1:${port} --dir=${ere(dataDir.replace(/\/+$/, ''))}/pocketbase/`;
 }

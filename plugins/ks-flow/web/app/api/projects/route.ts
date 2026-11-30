@@ -11,8 +11,7 @@
 import { NextResponse } from 'next/server';
 import { boardDataDir } from '@/lib/boardConfig';
 import { isProjectColour, isProjectId } from '@/lib/projects';
-import { readOnlyResponse } from '@/lib/readonly';
-import { getProjectDoc, mergeProjectDoc } from '@/lib/serverdb';
+import { getProjectDoc, mergeProjectDoc, queuedWriteRefusal } from '@/lib/serverdb';
 import { readTrackedProjects } from '@/lib/trackedFile';
 
 export const dynamic = 'force-dynamic';
@@ -24,8 +23,8 @@ export async function GET(): Promise<NextResponse> {
 }
 
 export async function POST(req: Request): Promise<NextResponse> {
-  // Read-only while this device is behind the store's data format (lib/readonly.ts).
-  const readOnly = readOnlyResponse();
+  // 409 while behind the store's data format or waiting for the move; queued while the daemon starts (lib/serverdb.ts queuedWriteRefusal).
+  const readOnly = queuedWriteRefusal();
   if (readOnly) return readOnly;
   let body: { uid?: unknown; name?: unknown; colour?: unknown };
   try {

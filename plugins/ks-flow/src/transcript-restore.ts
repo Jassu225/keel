@@ -41,6 +41,8 @@ import { listObjects, readArchiveSettings, resolveBinary, resolveGcsConfig } fro
 import {
   discoverCompletedTargets,
   discoverTargets,
+  bucketUnitId,
+  matchUnitId,
   restoreUnit,
   unitPrefix,
   type UnitTarget,
@@ -101,16 +103,21 @@ async function main(): Promise<void> {
   if ('error' in chosen) fail(chosen.error, 2);
   const project = chosen as Exclude<typeof chosen, { error: string }>;
   const projectId = project.id;
-  let target: UnitTarget | undefined =
-    discoverTargets(project.scope).find((t) => t.identifier === unit) ??
-    discoverCompletedTargets(project.scope).find((t) => t.identifier === unit);
-  if (!target) {
+  // The unit id is matched ignoring case everywhere (L13): the local units, the
+  // bucket's folder, the backup index; each answer keeps its own spelling.
+  const pick = (list: UnitTarget[]): UnitTarget | undefined => {
+    const id = matchUnitId(unit, list.map((t) => t.identifier));
+    return id === null ? undefined : list.find((t) => t.identifier === id);
+  };
+  let target: UnitTarget | undefined = pick(discoverTargets(project.scope)) ?? pick(discoverCompletedTargets(project.scope));
+  const bucketId = await bucketUnitId(config!, projectId, target?.identifier ?? unit).catch(() => null);
+  if (!target && bucketId) {
     // Objects uploaded since stamping began carry their source location.
-    const objects = await listObjects(config!, `${unitPrefix(config!, projectId, unit)}transcript/`).catch(() => []);
+    const objects = await listObjects(config!, `${unitPrefix(config!, projectId, bucketId)}transcript/`).catch(() => []);
     const stamped = objects.find((o) => o.srcTranscriptDir || o.srcWorktree);
     if (stamped) {
       target = {
-        identifier: unit,
+        identifier: bucketId,
         worktreePath: stamped.srcWorktree ?? '',
         transcriptDir:
           stamped.srcTranscriptDir ||
@@ -122,10 +129,11 @@ async function main(): Promise<void> {
   if (!target) {
     // The backup index (in the store) remembers where the unit's transcripts lived.
     const index = await loadArchiveIndex(provider.backups(), projectId).catch(() => null);
-    const remembered = index?.units[unit];
+    const known = index ? matchUnitId(unit, Object.keys(index.units)) : null;
+    const remembered = known ? index?.units[known] : undefined;
     if (remembered) {
       target = {
-        identifier: unit,
+        identifier: known!,
         worktreePath: remembered.worktreePath,
         transcriptDir:
           remembered.transcriptDir ||
@@ -144,6 +152,7 @@ async function main(): Promise<void> {
   const res = await restoreUnit({
     projectId,
     target: target!,
+    bucketId,
     gcs: config!,
     zstdPath: zstdPath!,
     overwrite,

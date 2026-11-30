@@ -3,6 +3,9 @@
 // while `blocked()` names a reason (lib/versioning.ts storeWriteBlock: this
 // device is behind on the data format, or waits for the project move), a write
 // is dropped, never queued, and the drops are logged at most every 5 minutes.
+// PocketBase has nothing to queue in, so it drops under `settings-unread` too
+// (its daemon reads its own local store at once); only the meta/settings create
+// that ends that wait goes through (`waits`, lib/versioning.ts storeWriteWaits).
 
 /** Log dropped writes at most this often (as the outbox does). */
 export const DROP_LOG_MS = 5 * 60_000;
@@ -17,7 +20,18 @@ export class WriteGate {
     private blocked: () => string | null,
     private log: (...a: unknown[]) => void,
     private now: () => number = Date.now,
+    /** The block only waits for the daemon's first meta/settings read (lib/versioning.ts storeWriteWaits). */
+    private waits: () => boolean = () => false,
   ) {}
+
+  /** Writes are off only until the daemon's first meta/settings read (a failing check counts as no). */
+  waiting(): boolean {
+    try {
+      return !!this.reason() && this.waits();
+    } catch {
+      return false;
+    }
+  }
 
   /** Why writes are off now, or null (a failing check counts as open, as the outbox's does). */
   reason(): string | null {

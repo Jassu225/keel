@@ -258,9 +258,10 @@ export function Board({ config }: { config: BoardConfig }) {
         }
       />
 
-      <main className="flex-1 overflow-y-auto overflow-x-hidden p-4">
+      {/* The lanes: each as tall as this area (columns scroll their own cards), the page scrolls between lanes. */}
+      <main className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto overflow-x-hidden p-4">
         {!projectId ? (
-          <div className="grid h-full place-items-center text-center text-sm text-slate-500">
+          <div className="grid flex-1 place-items-center text-center text-sm text-slate-500">
             <div className="max-w-md">
               <p>No project yet.</p>
               <p className="mt-1 text-xs">
@@ -270,7 +271,7 @@ export function Board({ config }: { config: BoardConfig }) {
             </div>
           </div>
         ) : columns.length === 0 ? (
-          <div className="grid h-full place-items-center text-sm text-slate-500">
+          <div className="grid flex-1 place-items-center text-sm text-slate-500">
             No phases yet — the daemon hasn’t ingested a state.yaml for {project?.name ?? 'this project'}.
           </div>
         ) : (
@@ -287,13 +288,13 @@ export function Board({ config }: { config: BoardConfig }) {
             const laneColumns =
               t === 'ticket' ? columns.filter((c) => TICKET_PHASES.has(c.number)) : columns;
             return (
-              <section key={t ?? 'all'} className="mb-6">
+              <section key={t ?? 'all'} className="flex h-full min-h-[20rem] shrink-0 flex-col">
                 {t && (
-                  <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  <h3 className="mb-2 shrink-0 text-xs font-semibold uppercase tracking-wide text-slate-500">
                     {t}s
                   </h3>
                 )}
-                <div className="flex gap-3 overflow-x-auto pb-2">
+                <div className="flex min-h-0 flex-1 gap-3 overflow-x-auto">
                   {laneColumns.map((c) => (
                     <Column
                       key={c.number}

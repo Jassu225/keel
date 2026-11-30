@@ -19,7 +19,7 @@
 // `data` (pb_migrations/1700000007_devices.js), read-modify-write of `data`.
 import type PocketBase from 'pocketbase';
 import { outboxEntries, overlay } from './outbox';
-import { adminFirestore, fsRead, fsWrite, pbClient, plainData, serverConfig, SETTINGS_PATH, type ServerConfig } from './serverdb';
+import { adminFirestore, fsRead, fsWrite, pbClient, pbMergeData, pbMergeLocked, pbWriteGate, plainData, serverConfig, settingsLockPath, SETTINGS_PATH, type PbRows, type ServerConfig } from './serverdb';
 import { readScopeCache } from './storeCache';
 import { deviceId as selfDeviceId } from './device';
 import { isValidLabel, labelFormatError, normalizeLabel } from './device-label';
@@ -108,12 +108,16 @@ interface Merge {
 async function applyMerges(cfg: ServerConfig, merges: Merge[]): Promise<void> {
   if (merges.length === 0) return;
   if (cfg.dbProvider === 'pocketbase') {
+    // The write gate (read-only: nothing written), as fsWrite's outbox has it.
+    pbWriteGate(cfg);
     const pb = pbClient(cfg);
     for (const m of merges) {
       const [col, key] = m.path.split('/') as [string, string];
-      const cur = await pbRow(pb, col, key);
-      // Rows exist (validated before): update `data` only.
-      if (cur) await pb.collection(col).update(cur.id, { data: { ...cur.data, ...plainData(m.data) } });
+      // Rows exist (validated before): only the fields asked, over a fresh read (serverdb pbMergeData).
+      // meta/settings under its lock file, as every other writer of it on this Mac (review round 26 M5).
+      if (!(await pbRow(pb, col, key))) continue;
+      if (m.path === SETTINGS_PATH) await pbMergeLocked(settingsLockPath(cfg.dataDir), pb as unknown as PbRows, col, key, plainData(m.data));
+      else await pbMergeData(pb as unknown as PbRows, col, key, plainData(m.data));
     }
     return;
   }

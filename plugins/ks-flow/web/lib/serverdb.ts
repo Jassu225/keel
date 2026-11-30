@@ -11,6 +11,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import PocketBase from 'pocketbase';
 import { isNetworkError, outboxEntries, overlay, withTimeout, writeOrQueue, type StoreOp } from './outbox';
+import { ReadOnlyError, readOnlyReason, readOnlyResponse, settingsUnread } from './readonly';
+import { assertStillMine, PB_LOCK_OPTIONS, PB_MERGE_BUDGET_MS, PB_REQUEST_TIMEOUT_MS, withFileLock, type HeldLock } from './fileLock';
+import type { NextResponse } from 'next/server';
 import { readScopeCache } from './storeCache';
 import { deviceId } from './device';
 import { pocketbaseUrl } from './pbEndpoint';
@@ -69,13 +72,146 @@ export function serverConfig(): ServerConfig {
 }
 
 // ── PocketBase ────────────────────────────────────────────────────────────────
+/** What a PocketBase request that ran out of time throws (as the daemon's client: src/lib/db/providers/pocketbase.ts). */
+export class PocketbaseTimeout extends Error {
+  constructor(path: string, ms: number) {
+    super(`PocketBase did not answer ${path} within ${ms} ms`);
+    this.name = 'PocketbaseTimeout';
+  }
+}
+
+/**
+ * Every request the SDK makes (`send`, which each collection call goes through) is aborted after `ms` and throws a
+ * PocketbaseTimeout; a signal the caller passed still aborts it too. A request that hangs (a stopped PocketBase, a
+ * Mac waking from sleep) must not hold a caller, or a lock, for ever (review round 27).
+ */
+export function withRequestTimeout(pb: PocketBase, ms: number): PocketBase {
+  const send = pb.send.bind(pb) as (path: string, options?: Record<string, unknown>) => Promise<unknown>;
+  (pb as unknown as { send: typeof send }).send = (path, options) => {
+    const ctl = new AbortController();
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      ctl.abort();
+    }, ms);
+    const theirs = options?.signal as AbortSignal | undefined;
+    if (theirs) {
+      if (theirs.aborted) ctl.abort();
+      else theirs.addEventListener('abort', () => ctl.abort(), { once: true });
+    }
+    return send(path, { ...options, signal: ctl.signal })
+      .catch((e: unknown) => {
+        throw timedOut ? new PocketbaseTimeout(path, ms) : e;
+      })
+      .finally(() => clearTimeout(timer));
+  };
+  return pb;
+}
+
 export function pbClient(cfg: ServerConfig): PocketBase {
   const pb = new PocketBase(cfg.pocketbaseUrl);
+  withRequestTimeout(pb, PB_REQUEST_TIMEOUT_MS);
   pb.autoCancellation(false);
   return pb;
 }
 
+/**
+ * The write gate for every PocketBase write here (review round 25 L1), as the
+ * Firestore path has it in writeOrQueue: while this device is read-only
+ * (lib/readonly.ts: behind on the data format, waiting for the project move,
+ * or its daemon starting) nothing is written; the routes answer 409 first.
+ */
+export function pbWriteGate(cfg: Pick<ServerConfig, 'dataDir'>): void {
+  const why = readOnlyReason(cfg.dataDir);
+  if (why) throw new ReadOnlyError(why);
+}
+
+/**
+ * The 409 for a route whose store writes ALL go through writeOrQueue (the
+ * outbox), else null (go on). On Firestore, while this device's daemon has not
+ * read meta/settings yet (`settings-unread`), it is null: the writes wait in
+ * the outbox and are sent once the daemon has read it (review round 26 M6).
+ * Behind on the data format or waiting for the project move, and on PocketBase
+ * (no outbox), it is readOnlyResponse()'s 409.
+ */
+export function queuedWriteRefusal(cfg: Pick<ServerConfig, 'dataDir' | 'dbProvider'> = serverConfig()): NextResponse | null {
+  if (cfg.dbProvider === 'firestore' && settingsUnread(cfg.dataDir)) return null;
+  return readOnlyResponse(cfg.dataDir);
+}
+
+/**
+ * The lock files around PocketBase read-modify-writes, shared with the daemon,
+ * the CLIs and the project move (src/lib/db/providers/pocketbase.ts): every
+ * merge into meta/settings (review round 26 M5), and a project row's (its unit
+ * counter's lock: `nextUnit` is never put back from an older read).
+ */
+export const settingsLockPath = (dataDir: string): string => join(dataDir, 'locks', 'meta-settings.lock');
+export const nextUnitLockPath = (dataDir: string): string => join(dataDir, 'locks', 'next-unit.lock');
+/**
+ * pbMergeData under the lock file `lock` (PocketBase is one Mac's store: the lock serializes every writer on it).
+ * The options are the daemon's and the move's (fileLock.ts PB_LOCK_OPTIONS): a lock is left over only when its
+ * holder is dead, and the merge asks the lock is still its own right before it writes.
+ */
+export function pbMergeLocked(lock: string, pb: PbRows, col: string, key: string, patch: Record<string, unknown>): Promise<void> {
+  return withFileLock(lock, (held) => pbMergeData(pb, col, key, patch, { held }), PB_LOCK_OPTIONS);
+}
+
+const isMap = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+
+/** `patch` laid over `base` deep, as Firestore's `set(…, {merge: true})` does: only the fields asked change. */
+export function mergeDeep(base: Record<string, unknown>, patch: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...base };
+  for (const [k, v] of Object.entries(patch)) out[k] = isMap(v) && isMap(out[k]) ? mergeDeep(out[k] as Record<string, unknown>, v) : v;
+  return out;
+}
+
+/** The slice of the PocketBase client pbMergeData uses (tests pass a fake). */
+export interface PbRows {
+  collection(name: string): {
+    getFirstListItem(filter: string): Promise<{ id: string; updated?: string; data?: unknown }>;
+    update(id: string, body: Record<string, unknown>): Promise<unknown>;
+  };
+  filter(expr: string, params: Record<string, unknown>): string;
+}
+
+/**
+ * Merge `patch` into the `data` of the row keyed `key`: only the fields asked
+ * (deep), laid over the row as read just before the write, and read again to
+ * check nothing changed it meanwhile (a few tries), so a field this write was
+ * not about (meta/settings' `projectMove`, `schemaVersion`; a project's
+ * `nextUnit`) is never put back from an older read. PocketBase has no partial
+ * update of a JSON field and no conditional write: this narrows the window to
+ * the update itself.
+ */
+export async function pbMergeData(
+  pb: PbRows,
+  col: string,
+  key: string,
+  patch: Record<string, unknown>,
+  opts: { held?: HeldLock; budgetMs?: number; now?: () => number } = {},
+): Promise<void> {
+  const filter = pb.filter('key={:k}', { k: key });
+  const now = opts.now ?? Date.now;
+  const budgetMs = opts.budgetMs ?? PB_MERGE_BUDGET_MS;
+  const started = now();
+  // The reads and the retries together stay within the budget: a read this late is never written (round 27).
+  const outOfTime = (): void => {
+    if (now() - started > budgetMs) throw new Error(`${col}/${key}: the merge took longer than ${Math.round(budgetMs / 1000)} s; nothing written`);
+  };
+  for (let attempt = 0; ; attempt++) {
+    const rec = await pb.collection(col).getFirstListItem(filter);
+    const next = mergeDeep(isMap(rec.data) ? rec.data : {}, patch);
+    const again = await pb.collection(col).getFirstListItem(filter);
+    outOfTime();
+    if (attempt < 4 && (again.updated !== rec.updated || JSON.stringify(again.data ?? null) !== JSON.stringify(rec.data ?? null))) continue;
+    assertStillMine(opts.held, `${col}/${key}`); // the lock was taken over meanwhile: this read is stale
+    await pb.collection(col).update(rec.id, { data: next });
+    return;
+  }
+}
+
 async function pbUpsert(cfg: ServerConfig, doc: ReminderDoc): Promise<void> {
+  pbWriteGate(cfg);
   const pb = pbClient(cfg);
   const body = { uid: doc.uid, projectKey: doc.projectId, unitKey: doc.unitId ?? '', data: doc };
   try {
@@ -94,6 +230,7 @@ async function pbList(cfg: ServerConfig): Promise<ReminderDoc[]> {
 }
 
 async function pbDelete(cfg: ServerConfig, uid: string): Promise<void> {
+  pbWriteGate(cfg);
   const pb = pbClient(cfg);
   try {
     const rec = await pb.collection(REMINDERS).getFirstListItem(pb.filter('uid={:u}', { u: uid }));
@@ -240,6 +377,7 @@ export async function getBriefingItems(uids: string[]): Promise<BriefingItemDoc[
 export async function putBriefingItem(doc: BriefingItemDoc): Promise<void> {
   const cfg = serverConfig();
   if (cfg.dbProvider === 'pocketbase') {
+    pbWriteGate(cfg);
     const pb = pbClient(cfg);
     const rec = await pb
       .collection(BRIEFING_ITEMS)
@@ -271,6 +409,7 @@ export async function addMasterEvent(doc: MasterEventDoc): Promise<void> {
   // Stamped with this device (the Activity Log's Device column).
   const clean = plain({ ...doc, deviceId: doc.deviceId ?? deviceId(cfg.dataDir) });
   if (cfg.dbProvider === 'pocketbase') {
+    pbWriteGate(cfg);
     await pbClient(cfg)
       .collection(MASTER_EVENTS)
       .create({ uid: clean.uid, projectKey: '', at: clean.at, data: clean });
@@ -340,6 +479,7 @@ export async function putSlackNames(map: Record<string, string>): Promise<void> 
   const entries = Object.entries(map).filter(([id, name]) => id && name);
   if (entries.length === 0) return;
   if (cfg.dbProvider === 'pocketbase') {
+    pbWriteGate(cfg);
     const pb = pbClient(cfg);
     for (const [uid, name] of entries) {
       try {
@@ -417,13 +557,12 @@ export async function getSettingsDoc(): Promise<SettingsDoc | null | undefined> 
   ).catch(() => undefined);
 }
 
-/** Merge into meta/settings (Firestore; queued in the outbox when offline). */
+/** Merge into meta/settings, only the fields asked (Firestore: queued in the outbox when offline). */
 export async function mergeSettingsDoc(patch: Partial<SettingsDoc>): Promise<void> {
   const cfg = serverConfig();
   if (cfg.dbProvider === 'pocketbase') {
-    const pb = pbClient(cfg);
-    const rec = await pb.collection(PB_META).getFirstListItem(pb.filter('key={:k}', { k: 'settings' }));
-    await pb.collection(PB_META).update(rec.id, { data: { ...(rec.data ?? {}), ...plainData(patch) } });
+    pbWriteGate(cfg);
+    await pbMergeLocked(settingsLockPath(cfg.dataDir), pbClient(cfg) as unknown as PbRows, PB_META, 'settings', plainData(patch));
     return;
   }
   await fsWrite(cfg, [{ op: 'merge', path: SETTINGS_PATH, data: plainData(patch) }]);
@@ -483,9 +622,8 @@ export async function getProjectDoc(id: string): Promise<ProjectDoc | null> {
 export async function mergeProjectDoc(id: string, patch: Partial<Pick<ProjectDoc, 'name' | 'colour'>>): Promise<void> {
   const cfg = serverConfig();
   if (cfg.dbProvider === 'pocketbase') {
-    const pb = pbClient(cfg);
-    const rec = await pb.collection(PB_PROJECTS).getFirstListItem(pb.filter('key={:k}', { k: id }));
-    await pb.collection(PB_PROJECTS).update(rec.id, { data: { ...(rec.data ?? {}), ...plainData(patch) } });
+    pbWriteGate(cfg);
+    await pbMergeLocked(nextUnitLockPath(cfg.dataDir), pbClient(cfg) as unknown as PbRows, PB_PROJECTS, id, plainData(patch));
     return;
   }
   await fsWrite(cfg, [{ op: 'merge', path: `${FS_PROJECTS}/${id}`, data: plainData(patch) }]);

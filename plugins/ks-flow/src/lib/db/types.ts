@@ -269,6 +269,31 @@ export interface DeviceStore {
   getProjects(): Promise<ProjectDoc[]>;
   /** Create `projects/{doc.uid}` unless it exists (atomic, not queued): false when it already did. */
   createProjectIfAbsent(doc: ProjectDoc): Promise<boolean>;
+  /**
+   * Set `projects/<id>.unitPrefix` in one transaction (docs/ks-flow-multi-project-spec.md
+   * 8.10). Throws UnitPrefixTakenError when another project row has that
+   * prefix (compared ignoring case), ProjectRowMissingError when there is no
+   * such row, and an ordinary Error when the store can't be written (writes
+   * off, offline): the caller tells these apart.
+   */
+  setUnitPrefix(id: string, prefix: string): Promise<void>;
+  /**
+   * The next unit number of a project, in one transaction: n = max(row.nextUnit
+   * ?? 1, atLeast), then past every n whose card `workUnits/<id>~<PREFIX>-<n>`
+   * exists (the row's prefix; a number handed out offline is never handed out
+   * again); `nextUnit` is written as n + 1 and n is returned. Throws
+   * ProjectRowMissingError without a row, an ordinary Error when the store
+   * can't be written. PocketBase serializes it on this Mac with a lock file.
+   */
+  nextUnitNumber(id: string, atLeast: number): Promise<number>;
+  /**
+   * Raise `projects/<id>.nextUnit` to `atLeast` when it is lower (a transaction,
+   * only upward; the daemon: 1 + the highest `<PREFIX>-<n>` it sees). True when
+   * it wrote. Throws ProjectRowMissingError without a row.
+   */
+  raiseNextUnit?(id: string, atLeast: number): Promise<boolean>;
+  /** The unit ids of a project's cards (`<id>~<unit>` → `<unit>`), every device's. */
+  getCardUnits?(projectId: string): Promise<string[]>;
   /** The retired meta/project (legacy daemons write it until the backfill). */
   getLegacyProject(): Promise<LegacyProjectDoc | null>;
   deleteLegacyProject(): Promise<void>;
@@ -319,6 +344,29 @@ export interface ProjectDoc {
   createdAt: string;
   /** The device id that created the row. */
   createdBy: string;
+  /** The prefix of this project's unit ids (`AGW` → `AGW-1`, `AGW-2`, …): 1–4 letters or digits, unique across projects. Set by `ks-project`; the daemon only copies it into a new row. */
+  unitPrefix?: string;
+  /** The next unit number to hand out (`ks-flow projects next-unit`; only ever raised, in a transaction). */
+  nextUnit?: number;
+}
+
+/** `setUnitPrefix`: another project already has this prefix. */
+export class UnitPrefixTakenError extends Error {
+  constructor(
+    readonly prefix: string,
+    readonly otherId: string,
+  ) {
+    super(`the prefix ${prefix} is already used by project ${otherId}`);
+    this.name = 'UnitPrefixTakenError';
+  }
+}
+
+/** `setUnitPrefix` / `nextUnitNumber`: the store has no `projects/<id>` row (yet). */
+export class ProjectRowMissingError extends Error {
+  constructor(readonly id: string) {
+    super(`the store has no row for project ${id} yet`);
+    this.name = 'ProjectRowMissingError';
+  }
 }
 
 /** Project-level document — RETIRED as `meta/project` once the device backfill
@@ -833,8 +881,20 @@ export interface DocDb {
     query?: WatchQuery,
   ): Unsubscribe;
   /** Read one doc and merge `fn(current)` into it (deep) atomically (no write when fn returns null).
-   * Resolves to the merged doc, or null when nothing was written. Direct, never queued. */
-  transact?(path: string, fn: (current: Record<string, unknown> | null) => Record<string, unknown> | null): Promise<Record<string, unknown> | null>;
+   * Resolves to the merged doc, or null when nothing was written. Direct, never queued.
+   * `siblings: true`: `fn` also gets the other docs of the same collection, read
+   * in the same transaction (a uniqueness check across docs); `fn` may throw to refuse.
+   * `read`: any other doc, read inside the same transaction (Firestore: before the
+   * write, so a doc that appears meanwhile retries it); `fn` may then be async. */
+  transact?(
+    path: string,
+    fn: (
+      current: Record<string, unknown> | null,
+      siblings: Array<{ id: string; data: Record<string, unknown> }>,
+      read: (path: string) => Promise<Record<string, unknown> | null>,
+    ) => Record<string, unknown> | null | Promise<Record<string, unknown> | null>,
+    opts?: { siblings?: boolean },
+  ): Promise<Record<string, unknown> | null>;
   /** Live changes of one doc (null while it does not exist); `onError` as for watch. */
   watchDoc?(path: string, onChange: (data: Record<string, unknown> | null) => void, onError?: (e: Error) => void): Unsubscribe;
 }

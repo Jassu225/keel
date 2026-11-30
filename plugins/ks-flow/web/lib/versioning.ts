@@ -96,6 +96,10 @@ export function versionNotices(input: {
     if (local.readOnly && local.needsProjectMove) {
       // Not behind: this code is newer than the data. Only the one-time move helps, not an update.
       out.push({ key: 'self-project-move', tone: 'red', text: NEEDS_PROJECT_MOVE_MESSAGE });
+    } else if (local.readOnly && local.readOnlyWhy === 'settings-unread') {
+      // New code, before its daemon's first read of meta/settings: not behind on anything. Writes
+      // going through the outbox wait there (review round 26 M6); twin of src/lib/versioning.ts SETTINGS_UNREAD_BANNER.
+      out.push({ key: 'self-starting', tone: 'amber', text: "ks-flow is starting and has not reached the store's settings yet; your changes wait and are sent once it does" });
     } else if (local.readOnly) {
       out.push({
         key: 'self-schema',

@@ -9,9 +9,8 @@
 // then re-nagged once a day until `cleared` (same path as kind:'custom').
 import { randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
-import { deleteReminder, listReminders, upsertReminder } from '@/lib/serverdb';
+import { deleteReminder, listReminders, upsertReminder, queuedWriteRefusal } from '@/lib/serverdb';
 import type { ReminderDoc } from '@/lib/types';
-import { readOnlyResponse } from '@/lib/readonly';
 
 export const dynamic = 'force-dynamic';
 
@@ -57,8 +56,8 @@ export async function GET(req: Request): Promise<NextResponse> {
 }
 
 export async function POST(req: Request): Promise<NextResponse> {
-  // Read-only while this device is behind the store's data format (lib/readonly.ts).
-  const readOnly = readOnlyResponse();
+  // 409 while behind the store's data format or waiting for the move; queued while the daemon starts (lib/serverdb.ts queuedWriteRefusal).
+  const readOnly = queuedWriteRefusal();
   if (readOnly) return readOnly;
   let body: {
     section?: string;
@@ -125,8 +124,8 @@ export async function POST(req: Request): Promise<NextResponse> {
 }
 
 export async function PATCH(req: Request): Promise<NextResponse> {
-  // Read-only while this device is behind the store's data format (lib/readonly.ts).
-  const readOnly = readOnlyResponse();
+  // 409 while behind the store's data format or waiting for the move; queued while the daemon starts (lib/serverdb.ts queuedWriteRefusal).
+  const readOnly = queuedWriteRefusal();
   if (readOnly) return readOnly;
   let body: {
     uid?: string;
@@ -179,8 +178,8 @@ export async function PATCH(req: Request): Promise<NextResponse> {
 }
 
 export async function DELETE(req: Request): Promise<NextResponse> {
-  // Read-only while this device is behind the store's data format (lib/readonly.ts).
-  const readOnly = readOnlyResponse();
+  // 409 while behind the store's data format or waiting for the move; queued while the daemon starts (lib/serverdb.ts queuedWriteRefusal).
+  const readOnly = queuedWriteRefusal();
   if (readOnly) return readOnly;
   let body: { uid?: string };
   try {

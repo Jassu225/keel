@@ -5,6 +5,7 @@
       "github.com/karmasuite/karmasuite"
     ]
   },
+  "ticketPrefixes": ["KAR"],
   "worktree": {
     "dir": "../karmasuite-worktree",
     "ticket_names": true,

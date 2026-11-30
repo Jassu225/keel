@@ -22,9 +22,8 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { join } from 'node:path';
 import { NextResponse } from 'next/server';
 import { loadDataEnv } from '@/lib/envfile';
-import { getSettingsDoc, mergeSettingsDoc, serverConfig, SHARED_SETTINGS_BLOCKS } from '@/lib/serverdb';
+import { getSettingsDoc, mergeSettingsDoc, serverConfig, SHARED_SETTINGS_BLOCKS, queuedWriteRefusal } from '@/lib/serverdb';
 import type { SettingsDoc } from '@/lib/types';
-import { readOnlyResponse } from '@/lib/readonly';
 import { defaultDataDir } from '@/lib/tryMode';
 
 export const dynamic = 'force-dynamic';
@@ -219,9 +218,10 @@ export async function POST(req: Request): Promise<NextResponse> {
     return NextResponse.json({ error: 'invalid request body' }, { status: 400 });
   }
   // The shared blocks go to the store: refused while this device is behind the
-  // store's data format (lib/readonly.ts). removeCommand is this device's own.
+  // store's data format or waits for the move; queued while its daemon starts
+  // (lib/serverdb.ts queuedWriteRefusal). removeCommand is this device's own.
   if (SHARED_SETTINGS_BLOCKS.some((k) => (body as Record<string, unknown>)[k] !== undefined)) {
-    const readOnly = readOnlyResponse();
+    const readOnly = queuedWriteRefusal();
     if (readOnly) return readOnly;
   }
 

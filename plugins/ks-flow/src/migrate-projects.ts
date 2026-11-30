@@ -9,12 +9,15 @@
 //   ks-flow migrate-projects --go            report, ask once, move
 //   ks-flow migrate-projects --go --take-over <device id>
 //                                            finish a move that device claimed and left
-//                                            (refused while it was seen in the last 10 min)
+//                                            (it watches the claim for 3 min on this Mac's
+//                                            clock and takes it, in one transaction, only
+//                                            if no beat landed meanwhile)
 //   ks-flow migrate-projects --count-v1 --json
 //                                            how many project rows have no project yet
 //                                            (`total`), old-layout bucket objects left
-//                                            (`bucketLeft`) and objects kept in both
-//                                            places (`conflicts`): ks-setup doctor's
+//                                            (`bucketLeft`), objects kept in both
+//                                            places (`conflicts`) and old rows kept beside
+//                                            a copy that changed too (`rowConflicts`): ks-setup doctor's
 //                                            ks-flow:schema line
 //
 // Typed by a person in a terminal on one Mac; it has no --yes. Writes go
@@ -23,11 +26,13 @@
 // failed, 2 usage.
 import PocketBase from 'pocketbase';
 import { getApps } from 'firebase-admin/app';
-import { getFirestore } from 'firebase-admin/firestore';
+import { FieldPath, getFirestore } from 'firebase-admin/firestore';
 import { createInterface } from 'node:readline';
 import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { dataDir, loadConfig } from './lib/config.js';
 import { deviceIdentity } from './lib/device.js';
+import { PB_REQUEST_TIMEOUT_MS } from './lib/db/file-lock.js';
 import { directFirestoreDocDb } from './lib/db/providers/firestore.js';
 import { copyObject, deleteObject, listObjects, readArchiveSettings, resolveGcsConfig, statObject } from './lib/archive-core.js';
 import { defaultKsProjectRunner, isProjectId, loadContexts, readTracked, trackedProjects } from './lib/projects.js';
@@ -39,6 +44,7 @@ import {
   pocketbaseMoveStore,
   type BucketOps,
   type FsLike,
+  type FsTx,
   type MoveStore,
   type PbLike,
   type RegistryProject,
@@ -71,7 +77,7 @@ function parseArgs(argv: string[]): Args | null {
 }
 
 /** How long one PocketBase request of the move may take. */
-const PB_TIMEOUT_MS = 30_000;
+const PB_TIMEOUT_MS = PB_REQUEST_TIMEOUT_MS;
 
 /**
  * The move's own PocketBase client: the SDK with a per-request timeout and
@@ -126,7 +132,7 @@ function registry(): RegistryProject[] {
     if (!Array.isArray(list)) return [];
     return list
       .filter((e): e is Record<string, unknown> => !!e && typeof e === 'object' && isProjectId((e as Record<string, unknown>).id))
-      .map((e) => ({ id: e.id as string, name: typeof e.name === 'string' && e.name ? e.name : (e.id as string), remotes: strings(e.remotes) }));
+      .map((e) => ({ id: e.id as string, name: typeof e.name === 'string' && e.name ? e.name : (e.id as string), remotes: strings(e.remotes), ...(typeof e.unitPrefix === 'string' && e.unitPrefix ? { unitPrefix: e.unitPrefix } : {}) }));
   } catch {
     return [];
   }
@@ -135,9 +141,9 @@ function registry(): RegistryProject[] {
 /** The projects this Mac follows: the registry's (board on, root here), else the daemon's tracked.json. */
 function followed(reg: RegistryProject[]): RegistryProject[] {
   try {
-    return loadContexts().map((c) => ({ id: c.id, name: c.name, remotes: c.remotes }));
+    return loadContexts().map((c) => ({ id: c.id, name: c.name, remotes: c.remotes, ...(c.unitPrefix ? { unitPrefix: c.unitPrefix } : {}) }));
   } catch {
-    return trackedProjects(readTracked(dataDir())).map((p) => ({ ...p, remotes: reg.find((r) => r.id === p.id)?.remotes ?? [] }));
+    return trackedProjects(readTracked(dataDir())).map((p) => ({ ...p, remotes: reg.find((r) => r.id === p.id)?.remotes ?? [], ...(reg.find((r) => r.id === p.id)?.unitPrefix ? { unitPrefix: reg.find((r) => r.id === p.id)?.unitPrefix } : {}) }));
   }
 }
 
@@ -147,13 +153,21 @@ async function buildStore(): Promise<{ store: MoveStore; gcpProject: string | nu
     if (!cfg.gcpProjectId && cfg.firestoreMode === 'cloud') return { problem: 'Firestore is the store but no project id is set (ks-setup store firestore)' };
     const where = cfg.firestoreMode === 'emulator' ? `Firestore emulator (${cfg.gcpProjectId || 'ks-flow-emulator'})` : `Firestore project ${cfg.gcpProjectId}`;
     // directFirestoreDocDb: no outbox, no write gate. It starts firebase-admin's
-    // `ks-flow` app; the rows' writes use that app's Firestore itself, for its
-    // preconditions (lib/project-move.ts firestoreMoveStore).
+    // `ks-flow` app; the rows' writes use that app's Firestore itself, each batch
+    // one transaction that also reads the claim (lib/project-move.ts firestoreMoveStore).
     const docDb = directFirestoreDocDb(cfg);
     const apps = getApps();
     const app = apps.find((a) => a.name === 'ks-flow') ?? (apps.length === 1 ? apps[0] : undefined);
     if (!app) return { problem: 'the Firestore client did not start (no firebase-admin app named ks-flow)' };
-    const fs = getFirestore(app) as unknown as FsLike;
+    const raw = getFirestore(app);
+    // The rows' writes on firebase-admin's own Firestore: each batch a transaction
+    // (Transaction.getAll/create/set/update/delete), each update's key a FieldPath.
+    const fs: FsLike = {
+      doc: (path) => raw.doc(path),
+      collection: (path) => raw.collection(path) as unknown as ReturnType<FsLike['collection']>,
+      runTransaction: (fn) => raw.runTransaction((tx) => fn(tx as unknown as FsTx)),
+      fieldPath: (key) => new FieldPath(key),
+    };
     return { store: firestoreMoveStore(docDb, fs, where), gcpProject: cfg.gcpProjectId ?? null };
   }
   if (cfg.dbProvider === 'pocketbase') {
@@ -163,7 +177,8 @@ async function buildStore(): Promise<{ store: MoveStore; gcpProject: string | nu
     } catch (e) {
       return { problem: `PocketBase does not answer at ${cfg.pocketbaseUrl} (${(e as Error).message}). It runs with the daemon: run ks-flow start, then this again` };
     }
-    return { store: pocketbaseMoveStore(pb as unknown as PbLike), gcpProject: null };
+    // The lock the board and the daemon take around their meta/settings read-modify-writes.
+    return { store: pocketbaseMoveStore(pb as unknown as PbLike, join(dataDir(), 'locks', 'meta-settings.lock')), gcpProject: null };
   }
   return { problem: `this Mac's store is ${cfg.dbProvider}: there is nothing to move` };
 }
@@ -213,7 +228,7 @@ async function main(args: Args): Promise<number> {
       if (problem && !c.bucketError) c.bucketError = problem;
       if (args.json) process.stdout.write(`${JSON.stringify({ ok: true, store: built.store.describe, ...c })}\n`);
       else {
-        console.log(`${c.total} project row(s) without a project (schemaVersion ${c.schemaVersion ?? 'none'}${c.projectMove ? `, move ${c.projectMove}` : ''}): ${Object.entries(c.rows).map(([k, v]) => `${k} ${v}`).join(', ')}`);
+        console.log(`${c.total} project row(s) without a project (schemaVersion ${c.schemaVersion ?? 'none'}${c.projectMove ? `, move ${c.projectMove}` : ''}): ${Object.entries(c.rows).map(([k, v]) => `${k} ${v}`).join(', ')}${c.rowConflicts ? `; ${c.rowConflicts} old row(s) kept beside a copy that changed too` : ''}`);
         if (c.bucketLeft !== null) console.log(`${c.bucketLeft} bucket object(s) still in the old layout${c.conflicts ? `; ${c.conflicts} kept in both places` : ''}`);
         if (c.bucketError) console.log(`bucket not read: ${c.bucketError}`);
       }

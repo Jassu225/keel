@@ -31,6 +31,10 @@
 # 3 minutes old the master is still starting, and this exits 1 (with --force
 # too) rather than start a second one.
 #
+# In try mode (KS_TRY=1) the command handed to `tmux run-shell` carries the try
+# variables (lib/try-guard.sh): the tmux server's environment is not this one's,
+# and the replacement session would otherwise run against the live ~/.config/ks.
+#
 # Runs ps, tmux and kill, so a sandboxed agent needs it in the sandbox's
 # excludedCommands.
 set -euo pipefail
@@ -41,6 +45,7 @@ export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 SELF="$SCRIPT_DIR/$(basename "$0")"
 . "$SCRIPT_DIR/lib/ks-root.sh"
+. "$SCRIPT_DIR/lib/try-guard.sh"
 # The ks-flow CLI: its plugin folder (clone or installed), else whatever is on PATH.
 KS_FLOW="$(ks_root ks-flow 2>/dev/null)/bin/ks-flow"
 [ -x "$KS_FLOW" ] || KS_FLOW="$(command -v ks-flow || echo ks-flow)"
@@ -229,7 +234,8 @@ if [ -n "$MASTER" ]; then
     exit 1
   fi
   mkdir -p "$(dirname "$LOG")"
-  tmux run-shell -b "PATH=$(printf '%q' "$PATH") KS_MASTER_DIR=$(printf '%q' "$MASTER_DIR") $(printf '%q ' "$SELF" --apply-master "${PID:--}" "${PANE:--}" "${SID:--}") >>$(printf '%q' "$LOG") 2>&1"
+  ktg_try_env_args || exit 1
+  tmux run-shell -b "PATH=$(printf '%q' "$PATH") KS_MASTER_DIR=$(printf '%q' "$MASTER_DIR") $(ktg_try_env_quoted)$(printf '%q ' "$SELF" --apply-master "${PID:--}" "${PANE:--}" "${SID:--}") >>$(printf '%q' "$LOG") 2>&1"
   echo "Restart scheduled: ${PID:+this master ends in ~2 s; }the new master starts in ${PANE:-a new tmux window}."
   exit 0
 fi
@@ -283,6 +289,9 @@ echo "First message: $PROMPT"
 
 mkdir -p "$(dirname "$LOG")"
 # The tmux server's PATH is launchd's bare one (no Homebrew tmux, no node), so
-# stage 2 carries this shell's.
-tmux run-shell -b "PATH=$(printf '%q' "$PATH") $(printf '%q ' "$SELF" --apply "$PID" "$DIR" "$PROMPT" "$PANE" "$RC") >>$(printf '%q' "$LOG") 2>&1"
+# stage 2 carries this shell's; in try mode also the try variables (nothing else
+# of this environment reaches stage 2, and claude-ks --dir hands them on to the
+# new session's window or pane).
+ktg_try_env_args || exit 1
+tmux run-shell -b "PATH=$(printf '%q' "$PATH") $(ktg_try_env_quoted)$(printf '%q ' "$SELF" --apply "$PID" "$DIR" "$PROMPT" "$PANE" "$RC") >>$(printf '%q' "$LOG") 2>&1"
 echo "Restart scheduled: this session ends in ~2 s."

@@ -6,9 +6,11 @@
 // showing on this Mac" turns the project's board switch off (`ks-project set
 // <id> board off`, after a confirm); its cards stay in the store. Adding a
 // project is the `ks-project add` command in a terminal: shown here to copy.
+// Each row also says what the project's unit ids look like (AGW-1, AGW-2, …),
+// read-only: `ks-project prefix` sets the prefix.
 import { useCallback, useEffect, useState } from 'react';
 import { useShared } from '@/lib/boardData';
-import { PROJECT_COLOURS, colourOf, type TrackedProject } from '@/lib/projects';
+import { PROJECT_COLOURS, colourOf, unitIdsLine, type TrackedProject } from '@/lib/projects';
 import type { ProjectDoc } from '@/lib/types';
 
 const ADD_CMD = 'ks-project add';
@@ -56,6 +58,7 @@ function ProjectRow({
   useEffect(() => setName(savedName), [savedName]);
   useEffect(() => setColour(savedColour), [savedColour]);
 
+  const unitIds = unitIdsLine(row);
   const dirty = name.trim() !== savedName || colour.toLowerCase() !== savedColour.toLowerCase();
 
   const save = async (e: React.FormEvent): Promise<void> => {
@@ -150,6 +153,15 @@ function ProjectRow({
           <div>
             <span className="text-slate-500">backup </span>
             {tracked.backup ? 'on' : 'off'}
+          </div>
+          <div data-testid="unit-ids">
+            {unitIds.text}
+            {unitIds.command && (
+              <>
+                {' '}
+                <code className="text-slate-300">{unitIds.command}</code>
+              </>
+            )}
           </div>
         </dl>
         {msg && <p className={`text-xs ${msg.ok ? 'text-emerald-300' : 'text-red-300'}`}>{msg.text}</p>}

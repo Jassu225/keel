@@ -21,6 +21,7 @@ import type {
   Unsubscribe,
   WorkUnitDoc,
 } from './types.js';
+import { ProjectRowMissingError, UnitPrefixTakenError } from './types.js';
 
 export const DEVICES = 'devices';
 export const SETTINGS_PATH = 'meta/settings';
@@ -33,6 +34,35 @@ export const PROJECTS = 'projects';
 /** Firestore refuses `undefined` fields; a JSON round-trip drops them. */
 function plain<T extends object>(doc: T): Record<string, unknown> {
   return JSON.parse(JSON.stringify(doc)) as Record<string, unknown>;
+}
+
+/** The number to hand out: the row's counter, never below `atLeast` (the highest number seen locally plus one). */
+export function nextNumber(counter: unknown, atLeast: number): number {
+  const c = typeof counter === 'number' && Number.isFinite(counter) ? Math.floor(counter) : 1;
+  const a = Number.isFinite(atLeast) ? Math.floor(atLeast) : 1;
+  return Math.max(c, a, 1);
+}
+
+/** Numbers checked past the counter at most (a run of cards with no gap longer than this is not expected). */
+export const MAX_SKIP = 1000;
+
+/**
+ * From `n` up, the first number whose card `<PREFIX>-<n>` does not exist
+ * (`exists` gets the unit id, upper case, as ks-start names it). Without a
+ * prefix nothing can be checked: `n` itself.
+ */
+export async function firstFreeNumber(n: number, prefix: unknown, exists: (unit: string) => Promise<boolean>): Promise<number> {
+  if (typeof prefix !== 'string' || !prefix) return n;
+  const p = prefix.toUpperCase();
+  for (let i = 0; i < MAX_SKIP; i++, n++) if (!(await exists(`${p}-${n}`))) return n;
+  return n;
+}
+
+/** `{nextUnit: atLeast}` when the counter is below it, else null (only upward). */
+export function raiseCounterPatch(counter: unknown, atLeast: number): { nextUnit: number } | null {
+  if (!Number.isInteger(atLeast) || atLeast < 1) return null;
+  const c = typeof counter === 'number' && Number.isFinite(counter) ? Math.floor(counter) : 1;
+  return atLeast > c ? { nextUnit: atLeast } : null;
 }
 
 export function docDeviceStore(db: DocDb): DeviceStore {
@@ -80,6 +110,48 @@ export function docDeviceStore(db: DocDb): DeviceStore {
     },
     async createProjectIfAbsent(doc) {
       return db.create(`${PROJECTS}/${doc.uid}`, plain(doc));
+    },
+    // The unit-id prefix and counter (spec 8.10): transactions, so two Macs never
+    // share a prefix or a number. A store without transactions can't hand them out.
+    async setUnitPrefix(id, prefix) {
+      if (!db.transact) throw new Error('this store has no transactions');
+      const out = await db.transact(
+        `${PROJECTS}/${id}`,
+        (cur, siblings) => {
+          if (!cur) throw new ProjectRowMissingError(id);
+          const other = siblings.find((s) => String(s.data.unitPrefix ?? '').toUpperCase() === prefix.toUpperCase());
+          if (other) throw new UnitPrefixTakenError(prefix, other.id);
+          return { unitPrefix: prefix };
+        },
+        { siblings: true },
+      );
+      if (!out) throw new Error('store writes are off');
+    },
+    async nextUnitNumber(id, atLeast) {
+      if (!db.transact) throw new Error('this store has no transactions');
+      let n = 0;
+      const out = await db.transact(`${PROJECTS}/${id}`, async (cur, _siblings, read) => {
+        if (!cur) throw new ProjectRowMissingError(id);
+        n = await firstFreeNumber(nextNumber(cur.nextUnit, atLeast), cur.unitPrefix, async (unit) => !!(await read(`${WORK_UNITS}/${id}~${unit}`)));
+        return { nextUnit: n + 1 };
+      });
+      if (!out) throw new Error('store writes are off');
+      return n;
+    },
+    async raiseNextUnit(id, atLeast) {
+      if (!db.transact) throw new Error('this store has no transactions');
+      let wrote = false;
+      await db.transact(`${PROJECTS}/${id}`, (cur) => {
+        if (!cur) throw new ProjectRowMissingError(id);
+        const patch = raiseCounterPatch(cur.nextUnit, atLeast);
+        wrote = !!patch;
+        return patch;
+      });
+      return wrote;
+    },
+    async getCardUnits(projectId) {
+      const head = `${projectId}~`;
+      return (await db.list(WORK_UNITS, ['deviceId'])).filter((d) => d.id.startsWith(head)).map((d) => d.id.slice(head.length));
     },
     async getLegacyProject() {
       return (await db.get(LEGACY_PROJECT_PATH)) as LegacyProjectDoc | null;

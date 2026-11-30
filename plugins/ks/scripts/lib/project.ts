@@ -22,6 +22,8 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFil
 import { homedir } from 'os';
 import * as path from 'path';
 
+import { PREFIX_RE } from './unit-prefix.js';
+
 export interface ProjectEntry {
   id: string;
   /** What a person calls it; shown in peer names and on the board. Free to change. */
@@ -40,6 +42,14 @@ export interface ProjectEntry {
    * profile is found by the project's remotes. Never inside the project.
    */
   profile?: string;
+  /**
+   * The prefix of this project's unit ids (`AGW` → `AGW-1`, `AGW-2`, …; lib/unit-prefix.ts):
+   * 1–4 letters or digits, upper case, starting with a letter; unique across
+   * projects. Set by `ks-project add`/`prefix` or the first `ks-start`; also
+   * on the board's `projects/<id>` row, which every Mac joining the project
+   * takes it from.
+   */
+  unitPrefix?: string;
   addedAt: string;
 }
 
@@ -284,6 +294,8 @@ export interface AddOptions extends ResolveOptions {
   id?: string;
   board?: boolean;
   backup?: boolean;
+  /** The unit prefix of a project this call creates (already checked for clashes by the caller). */
+  unitPrefix?: string;
   now?: () => Date;
   rand?: () => string;
 }
@@ -352,6 +364,7 @@ export function planAdd(cwd: string, opts: AddOptions = {}): AddResult {
     remotes,
     board: opts.board ?? true,
     backup: opts.backup ?? true,
+    ...(opts.unitPrefix ? { unitPrefix: opts.unitPrefix } : {}),
     addedAt: (opts.now?.() ?? new Date()).toISOString(),
   };
   reg.projects[id] = project;
@@ -547,4 +560,33 @@ export function planSet(id: string, key: string, value: string, opts: ResolveOpt
   if (!project) throw new Error(`No project ${id} on this Mac.`);
   project[key] = value === 'on';
   return { project, registry: reg };
+}
+
+/**
+ * `ks-project prefix <P> [--project <id>]`: the project `id` (else the one
+ * `cwd` is in) gets the unit prefix `prefix`. Refuses a prefix that is not
+ * 1–4 letters or digits starting with a letter, and one another project on this
+ * Mac has (the board's store is checked by the caller). The caller saves `registry`.
+ */
+export function planSetPrefix(
+  cwd: string,
+  prefix: string,
+  id: string | undefined,
+  opts: ResolveOptions = {},
+): { project: ProjectEntry; registry: Registry; changed: boolean } {
+  const home = opts.home ?? homedir();
+  if (!PREFIX_RE.test(prefix)) throw new Error(`"${prefix}" is not a unit prefix: 1 to 4 letters or digits, starting with a letter.`);
+  const reg = readRegistry(opts.file);
+  let project: ProjectEntry | null | undefined;
+  if (id !== undefined) project = reg.projects[id];
+  else {
+    const at = mainRoot(cwd, opts.git);
+    project = at ? findByRoot(reg, at.root, home) : null;
+  }
+  if (!project) throw new Error(id !== undefined ? `No project ${id} on this Mac.` : 'This folder is not a project on this Mac. Add it first: ks-project add');
+  const other = Object.values(reg.projects).find((p) => p.id !== project!.id && p.unitPrefix?.toUpperCase() === prefix);
+  if (other) throw new Error(`The prefix ${prefix} is already used by project ${other.id} (${other.name}) on this Mac.`);
+  const changed = project.unitPrefix !== prefix;
+  project.unitPrefix = prefix;
+  return { project, registry: reg, changed };
 }

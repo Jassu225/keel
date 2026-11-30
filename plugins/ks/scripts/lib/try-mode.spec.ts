@@ -104,14 +104,15 @@ test('ks-flow data folder in try mode is the try folder, and a store lookup is s
     env: { PATH: process.env.PATH ?? '', HOME: '/h', KS_TRY: '1' },
   })
   assert.equal(sh.stdout.trim(), '/h/.claude/plugins/data/ks-flow/try')
-  // findStoreProject would run the live board's `ks-flow projects find`: not in try mode.
+  // In try mode findStoreProject still asks ks-flow: the ks-flow it runs
+  // inherits KS_TRY / KS_FLOW_DATA, so it answers from the try board's store.
   const was = process.env.KS_TRY
   process.env.KS_TRY = '1'
   try {
     const calls: string[] = []
     const r = findStoreProject(['github.com/a/b'], (cmd) => (calls.push(cmd), null))
     assert.deepEqual(r, { kind: 'no-flow' })
-    assert.deepEqual(calls, [])
+    assert.equal(calls.length, 1)
   } finally {
     if (was === undefined) delete process.env.KS_TRY
     else process.env.KS_TRY = was

@@ -14,6 +14,8 @@ import {
   tryMode,
   tryModeLogLine,
   tryPocketbasePort,
+  tryPorts,
+  tryPortsRefusal,
   tryStoreRefusal,
   TRY_LABEL,
 } from './trymode.js';
@@ -53,6 +55,34 @@ test('try mode: its own label and ports, never the plugin options; none outside 
   assert.equal(tryPocketbasePort(LIVE), null);
   assert.equal(tryBoardPort({ ...TRY, KS_TRY_BOARD_PORT: '5000' }), 5000);
   assert.equal(tryBoardPort({ ...TRY, KS_TRY_BOARD_PORT: 'nope' }), 4318);
+});
+
+test('try ports are never the live ones (4317, 8090) or each other, from any env value: the default is used and the reason is given', () => {
+  assert.deepEqual(tryPorts(TRY), { board: 4318, pb: 8091, problem: null });
+  assert.equal(tryPortsRefusal(TRY), null);
+  assert.equal(tryPortsRefusal(LIVE), null, 'outside try mode there is nothing to refuse');
+  // The live ports, either way round.
+  const liveBoard = { ...TRY, KS_TRY_BOARD_PORT: '4317' };
+  assert.equal(tryBoardPort(liveBoard), 4318);
+  assert.match(tryPortsRefusal(liveBoard) ?? '', /KS_TRY_BOARD_PORT=4317 is the live ks-flow's board port/);
+  const livePb = { ...TRY, KS_TRY_PB_PORT: '8090' };
+  assert.equal(tryPocketbasePort(livePb), 8091, '8090 would let `stop` kill the live PocketBase');
+  assert.match(tryPortsRefusal(livePb) ?? '', /KS_TRY_PB_PORT=8090 is the live ks-flow's PocketBase port/);
+  // Either live port is refused for either try port (the stop kills whatever listens there).
+  assert.equal(tryBoardPort({ ...TRY, KS_TRY_BOARD_PORT: '8090' }), 4318);
+  assert.equal(tryPocketbasePort({ ...TRY, KS_TRY_PB_PORT: '4317' }), 8091);
+  // Each other.
+  const same = { ...TRY, KS_TRY_BOARD_PORT: '5000', KS_TRY_PB_PORT: '5000' };
+  assert.deepEqual(tryPorts(same), { board: 4318, pb: 8091, problem: 'the try board and PocketBase ports are both 5000' });
+  assert.match(tryPortsRefusal(same) ?? '', /both 5000/);
+  // Not a port.
+  for (const bad of ['0', '70000', '-1', 'nope', '4318.5']) {
+    assert.equal(tryBoardPort({ ...TRY, KS_TRY_BOARD_PORT: bad }), 4318, bad);
+    assert.match(tryPortsRefusal({ ...TRY, KS_TRY_BOARD_PORT: bad }) ?? '', /not a port number/, bad);
+  }
+  // A good override still works; the plugin options are not a source in try mode.
+  assert.deepEqual(tryPorts({ ...TRY, KS_TRY_BOARD_PORT: '5000', KS_TRY_PB_PORT: '5001' }), { board: 5000, pb: 5001, problem: null });
+  assert.deepEqual(tryPorts({ ...TRY, CLAUDE_PLUGIN_OPTION_board_port: '4317', CLAUDE_PLUGIN_OPTION_pocketbase_port: '8090' }), { board: 4318, pb: 8091, problem: null });
 });
 
 test('try mode refuses any store but PocketBase, with the reason', () => {
@@ -106,6 +136,31 @@ test('config in try mode: ports 4318/8091 and PocketBase URL whatever the option
     assert.equal(live.boardPort, 4317);
     assert.equal(live.pocketbasePort, 8090);
     assert.equal(live.pocketbaseUrl, 'http://127.0.0.1:8090');
+  } finally {
+    process.env = was;
+  }
+});
+
+test('config in try mode is PocketBase whatever db_provider / DB_PROVIDER / the cloud settings say; outside it they still decide', () => {
+  const was = { ...process.env };
+  try {
+    process.env.KS_FLOW_DATA = '/nonexistent-try-folder';
+    process.env.KS_TRY = '1';
+    for (const k of ['CLAUDE_PLUGIN_OPTION_db_provider', 'DB_PROVIDER', 'CLAUDE_PLUGIN_OPTION_firestore_mode', 'CLAUDE_PLUGIN_OPTION_gcp_project_id']) delete process.env[k];
+    process.env.CLAUDE_PLUGIN_OPTION_db_provider = 'firestore';
+    assert.equal(loadConfig().dbProvider, 'pocketbase', 'the plugin option');
+    delete process.env.CLAUDE_PLUGIN_OPTION_db_provider;
+    process.env.DB_PROVIDER = 'firestore';
+    assert.equal(loadConfig().dbProvider, 'pocketbase', 'the raw env (also what .env fills)');
+    delete process.env.DB_PROVIDER;
+    process.env.CLAUDE_PLUGIN_OPTION_firestore_mode = 'cloud';
+    process.env.CLAUDE_PLUGIN_OPTION_gcp_project_id = 'ks-flow';
+    assert.equal(loadConfig().dbProvider, 'pocketbase', 'a cloud project configured');
+    // Outside try mode the same settings pick Firestore (control).
+    delete process.env.KS_TRY;
+    assert.equal(loadConfig().dbProvider, 'firestore');
+    process.env.DB_PROVIDER = 'firestore';
+    assert.equal(loadConfig().dbProvider, 'firestore');
   } finally {
     process.env = was;
   }

@@ -42,6 +42,9 @@ KS_DIR="$(cd "$FLOW_ROOT/../ks" 2>/dev/null && pwd)" || {
   exit 1
 }
 [ -x "$FLOW_ROOT/bin/ks-flow" ] || { echo "ks-flow-try: $FLOW_ROOT/bin/ks-flow is missing" >&2; exit 1; }
+# The one refusal try mode shares with ks-claude (an installed KS plugin that would load in the folder).
+[ -r "$KS_DIR/scripts/lib/try-guard.sh" ] || { echo "ks-flow-try: $KS_DIR/scripts/lib/try-guard.sh is missing" >&2; exit 1; }
+. "$KS_DIR/scripts/lib/try-guard.sh"
 
 # --- the try setup's own places (derived from HOME, never from the environment) -
 TRY_DATA="$HOME/.claude/plugins/data/ks-flow/try"
@@ -56,8 +59,28 @@ BOARD_URL="http://localhost:$BOARD_PORT"
 say() { printf '%s\n' "$*"; }
 die() { printf 'ks-flow-try: %s\n' "$*" >&2; exit 1; }
 
+# The try ports (KS_TRY_BOARD_PORT / KS_TRY_PB_PORT can override the defaults, for
+# tests) are never the normal ones and never each other: `stop` kills what listens
+# on them, so 8090 here would stop the normal PocketBase.
+check_ports() {
+  local name val
+  for name in "board:$BOARD_PORT" "PocketBase:$PB_PORT"; do
+    val="${name#*:}"
+    case "$val" in
+      "" | *[!0-9]*) die "the try ${name%%:*} port '$val' is not a number" ;;
+    esac
+    [ "$val" -ge 1 ] && [ "$val" -le 65535 ] || die "the try ${name%%:*} port $val is not a port number (1-65535)"
+    case "$val" in
+      4317 | 8090) die "the try ${name%%:*} port $val is the normal ks-flow's port: try mode never uses it (defaults: board 4318, PocketBase 8091)" ;;
+    esac
+  done
+  [ "$BOARD_PORT" != "$PB_PORT" ] || die "the try board and PocketBase ports are both $BOARD_PORT: they must differ"
+  return 0
+}
+
 # --- the try environment, for this process and everything it starts -----------
 try_env() {
+  check_ports
   # Anything of the normal setup's store or cloud that the shell might carry.
   unset POCKETBASE_URL DB_PROVIDER FIRESTORE_MODE FIREBASE_PROJECT_ID FIRESTORE_CREDENTIALS \
         FIREBASE_CLIENT_EMAIL FIREBASE_PRIVATE_KEY FIRESTORE_EMULATOR_HOST \
@@ -115,7 +138,7 @@ make_config() {
 # --- the try project list ------------------------------------------------------
 try_registry() { printf '%s/projects.json' "$TRY_CONFIG"; }
 
-# One line per try project: id <TAB> name <TAB> board <TAB> backup <TAB> first root (~/ expanded)
+# One line per try project: id, name, board, backup, first root (~/ expanded), unit prefix (\037-separated)
 try_projects() {
   local reg
   reg="$(try_registry)"
@@ -123,16 +146,18 @@ try_projects() {
   jq -r --arg h "$HOME" '
     (.projects // {}) | to_entries[] | .value
     | [.id, (.name // .id), (if .board == false then "false" else "true" end), (if .backup == false then "false" else "true" end),
-       ((.roots // [""])[0] | if startswith("~/") then $h + .[1:] else . end)]
+       ((.roots // [""])[0] | if startswith("~/") then $h + .[1:] else . end),
+       (.unitPrefix // "")]
     | join("\u001f")' "$reg" 2>/dev/null || true
 }
 
 # The line that adds a try project in normal mode again, same id and switches.
-readd_line() { # id name board backup root
+readd_line() { # id name board backup root [prefix]
   local line="cd $(printf '%q' "$5") && ks-project add --id $(printf '%q' "$1")"
   [ "$3" = "false" ] && line="$line --no-board"
   [ "$4" = "false" ] && line="$line --no-backup"
   [ -n "$2" ] && [ "$2" != "$1" ] && line="$line --name $(printf '%q' "$2")"
+  [ -n "${6:-}" ] && line="$line --prefix $(printf '%q' "$6")"
   printf '%s' "$line"
 }
 
@@ -150,6 +175,10 @@ cmd_start() {
   folder="$(cd "$folder" && pwd -P)"
   git -C "$folder" rev-parse --git-dir >/dev/null 2>&1 || die "$folder is not a git repository"
 
+  # Before anything is created or asked: an installed ks / ks-flow / ks-suite that
+  # would load in this folder makes try mode touch the normal setup. Refused.
+  ktg_check "$folder" "ks-flow-try start" || exit 1
+
   try_env
   say "ks-flow-try: this clone is $(cd "$FLOW_ROOT/../.." && pwd)"
   make_config
@@ -161,12 +190,6 @@ cmd_start() {
   else
     say "project list: $folder is not a try project yet; ks-project add asks:"
     ( cd "$folder" && "$KS_DIR/scripts/ks-project" add ) || die "the folder was not added to the try project list: nothing started"
-  fi
-
-  # An installed ks / ks-flow at user scope can load instead of the --plugin-dir copies.
-  local ip="$HOME/.claude/plugins/installed_plugins.json"
-  if [ -f "$ip" ] && jq -e '[.plugins // {} | to_entries[] | select(.key | test("^(ks|ks-flow)@")) | .value[]? | select(.scope == "user")] | length > 0' "$ip" >/dev/null 2>&1; then
-    say "warning: ks or ks-flow is installed at user scope; Claude may load that copy instead of this clone's. Check with /plugin in the session."
   fi
 
   cat <<EOF
@@ -195,6 +218,24 @@ cmd_open() {
   "$FLOW_ROOT/bin/ks-flow" open || say "could not open the board here; visit $BOARD_URL"
 }
 
+# Stop and start the try daemon (and board) only, rebuilding it when this
+# clone's code changed. The Claude session is not touched.
+cmd_restart() {
+  try_env
+  # The try projects' folders must still be free of installed KS plugins (one may
+  # have been installed since `start`): the restarted daemon is bootstrapped from here.
+  local rows id name board backup root prefix bad=0
+  rows="$(try_projects)"
+  if [ -n "$rows" ]; then
+    while IFS=$'\037' read -r id name board backup root prefix; do
+      [ -n "$root" ] && [ -d "$root" ] || continue
+      ktg_check "$root" "ks-flow-try restart ($name)" || bad=1
+    done <<<"$rows"
+  fi
+  [ "$bad" = 0 ] || die "restart refused: nothing was stopped or started"
+  "$FLOW_ROOT/bin/ks-flow" restart
+}
+
 cmd_stop() {
   try_env
   "$FLOW_ROOT/bin/ks-flow" stop || true
@@ -206,10 +247,10 @@ cmd_stop() {
   fi
   say ""
   say "To add the try projects in normal mode again (same id and switches), run each in a normal terminal:"
-  local id name board backup root
-  while IFS=$'\037' read -r id name board backup root; do
+  local id name board backup root prefix
+  while IFS=$'\037' read -r id name board backup root prefix; do
     [ -n "$id" ] || continue
-    say "  $(readd_line "$id" "$name" "$board" "$backup" "$root")"
+    say "  $(readd_line "$id" "$name" "$board" "$backup" "$root" "$prefix")"
   done <<<"$rows"
 }
 
@@ -232,12 +273,12 @@ cmd_status() {
   if [ -d "$TRY_CONFIG" ]; then say "config    $TRY_CONFIG (exists)"; else say "config    $TRY_CONFIG (not created yet)"; fi
   say "plist     $TRY_PLIST$([ -f "$TRY_PLIST" ] && echo ' (exists)' || echo ' (none)')"
   say "try project list ($(try_registry)):"
-  local rows id name board backup root
+  local rows id name board backup root prefix
   rows="$(try_projects)"
   if [ -z "$rows" ]; then
     say "  (none)"
   else
-    while IFS=$'\037' read -r id name board backup root; do
+    while IFS=$'\037' read -r id name board backup root prefix; do
       [ -n "$id" ] || continue
       say "  $name ($id): $root, board $board, backup $backup"
     done <<<"$rows"
@@ -281,11 +322,12 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   case "$sub" in
     start) cmd_start "$@" ;;
     open) cmd_open ;;
+    restart) cmd_restart ;;
     stop) cmd_stop ;;
     status) cmd_status ;;
     clean) cmd_clean ;;
     *)
-      echo "usage: ks-flow-try {start <project folder> [-- <claude args>] | open | stop | status | clean}" >&2
+      echo "usage: ks-flow-try {start <project folder> [-- <claude args>] | open | restart | stop | status | clean}" >&2
       exit 1
       ;;
   esac

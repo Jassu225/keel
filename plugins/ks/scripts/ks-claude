@@ -20,6 +20,12 @@
 # ks, KS_EXTRA_PLUGINS and each --local-plugin, the rules as
 # --append-system-prompt-file, and the legacy scripts/.env exported.
 #
+# Try mode (KS_TRY=1, set by bin/ks-flow-try and inherited by every session started
+# from one): this clone's ks and ks-flow always load, both with --plugin-dir from
+# KS_ROOT_KS / KS_ROOT_KS_FLOW (never an installed copy: a missing or cached path
+# refuses), and the launch is refused in a folder where an installed ks / ks-flow /
+# ks-suite would load instead (lib/try-guard.sh, the same check as ks-flow-try start).
+#
 # Both: CLAUDE_CODE_TASK_LIST_ID when unset (the checkout's settings.local.json id, else the branch), KS_MOD_STATUSLINE=1,
 # --name from the checkout's workflow unit unless the caller names or resumes
 # the session (prefixed with this Mac's ks-flow device label once 2+ devices
@@ -32,6 +38,7 @@ PLUGIN_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 . "$SCRIPT_DIR/lib/ks-root.sh"
 . "$SCRIPT_DIR/lib/project.sh"
 . "$SCRIPT_DIR/lib/peer-name.sh"
+. "$SCRIPT_DIR/lib/try-guard.sh"
 MARKETPLACE=karmasuite
 SETTINGS="$HOME/.claude/settings.json"
 
@@ -82,7 +89,26 @@ fi
 export KS_MOD_STATUSLINE=1
 
 ARGS=()
-if enabled ks; then
+TRY=
+if [ "${KS_TRY:-}" = 1 ]; then
+  TRY=1
+  for _pair in KS_ROOT_KS:ks KS_ROOT_KS_FLOW:ks-flow; do
+    _v="${_pair%%:*}"
+    _name="${_pair#*:}"
+    _dir="${!_v:-}"
+    if [ -z "$_dir" ] || [ ! -d "$_dir" ] || [ "$(ksr_declared_name "$_dir")" != "$_name" ]; then
+      echo "ks-claude: try mode (KS_TRY=1) needs $_v to be this clone's $_name plugin folder (got '${_dir}'): refusing to start a session without it. Start it with bin/ks-flow-try." >&2
+      exit 1
+    fi
+    case "$_dir" in */plugins/cache/*)
+      echo "ks-claude: try mode: $_v is an installed (cached) copy ($_dir), never this clone's: refusing." >&2
+      exit 1 ;;
+    esac
+    ARGS+=(--plugin-dir "$_dir")
+  done
+  ktg_check "$PWD" "ks-claude (try mode)" || exit 1
+fi
+if [ -n "$TRY" ] || enabled ks; then
   # Installed: only the on-demand plugins need anything. Each loads from the
   # marketplace's copy of the repo (same folder on every machine's kind of
   # install), whatever is or isn't installed.
@@ -91,6 +117,7 @@ if enabled ks; then
   # has no marketplace, so Claude Code never installs it).
   SESSION_PLUGINS="{}"
   for p in "${ON_DEMAND[@]}"; do
+    [ -n "$TRY" ] && case "$p" in ks | ks-flow) continue ;; esac # already loaded, from this clone
     if root="$(ksr_marketplace_root "$p")" || root="$(ks_root "$p")"; then
       ARGS+=(--plugin-dir "$root")
       SESSION_PLUGINS="$(jq -c --arg id "$p@inline" '.[$id] = true' <<<"$SESSION_PLUGINS")"

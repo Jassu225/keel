@@ -23,6 +23,7 @@ import { realpathSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import type { DeviceCommandDoc, DeviceCommandName, DeviceCommandStatus, DeviceStore } from './db/types.js';
 import { isProjectId } from './projects.js';
+import { tryMode } from './trymode.js';
 
 /** A queued command older than this is not run (its asker has moved on). */
 export const EXPIRE_MS = 15 * 60_000;
@@ -50,6 +51,47 @@ const UNIT = /^[A-Za-z0-9._-]+$/;
 const ARGS = new Set(['ticket', 'dir', 'unit', 'project']);
 /** The commands that may name a project (D13). */
 const TAKES_PROJECT = new Set<DeviceCommandName>(['start-ticket', 'new-session', 'restart-session', 'backup']);
+
+/** The variables try mode needs from this process to stay in try mode (the daemon's plist sets them). */
+export const TRY_REQUIRED = ['KS_FLOW_DATA', 'KS_CONFIG_DIR', 'KS_ROOT_KS', 'KS_ROOT_KS_FLOW'] as const;
+/** The commands that open a Claude session in a new window or pane. */
+const OPENS_SESSION = new Set<DeviceCommandName>(['start-ticket', 'new-session', 'restart-session']);
+
+/**
+ * Try mode (KS_TRY=1) carried into a session a command opens in a new window or
+ * pane (docs/ks-flow-multi-project-spec.md 8.14 M3): the same list as
+ * plugins/ks/scripts/lib/try-guard.sh (`ktg_try_env_args`), which claude-ks,
+ * claude-ks-start and claude-ks-restart put into the command they build, because
+ * a tmux window or a Launch Services window never gets this process's
+ * environment. `null` outside try mode; `{error}` when this process lacks a
+ * variable it would have to carry (the command is then refused, never run
+ * without it).
+ */
+export function tryCarry(env: NodeJS.ProcessEnv = process.env): { env: Record<string, string>; prefix: string } | { error: string } | null {
+  if (!tryMode(env)) return null;
+  const missing = TRY_REQUIRED.filter((k) => !env[k]);
+  if (missing.length) {
+    return { error: `try mode (KS_TRY=1) but this daemon lacks ${missing.join(', ')}: not opening a session that could not stay in try mode (it would run against the live ~/.config/ks)` };
+  }
+  const board = env.KS_TRY_BOARD_PORT || '4318';
+  const pb = env.KS_TRY_PB_PORT || '8091';
+  const carried: Record<string, string> = {
+    KS_TRY: '1',
+    KS_FLOW_DATA: env.KS_FLOW_DATA!,
+    KS_CONFIG_DIR: env.KS_CONFIG_DIR!,
+    KS_ROOT_KS: env.KS_ROOT_KS!,
+    KS_ROOT_KS_FLOW: env.KS_ROOT_KS_FLOW!,
+    KS_TRY_BOARD_PORT: board,
+    KS_TRY_PB_PORT: pb,
+    CLAUDE_PLUGIN_OPTION_board_port: board,
+    CLAUDE_PLUGIN_OPTION_pocketbase_port: pb,
+    CLAUDE_PLUGIN_OPTION_db_provider: 'pocketbase',
+    KS_PROJECT_ROOT_PATH: '',
+    KS_MEMORY_DIR: '',
+  };
+  const quote = (v: string): string => (v === '' ? "''" : `'${v.replace(/'/g, `'\\''`)}'`);
+  return { env: carried, prefix: `env ${Object.entries(carried).map(([k, v]) => `${k}=${quote(v)}`).join(' ')} ` };
+}
 
 /** One project this device follows, as a command sees it. */
 export interface CommandProject {
@@ -91,14 +133,19 @@ function real(p: string): string {
   }
 }
 
-/** Why a command can't run here, or null when it can. */
-export function refusal(doc: Pick<DeviceCommandDoc, 'command' | 'args'>, ctx: CommandContext): string | null {
+/** Why a command can't run here, or null when it can. `env`: this process's (try mode is read from it). */
+export function refusal(doc: Pick<DeviceCommandDoc, 'command' | 'args'>, ctx: CommandContext, env: NodeJS.ProcessEnv = process.env): string | null {
   if (!isCommandName(doc.command)) return `unknown command "${String(doc.command)}" (one of: ${Object.keys(COMMANDS).join(', ')})`;
   const a = doc.args ?? {};
   const extra = Object.keys(a).filter((k) => !ARGS.has(k));
   if (extra.length) return `unknown argument${extra.length > 1 ? 's' : ''} ${extra.join(', ')} (commands carry no free text: a session's first message is never taken from a command)`;
   if (a.project != null && !TAKES_PROJECT.has(doc.command)) return `${doc.command} takes no project`;
   if (a.project != null && !isProjectId(a.project)) return 'project must be a project id (ks-project list)';
+  // Try mode: a session opened in a new window must carry the try variables, or it runs against the live setup.
+  if (OPENS_SESSION.has(doc.command)) {
+    const carry = tryCarry(env);
+    if (carry && 'error' in carry) return carry.error;
+  }
   const chosen = (): string | null => {
     const p = pickProject(a.project, ctx);
     return 'error' in p ? p.error : null;
@@ -136,6 +183,8 @@ export interface Step {
   name: string;
   args: string[];
   cwd?: string;
+  /** Extra environment for the program (try mode: the variables a new window must carry; the scripts also put them into the window's command). */
+  env?: Record<string, string>;
 }
 
 export interface StepResult {
@@ -179,8 +228,15 @@ export async function runCommand(
   ctx: CommandContext,
   exec: (step: Step) => Promise<StepResult>,
   about: { version: string; device: string },
+  env: NodeJS.ProcessEnv = process.env,
 ): Promise<Outcome> {
   const a = doc.args ?? {};
+  // Try mode: the steps that open a session carry the try variables (a second check after refusal()).
+  const carry = tryCarry(env);
+  if (carry && 'error' in carry && OPENS_SESSION.has(doc.command)) {
+    return { status: 'failed', message: carry.error, output: '', exitCode: null };
+  }
+  const tryEnv = carry && !('error' in carry) ? { env: carry.env } : {};
   // refusal() has checked that a project can be chosen for the commands about one.
   const proj = (): CommandProject => {
     const p = pickProject(a.project, ctx);
@@ -209,16 +265,16 @@ export async function runCommand(
           exitCode: prep.code,
         };
       }
-      const open = await exec({ kind: 'ks', name: 'claude-ks-start', args: [worktree, prompt] });
+      const open = await exec({ kind: 'ks', name: 'claude-ks-start', args: [worktree, prompt], ...tryEnv });
       const both = `${prep.output}\n── claude-ks-start\n${open.output}`;
       return open.code === 0
         ? { status: 'ok', message: `${ticket}: a new session in its worktree ${worktree}, in a new window${prep.code ? ` (ks-start-ticket exited ${prep.code}: ${lastLine(prep.output)})` : ''}`, output: tail(both), exitCode: 0 }
         : { status: 'failed', message: `the worktree is ready (${worktree}), but claude-ks-start exited ${open.code ?? 'by a signal'}: ${lastLine(open.output) || 'no output'}`, output: tail(both), exitCode: open.code };
     }
     case 'new-session':
-      return one({ kind: 'ks', name: 'claude-ks-start', args: [a.dir!] }, () => `a new session in ${a.dir}, in a new window`);
+      return one({ kind: 'ks', name: 'claude-ks-start', args: [a.dir!], ...tryEnv }, () => `a new session in ${a.dir}, in a new window`);
     case 'restart-session':
-      return one({ kind: 'ks', name: 'claude-ks-restart', args: [a.ticket!.trim().toUpperCase()], cwd: proj().roots[0] }, (r) => lastLine(r.output) || `${a.ticket} restarted`);
+      return one({ kind: 'ks', name: 'claude-ks-restart', args: [a.ticket!.trim().toUpperCase()], cwd: proj().roots[0], ...tryEnv }, (r) => lastLine(r.output) || `${a.ticket} restarted`);
     case 'backup': {
       // The backup CLI takes the project from its folder (and --project, from P3 on).
       const p = proj();

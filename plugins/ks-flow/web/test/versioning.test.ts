@@ -24,3 +24,10 @@ test('read-only because behind on the data format is a different, red notice', (
 test('nothing while writable and current', () => {
   assert.deepEqual(versionNotices({ devices: [], settings: null, self: 'A', local: local({}) }), []);
 });
+
+test('read-only while the daemon starts (settings-unread): an amber starting notice, not "behind on the data format"', () => {
+  const n = versionNotices({ devices: [], settings: null, self: 'A', local: local({ readOnly: true, readOnlyWhy: 'settings-unread', storeSchemaVersion: 0 }) });
+  assert.deepEqual(n.map((x) => [x.key, x.tone]), [['self-starting', 'amber']]);
+  assert.match(n[0].text, /has not reached the store's settings yet; your changes wait/);
+  assert.doesNotMatch(n[0].text, /few seconds/);
+});

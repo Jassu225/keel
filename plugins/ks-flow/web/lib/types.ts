@@ -167,7 +167,7 @@ export interface VersionStatus {
   /** No store writes from this device: the board answers 409 to every store write. */
   readOnly: boolean;
   /** Why it is read-only (absent/null when it is not). */
-  readOnlyWhy?: 'schema-behind' | 'needs-project-move' | null;
+  readOnlyWhy?: 'schema-behind' | 'needs-project-move' | 'settings-unread' | null;
   update: UpdateState | null;
   /** The daemon's last release check; null: none, out of date, or a dev build (absent from an older daemon). */
   release?: ReleaseStatus | null;
@@ -191,6 +191,9 @@ export interface ProjectDoc {
   remotes: string[];
   createdAt: string;
   createdBy: string;
+  /** Prefix of the project's unit ids (AGW → AGW-1, AGW-2, …); set by `ks-project prefix`. */
+  unitPrefix?: string;
+  nextUnit?: number;
 }
 
 /** RETIRED (meta/project): legacy daemons still write it until the device backfill. */

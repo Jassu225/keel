@@ -417,3 +417,30 @@ test('flagValue: --flag v, --flag=v, absent, valueless', () => {
   assert.equal(proj.flagValue(['--project', '--json'], '--project'), undefined);
   assert.equal(proj.flagValue(['--project'], '--project'), undefined);
 });
+
+// ── review round 25 L13: restore by unit id, any case ───────────────────────
+
+test('matchUnitId: the same text first, else the only one equal ignoring case; none or two is null', () => {
+  assert.equal(archive.matchUnitId('KAR-123', ['KAR-123', 'kar-123']), 'KAR-123');
+  assert.equal(archive.matchUnitId('kar-123', ['KAR-123', 'KAR-12']), 'KAR-123');
+  assert.equal(archive.matchUnitId('kar-123', ['KAR-123', 'Kar-123']), null, 'two spellings: ambiguous');
+  assert.equal(archive.matchUnitId('kar-9', ['KAR-123']), null);
+});
+
+test('bucketUnitId: the folder as typed, upper or lower case by one small listing each; else the project\'s folder matched ignoring case', async () => {
+  const gcs = { bucket: 'b', prefix: 'ks' };
+  const objects = [
+    `${archive.unitPrefix(gcs, 'karmasuite-k3f9x2', 'KAR-123')}manifest.json`,
+    `${archive.unitPrefix(gcs, 'karmasuite-k3f9x2', 'MiXed-7')}manifest.json`,
+    `${archive.unitPrefix(gcs, 'other-aaaaaa', 'kar-5')}manifest.json`,
+  ].map((name) => ({ name }));
+  const asked: string[] = [];
+  const list = async (_g: unknown, prefix: string) => {
+    asked.push(prefix);
+    return objects.filter((o) => o.name.startsWith(prefix));
+  };
+  assert.equal(await archive.bucketUnitId(gcs, 'karmasuite-k3f9x2', 'kar-123', list), 'KAR-123');
+  assert.equal(asked.length, 2, 'as typed, then upper case');
+  assert.equal(await archive.bucketUnitId(gcs, 'karmasuite-k3f9x2', 'mixed-7', list), 'MiXed-7', 'the folder listing, matched ignoring case');
+  assert.equal(await archive.bucketUnitId(gcs, 'karmasuite-k3f9x2', 'kar-5', list), null, 'another project\'s folder is not this one\'s');
+});

@@ -14,10 +14,9 @@
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
-import { upsertReminder } from '@/lib/serverdb';
+import { upsertReminder, queuedWriteRefusal } from '@/lib/serverdb';
 import type { ReminderDoc } from '@/lib/types';
 import { loadDataEnv } from '@/lib/envfile';
-import { readOnlyResponse } from '@/lib/readonly';
 import { defaultDataDir } from '@/lib/tryMode';
 
 export const dynamic = 'force-dynamic';
@@ -113,8 +112,8 @@ const tsToIso = (ts: string | undefined): string | undefined => {
 };
 
 export async function POST(req: Request): Promise<NextResponse> {
-  // Read-only while this device is behind the store's data format (lib/readonly.ts).
-  const readOnly = readOnlyResponse();
+  // 409 while behind the store's data format or waiting for the move; queued while the daemon starts (lib/serverdb.ts queuedWriteRefusal).
+  const readOnly = queuedWriteRefusal();
   if (readOnly) return readOnly;
   loadDataEnv(join(dataDir(), '.env'));
   const token = (process.env.SLACK_TOKEN ?? '').trim();

@@ -13,6 +13,7 @@ import yaml from 'yaml'
 import { SCRIPTS_DIR } from './env.js'
 import {
   findBacklogEntry,
+  findUnit,
   formatUnitYaml,
   freshUnitState,
   newUnitId,
@@ -20,6 +21,7 @@ import {
   slugify,
   takenUnitIds,
   titleOf,
+  unitFoldersIn,
   workflowUser,
 } from './unit.js'
 
@@ -140,4 +142,28 @@ test('a unit\'s state.yaml is read like a ticket\'s by every reader', () => {
     '-',
     'Fix the "login" page: it breaks',
   ])
+})
+
+test('unitFoldersIn and findUnit: the unit folders of a checkout; a unit by its title or its identifier (any case), main checkout first', () => {
+  const put = (checkout: string, id: string, identifier: string, name: string) => {
+    const dir = join(checkout, 'workflow', 'ada', 'units', id)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'state.yaml'), `unit:\n  identifier: "${identifier}"\n  name: "${name}"\n  source:\n    kind: prompt\nphases: []\n`)
+  }
+  const main = realpathSync(mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'ks-unit-')))
+  const wt = realpathSync(mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'ks-unit-')))
+  assert.deepEqual(unitFoldersIn(main), [])
+  put(main, 'AGW-1', 'AGW-1', 'Add a dark mode toggle')
+  put(main, 'fix-the-login-page', 'fix-the-login-page', 'Fix the login page')
+  mkdirSync(join(main, 'workflow', 'ada', 'units', 'empty-folder'), { recursive: true })
+  mkdirSync(join(main, 'workflow', 'ada', 'tickets', 'kar-1'), { recursive: true })
+  put(wt, 'AGW-2', 'AGW-2', 'Only in a worktree')
+  assert.deepEqual(unitFoldersIn(main).map((u) => u.id).sort(), ['AGW-1', 'empty-folder', 'fix-the-login-page'], 'units only: no tickets')
+  assert.equal(findUnit([main, wt], { title: 'Add a dark mode toggle' })?.identifier, 'AGW-1')
+  assert.equal(findUnit([main, wt], { title: 'Only in a worktree' })?.identifier, 'AGW-2', 'a worktree\'s unit is found too')
+  assert.equal(findUnit([main, wt], { title: 'add a dark mode toggle' }), null, 'a title is exact')
+  assert.equal(findUnit([main, wt], { id: 'agw-2' })?.identifier, 'AGW-2', 'an identifier in any case')
+  assert.equal(findUnit([main, wt], { id: 'FIX-THE-LOGIN-PAGE' })?.identifier, 'fix-the-login-page')
+  assert.equal(findUnit([main, wt], { id: 'AGW-3' }), null)
+  assert.equal(findUnit([main, wt], { id: 'empty-folder' }), null, 'a folder with no state is no unit')
 })

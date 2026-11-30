@@ -32,9 +32,14 @@
 //     move would bring the old shape back). Until the store's format is known
 //     (null) nothing is flushed.
 //   - The write gate (`blocked`, lib/versioning.ts storeWriteBlock): while this
-//     device is behind on the store's data format, a write is DROPPED, not
-//     queued (replaying old-format writes after the update would undo the new
-//     format), and the flusher holds what was queued before.
+//     device is behind on the store's data format, or waits for the project
+//     move, a write is DROPPED, not queued (replaying old-format writes after
+//     the update would undo the new format), and the flusher holds what was
+//     queued before. While the gate only WAITS for the daemon's first read of
+//     meta/settings (`waits`, lib/versioning.ts storeWriteWaits: new code
+//     starting, `settings-unread`; review round 26 M6), a write is QUEUED
+//     (reason `held`): the flush waits for that read, and an entry the read
+//     shows to be below the store's data format is parked (see above).
 import {
   existsSync,
   mkdirSync,
@@ -59,8 +64,8 @@ export interface OutboxEntry {
   /** ISO time it was queued. */
   at: string;
   /** Why it was queued: the write timed out, failed on the network, or the
-   * outbox was already non-empty. */
-  reason: 'timeout' | 'network' | 'order';
+   * outbox was already non-empty, or the daemon has not read meta/settings yet (`held`). */
+  reason: 'timeout' | 'network' | 'order' | 'held';
   /** A merge's fields written whole (StoreOp.replace). */
   replace?: string[];
   /** The data format of the code that queued it (absent: from before this field, counts as 1). */
@@ -152,8 +157,10 @@ export interface OutboxOptions {
   settleMs?: number;
   now?: () => number;
   log?: (...a: unknown[]) => void;
-  /** Why writes are off now (null: allowed). A blocked write is dropped; flushing waits. */
+  /** Why writes are off now (null: allowed). A blocked write is dropped (queued while `waits`); flushing waits. */
   blocked?: () => string | null;
+  /** The block only waits for the daemon's first meta/settings read: queue, don't drop (lib/versioning.ts storeWriteWaits). */
+  waits?: () => boolean;
   /** The data format stamped on queued entries (default SCHEMA_VERSION; tests). */
   schemaVersion?: number;
   /**
@@ -177,6 +184,7 @@ export class Outbox {
   private log: (...a: unknown[]) => void;
   private flushing: Promise<FlushResult> | null = null;
   private blocked: () => string | null;
+  private waits: () => boolean;
   private schemaVersion: number;
   private storeSchema: (() => number | null) | null;
   /** Writes dropped by the gate (this process). */
@@ -196,6 +204,7 @@ export class Outbox {
     this.now = opts.now ?? Date.now;
     this.log = opts.log ?? ((...a) => console.error('[ks-flow outbox]', ...a));
     this.blocked = opts.blocked ?? (() => null);
+    this.waits = opts.waits ?? (() => false);
     this.schemaVersion = opts.schemaVersion ?? SCHEMA_VERSION;
     this.storeSchema = opts.storeSchema ?? null;
   }
@@ -214,6 +223,15 @@ export class Outbox {
     }
   }
 
+  /** The block only waits (queue, don't drop); a failing check counts as no. */
+  private waiting(): boolean {
+    try {
+      return this.waits();
+    } catch {
+      return false;
+    }
+  }
+
   private drop(n: number, why: string): void {
     this.dropped += n;
     this.droppedUnlogged += n;
@@ -222,6 +240,18 @@ export class Outbox {
     this.log(`dropped ${this.droppedUnlogged} write(s): ${why}`);
     this.droppedUnlogged = 0;
     this.droppedLoggedAt = now;
+  }
+
+  private heldUnlogged = 0;
+  private heldLoggedAt = 0;
+  /** Log writes held for the first settings read, at most every 5 minutes. */
+  private held(n: number, why: string): void {
+    this.heldUnlogged += n;
+    const now = this.now();
+    if (this.heldLoggedAt && now - this.heldLoggedAt < DROP_LOG_MS) return;
+    this.log(`queued ${this.heldUnlogged} write(s) until meta/settings is read: ${why}`);
+    this.heldUnlogged = 0;
+    this.heldLoggedAt = now;
   }
 
   /** Queued file names, oldest first. */
@@ -270,6 +300,11 @@ export class Outbox {
   async write(ops: StoreOp[]): Promise<void> {
     if (ops.length === 0) return;
     const why = this.writeBlock();
+    if (why && this.waiting()) {
+      this.enqueue(ops, 'held');
+      this.held(ops.length, why);
+      return;
+    }
     if (why) {
       this.drop(ops.length, why);
       return;

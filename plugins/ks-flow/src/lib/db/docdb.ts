@@ -62,14 +62,33 @@ export class MemoryDocDb implements DocDb {
     }
   }
 
-  async transact(path: string, fn: (current: Doc | null) => Doc | null): Promise<Doc | null> {
-    const cur = this.docs.has(path) ? structuredClone(this.docs.get(path)!) : null;
-    const patch = fn(cur);
-    if (!patch) return null;
-    const next = applyMerge(cur, { data: patch });
-    this.docs.set(path, next);
-    this.notify(path);
-    return structuredClone(next);
+  /** Transactions run one at a time (an async `fn` must not interleave with another). */
+  private txChain: Promise<unknown> = Promise.resolve();
+
+  async transact(
+    path: string,
+    fn: (
+      current: Doc | null,
+      siblings: Array<{ id: string; data: Doc }>,
+      read: (path: string) => Promise<Doc | null>,
+    ) => Doc | null | Promise<Doc | null>,
+    opts?: { siblings?: boolean },
+  ): Promise<Doc | null> {
+    const run = async (): Promise<Doc | null> => {
+      const cur = this.docs.has(path) ? structuredClone(this.docs.get(path)!) : null;
+      const slash = path.indexOf('/');
+      const siblings = opts?.siblings ? this.listNow(path.slice(0, slash)).filter((d) => d.id !== path.slice(slash + 1)) : [];
+      const read = async (p: string): Promise<Doc | null> => (this.docs.has(p) ? structuredClone(this.docs.get(p)!) : null);
+      const patch = await fn(cur, siblings, read);
+      if (!patch) return null;
+      const next = applyMerge(cur, { data: patch });
+      this.docs.set(path, next);
+      this.notify(path);
+      return structuredClone(next);
+    };
+    const out = this.txChain.then(run, run);
+    this.txChain = out.catch(() => undefined);
+    return out;
   }
 
   watch(

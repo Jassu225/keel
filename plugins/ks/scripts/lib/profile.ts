@@ -8,6 +8,7 @@
  *   rules             files of the profile plugin added to a session's context
  *   sources           where its work comes from (ks-start, the workflow commands)
  *   knowledge         path of its knowledge base
+ *   ticketPrefixes    the keys of its tracker's tickets (`KAR`), so no unit prefix takes one
  *
  * A project on the list uses the profile folder a person gave it
  * (`ks-project profile --set <folder>`), else the first profile that names one
@@ -36,6 +37,8 @@ export interface Profile {
   sources?: unknown[];
   /** The project's knowledge base, for the workflow commands. */
   knowledge?: { path?: string };
+  /** The keys of the project's tracker tickets (`["KAR"]`): a unit prefix never takes one (lib/unit-prefix.ts). */
+  ticketPrefixes?: string[];
   [key: string]: unknown;
 }
 
@@ -172,4 +175,10 @@ export function brokenProfiles(project: ProjectEntry, opts: ProfileOptions = {})
 export function profileFor(cwd: string, opts: ProfileOptions & ResolveOptions = {}): FoundProfile | null {
   const here = resolveProject(cwd, opts);
   return here ? findProfile(here.project, opts) : null;
+}
+
+/** The profile's `ticketPrefixes`, upper case; [] when it names none. */
+export function ticketPrefixesOf(profile: Profile | undefined | null): string[] {
+  const list = Array.isArray(profile?.ticketPrefixes) ? profile.ticketPrefixes : [];
+  return list.filter((k): k is string => typeof k === 'string' && k.trim() !== '').map((k) => k.trim().toUpperCase());
 }

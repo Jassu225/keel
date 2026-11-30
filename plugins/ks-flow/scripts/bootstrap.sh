@@ -27,6 +27,16 @@ if [ "$TRY" = 1 ]; then
   LABEL="com.ksflow.ingester.try"
   TRY_BOARD_PORT="${KS_TRY_BOARD_PORT:-4318}"
   TRY_PB_PORT="${KS_TRY_PB_PORT:-8091}"
+  # Never the normal ks-flow's ports (4317, 8090), never each other, numbers
+  # only: a try board on a live port could stop or answer for the live one.
+  case "$TRY_BOARD_PORT$TRY_PB_PORT" in *[!0-9]*) TRY_PORT_BAD=1 ;; esac
+  if [ -n "${TRY_PORT_BAD:-}" ] || [ -z "$TRY_BOARD_PORT" ] || [ -z "$TRY_PB_PORT" ] \
+     || [ "$TRY_BOARD_PORT" = 4317 ] || [ "$TRY_BOARD_PORT" = 8090 ] \
+     || [ "$TRY_PB_PORT" = 4317 ] || [ "$TRY_PB_PORT" = 8090 ] \
+     || [ "$TRY_BOARD_PORT" = "$TRY_PB_PORT" ]; then
+    echo "[ks-flow] try mode: ports $TRY_BOARD_PORT / $TRY_PB_PORT refused (not 4317 or 8090, not equal, numbers only): nothing started" >&2
+    exit 0
+  fi
   # Its own KS config folder (bin/ks-flow-try makes it): never ~/.config/ks.
   export KS_CONFIG_DIR="${KS_CONFIG_DIR:-$HOME/.config/ks-try}"
 else

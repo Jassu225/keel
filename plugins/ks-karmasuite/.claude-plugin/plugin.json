@@ -1,6 +1,6 @@
 {
   "name": "ks-karmasuite",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "KarmaSuite's project profile for the ks workflow: its format, lint, type-check, worktree and deploy commands (profile.json), its coding rules, its skills, its two Neon connections and the guard that keeps production read-only",
   "author": {
     "name": "Jaswanth Sai Sattenapalli"

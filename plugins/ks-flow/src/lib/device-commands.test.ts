@@ -1,4 +1,5 @@
 import { strict as assert } from 'node:assert';
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -6,7 +7,10 @@ import { test } from 'node:test';
 import { MemoryDocDb } from './db/docdb.js';
 import { docDeviceStore } from './db/devicestore.js';
 import type { DeviceCommandDoc } from './db/types.js';
-import { DeviceCommandQueue, EXPIRE_MS, KEEP_MS, pickProject, printed, refusal, runCommand, type CommandContext, type Step } from './device-commands.js';
+import { DeviceCommandQueue, EXPIRE_MS, KEEP_MS, pickProject, printed, refusal, runCommand, tryCarry, type CommandContext, type Step } from './device-commands.js';
+
+// These tests choose try mode through the `env` they pass; a try session running them must not change the rest.
+delete process.env.KS_TRY;
 
 const root = mkdtempSync(join(tmpdir(), 'ksf-cmd-'));
 const ctx: CommandContext = { projects: () => [{ id: 'karmasuite-k3f9x2', name: 'karmasuite', roots: [root], worktrees: [join(root, 'wt')] }] };
@@ -196,4 +200,92 @@ test('the listener sees only this device\'s commands', () => {
   const stop = docDeviceStore(db).watchDeviceCommands!('dev-b', (l) => seen.push(l.map((c) => c.uid)));
   stop();
   assert.deepEqual(seen, [['b']]);
+});
+
+// ── try mode: a session opened in a new window must carry the try variables (spec 8.14 M3) ──
+const TRY_ENV: NodeJS.ProcessEnv = {
+  KS_TRY: '1',
+  KS_FLOW_DATA: `/tmp/it's a "data" dir/try`,
+  KS_CONFIG_DIR: '/home/u/.config/ks-try',
+  KS_ROOT_KS: '/clone/plugins/ks',
+  KS_ROOT_KS_FLOW: '/clone/plugins/ks-flow',
+  KS_TRY_BOARD_PORT: '4318',
+  KS_TRY_PB_PORT: '8091',
+};
+
+test('tryCarry: nothing outside try mode; in it, the list with quoting that survives spaces and quotes', () => {
+  assert.equal(tryCarry({}), null);
+  assert.equal(tryCarry({ KS_TRY: '0', KS_FLOW_DATA: '/x' }), null);
+  const c = tryCarry(TRY_ENV);
+  assert.ok(c && !('error' in c));
+  assert.match(c.prefix, /^env KS_TRY='1' /);
+  assert.deepEqual(Object.keys(c.env), [
+    'KS_TRY', 'KS_FLOW_DATA', 'KS_CONFIG_DIR', 'KS_ROOT_KS', 'KS_ROOT_KS_FLOW', 'KS_TRY_BOARD_PORT', 'KS_TRY_PB_PORT',
+    'CLAUDE_PLUGIN_OPTION_board_port', 'CLAUDE_PLUGIN_OPTION_pocketbase_port', 'CLAUDE_PLUGIN_OPTION_db_provider', 'KS_PROJECT_ROOT_PATH', 'KS_MEMORY_DIR',
+  ]);
+  assert.equal(c.env.CLAUDE_PLUGIN_OPTION_db_provider, 'pocketbase');
+  assert.equal(c.env.KS_PROJECT_ROOT_PATH, '');
+  // Round trip through a real shell: the words `env` would receive.
+  const out = execFileSync('/bin/sh', ['-c', `set -- ${c.prefix.replace(/^env /, '')}; printf '%s\\n' "$@"`], { encoding: 'utf8' }).split('\n');
+  assert.ok(out.includes(`KS_FLOW_DATA=${TRY_ENV.KS_FLOW_DATA}`));
+  assert.ok(out.includes('KS_MEMORY_DIR='));
+  const lacking = tryCarry({ KS_TRY: '1', KS_FLOW_DATA: '/x' });
+  assert.ok(lacking && 'error' in lacking);
+  assert.match(lacking.error, /lacks KS_CONFIG_DIR, KS_ROOT_KS, KS_ROOT_KS_FLOW/);
+});
+
+test('try mode: start-ticket, new-session and restart-session are refused unless the try variables can be carried', () => {
+  const lacking = { KS_TRY: '1', KS_FLOW_DATA: '/x' };
+  assert.match(refusal({ command: 'start-ticket', args: { ticket: 'KAR-1' } }, ctx, lacking)!, /try mode \(KS_TRY=1\) but this daemon lacks/);
+  assert.match(refusal({ command: 'new-session', args: { dir: root } }, ctx, lacking)!, /lacks/);
+  assert.match(refusal({ command: 'restart-session', args: { ticket: 'KAR-1' } }, ctx, lacking)!, /lacks/);
+  // The commands that open no session, and the carried case, are not refused.
+  assert.equal(refusal({ command: 'ping', args: {} }, ctx, lacking), null);
+  assert.equal(refusal({ command: 'backup', args: {} }, ctx, lacking), null);
+  for (const doc of [
+    { command: 'start-ticket' as const, args: { ticket: 'KAR-1' } },
+    { command: 'new-session' as const, args: { dir: root } },
+    { command: 'restart-session' as const, args: { ticket: 'KAR-1' } },
+  ]) {
+    assert.equal(refusal(doc, ctx, TRY_ENV), null, doc.command);
+    assert.equal(refusal(doc, ctx, {}), null, `${doc.command} outside try mode`);
+  }
+});
+
+test('try mode: the steps that open a session carry the try env (and the built prefix has KS_TRY=1); outside it nothing extra', async () => {
+  const run = async (command: 'start-ticket' | 'new-session' | 'restart-session', args: Record<string, string>, env: NodeJS.ProcessEnv) => {
+    const steps: Step[] = [];
+    const out = await runCommand(
+      { command, args },
+      ctx,
+      async (s) => {
+        steps.push(s);
+        return s.name === 'ks-start-ticket' ? { code: 0, output: 'KS_WORKTREE=/wt/kar-9\nKS_PROMPT=go\n' } : { code: 0, output: 'ok' };
+      },
+      { version: '0.7.0', device: 'B' },
+      env,
+    );
+    return { steps, out };
+  };
+  const carry = tryCarry(TRY_ENV);
+  assert.ok(carry && !('error' in carry));
+  assert.match(carry.prefix, /env KS_TRY='1'/);
+  for (const [command, args, opener] of [
+    ['start-ticket', { ticket: 'KAR-9' }, 'claude-ks-start'],
+    ['new-session', { dir: root }, 'claude-ks-start'],
+    ['restart-session', { ticket: 'KAR-9' }, 'claude-ks-restart'],
+  ] as const) {
+    const t = await run(command, { ...args }, TRY_ENV);
+    const open = t.steps.find((s) => s.name === opener)!;
+    assert.deepEqual(open.env, carry.env, `${command}: ${opener} carries the try env`);
+    assert.equal(open.env!.KS_TRY, '1');
+    assert.equal(t.steps.find((s) => s.name === 'ks-start-ticket')?.env, undefined, 'the prepare step opens nothing');
+    const plain = await run(command, { ...args }, {});
+    assert.equal(plain.steps.find((s) => s.name === opener)!.env, undefined, `${command} outside try mode: nothing extra`);
+  }
+  // Defence in depth: runCommand itself refuses a try daemon that cannot carry them, and runs nothing.
+  const t = await run('new-session', { dir: root }, { KS_TRY: '1' });
+  assert.equal(t.out.status, 'failed');
+  assert.match(t.out.message, /lacks KS_FLOW_DATA/);
+  assert.equal(t.steps.length, 0);
 });

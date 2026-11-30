@@ -13,20 +13,19 @@ const DONE_STATUSES = new Set([
   'archived',
 ]);
 
-/** A phase that needs no more work: finished, or skipped on purpose. */
-const PHASE_OVER = new Set(['COMPLETED', 'SKIPPED']);
+/** The last phase of the unit (and ticket) workflow: Implement. */
+export const LAST_UNIT_PHASE = 10;
 
 /**
- * A unit (work that did not come from a tracker) is Done when every phase in
- * its state.yaml is complete (docs/ks-flow-multi-project-spec.md D10): at least
- * one phase, each COMPLETED or SKIPPED, and one of them COMPLETED. Nothing of
- * Linear applies to it.
+ * A unit (work that did not come from a tracker) is Done when its last phase,
+ * Implement (10), is COMPLETED (the owner: "Done when their last phase
+ * (Implement) is finished"; docs/ks-flow-multi-project-spec.md D10). Not "every
+ * phase listed is complete": state.yaml lists only the phases reached so far,
+ * and a new unit's one phase (0, initialization) is COMPLETED at once. Nothing
+ * of Linear applies to it.
  */
 export function isUnitDone(u: Pick<WorkUnitDoc, 'phases'>): boolean {
-  const phases = u.phases ?? [];
-  if (phases.length === 0) return false;
-  if (!phases.every((p) => PHASE_OVER.has(String(p.status ?? '')))) return false;
-  return phases.some((p) => p.status === 'COMPLETED');
+  return (u.phases ?? []).some((p) => p.number === LAST_UNIT_PHASE && p.status === 'COMPLETED');
 }
 
 /** Finished: a unit by its phases; a ticket or project by a done status name, or Linear's completed/canceled state type once synced. */

@@ -1,10 +1,12 @@
 /**
  * ks-project: the projects the KS plugins work in on this Mac.
  *
- *   ks-project add [--name <name>] [--id <id>] [--no-board] [--no-backup] [--yes]
+ *   ks-project add [--name <name>] [--id <id>] [--prefix <P>] [--no-board] [--no-backup] [--yes]
  *   ks-project remove [<id>] [--yes]
  *   ks-project reid <old> <new>   this Mac's project <old> takes the id <new> (run by ks-flow's daemon)
  *   ks-project set <id> board|backup on|off   one switch of a project (the board's "Stop showing on this Mac")
+ *   ks-project prefix <P> [--project <id>] [--from-store]   the prefix of this project's unit ids (AGW-1, AGW-2, …);
+ *                                             --from-store: the store has it already, only this Mac's list takes it
  *   ks-project list [--json]
  *   ks-project show [--json]      the project this folder is in
  *   ks-project id | root          one value, for scripts
@@ -17,13 +19,20 @@
  * When ks-flow is set up, `add` first asks its store whether the repository is a
  * project already (same remote) and joins that id. `reid` and `set` ask nothing:
  * the daemon and the board run them without a terminal.
- * See lib/project.ts and docs/multi-project-design.md (sections 1 and 1a).
+ * `add` also settles the project's unit prefix (lib/unit-prefix.ts): the rule's
+ * choice when nothing clashes with another project or a ticket key, else it asks
+ * (at a terminal; `--prefix` gives it; with no terminal the project is added
+ * without one and `ks-project prefix` sets it later).
+ * See lib/project.ts and docs/multi-project-design.md (sections 1 and 1a), and
+ * docs/ks-flow-multi-project-spec.md (8.10).
  */
 import { Command } from 'commander';
 import { createInterface } from 'readline';
 
 import { loadEnv } from './lib/env.js';
 import { findStoreProject } from './lib/flow-projects.js';
+import { askPrefix, askStore, clashFor, decidePrefix, saveToStore } from './lib/unit-prefix-io.js';
+import { normalizePrefix, prefixConflict, prefixProblem } from './lib/unit-prefix.js';
 import { brokenProfiles, findProfile } from './lib/profile.js';
 import { moveProjectLogs, renameSessionCache, timeLogDir } from './lib/time-log-files.js';
 import {
@@ -31,7 +40,9 @@ import {
   planImportLegacy,
   planReid,
   planRemove,
+  expandStored,
   planSet,
+  planSetPrefix,
   planSetProfile,
   readRegistry,
   registryPath,
@@ -86,6 +97,7 @@ function describe(p: ProjectEntry): string {
     `  remotes  ${p.remotes.length ? p.remotes.join(', ') : 'none: other Macs join with --id ' + p.id}`,
     `  board    ${p.board ? 'on' : 'off'}`,
     `  backup   ${p.backup ? 'on' : 'off'}`,
+    p.unitPrefix ? `  prefix   ${p.unitPrefix}  (unit ids ${p.unitPrefix}-1, ${p.unitPrefix}-2, …)` : '  prefix   none yet (ks-start makes one, or: ks-project prefix <up to 4 letters or digits>)',
     ...(p.profile ? [`  profile  ${p.profile}`] : []),
   ];
   return lines.join('\n');
@@ -99,11 +111,12 @@ program
   .description('Make the repository this folder is in a project on this Mac')
   .option('--name <name>', 'what to call it (default: the folder name)')
   .option('--id <id>', "join the project that has this id on another Mac")
+  .option('--prefix <prefix>', 'the prefix of its unit ids (default: made from the repository name; asked when that clashes)')
   .option('--no-board', 'keep it off the ks-flow board')
   .option('--no-backup', 'do not back its transcripts up to the bucket')
   .option('--yes', 'do not ask (only after a person agreed)')
   .option('--json', 'print the project as JSON')
-  .action((o: { name?: string; id?: string; board: boolean; backup: boolean; yes?: boolean; json?: boolean }) =>
+  .action((o: { name?: string; id?: string; prefix?: string; board: boolean; backup: boolean; yes?: boolean; json?: boolean }) =>
     run(async () => {
       // commander sets board/backup to true unless --no-… was given; pass a value
       // only when the flag was typed, so `add` on a known project keeps its switches.
@@ -125,6 +138,39 @@ program
         }
       }
       const { outcome, project, root } = result;
+      // The unit prefix: kept when nothing clashes, asked when something does.
+      let prefixNote = '';
+      let prefixToStore: string | null = null;
+      if (outcome !== 'already' && !project.unitPrefix) {
+        const store = askStore();
+        if (store.note) prefixNote = store.note;
+        const clash = () => clashFor(project, root, result.registry, store.rows);
+        if (o.prefix !== undefined) {
+          const given = normalizePrefix(o.prefix);
+          const problem = prefixProblem(given) ?? prefixConflict(given, clash());
+          if (problem) fail(`--prefix ${o.prefix}: ${problem}.`);
+          project.unitPrefix = given;
+          prefixToStore = given;
+        } else {
+          const dec = decidePrefix(project, root, result.registry, store.rows);
+          if (dec.kind === 'store' || dec.kind === 'computed') {
+            project.unitPrefix = dec.prefix;
+            if (dec.kind === 'computed') prefixToStore = dec.prefix;
+          } else if (dec.kind === 'conflict') {
+            const taken = dec.computed ? `"${dec.computed}" is taken (${dec.reason})` : dec.reason;
+            const why = `Unit ids are <PREFIX>-1, <PREFIX>-2, … This project's prefix cannot be made from its name: ${taken}.`;
+            const chosen = process.stdin.isTTY && !o.json ? await askPrefix(why, clash) : null;
+            if (chosen) {
+              project.unitPrefix = chosen;
+              prefixToStore = chosen;
+            } else {
+              prefixNote = `${prefixNote ? prefixNote + '\n' : ''}No unit prefix yet: ${taken}. Set one: ks-project prefix <up to 4 letters or digits>`;
+            }
+          }
+        }
+      } else if (o.prefix !== undefined && outcome === 'already') {
+        fail(`this folder is already a project (${project.id}); to change its prefix: ks-project prefix ${o.prefix}`);
+      }
       if (outcome === 'already') {
         save(result.registry);
         if (o.json) console.log(JSON.stringify(project, null, 2));
@@ -143,6 +189,10 @@ program
           console.log(storeNote);
           console.log('');
         }
+        if (prefixNote) {
+          console.log(prefixNote);
+          console.log('');
+        }
         console.log('From then on, in this folder and its worktrees:');
         console.log('  - the KS hooks run: a time log per unit of work and the session title;');
         console.log(
@@ -159,11 +209,52 @@ program
         console.log('');
       }
       if (!(await confirm('Add it?', Boolean(o.yes)))) fail('not added.', 1);
+      // The store checks the prefix across every Mac's projects before it is kept.
+      if (prefixToStore) {
+        let kept;
+        try {
+          kept = saveToStore(project, prefixToStore);
+        } catch (e) {
+          fail(`${(e as Error).message}. Nothing was added; choose another: ks-project add --prefix <up to 4 letters or digits>`);
+        }
+        if (kept.note && !o.json) console.log(kept.note);
+      }
       save(result.registry);
       if (o.json) console.log(JSON.stringify(project, null, 2));
       else {
         console.log(`Added. Undo with: ks-project remove${outcome === 'joined' ? '' : ' ' + project.id}`);
       }
+    }),
+  );
+
+program
+  .command('prefix <prefix>')
+  .description("Set the prefix of this project's unit ids (AGW → AGW-1, AGW-2, …); units already made keep their ids")
+  .option('--project <id>', 'the project (default: the one this folder is in)')
+  .option('--from-store', "the board's store has this prefix for the project already (changed on another Mac): only this Mac's list takes it (ks-flow's daemon runs it)")
+  .action((raw: string, o: { project?: string; fromStore?: boolean }) =>
+    run(() => {
+      const prefix = normalizePrefix(raw);
+      const problem = prefixProblem(prefix);
+      if (problem) fail(`${problem}.`);
+      const result = planSetPrefix(cwd, prefix, o.project);
+      const { project } = result;
+      if (o.fromStore) {
+        // The store checked it against every Mac's projects when it was set; this Mac's list was checked by the plan.
+        if (result.changed) save(result.registry);
+        console.log(`Project ${project.id}: unit ids are ${prefix}-1, ${prefix}-2, … (the board's store's prefix).`);
+        return;
+      }
+      // A clash with the board's projects and with this project's ticket keys; this Mac's list was checked by the plan.
+      const store = askStore();
+      if (store.note) console.log(store.note);
+      const root = expandStored(project.roots.find((r) => rootExists(r)) ?? project.roots[0]);
+      const clash = prefixConflict(prefix, clashFor(project, root, result.registry, store.rows));
+      if (clash) fail(`${prefix} is taken (${clash}). Choose another.`);
+      const kept = saveToStore(project, prefix);
+      save(result.registry);
+      console.log(`Project ${project.id}: unit ids are now ${prefix}-1, ${prefix}-2, … (units already made keep their ids).`);
+      if (kept.note) console.log(kept.note);
     }),
   );
 

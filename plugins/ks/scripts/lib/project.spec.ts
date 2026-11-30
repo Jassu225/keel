@@ -20,6 +20,7 @@ import {
   planReid,
   planRemove,
   planSet,
+  planSetPrefix,
   readRegistry,
   remotesOf,
   resolveProject,
@@ -539,4 +540,39 @@ test('renameSessionCache: lines naming the old project id get the new one, other
   assert.deepEqual(readdirSync(join(dir, '.sessions')).sort(), ['s1', 's2', 's3', 's4'], 'no temp file left')
   assert.equal(renameSessionCache(dir, 'old-id', 'new-id'), 0, 'again: nothing to do')
   assert.equal(renameSessionCache(join(dir, 'missing'), 'old-id', 'new-id'), 0)
+})
+
+test('planAdd: a unit prefix given for a new project is kept on its entry; a second add leaves it alone', () => {
+  const f = fixture()
+  const a = f.repo('agent-works')
+  const added = f.add(a, { unitPrefix: 'AGW' })
+  assert.equal(added.outcome, 'added')
+  assert.equal(added.project.unitPrefix, 'AGW')
+  assert.equal(readRegistry(f.file).projects[added.project.id].unitPrefix, 'AGW')
+  const again = f.add(a, { unitPrefix: 'ZZZ' })
+  assert.equal(again.outcome, 'already')
+  assert.equal(readRegistry(f.file).projects[added.project.id].unitPrefix, 'AGW', 'not replaced: ks-project prefix does that')
+  const none = f.add(f.repo('plain'))
+  assert.equal('unitPrefix' in readRegistry(f.file).projects[none.project.id], false)
+})
+
+test('planSetPrefix: sets it by folder or by id; refuses a bad prefix, another project\'s prefix, an unknown project', () => {
+  const f = fixture()
+  const a = f.repo('a')
+  const b = f.repo('b')
+  const idA = f.add(a).project.id
+  const idB = f.add(b, { unitPrefix: 'BEE' }).project.id
+
+  const set = planSetPrefix(a, 'AGW', undefined, f.opts)
+  assert.equal(set.changed, true)
+  assert.equal(set.registry.projects[idA].unitPrefix, 'AGW')
+  writeRegistry(set.registry, f.file)
+  assert.equal(readRegistry(f.file).projects[idA].unitPrefix, 'AGW')
+  assert.equal(planSetPrefix(a, 'AGW', undefined, f.opts).changed, false, 'the same again')
+  assert.equal(planSetPrefix(b, 'X1', idA, f.opts).registry.projects[idA].unitPrefix, 'X1', 'by id, from another folder')
+
+  for (const bad of ['', 'ABCDE', '1AB', 'a-b', 'agw']) assert.throws(() => planSetPrefix(a, bad, undefined, f.opts), /not a unit prefix/, bad)
+  assert.throws(() => planSetPrefix(a, 'BEE', undefined, f.opts), new RegExp(`already used by project ${idB}`))
+  assert.throws(() => planSetPrefix(a, 'ZZ', 'nope-123', f.opts), /No project nope-123/)
+  assert.throws(() => planSetPrefix(f.home, 'ZZ', undefined, f.opts), /not a project on this Mac/)
 })

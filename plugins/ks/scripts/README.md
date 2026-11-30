@@ -406,7 +406,8 @@ once per Mac; nothing registers by itself. Design: `docs/multi-project-design.md
 (sections 1 and 1a).
 
 ```bash
-ks-project add [--name <name>] [--id <id>] [--no-board] [--no-backup] [--yes]
+ks-project add [--name <name>] [--id <id>] [--prefix <P>] [--no-board] [--no-backup] [--yes]
+ks-project prefix <P> [--project <id>]   # the prefix of the project's unit ids: AGW-1, AGW-2, … (1-4 letters or digits; see "Unit ids" below)
 ks-project remove [<id>] [--yes]   # this Mac only; stored cards and backups stay
 ks-project reid <old> <new>        # this Mac's project takes the id the board's store has (run by ks-flow's daemon; time logs follow)
 ks-project set <id> board|backup on|off   # one switch, no question (the board's "Stop showing on this Mac")
@@ -458,6 +459,38 @@ git call, about 15 ms; `ks-project is` costs a node start):
 ks-flow, the master launchers, the plugin finder and the machine-level parts of
 `ks-setup` still read `KS_PROJECT_ROOT_PATH`.
 
+### Unit ids (`<PREFIX>-<n>`)
+
+A unit of work that did not come from a tracker gets the id `<PREFIX>-<n>`
+(`AGW-1`, `AGW-2`, …). As with a ticket, the identifier (`unit.identifier`, the
+card, the peer name, the time log's name) is upper case, and the unit's folder
+under `workflow/<user>/units/`, its worktree and its branch are lower case
+(`agw-1`); `unit.name` stays the title. Units made before keep their slug ids.
+
+- **The prefix** comes from the repository's name (the last segment of its first
+  remote, else the folder's), split on `-`, `_`, `.`, spaces and lower-to-upper
+  case changes: 1 word, its first 3 letters; 2 words, 2 + 1; 3 words, one each;
+  4 or more, the first four words' first letters; upper case (`karmasuite` KAR,
+  `agent-works` AGW, `ks` KS). It is kept while it clashes with nothing: another
+  project's prefix (this Mac's list and the board's store rows), or a ticket key
+  of the project (`ticketPrefixes` of its profile, and the `workflow/*/tickets/`
+  folders).
+- **On a clash** a person gives one: 1 to 4 letters or digits, starting with a
+  letter. `ks-project add` asks at a terminal (`--prefix` gives it; with no
+  terminal the project is added without one); `ks-project prefix <P>` sets or
+  changes it later. It is kept in the registry (`unitPrefix`) and on the store's
+  `projects/<id>` row (`ks-flow projects set-prefix`, a transaction that refuses
+  a prefix another project has); a Mac joining the project takes the store's.
+- **`ks-start`** never asks. With no prefix yet it makes the rule's one and keeps
+  it when nothing clashes; on a clash it stops with the text `This project has no
+  unit prefix yet, and "<P>" is taken (<why>). Run once in a terminal:
+  ks-project prefix <up to 4 letters or digits>`.
+- **The number** is the store's (`ks-flow projects next-unit <id> --at-least
+  <n>`: a counter on the project's row, in a transaction), never below the
+  highest `<PREFIX>-<n>` in the project's unit folders (main checkout and
+  worktrees) and local branches plus one. Without the store (ks-flow not set up,
+  the board switch off, offline) it is that plus one.
+
 ### Profiles (`profile.json`)
 
 What is one project's own lives in a **profile**, not in this plugin: one
@@ -477,7 +510,8 @@ Every field is optional; a script whose part is missing does nothing.
   },
   "rules": ["rules/example.md"],
   "sources": [{ "name": "linear", "use": "how the agent uses it", "can": ["start", "context", "status", "updates"] }],
-  "knowledge": { "path": "~/docs/example-knowledge" }
+  "knowledge": { "path": "~/docs/example-knowledge" },
+  "ticketPrefixes": ["EX"]
 }
 ```
 
@@ -510,6 +544,11 @@ Every field is optional; a script whose part is missing does nothing.
   `{ "backlog": "<path>" }` names another backlog file. **`knowledge.path`** is
   the project's knowledge base. The workflow commands read both
   (`/ks:project-manager`, "Unit Workflow").
+- **`ticketPrefixes`** are the keys of the project's tracker tickets (`["KAR"]`
+  for `KAR-123`). A unit's id is `<PREFIX>-<n>` (`ks-start`, `ks-project
+  prefix`), and the prefix may never be one of these keys, nor one of the
+  `workflow/*/tickets/<KEY>-<n>` folders' keys. Without the field only those
+  folders are looked at.
 - **Sources are enforced** (`lib/source-guard.ts`): in a project on the list,
   `slack`, `linear`, `grain` and `ks-start-ticket` refuse to run unless the
   profile names that source, and print the project's sources. A project without

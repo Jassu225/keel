@@ -45,6 +45,7 @@ import type {
   SettingsDoc,
   WorkUnitDoc,
 } from './lib/db/types.js';
+import { syncUnitPrefixRows } from './lib/unit-prefix-sync.js';
 import { backupSettings, briefingSettings, reminderSettings } from './lib/boardsettings.js';
 import { composeNotices, owedNotices, recordNotices } from './lib/briefing/notices.js';
 import {
@@ -116,6 +117,7 @@ import {
   RELEASE_CHECK_FILE,
   PROJECT_MOVE_SCHEMA,
   SCHEMA_VERSION,
+  SETTINGS_UNREAD,
   startupStatus,
   writeReleaseCheck,
   writeUpdateState,
@@ -192,10 +194,42 @@ const cfg = loadConfig();
 // Try mode (KS_TRY=1, lib/trymode.ts): PocketBase only. Refused before any store is created.
 {
   const refusal = tryStoreRefusal(cfg.dbProvider);
-  if (refusal) {
-    console.error(`[ks-flow] ${refusal}`);
-    process.exit(0);
-  }
+  if (refusal) await idleRefused(refusal);
+}
+
+/**
+ * The daemon may not run with this config (review round 25 L9). Its launchd job
+ * has an unconditional KeepAlive (scripts/bootstrap.sh writes `<true/>`), so any
+ * exit, whatever its code, is a restart 10 s later: a loop. So it idles instead:
+ * no store is opened, one line now and one every hour. When the data folder's
+ * `.env` changes (the config read at start comes from it) it exits, so launchd
+ * starts it again with the new config; `ks-flow stop` / a bootout ends it too.
+ */
+async function idleRefused(refusal: string): Promise<never> {
+  const say = (line: string): void => console.error(`[ks-flow ${new Date().toISOString()}] ${line}`);
+  say(`${refusal} Idle: no store is opened; this repeats every hour until the config changes.`);
+  const envFile = join(DATA_DIR, '.env');
+  const stamp = (): string => {
+    try {
+      const st = statSync(envFile);
+      return `${st.mtimeMs}:${st.size}`;
+    } catch {
+      return 'none';
+    }
+  };
+  const first = stamp();
+  let saidAt = Date.now();
+  setInterval(() => {
+    if (stamp() !== first) {
+      say(`${envFile} changed: exiting, so launchd starts the daemon again with it.`);
+      process.exit(0);
+    }
+    if (Date.now() - saidAt >= 60 * 60_000) {
+      saidAt = Date.now();
+      say(`still idle: ${refusal}`);
+    }
+  }, 60_000);
+  return new Promise<never>(() => {});
 }
 /** Which side effects this daemon may have (every one is off in try mode). */
 const GATES = daemonGates();
@@ -259,6 +293,14 @@ function backfillCmd(): string {
  * within a minute.
  */
 let deviceMode = false;
+/**
+ * May this daemon write devices/{self} now? Device mode, meta/settings read once
+ * in this run, and the store writable here (a write the gate drops would still
+ * count as written by the callers' signatures, and never be sent again).
+ */
+function deviceWritesOpen(): boolean {
+  return deviceMode && settingsRead && !versionStatus.readOnly;
+}
 let backfillAsked = false; // "run the backfill" logged once
 const DEVICE_HEARTBEAT_MS = 60_000;
 
@@ -323,12 +365,21 @@ function saveVersionStatus(): void {
  * then nothing about a project is written (cards, sessions, meta/project, the
  * backup sweep), whatever the last status file said (M2: the simplest rule): a
  * new build must not write rows in a format the store may have left behind.
+ * New code also starts read-only (`settings-unread`, lib/versioning.ts
+ * startupStatus), so the board, its outbox and the CLIs hold their writes too;
+ * the first read clears it (versionTick, then the held writes go out).
  */
 let settingsRead = false;
 function markSettingsRead(): void {
   if (settingsRead) return;
   settingsRead = true;
-  if (!versionStatus.readOnly) releaseHeldWrites();
+  // A start's `settings-unread` ends here: versionTick recomputes the status (a
+  // change to writable releases the held writes there); else they go out now.
+  if (versionStatus.readOnlyWhy === SETTINGS_UNREAD) versionTick(sharedSettings);
+  else if (!versionStatus.readOnly) releaseHeldWrites();
+  // Commands that arrived before the read were not taken (the claim needs a writable store).
+  const cmds = live?.deviceCommands.get();
+  if (cmds?.length) void commandQueue.take(cmds);
 }
 
 /**
@@ -349,8 +400,12 @@ function releaseHeldWrites(): void {
   }, 0);
 }
 
-/** Compare this code with meta/settings (null: not read / no meta/settings), then notice, gate and update. */
-function versionTick(settings: SettingsDoc | null): void {
+/**
+ * Compare this code with meta/settings (null: not read / no meta/settings), then
+ * notice, gate and update. `read`: meta/settings has been read in this run
+ * (default: settingsRead).
+ */
+function versionTick(settings: SettingsDoc | null, read: boolean = settingsRead): void {
   const wasReadOnly = versionStatus.readOnly;
   const d = decideVersion({
     prev: versionStatus,
@@ -361,15 +416,19 @@ function versionTick(settings: SettingsDoc | null): void {
     release: readReleaseCheck(DATA_DIR),
     now: Date.now(),
     alive: pidAlive,
+    settingsRead: read,
   });
   versionStatus = d.status;
   saveVersionStatus();
   if (d.status.readOnly !== wasReadOnly) {
-    // Writes held while read-only (projects' rows, sessions, cards) go out now.
-    if (!d.status.readOnly) releaseHeldWrites();
+    // Writes held while read-only (projects' rows, sessions, cards) go out now;
+    // before the first settings read, markSettingsRead does it once that is done.
+    if (!d.status.readOnly && settingsRead) releaseHeldWrites();
     log(
       d.status.readOnly
-        ? `version: store writes are OFF (dropped, not queued) and the board is read-only: ${readOnlyReason(d.status) ?? `the store's data format is ${d.status.storeSchemaVersion}, this code writes ${CODE.schemaVersion}`}`
+        ? d.status.readOnlyWhy === SETTINGS_UNREAD
+          ? `version: store writes wait for the first read of meta/settings (Firestore: queued in the outbox; PocketBase: dropped): ${readOnlyReason(d.status)}`
+          : `version: store writes are OFF (dropped, not queued) and the board is read-only: ${readOnlyReason(d.status) ?? `the store's data format is ${d.status.storeSchemaVersion}, this code writes ${CODE.schemaVersion}`}`
         : 'version: store writes are back on',
     );
   }
@@ -618,8 +677,10 @@ function localSharedSettings(): ReturnType<typeof sharedBlocks> {
 async function checkDeviceMode(): Promise<void> {
   let settings: SettingsDoc | null | undefined;
   if (live) {
-    // The listener's copy (it applies each change itself); none yet: wait for it.
+    // The listener's copy (it applies each change itself); none yet: the direct
+    // read's (settingsFallbackTick), else wait for either.
     settings = live.settings.get();
+    if (settings === undefined) settings = polledSettings;
     if (settings === undefined) return;
   } else {
     try {
@@ -630,6 +691,11 @@ async function checkDeviceMode(): Promise<void> {
     }
   }
   if (!settings && provider.name === 'pocketbase') {
+    // Found missing: the create is that first read's outcome. A start's
+    // `settings-unread` stays until it succeeded (review round 26 L1: the
+    // provider lets this one create through while writes only wait; a failed
+    // create throws here, keeps the device read-only, and the next devices
+    // tick tries again). The settings it makes then clear it (applySettings).
     // The data format it starts on (spec section 3): 2 on an empty store, 1
     // when old project rows are there (they still need ks-flow migrate-projects).
     const counts = await pocketbaseRowCounts();
@@ -658,6 +724,63 @@ async function checkDeviceMode(): Promise<void> {
     log(`devices: meta/settings found — device mode on (this device ${SELF.deviceId}, master device ${settings.masterDeviceId})`);
     await onDeviceModeOn();
   }
+}
+
+// ── the first settings read without the listener (review round 26 M6) ───────
+// Firestore: new code is read-only (`settings-unread`) until its first read of
+// meta/settings, and the listener may not deliver for long (offline at start,
+// or failing into its backoff, up to 15 min). When it has not delivered within
+// 20 s of the start, or is in backoff, one timed direct read (15 s) counts as
+// the first read; tried again on the 15 s clock while still unread.
+const STARTED_AT = Date.now();
+const SETTINGS_DIRECT_AFTER_MS = 20_000;
+const SETTINGS_DIRECT_TIMEOUT_MS = 15_000;
+/** meta/settings as the direct read found it (null: none there); undefined: not read that way. */
+let polledSettings: SettingsDoc | null | undefined;
+let settingsPolling = false;
+/** The retry before the clock runs (startup's backfill can take a while). */
+let settingsDirectTimer: ReturnType<typeof setTimeout> | null = null;
+
+function settingsDirectRetry(ms: number): void {
+  if (clock || settingsDirectTimer) return; // the clock retries once it runs
+  settingsDirectTimer = setTimeout(() => {
+    settingsDirectTimer = null;
+    settingsFallbackTick();
+  }, ms);
+  settingsDirectTimer.unref?.();
+}
+
+/** Each tick, and at start: the direct read of meta/settings when it is due (see above). */
+function settingsFallbackTick(): void {
+  if (!live || settingsRead || settingsPolling || live.settings.get() !== undefined) return;
+  const waited = Date.now() - STARTED_AT;
+  const backoff = mirror.status().some((s) => s.name === 'settings' && s.state === 'failed');
+  if (waited < SETTINGS_DIRECT_AFTER_MS && !backoff) {
+    settingsDirectRetry(SETTINGS_DIRECT_AFTER_MS - waited);
+    return;
+  }
+  settingsPolling = true;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, rej) => {
+    timer = setTimeout(() => rej(new Error(`no answer within ${SETTINGS_DIRECT_TIMEOUT_MS / 1000} s`)), SETTINGS_DIRECT_TIMEOUT_MS);
+  });
+  void Promise.race([devicesStore.getSettings(), timeout])
+    .then((s) => {
+      if (settingsRead || live.settings.get() !== undefined) return; // the listener came first
+      polledSettings = s;
+      log(`settings: read meta/settings directly, the listener has not delivered (${s ? 'found' : 'none there'})`);
+      if (s) applySettings(s);
+      else markSettingsRead();
+      clock?.kick('devices', Date.now()); // device mode now, not at the next minute
+    })
+    .catch((e) => {
+      log('settings: direct read of meta/settings failed (tried again in 15 s):', (e as Error)?.message);
+      settingsDirectRetry(TICK_MS);
+    })
+    .finally(() => {
+      clearTimeout(timer);
+      settingsPolling = false;
+    });
 }
 
 /** How many rows PocketBase holds in the collections the project move rewrites (initialSchemaVersion). */
@@ -772,16 +895,25 @@ const live = LIVE
           onDevicesMemory(list);
         }),
       ),
-      foreignCards: mirror.add(tap(LIVE.foreignCards, (list) => onForeignCards(list))),
+      foreignCards: mirror.add(
+        tap(LIVE.foreignCards, (list) => {
+          onForeignCards(list);
+          maybeSyncUnitCounters();
+        }),
+      ),
       reminders: mirror.add(LIVE.reminders),
       openItems: mirror.add(LIVE.openItems),
       // A run or an index entry changed: the board's backup status follows in ~5 s.
       backupRuns: mirror.add(tap(LIVE.backupRuns, () => kickBackupStatus())),
       backupUnits: mirror.add(tap(LIVE.backupUnits, () => kickBackupStatus())),
       // The message board (lib/device-commands.ts): commands for this device.
-      deviceCommands: mirror.add(tap(LIVE.deviceCommands, (list) => void commandQueue.take(list))),
+      // Taken only once meta/settings was read (before it the store is read-only here: markSettingsRead takes them then).
+      deviceCommands: mirror.add(tap(LIVE.deviceCommands, (list) => (settingsRead ? void commandQueue.take(list) : undefined))),
       // Each project's shared row (D2): a followed project's is created or realigned from it.
-      projects: mirror.add(tap(LIVE.projects, () => void ensureProjectRows().catch((e) => log('projects: rows not checked', (e as Error)?.message)))),
+      projects: mirror.add(tap(LIVE.projects, () => {
+        void ensureProjectRows().catch((e) => log('projects: rows not checked', (e as Error)?.message));
+        void syncUnitPrefixes().catch((e) => log('projects: unit prefixes not checked', (e as Error)?.message));
+      })),
       // Only on the master device (syncMasterRequestsListener).
       masterRequests: mirror.add(
         tap(LIVE.masterRequests, (list) => {
@@ -900,7 +1032,7 @@ async function deviceHeartbeat(): Promise<void> {
   versionTick(sharedSettings);
   // And the release check, when it is due (at most hourly).
   releaseTick();
-  if (!deviceMode) return;
+  if (!deviceMode || !settingsRead) return;
   const beat: Partial<DeviceDoc> = {
     defaultName: SELF.defaultName,
     platform: process.platform,
@@ -1518,6 +1650,9 @@ async function refreshCard(uid: string): Promise<void> {
  */
 async function recomputeDevice(joined: WorkUnitDoc[], deduped: WorkUnitDoc[]): Promise<void> {
   if (deviceMode) {
+    // Not before the first settings read, nor while read-only: the next
+    // recompute after that (releaseHeldWrites schedules one) writes them.
+    if (!deviceWritesOpen()) return;
     // D7: each followed project (its first existing root, common dir and
     // worktrees), and every project's worktrees at the top (the liveness test
     // needs only the folder; an older board keeps working). No top-level
@@ -1593,7 +1728,7 @@ async function recomputeProject(): Promise<void> {
   // over its project's main-checkout copy; per project, since the uid holds it.
   const live = new Set(knownWorktrees);
   const isLive = (wt: string | null): boolean => !!(wt && live.has(realpathOr(wt)));
-  const mainRoots = new Map(contexts.map((c) => [c.id, c.roots.map((r) => workflowDir(r.root, c.workflowUser ?? 'unknown'))]));
+  const mainRoots = new Map(contexts.map((c) => [c.id, c.roots.map((r) => workflowDir(r.root, workflowUserOf(c)))]));
   const deduped = dedupCards(withPhase, {
     isMainCopy: (u) => (mainRoots.get(u.projectId ?? '') ?? []).some((m) => u.stateYamlPath.startsWith(m)),
     isLive,
@@ -1619,6 +1754,8 @@ async function recomputeProject(): Promise<void> {
   // single edit re-writes the whole (ever-growing) set each time. The signature
   // excludes updatedAt so an unchanged doc isn't seen as "new" via its stamp.
   await recomputeDevice(joined, deduped);
+  // A unit number this pass sees for the first time raises the project's counter (M1).
+  maybeSyncUnitCounters();
 
   // A card is worktree-backed only if its worktreeDir is a CURRENT git worktree
   // (old state.yaml records removed worktrees; leftover dirs still exist, so
@@ -1667,7 +1804,7 @@ function rescanLiveSessions(): void {
 // card shows up on the next tick after its recompute.
 let lastPeerSig: string | null = null;
 function publishPeerSessions(): void {
-  if (!deviceMode) return;
+  if (!deviceWritesOpen()) return;
   const sessions = peerSessions(liveProcs, [...lastJoined.values()], (id) => sessionDocs.get(id), projectOfCwd);
   const sig = peerSessionsSig(sessions);
   if (sig === lastPeerSig) return;
@@ -2201,6 +2338,8 @@ async function reloadContextsOnce(force: boolean): Promise<void> {
   for (const c of next) c.workflowUser = deriveWorkflowUser(c.roots[0].root);
   const d = diffContexts(contexts, next);
   contexts = next;
+  // A prefix set with `ks-project prefix` changes no other part of a context: look at it before the early returns below.
+  void syncUnitPrefixes().catch((e) => log('projects: unit prefixes not checked', (e as Error)?.message));
   cwdProject.clear();
   refreshWorktrees();
   writeTrackedQuiet();
@@ -2261,11 +2400,16 @@ function dropProject(id: string): void {
   for (const [sid, doc] of sessionDocs) if (doc.projectId === id) sids.add(sid);
   for (const sid of sids) {
     // The same folder in a project followed now (the id realigned to the
-    // store's): kept, and written under that project when the file is read again.
+    // store's): kept and re-tagged now, in memory (the cards' join, peers,
+    // backups read it) and in the store on its next write, which is scheduled
+    // here rather than left until the file grows again (review round 25 L4).
     const cwd = accs.get(sid)?.cwd;
     const now = cwd ? projectOfCwd(cwd) : null;
     if (now) {
       sessionProject.set(sid, now);
+      const doc = sessionDocs.get(sid);
+      if (doc && doc.projectId !== now) sessionDocs.set(sid, { ...doc, projectId: now });
+      scheduleSessionUpsert(sid);
       continue;
     }
     sessionProject.delete(sid);
@@ -2383,6 +2527,8 @@ async function ensureProjectRows(): Promise<void> {
         remotes: c.remotes,
         createdAt: nowIso(),
         createdBy: SELF.deviceId,
+        // The unit-id prefix this Mac's registry holds (ks-project prefix), if any.
+        ...(c.unitPrefix ? { unitPrefix: c.unitPrefix } : {}),
       };
       const created = await devicesStore.createProjectIfAbsent(doc);
       used.push(doc.colour);
@@ -2392,8 +2538,91 @@ async function ensureProjectRows(): Promise<void> {
   } finally {
     ensuringRows = false;
   }
+  void syncUnitPrefixes().catch((e) => log('projects: unit prefixes not checked', (e as Error)?.message));
   // The registry now holds the store's id: load the contexts again (the next tick would too).
   if (realigned) void reloadContexts(true).catch((e) => log('projects: reload after the realign failed', (e as Error)?.message));
+}
+
+let syncingPrefixes = false;
+const prefixLogged = new Set<string>();
+/**
+ * The unit ids' shared facts on each project's `projects/<id>` row
+ * (lib/unit-prefix-sync.ts): a prefix that reached only this Mac's registry is
+ * put on the row; a row whose prefix differs (changed on another Mac) wins and
+ * this Mac's registry takes it (`ks-project prefix <P> --from-store`, the ks
+ * plugin's: the registry is its file); the row's counter is raised to 1 + the
+ * highest `<PREFIX>-<n>` seen among the project's cards and unit folders. Runs
+ * on every `projects` snapshot, after the rows are confirmed, when the registry
+ * is read again, and when the highest unit number seen changes.
+ */
+async function syncUnitPrefixes(): Promise<void> {
+  if (syncingPrefixes || !projectRowsApply() || versionStatus.readOnly || contexts.length === 0) return;
+  syncingPrefixes = true;
+  let adopted = false;
+  try {
+    const rows = live ? live.projects.get() : await devicesStore.getProjects();
+    if (!rows) return;
+    await syncUnitPrefixRows(contexts, rows, {
+      store: devicesStore,
+      mayWrite: mayWriteProject,
+      log,
+      problem,
+      problemSolved,
+      logged: prefixLogged,
+      adopt: (c, prefix) => {
+        const root = c.roots.find((r) => existsSync(r.root))?.root ?? c.roots[0]?.root ?? homedir();
+        const out = runKsProject(['prefix', prefix, '--project', c.id, '--from-store'], root);
+        if (out.ok) {
+          // In memory now; the registry reload that follows confirms it.
+          c.unitPrefix = prefix;
+          adopted = true;
+        }
+        return out;
+      },
+      unitNames,
+    });
+    unitNamesSig = unitNamesSignature();
+  } finally {
+    syncingPrefixes = false;
+  }
+  if (adopted) void reloadContexts(true).catch((e) => log('projects: reload after the prefix change failed', (e as Error)?.message));
+}
+
+/**
+ * The unit ids this Mac sees for a project: its cards (this device's, from
+ * every state.yaml read; another device's, from the foreign-cards listener) and
+ * the folders under each checkout's workflow/<user>/units/.
+ */
+function unitNames(projectId: string): string[] {
+  const out = new Set<string>();
+  for (const u of units.values()) if (u.projectId === projectId && u.identifier) out.add(u.identifier);
+  for (const f of live?.foreignCards.get() ?? []) {
+    const { projectId: p, unit } = splitUid(f.uid);
+    if (p === projectId) out.add(unit);
+  }
+  const ctx = ctxById(projectId);
+  if (ctx) {
+    for (const root of workflowRoots(ctx)) {
+      try {
+        for (const name of readdirSync(join(root, 'units'))) out.add(name);
+      } catch {
+        /* no units folder there */
+      }
+    }
+  }
+  return [...out];
+}
+
+/** What the last prefix pass saw (each project's highest-looking unit ids), so a recompute calls it again only on a change. */
+let unitNamesSig = '';
+function unitNamesSignature(): string {
+  return contexts.map((c) => `${c.id}:${c.unitPrefix ?? ''}:${unitNames(c.id).filter((n) => /-\d+$/.test(n)).sort().join(',')}`).join('|');
+}
+/** After a recompute or a foreign-cards change: a new unit number (or prefix) seen → the prefix pass again. */
+function maybeSyncUnitCounters(): void {
+  if (!projectRowsApply() || versionStatus.readOnly || syncingPrefixes) return;
+  if (unitNamesSignature() === unitNamesSig) return;
+  void syncUnitPrefixes().catch((e) => log('projects: unit prefixes not checked', (e as Error)?.message));
 }
 
 // ── backfill ────────────────────────────────────────────────────────────────
@@ -2466,7 +2695,7 @@ async function backfill(): Promise<void> {
  * create-worktree copies the main checkout's in), so a ticket's real progress
  * lives in ITS worktree, not the main checkout (which is often a stale stub). */
 function workflowRoots(ctx: ProjectContext): string[] {
-  const user = ctx.workflowUser ?? 'unknown';
+  const user = workflowUserOf(ctx);
   const roots = new Set<string>(ctx.roots.map((r) => workflowDir(r.root, user)));
   for (const wt of ctx.worktreePaths) roots.add(workflowDir(wt, user));
   return [...roots];
@@ -2474,6 +2703,17 @@ function workflowRoots(ctx: ProjectContext): string[] {
 
 function scanAllStateYaml(): void {
   for (const ctx of contexts) for (const root of workflowRoots(ctx)) scanStateYaml(root, ctx);
+}
+
+/**
+ * The project's workflow/<user> folder name, worked out again while it is
+ * still unknown: a project added before its first unit has no workflow/ folder
+ * yet, and the name taken at load ('unknown') would hide every unit started
+ * later (the old one-project code derived it on every scan).
+ */
+function workflowUserOf(ctx: ProjectContext): string {
+  if (!ctx.workflowUser || ctx.workflowUser === 'unknown') ctx.workflowUser = deriveWorkflowUser(ctx.roots[0].root);
+  return ctx.workflowUser;
 }
 
 /** The project's workflow/<user> folder name: the workflow_user option, else the first folder under its first root's workflow/. */
@@ -2606,7 +2846,7 @@ async function memoryTick(): Promise<void> {
     memoryHead = out.head;
     if (out.committed || out.changed) log(`memory: synced, ${out.committed} file(s) of this Mac's, head ${out.head.slice(0, 8)}`);
   }
-  if (deviceMode && memoryHead && memoryHead !== memoryHeadPublished) {
+  if (deviceWritesOpen() && memoryHead && memoryHead !== memoryHeadPublished) {
     await devicesStore.mergeDevice(SELF.deviceId, { memoryHead, memoryAt: new Date().toISOString() });
     memoryHeadPublished = memoryHead;
   }
@@ -2818,6 +3058,7 @@ function startWatchers(): void {
   // then every job that is due.
   setInterval(() => {
     mirror.ensure();
+    settingsFallbackTick();
     clock?.tick(Date.now());
   }, TICK_MS);
 
@@ -3297,7 +3538,7 @@ function scheduleMasterPublish(): void {
 }
 
 async function masterStatusTick(): Promise<void> {
-  if (!deviceMode || masterPublishing) return;
+  if (!deviceWritesOpen() || masterPublishing) return;
   masterPublishing = true;
   try {
     if (!masterHere()) {
@@ -3426,7 +3667,8 @@ function execCommandStep(step: Step): Promise<StepResult> {
       child = spawn('/bin/zsh', ['-c', `${prelude} exec "$0" "$@"`, ...argv], {
         cwd: step.cwd ?? checkoutDir() ?? homedir(),
         stdio: ['ignore', 'pipe', 'pipe'],
-        env: { ...process.env, KS_FLOW_NODE_DIR: dirname(process.execPath), KS_COMMAND: '1' },
+        // step.env: try mode's variables on the steps that open a session (lib/device-commands.ts tryCarry).
+        env: { ...process.env, ...(step.env ?? {}), KS_FLOW_NODE_DIR: dirname(process.execPath), KS_COMMAND: '1' },
       });
     } catch (e) {
       resolve({ code: 127, output: `failed to start: ${(e as Error)?.message}` });
@@ -3538,6 +3780,8 @@ async function main(): Promise<void> {
   }
   if (live) {
     await Promise.race([settingsReady, new Promise<void>((res) => setTimeout(res, 10_000).unref())]);
+    // Not delivered: a direct read now when the listener already failed, else at 20 s (M6).
+    settingsFallbackTick();
   }
   await Promise.race([
     checkDeviceMode().catch((e) => log('devices: check failed', (e as Error)?.message)),

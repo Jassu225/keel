@@ -137,6 +137,41 @@ export function takenUnitIds(checkout: string): Set<string> {
   return taken;
 }
 
+/** The unit folders of a checkout: `workflow/<user>/units/<id>/`, with the state.yaml path each would have. */
+export function unitFoldersIn(checkout: string): Array<{ id: string; file: string }> {
+  const root = path.join(checkout, 'workflow');
+  const dirs = (d: string) => {
+    try {
+      return readdirSync(d, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
+    } catch {
+      return [];
+    }
+  };
+  const out: Array<{ id: string; file: string }> = [];
+  for (const user of dirs(root)) {
+    for (const id of dirs(path.join(root, user, 'units'))) out.push({ id, file: path.join(root, user, 'units', id, 'state.yaml') });
+  }
+  return out;
+}
+
+/**
+ * The unit already made for `title`, or with the identifier `id` (ignoring
+ * case), found in `checkouts` (the main checkout first, then the worktrees): its
+ * identifier and the state it was read from. The state is read, so a unit whose
+ * name differs is not it.
+ */
+export function findUnit(checkouts: string[], match: { title?: string; id?: string }): { identifier: string; file: string } | null {
+  for (const checkout of checkouts) {
+    for (const u of unitFoldersIn(checkout)) {
+      const state = readUnitState(u.file);
+      if (!state) continue;
+      const same = match.id !== undefined ? state.unit.identifier.toLowerCase() === match.id.toLowerCase() || u.id.toLowerCase() === match.id.toLowerCase() : state.unit.name === match.title;
+      if (same) return { identifier: state.unit.identifier, file: u.file };
+    }
+  }
+  return null;
+}
+
 /**
  * The `workflow/<user>/` folder a new unit goes under: the one this checkout
  * already uses when there is exactly one, else a slug of the name given.

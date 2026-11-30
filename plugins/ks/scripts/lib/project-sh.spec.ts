@@ -40,6 +40,11 @@ function fixture() {
   const file = join(cfg, 'projects.json')
   mkdirSync(cfg, { recursive: true })
   const profileDirs: string[] = []
+  // ks-flow, unless a test brings its own stub: one that cannot answer. Without it
+  // ks-root would find this clone's real plugins/ks-flow beside the scripts.
+  const noFlow = join(base, 'ks-flow-none')
+  mkdirSync(join(noFlow, 'bin'), { recursive: true })
+  writeFileSync(join(noFlow, 'bin', 'ks-flow'), `#!/bin/bash\necho "ks-flow: not set up here" >&2\nexit 2\n`, { mode: 0o755 })
   const f = {
     base,
     home,
@@ -55,6 +60,7 @@ function fixture() {
         KS_PROFILE_PATH: profileDirs.join(':'),
         KSC_LEGACY_FILES: '',
         KS_SECURITY_BIN: '/usr/bin/false',
+        KS_ROOT_KS_FLOW: noFlow,
         GIT_AUTHOR_NAME: 't',
         GIT_AUTHOR_EMAIL: 't@example.com',
         GIT_COMMITTER_NAME: 't',
@@ -1727,15 +1733,15 @@ test('ks-start: plain words become a unit with its state, worktree and session p
 
   const r = start(f, mine, ['Add a dark mode toggle. It should remember the choice.'])
   assert.equal(r.status, 0, r.err + r.out)
-  const wt = join(f.base, 'mine-worktree', 'add-a-dark-mode-toggle')
+  const wt = join(f.base, 'mine-worktree', 'min-1')
   assert.equal(r.worktree, wt)
-  assert.equal(r.prompt, "/ks:project-manager Let's work on ./workflow/ada-lovelace/units/add-a-dark-mode-toggle/ project")
-  assert.equal(git(wt, 'branch', '--show-current'), 'add-a-dark-mode-toggle')
+  assert.equal(r.prompt, "/ks:project-manager Let's work on ./workflow/ada-lovelace/units/min-1/ project")
+  assert.equal(git(wt, 'branch', '--show-current'), 'min-1')
 
   // The state, in the main checkout and in the worktree, both pointing at the worktree.
   for (const dir of [mine, wt]) {
-    const state = yaml.parse(readFileSync(join(dir, 'workflow', 'ada-lovelace', 'units', 'add-a-dark-mode-toggle', 'state.yaml'), 'utf8'))
-    assert.equal(state.unit.identifier, 'add-a-dark-mode-toggle')
+    const state = yaml.parse(readFileSync(join(dir, 'workflow', 'ada-lovelace', 'units', 'min-1', 'state.yaml'), 'utf8'))
+    assert.equal(state.unit.identifier, 'MIN-1')
     assert.equal(state.unit.name, 'Add a dark mode toggle')
     assert.equal(state.unit.description, 'Add a dark mode toggle. It should remember the choice.')
     assert.deepEqual(state.unit.source, { kind: 'prompt', ref: null, url: null })
@@ -1749,16 +1755,16 @@ test('ks-start: plain words become a unit with its state, worktree and session p
   assert.equal(existsSync(join(mine, '.gitignore')), false)
 
   // The rest of the plugin sees the unit: its name, its time log.
-  assert.equal(f.run('session-title.sh', ['--print'], { cwd: wt }).out, 'add-a-dark-mode-toggle')
+  assert.equal(f.run('session-title.sh', ['--print'], { cwd: wt }).out, 'MIN-1')
   const time = join(f.base, 'time')
   f.run('time-log.sh', [], { cwd: wt, env: { KS_TIME_DIR: time }, input: JSON.stringify({ session_id: 's1', hook_event_name: 'SessionStart', cwd: wt }) })
-  assert.ok(existsSync(join(time, Object.keys(readRegistry(f.file).projects)[0], 'add-a-dark-mode-toggle.jsonl')))
+  assert.ok(existsSync(join(time, Object.keys(readRegistry(f.file).projects)[0], 'MIN-1.jsonl')))
 
   // Started again: the same unit and worktree. Not a reset. The session works in
   // the worktree, so the worktree's state.yaml is the live one: what the session
   // recorded there (a phase, a comment of its own) stays, byte for byte, and
   // the main checkout's stale copy is brought up to it.
-  const rel = join('workflow', 'ada-lovelace', 'units', 'add-a-dark-mode-toggle', 'state.yaml')
+  const rel = join('workflow', 'ada-lovelace', 'units', 'min-1', 'state.yaml')
   const statePath = join(mine, rel)
   const stale = readFileSync(statePath, 'utf8')
   const live = `${readFileSync(join(wt, rel), 'utf8').trimEnd()}
@@ -1772,28 +1778,28 @@ test('ks-start: plain words become a unit with its state, worktree and session p
   assert.equal(yaml.parse(stale).phases.length, 1)
   const again = start(f, mine, ['Add a dark mode toggle. It should remember the choice.'])
   assert.equal(again.status, 0, again.err + again.out)
-  assert.match(again.out, /Resuming add-a-dark-mode-toggle/)
+  assert.match(again.out, /Resuming MIN-1/)
   assert.equal(again.worktree, wt)
   assert.equal(readFileSync(join(wt, rel), 'utf8'), live, "the worktree's state is untouched")
   assert.equal(readFileSync(statePath, 'utf8'), live, 'and the main checkout has it now')
   // By id too, and from inside the worktree.
-  const byId = start(f, wt, ['anything', '--id', 'add-a-dark-mode-toggle'])
+  const byId = start(f, wt, ['anything', '--id', 'MIN-1'])
   assert.equal(byId.status, 0, byId.err + byId.out)
   assert.equal(readFileSync(join(wt, rel), 'utf8'), live)
   // With the worktree gone, the main checkout's copy is the one carried on.
   assert.deepEqual(yaml.parse(readFileSync(statePath, 'utf8')).phases.map((p: { number: number }) => p.number), [0, 1])
 
-  // Other words with the same title: another unit, never the first one's.
+  // Other words: the next number. Another unit, never the first one's. (The prefix is the repository's folder name, mine: MIN.)
   const other = start(f, mine, ['unrelated work'], {})
-  assert.equal(other.worktree, join(f.base, 'mine-worktree', 'unrelated-work'))
+  assert.equal(other.worktree, join(f.base, 'mine-worktree', 'min-2'))
   const clash = start(f, mine, ['Something else entirely'], {})
   assert.equal(clash.status, 0)
   const named = start(f, mine, ['Something else entirely', '--name', 'Unrelated work'])
-  assert.equal(named.worktree, join(f.base, 'mine-worktree', 'unrelated-work-2'), named.out + named.err)
+  assert.equal(named.worktree, join(f.base, 'mine-worktree', 'min-4'), named.out + named.err)
 
   // A unit's worktree whose state cannot be matched is refused with the reason, not a bare exit.
   const lost = start(f, mine, ['A unit whose state points elsewhere'])
-  const lostState = join(lost.worktree!, 'workflow', 'ada-lovelace', 'units', 'a-unit-whose-state-points-elsewhere', 'state.yaml')
+  const lostState = join(lost.worktree!, 'workflow', 'ada-lovelace', 'units', 'min-5', 'state.yaml')
   writeFileSync(lostState, readFileSync(lostState, 'utf8').replace(/^worktree_dir:.*$/m, 'worktree_dir: "~/somewhere/else"'))
   const refused = f.run('remove_worktree', [lost.worktree!], { cwd: mine })
   assert.equal(refused.status, 1)
@@ -1802,27 +1808,27 @@ test('ks-start: plain words become a unit with its state, worktree and session p
 
   // And the worktree goes away the usual way, its workflow copied back. The
   // branch stays (no -D): in a repository with no remote the work is only there.
-  writeFileSync(join(wt, 'workflow', 'ada-lovelace', 'units', 'add-a-dark-mode-toggle', 'notes.md'), 'kept\n')
+  writeFileSync(join(wt, 'workflow', 'ada-lovelace', 'units', 'min-1', 'notes.md'), 'kept\n')
   writeFileSync(join(wt, 'toggle.txt'), 'the work\n')
   git(wt, 'add', 'toggle.txt')
   git(wt, 'commit', '-q', '-m', 'work on the unit')
   const removed = f.run('remove_worktree', [wt], { cwd: mine })
   assert.equal(removed.status, 0, removed.err + removed.out)
   assert.equal(existsSync(wt), false)
-  assert.ok(existsSync(join(mine, 'workflow', 'ada-lovelace', 'units', 'add-a-dark-mode-toggle', 'notes.md')))
+  assert.ok(existsSync(join(mine, 'workflow', 'ada-lovelace', 'units', 'min-1', 'notes.md')))
 
   // Come back to it later: the worktree is made again on the unit's own branch,
   // with the commit, and the state the main checkout kept.
   const back = start(f, mine, ['Add a dark mode toggle. It should remember the choice.'])
   assert.equal(back.status, 0, back.err + back.out)
-  assert.match(back.out, /Resuming add-a-dark-mode-toggle/)
+  assert.match(back.out, /Resuming MIN-1/)
   assert.equal(back.worktree, wt)
-  assert.equal(git(wt, 'branch', '--show-current'), 'add-a-dark-mode-toggle')
+  assert.equal(git(wt, 'branch', '--show-current'), 'min-1')
   assert.equal(readFileSync(join(wt, 'toggle.txt'), 'utf8'), 'the work\n')
   assert.deepEqual(yaml.parse(readFileSync(join(wt, rel), 'utf8')).phases.map((p: { number: number }) => p.number), [0, 1])
   assert.equal(yaml.parse(readFileSync(join(wt, rel), 'utf8')).worktree_dir, wt)
   // A branch that a worktree still holds is not taken twice.
-  const twice = f.run('create-worktree', ['another-folder', '-b', 'add-a-dark-mode-toggle'], { cwd: mine })
+  const twice = f.run('create-worktree', ['another-folder', '-b', 'min-1'], { cwd: mine })
   assert.equal(twice.status, 1)
   assert.match(twice.err, /checked out in another worktree/)
 })
@@ -1846,9 +1852,9 @@ test('ks-start: a backlog entry, by its title or by --backlog', () => {
 
   const r = start(f, mine, ['--backlog', '#2'])
   assert.equal(r.status, 0, r.err + r.out)
-  assert.equal(r.worktree, join(f.base, 'mine-worktree', 'fix-the-login-page'))
+  assert.equal(r.worktree, join(f.base, 'mine-worktree', 'min-1'))
   const user = readdirSync(join(mine, 'workflow'))[0]
-  const state = yaml.parse(readFileSync(join(mine, 'workflow', user, 'units', 'fix-the-login-page', 'state.yaml'), 'utf8'))
+  const state = yaml.parse(readFileSync(join(mine, 'workflow', user, 'units', 'min-1', 'state.yaml'), 'utf8'))
   assert.equal(state.unit.name, 'Fix the login page')
   assert.equal(state.unit.description, '**Fix the login page.** It breaks on Safari.')
   assert.deepEqual(state.unit.source, { kind: 'backlog', ref: 'docs/backlog.md: Fix the login page', url: null })
@@ -1857,7 +1863,7 @@ test('ks-start: a backlog entry, by its title or by --backlog', () => {
   const byTitle = start(f, mine, ['board tabs share one set of listeners'])
   assert.equal(byTitle.status, 0, byTitle.err)
   const other = yaml.parse(
-    readFileSync(join(mine, 'workflow', user, 'units', 'board-tabs-share-one-set-of-listeners', 'state.yaml'), 'utf8'),
+    readFileSync(join(mine, 'workflow', user, 'units', 'min-2', 'state.yaml'), 'utf8'),
   )
   assert.equal(other.unit.source.kind, 'backlog')
 
@@ -1887,7 +1893,7 @@ test('ks-start: an item of a source the profile describes goes to that source\'s
   // The same words in a project whose profile has no such source are just words.
   const plain = start(f, mine, ['KAR-12'])
   assert.equal(plain.status, 0, plain.err + plain.out)
-  assert.equal(plain.worktree, join(f.base, 'mine-worktree', 'kar-12'))
+  assert.equal(plain.worktree, join(f.base, 'mine-worktree', 'min-1'))
 
   // Not a project: nothing is made.
   const outside = start(f, unlisted, ['anything at all'])
@@ -1977,11 +1983,36 @@ test('ks-project set: a switch, no question, the new switches printed', () => {
   assert.equal(set('nope-123', 'board', 'off').status, 2)
 })
 
-/** A ks-flow plugin folder whose bin/ks-flow answers `projects find` with `answer` (and exit code `code`), seen through KS_ROOT_KS_FLOW. */
-function stubFlow(f: ReturnType<typeof fixture>, answer: string, code = 0) {
+/**
+ * A ks-flow plugin folder whose bin/ks-flow answers `projects find` with `answer` (and exit code `code`,
+ * which every other call shares), seen through KS_ROOT_KS_FLOW. The unit-id calls answer too:
+ * `list` with `opts.list` (default: no rows), `set-prefix` with `opts.setPrefix` (an exit code and the
+ * stderr line), `next-unit` with the number `opts.number` (else the call counts up from `--at-least`,
+ * and a second number is never handed out twice).
+ */
+function stubFlow(
+  f: ReturnType<typeof fixture>,
+  answer: string,
+  code = 0,
+  opts: { list?: string; setPrefix?: { code: number; err: string }; number?: number } = {},
+) {
   const root = join(f.base, 'ks-flow-stub')
   mkdirSync(join(root, 'bin'), { recursive: true })
-  writeFileSync(join(root, 'bin', 'ks-flow'), `#!/bin/bash\necho "$*" >> "${root}/calls"\n[ ${code} = 0 ] || { echo "can't read the store (offline)" >&2; exit ${code}; }\necho '${answer}'\n`, { mode: 0o755 })
+  const sp = opts.setPrefix ?? { code: 0, err: '' }
+  writeFileSync(
+    join(root, 'bin', 'ks-flow'),
+    `#!/bin/bash
+echo "$*" >> "${root}/calls"
+[ ${code} = 0 ] || { echo "can't read the store (offline)" >&2; exit ${code}; }
+case "$2" in
+  list) echo '${opts.list ?? '[]'}' ;;
+  set-prefix) [ ${sp.code} = 0 ] || { echo "${sp.err}" >&2; exit ${sp.code}; }; echo '{}' ;;
+  next-unit) at=1; [ "$4" = "--at-least" ] && at="$5"; n=${opts.number ?? 0}; [ "$n" -ge "$at" ] || n="$at"; echo "{\\"number\\": $n}" ;;
+  *) echo '${answer}' ;;
+esac
+`,
+    { mode: 0o755 },
+  )
   return { env: { KS_ROOT_KS_FLOW: root }, calls: () => (existsSync(join(root, 'calls')) ? readFileSync(join(root, 'calls'), 'utf8').trim().split('\n') : []) }
 }
 
@@ -1995,7 +2026,8 @@ test('ks-project add: with ks-flow set up it joins the project the store already
   const entry = readRegistry(f.file).projects['mine-abc123']
   assert.equal(entry.name, 'The Mine')
   assert.deepEqual(entry.remotes, ['github.com/acme/mine'])
-  assert.deepEqual(flow.calls(), ['projects find --json --remote github.com/acme/mine'])
+  // The store is asked for the repository, then for the other projects' prefixes, and gets this one's.
+  assert.deepEqual(flow.calls(), ['projects find --json --remote github.com/acme/mine', 'projects list --json', 'projects set-prefix mine-abc123 MIN --json'])
   // The two old notes are gone.
   assert.doesNotMatch(r.out, /do not read this list yet|On your other Macs/)
 })
@@ -2022,13 +2054,13 @@ test('ks-project add: no row in the store, no ks-flow, or an unreachable store: 
   const c = local.repo('c')
   const flow2 = stubFlow(local, '{"uid":"x-abc123"}')
   assert.equal(local.run('ks-project', ['add', '--yes'], { cwd: c, env: flow2.env }).status, 0)
-  assert.deepEqual(flow2.calls(), [])
+  assert.deepEqual(flow2.calls().filter((c) => c.startsWith('projects find')), [])
   // --id given: not asked either.
   const given = fixture()
   const d = given.repo('d', 'git@github.com:acme/d.git')
   const flow3 = stubFlow(given, '{"uid":"x-abc123"}')
   assert.equal(given.run('ks-project', ['add', '--yes', '--id', 'mine-zzz999'], { cwd: d, env: flow3.env }).status, 0)
-  assert.deepEqual(flow3.calls(), [])
+  assert.deepEqual(flow3.calls().filter((c) => c.startsWith('projects find')), [])
   assert.ok(readRegistry(given.file).projects['mine-zzz999'])
 })
 
@@ -2115,4 +2147,313 @@ test('ks-time --write: the figures go into state.yaml from the project\'s log, o
   writeFileSync(join(time, id, 'ABC-1.jsonl'), turn(T, 30))
   assert.equal(f.run('ks-time', ['--write'], { cwd: mine, env }).status, 0)
   assert.notEqual(state(), before)
+})
+
+// ── 12. unit ids <PREFIX>-<n>: ks-project add / prefix, and ks-start ────────
+
+/** The unit prefix of the one project in the registry (undefined when it has none). */
+const prefixOf = (f: ReturnType<typeof fixture>, id?: string) => {
+  const projects = Object.values(readRegistry(f.file).projects)
+  return (id ? projects.find((p) => p.id === id) : projects[0])?.unitPrefix
+}
+
+/** Another project on this Mac that already holds `prefix`. */
+function holding(f: ReturnType<typeof fixture>, prefix: string, name = 'other') {
+  const dir = f.repo(name)
+  const entry = f.add(dir)
+  const reg = readRegistry(f.file)
+  reg.projects[entry.id].unitPrefix = prefix
+  writeRegistry(reg, f.file)
+  return entry.id
+}
+
+test('ks-project add: the rule\'s prefix is kept when nothing clashes, and the store gets it', () => {
+  const f = fixture()
+  const repo = f.repo('agent-works', 'git@github.com:acme/agent-works.git')
+  const flow = stubFlow(f, '{}')
+  const r = f.run('ks-project', ['add', '--yes'], { cwd: repo, env: flow.env })
+  assert.equal(r.status, 0, r.err + r.out)
+  assert.equal(prefixOf(f), 'AGW')
+  assert.match(r.out, /prefix {3}AGW {2}\(unit ids AGW-1, AGW-2, …\)/)
+  const id = Object.keys(readRegistry(f.file).projects)[0]
+  assert.deepEqual(flow.calls(), ['projects find --json --remote github.com/acme/agent-works', 'projects list --json', `projects set-prefix ${id} AGW --json`])
+  // No ks-flow on this Mac: the same prefix, kept locally, nothing said about the store.
+  const g = fixture()
+  const plain = g.run('ks-project', ['add', '--yes'], { cwd: g.repo('MyApp'), env: {} })
+  assert.equal(plain.status, 0, plain.err + plain.out)
+  assert.equal(prefixOf(g), 'MYA')
+  assert.match(plain.out, /could not be asked/, 'the stub that cannot answer says so')
+})
+
+test('ks-project add: on a clash with no terminal the project is added without one, and the line says how to set it', () => {
+  // Another project on this Mac holds AGW.
+  const a = fixture()
+  const other = holding(a, 'AGW')
+  const r = a.run('ks-project', ['add', '--yes'], { cwd: a.repo('agent-works'), env: stubFlow(a, '{}').env })
+  assert.equal(r.status, 0, r.err + r.out)
+  assert.equal(prefixOf(a, Object.keys(readRegistry(a.file).projects).find((i) => i !== other)), undefined)
+  assert.match(r.out, new RegExp(`No unit prefix yet: "AGW" is taken \\(project other \\(${other}\\) uses it\\)\\. Set one: ks-project prefix <up to 4 letters or digits>`))
+
+  // The board's store has another project with it.
+  const b = fixture()
+  const viaStore = b.run('ks-project', ['add', '--yes'], { cwd: b.repo('agent-works'), env: stubFlow(b, '{}', 0, { list: '[{"uid":"third-cccccc","name":"Third","unitPrefix":"AGW"}]' }).env })
+  assert.equal(viaStore.status, 0, viaStore.err + viaStore.out)
+  assert.equal(prefixOf(b), undefined)
+  assert.match(viaStore.out, /"AGW" is taken \(project Third \(third-cccccc\) uses it\)/)
+
+  // A ticket key of the project: KarmaSuite's KAR.
+  const c = fixture()
+  c.profile('ks-kar', { name: 'Kar', project: { remotes: ['github.com/acme/karmasuite'] }, ticketPrefixes: ['KAR'] })
+  const kar = c.run('ks-project', ['add', '--yes'], { cwd: c.repo('checkout', 'git@github.com:acme/karmasuite.git'), env: stubFlow(c, '{}').env })
+  assert.equal(kar.status, 0, kar.err + kar.out)
+  assert.equal(prefixOf(c), undefined)
+  assert.match(kar.out, /"KAR" is taken \(it is a ticket key of this project \(KAR-123\)\)/)
+
+  // ...and its workflow's ticket folders count without a profile.
+  const d = fixture()
+  const repo = d.repo('karmasuite')
+  workflow(repo, 'KAR-9')
+  const folders = d.run('ks-project', ['add', '--yes'], { cwd: repo })
+  assert.equal(folders.status, 0, folders.err + folders.out)
+  assert.equal(prefixOf(d), undefined)
+  assert.match(folders.out, /ticket key of this project/)
+})
+
+test('ks-project add --prefix: given, checked, and kept; a clash or a bad one stops before anything is added', () => {
+  const f = fixture()
+  const flow = stubFlow(f, '{}')
+  const repo = f.repo('agent-works')
+  const ok = f.run('ks-project', ['add', '--yes', '--prefix', 'ws'], { cwd: repo, env: flow.env })
+  assert.equal(ok.status, 0, ok.err + ok.out)
+  assert.equal(prefixOf(f), 'WS')
+  assert.ok(flow.calls().some((c) => / WS --json$/.test(c)))
+
+  const g = fixture()
+  holding(g, 'AGW')
+  const clash = g.run('ks-project', ['add', '--yes', '--prefix', 'agw'], { cwd: g.repo('agent-works') })
+  assert.equal(clash.status, 2)
+  assert.match(clash.err, /--prefix agw: .*uses it/)
+  assert.equal(Object.keys(readRegistry(g.file).projects).length, 1, 'nothing added')
+  const bad = g.run('ks-project', ['add', '--yes', '--prefix', 'toolong'], { cwd: g.repo('agent-works') })
+  assert.equal(bad.status, 2)
+  assert.match(bad.err, /not a unit prefix/)
+  // Already a project: --prefix is for `ks-project prefix`, and says so.
+  const again = f.run('ks-project', ['add', '--yes', '--prefix', 'ZZ'], { cwd: repo })
+  assert.equal(again.status, 2)
+  assert.match(again.err, /already a project .*ks-project prefix ZZ/)
+  assert.equal(prefixOf(f), 'WS')
+})
+
+test('ks-project add: joining a project the store has takes its prefix; the store refusing the new one stops the add; an offline store keeps it local', () => {
+  const f = fixture()
+  const repo = f.repo('mine', 'git@github.com:acme/mine.git')
+  const flow = stubFlow(f, '{"uid":"mine-abc123","name":"The Mine","unitPrefix":"MNE"}', 0, { list: '[{"uid":"mine-abc123","name":"The Mine","unitPrefix":"MNE"}]' })
+  const r = f.run('ks-project', ['add', '--yes'], { cwd: repo, env: flow.env })
+  assert.equal(r.status, 0, r.err + r.out)
+  assert.equal(prefixOf(f, 'mine-abc123'), 'MNE')
+  assert.equal(flow.calls().some((c) => c.startsWith('projects set-prefix')), false, 'the store has it: nothing to write')
+  // --id joins the same way (no `find`).
+  const g = fixture()
+  const byId = g.run('ks-project', ['add', '--yes', '--id', 'mine-abc123'], { cwd: g.repo('mine'), env: stubFlow(g, '{}', 0, { list: '[{"uid":"mine-abc123","name":"The Mine","unitPrefix":"MNE"}]' }).env })
+  assert.equal(byId.status, 0, byId.err + byId.out)
+  assert.equal(prefixOf(g, 'mine-abc123'), 'MNE')
+
+  const h = fixture()
+  const refused = h.run('ks-project', ['add', '--yes'], {
+    cwd: h.repo('agent-works'),
+    env: stubFlow(h, '{}', 0, { setPrefix: { code: 1, err: 'ks-flow: refused: the prefix AGW is already used by project third-cccccc' } }).env,
+  })
+  assert.equal(refused.status, 2)
+  assert.match(refused.err, /the board's store says: the prefix AGW is already used by project third-cccccc\. Nothing was added/)
+  assert.deepEqual(Object.keys(readRegistry(h.file).projects), [])
+
+  const i = fixture()
+  const offline = i.run('ks-project', ['add', '--yes'], { cwd: i.repo('agent-works'), env: stubFlow(i, '{}', 0, { setPrefix: { code: 2, err: "ks-flow: can't write the store (offline)" } }).env })
+  assert.equal(offline.status, 0, offline.err + offline.out)
+  assert.equal(prefixOf(i), 'AGW')
+  assert.match(offline.out, /Not in the board's store yet \(ks-flow: can't write the store \(offline\)\)/)
+})
+
+test('ks-project prefix: sets it in the list and the store; shows in show and list; refuses what clashes', () => {
+  const f = fixture()
+  const repo = f.repo('mine')
+  const id = f.add(repo).id
+  f.imported()
+  const flow = stubFlow(f, '{}')
+  const set = f.run('ks-project', ['prefix', 'agw'], { cwd: repo, env: flow.env })
+  assert.equal(set.status, 0, set.err + set.out)
+  assert.match(set.out, /unit ids are now AGW-1, AGW-2/)
+  assert.equal(prefixOf(f), 'AGW')
+  assert.deepEqual(flow.calls(), ['projects list --json', `projects set-prefix ${id} AGW --json`])
+  assert.match(f.run('ks-project', ['show'], { cwd: repo }).out, /prefix {3}AGW/)
+  assert.equal(JSON.parse(f.run('ks-project', ['list', '--json'], { cwd: repo }).out)[0].unitPrefix, 'AGW')
+  assert.match(f.run('ks-project', ['list'], { cwd: repo }).out, /prefix {3}AGW/)
+  // Changing it: units made already keep their ids.
+  assert.match(f.run('ks-project', ['prefix', 'NEW'], { cwd: repo, env: flow.env }).out, /unit ids are now NEW-1/)
+  assert.equal(prefixOf(f), 'NEW')
+
+  // By id, from elsewhere.
+  assert.equal(f.run('ks-project', ['prefix', 'BY', '--project', id], { cwd: f.base, env: flow.env }).status, 0)
+  assert.equal(prefixOf(f), 'BY')
+
+  // What it refuses, and changes nothing.
+  const bad = f.run('ks-project', ['prefix', 'toolong'], { cwd: repo, env: flow.env })
+  assert.equal(bad.status, 2)
+  assert.match(bad.err, /not a unit prefix/)
+  assert.equal(f.run('ks-project', ['prefix', 'A-B'], { cwd: repo }).status, 2)
+  assert.equal(f.run('ks-project', ['prefix', 'X', '--project', 'nope-123'], { cwd: repo }).status, 2)
+  assert.equal(f.run('ks-project', ['prefix', 'X'], { cwd: f.base }).status, 2, 'not in a project')
+  holding(f, 'OTH')
+  const mine = f.run('ks-project', ['prefix', 'oth'], { cwd: repo, env: flow.env })
+  assert.equal(mine.status, 2)
+  assert.match(mine.err, /already used by project .*other/)
+  const viaStore = f.run('ks-project', ['prefix', 'THI'], { cwd: repo, env: stubFlow(f, '{}', 0, { list: '[{"uid":"third-cccccc","name":"Third","unitPrefix":"THI"}]' }).env })
+  assert.equal(viaStore.status, 2)
+  assert.match(viaStore.err, /THI is taken \(project Third \(third-cccccc\) uses it\)/)
+  const refused = f.run('ks-project', ['prefix', 'RAC'], { cwd: repo, env: stubFlow(f, '{}', 0, { setPrefix: { code: 1, err: 'ks-flow: refused: the prefix RAC is already used by project fourth-dddddd' } }).env })
+  assert.equal(refused.status, 2)
+  assert.match(refused.err, /the board's store says/)
+  assert.equal(prefixOf(f, id), 'BY', 'a refusal changes nothing')
+  // Offline: kept in the list, said so.
+  const offline = f.run('ks-project', ['prefix', 'OFF'], { cwd: repo, env: stubFlow(f, '{}', 0, { setPrefix: { code: 2, err: 'ks-flow: the store has no row for project x yet' } }).env })
+  assert.equal(offline.status, 0, offline.err)
+  assert.equal(prefixOf(f, id), 'OFF')
+  assert.match(offline.out, /Not in the board's store yet/)
+})
+
+/** A project 'mine' (no remote, no profile) whose first unit goes through ks-start. */
+function unitProject(more: { prefix?: string; board?: boolean } = {}) {
+  const f = fixture()
+  const mine = f.repo('mine')
+  git(mine, 'config', 'user.name', 'Ada Lovelace')
+  const entry = f.add(mine)
+  f.imported()
+  const reg = readRegistry(f.file)
+  if (more.prefix) reg.projects[entry.id].unitPrefix = more.prefix
+  if (more.board === false) reg.projects[entry.id].board = false
+  writeRegistry(reg, f.file)
+  return { f, mine, id: entry.id }
+}
+
+test('ks-start: a project with no prefix gets the rule\'s, keeps it (list and store) and numbers from the store', () => {
+  const { f, mine, id } = unitProject()
+  const flow = stubFlow(f, '{}', 0, { number: 41 })
+  const r = start(f, mine, ['Add a dark mode toggle'], flow.env)
+  assert.equal(r.status, 0, r.err + r.out)
+  assert.equal(r.worktree, join(f.base, 'mine-worktree', 'min-41'))
+  assert.equal(git(r.worktree!, 'branch', '--show-current'), 'min-41')
+  assert.equal(prefixOf(f), 'MIN')
+  assert.deepEqual(flow.calls(), ['projects list --json', `projects set-prefix ${id} MIN --json`, `projects next-unit ${id} --at-least 1 --json`])
+  assert.match(r.out, /unit ids are MIN-1, MIN-2/)
+  const state = yaml.parse(readFileSync(join(mine, 'workflow', 'ada-lovelace', 'units', 'min-41', 'state.yaml'), 'utf8'))
+  assert.equal(state.unit.identifier, 'MIN-41')
+  assert.equal(state.unit.name, 'Add a dark mode toggle', 'the title stays the title')
+
+  // The prefix is known now: the store is asked for the number only. At least one past
+  // the highest number in a unit folder or a local branch, any case.
+  git(mine, 'branch', 'min-60')
+  const second = start(f, mine, ['Fix the login page'], stubFlow(f, '{}', 0, { number: 3 }).env)
+  assert.equal(second.status, 0, second.err + second.out)
+  assert.equal(second.worktree, join(f.base, 'mine-worktree', 'min-61'), 'the store said 3 but this Mac has seen 60: at-least lifts it')
+  const calls = stubFlow(f, '{}').calls()
+  assert.ok(calls.includes(`projects next-unit ${id} --at-least 61 --json`), calls.join('\n'))
+})
+
+test('ks-start: without the store the number is the highest in this project\'s folders and branches plus one', () => {
+  const { f, mine } = unitProject({ prefix: 'AGW' })
+  // The default stub cannot answer: ks-flow is not set up.
+  const first = start(f, mine, ['First thing'])
+  assert.equal(first.status, 0, first.err + first.out)
+  assert.equal(first.worktree, join(f.base, 'mine-worktree', 'agw-1'))
+  assert.match(first.out, /store could not give a number \(ks-flow: not set up here\): using AGW-1/)
+  assert.equal(start(f, mine, ['Second thing']).worktree, join(f.base, 'mine-worktree', 'agw-2'))
+  // A unit folder seen only in a worktree, a branch with no folder, and numbers of other prefixes or slugs.
+  const wt = start(f, mine, ['Third thing']).worktree!
+  mkdirSync(join(wt, 'workflow', 'ada-lovelace', 'units', 'agw-20'), { recursive: true })
+  git(mine, 'branch', 'agw-30')
+  mkdirSync(join(mine, 'workflow', 'ada-lovelace', 'units', 'AGW-99-not-a-number'), { recursive: true })
+  mkdirSync(join(mine, 'workflow', 'ada-lovelace', 'units', 'fix-the-login-page'), { recursive: true })
+  git(mine, 'branch', 'KAR-500')
+  const next = start(f, mine, ['Fourth thing'])
+  assert.equal(next.worktree, join(f.base, 'mine-worktree', 'agw-31'))
+})
+
+test('ks-start: the board switch off asks no store for a number; --id overrides; a unit started again keeps its id; slug units stay', () => {
+  const { f, mine, id } = unitProject({ prefix: 'AGW', board: false })
+  // A unit from before prefixes.
+  const old = join(mine, 'workflow', 'ada-lovelace', 'units', 'fix-the-login-page')
+  mkdirSync(old, { recursive: true })
+  writeFileSync(join(old, 'state.yaml'), readFileSync(join(SCRIPTS_DIR, 'unit-state.schema.json'), 'utf8').slice(0, 0) + 'unit:\n  identifier: "fix-the-login-page"\n  name: "Fix the login page"\n  source:\n    kind: prompt\nphases: []\n')
+  const flow = stubFlow(f, '{}', 0, { number: 77 })
+  const r = start(f, mine, ['Something new'], flow.env)
+  assert.equal(r.status, 0, r.err + r.out)
+  assert.equal(r.worktree, join(f.base, 'mine-worktree', 'agw-1'))
+  assert.deepEqual(flow.calls(), [], 'no store call at all: the prefix is known and the board is off')
+  // The same words again: the unit it made.
+  const again = start(f, mine, ['Something new'], flow.env)
+  assert.match(again.out, /Resuming AGW-1/)
+  // The slug unit, by its own words and by --id: untouched, still itself.
+  const slug = start(f, mine, ['Fix the login page'], flow.env)
+  assert.match(slug.out, /Resuming fix-the-login-page/)
+  const byId = start(f, mine, ['x', '--id', 'agw-1'], flow.env)
+  assert.match(byId.out, /Resuming AGW-1/, '--id finds a unit by its identifier in any case')
+  const custom = start(f, mine, ['Anything', '--id', 'Release 2.0'], flow.env)
+  assert.equal(custom.worktree, join(f.base, 'mine-worktree', 'release-2-0'))
+  assert.equal(git(custom.worktree!, 'branch', '--show-current'), 'release-2-0')
+  const customState = yaml.parse(readFileSync(join(mine, 'workflow', 'ada-lovelace', 'units', 'release-2-0', 'state.yaml'), 'utf8'))
+  assert.equal(customState.unit.identifier, 'RELEASE-2-0', '--id in any case: identifier upper case, folder and branch lower case')
+  // A first unit, as a ticket's: identifier AGW-1, folder, worktree and branch agw-1.
+  const first = yaml.parse(readFileSync(join(mine, 'workflow', 'ada-lovelace', 'units', 'agw-1', 'state.yaml'), 'utf8'))
+  assert.equal(first.unit.identifier, 'AGW-1')
+  assert.deepEqual(readdirSync(join(mine, 'workflow', 'ada-lovelace', 'units')).sort(), ['agw-1', 'fix-the-login-page', 'release-2-0'])
+  assert.equal(flow.calls().filter((c) => c.startsWith('projects next-unit')).length, 0)
+  assert.ok(id)
+})
+
+test('ks-start: a prefix that clashes stops with the exact words, makes nothing, and writes nothing', () => {
+  const { f, mine } = unitProject()
+  const other = holding(f, 'MIN')
+  const r = start(f, mine, ['Add a dark mode toggle'])
+  assert.equal(r.status, 1)
+  assert.equal(
+    r.err,
+    `This project has no unit prefix yet, and "MIN" is taken (project other (${other}) uses it). Run once in a terminal: ks-project prefix <up to 4 letters or digits>`,
+  )
+  assert.equal(existsSync(join(mine, 'workflow')), false)
+  assert.equal(existsSync(join(f.base, 'mine-worktree')), false)
+  assert.equal(prefixOf(f, Object.keys(readRegistry(f.file).projects).find((i) => i !== other)), undefined)
+  // The store's rows count as well.
+  const g = unitProject()
+  const viaStore = start(g.f, g.mine, ['Add a dark mode toggle'], stubFlow(g.f, '{}', 0, { list: '[{"uid":"third-cccccc","name":"Third","unitPrefix":"MIN"}]' }).env)
+  assert.equal(viaStore.status, 1)
+  assert.match(viaStore.err, /"MIN" is taken \(project Third \(third-cccccc\) uses it\)\. Run once in a terminal/)
+  // A prefix the person sets then lets it through.
+  assert.equal(g.f.run('ks-project', ['prefix', 'MNE'], { cwd: g.mine }).status, 0)
+  assert.equal(start(g.f, g.mine, ['Add a dark mode toggle']).worktree, join(g.f.base, 'mine-worktree', 'mne-1'))
+})
+
+test('ks-start: a project whose store row already has a prefix (another Mac set it) takes it', () => {
+  const { f, mine, id } = unitProject()
+  const flow = stubFlow(f, '{}', 0, { list: `[{"uid":"${id}","name":"mine","unitPrefix":"ZED"}]` })
+  const r = start(f, mine, ['Add a dark mode toggle'], flow.env)
+  assert.equal(r.status, 0, r.err + r.out)
+  assert.equal(r.worktree, join(f.base, 'mine-worktree', 'zed-1'))
+  assert.equal(prefixOf(f), 'ZED')
+  assert.equal(flow.calls().some((c) => c.startsWith('projects set-prefix')), false)
+})
+
+test('ks-start: a profile\'s ticketPrefixes keep the prefix off a ticket key', () => {
+  const f = fixture()
+  f.profile('ks-kar', { name: 'Kar', project: { remotes: ['github.com/acme/karmasuite'] }, ticketPrefixes: ['KAR'] })
+  const repo = f.repo('checkout', 'git@github.com:acme/karmasuite.git')
+  f.add(repo)
+  f.imported()
+  const r = start(f, repo, ['Add a dark mode toggle'])
+  assert.equal(r.status, 1)
+  assert.match(r.err, /"KAR" is taken \(it is a ticket key of this project \(KAR-123\)\)\. Run once in a terminal: ks-project prefix/)
+})
+
+test('KarmaSuite\'s profile names its ticket key', () => {
+  const profile = JSON.parse(readFileSync(resolve(SCRIPTS_DIR, '..', '..', 'ks-karmasuite', 'profile.json'), 'utf8'))
+  assert.deepEqual(profile.ticketPrefixes, ['KAR'])
 })

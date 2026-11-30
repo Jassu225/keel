@@ -4,7 +4,7 @@
 import { join } from 'node:path';
 import { resolveDataDir } from './datadir.mjs';
 import { loadDataEnv } from './envfile.js';
-import { tryBoardPort, tryPocketbasePort } from './trymode.js';
+import { tryBoardPort, tryMode, tryPocketbasePort } from './trymode.js';
 
 function opt(key: string): string | undefined {
   const v = process.env[`CLAUDE_PLUGIN_OPTION_${key}`];
@@ -56,6 +56,9 @@ function resolveDbProvider(
   mode: 'emulator' | 'cloud',
   gcpProjectId: string | undefined,
 ): string {
+  // Try mode (KS_TRY=1) is PocketBase only, whatever db_provider / DB_PROVIDER / the .env say:
+  // a Firestore database is shared with the live setup (the board's serverdb.ts does the same).
+  if (tryMode()) return 'pocketbase';
   const explicit = opt('db_provider') ?? process.env.DB_PROVIDER;
   if (explicit) return explicit;
   if (mode === 'cloud' && gcpProjectId) return 'firestore';

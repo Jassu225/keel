@@ -72,14 +72,25 @@ if [ "$TRY" = 1 ]; then
   # The plugin options are ignored here: Claude may fill them with the normal ports.
   BOARD_PORT="${KS_TRY_BOARD_PORT:-4318}"
   PB_PORT="${KS_TRY_PB_PORT:-8091}"
-  # Only this setup's PocketBase (the normal one runs the same command on 8090).
-  PB_MATCH="pocketbase serve --http=127.0.0.1:$PB_PORT"
+  # Never the normal ports (stop and close kill what listens on them) and never each other.
+  for _p in "board:$BOARD_PORT" "PocketBase:$PB_PORT"; do
+    case "${_p#*:}" in
+      "" | *[!0-9]*) echo "ks-flow: the try ${_p%%:*} port '${_p#*:}' is not a number: refusing." >&2; exit 1 ;;
+      4317 | 8090) echo "ks-flow: the try ${_p%%:*} port ${_p#*:} is the normal ks-flow's port: refusing (try defaults: board 4318, PocketBase 8091)." >&2; exit 1 ;;
+    esac
+    { [ "${_p#*:}" -ge 1 ] && [ "${_p#*:}" -le 65535 ]; } || { echo "ks-flow: the try ${_p%%:*} port ${_p#*:} is not a port number: refusing." >&2; exit 1; }
+  done
+  [ "$BOARD_PORT" != "$PB_PORT" ] || { echo "ks-flow: the try board and PocketBase ports are both $BOARD_PORT: refusing." >&2; exit 1; }
 else
   LABEL="com.ksflow.ingester"
   BOARD_PORT="${CLAUDE_PLUGIN_OPTION_board_port:-4317}"
   PB_PORT="${CLAUDE_PLUGIN_OPTION_pocketbase_port:-8090}"
-  PB_MATCH="pocketbase serve"
 fi
+# Only this setup's PocketBase: its port AND its own data folder (the daemon starts
+# `pocketbase serve --http=127.0.0.1:<port> --dir=<data>/pocketbase/pb_data`). The
+# live one never matches the try one (other port, other folder), nor the other way.
+# An ERE for pgrep/pkill -f: the dots of a path match any character, which is harmless.
+PB_MATCH="pocketbase serve --http=127.0.0.1:$PB_PORT --dir=${DATA_DIR%/}/pocketbase/"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 
 cmd="${1:-status}"
@@ -184,7 +195,7 @@ case "$cmd" in
 
   close)
     # Stop only the board UI server (whatever is listening on BOARD_PORT).
-    PIDS="$(lsof -ti tcp:"$BOARD_PORT" 2>/dev/null || true)"
+    PIDS="$(lsof -ti tcp:"$BOARD_PORT" -sTCP:LISTEN 2>/dev/null || true)"
     if [ -n "$PIDS" ]; then
       echo "$PIDS" | xargs kill 2>/dev/null && echo "board stopped (port $BOARD_PORT)" \
         || echo "could not stop board on port $BOARD_PORT" >&2
@@ -226,7 +237,7 @@ case "$cmd" in
     fi
 
     echo "board UI (port $BOARD_PORT):"
-    if lsof -ti tcp:"$BOARD_PORT" >/dev/null 2>&1; then
+    if lsof -ti tcp:"$BOARD_PORT" -sTCP:LISTEN >/dev/null 2>&1; then
       echo "  running → http://localhost:$BOARD_PORT"
     else
       echo "  not running"
@@ -314,7 +325,9 @@ case "$cmd" in
     # device-run / commands: the message board (src/lib/device-commands.ts):
     # ask a device's daemon to run one command from a fixed list, and list
     # the commands posted. projects find: the store's project sharing a remote
-    # (ks-project add joins its id).
+    # (ks-project add joins its id); projects list | set-prefix | next-unit:
+    # the unit ids <PREFIX>-<n> (ks-project prefix, ks-start; exit 2 = the
+    # store can't answer, 1 = refused).
     exec node "$DAEMON_DIR/dist/device-cli.js" "$@"
     ;;
 
@@ -400,7 +413,7 @@ case "$cmd" in
   stop)
     # Stop everything: board UI, daemon (launchd), and PocketBase if it runs
     # (only when it is the store; nothing to stop with Firestore).
-    PIDS="$(lsof -ti tcp:"$BOARD_PORT" 2>/dev/null || true)"
+    PIDS="$(lsof -ti tcp:"$BOARD_PORT" -sTCP:LISTEN 2>/dev/null || true)"
     if [ -n "$PIDS" ]; then
       echo "$PIDS" | xargs kill 2>/dev/null && echo "board stopped" || echo "could not stop board" >&2
     else

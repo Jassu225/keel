@@ -3,6 +3,9 @@
 // and keeps the retired meta/project row off every project id (M9). A fake
 // client stands in for PocketBase; no server, no real store.
 import { test } from 'node:test';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import assert from 'node:assert/strict';
 import { LEGACY_PROJECT_KEY, createPocketbaseProvider } from './providers/pocketbase.js';
 import { WriteGate } from './write-gate.js';
@@ -140,4 +143,102 @@ test('M9: a legacy row left under a project id is filled by createProjectIfAbsen
   assert.deepEqual(await s.devices.getProjects(), [proj()]);
   assert.equal(await s.devices.createProjectIfAbsent(proj({ name: 'again' })), false, 'a project row is never replaced');
   assert.equal(pb.tables.projects.length, 1);
+});
+
+// ── review round 26 M5 / L1: meta/settings on PocketBase ───────────────────────
+
+/** The devices store over `pb`, its settings lock in a fresh folder; each write records whether the lock was held. */
+function settingsStore(gate: WriteGate, pb: ReturnType<typeof fakePb>) {
+  const devices = provider(gate, pb).devices;
+  const lock = join(mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'ks-flow-pbsettings-')), 'locks', 'meta-settings.lock');
+  (devices as unknown as { settingsLockFile: () => string }).settingsLockFile = () => lock;
+  const heldAt: string[] = [];
+  const meta = pb.collection('meta');
+  const slow = <A extends unknown[], R>(name: string, fn: (...a: A) => Promise<R>) =>
+    async (...a: A): Promise<R> => {
+      await new Promise((r) => setTimeout(r, 5)); // another writer can come between read and write
+      heldAt.push(`${name}:${existsSync(lock)}`);
+      return fn(...a);
+    };
+  const orig = pb.collection.bind(pb);
+  (pb as { collection: unknown }).collection = (name: string) =>
+    name === 'meta'
+      ? { ...meta, getFirstListItem: slow('get', meta.getFirstListItem), update: slow('update', meta.update), create: slow('create', meta.create) }
+      : orig(name);
+  return { devices, lock, heldAt };
+}
+
+test('M5: every meta/settings read-modify-write on PocketBase holds <dataDir>/locks/meta-settings.lock; two at once both land', async () => {
+  const pb = fakePb({ meta: [{ id: 'm', key: 'settings', data: { masterDeviceId: 'd1', schemaVersion: 2, version: '1.0.0' } }] });
+  const { devices, lock, heldAt } = settingsStore(new WriteGate(() => null, () => {}), pb);
+  assert.match((provider(new WriteGate(() => null, () => {}), fakePb()).devices as unknown as { settingsLockFile: () => string }).settingsLockFile(), /\/locks\/meta-settings\.lock$/);
+  await Promise.all([
+    devices.mergeSettings({ briefing: { enabled: true } } as never),
+    devices.raiseVersion!(() => ({ version: '2.0.0' })),
+    devices.mergeSettings({ projectMove: { state: 'claimed' } } as never),
+  ]);
+  assert.deepEqual(pb.tables.meta[0].data, { masterDeviceId: 'd1', schemaVersion: 2, version: '2.0.0', briefing: { enabled: true }, projectMove: { state: 'claimed' } });
+  assert.ok(heldAt.length >= 6 && heldAt.every((h) => h.endsWith(':true')), heldAt.join(' '));
+  assert.equal(existsSync(lock), false, 'released');
+});
+
+test('L1: while writes only wait for the first settings read, the meta/settings create goes through (locked); other writes are dropped; behind, it throws', async () => {
+  const pb = fakePb();
+  const waiting = new WriteGate(() => 'starting', () => {}, Date.now, () => true);
+  const { devices, heldAt } = settingsStore(waiting, pb);
+  await devices.mergeSettings({ masterDeviceId: 'x' });
+  assert.equal(pb.tables.meta, undefined, 'the merge was dropped');
+  assert.equal(await devices.createSettings({ masterDeviceId: 'd1', schemaVersion: 2 } as never), true);
+  assert.equal(await devices.createSettings({ masterDeviceId: 'd2', schemaVersion: 2 } as never), false, 'there already');
+  assert.equal((pb.tables.meta[0].data as { masterDeviceId: string }).masterDeviceId, 'd1');
+  assert.ok(heldAt.includes('create:true'));
+  const behind = settingsStore(new WriteGate(() => 'behind', () => {}, Date.now, () => false), fakePb());
+  await assert.rejects(behind.devices.createSettings({ masterDeviceId: 'd1' } as never), /not written \(behind\)/);
+});
+
+// ── review round 27: the lock is a lease on the holder's life, and every write checks it is still ours ───
+
+/** After the merge's read of meta, the lock is "taken over" (its file now names another holder). */
+function stealLockAfterRead(pb: ReturnType<typeof fakePb>, lock: string) {
+  const orig = pb.collection.bind(pb);
+  (pb as { collection: unknown }).collection = (name: string) => {
+    const c = orig(name);
+    return name !== 'meta' ? c : { ...c, getFirstListItem: async (f: string) => { const r = await c.getFirstListItem(f); writeFileSync(lock, JSON.stringify({ pid: 2 ** 22 + 12345, at: 'x', token: 'other' })); return r; } };
+  };
+}
+
+test('round 27: a lock taken over before the write: mergeSettings, raiseVersion and createSettings abort and write nothing', async () => {
+  for (const run of [
+    (d: ReturnType<typeof settingsStore>['devices']) => d.mergeSettings({ briefing: { enabled: true } } as never),
+    (d: ReturnType<typeof settingsStore>['devices']) => d.raiseVersion!(() => ({ version: '9.0.0' })),
+  ]) {
+    const pb = fakePb({ meta: [{ id: 'm', key: 'settings', data: { masterDeviceId: 'd1', version: '1.0.0', projectMove: { state: 'running' } } }] });
+    const { devices, lock } = settingsStore(new WriteGate(() => null, () => {}), pb);
+    stealLockAfterRead(pb, lock);
+    await assert.rejects(run(devices), /the lock was lost before the write/);
+    assert.deepEqual(pb.tables.meta[0].data, { masterDeviceId: 'd1', version: '1.0.0', projectMove: { state: 'running' } }, 'the stale read was not written over the claim');
+    assert.ok(!pb.calls.includes('update meta'));
+    assert.equal(JSON.parse(readFileSync(lock, 'utf8')).token, 'other', "the new holder's lock is left alone");
+  }
+  const pb = fakePb();
+  const { devices, lock } = settingsStore(new WriteGate(() => null, () => {}), pb);
+  mkdirSync(dirname(lock), { recursive: true });
+  writeFileSync(lock, JSON.stringify({ pid: 2 ** 22 + 12345, at: 'x' }));
+  assert.equal(await devices.createSettings({ masterDeviceId: 'd1', schemaVersion: 2 } as never), true, 'a dead holder\'s lock is taken, the create goes through');
+});
+
+test('round 27: a live holder older than the stale age keeps the lock; the daemon waits, then gives up, and writes nothing', async () => {
+  const pb = fakePb({ meta: [{ id: 'm', key: 'settings', data: { masterDeviceId: 'd1' } }] });
+  const { devices, lock } = settingsStore(new WriteGate(() => null, () => {}), pb);
+  mkdirSync(dirname(lock), { recursive: true });
+  writeFileSync(lock, JSON.stringify({ pid: process.ppid, at: 'x', token: 't' }));
+  const old = new Date(Date.now() - 60 * 60_000);
+  utimesSync(lock, old, old);
+  // (the real wait is 30 s: the test only checks the lock is respected, by racing it against a short timer)
+  const outcome = await Promise.race([devices.mergeSettings({ briefing: { enabled: true } } as never).then(() => 'wrote', () => 'gave up'), new Promise((r) => setTimeout(() => r('still waiting'), 300))]);
+  assert.equal(outcome, 'still waiting');
+  assert.deepEqual(pb.tables.meta[0].data, { masterDeviceId: 'd1' });
+  assert.equal(JSON.parse(readFileSync(lock, 'utf8')).token, 't');
+  unlinkSync(lock); // let the pending merge finish before the test ends
+  await new Promise((r) => setTimeout(r, 200));
 });

@@ -930,6 +930,37 @@ export function unitsInObjects(gcs: GcsConfig, projectId: string, objects: reado
   return [...ids].sort();
 }
 
+/**
+ * The one of `candidates` that names `unit` (review round 25 L13: a unit id is
+ * typed in any case, KAR-123 as kar-123): the same text, else the only one
+ * equal to it ignoring case; null when none is, or several are.
+ */
+export function matchUnitId(unit: string, candidates: Iterable<string>): string | null {
+  const list = [...candidates];
+  if (list.includes(unit)) return unit;
+  const low = unit.toLowerCase();
+  const same = [...new Set(list.filter((c) => c.toLowerCase() === low))];
+  return same.length === 1 ? same[0] : null;
+}
+
+/**
+ * The unit's folder name in the bucket, matched ignoring case: the name as
+ * typed, upper case or lower case when one of those holds objects (one small
+ * listing each), else the project's folder listed once and matched by
+ * matchUnitId. Null when the bucket has none.
+ */
+export async function bucketUnitId(
+  gcs: GcsConfig,
+  projectId: string,
+  unit: string,
+  list: (gcs: GcsConfig, prefix: string) => Promise<Array<Pick<RemoteObject, 'name'>>> = listObjects,
+): Promise<string | null> {
+  for (const id of [...new Set([safeId(unit), safeId(unit.toUpperCase()), safeId(unit.toLowerCase())])]) {
+    if ((await list(gcs, unitPrefix(gcs, projectId, id))).length > 0) return id;
+  }
+  return matchUnitId(safeId(unit), unitsInObjects(gcs, projectId, await list(gcs, projectRoot(gcs, projectId))));
+}
+
 /** Every unit identifier that has objects under the project's folder in the bucket. */
 export async function bucketUnits(gcs: GcsConfig, projectId: string): Promise<string[]> {
   return unitsInObjects(gcs, projectId, await listObjects(gcs, projectRoot(gcs, projectId)));
@@ -1138,6 +1169,8 @@ export interface RestoreOpts {
   /** The project the unit belongs to: its folder in the bucket, its time log folder. */
   projectId: string;
   target: UnitTarget;
+  /** The unit's folder in the bucket when its case differs from `target.identifier` (bucketUnitId); default: the identifier's. */
+  bucketId?: string | null;
   gcs: GcsConfig;
   zstdPath: string;
   /** Overwrite a local session file (or workflow file) that already exists (default: never). */
@@ -1196,7 +1229,7 @@ function setMtime(file: string, mtimeMs: number): void {
 export async function restoreUnit(opts: RestoreOpts): Promise<RestoreResult> {
   const { target, gcs, zstdPath, overwrite = false, dryRun = false, log } = opts;
   const sessions = opts.sessions ?? true;
-  const unitRoot = unitPrefix(gcs, opts.projectId, target.identifier);
+  const unitRoot = unitPrefix(gcs, opts.projectId, opts.bucketId || target.identifier);
   const prefix = `${unitRoot}transcript/`;
   const objects = sessions ? await listObjects(gcs, prefix) : [];
   const out: RestoreResult = {

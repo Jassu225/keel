@@ -6,16 +6,28 @@
 // or reaches a network.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, unlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { MemoryDocDb } from './db/docdb.js';
+import { withFileLock } from './db/file-lock.js';
 import type { SettingsDoc } from './db/types.js';
 import { PROJECT_COLOURS } from './projects.js';
 import { standing } from './versioning.js';
 import {
   BATCH,
   BATCH_BYTES,
+  BEAT_MS,
+  BEAT_STALE_MS,
+  SELF_FENCE_MS,
   SETTLE_MS,
+  UNBEATEN_STALE_MS,
   chunkOps,
+  FenceError,
+  claimFingerprint,
+  claimLost,
   claimPatch,
+  copyVersion,
   countV1,
   decideObject,
   docDbMoveStore,
@@ -26,11 +38,14 @@ import {
   pocketbaseMoveStore,
   sameContent,
   takeOverPatch,
+  takeOverVerdict,
+  objectKind,
   type BucketObject,
   type BucketOps,
-  type FsBatch,
+  type Fence,
   type FsLike,
   type FsSnap,
+  type FsTx,
   type MoveArgs,
   type MoveDeps,
   type MoveOp,
@@ -39,6 +54,8 @@ import {
   type PbLike,
   type PbRecord,
   type RegistryProject,
+  type Row,
+  renameCase,
 } from './project-move.js';
 
 const NOW = new Date('2026-11-30T10:00:00Z');
@@ -47,6 +64,10 @@ const HASH = 'a1b2c3d4e5f60718'; // the retired sha hash old reminders carry
 const KS: RegistryProject = { id: T, name: 'karmasuite', remotes: ['git@github.com:karmasuite/karmasuite.git'] };
 const GCS = { bucket: 'b', prefix: 'ks-flow' };
 const P = `ks-flow/${T}/`;
+/** A fence that always holds (the store tests that are not about fencing). */
+const NO_FENCE: Fence = () => {};
+/** The meta-settings lock file of the PocketBase tests (a throwaway folder). */
+const LOCK = join(mkdtempSync(join(tmpdir(), 'ks-move-lock-')), 'locks', 'meta-settings.lock');
 
 type Doc = Record<string, unknown>;
 
@@ -192,6 +213,8 @@ interface Rig {
   sleeps: number[];
   deps: MoveDeps;
   snapshot: () => string;
+  /** Fire the mover's beat timer once (it never fires on its own here) and let the beat land. */
+  beat: () => Promise<void>;
 }
 
 /**
@@ -210,7 +233,7 @@ function rig(
     hooks?: Partial<BucketHooks>;
     violations?: string[];
     /** Before each apply (a concurrent writer). */
-    beforeApply?: (ops: MoveOp[], db: MemoryDocDb) => void;
+    beforeApply?: (ops: MoveOp[], db: MemoryDocDb) => void | Promise<void>;
   } = {},
 ): Rig {
   const db = opts.db ?? new MemoryDocDb(seed());
@@ -230,19 +253,19 @@ function rig(
       mutate('settings');
       return inner.transactSettings(fn);
     },
-    async createProject(doc) {
+    async createProject(doc, fence) {
       mutate('project');
-      return inner.createProject(doc);
+      return inner.createProject(doc, fence);
     },
-    async apply(ops: MoveOp[]) {
+    async apply(ops: MoveOp[], fence: Fence) {
       mutate(`apply ${ops.length}`);
-      opts.beforeApply?.(ops, db);
+      await opts.beforeApply?.(ops, db);
       for (const o of ops) {
         if (o.op !== 'delete') continue;
         const [coll, id] = o.path.split('/');
         if (!db.docs.has(`${coll}/${T}~${id}`)) violations.push(`deleted ${o.path} before ${coll}/${T}~${id} existed`);
       }
-      return inner.apply(ops);
+      return inner.apply(ops, fence);
     },
   };
   const bucket: FakeBucket = new FakeBucket(
@@ -262,9 +285,18 @@ function rig(
   if (opts.gcs) bucket.gcs = opts.gcs;
   if (opts.objects) bucket.objects = opts.objects;
   else for (const [k, v] of Object.entries(seedObjects())) bucket.put(k, v);
+  let tick: (() => void) | null = null;
   const deps: MoveDeps = {
     isTerminal: true,
     selfId: 'mac-a',
+    runId: 'run-1',
+    every: (ms, fn) => {
+      assert.equal(ms, BEAT_MS);
+      tick = fn;
+      return () => {
+        tick = null;
+      };
+    },
     now: () => NOW,
     sleep: async (ms) => {
       sleeps.push(ms);
@@ -286,10 +318,16 @@ function rig(
       docs: [...db.docs.entries()].sort(([a], [b]) => a.localeCompare(b)),
       objects: [...bucket.objects.entries()].map(([k, o]) => [k, o.size, o.crc, o.updated]).sort(([a], [b]) => String(a).localeCompare(String(b))),
     });
-  return { db, bucket, said, calls, sleeps, deps, snapshot };
+  const beat = async () => {
+    tick?.();
+    await new Promise((r) => setImmediate(r));
+  };
+  return { db, bucket, said, calls, sleeps, deps, snapshot, beat };
 }
 
 const GO = { go: true };
+/** A snapshot without the claim's beat count (a resume is a beat: it counts on). */
+const noBeat = (json: string) => json.replace(/"beat":\d+,/g, '');
 const REPORT = { go: false };
 const text = (r: Rig) => r.said.join('\n');
 
@@ -344,28 +382,53 @@ test('sameContent and decideObject: checksums, not size; the newer original wins
 test('claimPatch: new claim raises the format; own running claim resumes; another device or project refuses', () => {
   const at = NOW.toISOString();
   const v1: SettingsDoc = { masterDeviceId: 'mac-a', schemaVersion: 1 };
-  assert.deepEqual(claimPatch(v1, 'mac-a', T, at), {
-    projectMove: { by: 'mac-a', startedAt: at, state: 'running', projectId: T, schemaRaisedAt: at, doneAt: null },
+  assert.deepEqual(claimPatch(v1, 'mac-a', T, at, 'r1'), {
+    projectMove: { by: 'mac-a', run: 'r1', startedAt: at, state: 'running', projectId: T, schemaRaisedAt: at, settleFrom: at, beat: 1, beatAt: at, doneAt: null },
     schemaVersion: 2,
     versionBy: 'mac-a',
     versionAt: at,
   });
   const running: SettingsDoc = { masterDeviceId: 'mac-a', schemaVersion: 2, projectMove: { by: 'mac-a', startedAt: 'earlier', state: 'running', projectId: T, schemaRaisedAt: 'earlier' } };
-  assert.deepEqual(claimPatch(running, 'mac-a', T, at), { projectMove: { by: 'mac-a', startedAt: 'earlier', state: 'running', projectId: T, schemaRaisedAt: 'earlier', doneAt: null } });
+  assert.deepEqual(
+    claimPatch(running, 'mac-a', T, at, 'r2'),
+    { projectMove: { by: 'mac-a', run: 'r2', startedAt: 'earlier', state: 'running', projectId: T, schemaRaisedAt: 'earlier', settleFrom: 'earlier', beat: 1, beatAt: at, doneAt: null } },
+    'a resume (here of a claim from before settleFrom) keeps its own settle time; the claim names the new run',
+  );
   assert.equal(claimPatch(running, 'mac-b', T, at), null);
   assert.equal(claimPatch(running, 'mac-a', 'other-proj', at), null);
   assert.equal(claimPatch(null, 'mac-a', T, at), null);
   const done: SettingsDoc = { ...running, projectMove: { ...running.projectMove!, state: 'done', doneAt: 'x' } };
-  assert.equal(claimPatch(done, 'mac-b', T, at)?.projectMove?.state, 'running', 'a done move may be run again (late rows), by any device');
+  const again = claimPatch(done, 'mac-b', T, at)?.projectMove as Record<string, unknown>;
+  assert.equal(again.state, 'running', 'a done move may be run again (late rows), by any device');
+  assert.equal(again.settleFrom, at, 'M2: a new claim over a done move settles from now, not from the old raise');
+  assert.equal(again.schemaRaisedAt, 'earlier');
 });
 
-test('takeOverPatch: only that device\'s running claim for that project; start, raise and project kept', () => {
-  const running: SettingsDoc = { masterDeviceId: 'mac-a', schemaVersion: 2, projectMove: { by: 'mac-b', startedAt: 'earlier', state: 'running', projectId: T, schemaRaisedAt: 'raised' } };
-  assert.deepEqual(takeOverPatch(running, 'mac-b', 'mac-a', T), { projectMove: { by: 'mac-a', startedAt: 'earlier', state: 'running', projectId: T, schemaRaisedAt: 'raised', doneAt: null } });
-  assert.equal(takeOverPatch(running, 'mac-c', 'mac-a', T), null, 'another device named');
-  assert.equal(takeOverPatch(running, 'mac-b', 'mac-a', 'other-proj'), null, 'another project');
-  assert.equal(takeOverPatch({ ...running, projectMove: { ...running.projectMove!, state: 'done' } }, 'mac-b', 'mac-a', T), null, 'not running');
-  assert.equal(takeOverPatch({ masterDeviceId: 'mac-a' }, 'mac-b', 'mac-a', T), null, 'no claim');
+test('takeOverPatch: only that device\'s running claim for that project, exactly as watched; no clock is read; start, raise and project kept', () => {
+  const claim = { by: 'mac-b', run: 'run-b', startedAt: 'started', state: 'running' as const, projectId: T, schemaRaisedAt: 'raised', settleFrom: 'settle', beat: 7, beatAt: 'beat time' };
+  const running: SettingsDoc = { masterDeviceId: 'mac-a', schemaVersion: 2, projectMove: claim as SettingsDoc['projectMove'] };
+  const seen = claimFingerprint(claim);
+  const at = NOW.toISOString();
+  assert.deepEqual(takeOverPatch(running, 'mac-b', 'mac-a', T, seen, at, 'r9'), {
+    projectMove: { by: 'mac-a', run: 'r9', startedAt: 'started', state: 'running', projectId: T, schemaRaisedAt: 'raised', settleFrom: at, beat: 8, beatAt: at, doneAt: null },
+  }, 'settleFrom is the taker\'s own time: a later resume there counts on one clock');
+  assert.equal(takeOverPatch(running, 'mac-c', 'mac-a', T, seen, at), null, 'another device named');
+  assert.equal(takeOverPatch(running, 'mac-b', 'mac-a', 'other-proj', seen, at), null, 'another project');
+  assert.equal(takeOverPatch({ ...running, projectMove: { ...claim, state: 'done' } }, 'mac-b', 'mac-a', T, seen, at), null, 'not running');
+  assert.equal(takeOverPatch({ masterDeviceId: 'mac-a' }, 'mac-b', 'mac-a', T, seen, at), null, 'no claim');
+  // anything the mover changes while it lives refuses it
+  const changed = (patch: Record<string, unknown>) => takeOverPatch({ ...running, projectMove: { ...claim, ...patch } }, 'mac-b', 'mac-a', T, seen, at);
+  assert.equal(changed({ beat: 8 }), null, 'a beat landed');
+  assert.equal(changed({ beatAt: 'later' }), null, 'a beat of a claim from round 25 (beatAt only)');
+  assert.equal(changed({ run: 'run-b2' }), null, 'a resume on that Mac');
+  // the beat's time is never compared with a clock: a beatAt hours "in the future" or "in the past" changes nothing
+  for (const beatAt of ['2099-01-01T00:00:00.000Z', '2000-01-01T00:00:00.000Z']) {
+    const c = { ...claim, beatAt };
+    assert.ok(takeOverPatch({ ...running, projectMove: c }, 'mac-b', 'mac-a', T, claimFingerprint(c), at), beatAt);
+  }
+  const v = takeOverVerdict({ ...running, projectMove: { ...claim, beat: 9 } as SettingsDoc['projectMove'] }, 'mac-b', T, seen);
+  assert.equal(v.ok, false);
+  assert.match(!v.ok ? v.why : '', /its mover beat while this Mac watched \(now beat 9/);
 });
 
 test('chunkOps: at most 500 ops and about 9 MiB per batch; an op over the cap goes alone', () => {
@@ -474,8 +537,8 @@ test('refusal: another device\'s running move (report says so, and how to take i
   const r = rig({ db });
   const before = r.snapshot();
   assert.equal(await migrateProjects(GO, r.deps), 1);
-  assert.match(text(r), /A move is running on B · Mac B \(started earlier\)/);
-  assert.match(text(r), /ks-flow migrate-projects --go --take-over mac-b \(refused while that Mac was seen in the last 10 minutes\)/);
+  assert.match(text(r), /A move is running on B · Mac B \(started earlier; no beats \(a claim from before beats/);
+  assert.match(text(r), /ks-flow migrate-projects --go --take-over mac-b \(it watches the claim for 10 minutes and takes it only if no beat lands meanwhile\)/);
   assert.equal(r.snapshot(), before);
   assert.deepEqual(r.calls, []);
   const report = rig({ db });
@@ -546,6 +609,7 @@ test('a full move: claim with schema 2, wait, project, rows, bucket, links, done
   assert.deepEqual(w1rest, { unitId: 'KAR-1', title: 'one', deviceId: 'mac-a', uid: `${T}~KAR-1`, projectId: T });
   assert.equal((movedFrom as Doc).move, NOW.toISOString());
   assert.equal(typeof (movedFrom as Doc).version, 'string');
+  assert.equal((movedFrom as Doc).copy, copyVersion(w1), 'the mark holds a hash of the copy as written');
   assert.equal(get(`workUnits/${T}~KAR-2`)?.deviceId, 'mac-b');
   assert.equal(get('workUnits/KAR-1'), undefined);
   assert.equal(get('workUnits/KAR-2'), undefined);
@@ -581,7 +645,8 @@ test('a full move: claim with schema 2, wait, project, rows, bucket, links, done
   // settings
   const s = get('meta/settings') as SettingsDoc;
   assert.equal(s.schemaVersion, 2);
-  assert.deepEqual(s.projectMove, { by: 'mac-a', startedAt: NOW.toISOString(), state: 'done', projectId: T, schemaRaisedAt: NOW.toISOString(), doneAt: NOW.toISOString() });
+  const at = NOW.toISOString();
+  assert.deepEqual(s.projectMove, { by: 'mac-a', run: 'run-1', startedAt: at, state: 'done', projectId: T, schemaRaisedAt: at, settleFrom: at, beat: 1, beatAt: at, doneAt: at });
   assert.equal(s.gcsArchive?.bucket, 'b', 'the rest of meta/settings stays');
   assert.equal(standing(s, { version: '0.11.0', schemaVersion: 2, dev: false, devReason: null }).needsProjectMove, false);
   // bucket
@@ -804,7 +869,7 @@ test('L8: an old row rewritten during the move is kept, and the next run copies 
   });
   assert.equal(await migrateProjects(GO, r.deps), 1, text(r));
   assert.match(text(r), /workUnits: .*1 changed since read: kept, copied again by the next run/);
-  assert.match(text(r), /Not done: 1 old row\(s\) changed while being moved/);
+  assert.match(text(r), /Not done: 1 row\(s\) changed while being moved/);
   assert.equal(r.db.docs.get('workUnits/KAR-1')?.title, 'one (late)', 'the late write is kept');
   assert.equal((r.db.docs.get('meta/settings') as SettingsDoc).projectMove?.state, 'running');
   const again = rig({ db: r.db, objects: r.bucket.objects });
@@ -847,7 +912,7 @@ test('resume after a crash at every write: the end state equals an uninterrupted
     const second = rig({ db: first.db, objects: first.bucket.objects, violations });
     assert.equal(await migrateProjects(GO, second.deps), 0, `resume after crash ${n}: ${text(second)}`);
     if (n > 0 && !atRemove) assert.match(text(second), /This Mac started this move and it did not finish/);
-    assert.equal(second.snapshot(), want, `end state after a crash at write ${n} (${first.calls.at(-1)})`);
+    assert.equal(noBeat(second.snapshot()), noBeat(want), `end state after a crash at write ${n} (${first.calls.at(-1)})`);
     assert.deepEqual(violations, [], `crash at ${n}`);
   }
 });
@@ -862,71 +927,204 @@ test('another device cannot take over a stopped move without --take-over', async
   assert.deepEqual(other.calls, []);
 });
 
-// ── H1: --take-over ─────────────────────────────────────────────────────────
+// ── H1: --take-over, decided by the mover's beats ───────────────────────────
 
-/** A store where mac-b claimed the move and stopped (crash at its n-th write), last seen `ago` ms before NOW. */
-async function leftByMacB(ago: number | null, failAt = 3): Promise<Rig> {
-  const docs = seed();
-  if (ago !== null) docs['devices/mac-b'] = { ...docs['devices/mac-b'], lastSeenAt: new Date(NOW.getTime() - ago).toISOString() };
-  const b = rig({ db: new MemoryDocDb(docs), failAt, over: { selfId: 'mac-b' } });
+const MIN = 60_000;
+const later = (ms: number) => new Date(NOW.getTime() + ms);
+const settingsOf = (db: MemoryDocDb) => db.docs.get('meta/settings') as SettingsDoc & { projectMove: Record<string, unknown> };
+/** The store as an uninterrupted run leaves it, but for meta/settings (whose claim names who finished it). */
+const rowsAndObjects = (r: Rig) => JSON.stringify({ ...JSON.parse(r.snapshot()), docs: [...r.db.docs.entries()].filter(([p]) => p !== 'meta/settings').sort(([x], [y]) => x.localeCompare(y)) });
+
+/** A store where mac-b claimed the move at NOW and stopped (crash at its n-th write); its last beat is the claim's (NOW). */
+async function leftByMacB(failAt = 3): Promise<Rig> {
+  const b = rig({ failAt, over: { selfId: 'mac-b', runId: 'run-b' } });
   assert.equal(await migrateProjects(GO, b.deps), 1);
-  assert.equal((b.db.docs.get('meta/settings') as SettingsDoc).projectMove?.by, 'mac-b');
+  const pm = settingsOf(b.db).projectMove;
+  assert.equal(pm.by, 'mac-b');
+  assert.equal(pm.beatAt, NOW.toISOString());
   return b;
 }
 
-test('H1: --take-over is refused while that Mac was seen in the last 10 minutes', async () => {
-  const b = await leftByMacB(5 * 60_000);
-  const a = rig({ db: b.db, objects: b.bucket.objects });
+test('M1: --take-over watches the claim on its own clock; a beat landing meanwhile refuses it, though that Mac\'s clock runs 4 minutes slow', async () => {
+  const b = await leftByMacB();
+  // mac-b's clock is 4 minutes behind: its beatAt looks 6 minutes old to mac-a, and it is alive
+  const s0 = settingsOf(b.db);
+  b.db.docs.set('meta/settings', { ...s0, projectMove: { ...s0.projectMove, beatAt: later(-4 * MIN).toISOString() } });
+  b.db.docs.set('devices/mac-b', { ...b.db.docs.get('devices/mac-b'), lastSeenAt: '2026-11-30T08:00:00.000Z' });
+  const sleeps: number[] = [];
+  const a = rig({
+    db: b.db,
+    objects: b.bucket.objects,
+    over: {
+      now: () => later(2 * MIN),
+      sleep: async (ms) => {
+        sleeps.push(ms);
+        // mac-b beats while mac-a watches (its own slow clock in beatAt)
+        const s = settingsOf(b.db);
+        b.db.docs.set('meta/settings', { ...s, projectMove: { ...s.projectMove, beat: Number(s.projectMove.beat) + 1, beatAt: later(-3 * MIN).toISOString() } });
+      },
+    },
+  });
   const before = a.snapshot();
   assert.equal(await migrateProjects({ go: true, takeOver: 'mac-b' }, a.deps), 1);
-  assert.match(text(a), /B · Mac B \(mac-b\) last seen: 2026-11-30T09:55:00.000Z/);
-  assert.match(text(a), /That Mac is still running .*let it finish there/);
-  assert.equal(a.snapshot(), before);
-  assert.deepEqual(a.calls, []);
+  assert.match(text(a), /B · Mac B \(mac-b\): the move's beat 1 \(written 2026-11-30T09:56:00.000Z by that Mac's clock\)/);
+  assert.match(text(a), /Watching it for 3 minutes on this Mac's clock/);
+  assert.deepEqual(sleeps, [BEAT_STALE_MS]);
+  assert.match(text(a), /Not taken over: its mover beat while this Mac watched \(now beat 2 .*let it finish there/);
+  const after = JSON.parse(a.snapshot());
+  assert.deepEqual(after.objects, JSON.parse(before).objects);
+  assert.equal(settingsOf(a.db).projectMove.by, 'mac-b', 'the claim stays mac-b\'s');
+  assert.equal(settingsOf(a.db).projectMove.run, 'run-b');
+  assert.deepEqual(a.calls.filter((c) => !c.startsWith('ask')), ['settings'], 'the transaction ran and wrote nothing; nothing else was written');
 });
 
 test('H1: --take-over naming another device than the claim\'s is refused', async () => {
-  const b = await leftByMacB(60 * 60_000);
-  const a = rig({ db: b.db, objects: b.bucket.objects });
+  const b = await leftByMacB();
+  const a = rig({ db: b.db, objects: b.bucket.objects, over: { now: () => later(60 * MIN) } });
   assert.equal(await migrateProjects({ go: true, takeOver: 'mac-c' }, a.deps), 1);
   assert.match(text(a), /The running move is B · Mac B's \(mac-b\), not mac-c's/);
   assert.deepEqual(a.calls, []);
 });
 
-test('H1: a stale claim is taken over (asked once), finished here, and ends as an uninterrupted run would', async () => {
-  const reference = rig({ db: new MemoryDocDb({ ...seed(), 'devices/mac-b': { ...seed()['devices/mac-b'], lastSeenAt: '2026-11-30T09:00:00.000Z' } }) });
+test('M1: when no beat lands while it watches (3 min, its own clock), the claim is taken over (asked once), finished here, and ends as an uninterrupted run would', async () => {
+  const reference = rig();
   assert.equal(await migrateProjects(GO, reference.deps), 0);
-  const b = await leftByMacB(60 * 60_000);
-  const startedAt = (b.db.docs.get('meta/settings') as SettingsDoc).projectMove!.startedAt;
-  const a = rig({ db: b.db, objects: b.bucket.objects });
+  const b = await leftByMacB();
+  const startedAt = settingsOf(b.db).projectMove.startedAt;
+  const a = rig({ db: b.db, objects: b.bucket.objects, over: { now: () => later(4 * MIN) } });
   assert.equal(await migrateProjects({ go: true, takeOver: 'mac-b' }, a.deps), 0, text(a));
   assert.deepEqual(a.calls.filter((c) => c.startsWith('ask')), [`ask Take over the move from B · Mac B (mac-b) and finish it here, into project karmasuite (${T})? [y/N]`]);
-  assert.match(text(a), /last seen: 2026-11-30T09:00:00.000Z/);
-  assert.match(text(a), /Took over the move started at/);
-  const s = a.db.docs.get('meta/settings') as SettingsDoc;
-  assert.equal(s.projectMove?.by, 'mac-a');
-  assert.equal(s.projectMove?.state, 'done');
-  assert.equal(s.projectMove?.startedAt, startedAt, 'the start is kept');
-  // everything but meta/settings (whose versionBy names the device that raised it) as an uninterrupted run
-  // (and projects/<id>, whose createdBy names the device that created it)
+  assert.match(text(a), /the move's beat 1 \(written 2026-11-30T10:00:00.000Z by that Mac's clock\)/);
+  assert.match(text(a), /Took over the move started at .* \(no beat landed while this Mac watched\)/);
+  assert.deepEqual(a.sleeps, [BEAT_STALE_MS], 'the watch only: its 3 minutes are past the 90 s settle wait');
+  const pm = settingsOf(a.db).projectMove;
+  assert.equal(pm.by, 'mac-a');
+  assert.equal(pm.run, 'run-1');
+  assert.equal(pm.state, 'done');
+  assert.equal(pm.startedAt, startedAt, 'the start is kept');
+  assert.equal(pm.settleFrom, later(4 * MIN).toISOString(), 'settleFrom is this Mac\'s own time (a resume here counts on one clock)');
+  assert.equal(pm.beat, 2, 'the take-over is a beat');
+  // everything but meta/settings and projects/<id> (whose createdBy names the device that created it) as an uninterrupted run
   const strip = (r: Rig) => JSON.stringify({ ...JSON.parse(r.snapshot()), docs: [...r.db.docs.entries()].filter(([p]) => p !== 'meta/settings' && !p.startsWith('projects/')).sort(([x], [y]) => x.localeCompare(y)) });
   assert.equal(strip(a), strip(reference));
   assert.equal(a.db.docs.get(`projects/${T}`)?.createdBy, 'mac-b', 'the project row mac-b made is kept');
 });
 
+test('M1: the claim is watched from after the question: a beat that lands while the person answers does not refuse it, one during the watch does', async () => {
+  const b = await leftByMacB();
+  const bump = () => {
+    const s = settingsOf(b.db);
+    b.db.docs.set('meta/settings', { ...s, projectMove: { ...s.projectMove, beat: Number(s.projectMove.beat) + 1 } });
+  };
+  const a = rig({ db: b.db, objects: b.bucket.objects, over: { ask: async () => (bump(), 'y') } });
+  assert.equal(await migrateProjects({ go: true, takeOver: 'mac-b' }, a.deps), 0, text(a));
+  assert.match(text(a), /Its claim now: beat 2 /);
+  assert.equal(settingsOf(a.db).projectMove.by, 'mac-a');
+});
+
+test('M1: a claim from before beats (neither beat nor beatAt) is watched for 10 minutes, then taken over; no clock is compared', async () => {
+  const claimAt = (startedAt: Date) =>
+    new MemoryDocDb({ ...seed(), 'meta/settings': { ...seed()['meta/settings'], schemaVersion: 2, projectMove: { by: 'mac-b', startedAt: startedAt.toISOString(), state: 'running', projectId: T, schemaRaisedAt: startedAt.toISOString(), doneAt: null } } });
+  // started "in the future" by this Mac's clock: it plays no part
+  const r = rig({ db: claimAt(later(60 * MIN)) });
+  assert.equal(await migrateProjects({ go: true, takeOver: 'mac-b' }, r.deps), 0, text(r));
+  assert.match(text(r), /no beats \(a claim from before beats, started /);
+  assert.match(text(r), /Watching it for 10 minutes/);
+  assert.deepEqual(r.sleeps, [UNBEATEN_STALE_MS]);
+  assert.equal(settingsOf(r.db).projectMove.state, 'done');
+  assert.equal(settingsOf(r.db).projectMove.by, 'mac-a');
+});
+
+test('H1: the mover beats while the claim is its own; after a take-over its beat writes nothing and it stops before its next write', async () => {
+  let clock = NOW;
+  let step = 0;
+  let beatAt: unknown = null;
+  const a: Rig = rig({
+    over: { now: () => clock },
+    beforeApply: async (ops, db) => {
+      if (step++ !== 0) return;
+      clock = later(30_000);
+      await a.beat();
+      beatAt = settingsOf(db).projectMove.beatAt;
+      assert.equal(settingsOf(db).projectMove.beat, 2, 'a beat raises the count');
+      // a take-over lands, as its transaction writes it
+      const s = settingsOf(db);
+      db.docs.set('meta/settings', { ...s, projectMove: { ...s.projectMove, by: 'mac-b', run: 'run-b', beatAt: clock.toISOString() } });
+      const before = JSON.stringify(db.docs.get('meta/settings'));
+      await a.beat();
+      assert.equal(JSON.stringify(db.docs.get('meta/settings')), before, 'the beat found the claim taken and wrote nothing');
+    },
+  });
+  assert.equal(await migrateProjects(GO, a.deps), 1);
+  assert.equal(beatAt, later(30_000).toISOString(), 'a beat writes beatAt');
+  assert.match(text(a), /This move was taken over by B · Mac B \(mac-b\); stopping\. This run writes nothing more\./);
+  assert.equal(a.calls.filter((c) => c.startsWith('apply')).length, 1, 'one batch was sent; nothing after it');
+  assert.equal(a.db.docs.has(`workUnits/${T}~KAR-1`), false, 'M2: the batch in flight was refused at its commit (the fence read the claim there)');
+  assert.ok(a.db.docs.has('workUnits/KAR-1'), 'no old doc was deleted');
+  assert.equal(settingsOf(a.db).projectMove.by, 'mac-b');
+});
+
+test('H1: a mover taken over mid-run stops at its next check; the taker finishes the work once', async () => {
+  const reference = rig();
+  assert.equal(await migrateProjects(GO, reference.deps), 0);
+  const copies = (r: Rig) => r.calls.filter((c) => c.startsWith('copy')).length;
+  let b = null as Rig | null;
+  let codeB = -1;
+  const violations: string[] = [];
+  const a: Rig = rig({
+    violations,
+    beforeApply: async (ops) => {
+      if (b || !ops.some((o) => o.op === 'create')) return;
+      // mac-a stalls here (no beat for 4 minutes); mac-b takes the move over and finishes it
+      b = rig({ db: a.db, objects: a.bucket.objects, violations, over: { selfId: 'mac-b', runId: 'run-b', now: () => later(4 * MIN) } });
+      codeB = await migrateProjects({ go: true, takeOver: 'mac-a' }, b.deps);
+    },
+  });
+  assert.equal(await migrateProjects(GO, a.deps), 1);
+  assert.equal(codeB, 0, text(b!));
+  assert.match(text(b!), /Took over the move/);
+  assert.match(text(a), /This move was taken over by B · Mac B \(mac-b\); stopping/);
+  assert.equal(a.calls.filter((c) => c.startsWith('apply')).length, 1, 'its creates in flight (refused at commit by the fence) and nothing after');
+  assert.equal(copies(a), 0, 'it never reached the bucket');
+  assert.equal(copies(b!), copies(reference), 'each object copied once');
+  assert.deepEqual(violations, []);
+  assert.equal(rowsAndObjects(a), rowsAndObjects(reference));
+  assert.equal(settingsOf(a.db).projectMove.state, 'done');
+  assert.equal(settingsOf(a.db).projectMove.by, 'mac-b');
+});
+
+test('H1: a second run on the same Mac resumes the claim; the first stops at its next check', async () => {
+  const reference = rig();
+  assert.equal(await migrateProjects(GO, reference.deps), 0);
+  let second = null as Rig | null;
+  let code2 = -1;
+  const first: Rig = rig({
+    beforeApply: async (ops) => {
+      if (second || !ops.some((o) => o.op === 'create')) return;
+      second = rig({ db: first.db, objects: first.bucket.objects, over: { runId: 'run-2' } });
+      code2 = await migrateProjects(GO, second.deps);
+    },
+  });
+  assert.equal(await migrateProjects(GO, first.deps), 1);
+  assert.equal(code2, 0, text(second!));
+  assert.match(text(second!), /its last beat was 0 s ago: if it still runs in another terminal, that run stops at its next step/);
+  assert.match(text(first), /The move was marked done by another run on this Mac; stopping/);
+  assert.equal(rowsAndObjects(first), rowsAndObjects(reference));
+});
+
 test('H1: a take-over that stops is resumed by this Mac without --take-over; the old Mac is refused', async () => {
-  const b = await leftByMacB(null, 2);
-  const a = rig({ db: b.db, objects: b.bucket.objects, failAt: 2 });
+  const b = await leftByMacB(2);
+  const a = rig({ db: b.db, objects: b.bucket.objects, failAt: 2, over: { now: () => later(4 * MIN) } });
   assert.equal(await migrateProjects({ go: true, takeOver: 'mac-b' }, a.deps), 1);
-  assert.match(text(a), /never \(no heartbeat on record\)/);
-  assert.equal((a.db.docs.get('meta/settings') as SettingsDoc).projectMove?.by, 'mac-a');
-  const back = rig({ db: a.db, objects: a.bucket.objects, over: { selfId: 'mac-b' } });
+  assert.equal(settingsOf(a.db).projectMove.by, 'mac-a');
+  const back = rig({ db: a.db, objects: a.bucket.objects, over: { selfId: 'mac-b', now: () => later(5 * MIN) } });
   assert.equal(await migrateProjects(GO, back.deps), 1);
   assert.match(text(back), /A move is running on A · Mac A/);
-  const again = rig({ db: a.db, objects: a.bucket.objects });
+  assert.deepEqual(back.calls, []);
+  const again = rig({ db: a.db, objects: a.bucket.objects, over: { now: () => later(5 * MIN) } });
   assert.equal(await migrateProjects(GO, again.deps), 0, text(again));
   assert.match(text(again), /This Mac started this move and it did not finish/);
-  assert.equal((again.db.docs.get('meta/settings') as SettingsDoc).projectMove?.state, 'done');
+  assert.equal(settingsOf(again.db).projectMove.state, 'done');
 });
 
 test('a v1 row an old Mac wrote after the move is picked up by a second run; nothing else changes', async () => {
@@ -944,7 +1142,8 @@ test('a v1 row an old Mac wrote after the move is picked up by a second run; not
   assert.match(text(second), /bucket +move 1 object/);
   second.said.length = 0;
   assert.equal(await migrateProjects(GO, second.deps), 0, text(second));
-  assert.deepEqual(second.sleeps, [], 'the format was raised long ago: no wait');
+  assert.deepEqual(second.sleeps, [SETTLE_MS], 'M2: a new claim over a done move waits 90 s from its own settleFrom, though the format was raised long ago');
+  assert.equal((second.db.docs.get('meta/settings') as Record<string, Doc>).projectMove.settleFrom, later.toISOString());
   assert.equal(second.db.docs.get(`workUnits/${T}~KAR-9`)?.title, 'late');
   assert.equal(second.db.docs.has('workUnits/KAR-9'), false);
   assert.equal(second.db.docs.get('reminders/r9')?.projectId, T);
@@ -960,13 +1159,16 @@ test('docDbMoveStore: update never creates; a guarded delete only while unchange
   const s = docDbMoveStore(db, 'mem');
   const rows = await s.list('workUnits');
   db.docs.set('workUnits/L', { t: 'two (late)' });
-  const res = await s.apply([
-    { op: 'update', path: 'sessions/a', data: { projectId: T } },
-    { op: 'update', path: 'sessions/zz', data: { projectId: T } },
-    { op: 'delete', path: 'workUnits/K', guard: { version: rows[0].version! } },
-    { op: 'delete', path: 'workUnits/L', guard: { version: rows[1].version! } },
-    { op: 'delete', path: 'workUnits/gone', guard: { version: 'v' } },
-  ]);
+  const res = await s.apply(
+    [
+      { op: 'update', path: 'sessions/a', data: { projectId: T } },
+      { op: 'update', path: 'sessions/zz', data: { projectId: T } },
+      { op: 'delete', path: 'workUnits/K', guard: { version: rows[0].version! } },
+      { op: 'delete', path: 'workUnits/L', guard: { version: rows[1].version! } },
+      { op: 'delete', path: 'workUnits/gone', guard: { version: 'v' } },
+    ],
+    NO_FENCE,
+  );
   assert.deepEqual(res.skipped, ['sessions/zz', 'workUnits/L']);
   assert.equal(db.docs.has('sessions/zz'), false);
   assert.equal(db.docs.get('sessions/a')?.projectId, T);
@@ -976,9 +1178,25 @@ test('docDbMoveStore: update never creates; a guarded delete only while unchange
 
 // ── Firestore's preconditions (a fake of the firebase-admin calls) ──────────
 
+/** firebase-admin's FieldPath: one field, whatever its name holds. */
+class FakeFieldPath {
+  constructor(readonly name: string) {}
+}
+
+/**
+ * The firebase-admin calls the move makes, with Firestore's transaction rules:
+ * reads first, then writes; a commit applies the writes only when no doc the
+ * transaction read changed since (else the function runs again, up to 5
+ * times); a create of an existing doc or an update of a missing one fails the
+ * whole commit. An update's string field is a dotted path (as firebase-admin
+ * reads one); a FieldPath is one top-level field.
+ */
 class FakeFs implements FsLike {
   docs = new Map<string, { data: Doc; t: number }>();
   commits = 0;
+  attempts = 0;
+  /** Between a transaction's function and its commit (a concurrent writer). */
+  beforeCommit: (() => void) | null = null;
   private clock = 1;
   constructor(seedDocs: Record<string, Doc>) {
     for (const [p, d] of Object.entries(seedDocs)) this.docs.set(p, { data: structuredClone(d), t: this.clock++ });
@@ -988,68 +1206,98 @@ class FakeFs implements FsLike {
     return { id: path.split('/').pop()!, exists: !!d, updateTime: d ? { seconds: d.t, nanoseconds: 0 } : undefined, data: () => (d ? structuredClone(d.data) : undefined) };
   }
   doc(path: string) {
-    return { path, get: async () => this.snap(path) };
+    return { path };
+  }
+  fieldPath(key: string) {
+    return new FakeFieldPath(key);
   }
   collection(coll: string) {
     const get = async () => ({ docs: [...this.docs.keys()].filter((p) => p.startsWith(`${coll}/`)).sort().map((p) => this.snap(p)) });
     return { get, select: () => ({ get }) };
   }
-  batch(): FsBatch {
-    const ops: Array<() => void> = [];
-    const checks: Array<() => void> = [];
+  async runTransaction<T>(fn: (tx: FsTx) => Promise<T>): Promise<T> {
     const pathOf = (ref: unknown) => (ref as { path: string }).path;
-    return {
-      set: (ref, data, opts) => ops.push(() => this.docs.set(pathOf(ref), { data: opts?.merge ? { ...(this.docs.get(pathOf(ref))?.data ?? {}), ...data } : structuredClone(data), t: this.clock++ })),
-      update: (ref, data) => {
-        checks.push(() => {
-          if (!this.docs.has(pathOf(ref))) throw Object.assign(new Error('NOT_FOUND'), { code: 5 });
-        });
-        ops.push(() => this.docs.set(pathOf(ref), { data: { ...this.docs.get(pathOf(ref))!.data, ...data }, t: this.clock++ }));
-      },
-      delete: (ref, pre) => {
-        if (pre) {
-          checks.push(() => {
-            const d = this.docs.get(pathOf(ref));
-            const want = pre.lastUpdateTime as { seconds: number };
-            if (!d || d.t !== want.seconds) throw Object.assign(new Error('FAILED_PRECONDITION'), { code: 9 });
+    for (let attempt = 0; attempt < 5; attempt++) {
+      this.attempts++;
+      const read = new Map<string, number | undefined>();
+      const ops: Array<() => void> = [];
+      const checks: Array<() => void> = [];
+      const tx: FsTx = {
+        getAll: async (...refs) => {
+          assert.equal(ops.length, 0, 'every read before the first write');
+          return refs.map((r) => {
+            read.set(pathOf(r), this.docs.get(pathOf(r))?.t);
+            return this.snap(pathOf(r));
           });
-        }
-        ops.push(() => this.docs.delete(pathOf(ref)));
-      },
-      commit: async () => {
-        this.commits++;
-        for (const c of checks) c(); // all or nothing, as Firestore
-        for (const o of ops) o();
-      },
-    };
+        },
+        create: (ref, data) => {
+          checks.push(() => {
+            if (this.docs.has(pathOf(ref))) throw Object.assign(new Error('ALREADY_EXISTS'), { code: 6 });
+          });
+          ops.push(() => this.docs.set(pathOf(ref), { data: structuredClone(data), t: this.clock++ }));
+        },
+        set: (ref, data, opts) => ops.push(() => this.docs.set(pathOf(ref), { data: opts?.merge ? { ...(this.docs.get(pathOf(ref))?.data ?? {}), ...structuredClone(data) } : structuredClone(data), t: this.clock++ })),
+        update: (ref, ...fv) => {
+          checks.push(() => {
+            if (!this.docs.has(pathOf(ref))) throw Object.assign(new Error('NOT_FOUND'), { code: 5 });
+          });
+          ops.push(() => {
+            const next: Doc = structuredClone(this.docs.get(pathOf(ref))!.data);
+            for (let i = 0; i < fv.length; i += 2) {
+              const f = fv[i];
+              const v = structuredClone(fv[i + 1]);
+              if (f instanceof FakeFieldPath) next[f.name] = v;
+              else {
+                // a string is a dotted path, as firebase-admin reads one
+                const parts = String(f).split('.');
+                let o = next;
+                for (const k of parts.slice(0, -1)) o = (o[k] = o[k] && typeof o[k] === 'object' ? o[k] : {}) as Doc;
+                o[parts.at(-1)!] = v;
+              }
+            }
+            this.docs.set(pathOf(ref), { data: next, t: this.clock++ });
+          });
+        },
+        delete: (ref) => ops.push(() => this.docs.delete(pathOf(ref))),
+      };
+      const out = await fn(tx);
+      this.beforeCommit?.();
+      if ([...read].some(([p, t]) => this.docs.get(p)?.t !== t)) continue; // ABORTED: something read changed; run it again
+      for (const c of checks) c(); // all or nothing
+      for (const o of ops) o();
+      this.commits++;
+      return out;
+    }
+    throw Object.assign(new Error('ABORTED: too much contention'), { code: 10 });
   }
   touch(path: string, data: Doc): void {
     this.docs.set(path, { data, t: this.clock++ });
   }
 }
 
-test('firestoreMoveStore: update on a missing doc and a delete of a changed one fail the batch; then op by op, skipped', async () => {
-  const fs = new FakeFs({ 'sessions/a': { x: 1 }, 'sessions/b': { x: 2 }, 'workUnits/K': { t: 'one' }, 'workUnits/L': { t: 'two' } });
+test('firestoreMoveStore: update on a missing doc is skipped, never recreated; a delete of a changed doc is skipped; one transaction', async () => {
+  const fs = new FakeFs({ 'meta/settings': { schemaVersion: 2 }, 'sessions/a': { x: 1 }, 'sessions/b': { x: 2 }, 'workUnits/K': { t: 'one' }, 'workUnits/L': { t: 'two' } });
   const s = firestoreMoveStore(new MemoryDocDb({}), fs, 'fake');
   const rows = await s.list('workUnits');
   assert.match(rows[0].version!, /^\d+\.000000000$/);
   fs.touch('workUnits/L', { t: 'two (late)' });
   fs.docs.delete('sessions/b');
-  const tag = await s.apply([
-    { op: 'update', path: 'sessions/a', data: { projectId: T } },
-    { op: 'update', path: 'sessions/b', data: { projectId: T } },
-  ]);
+  const tag = await s.apply(
+    [
+      { op: 'update', path: 'sessions/a', data: { projectId: T } },
+      { op: 'update', path: 'sessions/b', data: { projectId: T } },
+    ],
+    NO_FENCE,
+  );
   assert.deepEqual(tag.skipped, ['sessions/b']);
   assert.equal(fs.docs.has('sessions/b'), false, 'never recreated');
   assert.equal(fs.docs.get('sessions/a')?.data.projectId, T);
-  const del = await s.apply(rows.map((r) => ({ op: 'delete' as const, path: `workUnits/${r.id}`, guard: { version: r.version!, ref: r.ref } })));
+  const before = fs.commits;
+  const del = await s.apply(rows.map((r) => ({ op: 'delete' as const, path: `workUnits/${r.id}`, guard: { version: r.version!, ref: r.ref } })), NO_FENCE);
   assert.deepEqual(del.skipped, ['workUnits/L']);
+  assert.equal(fs.commits, before + 1, 'decided on the transaction\'s own reads: one commit, no op-by-op fallback');
   assert.equal(fs.docs.has('workUnits/K'), false);
   assert.equal(fs.docs.get('workUnits/L')?.data.t, 'two (late)');
-  // a batch whose conditions hold is one commit
-  const before = fs.commits;
-  await s.apply([{ op: 'update', path: 'sessions/a', data: { y: 1 } }]);
-  assert.equal(fs.commits, before + 1);
 });
 
 // ── PocketBase ──────────────────────────────────────────────────────────────
@@ -1145,11 +1393,12 @@ function pbDeps(pb: FakePb, said: string[]): MoveDeps {
   return {
     isTerminal: true,
     selfId: 'mac-a',
+    runId: 'run-1',
     now: () => NOW,
     sleep: async () => {},
     out: (l) => said.push(l),
     ask: async () => 'y',
-    store: pocketbaseMoveStore(pb),
+    store: pocketbaseMoveStore(pb, LOCK),
     bucket: null,
     followed: [KS],
     registry: [KS],
@@ -1219,7 +1468,7 @@ test('PocketBase: a crash at any write is finished by the next run, same end sta
     pb.failAt = null;
     const said: string[] = [];
     assert.equal(await migrateProjects(GO, pbDeps(pb, said)), 0, `resume ${n}: ${said.join('\n')}`);
-    assert.equal(pb.view(), want, `end state after a crash at write ${n}`);
+    assert.equal(noBeat(pb.view()), noBeat(want), `end state after a crash at write ${n}`);
   }
 });
 
@@ -1283,7 +1532,7 @@ test('M9 PocketBase: a legacy row under the project\'s key is filled with the pr
   assert.equal(d.projectPath, '/Users/x/karmasuite/karmasuite', 'the legacy fields are kept');
   assert.deepEqual(rows.find((r) => r.key === 'legacy-meta-project')!.data, { projectId: HASH, projectPath: '/Users/x/karmasuite/karmasuite' }, 'never touched');
   // a project row already there is not filled again
-  assert.equal(await pocketbaseMoveStore(pb).createProject({ uid: T, name: 'other name', colour: '#000000', remotes: [], createdAt: 'x', createdBy: 'y' }), false);
+  assert.equal(await pocketbaseMoveStore(pb, LOCK).createProject({ uid: T, name: 'other name', colour: '#000000', remotes: [], createdAt: 'x', createdBy: 'y' }, NO_FENCE), false);
   assert.equal((pb.tables.get('projects')!.find((r) => r.key === T)!.data as Doc).name, 'karmasuite');
 });
 
@@ -1291,15 +1540,15 @@ test('M9 docDbMoveStore: a doc under the project\'s id without name or colour is
   const db = new MemoryDocDb({ [`projects/${T}`]: { projectPath: '/p' }, 'projects/other-proj': { name: 'other', colour: '#111111' } });
   const s = docDbMoveStore(db, 'mem');
   const doc = { uid: T, name: 'karmasuite', colour: '#3b82f6', remotes: [], createdAt: 'x', createdBy: 'mac-a' };
-  assert.equal(await s.createProject(doc), true);
+  assert.equal(await s.createProject(doc, NO_FENCE), true);
   assert.deepEqual(db.docs.get(`projects/${T}`), { projectPath: '/p', ...doc });
-  assert.equal(await s.createProject({ ...doc, uid: 'other-proj' }), false);
+  assert.equal(await s.createProject({ ...doc, uid: 'other-proj' }, NO_FENCE), false);
   assert.equal(db.docs.get('projects/other-proj')?.name, 'other');
 });
 
 test('PocketBase: meta/settings is read again by id right before it is written', async () => {
   const pb = new FakePb(pbSeed());
-  const store = pocketbaseMoveStore(pb);
+  const store = pocketbaseMoveStore(pb, LOCK);
   const reads: string[] = [];
   const meta = pb.collection('meta');
   const orig = pb.collection.bind(pb);
@@ -1307,4 +1556,460 @@ test('PocketBase: meta/settings is read again by id right before it is written',
   const out = await store.transactSettings((cur) => ({ schemaVersion: (cur?.schemaVersion ?? 0) + 1 }));
   assert.equal(out?.schemaVersion, 2);
   assert.equal(reads.length, 1);
+});
+
+test('round 27 PocketBase: a lock taken over between the read and the write aborts the claim/beat write and the row writes (nothing written)', async () => {
+  const pb = new FakePb(pbSeed());
+  const lock = join(mkdtempSync(join(tmpdir(), 'ks-move-lock27-')), 'locks', 'meta-settings.lock');
+  const store = pocketbaseMoveStore(pb, lock);
+  const before = pb.view();
+  const steal = (): void => writeFileSync(lock, JSON.stringify({ pid: 2 ** 22 + 12345, at: 'x', token: 'other' }));
+  const meta = pb.collection('meta');
+  const orig = pb.collection.bind(pb);
+  pb.collection = (name: string) => (name === 'meta' ? { ...meta, getOne: async (id: string) => { const r = await meta.getOne(id); steal(); return r; } } : orig(name));
+  await assert.rejects(store.transactSettings(() => ({ projectMove: { state: 'running' } as never })), /the lock was lost before the write/);
+  assert.equal(pb.view(), before, 'the stale read was not written over meta/settings');
+  pb.collection = orig;
+  // a row write: the fence reads the claim (the lock is "taken over" then), the write is refused
+  unlinkSync(lock);
+  const settings = pb.collection('meta');
+  pb.collection = (name: string) => (name === 'meta' ? { ...settings, getFullList: async () => { const r = await settings.getFullList(); steal(); return r; } } : orig(name));
+  await assert.rejects(store.apply([{ op: 'set', path: 'workUnits/KAR-9', data: { unitId: 'KAR-9', projectId: HASH } } as never], NO_FENCE), /the lock was lost before the write/);
+  assert.equal(pb.view(), before, 'no row written');
+});
+
+test('the row the move creates carries the registry\'s unitPrefix, and has none when the registry has none', async () => {
+  const withPrefix = rig({ over: { followed: [{ ...KS, unitPrefix: 'KSU' }], registry: [{ ...KS, unitPrefix: 'KSU' }] } });
+  assert.equal(await migrateProjects(GO, withPrefix.deps), 0, text(withPrefix));
+  assert.equal(withPrefix.db.docs.get(`projects/${T}`)?.unitPrefix, 'KSU');
+  const without = rig();
+  assert.equal(await migrateProjects(GO, without.deps), 0, text(without));
+  assert.equal('unitPrefix' in (without.db.docs.get(`projects/${T}`) ?? {}), false);
+});
+
+// ── round 25 M2: a fresh settle wait, and every write on an earlier read is conditional ──
+
+test('M2: a resume waits only what is left of its own settleFrom', async () => {
+  const db = new MemoryDocDb({
+    ...seed(),
+    'meta/settings': {
+      ...seed()['meta/settings'],
+      schemaVersion: 2,
+      projectMove: { by: 'mac-a', run: 'old-run', startedAt: '2026-11-30T09:58:00.000Z', state: 'running', projectId: T, schemaRaisedAt: '2026-11-30T09:00:00.000Z', settleFrom: '2026-11-30T09:59:00.000Z', beatAt: '2026-11-30T09:59:00.000Z', doneAt: null },
+    },
+  });
+  const r = rig({ db });
+  assert.equal(await migrateProjects(GO, r.deps), 0, text(r));
+  assert.deepEqual(r.sleeps, [30_000], '90 s from 09:59:00, at 10:00:00');
+  assert.equal(settingsOf(r.db).projectMove.settleFrom, '2026-11-30T09:59:00.000Z', 'kept');
+});
+
+test('M2: a new doc created by another writer after the read is left as it is (create precondition); the old one then goes', async () => {
+  let once = true;
+  const r = rig({
+    beforeApply: (ops, db) => {
+      if (once && ops.some((o) => o.op === 'create' && o.path === `workUnits/${T}~KAR-1`)) {
+        once = false;
+        db.docs.set(`workUnits/${T}~KAR-1`, { uid: `${T}~KAR-1`, projectId: T, unitId: 'KAR-1', title: 'one (written by a new-code daemon)' });
+      }
+    },
+  });
+  assert.equal(await migrateProjects(GO, r.deps), 0, text(r));
+  assert.match(text(r), /workUnits: 1 written, 2 already there \(1 created by another writer since read: left as it is\), 3 old doc\(s\) deleted/);
+  assert.equal(r.db.docs.get(`workUnits/${T}~KAR-1`)?.title, 'one (written by a new-code daemon)');
+  assert.equal(r.db.docs.has('workUnits/KAR-1'), false);
+});
+
+test('M2: a backup-index doc changed between the relink\'s read and its write keeps the move open; the next run links it', async () => {
+  let once = true;
+  const r = rig({
+    beforeApply: (ops, db) => {
+      if (once && ops.some((o) => o.op === 'update' && o.path === `backupUnits/${T}~KAR-1`)) {
+        once = false;
+        db.docs.set(`backupUnits/${T}~KAR-1`, { ...db.docs.get(`backupUnits/${T}~KAR-1`), note: 'a late write' });
+      }
+    },
+  });
+  assert.equal(await migrateProjects(GO, r.deps), 1, text(r));
+  assert.match(text(r), /backupUnits: 1 doc\(s\) changed since read: their links are looked at again by the next run/);
+  assert.match(text(r), /Not done: 1 row\(s\) changed/);
+  const bu = () => r.db.docs.get(`backupUnits/${T}~KAR-1`) as Doc;
+  assert.equal((bu().workflow as Doc).object, 'gs://b/ks-flow/KAR-1/workflow.tar.zst', 'not written over the late write');
+  assert.equal(settingsOf(r.db).projectMove.state, 'running');
+  const again = rig({ db: r.db, objects: r.bucket.objects });
+  assert.equal(await migrateProjects(GO, again.deps), 0, text(again));
+  assert.equal((bu().workflow as Doc).object, `gs://b/${P}KAR-1/workflow.tar.zst`);
+  assert.equal(bu().note, 'a late write', 'the late write is kept');
+  assert.equal(settingsOf(r.db).projectMove.state, 'done');
+});
+
+test('M2 docDbMoveStore: create only while absent; replace and a guarded update only while unchanged', async () => {
+  const db = new MemoryDocDb({ 'workUnits/A': { t: 'a' }, 'workUnits/B': { t: 'b', extra: 1 }, 'workUnits/C': { t: 'c' } });
+  const s = docDbMoveStore(db, 'mem');
+  const rows = new Map((await s.list('workUnits')).map((r) => [r.id, r]));
+  const g = (id: string) => ({ version: rows.get(id)!.version!, ref: rows.get(id)!.ref });
+  db.docs.set('workUnits/C', { t: 'c (late)' });
+  const res = await s.apply([
+    { op: 'create', path: 'workUnits/A', data: { t: 'not this' } },
+    { op: 'create', path: 'workUnits/N', data: { t: 'new' } },
+    { op: 'replace', path: 'workUnits/B', data: { t: 'b2' }, guard: g('B') },
+    { op: 'replace', path: 'workUnits/C', data: { t: 'not this' }, guard: g('C') },
+    { op: 'update', path: 'workUnits/C', data: { x: 1 }, guard: g('C') },
+    { op: 'update', path: 'workUnits/A', data: { x: 1 }, guard: g('A') },
+  ], NO_FENCE);
+  assert.deepEqual(res.skipped, ['workUnits/A', 'workUnits/C', 'workUnits/C']);
+  assert.deepEqual(db.docs.get('workUnits/A'), { t: 'a', x: 1 });
+  assert.deepEqual(db.docs.get('workUnits/N'), { t: 'new' });
+  assert.deepEqual(db.docs.get('workUnits/B'), { t: 'b2' }, 'a replace is the whole doc');
+  assert.deepEqual(db.docs.get('workUnits/C'), { t: 'c (late)' });
+});
+
+test('M2 firestoreMoveStore: create only while absent, replace and a guarded update at the read updateTime; each skipped, never written over', async () => {
+  const fs = new FakeFs({ 'meta/settings': { schemaVersion: 2 }, 'workUnits/A': { t: 'a' }, 'workUnits/B': { t: 'b', extra: 1 }, 'workUnits/C': { t: 'c' } });
+  const s = firestoreMoveStore(new MemoryDocDb({}), fs, 'fake');
+  const rows = new Map((await s.list('workUnits')).map((r) => [r.id, r]));
+  const g = (id: string) => ({ version: rows.get(id)!.version!, ref: rows.get(id)!.ref });
+  fs.touch('workUnits/C', { t: 'c (late)' });
+  const commits = fs.commits;
+  const res = await s.apply(
+    [
+      { op: 'create', path: 'workUnits/A', data: { t: 'not this' } },
+      { op: 'create', path: 'workUnits/N', data: { t: 'new' } },
+      { op: 'replace', path: 'workUnits/B', data: { t: 'b2' }, guard: g('B') },
+      { op: 'replace', path: 'workUnits/C', data: { t: 'not this' }, guard: g('C') },
+      { op: 'update', path: 'workUnits/A', data: { x: 1 }, guard: g('A') },
+    ],
+    NO_FENCE,
+  );
+  assert.deepEqual(res.skipped, ['workUnits/A', 'workUnits/C']);
+  assert.equal(fs.commits, commits + 1, 'one transaction');
+  assert.deepEqual(fs.docs.get('workUnits/A')?.data, { t: 'a', x: 1 });
+  assert.deepEqual(fs.docs.get('workUnits/N')?.data, { t: 'new' });
+  assert.deepEqual(fs.docs.get('workUnits/B')?.data, { t: 'b2' }, 'a replace is the whole doc: the fields the new doc lacks are gone');
+  assert.deepEqual(fs.docs.get('workUnits/C')?.data, { t: 'c (late)' });
+  // the guarded update of A held at its read time; A has changed since (that update): another one is skipped
+  assert.deepEqual((await s.apply([{ op: 'update', path: 'workUnits/A', data: { y: 1 }, guard: g('A') }], NO_FENCE)).skipped, ['workUnits/A']);
+});
+
+test('M2 PocketBase: create only while absent; replace and a guarded update compare the record hash first', async () => {
+  const pb = new FakePb({ work_units: [{ key: 'A', projectKey: T, data: { t: 'a' } }, { key: 'C', projectKey: T, data: { t: 'c' } }], backup_units: [{ uid: `${T}~K`, projectKey: T, data: { uid: `${T}~K`, t: 'k' } }] });
+  const s = pocketbaseMoveStore(pb, LOCK);
+  const rows = new Map([...(await s.list('workUnits')), ...(await s.list('backupUnits'))].map((r) => [r.id, r]));
+  const g = (id: string) => ({ version: rows.get(id)!.version!, ref: rows.get(id)!.ref });
+  pb.tables.get('work_units')!.find((r) => r.key === 'C')!.data = { t: 'c (late)' };
+  const res = await s.apply([
+    { op: 'create', path: 'workUnits/A', data: { t: 'not this', projectId: T } },
+    { op: 'create', path: 'workUnits/N', data: { t: 'new', projectId: T } },
+    { op: 'replace', path: 'workUnits/C', data: { t: 'not this', projectId: T }, guard: g('C') },
+    { op: 'replace', path: 'workUnits/A', data: { t: 'a2', projectId: T }, guard: g('A') },
+    { op: 'update', path: `backupUnits/${T}~K`, data: { linked: true }, guard: g(`${T}~K`) },
+  ], NO_FENCE);
+  assert.deepEqual(res.skipped, ['workUnits/A', 'workUnits/C']);
+  const wu = (k: string) => pb.tables.get('work_units')!.find((r) => r.key === k)!;
+  assert.deepEqual(wu('A').data, { t: 'a2', projectId: T });
+  assert.deepEqual(wu('N').data, { t: 'new', projectId: T });
+  assert.deepEqual(wu('C').data, { t: 'c (late)' });
+  assert.deepEqual(pb.tables.get('backup_units')![0].data, { uid: `${T}~K`, t: 'k', linked: true });
+  assert.deepEqual((await s.apply([{ op: 'update', path: `backupUnits/${T}~K`, data: { again: true }, guard: g(`${T}~K`) }], NO_FENCE)).skipped, [`backupUnits/${T}~K`], 'changed since read');
+});
+
+// ── round 25 L2: a folder named like a project that holds old-layout unit files ──
+
+test('L2: objectKind tells the old layout\'s shape first: unit files right under a project-named folder are reported, never moved', () => {
+  const known = new Set([T, 'other-proj']);
+  assert.deepEqual(objectKind(GCS, `${P}manifest.json`, T, known), { kind: 'mixed' });
+  assert.deepEqual(objectKind(GCS, `${P}transcript/s1.jsonl.zst`, T, known), { kind: 'mixed' });
+  assert.deepEqual(objectKind(GCS, 'ks-flow/other-proj/workflow.tar.zst', T, known), { kind: 'mixed' });
+  assert.deepEqual(objectKind(GCS, `${P}KAR-1/manifest.json`, T, known), { kind: 'ours' }, 'the new layout');
+  assert.deepEqual(objectKind(GCS, 'ks-flow/other-proj/KAR-1/manifest.json', T, known), { kind: 'ours' });
+  assert.equal(movedObjectName(GCS, `${P}manifest.json`, T, known), null);
+});
+
+test('L2: a move with a unit folder named like the project: the folder is listed for a person, the rest moves, and a re-run has nothing left', async () => {
+  const violations: string[] = [];
+  const r = rig({ violations });
+  r.bucket.put(`${P}manifest.json`, obj(12));
+  r.bucket.put(`${P}transcript/s9.jsonl.zst`, obj(13));
+  const before = { m: r.bucket.objects.get(`${P}manifest.json`), t: r.bucket.objects.get(`${P}transcript/s9.jsonl.zst`) };
+  assert.equal(await migrateProjects(GO, r.deps), 0, text(r));
+  assert.deepEqual(violations, []);
+  assert.match(text(r), /bucket +2 unit file\(s\) directly under a folder named like a project .*never moved/);
+  assert.match(text(r), new RegExp(`bucket: 2 unit file\\(s\\) directly under a folder named like a project: never moved`));
+  assert.deepEqual(r.bucket.objects.get(`${P}manifest.json`), before.m);
+  assert.deepEqual(r.bucket.objects.get(`${P}transcript/s9.jsonl.zst`), before.t);
+  assert.equal(settingsOf(r.db).projectMove.state, 'done');
+  const c = await countV1(r.deps.store, r.bucket);
+  assert.equal(c.mixed, 2);
+  assert.equal(c.bucketLeft, 0);
+  const again = rig({ db: r.db, objects: r.bucket.objects });
+  assert.equal(await migrateProjects(GO, again.deps), 0);
+  assert.match(text(again), /Already moved/);
+  assert.deepEqual(again.calls, []);
+});
+
+// ── round 25 L3: twin rows ──────────────────────────────────────────────────
+
+test('L3 PocketBase: old rows sharing one id are reported, none moved, not "left to move": a re-run does not claim again', async () => {
+  const seedTables = pbSeed();
+  const HASH2 = 'f0e1d2c3b4a59687';
+  seedTables.backup_units.push({ uid: 'KAR-1', projectKey: HASH2, data: { uid: 'KAR-1', identifier: 'KAR-1', sessions: {}, note: 'the other key' } });
+  const pb = new FakePb(seedTables);
+  const said: string[] = [];
+  assert.equal(await migrateProjects(GO, pbDeps(pb, said)), 0, said.join('\n'));
+  const t = said.join('\n');
+  assert.match(t, /backupUnits +rename 0; already new: 0/);
+  assert.match(t, /backupUnits +2 old row\(s\) share an id with another old row .*none of them is moved/);
+  assert.match(t, /2 old row\(s\) share an id with another old row .*none of them moved; look at them by hand:\n {4}backupUnits\/KAR-1/);
+  assert.deepEqual((pb.tables.get('backup_units') ?? []).map((r) => [r.uid, r.projectKey]).sort(), [['KAR-1', HASH], ['KAR-1', HASH2]], 'both kept as they were');
+  const c = await countV1(pocketbaseMoveStore(pb, LOCK));
+  assert.equal(c.total, 0, 'twins are not rows to move');
+  assert.equal(c.twins, 2);
+  const again: string[] = [];
+  const writes = pb.writes;
+  assert.equal(await migrateProjects(GO, pbDeps(pb, again)), 0);
+  assert.match(again.join('\n'), /Already moved/);
+  assert.equal(pb.writes, writes, 'no claim, nothing written');
+});
+
+// ── round 26 M2: fencing (every write holds only while the claim is this run's at its commit) ──
+
+test('M2: a take-over between an object\'s copy and its delete: the original is not deleted, the move stops', async () => {
+  let once = true;
+  const r: Rig = rig({
+    hooks: {
+      afterCopy: () => {
+        if (!once) return;
+        once = false;
+        const s = settingsOf(r.db);
+        r.db.docs.set('meta/settings', { ...s, projectMove: { ...s.projectMove, by: 'mac-b', run: 'run-b' } });
+      },
+    },
+  });
+  assert.equal(await migrateProjects(GO, r.deps), 1);
+  assert.match(text(r), /This move was taken over by B · Mac B \(mac-b\); stopping/);
+  assert.deepEqual(r.calls.filter((c) => c.startsWith('remove')), [], 'no delete after the take-over');
+  const copied = r.calls.filter((c) => c.startsWith('copy')).map((c) => c.slice('copy '.length));
+  assert.equal(copied.length, 1, 'and no further copy');
+  assert.ok(r.bucket.objects.has(copied[0]), 'the original stays');
+});
+
+test('M2 self-fence: no beat lands for SELF_FENCE_MS (this Mac\'s clock): the batch in flight is refused, the move stops; a re-run finishes it', async () => {
+  let clock = NOW;
+  let step = 0;
+  const r: Rig = rig({
+    over: { now: () => clock },
+    beforeApply: () => {
+      if (step++ === 0) clock = later(SELF_FENCE_MS); // e.g. the laptop slept
+    },
+  });
+  assert.equal(await migrateProjects(GO, r.deps), 1);
+  assert.match(text(r), /lost contact with the database \(no beat has landed for 120 s\); stopping before the next write\. Run the command again\./);
+  assert.equal(r.db.docs.has(`workUnits/${T}~KAR-1`), false, 'the batch in flight was refused at its commit');
+  assert.equal(settingsOf(r.db).projectMove.state, 'running');
+  const again = rig({ db: r.db, objects: r.bucket.objects, over: { now: () => clock } });
+  assert.equal(await migrateProjects(GO, again.deps), 0, text(again));
+  assert.equal(settingsOf(again.db).projectMove.state, 'done');
+});
+
+test('M2 self-fence: beats that land keep the move going; failed beats are said and count toward it', async () => {
+  let clock = NOW;
+  let failBeats = false;
+  let step = 0;
+  const r: Rig = rig({
+    over: { now: () => clock },
+    beforeApply: async () => {
+      step++;
+      if (step === 1) {
+        clock = later(90_000);
+        await r.beat(); // lands: the self-fence counts from here
+      } else if (step === 2) {
+        failBeats = true;
+        clock = later(150_000);
+        await r.beat();
+      } else if (step === 3) {
+        clock = later(90_000 + SELF_FENCE_MS);
+        await r.beat();
+      }
+    },
+  });
+  const store = r.deps.store;
+  r.deps.store = { ...store, transactSettings: async (fn) => (failBeats ? Promise.reject(new Error('UNAVAILABLE')) : store.transactSettings(fn)) };
+  assert.equal(await migrateProjects(GO, r.deps), 1);
+  assert.equal(settingsOf(r.db).projectMove.beat, 2);
+  assert.equal(settingsOf(r.db).projectMove.beatAt, later(90_000).toISOString());
+  assert.match(text(r), /\(a beat failed: UNAVAILABLE; 1 in a row, the last one landed 60 s ago; this run stops before its next write once that is 120 s\)/);
+  assert.match(text(r), /\(a beat failed: UNAVAILABLE; 2 in a row, the last one landed 120 s ago/);
+  assert.match(text(r), /lost contact with the database \(no beat has landed for 120 s\)/);
+  assert.ok(r.db.docs.has(`workUnits/${T}~KAR-1`), 'batches while the last beat was fresh landed');
+  assert.equal(r.db.docs.has(`backupUnits/${T}~KAR-1`), false, 'the third batch did not');
+});
+
+const CLAIM = { by: 'mac-a', run: 'run-1', state: 'running', projectId: T, startedAt: 'x' };
+const claimFence: Fence = (cur) => {
+  const l = claimLost(cur, 'mac-a', 'run-1', T);
+  if (l) throw new FenceError(l.why);
+};
+
+test('M2 firestoreMoveStore: each batch is one transaction that reads the claim; a take-over before its commit and the batch never lands', async () => {
+  const fs = new FakeFs({ 'meta/settings': { schemaVersion: 2, projectMove: CLAIM }, 'sessions/a': { x: 1 } });
+  const s = firestoreMoveStore(new MemoryDocDb({}), fs, 'fake');
+  await s.apply([{ op: 'update', path: 'sessions/a', data: { projectId: T } }], claimFence);
+  assert.equal(fs.docs.get('sessions/a')?.data.projectId, T, 'the claim holds: written');
+  // the take-over lands between the transaction's reads and its commit: Firestore runs it again, the fence refuses
+  fs.beforeCommit = () => {
+    fs.beforeCommit = null;
+    fs.touch('meta/settings', { schemaVersion: 2, projectMove: { ...CLAIM, by: 'mac-b', run: 'run-b' } });
+  };
+  const attempts = fs.attempts;
+  await assert.rejects(
+    s.apply(
+      [
+        { op: 'create', path: 'workUnits/N', data: { t: 'n' } },
+        { op: 'update', path: 'sessions/a', data: { y: 1 } },
+      ],
+      claimFence,
+    ),
+    /taken over by mac-b/,
+  );
+  assert.equal(fs.attempts, attempts + 2, 'the first commit was refused (the claim it read changed); the second read the take-over');
+  assert.equal(fs.docs.has('workUnits/N'), false);
+  assert.equal('y' in fs.docs.get('sessions/a')!.data, false);
+  // the project create too
+  const doc = { uid: T, name: 'karmasuite', colour: '#3b82f6', remotes: [], createdAt: 'x', createdBy: 'mac-a' };
+  await assert.rejects(s.createProject(doc, claimFence), /taken over by mac-b/);
+  assert.equal(fs.docs.has(`projects/${T}`), false);
+  fs.touch('meta/settings', { schemaVersion: 2, projectMove: CLAIM });
+  assert.equal(await s.createProject(doc, claimFence), true);
+  assert.equal(await s.createProject({ ...doc, name: 'other' }, claimFence), false);
+  assert.equal(fs.docs.get(`projects/${T}`)?.data.name, 'karmasuite');
+});
+
+test('M2 PocketBase: each write is fenced under the lock, op by op: after a take-over mid-batch no later op lands', async () => {
+  const pb = new FakePb(pbSeed());
+  let n = 0;
+  pb.beforeWrite = (what, p) => {
+    if (!what.startsWith('create work_units') || n++ > 0) return;
+    const m = p.tables.get('meta')![0];
+    const data = m.data as Doc;
+    m.data = { ...data, projectMove: { ...(data.projectMove as Doc), by: 'mac-b', run: 'run-b' } };
+  };
+  const said: string[] = [];
+  assert.equal(await migrateProjects(GO, pbDeps(pb, said)), 1, said.join('\n'));
+  assert.match(said.join('\n'), /This move was taken over by mac-b \(mac-b\); stopping/);
+  const keys = (pb.tables.get('work_units') ?? []).map((r) => String(r.key)).sort();
+  assert.deepEqual(keys, [`${T}~KAR-1`, 'KAR-1', 'KAR-2'].sort(), 'the op already past its fence landed; the next one did not');
+});
+
+test('M5 PocketBase: the move\'s meta/settings read-modify-writes and its row writes wait for the meta-settings lock', async () => {
+  const pb = new FakePb(pbSeed());
+  const s = pocketbaseMoveStore(pb, LOCK);
+  let release!: () => void;
+  const held = withFileLock(LOCK, () => new Promise<void>((res) => (release = res))); // the board or the daemon holds it
+  await new Promise((res) => setTimeout(res, 20));
+  let landed = 0;
+  const claim = s.transactSettings(() => ({ schemaVersion: 2 })).then(() => landed++);
+  const row = s.apply([{ op: 'create', path: 'workUnits/N', data: { t: 'n', projectId: T } }], NO_FENCE).then(() => landed++);
+  await new Promise((res) => setTimeout(res, 150));
+  assert.equal(landed, 0, 'both wait while the lock is held');
+  assert.equal((pb.tables.get('meta')![0].data as Doc).schemaVersion, 1);
+  assert.equal(pb.writes, 0);
+  release();
+  await held;
+  await Promise.all([claim, row]);
+  assert.equal((pb.tables.get('meta')![0].data as Doc).schemaVersion, 2);
+  assert.ok((pb.tables.get('work_units') ?? []).some((r) => r.key === 'N'));
+});
+
+// ── round 26 M4: a re-run after done ────────────────────────────────────────
+
+test('M4: an old doc written again after done, its copy unchanged: the next run copies it again, then deletes it; backup links follow', async () => {
+  const first = rig();
+  assert.equal(await migrateProjects(GO, first.deps), 0);
+  // an old Mac writes the old-format docs again (late), with an upload of its own
+  first.db.docs.set('workUnits/KAR-1', { unitId: 'KAR-1', title: 'one (late)', deviceId: 'mac-a' });
+  first.db.docs.set('backupUnits/KAR-1', {
+    uid: 'KAR-1',
+    identifier: 'KAR-1',
+    sessions: {
+      's1.jsonl': { size: 1, mtimeMs: 1, object: 'gs://b/ks-flow/KAR-1/transcript/s1.jsonl.zst', uploadedAt: 'x' },
+      's2.jsonl': { size: 2, mtimeMs: 2, object: 'gs://b/ks-flow/KAR-1/transcript/s2.jsonl.zst', uploadedAt: 'y' },
+    },
+    workflow: { object: 'gs://b/ks-flow/KAR-1/workflow.tar.zst', size: 50, uploadedAt: 'x' },
+    timeLog: null,
+  });
+  first.bucket.put('ks-flow/KAR-1/transcript/s2.jsonl.zst', obj(200));
+  const second = rig({ db: first.db, objects: first.bucket.objects, over: { now: () => later(60 * MIN) } });
+  assert.equal(await migrateProjects(REPORT, second.deps), 0);
+  assert.match(text(second), /workUnits +rename 1 \(1 changed since the move copied them: copied again\)/);
+  assert.match(text(second), /backupUnits +rename 1 \(1 changed since the move copied them: copied again\)/, 'the relink renewed the copy\'s hash: still the move\'s copy');
+  second.said.length = 0;
+  assert.equal(await migrateProjects(GO, second.deps), 0, text(second));
+  assert.match(text(second), /workUnits: 1 written \(1 copied again: the old doc had changed\), 0 already there, 1 old doc\(s\) deleted/);
+  assert.equal(second.db.docs.get(`workUnits/${T}~KAR-1`)?.title, 'one (late)');
+  assert.equal(second.db.docs.has('workUnits/KAR-1'), false);
+  const bu = second.db.docs.get(`backupUnits/${T}~KAR-1`) as Doc;
+  const sessions = bu.sessions as Record<string, Doc>;
+  assert.equal(sessions['s2.jsonl'].object, `gs://b/${P}KAR-1/transcript/s2.jsonl.zst`, 'the late entry kept, and its link follows its object');
+  assert.equal(sessions['s1.jsonl'].object, `gs://b/${P}KAR-1/transcript/s1.jsonl.zst`);
+  assert.equal((bu.movedFrom as Doc).copy, copyVersion(bu));
+  assert.equal(second.db.docs.has('backupUnits/KAR-1'), false);
+  assert.equal(settingsOf(second.db).projectMove.state, 'done');
+});
+
+test('M4: an old doc written again after done whose copy changed too: both kept, listed and counted, never deleted; the move is done', async () => {
+  const first = rig();
+  assert.equal(await migrateProjects(GO, first.deps), 0);
+  const edited = { ...(first.db.docs.get(`workUnits/${T}~KAR-1`) as Doc), title: 'one (edited on new code)' };
+  first.db.docs.set(`workUnits/${T}~KAR-1`, edited);
+  const late = { unitId: 'KAR-1', title: 'one (late)', deviceId: 'mac-a' };
+  first.db.docs.set('workUnits/KAR-1', late);
+  first.db.docs.set('reminders/r9', { uid: 'r9', kind: 'custom', projectId: HASH }); // something else to move: the run goes on
+  const second = rig({ db: first.db, objects: first.bucket.objects, over: { now: () => later(60 * MIN) } });
+  assert.equal(await migrateProjects(GO, second.deps), 0, text(second));
+  assert.match(text(second), /workUnits +rename 0; already new: 3/);
+  assert.match(text(second), /workUnits +1 old row\(s\) changed since the move copied them, and so did the copy: both are kept; look at them by hand:\n {4}workUnits\/KAR-1/);
+  assert.match(text(second), / {2}1 old row\(s\) changed since the move copied them, and so did the copy: both kept; look at them by hand:\n {4}workUnits\/KAR-1/);
+  assert.deepEqual(second.db.docs.get('workUnits/KAR-1'), late, 'never deleted');
+  assert.deepEqual(second.db.docs.get(`workUnits/${T}~KAR-1`), edited, 'never overwritten');
+  assert.equal(settingsOf(second.db).projectMove.state, 'done');
+  const c = await countV1(second.deps.store, second.bucket);
+  assert.equal(c.rowConflicts, 1);
+  assert.equal(c.total, 0, 'not a row left to move: a re-run does not claim again');
+  const third = rig({ db: second.db, objects: second.bucket.objects });
+  assert.equal(await migrateProjects(GO, third.deps), 0);
+  assert.match(text(third), /Already moved/);
+  assert.deepEqual(third.calls, []);
+});
+
+test('M4 renameCase: create, delete, recopy, conflict', () => {
+  const old: Row = { id: 'K', data: { t: 'late' }, version: 'v2' };
+  const copy = (data: Doc, version: string): Row => {
+    const d = { ...data };
+    return { id: `${T}~K`, data: { ...d, movedFrom: { move: 'm', version, copy: copyVersion(d) } } };
+  };
+  assert.equal(renameCase(old, undefined), 'create');
+  assert.equal(renameCase(old, { id: `${T}~K`, data: { t: 'new code' } }), 'delete', 'a doc the move did not write: section 4');
+  assert.equal(renameCase(old, copy({ t: 'x' }, 'v2')), 'delete', 'the copy of this very version');
+  assert.equal(renameCase(old, copy({ t: 'x' }, 'v1')), 'recopy');
+  const changed = copy({ t: 'x' }, 'v1');
+  changed.data.t = 'edited';
+  assert.equal(renameCase(old, changed), 'conflict');
+  assert.equal(renameCase(old, { id: `${T}~K`, data: { t: 'x', movedFrom: { move: 'm', version: 'v1' } } }), 'conflict', 'a copy without a hash cannot be told unchanged');
+});
+
+// ── round 26 L4: a key with a dot ───────────────────────────────────────────
+
+test('L4 firestoreMoveStore: a key with a dot is one top-level field, in a replace and in an update', async () => {
+  const fs = new FakeFs({ 'meta/settings': {}, 'backupUnits/X': { uid: 'X', old: true } });
+  const s = firestoreMoveStore(new MemoryDocDb({}), fs, 'fake');
+  const [row] = await s.list('backupUnits');
+  const whole = { uid: 'X', 'a.b': 1, sessions: { 's1.jsonl': { object: 'o' } } };
+  assert.deepEqual((await s.apply([{ op: 'replace', path: 'backupUnits/X', data: whole, guard: { version: row.version!, ref: row.ref } }], NO_FENCE)).skipped, []);
+  assert.deepEqual(fs.docs.get('backupUnits/X')?.data, whole, 'the whole doc, the dotted key as it is');
+  await s.apply([{ op: 'update', path: 'backupUnits/X', data: { 'c.d': 2, sessions: { 's2.jsonl': { object: 'p' } } } }], NO_FENCE);
+  const d = fs.docs.get('backupUnits/X')!.data;
+  assert.equal(d['c.d'], 2);
+  assert.equal('c' in d, false, 'not read as the path c → d');
+  assert.deepEqual(d.sessions, { 's2.jsonl': { object: 'p' } }, 'a top-level field replaced whole');
+  assert.equal(d['a.b'], 1);
 });

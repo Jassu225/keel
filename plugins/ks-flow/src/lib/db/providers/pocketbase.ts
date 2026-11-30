@@ -12,9 +12,10 @@
 // A read called with ANY_PROJECT ('', lib/projects.ts) leaves the projectKey
 // filter out: the rows about the person (Briefing, master events, notes) and
 // the daemon's reads over every project. Schema is provisioned by pb_migrations.
+import { join } from 'node:path';
 import PocketBase from 'pocketbase';
 import { dataDir, type Config } from '../../config.js';
-import { storeWriteBlock } from '../../versioning.js';
+import { storeWriteBlock, storeWriteWaits } from '../../versioning.js';
 import { applyMerge } from '../merge.js';
 import { WriteGate } from '../write-gate.js';
 import type {
@@ -41,6 +42,9 @@ import type {
   Unsubscribe,
   WorkUnitDoc,
 } from '../types.js';
+import { ProjectRowMissingError, UnitPrefixTakenError } from '../types.js';
+import { firstFreeNumber, nextNumber, raiseCounterPatch } from '../devicestore.js';
+import { assertStillMine, PB_LOCK_OPTIONS, PB_REQUEST_TIMEOUT_MS, withFileLock, type HeldLock } from '../file-lock.js';
 
 // `projects` also holds the retired meta/project row (data = LegacyProjectDoc)
 // under LEGACY_PROJECT_KEY, which is never a project id; a project row
@@ -93,7 +97,7 @@ async function deleteWhere(pb: PocketBase, col: string, filter: string, forget?:
 }
 
 /** How long one PocketBase call may take: a server that never answers must not hold a caller for ever. */
-export const POCKETBASE_TIMEOUT_MS = 30_000;
+export const POCKETBASE_TIMEOUT_MS = PB_REQUEST_TIMEOUT_MS;
 
 /** What a PocketBase call that ran out of time throws. */
 export class PocketbaseTimeout extends Error {
@@ -617,11 +621,12 @@ class PocketbaseDevices implements DeviceStore {
   }
 
   /** Read-modify-write merge of `data`, deep like Firestore's, `replace` fields whole (lib/db/merge.ts; one writer per row: a device writes its own). */
-  private async merge(col: string, key: string, patch: Record<string, unknown>, replace?: string[]): Promise<void> {
+  private async merge(col: string, key: string, patch: Record<string, unknown>, replace?: string[], held?: HeldLock): Promise<void> {
     if (this.gate.drop()) return;
     const clean = JSON.parse(JSON.stringify(patch)) as Record<string, unknown>;
     const cur = await this.row(col, 'key', key);
     const data = applyMerge(cur?.data ?? null, { data: clean, replace });
+    assertStillMine(held, `${col}/${key}`); // a lock taken over meanwhile: this read is stale, so nothing is written
     if (cur) await this.pb.collection(col).update(cur.id, { data });
     else await this.pb.collection(col).create({ key, data });
   }
@@ -645,30 +650,55 @@ class PocketbaseDevices implements DeviceStore {
   async getSettings(): Promise<SettingsDoc | null> {
     return ((await this.row(META, 'key', 'settings'))?.data as SettingsDoc | undefined) ?? null;
   }
-  async mergeSettings(patch: Partial<SettingsDoc>): Promise<void> {
-    await this.merge(META, 'settings', patch as Record<string, unknown>);
+  /**
+   * The lock file around every read-modify-write of meta/settings on this Mac
+   * (review round 26 M5): the daemon's merges and version raise here, the
+   * board's merges (web/lib/serverdb.ts) and the project move take the same
+   * file, so none puts back a field another wrote meanwhile (a move's claim).
+   * Tests point it elsewhere.
+   */
+  settingsLockFile = (): string => join(dataDir(), 'locks', 'meta-settings.lock');
+  private underSettingsLock<T>(fn: (held: HeldLock) => Promise<T>): Promise<T> {
+    // A lock is left over only when its holder is dead (round 27); every write checks it is still ours first.
+    return withFileLock(this.settingsLockFile(), fn, PB_LOCK_OPTIONS);
   }
-  /** Read-modify-write (PocketBase is one device's own store: no second writer to race). */
+  async mergeSettings(patch: Partial<SettingsDoc>): Promise<void> {
+    if (this.gate.drop()) return;
+    await this.underSettingsLock((held) => this.merge(META, 'settings', patch as Record<string, unknown>, undefined, held));
+  }
+  /** Read-modify-write under the settings lock (PocketBase has no transaction). */
   async raiseVersion(patch: (current: SettingsDoc | null) => Partial<SettingsDoc> | null): Promise<SettingsDoc | null> {
     // Like Firestore's transaction while writes are off: nothing written.
     if (this.gate.drop()) return null;
-    const row = await this.row(META, 'key', 'settings');
-    const p = patch((row?.data as SettingsDoc | undefined) ?? null);
-    if (!p || !row) return null;
-    const next = applyMerge(row.data, { data: JSON.parse(JSON.stringify(p)) as Record<string, unknown> });
-    await this.pb.collection(META).update(row.id, { data: next });
-    return next as unknown as SettingsDoc;
+    return this.underSettingsLock(async (held) => {
+      const row = await this.row(META, 'key', 'settings');
+      const p = patch((row?.data as SettingsDoc | undefined) ?? null);
+      if (!p || !row) return null;
+      const next = applyMerge(row.data, { data: JSON.parse(JSON.stringify(p)) as Record<string, unknown> });
+      assertStillMine(held, 'meta/settings');
+      await this.pb.collection(META).update(row.id, { data: next });
+      return next as unknown as SettingsDoc;
+    });
   }
+  /**
+   * Create meta/settings; false when it is there. Allowed while writes only
+   * wait for the first settings read (`settings-unread`): this create is that
+   * read's outcome (review round 26 L1: the daemon's gate opens only once it
+   * succeeded); refused, like every write, while behind or waiting for the move.
+   */
   async createSettings(doc: SettingsDoc): Promise<boolean> {
-    this.refuse('meta/settings');
-    try {
-      await this.pb.collection(META).create({ key: 'settings', data: JSON.parse(JSON.stringify(doc)) });
-      return true;
-    } catch (e) {
-      // the unique index on `key` refuses a second one
-      if (statusOf(e) === 400 && (await this.row(META, 'key', 'settings'))) return false;
-      throw e;
-    }
+    if (!this.gate.waiting()) this.refuse('meta/settings');
+    return this.underSettingsLock(async (held) => {
+      try {
+        assertStillMine(held, 'meta/settings');
+        await this.pb.collection(META).create({ key: 'settings', data: JSON.parse(JSON.stringify(doc)) });
+        return true;
+      } catch (e) {
+        // the unique index on `key` refuses a second one
+        if (statusOf(e) === 400 && (await this.row(META, 'key', 'settings'))) return false;
+        throw e;
+      }
+    });
   }
   async getMasterRequests(): Promise<MasterRequestDoc[]> {
     const recs = await this.pb.collection(MASTER_REQUESTS).getFullList({ sort: 'createdAt' });
@@ -719,6 +749,54 @@ class PocketbaseDevices implements DeviceStore {
       return true;
     }
   }
+  /**
+   * Read-modify-write on the project's row: PocketBase has no transaction here.
+   * It is one Mac's own store, so the unit counter is serialized on this Mac
+   * with a lock file in the data folder (review round 25 L12): two `ks-start`
+   * runs in the same instant get two numbers.
+   */
+  private async projectRow(id: string): Promise<{ id: string; data: Record<string, unknown> }> {
+    const cur = await this.row(PROJECTS, 'key', id);
+    if (!cur || !isProjectData(cur.data)) throw new ProjectRowMissingError(id);
+    return { id: cur.id, data: cur.data as Record<string, unknown> };
+  }
+  async setUnitPrefix(id: string, prefix: string): Promise<void> {
+    this.refuse(`projects/${id}`);
+    const cur = await this.projectRow(id);
+    for (const r of await this.getProjects()) {
+      if (r.uid !== id && String(r.unitPrefix ?? '').toUpperCase() === prefix.toUpperCase()) throw new UnitPrefixTakenError(prefix, r.uid);
+    }
+    await this.pb.collection(PROJECTS).update(cur.id, { data: { ...cur.data, unitPrefix: prefix } });
+  }
+  /** The lock file around the counter's read-modify-write (tests point it elsewhere). */
+  lockFile = (): string => join(dataDir(), 'locks', 'next-unit.lock');
+  async nextUnitNumber(id: string, atLeast: number): Promise<number> {
+    this.refuse(`projects/${id}`);
+    return withFileLock(this.lockFile(), async (held) => {
+      const cur = await this.projectRow(id);
+      // Past every number whose card exists (a number handed out offline is never handed out again).
+      const n = await firstFreeNumber(nextNumber(cur.data.nextUnit, atLeast), cur.data.unitPrefix, async (unit) => !!(await this.row(WORK_UNITS, 'key', `${id}~${unit}`)));
+      assertStillMine(held, `projects/${id}`);
+      await this.pb.collection(PROJECTS).update(cur.id, { data: { ...cur.data, nextUnit: n + 1 } });
+      return n;
+    }, PB_LOCK_OPTIONS);
+  }
+  async raiseNextUnit(id: string, atLeast: number): Promise<boolean> {
+    this.refuse(`projects/${id}`);
+    return withFileLock(this.lockFile(), async (held) => {
+      const cur = await this.projectRow(id);
+      const patch = raiseCounterPatch(cur.data.nextUnit, atLeast);
+      if (!patch) return false;
+      assertStillMine(held, `projects/${id}`);
+      await this.pb.collection(PROJECTS).update(cur.id, { data: { ...cur.data, ...patch } });
+      return true;
+    }, PB_LOCK_OPTIONS);
+  }
+  async getCardUnits(projectId: string): Promise<string[]> {
+    const head = `${projectId}~`;
+    const recs = await this.pb.collection(WORK_UNITS).getFullList({ filter: this.pb.filter('projectKey={:k}', { k: projectId }), fields: 'key' });
+    return recs.map((r) => String(r.key)).filter((k) => k.startsWith(head)).map((k) => k.slice(head.length));
+  }
   async getLegacyProject(): Promise<LegacyProjectDoc | null> {
     return null;
   }
@@ -735,7 +813,14 @@ class PocketbaseDevices implements DeviceStore {
  * version raise writes nothing. `gate` is for tests.
  */
 export function createPocketbaseProvider(cfg: Config, gate?: WriteGate): DbProvider {
-  const g = gate ?? new WriteGate(() => storeWriteBlock(dataDir()), (...a) => console.error('[ks-flow pocketbase]', ...a));
+  const g =
+    gate ??
+    new WriteGate(
+      () => storeWriteBlock(dataDir()),
+      (...a) => console.error('[ks-flow pocketbase]', ...a),
+      Date.now,
+      () => storeWriteWaits(dataDir()),
+    );
   let writer: PocketbaseWriter | undefined;
   let source: PocketbaseSource | undefined;
   let backups: PocketbaseBackups | undefined;

@@ -11,10 +11,12 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { NextResponse } from 'next/server';
-import { launchdLabel, tryPocketbasePort } from '@/lib/tryMode';
+import { boardDataDir } from '@/lib/boardConfig';
+import { pocketbasePort } from '@/lib/pbEndpoint';
+import { launchdLabel, pocketbaseMatch } from '@/lib/tryMode';
 
 const pexec = promisify(execFile);
-// Try mode (KS_TRY=1) stops its own job and its own PocketBase only.
+// Try mode (KS_TRY=1) stops its own job and its own PocketBase only; the live board stops only the live ones.
 const LABEL = launchdLabel();
 
 export const dynamic = 'force-dynamic';
@@ -38,9 +40,8 @@ export async function POST(): Promise<NextResponse> {
   // 2. Kill any orphaned PocketBase server (no-op if the daemon already did, or
   //    when the store is Firestore and none runs: reported as 'none running').
   try {
-    // Try mode: only the server on the try port (the live PocketBase runs `pocketbase serve` too).
-    const tryPort = tryPocketbasePort();
-    await pexec('pkill', ['-f', tryPort === null ? 'pocketbase serve' : `pocketbase serve --http=127.0.0.1:${tryPort}`]);
+    // Only THIS setup's server: its port and its data folder (the try board never matches the live PocketBase, nor the live board the try one).
+    await pexec('pkill', ['-f', pocketbaseMatch(pocketbasePort(), boardDataDir())]);
     result.pocketbase = 'stopped';
   } catch {
     result.pocketbase = 'none running';

@@ -69,6 +69,7 @@ import { createProvider } from './lib/db/index.js';
 import { deviceIdentity, resolveDeviceId } from './lib/device.js';
 import { cardOwner, moveCard, startDecision } from './lib/card-owner.js';
 import { agoText, formatDevices, listDevices, readDevicesCache, refreshRows } from './lib/device-list.js';
+import { unitIdsCommand } from './lib/unit-ids.js';
 import { formatPeers, formatPeersMarkdown, peerRows, type PeerRow } from './lib/peers.js';
 import { randomUUID } from 'node:crypto';
 import { COMMANDS, isCommandName } from './lib/device-commands.js';
@@ -228,12 +229,31 @@ async function cardUidForCli(store: DeviceStore, unit: string, arg: string | und
   return uid;
 }
 
-/** `ks-flow projects find --remote <r>…`: the store's project row sharing a remote, or {} (exit 0); 2 when the store can't answer. */
+/**
+ * `ks-flow projects find --remote <r>…`: the store's project row sharing a
+ * remote, or {} (exit 0); 2 when the store can't answer.
+ * `projects list | set-prefix | next-unit | units`: the unit ids (lib/unit-ids.ts).
+ */
 async function projectsCmd(rest: string[], json: boolean): Promise<void> {
-  const [sub] = positional(rest, ['--remote']);
+  const [sub, ...pos] = positional(rest, ['--remote', '--at-least']);
+  if (sub === 'list' || sub === 'set-prefix' || sub === 'next-unit' || sub === 'units') {
+    const atLeast = flag(rest, '--at-least');
+    if (rest.includes('--at-least') && atLeast === undefined) fail(2, '--at-least needs a number');
+    let store: DeviceStore;
+    try {
+      store = createProvider(loadConfig()).devices();
+    } catch (e) {
+      fail(2, `can't open the store (${(e as Error).message})`);
+    }
+    // timed: a store that never answers is "can't answer" (exit 2), not a hang.
+    const res = await timed(unitIdsCommand(store, sub, pos, { json, atLeast })).catch((e: Error) => ({ code: 2, out: undefined, err: `can't reach the store (${e.message})` }));
+    if (res.out !== undefined) console.log(res.out);
+    if (res.err) console.error(`ks-flow: ${res.err}`);
+    process.exit(res.code);
+  }
   const remotes: string[] = [];
   for (let i = 0; i < rest.length; i++) if (rest[i] === '--remote' && i + 1 < rest.length) remotes.push(rest[++i]);
-  if (sub !== 'find' || remotes.length === 0) fail(2, 'usage: ks-flow projects find --remote <remote> [--remote <remote>…] [--json]');
+  if (sub !== 'find' || remotes.length === 0) fail(2, 'usage: ks-flow projects find --remote <remote> [--remote <remote>…] [--json] | list | set-prefix <id> <PREFIX> | next-unit <id> [--at-least <n>]');
   let rows: ProjectDoc[];
   try {
     rows = await timed(createProvider(loadConfig()).devices().getProjects());
