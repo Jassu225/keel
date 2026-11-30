@@ -192,6 +192,19 @@ if [ "$(jq -r '"\(.version // "")|\(.pluginRoot // "")"' "$DAEMON_DIR/build.json
   BUILD_STALE=1
 fi
 
+# While a store move's lock exists (a move that runs, or one that stopped half way) the daemon is not
+# rebuilt: the move's own process runs from this folder's lib and dist, which a rebuild deletes. Both
+# flags go to 0, so the rebuild, the build.json write and the restart that follows a rebuild all wait;
+# nothing is recorded as built, so the first session after the lock is gone rebuilds. The rest of
+# bootstrap runs as it does.
+# >>> build-guard (extracted and run by src/lib/bootstrap-store-env.test.ts)
+if [ -e "$DATA_DIR/store-move.lock" ]; then
+  echo "[ks-flow] a store move is running, or stopped half way, on this Mac: the daemon is not rebuilt now." >&2
+  NEED_BUILD=0
+  BUILD_STALE=0
+fi
+# <<< build-guard
+
 if [ "$NEED_BUILD" = "1" ]; then
   echo "[ks-flow] installing/building daemon into $DAEMON_DIR" >&2
   mkdir -p "$DAEMON_DIR"
@@ -218,8 +231,127 @@ fi
 # src/lib/config.ts): explicit db_provider wins; else firestore iff a cloud
 # project is configured; else pocketbase (the zero-config local default).
 PB_VERSION=0.39.2
-# The raw names in $DATA_DIR/.env count too (the daemon and board load that file).
-envval() { [ -f "$DATA_DIR/.env" ] && sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*['\"]\{0,1\}\([^'\"]*\)['\"]\{0,1\}[[:space:]]*$/\1/p" "$DATA_DIR/.env" | tail -1; }
+# >>> store-env (extracted and run by src/lib/bootstrap-store-env.test.ts)
+# One place names the store: the data folder's .env. For the names that pick
+# the store a line in "$DATA_DIR/.env" wins over this shell's environment, as
+# in the daemon and the board (src/lib/envfile.ts). A plain name and its
+# CLAUDE_PLUGIN_OPTION_ form are one pair: when .env has a line of either form,
+# the pair's values from the environment are dropped, the plugin option is set
+# to what .env says (its own line first, else the plain one; the plist below
+# carries it), and the plain name to its own line or nothing. Without such a
+# line nothing changes. The Firestore key file (FIRESTORE_CREDENTIALS) is one of
+# these names too.
+# One rule for reading a line, the same in every reader (src/lib/env-cases.json
+# tests them all): the first line of a key counts; a line starting with
+# `export ` is ignored; the value is trimmed, a trailing ` # comment` of an
+# unquoted value is dropped, quotes are taken off; for the provider
+# (DB_PROVIDER, CLAUDE_PLUGIN_OPTION_db_provider) the value is lower-cased, a
+# line whose value is empty is no line (the first line of the key still decides:
+# a later line of it does not count), and anything else but pocketbase or
+# firestore is refused with one sentence that names the file and the line.
+# Every other store name keeps an empty value as a value.
+store_env_line() { # key → "<line number>:<line>" of its first line in $DATA_DIR/.env; status 1 when there is none (a line may start with a UTF-8 byte-order mark, as in the TypeScript readers)
+  local f="$DATA_DIR/.env" bom
+  [ -f "$f" ] || return 1
+  bom="$(printf '\357\273\277')"
+  grep -n -m1 -E "^(${bom})?[[:space:]]*$1[[:space:]]*=" "$f" 2>/dev/null
+}
+store_env_value() { # the text after `=` → the value by the rule
+  local val q rest
+  val="$(printf '%s' "$1" | tr -d '\r' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+  case "$val" in
+    (\"*) q='"' ;;
+    (\'*) q="'" ;;
+    (*) q='' ;;
+  esac
+  if [ -n "$q" ]; then
+    rest="${val#?}"
+    case "$rest" in
+      (*"$q"*) printf '%s' "${rest%%"$q"*}"; return 0 ;;
+    esac
+  fi
+  case "$val" in
+    ('#'*) return 0 ;;
+  esac
+  printf '%s' "$val" | sed -e 's/[[:space:]]#.*$//' -e 's/[[:space:]]*$//'
+}
+store_env_first() { # key → its first value in $DATA_DIR/.env, by the rule; status 1 when there is no line (for the provider's two names, an empty first line is no line)
+  local line val
+  line="$(store_env_line "$1")" || return 1
+  line="${line#*:}"
+  val="$(store_env_value "${line#*=}")"
+  case "$1" in
+    (DB_PROVIDER | CLAUDE_PLUGIN_OPTION_db_provider) [ -n "$val" ] || return 1 ;;
+  esac
+  printf '%s' "$val"
+}
+store_env_bad() { # key value → the refusal of a provider line that names no store ks-flow knows (nothing when it is right)
+  local n raw
+  case "$2" in
+    (pocketbase | firestore) return 0 ;;
+  esac
+  n="$(store_env_line "$1")" || return 0
+  raw="${n#*:}"; raw="${raw#*=}"
+  raw="$(printf '%s' "$raw" | tr -d '\r' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+  printf 'Line %s of %s (%s=%s) names no store ks-flow knows: write %s=pocketbase or %s=firestore there, then run ks-flow restart.\n' \
+    "${n%%:*}" "$DATA_DIR/.env" "$1" "$raw" "$1" "$1"
+}
+store_env_wins() {
+  local pair raw opt ov rv have_o have_r bad
+  for pair in DB_PROVIDER:db_provider FIRESTORE_MODE:firestore_mode FIREBASE_PROJECT_ID:gcp_project_id FIRESTORE_ROOT:firestore_root FIRESTORE_CREDENTIALS:firestore_credentials; do
+    raw="${pair%%:*}"; opt="CLAUDE_PLUGIN_OPTION_${pair#*:}"
+    have_o=0; have_r=0
+    ov="$(store_env_first "$opt")" && have_o=1
+    rv="$(store_env_first "$raw")" && have_r=1
+    [ "$have_o" = 1 ] || [ "$have_r" = 1 ] || continue
+    if [ "$raw" = DB_PROVIDER ]; then
+      ov="$(printf '%s' "$ov" | tr '[:upper:]' '[:lower:]')"
+      rv="$(printf '%s' "$rv" | tr '[:upper:]' '[:lower:]')"
+      bad=""
+      [ "$have_o" = 1 ] && bad="$(store_env_bad "$opt" "$ov")"
+      [ -z "$bad" ] && [ "$have_r" = 1 ] && bad="$(store_env_bad "$raw" "$rv")"
+      if [ -n "$bad" ]; then echo "[ks-flow] $bad" >&2; return 1; fi
+    fi
+    unset "$raw" "$opt"
+    if [ "$have_r" = 1 ]; then export "$raw=$rv"; fi
+    if [ "$have_o" = 1 ]; then export "$opt=$ov"; else export "$opt=$rv"; fi
+  done
+}
+# The raw names in $DATA_DIR/.env count too (the daemon and board load that file), by the same rule.
+envval() { store_env_first "$1" || true; }
+# A file that does not end with a newline gets one before a line is appended to it.
+env_end_newline() {
+  [ -s "$1" ] || return 0
+  [ -z "$(tail -c 1 "$1")" ] || printf '\n' >>"$1"
+}
+# A store move (ks-flow store-switch --go) holds <dataDir>/store-move.lock while it runs, and a move
+# that stopped half way leaves it. While it is there the PocketBase store is not set up here.
+store_move_lock_exists() { [ -e "$DATA_DIR/store-move.lock" ]; }
+# The lock's process (its "pid") still runs, and is a ks-flow store-switch (a move that is going well:
+# its own step 7 starts ks-flow under the lock). No pid that can be read, a process that is gone, or one
+# that is another program now (a pid is used again): status 1. As the daemon's own check does it
+# (src/lib/move-lock.ts processAlive), the command line is asked with `ps -p`, which also finds a
+# process this shell may not signal (EPERM); only a command with `store-switch` in it counts. `ps` says
+# there is no such process with status 1 (gone); a `ps` that cannot be run at all is not known to be
+# another program, so the process counts, as it does there.
+store_move_lock_alive() {
+  local pid cmd rc=0
+  pid="$(grep -o '"pid"[[:space:]]*:[[:space:]]*[0-9][0-9]*' "$DATA_DIR/store-move.lock" 2>/dev/null | head -n 1 | sed 's/.*://' | tr -d '[:space:]' || true)"
+  case "$pid" in
+    ('' | 0 | *[!0-9]*) return 1 ;;
+  esac
+  cmd="$(ps -p "$pid" -o command= 2>/dev/null)" || rc=$?
+  if [ "$rc" != 0 ]; then
+    if [ "$rc" = 1 ]; then return 1; fi
+    return 0
+  fi
+  case "$cmd" in
+    (*store-switch*) return 0 ;;
+  esac
+  return 1
+}
+# <<< store-env
+store_env_wins || exit 1
 : "${CLAUDE_PLUGIN_OPTION_db_provider:=$(envval DB_PROVIDER)}"
 : "${CLAUDE_PLUGIN_OPTION_firestore_mode:=$(envval FIRESTORE_MODE)}"
 : "${CLAUDE_PLUGIN_OPTION_gcp_project_id:=$(envval FIREBASE_PROJECT_ID)}"
@@ -233,7 +365,19 @@ if [ -z "$DBP" ]; then
   fi
 fi
 
-if [ "$DBP" = "pocketbase" ]; then
+# While a store move's lock exists the PocketBase store is left alone: no migrations refresh, no
+# download, no append to .env, no superuser upsert (the move rewrites .env and runs its own server
+# on the migrations folder). The rest of bootstrap runs; the daemon holds on the lock by itself.
+# While the lock's process runs (a move going well starts ks-flow under its own lock) nothing is said
+# about --back.
+# >>> pb-setup (extracted and run by src/lib/bootstrap-store-env.test.ts)
+if [ "$DBP" = "pocketbase" ] && store_move_lock_exists; then
+  if store_move_lock_alive; then
+    echo "[ks-flow] a store move is running on this Mac: the store is set up when it ends." >&2
+  else
+    echo "[ks-flow] a store move is running, or stopped half way, on this Mac: the store is not set up now. If no move is running, run: ks-flow store-switch --back" >&2
+  fi
+elif [ "$DBP" = "pocketbase" ]; then
   PB_DIR="$DATA_DIR/pocketbase"
   mkdir -p "$PB_DIR"
   # Schema migrations are always refreshed from the bundled plugin.
@@ -264,12 +408,15 @@ if [ "$DBP" = "pocketbase" ]; then
   # (Operational reads/writes use public collection rules — no auth needed.)
   if [ -x "$PB_DIR/pocketbase" ]; then
     PB_EMAIL="ks-flow@example.com"
-    if grep -q '^POCKETBASE_ADMIN_PASSWORD=' "$DATA_DIR/.env" 2>/dev/null; then
-      PB_PASS="$(grep '^POCKETBASE_ADMIN_PASSWORD=' "$DATA_DIR/.env" | head -1 | cut -d= -f2-)"
+    # By the one rule every reader uses (store_env_first: an indented line, a CR, quotes, a comment): the
+    # password the daemon reads is the one the superuser gets. A line there is used; else one is made.
+    if PB_PASS="$(store_env_first POCKETBASE_ADMIN_PASSWORD)"; then
+      :
     else
       # Finite input → no SIGPIPE (a piped `tr </dev/urandom | head` aborts the
       # script under `set -o pipefail`).
       PB_PASS="$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | cut -c1-24)"
+      env_end_newline "$DATA_DIR/.env"
       printf 'POCKETBASE_ADMIN_EMAIL=%s\nPOCKETBASE_ADMIN_PASSWORD=%s\n' \
         "$PB_EMAIL" "$PB_PASS" >>"$DATA_DIR/.env"
     fi
@@ -277,6 +424,7 @@ if [ "$DBP" = "pocketbase" ]; then
       --dir="$PB_DIR/pb_data" --migrationsDir="$PB_DIR/pb_migrations" >/dev/null 2>&1 || true
   fi
 fi
+# <<< pb-setup
 
 # 2c) Firestore key check -----------------------------------------------------
 if [ "$DBP" = "firestore" ]; then

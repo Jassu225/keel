@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { MemoryBriefing } from '../db/providers/memory.js';
-import type { BriefingItemDoc, DeviceDoc, ProjectDoc, SlackRef, WorkUnitDoc } from '../db/types.js';
+import type { BriefingItemDoc, DeviceDoc, SlackRef, WorkUnitDoc } from '../db/types.js';
 import type { BriefingSettings } from '../boardsettings.js';
 import {
   add,
@@ -112,7 +112,7 @@ test('add: derives uid, groupKey, clockStart/dueAt and the first dueHistory entr
   assert.equal(doc.clockStart, MON.toISOString());
   assert.equal(doc.receivedAt, MON.toISOString());
   assert.equal(doc.fyiCap, false);
-  assert.equal(doc.pushedCount, 0);
+  assert.equal(doc.pushedCount, undefined, 'never written: derived from dueHistory (section 36, L2)');
   assert.deepEqual(doc.dueHistory, [{ at: MON.toISOString(), from: null, to: doc.dueAt, by: 'master' }]);
   assert.equal(doc.linkedTo, null);
   assert.equal(doc.createdBy, 'master');
@@ -287,7 +287,8 @@ test('evidence appends a line; archived is skipped; unknown uid is NotFound', as
   const e = env();
   const [r] = await add(e, [parseInput(raw(src('1.000001')))]);
   const out = await evidence(e, r.uid, 'PR #12 merged', 'https://gh/pr/12');
-  assert.deepEqual('evidence' in out && out.evidence, [{ at: MON.toISOString(), text: 'PR #12 merged', url: 'https://gh/pr/12' }]);
+  // The run's stamping clock (section 37, item 6): the evidence, in the same millisecond as the add, 1 ms after it.
+  assert.deepEqual('evidence' in out && out.evidence, [{ at: new Date(MON.getTime() + 1).toISOString(), text: 'PR #12 merged', url: 'https://gh/pr/12' }]);
   const d = (await e.store.getBriefingItem(P, r.uid))!;
   await e.store.upsertBriefingItem(P, { ...d, status: 'archived' });
   assert.deepEqual(await evidence(e, r.uid, 'again'), { uid: r.uid, skipped: 'archived' });
@@ -332,6 +333,40 @@ test('context: open by due, every key, archived in the last 14 days', async () =
   assert.deepEqual(ctx.knownKeys, [a.key, b.key, c.key].sort());
   assert.deepEqual(ctx.archivedRecent, []);
   assert.deepEqual(ctx.settings, { names: SETTINGS.names, halfTime: SETTINGS.halfTime, schedule: SETTINGS.schedule });
+});
+
+test('37 L4: a deleted item (a tombstone, lib/person-rows.ts) is hidden from context’s open items, find and evidence; its key stays known, and add on it never makes it again', async () => {
+  const e = env();
+  const s1 = src('1.000001');
+  const [a, b] = await add(e, [parseInput(raw(s1)), parseInput(raw(src('2.000002')))]);
+  const doc = (await e.store.getBriefingItem(P, a.uid))!;
+  const gone = new Date(MON.getTime() + 60_000).toISOString();
+  await e.store.upsertBriefingItem(P, { ...doc, deletedAt: gone, updatedAt: gone });
+  const ctx = await context(e, { units: [], inboxOpen: 0 });
+  assert.deepEqual(ctx.open.map((i) => i.uid), [b.uid]);
+  assert.deepEqual(ctx.knownKeys, [a.key, b.key].sort(), 'the tombstone’s key is known');
+  assert.deepEqual(await find(e, { key: keyOf(s1) }), []);
+  assert.deepEqual((await find(e, { group: groupKeyOf(s1) })).map((i) => i.uid), []);
+  await assert.rejects(evidence(e, a.uid, 'x'), NotFoundError);
+  e.clock.now = new Date(MON.getTime() + 120_000);
+  const [again] = await add(e, [parseInput(raw(s1))]);
+  assert.deepEqual(again, { uid: a.uid, key: a.key, skipped: 'deleted' });
+  const fresh = (await e.store.getBriefingItem(P, a.uid))!;
+  assert.equal(fresh.deletedAt, gone, 'the tombstone is left as it is');
+});
+
+test('37 L4: an item the store holds hidden with no create yet (a person’s change that came first) is created by add through the field rule: the change later than the create is kept', async () => {
+  const e = env();
+  const s1 = src('1.000001');
+  const uid = itemUid(keyOf(s1));
+  const later = new Date(MON.getTime() + 60_000).toISOString();
+  // An archive that reached the master before the item was made there (stored, hidden: section 37, item 5).
+  await e.store.upsertBriefingItem(P, { uid, status: 'archived', archivedAt: later, resolution: 'done', fieldAt: { status: later, archivedAt: later, resolution: later }, updatedAt: later } as unknown as BriefingItemDoc);
+  const [r] = await add(e, [parseInput(raw(s1))]);
+  assert.equal((r as { action?: string }).action, 'created');
+  const item = (await e.store.getBriefingItem(P, uid))!;
+  assert.deepEqual([item.status, item.resolution, item.key], ['archived', 'done', keyOf(s1)]);
+  assert.equal(item.fieldAt?.setAt, MON.toISOString());
 });
 
 test('boardSummary: live worktrees and live sessions, inbox counts', () => {
@@ -387,4 +422,96 @@ test('daily set log-in then log-off; get defaults to today (local)', async () =>
   await assert.rejects(dailySet(e, '26/10/2026', 'log-in', {}), InputError);
   await assert.rejects(dailySet(e, date, 'lunch', {}), InputError);
   await assert.rejects(dailySet(e, date, 'log-in', { sessions: [{ unit: 'KAR-1' }] }), InputError);
+});
+
+// ── section 35: a run stamps only the fields it changes ──
+
+test('35: a new item has every field at its creation; a later add and evidence give a new time only to the fields they change; parseInput refuses fieldAt', async () => {
+  const e = env();
+  const [r] = await add(e, [parseInput(raw(src('1.000001')))]);
+  const created = (await e.store.getBriefingItem(P, r.uid))!;
+  const t0 = MON.toISOString();
+  assert.equal(created.updatedAt, t0);
+  assert.ok(Object.values(created.fieldAt ?? {}).every((t) => t === t0));
+  assert.equal(created.fieldAt?.title, t0);
+  const later = new Date(MON.getTime() + 3_600_000);
+  e.clock.now = later;
+  await add(e, [parseInput(raw(src('1.000001'), { title: 'Look at the report, please' }))]);
+  const updated = (await e.store.getBriefingItem(P, r.uid))!;
+  assert.equal(updated.title, 'Look at the report, please');
+  assert.equal(updated.fieldAt?.title, later.toISOString());
+  assert.equal(updated.fieldAt?.evidence, t0, 'the evidence it did not change keeps its time');
+  assert.equal(updated.fieldAt?.status, t0);
+  assert.equal(updated.updatedAt, later.toISOString(), 'updatedAt is the largest field time');
+  const evenLater = new Date(MON.getTime() + 7_200_000);
+  e.clock.now = evenLater;
+  await evidence(e, r.uid, 'PR merged');
+  const ev = (await e.store.getBriefingItem(P, r.uid))!;
+  assert.equal(ev.fieldAt?.evidence, evenLater.toISOString());
+  assert.equal(ev.fieldAt?.title, later.toISOString(), 'the title the evidence did not change keeps its time');
+  // An add that changes nothing writes nothing: no time moves.
+  e.clock.now = new Date(MON.getTime() + 10_800_000);
+  assert.equal((await add(e, [parseInput(raw(src('1.000001'), { title: 'Look at the report, please' }))]))[0].action === 'unchanged', true);
+  assert.deepEqual((await e.store.getBriefingItem(P, r.uid))!.fieldAt, ev.fieldAt);
+  assert.throws(() => parseInput(raw(src('2.000001'), { fieldAt: {} })), InputError);
+});
+
+test('35: a run lays only its changed fields onto the item as it is just before the write: a due time the person pushed since its read is kept, the run’s title lands', async () => {
+  const e = env();
+  const [r] = await add(e, [parseInput(raw(src('1.000002')))]);
+  const pushedDue = new Date(2026, 9, 28, 10).toISOString();
+  const real = e.store.getBriefingItem.bind(e.store);
+  let reads = 0;
+  // The second read (the one just before the write) finds the person's push, made since the run's first read.
+  e.store.getBriefingItem = async (p: string, uid: string): Promise<BriefingItemDoc | null> => {
+    reads++;
+    const doc = await real(p, uid);
+    if (reads === 2 && doc) {
+      const pushed = { ...doc, dueAt: pushedDue, dueSetByYou: true, pushedCount: 1, fieldAt: { ...doc.fieldAt, dueAt: MON.toISOString(), dueSetByYou: MON.toISOString(), pushedCount: MON.toISOString() } };
+      await e.store.upsertBriefingItem(p, pushed);
+      return pushed;
+    }
+    return doc;
+  };
+  e.clock.now = new Date(MON.getTime() + 3_600_000);
+  const [res] = await add(e, [parseInput(raw(src('1.000002'), { title: 'Newer title', dueAt: new Date(2026, 9, 27, 9).toISOString() }))]);
+  const item = (await real(P, r.uid))!;
+  assert.equal(item.title, 'Newer title');
+  assert.equal(item.dueAt, pushedDue, 'the pushed due time is kept');
+  assert.equal(item.dueSetByYou, true);
+  assert.ok(res && 'dueKept' in res && res.dueKept);
+});
+
+test('35: a run finish stamps only what it changed; a log-in and a log-off of one day keep their own times (they merge by field)', async () => {
+  const e = env();
+  const started = await runStart(e, 'schedule', '06:00');
+  const later = new Date(MON.getTime() + 600_000);
+  e.clock.now = later;
+  const done = await runFinish(e, started.uid, { cursor: '2026-10-26T09:00:00.000Z', added: 1, updated: 0 });
+  assert.equal(done.fieldAt?.status, later.toISOString());
+  assert.equal(done.fieldAt?.trigger, MON.toISOString());
+  assert.equal(done.fieldAt?.updated, MON.toISOString(), 'updated stayed 0');
+  const date = localDate(MON);
+  e.clock.now = MON;
+  const a = await dailySet(e, date, 'log-in', { plan: ['x'] });
+  e.clock.now = new Date(MON.getTime() + 8 * 3_600_000);
+  const b = await dailySet(e, date, 'log-off', { archived: 2 });
+  assert.equal(b.fieldAt?.logIn, a.fieldAt?.logIn);
+  assert.equal(b.fieldAt?.logOff, e.clock.now.toISOString());
+});
+
+test('Briefing runs get updatedAt on every write: start, and finish (ok or failed)', async () => {
+  const e = env();
+  const started = await runStart(e, 'schedule', '06:00');
+  assert.equal(started.updatedAt, MON.toISOString());
+  assert.equal((await e.store.getBriefingRun(P, started.uid))!.updatedAt, MON.toISOString());
+  const later = new Date(MON.getTime() + 600_000);
+  e.clock.now = later;
+  const done = await runFinish(e, started.uid, { cursor: '2026-10-26T09:00:00.000Z', added: 1, updated: 0 });
+  assert.equal(done.updatedAt, later.toISOString());
+  assert.equal((await e.store.getBriefingRun(P, started.uid))!.updatedAt, later.toISOString());
+  const second = await runStart(e, 'button', null);
+  e.clock.now = new Date(later.getTime() + 60_000);
+  const failed = await runFinish(e, second.uid, { added: 0, updated: 0, failed: 'slack down' });
+  assert.equal(failed.updatedAt, e.clock.now.toISOString());
 });

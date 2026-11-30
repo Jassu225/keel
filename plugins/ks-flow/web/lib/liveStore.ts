@@ -12,11 +12,17 @@
 // openLive() registers a scope with the shared hub; scopes registered in the
 // same tick open together, and a scope added later reopens the stream with it.
 //
+// The `peers` scope is the linked devices (lib/peersFeed.ts). On Firestore it
+// rides on the same stream (/api/store/live?scope=…,peers); on PocketBase,
+// where the store's own changes come from PocketBase itself, it is the only
+// scope and the hub opens /api/peers/live instead. Either way one stream per
+// tab reaches the board's server.
+//
 // EventSource reconnects by itself after a dropped connection or a `fail`
 // event; when the server refused the stream outright (an HTTP error closes it
 // for good) the hub reopens it after RETRY_MS.
 
-export type LiveScope = 'board' | 'briefing' | 'activity';
+export type LiveScope = 'board' | 'briefing' | 'activity' | 'peers';
 
 export interface LiveHandlers {
   onSnap: (key: string, docs: unknown[]) => void;
@@ -60,6 +66,13 @@ function settle(): void {
   w.forEach((fn) => fn());
 }
 
+/** The stream for these scopes: the store's (with the peers keys on it), or the peers' alone. */
+export function liveUrl(scopes: string[]): string {
+  const sorted = [...scopes].sort();
+  if (sorted.length === 1 && sorted[0] === 'peers') return '/api/peers/live';
+  return `/api/store/live?scope=${sorted.join(',')}`;
+}
+
 /** `board.workUnits` → handler for board, key `workUnits`. */
 function route(fullKey: string): { h: LiveHandlers; key: string } | null {
   const dot = fullKey.indexOf('.');
@@ -86,7 +99,7 @@ function open(): void {
   if (!scopes) return settle();
   lists.clear();
   openScopes = scopes;
-  const src = new EventSource(`/api/store/live?scope=${scopes}`);
+  const src = new EventSource(liveUrl(scopes.split(',')));
   es = src;
   src.addEventListener('snap', (ev) => {
     try {

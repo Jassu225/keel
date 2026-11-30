@@ -250,7 +250,7 @@
       "type": ["object", "null"],
       "additionalProperties": false,
       "properties": {
-        "channel_id": { "type": "string", "description": "Slack channel ID (e.g., 'C051A3TSM5K')" },
+        "channel_id": { "type": "string", "description": "Slack channel ID (e.g., 'C0123456789')" },
         "channel_name": { "type": "string", "description": "Slack channel name (e.g., '#engineering')" },
         "ts": { "type": "string", "description": "Slack message timestamp (e.g., '1234567890.123456')" },
         "url": { "type": ["string", "null"], "format": "uri", "description": "Slack message permalink" }

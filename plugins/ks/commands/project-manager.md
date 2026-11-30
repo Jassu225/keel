@@ -14,12 +14,14 @@ When invoked:
 2. If not provided, ask: "Please provide the project directory path (e.g., `workflow/{username}/{project-slug}`)"
 3. Read `state.yaml` from the provided project directory
 4. Check for handoff files in `{project-directory-path}/resources/handoffs/`. If any exist, read the **latest** one (sorted by filename timestamp) to understand prior session context, debugging trail, and resume point.
-5. **Detect workflow type**: Check if root key is `project` or `ticket`
+5. **Detect workflow type**: Check if root key is `project`, `ticket` or `unit`
    - If `ticket` key exists → **Ticket Workflow** (phases 1, 2, 9, 10 only)
+   - If `unit` key exists → **Unit Workflow** (phases 1, 2, 9, 10 only, with the rules of [Unit Workflow](#unit-workflow) below)
    - If `project` key exists → **Project Workflow** (all 10 phases)
 6. Parse the `phases` array to determine status (phases not in array are NOT_STARTED)
 7. Determine status:
    - **Ticket workflow**: "I see this is a ticket workflow: {ticket.identifier} - {ticket.name}. This uses an abbreviated workflow (Phases 1, 2, 9, 10). Ready to begin?"
+   - **Unit workflow**: "I see this is a unit of work: {unit.identifier} - {unit.name} (from {unit.source.kind}). This uses an abbreviated workflow (Phases 1, 2, 9, 10). Ready to begin?"
    - **Project workflow (fresh)**: "I see this is a fresh project: {project-name}. Ready to begin Phase 1 (Context Creation)?"
    - **Resuming**: Show phase status summary (including any SKIPPED, INVALIDATED, or previously revisited phases) and ask which phase to continue from. If any phases are `INVALIDATED`, highlight them and ask whether to process them first or continue from the next `NOT_STARTED` phase.
 
@@ -256,10 +258,10 @@ prs:
     branch: "kar-11291-improve-error-messages"
     created_at: "2026-07-05T12:00:00Z"
     review_thread:            # null until sent for review in Slack
-      channel_id: "C051A3TSM5K"
+      channel_id: "C0123456789"
       channel_name: "engineering"
       ts: "1772719401.182549"
-      url: "https://karmasuite.slack.com/archives/C051A3TSM5K/p1772719401182549"
+      url: "https://example.slack.com/archives/C0123456789/p1772719401182549"
 ```
 
 The entry shape is defined by the state schema (`scripts/ticket-state.schema.json` / `scripts/project-state.schema.json`): only `url`, `branch`, `created_at`, `review_thread` — no other keys.
@@ -288,11 +290,32 @@ workflow/{username}/{project-slug}/
 
 ---
 
+## Unit Workflow
+
+A **unit** is work that did not come from a Linear ticket: `ks-start` made it from a backlog entry or from the user's own words. Its `state.yaml` has a top-level `unit:` block (`identifier`, `name`, `description`, `source`) where a ticket's has `ticket:`. It runs the ticket phases (1, 2, 9, 10) with the same commands, iterations, handoffs and state updates. Its schema is `scripts/unit-state.schema.json`.
+
+What is different holds in every phase and in every command a phase runs. **These rules replace whatever that command says about Linear, Slack and `~/git/ks-docs`:**
+
+1. **Read the project's profile first.** Run `ks-project profile --json` once; it prints `{}` when the project has none. From it:
+   - `sources`: where this project's work and context come from. Each has `use` (how to use it, written for you) and `can` (what it offers: `context`, `status`, `updates`).
+   - `knowledge.path`: the project's knowledge base, if it has one.
+
+   Two sources need no profile and are always there: the backlog file (`docs/backlog.md`, unless a source of the profile names another) and what the user says.
+2. **Phase 1 (context):** the request is `unit.description`. For a backlog unit (`unit.source.kind: backlog`), read the entry `unit.source.ref` names in the backlog file, and the entries around it. Then ask each source whose `can` has `context`, as its `use` says. With no such source, the context is the request, the repository and what the user tells you: ask the user what a ticket would have answered. Do not look for a Linear ticket or a Slack thread.
+3. **Knowledge base:** only when the profile has `knowledge.path`; use that path wherever a command says `~/git/ks-docs`. Without it, skip every knowledge-base step: no pull, no lookup, no "Update ks-docs". In Phase 10 record `docs: { status: "unavailable" }` on the iteration, without waiting for a release.
+4. **Updates to a tracker:** change a status, post a comment or a project update only through a source whose `can` has `updates`, as its `use` says. With none, skip those steps; they are not failures.
+5. **Pull request:** `/ks:create_pr` as usual. The "Closes" line is written only when a source's `use` says how a PR closes its item. A unit from the backlog or from the user's words has none: give the unit's name in the description and, for a backlog unit, a line "Backlog: <entry title>".
+6. **Review request and release note:** send them only through a source that takes `updates` and says where they go. Otherwise tell the user the PR is ready, and stop there.
+7. **Backlog units, in Phase 10:** the entry leaves the backlog file when the work ships (the file's own rule). Remove it in the same PR, as a commit of its own.
+8. **Checks:** this workflow runs no format, lint or type check itself. A project's own plugin may bring them: hooks at the end of a turn, and a `quality-typecheck.sh` command. Where a command names `quality-typecheck.sh` and it is not on PATH, the project has none: find the project's own checks (its README, package scripts, Makefile, CI config) and run them during phase verification.
+
+---
+
 ## Critical Rules
 
 - **MANDATORY: Before marking any phase as COMPLETED, verify all steps were performed — check the Phase-Specific Instructions section and ensure all post-completion steps are done.**
 - **MANDATORY: After marking a phase as COMPLETED, you MUST run `/ks:create_handoff {project-directory-path}`. Never skip this step. Every completed phase must have a handoff document.**
-- **Detect workflow type first** — ticket vs project determines which phases to run
+- **Detect workflow type first** — ticket, unit or project determines which phases to run; a unit follows [Unit Workflow](#unit-workflow) in every phase
 - **Phases 3, 5, 6, 7 (project workflow):** Use the Linear CLI (`linear project update`) to post project updates after each phase
 - **Phase 9:** Planning only — do NOT create todos or start implementation
 ---

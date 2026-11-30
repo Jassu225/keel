@@ -3,7 +3,6 @@
 // (src/lib/live-mirror.ts):
 //   backup-status.json  each unit's backup status, the newest backup runs, the last sweep (src/lib/backup-status.ts)
 //   errors.json         this device's ks-flow problems (src/lib/errors-log.ts)
-//   devices.json        every device, with the master status it published (src/lib/device-list.ts)
 // The shapes are the daemon's; only the fields the board reads are typed here.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -57,17 +56,4 @@ export function readErrorsFile(): ErrorEntry[] {
   return (j.entries as ErrorEntry[])
     .filter((e) => !!e && typeof e.key === 'string' && typeof e.firstAt === 'string')
     .sort((a, b) => String(b.lastAt).localeCompare(String(a.lastAt)));
-}
-
-export interface CachedDevice {
-  deviceId: string;
-  name: string;
-  lastSeenAt: string | null;
-  masterStatus?: Record<string, unknown> | null;
-}
-
-/** One device from devices.json (written on every change of the devices listener), or null. */
-export function cachedDevice(deviceId: string): CachedDevice | null {
-  const j = readJson<{ devices?: CachedDevice[] }>('devices.json');
-  return (Array.isArray(j?.devices) ? j!.devices : []).find((d) => d?.deviceId === deviceId) ?? null;
 }

@@ -1,9 +1,12 @@
 #!/bin/bash
 
-# Print the ks workflow unit (ticket or project) that owns the current checkout,
-# as one tab-separated line:
+# Print the ks workflow unit (ticket, project or unit) that owns the current
+# checkout, as one tab-separated line:
 #
-#   <state.yaml path>  <ticket|project>  <identifier or ->  <linear url>  <name>
+#   <state.yaml path>  <ticket|project|unit>  <identifier or ->  <url or ->  <name>
+#
+# `unit` is a unit of work that did not come from Linear (ks-start: a backlog
+# entry or plain words); it may have no url.
 #
 # Prints nothing (exit 1) outside a workflow checkout. Used by the statusline and
 # the SessionStart title hook; hooks/workflow-band/ does the same lookup in-process.
@@ -32,20 +35,20 @@ if [ -z "$state_file" ]; then
 fi
 [ -n "$state_file" ] || exit 1
 
-# Top-level `ticket:` or `project:` block; its own keys sit at two spaces.
+# Top-level `ticket:`, `project:` or `unit:` block; its own keys sit at two spaces.
 awk -v path="$state_file" '
     function value(line, key) {
         sub("^  " key ":[ ]*", "", line)
         if (line ~ /^".*"$/) { line = substr(line, 2, length(line) - 2); gsub(/\\"/, "\"", line) }
         return line == "null" ? "" : line
     }
-    /^(ticket|project):/ { kind = substr($1, 1, length($1) - 1); next }
+    /^(ticket|project|unit):/ { kind = substr($1, 1, length($1) - 1); next }
     /^[^ #]/ { if (kind) exit }
     kind && /^  identifier:/ { id = value($0, "identifier") }
     kind && /^  url:/ { url = value($0, "url") }
     kind && /^  name:/ { name = value($0, "name") }
     END {
-        if (!kind || !url) exit 1
-        printf "%s\t%s\t%s\t%s\t%s\n", path, kind, (id ? id : "-"), url, name
+        if (!kind || (!url && kind != "unit")) exit 1
+        printf "%s\t%s\t%s\t%s\t%s\n", path, kind, (id ? id : "-"), (url ? url : "-"), name
     }
 ' "$state_file"

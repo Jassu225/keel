@@ -12,6 +12,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DeviceDoc, PeerSession } from './db/types.js';
+import { readPeers } from './peer/files.js';
 
 /** As the board's DeviceChip: a device not seen this long is asleep or offline. */
 export const DEVICE_STALE_MS = 5 * 60_000;
@@ -147,7 +148,7 @@ export function agoText(iso: string | null, now: number): string {
  * says how old it is); null when read from the store.
  */
 export function formatDevices(rows: readonly DeviceRow[], now: number, asOf: string | null = null): string {
-  const footer = asOf ? `\nas of ${agoText(asOf, now)} (the daemon's last store read; --live reads the store now)` : '';
+  const footer = asOf ? `\nas of ${agoText(asOf, now)} (the daemon's cache; --live reads this device's store and the link files now)` : '';
   if (rows.length === 0) {
     return `No device in the store yet (none has checked in, or the store is not set up for devices).${footer}`;
   }
@@ -165,4 +166,72 @@ export function formatDevices(rows: readonly DeviceRow[], now: number, asOf: str
   const line = (row: string[]): string =>
     row.map((c, i) => (i === row.length - 1 ? c : c.padEnd(widths[i]))).join('  ').trimEnd();
   return [line(head), ...body.map(line)].join('\n') + footer;
+}
+
+/** A `DeviceRow` of the daemon's cache as a `DeviceDoc` with what the row has (for the commands that print devices). */
+export function docFromRow(r: DeviceRow): DeviceDoc {
+  return {
+    deviceId: r.deviceId,
+    label: r.label,
+    name: r.name,
+    defaultName: r.name,
+    sessions: r.sessions,
+    platform: '',
+    daemonVersion: '',
+    lastSeenAt: r.lastSeenAt ?? '',
+    projectPath: '',
+    commonDir: '',
+    worktreePaths: [],
+    inboxUrl: null,
+    inboxRunning: false,
+    linearCheckedAt: null,
+    ...(r.forgotten ? { forgotten: true } : {}),
+    ...(r.masterStatus ? { master: r.masterStatus as unknown as DeviceDoc['master'] } : {}),
+  };
+}
+
+/**
+ * Every device this one knows, as `DeviceDoc`: this device first, then the
+ * linked devices (forgotten ones included and marked), each read from the files
+ * the daemon keeps (`peers/<id>/…`; lib/peer/files.ts). A device's own record
+ * comes from its own store (`readOwn`: `devices/<self>`), which is this device's
+ * alone; when that cannot answer, from the daemon's `devices.json` cache, and
+ * last from the identity alone. No other device's row is read from any store:
+ * this is the one replacement for `getDevices()` in the command-line tools.
+ */
+export async function knownDevices(o: {
+  dataDir: string;
+  self: { deviceId: string; defaultName: string };
+  readOwn?: () => Promise<DeviceDoc | null>;
+  now?: number;
+}): Promise<DeviceDoc[]> {
+  const now = o.now ?? Date.now();
+  let own: DeviceDoc | null = null;
+  try {
+    own = (await o.readOwn?.()) ?? null;
+  } catch {
+    own = null;
+  }
+  if (!own) {
+    const row = readDevicesCache(o.dataDir)?.devices.find((d) => d.deviceId === o.self.deviceId);
+    own = row ? docFromRow(row) : null;
+  }
+  own ??= { ...docFromRow({ label: null, name: o.self.defaultName, deviceId: o.self.deviceId, lastSeenAt: null, self: true, master: false, forgotten: false, stale: true, sessions: [] }) };
+  const linked = readPeers(o.dataDir, now)
+    .peers.map((p) => p.device)
+    .filter((d): d is DeviceDoc => !!d && d.deviceId !== o.self.deviceId);
+  return [own, ...linked];
+}
+
+/** A device by its label (A), id (or 6+ leading characters), name, or "self". Forgotten devices are not found (except by "self"). */
+export function findDevice(devices: readonly DeviceDoc[], key: string, self: string): DeviceDoc | null {
+  const k = key.trim().toLowerCase();
+  if (k === 'self' || k === 'this' || k === 'here') return devices.find((d) => d.deviceId === self) ?? null;
+  const live = devices.filter((d) => !d.forgotten);
+  return (
+    live.find((d) => (d.label ?? '').toLowerCase() === k) ??
+    live.find((d) => d.deviceId === key || (k.length >= 6 && d.deviceId.startsWith(k))) ??
+    live.find((d) => (d.name ?? '').toLowerCase() === k || (d.defaultName ?? '').toLowerCase() === k) ??
+    null
+  );
 }

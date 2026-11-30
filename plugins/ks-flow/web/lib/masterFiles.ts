@@ -8,9 +8,9 @@ import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { boardDataDir } from './boardConfig';
-import { cachedDevice } from './daemonFiles';
 import { deviceId, deviceIdentity } from './device';
-import { addMasterRequestDoc, getDeviceDoc, getSettingsDoc, serverConfig } from './serverdb';
+import { MASTER_REQUEST_TTL_MS, callPeer } from './peerCalls';
+import { masterDeviceIdOf, readPeers } from './peers';
 import type { DeviceDoc, MasterDeviceInfo, MasterHeartbeatFile, MasterRequestDoc, MasterSessionFile, MasterStatus } from './types';
 
 /** No heartbeat for this long while the process lives → 'stale' (it beats every 30 s). */
@@ -194,12 +194,12 @@ export function writeStartRequest(now = Date.now()): { dropped: boolean; why: st
 }
 
 // ── the master on another device ─────────────────────────────────────────────
-// One master, on the device meta/settings.masterDeviceId names. On that device
-// the board uses the files above. Elsewhere it reads the status its daemon
-// publishes to devices/{master}.master (src/lib/master.ts readMasterStatus,
-// the same read as masterStatus() above) and asks through a masterRequests
-// doc, which the master device's daemon turns into these files. On PocketBase
-// (one device) and before the device backfill, always the local files.
+// One master, on the device board-settings.json's masterDeviceId names (shared
+// over the links; with none, this device). On that device the board uses the
+// files above. Elsewhere it reads the status that device publishes in its
+// `device` topic (`master`, as src/lib/master.ts readMasterStatus reads it),
+// from this device's last copy of it (peers/<id>/device.json), and asks it with
+// a `master.request` call to its door. Only files are read: no store.
 
 /** The master device's heartbeat older than this: asleep or offline. */
 export const DEVICE_OFFLINE_MS = 5 * 60_000;
@@ -213,41 +213,19 @@ export type MasterTarget =
   | { local: true; masterDeviceId: string | null }
   | { local: false; masterDeviceId: string; self: string; device: DeviceDoc | null };
 
-/** The file mirror's masterDeviceId (the daemon writes it there; src/lib/sharedsettings.ts). */
-function mirroredMasterDeviceId(): string | null {
-  const s = readJson<{ masterDeviceId?: unknown }>(join(boardDataDir(), 'board-settings.json'));
-  return typeof s?.masterDeviceId === 'string' && s.masterDeviceId ? s.masterDeviceId : null;
-}
-
-/** Where the master runs, as this board sees it. */
-export async function masterTarget(): Promise<MasterTarget> {
-  if (serverConfig().dbProvider !== 'firestore') return { local: true, masterDeviceId: null };
-  const settings = await getSettingsDoc();
-  // Offline with no snapshot: the daemon's mirror in board-settings.json.
-  const masterDeviceId = settings === undefined ? mirroredMasterDeviceId() : (settings?.masterDeviceId ?? null);
-  const self = deviceId(boardDataDir());
-  if (!masterDeviceId || masterDeviceId === self) return { local: true, masterDeviceId };
-  const device = await getDeviceDoc(masterDeviceId).catch(() => null);
-  return { local: false, masterDeviceId, self, device };
-}
-
-/**
- * Where the master runs, from this device's daemon's files only (no store
- * read): masterDeviceId from its board-settings.json mirror, the master
- * device's published status from devices.json, which the daemon rewrites on
- * every change of its devices listener. For GET /api/briefing/master, which
- * every open tab polls. Actions (a press) use masterTarget(): one store read.
- */
+/** Where the master runs, from this device's files (board-settings.json and the link's last copy). */
 export function masterTargetFromFiles(): MasterTarget {
-  if (serverConfig().dbProvider !== 'firestore') return { local: true, masterDeviceId: null };
-  const masterDeviceId = mirroredMasterDeviceId();
-  const self = deviceId(boardDataDir());
-  if (!masterDeviceId || masterDeviceId === self) return { local: true, masterDeviceId };
-  const c = cachedDevice(masterDeviceId);
-  const device = c
-    ? ({ deviceId: c.deviceId, name: c.name, lastSeenAt: c.lastSeenAt, master: c.masterStatus ?? undefined } as unknown as DeviceDoc)
-    : null;
-  return { local: false, masterDeviceId, self, device };
+  const dataDir = boardDataDir();
+  const self = deviceId(dataDir);
+  const raw = masterDeviceIdOf(dataDir, self);
+  if (raw === self) return { local: true, masterDeviceId: raw };
+  const device = readPeers(dataDir).peers.find((p) => p.deviceId === raw)?.device ?? null;
+  return { local: false, masterDeviceId: raw, self, device };
+}
+
+/** Where the master runs, as this board sees it (the same files: kept async for its callers). */
+export async function masterTarget(): Promise<MasterTarget> {
+  return masterTargetFromFiles();
 }
 
 function deviceInfo(id: string, d: DeviceDoc | null, remote: boolean, now: number): MasterDeviceInfo {
@@ -274,7 +252,7 @@ export function remoteMasterStatus(target: Extract<MasterTarget, { local: false 
     heartbeatAgeMs: Number.isFinite(beatAt) ? Math.max(0, now - beatAt) : (m?.heartbeatAgeMs ?? null),
     bridgeSessionId: m?.bridgeSessionId ?? null,
     pending: Array.isArray(m?.pending) ? m!.pending : [],
-    // The shared settings: this device's mirror of meta/settings.
+    // The shared settings: this device's board-settings.json.
     briefing: briefingSchedule(),
   };
   return { ...status, device: deviceInfo(target.masterDeviceId, target.device, true, now) };
@@ -296,14 +274,25 @@ export async function masterStatusAnywhere(now = Date.now()): Promise<MasterStat
   return remoteMasterStatus(target, now);
 }
 
-/** Ask the master device's daemon (masterRequests/{uid}); it writes the file this board would have. */
+/**
+ * Ask the master device's daemon with a `master.request` call; it writes the
+ * file this board would have. While that device is away the call waits in the
+ * away queue, and is dropped when it is still waiting after 15 minutes (a
+ * request that old is not what the person wants any more).
+ */
 export async function writeRemoteRequest(
   target: Extract<MasterTarget, { local: false }>,
   trigger: 'start' | 'button' | 'restart',
-): Promise<MasterRequestDoc> {
-  const doc: MasterRequestDoc = { uid: randomUUID(), trigger, from: target.self, createdAt: new Date().toISOString() };
-  await addMasterRequestDoc(doc);
-  return doc;
+  now = Date.now(),
+): Promise<{ doc: MasterRequestDoc; queued: boolean }> {
+  const doc: MasterRequestDoc = { uid: randomUUID(), trigger, from: target.self, createdAt: new Date(now).toISOString() };
+  const r = await callPeer(boardDataDir(), target.self, target.masterDeviceId, 'master.request', { ...doc }, {
+    queue: true,
+    master: true,
+    expiresAt: new Date(now + MASTER_REQUEST_TTL_MS).toISOString(),
+    now,
+  });
+  return { doc, queued: r.queued };
 }
 
 /**

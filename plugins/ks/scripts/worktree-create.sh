@@ -5,11 +5,11 @@
 # session's folder. Input (stdin JSON): {session_id, transcript_path, cwd,
 # hook_event_name, name}.
 #
-#   a ticket name (KAR-123…) in the KarmaSuite checkout (KS_PROJECT_ROOT_PATH):
-#       the ticket's existing worktree if there is one, else `create-worktree`
-#       (karmasuite-worktree/<name>, env files and settings copied, the
-#       worktree's own task list)
-#   anything else: Claude's default — .claude/worktrees/<name> on a new branch
+#   a ticket name (KAR-123…) in a project whose profile asks for it
+#   (profile.json worktree.ticket_names; lib/project.sh): the ticket's existing
+#       worktree if there is one, else `create-worktree` (the profile's folder,
+#       copies and setup, the worktree's own task list)
+#   anything else, a project on the list without that included: Claude's default — .claude/worktrees/<name> on a new branch
 #       worktree-<name> from the default branch — plus a copy of
 #       .claude/settings.local.json (a worktree session reads its own project
 #       config, not the main checkout's)
@@ -22,16 +22,16 @@ CWD="$(jq -r '.cwd // empty' <<<"$INPUT")"
 [ -d "$CWD" ] || CWD="$PWD"
 
 MAIN="$(git -C "$CWD" rev-parse --show-toplevel 2>/dev/null)" || { echo "worktree-create: $CWD is not a git repo" >&2; exit 1; }
-common() { (cd "$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" 2>/dev/null && pwd -P); }
 
 . "$SCRIPTS/lib/ks-config.sh"
-PROJECT="$(ksc_project_root 2>/dev/null || true)"
-if [ -n "$PROJECT" ] && [[ "$NAME" =~ ^[A-Za-z]+-[0-9]+ ]] && [ "$(common "$MAIN")" = "$(common "$PROJECT")" ]; then
+. "$SCRIPTS/lib/project.sh"
+if [[ "$NAME" =~ ^[A-Za-z]+-[0-9]+ ]] && [ "$(ksp_profile_get '.worktree.ticket_names' "$MAIN" || true)" = true ]; then
   # The worktree ks-start-ticket made for this ticket, if any (folder name starts
-  # with the lower-cased ticket id).
+  # with the lower-cased ticket id). The case patterns open with "(": inside
+  # $( ), macOS's bash 3.2 takes a bare ")" as the end of the substitution.
   prefix="$(printf '%s' "${BASH_REMATCH[0]}" | tr '[:upper:]' '[:lower:]')"
   existing="$(git -C "$MAIN" worktree list --porcelain | awk '/^worktree /{print substr($0,10)}' \
-    | while read -r w; do b="$(basename "$w" | tr '[:upper:]' '[:lower:]')"; case "$b" in "$prefix"|"$prefix"-*) echo "$w"; break ;; esac; done)"
+    | while read -r w; do b="$(basename "$w" | tr '[:upper:]' '[:lower:]')"; case "$b" in ("$prefix"|"$prefix"-*) echo "$w"; break ;; esac; done)"
   if [ -n "$existing" ] && [ -d "$existing" ]; then echo "$existing"; exit 0; fi
   out="$(cd "$MAIN" && "$SCRIPTS/create-worktree" "$NAME" 2>&2)" || exit 1
   path="$(printf '%s\n' "$out" | sed -n 's/^WORKTREE_PATH=//p' | tail -1)"

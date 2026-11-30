@@ -7,7 +7,8 @@
 #
 # Installed plugins (ks@karmasuite enabled in ~/.claude/settings.json or, the
 # usual per-project install, the checkout's .claude/settings*.json): runs
-# plain `claude`. The plugins, the KS rules (SessionStart context), the task
+# plain `claude`. The plugins, the KS rules (SessionStart context; only in a
+# project on the list, lib/project.sh), the task
 # list (the worktree's settings.local.json) and the tokens (Keychain) come
 # from the plugin system; an on-demand plugin (ks-master, ks-browser) loads for
 # this session only with --plugin-dir, from the karmasuite marketplace's copy
@@ -29,6 +30,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PLUGIN_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 . "$SCRIPT_DIR/lib/ks-config.sh"
 . "$SCRIPT_DIR/lib/ks-root.sh"
+. "$SCRIPT_DIR/lib/project.sh"
 . "$SCRIPT_DIR/lib/peer-name.sh"
 MARKETPLACE=karmasuite
 SETTINGS="$HOME/.claude/settings.json"
@@ -89,9 +91,12 @@ if enabled ks; then
   [ "$SESSION_PLUGINS" = "{}" ] || ARGS+=(--settings "{\"enabledPlugins\":$SESSION_PLUGINS}")
   # The ks SessionStart hook adds the KS rules as context for any client; a
   # launched session also gets them as system prompt, as before (the hook then
-  # skips them).
-  ARGS+=(--append-system-prompt-file "$PLUGIN_DIR/rules/ks-rules.md")
-  export KS_RULES_APPENDED=1
+  # skips them). Only in a project on the list (lib/project.sh); the project's
+  # own rules, from its profile, are the hook's to add.
+  if ksp_project_root >/dev/null; then
+    ARGS+=(--append-system-prompt-file "$PLUGIN_DIR/rules/ks-rules.md")
+    export KS_RULES_APPENDED=1
+  fi
 else
   # Legacy clone launch. The old scripts/.env (tokens included) is exported as
   # before, so nothing breaks before `ks-config import-legacy`.
@@ -114,9 +119,11 @@ else
     if root="$(ks_root "$extra")"; then ARGS+=(--plugin-dir "$root")
     else echo "ks-claude: plugin not found: $extra" >&2; fi
   done
-  ARGS+=(--append-system-prompt-file "$PLUGIN_DIR/rules/ks-rules.md")
-  # The ks SessionStart hook would add the same rules as context: skip it.
-  export KS_RULES_APPENDED=1
+  if ksp_project_root >/dev/null; then
+    ARGS+=(--append-system-prompt-file "$PLUGIN_DIR/rules/ks-rules.md")
+    # The ks SessionStart hook would add the same rules as context: skip it.
+    export KS_RULES_APPENDED=1
+  fi
 fi
 
 # Name the session after the checkout's workflow unit (KAR-123, or a project's
@@ -137,8 +144,10 @@ if [ -z "$NAMED" ]; then
 fi
 # Remote Control by config (ks-setup remote-control). First in the line: --rc
 # takes an optional name, and an option after it keeps it from taking the
-# prompt (ARGS always holds --append-system-prompt-file).
+# prompt. ARGS can be empty (no rules, no name, outside a project on the
+# list): an empty --settings is then the option after it.
 if [ -z "$RC" ] && [ "$(ksc_get KS_REMOTE_CONTROL 2>/dev/null)" = 1 ]; then
+  [ ${#ARGS[@]} -gt 0 ] || ARGS=(--settings '{}')
   ARGS=(--rc "${ARGS[@]}")
 fi
 

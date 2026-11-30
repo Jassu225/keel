@@ -15,7 +15,9 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
-import { getProjectId, upsertReminder } from '@/lib/serverdb';
+import { writeFailure } from '@/lib/peerCalls';
+import { dropAnswer, getProjectId, upsertReminder } from '@/lib/serverdb';
+import { stamp } from '@/lib/personRows';
 import type { ReminderDoc } from '@/lib/types';
 import { loadDataEnv } from '@/lib/envfile';
 import { readOnlyResponse } from '@/lib/readonly';
@@ -114,7 +116,7 @@ const tsToIso = (ts: string | undefined): string | undefined => {
 
 export async function POST(req: Request): Promise<NextResponse> {
   // Read-only while this device is behind the store's data format (lib/readonly.ts).
-  const readOnly = readOnlyResponse();
+  const readOnly = await readOnlyResponse();
   if (readOnly) return readOnly;
   loadDataEnv(join(dataDir(), '.env'));
   const token = (process.env.SLACK_TOKEN ?? '').trim();
@@ -155,6 +157,8 @@ export async function POST(req: Request): Promise<NextResponse> {
   }
 
   // Deterministic uid so re-pasting the same link updates rather than duplicates.
+  // This process's stamping clock (section 37, item 6); a re-paste is a set at its own time.
+  const at = stamp();
   const doc: ReminderDoc = {
     uid: `note:slack:${link.channel}:${link.ts}`,
     projectId: getProjectId(),
@@ -167,12 +171,20 @@ export async function POST(req: Request): Promise<NextResponse> {
     dueAt,
     lastFiredAt: null,
     cleared: false,
-    createdAt: new Date().toISOString(),
+    createdAt: at,
+    updatedAt: at, // a person's change: a merged take-over keeps the newer copy by it
   };
+  let queued = false;
   try {
-    await upsertReminder(doc);
+    const r = await upsertReminder(doc);
+    if (r.dropped) {
+      const a = dropAnswer(r.dropped, 'note');
+      return NextResponse.json(a.body, { status: a.status });
+    }
+    queued = r.queued;
   } catch (e) {
-    return NextResponse.json({ error: (e as Error)?.message ?? 'write failed' }, { status: 500 });
+    const f = writeFailure(e, 'write failed');
+    return NextResponse.json({ error: f.error }, { status: f.status });
   }
-  return NextResponse.json({ ok: true, note: doc });
+  return NextResponse.json({ ok: true, note: doc, ...(queued ? { queued } : {}) });
 }

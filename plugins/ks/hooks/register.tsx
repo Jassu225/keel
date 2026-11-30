@@ -263,7 +263,7 @@ async function loadInfo($: EngineInterface): Promise<void> {
   } catch {
     doc = null
   }
-  const info = projectInfo(doc, { workflowDir })
+  const info = projectInfo(doc, { workflowDir, sources: projectSources ?? [] })
   const was = await read($, infoAtom)
   if (JSON.stringify(was) !== JSON.stringify(info)) await update($, infoAtom, () => info)
 }
@@ -305,8 +305,34 @@ async function closePane($: EngineInterface): Promise<void> {
   await update($, paneOpenAtom, () => false)
 }
 
+/**
+ * The sources of the project this session's folder is in (the names in its
+ * profile: linear, slack, vercel…), or null when the folder is not in a project
+ * on this Mac's list. Outside a listed project the status line and the pane
+ * show nothing of the workflow; inside one they show the parts its sources
+ * call for. Asked of scripts/project-context (jq and git, no node start).
+ */
+let projectSources: string[] | null = null
+
+async function loadProjectContext($: EngineInterface): Promise<void> {
+  const json = await run($, [`${$.plugin.root}/scripts/project-context`])
+  let context: { listed?: boolean; sources?: unknown } | null = null
+  try {
+    context = json ? JSON.parse(json) : null
+  } catch {
+    context = null
+  }
+  projectSources =
+    context?.listed === true
+      ? Array.isArray(context.sources)
+        ? context.sources.filter((s): s is string => typeof s === 'string')
+        : []
+      : null
+}
+
 async function discoverUnit($: EngineInterface): Promise<void> {
-  const found = await findStateFile($)
+  await loadProjectContext($)
+  const found = projectSources ? await findStateFile($) : null
   if (found !== statePath) {
     mtimeMs = 0
     // Another unit's live figures are not this one's.
@@ -339,7 +365,8 @@ let vercelServer = VERCEL_SERVERS[0]!
 /** The ticket's Linear state, through the ks linear CLI (its source, run by tsx). */
 async function loadLinear($: EngineInterface): Promise<void> {
   const info = await read($, infoAtom)
-  if (!info?.identifier) {
+  // Only a project that names Linear as a source has a Linear state to show.
+  if (!info?.identifier || !info.sources.includes('linear')) {
     await update($, linearAtom, () => null)
     return
   }
@@ -361,7 +388,8 @@ async function loadPreviews($: EngineInterface): Promise<void> {
   const info = await read($, infoAtom)
   const branches = [...new Set((info?.prs ?? []).flatMap(p => (p.branch ? [p.branch] : [])))]
   const repo = githubRepo(await run($, ['git', 'remote', 'get-url', 'origin']))
-  if (branches.length === 0 || !repo) {
+  // Only a project that names Vercel as a source has previews to look for.
+  if (branches.length === 0 || !repo || !info?.sources.includes('vercel')) {
     await forgetPreviews($)
     return
   }
@@ -974,13 +1002,16 @@ export const register: Register = on => {
     const status = unit ? workflowStatus(unit) : null
     /** `6:42 PM`: the host's clock time of an epoch minute. */
     const clockAt = (minute: number): string => formatClock(minute * 60000, offset)
+    // The parts that belong to a source show only when the project names it (its profile's `sources`).
+    const usesLinear = info.sources.includes('linear')
+    const usesSlack = info.sources.includes('slack')
 
     return (
       <Box flexDirection="column">
         <Box flexDirection="row" flexWrap="wrap">
           <Box marginRight={1}>{ticketPill(els, info.identifier, info.url)}</Box>
           {/* The Linear issue's state: live while the pane is open, else as ks-start-ticket recorded it. */}
-          {live ? (
+          {!usesLinear ? null : live ? (
             <Box flexDirection="row">
               {pill(els, 'linear-status', live.name, { bg: live.color, fg: textOn(live.color) })}
               <Text dimColor>{` live · ${clockAt(live.checkedMinute)}`}</Text>
@@ -1057,9 +1088,10 @@ export const register: Register = on => {
             </Box>,
           )}
 
-        {section('SLACK')}
-        {info.threads.length === 0 && <Text dimColor>No Slack threads recorded.</Text>}
-        {info.threads.map((t, i) => row(`thread-${i}`, t.label, link(`thread-link-${i}`, t.channel ?? 'thread', t.url)))}
+        {/* Slack threads: only for a project that names Slack as a source. */}
+        {usesSlack && section('SLACK')}
+        {usesSlack && info.threads.length === 0 && <Text dimColor>No Slack threads recorded.</Text>}
+        {usesSlack && info.threads.map((t, i) => row(`thread-${i}`, t.label, link(`thread-link-${i}`, t.channel ?? 'thread', t.url)))}
 
         {section('PULL REQUESTS')}
         {info.prs.length === 0 && <Text dimColor>No PRs yet.</Text>}
@@ -1073,7 +1105,7 @@ export const register: Register = on => {
             <Box flexDirection="column">
               <Box flexDirection="row" flexWrap="wrap">
                 {link(`pr-link-${pr.number}`, 'GitHub', pr.url)}
-                {pr.reviewThread && link(`pr-review-${pr.number}`, `review ${pr.reviewThread.channel ?? ''}`.trim(), pr.reviewThread.url)}
+                {usesSlack && pr.reviewThread && link(`pr-review-${pr.number}`, `review ${pr.reviewThread.channel ?? ''}`.trim(), pr.reviewThread.url)}
               </Box>
               {deploy && d && (
                 <Box flexDirection="row" flexWrap="wrap">
@@ -1088,12 +1120,13 @@ export const register: Register = on => {
           )
         })}
 
-        {section('LINEAR')}
-        {row('linear-ticket', info.kind === 'ticket' ? 'Ticket' : 'Project', link('linear-link', info.identifier ?? info.name, info.url))}
-        {info.parentProject && row('parent', 'Project', link('parent-link', info.parentProject.name, info.parentProject.url))}
-        {info.relatedTickets.map(t => row(`related-${t.label}`, t.label, link(`related-link-${t.label}`, t.identifier, t.url)))}
-        {info.initiatives.length > 0 && row('initiatives', 'Initiatives', <Text>{info.initiatives.join(', ')}</Text>)}
-        {info.labels.length > 0 && row('labels', 'Labels', <Text>{info.labels.join(', ')}</Text>)}
+        {/* The Linear ticket and what hangs off it: only for a project that names Linear as a source. */}
+        {usesLinear && section('LINEAR')}
+        {usesLinear && row('linear-ticket', info.kind === 'ticket' ? 'Ticket' : 'Project', link('linear-link', info.identifier ?? info.name, info.url))}
+        {usesLinear && info.parentProject && row('parent', 'Project', link('parent-link', info.parentProject.name, info.parentProject.url))}
+        {usesLinear && info.relatedTickets.map(t => row(`related-${t.label}`, t.label, link(`related-link-${t.label}`, t.identifier, t.url)))}
+        {usesLinear && info.initiatives.length > 0 && row('initiatives', 'Initiatives', <Text>{info.initiatives.join(', ')}</Text>)}
+        {usesLinear && info.labels.length > 0 && row('labels', 'Labels', <Text>{info.labels.join(', ')}</Text>)}
 
         {section('WORKSPACE')}
         {info.worktree &&

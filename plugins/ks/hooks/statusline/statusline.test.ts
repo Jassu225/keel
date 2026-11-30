@@ -167,12 +167,14 @@ function start(on: On, cwd: string): void {
 }
 
 /** Answers git, grep, the file system and the session's figures beneath the plugin. */
-function checkout(on: On, yaml: () => string, mtime: () => number, isWorkflowCheckout = true): void {
+function checkout(on: On, yaml: () => string, mtime: () => number, isWorkflowCheckout = true, isListed = true): void {
   mock.env(on, { HOME: '/home/u' })
   on('command.register', (_$, e) => ({ value: { command: e.name } }))
   on('process.run', (_$, e) => {
     const argv = e.argv.join(' ')
-    const stdout = !isWorkflowCheckout
+    const stdout = e.argv[0]?.endsWith('/scripts/project-context')
+      ? JSON.stringify(isListed ? { listed: true, root: ROOT, sources: ['linear', 'slack', 'vercel'] } : { listed: false })
+      : !isWorkflowCheckout
       ? ''
       : argv.startsWith('git rev-parse --show-toplevel')
       ? ROOT
@@ -251,4 +253,58 @@ test('outside a ks workflow checkout the hint line has no workflow pills', async
   expect(await ui.find({ type: 'Text', text: '5h: 10%' })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: 'bypass permissions on' })).toBeDefined()
   await ui.unmount()
+})
+
+test('in a folder that is not a project on the list the hint line has no workflow pills, even with a workflow there', async ($, on) => {
+  mock.clock(on)
+  checkout(on, () => ticketYaml('IN_PROGRESS'), () => 1, true, false)
+  engineHint(on)
+  start(on, ROOT)
+  await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+
+  const ui = await $.ui.mount({ plugin: 'ks', surface: 'terminal', ...HINT })
+  expect(await ui.find({ type: 'Link' })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: 'Plan phase' })).toBeUndefined()
+  // What is not about a project stays: the engine's line and the usage limits.
+  expect(await ui.find({ type: 'Text', text: '5h: 10%' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a unit that did not come from Linear (unit:, written by ks-start) reads as a ticket with no link', () => {
+  const unit = parseState(`# yaml-language-server: $schema=/x/unit-state.schema.json
+
+# Git worktree directory (updated after worktree creation)
+worktree_dir: "~/code/app-worktree/fix-the-login-page"
+
+# The unit of work, and where it came from
+unit:
+  identifier: "fix-the-login-page"
+  name: "Fix the login page"
+  url: null
+  description: "Fix the login page.
+    name: not a field"
+  source:
+    kind: "backlog"
+    ref: "docs/backlog.md: Fix the login page"
+    url: null
+
+# Phases tracking
+phases:
+  - number: 0
+    name: "unit-initialization"
+    status: "COMPLETED"
+  - number: 1
+    name: "user-context-generation"
+    status: "IN_PROGRESS"
+`)
+  expect(unit?.kind).toBe('ticket')
+  expect(unit?.identifier).toBe('fix-the-login-page')
+  expect(unit?.name).toBe('Fix the login page')
+  expect(unit?.url).toBe('')
+  expect(unit?.phases.map(p => [p.number, p.status])).toEqual([
+    [0, 'COMPLETED'],
+    [1, 'IN_PROGRESS'],
+  ])
+  // It runs the ticket's phases: 1, 2, 9, 10.
+  expect(progress(unit!).cells.map(c => c.number)).toEqual([1, 2, 9, 10])
 })

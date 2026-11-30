@@ -4,13 +4,15 @@
 // zero-config local Firestore. The daemon writes over REST; the browser board
 // ships its own PocketBase client under web/ and subscribes for realtime.
 //
-// Storage model: one collection per doc kind (projects / work_units /
-// sessions). The full provider-agnostic doc lives in the `data` json field;
+// Storage model: one collection per doc kind (work_units / sessions / …; the
+// `projects` and `master_requests` collections and their migrations stay, so old
+// data stays readable, but nothing reads or writes them any more). The full provider-agnostic doc lives in the `data` json field;
 // `key` is our own id (projectId / unitId / sessionId), uniquely indexed so we
 // can upsert. `projectKey` + `inProject` mirror two fields out of `data` purely
 // so the board can filter server-side. Schema is provisioned by pb_migrations.
 import PocketBase from 'pocketbase';
 import type { Config } from '../../config.js';
+import { ownRows } from '../own.js';
 import type {
   BackupRunDoc,
   BackupStore,
@@ -21,12 +23,13 @@ import type {
   BriefingStore,
   DailyLogDoc,
   DbProvider,
+  DeviceCommandDoc,
   DeviceDoc,
   DeviceStore,
+  StoreMetaKey,
   MasterEventDoc,
-  MasterRequestDoc,
+  SlackNamesStore,
   SettingsDoc,
-  ProjectDoc,
   ReminderDoc,
   SessionDoc,
   SessionSource,
@@ -35,7 +38,6 @@ import type {
   WorkUnitDoc,
 } from '../types.js';
 
-const PROJECTS = 'projects';
 const WORK_UNITS = 'work_units';
 const SESSIONS = 'sessions';
 const REMINDERS = 'reminders';
@@ -47,14 +49,72 @@ const DAILY_LOGS = 'daily_logs';
 const MASTER_EVENTS = 'master_events';
 const DEVICES = 'devices';
 const META = 'meta';
-const MASTER_REQUESTS = 'master_requests';
+const DEVICE_COMMANDS = 'device_commands';
+const SLACK_NAMES = 'slack_names';
 
 function statusOf(e: unknown): number {
   return (e as { status?: number } | null)?.status ?? 0;
 }
 
+/** Delete the record `filter` finds in `col`; nothing happens when there is none (404). Any other failure is thrown: an unreachable store is not "gone". */
+async function deleteWhere(pb: PocketBase, col: string, filter: string, forget?: () => void): Promise<void> {
+  let id: string;
+  try {
+    id = (await pb.collection(col).getFirstListItem(filter)).id;
+  } catch (e) {
+    if (statusOf(e) === 404) return;
+    throw e;
+  }
+  try {
+    await pb.collection(col).delete(id);
+  } catch (e) {
+    if (statusOf(e) !== 404) throw e;
+  }
+  forget?.();
+}
+
+/** How long one PocketBase call may take (docs/ks-flow-links-spec.md section 37, M4): a server that never answers must not hold a caller (and the person lock) for ever. */
+export const POCKETBASE_TIMEOUT_MS = 30_000;
+
+/** What a PocketBase call that ran out of time throws. */
+export class PocketbaseTimeout extends Error {
+  constructor(path: string, ms: number) {
+    super(`PocketBase did not answer ${path} within ${ms} ms`);
+    this.name = 'PocketbaseTimeout';
+  }
+}
+
+/**
+ * Every request the SDK makes (`send`, which each collection call, the batch and the filters' callers go through)
+ * is aborted after `ms` (the whole exchange, the body included) and throws a PocketbaseTimeout; a signal the
+ * caller passed still aborts it too. Realtime subscriptions are not requests and are not covered.
+ */
+export function withTimeout(pb: PocketBase, ms: number): PocketBase {
+  const send = pb.send.bind(pb) as (path: string, options?: Record<string, unknown>) => Promise<unknown>;
+  (pb as unknown as { send: typeof send }).send = (path, options) => {
+    const ctl = new AbortController();
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      ctl.abort();
+    }, ms);
+    const theirs = options?.signal as AbortSignal | undefined;
+    if (theirs) {
+      if (theirs.aborted) ctl.abort();
+      else theirs.addEventListener('abort', () => ctl.abort(), { once: true });
+    }
+    return send(path, { ...options, signal: ctl.signal })
+      .catch((e: unknown) => {
+        throw timedOut ? new PocketbaseTimeout(path, ms) : e;
+      })
+      .finally(() => clearTimeout(timer));
+  };
+  return pb;
+}
+
 function client(cfg: Config): PocketBase {
   const pb = new PocketBase(cfg.pocketbaseUrl);
+  withTimeout(pb, cfg.pocketbaseTimeoutMs ?? POCKETBASE_TIMEOUT_MS);
   // The daemon is long-lived and fires overlapping requests; PocketBase's SDK
   // auto-cancels same-key in-flight requests by default, which would abort our
   // upserts. Disable it.
@@ -120,13 +180,13 @@ class PocketbaseWriter implements SessionWriter {
     await this.upsert(WORK_UNITS, doc.unitId, { projectKey: projectId, data: doc });
   }
 
-  async upsertProject(doc: ProjectDoc): Promise<void> {
-    await this.upsert(PROJECTS, doc.projectId, { projectKey: doc.projectId, data: doc });
-  }
-
   async markArchived(projectId: string, id: string): Promise<void> {
     // Merge archived=true; leaves `data` untouched if the record exists.
     await this.upsert(SESSIONS, id, { projectKey: projectId, archived: true });
+  }
+
+  async deleteSession(projectId: string, sessionId: string): Promise<void> {
+    await deleteWhere(this.pb, SESSIONS, this.pb.filter('projectKey={:p} && key={:k}', { p: projectId, k: sessionId }), () => this.ids.delete(`${SESSIONS}:${sessionId}`));
   }
 
   // ── reminders ─────────────────────────────────────────────────────────────
@@ -137,6 +197,17 @@ class PocketbaseWriter implements SessionWriter {
       .collection(REMINDERS)
       .getFullList({ filter: this.pb.filter('projectKey={:k}', { k: projectId }) });
     return recs.map((r) => r.data as ReminderDoc);
+  }
+
+  /** One reminder by its uid (one record read); null when there is none. */
+  async getReminder(projectId: string, uid: string): Promise<ReminderDoc | null> {
+    try {
+      const rec = await this.pb.collection(REMINDERS).getFirstListItem(this.pb.filter('projectKey={:k} && uid={:u}', { k: projectId, u: uid }));
+      return (rec.data as ReminderDoc | undefined) ?? null;
+    } catch (e) {
+      if (statusOf(e) === 404) return null;
+      throw e;
+    }
   }
 
   async upsertReminder(projectId: string, doc: ReminderDoc): Promise<void> {
@@ -172,21 +243,9 @@ class PocketbaseWriter implements SessionWriter {
     this.ids.set(cacheKey, rec.id);
   }
 
+  /** A real removal (the purge, the exact import, a non-master's drop). Nothing happens when the row is already gone (404); any other failure is thrown, so a caller that counts or stops on a failed removal can (a store that did not answer is not "gone"). */
   async deleteReminder(_projectId: string, uid: string): Promise<void> {
-    const cacheKey = `${REMINDERS}:${uid}`;
-    try {
-      let id = this.ids.get(cacheKey);
-      if (!id) {
-        const rec = await this.pb
-          .collection(REMINDERS)
-          .getFirstListItem(this.pb.filter('uid={:u}', { u: uid }));
-        id = rec.id;
-      }
-      await this.pb.collection(REMINDERS).delete(id);
-      this.ids.delete(cacheKey);
-    } catch {
-      // already gone
-    }
+    await deleteWhere(this.pb, REMINDERS, this.pb.filter('uid={:u}', { u: uid }), () => this.ids.delete(`${REMINDERS}:${uid}`));
   }
 }
 
@@ -196,29 +255,18 @@ class PocketbaseSource implements SessionSource {
     this.pb = client(cfg);
   }
 
-  async getProject(projectId: string): Promise<ProjectDoc | null> {
-    try {
-      const rec = await this.pb
-        .collection(PROJECTS)
-        .getFirstListItem(this.pb.filter('key={:k}', { k: projectId }));
-      return rec.data as ProjectDoc;
-    } catch {
-      return null;
-    }
-  }
-
-  async getWorkUnits(projectId: string): Promise<WorkUnitDoc[]> {
+  async getWorkUnits(projectId: string, deviceId?: string): Promise<WorkUnitDoc[]> {
     const recs = await this.pb
       .collection(WORK_UNITS)
       .getFullList({ filter: this.pb.filter('projectKey={:k}', { k: projectId }) });
-    return recs.map((r) => r.data as WorkUnitDoc);
+    return ownRows(recs.map((r) => r.data as WorkUnitDoc), deviceId);
   }
 
-  async getSessions(projectId: string): Promise<SessionDoc[]> {
+  async getSessions(projectId: string, deviceId?: string): Promise<SessionDoc[]> {
     const recs = await this.pb.collection(SESSIONS).getFullList({
       filter: this.pb.filter('projectKey={:k} && inProject=true', { k: projectId }),
     });
-    return recs.map((r) => r.data as SessionDoc);
+    return ownRows(recs.map((r) => r.data as SessionDoc), deviceId);
   }
 
   async getReminders(projectId: string): Promise<ReminderDoc[]> {
@@ -310,11 +358,11 @@ class PocketbaseBackups implements BackupStore {
     this.ids.set(cacheKey, rec.id);
   }
 
-  async getBackupUnits(projectId: string): Promise<BackupUnitDoc[]> {
+  async getBackupUnits(projectId: string, deviceId?: string): Promise<BackupUnitDoc[]> {
     const recs = await this.pb
       .collection(BACKUP_UNITS)
       .getFullList({ filter: this.pb.filter('projectKey={:k}', { k: projectId }) });
-    return recs.map((r) => r.data as BackupUnitDoc);
+    return ownRows(recs.map((r) => r.data as BackupUnitDoc), deviceId);
   }
 
   async upsertBackupUnit(projectId: string, doc: BackupUnitDoc): Promise<void> {
@@ -325,12 +373,23 @@ class PocketbaseBackups implements BackupStore {
     });
   }
 
-  async getBackupRuns(projectId: string): Promise<BackupRunDoc[]> {
+  async deleteBackupUnit(projectId: string, uid: string): Promise<void> {
+    const filter = this.pb.filter('projectKey={:k} && uid={:u}', { k: projectId, u: uid });
+    await deleteWhere(this.pb, BACKUP_UNITS, filter, () => this.ids.delete(`${BACKUP_UNITS}:${filter}`));
+  }
+
+  async deleteBackupRun(projectId: string, uid: string): Promise<void> {
+    // upsertBackupRun finds a run by uid alone: so does the delete.
+    const filter = this.pb.filter('uid={:u}', { u: uid });
+    await deleteWhere(this.pb, BACKUP_RUNS, filter, () => this.ids.delete(`${BACKUP_RUNS}:${filter}`));
+  }
+
+  async getBackupRuns(projectId: string, deviceId?: string): Promise<BackupRunDoc[]> {
     const recs = await this.pb.collection(BACKUP_RUNS).getFullList({
       filter: this.pb.filter('projectKey={:k}', { k: projectId }),
       sort: '-startedAt',
     });
-    return recs.map((r) => r.data as BackupRunDoc);
+    return ownRows(recs.map((r) => r.data as BackupRunDoc), deviceId);
   }
 
   async upsertBackupRun(projectId: string, doc: BackupRunDoc): Promise<void> {
@@ -473,11 +532,14 @@ class PocketbaseBriefing implements BriefingStore {
     });
   }
 
-  async getMasterEvents(projectId: string, limit = 200): Promise<MasterEventDoc[]> {
-    const res = await this.pb.collection(MASTER_EVENTS).getList(1, limit, {
-      filter: this.pb.filter('projectKey={:k}', { k: projectId }),
-      sort: '-at',
-    });
+  async getMasterEvents(projectId: string, limit = 200, deviceId?: string): Promise<MasterEventDoc[]> {
+    const filter = this.pb.filter('projectKey={:k}', { k: projectId });
+    // For one device the filter runs in memory (lib/db/own.ts), so the limit has to follow it.
+    if (deviceId) {
+      const all = await this.pb.collection(MASTER_EVENTS).getFullList({ filter, sort: '-at' });
+      return ownRows(all.map((r) => r.data as MasterEventDoc), deviceId).slice(0, limit);
+    }
+    const res = await this.pb.collection(MASTER_EVENTS).getList(1, limit, { filter, sort: '-at' });
     return res.items.map((r) => r.data as MasterEventDoc);
   }
 
@@ -489,13 +551,66 @@ class PocketbaseBriefing implements BriefingStore {
       data: doc,
     });
   }
+
+  /** Delete a row of `col` by `uid` in this project, and forget the id the upsert cached for it. */
+  private async remove(col: string, projectId: string, uid: string): Promise<void> {
+    const filter = this.byUid(projectId, uid);
+    await deleteWhere(this.pb, col, filter, () => this.ids.delete(`${col}:${filter}`));
+  }
+  deleteBriefingItem(projectId: string, uid: string): Promise<void> {
+    return this.remove(BRIEFING_ITEMS, projectId, uid);
+  }
+  deleteBriefingRun(projectId: string, uid: string): Promise<void> {
+    return this.remove(BRIEFING_RUNS, projectId, uid);
+  }
+  deleteDailyLog(projectId: string, uid: string): Promise<void> {
+    return this.remove(DAILY_LOGS, projectId, uid);
+  }
+  deleteMasterEvent(projectId: string, uid: string): Promise<void> {
+    return this.remove(MASTER_EVENTS, projectId, uid);
+  }
+
+  async getAllMasterEvents(projectId: string, deviceId?: string): Promise<MasterEventDoc[]> {
+    // getFullList pages through the whole collection (a getList page is capped).
+    const all = await this.pb
+      .collection(MASTER_EVENTS)
+      .getFullList({ filter: this.pb.filter('projectKey={:k}', { k: projectId }), sort: '-at' });
+    return ownRows(all.map((r) => r.data as MasterEventDoc), deviceId);
+  }
+}
+
+/** The Slack name cache: `slack_names` rows `{ uid, name }`, the same ones the board's server writes (web/lib/serverdb.ts). */
+class PocketbaseSlackNames implements SlackNamesStore {
+  private pb: PocketBase;
+  constructor(cfg: Config) {
+    this.pb = client(cfg);
+  }
+  async getSlackNames(): Promise<Record<string, string>> {
+    const out: Record<string, string> = {};
+    for (const r of await this.pb.collection(SLACK_NAMES).getFullList()) if (r.uid && r.name) out[String(r.uid)] = String(r.name);
+    return out;
+  }
+  async putSlackNames(names: Record<string, string>): Promise<void> {
+    for (const [uid, name] of Object.entries(names)) {
+      if (!uid || !name) continue;
+      let id: string | null = null;
+      try {
+        id = (await this.pb.collection(SLACK_NAMES).getFirstListItem(this.pb.filter('uid={:u}', { u: uid }))).id;
+      } catch (e) {
+        if (statusOf(e) !== 404) throw e;
+      }
+      if (id) await this.pb.collection(SLACK_NAMES).update(id, { uid, name });
+      else await this.pb.collection(SLACK_NAMES).create({ uid, name });
+    }
+  }
 }
 
 /**
  * Devices on PocketBase (pb_migrations/1700000007_devices.js): `devices` and
  * `meta` rows keyed by `key` with the doc in `data`, `master_requests` by
- * `uid`. PocketBase is one device's local store, so there is no legacy
- * meta/project to retire (its `projects` row stays) and no listener.
+ * `uid`, `device_commands` by `uid` (1700000008). PocketBase is one device's
+ * local store, so there is no legacy meta/project to retire (its `projects`
+ * row stays) and no listener.
  */
 class PocketbaseDevices implements DeviceStore {
   private pb: PocketBase;
@@ -535,9 +650,6 @@ class PocketbaseDevices implements DeviceStore {
   async getSettings(): Promise<SettingsDoc | null> {
     return ((await this.row(META, 'key', 'settings'))?.data as SettingsDoc | undefined) ?? null;
   }
-  async mergeSettings(patch: Partial<SettingsDoc>): Promise<void> {
-    await this.merge(META, 'settings', patch as Record<string, unknown>);
-  }
   /** Read-modify-write (PocketBase is one device's own store: no second writer to race). */
   async raiseVersion(patch: (current: SettingsDoc | null) => Partial<SettingsDoc> | null): Promise<SettingsDoc | null> {
     const row = await this.row(META, 'key', 'settings');
@@ -546,6 +658,13 @@ class PocketbaseDevices implements DeviceStore {
     const next = { ...row.data, ...(JSON.parse(JSON.stringify(p)) as Record<string, unknown>) };
     await this.pb.collection(META).update(row.id, { data: next });
     return next as unknown as SettingsDoc;
+  }
+  async mergeSettings(patch: Partial<Record<keyof SettingsDoc, unknown>>): Promise<void> {
+    // Read-modify-write: PocketBase is one device's own store, one daemon on it.
+    const clean = JSON.parse(JSON.stringify(patch)) as Record<string, unknown>;
+    const row = await this.row(META, 'key', 'settings');
+    if (row) await this.pb.collection(META).update(row.id, { data: { ...row.data, ...clean } });
+    else await this.pb.collection(META).create({ key: 'settings', data: clean });
   }
   async createSettings(doc: SettingsDoc): Promise<boolean> {
     try {
@@ -557,29 +676,82 @@ class PocketbaseDevices implements DeviceStore {
       throw e;
     }
   }
-  async getMasterRequests(): Promise<MasterRequestDoc[]> {
-    const recs = await this.pb.collection(MASTER_REQUESTS).getFullList({ sort: 'createdAt' });
-    return recs.map((r) => r.data as MasterRequestDoc);
-  }
-  async addMasterRequest(doc: MasterRequestDoc): Promise<void> {
-    await this.pb.collection(MASTER_REQUESTS).create({ uid: doc.uid, createdAt: doc.createdAt, data: doc });
-  }
-  async deleteMasterRequest(uid: string): Promise<void> {
-    const r = await this.row(MASTER_REQUESTS, 'uid', uid);
-    if (r) await this.pb.collection(MASTER_REQUESTS).delete(r.id);
-  }
   async getWorkUnit(unitId: string): Promise<WorkUnitDoc | null> {
     return ((await this.row(WORK_UNITS, 'key', unitId))?.data as WorkUnitDoc | undefined) ?? null;
   }
-  async setWorkUnitOwner(unitId: string, deviceId: string): Promise<void> {
+  async deleteWorkUnit(unitId: string): Promise<void> {
     const cur = await this.row(WORK_UNITS, 'key', unitId);
-    if (cur) await this.pb.collection(WORK_UNITS).update(cur.id, { data: { ...cur.data, deviceId } });
+    if (cur) await this.pb.collection(WORK_UNITS).delete(cur.id);
   }
-  async getLegacyProject(): Promise<ProjectDoc | null> {
-    return null;
+  /** meta/port and meta/left (lib/store-switch.ts): `meta` rows keyed `port` and `left`, as Firestore's meta/port and meta/left. */
+  async getMeta(key: StoreMetaKey): Promise<Record<string, unknown> | null> {
+    return (await this.row(META, 'key', key))?.data ?? null;
   }
-  async deleteLegacyProject(): Promise<void> {
-    /* PocketBase keeps its projects row */
+  async setMeta(key: StoreMetaKey, doc: Record<string, unknown>): Promise<void> {
+    const data = JSON.parse(JSON.stringify(doc)) as Record<string, unknown>;
+    const cur = await this.row(META, 'key', key);
+    if (cur) await this.pb.collection(META).update(cur.id, { data });
+    else await this.pb.collection(META).create({ key, data });
+  }
+  async deleteMeta(key: StoreMetaKey): Promise<void> {
+    const cur = await this.row(META, 'key', key);
+    if (cur) await this.pb.collection(META).delete(cur.id);
+  }
+
+  // ── device commands (pb_migrations/1700000008_device_commands.js) ──────────
+  // `uid`, `to`, `status` and `createdAt` are columns mirrored out of `data`;
+  // the doc is in `data`. PocketBase is one device's own store with one daemon
+  // on it, so the read-modify-write of the merge and of the claim has no second
+  // writer to race (Firestore does the claim in a transaction).
+
+  /** The columns and `data` of a command row. */
+  private commandBody(doc: DeviceCommandDoc): Record<string, unknown> {
+    return { uid: doc.uid, to: doc.to, status: doc.status, createdAt: doc.createdAt, data: JSON.parse(JSON.stringify(doc)) };
+  }
+
+  async getDeviceCommands(self: string): Promise<DeviceCommandDoc[]> {
+    const recs = await this.pb
+      .collection(DEVICE_COMMANDS)
+      .getFullList({ filter: this.pb.filter('to={:v}', { v: self }), sort: 'createdAt' });
+    return recs.map((r) => ({ ...(r.data as DeviceCommandDoc), uid: String(r.uid) }));
+  }
+  async getDeviceCommand(self: string, uid: string): Promise<DeviceCommandDoc | null> {
+    const cur = await this.row(DEVICE_COMMANDS, 'uid', uid);
+    if (!cur || cur.data.to !== self) return null;
+    return { ...(cur.data as unknown as DeviceCommandDoc), uid };
+  }
+  async getAllDeviceCommands(): Promise<DeviceCommandDoc[]> {
+    const recs = await this.pb.collection(DEVICE_COMMANDS).getFullList({ sort: 'createdAt' });
+    return recs.map((r) => ({ ...(r.data as DeviceCommandDoc), uid: String(r.uid) }));
+  }
+  async addDeviceCommandOnce(doc: DeviceCommandDoc): Promise<boolean> {
+    try {
+      await this.pb.collection(DEVICE_COMMANDS).create(this.commandBody(doc));
+      return true;
+    } catch (e) {
+      // the unique index on `uid` refuses a second one
+      if (statusOf(e) === 400 && (await this.row(DEVICE_COMMANDS, 'uid', doc.uid))) return false;
+      throw e;
+    }
+  }
+  async updateDeviceCommand(uid: string, patch: Partial<DeviceCommandDoc>): Promise<void> {
+    const cur = await this.row(DEVICE_COMMANDS, 'uid', uid);
+    // No row, nothing to merge into. (Firestore's merge would create a partial doc here;
+    // the daemon only updates commands it has read, so the case is a command deleted meanwhile.)
+    if (!cur) return;
+    const next = { ...cur.data, ...(JSON.parse(JSON.stringify(patch)) as Record<string, unknown>), uid } as unknown as DeviceCommandDoc;
+    await this.pb.collection(DEVICE_COMMANDS).update(cur.id, this.commandBody(next));
+  }
+  async claimDeviceCommand(uid: string, startedAt: string): Promise<boolean> {
+    const cur = await this.row(DEVICE_COMMANDS, 'uid', uid);
+    if (!cur || cur.data.status !== 'queued') return false;
+    const next = { ...cur.data, status: 'running', startedAt, uid } as unknown as DeviceCommandDoc;
+    await this.pb.collection(DEVICE_COMMANDS).update(cur.id, this.commandBody(next));
+    return true;
+  }
+  async deleteDeviceCommand(uid: string): Promise<void> {
+    const cur = await this.row(DEVICE_COMMANDS, 'uid', uid);
+    if (cur) await this.pb.collection(DEVICE_COMMANDS).delete(cur.id);
   }
 }
 
@@ -589,9 +761,11 @@ export function createPocketbaseProvider(cfg: Config): DbProvider {
   let backups: PocketbaseBackups | undefined;
   let briefing: PocketbaseBriefing | undefined;
   let devices: PocketbaseDevices | undefined;
+  let slackNames: PocketbaseSlackNames | undefined;
   return {
     name: 'pocketbase',
     devices: () => (devices ??= new PocketbaseDevices(cfg)),
+    slackNames: () => (slackNames ??= new PocketbaseSlackNames(cfg)),
     writer: () => (writer ??= new PocketbaseWriter(cfg)),
     source: () => (source ??= new PocketbaseSource(cfg)),
     backups: () => (backups ??= new PocketbaseBackups(cfg)),

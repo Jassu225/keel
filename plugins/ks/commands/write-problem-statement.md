@@ -188,5 +188,5 @@ Approved?: ✅
 
 * Bulk mute feature
   * How to design an interaction where users should be able to select only the expenses needing attention?
-* [https://karmasuite.slack.com/archives/C05EY2TMDCN/p1759289126633749](https://karmasuite.slack.com/archives/C05EY2TMDCN/p1759289126633749)
+* [https://example.slack.com/archives/C0123456789/p1759289126633749](https://example.slack.com/archives/C0123456789/p1759289126633749)
 ```

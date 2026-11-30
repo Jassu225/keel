@@ -3,25 +3,35 @@
 // onSnapshot. The browser board never talks to Firestore: its server streams
 // the same collections to it (web/app/api/store/live).
 //
-// Collection tree: flat, at the top of the database. The GCP project holds
-// one ks-flow board (KarmaSuite), so there is no per-project level; the
-// `projectId` arguments are kept for the shared interface and ignored here.
-//   meta/project            ← RETIRED by the device backfill (legacy daemons still write it)
-//   meta/settings           ← shared settings + masterDeviceId (lib/db/devicestore.ts)
-//   devices/{deviceId}      ← one per device (merge writes only)
-//   masterRequests/{uid}    ← asks for the master device's daemon
-//   workUnits/{unitId}      ← the cards
+// Each device in its own part of the database (docs/ks-flow-links-spec.md
+// section 13): every document this provider reads or writes lies under
+// `<firestore_root>/<deviceId>/` (default root `ksFlowDevices`, lib/db/rooted.ts),
+// and the collections keep their names there:
+//   meta/settings           ← this device's settings row (created when missing)
+//   meta/port               ← the first copy from the flat layout is done (lib/first-copy.ts)
+//   devices/{deviceId}      ← this device's record (merge writes only)
+//   workUnits/{unitId}      ← its cards
 //   sessions/{sessionId}    ← JSONL-derived activity
-//   reminders/{uid}
+//   reminders/{uid}         ← person-level: written only on the master device
 //   backupUnits/{uid}       ← what the GCS backup holds per unit
 //   backupRuns/{uid}        ← one per backup sweep
-//   briefingItems/{uid}     ← what the master found in Slack for the person
-//   briefingRuns/{uid}      ← one per master pass over Slack
-//   dailyLogs/{date}        ← log-in / log-off per local day
+//   briefingItems/{uid}     ← person-level
+//   briefingRuns/{uid}      ← person-level
+//   dailyLogs/{date}        ← person-level
 //   masterEvents/{uid}      ← master starts/restarts and requests sent to it
-//   slack_names/{uid}       ← written by the board server (web/lib/serverdb.ts)
+//   deviceCommands/{uid}    ← what this device's daemon was asked to run
+//   slack_names/{uid}       ← the Slack name cache (the board's server writes it)
+// The stores themselves are lib/db/docstores.ts over firestoreDocDb, put under
+// the device's part by rootedDocDb: that is the one place the prefix is added.
+//
+// `layout: 'flat'` opens the database root instead: the flat layout 0.9 wrote,
+// read by the first copy and `ks-flow port-store export`, written only by the
+// mark and `ks-flow port-store unmark`.
+//
 // The same database also holds other apps' collections (ks-works'
-// `slack_user_tokens`): never list or delete at the database root.
+// `slack_user_tokens`): never list or delete at the database root. The
+// database's security rules (deny-all for every client) are not touched: the
+// Admin SDK does not go through them.
 import {
   applicationDefault,
   cert,
@@ -30,48 +40,28 @@ import {
   type App,
   type Credential,
 } from 'firebase-admin/app';
-import {
-  getFirestore,
-  type Firestore,
-  type CollectionReference,
-  type DocumentReference,
-  type Query,
-  type QueryDocumentSnapshot,
-  type WriteBatch,
-} from 'firebase-admin/firestore';
-import { readFileSync } from 'node:fs';
+import { getFirestore, type Firestore, type Query, type QueryDocumentSnapshot, type WriteBatch } from 'firebase-admin/firestore';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { dataDir, type Config } from '../../config.js';
-import { Outbox, type DocStore, type StoreOp } from '../outbox.js';
-import { docDeviceStore } from '../devicestore.js';
+import { deviceId as deviceIdOf } from '../../device.js';
+import { fileMasterId, readBoardSettings } from '../../sharedsettings.js';
+import { PORT_DOC, copyHold } from '../../copy-gate.js';
+import { lastMoveAt, lockPath, moveBlock } from '../../move-lock.js';
 import { storeWriteBlock } from '../../versioning.js';
-import type {
-  BackupRunDoc,
-  BackupStore,
-  BackupUnitDoc,
-  BriefingItemDoc,
-  BriefingItemFilter,
-  BriefingRunDoc,
-  BriefingStore,
-  DailyLogDoc,
-  DbProvider,
-  DeviceStore,
-  DocDb,
-  MasterEventDoc,
-  ProjectDoc,
-  ReminderDoc,
-  SessionDoc,
-  SessionSource,
-  SessionWriter,
-  Unsubscribe,
-  WorkUnitDoc,
-} from '../types.js';
+import { docStores } from '../docstores.js';
+import { legacyEntryVerdict, Outbox, WRITE_TIMEOUT_MS, type DocStore, type OutboxStore, type StoreOp } from '../outbox.js';
+import { DEFAULT_FIRESTORE_ROOT, devicePrefix, refusePersonWrites, rootedDocDb } from '../rooted.js';
+import type { DbProvider, DocDb } from '../types.js';
 
 const APP_NAME = 'ks-flow';
-const MAX_BATCH = 500;
 
 function getApp(cfg: Config): App {
-  const existing = getApps().find((a) => a.name === APP_NAME);
+  // One app per project: a store move (lib/store-switch.ts) reads one project while it writes another.
+  const projectId = cfg.firestoreMode === 'emulator' ? cfg.gcpProjectId || 'ks-flow-emulator' : cfg.gcpProjectId;
+  const first = getApps().find((a) => a.name === APP_NAME);
+  const name = !first || first.options.projectId === projectId ? APP_NAME : `${APP_NAME}:${projectId ?? ''}`;
+  const existing = getApps().find((a) => a.name === name);
   if (existing) return existing;
 
   if (cfg.firestoreMode === 'emulator') {
@@ -82,7 +72,7 @@ function getApp(cfg: Config): App {
     }
     return initializeApp(
       { projectId: cfg.gcpProjectId || 'ks-flow-emulator' },
-      APP_NAME,
+      name,
     );
   }
 
@@ -92,7 +82,7 @@ function getApp(cfg: Config): App {
   }
   return initializeApp(
     { credential: resolveCredential(cfg), projectId: cfg.gcpProjectId },
-    APP_NAME,
+    name,
   );
 }
 
@@ -122,43 +112,6 @@ function db(cfg: Config): Firestore {
   return getFirestore(getApp(cfg));
 }
 
-function projectRef(fs: Firestore, _projectId: string) {
-  return fs.collection('meta').doc('project');
-}
-function sessionsCol(fs: Firestore, _projectId: string): CollectionReference {
-  return fs.collection('sessions');
-}
-function workUnitsCol(fs: Firestore, _projectId: string): CollectionReference {
-  return fs.collection('workUnits');
-}
-function remindersCol(fs: Firestore, _projectId: string): CollectionReference {
-  return fs.collection('reminders');
-}
-function backupUnitsCol(fs: Firestore, _projectId: string): CollectionReference {
-  return fs.collection('backupUnits');
-}
-function backupRunsCol(fs: Firestore, _projectId: string): CollectionReference {
-  return fs.collection('backupRuns');
-}
-
-function briefingItemsCol(fs: Firestore, _projectId: string): CollectionReference {
-  return fs.collection('briefingItems');
-}
-function briefingRunsCol(fs: Firestore, _projectId: string): CollectionReference {
-  return fs.collection('briefingRuns');
-}
-function dailyLogsCol(fs: Firestore, _projectId: string): CollectionReference {
-  return fs.collection('dailyLogs');
-}
-function masterEventsCol(fs: Firestore, _projectId: string): CollectionReference {
-  return fs.collection('masterEvents');
-}
-
-/** A whole-doc set, without undefined fields. */
-function setOp(ref: DocumentReference, doc: object): StoreOp {
-  return { op: 'set', path: ref.path, data: plain(doc) as Record<string, unknown> };
-}
-
 /** The outbox's way into Firestore: one op directly, several in one batch. */
 export function firestoreStore(fs: Firestore): DocStore {
   const one = (b: WriteBatch | null, o: StoreOp): Promise<unknown> | void => {
@@ -185,12 +138,6 @@ export function firestoreStore(fs: Firestore): DocStore {
       await b.commit();
     },
   };
-}
-
-/** Direct writes to this config's Firestore, bypassing the outbox (one-off
- * tools such as the PocketBase migration, which want errors to surface). */
-export function directFirestoreStore(cfg: Config): DocStore {
-  return firestoreStore(db(cfg));
 }
 
 /** Reads give up after this long. Offline (or right after the Mac wakes), a
@@ -222,230 +169,50 @@ function listenerError(coll: string, onError?: (e: Error) => void): (e: Error) =
   };
 }
 
-/** Firestore refuses `undefined` fields (optional ones left out); a JSON round-trip drops them. */
-function plain<T>(doc: T): T {
-  return JSON.parse(JSON.stringify(doc)) as T;
-}
+/** How a docDb writes: the outbox (every process of a running ks-flow), or straight to the store (a store move). */
+export type WriteWay = Pick<Outbox, 'write' | 'copyHold' | 'writeBlock'>;
 
 /**
- * The backup CLI's store. Whole-doc `set`, not a merge: a unit's `sessions` map
- * loses entries the bucket no longer holds, and a merge would keep them.
+ * A store move's own way to write (lib/store-switch.ts): straight to the store,
+ * never through the outbox. A write that fails, or does not answer in
+ * WRITE_TIMEOUT_MS, throws, and the move undoes. Held only by the lock of a
+ * move this process did not take (lib/move-lock.ts).
  */
-class FirestoreBackups implements BackupStore {
-  private fs: Firestore;
-  constructor(
-    cfg: Config,
-    private ob: Outbox,
-  ) {
-    this.fs = db(cfg);
-  }
-
-  async getBackupUnits(projectId: string): Promise<BackupUnitDoc[]> {
-    const snap = await timed(backupUnitsCol(this.fs, projectId).get());
-    return snap.docs.map((d) => d.data() as BackupUnitDoc);
-  }
-
-  async upsertBackupUnit(projectId: string, doc: BackupUnitDoc): Promise<void> {
-    await this.ob.write([setOp(backupUnitsCol(this.fs, projectId).doc(doc.uid), doc)]);
-  }
-
-  async getBackupRuns(projectId: string): Promise<BackupRunDoc[]> {
-    const snap = await timed(backupRunsCol(this.fs, projectId).orderBy('startedAt', 'desc').get());
-    return snap.docs.map((d) => d.data() as BackupRunDoc);
-  }
-
-  async upsertBackupRun(projectId: string, doc: BackupRunDoc): Promise<void> {
-    await this.ob.write([setOp(backupRunsCol(this.fs, projectId).doc(doc.uid), doc)]);
-  }
+export function directWrites(store: DocStore, dataDir: string, timeoutMs = WRITE_TIMEOUT_MS): WriteWay {
+  return {
+    async write(ops) {
+      if (ops.length === 0) return;
+      const why = moveBlock(dataDir);
+      if (why) throw new Error(`not written (${why})`);
+      let t: ReturnType<typeof setTimeout> | undefined;
+      const limit = new Promise<never>((_, reject) => {
+        t = setTimeout(() => reject(new Error(`the write did not answer in ${Math.round(timeoutMs / 1000)} seconds`)), timeoutMs);
+      });
+      try {
+        await Promise.race([store.apply(ops), limit]);
+      } finally {
+        clearTimeout(t);
+      }
+    },
+    async copyHold() {
+      return moveBlock(dataDir);
+    },
+    writeBlock() {
+      return null;
+    },
+  };
 }
 
-/** The briefing store. Whole-doc `set`, like backups: a doc is always written
- * as read-modify-write of the full record. */
-class FirestoreBriefing implements BriefingStore {
-  private fs: Firestore;
-  constructor(
-    cfg: Config,
-    private ob: Outbox,
-  ) {
-    this.fs = db(cfg);
-  }
-
-  async getBriefingItems(projectId: string, filter: BriefingItemFilter = {}): Promise<BriefingItemDoc[]> {
-    let q: Query = briefingItemsCol(this.fs, projectId);
-    if (filter.status) q = q.where('status', '==', filter.status);
-    if (filter.groupKey) q = q.where('groupKey', '==', filter.groupKey);
-    const snap = await timed(q.get());
-    return snap.docs
-      .map((d) => d.data() as BriefingItemDoc)
-      .sort((a, b) => a.dueAt.localeCompare(b.dueAt));
-  }
-
-  async getBriefingItem(projectId: string, uid: string): Promise<BriefingItemDoc | null> {
-    const snap = await timed(briefingItemsCol(this.fs, projectId).doc(uid).get());
-    return snap.exists ? (snap.data() as BriefingItemDoc) : null;
-  }
-
-  async upsertBriefingItem(projectId: string, doc: BriefingItemDoc): Promise<void> {
-    await this.ob.write([setOp(briefingItemsCol(this.fs, projectId).doc(doc.uid), doc)]);
-  }
-
-  async getBriefingRuns(projectId: string): Promise<BriefingRunDoc[]> {
-    const snap = await timed(briefingRunsCol(this.fs, projectId).orderBy('startedAt', 'desc').get());
-    return snap.docs.map((d) => d.data() as BriefingRunDoc);
-  }
-
-  async getBriefingRun(projectId: string, uid: string): Promise<BriefingRunDoc | null> {
-    const snap = await timed(briefingRunsCol(this.fs, projectId).doc(uid).get());
-    return snap.exists ? (snap.data() as BriefingRunDoc) : null;
-  }
-
-  async upsertBriefingRun(projectId: string, doc: BriefingRunDoc): Promise<void> {
-    await this.ob.write([setOp(briefingRunsCol(this.fs, projectId).doc(doc.uid), doc)]);
-  }
-
-  async getDailyLog(projectId: string, date: string): Promise<DailyLogDoc | null> {
-    const snap = await timed(dailyLogsCol(this.fs, projectId).doc(date).get());
-    return snap.exists ? (snap.data() as DailyLogDoc) : null;
-  }
-
-  async getDailyLogs(projectId: string): Promise<DailyLogDoc[]> {
-    const snap = await timed(dailyLogsCol(this.fs, projectId).orderBy('date', 'desc').get());
-    return snap.docs.map((d) => d.data() as DailyLogDoc);
-  }
-
-  async upsertDailyLog(projectId: string, doc: DailyLogDoc): Promise<void> {
-    await this.ob.write([setOp(dailyLogsCol(this.fs, projectId).doc(doc.uid), doc)]);
-  }
-
-  async getMasterEvents(projectId: string, limit = 200): Promise<MasterEventDoc[]> {
-    const snap = await timed(masterEventsCol(this.fs, projectId).orderBy('at', 'desc').limit(limit).get());
-    return snap.docs.map((d) => d.data() as MasterEventDoc);
-  }
-
-  async upsertMasterEvent(projectId: string, doc: MasterEventDoc): Promise<void> {
-    await this.ob.write([setOp(masterEventsCol(this.fs, projectId).doc(doc.uid), doc)]);
-  }
-}
-
-/**
- * The daemon's writer. Whole-doc `set` like the stores above, matching the
- * PocketBase provider (its `data` column is replaced on every upsert): a merge
- * would keep fields the new doc no longer has (a cleared `dueAt`, keys dropped
- * from a card's `state`). Only `markArchived` merges, as it writes one field.
- */
-class FirestoreWriter implements SessionWriter {
-  private fs: Firestore;
-  constructor(
-    cfg: Config,
-    private ob: Outbox,
-  ) {
-    this.fs = db(cfg);
-  }
-
-  async upsertSession(projectId: string, doc: SessionDoc): Promise<void> {
-    await this.ob.write([setOp(sessionsCol(this.fs, projectId).doc(doc.sessionId), doc)]);
-  }
-
-  async upsertMany(projectId: string, docs: SessionDoc[]): Promise<void> {
-    for (let i = 0; i < docs.length; i += MAX_BATCH) {
-      await this.ob.write(
-        docs.slice(i, i + MAX_BATCH).map((doc) => setOp(sessionsCol(this.fs, projectId).doc(doc.sessionId), doc)),
-      );
-    }
-  }
-
-  async upsertWorkUnit(projectId: string, doc: WorkUnitDoc): Promise<void> {
-    await this.ob.write([setOp(workUnitsCol(this.fs, projectId).doc(doc.unitId), doc)]);
-  }
-
-  async upsertProject(doc: ProjectDoc): Promise<void> {
-    await this.ob.write([setOp(projectRef(this.fs, doc.projectId), doc)]);
-  }
-
-  async markArchived(projectId: string, id: string): Promise<void> {
-    await this.ob.write([
-      { op: 'merge', path: sessionsCol(this.fs, projectId).doc(id).path, data: { archived: true } },
-    ]);
-  }
-
-  async getReminders(projectId: string): Promise<ReminderDoc[]> {
-    const snap = await timed(remindersCol(this.fs, projectId).get());
-    return snap.docs.map((d) => d.data() as ReminderDoc);
-  }
-
-  async upsertReminder(projectId: string, doc: ReminderDoc): Promise<void> {
-    await this.ob.write([setOp(remindersCol(this.fs, projectId).doc(doc.uid), doc)]);
-  }
-
-  async deleteReminder(projectId: string, uid: string): Promise<void> {
-    await this.ob.write([{ op: 'delete', path: remindersCol(this.fs, projectId).doc(uid).path }]);
-  }
-}
-
-class FirestoreSource implements SessionSource {
-  private fs: Firestore;
-  constructor(cfg: Config) {
-    this.fs = db(cfg);
-  }
-
-  async getProject(projectId: string): Promise<ProjectDoc | null> {
-    const snap = await timed(projectRef(this.fs, projectId).get());
-    return snap.exists ? (snap.data() as ProjectDoc) : null;
-  }
-
-  async getWorkUnits(projectId: string): Promise<WorkUnitDoc[]> {
-    const snap = await timed(workUnitsCol(this.fs, projectId).get());
-    return snap.docs.map((d) => d.data() as WorkUnitDoc);
-  }
-
-  async getSessions(projectId: string): Promise<SessionDoc[]> {
-    const snap = await timed(sessionsCol(this.fs, projectId)
-      .where('inProject', '==', true)
-      .get());
-    return snap.docs.map((d) => d.data() as SessionDoc);
-  }
-
-  async getReminders(projectId: string): Promise<ReminderDoc[]> {
-    const snap = await timed(remindersCol(this.fs, projectId).get());
-    return snap.docs.map((d) => d.data() as ReminderDoc);
-  }
-
-  subscribeWorkUnits(
-    projectId: string,
-    onChange: (docs: WorkUnitDoc[]) => void,
-  ): Unsubscribe {
-    return workUnitsCol(this.fs, projectId).onSnapshot((snap) => {
-      onChange(snap.docs.map((d) => d.data() as WorkUnitDoc));
-    }, snapshotError('workUnits'));
-  }
-
-  subscribeReminders(
-    projectId: string,
-    onChange: (docs: ReminderDoc[]) => void,
-  ): Unsubscribe {
-    return remindersCol(this.fs, projectId).onSnapshot((snap) => {
-      onChange(snap.docs.map((d) => d.data() as ReminderDoc));
-    }, snapshotError('reminders'));
-  }
-
-  subscribeSessions(
-    projectId: string,
-    onChange: (docs: SessionDoc[]) => void,
-  ): Unsubscribe {
-    return sessionsCol(this.fs, projectId)
-      .where('inProject', '==', true)
-      .onSnapshot((snap) => {
-        onChange(snap.docs.map((d) => d.data() as SessionDoc));
-      }, snapshotError('sessions'));
-  }
-}
-
-/** Firestore by path (lib/db/devicestore.ts, lib/device-backfill.ts). Reads
+/** Firestore by path (lib/db/docstores.ts, lib/db/devicestore.ts). Reads
  * time out like every read here; `create` and the listener go direct; writes
- * go through the outbox. */
-export function firestoreDocDb(fs: Firestore, ob: Outbox): DocDb {
-  // The direct writes (create, transact) honour the outbox's write gate too.
-  const blocked = (): boolean => !!ob.writeBlock();
+ * go through the outbox (or, for a store move, `directWrites`). */
+export function firestoreDocDb(fs: Firestore, ob: WriteWay): DocDb {
+  // The direct writes (create, transact) honour the outbox's write gates too:
+  // behind on the data format returns nothing, the copy gate throws.
+  const held = async (): Promise<void> => {
+    const why = await ob.copyHold();
+    if (why) throw new Error(`not written (${why})`);
+  };
   const rows = (docs: QueryDocumentSnapshot[]) =>
     docs.map((d) => ({ id: d.id, data: d.data() as Record<string, unknown> }));
   return {
@@ -453,13 +220,17 @@ export function firestoreDocDb(fs: Firestore, ob: Outbox): DocDb {
       const snap = await timed(fs.doc(path).get());
       return snap.exists ? (snap.data() as Record<string, unknown>) : null;
     },
-    async list(coll, fields) {
-      const c = fs.collection(coll);
-      const snap = await timed((fields ? c.select(...fields) : c).get());
+    async list(coll, fields, where, order) {
+      let q: Query = fs.collection(coll);
+      for (const w of where ?? []) q = q.where(w.field, w.op, w.value);
+      if (order) q = q.orderBy(order.orderBy, order.desc ? 'desc' : 'asc');
+      if (order?.limit) q = q.limit(order.limit);
+      const snap = await timed((fields ? q.select(...fields) : q).get());
       return rows(snap.docs);
     },
     async create(path, data) {
-      if (blocked()) throw new Error(`not written (${ob.writeBlock()})`);
+      if (ob.writeBlock()) throw new Error(`not written (${ob.writeBlock()})`);
+      await held();
       try {
         await timed(fs.doc(path).create(data));
         return true;
@@ -472,7 +243,8 @@ export function firestoreDocDb(fs: Firestore, ob: Outbox): DocDb {
       await ob.write(ops);
     },
     async transact(path, fn) {
-      if (blocked()) return null;
+      if (ob.writeBlock()) return null;
+      await held();
       const ref = fs.doc(path);
       return timed(
         fs.runTransaction(async (tx) => {
@@ -507,30 +279,63 @@ export function firestoreDocDb(fs: Firestore, ob: Outbox): DocDb {
   };
 }
 
-export function createFirestoreProvider(cfg: Config): DbProvider {
-  let writer: FirestoreWriter | undefined;
-  let source: FirestoreSource | undefined;
-  let backups: FirestoreBackups | undefined;
-  let briefing: FirestoreBriefing | undefined;
+export interface FirestoreProviderOptions {
+  /** This device's id (default: the id the board and the CLIs resolve, lib/device.ts). */
+  deviceId?: string;
+  /** 'part' (default): this device's part of the database. 'flat': the database root, 0.9's layout. */
+  layout?: 'part' | 'flat';
+  /** A store move: every write goes straight to the store and throws when it fails (no outbox; `outbox` is absent). */
+  direct?: boolean;
+}
+
+/** The store an outbox entry names (lib/port-store.ts storeIdentity's Firestore fields). Never a key. */
+export function firestoreOutboxStore(cfg: Pick<Config, 'firestoreMode' | 'gcpProjectId'>, prefix: string): OutboxStore {
+  const cloud = cfg.firestoreMode === 'cloud';
+  return { provider: 'firestore', project: (cloud ? cfg.gcpProjectId : cfg.gcpProjectId || 'ks-flow-emulator') ?? null, mode: cloud ? 'cloud' : 'emulator', root: prefix };
+}
+
+/** True when this device is the master device now, by board-settings.json (none named: this device). */
+function masterHereByFile(self: string): boolean {
+  const m = fileMasterId(readBoardSettings(dataDir()));
+  return !m || m === self;
+}
+
+export function createFirestoreProvider(cfg: Config, o: FirestoreProviderOptions = {}): DbProvider {
+  const self = o.deviceId ?? deviceIdOf(dataDir());
+  const prefix = o.layout === 'flat' ? '' : devicePrefix(cfg.firestoreRoot || DEFAULT_FIRESTORE_ROOT, self);
   let outbox: Outbox | undefined;
   let docs: DocDb | undefined;
-  let devices: DeviceStore | undefined;
-  // Offline mode (lib/db/outbox.ts): every write goes through the outbox.
-  // The write gate: this device's status file (lib/versioning.ts), so every
-  // process of this device drops its writes while it is behind on the data format.
+  let stores: ReturnType<typeof docStores> | undefined;
+  // Offline mode (lib/db/outbox.ts): every write goes through the outbox, with
+  // its full path. The write gate: this device's status file (lib/versioning.ts),
+  // so every process of this device drops its writes while it is behind on the
+  // data format. A person-level write queued for this device's part is refused
+  // at flush time when this device is not the master device any more.
   const ob = (): Outbox =>
     (outbox ??= new Outbox(join(dataDir(), 'outbox'), firestoreStore(db(cfg)), {
+      // Behind on the data format (a write is dropped), and, for this device's part only, the first-start copy
+      // is not done (a write throws): `done` in store-copy.json opens it, `copying` holds it, and with no file
+      // the part's meta/port is read once. A store move's lock holds every path (lib/move-lock.ts).
       blocked: () => storeWriteBlock(dataDir()),
+      held: () => copyHold(dataDir(), { prefix, probe: async () => (await docDb().get(PORT_DOC)) !== null }),
+      refuse: refusePersonWrites(prefix, () => masterHereByFile(self)),
+      // Every entry names this store; one of another store is never sent here.
+      store: firestoreOutboxStore(cfg, prefix),
+      legacy: (entry) => legacyEntryVerdict(entry.at, { lockThere: existsSync(lockPath(dataDir())), lastMoveAt: lastMoveAt(dataDir()) }),
     }));
-  const docDb = (): DocDb => (docs ??= firestoreDocDb(db(cfg), ob()));
+  const way = (): WriteWay => (o.direct ? directWrites(firestoreStore(db(cfg)), dataDir()) : ob());
+  const docDb = (): DocDb => (docs ??= rootedDocDb(firestoreDocDb(db(cfg), way()), prefix));
+  const all = (): ReturnType<typeof docStores> => (stores ??= docStores(docDb()));
   return {
     name: 'firestore',
-    writer: () => (writer ??= new FirestoreWriter(cfg, ob())),
-    source: () => (source ??= new FirestoreSource(cfg)),
-    backups: () => (backups ??= new FirestoreBackups(cfg, ob())),
-    briefing: () => (briefing ??= new FirestoreBriefing(cfg, ob())),
-    devices: () => (devices ??= docDeviceStore(docDb())),
+    prefix,
+    writer: () => all().writer,
+    source: () => all().source,
+    backups: () => all().backups,
+    briefing: () => all().briefing,
+    devices: () => all().devices,
+    slackNames: () => all().slackNames,
     docDb,
-    outbox: () => ob(),
+    ...(o.direct ? {} : { outbox: () => ob() }),
   };
 }

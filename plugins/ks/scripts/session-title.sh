@@ -1,10 +1,13 @@
 #!/bin/bash
 
 # SessionStart hook: name the session after the ks workflow unit that owns this
-# checkout: the ticket id (KAR-123), or for a project its workflow folder name.
+# checkout: the unit's id (KAR-123, or a short slug for a unit that did not come
+# from a tracker), or for a Linear project its workflow folder name.
 # The name is also the peer name ListAgents prints and SendMessage takes, so it
 # is kept short and space-free; the statusline's ticket pill carries the ticket.
-# Outside a workflow checkout it prints nothing and the name is left alone.
+# Outside a workflow checkout, and in a folder that is not a project on this
+# Mac's list (`ks-project add`; lib/project.sh), it prints nothing and the name
+# is left alone.
 #
 # `sessionTitle` only reaches the transcript. The live peer registry
 # (~/.claude/sessions/<pid>.json) takes its name at startup, before this hook
@@ -14,10 +17,14 @@
 
 [ "$1" = "--print" ] || cat > /dev/null # the hook's stdin is not needed
 
-IFS=$'\t' read -r state_file kind identifier _ _ < <("$(dirname "$0")/workflow-unit" 2>/dev/null)
+scripts="$(cd "$(dirname "$0")" && pwd)"
+. "$scripts/lib/ks-config.sh" 2>/dev/null && . "$scripts/lib/project.sh" 2>/dev/null || exit 0
+ksp_project_root >/dev/null || exit 0
+
+IFS=$'\t' read -r state_file kind identifier _ _ < <("$scripts/workflow-unit" 2>/dev/null)
 [ -n "$kind" ] || exit 0
 
-if [ "$kind" = "ticket" ] && [ "$identifier" != "-" ]; then
+if { [ "$kind" = "ticket" ] || [ "$kind" = "unit" ]; } && [ "$identifier" != "-" ]; then
   title="$identifier"
 else
   title=$(basename "$(dirname "$state_file")")

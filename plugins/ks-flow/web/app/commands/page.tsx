@@ -3,8 +3,11 @@
 // posted for a device's daemon (by the master, an agent or `ks-flow
 // device-run`), newest first: when, who asked from which device, which device
 // runs it, the command and its argument, its status and outcome, and the end of
-// its output. Live: the activity scope of the board's stream (deviceCommands,
-// newest 200). Commands are kept 30 days.
+// its output. Live, on both stores: the commands sent to this device from its
+// own store, and every linked device's from the link (its `commands` topic);
+// a command this device posted to a device that is away shows as queued until
+// it is delivered (lib/useActivity.ts, lib/peerMerge.ts). Commands are kept 30
+// days.
 
 import { useMemo, useState } from 'react';
 import { AppHeader } from '@/components/AppHeader';
@@ -40,7 +43,7 @@ function argOf(c: DeviceCommandDoc): string {
 }
 
 export default function CommandsPage() {
-  const { activity, config } = useShared();
+  const { activity } = useShared();
   const [open, setOpen] = useState<string | null>(null);
   const [status, setStatus] = useState<'all' | 'problems'>('all');
   const rows = useMemo(
@@ -75,12 +78,10 @@ export default function CommandsPage() {
           The message board: commands one device asks another device&apos;s ks-flow daemon to run (
           <span className="font-mono text-slate-300">ks-flow device-run</span>; the master uses it to start tickets on
           another Mac). Only a fixed list runs (ping, start-ticket, new-session, restart-session, backup), with checked
-          arguments and never a first message for Claude. Kept 30 days.
+          arguments and never a first message for Claude. Each Mac keeps the commands it was asked to run; this page
+          shows this Mac&apos;s and those of the Macs linked with it. A command for a Mac that is away waits here until
+          it is back, for up to 15 minutes. Kept 30 days.
         </p>
-
-        {config.dbProvider === 'pocketbase' && (
-          <p className="mt-3 text-sm text-amber-300">The message board needs the Firestore store.</p>
-        )}
 
         <div className="mt-4 overflow-hidden rounded-lg border border-slate-800">
           <table className="w-full text-left text-sm">

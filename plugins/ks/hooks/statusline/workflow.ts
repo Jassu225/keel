@@ -61,7 +61,7 @@ function scalar(raw: string): string {
 
 /**
  * Reads the few fields the band needs from a ks state.yaml. The file is written
- * by ks-start-ticket/ks-start-project in a fixed layout (top-level keys at
+ * by ks-start-ticket/ks-start-project/ks-start in a fixed layout (top-level keys at
  * column 0, entity fields at two spaces, list items at `  - `), so a line scan
  * is enough and no YAML library has to ship with the mod.
  */
@@ -79,9 +79,12 @@ export function parseState(text: string): ParsedState | null {
     if (top) {
       block = top[1] ?? ''
       if (block === 'ticket' || block === 'project') kind = block
+      // A unit from any other source (`unit:`, written by ks-start) runs the
+      // ticket's phases and has the same three fields; its url may be empty.
+      else if (block === 'unit') kind = 'ticket'
       continue
     }
-    if (kind && block === kind) {
+    if (kind && (block === kind || block === 'unit')) {
       const m = /^ {2}(identifier|name|url):(.*)$/.exec(line)
       if (!m) continue
       const value = scalar(m[2] ?? '')

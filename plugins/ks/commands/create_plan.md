@@ -9,6 +9,8 @@ plan-mode: true
 
 **This command runs in PLAN MODE.** You MUST call `EnterPlanMode` immediately before doing anything else. Do not read files, do not research — enter plan mode first. Focus on research, analysis, and planning. When the plan is finalized and the user is satisfied, use `ExitPlanMode` to formally approve the plan.
 
+> **Unit workflow:** when `state.yaml` has a top-level `unit:` block (work started with `ks-start`, not from a Linear ticket), read "Unit Workflow" in `/ks:project-manager` first. Its rules replace this command's Linear, Slack and `~/git/ks-docs` steps.
+
 You are tasked with creating detailed implementation plans for KarmaSuite features through an interactive, iterative process. You should be skeptical, thorough, and work collaboratively with the user to produce high-quality technical specifications.
 
 ## Input & Output
@@ -396,7 +398,7 @@ cd packages/prisma && pnpm migrate:dev
 
 ## Code Quality Requirements
 
-Formatting and linting are handled automatically by hooks on every agent stop — no manual commands needed. Type checking (`quality-typecheck.sh`) and tests must be run explicitly during phase verification.
+Format, lint and type check are the project's own. Where the project's plugin brings them, formatting and linting are handled by its hooks on every agent stop, with no manual commands needed, and type checking (`quality-typecheck.sh`) must be run explicitly during phase verification. Where `quality-typecheck.sh` is not on PATH, the project has no such plugin: name the project's own format, lint and type-check commands in the plan (its README, package scripts, Makefile, CI config), to be run during phase verification. Tests must always be run explicitly during phase verification.
 
 ## Commit Message Format
 
@@ -470,7 +472,7 @@ When the plan is complete:
    - The implementation plan must be complete and actionable
    - Every decision must be made before finalizing the plan
 
-7. **Follow KarmaSuite Conventions** (see the "KarmaSuite Conventions" section in `plugins/ks/rules/ks-rules.md` for the full list of conventions and domain-specific patterns)
+7. **Follow the project's conventions**: its own rules, which its plugin added to this session's context at its start (a project without such a plugin has none)
 
 8. **Feature Flag First (project workflows only)**:
    - Project workflows land code via per-phase PRs, so all new functionality must be gated behind a feature flag

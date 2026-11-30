@@ -14,11 +14,14 @@ import chalk from 'chalk';
 import { readFileSync } from 'node:fs';
 
 import { loadEnv, restoreCallerCwd } from './lib/env.js';
+import { guardSource } from './lib/source-guard.js';
 import { getLinearClient } from './lib/linear-client.js';
 import { ISSUE_SORTS, issueSort, type IssueSort } from './lib/issue-sort.js';
 
 loadEnv();
 restoreCallerCwd();
+// In a project on this Mac's list that does not name linear as a source, stop here (lib/source-guard.ts).
+guardSource('linear');
 
 // Mimics @linear/sdk ProjectUpdateHealthType - SDK only exports as type, not runtime value
 enum ProjectUpdateHealthType {

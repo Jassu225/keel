@@ -86,20 +86,52 @@ why in one line, and wait for it before step 2.
     2. In Claude: `/plugin marketplace add backnotprop/plannotator`, then `/plugin install plannotator@plannotator` (user scope: it isn't tied to a project).
     3. Restart Claude.
   - **Then:** `plannotator inbox` opens the Inbox.
-- **Several Macs: one Inbox across them** (`tailscale`, `plannotator:tailnet`, `plannotator:linked`; only with 2+ Macs on the ks-flow board). Each Plannotator Inbox listens only on its own Mac. Tailscale lets the Macs reach each other. Linking two Inboxes once makes each show both Macs' threads, and an answer reaches the agent on the Mac that asked. All of it is the user's to do: Plannotator leaves publishing to the person, so you only check and give the steps.
-  1. **Tailscale on every Mac**, logged in with the same account: the Mac App Store, tailscale.com/download, or `brew install --cask tailscale`.
-  2. **The Inbox on the tailnet, on every Mac:** the "Over the tailnet" switch in the Inbox's Settings (or `"inboxTailscale": true` in `~/.plannotator/config.json`), then `plannotator inbox restart`. It publishes over HTTPS only to the Tailscale account that owns the Mac, never to the internet.
-  3. **Link once:** on one Mac `plannotator inbox link --offer --tailscale` (prints a code, valid 10 minutes); on the other `plannotator inbox link <code>`. `plannotator inbox link --list` shows the links.
-  - **How long it lasts:** the link stays until `plannotator inbox unlink <machine>`. A Mac that is asleep or offline shows as away, and answers for it wait until it is back. Keep Tailscale running and step 2 on, or the other Mac can't reach this one after a restart.
+- **Several Macs: link them** (`ks-flow:door`, `ks-flow:links`, `ks-flow:master`, `tailscale`; the doctor shows `tailscale` once 2+ Macs are on the ks-flow board, so also give step 1 when the user says they want to link a second Mac). Each Mac keeps its own store. Each ks-flow daemon has a door that Tailscale publishes inside the user's tailnet only, and two Macs are linked once with a code. After that each board shows both Macs' cards and sessions, and a change for the other Mac goes through the door. No Google Cloud project or key is needed for this. Linking is typed by the user: `ks-flow link` refuses without a terminal, and you never run it with `--yes`. You only check and give the steps.
+  1. **Tailscale on every Mac**, logged in with the same account: the Mac App Store, tailscale.com/download, or `brew install --cask tailscale`. ks-flow touches Tailscale only for a link: it publishes its door on the first `link`.
+  2. **The same ks-flow on both Macs** (`ks-flow:version`; `ks-setup update`): a Mac on an older data format has its changes refused ("needs update") until it updates.
+  3. **Link once:** `! ks-flow link --offer` on one Mac (prints a code, valid 10 minutes, works once); `! ks-flow link <code>` on the other. `ks-flow link --list` shows the links and `ks-flow:links` checks them (online, away since, unlinked there, needs update).
+  4. **If a check is not ok:** `ks-flow:door` says whether the door listens, has an address and is published (no Tailscale, or not running, is the usual reason; the daemon tries again every 5 minutes). `ks-flow:master` warns when the master device is neither this Mac nor linked: the user chooses this Mac as the master in the board's Settings → Devices, or links the two Macs; you never choose it for them. A Mac that is away is normal (asleep): its last copy stays on the board and changes for it wait (commands and Brief me 15 minutes, notes and Briefing changes while the master Mac sleeps; a name or label of another Mac cannot be changed while it is away).
+  5. **Unlink:** `! ks-flow unlink <device>` on both Macs (it asks y/N; `--forget` keeps the last copy on the board). `ks-flow:links` says "unlinked there" when the other Mac already did.
+- **Several Macs: one Plannotator Inbox across them** (`plannotator:tailnet`, `plannotator:linked`; only with 2+ Macs on the ks-flow board). A separate link, Plannotator's own. Each Plannotator Inbox listens only on its own Mac. Tailscale (step 1 above) lets the Macs reach each other. Linking two Inboxes once makes each show both Macs' threads, and an answer reaches the agent on the Mac that asked. All of it is the user's to do: Plannotator leaves publishing to the person, so you only check and give the steps.
+  1. **The Inbox on the tailnet, on every Mac:** the "Over the tailnet" switch in the Inbox's Settings (or `"inboxTailscale": true` in `~/.plannotator/config.json`), then `plannotator inbox restart`. It publishes over HTTPS only to the Tailscale account that owns the Mac, never to the internet.
+  2. **Link once:** on one Mac `plannotator inbox link --offer --tailscale` (prints a code, valid 10 minutes); on the other `plannotator inbox link <code>`. `plannotator inbox link --list` shows the links.
+  - **How long it lasts:** the link stays until `plannotator inbox unlink <machine>`. A Mac that is asleep or offline shows as away, and answers for it wait until it is back. Keep Tailscale running and step 1 on, or the other Mac can't reach this one after a restart.
 - **Shared memory** (`memory`, `memory:project`, `memory:projects`; suggested only with 2+ Macs on the ks-flow board, optional). Claude Code keeps its memory per Mac. With this on it lives in a private GitHub repo, one folder per project, and ks-flow syncs it: a push 2 min after the last change, a pull when another Mac pushed.
   1. **The repo, once:** the user creates an empty private repo, or you run `gh repo create claude-memory --private` after a yes. Never public: memories describe their work.
   2. **On each Mac:** ask, then `ks-setup memory init <repo URL> --yes` (clones it to `~/git/claude-memory`; on the first Mac it is seeded), then `ks-setup memory link --yes` for the KarmaSuite checkout. Link moves this Mac's memories in without overwriting the repo's and merges the index, so the second Mac adds its own.
   3. **Other projects:** `ks-setup memory status` lists this Mac's memory folders still outside the repo. Ask which to share and run `ks-setup memory link <project folder>…`; leave out the ones the user wants on this Mac only.
   4. Then `ks-setup claude-settings --yes` (the clone writable in the sandbox) and `ks-flow restart`. New sessions use the repo; open ones keep the old folder until restarted.
-- **ks-flow's store**, when they want the shared Firestore board: they copy the
+- **ks-flow's store**: PocketBase, the default, needs nothing. Firestore is a
+  choice of where this Mac keeps its own rows (it is not what several Macs
+  share: they are linked, above). When they want it: they copy the
   service-account key file onto the Mac themselves (never through chat or git)
   and tell you its path; then ask and run
   `ks-setup store firestore --project <gcp id> --credentials <key.json>`.
+  **Once a store is chosen for all Macs** (the board's Settings → Store has
+  been used), `ks-setup store` changes nothing and says so: "Change it on the
+  board, Settings → Store, then run ks-flow store-switch --go on each Mac." The
+  user chooses the store on the board (that moves no Mac), then moves each Mac
+  by running `ks-flow store-switch --go` in a terminal on it. It is the user's
+  to run, not yours: it needs a terminal and takes no `--yes`, it stops ks-flow
+  while it runs and the person decides it (`--carry-this-store` asks the person
+  to type yes). It has never run on real hardware: tell the user not to run it
+  on real data before it was tried on a Mac whose data can be lost. A Mac without the
+  Firestore key is refused before anything changes, and the command says so:
+  the user copies the key file onto the Mac, puts its path in
+  `FIRESTORE_CREDENTIALS` in that Mac's ks-flow `.env` (Settings → Edit .env),
+  and runs it again. You only check and give the step. `ks-flow store-switch
+  --status` shows where it stands. The doctor's `ks-flow:store` warns while a
+  Mac is not on the chosen store (fix: `ks-flow store-switch --go`, in a
+  terminal on that Mac) and is an error when this Mac's daemon started on a
+  store it left (the user puts the store lines of the store it moved to back in
+  that Mac's ks-flow `.env` and runs `ks-flow restart`, or runs `ks-flow
+  store-switch --go --carry-this-store`). It is also an error while a move's
+  lock is there (a move runs, or was cut off: if no move runs, the user runs
+  `ks-flow store-switch --back` in a terminal), when this Mac ran 0.9 after its
+  data was copied (the user runs `ks-flow stop`, then `ks-flow port-store
+  recopy`), and when a provider line in that Mac's `.env` names no store (the
+  user corrects the line and runs `ks-flow restart`). `ks-flow:firestore-key`
+  speaks only for a Mac already on Firestore, when its key file is not readable.
 - **ks-flow's daemon** (`ks-flow:daemon`, `ks-flow:version`): ask, then
   `ks-flow start` (after a store or config change, `ks-flow restart`), and
   `ks-flow open` for the board.

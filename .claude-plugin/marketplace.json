@@ -10,8 +10,8 @@
     {
       "name": "ks-suite",
       "source": "./plugins/ks-suite",
-      "description": "Installs the KarmaSuite set in one go: ks (workflows, CLIs) and ks-flow (session board). ks-master and ks-browser are installed on their own and enabled per session by their launchers.",
-      "version": "1.0.0",
+      "description": "Installs the KarmaSuite set in one go: ks (workflows, CLIs), ks-flow (session board) and ks-karmasuite (KarmaSuite's project profile). ks-master and ks-browser are loaded per session by their launchers.",
+      "version": "1.1.0",
       "author": {
         "name": "Jaswanth Sai Sattenapalli"
       },
@@ -25,7 +25,7 @@
       "name": "ks",
       "source": "./plugins/ks",
       "description": "KarmaSuite development tools and workflows",
-      "version": "1.4.3",
+      "version": "1.5.1",
       "author": {
         "name": "Jaswanth Sai Sattenapalli"
       },
@@ -38,10 +38,24 @@
       ]
     },
     {
+      "name": "ks-karmasuite",
+      "source": "./plugins/ks-karmasuite",
+      "description": "KarmaSuite's project profile for the ks workflow: its format, lint, type-check, worktree and deploy commands, its coding rules, its skills, its two Neon connections and the guard that keeps production read-only",
+      "version": "0.1.0",
+      "author": {
+        "name": "Jaswanth Sai Sattenapalli"
+      },
+      "repository": "https://github.com/karmasuite/ks",
+      "keywords": [
+        "karmasuite",
+        "profile"
+      ]
+    },
+    {
       "name": "ks-flow",
       "source": "./plugins/ks-flow",
       "description": "Per-project Kanban board over your Claude Code sessions, with macOS notifications when a session blocks waiting for you",
-      "version": "0.9.2",
+      "version": "0.10.0",
       "author": {
         "name": "Jaswanth Sai Sattenapalli"
       },
@@ -74,7 +88,7 @@
       "name": "ks-master",
       "source": "./plugins/ks-master",
       "description": "The ks-flow master session: reads Slack into the Briefing board on a schedule, runs log-in and log-off, and wakes itself on requests from the ks-flow daemon and board",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "author": {
         "name": "Jaswanth Sai Sattenapalli"
       },

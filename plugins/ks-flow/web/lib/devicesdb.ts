@@ -1,35 +1,35 @@
-// lib/devicesdb.ts — SERVER-side Settings → Devices writes (app/api/devices).
+// lib/devicesdb.ts — SERVER-side Settings → Devices (app/api/devices).
 //
-// The board writes only four things about devices, all store-only, all merges:
-//   devices/{id}.name           your name for a device (null = its default name)
-//   devices/{id}.label          its short label (A, B, … A2; lib/device-label.ts):
-//                               unique among the devices not forgotten; null =
-//                               its daemon assigns one on its next heartbeat
-//   devices/{id}.forgotten      Forget a stale device (the doc is kept; its cards
-//                               become removed cards), or take it back
-//   meta/settings.masterDeviceId  the device that runs the master
-// Every other field of devices/{id} is its own daemon's (merge writes, so a
-// name write never touches them). Nothing here writes before the device
-// backfill (no meta/settings): a merge would create meta/settings and the
-// backfill, which claims the store with create(), would then refuse to run.
-//
-// Firestore: firebase-admin through the outbox (serverdb fsWrite / fsRead:
-// offline writes wait there, offline reads come from the live stream's last
-// snapshot). PocketBase: `devices` / `meta` rows keyed by `key` with the doc in
-// `data` (pb_migrations/1700000007_devices.js), read-modify-write of `data`.
-import type PocketBase from 'pocketbase';
-import { outboxEntries, overlay } from './outbox';
-import { adminFirestore, fsRead, fsWrite, pbClient, plainData, serverConfig, SETTINGS_PATH, type ServerConfig } from './serverdb';
-import { readScopeCache } from './storeCache';
-import { deviceId as selfDeviceId } from './device';
+// No board writes into another device's record any more
+// (docs/ks-flow-links-spec.md section 8):
+//   name, label of THIS device    a merge into its own record in its own store
+//                                 (devices/<self>); its daemon publishes it to
+//                                 the linked devices
+//   name, label of ANOTHER device a `device.rename` / `device.label` call to
+//                                 that device's door; refused (409) while it is
+//                                 away: it is that device's own record
+//   forget                        unlink, keeping the last copy: a
+//                                 link-request.json of kind `unlink` with
+//                                 `forget: true`, carried out by the daemon
+//                                 (the only writer of links.json); its cards
+//                                 become removed cards
+//   master                        board-settings.json's masterDeviceId with a
+//                                 new `masterAt`: the daemon shares it over the
+//                                 links, and the newest choice wins
+// A forgotten device is not taken back from here: it is linked again
+// (`ks-flow link`), which a person types in a terminal.
 import { isValidLabel, labelFormatError, normalizeLabel } from './device-label';
+import { deviceId as selfDeviceId } from './device';
+import { callPeer, peerErrorAnswer } from './peerCalls';
+import { linkRequest, writeMasterDevice, type Fetch } from './peers';
+import { mergeDevices, type DoorView, type PeerStateView } from './peerMerge';
+import { peersFeedKeys } from './peersFeed';
+import { getOwnDeviceDoc, mergeOwnDeviceDoc, serverConfig } from './serverdb';
 import type { DeviceDoc, SettingsDoc } from './types';
 
-const DEVICES = 'devices';
-const META = 'meta';
-/** As components/DeviceChip.tsx: a device not seen this long is asleep or offline. */
-const STALE_MS = 5 * 60_000;
 const NAME_MAX = 40;
+/** How long a forget waits for the daemon's answer. */
+const UNLINK_WAIT_MS = 5_000;
 
 export type DevicesChange =
   | { action: 'rename'; deviceId: string; name: string | null }
@@ -38,171 +38,157 @@ export type DevicesChange =
   | { action: 'master'; deviceId: string };
 
 export class DevicesError extends Error {
-  constructor(
-    message: string,
-    readonly status: number,
-  ) {
+  readonly status: number;
+  constructor(message: string, status: number) {
     super(message);
+    this.status = status;
   }
+}
+
+/** What Settings → Devices works from; the defaults are this board's own (tests pass their own). */
+export interface DevicesDeps {
+  dataDir: string;
+  self: string;
+  ownDevice: () => Promise<DeviceDoc | null>;
+  mergeOwn: (patch: Record<string, unknown>) => Promise<void>;
+  fetchImpl?: Fetch;
+  unlinkWaitMs?: number;
+  now?: () => number;
+}
+
+export function defaultDevicesDeps(): DevicesDeps {
+  const cfg = serverConfig();
+  return {
+    dataDir: cfg.dataDir,
+    self: selfDeviceId(cfg.dataDir),
+    ownDevice: () => getOwnDeviceDoc(cfg),
+    mergeOwn: (patch) => mergeOwnDeviceDoc(patch, cfg),
+  };
 }
 
 // ── reads ─────────────────────────────────────────────────────────────────────
 
-async function pbRow(pb: PocketBase, col: string, key: string): Promise<{ id: string; data: Record<string, unknown> } | null> {
-  try {
-    const r = await pb.collection(col).getFirstListItem(pb.filter('key={:k}', { k: key }));
-    return { id: r.id, data: (r.data ?? {}) as Record<string, unknown> };
-  } catch (e) {
-    if ((e as { status?: number })?.status === 404) return null;
-    throw e;
-  }
-}
-
 export interface DevicesState {
+  /** This device's record, then every linked (or forgotten) device's. */
   devices: DeviceDoc[];
-  settings: SettingsDoc | null;
+  /** board-settings.json's view: the shared blocks and the master device. */
+  settings: SettingsDoc;
   self: string;
+  /** The linked devices' states (online, away, unlinked there, needs update). */
+  links: PeerStateView[];
+  /** This device's door: its address on the tailnet, or why it has none. */
+  door: DoorView | null;
 }
 
-export async function readDevices(cfg: ServerConfig = serverConfig()): Promise<DevicesState> {
-  const self = selfDeviceId(cfg.dataDir);
-  if (cfg.dbProvider === 'pocketbase') {
-    const pb = pbClient(cfg);
-    const recs = await pb.collection(DEVICES).getFullList();
-    const devices = recs.map((r) => ({ ...(r.data as DeviceDoc), deviceId: String(r.key) }));
-    const settings = ((await pbRow(pb, META, 'settings'))?.data as SettingsDoc | undefined) ?? null;
-    return { devices, settings, self };
-  }
-  const fs = await adminFirestore(cfg);
-  return fsRead<DevicesState>(
-    async () => {
-      const [devs, meta] = await Promise.all([fs.collection(DEVICES).get(), fs.doc(SETTINGS_PATH).get()]);
-      return {
-        devices: devs.docs.map((d) => ({ ...(d.data() as DeviceDoc), deviceId: d.id })),
-        settings: meta.exists ? (meta.data() as SettingsDoc) : null,
-        self,
-      };
-    },
-    () => {
-      // Offline: the live stream's last snapshot plus the writes still queued.
-      const snaps = readScopeCache(cfg.dataDir, 'board')?.snaps ?? {};
-      const queued = outboxEntries(cfg.dataDir);
-      const devices = overlay((snaps.devices ?? []) as DeviceDoc[], queued, DEVICES, (d) => d.deviceId);
-      let settings = ((snaps.settings ?? [])[0] as SettingsDoc | undefined) ?? null;
-      for (const q of queued) {
-        if (q.path === SETTINGS_PATH && q.op !== 'delete' && settings) settings = { ...settings, ...(q.data ?? {}) } as SettingsDoc;
-      }
-      return { devices, settings, self };
-    },
-  );
+export async function readDevices(deps: DevicesDeps = defaultDevicesDeps()): Promise<DevicesState> {
+  const keys = new Map(peersFeedKeys(deps.dataDir, deps.self, deps.now?.() ?? Date.now()).map((k) => [k.key, k.docs]));
+  const own = await deps.ownDevice().catch(() => null);
+  return {
+    devices: mergeDevices(own ? [own] : [], (keys.get('device') ?? []) as unknown as DeviceDoc[], deps.self),
+    settings: (keys.get('settings') ?? [])[0] as unknown as SettingsDoc,
+    self: deps.self,
+    links: (keys.get('states') ?? []) as unknown as PeerStateView[],
+    door: ((keys.get('door') ?? [])[0] as unknown as DoorView | undefined) ?? null,
+  };
 }
 
 // ── writes ────────────────────────────────────────────────────────────────────
 
-/** A merge into one doc: `devices/<id>` or `meta/settings`. */
-interface Merge {
-  path: string;
-  data: Record<string, unknown>;
-}
+const nameOf = (d: DeviceDoc | undefined, id: string): string => d?.name?.trim() || d?.defaultName || id.slice(0, 8);
 
-async function applyMerges(cfg: ServerConfig, merges: Merge[]): Promise<void> {
-  if (merges.length === 0) return;
-  if (cfg.dbProvider === 'pocketbase') {
-    const pb = pbClient(cfg);
-    for (const m of merges) {
-      const [col, key] = m.path.split('/') as [string, string];
-      const cur = await pbRow(pb, col, key);
-      // Rows exist (validated before): update `data` only.
-      if (cur) await pb.collection(col).update(cur.id, { data: { ...cur.data, ...plainData(m.data) } });
-    }
-    return;
-  }
-  // One batch through the outbox (all or none).
-  await fsWrite(
-    cfg,
-    merges.map((m) => ({ op: 'merge' as const, path: m.path, data: plainData(m.data) })),
-  );
-}
-/** Check every change against the current devices, then write them all (or none). */
-export async function applyDevicesChanges(changes: DevicesChange[], now: number = Date.now()): Promise<DevicesState> {
-  const cfg = serverConfig();
-  const state = await readDevices(cfg);
-  if (!state.settings) {
-    throw new DevicesError('This store is not set up for devices yet: run the device backfill first.', 409);
-  }
+/** Check every change first; then write them: own record, calls to the other devices, the master, forgets. */
+export async function applyDevicesChanges(changes: DevicesChange[], deps: DevicesDeps = defaultDevicesDeps()): Promise<DevicesState> {
+  const state = await readDevices(deps);
   const byId = new Map(state.devices.map((d) => [d.deviceId, d]));
-  const merges: Merge[] = [];
+  const linkById = new Map(state.links.map((l) => [l.deviceId, l]));
   let master = state.settings.masterDeviceId;
-  // Labels and forgotten flags as they will be once every change is written:
-  // uniqueness is checked against that (a swap A↔B in one save is fine).
+
+  const own: Record<string, unknown> = {};
+  const calls: Array<{ deviceId: string; op: 'device.rename' | 'device.label'; args: Record<string, unknown> }> = [];
+  const forgets: string[] = [];
+  let newMaster: string | null = null;
   const finalLabel = new Map(state.devices.map((d) => [d.deviceId, d.label ?? null]));
-  const finalForgotten = new Map(state.devices.map((d) => [d.deviceId, d.forgotten === true]));
   const labelled = new Set<string>();
+
+  const linkedPeer = (id: string, what: string): void => {
+    const l = linkById.get(id);
+    const name = nameOf(byId.get(id), id);
+    if (!l?.linked || l.forgotten) throw new DevicesError(`${name} is not linked with this Mac, so its ${what} cannot be changed from here.`, 409);
+  };
 
   for (const c of changes) {
     const d = byId.get(c.deviceId);
     if (!d) throw new DevicesError(`No device ${c.deviceId}.`, 404);
-    const label = d.name || d.defaultName || c.deviceId;
+    const name = nameOf(d, c.deviceId);
+    const isSelf = c.deviceId === deps.self;
     if (c.action === 'rename') {
-      const name = (c.name ?? '').trim().slice(0, NAME_MAX);
-      merges.push({ path: `${DEVICES}/${c.deviceId}`, data: { name: name || null } });
+      const next = (c.name ?? '').trim().slice(0, NAME_MAX) || null;
+      if (isSelf) own.name = next;
+      else {
+        linkedPeer(c.deviceId, 'name');
+        calls.push({ deviceId: c.deviceId, op: 'device.rename', args: { name: next } });
+      }
     } else if (c.action === 'label') {
       const l = normalizeLabel(c.label ?? '');
       const bad = labelFormatError(l);
       if (bad) throw new DevicesError(bad, 400);
       finalLabel.set(c.deviceId, l || null);
       labelled.add(c.deviceId);
-      merges.push({ path: `${DEVICES}/${c.deviceId}`, data: { label: l || null } });
-    } else if (c.action === 'forget') {
-      if (c.forgotten) {
-        if (c.deviceId === state.self) throw new DevicesError('This device cannot forget itself.', 400);
-        const seen = Date.parse(d.lastSeenAt ?? '');
-        if (Number.isFinite(seen) && now - seen <= STALE_MS) {
-          throw new DevicesError(`${label} was seen in the last 5 minutes: only a stale device can be forgotten.`, 409);
-        }
-        if (c.deviceId === master) {
-          throw new DevicesError(`${label} is the master device: pick another master first.`, 409);
-        }
+      if (isSelf) own.label = l || null;
+      else {
+        linkedPeer(c.deviceId, 'label');
+        calls.push({ deviceId: c.deviceId, op: 'device.label', args: { label: l || null } });
       }
-      finalForgotten.set(c.deviceId, c.forgotten);
-      merges.push({ path: `${DEVICES}/${c.deviceId}`, data: { forgotten: c.forgotten } });
+    } else if (c.action === 'forget') {
+      if (!c.forgotten) {
+        throw new DevicesError(
+          `To use ${name} again, link it again: run ks-flow link --offer on one Mac, then ks-flow link <code> on the other.`,
+          400,
+        );
+      }
+      if (isSelf) throw new DevicesError('This device cannot forget itself.', 400);
+      if (c.deviceId === master) throw new DevicesError(`${name} is the master device: pick another master first.`, 409);
+      if (!linkById.get(c.deviceId)?.linked) throw new DevicesError(`${name} is not linked with this Mac.`, 409);
+      forgets.push(c.deviceId);
     } else if (c.action === 'master') {
-      if (d.forgotten) throw new DevicesError(`${label} is forgotten: take it back before making it the master.`, 409);
+      if (d.forgotten) throw new DevicesError(`${name} is forgotten: link it again before making it the master.`, 409);
+      if (!isSelf && !linkById.get(c.deviceId)?.linked) throw new DevicesError(`${name} is not linked with this Mac.`, 409);
       if (c.deviceId !== master) {
         master = c.deviceId;
-        merges.push({ path: SETTINGS_PATH, data: { masterDeviceId: c.deviceId } });
+        newMaster = c.deviceId;
       }
     }
   }
-  // Labels: unique among the devices not forgotten. A label set here that
-  // another device holds is refused; a device taken back onto a label someone
-  // else holds now gives it up (its daemon picks a free one).
+  if (forgets.includes(master)) throw new DevicesError(`${nameOf(byId.get(master), master)} is the master device: pick another master first.`, 409);
+
+  // Labels: unique among the devices not forgotten (each device checks again on its own side).
   const holder = new Map<string, string>();
-  const takenBack = (d: DeviceDoc): boolean => d.forgotten === true && !finalForgotten.get(d.deviceId);
-  const nameOf = (id: string): string => {
-    const o = byId.get(id);
-    return o?.name || o?.defaultName || id;
-  };
-  // Labelled in this request first, devices taken back last: those give way.
-  const rank = (d: DeviceDoc): number => (labelled.has(d.deviceId) ? 0 : takenBack(d) ? 2 : 1);
-  const live = state.devices.filter((d) => !finalForgotten.get(d.deviceId)).sort((a, b) => rank(a) - rank(b));
-  for (const d of live) {
+  const live = state.devices.filter((d) => d.forgotten !== true && !forgets.includes(d.deviceId));
+  for (const d of [...live].sort((a, b) => Number(labelled.has(b.deviceId)) - Number(labelled.has(a.deviceId)))) {
     const l = finalLabel.get(d.deviceId);
     if (!isValidLabel(l)) continue;
     const other = holder.get(l);
-    if (!other) {
-      holder.set(l, d.deviceId);
-    } else if (labelled.has(d.deviceId)) {
-      throw new DevicesError(`Label ${l} is given to two devices.`, 409);
-    } else if (takenBack(d)) {
-      merges.push({ path: `${DEVICES}/${d.deviceId}`, data: { label: null } });
-    } else if (labelled.has(other)) {
-      throw new DevicesError(`Label ${l} is taken by ${nameOf(d.deviceId)}.`, 409);
-    }
-    // Else two devices already shared it before this save: their daemons settle it.
+    if (!other) holder.set(l, d.deviceId);
+    else if (labelled.has(d.deviceId)) throw new DevicesError(`Label ${l} is given to two devices.`, 409);
+    else if (labelled.has(other)) throw new DevicesError(`Label ${l} is taken by ${nameOf(d, d.deviceId)}.`, 409);
   }
-  await applyMerges(cfg, merges);
-  return readDevices(cfg).catch(() => state);
+
+  if (Object.keys(own).length) await deps.mergeOwn(own);
+  for (const c of calls) {
+    try {
+      await callPeer(deps.dataDir, deps.self, c.deviceId, c.op, c.args, { fetchImpl: deps.fetchImpl });
+    } catch (e) {
+      const a = peerErrorAnswer(e, nameOf(byId.get(c.deviceId), c.deviceId));
+      throw new DevicesError(a.error, a.status);
+    }
+  }
+  if (newMaster) writeMasterDevice(deps.dataDir, newMaster, deps.now?.() ?? Date.now());
+  for (const id of forgets) {
+    const r = await linkRequest(deps.dataDir, { kind: 'unlink', deviceId: id, forget: true }, deps.unlinkWaitMs ?? UNLINK_WAIT_MS);
+    if (!r) throw new DevicesError('The ks-flow daemon on this Mac did not answer. Is it running? (ks-flow status)', 504);
+    if (!r.ok) throw new DevicesError(r.error || `Could not forget ${nameOf(byId.get(id), id)}.`, 409);
+  }
+  return readDevices(deps).catch(() => state);
 }
 
 /** Validate the request body's `changes` list. */

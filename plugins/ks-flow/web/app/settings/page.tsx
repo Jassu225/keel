@@ -15,7 +15,19 @@ import {
 } from '@/components/DeviceChip';
 import { useShared } from '@/lib/boardData';
 import { LABEL_MAX, isValidLabel, labelFormatError, normalizeLabel } from '@/lib/device-label';
-import type { DeviceDoc } from '@/lib/types';
+import {
+  MASTER_UNREACHABLE_HINT,
+  PROJECT_ID,
+  doorLineKind,
+  masterUnreachable,
+  newestVersions,
+  storeLines,
+  storePlaceText,
+  takingOverSentence,
+  type DoorView,
+  type PeerStateView,
+} from '@/lib/peerMerge';
+import type { DeviceDoc, StoreKind } from '@/lib/types';
 import { compareSemver } from '@/lib/versioning';
 
 interface Conf {
@@ -55,35 +67,35 @@ async function postDevices(changes: DevicesChange[]): Promise<void> {
   }
 }
 
-/** The one-off device backfill, run once on the device that has used ks-flow so far. */
-const BACKFILL_CMD = 'npx tsx ../scripts/one-off/backfill-devices.ts --dry-run';
-
 /**
- * Settings → Devices: every device that runs ks-flow on this store (any
- * number), live from the board's subscription. Names and the master are a
- * draft until saved; Forget (stale devices only) and taking a device back
- * write at once. Store-only (/api/devices): nothing goes to board-settings.json.
+ * Settings → Devices: this device and every Mac linked with it
+ * (docs/ks-flow-links-spec.md section 8). Each Mac keeps its own store; linked
+ * Macs follow each other's doors over Tailscale. Linking is typed by a person
+ * in a terminal (ks-flow link), never from here. Names, labels and the master
+ * are a draft until saved: this device's name and label go to its own record,
+ * another device's are sent to it (it must be awake), the master is saved in
+ * the shared settings. Forget unlinks a device and keeps its last copy.
  */
-/** A device's ks-flow version (amber when behind the store's), and "dev build". */
-function DeviceVersion({ device: d, storeVersion }: { device: DeviceDoc; storeVersion: string | null }) {
-  const behind = !!storeVersion && compareSemver(storeVersion, d.daemonVersion) > 0;
+/** A device's ks-flow version (amber when behind the newest among the devices), and "dev build". */
+function DeviceVersion({ device: d, newest }: { device: DeviceDoc; newest: string | null }) {
+  const behind = !!newest && compareSemver(newest, d.daemonVersion) > 0;
   return (
     <>
       <span
         className={`font-mono text-[11px] ${behind ? 'text-amber-300' : 'text-slate-400'}`}
         title={
           behind
-            ? `ks-flow ${d.daemonVersion || 'unknown'} is behind the store's ${storeVersion}: it updates itself`
+            ? `ks-flow ${d.daemonVersion || 'unknown'} is older than ${newest} on another Mac: it updates itself`
             : `ks-flow ${d.daemonVersion || 'unknown'}${typeof d.schemaVersion === 'number' ? ` (data format ${d.schemaVersion})` : ''}`
         }
       >
         v{d.daemonVersion || '?'}
-        {behind && ` → ${storeVersion}`}
+        {behind && ` → ${newest}`}
       </span>
       {d.devBuild && (
         <span
           className="rounded border border-slate-700 px-1 text-[10px] text-slate-400"
-          title={`dev build${d.devReason ? `: ${d.devReason}` : ''} — it never raises the store's version and never updates itself`}
+          title={`dev build${d.devReason ? `: ${d.devReason}` : ''} — it never updates itself`}
         >
           dev build
         </span>
@@ -92,8 +104,209 @@ function DeviceVersion({ device: d, storeVersion }: { device: DeviceDoc; storeVe
   );
 }
 
+/** A linked device's state, in a few words, with its colour and an explanation. */
+function linkBadge(l: PeerStateView | undefined, now: number): { text: string; cls: string; title: string } | null {
+  if (!l) return null;
+  if (l.forgotten) return { text: 'forgotten', cls: 'text-slate-500', title: 'Forgotten on this Mac. To use it again, link it again.' };
+  if (!l.linked) return { text: 'not linked', cls: 'text-slate-500', title: 'Only its last copy is left on this Mac.' };
+  if (l.unlinked) {
+    return {
+      text: 'unlinked there',
+      cls: 'text-amber-300',
+      title: 'That Mac does not know this one any more. Link the two Macs again.',
+    };
+  }
+  if (l.needsUpdate === 'them') {
+    return { text: 'needs update', cls: 'text-amber-300', title: 'It runs an older ks-flow. It updates itself, or run ks-flow update there.' };
+  }
+  if (l.needsUpdate === 'us') {
+    return { text: 'this Mac needs update', cls: 'text-amber-300', title: 'That Mac runs a newer ks-flow. Run ks-flow update on this Mac.' };
+  }
+  if (l.online) return { text: 'online', cls: 'text-emerald-400', title: `Seen ${agoText(l.seenAt, now)}.` };
+  return {
+    text: l.seenAt ? `away since ${agoText(l.seenAt, now)}` : 'not reached yet',
+    cls: 'text-amber-400/80',
+    title: `${l.error ? `${l.error}. ` : ''}It shows its last copy until it is back.`,
+  };
+}
+
+/** This device's door: where linked Macs reach it, or why they cannot. Amber only when a Mac is linked and the door has a problem. */
+function DoorLine({ door, linked }: { door: DoorView | null; linked: boolean }) {
+  switch (doorLineKind(door, linked)) {
+    case 'restart':
+      return (
+        <p className="text-xs text-amber-300">
+          Restart ks-flow (<code>ks-flow restart</code>): the ks-flow running on this Mac is older than this board.
+        </p>
+      );
+    case 'daemon':
+      return (
+        <p className="text-xs text-amber-300">
+          This Mac&apos;s door is not open yet. The ks-flow daemon opens it: is the daemon running? (
+          <code>ks-flow status</code>)
+        </p>
+      );
+    case 'no-link':
+      return (
+        <p className="text-xs text-slate-400">
+          No Mac is linked. To link one: run <code className="font-mono text-slate-200">ks-flow link --offer</code> here,
+          then <code className="font-mono text-slate-200">ks-flow link &lt;code&gt;</code> on the other Mac.
+        </p>
+      );
+    case 'reachable':
+      return (
+        <p className="text-xs text-slate-300">
+          Other Macs reach this one at <code className="font-mono text-slate-200">{door!.address}</code>.
+        </p>
+      );
+    case 'unpublished':
+      return (
+        <p className="text-xs text-amber-300">
+          This Mac&apos;s address is <code className="font-mono">{door!.address}</code>, but other Macs cannot reach it
+          yet
+          {door!.error ? `: ${door!.error}` : '.'}
+        </p>
+      );
+    default:
+      return (
+        <p className="text-xs text-amber-300">
+          Other Macs cannot reach this one yet: {door!.error ?? 'Tailscale is not set up on this Mac.'}
+        </p>
+      );
+  }
+}
+
+/**
+ * Settings → Store: the one store chosen for every linked Mac and every
+ * project (docs/ks-flow-links-spec.md section 23). The choice is shared like
+ * the master device (the newer save wins). A Mac never moves by itself: a
+ * person runs `ks-flow store-switch --go` on it. One line per Mac below the
+ * control says where it is and, when it is not on the choice, what to run.
+ */
+function StoreSection() {
+  const { board } = useShared();
+  const { devices, settings, self } = board;
+  const choice = settings?.store ?? null;
+  const own = devices.find((d) => d.deviceId === self)?.store ?? null;
+  const [kind, setKind] = useState<StoreKind | null>(null);
+  const [project, setProject] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+
+  const shownKind: StoreKind = kind ?? choice?.kind ?? own?.kind ?? 'pocketbase';
+  const shownProject = project ?? choice?.project ?? (own?.kind === 'firestore' ? own.project ?? '' : '');
+  const projectOk = shownKind === 'pocketbase' || PROJECT_ID.test(shownProject.trim());
+  const changed = shownKind !== (choice?.kind ?? own?.kind ?? 'pocketbase') || (shownKind === 'firestore' && shownProject.trim() !== (choice?.project ?? own?.project ?? ''));
+  const rows = [...devices]
+    .filter((d) => d.forgotten !== true)
+    .sort((a, b) => Number(b.deviceId === self) - Number(a.deviceId === self) || deviceLabel(a, a.deviceId).localeCompare(deviceLabel(b, b.deviceId)));
+
+  const save = async (e: React.FormEvent): Promise<void> => {
+    e.preventDefault();
+    if (!projectOk) return;
+    const target = storePlaceText({ kind: shownKind, project: shownProject.trim() });
+    if (!window.confirm(`Every Mac will be asked to move to ${target}. Each Mac moves when you run one command on it: ks-flow store-switch --go`)) {
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    setSaved(false);
+    try {
+      const res = await fetch('/api/settings', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ store: shownKind === 'firestore' ? { kind: 'firestore', project: shownProject.trim() } : { kind: 'pocketbase' } }),
+      });
+      const j = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) throw new Error(j.error || `save failed (${res.status})`);
+      setKind(null);
+      setProject(null);
+      setSaved(true);
+      setTimeout(() => setSaved(false), 2000);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+    setSaving(false);
+  };
+
+  return (
+    <section className="mt-6 rounded-lg border border-slate-800 bg-slate-900 p-5" aria-labelledby="store-settings">
+      <h2 id="store-settings" className="text-sm font-semibold text-slate-200">
+        Store
+      </h2>
+      <p className="mt-1 text-xs text-slate-400">
+        Where ks-flow keeps its data. This is one choice for every linked Mac and every project. PocketBase keeps the
+        data on each Mac. Firestore keeps it in Google Cloud: each Mac needs the Firestore key in its own ks-flow .env
+        (FIRESTORE_CREDENTIALS), so only the project id is asked here. Saving the choice moves no Mac: each Mac moves
+        when you run <code>ks-flow store-switch --go</code> in a terminal on it. That copies its own data into the new
+        store; the notes, reminders and Briefing move with the master device. The old store is kept as it is.
+      </p>
+      {!settings ? (
+        <p className="mt-4 text-xs text-slate-500">Loading…</p>
+      ) : (
+        <form onSubmit={save} className="mt-4 space-y-3">
+          {!choice && <p className="text-xs text-slate-500">No store is chosen yet: each Mac runs on what its .env names.</p>}
+          <div className="flex flex-wrap items-center gap-4 text-sm text-slate-200">
+            {(['pocketbase', 'firestore'] as const).map((k) => (
+              <label key={k} className="flex items-center gap-2">
+                <input type="radio" name="store-kind" checked={shownKind === k} onChange={() => setKind(k)} />
+                {k === 'pocketbase' ? 'PocketBase (on each Mac)' : 'Firestore (Google Cloud)'}
+              </label>
+            ))}
+          </div>
+          {shownKind === 'firestore' && (
+            <label className="block text-xs text-slate-400">
+              Firestore project id
+              <input
+                type="text"
+                value={shownProject}
+                onChange={(e) => setProject(e.target.value)}
+                placeholder="my-project-id"
+                className="mt-1 block w-64 rounded border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-sm text-slate-100"
+              />
+              {!projectOk && shownProject.trim() !== '' && (
+                <span className="mt-1 block text-amber-300">
+                  A project id is 6 to 30 lower-case letters, digits and hyphens, and starts with a letter.
+                </span>
+              )}
+            </label>
+          )}
+          <ul className="space-y-1 text-xs">
+            {rows.map((d) => {
+              const here = d.deviceId === self;
+              const lines = storeLines({ state: d.store, choice, here: here ? settings.storeHere : null, left: here ? settings.storeLeft : null, recopy: here ? settings.storeRecopy : null, moving: here ? settings.storeMoving : null });
+              return (
+                <li key={d.deviceId} className="flex items-start gap-2 text-slate-300">
+                  <DeviceChip deviceId={d.deviceId} always />
+                  <span className="shrink-0">{deviceLabel(d, d.deviceId)}{here ? ' (this Mac)' : ''}:</span>
+                  <span className="flex flex-col">
+                    {lines.map((l, i) => (
+                      <span key={i} className={l.warn ? 'text-amber-300' : 'text-slate-400'}>
+                        {l.text}
+                      </span>
+                    ))}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+          <button
+            type="submit"
+            disabled={saving || !changed || !projectOk}
+            className="rounded bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
+          >
+            {saving ? 'Saving…' : saved ? 'Saved ✓' : 'Use this store'}
+          </button>
+          {error && <p className="text-xs text-red-400">{error}</p>}
+        </form>
+      )}
+    </section>
+  );
+}
+
 function DevicesSection() {
-  const { board, now } = useShared();
+  const { board, peers, now } = useShared();
   const { devices, settings, self } = board;
   const [names, setNames] = useState<Record<string, string>>({});
   const [labels, setLabels] = useState<Record<string, string>>({});
@@ -103,10 +316,14 @@ function DevicesSection() {
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
+  const links = new Map(peers.states.map((l) => [l.deviceId, l]));
+  const newest = newestVersions(devices).version;
   const currentMaster = settings?.masterDeviceId ?? null;
   const shownMaster = master ?? currentMaster;
   const masterDoc = devices.find((d) => d.deviceId === currentMaster) ?? null;
-  const masterStale = !!currentMaster && !!masterDoc && isDeviceStale(masterDoc, now, MASTER_STALE_WARN_MS);
+  const masterStale = !!currentMaster && currentMaster !== self && !!masterDoc && isDeviceStale(masterDoc, now, MASTER_STALE_WARN_MS);
+  // The named master is neither this Mac nor linked with it: reminders do not fire and notes are refused.
+  const masterLost = masterUnreachable(currentMaster, self, peers.states);
 
   // This device first, then by name; forgotten devices last.
   const rows = [...devices].sort(
@@ -116,6 +333,12 @@ function DevicesSection() {
       deviceLabel(a, a.deviceId).localeCompare(deviceLabel(b, b.deviceId)),
   );
 
+  /** Another device's name and label are sent to it: only while it is linked and awake. */
+  const editable = (d: DeviceDoc): boolean => {
+    if (d.deviceId === self) return true;
+    const l = links.get(d.deviceId);
+    return !!l && l.linked && !l.forgotten && !l.unlinked && l.online;
+  };
   const nameOf = (d: DeviceDoc): string => names[d.deviceId] ?? d.name ?? '';
   const labelOf = (d: DeviceDoc): string => labels[d.deviceId] ?? d.label ?? '';
   // Why each drafted label is refused (format, or another live device holds it).
@@ -160,7 +383,7 @@ function DevicesSection() {
     setError(null);
     try {
       await postDevices(list);
-      // The live subscription brings the new values; drop the drafts.
+      // The live feeds bring the new values; drop the drafts.
       setNames({});
       setLabels({});
       setMaster(null);
@@ -172,13 +395,12 @@ function DevicesSection() {
     setSaving(false);
   };
 
-  const setForgotten = async (d: DeviceDoc, forgotten: boolean): Promise<void> => {
+  const forget = async (d: DeviceDoc): Promise<void> => {
     const label = deviceLabel(d, d.deviceId);
     if (
-      forgotten &&
       !window.confirm(
-        `Forget ${label}? Its cards stay in the store, tagged to it, and show as removed cards ` +
-          `(Done, behind "show removed"). You can take it back later.`,
+        `Forget ${label}? This Mac stops following it and unlinks it. Its cards stay here as removed cards ` +
+          `(Done, behind "show removed"). To use it again, link the two Macs again.`,
       )
     ) {
       return;
@@ -186,7 +408,7 @@ function DevicesSection() {
     setBusyId(d.deviceId);
     setError(null);
     try {
-      await postDevices([{ action: 'forget', deviceId: d.deviceId, forgotten }]);
+      await postDevices([{ action: 'forget', deviceId: d.deviceId, forgotten: true }]);
     } catch (err) {
       setError((err as Error).message);
     }
@@ -199,33 +421,65 @@ function DevicesSection() {
         Devices
       </h2>
       <p className="mt-1 text-xs text-slate-400">
-        Every device whose ks-flow writes to this store. Each card belongs to the device its worktree is on;
-        only that device backs it up, refreshes or removes it. Your name for a device shows on its chips, after
-        its label (A, B, …: each device gets a free one, and you can change it here), which also names its Claude
-        sessions (B:KAR-123). The master session runs on one device: Brief me and Restart from any other device
-        are sent to it.
+        This Mac and the Macs linked with it. Each Mac keeps its own cards; linked Macs show each other&apos;s cards
+        over Tailscale. A Mac that sleeps shows its last copy, marked away. Each card belongs to the Mac its worktree
+        is on: only that Mac backs it up, refreshes or removes it. A device&apos;s label (A, B, …) and your name for it
+        show on its chips; the label also names its Claude sessions (B:KAR-123). The master session runs on one
+        device. Notes, reminders and the Briefing live there too: on the other Macs, a change waits while the master
+        Mac sleeps.
       </p>
 
-      {!settings ? (
-        <div className="mt-4 rounded border border-amber-900 bg-amber-950/50 px-3 py-2 text-xs text-amber-200">
-          <div className="font-medium">This store is not set up for devices yet: run the device backfill</div>
-          <p className="mt-1 text-amber-300/90">
-            Run it once, on the device that has used ks-flow so far, from <code>plugins/ks-flow/src</code>: it
-            tags the existing records to that device and makes it the master device. Check the counts with{' '}
-            <code>--dry-run</code> first, then run it without. Then restart the daemon and the board.
+      <div className="mt-4 space-y-2 rounded border border-slate-800 bg-slate-950/40 p-3">
+        <DoorLine door={peers.door} linked={peers.states.some((s) => s.linked)} />
+        <div className="text-xs text-slate-400">
+          <div className="font-medium text-slate-300">Link another Mac</div>
+          <ol className="mt-1 list-decimal space-y-1 pl-5">
+            <li>
+              On one Mac, run <code className="font-mono text-slate-200">ks-flow link --offer</code>. It prints a code
+              that works for 10 minutes, once.
+            </li>
+            <li>
+              On the other Mac, run <code className="font-mono text-slate-200">ks-flow link &lt;code&gt;</code>.
+            </li>
+          </ol>
+          <p className="mt-1 text-[11px] text-slate-500">
+            Both Macs need Tailscale, signed in to the same account. Link each pair of Macs once.
           </p>
-          <pre className="mt-2 overflow-x-auto font-mono text-[11px] text-amber-200">{BACKFILL_CMD}</pre>
         </div>
+      </div>
+
+      {!settings ? (
+        <p className="mt-4 text-xs text-slate-500">Loading…</p>
       ) : (
         <>
+          {masterLost && (
+            <div
+              role="alert"
+              className="mt-4 rounded border border-amber-900 bg-amber-950/50 px-3 py-2 text-xs text-amber-200"
+            >
+              The master device ({currentMaster!.slice(0, 8)}) is not linked with this Mac, so reminders do not fire
+              and notes and Briefing changes are refused. {MASTER_UNREACHABLE_HINT}
+            </div>
+          )}
+          {settings.takeover && settings.takeover.master === self && settings.takeover.state === 'taking' && (
+            <div role="status" className="mt-4 rounded border border-amber-900 bg-amber-950/50 px-3 py-2 text-xs text-amber-200">
+              {takingOverSentence(settings.takeover.fromName || settings.takeover.from || 'the old master device')}
+              {settings.takeover.error ? ` It waits: ${settings.takeover.error}.` : ''}
+            </div>
+          )}
+          {settings.takeover && settings.takeover.master === self && settings.takeover.state === 'none' && settings.takeover.note && (
+            <div role="status" className="mt-4 rounded border border-slate-800 bg-slate-950/40 px-3 py-2 text-xs text-slate-300">
+              {settings.takeover.note}
+            </div>
+          )}
           {masterStale && (
             <div
               role="alert"
               className="mt-4 rounded border border-amber-900 bg-amber-950/50 px-3 py-2 text-xs text-amber-200"
             >
               The master device {deviceLabel(masterDoc, masterDoc!.deviceId)} was last seen{' '}
-              {agoText(masterDoc?.lastSeenAt, now)}: no Briefing runs until it is back. Pick a new master device
-              below and save.
+              {agoText(masterDoc?.lastSeenAt, now)}: no Briefing runs until it is back. You can pick a new master device
+              below and save (both Macs should be awake for that).
             </div>
           )}
           <form onSubmit={save} className="mt-4 space-y-3">
@@ -233,10 +487,14 @@ function DevicesSection() {
             <ul className="space-y-2">
               {rows.map((d) => {
                 const isSelf = d.deviceId === self;
-                const forgotten = d.forgotten === true;
-                const stale = isDeviceStale(d, now);
-                const canForget = !forgotten && !isSelf && stale && d.deviceId !== currentMaster;
+                const link = links.get(d.deviceId);
+                const forgotten = d.forgotten === true || link?.forgotten === true;
+                const badge = isSelf ? null : linkBadge(link, now);
+                const canEdit = !forgotten && editable(d);
+                const canForget = !isSelf && !forgotten && !!link?.linked && d.deviceId !== currentMaster;
+                const canMaster = !forgotten && (isSelf || !!link?.linked);
                 const worktrees = d.worktreePaths?.length ?? 0;
+                const awayTip = `${deviceLabel(d, d.deviceId)} is away: its name and label can be changed when it is back.`;
                 return (
                   <li
                     key={d.deviceId}
@@ -248,15 +506,27 @@ function DevicesSection() {
                         {d.deviceId.slice(0, 8)}
                       </code>
                       {isSelf && <span className="text-[11px] font-medium text-emerald-400">this device</span>}
-                      {forgotten && <span className="text-[11px] text-slate-500">removed device</span>}
-                      <DeviceVersion device={d} storeVersion={settings.version ?? null} />
+                      {badge && (
+                        <span className={`text-[11px] ${badge.cls}`} title={badge.title}>
+                          {badge.text}
+                        </span>
+                      )}
+                      {!!link?.queued && (
+                        <span
+                          className="text-[11px] text-amber-300"
+                          title="Changes made on this Mac for that device. They are sent when it is back."
+                        >
+                          {link.queued} change{link.queued === 1 ? '' : 's'} waiting
+                        </span>
+                      )}
+                      <DeviceVersion device={d} newest={newest} />
                       <div className="grow" />
                       <label
-                        className={`flex items-center gap-1.5 text-xs ${forgotten ? 'text-slate-600' : 'text-slate-300'}`}
+                        className={`flex items-center gap-1.5 text-xs ${canMaster ? 'text-slate-300' : 'text-slate-600'}`}
                         title={
-                          forgotten
-                            ? 'A forgotten device cannot run the master'
-                            : stale
+                          !canMaster
+                            ? 'Only this Mac or a linked Mac can run the master'
+                            : isDeviceStale(d, now)
                               ? `${deviceLabel(d, d.deviceId)} is asleep or offline: the master starts when it is back`
                               : 'Run the master session on this device'
                         }
@@ -265,7 +535,7 @@ function DevicesSection() {
                           type="radio"
                           name="master-device"
                           checked={shownMaster === d.deviceId}
-                          disabled={forgotten}
+                          disabled={!canMaster}
                           onChange={() => {
                             setMaster(d.deviceId);
                             setSaved(false);
@@ -284,7 +554,7 @@ function DevicesSection() {
                         type="text"
                         value={labelOf(d)}
                         maxLength={LABEL_MAX}
-                        disabled={forgotten}
+                        disabled={!canEdit}
                         onChange={(e) => {
                           const v = e.target.value.toUpperCase().replace(/\s/g, '');
                           setLabels((l) => ({ ...l, [d.deviceId]: v }));
@@ -294,7 +564,11 @@ function DevicesSection() {
                         spellCheck={false}
                         autoCapitalize="characters"
                         aria-invalid={!!labelErrors[d.deviceId]}
-                        title="Label: 1–3 letters or digits, a letter first, unique among the devices (empty: one is assigned)"
+                        title={
+                          canEdit || forgotten
+                            ? 'Label: 1–3 letters or digits, a letter first, unique among the devices (empty: one is assigned)'
+                            : awayTip
+                        }
                         className={`w-16 rounded border bg-slate-800 px-2 py-1 text-center font-mono text-sm font-semibold text-slate-100 placeholder-slate-500 focus:outline-none disabled:opacity-50 ${
                           labelErrors[d.deviceId]
                             ? 'border-red-600 focus:border-red-500'
@@ -309,7 +583,7 @@ function DevicesSection() {
                         type="text"
                         value={nameOf(d)}
                         maxLength={40}
-                        disabled={forgotten}
+                        disabled={!canEdit}
                         onChange={(e) => {
                           const v = e.target.value;
                           setNames((n) => ({ ...n, [d.deviceId]: v }));
@@ -317,28 +591,18 @@ function DevicesSection() {
                         }}
                         placeholder={d.defaultName || 'name'}
                         spellCheck={false}
+                        title={canEdit || forgotten ? undefined : awayTip}
                         className="min-w-0 flex-1 rounded border border-slate-700 bg-slate-800 px-2 py-1 text-sm text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none disabled:opacity-50"
                       />
                       {canForget && (
                         <button
                           type="button"
-                          onClick={() => void setForgotten(d, true)}
+                          onClick={() => void forget(d)}
                           disabled={busyId === d.deviceId}
-                          title="A stale device (a replaced Mac, a new device id): its cards become removed cards"
+                          title="Unlink this Mac and keep its last copy: its cards become removed cards"
                           className="rounded bg-slate-800 px-2 py-1 text-xs text-slate-300 hover:bg-red-950 hover:text-red-300 disabled:opacity-50"
                         >
                           Forget
-                        </button>
-                      )}
-                      {forgotten && (
-                        <button
-                          type="button"
-                          onClick={() => void setForgotten(d, false)}
-                          disabled={busyId === d.deviceId}
-                          title="Take this device back: its cards show again wherever its worktrees are"
-                          className="rounded bg-slate-800 px-2 py-1 text-xs text-slate-300 hover:bg-slate-700 disabled:opacity-50"
-                        >
-                          Take back
                         </button>
                       )}
                     </div>
@@ -348,21 +612,32 @@ function DevicesSection() {
                       </p>
                     )}
                     <p className="mt-1.5 text-[11px] text-slate-500">
-                      <span className={stale && !forgotten ? 'text-amber-400/80' : ''}>
+                      <span className={isDeviceStale(d, now) && !forgotten ? 'text-amber-400/80' : ''}>
                         last seen {agoText(d.lastSeenAt, now)}
                       </span>
                       {d.lastSeenAt && ` (${new Date(d.lastSeenAt).toLocaleString()})`}
                       {d.platform && ` · ${d.platform}`}
-                      {d.daemonVersion && ` · daemon ${d.daemonVersion}`}
                       {` · ${worktrees} worktree${worktrees === 1 ? '' : 's'}`}
+                      {!isSelf && link?.address && (
+                        <>
+                          {' · '}
+                          <span className="font-mono">{link.address}</span>
+                        </>
+                      )}
                     </p>
+                    {forgotten && (
+                      <p className="mt-1 text-[11px] text-slate-500">
+                        Forgotten. To use it again, link it again with <code>ks-flow link</code>.
+                      </p>
+                    )}
                   </li>
                 );
               })}
             </ul>
             {currentMaster && !masterDoc && (
               <p className="text-[11px] text-amber-400">
-                The master device ({currentMaster.slice(0, 8)}) has no device record: pick a master above.
+                The master device ({currentMaster.slice(0, 8)}) is not linked with this Mac: pick a master above, or
+                link that Mac.
               </p>
             )}
             {error && (
@@ -378,9 +653,9 @@ function DevicesSection() {
               {saving ? 'Saving…' : saved ? 'Saved ✓' : 'Save devices'}
             </button>
             <p className="text-[11px] text-slate-500">
-              An empty name goes back to the device&apos;s own name; an empty label gets a free one from its
-              device within a minute. A new master device takes over within a minute; the old one stops
-              supervising the master.
+              An empty name goes back to the device&apos;s own name; an empty label gets a free one from its device
+              within a minute. Another Mac&apos;s name and label are sent to it, so it must be awake. A new master
+              device takes over within a minute; the old one stops supervising the master.
             </p>
           </form>
         </>
@@ -389,7 +664,7 @@ function DevicesSection() {
   );
 }
 
-/** /api/settings' `warning` for a shared block: saved here, not yet in the store. */
+/** /api/settings' `warning` for a shared block, when it sends one (a save it could not finish). */
 function SaveWarning({ text }: { text?: string }) {
   if (!text) return null;
   return <p className="mt-2 text-xs text-amber-400">{text}</p>;
@@ -450,9 +725,9 @@ export default function Settings() {
   const [brSaved, setBrSaved] = useState(false);
   const [brError, setBrError] = useState<string | null>(null);
 
-  // A shared block's save (briefing, notes, reminders, gcsArchive) that reached
-  // this device's file but not the store: /api/settings answers with `warning`
-  // (the daemon pushes it to meta/settings shortly). Shown under that Save button.
+  // A shared block's save (briefing, notes, reminders, gcsArchive) goes to this
+  // device's board-settings.json; the daemon shares it with the linked Macs.
+  // Should /api/settings answer with a `warning`, it shows under that Save button.
   const [saveWarn, setSaveWarn] = useState<Record<string, string>>({});
   const noteWarning = async (section: string, r: Response): Promise<void> => {
     const d = (await r.json().catch(() => null)) as { warning?: unknown } | null;
@@ -1132,6 +1407,8 @@ export default function Settings() {
         </section>
 
         <DevicesSection />
+
+        <StoreSection />
 
         <section className="mt-6 rounded-lg border border-slate-800 bg-slate-900 p-5" aria-labelledby="briefing-settings">
           <h2 id="briefing-settings" className="text-sm font-semibold text-slate-200">

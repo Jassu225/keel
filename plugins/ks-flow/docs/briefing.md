@@ -34,7 +34,8 @@ reads filter server-side. Rules public (`""`) — PocketBase binds 127.0.0.1.
 | `daily_logs` | `YYYY-MM-DD` (local date) | `date` | unique (projectKey, uid) |
 | `master_events` | uuid | `at` | unique (uid); (projectKey, at) |
 
-Firestore: `projects/<id>/briefingItems`, `briefingRuns`, `dailyLogs`, `masterEvents`.
+Firestore: `briefingItems`, `briefingRuns`, `dailyLogs`, `masterEvents`, in the master Mac's own part of the database (`ksFlowDevices/<deviceId>/…`).
+The items, runs and daily logs live on the master Mac only; another Mac reads them through the link.
 
 ```ts
 export type BriefingKind = 'ask' | 'promise' | 'fyi';
@@ -203,6 +204,12 @@ Local time = the machine's timezone. Holidays: later, via Google Calendar.
 Node entry `src/briefing-cli.ts` → `dist/briefing-cli.js`; `bin/ks-flow briefing "$@"`.
 All output JSON with `--json` (default for `context` and `find`). Writes go
 through the daemon-side store (`src/lib/db`) for the configured project.
+It runs on the master Mac only: on another Mac, and on the master while it takes
+the Briefing over from the old master, it refuses with exit 2 and a sentence that
+says which (and, for a master that is neither this Mac nor linked, how to fix it).
+Its writing commands also stop first, with exit 2 and "not written (…)" and the
+gate's sentence, while this Mac's part of the store is held (the first-start
+copy, a store this Mac left, 0.9 after the copy, a store move's lock).
 **There is no archive, delete or un-archive command** — the board alone does that.
 
 | Command | Does |

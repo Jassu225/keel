@@ -9,7 +9,23 @@
 // still waiting in the outbox (lib/outbox.ts) are laid over every snapshot, so
 // a note made offline shows at once.
 //
-// GET ?scope=board,briefing,activity   (one or more, comma-separated)
+// What it reads (docs/ks-flow-links-spec.md sections 2 and 13): only this
+// device's own part of the database, `<firestore_root>/<deviceId>/…` (every
+// listener is planned by lib/fsroot.ts liveQueries: a plain query on one of
+// this device's collections, the limit applied by the query, no composite
+// index): its device record, its cards and sessions, its master events and
+// backup runs, the commands sent to it; and the person-level keys (reminders,
+// the Briefing keys) only on the master device (rule 2); on any other device
+// they are sent empty and the browser takes the master's from the link
+// (lib/peerMerge.ts). meta/settings is not read (rule 3): the settings come
+// from board-settings.json. When the master device changes while a stream is
+// open, the stream is closed and the browser opens it again with the right
+// keys.
+//
+// The `peers` scope adds the linked devices' keys (lib/peersFeed.ts, the same
+// as GET /api/peers/live), so a tab keeps ONE stream on Firestore too.
+//
+// GET ?scope=board,briefing,activity,peers   (one or more, comma-separated)
 //   One request carries every scope a tab needs: a browser keeps at most 6
 //   connections per site open, and each stream holds one for good, so one
 //   stream per scope starved the board's other requests (Notes stuck loading)
@@ -29,21 +45,19 @@
 //   event: fail    data: { key, error }       — a listener stopped (client reconnects)
 //   : ping                                    — heartbeat every 25 s
 // The queries mirror the PocketBase branch of each hook (lib/useBoard.ts,
-// lib/useBriefing.ts, lib/useActivity.ts).
+// lib/useBriefing.ts, lib/useActivity.ts). The database's security rules are
+// not involved: firebase-admin does not go through them.
 import type { DocumentData, Firestore, Query } from 'firebase-admin/firestore';
+import { deviceId } from '@/lib/device';
 import { outboxEntries, outboxFiles, overlay } from '@/lib/outbox';
+import { devicePart, liveQueries, toQuery, type LiveQuery } from '@/lib/fsroot';
+import { masterDeviceIdOf } from '@/lib/peers';
+import { PeersFeed } from '@/lib/peersFeed';
 import { adminFirestore, serverConfig } from '@/lib/serverdb';
 import { readScopeCache, writeScopeCache } from '@/lib/storeCache';
 
 export const dynamic = 'force-dynamic';
 
-/** Briefing: items archived within this many days (lib/useBriefing.ts WINDOW_DAYS). */
-const WINDOW_DAYS = 60;
-const RUNS = 100;
-const EVENTS = 200;
-const BACKUP_RUNS = 50;
-/** The message board's newest commands (the Commands page). */
-const COMMANDS = 200;
 const HEARTBEAT_MS = 25_000;
 const OUTBOX_POLL_MS = 2_000;
 /** Save the cache at most this often while changes arrive (a throttle, not a
@@ -55,18 +69,22 @@ const EMIT_MS = 300;
  * listeners retry silently while the network is down, they don't fail). */
 const OFFLINE_AFTER_MS = 12_000;
 
-type Scope = 'board' | 'briefing' | 'activity';
+type Scope = 'board' | 'briefing' | 'activity' | 'peers';
+type StoreScope = Exclude<Scope, 'peers'>;
 type Doc = Record<string, unknown>;
 
 interface Source {
   key: string;
-  /** A query, or a single doc path (meta/settings). */
+  /** A query, or a single doc path (this device's own record). */
   query?: Query<DocumentData>;
   doc?: string;
+  /** Not this device's to read (person-level data on a device that is not the master): sent empty. */
+  empty?: true;
   /** For the outbox overlay: the collection path, the doc id field, and the
    * query's filter / order / limit re-applied to the overlaid list. */
   coll?: string;
   idField?: string;
+  /** Re-checks the query's filter, and rule 1 (own rows only), on every doc. */
   keep?: (d: Doc) => boolean;
   order?: (list: Doc[]) => Doc[];
 }
@@ -74,97 +92,52 @@ interface Source {
 const desc = (field: string, max: number) => (list: Doc[]) =>
   [...list].sort((a, b) => String(b[field] ?? '').localeCompare(String(a[field] ?? ''))).slice(0, max);
 
-function sources(fs: Firestore, projectId: string, scope: Scope): Source[] {
-  // Flat collections at the database root (see src/lib/db/providers/firestore.ts);
-  // `projectId` is not part of any path.
-  void projectId;
-  const col = (name: string) => fs.collection(name);
-  const path = (name: string) => name;
-  if (scope === 'board') {
-    // meta/project is retired (one board for several devices): each device's
-    // facts are in devices/{id}, the shared settings in meta/settings, and the
-    // board derives its columns from the cards.
-    return [
-      { key: 'devices', query: col('devices'), coll: path('devices'), idField: 'deviceId' },
-      { key: 'settings', doc: 'meta/settings' },
-      { key: 'workUnits', query: col('workUnits'), coll: path('workUnits'), idField: 'unitId' },
-      {
-        key: 'sessions',
-        query: col('sessions').where('inProject', '==', true),
-        coll: path('sessions'),
-        idField: 'sessionId',
-        keep: (d) => d.inProject === true,
-      },
-      { key: 'reminders', query: col('reminders'), coll: path('reminders'), idField: 'uid' },
-    ];
-  }
-  if (scope === 'briefing') {
-    const since = new Date(Date.now() - WINDOW_DAYS * 86_400_000).toISOString();
-    const items = path('briefingItems');
-    return [
-      // Two single-field queries (no composite index), merged by the client.
-      {
-        key: 'openItems',
-        query: col('briefingItems').where('status', '==', 'open'),
-        coll: items,
-        idField: 'uid',
-        keep: (d) => d.status === 'open',
-      },
-      {
-        key: 'recentItems',
-        query: col('briefingItems').where('archivedAt', '>=', since),
-        coll: items,
-        idField: 'uid',
-        keep: (d) => typeof d.archivedAt === 'string' && d.archivedAt >= since,
-      },
-      {
-        key: 'runs',
-        query: col('briefingRuns').orderBy('startedAt', 'desc').limit(RUNS),
-        coll: path('briefingRuns'),
-        idField: 'uid',
-        order: desc('startedAt', RUNS),
-      },
-      {
-        key: 'dailyLogs',
-        query: col('dailyLogs').where('date', '>=', since.slice(0, 10)),
-        coll: path('dailyLogs'),
-        idField: 'uid',
-        keep: (d) => typeof d.date === 'string' && d.date >= since.slice(0, 10),
-      },
-    ];
-  }
-  return [
-    {
-      key: 'masterEvents',
-      query: col('masterEvents').orderBy('at', 'desc').limit(EVENTS),
-      coll: path('masterEvents'),
-      idField: 'uid',
-      order: desc('at', EVENTS),
-    },
-    // Only a change signal: the runs themselves come from /api/backup-runs.
-    { key: 'backupRuns', query: col('backupRuns').orderBy('startedAt', 'desc').limit(BACKUP_RUNS) },
-    {
-      key: 'deviceCommands',
-      query: col('deviceCommands').orderBy('createdAt', 'desc').limit(COMMANDS),
-      coll: path('deviceCommands'),
-      idField: 'uid',
-      order: desc('createdAt', COMMANDS),
-    },
-  ];
+/** The plan's filter, checked again on every doc (the outbox overlay can add docs the query would not return). */
+function matches(q: LiveQuery): ((d: Doc) => boolean) | undefined {
+  const w = q.where;
+  if (!w) return undefined;
+  if (w.op === '==') return (d) => d[w.field] === w.value;
+  return (d) => typeof d[w.field] === 'string' && (d[w.field] as string) >= String(w.value);
 }
 
-const SCOPES: Scope[] = ['board', 'briefing', 'activity'];
+/** The listeners of one scope, from the plan (lib/fsroot.ts liveQueries): every path under this device's part. */
+function sources(fs: Firestore, part: string, self: string, isMaster: boolean, scope: StoreScope): Source[] {
+  return liveQueries(scope, part, self, isMaster, Date.now()).map((q): Source => {
+    if (q.empty) return { key: q.key, empty: true };
+    if (q.doc) return { key: q.key, doc: q.doc, coll: q.coll, idField: q.idField, keep: (d) => d.deviceId === self };
+    const query = toQuery<Query<DocumentData>>((path) => fs.collection(path), q);
+    return {
+      key: q.key,
+      query,
+      coll: q.coll,
+      idField: q.idField,
+      keep: matches(q),
+      order: q.orderBy ? desc(q.orderBy.field, q.orderBy.limit) : undefined,
+    };
+  });
+}
+
+const SCOPES: Scope[] = ['board', 'briefing', 'activity', 'peers'];
 
 export async function GET(req: Request): Promise<Response> {
   const scopes = [...new Set((new URL(req.url).searchParams.get('scope') ?? '').split(','))] as Scope[];
   if (scopes.length === 0 || !scopes.every((s) => SCOPES.includes(s))) {
-    return new Response('scope must be a comma-separated list of board, briefing, activity', { status: 400 });
+    return new Response('scope must be a comma-separated list of board, briefing, activity, peers', { status: 400 });
   }
   const cfg = serverConfig();
   if (cfg.dbProvider !== 'firestore') {
     return new Response('the store is not Firestore', { status: 409 });
   }
   if (!cfg.projectId) return new Response('no project configured', { status: 409 });
+  const self = deviceId(cfg.dataDir);
+  const isMaster = masterDeviceIdOf(cfg.dataDir, self) === self;
+  let part: string;
+  try {
+    part = devicePart(cfg.firestoreRoot, self);
+  } catch (e) {
+    return new Response((e as Error).message, { status: 409 });
+  }
+  const storeScopes = scopes.filter((sc): sc is StoreScope => sc !== 'peers');
 
   let fs: Firestore;
   try {
@@ -182,9 +155,11 @@ export async function GET(req: Request): Promise<Response> {
   let offlineTimer: ReturnType<typeof setTimeout> | undefined;
   const flushTimers: Record<string, ReturnType<typeof setTimeout>> = {};
   let closed = false;
+  let peersFeed: PeersFeed | undefined;
 
   const stop = (): void => {
     closed = true;
+    peersFeed?.stop();
     timers.forEach((t) => clearInterval(t));
     for (const t of Object.values(flushTimers)) clearTimeout(t);
     if (offlineTimer) clearTimeout(offlineTimer);
@@ -215,12 +190,12 @@ export async function GET(req: Request): Promise<Response> {
       };
       req.signal.addEventListener('abort', close);
 
-      const list = scopes.flatMap((sc) =>
-        sources(fs, cfg.projectId, sc).map((s) => ({ ...s, key: `${sc}.${s.key}` })),
+      const list = storeScopes.flatMap((sc) =>
+        sources(fs, part, self, isMaster, sc).map((s) => ({ ...s, key: `${sc}.${s.key}` })),
       );
       /** The cache stays one file per scope, with the scope's own keys. */
       const writeCaches = (): void => {
-        for (const sc of scopes) {
+        for (const sc of storeScopes) {
           const snaps: Record<string, Doc[]> = {};
           for (const [k, v] of Object.entries(current)) {
             if (k.startsWith(`${sc}.`)) snaps[k.slice(sc.length + 1)] = v;
@@ -239,6 +214,7 @@ export async function GET(req: Request): Promise<Response> {
       let lastStatus = '';
 
       const view = (s: Source, docs: Doc[]): Doc[] => {
+        if (s.empty) return [];
         if (!s.coll || !s.idField) return docs;
         const field = s.idField;
         const out = overlay(docs, outboxEntries(cfg.dataDir), s.coll, (d) => String(d[field] ?? ''), s.keep);
@@ -296,9 +272,15 @@ export async function GET(req: Request): Promise<Response> {
         }, CACHE_EVERY_MS);
       };
 
+      // 0. The linked devices, from this device's files (lib/peersFeed.ts).
+      if (scopes.includes('peers')) {
+        peersFeed = new PeersFeed(cfg.dataDir, self, send);
+        peersFeed.start();
+      }
+
       // 1. The last known state, at once (offline or not).
       let anyCached = false;
-      for (const sc of scopes) {
+      for (const sc of storeScopes) {
         const cached = readScopeCache(cfg.dataDir, sc);
         if (!cached) continue;
         anyCached = true;
@@ -326,6 +308,12 @@ export async function GET(req: Request): Promise<Response> {
         }
         status(true);
       };
+      if (list.length === 0) {
+        // Only the linked devices were asked for: they are all in already.
+        liveReady = true;
+        send('ready');
+        readySent = true;
+      }
       const fail = (key: string) => (e: Error) => {
         console.error(`[ks-flow] live ${key} listener stopped: ${e.message}`);
         liveReady = false;
@@ -333,10 +321,15 @@ export async function GET(req: Request): Promise<Response> {
         close();
       };
       for (const s of list) {
-        if (s.doc) {
+        if (s.empty) {
+          // Not this device's to read: sent empty once (it replaces what a cache or an earlier master had).
+          current[s.key] = [];
+          emitFull(s);
+          arrived(s.key);
+        } else if (s.doc) {
           unsubs.push(
             fs.doc(s.doc).onSnapshot((snap) => {
-              current[s.key] = snap.exists ? [snap.data() as Doc] : [];
+              current[s.key] = snap.exists ? [{ ...(snap.data() as Doc), deviceId: snap.id }] : [];
               emitFull(s);
               saveCache();
               arrived(s.key);
@@ -346,7 +339,8 @@ export async function GET(req: Request): Promise<Response> {
           let first = true;
           unsubs.push(
             s.query.onSnapshot((snap) => {
-              current[s.key] = snap.docs.map((d) => d.data() as Doc);
+              const keep = s.keep ?? (() => true);
+              current[s.key] = snap.docs.map((d) => d.data() as Doc).filter(keep);
               saveCache();
               if (first) {
                 // The first live result replaces the cached one wholesale.
@@ -360,7 +354,7 @@ export async function GET(req: Request): Promise<Response> {
               for (const c of snap.docChanges()) {
                 const doc = c.doc.data() as Doc;
                 const id = field ? String(doc[field] ?? c.doc.id) : c.doc.id;
-                d.set(id, c.type === 'removed' ? null : doc);
+                d.set(id, c.type === 'removed' || !keep(doc) ? null : doc);
               }
               schedule(s);
             }, fail(s.key)),
@@ -369,8 +363,14 @@ export async function GET(req: Request): Promise<Response> {
       }
 
       // 3. Queued writes come and go: re-send the overlaid view and the count.
+      //    And a new master device changes which keys this device may read:
+      //    close, and the browser opens the stream again.
       timers.push(
         setInterval(() => {
+          if (storeScopes.length && (masterDeviceIdOf(cfg.dataDir, self) === self) !== isMaster) {
+            close();
+            return;
+          }
           const files = outboxFiles(cfg.dataDir).join(',');
           if (files === lastOutbox) return;
           lastOutbox = files;

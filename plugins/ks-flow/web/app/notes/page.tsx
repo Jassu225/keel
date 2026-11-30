@@ -10,6 +10,7 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppHeader } from '@/components/AppHeader';
+import { TakeoverLine } from '@/components/TakeoverLine';
 import type { ReactNode } from 'react';
 import { useNow } from '@/lib/useNow';
 import type { ReminderDoc } from '@/lib/types';
@@ -498,6 +499,8 @@ export default function Notes(): React.JSX.Element {
   const now = useNow(30_000);
   const [config, setConfig] = useState<NotesConfig | null>(null);
   const [notes, setNotes] = useState<ReminderDoc[]>([]);
+  // This Mac became the master and its daemon still takes the notes over from the old one (/api/notes says so).
+  const [takingOver, setTakingOver] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [menuOpen, setMenuOpen] = useState(false);
   const [modal, setModal] = useState<'slack' | 'generic' | null>(null);
@@ -515,12 +518,20 @@ export default function Notes(): React.JSX.Element {
   const loadNotes = useCallback(async (): Promise<void> => {
     try {
       const r = await fetch('/api/notes', { cache: 'no-store' });
-      const d: { notes?: ReminderDoc[] } = await r.json();
+      const d: { notes?: ReminderDoc[]; takingOver?: string } = await r.json();
       setNotes(d.notes ?? []);
+      setTakingOver(d.takingOver ?? null);
     } catch {
       /* leave as-is */
     }
   }, []);
+
+  // While the notes come over from the old master, look again every few seconds: the line goes once they are here.
+  useEffect(() => {
+    if (!takingOver) return;
+    const t = setInterval(() => void loadNotes(), 5_000);
+    return () => clearInterval(t);
+  }, [takingOver, loadNotes]);
 
   const loadTrash = useCallback(async (): Promise<void> => {
     try {
@@ -805,6 +816,7 @@ export default function Notes(): React.JSX.Element {
       />
 
       <main className="mx-auto max-w-5xl px-5 py-8">
+        {takingOver && <TakeoverLine text={takingOver} />}
         {loading && <p className="text-sm text-slate-500">Loading…</p>}
 
         {!loading && !config?.enabled && (

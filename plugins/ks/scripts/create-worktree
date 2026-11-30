@@ -4,9 +4,24 @@ set -euo pipefail
 # Capture the directory where script was invoked BEFORE anything else
 INVOKE_DIR="$(pwd)"
 
-# Script to create git worktrees for KarmaSuite project
+# Creates a git worktree for a unit of work, with a new branch.
 # Usage: ./create-worktree <worktree-name> [base-branch] [-b new-branch-name]
+#        ./create-worktree --print-path <worktree-name>   (where it would go; creates nothing)
 # Creates a new branch based on the specified branch (or current branch)
+#
+# What every project gets: the worktree, a copy of workflow/ and of
+# .claude/settings.local.json, and a task list of its own.
+# What is the project's own comes from its profile (profile.json of its profile
+# plugin, lib/project.sh), `worktree`:
+#   dir      where worktrees go, relative to the main checkout
+#            (default: ../<checkout folder>-worktree)
+#   before   commands run in the main checkout before the worktree is made
+#   copy     files and folders copied from the main checkout when they exist
+#            (untracked ones a worktree does not get: .env files, local notes)
+#   setup    commands run in the new worktree, in order; the first one that
+#            fails stops the script (the worktree stays)
+# Commands run with KS_PROFILE_DIR (the profile plugin's folder) and
+# KS_MAIN_DIR (the main checkout) set. Without a profile there is nothing more.
 
 # Colors for output
 RED='\033[0;31m'
@@ -37,8 +52,38 @@ MAIN_REPO_DIR="$(git -C "$INVOKE_DIR" rev-parse --show-toplevel 2>/dev/null)" ||
     echo -e "${RED}[ERROR]${NC} Not in a git repository: ${INVOKE_DIR}" >&2
     exit 1
 }
-# Worktrees directory is sibling to main repo
-WORKTREES_BASE_DIR="$(dirname "$MAIN_REPO_DIR")/karmasuite-worktree"
+
+# The project's profile, when it has one (see the header).
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$SCRIPT_DIR/lib/ks-config.sh"
+. "$SCRIPT_DIR/lib/project.sh"
+PROFILE_FILE="$(ksp_profile_file "$MAIN_REPO_DIR" || true)"
+export KS_PROFILE_DIR="${PROFILE_FILE%/profile.json}" KS_MAIN_DIR="$MAIN_REPO_DIR"
+# One value of the profile's `worktree`: a string, or a list one item per line.
+profile_worktree() {
+    [[ -n "$PROFILE_FILE" ]] || return 0
+    jq -r "(.worktree.$1) // empty | if type == \"array\" then .[] else . end | strings" "$PROFILE_FILE" 2>/dev/null || true
+}
+
+# Where worktrees go: the profile's `dir` (relative to the main checkout), else
+# a folder beside the main checkout named after it.
+WORKTREES_DIR_SETTING="$(profile_worktree dir)"
+WORKTREES_DIR_SETTING="${WORKTREES_DIR_SETTING:-../$(basename "$MAIN_REPO_DIR")-worktree}"
+case "$WORKTREES_DIR_SETTING" in
+    /*) WORKTREES_BASE_DIR="$WORKTREES_DIR_SETTING" ;;
+    *) WORKTREES_BASE_DIR="$MAIN_REPO_DIR/$WORKTREES_DIR_SETTING" ;;
+esac
+# Tidy "<main>/../x" into "<parent>/x" without needing the folder to exist.
+while [[ "$WORKTREES_BASE_DIR" == */../* ]]; do
+    _head="${WORKTREES_BASE_DIR%%/../*}"
+    WORKTREES_BASE_DIR="$(dirname "$_head")/${WORKTREES_BASE_DIR#*/../}"
+done
+
+if [[ "${1:-}" == "--print-path" ]]; then
+    [[ -n "${2:-}" ]] || { echo -e "${RED}[ERROR]${NC} --print-path needs a worktree name" >&2; exit 1; }
+    echo "${WORKTREES_BASE_DIR}/$2"
+    exit 0
+fi
 
 # Parse arguments - supports both:
 #   <worktree-name> [base-branch] [-b new-branch-name]
@@ -140,12 +185,26 @@ if ! git -C "$MAIN_REPO_DIR" rev-parse --verify "$BASE_BRANCH" > /dev/null 2>&1;
     exit 1
 fi
 
-# Check if the new branch already exists
-if git -C "$MAIN_REPO_DIR" rev-parse --verify "$NEW_BRANCH_NAME" > /dev/null 2>&1; then
-    error "Branch '${NEW_BRANCH_NAME}' already exists"
+# The branch is already there: its worktree was removed and the branch kept
+# (`remove_worktree` without -D), so the work on it may exist nowhere else (a
+# repository with no remote, or commits that were not pushed). The worktree is
+# made on that branch, as it stands. Refused only when another worktree has it
+# checked out, or the name is taken by something that is not a branch.
+REUSE_BRANCH=""
+if git -C "$MAIN_REPO_DIR" show-ref --verify --quiet "refs/heads/${NEW_BRANCH_NAME}"; then
+    WORKTREE_LIST="$(git -C "$MAIN_REPO_DIR" worktree list --porcelain)"
+    if grep -qxF "branch refs/heads/${NEW_BRANCH_NAME}" <<<"$WORKTREE_LIST"; then
+        error "Branch '${NEW_BRANCH_NAME}' is checked out in another worktree"
+        echo "" >&2
+        git -C "$MAIN_REPO_DIR" worktree list >&2
+        exit 1
+    fi
+    REUSE_BRANCH=1
+    info "Branch '${NEW_BRANCH_NAME}' already exists and no worktree holds it — making the worktree on it, with its commits"
+elif git -C "$MAIN_REPO_DIR" rev-parse --verify "$NEW_BRANCH_NAME" > /dev/null 2>&1; then
+    error "'${NEW_BRANCH_NAME}' already names something in this repository that is not a branch (a tag?)"
     echo "" >&2
-    echo "Choose a different worktree name or delete the existing branch first:" >&2
-    echo "  git branch -d ${NEW_BRANCH_NAME}" >&2
+    echo "Choose a different worktree name, or a branch name with -b." >&2
     exit 1
 fi
 
@@ -155,7 +214,7 @@ fi
 # ls-remote (not a local origin/<branch> ref) because that ref goes stale once
 # GitHub deletes a merged branch. No network → fall back to the base branch.
 TRACK_FLAG=""
-if [[ $# -lt 2 ]] && git -C "$MAIN_REPO_DIR" ls-remote --exit-code --heads origin "$NEW_BRANCH_NAME" > /dev/null 2>&1; then
+if [[ -z "$REUSE_BRANCH" ]] && [[ $# -lt 2 ]] && git -C "$MAIN_REPO_DIR" ls-remote --exit-code --heads origin "$NEW_BRANCH_NAME" > /dev/null 2>&1; then
     if git -C "$MAIN_REPO_DIR" fetch --quiet origin "+refs/heads/${NEW_BRANCH_NAME}:refs/remotes/origin/${NEW_BRANCH_NAME}"; then
         BASE_BRANCH="origin/${NEW_BRANCH_NAME}"
         TRACK_FLAG="--track"
@@ -168,28 +227,23 @@ fi
 info "Creating worktree..."
 info "  Name: ${WORKTREE_NAME}"
 info "  Path: ${WORKTREE_PATH}"
-info "  New branch: ${NEW_BRANCH_NAME}"
-info "  Based on: ${BASE_BRANCH}"
+if [[ -n "$REUSE_BRANCH" ]]; then
+    info "  Branch: ${NEW_BRANCH_NAME} (existing, kept as it is)"
+else
+    info "  New branch: ${NEW_BRANCH_NAME}"
+    info "  Based on: ${BASE_BRANCH}"
+fi
 echo "" >&2
 
-# Delete the git-tracked files under <repo>/.claude, except agents/test-writer.md.
-# Untracked files (settings.local.json, .cc-writes/, local additions) are never
-# touched.
-remove_tracked_claude_files() {
-    local repo="$1" f
-    while IFS= read -r -d '' f; do
-        [[ "$f" == ".claude/agents/test-writer.md" ]] && continue
-        rm -f "${repo}/${f}"
-    done < <(git -C "$repo" ls-files -z -- .claude)
-    git -C "$repo" checkout -- .claude/agents/test-writer.md 2>/dev/null || true
-}
-
-# Remove the tracked .claude files from the main repo
-if [[ -d "${MAIN_REPO_DIR}/.claude" ]]; then
-    info "Removing tracked .claude files from main repo before worktree creation..."
-    remove_tracked_claude_files "$MAIN_REPO_DIR"
-    success "Removed tracked .claude files from main repo (kept agents/test-writer.md and untracked files)"
-fi
+# The profile's `before` commands, in the main checkout.
+while IFS= read -r cmd; do
+    [[ -n "$cmd" ]] || continue
+    info "Before: ${cmd}"
+    if ! (cd "$MAIN_REPO_DIR" && bash -c "$cmd"); then
+        error "A step before creating the worktree failed: ${cmd}"
+        exit 1
+    fi
+done < <(profile_worktree before)
 
 # Create the worktrees base directory if it doesn't exist
 if [[ ! -d "$WORKTREES_BASE_DIR" ]]; then
@@ -197,11 +251,19 @@ if [[ ! -d "$WORKTREES_BASE_DIR" ]]; then
     mkdir -p "$WORKTREES_BASE_DIR"
 fi
 
-# Create the worktree with a new branch
-info "Creating git worktree with new branch..."
-if ! git -C "$MAIN_REPO_DIR" worktree add ${TRACK_FLAG} -b "$NEW_BRANCH_NAME" "$WORKTREE_PATH" "$BASE_BRANCH"; then
-    error "Failed to create worktree"
-    exit 1
+# Create the worktree: on the branch that is already there, else with a new one
+if [[ -n "$REUSE_BRANCH" ]]; then
+    info "Creating git worktree on the existing branch..."
+    if ! git -C "$MAIN_REPO_DIR" worktree add "$WORKTREE_PATH" "$NEW_BRANCH_NAME"; then
+        error "Failed to create worktree"
+        exit 1
+    fi
+else
+    info "Creating git worktree with new branch..."
+    if ! git -C "$MAIN_REPO_DIR" worktree add ${TRACK_FLAG} -b "$NEW_BRANCH_NAME" "$WORKTREE_PATH" "$BASE_BRANCH"; then
+        error "Failed to create worktree"
+        exit 1
+    fi
 fi
 success "Git worktree created with branch '${NEW_BRANCH_NAME}'"
 # The path now, not only on the last line: a later step that fails (pnpm
@@ -209,95 +271,26 @@ success "Git worktree created with branch '${NEW_BRANCH_NAME}'"
 # (ks-start-ticket) must record it. The last line repeats it on success.
 echo "WORKTREE_PATH=${WORKTREE_PATH}"
 
-# Copy .env files
-info "Copying .env files..."
-
-# Copy apps/www/.env if it exists
-if [[ -f "${MAIN_REPO_DIR}/apps/www/.env" ]]; then
-    mkdir -p "${WORKTREE_PATH}/apps/www"
-    cp "${MAIN_REPO_DIR}/apps/www/.env" "${WORKTREE_PATH}/apps/www/.env"
-    success "Copied apps/www/.env"
-else
-    warn "apps/www/.env not found in main repo, skipping"
-fi
-
-# Copy packages/prisma/.env if it exists
-if [[ -f "${MAIN_REPO_DIR}/packages/prisma/.env" ]]; then
-    mkdir -p "${WORKTREE_PATH}/packages/prisma"
-    cp "${MAIN_REPO_DIR}/packages/prisma/.env" "${WORKTREE_PATH}/packages/prisma/.env"
-    success "Copied packages/prisma/.env"
-else
-    warn "packages/prisma/.env not found in main repo, skipping"
-fi
-
-# Copy thoughts/ folder if it exists
-info "Copying thoughts/ folder..."
-if [[ -d "${MAIN_REPO_DIR}/thoughts" ]]; then
-    cp -r "${MAIN_REPO_DIR}/thoughts" "${WORKTREE_PATH}/thoughts"
-    success "Copied thoughts/ folder"
-else
-    warn "thoughts/ folder not found in main repo, skipping"
-fi
-
-# Copy workflow/ folder if it exists
-info "Copying workflow/ folder..."
+# Copy workflow/ folder if it exists (every unit's state.yaml; gitignored)
 if [[ -d "${MAIN_REPO_DIR}/workflow" ]]; then
     cp -r "${MAIN_REPO_DIR}/workflow" "${WORKTREE_PATH}/workflow"
     success "Copied workflow/ folder"
 else
-    warn "workflow/ folder not found in main repo, skipping"
+    info "workflow/ folder not found in main repo, skipping"
 fi
 
-# Copy CLAUDE.local.md if it exists
-info "Copying CLAUDE.local.md..."
-if [[ -f "${MAIN_REPO_DIR}/CLAUDE.local.md" ]]; then
-    cp "${MAIN_REPO_DIR}/CLAUDE.local.md" "${WORKTREE_PATH}/CLAUDE.local.md"
-    success "Copied CLAUDE.local.md"
-else
-    warn "CLAUDE.local.md not found in main repo, skipping"
-fi
-
-# Copy .mcp.json (gitignored: the project's MCP servers) if it exists.
-# The servers are enabled by enabledMcpjsonServers in .claude/settings.local.json, copied below.
-if [[ -f "${MAIN_REPO_DIR}/.mcp.json" ]]; then
-    cp "${MAIN_REPO_DIR}/.mcp.json" "${WORKTREE_PATH}/.mcp.json"
-    success "Copied .mcp.json"
-fi
-
-# Copy hack/ folder and set execute permissions
-info "Copying hack/ folder..."
-if [[ -d "${MAIN_REPO_DIR}/hack" ]]; then
-    cp -r "${MAIN_REPO_DIR}/hack" "${WORKTREE_PATH}/hack"
-    success "Copied hack/ folder"
-
-    info "Setting execute permissions for all files in hack/ folder..."
-    chmod +x "${WORKTREE_PATH}/hack"/*
-    success "Execute permissions set for hack/ files"
-else
-    warn "hack/ folder not found in main repo, skipping"
-fi
-
-# Copy .scripts/ folder and set execute permissions
-info "Copying .scripts/ folder..."
-if [[ -d "${MAIN_REPO_DIR}/.scripts" ]]; then
-    cp -r "${MAIN_REPO_DIR}/.scripts" "${WORKTREE_PATH}/.scripts"
-    success "Copied .scripts/ folder"
-
-    info "Setting execute permissions for all files in .scripts/ folder..."
-    chmod +x "${WORKTREE_PATH}/.scripts"/*
-    success "Execute permissions set for .scripts/ files"
-else
-    warn ".scripts/ folder not found in main repo, skipping"
-fi
-
-# Remove the tracked .claude files from the worktree
-info "Removing tracked .claude files from worktree..."
-if [[ -d "${WORKTREE_PATH}/.claude" ]]; then
-    remove_tracked_claude_files "$WORKTREE_PATH"
-    success "Removed tracked .claude files (kept agents/test-writer.md)"
-else
-    info ".claude folder not present, skipping"
-fi
+# The profile's `copy` list: files and folders a worktree does not get from git.
+while IFS= read -r item; do
+    [[ -n "$item" ]] || continue
+    case "$item" in /*|*..*) warn "Not copying ${item}: only paths inside the checkout"; continue ;; esac
+    if [[ -e "${MAIN_REPO_DIR}/${item}" ]]; then
+        mkdir -p "$(dirname "${WORKTREE_PATH}/${item}")"
+        cp -r "${MAIN_REPO_DIR}/${item}" "${WORKTREE_PATH}/${item}"
+        success "Copied ${item}"
+    else
+        warn "${item} not found in main repo, skipping"
+    fi
+done < <(profile_worktree copy)
 
 # Copy the main repo's .claude/settings.local.json into the worktree
 if [[ -f "${MAIN_REPO_DIR}/.claude/settings.local.json" ]]; then
@@ -322,54 +315,17 @@ else
     warn "Couldn't set CLAUDE_CODE_TASK_LIST_ID in ${_SL}"
 fi
 
-# Install dependencies
-info "Installing dependencies with pnpm..."
-if ! (cd "$WORKTREE_PATH" && pnpm install); then
-    error "Failed to install dependencies"
-    exit 1
-fi
-success "Dependencies installed"
-
-# Build packages in dependency order
-# Only packages with build scripts are included
-
-info "Building packages in dependency order..."
-
-build_package() {
-    local package=$1
-    info "Building package: ${package}"
-    if ! (cd "$WORKTREE_PATH/packages/$package" && pnpm build); then
-        error "Failed to build package: ${package}"
+# The profile's `setup` commands, in the new worktree. The first failure stops
+# here: the worktree exists and its path was printed above, so the caller can
+# still record it.
+while IFS= read -r cmd; do
+    [[ -n "$cmd" ]] || continue
+    info "Setup: ${cmd}"
+    if ! (cd "$WORKTREE_PATH" && bash -c "$cmd"); then
+        error "Worktree setup step failed: ${cmd}"
         exit 1
     fi
-}
-
-# Level 1: No workspace dependencies
-info "Building Level 1 packages..."
-for package in utils react-icons; do
-    build_package "$package"
-done
-
-# Level 2: Depend on Level 1
-info "Building Level 2 packages..."
-for package in prisma react-hooks; do
-    build_package "$package"
-done
-
-# Level 3: Depend on Level 2
-info "Building Level 3 packages..."
-for package in netsuite-restlet-get-transactions db-anonymizer; do
-    build_package "$package"
-done
-
-success "Packages built"
-
-# Generate Hypertune types
-info "Running Hypertune generate..."
-if ! (cd "$WORKTREE_PATH/apps/www" && pnpm hypertune:generate); then
-    warn "Hypertune generate failed, skipping"
-fi
-success "Hypertune types generated"
+done < <(profile_worktree setup)
 
 echo "" >&2
 success "Worktree setup complete!"

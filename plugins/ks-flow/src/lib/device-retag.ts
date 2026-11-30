@@ -1,3 +1,6 @@
+// From ks-flow 0.10 on nothing reads meta/settings.masterDeviceId (written
+// below): the master device is board-settings.json's, shared over the links.
+//
 // lib/device-retag.ts — move everything one device id owns to another and
 // drop the old devices/{id} record. For a device that ran under a wrong id
 // (a daemon that fell back to the host-name id), never for two real devices:

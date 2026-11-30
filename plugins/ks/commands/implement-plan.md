@@ -8,6 +8,8 @@ allowed-tools: Read, Write, Edit, Glob, Grep, Bash, Agent, Task, TaskCreate, Tas
 
 You are the **orchestrator**. You delegate deep analysis and heavy reading to subagents, then coordinate execution using implementation subagents. You MUST verify files touched by multiple subagents or cross-cutting concerns (shared interfaces, type changes that ripple across modules) after subagents report completion. You MAY spot-check individual task outputs that don't overlap with other tasks.
 
+> **Unit workflow:** when `state.yaml` has a top-level `unit:` block (work started with `ks-start`, not from a Linear ticket), read "Unit Workflow" in `/ks:project-manager` first. Its rules replace this command's Linear, Slack and `~/git/ks-docs` steps.
+
 ## Input & Output
 
 **Input:** A project directory path provided via arguments: `$ARGUMENTS`
@@ -107,11 +109,11 @@ For each task:
 TASK: Phase {N}: {imperative subject}
 FILES: {comma-separated list of files to read and modify}
 CHANGES: {detailed description of exact changes to make}
-CONVENTIONS: {relevant KarmaSuite conventions for this task}
+CONVENTIONS: {the project's conventions that apply to this task, written out}
 PARALLEL_GROUP: {phase number}.{group letter} (tasks with the same group can run in parallel; tasks sharing files get different groups within the same phase)
 BLOCKED_BY: {list of task subjects this depends on, or 'None'}
 
-KarmaSuite Conventions: See the 'KarmaSuite Conventions' section in plugins/ks/rules/ks-rules.md for the full list.
+Project conventions: the project's own rules, which its plugin added to this session's context at its start (a project without such a plugin has none). A subagent does not get that context, so write the ones that apply into CONVENTIONS.
 
 IMPORTANT: Be thorough. Every checkbox item in the plan must become a task. Group tasks within a phase by which files they touch — same files = different parallel group (sequential), different files = same parallel group (parallel)."
 )
@@ -196,7 +198,7 @@ IMPORTANT INSTRUCTIONS:
 5. Do NOT ask questions — if something is unclear, document the issue in your response
 6. Report back: list of files modified and summary of changes made
 
-KarmaSuite Conventions: Read the 'KarmaSuite Conventions' section in plugins/ks/rules/ks-rules.md for the full list of conventions and domain-specific patterns."
+Project conventions: {the project's own rules that apply to this task, copied from this session's context, where the project's plugin put them at its start; 'none' when the project has none. The subagent does not get that context by itself.}"
 )
 ```
 
@@ -216,8 +218,8 @@ After all subagents in a batch complete:
 After ALL tasks in a phase are complete:
 
 1. **Run automated verification:**
-   - Formatting and linting are handled automatically by hooks — no manual commands needed
-   - Run `quality-typecheck.sh` once (type checking is not a hook; it checks only the changed files) and fix what it reports
+   - Format, lint and type check are the project's own, not this workflow's. Where the project's plugin brings them, its hooks format and lint at the end of every turn (no manual commands needed), and you run its type check, `quality-typecheck.sh`, once (it is not a hook; it checks only the changed files) and fix what it reports
+   - Where `quality-typecheck.sh` is not on PATH, the project has no such plugin and no hook formats or lints: find the project's own checks (its README, package scripts, Makefile, CI config), run them once here and fix what they report
    - Run existing tests (hooks do not run tests — this must be explicit)
 
 2. **Present phase summary to user:**
@@ -230,8 +232,8 @@ Tasks completed:
 ...
 
 Automated verification:
-- Formatting/Linting: handled by hooks (runs automatically on stop)
-- [ ] Typecheck: [PASS/FAIL]
+- Formatting/Linting: [handled by the project's hooks / PASS/FAIL of the project's own commands / the project has none]
+- [ ] Typecheck: [PASS/FAIL, or "the project has none"]
 - [ ] Tests: [PASS/FAIL]
 
 Please verify the implementation. Once verified, I'll commit, create a PR (project workflows), and proceed to Phase [N+1].
@@ -279,8 +281,8 @@ Agent(subagent_type: "ks:codebase-pattern-finder", prompt: "Find examples of dra
 
 Before completing each phase, ensure:
 
-1. **Format/Lint**: Handled automatically by hooks on every agent stop — no manual verification needed
-2. **Typecheck passes**: `quality-typecheck.sh`, once per phase (explicit check required; not a hook)
+1. **Format/Lint**: where the project's plugin brings hooks for them, handled on every agent stop, with no manual verification needed; otherwise run the project's own format and lint commands, if it has any
+2. **Typecheck passes**: `quality-typecheck.sh` where it is on PATH, otherwise the project's own type check, if it has one; once per phase (explicit check required; not a hook)
 3. **Tests pass**: All existing tests still pass (explicit check required)
 4. **No regressions**: Related features still work
 

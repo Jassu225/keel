@@ -8,6 +8,8 @@ allowed-tools: Bash(git:*), Bash(gh:*), Read
 
 Create a pull request for the specified branch with a conventional commit title and standardized description template.
 
+> **Unit workflow:** when `state.yaml` has a top-level `unit:` block (work started with `ks-start`, not from a Linear ticket), read "Unit Workflow" in `/ks:project-manager` first. Its rules replace this command's Linear, Slack and `~/git/ks-docs` steps.
+
 ## Arguments
 
 - `$1` - Branch name (required)
@@ -160,7 +162,7 @@ prs:
     review_thread: null
 ```
 
-- `review_thread` starts as `null` — it gets filled in later when the PR is sent for review in Slack (see the `pr-review-request` Slack template).
+- `review_thread` starts as `null` — it gets filled in later when the PR is sent for review through one of the project's sources (for KarmaSuite: in Slack, with its `pr-review-request` template).
 - Create the `prs` array if it doesn't exist yet.
 - If no workflow state.yaml is known from context, skip this step silently.
 

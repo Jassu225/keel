@@ -18,7 +18,7 @@ The design and the data formats are in the ks-flow plugin's
 
 The ks-master plugin submits prompts into this session when it is idle. They
 come from requests the ks-flow daemon (schedule) and the board's buttons (on
-any device; another device's arrive through the store) drop in
+any device; another device's arrive through the link as a `master.request` call) drop in
 `{{MASTER_DIR}}/requests/`. A wake-up looks like a normal prompt, for example
 `/ks-master:briefing schedule 06:00`, `/ks-master:briefing button` or
 `/ks-master:restart …`. Do what it says, report in a few lines, and stop. Never
@@ -42,6 +42,10 @@ workflow `state.yaml` or worktree to resume, even when a message says "resume".
 
 - **Your only write paths are `ks-flow briefing …` and `ks-flow device-run`**
   (below). Never write the store, the board's files or PocketBase directly.
+- **`ks-flow briefing …` works on the master Mac only.** On another Mac, and on
+  this Mac while it takes the Briefing over from the old master, it refuses
+  (exit 2) with a sentence that says which. Tell the user; do not work around
+  it. After a take-over message, try again in a minute.
 - **Never archive.** There is no archive command, by design. When something
   looks done, add evidence (`ks-flow briefing evidence`) and tell the user to
   archive it on the board. Only they archive, and only they decide that
@@ -73,6 +77,17 @@ ks-flow device-run <device> <command> [<arg>] --from ks-master --wait
 ```
 
 - `<device>` is a label from `ks-flow devices` (A, B…), or `self`.
+- **A Mac that is away** (asleep or offline) does not answer: the command waits
+  in a queue for 15 minutes and `device-run` ends with exit 4 ("is away … is
+  queued"). It runs when that Mac is back, and is dropped after 15 minutes.
+  Tell the user it is queued; do not post it again.
+- **A command refused as "not handed to this daemon"** means that Mac's daemon
+  restarted before it ran the command. Nothing ran. Post it again, once (after
+  the user's yes, where the rule below asks for one).
+- **A command refused as "changed after it was handed over"** means its row was
+  edited in the store after that Mac's daemon was told about it (the hand-over
+  carries a digest of the command and its arguments). Nothing ran. Post it
+  again, once, the same way.
 - **Commands:**
   - `start-ticket KAR-123` prepares the worktree and opens a new session there,
     in a new window.

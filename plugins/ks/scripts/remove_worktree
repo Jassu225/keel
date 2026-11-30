@@ -4,7 +4,7 @@ set -euo pipefail
 # Capture the directory where script was invoked BEFORE anything else
 INVOKE_DIR="$(pwd)"
 
-# Script to remove git worktrees for KarmaSuite project
+# Script to remove a git worktree of a project on this Mac's list
 # Usage: ./remove_worktree [-D] <worktree-path>
 # Removes the worktree and optionally deletes the underlying branch
 
@@ -32,26 +32,25 @@ error() {
     echo -e "${RED}[ERROR]${NC} $1" >&2
 }
 
-# KS_PROJECT_ROOT_PATH: env, then ~/.config/ks/ks.env, then the legacy .config
+# The project this folder is in must be on this Mac's list (`ks-project add`;
+# lib/project.sh), and this must be its main checkout: the workflow is copied
+# back here and the worktree is removed from here.
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/lib/ks-config.sh"
-KS_PROJECT_ROOT="$(ksc_project_root || true)"
+. "$SCRIPT_DIR/lib/project.sh"
+KS_PROJECT_ROOT="$(ksp_project_root "$INVOKE_DIR" || true)"
 
 if [[ -z "$KS_PROJECT_ROOT" ]]; then
-    echo -e "${RED}[ERROR]${NC} KS_PROJECT_ROOT_PATH is not set (ks-config set ks.KS_PROJECT_ROOT_PATH <path>, or /ks:setup)" >&2
-    echo "Run ./init to configure the project root path." >&2
+    echo -e "${RED}[ERROR]${NC} This folder is not in a project on this Mac's list." >&2
+    echo "Run it from the project's main checkout. To add a project: ks-project add" >&2
     exit 1
 fi
 
-# Resolve INVOKE_DIR to its real path for comparison
+# Resolve INVOKE_DIR to its real path for comparison (the root already is one)
 RESOLVED_INVOKE_DIR="$(cd "$INVOKE_DIR" && pwd -P)"
-RESOLVED_KS_ROOT="$(cd "$KS_PROJECT_ROOT" 2>/dev/null && pwd -P)" || {
-    echo -e "${RED}[ERROR]${NC} KS_PROJECT_ROOT_PATH does not exist: ${KS_PROJECT_ROOT}" >&2
-    exit 1
-}
 
-if [[ "$RESOLVED_INVOKE_DIR" != "$RESOLVED_KS_ROOT" ]]; then
-    echo -e "${RED}[ERROR]${NC} Must be run from KS project root: ${KS_PROJECT_ROOT}" >&2
+if [[ "$RESOLVED_INVOKE_DIR" != "$KS_PROJECT_ROOT" ]]; then
+    echo -e "${RED}[ERROR]${NC} Must be run from the project's main checkout: ${KS_PROJECT_ROOT}" >&2
     echo "  Current directory: ${INVOKE_DIR}" >&2
     exit 1
 fi
@@ -179,7 +178,10 @@ done < <(find "$WORKTREE_PATH/workflow" -name "state.yaml" 2>/dev/null)
 # Ticket worktrees are named <identifier>-<slug> (e.g. kar-11331-date-selector-…),
 # so match the state.yaml whose identifier is that ticket instead.
 if [[ -z "$STATE_FILE" ]]; then
-    TICKET_ID=$(basename "$WORKTREE_PATH" | grep -oE '^[A-Za-z]+-[0-9]+' | tr '[:lower:]' '[:upper:]')
+    # `|| true`: a folder that does not start with a ticket id (a unit's) makes
+    # grep fail, and under `set -e -o pipefail` the script would stop here
+    # without reaching its own message below.
+    TICKET_ID=$(basename "$WORKTREE_PATH" | grep -oE '^[A-Za-z]+-[0-9]+' | tr '[:lower:]' '[:upper:]' || true)
     if [[ -n "$TICKET_ID" ]]; then
         while IFS= read -r candidate; do
             if grep -qE "^[[:space:]]*identifier:[[:space:]]*[\"']?${TICKET_ID}[\"']?[[:space:]]*$" "$candidate" 2>/dev/null; then
@@ -194,34 +196,19 @@ fi
 if [[ -n "$STATE_FILE" ]]; then
     info "Found workflow state: ${STATE_FILE}"
 
-    # Extract username from whoami.username in state.yaml
-    # Works for both project and ticket workflows (whoami is nested under project: or ticket:)
-    LINEAR_USERNAME=$(grep -A4 "whoami:" "$STATE_FILE" | grep "username:" | head -1 | sed 's/.*username:[[:space:]]*//' | sed 's/^["'"'"']//;s/["'"'"']$//')
+    # The unit's workflow folder goes back to the same place in the main
+    # checkout: workflow/<user>/tickets/<id>, workflow/<user>/units/<id>, or
+    # workflow/<user>/<project> (the worktree's workflow/ is a copy of it).
+    WORKFLOW_PROJECT_DIR="$(dirname "$STATE_FILE")"
+    PARENT_OF_PROJECT="$(basename "$(dirname "$WORKFLOW_PROJECT_DIR")")"
+    DEST_DIR="$KS_PROJECT_ROOT/${WORKFLOW_PROJECT_DIR#"$WORKTREE_PATH"/}"
 
-    if [[ -n "$LINEAR_USERNAME" ]]; then
-        # Determine the workflow project folder (parent of state.yaml)
-        WORKFLOW_PROJECT_DIR="$(dirname "$STATE_FILE")"
-        WORKFLOW_PROJECT_NAME="$(basename "$WORKFLOW_PROJECT_DIR")"
-
-        # Determine destination: check if this is a ticket or project workflow
-        # Ticket workflows live under workflow/<username>/tickets/<identifier>/
-        PARENT_OF_PROJECT="$(basename "$(dirname "$WORKFLOW_PROJECT_DIR")")"
-        if [[ "$PARENT_OF_PROJECT" == "tickets" ]]; then
-            DEST_DIR="$KS_PROJECT_ROOT/workflow/$LINEAR_USERNAME/tickets/$WORKFLOW_PROJECT_NAME"
-        else
-            DEST_DIR="$KS_PROJECT_ROOT/workflow/$LINEAR_USERNAME/$WORKFLOW_PROJECT_NAME"
-        fi
-
-        info "Copying workflow back to main repo..."
-        info "  From: ${WORKFLOW_PROJECT_DIR}"
-        info "  To:   ${DEST_DIR}"
-        mkdir -p "$DEST_DIR"
-        cp -r "$WORKFLOW_PROJECT_DIR/"* "$DEST_DIR/"
-        success "Workflow copied to main repo"
-    else
-        error "Could not extract username from state.yaml"
-        exit 1
-    fi
+    info "Copying workflow back to main repo..."
+    info "  From: ${WORKFLOW_PROJECT_DIR}"
+    info "  To:   ${DEST_DIR}"
+    mkdir -p "$DEST_DIR"
+    cp -r "$WORKFLOW_PROJECT_DIR/"* "$DEST_DIR/"
+    success "Workflow copied to main repo"
 else
     error "No state.yaml with matching worktree_dir (or ticket identifier) found in ${WORKTREE_PATH}/workflow/"
     echo "Workflow data would be lost. Aborting removal."
@@ -235,7 +222,12 @@ cd "$KS_PROJECT_ROOT"
 # when ks-flow's cloud (GCS) backup is switched on — the same step the ks-flow
 # board runs before its Remove. The board sets KS_FLOW_BACKED_UP=1 once it has
 # done so, which skips a second upload. A failed backup aborts the removal.
-if [[ "${KS_FLOW_BACKED_UP:-}" == "1" ]]; then
+# Only for the project ks-flow tracks, with its backup switched on (`ks-project
+# add`): anywhere else ks-flow would file this worktree's sessions under the one
+# project it knows, in that project's bucket.
+if ! ksp_flow_tracks "$KS_PROJECT_ROOT" || ! ksp_switch backup "$KS_PROJECT_ROOT"; then
+    info "This project is not backed up to the cloud — skipping the backup"
+elif [[ "${KS_FLOW_BACKED_UP:-}" == "1" ]]; then
     info "Cloud backup done above by the ks-flow board (its first step) — skipping a second upload"
 elif ! command -v ks-flow >/dev/null 2>&1; then
     info "ks-flow not installed — skipping cloud backup"
@@ -243,7 +235,7 @@ elif ! ks-flow backup-enabled; then
     info "Cloud backup is off in ks-flow settings — skipping it"
 else
     BACKUP_ID=""
-    if [[ "$PARENT_OF_PROJECT" == "tickets" ]]; then
+    if [[ "$PARENT_OF_PROJECT" == "tickets" || "$PARENT_OF_PROJECT" == "units" ]]; then
         BACKUP_ID=$(grep -m1 -E '^[[:space:]]+identifier:' "$STATE_FILE" | sed 's/.*identifier:[[:space:]]*//; s/^["'"'"']//; s/["'"'"'][[:space:]]*$//')
     fi
     info "Backing up sessions + workflow to the cloud${BACKUP_ID:+ (${BACKUP_ID})}..."

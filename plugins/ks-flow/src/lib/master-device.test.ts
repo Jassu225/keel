@@ -1,26 +1,24 @@
-// Tests for lib/master-device.ts (gating, masterRequests expiry and queue) and
+// Tests for lib/master-device.ts (gating, master request expiry and the once-per-uid gate) and
 // the master status read ported into lib/master.ts, against the in-memory DocDb.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { MemoryDocDb } from './db/docdb.js';
-import { docDeviceStore } from './db/devicestore.js';
 import type { MasterRequestDoc } from './db/types.js';
-import { isMasterDevice, MasterRequestQueue, requestExpired } from './master-device.js';
+import { briefingRefusal, isMasterDevice, MASTER_UNREACHABLE_HINT, MasterRequestGate, masterUnreachable, masterUnreachableText, notMasterMessage, requestExpired } from './master-device.js';
 import { masterStatusOf, masterStatusSig, readMasterStatus, takeStartRequest, writeStartRequest } from './master.js';
 
 const NOW = Date.parse('2026-11-16T12:00:00.000Z');
 const ago = (ms: number) => new Date(NOW - ms).toISOString();
 const BRIEFING = { enabled: true, schedule: ['06:00'] };
 
-test('isMasterDevice: only the chosen device; every device before the backfill', () => {
-  assert.equal(isMasterDevice({ masterDeviceId: 'dev-a' }, 'dev-a', true), true);
-  assert.equal(isMasterDevice({ masterDeviceId: 'dev-a' }, 'dev-b', true), false);
-  assert.equal(isMasterDevice({ masterDeviceId: 'dev-a' }, 'dev-c', true), false);
-  assert.equal(isMasterDevice(null, 'dev-b', false), true); // no meta/settings: as today
-  assert.equal(isMasterDevice({ masterDeviceId: 'dev-a' }, 'dev-b', false), true); // device mode off
+test('isMasterDevice: only the chosen device; this device when none is chosen', () => {
+  assert.equal(isMasterDevice('dev-a', 'dev-a'), true);
+  assert.equal(isMasterDevice('dev-a', 'dev-b'), false);
+  assert.equal(isMasterDevice('dev-a', 'dev-c'), false);
+  assert.equal(isMasterDevice(null, 'dev-b'), true); // no master device known: one device is its own
+  assert.equal(isMasterDevice('', 'dev-b'), true);
 });
 
 test('requestExpired: older than 15 min (or no readable time) is dropped', () => {
@@ -29,53 +27,40 @@ test('requestExpired: older than 15 min (or no readable time) is dropped', () =>
   assert.equal(requestExpired({ createdAt: 'garbage' }, NOW), true);
 });
 
-test('MasterRequestQueue: each request handled once, expired ones flagged, all deleted', async () => {
-  const db = new MemoryDocDb({
-    'masterRequests/r1': { uid: 'r1', trigger: 'button', from: 'dev-b', createdAt: ago(60_000) },
-    'masterRequests/r2': { uid: 'r2', trigger: 'start', from: 'dev-c', createdAt: ago(20 * 60_000) },
-    'masterRequests/r3': { uid: 'r3', trigger: 'restart', from: 'dev-c', createdAt: ago(30_000) },
-  });
-  const store = docDeviceStore(db);
+test('MasterRequestGate: each uid handled once, in order, expired ones flagged', async () => {
   const seen: Array<[string, boolean]> = [];
-  const q = new MasterRequestQueue(store, (req, expired) => {
+  const gate = new MasterRequestGate((req, expired) => {
     seen.push([req.uid, expired]);
-  });
-  // A listener delivery and a tick at the same moment: still one handling each.
-  const fromWatch = await store.getMasterRequests();
-  const [a, b] = await Promise.all([q.take(fromWatch, () => NOW), q.take(undefined, () => NOW)]);
+  }, undefined, () => NOW);
+  const r1: MasterRequestDoc = { uid: 'r1', trigger: 'button', from: 'dev-b', createdAt: ago(60_000) };
+  const r2: MasterRequestDoc = { uid: 'r2', trigger: 'start', from: 'dev-c', createdAt: ago(20 * 60_000) };
+  // A queued call delivered twice at the same moment: still one handling.
+  const [a, b, c] = await Promise.all([gate.take(r1), gate.take(r1), gate.take(r2)]);
+  assert.deepEqual(a, { handled: true, expired: false });
+  assert.deepEqual(b, { handled: false, expired: false });
+  assert.deepEqual(c, { handled: true, expired: true });
   assert.deepEqual(seen, [
-    ['r2', true],
     ['r1', false],
-    ['r3', false],
+    ['r2', true],
   ]);
-  assert.deepEqual(a.expired, ['r2']);
-  assert.deepEqual(a.handled, ['r1', 'r3']);
-  assert.deepEqual(b, { handled: [], expired: [] });
-  assert.deepEqual(await store.getMasterRequests(), []);
+  assert.deepEqual(await gate.take(r1), { handled: false, expired: false }, 'later too');
 });
 
-test('MasterRequestQueue: a failing handler still deletes the doc; the listener drives it', async () => {
-  const db = new MemoryDocDb();
-  const store = docDeviceStore(db);
+test('MasterRequestGate: a failing handler is logged and still counts as handled', async () => {
   const logs: string[] = [];
   const handled: string[] = [];
-  const q = new MasterRequestQueue(
-    store,
+  const gate = new MasterRequestGate(
     (req) => {
       handled.push(req.uid);
       if (req.uid === 'bad') throw new Error('boom');
     },
     (m) => logs.push(m),
+    () => NOW,
   );
-  const passes: Array<Promise<unknown>> = [];
-  const stop = store.watchMasterRequests!((list) => passes.push(q.take(list, () => NOW)));
   const req: MasterRequestDoc = { uid: 'bad', trigger: 'button', from: 'dev-b', createdAt: ago(1000) };
-  await store.addMasterRequest(req);
-  await Promise.all(passes);
-  await Promise.all(passes); // the delete re-fires the listener with an empty list
-  stop();
+  assert.deepEqual(await gate.take(req), { handled: true, expired: false });
+  assert.deepEqual(await gate.take(req), { handled: false, expired: false });
   assert.deepEqual(handled, ['bad']);
-  assert.equal(db.docs.has('masterRequests/bad'), false);
   assert.match(logs.join('\n'), /failed \(boom\)/);
 });
 
@@ -122,4 +107,32 @@ test('readMasterStatus + writeStartRequest: files in, status out; a remote start
   assert.equal(press?.by, 'board');
   assert.equal(press?.from, 'Laptop B');
   assert.equal(takeStartRequest(dir), null);
+});
+
+test('masterUnreachable: a master that is neither this device nor linked (a forgotten device is still known); none named is this device', () => {
+  const self = 'dev-a';
+  assert.equal(masterUnreachable({ master: null, self, known: [] }), false, 'no master named: this device is its own');
+  assert.equal(masterUnreachable({ master: undefined, self, known: [] }), false);
+  assert.equal(masterUnreachable({ master: self, self, known: [] }), false);
+  assert.equal(masterUnreachable({ master: 'dev-b', self, known: ['dev-b'] }), false, 'linked');
+  assert.equal(masterUnreachable({ master: 'dev-b', self, known: ['dev-c', 'dev-b'] }), false, 'a forgotten device is in the list too');
+  assert.equal(masterUnreachable({ master: 'dev-gone', self, known: [] }), true);
+  assert.equal(masterUnreachable({ master: 'dev-gone', self, known: ['dev-b', 'dev-c'] }), true);
+});
+
+test('the master-unreachable sentence ends the problem entry and the refused Briefing command, word for word', () => {
+  assert.equal(MASTER_UNREACHABLE_HINT, 'Choose this Mac as the master in Settings → Devices, or link the two Macs (ks-flow link --offer).');
+  assert.ok(masterUnreachableText('dev-gone').endsWith(MASTER_UNREACHABLE_HINT));
+  assert.ok(notMasterMessage('dev-gone', null, true).endsWith(MASTER_UNREACHABLE_HINT));
+  assert.match(notMasterMessage('dev-gone', 'Studio', true), /Studio, dev-gone\) is not linked with it/);
+  // The ordinary refusal (the master is linked, only elsewhere) is as it was.
+  assert.ok(!notMasterMessage('dev-b', 'Studio').includes(MASTER_UNREACHABLE_HINT));
+});
+
+test('briefingRefusal: none on the master or with no master named; the plain sentence when the master is linked; the unreachable one, with the hint, when it is not', () => {
+  assert.equal(briefingRefusal({ master: null, self: 'dev-a', masterName: null, known: [] }), null);
+  assert.equal(briefingRefusal({ master: 'dev-a', self: 'dev-a', masterName: null, known: [] }), null);
+  assert.equal(briefingRefusal({ master: 'dev-b', self: 'dev-a', masterName: 'Studio', known: ['dev-b'] }), notMasterMessage('dev-b', 'Studio'));
+  const gone = briefingRefusal({ master: 'dev-gone', self: 'dev-a', masterName: null, known: ['dev-b'] });
+  assert.ok(gone?.endsWith(MASTER_UNREACHABLE_HINT));
 });

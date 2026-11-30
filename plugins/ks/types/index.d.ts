@@ -31,6 +31,8 @@ export type ThreadLink = { label: string; channel: string | null; url: string | 
 /** Everything state.yaml records about the unit, for the project pane. */
 export type ProjectInfo = {
   kind: 'ticket' | 'project'
+  /** The sources the project names in its profile (linear, slack, vercel…): which parts the pane shows. */
+  sources: string[]
   identifier: string | null
   name: string
   url: string

@@ -14,7 +14,8 @@ and its skills only make sense in the master.
 One master per ks-flow board, on the device chosen in ks-flow's Settings →
 **Devices**. Only that device's daemon writes the schedule requests, starts the
 master and hard-restarts it. A board on another device sends Brief me / Restart
-as a `masterRequests` doc in the store, which that daemon turns into a file in
+as a call to that device's door over the link (`master.request`; it waits up to
+15 minutes while that Mac is away), which its daemon turns into a file in
 `requests/`, so the mod sees no difference (ks-flow README, "Several devices").
 
 ## What's in it

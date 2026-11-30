@@ -31,6 +31,7 @@ import {
   raisePatch,
   readVersionStatus,
   SCHEMA_VERSION,
+  linkedVersion,
   standing,
   startupStatus,
   storeWriteBlock,
@@ -146,9 +147,7 @@ test('standing: behind on version, on the data format, or neither', () => {
   assert.equal(standing(null, release('1.5.0')).versionBehind, false);
 });
 
-test('behind on the data format → the read-only flag, and the gate drops every write (none queued)', async () => {
-  const dir = tmp();
-  assert.equal(storeWriteBlock(dir), null, 'no status file: writes allowed');
+test('behind on the data format of a linked device: an update, never the read-only flag', () => {
   const d = decideVersion({
     prev: status(),
     settings: { version: '1.5.0', schemaVersion: 2 },
@@ -158,8 +157,15 @@ test('behind on the data format → the read-only flag, and the gate drops every
     now: Date.parse(AT),
     alive: () => false,
   });
-  assert.equal(d.status.readOnly, true);
   assert.equal(d.status.schemaBehind, true);
+  assert.equal(d.status.readOnly, false, "another device's store is its own: this one keeps writing");
+  assert.equal(d.launchUpdate, true);
+});
+
+test('the read-only gate (a status file that says so) drops every write, none queued', async () => {
+  const dir = tmp();
+  assert.equal(storeWriteBlock(dir), null, 'no status file: writes allowed');
+  const d = { status: status({ storeVersion: '1.5.0', storeSchemaVersion: 2, schemaBehind: true, versionBehind: true, readOnly: true }) };
   writeVersionStatus(dir, d.status);
   assert.match(storeWriteBlock(dir) ?? '', /behind on the data format \(schema 1 < 2\)/);
 
@@ -205,12 +211,28 @@ test('the gate holds what was queued before (no flush while behind)', async () =
   assert.equal((await ob.flush()).applied, 1);
 });
 
-test('startupStatus: read-only carries over only while the code is the same', () => {
+test('startupStatus: the numbers carry over only while the code is the same; always writable', () => {
   const prev = status({ storeVersion: '1.5.0', storeSchemaVersion: 2, schemaBehind: true, readOnly: true, versionBehind: true });
   const base = { deviceId: 'dev-a', deviceName: 'Mac A', version: '1.4.2', schemaVersion: 1, dev: false, devReason: null, mode: 'marketplace' as const, update: null };
-  assert.equal(startupStatus(prev, base, AT).readOnly, true, 'same code: still behind');
-  assert.equal(startupStatus(prev, { ...base, version: '1.5.0', schemaVersion: 2 }, AT).readOnly, false, 'updated code starts writable');
+  const same = startupStatus(prev, base, AT);
+  assert.equal(same.schemaBehind, true, 'same code: still behind');
+  assert.equal(same.readOnly, false, 'but never read-only: no other device turns this one off');
+  assert.equal(startupStatus(prev, { ...base, version: '1.5.0', schemaVersion: 2 }, AT).schemaBehind, false, 'updated code starts afresh');
   assert.equal(startupStatus(null, base, AT).readOnly, false);
+});
+
+test('linkedVersion: the newest release and data format among linked devices; self, forgotten and dev builds left out', () => {
+  const devs = [
+    { deviceId: 'self', daemonVersion: '9.0.0', schemaVersion: 9 },
+    { deviceId: 'b', daemonVersion: '1.5.0', schemaVersion: 2 },
+    { deviceId: 'c', daemonVersion: '1.6.0-rc.1', schemaVersion: 2 },
+    { deviceId: 'd', daemonVersion: '3.0.0', schemaVersion: 5, devBuild: true },
+    { deviceId: 'e', daemonVersion: '4.0.0', schemaVersion: 6, forgotten: true },
+    { deviceId: 'f', daemonVersion: 'not semver', schemaVersion: 3 },
+  ];
+  assert.deepEqual(linkedVersion(devs, 'self'), { version: '1.6.0-rc.1', schemaVersion: 3, versionBy: 'c', versionAt: null });
+  assert.deepEqual(linkedVersion([], 'self'), { version: null, schemaVersion: 0, versionBy: null, versionAt: null });
+  assert.equal(SCHEMA_VERSION, 2, 'the links are data format 2');
 });
 
 test('write/read the status file', () => {
@@ -269,9 +291,14 @@ test('mayAutoUpdate: not while one runs, not within the hour', () => {
   assert.equal(mayAutoUpdate({ state: 'failed', startedAt: new Date(now - UPDATE_RETRY_MS).toISOString() }, now, () => false), true);
 });
 
-test('behindMessage: the data format says the board is read-only', () => {
+test('behindMessage: behind on the data format says the other Macs refuse its changes, not that its board is read-only', () => {
   const m = behindMessage(status({ storeVersion: '2.0.0', storeSchemaVersion: 2, versionBehind: true, schemaBehind: true }), true);
-  assert.equal(m, 'ks-flow on Mac A is behind (1.4.2 → 2.0.0); its board is read-only: updating');
+  assert.equal(m, 'ks-flow on Mac A is behind (1.4.2 → 2.0.0); the other Macs refuse its changes until it updates: updating');
+  assert.doesNotMatch(m ?? '', /read-only/);
+  const by_hand = behindMessage(status({ storeVersion: '2.0.0', storeSchemaVersion: 2, versionBehind: true, schemaBehind: true }), false);
+  assert.match(by_hand ?? '', /; the other Macs refuse its changes until it updates: run `ks-flow update`/);
+  // Behind on the version alone: nothing about refusals.
+  assert.doesNotMatch(behindMessage(status({ storeVersion: '1.5.0', versionBehind: true }), true) ?? '', /refuse/);
 });
 
 // ── the release check (ks-setup update --check) ─────────────────────────────
@@ -666,6 +693,22 @@ test('web versionNotices: every device behind, by name; this board red while rea
   assert.equal(ro.length, 1, 'this device is told once, from its own status');
   assert.equal(ro[0].tone, 'red');
   assert.match(ro[0].text, /^This board is read-only/);
+});
+
+test('web versionNotices: behind on the data format says the other devices refuse its changes, never "writes are paused"', async () => {
+  const { versionNotices } = await import('../../web/lib/versioning.ts');
+  const dev = (id: string, over: Record<string, unknown>) =>
+    ({ deviceId: id, defaultName: `Mac ${id}`, platform: 'darwin', daemonVersion: '1.5.0', lastSeenAt: AT, projectPath: '/p', commonDir: '/p/.git', worktreePaths: [], inboxUrl: null, inboxRunning: false, linearCheckedAt: null, schemaVersion: 2, ...over }) as never;
+  // Another device on an older data format.
+  const other = versionNotices({ devices: [dev('a', {}), dev('b', { schemaVersion: 1, name: 'Studio' })], self: 'a', local: null });
+  assert.equal(other.length, 1);
+  assert.equal(other[0].text, 'ks-flow on Studio is behind on the data format (schema 1 → 2); the other devices refuse its changes until it updates: it updates itself, or run ks-flow update there.');
+  // This device on an older data format, its status file not read-only (the daemon never sets that now).
+  const self = versionNotices({ devices: [dev('a', { daemonVersion: '1.4.2', schemaVersion: 1 })], self: 'a', local: status({ deviceId: 'a', storeVersion: '1.5.0', storeSchemaVersion: 2, versionBehind: true, schemaBehind: true, readOnly: false }) });
+  assert.equal(self.length, 1);
+  assert.equal(self[0].tone, 'amber');
+  assert.match(self[0].text, /is behind on the data format \(schema 1 < 2\): the other devices refuse its changes until it updates — /);
+  assert.doesNotMatch(self[0].text, /read-only|paused/);
 });
 
 test('web versionNotices: a new release found by the daemon, for this device', async () => {

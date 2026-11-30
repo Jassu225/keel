@@ -8,6 +8,8 @@ allowed-tools: Write, Read, Bash, AskUserQuestion
 
 You are helping the user create a comprehensive context document for a feature or problem they want to work on.
 
+> **Unit workflow:** when `state.yaml` has a top-level `unit:` block (work started with `ks-start`, not from a Linear ticket), read "Unit Workflow" in `/ks:project-manager` first. Its rules replace this command's Linear, Slack and `~/git/ks-docs` steps.
+
 ## Input
 The user has provided a project directory path: `{project-directory-path}`
 This will be used to create the file at: `{project-directory-path}/resources/user-context.md`

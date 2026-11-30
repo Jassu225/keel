@@ -1,7 +1,13 @@
 // lib/release-announce.ts — a pushed KS release reaches every device within
 // a minute or two, not at its hourly release check.
 //
-// meta/settings.releases = { <plugin>: <version> } holds the newest pushed
+// Since the links (docs/ks-flow-links-spec.md section 6, "Versions"): a daemon
+// running from a clone that is on `main`, clean and pushed puts the clone's
+// marketplace.json versions into its own device record (`releases`, its
+// `device` topic); every linked device reads them (`linkedReleases`) and runs
+// its release check at once when one is newer than its install.
+//
+// Before the links, meta/settings.releases = { <plugin>: <version> } held the newest pushed
 // version of each KS plugin (ks, ks-flow, ks-master, …). Raised only upward,
 // in a transaction, by a daemon running from a clone that is on `main`, clean,
 // and level with its upstream (pushed): it reads the clone's
@@ -59,6 +65,25 @@ export function newerAnnounced(
   for (const [plugin, v] of Object.entries(announced ?? {})) {
     const have = installed[plugin];
     if (have && compareVersions(v, have) > 0) out.push({ plugin, installed: have, announced: v });
+  }
+  return out;
+}
+
+/** The fields of a device `linkedReleases` reads (a DeviceDoc fits). */
+export interface AnnouncingDevice {
+  deviceId: string;
+  releases?: Releases | null;
+  forgotten?: boolean | null;
+}
+
+/** The newest version of each plugin the linked devices announce (this device and forgotten ones left out). */
+export function linkedReleases(devices: readonly AnnouncingDevice[], self: string): Releases {
+  let out: Releases = {};
+  for (const d of devices) {
+    if (d.deviceId === self || d.forgotten === true || !d.releases || typeof d.releases !== 'object') continue;
+    const clean: Releases = {};
+    for (const [p, v] of Object.entries(d.releases)) if (typeof v === 'string' && v) clean[p] = v;
+    out = announcePatch(out, clean) ?? out;
   }
   return out;
 }

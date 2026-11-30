@@ -258,6 +258,6 @@ export KS_DEMO_PASSWORD="your-password"
 - Step files always go in `workflow/jaswanth/automated-demo-video-generation/steps/`
 - Output videos always go in `workflow/jaswanth/automated-demo-video-generation/videos/`
 - Clueso/Trupeer polish is informational only — never attempt to automate it
-- When sharing to Slack, always use the channel specified in the Slack template — never offer alternatives
+- When sharing to Slack, always use the channel the project's own Slack template names (its rules say where its templates are) — never offer alternatives
 - If `webreel` is not installed, prompt the user to run `pnpm add webreel` before proceeding
 - No worktree guard needed — this skill works anywhere in the repo

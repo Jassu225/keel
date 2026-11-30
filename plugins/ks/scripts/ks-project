@@ -1,0 +1,11 @@
+#!/bin/bash
+# ks-project wrapper: the projects the KS plugins work in on this Mac
+# Usage: ks-project add|remove|list|show|id|root|is   (ks-project --help)
+#
+# Stays in the caller's directory: the project is worked out from it.
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# node + tsx's loader rather than the tsx CLI: the CLI opens an IPC pipe, which
+# a sandboxed shell (Claude Code's Bash tool) refuses.
+exec node --import "$SCRIPT_DIR/node_modules/tsx/dist/loader.mjs" "$SCRIPT_DIR/ks-project.ts" "$@"

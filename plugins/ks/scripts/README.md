@@ -17,17 +17,67 @@ ks-config list
 
 - **`ks-setup doctor [--json]`** — read-only check of tools, plugin folders,
   shims and PATH, config and secrets, sandbox excludes, ks-flow store and
-  daemon, and `ks-flow:device` (info): this device's ks-flow id and name
-  (`ks-flow device-id --json`) and, with Firestore, whether the store is set up
-  for [several devices](../../ks-flow/README.md#several-devices) (`meta/settings`,
-  through the daemon's store-check); when it isn't, the fix is the one-time
-  backfill command with this data dir filled in; and `ks-flow:version`: this
-  device's ks-flow against the store's ([Versioning](../../ks-flow/README.md#versioning),
-  from the daemon's `version-status.json`), an error while it is behind on the
-  data format (its board is read-only), a warning when behind on the release
-  or after a failed update, the fix `ks-flow update`; `ks-flow:release`: the
-  daemon's last release check (a warning when a new KS release is out, the fix
-  `ks-setup update`); and `plugins:copies`: a warning when the KS commands here
+  daemon. The ks-flow checks, each read from ks-flow's data folder or the
+  daemon's store-check, never a token:
+  - `ks-flow:store`: the store this Mac runs on (the daemon's own word in
+    `device.json`, which is for display only, else what `.env` names) against
+    the store chosen for all Macs (`board-settings.json`), the last move
+    (`store-switch.json`), `store-move.lock` and `store-copy.json`. Info when
+    this Mac is on the choice (or none is chosen). A warning while it is not, the
+    fix `ks-flow store-switch --go` (in a terminal on this Mac); a warning when a
+    move stopped half way (the journal says `moving`, no lock), the fix
+    `ks-flow store-switch --back`. An **error** when a move's lock is there (a
+    move runs, or stopped half way: ks-flow writes nothing until it ends; the
+    fix `ks-flow store-switch --back` in a terminal), when the daemon started on
+    a store this Mac left (it writes nothing there; the fix the store lines back
+    in `.env` and `ks-flow restart`, or `ks-flow store-switch --go
+    --carry-this-store`), when the daemon found that this Mac ran 0.9 after its
+    copy (`store-copy.json` carries `recopy`; the fix `ks-flow stop`, then
+    `ks-flow port-store recopy`), and when a provider line in `.env`
+    (`DB_PROVIDER` or its plugin-option form) names no store ks-flow knows (the
+    sentence names the line; the fix is to correct it and `ks-flow restart`). The
+    doctor reads `.env` by the same rule as the daemon (`lib/ks-config.sh`: the
+    first line of a key counts, `export` lines are ignored, an empty provider
+    line is no line).
+    `ks-flow:firestore-key` (error), only for a Mac whose `.env` names
+    Firestore: the key file named in the `.env` is not readable. Its fix is `ks-setup
+    store firestore …` before a store is chosen for all Macs, and, after it, the
+    key file back or the right path in `FIRESTORE_CREDENTIALS` (Settings → Edit
+    .env), since there `ks-setup store` changes nothing.
+  - `ks-flow:device` (info): this device's ks-flow id and name
+    (`ks-flow device-id --json`) and, with Firestore, whether this Mac's part of
+    the store is copied (`meta/port`, through the daemon's store-check); when it
+    is not, the fix is `ks-flow start` (the daemon copies it and writes nothing
+    else until then). `ks-flow:device-id` warns when the stored id is not this
+    Mac's own.
+  - `ks-flow:version`: this device's ks-flow against the newest of the linked
+    Macs' ([Versioning](../../ks-flow/README.md#versioning), from the daemon's
+    `version-status.json`), an error while it is behind on the data format (the
+    linked Macs refuse its changes), a warning when behind on the release or
+    after a failed update, the fix `ks-flow update`; `ks-flow:release`: the
+    daemon's last release check (a warning when a new KS release is out, the fix
+    `ks-setup update`).
+  - `ks-flow:errors`: the open problems in `errors.json` (the board's Errors
+    page lists them).
+  - `ks-flow:door` and `ks-flow:links`: this Mac's door and its links, read from
+    `door.json`, `links.json` (ids and names only), `peers/<id>/state.json`,
+    `peers/<id>/device.json` and `version-status.json`. With no link both are a
+    quiet ok ("none"); with links, a door that is not open (`door.json` older
+    than 15 minutes, or its port taken), has no address or is not published is
+    a warning with the reason, and the links check lists one line per link
+    (online, away since, unlinked there: run `ks-flow unlink` here too, needs
+    update).
+  - `ks-flow:master`: a warning only when the master device
+    (`board-settings.json`) is neither this Mac nor linked with it, read from
+    `board-settings.json`, `device.json`, `links.json` and `peers/`; the fix is
+    "Choose this Mac as the master in Settings → Devices, or link the two Macs".
+    Quiet otherwise.
+
+  The `tailscale`, `plannotator:tailnet`
+  and `plannotator:linked` checks, and the Remote Control and shared-memory
+  suggestions, appear once 2+ Macs are on the board (`deviceCount` in ks-flow's
+  `device.json`, which the daemon counts from this Mac and its links, whatever
+  the store); and `plugins:copies`: a warning when the KS commands here
   run another version than Claude loads in the checkout, the fix `ks-setup
   update`. **`ks-setup apply [--dev] [--yes]`** — config folder, registry (clone roots only),
   `~/.local/bin` shims, a PATH line in the shell's startup file (zsh
@@ -50,7 +100,7 @@ ks-config list
   KarmaSuite checkout's `.claude/settings.local.json` (that checkout only) and
   copies it to its worktrees; asks first, `--yes` from Claude's `!`.
   **`ks-setup remote-control [--yes|--remove]`** — optional; suggested (a doctor
-  `warn`) once 2+ devices share the ks-flow board: sets `ks.KS_REMOTE_CONTROL=1`
+  `warn`) once 2+ Macs are linked on the ks-flow board: sets `ks.KS_REMOTE_CONTROL=1`
   (`--remove` unsets it), so `claude-ks` starts Claude with `--rc` and agents on
   different Macs can message each other. Claude honours
   `remoteControlAtStartup: true` only in user settings, never a project's. The
@@ -60,8 +110,10 @@ ks-config list
   **`ks-setup version [--json]`** — each KS plugin's version three ways: the copy
   the commands run (resolved live, as the shims do), the one Claude loads in the
   checkout, and the marketplace's newest (as of its last update), plus
-  ks-flow's daemon and the store, with the fix for whatever is behind (usually
-  `ks-setup update`).
+  ks-flow's daemon and the store (its kind; on Firestore also the project and
+  this Mac's part, for example `firestore (project ks-flow, part
+  ksFlowDevices/<id>)`; never a key), with the fix for whatever is behind
+  (usually `ks-setup update`).
   **`ks-setup update [--check] [--no-restart] [--json] [--auto]`** — brings every
   KS plugin on this machine (ks-suite, ks, ks-flow, ks-master, ks-browser) to the
   newest release. Installed: `claude plugin marketplace update karmasuite`, then
@@ -81,7 +133,13 @@ ks-config list
   checks (node, git, jq, tmux, terminal-notifier, zstd, ffmpeg, gh) with
   Homebrew, after a yes; only those. Fixes without a leading `!` are ones
   Claude runs itself (asking first).
-  **`ks-setup store …`** — ks-flow's store.
+  **`ks-setup store pocketbase | firestore --project <id> --credentials <key.json>`**
+  — sets this Mac's ks-flow store in its data folder's `.env` (the plain line, and the `CLAUDE_PLUGIN_OPTION_…` line too when the file has one, which wins). Once the linked
+  Macs share a store choice (`store` in ks-flow's `board-settings.json`) it
+  changes nothing, exits 1 and prints: "One store is chosen for every linked
+  Mac, so this command changes nothing. Change it on the board, Settings →
+  Store, then run ks-flow store-switch --go on each Mac." (`ks-flow store-switch
+  --back` undoes the last move.)
 - **`ks-config list|get|set|secret|unset|import-legacy`** — the config, per
   tool namespace (`lib/ks-config-keys.txt`). Secrets: Keychain service
   `ks.<namespace>`; plain values: `~/.config/ks/<namespace>.env`. Lookup:
@@ -111,7 +169,7 @@ ks-config list
   (ks-master, ks-browser) is never installed: it loads for that session with
   `--plugin-dir` from the karmasuite marketplace's copy of the repo
   (`ksr_marketplace_root`). It names the session (`--name`) after the workflow
-  unit, prefixed with this Mac's ks-flow device label once 2+ Macs share the
+  unit, prefixed with this Mac's ks-flow device label once 2+ Macs are linked on the
   board (`B:KAR-123`, or `B:<folder>` with no unit; `lib/peer-name.sh` reads
   `<ks-flow dataDir>/device.json`), unless the caller passes `--name` (taken as
   is), `--resume` or `--continue`; and adds `--rc` when `ks.KS_REMOTE_CONTROL`
@@ -293,32 +351,15 @@ This will:
 
 ### Quality checks
 
-`quality-format.sh` (Prettier) and `quality-lint.sh` (ESLint) run automatically on Stop and SubagentStop via `hooks/hooks.json`. `quality-typecheck.sh` (tsc) is no longer a hook (too heavy on every stop): agents run it once per phase during verification. All three can be run by hand:
-
-```bash
-plugins/ks/scripts/quality-format.sh
-plugins/ks/scripts/quality-lint.sh
-plugins/ks/scripts/quality-typecheck.sh
-```
-
-All three source `quality-files.sh`, which collects the changed `.ts`/`.tsx` files (staged + unstaged + untracked + everything on the branch vs. its base).
-
-**Project gate** — they run only in the project set as `KS_PROJECT_ROOT_PATH` in `plugins/ks/.config` (written by `./init`): that checkout and every worktree of it (same git common dir). In any other repo, this plugin repo included, they exit 0 without checking anything. With no `.config` they run in every repo. `suggest-code-simplifier.sh` sources the same file, so it follows the same gate.
-
-**`.quality-ignore`** — optional file in the target repo root that excludes paths from that set. One pattern per line, matched as a fixed substring against the repo-relative path; `#` comments and blank lines ignored:
-
-```
-# broken on main since KAR-9999, tracked separately
-apps/www/src/legacy/report-builder.tsx
-```
-
-Use it only for files that are *already* failing on the main branch — otherwise a one-line comment edit pulls them into the changed set and fails the hook for whoever touched them. It suppresses real errors rather than fixing them, so keep the list short and justify every entry.
+This plugin runs none. Format, lint and type checking are a project's own:
+a hook or a command of its own plugin. KarmaSuite's are in `ks-karmasuite`
+(`plugins/ks-karmasuite/README.md`, "Format, lint and type check").
 
 ### Statusline, workflow lookup and session name
 
 - **`statusline`**: the settings `statusLine` command (shim `~/.local/bin/statusline`; `ks-setup statusline` sets it in the KarmaSuite checkout). It prints session name (`@<name>`), context, branch, the checkout's Linear ticket as an OSC 8 link, and the rate-limit windows. Under `claude-ks` (`KS_MOD_STATUSLINE=1`, exported by `claude-ks`) it stops after session, context and branch: the ks plugin draws the ticket and phase pills and the rate limits under the prompt (`hooks/register.tsx`; see the plugin README, "Statusline").
 - **`workflow-unit`**: prints the ks workflow unit that owns the current checkout, tab-separated: `<state.yaml path>  <ticket|project>  <identifier or ->  <linear url>  <name>`. It matches the `state.yaml` under `workflow/` whose `worktree_dir` is the git root, else (older states) the ticket id in the branch name. Exits 1 outside a workflow checkout. The statusline and `session-title.sh` use it; the plugin's hooks do the same lookup in-process.
-- **`session-title.sh`**: a `SessionStart` hook (startup, resume, clear) that sets `sessionTitle` to the ticket id (`KAR-123`), or a project's workflow folder name. It stays short and space-free because it is also the peer name `ListAgents` prints and `SendMessage` takes. That peer name is fixed at startup, before hooks run, so the hook alone only renames the transcript; `claude-ks` passes `--name "$(session-title.sh --print)"` at launch (with the device label in front once 2+ Macs share the ks-flow board: `B:KAR-123`; skipped when you pass `--name`, `--resume` or `--continue`) so a new session answers to that name from the start.
+- **`session-title.sh`**: a `SessionStart` hook (startup, resume, clear) that sets `sessionTitle` to the ticket id (`KAR-123`), or a project's workflow folder name. It stays short and space-free because it is also the peer name `ListAgents` prints and `SendMessage` takes. That peer name is fixed at startup, before hooks run, so the hook alone only renames the transcript; `claude-ks` passes `--name "$(session-title.sh --print)"` at launch (with the device label in front once 2+ Macs are linked on the ks-flow board: `B:KAR-123`; skipped when you pass `--name`, `--resume` or `--continue`) so a new session answers to that name from the start.
 
 ### Browser testing (`claude-ks-test`)
 
@@ -328,7 +369,7 @@ Use it only for files that are *already* failing on the main branch — otherwis
 
 An agent can start a session elsewhere, or swap itself for a fresh one; Remote Control can be switched on only at launch (`claude --remote-control`) or by you typing `/remote-control`, so a restart is also how an agent gets you a Remote Control session. Agents use the restart when you ask for a new session and at `/ks:project-manager` phase boundaries (`rules/ks-rules.md`, "New sessions and Remote Control").
 
-- **`claude-ks --dir <dir> [--pane <tmux-pane>] [--rc] [claude args…]`** starts a `claude-ks` session in `<dir>`, named as there (the checkout's unit, `KAR-123`, else the folder name, with the device label in front once 2+ Macs share the ks-flow board: `B:KAR-123`) unless `--name` is given. A first message is claude's own positional prompt.
+- **`claude-ks --dir <dir> [--pane <tmux-pane>] [--rc] [claude args…]`** starts a `claude-ks` session in `<dir>`, named as there (the checkout's unit, `KAR-123`, else the folder name, with the device label in front once 2+ Macs are linked on the ks-flow board: `B:KAR-123`) unless `--name` is given. A first message is claude's own positional prompt.
   - It runs in the `--pane` tmux pane, replacing what runs there (`respawn-pane -k`), if that pane still exists.
   - Otherwise it opens a new tmux window when tmux is running, or runs in this terminal.
   - In tmux, the pane drops to a login shell when Claude exits.
@@ -358,7 +399,7 @@ The master is the long-lived session behind ks-flow's Briefing (`plugins/ks-mast
   - Like the ticket restart, the kill and relaunch run in the tmux server (`--apply-master`): SIGTERM after 2 s (SIGKILL after 10 s), then `claude-ks-master --pane <pane>`. A master whose process is already gone is started straight away.
   - Log: `~/Library/Logs/claude-ks-restart.log`.
 
-With several ks-flow devices, the master runs on the one chosen in ks-flow's Settings → Devices: only that device's daemon starts and hard-restarts it, and a board on another device sends Brief me / Restart through the store (ks-flow README, "Several devices").
+With several ks-flow devices, the master runs on the one chosen in ks-flow's Settings → Devices: only that device's daemon starts and hard-restarts it, and a board on another device sends Brief me / Restart as a `master.request` call to the master device's door over the link, which waits up to 15 minutes while that Mac is away (ks-flow README, "One master").
 
 The ticket form (`claude-ks-restart [<ticket>] [--dry-run]`) is unchanged. `claude-ks-master` needs the same sandbox exclusion as the others (`"claude-ks-master *"`); the ks-flow daemon runs it unsandboxed.
 
@@ -414,6 +455,191 @@ time_spent:
 Both are in the ticket and project schemas. They count only what the events close (no running turn), and a ticket restart (`ks-start-ticket`) keeps them.
 
 The log keeps events, not totals, so a different cut-off recounts the past. ks-flow's backup sweep uploads each unit's log beside its transcripts (`time-log.jsonl.zst`).
+
+### Projects (`ks-project`)
+
+Which folders on this Mac the KS plugins work in, and which project each one
+is. A folder becomes a project only when a person runs `ks-project add` in it,
+once per Mac; nothing registers by itself. Design: `docs/multi-project-design.md`
+(sections 1 and 1a).
+
+```bash
+ks-project add [--name <name>] [--id <id>] [--no-board] [--no-backup] [--yes]
+ks-project remove [<id>] [--yes]   # this Mac only; stored cards and backups stay
+ks-project list [--json]
+ks-project show [--json]           # the project this folder is in
+ks-project id | root               # one value, for scripts; exit 1 outside a project
+ks-project profile [--json]        # the project's profile, if it has one
+ks-project profile --set <folder> | --unset [--yes]
+ks-project is                      # exit 0 inside a project, 1 outside, no output
+```
+
+- **The list** is `~/.config/ks/projects.json` (`KS_CONFIG_DIR` overrides the folder).
+- **The id** is generated once (`<name>-<6 random characters>`) and never derived
+  from a path or a remote, so a moved folder or a renamed repository keeps it.
+- **Remotes** (every remote of the checkout, as `host/owner/repo`) only recognise
+  a project: a second clone with a shared remote joins it, and another Mac joins
+  with the same remote or with `--id`.
+- **Worktrees** belong to the main checkout they were made from; `add` in a
+  worktree registers the main checkout.
+- **`add` and `remove` ask first** and refuse without `--yes` when there is no
+  terminal to ask on, so an agent cannot add a project on its own.
+- **The `KS_PROJECT_ROOT_PATH` checkout is added once, by itself** (the hidden
+  `ks-project import-legacy <folder>`, run by the session start, `ks-setup
+  apply` / `update` and the first hook): the one folder that becomes a project
+  without `add`, because it was named by hand before the list existed. The list
+  is marked (`legacyImported`), so removing it later is not undone.
+
+**Who reads the list.** Hooks and shell scripts use `lib/project.sh` (jq and one
+git call, about 15 ms; `ks-project is` costs a node start):
+
+| Function | Answers |
+|---|---|
+| `ksp_project_root [dir]` | the main checkout of the project `dir` is in, when it is on the list; exit 1 otherwise |
+| `ksp_any_project` | whether the list holds any project |
+| `ksp_profile_file [dir]`, `ksp_profile_dir [dir]` | the project's `profile.json` and its folder; exit 1 without a profile (about 25 ms) |
+| `ksp_profile_get <jq filter> [dir]` | one value of the profile; exit 1 when it does not say |
+| `ksp_flow_tracks [dir]`, `ksp_switch board\|backup [dir]` | whether ks-flow tracks this project (only the `KS_PROJECT_ROOT_PATH` checkout, until the board reads the list), and the project's own switch. Ask both before handing ks-flow a folder: outside its project it falls back to "the only project I know" |
+
+| Any project on the list | Only what the project's profile says |
+|---|---|
+| `time-log.sh`, `session-title.sh` | |
+| `remove_worktree` (from the project's main checkout) | `create-worktree`: folder, copies, setup (`worktree`); without a profile, a plain worktree |
+| `lib/peer-name.sh` (the device label's data folder) | `worktree-create.sh`: the KS worktree for a ticket-like name (`worktree.ticket_names`) |
+| `ensure-setup.sh` and `ks-claude`: the KS rules (`rules/ks-rules.md`) | the status line and the project pane: only the parts the project's `sources` call for |
+| `ensure-setup.sh`: the "run setup" line when the list is empty | `ensure-setup.sh`: the project's own rules (`rules`) |
+| the status line and the project pane (`project-context`): nothing outside a listed project | |
+
+ks-flow, the master launchers, the plugin finder and the machine-level parts of
+`ks-setup` still read `KS_PROJECT_ROOT_PATH`.
+
+### Profiles (`profile.json`)
+
+What is one project's own lives in a **profile**, not in this plugin: one
+`profile.json` in a profile plugin (`plugins/ks-karmasuite` is KarmaSuite's).
+Every field is optional; a script whose part is missing does nothing.
+
+```json
+{
+  "name": "Example",
+  "project": { "remotes": ["github.com/acme/example"] },
+  "worktree": {
+    "dir": "../example-worktree",
+    "ticket_names": true,
+    "before": ["a command run in the main checkout before a worktree is made"],
+    "copy": [".env", "notes"],
+    "setup": ["npm ci", "npm run build"]
+  },
+  "rules": ["rules/example.md"],
+  "sources": [{ "name": "linear", "use": "how the agent uses it", "can": ["start", "context", "status", "updates"] }],
+  "knowledge": { "path": "~/docs/example-knowledge" }
+}
+```
+
+- **Which project a profile is for.** A project on the list uses the first
+  profile that names one of its remotes (`project.remotes`, as `ks-project show`
+  prints them). Looked at, in order: the folders in `KS_PROFILE_PATH`
+  (colon-separated), the plugins beside this one, the karmasuite marketplace's
+  copy of the repo.
+- **By hand**, for a project with no remote or a profile kept elsewhere:
+  `ks-project profile --set <folder>` (the folder holds `profile.json`;
+  `--unset` takes it away). It asks first, and it wins over the remotes.
+- **Never from the project itself.** A profile's commands are run by hooks,
+  outside the sandbox, so a `profile.json` inside the project's checkout or
+  worktrees is never read, and `--set` refuses such a folder. Otherwise any
+  cloned repository could run commands at the end of a turn.
+- **Commands** (`worktree.before`, `worktree.setup`) run through `bash -c` with
+  `KS_PROFILE_DIR` set to the profile's folder (so a profile can call its own
+  scripts) and `KS_MAIN_DIR` set to the main checkout.
+- **`rules`** are files inside the profile's folder, added to the session's
+  context at session start, after the KS rules.
+- **A file that does not parse** is not "no profile": `--set` refuses it, and
+  `ks-project profile` and the doctor's `profile` line name the file.
+- **See it:** `ks-project profile [--json]` in the project. `ks-setup doctor`
+  has `profile` and `profile:plugin` lines.
+- **`sources`** say where a project's work and context come from, beside its
+  backlog file and the user's words: `{ name, use, can }`, where `use` is text
+  for the agent (which command or MCP server, and how) and `can` lists what
+  the source offers (`start`, `context`, `status`, `updates`). With
+  `recognises` and `start`, `ks-start` hands a matching item to that command.
+  `{ "backlog": "<path>" }` names another backlog file. **`knowledge.path`** is
+  the project's knowledge base. The workflow commands read both
+  (`/ks:project-manager`, "Unit Workflow").
+- **Sources are enforced** (`lib/source-guard.ts`): in a project on the list,
+  `slack`, `linear`, `grain` and `ks-start-ticket` refuse to run unless the
+  profile names that source, and print the project's sources. A project without
+  a profile names none. Outside the list they run as before, so they stay
+  general tools. `--outside-profile` lets one command through for a deliberate
+  one-off; it is a guard against accidents, not against intent.
+- **What a profile is not.** It is only what this plugin itself has to read.
+  A project's own hooks (format and lint at the end of a turn, a guard on a
+  database), its own commands (a type check, a deploy), its message templates
+  and its skills are ordinary parts of its profile plugin, loaded by Claude, and this plugin knows nothing
+  about them. `ks-karmasuite` has all four.
+- **Skills, hooks and commands** of a profile plugin are Claude's to load, so
+  the plugin must be enabled in the project for those. When it is not, the
+  session start says so in one line and `ks-setup doctor` warns
+  (`profile:plugin`). The profile's own parts above need no install.
+
+TypeScript reader: `lib/profile.ts` (`profileFor`, `findProfile`).
+
+Logic in `lib/project.ts` and `lib/profile.ts`, tested in `lib/project.spec.ts`;
+`lib/project-sh.spec.ts` runs the shell lookups and the TypeScript ones over the same
+folders, tests each script above, and checks that KarmaSuite's profile runs the
+commands the scripts ran when they were written into them.
+
+### Start a unit of work (`ks-start`)
+
+```bash
+ks-start "<what to do, in your own words>"
+ks-start --backlog "<entry title | #n>"     # an entry of the project's backlog file
+ks-start <item>                             # an item of a source the profile describes (a ticket id)
+ks-start --list-backlog
+#   --name <title>   --id <unit id>   --no-launch (print KS_WORKTREE= and KS_PROMPT= instead of starting Claude)
+```
+
+Starts a **unit of work** in the project the current folder is in (it must be on
+the list: `ks-project add`). Five steps, none of which names a product: find the
+project, name the unit, write its `state.yaml`, make its worktree
+(`create-worktree`), start the session with the project-manager prompt. It asks
+nothing on the terminal, so another session can call it.
+
+- **Where the unit comes from** (`unit.source.kind` in its state):
+  - `prompt`: the words themselves. The first sentence is the title, the whole
+    text the description.
+  - `backlog`: an entry of the backlog file (`docs/backlog.md`): a top-level
+    list item whose bold lead sentence is its title. Chosen with `--backlog`,
+    or when the words are exactly an entry's title. The entry is removed when
+    the work ships.
+  - **a source the profile describes** (`sources` in `profile.json`): when one
+    has `recognises` (a regular expression) that matches the argument and a
+    `start` command, that command gets the argument and takes over. KarmaSuite's
+    profile sends `KAR-123` and Linear URLs to `ks-start-ticket` this way; in a
+    project without such a source the same text is plain words.
+- **The unit's id** is the title's slug (`add-a-dark-mode-toggle`, `-2` when
+  taken): its workflow folder, worktree and branch name, and its session name.
+- **Its state** is `workflow/<user>/units/<id>/state.yaml` with a top-level
+  `unit:` block where a ticket's has `ticket:` (`unit-state.schema.json`).
+  `identifier`, `name` and `url` carry the same names, so the status line, the
+  pane, the session title and the time log read it as they read a ticket. A
+  ticket's file is not changed. `<user>` is the workflow folder already there,
+  else a slug of `git config user.name`.
+- **Starting it again is not a reset:** the same words, or `--id`, find the unit
+  and its worktree; phases, PRs and time stay. While the worktree is on disk
+  its `state.yaml` is the live one and is carried into the main checkout as
+  the file it is. When the worktree was removed and the branch kept
+  (`remove_worktree` without `-D`), `create-worktree` makes the worktree on
+  that branch again, with its commits.
+- **`workflow/` and `.claude/settings.local.json`** are ignored locally
+  (`.git/info/exclude`) when the repository does not ignore them, so a
+  worktree stays clean and `remove_worktree` works. The repository's own files
+  are not touched.
+- **In the session** `/ks:project-manager` runs the ticket phases (1, 2, 9, 10)
+  with its "Unit Workflow" rules: context from the request and the project's
+  sources, no Linear or Slack step unless a source offers it, the knowledge base
+  only when the profile names one.
+
+Logic in `lib/unit.ts`, tested in `lib/unit.spec.ts` and `lib/project-sh.spec.ts`.
 
 ## Output Format
 

@@ -100,3 +100,16 @@ export function resolveError(dataDir: string, key: string, now = new Date()): Er
 export function openErrors(dataDir: string): ErrorEntry[] {
   return readErrors(dataDir).entries.filter((e) => !e.resolvedAt);
 }
+
+/**
+ * Open problem keys that belong to a job or a listener this run does not have
+ * (a job or listener an earlier version had: `job:masterRequests`,
+ * `listener:settings`, …). Nothing would ever resolve them, so the daemon
+ * resolves them at start. Derived from what is registered, not from a list of
+ * dead names: keys of other kinds (`store:copy`, `door:open`) are left alone.
+ */
+export function deadProblemKeys(open: Iterable<string>, live: { jobs: Iterable<string>; listeners: Iterable<string> }): string[] {
+  const jobs = new Set(live.jobs);
+  const listeners = new Set(live.listeners);
+  return [...open].filter((k) => (k.startsWith('job:') && !jobs.has(k.slice(4))) || (k.startsWith('listener:') && !listeners.has(k.slice(9))));
+}

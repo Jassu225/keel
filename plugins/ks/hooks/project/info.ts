@@ -7,6 +7,8 @@ type Doc = Record<string, unknown>
 export type InfoContext = {
   /** state.yaml's directory. */
   workflowDir: string
+  /** The sources the project names in its profile; none when it has no profile. */
+  sources?: string[]
 }
 
 const RELATED_TICKETS: Record<string, string> = {
@@ -84,14 +86,18 @@ function issueUrl(unitUrl: string, identifier: string): string {
 export function projectInfo(doc: unknown, ctx: InfoContext): ProjectInfo | null {
   const root = obj(doc)
   if (!root) return null
-  const kind = obj(root.ticket) ? 'ticket' : obj(root.project) ? 'project' : null
-  if (!kind) return null
-  const unit = obj(root[kind]) ?? {}
+  // `unit:` (ks-start: a unit from a backlog entry or plain words) is shown as a
+  // ticket: the same phases and fields, with no Linear link or status.
+  const block = obj(root.ticket) ? 'ticket' : obj(root.project) ? 'project' : obj(root.unit) ? 'unit' : null
+  if (!block) return null
+  const kind = block === 'project' ? 'project' : 'ticket'
+  const unit = obj(root[block]) ?? {}
   const url = str(unit.url) ?? ''
   const owner = kind === 'ticket' ? named(unit.assignee) : named(unit.lead)
 
   return {
     kind,
+    sources: ctx.sources ?? [],
     identifier: str(unit.identifier),
     name: str(unit.name) ?? '',
     url,

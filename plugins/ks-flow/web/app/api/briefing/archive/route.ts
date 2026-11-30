@@ -3,10 +3,15 @@
 // has none, and nothing archives on its own.
 //
 // Body: { uids: string[] (or uid), resolution: 'done'|'not-mine'|'wont-do', note? }
-// → { ok, archived: string[], skipped: string[] } (skipped: missing or already archived)
+// → { ok, archived: string[], skipped: string[], queued? } (skipped: missing or already archived)
+// Briefing items live on the master device (lib/serverdb.ts): on another device
+// each read and write is a call to it; while it is away the items come from its
+// last copy and the writes wait (`queued: true`), shown here at once.
 import { NextResponse } from 'next/server';
-import { RESOLUTIONS, applyArchive } from '@/lib/briefingActions';
-import { getBriefingItems, putBriefingItem } from '@/lib/serverdb';
+import { ARCHIVE_FIELDS, RESOLUTIONS, applyArchive, itemPatch } from '@/lib/briefingActions';
+import { writeFailure } from '@/lib/peerCalls';
+import { dropAnswer, getBriefingItems, hiddenAnswer, putBriefingItem } from '@/lib/serverdb';
+import { stamp } from '@/lib/personRows';
 import type { Resolution } from '@/lib/types';
 import { readOnlyResponse } from '@/lib/readonly';
 
@@ -14,7 +19,7 @@ export const dynamic = 'force-dynamic';
 
 export async function POST(req: Request): Promise<NextResponse> {
   // Read-only while this device is behind the store's data format (lib/readonly.ts).
-  const readOnly = readOnlyResponse();
+  const readOnly = await readOnlyResponse();
   if (readOnly) return readOnly;
   let body: { uid?: string; uids?: string[]; resolution?: string; note?: string };
   try {
@@ -34,21 +39,38 @@ export async function POST(req: Request): Promise<NextResponse> {
 
   try {
     const items = await getBriefingItems(uids);
-    const now = new Date();
+    const now = new Date(stamp());
     const archived: string[] = [];
+    let queued = false;
     for (const item of items) {
       if (item.status !== 'open') continue;
-      // Re-read each item right before its write, so a master `add`/`evidence`
-      // that landed since the read above (or during the earlier writes) is
-      // kept. Residual race: PocketBase REST has no transaction, so a CLI write
-      // in the gap between this read and the put is still overwritten.
+      // Re-read each item right before its write; only the archive's fields are
+      // sent, each with its time, so a run's text or evidence keeps its own.
       const [fresh] = await getBriefingItems([item.uid]);
       if (!fresh || fresh.status !== 'open') continue;
-      await putBriefingItem(applyArchive(fresh, resolution, note, now));
+      const r = await putBriefingItem(fresh.uid, itemPatch(fresh, applyArchive(fresh, resolution, note, now), ARCHIVE_FIELDS));
+      // The master dropped it (section 35, E): one item alone answers with the reason; of several, it is skipped.
+      if (r.dropped) {
+        if (uids.length === 1) {
+          const a = dropAnswer(r.dropped, 'item');
+          return NextResponse.json(a.body, { status: a.status });
+        }
+        continue;
+      }
+      // Stored, but the item is not visible after it (deleted on the master meanwhile): not found, or skipped of several.
+      if (r.hidden) {
+        if (uids.length === 1) {
+          const a = hiddenAnswer('item');
+          return NextResponse.json(a.body, { status: a.status });
+        }
+        continue;
+      }
+      if (r.queued) queued = true;
       archived.push(item.uid);
     }
-    return NextResponse.json({ ok: true, archived, skipped: uids.filter((u) => !archived.includes(u)) });
+    return NextResponse.json({ ok: true, archived, skipped: uids.filter((u) => !archived.includes(u)), ...(queued ? { queued } : {}) });
   } catch (e) {
-    return NextResponse.json({ error: (e as Error)?.message ?? 'write failed' }, { status: 500 });
+    const f = writeFailure(e, 'write failed');
+    return NextResponse.json({ error: f.error }, { status: f.status });
   }
 }

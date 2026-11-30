@@ -25,9 +25,12 @@ import { homedir } from 'os';
 import { basename, join } from 'path';
 
 import { loadEnv, restoreCallerCwd } from './lib/env.js';
+import { guardSource } from './lib/source-guard.js';
 
 loadEnv();
 restoreCallerCwd();
+// In a project on this Mac's list that does not name grain as a source, stop here (lib/source-guard.ts).
+guardSource('grain');
 
 // ============================================================================
 // Constants

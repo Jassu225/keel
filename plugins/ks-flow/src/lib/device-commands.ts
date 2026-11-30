@@ -2,10 +2,21 @@
 //
 // Something (the master, an agent, `ks-flow device-run`) posts a
 // `deviceCommands/{uid}` doc naming a device (`to`), a command from the fixed
-// list below and its arguments. That device's daemon follows its own commands
-// with one listener (lib/live-sources.ts), checks each one, takes it
+// list below and its arguments. That device's daemon checks each one, takes it
 // (queued → running, atomically, so it runs once), runs it and writes the
 // outcome back onto the doc: status, a one-line message, the end of the output.
+//
+// A command runs only when it was HANDED OVER, never because a row sits in the
+// store: its uid must have been announced to this daemon, through its door
+// (`command.post`) or by a local `Commands` event in events.jsonl that names the
+// uid (`ks-flow device-run` on this Mac). A queued row nobody announced (found at
+// start or at the hourly clean-up) is marked `refused`. Anyone who can write the
+// store (a PocketBase on 127.0.0.1 has public rules) could otherwise start a
+// session on this Mac.
+// An announcement names the command, not only the uid: it carries the digest of
+// the command and its arguments as they were handed over (`commandDigest`). A row
+// that was edited in the store after that (it stays editable by any local process
+// until it runs) no longer matches and is refused.
 // The board's Commands page lists them; the device that ran a command deletes
 // it 30 days later.
 //
@@ -16,14 +27,29 @@
 // Claude session its first message, so a new session starts with the fixed
 // project-manager prompt ks-start-ticket prints, or with none. Any other
 // argument refuses the command.
+import { createHash } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import type { DeviceCommandDoc, DeviceCommandName, DeviceCommandStatus, DeviceStore } from './db/types.js';
 
 /** A queued command older than this is not run (its asker has moved on). */
 export const EXPIRE_MS = 15 * 60_000;
+/** A command asked more than this ahead of this device's clock counts as expired (a time in the future would never run out). */
+export const FUTURE_MS = 60_000;
+/**
+ * A queued row nobody announced yet is left alone this long after it was made:
+ * `ks-flow device-run` writes the row and then the event, so a read in between
+ * (another command's event, the hourly job) must not refuse it. After that it is refused.
+ */
+export const ANNOUNCE_GRACE_MS = 10_000;
+/** What a queued row that was never handed over is marked with. */
+export const NOT_HANDED = 'not handed to this daemon: a command must come through the link or from ks-flow device-run on this Mac';
+/** What a queued row is marked with when it no longer is what was handed over. */
+export const CHANGED_AFTER = 'changed after it was handed over: post it again';
 /** Finished commands are kept this long (the Commands page), then deleted. */
 export const KEEP_MS = 30 * 86_400_000;
+/** A device's own commands are read from its store this often, for the 30-day clean-up; never on a short timer (no timed Firestore reads). */
+export const COMMANDS_CLEANUP_MS = 60 * 60_000;
 /** The end of the output kept on the doc. */
 export const OUTPUT_MAX = 8000;
 
@@ -51,6 +77,33 @@ export interface CommandContext {
   /** The checkout's live worktrees (absolute paths). */
   worktrees: () => string[];
 }
+
+/** A value as JSON with every object's keys sorted and undefined members left out, so equal values give equal text. */
+function stableJson(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map((x) => (x === undefined ? 'null' : stableJson(x))).join(',')}]`;
+  if (v && typeof v === 'object') {
+    const o = v as Record<string, unknown>;
+    return `{${Object.keys(o)
+      .filter((k) => o[k] !== undefined)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${stableJson(o[k])}`)
+      .join(',')}}`;
+  }
+  return JSON.stringify(v) ?? 'null';
+}
+
+/**
+ * What a command is, as one hex sha256: its name and arguments with the keys
+ * sorted (no missing `args` and `{}` apart). Nothing else of the document counts
+ * (its status and outcome change as it runs). The one function the door, the
+ * `Commands` event and the queue all use.
+ */
+export function commandDigest(doc: Pick<DeviceCommandDoc, 'command' | 'args'>): string {
+  return createHash('sha256').update(stableJson({ command: doc.command, args: doc.args ?? {} })).digest('hex');
+}
+
+/** A digest as `commandDigest` writes it. */
+export const isDigest = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{64}$/.test(v);
 
 function real(p: string): string {
   try {
@@ -182,6 +235,8 @@ export async function runCommand(
 export class DeviceCommandQueue {
   /** uids handled (or being handled) by this daemon. */
   private seen = new Set<string>();
+  /** uids handed over to this daemon (through its door or a local `Commands` event), each with the digest of what was handed over. Only these are run, and only while the row still has that digest. */
+  private announced = new Map<string, string>();
   private chain: Promise<unknown> = Promise.resolve();
 
   constructor(
@@ -191,6 +246,16 @@ export class DeviceCommandQueue {
     private log: (msg: string) => void,
     private now: () => number = Date.now,
   ) {}
+
+  /**
+   * A command was handed to this daemon (its door took it, or ks-flow device-run
+   * on this Mac named it): it may run, as long as its row still has this digest
+   * (`commandDigest`). A uid announced again keeps its first digest. Without a
+   * uid or a digest it announces nothing.
+   */
+  announce(uid: string, digest: string): void {
+    if (uid && isDigest(digest) && !this.announced.has(uid)) this.announced.set(uid, digest);
+  }
 
   take(list: DeviceCommandDoc[]): Promise<unknown> {
     const next = this.chain.then(() => this.pass(list));
@@ -216,9 +281,26 @@ export class DeviceCommandQueue {
         await this.finish(doc, { status: 'failed', message: 'interrupted: ks-flow restarted while it ran; its outcome is unknown', output: '', exitCode: null }, iso());
         continue;
       }
-      if (!(age <= EXPIRE_MS)) {
-        await this.store.updateDeviceCommand?.(doc.uid, { status: 'expired', endedAt: iso(), message: `not run: asked ${Number.isFinite(age) ? Math.round(age / 60_000) : '?'} min ago (commands expire after 15 min)` });
+      if (!(age <= EXPIRE_MS) || age < -FUTURE_MS) {
+        const message = age < -FUTURE_MS ? 'not run: its time is ahead of this device’s clock (check the clocks)' : `not run: asked ${Number.isFinite(age) ? Math.round(age / 60_000) : '?'} min ago (commands expire after 15 min)`;
+        await this.store.updateDeviceCommand?.(doc.uid, { status: 'expired', endedAt: iso(), message });
         this.log(`commands: ${doc.command} from ${doc.from?.by ?? '?'} expired`);
+        continue;
+      }
+      const announced = this.announced.get(doc.uid);
+      if (announced === undefined) {
+        // Not handed over. A row made a moment ago may have its event still on the way: look at it again later.
+        if (age < ANNOUNCE_GRACE_MS) {
+          this.seen.delete(doc.uid);
+          continue;
+        }
+        await this.store.updateDeviceCommand?.(doc.uid, { status: 'refused', endedAt: iso(), message: NOT_HANDED });
+        this.log(`commands: ${doc.command} from ${doc.from?.by ?? '?'} refused: ${NOT_HANDED}`);
+        continue;
+      }
+      if (commandDigest(doc) !== announced) {
+        await this.store.updateDeviceCommand?.(doc.uid, { status: 'refused', endedAt: iso(), message: CHANGED_AFTER });
+        this.log(`commands: ${doc.command} from ${doc.from?.by ?? '?'} refused: ${CHANGED_AFTER}`);
         continue;
       }
       const why = this.refuse(doc);

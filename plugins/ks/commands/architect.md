@@ -42,14 +42,8 @@ Prefer the simplest approach that solves the problem. Flag over-engineering: unn
 ### 3. No Scope Creep
 Plans and code should do what was asked and nothing more. Flag: unrelated refactors, "while we're here" improvements, added docstrings/comments on untouched code, new error handling for scenarios that can't happen.
 
-### 4. KarmaSuite Conventions
-All code must follow KarmaSuite conventions (see `plugins/ks/rules/ks-rules.md`). Key items:
-- Prisma: Alphabetically ordered attributes, `@map("snake_case")`
-- TypeScript: Dictionaries over arrays for lookups, `MathUtils.sum()` for calculations
-- React: `FC<PropsWithChildren<...>>`, prefer `packages/react-components`
-- tRPC: Procedures in separate files, composed into routers, Zod validation
-- Tests: Vitest, `getTestPrisma()`, `ObjectUtils.mapConcurrently()` for seeding
-- Never import from client into server or vice versa
+### 4. The Project's Conventions
+All code must follow the project's own conventions: the rules its plugin added to this session's context at its start. Check the change against each of them that applies. A project without such a plugin has none: go by the conventions the code around the change already follows.
 
 ### 5. No Duplicated Logic
 Flag any logic that already exists elsewhere in the codebase being re-implemented instead of reused. When existing utilities, helpers, services, or patterns already solve a problem, the plan or code must use them — not write a new version. For each instance of duplicated logic, reference the existing implementation (file:line) and direct the author to reuse it.

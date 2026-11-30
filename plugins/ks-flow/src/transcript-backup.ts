@@ -46,6 +46,7 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { dataDir, loadConfig, readProjectConf } from './lib/config.js';
+import { notWritten, providerCopyHold } from './lib/copy-gate.js';
 import { loadDataEnv } from './lib/envfile.js';
 import { deviceId } from './lib/device.js';
 import {
@@ -63,7 +64,9 @@ import {
   type UnitTarget,
 } from './lib/transcript-archive.js';
 import { expandTilde } from './lib/paths.js';
-import { activeRun, lastSweepAt, listRuns } from './lib/backup-runs.js';
+import { activeRun, lastSweepAt, linkedBackupRuns, listRuns } from './lib/backup-runs.js';
+import { knownDevices } from './lib/device-list.js';
+import { deviceIdentity } from './lib/device.js';
 import { createProvider, type BackupRunDoc, type BackupStore, type BackupTrigger } from './lib/db/index.js';
 import type { DeviceDoc } from './lib/db/types.js';
 
@@ -226,17 +229,32 @@ async function main(): Promise<void> {
   const projectId = conf?.projectId ?? '';
   const provider = createProvider(loadConfig());
   const store = provider.backups();
-  // Several devices share the store: runs and units carry the device they
-  // belong to. "Already running" and the last sweep count only this device's.
+  // Every mode that uploads or writes the index checks the copy gate first, before it does anything:
+  // while the daemon copies this device's data into its part of the store, a backup would upload
+  // everything again and lose its index rows. History, status and dry runs only read.
+  if (!args.runs && !args.status && !args.dryRun) {
+    const held = await providerCopyHold(provider, dataDir());
+    if (held) {
+      const msg = notWritten(held);
+      if (args.json) process.stdout.write(JSON.stringify({ ok: false, error: msg }) + '\n');
+      else err(msg);
+      process.exit(1);
+    }
+  }
+  // Runs and units carry the device they belong to; the store holds this
+  // device's own. "Already running" and the last sweep count only this device's.
+  // The other devices come from the mirror files the daemon keeps.
   const self = deviceId(dataDir());
-  const devices = (): Promise<DeviceDoc[]> => provider.devices().getDevices().catch(() => []);
+  const devices = (): Promise<DeviceDoc[]> =>
+    knownDevices({ dataDir: dataDir(), self: deviceIdentity(dataDir()), readOwn: () => provider.devices().getDevice(self) });
 
   // History mode: read-only, so it answers whatever the archive settings say.
   if (args.runs) {
     if (!conf) return fail(args, 'no project.conf — run `ks-flow start` in the project first.');
-    // Another device's unfinished run: running while its heartbeat is fresh (lib/backup-runs.ts).
+    // This device's runs from its store, the linked devices' from their mirrored `backupRuns`;
+    // another device's unfinished run is running while that device is fresh (lib/backup-runs.ts).
     const lastSeen = new Map((await devices()).map((d) => [d.deviceId, d.lastSeenAt]));
-    const runs = await listRuns(store, projectId, { self, lastSeen }).catch((e: Error) => e);
+    const runs = await listRuns(store, projectId, { self, lastSeen }, linkedBackupRuns(dataDir())).catch((e: Error) => e);
     if (runs instanceof Error) return fail(args, `could not read the backup history: the ks-flow store is not reachable — is the daemon running (PocketBase), or is this Mac offline (Firestore)? (${runs.message})`);
     return emitAndExit({ ok: true, runs, lastSweepAt: lastSweepAt(runs, self) }, 0);
   }
@@ -251,7 +269,7 @@ async function main(): Promise<void> {
   // The store holds the upload index: without it a sweep cannot tell what is
   // already in the bucket and would re-upload every unit. Status only reads it
   // for extras; a --force run ignores it.
-  const isStoreUp = conf ? await store.getBackupRuns(projectId).then(() => true, () => false) : false;
+  const isStoreUp = conf ? await store.getBackupRuns(projectId, self).then(() => true, () => false) : false;
   const isSweep = !args.status && !args.reindex;
   if (!isStoreUp && conf && (args.reindex || (isSweep && !args.force))) {
     return fail(args, 'the ks-flow store is not reachable, and it holds the backup index — is the daemon running (PocketBase: `ks-flow start`), or is this Mac offline (Firestore)?');
@@ -311,7 +329,7 @@ async function main(): Promise<void> {
     const units = await unitStatuses(conf.projectPath, config, isStoreUp ? store : null, projectId);
     // Every unit in the bucket, whichever device backed it up (a removed card of
     // another device still offers its Restore); the last sweep is this device's.
-    const swept = isStoreUp ? lastSweepAt(await store.getBackupRuns(projectId).catch(() => []), self) : null;
+    const swept = isStoreUp ? lastSweepAt(await store.getBackupRuns(projectId, self).catch(() => []), self) : null;
     return emitAndExit({ ok: true, units, lastSweepAt: swept }, 0);
   }
 
@@ -324,7 +342,7 @@ async function main(): Promise<void> {
       devices: await devices(),
     });
     if (args.json) return emitAndExit({ ok: true, ...res }, 0);
-    log(`reindexed ${res.recovered} unit(s)${res.skipped ? `, skipped ${res.skipped}` : ''}.`);
+    log(`reindexed ${res.recovered} unit(s)${res.skipped ? `, skipped ${res.skipped}` : ''}${res.others ? `, left ${res.others} to the linked device(s) that have them` : ''}.`);
     process.exit(0);
   }
 

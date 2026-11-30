@@ -103,9 +103,94 @@ export interface DeviceDoc {
   /** A clone not on main, or with uncommitted changes. */
   devBuild?: boolean;
   devReason?: string | null;
+  /** The releases this device announces ({ <plugin>: <version> }; its `device` topic, docs/ks-flow-links-spec.md section 4). */
+  releases?: Record<string, string> | null;
+  /** The store it runs on, and whether it is the choice (src/lib/store-switch.ts; never a key or a path). */
+  store?: DeviceStoreState | null;
+  /** Person-level rows its own store holds, and a digest of their ids and times (src/lib/person-pull.ts). */
+  personRows?: number | null;
+  personDigest?: string | null;
+  /** The master only: the digest each device's rows had when it last pulled them. */
+  pulledDigest?: Record<string, string | PulledEntry> | null;
 }
 
-/** `meta/settings`: the settings every device shares, and the master device. */
+/** What the master recorded for one device it pulled from (`DeviceDoc.pulledDigest`). */
+export interface PulledEntry {
+  /** The digest the export carried. */
+  export: string;
+  /** The digest the device's record showed when the pull began (null: it showed none). */
+  record: string | null;
+}
+
+export type StoreKind = 'pocketbase' | 'firestore';
+
+/**
+ * A device's store, as its record publishes it: `on` (the choice, or none is
+ * chosen) or `other` (not the choice). A Mac never moves by itself; an older
+ * daemon may still send `switching`, `needs` or `failed`, which the board reads
+ * by the kind and project alone.
+ */
+export interface DeviceStoreState {
+  kind: StoreKind;
+  project?: string | null;
+  state: string;
+  reason?: string | null;
+}
+
+/** The store every linked Mac runs on (board-settings.json `store`; the newer `at` wins). */
+export interface StoreChoice {
+  kind: StoreKind;
+  project?: string;
+  at: string;
+}
+
+/** This Mac's last move, from store-switch.json (no paths, no store identity). */
+export interface StoreSwitchView {
+  state: 'moving' | 'done' | 'failed' | 'undone';
+  from: { kind: StoreKind; project?: string };
+  to: { kind: StoreKind; project?: string };
+  at: string;
+  doneAt: string | null;
+  error: string | null;
+}
+
+/** A store move's lock is there (store-move.lock): a move runs on this Mac, or stopped half way. Nothing is written meanwhile. */
+export interface StoreMovingView {
+  at: string | null;
+  from: { kind: StoreKind; project?: string } | null;
+  to: { kind: StoreKind; project?: string } | null;
+  /** What the daemon says and every write answers. */
+  sentence: string;
+}
+
+/** This Mac's daemon started on a store it left (store-copy.json `left`): it writes nothing there. */
+export interface StoreLeftView {
+  at: string;
+  /** The store it was left for, in words. */
+  to: string;
+  /** What the daemon says (and every held write answers). */
+  sentence: string;
+  /** The store it started on (device.json `store` with `held: 'left'`, written before it held), when known. */
+  on?: { kind: StoreKind; project?: string | null } | null;
+}
+
+/** This Mac's daemon is held because this Mac ran ks-flow 0.9 after its first-start copy (store-copy.json `recopy`). */
+export interface StoreRecopyView {
+  /** When this Mac's data was copied (or copied again) into its part. */
+  copiedAt: string;
+  /** The old layout's last 0.9 heartbeat of this Mac. */
+  lastSeenAt: string;
+  /** What the daemon says (and every held write answers). */
+  sentence: string;
+}
+
+/**
+ * The settings every linked device shares, and the master device: this
+ * device's board-settings.json (lib/peerMerge.ts settingsView), which its
+ * daemon keeps in step with the linked devices (the newer `sharedUpdatedAt`
+ * wins for the blocks, the newer `masterAt` for the master). No version
+ * numbers here any more: each device's record carries its own.
+ */
 export interface SettingsDoc {
   briefing?: Record<string, unknown>;
   notes?: Record<string, unknown>;
@@ -113,14 +198,28 @@ export interface SettingsDoc {
   gcsArchive?: Record<string, unknown>;
   transcriptBackup?: Record<string, unknown>;
   masterDeviceId: string;
+  /** When the master device was last chosen (the newest choice wins across devices). */
+  masterAt?: string | null;
   sharedUpdatedAt?: string | null;
-  backfill?: { by: string; startedAt: string; state: 'running' | 'done'; endedAt?: string | null } | null;
-  /** The newest data format any device writes (older code goes read-only). */
-  schemaVersion?: number | null;
-  /** The newest release any device runs (ks-flow plugin.json version). */
-  version?: string | null;
-  versionBy?: string | null;
-  versionAt?: string | null;
+  /** The store every linked Mac runs on (src/lib/store-choice.ts), when one was chosen. */
+  store?: StoreChoice | null;
+  /** This Mac's last store move (the feed adds it). */
+  storeHere?: StoreSwitchView | null;
+  /** This Mac's daemon is held on a store it left (the feed adds it). */
+  storeLeft?: StoreLeftView | null;
+  /** A store move runs on this Mac, or stopped half way (its lock; the feed adds it). */
+  storeMoving?: StoreMovingView | null;
+  /** This Mac's daemon is held because this Mac ran ks-flow 0.9 after its copy (the feed adds it). */
+  storeRecopy?: StoreRecopyView | null;
+  /** This device taking over the notes and Briefing as the new master (src/lib/master-takeover.ts; the feed adds it). */
+  takeover?: {
+    master: string;
+    state: 'taking' | 'done' | 'none';
+    from: string | null;
+    fromName: string | null;
+    error: string | null;
+    note: string | null;
+  } | null;
 }
 
 /** `ks-flow update`'s record (<dataDir>/update-state.json). */
@@ -166,7 +265,12 @@ export interface VersionStatus {
   updatedAt: string;
 }
 
-/** `masterRequests/{uid}`: another device's board asking the master device's daemon. */
+/**
+ * A request another device's board sends to the master device: the body of the
+ * `master.request` call on its door (`{ uid, trigger, from, createdAt }`; it
+ * waits up to 15 minutes while that device is away). Not a store document any
+ * more; the master's daemon carries it out once per uid.
+ */
 export interface MasterRequestDoc {
   uid: string;
   trigger: 'start' | 'button' | 'restart';
@@ -278,6 +382,12 @@ export interface ReminderDoc {
   sourceUrl?: string;
   done?: boolean; // note marked completed → archived (hidden, daemon skips)
   createdAt: string;
+  /** ISO — the largest of `fieldAt`'s times (see src/lib/db/types.ts). Never set by firing. */
+  updatedAt?: string;
+  /** The time (ISO) each field was last set (lib/personRows.ts, "a time per field"). */
+  fieldAt?: Record<string, string>;
+  /** ISO — a person deleted it: a tombstone (lib/tombstone.ts), which every reader skips. */
+  deletedAt?: string;
 }
 
 /** Client-SDK config for the browser (cloud mode). projectId is shared with
@@ -342,7 +452,8 @@ export interface BriefingItemDoc {
   dueRule: DueRule;
   dueSetByYou: boolean;
   dueHistory: DueChange[];
-  pushedCount: number;
+  /** Older rows only: the times the person moved dueAt later is derived from `dueHistory` now (lib/personRows.ts pushedCountOf; section 36, L2), never written. */
+  pushedCount?: number;
   fyiCap: boolean;
   quick: boolean;
   unit: string | null;
@@ -357,7 +468,12 @@ export interface BriefingItemDoc {
   createdBy: 'master' | 'you';
   runId: string | null;
   createdAt: string;
+  /** ISO — the largest of `fieldAt`'s times. */
   updatedAt: string;
+  /** The time (ISO) each field was last set, by a person or a Briefing run (src/lib/db/types.ts). */
+  fieldAt?: Record<string, string>;
+  /** ISO — a tombstone (lib/tombstone.ts): every reader skips the item. */
+  deletedAt?: string;
 }
 
 export interface BriefingRunDoc {
@@ -372,6 +488,9 @@ export interface BriefingRunDoc {
   updated: number;
   summary: string | null;
   error: string | null;
+  /** ISO — the largest of `fieldAt`'s times (src/lib/db/types.ts). */
+  updatedAt?: string;
+  fieldAt?: Record<string, string>;
 }
 
 export interface DailyLogDoc {
@@ -390,6 +509,7 @@ export interface DailyLogDoc {
     suggestion?: string;
   }[];
   updatedAt: string;
+  fieldAt?: Record<string, string>;
 }
 
 /** `deviceCommands/{uid}` (src/lib/db/types.ts DeviceCommandDoc): the message

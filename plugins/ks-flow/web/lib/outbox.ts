@@ -3,16 +3,22 @@
 // <dataDir>/outbox/ and the daemon syncs it later. The FILE FORMAT and the
 // queueing rules must stay identical to src/lib/db/outbox.ts:
 //   - one JSON file per write, `<epoch-ms>-<pid>-<seq>.json` (name sort = FIFO);
-//   - entry { op: 'set'|'delete'|'merge', path, data?, at, reason };
+//   - entry { op: 'set'|'delete'|'merge', path, data?, at, reason, store };
+//     `store` names the store the entry was written for (provider, project,
+//     mode, the part; never a key): the daemon's flusher moves an entry of
+//     another store to outbox/failed/ and never sends it;
 //   - WRITE_TIMEOUT_MS per write; a network failure or the timeout queues it;
 //   - while the outbox holds anything, every new write is queued too.
 // The board never flushes; it also reads the queue to overlay pending writes on
 // what it shows (app/api/store/live, serverdb reads while offline).
 import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ReadOnlyError, readOnlyReason } from './readonly';
+import { ReadOnlyError, readOnlyReasonNow } from './readonly';
 
 export type OutboxOp = 'set' | 'delete' | 'merge';
+
+/** The store an entry was written for (src/lib/db/outbox.ts OutboxStore twin). */
+export type OutboxStore = { provider: string } & Record<string, string | null | undefined>;
 
 export interface OutboxEntry {
   op: OutboxOp;
@@ -20,6 +26,7 @@ export interface OutboxEntry {
   data?: Record<string, unknown>;
   at: string;
   reason: 'timeout' | 'network' | 'order';
+  store?: OutboxStore;
 }
 
 export interface StoreOp {
@@ -96,7 +103,7 @@ export function outboxEntries(dataDir: string): OutboxEntry[] {
 
 let seq = 0;
 
-function enqueue(dataDir: string, ops: StoreOp[], reason: OutboxEntry['reason']): void {
+function enqueue(dataDir: string, ops: StoreOp[], reason: OutboxEntry['reason'], store?: OutboxStore): void {
   const dir = outboxDir(dataDir);
   mkdirSync(dir, { recursive: true });
   const at = new Date().toISOString();
@@ -104,6 +111,7 @@ function enqueue(dataDir: string, ops: StoreOp[], reason: OutboxEntry['reason'])
     const name = `${Date.now()}-${String(process.pid).padStart(7, '0')}-${String(seq++).padStart(6, '0')}.json`;
     const entry: OutboxEntry = { op: o.op, path: o.path, at, reason };
     if (o.data !== undefined) entry.data = o.data;
+    if (store) entry.store = store;
     const tmp = join(dir, `.${name}.tmp`);
     writeFileSync(tmp, JSON.stringify(entry));
     renameSync(tmp, join(dir, name));
@@ -115,21 +123,23 @@ export async function writeOrQueue(
   dataDir: string,
   ops: StoreOp[],
   apply: (ops: StoreOp[]) => Promise<void>,
+  /** The store these writes are for: every queued entry names it. */
+  store?: OutboxStore,
 ): Promise<void> {
   if (ops.length === 0) return;
   // Behind on the store's data format (lib/readonly.ts): never written, never
   // queued. The routes answer 409 before getting here; this is the backstop.
-  const readOnly = readOnlyReason(dataDir);
+  const readOnly = await readOnlyReasonNow(dataDir);
   if (readOnly) throw new ReadOnlyError(readOnly);
   if (outboxFiles(dataDir).length > 0) {
-    enqueue(dataDir, ops, 'order');
+    enqueue(dataDir, ops, 'order', store);
     return;
   }
   try {
     await withTimeout(apply(ops));
   } catch (e) {
     if (!isNetworkError(e)) throw e;
-    enqueue(dataDir, ops, e instanceof WriteTimeout ? 'timeout' : 'network');
+    enqueue(dataDir, ops, e instanceof WriteTimeout ? 'timeout' : 'network', store);
     console.error(`[ks-flow outbox] offline: queued ${ops.length} write(s) (${(e as Error).message})`);
   }
 }

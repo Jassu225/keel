@@ -1,0 +1,22 @@
+#!/bin/bash
+# project-context — for the plugin's status line and project pane
+# (hooks/register.tsx): is this folder in a project on this Mac's list, and
+# which sources does that project use? One line of JSON, no node start:
+#
+#   {"listed":true,"root":"<main checkout>","sources":["linear","slack"]}
+#   {"listed":false}
+#
+# `sources` are the names in the project's profile (profile.json `sources`); a
+# project without a profile has none. The status line and the pane show nothing
+# outside a listed project, and only the parts a project's sources call for
+# (the Linear status and links with `linear`, Slack threads with `slack`,
+# Vercel previews with `vercel`).
+SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$SCRIPTS/lib/ks-config.sh" 2>/dev/null && . "$SCRIPTS/lib/project.sh" 2>/dev/null || { echo '{"listed":false}'; exit 0; }
+
+ROOT="$(ksp_project_root "${1:-$PWD}")" || { echo '{"listed":false}'; exit 0; }
+SOURCES='[]'
+if PROFILE="$(ksp_profile_file "$ROOT")"; then
+  SOURCES="$(jq -c '[(.sources // [])[] | if type == "object" then .name else . end | strings]' "$PROFILE" 2>/dev/null || echo '[]')"
+fi
+jq -nc --arg root "$ROOT" --argjson sources "${SOURCES:-[]}" '{listed: true, root: $root, sources: $sources}'

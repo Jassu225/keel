@@ -8,14 +8,25 @@
 #   2. no node_modules: a clone runs npm ci in place; an installed copy installs into
 #      ${CLAUDE_PLUGIN_DATA}/deps (kept across updates, reinstalled only when
 #      package-lock.json changes) and links scripts/node_modules to them
-#   3. adds rules/ks-rules.md as session context, unless the session was started
-#      by a KS launcher (scripts/ks-claude), which passes the same file as
-#      --append-system-prompt-file and exports KS_RULES_APPENDED=1
-#   4. one line when setup is incomplete: run /ks:setup
+#   3. once per Mac, brings the checkout named by KS_PROJECT_ROOT_PATH onto the
+#      project list (lib/project.sh, ksp_import_legacy)
+#   4. in a project on the list, adds the rules as session context:
+#      rules/ks-rules.md (how the workflow and its commands are used), unless
+#      the session was started by a KS launcher (scripts/ks-claude), which
+#      passes that file as --append-system-prompt-file and exports
+#      KS_RULES_APPENDED=1; then the project's own rules, the files its profile
+#      names (profile.json `rules`, in its profile plugin)
+#   5. one line when setup is incomplete: run /ks:setup. Said when no project
+#      is on the list, or when the Linear key is missing in a project whose
+#      profile names Linear as a source
+# In a folder that is not a project on the list, steps 4 and 5 add nothing
+# (except the "no project yet" line).
 # Never fails the session: every step is best effort.
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 SCRIPTS="$ROOT/scripts"
-cat >/dev/null # the hook's stdin JSON is not needed
+INPUT="$(cat)"
+CWD="$(jq -r '.cwd // empty' <<<"$INPUT" 2>/dev/null)"
+[ -n "$CWD" ] && [ -d "$CWD" ] || CWD="$PWD"
 
 if . "$SCRIPTS/lib/ks-root.sh" 2>/dev/null; then
   ks_register_root ks "$ROOT"
@@ -45,16 +56,52 @@ if [ ! -d "$SCRIPTS/node_modules/tsx" ] && [ "$IN_CACHE" = 1 ] && [ -n "${CLAUDE
   fi
 fi
 
-# 3 + 4. context for the session
+# 3 - 5. the project list, then context for the session
 CTX=""
-if [ "${KS_RULES_APPENDED:-}" != 1 ] && [ -f "$ROOT/rules/ks-rules.md" ]; then
-  CTX="$(cat "$ROOT/rules/ks-rules.md")"
-fi
-if . "$SCRIPTS/lib/ks-config.sh" 2>/dev/null; then
-  if ! ksc_project_root >/dev/null 2>&1 || [ "$(ksc_source LINEAR_API_KEY)" = unset ]; then
+if . "$SCRIPTS/lib/ks-config.sh" 2>/dev/null && . "$SCRIPTS/lib/project.sh" 2>/dev/null; then
+  ksp_import_legacy force
+  LISTED=0; ksp_project_root "$CWD" >/dev/null && LISTED=1
+  if [ "$LISTED" = 1 ] && [ "${KS_RULES_APPENDED:-}" != 1 ] && [ -f "$ROOT/rules/ks-rules.md" ]; then
+    CTX="$(cat "$ROOT/rules/ks-rules.md")"
+  fi
+  if [ "$LISTED" = 1 ] && PROFILE_DIR="$(ksp_profile_dir "$CWD")"; then
+    while IFS= read -r rules; do
+      case "$rules" in ''|/*|*..*) continue ;; esac
+      [ -f "$PROFILE_DIR/$rules" ] || continue
+      CTX="${CTX:+$CTX
+
+}$(cat "$PROFILE_DIR/$rules")"
+    done < <(jq -r '(.rules // [])[] | strings' "$PROFILE_DIR/profile.json" 2>/dev/null)
+    # The project's own plugin brings more than the profile this plugin reads:
+    # its skills and its hooks (a guard, its checks). Those load only where
+    # Claude has that plugin switched on, so say when it is not. Only when this
+    # plugin itself is switched on through the settings: loaded another way
+    # (--plugin-dir), there is nothing to compare with.
+    PROFILE_PLUGIN="$(jq -r '.name // empty' "$PROFILE_DIR/.claude-plugin/plugin.json" 2>/dev/null)"
+    if [ -n "$PROFILE_PLUGIN" ]; then
+      TOP="$(git -C "$CWD" rev-parse --show-toplevel 2>/dev/null || true)"
+      switched_on() { # plugin name → 0 when the settings for this folder enable it
+        local f v en=""
+        for f in "$HOME/.claude/settings.json" ${TOP:+"$TOP/.claude/settings.json" "$TOP/.claude/settings.local.json"}; do
+          v="$(jq -r --arg id "$1@karmasuite" '.enabledPlugins[$id] // empty' "$f" 2>/dev/null)"
+          [ -n "$v" ] && en="$v"
+        done
+        [ "$en" = true ]
+      }
+      if switched_on ks && ! switched_on "$PROFILE_PLUGIN"; then
+        CTX="${CTX:+$CTX
+
+}This project's own plugin, $PROFILE_PLUGIN, is not switched on in this folder, so its skills and its hooks (its guards and checks) are NOT active here. Tell the user once, before any other work: run \`claude plugin install --scope local $PROFILE_PLUGIN@karmasuite\` in this project, then /reload-plugins."
+      fi
+    fi
+  fi
+  if ! ksp_any_project; then
+    CTX="KS setup is incomplete on this machine (no project on the list yet). Tell the user once: run /ks:setup."
+  elif [ "$LISTED" = 1 ] && [ "$(ksc_source LINEAR_API_KEY)" = unset ] \
+    && ksp_profile_get '[.sources[]? | if type == "object" then .name else . end] | index("linear")' "$CWD" >/dev/null; then
     CTX="${CTX:+$CTX
 
-}KS setup is incomplete on this machine (project path or Linear key missing). Tell the user once: run /ks:setup."
+}KS setup is incomplete on this machine (the Linear key is missing). Tell the user once: run /ks:setup."
   fi
 fi
 [ -n "$CTX" ] || exit 0

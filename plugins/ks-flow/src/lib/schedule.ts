@@ -21,6 +21,8 @@ export type Scheduler = {
   tick: (now: number) => void;
   /** Runs `name` at `now` regardless of its interval (something just changed). */
   kick: (name: string, now: number) => void;
+  /** The names of the jobs in the table (what is registered). */
+  names: () => string[];
   /** Runs every job's `runFor(unitId)`, in table order, one after another;
    * resolves with the jobs that threw. Independent of the jobs' clock runs. */
   runFor: (unitId: string) => Promise<{ name: string; error: string }[]>;
@@ -49,6 +51,7 @@ export function scheduler(
   };
 
   return {
+    names: () => Object.keys(jobs),
     tick(now) {
       for (const [name, job] of Object.entries(jobs)) {
         if (now - (lastRun[name] ?? -Infinity) >= job.every) start(name, now);

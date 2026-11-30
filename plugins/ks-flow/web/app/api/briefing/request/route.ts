@@ -11,11 +11,12 @@
 // 'button' and 'restart' with no master running are refused (409): a request
 // file would sit unread, and a master started later must not act on it.
 //
-// The master on another device (meta/settings.masterDeviceId): the same three
-// buttons write a masterRequests doc instead ({trigger, from, createdAt});
-// that device's daemon writes the file, records the master event, and drops a
-// request older than 15 min. Refused (409) while the master device is offline
-// (no heartbeat for 5 min) for 'button', and when its published status says no
+// The master on another device (board-settings.json masterDeviceId): the same
+// three buttons are a `master.request` call to that device's door ({uid,
+// trigger, from, createdAt}); its daemon writes the file and records the master
+// event. While that device is away the call waits in the away queue and is
+// dropped after 15 min. Refused (409) while the master device is offline (not
+// heard from for 5 min) for 'button', and when its published status says no
 // master runs (button, restart) or one already does (start).
 import { randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
@@ -29,6 +30,7 @@ import {
   type BoardTrigger,
   type MasterTarget,
 } from '@/lib/masterFiles';
+import { peerErrorAnswer } from '@/lib/peerCalls';
 import { addMasterEvent } from '@/lib/serverdb';
 import type { MasterEventDoc } from '@/lib/types';
 import { readOnlyResponse } from '@/lib/readonly';
@@ -71,7 +73,7 @@ async function record(trigger: BoardTrigger, result: NonNullable<MasterEventDoc[
 
 export async function POST(req: Request): Promise<NextResponse> {
   // Read-only while this device is behind the store's data format (lib/readonly.ts).
-  const readOnly = readOnlyResponse();
+  const readOnly = await readOnlyResponse();
   if (readOnly) return readOnly;
   let body: { trigger?: string };
   try {
@@ -130,7 +132,7 @@ export async function POST(req: Request): Promise<NextResponse> {
   return NextResponse.json({ ok: true, ...r });
 }
 
-/** The master runs on another device: ask its daemon through a masterRequests doc. */
+/** The master runs on another device: ask its daemon with a `master.request` call. */
 async function remote(
   target: Extract<MasterTarget, { local: false }>,
   trigger: 'start' | 'button' | 'restart',
@@ -159,16 +161,20 @@ async function remote(
     );
   }
   try {
-    const doc = await writeRemoteRequest(target, trigger);
+    const { doc, queued } = await writeRemoteRequest(target, trigger);
     return NextResponse.json({
       ok: true,
       dropped: false,
       remote: true,
+      queued,
       file: null,
       uid: doc.uid,
-      why: `asked ${name}${st.device?.offline ? ' (offline now: the request is dropped unless it is back within 15 min)' : ''}`,
+      why: queued
+        ? `${name} is away: the request waits on this Mac and is dropped unless ${name} is back within 15 min`
+        : `asked ${name}`,
     });
   } catch (e) {
-    return NextResponse.json({ error: (e as Error)?.message ?? 'request failed' }, { status: 500 });
+    const a = peerErrorAnswer(e, name);
+    return NextResponse.json({ error: a.error }, { status: a.status });
   }
 }

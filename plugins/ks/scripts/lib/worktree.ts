@@ -4,6 +4,7 @@ import chalk from 'chalk';
 import { execSync, spawn, spawnSync } from 'child_process';
 import * as readline from 'readline';
 import { SCRIPTS_DIR } from './env.js';
+import { mainRoot, resolveProject } from './project.js';
 
 /** Seconds the reuse notice stays on screen before launching on its own. */
 const REUSE_NOTICE_SECONDS = 10;
@@ -30,32 +31,27 @@ export function updateWorktreeDir(outputPath: string, worktreePath: string): voi
   const updated = /^worktree_dir:.*$/m.test(content)
     ? content.replace(/^worktree_dir:.*$/m, line)
     : content.replace(
-        /^(ticket|project):/m,
+        /^(ticket|project|unit):/m,
         `# Git worktree directory (updated after worktree creation)\n${line}\n$1:`,
       );
   fs.writeFileSync(outputPath, updated, 'utf-8');
 }
 
 /**
- * Where `create-worktree` would put a worktree of this name.
- *
- * Mirrors the path that script derives (`WORKTREES_BASE_DIR` at :41, sibling to
- * the main repo) -- the two must stay in sync. Returns null when the caller is
- * not inside a git repo, so the callers fall through to `create-worktree` and
- * let it report the problem.
+ * Where `create-worktree` would put a worktree of this name: asked of the
+ * script itself (`--print-path`), which reads the project's profile for the
+ * folder. Returns null when the caller is not inside a git repo, so the callers
+ * fall through to `create-worktree` and let it report the problem.
  */
 export function resolveWorktreePath(worktreeName: string): string | null {
   const targetDir = process.env.KS_ORIGINAL_DIR || process.cwd();
-  try {
-    const repoRoot = execSync('git rev-parse --show-toplevel', {
-      cwd: targetDir,
-      encoding: 'utf-8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-    }).trim();
-    return path.join(path.dirname(repoRoot), 'karmasuite-worktree', worktreeName);
-  } catch {
-    return null;
-  }
+  const res = spawnSync(path.join(SCRIPTS_DIR, 'create-worktree'), ['--print-path', worktreeName], {
+    cwd: targetDir,
+    encoding: 'utf-8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+  });
+  const out = (res.stdout || '').trim();
+  return res.status === 0 && out ? out : null;
 }
 
 /** The worktree for this name, if it is already on disk. */
@@ -142,6 +138,30 @@ function confirm(question: string): Promise<boolean> {
   });
 }
 
+/**
+ * Whether ks-flow may be handed this folder's project, for `board` (its card)
+ * or `backup` (its sessions and workflow in the bucket).
+ *
+ * ks-flow still knows one project, the checkout named by KS_PROJECT_ROOT_PATH,
+ * and outside it falls back to "the only project I know". Asked about another
+ * project's folder it would file that project's card, sessions and workflow
+ * under the one it tracks. So: only for that checkout, and only with the
+ * project's own switch on (`ks-project add --no-board / --no-backup`).
+ * TODO(multi-project): ks-flow reading the list (step 3) ends the first half.
+ */
+export function flowServes(cwd: string, what: 'board' | 'backup'): boolean {
+  const tracked = process.env.KS_PROJECT_ROOT_PATH;
+  if (!tracked) return false;
+  let here: ReturnType<typeof resolveProject>;
+  try {
+    here = resolveProject(cwd);
+  } catch {
+    return false;
+  }
+  if (!here || here.project[what] === false) return false;
+  return mainRoot(tracked)?.root === here.root;
+}
+
 const ksFlow = (args: string[], cwd: string, inherit = false) =>
   spawnSync('ks-flow', args, {
     cwd,
@@ -158,7 +178,9 @@ const ksFlow = (args: string[], cwd: string, inherit = false) =>
  * - on another device that still has its worktree or a live session: refuse
  *   (throws "KAR-123 is on <name>: remove it there first");
  * - on another device that no longer has it: move the card here
- *   (`ks-flow card-move`) and say so -- the only way a card changes device;
+ *   (`ks-flow card-move`) and say so -- the only way a card changes device.
+ *   card-move exits 1 when the old owner refuses or is not linked: refused as
+ *   above, with a sentence about linking (moveFailureMessage);
  * - on this device, or no card yet: nothing to do.
  *
  * Only when ks-flow is installed and its store answers: otherwise (no
@@ -167,6 +189,7 @@ const ksFlow = (args: string[], cwd: string, inherit = false) =>
  */
 export function claimTicketDevice(unitId: string): void {
   const cwd = process.env.KS_ORIGINAL_DIR || process.cwd();
+  if (!flowServes(cwd, 'board')) return;
   const res = ksFlow(['card-owner', unitId, '--json'], cwd);
   if (res.error || res.status !== 0) return;
   let info: { decision?: string; message?: string };
@@ -179,15 +202,37 @@ export function claimTicketDevice(unitId: string): void {
   if (info.decision !== 'move') return;
   console.log(chalk.yellow(`\n${info.message}`));
   const move = ksFlow(['card-move', unitId, '--json'], cwd);
-  if (move.error || move.status !== 0) {
-    let why = (move.stderr || '').trim();
-    try {
-      why = JSON.parse(move.stdout || '{}').message ?? why;
-    } catch {
-      /* keep stderr */
-    }
-    throw new Error(`could not move ${unitId} to this device${why ? `: ${why}` : ''}`);
+  if (move.error || move.status !== 0) throw new Error(moveFailureMessage(unitId, move));
+}
+
+/**
+ * The sentence for a `ks-flow card-move` that did not move the card.
+ *
+ * Exit 1 means the old owner kept the ticket: it refused to release it (a
+ * worktree or session is live there) or it is not linked with this device. That
+ * is "the ticket is still on another device", the same as a ticket that is live
+ * elsewhere. Any other ending (no answer, store unreadable) is a plain failure.
+ */
+export function moveFailureMessage(
+  unitId: string,
+  move: { error?: Error; status: number | null; stdout?: string | null; stderr?: string | null },
+): string {
+  let why = (move.stderr || '').trim();
+  let device: string | undefined;
+  try {
+    const j = JSON.parse(move.stdout || '{}') as { message?: string; device?: string | null };
+    why = j.message ?? why;
+    device = j.device ?? undefined;
+  } catch {
+    /* keep stderr */
   }
+  if (!move.error && move.status === 1) {
+    return (
+      `${unitId} is still on ${device ?? 'another device'}: it did not let the ticket go${why ? ` (${why})` : ''}. ` +
+      'Remove the ticket there, or link the two Macs (ks-flow link --offer on one, ks-flow link <code> on the other), then start it again.'
+    );
+  }
+  return `could not move ${unitId} to this device${why ? `: ${why}` : ''}`;
 }
 
 /**
@@ -213,6 +258,7 @@ export function claimTicketDevice(unitId: string): void {
  */
 export async function offerCloudRestore(unitId: string, workflowDir: string): Promise<boolean> {
   const cwd = process.env.KS_ORIGINAL_DIR || process.cwd();
+  if (!flowServes(cwd, 'backup')) return false;
   const enabled = ksFlow(['backup-enabled'], cwd);
   if (enabled.error || enabled.status !== 0) return false; // not installed, or cloud backup off
 
@@ -333,7 +379,8 @@ export async function createWorktreeAndLaunchClaude(
     syncStateIntoWorktree(outputPath, existingWorktree, workflowRelPath);
     if (restoreSessionsOf) restoreCloudSessions(restoreSessionsOf, existingWorktree);
 
-    await waitOrEnter(REUSE_NOTICE_SECONDS);
+    // The pause only gives the notice time to be read; nobody reads it with --no-launch.
+    if (process.env.KS_NO_LAUNCH !== '1') await waitOrEnter(REUSE_NOTICE_SECONDS);
     launchClaude(existingWorktree, workflowRelPath);
     return;
   }
@@ -354,7 +401,7 @@ export async function createWorktreeAndLaunchClaude(
       });
     } catch (e) {
       // create-worktree prints WORKTREE_PATH= as soon as the worktree exists.
-      // A later step that failed (pnpm missing, a package build) still leaves
+      // A later step that failed (a setup command of the profile) still leaves
       // the worktree: record it and go on, so the card and the session find
       // it, and say what to finish by hand.
       const partial = String((e as { stdout?: unknown }).stdout ?? '').match(/WORKTREE_PATH=(.+)/);
@@ -371,9 +418,9 @@ export async function createWorktreeAndLaunchClaude(
     const worktreePath = worktreePathMatch[1].trim();
     if (setupFailed) {
       console.error(chalk.yellow(`\n⚠ The worktree was created, but its setup did not finish (see the error above).`));
-      console.error(chalk.yellow(`  Finish it by hand: cd "${worktreePath}" && pnpm install`));
+      console.error(chalk.yellow(`  Finish it by hand in "${worktreePath}": the setup commands of the project's profile (ks-project profile).`));
       // For the /ks:start-ticket skill (--no-launch): tell the user.
-      console.log(`KS_WARNING=worktree setup did not finish (dependencies); run: cd "${worktreePath}" && pnpm install`);
+      console.log(`KS_WARNING=worktree setup did not finish; in "${worktreePath}", run the setup commands of the project's profile (ks-project profile)`);
     }
 
     // Update state file with worktree directory (original repo copy)

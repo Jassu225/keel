@@ -15,7 +15,9 @@
 #
 # The identifier is the one ks-flow keys its backups on (the unit's
 # identifier, else its workflow folder name), so its sweep can upload the log
-# beside the unit's transcripts. A session outside any ks workflow is not logged.
+# beside the unit's transcripts. A session outside any ks workflow is not logged,
+# and neither is one in a folder that is not a project on this Mac's list
+# (`ks-project add`; lib/project.sh).
 #
 # On Stop and SessionEnd it also runs `ks-time --write` in the background,
 # which keeps the unit's state.yaml figures current.
@@ -40,6 +42,9 @@ cwd=$(jq -r '.cwd // empty' <<<"$input" 2>/dev/null)
 # or a prompt is sent and is cached per session (identifier, state.yaml) in between.
 lookup() {
     local unit_line state_file id
+    # Sourced here, not at the top: every other event only reads the cache.
+    . "$scripts/lib/ks-config.sh" 2>/dev/null && . "$scripts/lib/project.sh" 2>/dev/null || return 1
+    ksp_project_root "${cwd:-$PWD}" >/dev/null || return 1
     unit_line=$(cd "${cwd:-.}" 2>/dev/null && "$scripts/workflow-unit" 2>/dev/null) || return 1
     state_file=$(cut -f1 <<<"$unit_line")
     id=$(cut -f3 <<<"$unit_line")

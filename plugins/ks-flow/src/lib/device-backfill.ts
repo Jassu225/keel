@@ -1,3 +1,7 @@
+// ks-flow 0.10 does not run this (its first start copies a store from before
+// devices, src/lib/first-copy.ts), and nothing reads the meta/settings.masterDeviceId
+// it writes from 0.10 on. `sharedBlocks` and SHARED_BLOCKS below are still used.
+//
 // lib/device-backfill.ts — the one-time move of a one-device store to the
 // several-devices model, run by hand on the device that has been using the
 // board (scripts/one-off/backfill-devices.ts) before any other device starts

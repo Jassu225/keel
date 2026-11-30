@@ -41,15 +41,19 @@ fi
 # claude-ks sessions (KS_MOD_STATUSLINE) the ks plugin draws it, so skip the lookup.
 linear_label=""
 linear_url=""
-if [ -z "$KS_MOD_STATUSLINE" ]; then
+# Only in a project on this Mac's list (lib/project.sh): elsewhere the workflow shows nothing.
+if [ -z "$KS_MOD_STATUSLINE" ] && . "$(dirname "$0")/lib/ks-config.sh" 2>/dev/null && . "$(dirname "$0")/lib/project.sh" 2>/dev/null \
+    && ksp_project_root >/dev/null 2>&1; then
     IFS=$'\t' read -r _ linear_kind linear_id linear_url _ < <("$(dirname "$0")/workflow-unit" 2>/dev/null)
 fi
 if [ -n "$linear_url" ]; then
-    if [ "$linear_kind" = "ticket" ] && [ "$linear_id" != "-" ]; then
+    if { [ "$linear_kind" = "ticket" ] || [ "$linear_kind" = "unit" ]; } && [ "$linear_id" != "-" ]; then
         linear_label="$linear_id"
     else
         linear_label="project"
     fi
+    # A unit that did not come from a tracker has no page to link to.
+    [ "$linear_url" = "-" ] && linear_url=""
 fi
 
 # Extract rate limit info (only available for Pro/Max after first API response)
@@ -170,9 +174,11 @@ if [ -n "$KS_MOD_STATUSLINE" ]; then
     exit 0
 fi
 
-if [ -n "$linear_label" ]; then
+if [ -n "$linear_label" ] && [ -n "$linear_url" ]; then
     # OSC 8 hyperlink: clickable in terminals that support it, plain text elsewhere.
     printf ' | \033]8;;%s\033\\\033[38;5;141m%s\033[0m\033]8;;\033\\' "$linear_url" "$linear_label"
+elif [ -n "$linear_label" ]; then
+    printf ' | \033[38;5;141m%s\033[0m' "$linear_label"
 fi
 
 if [ -n "$rate_limits" ]; then

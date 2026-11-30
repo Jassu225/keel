@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { MemoryDocDb } from './db/docdb.js';
 import { docDeviceStore } from './db/devicestore.js';
 import type { DeviceCommandDoc } from './db/types.js';
-import { DeviceCommandQueue, EXPIRE_MS, KEEP_MS, printed, refusal, runCommand, type Step } from './device-commands.js';
+import { commandDigest, DeviceCommandQueue, EXPIRE_MS, KEEP_MS, printed, refusal, runCommand, type Step } from './device-commands.js';
 
 const root = mkdtempSync(join(tmpdir(), 'ksf-cmd-'));
 const ctx = { projectPath: root, worktrees: () => [join(root, 'wt')] };
@@ -107,7 +107,9 @@ test('queue: runs a queued command once, writes the outcome; expires, refuses, i
     cmd({ uid: 'stuck', status: 'running' }),
     cmd({ uid: 'gone', status: 'ok', endedAt: new Date(NOW - KEEP_MS - 1).toISOString() }),
   ];
-  for (const d of docs) await store.addDeviceCommand!(d);
+  for (const d of docs) await store.addDeviceCommandOnce!(d);
+  // Handed over (door or event): the ones that are meant to be looked at.
+  for (const d of docs.filter((x) => ['ok', 'bad'].includes(x.uid))) q.announce(d.uid, commandDigest(d));
   await q.take(docs);
   await q.take(docs.map((d) => (d.uid === 'ok' ? { ...d, status: 'queued' as const } : d))); // a repeat delivery
   assert.deepEqual(ran, ['ok'], 'run once');
@@ -125,18 +127,15 @@ test('queue: a command another run already took is not run again', async () => {
   const db = new MemoryDocDb();
   const store = docDeviceStore(db);
   const d = cmd({ uid: 'x' });
-  await store.addDeviceCommand!(d);
+  await store.addDeviceCommandOnce!(d);
   assert.equal(await store.claimDeviceCommand!('x', new Date(NOW).toISOString()), true);
   assert.equal(await store.claimDeviceCommand!('x', new Date(NOW).toISOString()), false);
 });
 
-test('the listener sees only this device\'s commands', () => {
+test('the store lists only this device\'s commands (rule 1)', async () => {
   const db = new MemoryDocDb({
     'deviceCommands/a': { to: 'dev-a', command: 'ping', createdAt: 'T', status: 'queued' },
     'deviceCommands/b': { to: 'dev-b', command: 'ping', createdAt: 'T', status: 'queued' },
   });
-  const seen: string[][] = [];
-  const stop = docDeviceStore(db).watchDeviceCommands!('dev-b', (l) => seen.push(l.map((c) => c.uid)));
-  stop();
-  assert.deepEqual(seen, [['b']]);
+  assert.deepEqual((await docDeviceStore(db).getDeviceCommands('dev-b')).map((c) => c.uid), ['b']);
 });

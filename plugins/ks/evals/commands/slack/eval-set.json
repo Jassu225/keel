@@ -57,17 +57,17 @@
   {
     "query": "Create a Linear ticket for the bug",
     "should_trigger": false,
-    "note": "Linear, not Slack — should trigger linear"
+    "note": "Linear, not Slack \u2014 should trigger linear"
   },
   {
     "query": "Check the GitHub PR comments",
     "should_trigger": false,
-    "note": "GitHub, not Slack — should trigger gh-cli"
+    "note": "GitHub, not Slack \u2014 should trigger gh-cli"
   },
   {
     "query": "Deploy to production",
     "should_trigger": false,
-    "note": "Deployment — should trigger deploy (which includes Slack step)"
+    "note": "Deployment \u2014 should trigger deploy (which includes Slack step)"
   },
   {
     "query": "Create a PR for the feature branch",
@@ -83,11 +83,6 @@
     "query": "Pin the deployment message in the engineering channel",
     "should_trigger": true,
     "note": "Pin message"
-  },
-  {
-    "query": "What Slack templates are available?",
-    "should_trigger": true,
-    "note": "Template listing"
   },
   {
     "query": "DM Jas about the deployment timeline",

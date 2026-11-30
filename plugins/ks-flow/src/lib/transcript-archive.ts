@@ -853,11 +853,15 @@ export async function bucketUnits(gcs: GcsConfig): Promise<string[]> {
 }
 
 /**
- * Rebuild the whole backup index (in the store) from the bucket, for every unit found there.
+ * Rebuild this device's backup index (in its own store) from the bucket.
  *
  * Live worktrees supply their own transcript dir; units whose worktree is gone
- * fall back to the location stamped on their objects. Returns the number of
- * units recovered and skipped.
+ * fall back to the location stamped on their objects. A row is written only for
+ * a unit this device owns or that no linked device owns (lib/archive-index.ts
+ * reindexOwner): a unit whose live worktree is on a linked device is that
+ * device's to index, and is left alone (`others`). Returns the number of units
+ * recovered, skipped (not readable from the bucket) and left to other devices.
+ * `io` replaces the bucket reads (tests).
  */
 export async function reindexAll(
   projectPath: string | null,
@@ -869,7 +873,8 @@ export async function reindexAll(
     self: deviceId(dataDir()),
     devices: [],
   },
-): Promise<{ recovered: number; skipped: number }> {
+  io: { bucketUnits: typeof bucketUnits; reindexUnit: typeof reindexUnit } = { bucketUnits, reindexUnit },
+): Promise<{ recovered: number; skipped: number; others: number }> {
   // Three sources for "where does this unit's transcript live", in order of
   // authority: a live worktree, the completed-unit record in the main checkout's
   // workflow tree (worktree removed, state.yaml still on disk there), and finally the
@@ -888,12 +893,13 @@ export async function reindexAll(
   }
   // Each entry keeps the device it already names; else the one with its live worktree.
   const existing = new Map<string, string | undefined>();
-  for (const u of await store.getBackupUnits(projectId).catch(() => [])) existing.set(u.identifier, u.deviceId);
+  for (const u of await store.getBackupUnits(projectId, owners.self).catch(() => [])) existing.set(u.identifier, u.deviceId);
 
   let recovered = 0;
   let skipped = 0;
-  for (const id of await bucketUnits(gcs)) {
-    const unit = await reindexUnit(id, known.get(id) ?? null, gcs, log);
+  let others = 0;
+  for (const id of await io.bucketUnits(gcs)) {
+    const unit = await io.reindexUnit(id, known.get(id) ?? null, gcs, log);
     if (!unit) {
       skipped++;
       continue;
@@ -905,10 +911,15 @@ export async function reindexAll(
       worktreePath: unit.worktreePath,
       devices: owners.devices,
     });
-    await saveUnit(store, projectId, { ...unit, deviceId: owner }, { keepOwner: true });
+    if (owner && owner !== owners.self) {
+      others++;
+      continue;
+    }
+    // This device's own store: the row is this device's.
+    await saveUnit(store, projectId, { ...unit, deviceId: owners.self }, { keepOwner: true });
     recovered++;
   }
-  return { recovered, skipped };
+  return { recovered, skipped, others };
 }
 
 // ── status ───────────────────────────────────────────────────────────────────

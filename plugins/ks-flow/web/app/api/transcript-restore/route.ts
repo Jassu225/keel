@@ -29,7 +29,7 @@ function dataDir(): string {
 
 export async function POST(req: Request): Promise<NextResponse> {
   // Read-only while this device is behind the store's data format (lib/readonly.ts).
-  const readOnly = readOnlyResponse();
+  const readOnly = await readOnlyResponse();
   if (readOnly) return readOnly;
   let unit = '';
   let overwrite = false;

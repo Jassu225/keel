@@ -11,6 +11,7 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { NextResponse } from 'next/server';
+import { readOnlyReasonNow } from '@/lib/readonly';
 import { getSlackNames, putSlackNames } from '@/lib/serverdb';
 import { loadDataEnv } from '@/lib/envfile';
 
@@ -85,7 +86,8 @@ export async function POST(req: Request): Promise<NextResponse> {
     });
     if (Object.keys(fresh).length) {
       Object.assign(cache, fresh);
-      await putSlackNames(fresh).catch(() => {});
+      // A cache: the names are answered either way, but not written while the store is held (copying, read-only).
+      if (!(await readOnlyReasonNow().catch(() => 'unknown'))) await putSlackNames(fresh).catch(() => {});
     }
   }
 

@@ -15,6 +15,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  rmSync,
   statSync,
   watch,
   type FSWatcher,
@@ -25,8 +26,47 @@ import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { loadConfig, readProjectConf } from './lib/config.js';
 import { createProvider } from './lib/db/index.js';
+import { createFirestoreProvider } from './lib/db/providers/firestore.js';
+import { firstCopy } from './lib/first-copy.js';
+import { recopyCheck } from './lib/recopy.js';
+import { readPersonRows, storeIdentity } from './lib/port-store.js';
+import { importPerson, MasterTakeover, personBundle, personGate, waitingSentence, type TakeoverState } from './lib/master-takeover.js';
+import { countRows, type HolderRecord, PersonPuller, type PulledEntry, pulledDigestOf, rowsDigest } from './lib/person-pull.js';
+import { Recounter } from './lib/person-recount.js';
+import { OLD_MASTER_PREFIX, OLD_MASTER_TITLE, oldMasterKey, oldMasterText } from './lib/person-old-master.js';
+import {
+  DROPPED_TITLE,
+  droppedKey,
+  droppedText,
+  expiredDropped,
+  HELD_KEY,
+  HELD_OWN_TEXT,
+  HELD_TITLE,
+  heldText,
+  PULL_STUCK_PREFIX,
+  PULL_STUCK_TITLE,
+  pullStuckKey,
+  pullStuckText,
+} from './lib/person-problems.js';
+import { POCKETBASE_DATA } from './lib/paths.js';
+import {
+  choiceProblemText,
+  ENV_FILE,
+  fileChoice,
+  leftCheck,
+  runningPlace,
+  storeState,
+  type DeviceStoreState,
+  type MovePlace,
+} from './lib/store-switch.js';
 import { startOutboxFlusher } from './lib/db/outbox-flusher.js';
+import { withPersonLock } from './lib/person-lock.js';
+import { liveRows, overlayQueued, tombstoneIfStill } from './lib/person-rows.js';
 import type {
+  BackupRunDoc,
+  BackupUnitDoc,
+  BriefingItemDoc,
+  DeviceCommandDoc,
   DeviceDoc,
   DeviceMasterStatus,
   LiveSession,
@@ -35,7 +75,6 @@ import type {
   ReminderDoc,
   SessionDoc,
   SessionWriter,
-  SettingsDoc,
   WorkUnitDoc,
 } from './lib/db/types.js';
 import { backupSettings, briefingSettings, reminderSettings } from './lib/boardsettings.js';
@@ -65,7 +104,7 @@ import {
   writeStartRequest,
   ksScriptsDir,
 } from './lib/master.js';
-import { isMasterDevice, MasterRequestQueue } from './lib/master-device.js';
+import { isMasterDevice, MasterRequestGate, masterUnreachable, masterUnreachableText } from './lib/master-device.js';
 import { masterEvent, recordMasterEvent, scheduleRequestEvent, supervisorEvent } from './lib/master-events.js';
 import {
   defaultDeviceName,
@@ -80,9 +119,21 @@ import {
 import { planSelfLabel } from './lib/device-label.js';
 import { listDevices, writeDevicesCache } from './lib/device-list.js';
 import { sharedBlocks } from './lib/device-backfill.js';
-import { pendingSettingsWrite, syncSharedSettings } from './lib/sharedsettings.js';
+import {
+  BOARD_SETTINGS_FILE,
+  fileMasterId,
+  linkedSettingsDocs,
+  readBoardSettings,
+  SETTINGS_DOC_ID,
+  settingsTopicDoc,
+  syncLinkedSettings,
+  writeBoardSettings,
+} from './lib/sharedsettings.js';
+import { hasNoBlocks, restoreFromStore, sharedPatch, sharedSig } from './lib/settings-store.js';
+import { ClockWatch, clockProblemText } from './lib/linked-time.js';
 import { pruneFired, readFired, recordFired, shouldFire, writeFired } from './lib/reminders-fired.js';
 import { CardOwners } from './lib/ownership.js';
+import { ownerLookup } from './lib/card-owner.js';
 import { activeRun, doneSweeps, lastSweepAt, listRuns, runStatus, type BackupRun } from './lib/backup-runs.js';
 import { createHash } from 'node:crypto';
 import { listObjects, readArchiveSettings, resolveGcsConfig, type RemoteObject } from './lib/archive-core.js';
@@ -92,14 +143,14 @@ import { notify, terminalNotifierAvailable } from './lib/notify.js';
 import { ksPluginRoot, liveRoot, rootContext } from './lib/ksroot.js';
 import { parseKsSetup } from './lib/update.js';
 import { cloneState, detectBuild, realGit } from './lib/build-info.js';
-import { announcePatch, marketplaceVersions, newerAnnounced } from './lib/release-announce.js';
+import { linkedReleases, marketplaceVersions, newerAnnounced } from './lib/release-announce.js';
 import {
   currentRelease,
   decideRelease,
   updateTarget,
   decideVersion,
+  linkedVersion,
   newInRelease,
-  raisePatch,
   readReleaseCheck,
   readUpdateState,
   readVersionStatus,
@@ -123,12 +174,7 @@ import {
 import { parseComplete, readRange } from './lib/jsonl.js';
 import { Checkpoints } from './lib/checkpoints.js';
 import { startPocketbase, type PbHandle } from './lib/pbserver.js';
-import {
-  currentPhase,
-  derivePhaseModel,
-  projectWorkflowType,
-  unitCompleted,
-} from './lib/phasemodel.js';
+import { currentPhase, unitCompleted } from './lib/phasemodel.js';
 import { joinUnit, sessionMatchesUnit } from './lib/join.js';
 import { CLAUDE_SESSIONS_DIR, readLiveProcesses, toLiveSession, type LiveProcess } from './lib/claude-sessions.js';
 import { peerSessions, peerSessionsSig } from './lib/peers.js';
@@ -146,9 +192,37 @@ import { isInProject, listWorktrees, toplevel } from './lib/worktree.js';
 import { dayStr, fileDay, pruneRotations, rotateFile } from './lib/rotate.js';
 import { scheduler, type Scheduler } from './lib/schedule.js';
 import { LiveMirror, type LiveSpec } from './lib/live-mirror.js';
-import { liveSources } from './lib/live-sources.js';
-import { openErrors, recordError, resolveError } from './lib/errors-log.js';
-import { DeviceCommandQueue, refusal, runCommand, type Step, type StepResult } from './lib/device-commands.js';
+import { liveSources, MASTER_LISTENERS } from './lib/live-sources.js';
+import { deadProblemKeys, openErrors, recordError, resolveError } from './lib/errors-log.js';
+import { JOB_TITLES } from './lib/job-titles.js';
+import { COMMANDS_CLEANUP_MS, commandDigest, DeviceCommandQueue, refusal, runCommand, type Step, type StepResult } from './lib/device-commands.js';
+import { daemonEventOf } from './lib/events-append.js';
+import { PeerNet } from './lib/peer/net.js';
+import { applyPersonWrite, buildOps, personAccess, READ_ONLY_OPS, releaseCardIn } from './lib/peer/ops.js';
+import { AwayQueue } from './lib/peer/away-queue.js';
+import { outboxHandOver } from './lib/peer/outbox-handover.js';
+import { droppedReason, PersonQueueKeeper } from './lib/peer/person-queue.js';
+import {
+  briefingItemDocs,
+  byId,
+  commandStoreWithTopic,
+  dailyLogDocs,
+  DeviceRecord,
+  MASTER_TOPICS,
+  masterEventsWithTopic,
+  newest,
+  sessionDocs as sessionDocsTopic,
+  TOPIC_LIMITS,
+  TOPICS,
+  topicWriter,
+} from './lib/peer/publish.js';
+import { doorProblemWanted, portListening, publishDoorIfWanted, type DoorPublishResult } from './lib/peer/door-publish.js';
+import { execFor, findTailscale } from './lib/peer/tailscale.js';
+import { LINK_REQUEST_FILE, outboxDir } from './lib/peer/layout.js';
+import { readDoor, readPeers } from './lib/peer/files.js';
+import { allowCopyWrites, openCheckHold, openStaleMoveHold, readCopyState, writeCopyState } from './lib/copy-gate.js';
+import { EXIT_AFTER_MOVE_HOLD, moveHoldDecision } from './lib/move-hold.js';
+import type { Doc } from './lib/peer/protocol.js';
 import { fetchLinearFacts, type LinearFacts } from './lib/linear-sync.js';
 import { MemorySync, type GitRun } from './lib/memory-sync.js';
 import { expandHome } from './lib/ksconfig.js';
@@ -169,8 +243,6 @@ if (!conf) {
   process.exit(0);
 }
 const { projectId, commonDir: PROJECT_COMMON_DIR, projectPath } = conf;
-const provider = createProvider(cfg);
-const writer: SessionWriter = provider.writer();
 
 // ── this device (one board for several devices) ─────────────────────────────
 // Generated once and stored as ks.KS_DEVICE_ID (lib/device.ts; KS_DEVICE_ID in
@@ -186,25 +258,19 @@ const DEVICE_ID: DeviceIdResolution & { stored: boolean } = (() => {
     return { ...resolveDeviceId(), stored: false };
   }
 })();
+/**
+ * This device's store. On Firestore it is this device's own part of the
+ * database (`<firestore_root>/<deviceId>/…`, lib/db/rooted.ts); the flat layout
+ * 0.9 wrote at the database root (`FLAT`) is read once, by the first copy
+ * (lib/first-copy.ts, storeReady), and written only by the mark.
+ */
+const provider = createProvider(cfg, { deviceId: DEVICE_ID.deviceId });
+const FLAT = provider.prefix ? createFirestoreProvider(cfg, { deviceId: DEVICE_ID.deviceId, layout: 'flat' }) : null;
+// The store's write gate holds every other process of this device while the first-start copy runs
+// (lib/copy-gate.ts); the daemon's own writes (the copy, the mark) are not held.
+allowCopyWrites(true);
 const SELF = { deviceId: DEVICE_ID.deviceId, defaultName: defaultDeviceName() };
 const devicesStore = provider.devices();
-/** The command that sets a store up for devices (scripts/one-off/backfill-devices.ts),
- * ready to paste: the ks-flow plugin's own folder and this daemon's data dir. */
-function backfillCmd(): string {
-  const root = ksPluginRoot('ks-flow');
-  const q = (p: string) => `'${p.replace(/'/g, `'\\''`)}'`;
-  const src = root ? q(join(root, 'src')) : 'plugins/ks-flow/src';
-  return `cd ${src} && { [ -d node_modules ] || npm ci; } && npx tsx ../scripts/one-off/backfill-devices.ts --data-dir ${q(DATA_DIR)}`;
-}
-/**
- * Device mode: meta/settings exists (the backfill ran), so this daemon keeps
- * devices/{self}. Until then it keeps the one-device behaviour (meta/project)
- * and writes no device data, so a board that predates devices keeps working;
- * every heartbeat checks again, so running the backfill switches it over
- * within a minute.
- */
-let deviceMode = false;
-let backfillAsked = false; // "run the backfill" logged once
 const DEVICE_HEARTBEAT_MS = 60_000;
 
 // ── versioning (lib/versioning.ts, README "Versioning") ──────────────────────
@@ -224,11 +290,402 @@ const BUILD = detectBuild({ daemonDir: DAEMON_DIR, findRoot: () => ksPluginRoot(
 const CODE: CodeVersion = { version: BUILD.version, schemaVersion: SCHEMA_VERSION, dev: BUILD.dev, devReason: BUILD.devReason };
 const DAEMON_VERSION = BUILD.version;
 
+// ── links to the other devices (lib/peer/, docs/ks-flow-links-spec.md) ──────
+// Devices tell each other everything through their doors, never through the
+// store. `net` holds this device's door (127.0.0.1, published on the tailnet
+// by doorTick), a follower of each linked device and their last copies (the
+// mirror files the board and the CLIs read); `net.topics` is what this device
+// publishes. Each row the daemon writes to its own store also lands in its
+// topic (`writer`, `commandStore`, `masterEventsStore`), and its device record
+// is one document in memory (`record`). A Mac with no link works as before:
+// the door listens and nobody calls it.
+let door: DoorPublishResult = { address: null, reason: 'the door is not open yet', published: false, error: null };
+/** The door was published on the tailnet (door.json at start, then each publish): a mapping this daemon made may still be there. */
+let doorWasPublished = readDoor(DATA_DIR)?.published === true;
+let netStarted = false;
+/** `net.start()` ran once (the linked devices' last copies are loaded, even when the door could not open). */
+let netTried = false;
+/** The store's own writer, without topics (person-level writes on the master device patch their topics themselves). */
+const storeWriter: SessionWriter = provider.writer();
+/** Writes of person-level rows to this device's own store (the door's `person.write` on the master, and the notes that waited for it). */
+const personDeps = personAccess({
+  projectId,
+  writer: storeWriter,
+  briefing: provider.briefing(),
+  // While this device takes over the person-level rows its topics stay empty (a half set is never published).
+  topics: {
+    set: (t, id, d): boolean => (takeover.taking() ? false : net.topics.set(t, id, d)),
+    delete: (t, id): boolean => (takeover.taking() ? false : net.topics.delete(t, id)),
+  },
+  // A person.write is also compared with this device's own pending store-outbox entry for the row (Firestore, offline; PocketBase has no outbox).
+  outbox: () => provider.outbox?.() ?? null,
+  // A person.write that lost to the stored row's time is dropped with this line.
+  log: (l) => log(l),
+});
+/** The door's `person.write` (and the waiting notes this device applies as the master): each row it writes is counted again (section 37, M2). */
+const countedPersonDeps: typeof personDeps = {
+  ...personDeps,
+  async personWrite(coll, op, id, doc) {
+    await personDeps.personWrite(coll, op, id, doc);
+    personRowsChanged();
+  },
+};
+const net: PeerNet = new PeerNet({
+  dataDir: DATA_DIR,
+  self: () => ({ deviceId: SELF.deviceId, name: record.name(), version: DAEMON_VERSION, schemaVersion: SCHEMA_VERSION }),
+  ops: buildOps({
+    self: () => ({ deviceId: SELF.deviceId, name: record.name(), version: DAEMON_VERSION }),
+    isMaster: () => masterHere(),
+    takingOver: () => takeover.sentence(),
+    addCommand: (doc) => commandStore.addDeviceCommandOnce(doc),
+    commandPosted: (doc, added) => {
+      if (added) log(`commands: ${doc.command} posted by ${doc.from.by} on ${doc.from.deviceId}`);
+      // Handed over through the door: only now may it run (lib/device-commands.ts).
+      commandQueue.announce(doc.uid, commandDigest(doc));
+      feedCommands();
+    },
+    masterRequest: (req) => masterRequests.take(req),
+    ...countedPersonDeps,
+    // A fresh export's digest that the record does not carry yet goes into the record at once (section 36, H1/H2 a).
+    onExportDigest: (digest) => onExportDigest(digest),
+    setName: (name) => record.patch({ name }).then(onNameOrLabel),
+    setLabel: (label) => record.patch({ label }).then(onNameOrLabel),
+    devices: () => net.devices(),
+    cardInUse: (unitId) => cardInUse(unitId),
+    releaseCard: releaseCardIn({
+      self: SELF.deviceId,
+      store: devicesStore,
+      topics: { delete: (t, id): boolean => net.topics.delete(t, id) },
+      owned: (unitId, by) => {
+        owners.set(unitId, by);
+        log(`ownership: ${unitId} released to ${by}`);
+      },
+    }),
+  }),
+  readOnlyOps: READ_ONLY_OPS,
+  address: () => door.address,
+  addressProblem: () => door.reason,
+  doorPort: cfg.doorPort,
+  tailnetPort: cfg.doorTailnetPort,
+  // A person asking to link: publish the door first when it has no address yet,
+  // so the very first `ks-flow link --offer` works. A Mac that never links never
+  // gets a `serve` mapping.
+  beforeRequest: async () => {
+    if (!door.address) await publishNow(true);
+  },
+  // The last link was removed (or Forget): the tailnet mapping goes when nothing wants it any more.
+  // The notes that waited for the device that went stay: this device is the master, or hands them on.
+  afterRequest: (req) => {
+    if (req.kind === 'unlink') {
+      void publishNow(false, true).catch((e) => log('links: door check failed', (e as Error)?.message));
+      reconcilePersonWrites();
+    } else if (!net.isDoorOpen) {
+      // The first link request while the door is still closed: now it is worth an entry and a notice.
+      linkAsked = true;
+      doorOpenProblem();
+    }
+  },
+  // A device said it is not the master to a waiting note: look at who the master is now.
+  onNotMaster: (id) => personQueue.onNotMaster(id),
+  // The master did not apply a change made here (and said why): one quiet problem for it (section 35, E).
+  onPersonAnswer: (_id, args, answer) => {
+    const why = droppedReason(answer);
+    if (why) reportNotApplied(args, why);
+  },
+  // Waiting calls were just sent or held for `future`: say so while any is (section 35, D).
+  onQueueSettled: () => checkHeldFuture(),
+  log: (m) => log(m),
+});
+/**
+ * Notes and Briefing changes that waited for a master device that is not the
+ * master any more (lib/peer/person-queue.ts): written here when this device is
+ * the master (after the take-over), else moved to the new master's queue.
+ */
+const personQueue = new PersonQueueKeeper({
+  queue: new AwayQueue({ dir: outboxDir(DATA_DIR), log: (m) => log(m) }),
+  self: SELF.deviceId,
+  master: () => currentMasterId(),
+  taking: () => takeover.taking(),
+  linked: (id) => net.linkList().some((l) => l.deviceId === id),
+  apply: (args) => applyPersonWrite(countedPersonDeps, args),
+  kick: (id) => net.kick(id),
+  onDropped: (call, why) => reportNotApplied(call.args, why),
+  log: (m) => log(m),
+});
+
+/**
+ * 13b: the store outbox's flusher meets a person-level entry this device may no longer write (it is not the master
+ * any more): it becomes a `person.write` call to the master in the waiting-note queue (lib/peer/person-queue.ts),
+ * with the time it was made, instead of moving to outbox/failed/. The outbox cannot know the peer layer, so the
+ * daemon hands it this callback; wired before the first flush (storeReady's copy can flush too).
+ */
+function wireOutboxHandOver(): void {
+  provider.outbox?.()?.onRefused(outboxHandOver(personQueue));
+  // A flush that wrote a person-level document: its rows are counted again (section 37, M2).
+  provider.outbox?.()?.onPersonFlushed(personRowsChanged);
+}
+
+/** Make the waiting person-level writes match who the master is (at start, on a master change, after a take-over or an unlink). */
+function reconcilePersonWrites(): void {
+  void personQueue
+    .reconcile()
+    .then(() => checkHeldFuture())
+    .catch((e) => log('person: waiting notes not reconciled', (e as Error)?.message));
+}
+
+/** This device's record: devices/<self> in the store and the `device` topic, one document. */
+const record = new DeviceRecord({ self: SELF.deviceId, topics: net.topics, write: (p) => devicesStore.mergeDevice(SELF.deviceId, p) });
+/** The daemon's writer: cards and sessions also land in their topics. */
+const writer: SessionWriter = topicWriter(storeWriter, net.topics);
+/** The command methods of the store, each write also in the `commands` topic. */
+const commandStore = commandStoreWithTopic(devicesStore, net.topics);
+/** A linked device this device let go (Settings → Devices' Forget): its last copy does not count. */
+const forgottenPeer = (id: string): boolean => net.peerState(id)?.forgotten === true;
+
+/** This device's store as the port tool names it (lib/port-store.ts storeIdentity). */
+const STORE_ID_OPTS = { deviceId: DEVICE_ID.deviceId, projectId, pocketbaseDir: POCKETBASE_DATA, emulatorHost: process.env.FIRESTORE_EMULATOR_HOST };
+
+// ── becoming the master device (lib/master-takeover.ts) ────────────────────
+// When the shared settings name this device as the master, it takes the
+// person-level rows from the old master (its door's `person.export`), else from
+// the flat layout (Firestore, once), else starts with what it has. While it
+// takes them it publishes no person-level topic, keeps no master-only
+// listener and fires no reminder or Briefing notice (personGate).
+const takeover = new MasterTakeover({
+  dataDir: DATA_DIR,
+  self: DEVICE_ID.deviceId,
+  projectId,
+  provider,
+  identity: storeIdentity(cfg, STORE_ID_OPTS),
+  linked: (id) => net.linkList().some((l) => l.deviceId === id),
+  name: (id) => {
+    const d = net.devices().find((x) => x.deviceId === id);
+    return d?.name || d?.defaultName || net.linkList().find((l) => l.deviceId === id)?.name || id;
+  },
+  call: (id, op, args) => net.call(id, op, args),
+  // L5 (section 36): the digest the old master's export carried is recorded for it, so the puller does not pull it once more.
+  recordDigest: (id) => recordDigestOf(id),
+  recordPulled: (id, entry) => recordPulled(id, entry),
+  // The notes that waited for the old master are written before the take-over is done (the board's writes open then).
+  applyWaiting: (): Promise<{ blocked: string | null }> => personQueue.applyOwn(),
+  flat: FLAT ? { provider: FLAT, identity: storeIdentity(cfg, { ...STORE_ID_OPTS, layout: 'flat' }) } : null,
+  log: (l) => log(l),
+  onState: (s, before) => onTakeoverState(s, before),
+});
+
+// ── the person-level rows live on the master only (lib/person-pull.ts) ─────
+// This device's record says how many person-level rows its own store holds
+// (`personRows`) and a digest of their ids and times (`personDigest`). The master
+// pulls from every linked, online device whose digest is not empty and differs
+// from the one it last pulled (`pulledDigest` in its record); no clock is read.
+// Nothing is ever dropped or purged: a device that is not the master keeps its
+// rows as inert copies (docs/ks-flow-links-spec.md section 35).
+// The count is read from the store at start, on a master change, after a
+// take-over, after a pull, after a person-level write this daemon makes (the
+// door's, an import, the auto-unpause) and after an outbox flush that wrote one,
+// and (PocketBase, a local read) at each heartbeat: never on a timer on
+// Firestore (a failed count retries with a backoff, lib/person-recount.ts).
+/** This device's person-level rows, tombstones included, as last counted (null: not counted yet). */
+let personRowsCount: number | null = null;
+
+/** Its name for the log lines: name ?? defaultName ?? the link's name, else the id. */
+function personPeerName(id: string): string {
+  const d = net.devices().find((x) => x.deviceId === id);
+  return d?.name || d?.defaultName || net.linkList().find((l) => l.deviceId === id)?.name || id;
+}
+
+const puller = new PersonPuller({
+  self: DEVICE_ID.deviceId,
+  call: (id, op, args) => net.call(id, op, args),
+  importRows: (from, rows) =>
+    importPerson({
+      provider,
+      projectId,
+      self: DEVICE_ID.deviceId,
+      dataDir: DATA_DIR,
+      target: storeIdentity(cfg, STORE_ID_OPTS),
+      bundle: personBundle({ self: DEVICE_ID.deviceId, from: { provider: 'peer', device: from }, rows, now: new Date() }),
+      log: (l) => log(l),
+    }),
+  pulledDigest: () => pulledDigestOf(record.get()),
+  recordPulled: (id, entry) => recordPulled(id, entry),
+  // Only the master pulls, and not while it takes the rows over (the take-over is the first pull from the old master).
+  may: () => masterHere() && !takeover.taking(),
+  onPulled: () => {
+    schedulePersonPublish();
+    void countPersonRows();
+  },
+  // A pull that has kept failing for an hour is named in a quiet problem (section 35, H).
+  onStuck: (id, why, since) => problem(pullStuckKey(id), PULL_STUCK_TITLE, pullStuckText(personPeerName(id), why, since), null, { notice: false }),
+  onOk: (id) => problemSolved(pullStuckKey(id), true),
+  name: (id) => personPeerName(id),
+  log: (l) => log(l),
+});
+
+/** What the master recorded of a pull from `id`: into this device's record (the puller's and the take-over's). */
+async function recordPulled(id: string, entry: PulledEntry): Promise<void> {
+  await record.patch({ pulledDigest: { ...pulledDigestOf(record.get()), [id]: entry } });
+}
+
+/** The digest the linked device's record shows now, as this device last got it (null: none, or no record here). */
+function recordDigestOf(id: string): string | null {
+  const d = linkedRecords().find((r) => r.deviceId === id)?.personDigest;
+  return typeof d === 'string' ? d : null;
+}
+
+/**
+ * `person.export` computed a digest over a fresh read of this device's rows (section 36, H1/H2 a): when the record
+ * carries another, the record is republished with it (and the rows counted again, for `personRows`), so a record that
+ * went stale (a failed recount, a row that landed after the count) is made true by the very pull that found it out.
+ */
+function onExportDigest(digest: string): void {
+  if ((record.get().personDigest ?? '') === digest) return;
+  void record
+    .patch({ personDigest: digest })
+    .catch((e) => log('person: the record not written (tried again with the next change)', (e as Error)?.message))
+    .finally(() => void countPersonRows());
+}
+
+/**
+ * Count this device's person-level rows once (one read of the four collections) and write `personRows` and
+ * `personDigest` into its record, then look at the pulls. True when the rows were read; false when the read failed.
+ * Never called on a timer: `countPersonRows` asks for it at the moments the rows change, and a failed count is
+ * retried with a backoff (lib/person-recount.ts, section 37, M2).
+ */
+async function countPersonRowsOnce(): Promise<boolean> {
+  const p: Partial<DeviceDoc> = {};
+  try {
+    const rows = await readPersonRows(provider, projectId);
+    personRowsCount = countRows(rows);
+    p.personRows = personRowsCount;
+    p.personDigest = rowsDigest(rows);
+  } catch (e) {
+    log('person: the notes and Briefing rows here not counted (tried again)', (e as Error)?.message);
+    return false;
+  }
+  await record.patch(p).catch((e) => log('person: the record not written (tried again with the next change)', (e as Error)?.message));
+  lookPersonRows();
+  return true;
+}
+
+const recounter = new Recounter({ count: countPersonRowsOnce });
+
+/** Count the rows now (at start, after a take-over, a pull, a master change; `personRowsChanged` for the writes). A request during a count makes it run once more. */
+function countPersonRows(): Promise<void> {
+  return recounter.request();
+}
+
+/** The first count of this run was asked for: from now on a person-level write or flush asks for another (before it, the start count covers them). */
+let personRecountReady = false;
+
+/** This daemon wrote a person-level row to its own store (the door's write, an import, the auto-unpause, an outbox flush): count the rows again. */
+function personRowsChanged(): void {
+  if (personRecountReady) void countPersonRows();
+}
+
+/** The linked devices' records as this device last got them (a device whose record never came is left out). */
+function linkedRecords(): HolderRecord[] {
+  const out: HolderRecord[] = [];
+  for (const l of net.linkList()) {
+    const doc = net.docs(l.deviceId, TOPICS.device)[l.deviceId];
+    if (doc) out.push({ ...(doc as Record<string, unknown>), deviceId: l.deviceId });
+  }
+  return out;
+}
+
+/** Pull from the linked devices that are due (on the master). At start, on every record change, and every tick. Never throws. */
+function lookPersonRows(): void {
+  if (!netStarted) return;
+  if (!masterHere()) {
+    // Not the master: nothing is pulled, and no pull is failing.
+    puller.forget();
+    return;
+  }
+  void puller.look({
+    records: linkedRecords,
+    linked: (id) => net.linkList().some((l) => l.deviceId === id),
+    // A device that is away is pulled once it is back.
+    online: (id) => net.peerState(id)?.online === true,
+  });
+}
+
+// ── what the sender of a person-level change reports (lib/person-problems.ts, section 35 D and E) ─────
+
+/** The text the held-change problem has now (so the entry is written once, not at every look). */
+let heldSaid: string | null = null;
+
+/** The old-master problem texts open now (key → text), so an entry is written once, not at every look. */
+const oldMasterSaid = new Map<string, string>();
+
+/** One quiet problem per master that answered a waiting change `bad_request` while on an older build; closed when none of this Mac's changes waits for it (section 37, M3). */
+function checkOldMaster(): void {
+  const want = new Map<string, string>();
+  for (const o of net.oldMasters()) want.set(oldMasterKey(o.deviceId), oldMasterText(personPeerName(o.deviceId), o.version));
+  for (const [key, text] of want) {
+    if (oldMasterSaid.get(key) === text) continue;
+    oldMasterSaid.set(key, text);
+    problem(key, OLD_MASTER_TITLE, text, null, { notice: false });
+  }
+  for (const key of [...oldMasterSaid.keys(), ...openProblems]) {
+    if (!key.startsWith(OLD_MASTER_PREFIX) || want.has(key)) continue;
+    oldMasterSaid.delete(key);
+    problemSolved(key, true);
+  }
+}
+
+/** While a change waits for `future` (its time is ahead of the master's clock), one quiet problem says so; it is closed when none waits. */
+function checkHeldFuture(): void {
+  // The sender's other quiet problem, a master on an older build, is looked at at the same moments (section 37, M3).
+  checkOldMaster();
+  const text = net.heldForFuture() > 0 ? heldText(personPeerName(currentMasterId())) : personQueue.heldForFuture() > 0 ? HELD_OWN_TEXT : null;
+  if (text === null) {
+    if (heldSaid !== null || openProblems.has(HELD_KEY)) problemSolved(HELD_KEY, true);
+    heldSaid = null;
+    return;
+  }
+  if (heldSaid === text) return;
+  heldSaid = text;
+  problem(HELD_KEY, HELD_TITLE, text, null, { notice: false });
+}
+
+/** A change made here that the master did not apply (the answer's reason is final: `older`, `missing`, `deleted`, …): a quiet problem per change. */
+function reportNotApplied(args: Record<string, unknown>, reason: string): void {
+  const coll = typeof args.coll === 'string' ? args.coll : '';
+  const id = typeof args.id === 'string' ? args.id : '';
+  if (!coll || !id) return;
+  const fromDoc = (args.doc as { kind?: unknown } | undefined)?.kind;
+  let kind: unknown = fromDoc;
+  if (kind === undefined && coll === 'reminders') {
+    try {
+      kind = masterDocs<ReminderDoc>('reminders').find((r) => r.uid === id)?.kind;
+    } catch {
+      /* the master's copy is not here: a reminder */
+    }
+  }
+  problem(droppedKey(coll, id), DROPPED_TITLE, droppedText(coll, kind, reason), null, { notice: false });
+}
+
+/** An hour apart: the "not applied" entries older than 7 days are closed. */
+let droppedSweptAt = 0;
+function sweepDropped(): void {
+  if (Date.now() - droppedSweptAt < 3_600_000) return;
+  droppedSweptAt = Date.now();
+  for (const key of expiredDropped(openErrors(DATA_DIR), Date.now())) problemSolved(key, true);
+}
+
+/** The `personHand` job: the pull, when due (a look also runs on every linked record change); the sender's problems. */
+async function personHandTick(): Promise<void> {
+  // The rows are counted at start and when they change, never here (section 37, M2); a failed count retries by itself.
+  lookPersonRows();
+  checkHeldFuture();
+  sweepDropped();
+}
+
 /**
  * This device's version status (<dataDir>/version-status.json): what the board,
  * the SessionStart hook, `ks-setup doctor` and every store writer of this device
- * read. It starts from the last file (still read-only while this is the same,
- * behind code) and is redone on every meta/settings read and every minute.
+ * read. It starts from the last file's numbers (while this is the same code)
+ * and is redone every minute and whenever a linked device's record changes.
  */
 let versionStatus: VersionStatus = startupStatus(
   readVersionStatus(DATA_DIR),
@@ -263,12 +720,12 @@ function saveVersionStatus(): void {
   }
 }
 
-/** Compare this code with meta/settings (null: not read / no meta/settings), then notice, gate and update. */
-function versionTick(settings: SettingsDoc | null): void {
+/** Compare this code with the newest among the linked devices (lib/versioning.ts linkedVersion), then notice and update. */
+function versionTick(): void {
   const wasReadOnly = versionStatus.readOnly;
   const d = decideVersion({
     prev: versionStatus,
-    settings,
+    settings: linkedVersion(net.devices(), SELF.deviceId),
     code: CODE,
     mode: BUILD.mode,
     update: readUpdateState(DATA_DIR),
@@ -295,7 +752,7 @@ function versionTick(settings: SettingsDoc | null): void {
 }
 
 // ── the release check (lib/versioning.ts decideRelease) ─────────────────────
-// The store's version only moves when another device runs something newer;
+// The linked devices' versions only say another device runs something newer;
 // a new KS release is found here: at most hourly, ks's `ks-setup update --check
 // --json` (through the login shell, for claude on PATH; in the KarmaSuite
 // checkout, where its installs are resolved), its answer kept in
@@ -306,20 +763,21 @@ const LOGIN_PRELUDE =
   '[ -f "$HOME/.zshrc" ] && source "$HOME/.zshrc"; } 2>/dev/null;';
 const RELEASE_CHECK_TIMEOUT_MS = 10 * 60_000;
 let releaseChecking = false;
-/** A newer release was announced in meta/settings.releases: the next releaseTick checks at once. */
+/** A linked device announced a newer release: the next releaseTick checks at once. */
 let releaseForce = false;
 
 // ── release announcements (lib/release-announce.ts) ─────────────────────────
 /** The announced map last acted on (so one announcement starts one check). */
 let releasesSeen: string | null = null;
-/** meta/settings changed: a release newer than what is installed here → check now. */
-function onReleasesAnnounced(settings: SettingsDoc): void {
-  const sig = JSON.stringify(settings.releases ?? {});
+/** A linked device's record changed: a release it announces newer than what is installed here → check now. */
+function onReleasesAnnounced(): void {
+  const releases = linkedReleases(net.devices(), SELF.deviceId);
+  const sig = JSON.stringify(releases);
   if (sig === releasesSeen) return;
   releasesSeen = sig;
-  const newer = newerAnnounced(settings.releases, installedVersions(Object.keys(settings.releases ?? {})));
+  const newer = newerAnnounced(releases, installedVersions(Object.keys(releases)));
   if (!newer.length || CODE.dev) return;
-  log(`version: announced in the store: ${newer.map((n) => `${n.plugin} ${n.installed} → ${n.announced}`).join(', ')}`);
+  log(`version: announced by a linked device: ${newer.map((n) => `${n.plugin} ${n.installed} → ${n.announced}`).join(', ')}`);
   releaseForce = true;
   releaseTick();
 }
@@ -328,11 +786,12 @@ function onReleasesAnnounced(settings: SettingsDoc): void {
 let announcedHead: string | null = null;
 /**
  * A daemon running from a clone on main, clean and level with its upstream
- * (pushed): raise meta/settings.releases to the clone's marketplace.json
- * versions, only upward. Anything else announces nothing.
+ * (pushed): put the clone's marketplace.json versions into this device's own
+ * record (`releases`), which every linked device reads. Anything else
+ * announces nothing (the last announcement stays).
  */
 async function maybeAnnounceRelease(): Promise<void> {
-  if (BUILD.mode !== 'clone' || !BUILD.pluginRoot || !devicesStore.raiseVersion) return;
+  if (BUILD.mode !== 'clone' || !BUILD.pluginRoot) return;
   const st = cloneState(BUILD.pluginRoot, realGit);
   if (!st || st.branch !== 'main' || st.dirty) return;
   let head: string;
@@ -349,12 +808,10 @@ async function maybeAnnounceRelease(): Promise<void> {
   } catch {
     return;
   }
-  const next = await devicesStore.raiseVersion((cur) => {
-    const r = announcePatch(cur?.releases, mine);
-    return r ? { releases: r, releasesBy: SELF.deviceId, releasesAt: nowIso() } : null;
-  });
+  if (!Object.keys(mine).length) return;
+  const changed = await record.patch({ releases: mine });
   announcedHead = head;
-  if (next) log(`version: announced the pushed release in the store: ${Object.entries(next.releases ?? {}).map(([p, v]) => `${p} ${v}`).join(', ')}`);
+  if (changed) log(`version: announcing the pushed release to the linked devices: ${Object.entries(mine).map(([p, v]) => `${p} ${v}`).join(', ')}`);
 }
 
 /** The KarmaSuite checkout, when it exists (the cwd ks-setup and the resolver see). */
@@ -435,7 +892,7 @@ function releaseTick(): void {
     } else if (c.state !== 'current') log(`version: release check ${c.state}: ${c.reason ?? ''}`);
     // The answer reaches the status file, the notice and the update now.
     try {
-      versionTick(sharedSettings);
+      versionTick();
     } catch (e) {
       log('version: tick after the release check failed', (e as Error)?.message);
     }
@@ -492,73 +949,321 @@ function launchUpdate(): void {
   }
 }
 
-/** Once per run: raise meta/settings' version (and schema) to this code's, only upward; never from a dev build. */
-let versionRaised = false;
-async function maybeRaiseVersion(): Promise<void> {
-  if (versionRaised || !devicesStore.raiseVersion) return;
-  if (CODE.dev) {
-    versionRaised = true;
-    log(`version: dev build (${CODE.devReason}) — meta/settings' version is left alone`);
-    return;
+/** This board's settings file's shared blocks (for the store's own meta/settings row). */
+function localSharedSettings(): ReturnType<typeof sharedBlocks> {
+  return sharedBlocks(readBoardSettings(DATA_DIR));
+}
+
+/**
+ * The store's meta/settings, once per run: created when it is missing (on
+ * Firestore in this device's own part). Nothing reads it back: the shared
+ * settings travel over the links, and the flat layout's meta/settings is
+ * touched only by the mark (lib/first-copy.ts).
+ */
+let storeSettingsDone = false;
+async function ensureStoreSettings(): Promise<void> {
+  if (storeSettingsDone) return;
+  if (!(await devicesStore.getSettings())) {
+    await devicesStore.createSettings({ ...localSharedSettings(), masterDeviceId: currentMasterId(), sharedUpdatedAt: nowIso() });
+    log('devices: created meta/settings in the store');
   }
-  const next = await devicesStore.raiseVersion((cur) => raisePatch(cur, CODE, SELF.deviceId, nowIso()));
-  versionRaised = true;
-  if (next) {
-    log(`version: raised meta/settings to ${next.version ?? '?'} (schema ${next.schemaVersion ?? '?'})`);
-    applySettings(next);
+  storeSettingsDone = true;
+}
+
+/** The mark of the flat layout is still to be made (it failed: tried again every minute). */
+let markPending = false;
+
+/** store-copy.json: the other processes of this device hold their writes while it says `copying` (lib/copy-gate.ts). */
+function saveCopyState(state: 'copying' | 'done', reason: string | null = null): void {
+  try {
+    writeCopyState(DATA_DIR, state, reason);
+  } catch (e) {
+    log('store: store-copy.json not written', (e as Error)?.message);
   }
 }
 
-/** This board's settings file's shared blocks (for a PocketBase store's own meta/settings). */
-function localSharedSettings(): ReturnType<typeof sharedBlocks> {
+/** The first copy's options (lib/first-copy.ts), for this daemon. */
+function firstCopyOptions(): Parameters<typeof firstCopy>[0] {
+  return {
+    flat: FLAT!,
+    part: provider,
+    self: SELF.deviceId,
+    projectId,
+    dataDir: DATA_DIR,
+    code: CODE,
+    onCopying: () => saveCopyState('copying'),
+    outbox: provider.outbox?.() ?? null,
+    flatIdentity: storeIdentity(cfg, { deviceId: SELF.deviceId, projectId, layout: 'flat', emulatorHost: process.env.FIRESTORE_EMULATOR_HOST }),
+    partIdentity: storeIdentity(cfg, { deviceId: SELF.deviceId, projectId, emulatorHost: process.env.FIRESTORE_EMULATOR_HOST }),
+    log: (l) => log(`store: ${l}`),
+  };
+}
+
+/** One more try at the mark (the `devices` job), while one is pending. */
+async function retryMark(): Promise<void> {
+  if (!markPending || !FLAT) return;
+  const r = await firstCopy(firstCopyOptions());
+  if (r.state === 'waiting') return;
+  if (r.markError) return;
+  markPending = false;
+}
+
+/**
+ * On Firestore, before anything is written: this device's part of the
+ * database must have been copied from the flat layout (lib/first-copy.ts).
+ * Until it has, the daemon writes nothing to the store, says so once (the log
+ * and one problem entry, resolved when the copy is done) and tries again every
+ * 30 s. A store of this device's own (PocketBase) has nothing to copy.
+ */
+async function storeReady(): Promise<void> {
+  // A store move runs, or stopped half way (its lock, lib/move-lock.ts): nothing is opened or written until it ended.
+  await holdOnMoveLock();
+  // An older build's move left store-copy.json at `copying`: no lock is there, so that move ended.
   try {
-    return sharedBlocks(JSON.parse(readFileSync(join(DATA_DIR, 'board-settings.json'), 'utf8')));
-  } catch {
-    return {};
+    if (openStaleMoveHold(DATA_DIR)) log('store: the gate an older store move left held is open again: no move holds its lock');
+  } catch (e) {
+    log('store: store-copy.json not written', (e as Error)?.message);
+  }
+  // A store this Mac left (`ks-flow store-switch --go` wrote meta/left there): nothing is written into it.
+  await holdOnLeftStore();
+  if (!FLAT) {
+    // No old layout here: a hold for 0.9 after the copy (from a Firestore start before .env changed) is not this store's.
+    try {
+      if (openCheckHold(DATA_DIR, 'recopy')) log('store: the gate held because this Mac ran ks-flow 0.9 after its copy is open again: this store is not that part');
+    } catch (e) {
+      log('store: store-copy.json not written', (e as Error)?.message);
+    }
+    return;
+  }
+  // This Mac ran 0.9 after its copy: nothing is written and nothing is marked until a person copies again.
+  await holdOnRecopy();
+  // Until this run has seen this part's meta/port, no other process of this device writes into it.
+  if (readCopyState(DATA_DIR)?.state !== 'done') saveCopyState('copying', 'starting');
+  let told = false;
+  for (;;) {
+    let r: Awaited<ReturnType<typeof firstCopy>>;
+    try {
+      r = await firstCopy(firstCopyOptions());
+    } catch (e) {
+      r = { state: 'waiting', reason: (e as Error)?.message ?? String(e) };
+    }
+    if (r.state !== 'waiting') {
+      saveCopyState('done');
+      if (r.state === 'copied') {
+        const c = r.port.counts;
+        log(
+          `store: copied this device's data from the flat layout into its own part (${provider.prefix}): ` +
+            Object.entries(c).filter(([, n]) => n).map(([k, n]) => `${n} ${k}`).join(', ') +
+            `${r.port.master ? '; as the master device, with the notes, reminders and Briefing' : ''}` +
+            `${r.port.left?.sessions ? `; ${r.port.left.sessions} session(s) of this device that are not in the project were left in the flat layout` : ''}`,
+        );
+      }
+      if (r.unmarked) log('store: a person took the mark back from the flat layout (unmark), so this Mac does not mark it. To mark it again: ks-flow port-store mark');
+      if (r.markError) {
+        markPending = true;
+        log(`store: the flat layout is not marked yet (${r.markError}); tried again every minute`);
+      }
+      if (told) problemSolved('store:copy');
+      return;
+    }
+    if (readCopyState(DATA_DIR)?.state === 'copying') saveCopyState('copying', r.reason);
+    if (!told) {
+      told = true;
+      const msg = `this device's data is being copied from the old shared layout into its own part of the store; nothing else is written until it is done (${r.reason})`;
+      log(`store: ${msg}`);
+      problem('store:copy', 'Store copy', msg);
+    }
+    // Not unref'd: nothing else keeps the daemon alive while it waits here.
+    await new Promise((res) => setTimeout(res, 30_000));
+  }
+}
+
+// ── the store chosen for every Mac (lib/store-switch.ts) ─────────────────────
+// One store is chosen for every Mac: `store` in the shared settings, reconciled
+// like the other shared settings. A Mac never moves by itself: a person runs
+// `ks-flow store-switch --go` on it. The daemon only says how it stands: its
+// record's `store` (`on`, or `other` while it is not the choice), one quiet
+// problem entry `store:choice` (no macOS notice), and at start the check for a
+// store this Mac left (`meta/left`): it then writes nothing there.
+
+/** The store this daemon runs on (what .env, else the environment, picked at start). */
+const RUNNING: MovePlace = runningPlace(cfg);
+const ENV_PATH = join(DATA_DIR, ENV_FILE);
+
+/** The daemon has started (the settings were reconciled with the linked Macs): the record may say how its store stands. */
+let storeReportReady = false;
+let storeStateSig = '';
+
+/**
+ * Say whether this Mac's store is the one chosen for every Mac: the record's
+ * `store` and the quiet problem `store:choice`. Run at start and whenever the
+ * settings file changes. It never moves the Mac, never writes .env, never
+ * restarts anything.
+ */
+async function reportStoreChoice(): Promise<void> {
+  if (!storeReportReady) return;
+  const choice = fileChoice(readBoardSettings(DATA_DIR));
+  const s: DeviceStoreState = storeState(RUNNING, choice);
+  if (s.state === 'other' && choice) problem('store:choice', 'Store choice', choiceProblemText(RUNNING, choice), null, { notice: false });
+  else problemSolved('store:choice', true);
+  const sig = JSON.stringify(s);
+  if (sig === storeStateSig) return;
+  await record.patch({ store: s }).then(
+    () => {
+      storeStateSig = sig;
+    },
+    (e) => log('store: the record’s store state not written (tried again with the next settings change)', (e as Error)?.message),
+  );
+}
+
+/** This process held on a store move: it never goes on in the same process (lib/move-hold.ts). */
+let heldOnMove = false;
+
+/**
+ * At the very start, before any store is opened or written (PocketBase is not
+ * even started): while a store move's lock is there (lib/move-lock.ts), or
+ * store-switch.json says `moving` with no lock (lib/move-hold.ts), a move runs
+ * or stopped half way, and the newest rows may be in either store. The daemon
+ * then writes nothing, opens no door, holds the problem `store:moving` with a
+ * macOS notice, and looks again every 30 seconds. Whether the move's process
+ * still runs is said, never acted on: a lock there is a hold. The way out is
+ * the move's end, or the person's `ks-flow store-switch --back`. A daemon that
+ * held never goes on in the same process: its config (.env) was read before
+ * the move, so when nothing holds any more it exits non-zero and launchd
+ * starts a fresh one. A daemon that never had to hold goes on as always.
+ */
+async function holdOnMoveLock(): Promise<void> {
+  await holdUntilClear({
+    key: 'store:moving',
+    everyMs: 30_000,
+    look: async (held) => {
+      const c = moveHoldDecision(DATA_DIR, heldOnMove);
+      if (c.action !== 'hold') return { state: 'clear', opened: false };
+      heldOnMove = true;
+      if (!held) {
+        log(`store: ${c.sentence}`);
+        problem('store:moving', 'Store move', c.sentence);
+      }
+      return { state: 'held' };
+    },
+    goingOn: 'the store move ended (its lock and its journal hold nothing any more)',
+    opened: '',
+  });
+  // Never go on in a process that held (lib/move-hold.ts): its config was read before the move.
+  if (heldOnMove) {
+    log(EXIT_AFTER_MOVE_HOLD);
+    pbHandle?.stop();
+    process.exit(1);
   }
 }
 
 /**
- * Is meta/settings there? Switches device mode on when it appears. A store
- * that can't be read keeps the current mode. PocketBase is one device's own
- * store: with no meta/settings there, the daemon creates it itself.
+ * At start, before anything is written: a store that carries `meta/left` was
+ * left by this Mac (`ks-flow store-switch --go`), so its rows are old. The
+ * daemon writes nothing into it: it holds the copy gate with its own sentence
+ * (the board and the CLIs are held too), holds the problem `store:left` with a
+ * macOS notice, and looks again every minute. The door, the links and every job
+ * wait meanwhile (main() has not got past storeReady). The way out is the
+ * person's: put the store lines back in .env and restart, or run
+ * `ks-flow store-switch --go --carry-this-store`. A store that does not answer
+ * is waited for (nothing is written before it has been read).
  */
-async function checkDeviceMode(): Promise<void> {
-  let settings: SettingsDoc | null | undefined;
-  if (live) {
-    // The listener's copy (it applies each change itself); none yet: wait for it.
-    settings = live.settings.get();
-    if (settings === undefined) return;
-  } else {
-    try {
-      settings = await devicesStore.getSettings();
-    } catch (e) {
-      if (!deviceMode) log('devices: meta/settings not readable, keeping the one-device behaviour for now:', (e as Error)?.message);
+async function holdOnLeftStore(): Promise<void> {
+  await holdUntilClear({
+    key: 'store:left',
+    look: (held) =>
+      leftCheck({
+        devices: devicesStore,
+        dataDir: DATA_DIR,
+        envPath: ENV_PATH,
+        held,
+        problem: (sentence) => {
+          log(`store: ${sentence}`);
+          problem('store:left', 'Store left', sentence);
+        },
+        // device.json says which store it started on, before it holds (the board and the doctor show it).
+        heldStore: { self: SELF, running: RUNNING, failed: (e) => log('store: device.json not written', (e as Error)?.message) },
+      }),
+    goingOn: 'the note that this Mac left this store is gone: going on',
+    opened: 'the gate held for a store this Mac left is open again: this store is not one it left',
+  });
+}
+
+/**
+ * At start on Firestore, once the part's `meta/port` is there and before the
+ * mark or any write: did this Mac run ks-flow 0.9 after its copy (the flat
+ * `devices/<self>.lastSeenAt` more than two minutes after the copy;
+ * lib/recopy.ts)? Then, as for a left store, the daemon writes nothing and does
+ * not mark, holds the copy gate with its own sentence, holds the problem
+ * `store:recopy` with a macOS notice, and looks again every minute. The way
+ * out is the person's: ks-flow stop, then ks-flow port-store recopy (or
+ * recopy --keep-part). Before it reads 0.9's heartbeat it sends the entries
+ * 0.9 left in the outbox to the old layout (`sendOld`); entries that cannot
+ * be sent hold the check as if 0.9 ran.
+ */
+async function holdOnRecopy(): Promise<void> {
+  if (!FLAT) return;
+  const flat = FLAT;
+  await holdUntilClear({
+    key: 'store:recopy',
+    look: (held) =>
+      recopyCheck({
+        flat,
+        part: provider,
+        self: SELF.deviceId,
+        dataDir: DATA_DIR,
+        held,
+        // What 0.9 left in the outbox goes to the old layout (whenever it was written) before the check reads its heartbeat: one start decides.
+        sendOld: async () => (await provider.outbox?.()?.sendOld(provider.prefix ?? '')) ?? { sent: 0, left: 0, why: null, oldestAt: null },
+        problem: (sentence) => {
+          log(`store: ${sentence}`);
+          problem('store:recopy', 'Store recopy', sentence);
+        },
+        heldStore: { self: SELF, running: RUNNING, failed: (e) => log('store: device.json not written', (e as Error)?.message) },
+      }),
+    goingOn: 'this Mac\'s part of the store was copied again from the old layout: going on',
+    opened: 'the gate held because this Mac ran ks-flow 0.9 after its copy is open again: nothing newer from 0.9 was found',
+  });
+}
+
+/**
+ * One start check that may hold (a left store, 0.9 after the copy): look; while
+ * it holds, nothing is written and it looks again every minute; a store that
+ * does not answer is looked at again every 30 s. `opened`: the check opened a
+ * hold of its own still in store-copy.json (from an earlier run). The door, the
+ * links and every job wait meanwhile (main() has not got past storeReady).
+ */
+async function holdUntilClear(c: {
+  key: string;
+  look: (held: boolean) => Promise<{ state: 'clear'; opened: boolean } | { state: 'held' } | { state: 'unreadable'; why: string }>;
+  goingOn: string;
+  opened: string;
+  /** How often to look again while held (default every minute). */
+  everyMs?: number;
+}): Promise<void> {
+  if (process.env.KS_FLOW_DRYRUN === '1') return;
+  let held = false;
+  let waitTold = false;
+  for (;;) {
+    const r = await c.look(held).catch((e) => ({ state: 'unreadable' as const, why: (e as Error)?.message ?? String(e) }));
+    if (r.state === 'clear') {
+      if (held) log(`store: ${c.goingOn}`);
+      else if (r.opened) log(`store: ${c.opened}`);
+      if (held) problemSolved(c.key);
       return;
     }
-  }
-  if (!settings && provider.name === 'pocketbase') {
-    await devicesStore.createSettings({
-      ...localSharedSettings(),
-      masterDeviceId: SELF.deviceId,
-      sharedUpdatedAt: nowIso(),
-    });
-    settings = await devicesStore.getSettings();
-    log('devices: created meta/settings in PocketBase (this device is the master device)');
-  }
-  if (!settings) {
-    if (!backfillAsked) {
-      backfillAsked = true;
-      log(`devices: no meta/settings in the store — run the one-time backfill on this device: ${backfillCmd()} (see its header). Until then this daemon keeps writing meta/project and no device data.`);
+    if (r.state === 'unreadable') {
+      if (!waitTold) {
+        waitTold = true;
+        log(`store: the store did not answer (${r.why}); nothing is written until it has been read. Tried again every 30 s.`);
+      }
+      // Not unref'd: nothing else keeps the daemon alive while it waits here.
+      await new Promise((res) => setTimeout(res, 30_000));
+      continue;
     }
-    return;
-  }
-  if (!live) applySettings(settings);
-  await maybeRaiseVersion().catch((e) => log('version: raise failed (retried next minute):', (e as Error)?.message));
-  if (!deviceMode) {
-    deviceMode = true;
-    log(`devices: meta/settings found — device mode on (this device ${SELF.deviceId}, master device ${settings.masterDeviceId})`);
-    await onDeviceModeOn();
+    held = true;
+    // Not unref'd: nothing else keeps the daemon alive while it waits here.
+    await new Promise((res) => setTimeout(res, c.everyMs ?? 60_000));
   }
 }
 
@@ -576,11 +1281,14 @@ const openProblems = new Set<string>();
 /** A job's failures are noticed from the third in a row (one may be a blip); a listener's at once. */
 const noticeAfter = (key: string): number => (key.startsWith('job:') ? 3 : 1);
 
-function problem(key: string, title: string, message: string, retryAt: number | null = null): void {
+/** `o.notice: false`: a quiet entry, never a macOS notice (store:choice). */
+function problem(key: string, title: string, message: string, retryAt: number | null = null, o: { notice?: boolean } = {}): void {
   try {
     const { entry } = recordError(DATA_DIR, { key, title, message, retryAt: retryAt ? new Date(retryAt).toISOString() : null });
     openProblems.add(key);
-    if (entry.count === noticeAfter(key)) {
+    if (o.notice === false) {
+      if (entry.count === 1) log(`errors: ${title}: ${message}`);
+    } else if (entry.count === noticeAfter(key)) {
       log(`errors: ${title}: ${message}`);
       notify(`ks-flow-problem-${key}`, `${title} is failing`, `${message}${retryAt ? ' — retrying on its own' : ''}. See the board's Errors page.`);
     }
@@ -589,12 +1297,13 @@ function problem(key: string, title: string, message: string, retryAt: number | 
   }
 }
 
-function problemSolved(key: string): void {
+/** `quiet`: the thing is gone, not mended (no "works again" notice). */
+function problemSolved(key: string, quiet = false): void {
   if (!openProblems.has(key)) return;
   openProblems.delete(key);
   try {
     const entry = resolveError(DATA_DIR, key);
-    if (entry && entry.count >= noticeAfter(key)) {
+    if (entry && !quiet && entry.count >= noticeAfter(key)) {
       log(`errors: ${entry.title} works again`);
       notify(`ks-flow-problem-${key}`, `${entry.title} works again`, `After ${entry.count} failure${entry.count === 1 ? '' : 's'} since ${new Date(entry.firstAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.`);
     }
@@ -640,109 +1349,256 @@ function kickBackupStatus(): void {
   backupStatusKick.unref?.();
 }
 
-let settingsArrived: () => void = () => {};
-/** The first meta/settings snapshot (startup waits for it, at most 10 s, before the device-mode check). */
-const settingsReady = new Promise<void>((res) => (settingsArrived = res));
-
-const LIVE = liveSources(provider.docDb?.(), devicesStore, SELF.deviceId);
+const LIVE = liveSources(provider.docDb?.(), SELF.deviceId);
 const live = LIVE
   ? {
-      settings: mirror.add(
-        tap(LIVE.settings, (s) => {
-          settingsArrived();
-          if (s) applySettings(s);
+      // The board renames or relabels this device in its own row: taken into the record.
+      self: mirror.add(
+        tap(LIVE.self, (row) => {
+          if (record.absorb(row)) void onNameOrLabel();
         }),
       ),
-      // Each change rewrites devices.json at once (peers, the board's master status).
-      devices: mirror.add(
-        tap(LIVE.devices, (list) => {
-          saveDevicesCache(list);
-          onDevicesMemory(list);
+      // A run or an index entry changed: the board's backup status follows in ~5 s, the topics now.
+      backupRuns: mirror.add(
+        tap(LIVE.backupRuns, (runs) => {
+          kickBackupStatus();
+          publishBackupTopics(undefined, runs);
         }),
       ),
-      foreignCards: mirror.add(tap(LIVE.foreignCards, (list) => onForeignCards(list))),
-      reminders: mirror.add(LIVE.reminders),
-      openItems: mirror.add(LIVE.openItems),
-      // A run or an index entry changed: the board's backup status follows in ~5 s.
-      backupRuns: mirror.add(tap(LIVE.backupRuns, () => kickBackupStatus())),
-      backupUnits: mirror.add(tap(LIVE.backupUnits, () => kickBackupStatus())),
-      // The message board (lib/device-commands.ts): commands for this device.
-      deviceCommands: mirror.add(tap(LIVE.deviceCommands, (list) => void commandQueue.take(list))),
-      // Only on the master device (syncMasterRequestsListener).
-      masterRequests: mirror.add(
-        tap(LIVE.masterRequests, (list) => {
-          if (list.length) void masterRequests.take(list);
+      backupUnits: mirror.add(
+        tap(LIVE.backupUnits, (units) => {
+          kickBackupStatus();
+          publishBackupTopics(units);
         }),
-        false,
       ),
+      // Person-level data: only on the master device (syncMasterListeners).
+      reminders: mirror.add(tap(LIVE.reminders, () => schedulePersonPublish()), false),
+      openItems: mirror.add(tap(LIVE.openItems, () => schedulePersonPublish()), false),
+      recentItems: mirror.add(tap(LIVE.recentItems, () => schedulePersonPublish()), false),
+      briefingRuns: mirror.add(tap(LIVE.briefingRuns, () => schedulePersonPublish()), false),
+      dailyLogs: mirror.add(tap(LIVE.dailyLogs, () => schedulePersonPublish()), false),
     }
   : null;
 
-// ── shared settings (lib/sharedsettings.ts) ─────────────────────────────────
-// meta/settings holds the blocks every device shares; board-settings.json
-// stays the local mirror the daemon's readers (lib/boardsettings) and the
-// synchronous readers keep using. Each read of meta/settings (the 60 s device
-// check, and the listener when the store has one) is mirrored into the file.
-/** meta/settings as last read; null before the backfill (or before the first read). */
-let sharedSettings: SettingsDoc | null = null;
-let settingsSyncing: Promise<unknown> = Promise.resolve();
-
-/** A meta/settings write from this device still waiting in the offline outbox. */
-function settingsWritePending(): boolean {
-  const ob = provider.outbox?.();
-  return ob ? pendingSettingsWrite(ob.entries()) : false;
+/**
+ * The person-level listeners run on the master device only (rule 2); the three
+ * that only fill the topics other devices follow also need a link
+ * (lib/live-sources.ts masterListenerWanted). The reminder engine's and the
+ * Briefing notices' own listeners (reminders, open items) are not affected.
+ */
+function syncMasterListeners(): void {
+  if (!live) return;
+  const gate = personNow();
+  for (const name of MASTER_LISTENERS) mirror.want(name, gate.listener(name));
 }
 
-/** Take a freshly read meta/settings: remember it, mirror it into the file (one pass at a time). */
-function applySettings(settings: SettingsDoc): void {
-  const before = sharedSettings?.masterDeviceId;
-  sharedSettings = settings;
-  onReleasesAnnounced(settings);
-  // First: a newer data format in the store turns this device's writes off
-  // before anything else here writes.
-  versionTick(settings);
-  // masterDeviceId is followed whatever sharedUpdatedAt says: Settings →
-  // Devices changes it alone, without a stamp (the stamp guards the blocks only).
-  if (before !== settings.masterDeviceId) onMasterDeviceChanged(before ?? null, settings.masterDeviceId);
-  settingsSyncing = settingsSyncing
-    .then(() =>
-      syncSharedSettings({
-        dataDir: DATA_DIR,
-        store: devicesStore,
-        known: settings,
-        pendingStoreWrite: settingsWritePending,
-        log,
-      }),
-    )
-    .catch((e) => log('settings: mirror failed', (e as Error)?.message));
+/** What of the person-level work runs here now (lib/master-takeover.ts personGate): nothing of it while taking over. */
+function personNow(): ReturnType<typeof personGate> {
+  return personGate({ master: masterHere(), taking: takeover.taking(), linked: hasLinks() });
 }
 
-/** True once this run wrote meta/project (legacy mode): device mode deletes it again. */
-let wroteLegacyProject = false;
+/** One try at taking over the person-level rows, while this device takes them over (the `takeover` job, a change, the old master back). */
+function runTakeover(): void {
+  if (!takeover.taking()) return;
+  void takeover.run().catch((e) => log('master: take-over failed', (e as Error)?.message));
+}
+
+/** The take-over's state changed: the listeners, topics and problem entry follow it. */
+function onTakeoverState(s: TakeoverState, before: TakeoverState | null): void {
+  const wasTaking = before?.state === 'taking' && before.master === SELF.deviceId;
+  const taking = s.state === 'taking' && s.master === SELF.deviceId;
+  if (taking && s.error && s.from) {
+    problem('master:takeover', 'Master take-over', waitingSentence(s.fromName || s.from, s.from, s.error));
+  } else if (!taking || (s.rowsDone && !s.error)) {
+    // Over, or its rows are in and only the waiting notes are left (nothing waits for the old master any more).
+    problemSolved('master:takeover');
+  }
+  if (taking !== wasTaking) {
+    syncMasterListeners();
+    schedulePersonPublish();
+  }
+  // The take-over is over: the rows are counted again and the pulls may start (lib/person-pull.ts).
+  if (wasTaking && !taking) void countPersonRows();
+  // The take-over is over (or there was none): the notes that waited for the old master are written here, after its rows came in.
+  if (!taking) reconcilePersonWrites();
+}
 
 /**
- * Device mode just started: meta/project is retired. A write this run made
- * before the backfill (or one still queued offline) would bring it back, so it
- * is deleted once more; then devices/{self} gets this device's facts.
+ * The master device board-settings.json names is neither this device nor
+ * linked (not even a forgotten one): one problem entry, resolved when that
+ * changes (the master is chosen again, a link is made). No automatic take-over.
+ * Told only when it changes, so the entry's count is not a clock.
  */
-async function onDeviceModeOn(): Promise<void> {
-  if (wroteLegacyProject) {
-    await devicesStore.deleteLegacyProject().catch((e) => log('devices: meta/project not deleted', (e as Error)?.message));
-    wroteLegacyProject = false;
+let masterProblemKey: string | null = null;
+function checkMasterProblem(): void {
+  const master = masterDeviceId;
+  // From the files (links.json, the kept copies of forgotten devices): right before the link layer has started too.
+  const files = readPeers(DATA_DIR);
+  const known = [...files.links.map((l) => l.deviceId), ...files.peers.map((p) => p.deviceId)];
+  const bad = masterUnreachable({ master, self: SELF.deviceId, known });
+  const key = bad ? String(master) : '';
+  if (key === masterProblemKey) return;
+  masterProblemKey = key;
+  if (bad) {
+    log(`devices: ${masterUnreachableText(String(master))}`);
+    problem('master:unreachable', 'Master device', masterUnreachableText(String(master)));
+  } else {
+    problemSolved('master:unreachable');
   }
-  lastDeviceSig = null;
-  scheduleProjectRecompute();
+}
+
+/** This device has at least one link (a forgotten device is no link). */
+function hasLinks(): boolean {
+  return net.linkList().length > 0;
+}
+
+/** The first link was made, or the last one went: the person-level listeners and topics follow. */
+let personLinked = net.linkList().length > 0;
+function onLinksChanged(): void {
+  const now = hasLinks();
+  if (now === personLinked) return;
+  personLinked = now;
+  log(`person: ${now ? 'a device is linked now: the Notes and Briefing topics are filled for it' : 'no device is linked any more: the Notes and Briefing topics are emptied'}`);
+  syncMasterListeners();
+  void publishPersonTopics().catch((e) => log('person: topics not published', (e as Error)?.message));
+}
+
+// ── shared settings (lib/sharedsettings.ts) ─────────────────────────────────
+// board-settings.json is this device's copy of the settings the linked
+// devices share (the five blocks and the master device); the daemon's readers
+// (lib/boardsettings) keep reading it. It is published as this device's
+// `settings` topic whenever it changes, and reconciled with each linked
+// device's `settings` topic whenever one changes (newest save wins).
+/** The master device as the file names it (null: none known yet: this device). */
+let masterDeviceId: string | null = fileMasterId(readBoardSettings(DATA_DIR));
+
+function currentMasterId(): string {
+  return masterDeviceId ?? SELF.deviceId;
+}
+
+// ── the store's copy of the shared settings (lib/settings-store.ts) ─────────
+// The five shared blocks and sharedUpdatedAt are also written into this device's
+// own meta/settings whenever the file's blocks change, and a file with none of
+// the five is filled from there at start (a lost data folder keeps its
+// settings, the bucket backup does not go off without a word).
+/** What this device's meta/settings holds of them (a signature; null: not known). */
+let storeSharedSig: string | null = null;
+/** The start-up read of meta/settings was tried: from here the file's changes are written. */
+let storeSharedReady = false;
+let storeSharedTimer: NodeJS.Timeout | null = null;
+
+async function restoreSharedFromStore(): Promise<void> {
+  try {
+    const cur = await Promise.race([devicesStore.getSettings(), new Promise<never>((_, rej) => setTimeout(() => rej(new Error('no answer in 10 s')), 10_000).unref())]);
+    const file = readBoardSettings(DATA_DIR);
+    const next = restoreFromStore(file, cur);
+    if (next) {
+      writeBoardSettings(DATA_DIR, next);
+      log('settings: board-settings.json had none of the shared blocks; filled them from this device\'s meta/settings');
+    }
+    storeSharedSig = cur ? sharedSig(cur as unknown as Record<string, unknown>) : sharedSig({});
+  } catch (e) {
+    log('settings: this device\'s meta/settings not read at start (the shared blocks are not restored from it):', (e as Error)?.message);
+  }
+  storeSharedReady = true;
+}
+
+/** Write the file's shared blocks into meta/settings when they differ from what it holds (a failure is tried again by the heartbeat). */
+async function syncStoreSettings(): Promise<void> {
+  if (!storeSharedReady) return;
+  const file = readBoardSettings(DATA_DIR);
+  const sig = sharedSig(file);
+  if (sig === storeSharedSig) return;
+  // A file with no block at all is no reason to wipe what the store holds, unless the store is known to hold some and the person cleared them.
+  if (hasNoBlocks(file) && storeSharedSig === null) return;
+  try {
+    await ensureStoreSettings(); // the row is created whole (with masterDeviceId) before blocks are merged into it
+    await devicesStore.mergeSettings(sharedPatch(file));
+    storeSharedSig = sig;
+  } catch (e) {
+    log('settings: the shared blocks not written to meta/settings (tried again next minute):', (e as Error)?.message);
+  }
+}
+
+function scheduleStoreSettings(): void {
+  if (!storeSharedReady || storeSharedTimer) return;
+  storeSharedTimer = setTimeout(() => {
+    storeSharedTimer = null;
+    void syncStoreSettings();
+  }, 1_000);
+  storeSharedTimer.unref?.();
+}
+
+/** The file changed (the board saved, or this daemon wrote it): publish it; follow a new master device. */
+function onSettingsFile(): void {
+  scheduleStoreSettings();
+  // The store choice may have changed (the person, or a linked Mac's newer choice): say how this Mac stands.
+  void reportStoreChoice();
+  const file = readBoardSettings(DATA_DIR);
+  net.topics.set(TOPICS.settings, SETTINGS_DOC_ID, settingsTopicDoc(file) as unknown as Doc);
+  const next = fileMasterId(file);
+  if (next !== masterDeviceId) {
+    const before = masterDeviceId;
+    masterDeviceId = next;
+    onMasterDeviceChanged(before, currentMasterId());
+  }
+}
+
+/** The linked Macs whose clock is more than five minutes from this one, from the hellos this device made (lib/linked-time.ts). */
+const clocks = new ClockWatch();
+/** Values from a linked Mac that are not a time, already logged (one line each). */
+const unreadableLogged = new Set<string>();
+
+/**
+ * A hello this device made: the other door's clock against this one. More than
+ * five minutes apart opens `clock:<deviceId>` (and none of that Mac's
+ * time-stamped choices is taken); a later hello within the limit closes it.
+ */
+function onClock(deviceId: string, skewMs: number): void {
+  const r = clocks.seen(deviceId, skewMs);
+  if (r === 'raise') {
+    const d = net.devices().find((x) => x.deviceId === deviceId);
+    log(`settings: ${deviceId}'s clock is ${Math.round(skewMs / 1000)} s from this Mac's: its choices are not taken until the clocks agree`);
+    problem(`clock:${deviceId}`, 'Clocks of two Macs', clockProblemText(d?.name || d?.defaultName || deviceId));
+  } else if (r === 'solve') {
+    problemSolved(`clock:${deviceId}`);
+    // Its choices count again.
+    syncSettings();
+  }
+}
+
+/** Reconcile the file with every linked device's `settings` topic (newest save, newest master choice). */
+function syncSettings(): void {
+  try {
+    const r = syncLinkedSettings({ dataDir: DATA_DIR, self: SELF.deviceId, peers: linkedSettingsDocs(net.all(TOPICS.settings), forgottenPeer), log, skewed: clocks.skewed() });
+    // A linked Mac's value that is not a time is not taken: said once in the log.
+    for (const x of r.refused) {
+      const k = `${x.deviceId}\0${x.field}\0${x.value}`;
+      if (unreadableLogged.has(k)) continue;
+      unreadableLogged.add(k);
+      log(`settings: ${x.deviceId}'s ${x.field} "${x.value}" is not a time; it is not taken`);
+    }
+    if (r.wrote) onSettingsFile();
+  } catch (e) {
+    log('settings: sync failed', (e as Error)?.message);
+  }
 }
 
 // ── card ownership (lib/ownership.ts) ───────────────────────────────────────
-// A card another device owns is never written here. Seeded by seedWriteGate,
-// kept current by the store's listener (another device's card-move).
+// A card another device owns is never written here. Seeded from this device's
+// own cards (seedWriteGate); a card first seen later is looked up once: its own
+// store row (a row there is this device's), else the linked devices' cards
+// (lib/card-owner.ts ownerLookup). A forgotten device's last copy does not
+// count: it was let go, and `card-move` takes its cards without asking it.
 const owners = new CardOwners(
   SELF.deviceId,
-  async (unitId) => {
-    const card = await devicesStore.getWorkUnit(unitId);
-    return { exists: !!card, deviceId: card?.deviceId ?? null };
-  },
+  async (unitId) =>
+    ownerLookup(
+      unitId,
+      await devicesStore.getWorkUnit(unitId),
+      net.all(TOPICS.cards).filter((c) => !forgottenPeer(c.deviceId)),
+      SELF.deviceId,
+    ),
   (msg) => log(`ownership: ${msg}`),
 );
 
@@ -752,65 +1608,105 @@ function isForeign(unitId: string): boolean {
   return !!o && o !== SELF.deviceId;
 }
 
-/** The cards other devices owned at the last snapshot. */
-let foreignBefore = new Set<string>();
-
 /**
- * The foreignCards listener: the cards other devices own. One that leaves the
- * list was moved to this device (ks-flow card-move) or deleted: written here
- * again when this device has its worktree. One that joins it is left alone.
+ * A linked device's cards changed: a card it held that left its topic was
+ * released (moved to this device, `card.release`) or forgotten there. Its
+ * owner is looked up again on the next recompute, and the card written here
+ * when this device has it.
  */
-function onForeignCards(list: Array<{ unitId: string; deviceId: string }>): void {
-  const now = new Set<string>();
-  let movedHere = false;
-  for (const { unitId, deviceId } of list) {
-    now.add(unitId);
-    if (owners.known(unitId) !== deviceId) owners.set(unitId, deviceId);
+function onLinkedCards(deviceId: string): void {
+  const theirs = net.docs(deviceId, TOPICS.cards);
+  let changed = false;
+  for (const unitId of owners.ownedBy(deviceId)) {
+    if (Object.hasOwn(theirs, unitId)) continue;
+    owners.forget(unitId);
+    lastUnitSig.delete(unitId);
+    changed = true;
   }
-  for (const unitId of foreignBefore) {
-    if (now.has(unitId)) continue;
-    owners.set(unitId, SELF.deviceId);
-    lastUnitSig.delete(unitId); // its content is the other device's: write ours
-    movedHere = true;
-  }
-  foreignBefore = now;
-  if (movedHere) scheduleProjectRecompute();
+  if (changed) scheduleProjectRecompute();
 }
 
-/** The `devices` job: device mode check, then this device's heartbeat (merge; never `name`), then its label. */
+/** Why this device still works the card (`card.release` refuses then), or null. */
+function cardInUse(unitId: string): string | null {
+  const u = lastJoined.get(unitId);
+  if (!u) return null;
+  if (u.worktreeDir && new Set(knownWorktrees).has(realpathOr(u.worktreeDir))) return `its worktree ${u.worktreeDir} is live here`;
+  if ((u.liveSessions?.length ?? 0) > 0) return 'a Claude session runs in it';
+  return null;
+}
+
+// ── this device's record ────────────────────────────────────────────────────
+// One document (lib/peer/publish.ts DeviceRecord): the store row and the
+// `device` topic. Seeded from the store row at start; everything this daemon
+// knows of itself is patched into it.
+/** The store row was read (or found missing): the record holds what the store had. */
+let recordSeeded = false;
+let recordSeedFailing = false;
+
+async function seedRecord(): Promise<void> {
+  if (recordSeeded) return;
+  try {
+    // Offline, firebase-admin retries reads until its own deadline: don't hold startup.
+    const row = await Promise.race([
+      devicesStore.getDevice(SELF.deviceId),
+      new Promise<never>((_, rej) => setTimeout(() => rej(new Error('timed out after 10s')), 10_000).unref()),
+    ]);
+    record.seed(row);
+    recordSeeded = true;
+    recordSeedFailing = false;
+    if (row?.linearCheckedAt && !linearCheckedAt) linearCheckedAt = row.linearCheckedAt;
+    // The retired names list (now `sessions`): cleared once.
+    if (row?.liveSessionNames != null) await devicesStore.mergeDevice(SELF.deviceId, { liveSessionNames: null }).catch(() => {});
+  } catch (e) {
+    if (!recordSeedFailing) log("devices: this device's record not readable yet (its label waits for it):", (e as Error)?.message);
+    recordSeedFailing = true;
+  }
+}
+
+/** The `devices` job: the version and release checks, the store's meta/settings, then this device's heartbeat and label. */
 async function deviceHeartbeat(): Promise<void> {
-  await checkDeviceMode();
   // Every minute: an update's outcome (update-state.json) reaches the status file and the notice.
-  versionTick(sharedSettings);
+  versionTick();
   // And the release check, when it is due (at most hourly).
   releaseTick();
-  if (!deviceMode) return;
-  const beat: Partial<DeviceDoc> = {
-    defaultName: SELF.defaultName,
-    platform: process.platform,
-    daemonVersion: DAEMON_VERSION,
-    schemaVersion: SCHEMA_VERSION,
-    devBuild: BUILD.dev,
-    devReason: BUILD.devReason,
-    lastSeenAt: nowIso(),
-    projectPath,
-    commonDir: PROJECT_COMMON_DIR,
-  };
-  await devicesStore.mergeDevice(SELF.deviceId, beat);
+  await ensureStoreSettings().catch((e) => log('devices: meta/settings not set up (retried next minute):', (e as Error)?.message));
+  await syncStoreSettings();
+  await retryMark().catch((e) => log('store: the mark failed (retried next minute):', (e as Error)?.message));
+  await seedRecord();
+  // PocketBase has no listener: the board's rename or relabel of this device is read here.
+  if (!live && recordSeeded) {
+    const row = await devicesStore.getDevice(SELF.deviceId).catch(() => null);
+    if (record.absorb(row)) await onNameOrLabel();
+  }
+  await record.patch(
+    {
+      defaultName: SELF.defaultName,
+      platform: process.platform,
+      daemonVersion: DAEMON_VERSION,
+      schemaVersion: SCHEMA_VERSION,
+      devBuild: BUILD.dev,
+      devReason: BUILD.devReason,
+      projectPath,
+      commonDir: PROJECT_COMMON_DIR,
+    },
+    { extra: { lastSeenAt: nowIso() } },
+  );
   await refreshDeviceLabel();
+  // The person-level rows' count: PocketBase is a local read, so every heartbeat; Firestore only on the events that change it
+  // (a failed count retries with a backoff by itself: lib/person-recount.ts).
+  if (cfg.dbProvider === 'pocketbase') await countPersonRows();
   await maybeAnnounceRelease().catch((e) => log('version: release announcement failed', (e as Error)?.message));
 }
 
 // ── this device's label (lib/device-label.ts) and the devices cache ─────────
-// Read every device each heartbeat: give this one a label when it has none (or
-// loses a duplicate), keep <dataDir>/device.json's label, name and deviceCount
-// current for the CLIs and the session names (`B:KAR-123`), and cache every
-// device (with its published sessions) in <dataDir>/devices.json for
-// `ks-flow devices` and `ks-flow peers` offline (lib/device-list.ts).
+// Every heartbeat: give this device a label when it has none (or loses a
+// duplicate), keep <dataDir>/device.json's label, name and deviceCount current
+// for the CLIs and the session names (`B:KAR-123`), and cache every device
+// (with its published sessions) in <dataDir>/devices.json for `ks-flow
+// devices` and `ks-flow peers` offline (lib/device-list.ts). The devices are
+// this one and the linked ones (net.devices()).
 /** device.json as last written (null before the first write). */
 let deviceFileLast: DeviceFile | null = null;
-/** The last devices read failed (logged once until one succeeds). */
-let labelReadFailing = false;
 
 function saveDeviceFile(next: DeviceFile): void {
   const same =
@@ -819,7 +1715,8 @@ function saveDeviceFile(next: DeviceFile): void {
     deviceFileLast.defaultName === next.defaultName &&
     deviceFileLast.label === next.label &&
     deviceFileLast.name === next.name &&
-    deviceFileLast.deviceCount === next.deviceCount;
+    deviceFileLast.deviceCount === next.deviceCount &&
+    JSON.stringify(deviceFileLast.store ?? null) === JSON.stringify(next.store ?? null);
   if (same) return;
   try {
     writeDeviceFile(DATA_DIR, next);
@@ -830,57 +1727,58 @@ function saveDeviceFile(next: DeviceFile): void {
 }
 
 async function refreshDeviceLabel(): Promise<void> {
-  let devices: DeviceDoc[];
-  if (live) {
-    // The devices listener's copy: no read here.
-    const d = live.devices.get();
-    if (!d) {
-      if (!labelReadFailing) log('devices: label check waits for the devices listener');
-      labelReadFailing = true;
-      return;
-    }
-    devices = d;
-  } else {
-    try {
-      // Offline, firebase-admin retries reads until its own deadline: don't hold the heartbeat.
-      devices = await Promise.race([
-        devicesStore.getDevices(),
-        new Promise<never>((_, rej) => setTimeout(() => rej(new Error('timed out after 10s')), 10_000).unref()),
-      ]);
-    } catch (e) {
-      if (!labelReadFailing) log('devices: label check skipped until the devices are readable again:', (e as Error)?.message);
-      labelReadFailing = true;
-      return;
-    }
+  // Until the row is read, this device's label is not known: picking one now could overwrite the person's.
+  // Until the linked devices' last copies are loaded, a label they hold is not known either.
+  if (!recordSeeded || !netTried) return;
+  const devices = net.devices();
+  const plan = planSelfLabel(SELF.deviceId, devices, currentMasterId());
+  const was = record.get().label ?? null;
+  if (plan.write && plan.label) {
+    await record.patch({ label: plan.label });
+    log(`devices: label ${plan.label}${was ? ` (was ${was}, held by another device)` : ''}`);
   }
-  labelReadFailing = false;
-  const masterId = sharedSettings?.masterDeviceId ?? null;
-  const plan = planSelfLabel(SELF.deviceId, devices, masterId);
-  const selfDoc = devices.find((d) => d.deviceId === SELF.deviceId);
-  const patch: Partial<DeviceDoc> = {};
-  if (plan.write && plan.label) patch.label = plan.label;
-  // The retired names list (now devices/{id}.sessions): cleared once.
-  if (selfDoc?.liveSessionNames != null) patch.liveSessionNames = null;
-  if (Object.keys(patch).length) {
-    await devicesStore.mergeDevice(SELF.deviceId, patch);
-    if (patch.label) log(`devices: label ${plan.label}${selfDoc?.label ? ` (was ${selfDoc.label}, held by another device)` : ''}`);
-  }
-  saveDeviceFile({ ...SELF, label: plan.label, name: plan.name, deviceCount: plan.deviceCount });
-  // The cache: the devices as just read, with this device's own write applied.
-  saveDevicesCache(selfDoc ? devices.map((d) => (d.deviceId === SELF.deviceId ? { ...d, ...patch } : d)) : devices);
+  saveDeviceFile({ ...SELF, label: plan.label, name: plan.name, deviceCount: plan.deviceCount, store: RUNNING });
+  saveDevicesCache();
+}
+
+/** The name or label changed (the board, or another device's `device.rename` / `device.label`). */
+async function onNameOrLabel(): Promise<void> {
+  await refreshDeviceLabel().catch((e) => log('devices: label check failed', (e as Error)?.message));
 }
 
 /** <dataDir>/devices.json: every device (sessions, master status) for `ks-flow peers` and the board. */
-function saveDevicesCache(devices: DeviceDoc[]): void {
+function saveDevicesCache(): void {
   try {
     writeDevicesCache(DATA_DIR, {
       updatedAt: nowIso(),
       self: SELF.deviceId,
-      devices: listDevices(devices, SELF.deviceId, sharedSettings?.masterDeviceId ?? null, Date.now()),
+      devices: listDevices(net.devices(), SELF.deviceId, currentMasterId(), Date.now()),
     });
   } catch (e) {
     log('devices: devices.json not written', (e as Error)?.message);
   }
+}
+
+let devicesChangedTimer: NodeJS.Timeout | null = null;
+/** A linked device's record or state changed: the shared memory, the version and release checks, the label and the caches follow (one pass per burst). */
+function onDevicesChanged(): void {
+  if (devicesChangedTimer) return;
+  devicesChangedTimer = setTimeout(() => {
+    devicesChangedTimer = null;
+    try {
+      const list = net.devices();
+      onDevicesMemory(list);
+      versionTick();
+      onReleasesAnnounced();
+    } catch (e) {
+      log('devices: change not handled', (e as Error)?.message);
+    }
+    // A label another device now holds is given up here at once; device.json and devices.json follow.
+    void onNameOrLabel();
+    // A linked record changed: a pull (on the master) or a drop (elsewhere) may be due.
+    lookPersonRows();
+  }, 500);
+  devicesChangedTimer.unref?.();
 }
 
 const IDLE_MS = cfg.idleMinutes * 60_000;
@@ -930,12 +1828,10 @@ const sessionDocs = new Map<string, SessionDoc>(); // last materialized doc
 const units = new Map<string, WorkUnitDoc>(); // stateYamlPath → work-unit
 const stateMtimes = new Map<string, number>(); // stateYamlPath → last-parsed mtimeMs (read-I/O gate)
 const lastUnitSig = new Map<string, string>(); // unitId → last-written doc signature (write gate)
-let lastProjectSig: string | null = null; // last-written meta/project signature (legacy mode write gate)
-let lastDeviceSig: string | null = null; // last-written devices/{self} facts signature (write gate)
 
 /** Fields that change without the doc changing: the write stamp, and a card's
  * time of the last Linear read (every 3 minutes, even when nothing in Linear
- * changed; devices/{self}.linearCheckedAt (meta/project's before the backfill) records that instead, one write
+ * changed; devices/{self}.linearCheckedAt records that instead, one write
  * per read rather than one per card). */
 const SIG_IGNORED = new Set(['updatedAt', 'linearSyncedAt']);
 
@@ -959,30 +1855,24 @@ function docSig(doc: object): string {
 }
 
 /**
- * Seed the write gate from what the store already holds, so a restart only
- * writes the cards that changed while the daemon was down instead of every
- * card (one network round-trip each with Firestore). Best effort: on any read
- * error the gate starts empty and everything is written, as before.
+ * Seed the write gate from this device's own cards in the store (rule 1: only
+ * its own rows), so a restart only writes the cards that changed while the
+ * daemon was down instead of every card (one network round-trip each with
+ * Firestore). They are also its `cards` topic until the first recompute. Best
+ * effort: on any read error the gate starts empty and everything is written,
+ * as before.
  */
 async function seedWriteGate(): Promise<void> {
   try {
     const source = provider.source();
     // Offline, firebase-admin retries reads until its own deadline; don't hold startup for it.
     const timeout = new Promise<never>((_, rej) => setTimeout(() => rej(new Error('timed out after 10s')), 10_000).unref());
-    const [proj, self, units] = await Promise.race([
-      Promise.all([
-        deviceMode ? Promise.resolve(null) : source.getProject(projectId),
-        deviceMode ? devicesStore.getDevice(SELF.deviceId) : Promise.resolve(null),
-        source.getWorkUnits(projectId),
-      ]),
-      timeout,
-    ]);
-    if (proj) {
-      lastProjectSig = docSig(proj);
-      linearCheckedAt = proj.linearCheckedAt ?? null;
-    }
-    if (self) linearCheckedAt = self.linearCheckedAt ?? null;
+    const units = await Promise.race([source.getWorkUnits(projectId, SELF.deviceId), timeout]);
     owners.seed(units);
+    net.topics.replace(
+      TOPICS.cards,
+      byId(units, (u) => u.unitId),
+    );
     for (const u of units) {
       lastUnitSig.set(u.unitId, docSig(u));
       // In-memory facts the cards carry, restored so the first recompute writes
@@ -1036,7 +1926,7 @@ const inboxReader = new InboxReader(
 );
 let inboxThreads: ThreadSummary[] = []; // threads with something for the person
 let inboxUrl: string | null = null; // from inbox.json: the port changes on every restart
-/** This Inbox's id and the Inboxes linked with it (inbox/machines.json), for devices/{self}. */
+/** This Inbox's id and the Inboxes linked with it (inbox/machines.json), for this device's record. */
 let inboxId: string | null = null;
 let inboxLinks: string[] = [];
 let inboxIsRunning = false;
@@ -1064,25 +1954,6 @@ const stopState = new Map<string, StopState>(); // sessionId → stop-nudge stat
 let armingFromStartup = true;
 /** The daemon's one clock (lib/schedule); every job interval is a multiple of it. */
 const TICK_MS = 15_000;
-/** Each job's name on the Errors page and in notices. */
-const JOB_TITLES: Record<string, string> = {
-  worktrees: 'Worktree scan',
-  liveSessions: 'Live session scan',
-  stateYaml: 'Workflow (state.yaml) scan',
-  reminders: 'Reminders',
-  backup: 'Daily backup check',
-  backupStatus: 'Backup status',
-  rotateLogs: 'Log rotation',
-  linear: 'Linear refresh',
-  inbox: 'Plannotator Inbox read',
-  briefingNotices: 'Briefing notices',
-  briefingSchedule: 'Briefing schedule',
-  master: 'Master supervisor',
-  masterStatus: 'Master status',
-  masterRequests: 'Master requests',
-  devices: 'Device heartbeat',
-  memory: 'Shared memory sync',
-};
 const REMINDER_TICK_MS = 30_000; // 2 ticks
 const LINEAR_SYNC_MS = 180_000; // 12 ticks
 // Activity newer than the stop by more than this = a genuine resume (not the
@@ -1333,6 +2204,10 @@ function catchUpUnitSessions(unitId: string): void {
  */
 async function refreshCard(unitId: string): Promise<void> {
   if (!clock) return; // startup replay: the first tick refreshes everything anyway
+  // Its owner is looked up again: a card moved here (card-move, after the old
+  // owner's card.release) is written by this device from now on.
+  owners.forget(unitId);
+  lastUnitSig.delete(unitId);
   const failed = await clock.runFor(unitId);
   catchUpUnitSessions(unitId);
   cardRefresh.set(unitId, {
@@ -1343,46 +2218,22 @@ async function refreshCard(unitId: string): Promise<void> {
 }
 
 /**
- * This device's facts: devices/{self} (merge) in device mode, written only when
- * they changed. Before the backfill (no meta/settings), the one-device
- * meta/project as before, columns included, so a board that predates devices
- * keeps working.
+ * This device's facts into its record (the store row and the `device` topic),
+ * written only when they changed. A failed store write is logged and tried
+ * again with the next change; it never holds up the cards.
  */
-async function recomputeDevice(joined: WorkUnitDoc[], deduped: WorkUnitDoc[]): Promise<void> {
-  if (deviceMode) {
-    const facts: Partial<DeviceDoc> = {
-      projectPath,
-      commonDir: PROJECT_COMMON_DIR,
-      worktreePaths: knownWorktrees,
-      inboxUrl,
-      inboxRunning: inboxIsRunning,
-      inboxId,
-      inboxLinks,
-      linearCheckedAt,
-    };
-    const sig = docSig(facts);
-    if (sig === lastDeviceSig) return;
-    lastDeviceSig = sig;
-    await devicesStore.mergeDevice(SELF.deviceId, facts);
-    return;
-  }
-  const projectDoc = {
-    projectId,
+async function recomputeDevice(): Promise<void> {
+  const facts: Partial<DeviceDoc> = {
     projectPath,
     commonDir: PROJECT_COMMON_DIR,
-    workflowType: projectWorkflowType(joined),
-    phaseModel: derivePhaseModel(deduped),
     worktreePaths: knownWorktrees,
     inboxUrl,
     inboxRunning: inboxIsRunning,
+    inboxId,
+    inboxLinks,
     linearCheckedAt,
   };
-  const projectSig = docSig(projectDoc);
-  if (projectSig !== lastProjectSig) {
-    lastProjectSig = projectSig;
-    wroteLegacyProject = true;
-    await writer.upsertProject({ ...projectDoc, updatedAt: nowIso() });
-  }
+  await record.patch(facts).catch((e) => log('devices: record not written (tried again with the next change)', (e as Error)?.message));
 }
 
 async function recomputeProject(): Promise<void> {
@@ -1440,7 +2291,7 @@ async function recomputeProject(): Promise<void> {
   // every state.yaml/session change but touches every unit, so without this a
   // single edit re-writes the whole (ever-growing) set each time. The signature
   // excludes updatedAt so an unchanged doc isn't seen as "new" via its stamp.
-  await recomputeDevice(joined, deduped);
+  await recomputeDevice();
 
   // A card is worktree-backed only if its worktreeDir is a CURRENT git worktree
   // (old state.yaml records removed worktrees; leftover dirs still exist, so
@@ -1479,18 +2330,17 @@ function rescanLiveSessions(): void {
 }
 
 // ── this device's running sessions for `ks-flow peers` (lib/peers.ts) ──────
-// devices/{self}.sessions: written only when something in them changed (a
+// The record's `sessions` (store row and `device` topic): written only when something in them changed (a
 // session started or ended, busy/idle, a wait, its card), so at most once per
 // 15 s tick. The card match uses the cards as last computed: a new session's
 // card shows up on the next tick after its recompute.
 let lastPeerSig: string | null = null;
 function publishPeerSessions(): void {
-  if (!deviceMode) return;
   const sessions = peerSessions(liveProcs, [...lastJoined.values()], (id) => sessionDocs.get(id));
   const sig = peerSessionsSig(sessions);
   if (sig === lastPeerSig) return;
   lastPeerSig = sig;
-  devicesStore.mergeDevice(SELF.deviceId, { sessions }).catch((e) => {
+  record.patch({ sessions }).catch((e) => {
     lastPeerSig = null; // try again next tick
     log('devices: sessions not published', (e as Error)?.message);
   });
@@ -1541,14 +2391,25 @@ function ingestEvents(): void {
   for (const line of lines) {
     const ev = line as Record<string, unknown>;
     const kind = typeof ev.kind === 'string' ? ev.kind : null;
-    // A card's Refresh (the board appends this): bring that card up to date now.
-    if (kind === 'RefreshCard') {
-      if (typeof ev.unitId === 'string') {
-        const unitId = ev.unitId;
-        refreshCard(unitId).catch((e) => log(`refresh ${unitId} failed`, (e as Error)?.message));
-      }
+    // What a tool wrote for the daemon (lib/events-append.ts).
+    const told = daemonEventOf(ev);
+    if (told?.kind === 'Commands') {
+      // `ks-flow device-run` wrote a command into this device's own store and named its uid: that hands it over.
+      // Announced at once, also while start-up is running and for an event written while the daemon was down
+      // (this file is read forward from the checkpoint): the announcement is what lets the row run.
+      commandQueue.announce(told.uid, told.digest);
+      // Read now, not at the hourly job. Not before start-up has fed the queue itself (the worktrees a command is checked against are not known yet).
+      if (commandsLive) commandsRead().catch((e) => log('commands: read failed', (e as Error)?.message));
       continue;
     }
+    if (told?.kind === 'RefreshCard') {
+      // A card's Refresh (the board or `ks-flow card-move` appends this): bring that card up to date now.
+      const unitId = told.unitId;
+      refreshCard(unitId).catch((e) => log(`refresh ${unitId} failed`, (e as Error)?.message));
+      continue;
+    }
+    if (kind === 'RefreshCard') continue; // a RefreshCard without a unit
+
     const sessionId = typeof ev.sessionId === 'string' ? ev.sessionId : null;
     const id = typeof ev.id === 'string' ? ev.id : null;
     const since = typeof ev.ts === 'string' ? ev.ts : nowIso();
@@ -1730,30 +2591,85 @@ function reconstructStopState(): void {
   if (armed) log(`reconstructed ${armed} stop-nudge(s) still waiting after restart`);
 }
 
-async function reminderTick(): Promise<void> {
-  // The reminders listener's copy (Firestore); PocketBase is read directly.
-  // No data yet: this tick is skipped whole, so the startup catch-up and a
-  // wake's re-fire wait for the first snapshot instead of being used up.
-  let reminders: ReminderDoc[];
-  if (live) {
-    const r = live.reminders.get();
-    if (!r) return;
-    reminders = r;
-  } else {
-    try {
-      reminders = await writer.getReminders(projectId);
-    } catch (e) {
-      log('getReminders failed', (e as { message?: string })?.message);
-      return; // transient — retry next tick
-    }
+/** The master device is linked and has been heard from at least once (its last copy is something to go by). */
+function masterCopyKnown(): boolean {
+  return !!net.peerState(currentMasterId())?.seenAt;
+}
+
+/**
+ * Every reminder (custom, pause, note) but the deleted ones (tombstones,
+ * lib/person-rows.ts): on the master device from its own store (the listener's
+ * copy on Firestore, a read on PocketBase), elsewhere from the master's
+ * `reminders` topic (rule 2) with this device's own waiting `person.write`
+ * calls laid over it (`masterDocs`). Null when not known now (the listener has
+ * not delivered, the store failed, the master was never heard).
+ */
+async function readReminders(): Promise<ReminderDoc[] | null> {
+  const all = await readAllReminders();
+  return all ? liveRows(all) : null;
+}
+
+async function readAllReminders(): Promise<ReminderDoc[] | null> {
+  // Taking over: the set is not whole yet, so nothing fires from it.
+  if (takeover.taking()) return null;
+  if (!masterHere()) return masterCopyKnown() ? masterDocs<ReminderDoc>('reminders') : null;
+  if (live) return live.reminders.get() ?? null;
+  try {
+    return await storeWriter.getReminders(projectId);
+  } catch (e) {
+    log('getReminders failed', (e as { message?: string })?.message);
+    return null; // transient — retry next tick
   }
+}
+
+/**
+ * A person-level collection as this device (not the master) holds it: the master's last copy (its topic) with this
+ * device's own `person.write` calls, still waiting in the queue for the master, laid over it (lib/person-rows.ts
+ * `overlayQueued`, the board's rule), so what the person changed here while the master is away already counts: a note
+ * deleted, done or paused here does not fire, an archived item sends no notice (section 34, D). Tombstones are gone.
+ */
+function masterDocs<T extends { uid: string }>(coll: 'reminders' | 'briefingItems'): T[] {
+  const master = currentMasterId();
+  return overlayQueued(Object.values(net.docs(master, TOPICS[coll])) as unknown as Array<T & Record<string, unknown>>, net.queued(master), coll);
+}
+
+/**
+ * Delete a reminder (a pause record): a tombstone (lib/person-rows.ts) in the
+ * store on the master device, else a delete call to it with the time it was
+ * made (queued while it is away; the master writes the tombstone if the time wins).
+ */
+async function deleteReminderEverywhere(uid: string, prev: ReminderDoc | null = null, decidedAt: number = Date.now()): Promise<void> {
+  const at = new Date(decidedAt).toISOString();
+  if (masterHere()) {
+    // The row is read again just before the tombstone goes in and follows the merge rule at the time the decision was
+    // made: a pause made again since the tick's snapshot has a later time and stays (lib/person-rows.ts tombstoneIfStill).
+    // One writer of person-level rows at a time (section 36, M2): the door's person.write and the imports wait for it.
+    // Nothing in the read → write calls another holder (the store only); the topic is touched after the lock is let go.
+    const r = await withPersonLock(() => tombstoneIfStill({ projectId, writer: storeWriter, uid, prev, at, now: Date.now() }));
+    if (r === 'newer') log(`reminders: ${uid} was written again after the decision to remove it; kept`);
+    else net.topics.delete(TOPICS.reminders, uid);
+    if (r === 'written') personRowsChanged();
+    return;
+  }
+  await net.call(currentMasterId(), 'person.write', { coll: 'reminders', op: 'delete', id: uid, updatedAt: at }, { queue: true });
+}
+
+async function reminderTick(): Promise<void> {
+  // On the master device: no data yet (the listener has not delivered, or the
+  // read failed): this tick is skipped whole, so the startup catch-up and a
+  // wake's re-fire wait for the first snapshot instead of being used up.
+  // Elsewhere: the master's copy may be unknown (no link yet); the stop-nudges
+  // (this device's own) still run, the person-level part waits.
+  const known = await readReminders();
+  if (!known && masterHere() && !takeover.taking()) return;
+  const reminders: ReminderDoc[] = known ?? [];
   const settings = reminderSettings();
   const now = Date.now();
   const wake =
     reminderLastTickMs !== 0 && now - reminderLastTickMs > Math.max(2 * REMINDER_TICK_MS, 120_000);
   const startup = reminderStartup;
   reminderLastTickMs = now;
-  reminderStartup = false;
+  if (known) reminderStartup = false;
   const paused = new Set(
     reminders.filter((r) => r.kind === 'pause' && r.sessionId).map((r) => r.sessionId!),
   );
@@ -1796,7 +2712,7 @@ async function reminderTick(): Promise<void> {
       if (lastAct - stoppedMs > RESUME_MARGIN_MS) {
         stopState.delete(sid);
         const pauseRec = reminders.find((r) => r.kind === 'pause' && r.sessionId === sid);
-        if (pauseRec) await writer.deleteReminder(projectId, pauseRec.uid).catch(() => {});
+        if (pauseRec) await deleteReminderEverywhere(pauseRec.uid, pauseRec, now).catch((e) => log('reminders: pause record not deleted', (e as Error)?.message));
         continue;
       }
       if (now - stoppedMs > maxAgeMs || st.count >= settings.capCount) {
@@ -1863,6 +2779,8 @@ async function reminderTick(): Promise<void> {
   // Every device notifies: what THIS device already sent lives in its own
   // <dataDir>/reminders-fired.json (lib/reminders-fired.ts), never in the
   // shared reminder doc, which the daemon does not write.
+  // Not known now (the master's copy, elsewhere): nothing fires and nothing is pruned.
+  if (!known) return;
   let fired = readFired(DATA_DIR);
   const pruned = pruneFired(fired, new Set(reminders.map((r) => r.uid)));
   let firedChanged = pruned.changed;
@@ -2039,7 +2957,7 @@ const loginGit: GitRun = (args, cwd) =>
   });
 let memory: MemorySync | null = null;
 let memoryWatcher: FSWatcher | null = null;
-/** HEAD after the last sync, and the one last written to devices/{self}. */
+/** HEAD after the last sync, and the one last written to this device's record. */
 let memoryHead: string | null = null;
 let memoryHeadPublished: string | null = null;
 /** Each other device's memoryHead already looked at. */
@@ -2081,8 +2999,8 @@ async function memoryTick(): Promise<void> {
     memoryHead = out.head;
     if (out.committed || out.changed) log(`memory: synced, ${out.committed} file(s) of this Mac's, head ${out.head.slice(0, 8)}`);
   }
-  if (deviceMode && memoryHead && memoryHead !== memoryHeadPublished) {
-    await devicesStore.mergeDevice(SELF.deviceId, { memoryHead, memoryAt: new Date().toISOString() });
+  if (memoryHead && memoryHead !== memoryHeadPublished) {
+    await record.patch({ memoryHead, memoryAt: new Date().toISOString() });
     memoryHeadPublished = memoryHead;
   }
 }
@@ -2142,6 +3060,24 @@ function startWatchers(): void {
   procWatcher.on('add', rescanLiveSessions);
   procWatcher.on('unlink', rescanLiveSessions);
   procWatcher.on('error', (e) => log('sessions watcher error (continuing):', (e as Error)?.message));
+
+  // The data folder's files the daemon acts on at once: board-settings.json
+  // (the board saved the settings or picked the master device: publish it to
+  // the linked devices) and link-request.json (`ks-flow link`: PeerNet carries
+  // it out; its own 1 s poll is the fallback). .env is not watched: a store
+  // change is a person's command (ks-flow store-switch --go), never a file event.
+  const dataWatcher = chokidar.watch([join(DATA_DIR, BOARD_SETTINGS_FILE), join(DATA_DIR, LINK_REQUEST_FILE)], {
+    ignoreInitial: true,
+    usePolling: usePoll,
+    depth: 0,
+  });
+  const onDataFile = (p: string): void => {
+    if (p.endsWith(`/${BOARD_SETTINGS_FILE}`)) onSettingsFile();
+    else if (p.endsWith(`/${LINK_REQUEST_FILE}`)) net.checkRequests();
+  };
+  dataWatcher.on('add', onDataFile);
+  dataWatcher.on('change', onDataFile);
+  dataWatcher.on('error', (e) => log('data folder watcher error (continuing):', (e as Error)?.message));
 
   // The board's "Start master" drops master/start-request.json: act on it now,
   // not at the master job's next 60 s tick. The job itself reads and removes
@@ -2237,17 +3173,37 @@ function startWatchers(): void {
       // scheduled requests, and its supervisor. Nothing card-specific, so a
       // card's Refresh leaves them out.
       briefingNotices: { every: BRIEFING_TICK_MS, run: briefingNoticeTick },
-      // Both only on the master device (meta/settings.masterDeviceId).
+      // Both only on the master device (the shared settings' masterDeviceId).
       briefingSchedule: { every: BRIEFING_TICK_MS, run: briefingScheduleTick },
       master: { every: BRIEFING_TICK_MS, run: masterSuperviseTick },
 
-      // The master device: its master's status to devices/{self}.master (when
-      // it changed), and other devices' masterRequests (the listener's fallback).
+      // The master device: its master's status in this device's record (when
+      // it changed; `master: null` on any other device).
       masterStatus: { every: TICK_MS, run: masterStatusTick },
-      masterRequests: { every: TICK_MS, run: masterRequestsTick },
 
-      // This device's record (devices/{id}) and the device-mode check.
+      // This device's record (devices/{id} and the `device` topic), the version
+      // and release checks, the store's meta/settings.
       devices: { every: DEVICE_HEARTBEAT_MS, run: deviceHeartbeat },
+
+      // Commands for this device: a new one arrives at once through the door
+      // (`command.post`) or as a `Commands` event (its own CLI); the store is
+      // read at start and once an hour (an interrupted or expired one is
+      // handled, a finished one deleted after 30 days), never on a short timer.
+      commands: { every: COMMANDS_CLEANUP_MS, run: commandsTick },
+
+      // The master device's person-level topics (reminders, Briefing items,
+      // runs, daily logs) from its store; emptied on any other device.
+      person: { every: TICK_MS, run: publishPersonTopics },
+
+      // The person-level rows live on the master only: it pulls them from the other devices whose digest changed
+      // (lib/person-pull.ts), and nothing is dropped or purged. Also on every linked record change.
+      personHand: { every: TICK_MS, run: personHandTick },
+
+      // Becoming the master: one more try at taking over the notes and Briefing, while that waits.
+      takeover: { every: TICK_MS, run: () => (takeover.taking() ? takeover.run().then(() => undefined) : personQueue.reconcile().then(() => undefined)) },
+
+      // The door on the tailnet (Tailscale): its address, the `serve` mapping.
+      door: { every: DOOR_CHECK_MS, run: doorTick },
 
       // Shared memory (ks.KS_MEMORY_DIR, lib/memory-sync.ts): a sync once an
       // index change has been quiet for 2 min, or another device pushed. Each
@@ -2261,6 +3217,11 @@ function startWatchers(): void {
     },
     (name) => problemSolved(`job:${name}`),
   );
+  // A problem left open by an earlier version for a job or listener that is not registered now can never resolve: drop it (no notice).
+  for (const key of deadProblemKeys(openProblems, { jobs: clock.names(), listeners: mirror.status().map((s) => s.name) })) {
+    log(`errors: ${key} belongs to something this version does not have any more: closed`);
+    problemSolved(key, true);
+  }
   // No tick now: startup has just scanned state.yaml (backfill) and runs its own
   // reminder pass after reconstructStopState() — a reminder tick here would come
   // before the re-arm and use up the startup catch-up. The first tick is at
@@ -2305,8 +3266,8 @@ function backupScriptPath(): string {
 /** The backup run history; null when the store cannot be read. */
 async function backupRuns(): Promise<BackupRun[] | null> {
   if (live) {
-    // The backupRuns listener's copy (the newest 100: today's sweep and the
-    // catch-up's 24 h are among them); none yet: the check waits for it.
+    // The backupRuns listener's copy (this device's among the newest 100: today's
+    // sweep and the catch-up's 24 h are among them); none yet: the check waits for it.
     const docs = live.backupRuns.get();
     if (!docs) return null;
     const ctx = { self: backupSelf() };
@@ -2334,18 +3295,46 @@ function bucketSig(bucket: string, root: string, units: Array<{ uid: string }>, 
   return h.digest('hex');
 }
 
+/** This device's backup index and newest runs as its `backupUnits` / `backupRuns` topics (either may be left as it is). */
+function publishBackupTopics(units?: BackupUnitDoc[], runs?: BackupRunDoc[]): void {
+  if (units)
+    net.topics.replace(
+      TOPICS.backupUnits,
+      byId(units, (u) => u.uid),
+    );
+  if (runs)
+    net.topics.replace(
+      TOPICS.backupRuns,
+      byId(
+        newest(runs, TOPIC_LIMITS.backupRuns, (r) => r.startedAt),
+        (r) => r.uid,
+      ),
+    );
+}
+
+/** The backup topics from this device's own rows (a store without listeners: PocketBase). */
+async function publishBackupTopicsFromStore(): Promise<void> {
+  const b = provider.backups();
+  const [units, runs] = await Promise.all([b.getBackupUnits(projectId, SELF.deviceId), b.getBackupRuns(projectId, SELF.deviceId)]);
+  publishBackupTopics(units, runs);
+}
+
 /**
  * The `backupStatus` job (Firestore): <dataDir>/backup-status.json from the
  * listeners and the cached bucket listing, so the board never reads the store
- * or lists the bucket on its polls. PocketBase: the board runs the CLI as before.
+ * or lists the bucket on its polls. PocketBase: the board runs the CLI as
+ * before; this job only publishes the backup topics from a read.
  */
 async function backupStatusTick(): Promise<void> {
-  if (!live) return;
+  if (!live) {
+    await publishBackupTopicsFromStore();
+    return;
+  }
   const runDocs = live.backupRuns.get();
   const unitDocs = live.backupUnits.get();
   if (!runDocs || !unitDocs) return; // the listeners have not delivered yet
   const self = backupSelf();
-  const lastSeen = new Map((live.devices.get() ?? []).map((d) => [d.deviceId, d.lastSeenAt ?? '']));
+  const lastSeen = new Map(net.devices().map((d) => [d.deviceId, d.lastSeenAt ?? '']));
   const runs = runDocs
     .map((d) => ({ ...d, status: runStatus(d, { self, lastSeen }) }))
     .sort((a, b) => b.startedAt.localeCompare(a.startedAt));
@@ -2389,9 +3378,9 @@ async function backupStatusTick(): Promise<void> {
   writeBackupStatus(DATA_DIR, out);
 }
 
-/** Whose runs count here: this device's in device mode; before the backfill, every run (one device). */
-function backupSelf(): string | undefined {
-  return deviceMode ? SELF.deviceId : undefined;
+/** Whose runs count here: this device's. */
+function backupSelf(): string {
+  return SELF.deviceId;
 }
 
 async function backupTick(): Promise<void> {
@@ -2461,9 +3450,11 @@ async function backupTick(): Promise<void> {
 // last start/restart across daemon restarts.
 const BRIEFING_TICK_MS = 60_000; // 4 ticks
 const briefingStore = provider.briefing();
+/** Master events go to the store and to this device's `masterEvents` topic (its newest 200). */
+const masterEventsStore = masterEventsWithTopic(briefingStore, net.topics);
 /** Record a master event (lib/master-events), stamped with this device. */
 function recordEvent(doc: MasterEventDoc, l: (...a: unknown[]) => void = log): Promise<void> {
-  return recordMasterEvent(briefingStore, projectId, { ...doc, deviceId: SELF.deviceId }, l);
+  return recordMasterEvent(masterEventsStore, projectId, { ...doc, deviceId: SELF.deviceId }, l);
 }
 const MASTER_DIR = masterDir(DATA_DIR);
 let masterState: ReturnType<typeof readDaemonState> | null = null; // read on first use
@@ -2491,9 +3482,18 @@ function saveMasterState(): void {
  * repeats a notice every minute; uids no longer open are pruned from it.
  */
 async function briefingNoticeTick(): Promise<void> {
-  // The open items listener's copy (Firestore); none yet: next minute.
-  const items = live ? live.openItems.get() : await briefingStore.getBriefingItems(projectId, { status: 'open' });
+  // Taking over the person-level rows: no notice from a half set.
+  if (!personNow().notices) return;
+  // The master device: the open items listener's copy (Firestore; none yet:
+  // next minute), or a read. Elsewhere: the master's `briefingItems` topic
+  // (rule 2), once the master was heard from.
+  let items: BriefingItemDoc[] | undefined;
+  if (masterHere()) items = live ? live.openItems.get() : await briefingStore.getBriefingItems(projectId, { status: 'open' });
+  // With this device's own waiting changes laid over it first (an item archived here sends nothing), then the open ones.
+  else if (masterCopyKnown()) items = masterDocs<BriefingItemDoc>('briefingItems').filter((i) => i.status === 'open');
   if (!items) return;
+  // A deleted item (a tombstone, lib/person-rows.ts) sends nothing.
+  items = liveRows(items);
   const now = new Date();
   const sent = readNotices(MASTER_DIR);
   const owed = owedNotices(items, now, sent, {
@@ -2521,6 +3521,8 @@ async function briefingNoticeTick(): Promise<void> {
  */
 function briefingScheduleTick(): void {
   if (!masterHere()) return; // another device is the master device
+  // Taking over the Briefing's rows: the slot waits (a slot up to 6 h old is still written once it is done).
+  if (takeover.taking()) return;
   masterState ??= readDaemonState(MASTER_DIR);
   const s = briefingSettings();
   const d = decideSchedule({ now: new Date(), schedule: s.schedule, enabled: s.enabled, slotAt: masterState.slotAt });
@@ -2626,46 +3628,109 @@ function masterSuperviseTick(): void {
 }
 
 // ── the master device (lib/master-device.ts) ────────────────────────────────
-// One master, on the device meta/settings.masterDeviceId names. Only its
-// daemon runs the two jobs above, publishes the master's status to
-// devices/{self}.master and takes other devices' masterRequests. Before the
-// device backfill every device is its own master (as before).
+// One master, on the device the shared settings name (`masterDeviceId` in
+// board-settings.json, kept in step over the links). Only its daemon runs the
+// two jobs above, publishes the master's status in its record, takes other
+// devices' `master.request` calls and keeps the person-level data (rule 2).
+// A device that knows of no master device is its own (as one device always was).
 
 /** This device runs the master. */
 function masterHere(): boolean {
-  return isMasterDevice(sharedSettings, SELF.deviceId, deviceMode);
-}
-
-/** Store-side master work applies in device mode, and not on PocketBase (one device, the board uses local files). */
-function masterStoreSide(): boolean {
-  return deviceMode && provider.name !== 'pocketbase';
+  return isMasterDevice(masterDeviceId, SELF.deviceId);
 }
 
 
-/** meta/settings named a (new) master device: start or stop being it. */
+/** The shared settings named a (new) master device: start or stop being it. */
 function onMasterDeviceChanged(before: string | null, now: string): void {
   const self = SELF.deviceId;
-  if (before !== null) log(`devices: master device is now ${now}${now === self ? ' (this device)' : ''}`);
+  const was = before ?? self;
+  if (was === now) return;
+  log(`devices: master device is now ${now}${now === self ? ' (this device)' : ''}`);
   if (now === self) {
-    if (before !== null && before !== self) log('master: this device is the master device now — the Briefing schedule and the master supervisor run here');
-  } else if (before === self) {
+    log('master: this device is the master device now — the Briefing schedule, the master supervisor and the notes and Briefing data run here');
+  } else if (was === self) {
     log(`master: ${now} is the master device now — the Briefing schedule and the master supervisor stop here; a master session still running on this device is left as it is`);
   }
-  syncMasterRequestsListener();
+  // Becoming the master: the notes and Briefing come over first (nothing of them is published or fires meanwhile).
+  if (takeover.begin(before, now)) runTakeover();
+  // The count, and with it a look at the pulls (off the master, no pull is failing any more).
+  void countPersonRows();
+  syncMasterListeners();
+  checkMasterProblem();
+  void publishPersonTopics().catch((e) => log('person: topics not published', (e as Error)?.message));
   scheduleMasterPublish();
 }
 
 /** Its name for logs and events: name ?? defaultName, else the id. */
 async function deviceLabel(deviceId: string): Promise<string> {
-  try {
-    const d = live ? live.devices.get()?.find((x) => x.deviceId === deviceId) : await devicesStore.getDevice(deviceId);
-    return d?.name || d?.defaultName || deviceId;
-  } catch {
-    return deviceId;
-  }
+  const d = net.devices().find((x) => x.deviceId === deviceId);
+  return d?.name || d?.defaultName || deviceId;
 }
 
-// devices/{self}.master: always written whole (every field, nulls included),
+// ── person-level topics (rule 2: the master device's) ───────────────────────
+// The master device publishes the person's reminders and notes, Briefing items
+// (open, and archived in the last 60 days), runs (newest 100) and daily logs
+// (last 60 days) as its `reminders`, `briefingItems`, `briefingRuns` and
+// `dailyLogs` topics: from its listeners (Firestore) or a read every tick
+// (PocketBase). Any other device empties them.
+let personTimer: NodeJS.Timeout | null = null;
+function schedulePersonPublish(): void {
+  if (personTimer) return;
+  personTimer = setTimeout(() => {
+    personTimer = null;
+    void publishPersonTopics().catch((e) => log('person: topics not published', (e as Error)?.message));
+  }, 500);
+  personTimer.unref?.();
+}
+
+async function publishPersonTopics(): Promise<void> {
+  // Another device is the master, nobody is linked to be handed the topics (and no store read is spent on them),
+  // or this device is still taking the rows over from the old master.
+  if (!personNow().topics) {
+    for (const t of MASTER_TOPICS) net.topics.replace(t, {});
+    return;
+  }
+  const now = Date.now();
+  let reminders: ReminderDoc[] | undefined;
+  let items: BriefingItemDoc[] | undefined;
+  let runs: Awaited<ReturnType<typeof briefingStore.getBriefingRuns>> | undefined;
+  let logs: Awaited<ReturnType<typeof briefingStore.getDailyLogs>> | undefined;
+  if (live) {
+    reminders = live.reminders.get();
+    const open = live.openItems.get();
+    const recent = live.recentItems.get();
+    items = open && recent ? [...recent, ...open] : undefined;
+    runs = live.briefingRuns.get();
+    logs = live.dailyLogs.get();
+  } else {
+    [reminders, items, runs, logs] = await Promise.all([
+      storeWriter.getReminders(projectId),
+      briefingStore.getBriefingItems(projectId),
+      briefingStore.getBriefingRuns(projectId),
+      briefingStore.getDailyLogs(projectId),
+    ]);
+  }
+  // A deleted row (a tombstone, lib/person-rows.ts) is not published: it leaves the topic, so the other devices drop it.
+  if (reminders) reminders = liveRows(reminders);
+  if (items) items = liveRows(items);
+  if (reminders)
+    net.topics.replace(
+      TOPICS.reminders,
+      byId(reminders, (r) => r.uid),
+    );
+  if (items) net.topics.replace(TOPICS.briefingItems, briefingItemDocs(items, now));
+  if (runs)
+    net.topics.replace(
+      TOPICS.briefingRuns,
+      byId(
+        newest(runs, TOPIC_LIMITS.briefingRuns, (r) => r.startedAt),
+        (r) => r.uid,
+      ),
+    );
+  if (logs) net.topics.replace(TOPICS.dailyLogs, dailyLogDocs(logs, now));
+}
+
+// The record's `master`: always written whole (every field, nulls included),
 // on change; `master: null` once when this device is (no longer) the master.
 let lastMasterSig: string | null = null;
 let masterPublishTimer: NodeJS.Timeout | null = null;
@@ -2680,12 +3745,12 @@ function scheduleMasterPublish(): void {
 }
 
 async function masterStatusTick(): Promise<void> {
-  if (!deviceMode || masterPublishing) return;
+  if (masterPublishing) return;
   masterPublishing = true;
   try {
     if (!masterHere()) {
       if (lastMasterSig === 'null') return;
-      await devicesStore.mergeDevice(SELF.deviceId, { master: null });
+      await record.patch({ master: null });
       lastMasterSig = 'null';
       return;
     }
@@ -2693,14 +3758,14 @@ async function masterStatusTick(): Promise<void> {
     const st = readMasterStatus(MASTER_DIR, { briefing: { enabled: b.enabled, schedule: b.schedule } });
     const sig = masterStatusSig(st);
     if (sig === lastMasterSig) return;
-    await devicesStore.mergeDevice(SELF.deviceId, { master: st as unknown as DeviceMasterStatus });
+    await record.patch({ master: st as unknown as DeviceMasterStatus });
     lastMasterSig = sig;
   } finally {
     masterPublishing = false;
   }
 }
 
-// masterRequests: another device's board asking for a start, a run or a restart.
+// master.request: another device's board asking for a start, a run or a restart.
 const BOARD_REASON: Record<'button' | 'restart', string> = {
   button: 'Brief me now',
   restart: 'Restart master',
@@ -2747,27 +3812,16 @@ async function handleMasterRequest(req: MasterRequestDoc, expired: boolean): Pro
   scheduleMasterPublish();
 }
 
-const masterRequests = new MasterRequestQueue(devicesStore, handleMasterRequest, (m) => log(m));
-
-/** The masterRequests listener runs while this is the master device (Firestore). */
-function syncMasterRequestsListener(): void {
-  live && mirror.want('masterRequests', masterStoreSide() && masterHere());
-}
-
-/** The `masterRequests` job: keeps the listener on the master device only; PocketBase reads them. */
-async function masterRequestsTick(): Promise<void> {
-  if (live) {
-    syncMasterRequestsListener();
-    return;
-  }
-  if (!masterStoreSide() || !masterHere()) return;
-  await masterRequests.take();
-}
+/** `master.request` calls (lib/peer/ops.ts), each uid handled once. */
+const masterRequests = new MasterRequestGate(handleMasterRequest, (m) => log(m));
 
 // ── the message board (lib/device-commands.ts) ─────────────────────────────
-// Commands for this device (deviceCommands where to == self) arrive through
-// the deviceCommands listener; each is checked, taken once and run here, and
-// its outcome written back onto its doc (the board's Commands page).
+// Commands for this device arrive through its door (`command.post`: stored
+// once in its own deviceCommands, then handed to the queue) and, for any it
+// has not handled (interrupted by a restart, queued while it was down), from
+// a read of its own rows at start and on every tick. Each is checked, taken
+// once and run here, and its outcome written back onto its row and its
+// `commands` topic (the asking device's mirror; the board's Commands page).
 
 /** Where a command may open a session: the checkout and its live worktrees. */
 const commandContext = {
@@ -2829,11 +3883,202 @@ function execCommandStep(step: Step): Promise<StepResult> {
 }
 
 const commandQueue = new DeviceCommandQueue(
-  devicesStore,
+  commandStore,
   (doc) => runCommand(doc, commandContext, execCommandStep, { version: DAEMON_VERSION, device: SELF.defaultName }),
   (doc) => refusal(doc, commandContext),
   (m) => log(m),
 );
+
+/** Hand the commands this device knows (its `commands` topic) to the queue: a new one runs, an old one is expired or deleted. */
+function feedCommands(): void {
+  void commandQueue.take(Object.values(net.topics.docs(TOPICS.commands)) as unknown as DeviceCommandDoc[]);
+}
+
+/**
+ * This device's own `deviceCommands` rows read from its store, then the queue.
+ * Not on a timer: it runs at start (through seedTopics and feedCommands), when a
+ * `Commands` event says the CLI wrote a command into this device's store, and
+ * once an hour (`commandsTick`) for the 30-day clean-up.
+ */
+let commandsLive = false;
+
+async function commandsRead(): Promise<void> {
+  const list = await commandStore.getDeviceCommands(SELF.deviceId);
+  await commandQueue.take(list);
+}
+
+/** The `commands` job: the hourly clean-up read (an interrupted or expired command is handled, a finished one deleted after 30 days). */
+async function commandsTick(): Promise<void> {
+  await commandsRead();
+}
+
+// ── the door (lib/peer/net.ts, lib/peer/door-publish.ts) ────────────────────
+/** How often the door's address and its `tailscale serve` mapping are checked. */
+const DOOR_CHECK_MS = 5 * 60_000;
+/** The last thing said about the door (each new state is logged once). */
+let doorSaid = '';
+
+function sayDoor(msg: string): void {
+  if (msg === doorSaid) return;
+  doorSaid = msg;
+  log(msg);
+}
+
+/**
+ * The door's own problem entry (the Errors page): raised while it cannot open
+ * (its port is taken), resolved when it listens. door.json says the reason too.
+ */
+function doorOpenProblem(): void {
+  if (net.isDoorOpen) {
+    linkAsked = false;
+    problemSolved('door:open');
+    return;
+  }
+  const why = net.doorError ?? 'the door is not open';
+  door = { address: null, reason: why, published: false, error: null };
+  sayDoor(`links: ${why} (tried again in ${DOOR_CHECK_MS / 60_000} min)`);
+  // A problem entry and a notice only for a Mac that has a link or was asked to link; any other has one log line, and door.json says why.
+  if (doorProblemWanted({ open: false, links: net.linkList().length, asked: linkAsked })) {
+    problem('door:open', 'Door', `${why}. Links with other Macs wait until it opens`, Date.now() + DOOR_CHECK_MS);
+  } else {
+    problemSolved('door:open', true);
+  }
+}
+
+/** A person asked to link (offer or accept) while the door was closed: from now on the closed door is a problem entry. */
+let linkAsked = false;
+
+/** Start the link layer: the linked devices' last copies, their followers, and the door. A door that cannot open (its port taken) is retried by doorTick. */
+async function startNet(): Promise<void> {
+  if (netStarted) return;
+  netTried = true;
+  try {
+    await net.start();
+    netStarted = true;
+  } catch (e) {
+    door = { address: null, reason: `the link layer did not start: ${(e as Error)?.message ?? e}`, published: false, error: null };
+    sayDoor(`links: ${door.reason} (tried again in ${DOOR_CHECK_MS / 60_000} min)`);
+    return;
+  }
+  doorOpenProblem();
+  if (net.isDoorOpen) {
+    const links = net.linkList();
+    sayDoor(`links: the door listens on 127.0.0.1:${net.port}; ${links.length ? `linked with ${links.map((l) => l.name || l.deviceId).join(', ')}` : 'no linked device'}`);
+  }
+}
+
+/** A publish that is running: the `door` job and a person's link request share it. */
+let publishing: Promise<void> | null = null;
+
+/**
+ * Find Tailscale, the door's address and its `serve` mapping, and say how it is
+ * in door.json. Tailscale is touched only for a link: with no link and no
+ * request to link (`requested`), nothing is run (lib/peer/door-publish.ts).
+ */
+function publishNow(requested: boolean, again = false): Promise<void> {
+  const run = async (): Promise<void> => {
+    let r: DoorPublishResult;
+    try {
+      r = await publishDoorIfWanted(
+        {
+          find: () => findTailscale(),
+          execFor: (bin) => execFor(bin),
+          override: process.env.KS_DOOR_ADDRESS ?? null,
+          tailnetPort: cfg.doorTailnetPort,
+          localPort: net.port || cfg.doorPort,
+          listening: (port) => portListening(port),
+        },
+        { links: net.linkList().length, requested, offerOpen: net.hasOpenOffer(), wasPublished: doorWasPublished || door.published },
+      );
+    } catch (e) {
+      r = { address: null, reason: `Tailscale could not be asked: ${(e as Error)?.message ?? e}`, published: doorWasPublished, error: null };
+    }
+    // Nothing wants the door any more (no link, no open offer): its mapping was turned off, and door.json says it is not published.
+    door = r;
+    doorWasPublished = r.published;
+    // door.json's `error` also carries why there is no address (the board and `ks-flow link --list` show it).
+    net.updateDoor({ tailnetPort: cfg.doorTailnetPort, published: door.published, error: door.error ?? (door.address ? null : door.reason) });
+    sayDoor(door.address ? `links: other devices reach this door at ${door.address}` : `links: the door has no address on the tailnet yet: ${door.reason}`);
+  };
+  // A publish already running (the timed job with no link, which touches nothing) must not answer a person's request:
+  // the request waits for it and then runs its own.
+  if (publishing) return requested || again ? publishing.then(run) : publishing;
+  const p = run().finally(() => {
+    if (publishing === p) publishing = null;
+  });
+  publishing = p;
+  return p;
+}
+
+/**
+ * The `door` job: open the door if it is not, then publish it when this device
+ * has a link. A Mac without Tailscale is not an error: one line in the log, and
+ * the door keeps listening on 127.0.0.1 (links already made stay; `offer` says
+ * what is missing).
+ */
+async function doorTick(): Promise<void> {
+  if (!netStarted) await startNet();
+  if (!netStarted) return;
+  if (!net.isDoorOpen) {
+    await net.openDoor();
+    doorOpenProblem();
+    if (!net.isDoorOpen) return;
+    sayDoor(`links: the door listens on 127.0.0.1:${net.port}`);
+  }
+  await publishNow(false);
+}
+
+/** What the daemon does when a linked device changes or its state does. */
+function wireNet(): void {
+  net.on('change', (deviceId, topic) => {
+    if (topic === TOPICS.device) onDevicesChanged();
+    else if (topic === TOPICS.settings) syncSettings();
+    else if (topic === TOPICS.cards) onLinkedCards(deviceId);
+  });
+  net.on('clock', (deviceId, skewMs) => onClock(deviceId, skewMs));
+  net.on('state', (deviceId, st) => {
+    // A Mac unlinked or forgotten: its clock is nobody's concern here any more.
+    if ((st?.unlinked || st?.forgotten) && clocks.forget(deviceId)) problemSolved(`clock:${deviceId}`, true);
+    // The old master is back while this device waits for its notes and Briefing.
+    if (st?.online && takeover.taking() && takeover.state()?.from === deviceId) runTakeover();
+    // A Mac unlinked or forgotten: no pull from it is failing any more.
+    if (st?.forgotten || !net.linkList().some((l) => l.deviceId === deviceId)) puller.forget(deviceId);
+    // A device back: a pull from it that failed is tried at the next look.
+    if (st?.online) puller.back(deviceId);
+    checkMasterProblem();
+    onLinksChanged();
+    onDevicesChanged();
+  });
+}
+
+/**
+ * The topics from this device's own rows, before the door opens (the cards
+ * and the record are seeded by seedWriteGate and seedRecord): sessions,
+ * commands, master events, backups, settings and, on the master device, the
+ * person-level ones. Each read on its own: one that fails leaves its topic to
+ * the writes and ticks that follow.
+ */
+async function seedTopics(): Promise<void> {
+  const source = provider.source();
+  const step = async (what: string, fn: () => Promise<unknown>): Promise<void> => {
+    try {
+      await Promise.race([fn(), new Promise<never>((_, rej) => setTimeout(() => rej(new Error('timed out after 10s')), 10_000).unref())]);
+    } catch (e) {
+      log(`links: the ${what} topic not seeded from the store:`, (e as Error)?.message);
+    }
+  };
+  await step('sessions', async () => net.topics.replace(TOPICS.sessions, sessionDocsTopic(await source.getSessions(projectId, SELF.deviceId))));
+  await step('commands', () => commandStore.getDeviceCommands(SELF.deviceId));
+  await step('masterEvents', async () =>
+    net.topics.replace(
+      TOPICS.masterEvents,
+      byId(await briefingStore.getMasterEvents(projectId, TOPIC_LIMITS.masterEvents, SELF.deviceId), (e) => e.uid),
+    ),
+  );
+  if (!live) await step('backups', () => publishBackupTopicsFromStore());
+  await step('person', () => publishPersonTopics());
+  onSettingsFile();
+}
 
 // ── lifecycle ───────────────────────────────────────────────────────────────
 async function main(): Promise<void> {
@@ -2843,13 +4088,20 @@ async function main(): Promise<void> {
   // PocketBase is a local server we own — start it (and its migrations) and
   // wait for health BEFORE any write. Dry-run uses the in-memory provider, so
   // skip it there.
+  // A store move runs, or stopped half way: not even PocketBase is started until it ended (lib/move-lock.ts).
+  await holdOnMoveLock();
   if (cfg.dbProvider === 'pocketbase' && process.env.KS_FLOW_DRYRUN !== '1') {
     pbHandle = await startPocketbase(cfg.pocketbasePort, log);
   }
-  // Versioning: publish this build's status first (the write gate reads it), so
-  // code still behind on the data format writes nothing before its first read.
+  // Versioning: publish this build's status first (the board and the hooks read it).
   saveVersionStatus();
-  log(`ks-flow ${CODE.version} (schema ${CODE.schemaVersion}, ${BUILD.mode}${CODE.dev ? `, dev build: ${CODE.devReason}` : ''})${versionStatus.readOnly ? ' — still behind on the data format: store writes off' : ''}`);
+  log(`ks-flow ${CODE.version} (schema ${CODE.schemaVersion}, ${BUILD.mode}${CODE.dev ? `, dev build: ${CODE.devReason}` : ''})`);
+  // A person-level write in the store outbox that this device may not write any more is handed to the master (not failed/).
+  wireOutboxHandOver();
+  // Firestore: this device's part is copied from the flat layout first (waits here; writes nothing before).
+  await storeReady();
+  // A data folder that lost board-settings.json gets the shared blocks back from this device's own meta/settings.
+  await restoreSharedFromStore();
   // Offline mode (Firestore): writes that couldn't reach the store wait in
   // <dataDir>/outbox; the daemon is the one that syncs them.
   const outbox = provider.outbox?.();
@@ -2872,6 +4124,8 @@ async function main(): Promise<void> {
       label: carried?.label ?? null,
       name: carried?.name ?? null,
       deviceCount: carried?.deviceCount ?? 1,
+      // The store this daemon runs on: `ks-flow store-switch` and the doctor read it.
+      store: RUNNING,
     });
   }
   const idFrom = {
@@ -2895,20 +4149,45 @@ async function main(): Promise<void> {
   // The store's listeners (lib/live-mirror.ts); problems left open by the last run
   // are resolved by the first success of each listener or job.
   for (const e of openErrors(DATA_DIR)) openProblems.add(e.key);
+  // A take-over that did not finish goes on, and a master change made while the daemon was stopped starts one:
+  // decided before any listener, topic or notice (they hold while taking).
+  const takeoverDue = takeover.startup(currentMasterId());
+  if (!takeover.taking()) problemSolved('master:takeover', true);
+  syncMasterListeners();
   mirror.ensure();
   for (const key of [...openProblems]) {
-    // A listener this run doesn't keep (none on PocketBase; masterRequests off this device) can't recover.
+    // A listener this run doesn't keep (none on PocketBase; the person-level ones off the master device) can't recover.
     if (key.startsWith('listener:') && !mirror.status().some((s) => `listener:${s.name}` === key && s.state !== 'off')) problemSolved(key);
+    // A store this run found set up (store:settings is the retired "predates devices" entry).
+    if (key === 'store:settings' || key === 'store:copy') problemSolved(key);
+    // The automatic store switch is gone: its entry has nothing left to say. (store:left is resolved by holdOnLeftStore.)
+    if (key === 'store:switch') problemSolved(key, true);
+    // storeReady got past the check for meta/left, so this store is not one this Mac left.
+    if (key === 'store:left') problemSolved(key);
+    // storeReady got past the check for 0.9 after the copy too.
+    if (key === 'store:recopy') problemSolved(key);
+    // And past the move's lock.
+    if (key === 'store:moving') problemSolved(key);
+    // Two clocks are compared again at this run's hellos; an entry an earlier run left is closed until then.
+    if (key.startsWith('clock:')) problemSolved(key, true);
+    // A failing pull is counted from this run's first failure; the held changes are looked at again by the first personHand tick.
+    if (key.startsWith(PULL_STUCK_PREFIX) || key === HELD_KEY) problemSolved(key, true);
+    // The old-master entries are decided again by the first look at the queues.
+    if (key.startsWith(OLD_MASTER_PREFIX)) problemSolved(key, true);
   }
-  if (live) {
-    await Promise.race([settingsReady, new Promise<void>((res) => setTimeout(res, 10_000).unref())]);
+  if (masterDeviceId === null) {
+    // No master device known yet: this one, unstamped, until a linked device or the person says otherwise.
+    syncSettings();
   }
-  await Promise.race([
-    checkDeviceMode().catch((e) => log('devices: check failed', (e as Error)?.message)),
-    new Promise<void>((res) => setTimeout(res, 10_000).unref()),
-  ]);
-  if (deviceMode) await deviceHeartbeat().catch((e) => log('devices: heartbeat failed', (e as Error)?.message));
+  log(`devices: this device ${SELF.deviceId}, master device ${currentMasterId()}${masterHere() ? ' (this device)' : ''}`);
+  // This device's record and own cards from its store, before anything is written.
+  await seedRecord();
+  // Its person-level rows: how many it holds, and their digest (lib/person-pull.ts). From here on a write or an outbox flush asks again.
+  personRecountReady = true;
+  await countPersonRows();
   await seedWriteGate();
+  await deviceHeartbeat().catch((e) => log('devices: heartbeat failed', (e as Error)?.message));
+  await seedTopics();
   // The Inbox before the first cards are written: until its first read the
   // cards carry no threads, and writing them would clear every card's NEEDS
   // YOU sash and Inbox wait on every board until the next tick (each restart,
@@ -2923,6 +4202,27 @@ async function main(): Promise<void> {
     if (writer.close) await writer.close();
     process.exit(0);
   }
+  // The door and the links: after the store's own rows are in the topics and the
+  // cards computed (card.release asks whether a card is still in use here).
+  wireNet();
+  await startNet();
+  // The linked devices' last copies are loaded: the caches, the versions, the label and the settings follow them.
+  checkMasterProblem();
+  onDevicesChanged();
+  await onNameOrLabel();
+  syncSettings();
+  feedCommands();
+  commandsLive = true;
+  // A `Commands` event that came in while start-up was running was ignored: one read now covers it.
+  void commandsRead().catch((e) => log('commands: read failed', (e as Error)?.message));
+  void doorTick().catch((e) => log('links: door check failed', (e as Error)?.message));
+  if (takeoverDue) runTakeover();
+  else reconcilePersonWrites();
+  // The master pulls the person-level rows other devices hold (also when it became the master while it was off).
+  lookPersonRows();
+  // The store choice: said from here (the settings were reconciled with the linked Macs just above). Never followed by itself.
+  storeReportReady = true;
+  void reportStoreChoice();
   startMemory();
   startWatchers();
   if (!terminalNotifierAvailable()) {
@@ -2942,8 +4242,12 @@ function shutdown(): void {
   mirror.stopAll();
   checkpoints.flush();
   pbHandle?.stop();
-  if (writer.close) writer.close().finally(() => process.exit(0));
-  else process.exit(0);
+  // The door closes (followers stop, the mirror files are written), at most 2 s.
+  const doorClosed = Promise.race([net.stop().catch(() => {}), new Promise<void>((r) => setTimeout(r, 2_000).unref())]);
+  void doorClosed.then(() => {
+    if (writer.close) writer.close().finally(() => process.exit(0));
+    else process.exit(0);
+  });
 }
 process.on('SIGTERM', shutdown);
 process.on('SIGINT', shutdown);

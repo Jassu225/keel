@@ -1,7 +1,8 @@
 // lib/versioning.ts — the board's side of versioning (src/lib/versioning.ts
 // has the rules; README "Versioning"). Pure: the header's banner uses it in the
 // browser. compareSemver is a twin of the daemon's; keep the two in step.
-import type { DeviceDoc, ReleaseStatus, SettingsDoc, VersionStatus } from './types';
+import { newestVersions } from './peerMerge';
+import type { DeviceDoc, ReleaseStatus, VersionStatus } from './types';
 
 interface Semver {
   major: number;
@@ -59,21 +60,22 @@ const failedReason = (s: VersionStatus | null): string | null =>
   s?.update && (s.update.state === 'failed' || s.update.state === 'refused') ? (s.update.reason ?? 'see update.log') : null;
 
 /**
- * The banner's lines: this board read-only (behind on the data format), and
- * every device behind the store's release, by name (devices[*].daemonVersion
- * and dev build against meta/settings.version). `local` is this device's own
- * daemon's status (GET /api/version), which also knows its last update's outcome.
+ * The banner's lines: this device behind on the data format (the other devices
+ * refuse its changes; the board itself is read-only only if the status file says so), and
+ * every device behind the newest release and data format among the devices,
+ * by name. No shared document holds those numbers any more: each device's
+ * record carries its own `daemonVersion` and `schemaVersion` (this device's
+ * from its store, a linked device's from its `device` topic), and the newest
+ * of them is the mark (newestVersions; a dev build never sets the release).
+ * `local` is this device's own daemon's status (GET /api/version), which also
+ * knows its last update's outcome.
  */
-export function versionNotices(input: {
-  devices: DeviceDoc[];
-  settings: SettingsDoc | null;
-  self: string;
-  local: VersionStatus | null;
-}): VersionNotice[] {
-  const { devices, settings, self, local } = input;
+export function versionNotices(input: { devices: DeviceDoc[]; self: string; local: VersionStatus | null }): VersionNotice[] {
+  const { devices, self, local } = input;
   const out: VersionNotice[] = [];
-  const storeVersion = settings?.version ?? null;
-  const storeSchema = typeof settings?.schemaVersion === 'number' ? settings.schemaVersion : 0;
+  const newest = newestVersions(devices);
+  const storeVersion = newest.version;
+  const storeSchema = newest.schemaVersion ?? 0;
 
   // This device, from its own daemon.
   if (local) {
@@ -95,6 +97,13 @@ export function versionNotices(input: {
         tone: 'red',
         text: `This board is read-only: ks-flow on this device (${local.version}) is behind on the data format (schema ${local.schemaVersion} < ${local.storeSchemaVersion}), so nothing here writes to the store until it updates — ${how}.`,
       });
+    } else if (local.schemaBehind) {
+      // This board still works (its store is its own); the linked devices refuse this device's changes (the door's `needs_update`).
+      out.push({
+        key: 'self-schema',
+        tone: 'amber',
+        text: `ks-flow on this device (${local.version}) is behind on the data format (schema ${local.schemaVersion} < ${local.storeSchemaVersion}): the other devices refuse its changes until it updates — ${how}.`,
+      });
     } else if (local.versionBehind) {
       out.push({ key: 'self', tone: 'amber', text: `ks-flow on this device is behind (${local.version} → ${local.storeVersion}): ${how}.` });
     } else if (local.release?.state === 'available' && newInRelease(local.release).length) {
@@ -113,7 +122,7 @@ export function versionNotices(input: {
     }
   }
 
-  // Every other device, from the store.
+  // Every other device, from its record.
   for (const d of devices) {
     if (d.forgotten || (local && d.deviceId === self)) continue;
     const behindVersion = !!storeVersion && compareSemver(storeVersion, d.daemonVersion) > 0;
@@ -121,8 +130,8 @@ export function versionNotices(input: {
     if (!behindVersion && !behindSchema) continue;
     const who = d.deviceId === self ? 'this device' : nameOf(d, d.deviceId);
     const what = behindVersion ? `behind (${d.daemonVersion || 'unknown'} → ${storeVersion})` : `behind on the data format (schema ${d.schemaVersion} → ${storeSchema})`;
-    const paused = behindSchema ? '; its store writes are paused' : '';
-    // The store doesn't say whether that device's update is running: don't claim it.
+    const paused = behindSchema ? '; the other devices refuse its changes until it updates' : '';
+    // Its record doesn't say whether that device's update is running: don't claim it.
     const how = d.devBuild ? `dev build${d.devReason ? `: ${d.devReason}` : ''} — run ks-flow update there` : 'it updates itself, or run ks-flow update there';
     out.push({ key: `dev-${d.deviceId}`, tone: 'amber', text: `ks-flow on ${who} is ${what}${paused}: ${how}.` });
   }

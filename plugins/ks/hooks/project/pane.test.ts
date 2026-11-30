@@ -144,13 +144,15 @@ test('times read in the host offset; the clock with its meridian', () => {
 })
 
 /** A ks workflow checkout, answered beneath the plugin. */
-function checkout(on: On): void {
+function checkout(on: On, sources: string[] = ['linear', 'slack', 'vercel']): void {
   mock.env(on, { HOME: '/home/u' })
   on('session.start', () => ({ cwd: ROOT }))
   on('command.register', (_$, e) => ({ value: { command: e.name } }))
   on('process.run', (_$, e) => {
     const argv = e.argv.join(' ')
-    const stdout = argv.startsWith('git rev-parse --show-toplevel')
+    const stdout = e.argv[0]?.endsWith('/scripts/project-context')
+      ? JSON.stringify({ listed: true, root: ROOT, sources })
+      : argv.startsWith('git rev-parse --show-toplevel')
       ? ROOT
       : argv.startsWith('git rev-parse --abbrev-ref HEAD')
         ? 'jaswanth/kar-13147-map-employee'
@@ -220,4 +222,50 @@ test('the pane shows the ticket, phases, Slack, PRs and workspace', async ($, on
     expect(JSON.stringify(ticket)).toContain('underline')
     await ui.unmount()
   }
+})
+
+test('the pane shows only the parts the project names as sources', async ($, on) => {
+  mock.clock(on)
+  // The same state.yaml, in a project whose profile names no source at all.
+  checkout(on, [])
+  await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+
+  const ui = await $.ui.mount({ plugin: 'ks', surface: 'terminal', ...PANE })
+  // The unit, its phases, its PRs and its folder are the workflow's own: always there.
+  expect(await ui.find({ type: 'Text', text: 'Map employee fails to assign expenses to the correct BC' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'Plan phase' })).toBeDefined()
+  expect(await ui.find({ type: 'Link', text: 'GitHub ↗' })).toBeDefined()
+  expect(await ui.find({ key: 'copy-worktree' })).toBeDefined()
+  // Linear's status and section, and the Slack threads, belong to sources this project does not name.
+  expect(await ui.find({ type: 'Text', text: 'In Progress' })).toBeUndefined()
+  expect(await ui.find({ key: 'linear-ticket' })).toBeUndefined()
+  expect(await ui.find({ type: 'Link', text: '#engineering ↗' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('projectInfo carries the sources it was given', () => {
+  expect(projectInfo(ticketDoc, { ...CTX, sources: ['linear'] })!.sources).toEqual(['linear'])
+  expect(projectInfo(ticketDoc, CTX)!.sources).toEqual([])
+})
+
+test('a unit that did not come from Linear (unit:) is shown as a ticket without a Linear link', () => {
+  const info = projectInfo(
+    {
+      worktree_dir: '~/code/app-worktree/fix-the-login-page',
+      unit: {
+        identifier: 'fix-the-login-page',
+        name: 'Fix the login page',
+        url: null,
+        source: { kind: 'prompt', ref: null, url: null },
+      },
+      phases: [{ number: 1, name: 'user-context-generation', status: 'IN_PROGRESS' }],
+    },
+    CTX,
+  )!
+  expect(info.kind).toBe('ticket')
+  expect(info.identifier).toBe('fix-the-login-page')
+  expect(info.name).toBe('Fix the login page')
+  expect(info.url).toBe('')
+  expect(info.status).toBe(null)
+  expect(info.phases.map(p => p.number)).toEqual([1])
 })

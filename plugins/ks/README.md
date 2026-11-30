@@ -39,18 +39,13 @@ The research agents (`codebase-locator`, `codebase-analyzer`, `codebase-pattern-
 Add a directory to `skills/` containing a `SKILL.md` with `name` + `description` frontmatter (plus optional `references/` files it links to). Claude Code auto-discovers it — no manifest entry needed — and loads it when the description matches the task.
 
 Current skills:
-- `add-page-ai-chat` — wire a data-modifying Karmie AI chat onto a KarmaSuite page (new `ReportAgentKind`, handler, `*Core` extraction, AI tools, FAB/drawer wiring, optional domain Agent Skill).
-- `create-report-agent` — build and iterate a report agent that reproduces a customer's grant report (intake questions, probes, ruleset authoring, run→score→fix loop, replay validation, prod cutover). Pure configuration — a `report_agent` row's `agentContext`, no repo changes.
 
 ### Hooks
 Edit `hooks/hooks.json` to add event handlers.
 
 The following scripts run automatically on Stop and SubagentStop events:
-- `quality-format.sh` — Prettier formatting
-- `quality-lint.sh` — ESLint validation
-- `quality-typecheck.sh` — TypeScript type checking
+- none for formatting, linting or type checking: those are a project's own (KarmaSuite's are hooks of the `ks-karmasuite` plugin)
 
-All three resolve their changed-file set through `quality-files.sh`, which honours an optional `.quality-ignore` in the target repo root — see `scripts/README.md`.
 
 #### Session name
 

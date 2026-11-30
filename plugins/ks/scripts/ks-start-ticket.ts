@@ -29,8 +29,11 @@ import { getLinearClient, getPriorityName } from './lib/linear-client.js';
 import type { SlackThread, Phase, PrEntry, TimeSpent } from './lib/workflow-types.js';
 import { parseSlackMessageUrl } from './lib/slack.js';
 import { claimTicketDevice, createWorktreeAndLaunchClaude, findExistingWorktree, offerCloudRestore } from './lib/worktree.js';
+import { guardSource } from './lib/source-guard.js';
 
 loadEnv();
+// A ticket is a Linear item: only in a project that names linear as a source (lib/source-guard.ts).
+guardSource('linear');
 
 // ============================================================================
 // Types

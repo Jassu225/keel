@@ -6,12 +6,17 @@
 // data, and a move between pages keeps the subscription (and the shared
 // clock) instead of re-loading. Two subscriptions to one PocketBase collection
 // would also fight: unsubscribe() drops every listener on that collection.
+// The linked devices (usePeers: GET /api/peers/live, or the peers scope of the
+// Firestore stream) are mounted here too, once, and handed to the three hooks,
+// which merge them with this device's own store.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { stageOf } from './briefing-escalation';
 import { useActivity, type ActivityData } from './useActivity';
 import { useBoard, type BoardData } from './useBoard';
 import { useBriefing, type BriefingData } from './useBriefing';
 import { useNow } from './useNow';
+import { usePeers } from './usePeers';
+import type { PeersData } from './peerMerge';
 import type { BoardConfig, MasterStatus, VersionStatus, WorkUnitDoc } from './types';
 
 export interface SharedData {
@@ -20,6 +25,8 @@ export interface SharedData {
   briefing: BriefingData;
   /** The Activity Log's master events and the backup_runs change signal. */
   activity: ActivityData;
+  /** The linked devices as the link feed sends them (Settings → Devices: link states, the door). */
+  peers: PeersData;
   master: MasterStatus | null;
   /** Re-read the master's status now (after a request, say). */
   refreshMaster: () => Promise<void>;
@@ -63,9 +70,10 @@ function typing(): boolean {
 }
 
 export function BoardDataProvider({ config, children }: { config: BoardConfig; children: React.ReactNode }) {
-  const board = useBoard(config);
-  const briefing = useBriefing(config);
-  const activity = useActivity(config);
+  const peers = usePeers(config);
+  const board = useBoard(config, peers);
+  const briefing = useBriefing(config, peers);
+  const activity = useActivity(config, peers);
   const now = useNow(30_000);
 
   const [master, setMaster] = useState<MasterStatus | null>(null);
@@ -153,8 +161,8 @@ export function BoardDataProvider({ config, children }: { config: BoardConfig; c
   const inboxCount = useMemo(() => inboxWaiting(board.workUnits), [board.workUnits]);
 
   const value = useMemo<SharedData>(
-    () => ({ config, board, briefing, activity, master, refreshMaster, now, notesEnabled, bellCount, inboxCount, version, boardVersion, ksVersion, errorCount }),
-    [config, board, briefing, activity, master, refreshMaster, now, notesEnabled, bellCount, inboxCount, version, boardVersion, ksVersion, errorCount],
+    () => ({ config, board, briefing, activity, peers, master, refreshMaster, now, notesEnabled, bellCount, inboxCount, version, boardVersion, ksVersion, errorCount }),
+    [config, board, briefing, activity, peers, master, refreshMaster, now, notesEnabled, bellCount, inboxCount, version, boardVersion, ksVersion, errorCount],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

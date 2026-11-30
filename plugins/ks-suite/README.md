@@ -1,7 +1,9 @@
 # ks-suite
 
-A dependencies-only bundle: installing it installs and enables `ks` and
-`ks-flow` from the karmasuite marketplace.
+A dependencies-only bundle: installing it installs and enables `ks`,
+`ks-flow` and `ks-karmasuite` (KarmaSuite's project profile: its skills and
+Neon guard) from the karmasuite marketplace. For a project that is not
+KarmaSuite, install `ks` on its own.
 
 ```bash
 cd <your KarmaSuite checkout>            # per project, never user-wide

@@ -1,0 +1,175 @@
+/**
+ * A project's profile: what is that project's own, kept out of the workflow
+ * plugin. One `profile.json` in a profile plugin (plugins/ks-<name> in this
+ * repo), read by the scripts that would otherwise carry one project's commands:
+ *
+ *   project.remotes   the addresses of the project it is for (host/owner/repo)
+ *   worktree          dir, ticket_names, before[], copy[], setup[]
+ *   rules             files of the profile plugin added to a session's context
+ *   sources           where its work comes from (ks-start, the workflow commands)
+ *   knowledge         path of its knowledge base
+ *
+ * A project on the list uses the profile folder a person gave it
+ * (`ks-project profile --set <folder>`), else the first profile that names one
+ * of its remotes. A project without one still works: only the scripts that run
+ * a project's own commands do nothing for it.
+ *
+ * A profile is NEVER read from the project's own repository: its commands are
+ * run by hooks, so a cloned repository could otherwise run anything.
+ *
+ * Hooks read the same file with jq (lib/project.sh, ksp_profile_file); the two
+ * lookups are kept equal by lib/project-sh.spec.ts.
+ */
+import { existsSync, readdirSync, readFileSync, realpathSync } from 'fs';
+import { homedir } from 'os';
+import * as path from 'path';
+
+import { PLUGIN_DIR } from './env.js';
+import { expandStored, resolveProject, type ProjectEntry, type ResolveOptions } from './project.js';
+
+export interface Profile {
+  name?: string;
+  project?: { remotes?: string[] };
+  worktree?: { dir?: string; ticket_names?: boolean; before?: string[]; copy?: string[]; setup?: string[] };
+  rules?: string[];
+  /** Where the project's work comes from, beside the backlog and the user's words (ks-start, the workflow commands). */
+  sources?: unknown[];
+  /** The project's knowledge base, for the workflow commands. */
+  knowledge?: { path?: string };
+  [key: string]: unknown;
+}
+
+export interface FoundProfile {
+  /** The profile plugin's folder. */
+  dir: string;
+  file: string;
+  profile: Profile;
+}
+
+export interface ProfileOptions {
+  env?: NodeJS.ProcessEnv;
+  home?: string;
+  /** The folder of the ks plugin whose neighbours are looked at (default: this copy). */
+  pluginDir?: string;
+}
+
+/** The profile.json files of the plugins in `dir`, by folder name. */
+function profilesIn(dir: string): string[] {
+  let names: string[];
+  try {
+    names = readdirSync(dir).sort();
+  } catch {
+    return [];
+  }
+  return names.map((n) => path.join(dir, n, 'profile.json')).filter((f) => existsSync(f));
+}
+
+/**
+ * Every profile.json this copy of the plugin can see, first match wins: the
+ * folders in KS_PROFILE_PATH (a profile kept outside this repo, and tests), the
+ * plugins beside this one (a clone, a worktree, the marketplace's own copy),
+ * then the karmasuite marketplace's copy of the repo (for an installed copy,
+ * whose neighbours in the plugin cache are other versions of itself).
+ */
+export function profileFiles(opts: ProfileOptions = {}): string[] {
+  const env = opts.env ?? process.env;
+  const home = opts.home ?? homedir();
+  const files: string[] = [];
+  for (const d of (env.KS_PROFILE_PATH ?? '').split(':')) {
+    if (d && existsSync(path.join(d, 'profile.json'))) files.push(path.join(d, 'profile.json'));
+  }
+  files.push(...profilesIn(path.dirname(opts.pluginDir ?? PLUGIN_DIR)));
+  try {
+    const known = JSON.parse(
+      readFileSync(path.join(env.CLAUDE_CONFIG_DIR ?? path.join(home, '.claude'), 'plugins', 'known_marketplaces.json'), 'utf8'),
+    ) as { karmasuite?: { installLocation?: string; source?: { path?: string } } };
+    const market = known.karmasuite?.installLocation ?? known.karmasuite?.source?.path;
+    if (market) files.push(...profilesIn(path.join(market.replace(/\/+$/, ''), 'plugins')));
+  } catch {
+    // no marketplace on this Mac
+  }
+  return files;
+}
+
+function real(p: string): string | null {
+  try {
+    return realpathSync(p);
+  } catch {
+    return null;
+  }
+}
+
+function readProfile(file: string): Profile | null {
+  try {
+    const data = JSON.parse(readFileSync(file, 'utf8')) as unknown;
+    return data && typeof data === 'object' && !Array.isArray(data) ? (data as Profile) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The profile of a project on the list: the one in the folder given by hand
+ * (that one or none; never a folder inside the project), else the first that
+ * names one of its remotes.
+ */
+export function findProfile(project: ProjectEntry, opts: ProfileOptions = {}): FoundProfile | null {
+  const roots = project.roots.map((r) => real(expandStored(r, opts.home))).filter((r): r is string => r !== null);
+  const inside = (dir: string) => roots.some((root) => dir === root || dir.startsWith(root + '/'));
+  if (project.profile) {
+    const dir = real(expandStored(project.profile, opts.home));
+    if (!dir || inside(dir)) return null;
+    const file = path.join(dir, 'profile.json');
+    const profile = readProfile(file);
+    return profile ? { dir, file, profile } : null;
+  }
+  if (project.remotes.length === 0) return null;
+  const have = new Set(project.remotes);
+  for (const found of profileFiles(opts)) {
+    const dir = real(path.dirname(found));
+    if (!dir || inside(dir)) continue;
+    const file = path.join(dir, 'profile.json');
+    const profile = readProfile(file);
+    const remotes = (profile?.project?.remotes ?? []).filter((r): r is string => typeof r === 'string');
+    if (profile && remotes.some((r) => have.has(r.toLowerCase()))) return { dir, file, profile };
+  }
+  return null;
+}
+
+/**
+ * Why a profile.json cannot be used, or null when it can: a file a person wrote
+ * by hand and mistyped must not look the same as "no profile".
+ */
+export function profileFileProblem(file: string): string | null {
+  let text: string;
+  try {
+    text = readFileSync(file, 'utf8');
+  } catch {
+    return `${file} cannot be read`;
+  }
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch (e) {
+    return `${file} is not valid JSON (${e instanceof Error ? e.message : String(e)})`;
+  }
+  return data && typeof data === 'object' && !Array.isArray(data) ? null : `${file} must hold one JSON object`;
+}
+
+/**
+ * The profile files that cannot be used, with the reason: the one given to this
+ * project by hand, and every one the lookup sees (a broken file cannot say
+ * which project it is for, so it is reported for all).
+ */
+export function brokenProfiles(project: ProjectEntry, opts: ProfileOptions = {}): string[] {
+  const files = project.profile
+    ? [path.join(expandStored(project.profile, opts.home), 'profile.json')]
+    : profileFiles(opts);
+  return files.flatMap((f) => profileFileProblem(f) ?? []);
+}
+
+/** The profile of the project `cwd` is in; null outside a project on the list, or without a profile. */
+export function profileFor(cwd: string, opts: ProfileOptions & ResolveOptions = {}): FoundProfile | null {
+  const here = resolveProject(cwd, opts);
+  return here ? findProfile(here.project, opts) : null;
+}

@@ -7,6 +7,8 @@ argument-hint: [project-directory-path]
 
 You are tasked with conducting comprehensive research across the codebase to answer user questions by spawning parallel sub-agents and synthesizing their findings.
 
+> **Unit workflow:** when `state.yaml` has a top-level `unit:` block (work started with `ks-start`, not from a Linear ticket), read "Unit Workflow" in `/ks:project-manager` first. Its rules replace this command's Linear, Slack and `~/git/ks-docs` steps.
+
 ## CRITICAL: YOUR ONLY JOB IS TO DOCUMENT AND EXPLAIN THE CODEBASE AS IT EXISTS TODAY
 - DO NOT suggest improvements or changes unless the user explicitly asks for them
 - DO NOT perform root cause analysis unless the user explicitly asks for them

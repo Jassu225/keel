@@ -9,6 +9,8 @@ import { POCKETBASE_BIN, POCKETBASE_DATA, POCKETBASE_MIGRATIONS } from './paths.
 
 export interface PbHandle {
   stop(): void;
+  /** The server's process id now (it changes when the server is started again after it ended). */
+  pid(): number | undefined;
 }
 
 const HEALTH_TIMEOUT_MS = 30_000;
@@ -76,6 +78,9 @@ export async function startPocketbase(
     stop(): void {
       stopped = true;
       child?.kill('SIGTERM');
+    },
+    pid(): number | undefined {
+      return (child as ChildProcess | null)?.pid;
     },
   };
 }

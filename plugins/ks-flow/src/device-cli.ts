@@ -1,6 +1,12 @@
 #!/usr/bin/env node
-// device-cli.ts — this device and the cards' owners (one ks-flow board for
-// several devices):
+// device-cli.ts — this device, the devices it is linked with, and the cards'
+// owners (one ks-flow board for several devices):
+//
+// No command here starts a PeerNet or reads another device's row from a store.
+// They read this device's own store, the files the daemon keeps in the data
+// folder (device.json, devices.json, links.json without its tokens, the mirror
+// of each linked device in peers/<id>/, the away queue), and call a linked
+// device's door with its token (lib/peer/cli-call.ts).
 //
 //   ks-flow device-id [--json]          this device's id (KS_DEVICE_ID, else the
 //                                       stored ks.KS_DEVICE_ID, else the daemon's
@@ -13,13 +19,17 @@
 //       decision: none | refuse | move, message }
 //   ks-flow card-move <unit> [--json]   move the card to this device, when its
 //                                       owner no longer has its worktree or a
-//                                       live session (else refuse)
+//                                       live session (else refuse): the owner is
+//                                       asked to release it (queued while it is
+//                                       away) and this device's daemon writes it
 //   ks-flow devices [--json] [--live]   every device on the board (this device
 //                                       first, then by label), from the daemon's
 //                                       cache <dataDir>/devices.json (instant,
-//                                       offline; the store when it is missing),
-//                                       or from the store with --live; --json:
-//     { source: cache | store, updatedAt: the cache's last store read (store: now),
+//                                       offline; built from the link files when it
+//                                       is missing), or built from this device's
+//                                       store row and the link files with --live;
+//                                       --json:
+//     { source: cache | store, updatedAt: the cache's last write (store: now),
 //       self: <this deviceId>,
 //       devices: [{ label, name, deviceId, lastSeenAt, self, master, forgotten,
 //                   stale (not seen for 5 min, against now), sessions }] }
@@ -28,9 +38,10 @@
 //                                       ticket and title, state (working, idle,
 //                                       waiting on you, last seen …), address
 //                                       (bridge:<Remote Control id>), tmux pane,
-//                                       started; from the store, the daemon's
-//                                       cache when the store can't answer.
-//                                       --md: a Markdown table; --json:
+//                                       started; this device's row from its store
+//                                       (the daemon's cache when the store can't
+//                                       answer), the linked devices' from their
+//                                       mirror files. --md: a Markdown table; --json:
 //     { source: store | cache, updatedAt, self,
 //       rows: [{ device: { deviceId, label, name, self, stale, lastSeenAt },
 //                session: PeerSession | null (a device with none), state,
@@ -46,21 +57,32 @@
 //                                       --from: who asks (your peer name;
 //                                       default $KS_COMMAND_FROM, else "cli").
 //                                       --wait: until it finishes (default 180 s)
-//                                       and print the outcome. Firestore only.
-//   ks-flow commands [--limit <n>] [--json]   the newest commands on the board
+//                                       and print the outcome. A device that is
+//                                       away: the command is queued (15 min).
+//   ks-flow commands [--limit <n>] [--json]   the newest commands: this device's
+//                                       own and every linked device's
+//   ks-flow link --offer | link <code> | link --list | unlink <device> [--forget]
+//                                       link two devices (lib/link-cli.ts); the
+//                                       three that change links need a terminal
+//                                       (or --yes once a person agreed);
+//                                       unlink also asks y/N first (not with --yes)
 //
 // Exit: 0 answered / moved / nothing to move / the command ran (or was posted);
-// 1 card-move refused, or the command failed, was refused or expired; 2 usage,
-// or the store can't answer; 3 --wait ran out while it was still queued or running.
+// 1 card-move refused, or the command failed, was refused or expired, or a link
+// request failed; 2 usage, or the store can't answer; 3 --wait ran out while it
+// was still queued or running; 4 device-run: the device is away, the command is
+// queued.
+import { createInterface } from 'node:readline';
 import { dataDir, loadConfig } from './lib/config.js';
 import { createProvider } from './lib/db/index.js';
 import { deviceIdentity, resolveDeviceId } from './lib/device.js';
-import { cardOwner, moveCard, startDecision } from './lib/card-owner.js';
-import { agoText, formatDevices, listDevices, readDevicesCache, refreshRows } from './lib/device-list.js';
-import { formatPeers, formatPeersMarkdown, peerRows, type PeerRow } from './lib/peers.js';
-import { randomUUID } from 'node:crypto';
-import { COMMANDS, isCommandName } from './lib/device-commands.js';
-import type { DeviceCommandDoc, DeviceDoc } from './lib/db/types.js';
+import { cardMoveOverFiles, cardOwnerOverFiles, startDecision } from './lib/card-owner.js';
+import { knownDevices } from './lib/device-list.js';
+import { devicesText, devicesView, peersText, peersView } from './lib/device-views.js';
+import { appendDaemonEvent } from './lib/events-append.js';
+import { listCommands, runDeviceCommand } from './lib/device-run.js';
+import { runLinkCommand, type CliResult } from './lib/link-cli.js';
+import type { DeviceDoc } from './lib/db/types.js';
 
 const READ_TIMEOUT_MS = 10_000;
 
@@ -76,12 +98,36 @@ function timed<T>(p: Promise<T>): Promise<T> {
   ]);
 }
 
+/** A y/N question on the terminal (the prompt goes to stderr, so `--json` output stays clean). Only "y" or "yes" is yes. */
+function askYesNo(question: string): Promise<boolean> {
+  const rl = createInterface({ input: process.stdin, output: process.stderr });
+  return new Promise((resolve) => {
+    rl.question(question, (a) => {
+      rl.close();
+      resolve(/^\s*y(es)?\s*$/i.test(a));
+    });
+    rl.once('close', () => resolve(false));
+  });
+}
+
+/** Print a command's lines and leave with its code (after stdout drained). */
+function finish(r: CliResult): never {
+  for (const l of r.out) console.log(l);
+  for (const l of r.err) console.error(l.startsWith('usage:') ? l : `ks-flow: ${l}`);
+  process.exit(r.code);
+}
+
 async function main(): Promise<void> {
   const [cmd, ...rest] = process.argv.slice(2);
   const json = rest.includes('--json');
   const unit = rest.find((a) => !a.startsWith('-'));
   loadConfig(); // <dataDir>/.env first: a KS_DEVICE_ID pinned there must name this device
   const self = deviceIdentity(dataDir());
+  const dir = dataDir();
+  /** This device's own store, opened once and only by the commands that need it. */
+  let opened: ReturnType<ReturnType<typeof createProvider>['devices']> | null = null;
+  const store = () => (opened ??= createProvider(loadConfig(), { deviceId: self.deviceId }).devices());
+  const ownRecord = (): Promise<DeviceDoc | null> => timed(store().getDevice(self.deviceId));
 
   if (cmd === 'device-id') {
     if (json) {
@@ -94,58 +140,42 @@ async function main(): Promise<void> {
   }
   if (cmd === 'devices') {
     const now = Date.now();
-    const cache = rest.includes('--live') ? null : readDevicesCache(dataDir());
-    let out: { source: 'cache' | 'store'; updatedAt: string; self: string; devices: ReturnType<typeof listDevices> };
-    if (cache) {
-      out = { source: 'cache', updatedAt: cache.updatedAt, self: self.deviceId, devices: refreshRows(cache.devices, self.deviceId, now) };
-    } else {
-      const store = createProvider(loadConfig()).devices();
-      try {
-        const [devices, settings] = await timed(Promise.all([store.getDevices(), store.getSettings()]));
-        const list = listDevices(devices, self.deviceId, settings?.masterDeviceId ?? null, now);
-        out = { source: 'store', updatedAt: new Date(now).toISOString(), self: self.deviceId, devices: list };
-      } catch (e) {
-        fail(2, `can't read the store (${(e as Error).message})`);
-      }
-    }
-    if (json) console.log(JSON.stringify(out, null, 2));
-    else console.log(formatDevices(out.devices, now, out.source === 'cache' ? out.updatedAt : null));
+    const v = await devicesView({ dataDir: dir, self, readOwn: ownRecord, now, live: rest.includes('--live') });
+    console.log(json ? JSON.stringify(v, null, 2) : devicesText(v, now));
     process.exit(0);
   }
   if (cmd === 'peers') {
     const now = Date.now();
     const pid = Number(process.env.CLAUDE_PID);
-    const callerPid = Number.isInteger(pid) && pid > 0 ? pid : null;
-    let source: 'store' | 'cache' = 'store';
-    let updatedAt = new Date(now).toISOString();
-    let rows: PeerRow[];
-    try {
-      const devices = await timed(createProvider(loadConfig()).devices().getDevices());
-      rows = peerRows(devices, self.deviceId, now, callerPid);
-    } catch (e) {
-      const cache = readDevicesCache(dataDir());
-      if (!cache) fail(2, `can't read the store (${(e as Error).message}) and the daemon has no devices cache yet`);
-      source = 'cache';
-      updatedAt = cache.updatedAt;
-      rows = peerRows(cache.devices, self.deviceId, now, callerPid);
-    }
-    if (json) console.log(JSON.stringify({ source, updatedAt, self: self.deviceId, rows }, null, 2));
-    else if (rest.includes('--md')) {
-      console.log(formatPeersMarkdown(rows, now));
-      if (source === 'cache') console.log(`\n(as of ${agoText(updatedAt, now)}: the daemon's cache, the store could not be read)`);
-    } else console.log(formatPeers(rows, now, source === 'cache' ? updatedAt : null));
+    const r = await peersView({ dataDir: dir, self, readOwn: ownRecord, now, callerPid: Number.isInteger(pid) && pid > 0 ? pid : null });
+    if ('error' in r) fail(2, r.error);
+    console.log(json ? JSON.stringify(r.view, null, 2) : peersText(r.view, rest.includes('--md') ? 'md' : 'text', now));
     process.exit(0);
   }
-  if (cmd === 'device-run') return deviceRun(rest, self.deviceId, json);
-  if (cmd === 'commands') return listCommands(rest, self.deviceId, json);
-  if (cmd !== 'card-owner' && cmd !== 'card-move') fail(2, 'usage: device-cli.js {device-id|devices|peers|device-run|commands|card-owner <unit>|card-move <unit>} [--json]');
+  if (cmd === 'link' || cmd === 'unlink') {
+    finish(await runLinkCommand(cmd, rest, { dataDir: dir, self, isTTY: !!process.stdin.isTTY, readOwn: () => ownRecord().catch(() => null), confirm: askYesNo }));
+  }
+  if (cmd === 'device-run' || cmd === 'commands') {
+    const devices = await knownDevices({ dataDir: dir, self, readOwn: () => ownRecord().catch(() => null) });
+    const o = { dataDir: dir, self, devices, store: store() };
+    if (cmd === 'commands') finish(await listCommands(rest, o));
+    finish(await runDeviceCommand(rest, { ...o, event: (ev) => appendDaemonEvent(dir, ev), env: process.env }));
+  }
+  if (cmd !== 'card-owner' && cmd !== 'card-move') fail(2, 'usage: device-cli.js {device-id|devices|peers|device-run|commands|link|unlink|card-owner <unit>|card-move <unit>} [--json]');
   if (!unit) fail(2, `usage: ks-flow ${cmd} <unit> [--json]`);
 
-  const store = createProvider(loadConfig()).devices();
+  const cards = store();
+  const base = async () => ({
+    dataDir: dir,
+    self,
+    store: cards,
+    devices: await knownDevices({ dataDir: dir, self, readOwn: () => ownRecord().catch(() => null) }),
+    event: (ev: Parameters<typeof appendDaemonEvent>[1]) => appendDaemonEvent(dir, ev),
+  });
   if (cmd === 'card-owner') {
     let info;
     try {
-      info = await timed(cardOwner(store, self, unit));
+      info = (await timed(cardOwnerOverFiles(unit, await base()))).info;
     } catch (e) {
       fail(2, `can't read the store (${(e as Error).message})`);
     }
@@ -157,157 +187,15 @@ async function main(): Promise<void> {
 
   let res;
   try {
-    res = await timed(moveCard(store, self, unit));
+    res = await timed(cardMoveOverFiles(unit, await base()));
   } catch (e) {
     fail(2, `can't move the card (${(e as Error).message})`);
   }
-  const refused = !res.moved && startDecision(res.info).action === 'refuse';
-  if (json) console.log(JSON.stringify({ moved: res.moved, refused, message: res.message, ...res.info }, null, 2));
+  // Refused: the owner still works the card, or it did not release it (still in use there, not linked).
+  const refused = !res.moved && startDecision(res.info).action !== 'none';
+  if (json) console.log(JSON.stringify({ moved: res.moved, refused, message: res.message, ...res.info, ...(res.queued ? { queued: true } : {}) }, null, 2));
   else console.log(res.message);
   process.exit(refused ? 1 : 0);
-}
-
-/** The value after a flag, or undefined. */
-function flag(args: string[], name: string): string | undefined {
-  const i = args.indexOf(name);
-  return i >= 0 && i + 1 < args.length && !args[i + 1].startsWith('--') ? args[i + 1] : undefined;
-}
-
-/** Positional arguments (flags and their values left out). */
-function positional(args: string[], valued: string[]): string[] {
-  const out: string[] = [];
-  for (let i = 0; i < args.length; i++) {
-    if (valued.includes(args[i])) {
-      if (i + 1 < args.length && !args[i + 1].startsWith('--')) i++;
-      continue;
-    }
-    if (!args[i].startsWith('--')) out.push(args[i]);
-  }
-  return out;
-}
-
-/** A device by its label (A), id (or 6+ leading characters), name, or "self". */
-function findDevice(devices: DeviceDoc[], key: string, self: string): DeviceDoc | null {
-  const k = key.trim().toLowerCase();
-  if (k === 'self' || k === 'this' || k === 'here') return devices.find((d) => d.deviceId === self) ?? null;
-  const live = devices.filter((d) => !d.forgotten);
-  return (
-    live.find((d) => (d.label ?? '').toLowerCase() === k) ??
-    live.find((d) => d.deviceId === key || (k.length >= 6 && d.deviceId.startsWith(k))) ??
-    live.find((d) => (d.name ?? '').toLowerCase() === k || (d.defaultName ?? '').toLowerCase() === k) ??
-    null
-  );
-}
-
-const TERMINAL = new Set(['ok', 'failed', 'refused', 'expired']);
-
-function describe(c: DeviceCommandDoc, names: Map<string, string>): string {
-  const arg = c.args?.ticket ?? c.args?.dir ?? c.args?.unit ?? '';
-  const to = names.get(c.to) ?? c.to.slice(0, 8);
-  return `${c.createdAt.slice(0, 16).replace('T', ' ')}  ${c.from?.by ?? '?'} → ${to}: ${c.command}${arg ? ` ${arg}` : ''}  [${c.status}]${c.message ? ` ${c.message}` : ''}`;
-}
-
-async function deviceRun(rest: string[], selfId: string, json: boolean): Promise<void> {
-  const valued = ['--from', '--note', '--wait'];
-  const [deviceKey, command, arg] = positional(rest, valued);
-  if (!deviceKey || !command) {
-    fail(2, `usage: ks-flow device-run <device> <command> [<ticket|dir|unit>] [--from <who>] [--note <why>] [--wait [<s>]] [--json]\ncommands:\n${Object.entries(COMMANDS).map(([n, d]) => `  ${n.padEnd(16)} ${d}`).join('\n')}`);
-  }
-  if (!isCommandName(command)) fail(2, `unknown command "${command}" (one of: ${Object.keys(COMMANDS).join(', ')})`);
-  const store = createProvider(loadConfig()).devices();
-  if (!store.addDeviceCommand || !store.watchDeviceCommand) fail(2, 'the message board needs the Firestore store');
-  let devices: DeviceDoc[];
-  try {
-    devices = await timed(store.getDevices());
-  } catch (e) {
-    fail(2, `can't read the store (${(e as Error).message})`);
-  }
-  const target = findDevice(devices, deviceKey, selfId);
-  if (!target) fail(2, `no device "${deviceKey}" (devices: ${devices.filter((d) => !d.forgotten).map((d) => `${d.label ?? '?'} ${d.name || d.defaultName}`).join(', ')})`);
-  const args: DeviceCommandDoc['args'] = {};
-  if (command === 'start-ticket' || command === 'restart-session') {
-    if (!arg) fail(2, `${command} needs a ticket (KAR-123)`);
-    args.ticket = arg;
-  } else if (command === 'new-session') {
-    if (!arg) fail(2, 'new-session needs an absolute folder on that device');
-    args.dir = arg;
-  } else if (command === 'backup' && arg) args.unit = arg;
-  const doc: DeviceCommandDoc = {
-    uid: randomUUID(),
-    to: target.deviceId,
-    from: { deviceId: selfId, by: flag(rest, '--from') || process.env.KS_COMMAND_FROM || 'cli' },
-    command,
-    args,
-    note: flag(rest, '--note') ?? null,
-    createdAt: new Date().toISOString(),
-    status: 'queued',
-  };
-  try {
-    await timed(store.addDeviceCommand!(doc));
-  } catch (e) {
-    fail(2, `can't post the command (${(e as Error).message})`);
-  }
-  const name = `${target.label ? `${target.label} · ` : ''}${target.name || target.defaultName || target.deviceId}`;
-  if (!rest.includes('--wait')) {
-    if (json) console.log(JSON.stringify({ posted: true, ...doc }, null, 2));
-    else console.log(`posted ${command}${arg ? ` ${arg}` : ''} for ${name} (${doc.uid}); ks-flow commands shows its outcome`);
-    process.exit(0);
-  }
-  const secs = Number(flag(rest, '--wait') ?? 180);
-  const waitMs = (Number.isFinite(secs) && secs > 0 ? secs : 180) * 1000;
-  let last: DeviceCommandDoc = doc;
-  const done = await new Promise<boolean>((resolve) => {
-    const timer = setTimeout(() => {
-      stop();
-      resolve(false);
-    }, waitMs);
-    const stop = store.watchDeviceCommand!(
-      doc.uid,
-      (c) => {
-        if (!c) return;
-        last = c;
-        if (TERMINAL.has(c.status)) {
-          clearTimeout(timer);
-          stop();
-          resolve(true);
-        }
-      },
-      () => {},
-    );
-  });
-  if (json) console.log(JSON.stringify({ finished: done, ...last }, null, 2));
-  else if (done) console.log(`${name}: ${command} ${last.status}: ${last.message ?? ''}`);
-  else console.log(`${name}: ${command} still ${last.status} after ${waitMs / 1000}s (${doc.uid}); ks-flow commands shows it when it ends`);
-  process.exit(!done ? 3 : last.status === 'ok' ? 0 : 1);
-}
-
-async function listCommands(rest: string[], selfId: string, json: boolean): Promise<void> {
-  const limit = Math.max(1, Math.min(200, Number(flag(rest, '--limit') ?? 20) || 20));
-  const cfg = loadConfig();
-  const provider = createProvider(cfg);
-  const db = provider.docDb?.();
-  if (!db) fail(2, 'the message board needs the Firestore store');
-  let cmds: DeviceCommandDoc[];
-  let devices: DeviceDoc[];
-  try {
-    [cmds, devices] = await timed(
-      Promise.all([
-        db.list('deviceCommands').then((l) => l.map((d) => ({ ...(d.data as unknown as DeviceCommandDoc), uid: d.id }))),
-        provider.devices().getDevices(),
-      ]),
-    );
-  } catch (e) {
-    fail(2, `can't read the store (${(e as Error).message})`);
-  }
-  cmds.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
-  cmds = cmds.slice(0, limit);
-  if (json) {
-    console.log(JSON.stringify({ self: selfId, commands: cmds }, null, 2));
-    process.exit(0);
-  }
-  const names = new Map(devices.map((d) => [d.deviceId, d.label ?? (d.name || d.defaultName || d.deviceId.slice(0, 8))]));
-  console.log(cmds.length ? cmds.map((c) => describe(c, names)).join('\n') : 'no commands yet');
-  process.exit(0);
 }
 
 main().catch((e) => fail(2, (e as Error).message));

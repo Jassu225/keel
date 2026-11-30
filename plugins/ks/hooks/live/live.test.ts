@@ -171,7 +171,9 @@ function checkout(
   on('command.register', (_$, e) => ({ value: { command: e.name } }))
   on('process.run', (_$, e) => {
     const argv = e.argv.join(' ')
-    const stdout = argv.startsWith('git rev-parse --show-toplevel')
+    const stdout = e.argv[0]?.endsWith('/scripts/project-context')
+      ? JSON.stringify({ listed: true, root: ROOT, sources: ['linear', 'slack', 'vercel'] })
+      : argv.startsWith('git rev-parse --show-toplevel')
       ? ROOT
       : argv.startsWith('git rev-parse --abbrev-ref HEAD')
         ? BRANCH

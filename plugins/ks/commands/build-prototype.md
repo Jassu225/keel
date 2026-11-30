@@ -32,7 +32,7 @@ Example invocation:
 4. **Ask comprehensive clarifying questions** before writing any code
 5. **Identify the target page** to build the prototype in
 6. **Build a high-quality prototype** following KarmaSuite patterns
-7. **Validate** the code and report any issues (formatting and linting are handled by hooks; run `quality-typecheck.sh` once at the end)
+7. **Validate** the code and report any issues (with the project's own checks, once at the end: see Phase 5)
 8. **Create a prototype summary** document at `{project-directory-path}/resources/prototype.md`
 
 ## Phase 1: Requirements Gathering
@@ -263,7 +263,7 @@ Update the todo list as you complete each task:
 
 After implementation is complete:
 
-1. **Formatting and linting** are handled automatically by hooks. Run `quality-typecheck.sh` once (type checking is not a hook) and fix what it reports.
+1. **Format, lint and type check** are the project's own. Where the project's plugin brings them, formatting and linting are handled by its hooks: run `quality-typecheck.sh` once (type checking is not a hook) and fix what it reports. Where `quality-typecheck.sh` is not on PATH, the project has no such plugin: find the project's own checks (its README, package scripts, Makefile, CI config), run them once and fix what they report.
 
 2. **Provide summary** to the user:
    - Files created/modified
@@ -390,7 +390,7 @@ After validation is complete, create a comprehensive prototype summary document:
 8. **ALWAYS create the prototype summary document** at `{project-directory-path}/resources/prototype.md` after completing the implementation
 9. **Preserve existing functionality** unless explicitly replacing it
 10. **Report validation issues** but don't auto-fix them
-11. **Follow KarmaSuite conventions** (see the "KarmaSuite Conventions" section in `plugins/ks/rules/ks-rules.md` for the full list of conventions and domain-specific patterns)
+11. **Follow the project's conventions**: its own rules, which its plugin added to this session's context at its start (a project without such a plugin has none)
 12. **Keep the prototype focused** - implement what's specified, don't over-engineer
 
 ## Error Handling
