@@ -12,10 +12,6 @@
 //   daily get [<YYYY-MM-DD>]
 //
 // There is no archive, delete or un-archive: the person does that on the board.
-// The Briefing's rows are the master device's, so every command (but help)
-// refuses on a device that is not the master (the master session runs on the
-// master device, and a command here would read or write the wrong store), and
-// on a master device that is still taking them over from the old one.
 // Exit: 0 done (an archived item skipped counts as done); 1 the item or run
 // named doesn't exist, or the run already finished; 2 usage, bad input, or the
 // store can't answer.
@@ -34,21 +30,11 @@ import {
   parseInput,
   runFinish,
   runStart,
-  writesBriefing,
   type BriefingEnv,
   type FindBy,
 } from './lib/briefing/cli.js';
-import { dataDir, loadConfig, readProjectConf } from './lib/config.js';
-import { notWritten, providerCopyHold } from './lib/copy-gate.js';
+import { loadConfig, readProjectConf } from './lib/config.js';
 import { createProvider } from './lib/db/index.js';
-import { deviceIdentity } from './lib/device.js';
-import { knownDevices } from './lib/device-list.js';
-import { linkedCardsFromFiles } from './lib/card-owner.js';
-import { cardsOfLinks } from './lib/liveunits.js';
-import { briefingRefusal, isMasterDevice } from './lib/master-device.js';
-import { takeoverBlock } from './lib/master-takeover.js';
-import { readPeers } from './lib/peer/files.js';
-import { fileMasterId, readBoardSettings } from './lib/sharedsettings.js';
 
 const USAGE = `usage: ks-flow briefing <command>
   context [--json]
@@ -125,26 +111,7 @@ async function main(): Promise<void> {
 
   const conf = readProjectConf();
   if (!conf) fail(2, 'no project.conf — run `ks-flow start` first');
-  loadConfig(); // <dataDir>/.env first: a KS_DEVICE_ID pinned there must name this device
-  const self = deviceIdentity(dataDir());
-  const master = fileMasterId(readBoardSettings(dataDir()));
   const provider = createProvider(loadConfig());
-  // A command that writes checks the copy gate before it does anything (lib/copy-gate.ts): while the daemon
-  // copies this device's data into its part of the store, nothing is written, and the command says so.
-  if (writesBriefing(cmd, rest)) {
-    const held = await providerCopyHold(provider, dataDir());
-    if (held) fail(2, notWritten(held));
-  }
-  const devices = () => knownDevices({ dataDir: dataDir(), self, readOwn: () => provider.devices().getDevice(self.deviceId) });
-  if (master && !isMasterDevice(master, self.deviceId)) {
-    const name = (await devices().catch(() => [])).find((d) => d.deviceId === master);
-    const files = readPeers(dataDir());
-    const known = [...files.links.map((l) => l.deviceId), ...files.peers.map((p) => p.deviceId)];
-    fail(2, briefingRefusal({ master, self: self.deviceId, masterName: name ? name.name || name.defaultName || null : null, known }) ?? '');
-  }
-  // This device became the master and its daemon is still taking the Briefing's rows over from the old one (lib/master-takeover.ts).
-  const taking = takeoverBlock(dataDir(), self.deviceId);
-  if (taking) fail(2, `${taking} Try again in a minute.`);
   const env: BriefingEnv = {
     store: provider.briefing(),
     projectId: conf.projectId,
@@ -154,10 +121,13 @@ async function main(): Promise<void> {
 
   switch (cmd) {
     case 'context': {
-      // This (the master) device's own cards from its store, the linked devices' from their mirrored `cards` and `device` topics.
-      const [known, own] = await Promise.all([devices(), provider.source().getWorkUnits(conf.projectId, self.deviceId)]);
-      const units = cardsOfLinks(own, linkedCardsFromFiles(dataDir()), known, self.deviceId);
-      out(await context(env, boardSummary(known, units)));
+      const source = provider.source();
+      const [devices, project, units] = await Promise.all([
+        provider.devices().getDevices(),
+        source.getProject(conf.projectId),
+        source.getWorkUnits(conf.projectId),
+      ]);
+      out(await context(env, boardSummary(devices, units, project)));
       return;
     }
 
@@ -178,7 +148,7 @@ async function main(): Promise<void> {
       if (json) out(Array.isArray(body) ? results : results[0]);
       else
         for (const r of results)
-          console.log('skipped' in r ? `skipped (${r.skipped})  ${r.uid}` : `${r.action.padEnd(9)} ${r.uid}  due ${r.dueAt}${r.dueKept ? '  (due kept: set by you)' : ''}`);
+          console.log('skipped' in r ? `skipped (archived)  ${r.uid}` : `${r.action.padEnd(9)} ${r.uid}  due ${r.dueAt}${r.dueKept ? '  (due kept: set by you)' : ''}`);
       return;
     }
 

@@ -96,14 +96,6 @@ export interface DeviceMasterStatus {
   [k: string]: unknown;
 }
 
-/** What the master recorded for one device it pulled from (`DeviceDoc.pulledDigest`). */
-export interface PulledEntry {
-  /** The digest the export carried. */
-  export: string;
-  /** The digest the device's record showed when the pull began (null: it showed none). */
-  record: string | null;
-}
-
 /**
  * `devices/{deviceId}`. Written with merge ops only: the device's own daemon
  * writes everything but `name` (the board writes `name` alone, and later
@@ -153,39 +145,6 @@ export interface DeviceDoc {
   /** A clone not on main, or with uncommitted changes (lib/build-info.ts). */
   devBuild?: boolean;
   devReason?: string | null;
-  /**
-   * The newest pushed version of each KS plugin this device announces
-   * (lib/release-announce.ts): set only by a daemon running from a clean clone
-   * on `main` that is level with its upstream. A linked device behind on one
-   * runs its release check at once.
-   */
-  releases?: Record<string, string> | null;
-  /**
-   * The store this device runs on (never a key or a path): `on` when it is the
-   * store chosen for every Mac (or none is chosen), `other` when it is not; a
-   * person moves the Mac with `ks-flow store-switch --go` (lib/store-switch.ts).
-   * A Mac never moves by itself.
-   */
-  store?: { kind: 'pocketbase' | 'firestore'; project?: string | null; state: 'on' | 'other'; reason?: string | null } | null;
-  /**
-   * How many person-level rows (reminders and notes, Briefing items, runs,
-   * daily logs; tombstones included) this device's own store holds, as last
-   * counted (lib/person-pull.ts), for display.
-   */
-  personRows?: number | null;
-  /**
-   * A hash of those rows' ids and times (lib/person-digest.ts), '' for none,
-   * computed when `personRows` is counted. The master pulls from a device whose
-   * digest is not empty and differs from the one it last pulled; no clock is read.
-   */
-  personDigest?: string | null;
-  /**
-   * The master only, per device it pulled from: the digest its export carried (`export`) and the digest its record
-   * showed when that pull began (`record`; null when it showed none). A device is pulled again only when its record's
-   * digest differs from both (section 36, H1/H2 b). A plain string is the older shape and reads as `{ export }` with
-   * no record digest.
-   */
-  pulledDigest?: Record<string, string | PulledEntry> | null;
 }
 
 /** `meta/settings`: the board settings every device shares (formerly each device's board-settings.json). */
@@ -213,14 +172,9 @@ export interface SettingsDoc {
   releases?: Record<string, string> | null;
   releasesBy?: string | null;
   releasesAt?: string | null;
-  /** The flat layout's numbers before the first 0.10 mark (lib/first-copy.ts): what `unmark` puts back. */
-  markedFrom?: { schemaVersion: number | null; version: string | null } | null;
-  /** A person took the mark back (`ks-flow port-store unmark`): no daemon marks this layout again until `port-store mark`. */
-  unmarkedAt?: string | null;
-  unmarkedBy?: string | null;
 }
 
-/** A board on another device asking the master device's daemon for a pass: the body of the `master.request` call on its door (no longer a `masterRequests/{uid}` store document). */
+/** `masterRequests/{uid}`: a board on another device asking the master device's daemon for a pass. */
 export interface MasterRequestDoc {
   uid: string;
   trigger: 'start' | 'button' | 'restart';
@@ -271,83 +225,77 @@ export interface DeviceCommandDoc {
 export const OWNED_COLLECTIONS = ['workUnits', 'sessions', 'backupRuns', 'backupUnits', 'masterEvents'] as const;
 export type OwnedCollection = (typeof OWNED_COLLECTIONS)[number];
 
-/**
- * The device side of the store (lib/db/devicestore.ts for Firestore and the
- * in-memory fake, providers/pocketbase.ts). It holds this device's own rows and
- * nothing is passed through it to another device: no listener on another
- * device's rows, no command, no request (docs/ks-flow-links-spec.md).
- */
-/** The store's own records of a move (DeviceStore.getMeta). */
-export type StoreMetaKey = 'port' | 'left';
-
+/** The device side of the store (lib/db/devicestore.ts for Firestore and the in-memory fake). */
 export interface DeviceStore {
-  /**
-   * Every device row in the store. Kept for the port tool of the next phase
-   * (`ks-flow port-store`, which reads a whole shared database); nothing else
-   * uses it: a device learns of the others through its links.
-   */
   getDevices(): Promise<DeviceDoc[]>;
   getDevice(deviceId: string): Promise<DeviceDoc | null>;
   /** A merge: only the given fields change. Never a whole-doc set. */
   mergeDevice(deviceId: string, patch: Partial<DeviceDoc>): Promise<void>;
   getSettings(): Promise<SettingsDoc | null>;
+  mergeSettings(patch: Partial<SettingsDoc>): Promise<void>;
   /** Create meta/settings unless it exists (atomic, not queued): false when it already did. */
   createSettings(doc: SettingsDoc): Promise<boolean>;
-  /**
-   * Merge fields into meta/settings (it is created when missing): only the
-   * given fields change. A `null` clears a shared block. Where the store is
-   * offline (Firestore) the write waits in the outbox. The daemon keeps this
-   * device's copy of the shared blocks here (lib/settings-store.ts).
-   */
-  mergeSettings(patch: Partial<Record<keyof SettingsDoc, unknown>>): Promise<void>;
+  getMasterRequests(): Promise<MasterRequestDoc[]>;
+  addMasterRequest(doc: MasterRequestDoc): Promise<void>;
+  deleteMasterRequest(uid: string): Promise<void>;
   /** One card (the ownership check), or null when there is none. */
   getWorkUnit(unitId: string): Promise<WorkUnitDoc | null>;
-  /** The commands for this device (`to == self`), oldest first. Every provider has it (rule 1: nothing of another device's). */
-  getDeviceCommands(self: string): Promise<DeviceCommandDoc[]>;
+  /** Move a card to a device: a merge of `{deviceId}` (ks-flow card-move). */
+  setWorkUnitOwner(unitId: string, deviceId: string): Promise<void>;
+  /** The retired meta/project (legacy daemons write it until the backfill). */
+  getLegacyProject(): Promise<ProjectDoc | null>;
+  deleteLegacyProject(): Promise<void>;
   /**
-   * One command of this device by its uid: one document read (never a query),
-   * or null when there is none, or when it is for another device (rule 1).
-   * What `ks-flow device-run self --wait` follows.
+   * The cards another device owns, live (`deviceId != self`; the first call
+   * delivers them all). A card that leaves the list was moved to this device
+   * (or deleted). Absent where the store can't listen.
    */
-  getDeviceCommand(self: string, uid: string): Promise<DeviceCommandDoc | null>;
-  /**
-   * Every command in the store, whatever device it is for, oldest first. Read
-   * only, for the port tool (`ks-flow port-store export`, which reads a whole
-   * shared database); nothing else uses it (rule 1).
-   */
-  getAllDeviceCommands(): Promise<DeviceCommandDoc[]>;
-  /**
-   * Add a command unless that uid exists already: true when it was added, false
-   * when a doc with the uid was there (left as it was). For a command that
-   * arrives through a door call (which can arrive twice) and for `ks-flow
-   * device-run` to this device. Direct, never queued: it needs the store.
-   */
-  addDeviceCommandOnce(doc: DeviceCommandDoc): Promise<boolean>;
+  watchForeignCards?(
+    self: string,
+    onChange: (cards: Array<{ unitId: string; deviceId: string }>) => void,
+    onError?: (e: Error) => void,
+  ): Unsubscribe;
+  /** Every device, live. Absent where the store can't listen. */
+  watchDevices?(onChange: (devices: DeviceDoc[]) => void, onError?: (e: Error) => void): Unsubscribe;
+  /** Post a command on the message board (deviceCommands/{uid}). */
+  addDeviceCommand?(doc: DeviceCommandDoc): Promise<void>;
   /** Merge an outcome into a command (the running device only). */
-  updateDeviceCommand(uid: string, patch: Partial<DeviceCommandDoc>): Promise<void>;
-  /** Take a queued command (queued → running, atomically where the store can): false when it was not queued any more. */
-  claimDeviceCommand(uid: string, startedAt: string): Promise<boolean>;
-  deleteDeviceCommand(uid: string): Promise<void>;
-  /** Remove a card's row (`card.release`: its owner forgets it). Nothing happens when there is none. */
-  deleteWorkUnit(unitId: string): Promise<void>;
-  /**
-   * The store's own record of a move (lib/store-switch.ts): `meta/port` (when
-   * and from where it was filled) and `meta/left` (this Mac left it, and for
-   * which store). Firestore: documents in this device's part; PocketBase: rows
-   * of its `meta` collection. A set writes the whole document.
-   */
-  getMeta(key: StoreMetaKey): Promise<Record<string, unknown> | null>;
-  setMeta(key: StoreMetaKey, doc: Record<string, unknown>): Promise<void>;
-  /** Nothing happens when there is none. */
-  deleteMeta(key: StoreMetaKey): Promise<void>;
+  updateDeviceCommand?(uid: string, patch: Partial<DeviceCommandDoc>): Promise<void>;
+  /** Take a queued command (queued → running, atomically): false when it was not queued any more. */
+  claimDeviceCommand?(uid: string, startedAt: string): Promise<boolean>;
+  deleteDeviceCommand?(uid: string): Promise<void>;
+  /** The commands for this device (`to == self`), live. Absent where the store can't listen. */
+  watchDeviceCommands?(self: string, onChange: (cmds: DeviceCommandDoc[]) => void, onError?: (e: Error) => void): Unsubscribe;
+  /** One command, live (`ks-flow device-run --wait`). */
+  watchDeviceCommand?(uid: string, onChange: (cmd: DeviceCommandDoc | null) => void, onError?: (e: Error) => void): Unsubscribe;
   /**
    * Read meta/settings and merge `patch(current)` into it in one transaction
    * (never creates it: `patch` gets null then). Resolves to the doc as written,
-   * or null when `patch` returned null. Not queued: it needs the store. Used
-   * only on the flat layout of a Firestore database (lib/first-copy.ts: the
-   * mark, and `ks-flow port-store unmark`), never on a device's own part.
+   * or null when `patch` returned null. Not queued: it needs the store.
    */
   raiseVersion?(patch: (current: SettingsDoc | null) => Partial<SettingsDoc> | null): Promise<SettingsDoc | null>;
+  /** meta/settings, live (null while it does not exist). Absent where the store can't listen. */
+  watchSettings?(onChange: (settings: SettingsDoc | null) => void, onError?: (e: Error) => void): Unsubscribe;
+  /** The waiting masterRequests, live, oldest first. Absent where the store can't listen. */
+  watchMasterRequests?(onChange: (requests: MasterRequestDoc[]) => void, onError?: (e: Error) => void): Unsubscribe;
+}
+
+/** Project-level document — RETIRED as `meta/project` once the device backfill
+ * ran (its facts moved to devices/{id}, its columns to the board). Legacy
+ * daemons (no meta/settings yet) still write it; PocketBase keeps its row. */
+export interface ProjectDoc {
+  projectId: string; // stable hash of PROJECT_COMMON_DIR
+  projectPath: string;
+  commonDir: string;
+  workflowType: 'ticket' | 'project' | 'mixed';
+  phaseModel: PhaseRef[]; // ordered union of phases (the columns)
+  worktreePaths: string[]; // CURRENT git worktrees — board hides cards not in this set
+  /** The Plannotator Inbox's address (its port changes on restart) and whether it answers. */
+  inboxUrl?: string | null;
+  inboxRunning?: boolean;
+  /** When the daemon last read the board's tickets from Linear (successfully). */
+  linearCheckedAt?: string | null;
+  updatedAt: string;
 }
 
 /** A work-unit = a card. Its column is currentPhase. */
@@ -506,21 +454,6 @@ export interface ReminderDoc {
   sourceUrl?: string; // permalink to the source (e.g. the Slack message)
   done?: boolean; // note marked completed → archived (hidden from board, daemon skips)
   createdAt: string;
-  /**
-   * ISO — the largest of `fieldAt`'s times: when a person last changed this reminder (create, edit,
-   * done, snooze…). Kept for display; the merges compare `fieldAt`. Absent on rows written before it existed.
-   */
-  updatedAt?: string;
-  /**
-   * The time (ISO) each field was last set, by field (lib/person-rows.ts, "a time per field"): a write
-   * and a merge go field by field. Absent on rows copied from 0.9 (every field then takes `updatedAt`).
-   */
-  fieldAt?: Record<string, string>;
-  /**
-   * ISO — set when a person deleted it: the row stays as a tombstone (content cleared), so a merge
-   * carries the delete to every copy (lib/person-rows.ts). Every reader skips it; never purged.
-   */
-  deletedAt?: string;
 }
 
 // ── transcript backups ──────────────────────────────────────────────────────
@@ -610,19 +543,11 @@ export interface BackupRunDoc {
 
 /** The backup CLI's side. */
 export interface BackupStore {
-  /** `deviceId` given: only that device's rows and rows with no `deviceId` (lib/db/own.ts). */
-  getBackupUnits(projectId: string, deviceId?: string): Promise<BackupUnitDoc[]>;
+  getBackupUnits(projectId: string): Promise<BackupUnitDoc[]>;
   upsertBackupUnit(projectId: string, doc: BackupUnitDoc): Promise<void>;
-  /** Newest first. `deviceId` as for getBackupUnits. */
-  getBackupRuns(projectId: string, deviceId?: string): Promise<BackupRunDoc[]>;
+  /** Newest first. */
+  getBackupRuns(projectId: string): Promise<BackupRunDoc[]>;
   upsertBackupRun(projectId: string, doc: BackupRunDoc): Promise<void>;
-  /**
-   * Remove one row; nothing happens when there is none. Only the exact import
-   * of a store move or a recopy uses these (lib/port-store.ts, mode
-   * 'exact'): the daemon never deletes a backup row.
-   */
-  deleteBackupUnit(projectId: string, uid: string): Promise<void>;
-  deleteBackupRun(projectId: string, uid: string): Promise<void>;
 }
 
 // ── briefing ────────────────────────────────────────────────────────────────
@@ -676,8 +601,7 @@ export interface BriefingItemDoc {
   dueRule: DueRule;
   dueSetByYou: boolean; // true once the person sets a due time; the master never changes it after
   dueHistory: DueChange[];
-  /** Older rows only: the times the person moved dueAt later is derived from `dueHistory` now (lib/person-rows.ts pushedCountOf; section 36, L2), never written. */
-  pushedCount?: number;
+  pushedCount: number; // times the person moved dueAt later
   fyiCap: boolean; // kind 'fyi': the stage never passes 'warm'
   quick: boolean; // a small ask (≈ under 5 min): eligible for the Quick replies batch
   unit: string | null; // KAR-… when linked to a ticket
@@ -693,16 +617,7 @@ export interface BriefingItemDoc {
   createdBy: 'master' | 'you';
   runId: string | null;
   createdAt: string;
-  /** ISO — the largest of `fieldAt`'s times (kept for display; the merges compare `fieldAt`). */
   updatedAt: string;
-  /**
-   * The time (ISO) each field was last set, by field (lib/person-rows.ts, "a time per field"): a person's
-   * archive or pushed due time and a Briefing run's text or evidence each stamp only the fields they change,
-   * so they merge by field. Absent on rows copied from 0.9 (every field then takes `updatedAt`).
-   */
-  fieldAt?: Record<string, string>;
-  /** ISO — a tombstone (lib/person-rows.ts): every reader skips the item. Nothing deletes an item today: it is archived. */
-  deletedAt?: string;
 }
 
 /** One pass of the master over Slack. Written running; finished by `run finish`. */
@@ -718,10 +633,6 @@ export interface BriefingRunDoc {
   updated: number;
   summary: string | null;
   error: string | null;
-  /** ISO — the largest of `fieldAt`'s times. Absent on runs written before it existed. */
-  updatedAt?: string;
-  /** The time (ISO) each field was last set (start, finish: only the fields each changes); lib/person-rows.ts. */
-  fieldAt?: Record<string, string>;
 }
 
 /** One local day's log-in / log-off record. */
@@ -740,10 +651,7 @@ export interface DailyLogDoc {
     lastDid: string;
     suggestion?: string;
   }[];
-  /** ISO — the largest of `fieldAt`'s times. */
   updatedAt: string;
-  /** The time (ISO) each field was last set (a log-in and a log-off stamp only their own fields); lib/person-rows.ts. */
-  fieldAt?: Record<string, string>;
 }
 
 /** Something done to or for the master session in the background: the daemon
@@ -790,35 +698,9 @@ export interface BriefingStore {
   /** Newest first. */
   getDailyLogs(projectId: string): Promise<DailyLogDoc[]>;
   upsertDailyLog(projectId: string, doc: DailyLogDoc): Promise<void>;
-  /** Newest first, at most `limit` (default 200). `deviceId` given: only that device's events and events with no `deviceId` (lib/db/own.ts), the limit applied after. */
-  getMasterEvents(projectId: string, limit?: number, deviceId?: string): Promise<MasterEventDoc[]>;
+  /** Newest first, at most `limit` (default 200). */
+  getMasterEvents(projectId: string, limit?: number): Promise<MasterEventDoc[]>;
   upsertMasterEvent(projectId: string, doc: MasterEventDoc): Promise<void>;
-  /**
-   * Every master event, newest first, with no limit (`getMasterEvents` has one,
-   * and PocketBase caps a page). `deviceId` given: as for getMasterEvents. For
-   * the port tool, which must not leave rows behind.
-   */
-  getAllMasterEvents(projectId: string, deviceId?: string): Promise<MasterEventDoc[]>;
-  /**
-   * Remove one row; nothing happens when there is none. Only the exact import
-   * of a store move or a recopy (lib/port-store.ts, mode 'exact') uses these:
-   * an item is archived, never deleted, and tombstones are never purged.
-   */
-  deleteBriefingItem(projectId: string, uid: string): Promise<void>;
-  deleteBriefingRun(projectId: string, uid: string): Promise<void>;
-  deleteDailyLog(projectId: string, uid: string): Promise<void>;
-  deleteMasterEvent(projectId: string, uid: string): Promise<void>;
-}
-
-/**
- * The Slack id → name cache (`slack_names`): a workspace-global cache the
- * board's server fills (web/lib/serverdb.ts). Not rows of any device. The port
- * tool reads it whole and writes it back whole; nothing in the daemon uses it.
- */
-export interface SlackNamesStore {
-  getSlackNames(): Promise<Record<string, string>>;
-  /** Upsert these names (an id already there gets the new name). */
-  putSlackNames(names: Record<string, string>): Promise<void>;
 }
 
 /** Daemon (Node) side. */
@@ -826,16 +708,10 @@ export interface SessionWriter {
   upsertSession(projectId: string, doc: SessionDoc): Promise<void>;
   upsertMany(projectId: string, docs: SessionDoc[]): Promise<void>; // batched (backfill)
   upsertWorkUnit(projectId: string, doc: WorkUnitDoc): Promise<void>;
+  upsertProject(doc: ProjectDoc): Promise<void>;
   markArchived(projectId: string, id: string): Promise<void>;
-  /** Remove one session's row; nothing happens when there is none. Only the exact import (lib/port-store.ts) uses it. */
-  deleteSession(projectId: string, sessionId: string): Promise<void>;
-  // reminders: the daemon polls (getReminders) + writes back (upsert). Every row, tombstones
-  // included (lib/person-rows.ts: readers skip them). A person's delete is a tombstone upsert:
-  // deleteReminder is a real removal, only for an exact import;
-  // it throws when the removal fails (a row already gone is not a failure).
+  // reminders: the daemon polls (getReminders) + writes back (upsert/delete).
   getReminders(projectId: string): Promise<ReminderDoc[]>;
-  /** One reminder by its uid, tombstones included; null when there is none (one document read, not the collection). */
-  getReminder(projectId: string, uid: string): Promise<ReminderDoc | null>;
   upsertReminder(projectId: string, doc: ReminderDoc): Promise<void>;
   deleteReminder(projectId: string, uid: string): Promise<void>;
   close?(): Promise<void>;
@@ -843,9 +719,9 @@ export interface SessionWriter {
 
 /** Board (UI) side. */
 export interface SessionSource {
-  /** `deviceId` given: only that device's rows and rows with no `deviceId` (lib/db/own.ts). */
-  getWorkUnits(projectId: string, deviceId?: string): Promise<WorkUnitDoc[]>;
-  getSessions(projectId: string, deviceId?: string): Promise<SessionDoc[]>;
+  getProject(projectId: string): Promise<ProjectDoc | null>;
+  getWorkUnits(projectId: string): Promise<WorkUnitDoc[]>;
+  getSessions(projectId: string): Promise<SessionDoc[]>;
   getReminders(projectId: string): Promise<ReminderDoc[]>;
   subscribeWorkUnits(
     projectId: string,
@@ -869,16 +745,8 @@ export interface DbProvider {
   briefing(): BriefingStore;
   /** Devices, meta/settings, masterRequests, card owners. */
   devices(): DeviceStore;
-  /** The Slack name cache (the port tool). */
-  slackNames(): SlackNamesStore;
-  /** Path-level access (the listeners, the first copy). Firestore and the in-memory fake only. */
+  /** Path-level access (the device backfill). Firestore and the in-memory fake only. */
   docDb?(): DocDb;
-  /**
-   * Where this provider's documents live inside its database: '' for the
-   * whole database (PocketBase, the flat layout of a Firestore database), else
-   * the path of this device's part (`ksFlowDevices/<deviceId>`, lib/db/rooted.ts).
-   */
-  prefix?: string;
   /** Offline mode (lib/db/outbox.ts): the write queue. Firestore only; the
    * daemon flushes it. */
   outbox?(): Outbox;
@@ -889,13 +757,8 @@ export interface DbProvider {
  * (lib/db/docdb.ts) runs the same code as Firestore. */
 export interface DocDb {
   get(path: string): Promise<Record<string, unknown> | null>;
-  /**
-   * A collection's docs; `fields` limits what is read (Firestore select);
-   * `where` keeps the docs matching every filter (single-field, so no composite
-   * index), with the semantics of a live query: a doc without the field never
-   * matches `!=` or `>=`.
-   */
-  list(coll: string, fields?: string[], where?: WatchWhere[], order?: ListOrder): Promise<Array<{ id: string; data: Record<string, unknown> }>>;
+  /** A collection's docs; `fields` limits what is read (Firestore select). */
+  list(coll: string, fields?: string[]): Promise<Array<{ id: string; data: Record<string, unknown> }>>;
   /** Create unless it exists, directly (never queued): false when it did. */
   create(path: string, data: Record<string, unknown>): Promise<boolean>;
   /** Through the offline outbox where there is one; ≤ 500 ops form one batch. */
@@ -918,17 +781,6 @@ export interface DocDb {
   transact?(path: string, fn: (current: Record<string, unknown> | null) => Record<string, unknown> | null): Promise<Record<string, unknown> | null>;
   /** Live changes of one doc (null while it does not exist); `onError` as for watch. */
   watchDoc?(path: string, onChange: (data: Record<string, unknown> | null) => void, onError?: (e: Error) => void): Unsubscribe;
-}
-
-/**
- * One ordering of a read, with an optional limit. Like Firestore, a doc
- * without the field is left out. Never combined with a `where` on another
- * field (that would need a composite index).
- */
-export interface ListOrder {
-  orderBy: string;
-  desc?: boolean;
-  limit?: number;
 }
 
 /** One filter of a live query: single-field only (no composite index needed). */

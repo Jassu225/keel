@@ -17,7 +17,7 @@
 //
 // The daemon copy is rebuilt while this runs (from the new plugin folder): it
 // is loaded whole at start and imports nothing later, so that is safe.
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -27,8 +27,8 @@ import { ksPluginRoot, liveRoot, rootContext, type RootContext } from './lib/ksr
 import { pluginVersion, readBuildFile, realGit } from './lib/build-info.js';
 import { newestCachedRoot, planUpdate, runUpdate, type RunResult, type Step } from './lib/update.js';
 import { readUpdateState, writeUpdateState } from './lib/versioning.js';
-import { boardEnv, bootstrapEnv, plistOptions, restartBoard as restartBoardIn, restartDaemon, runBootstrap } from './lib/restart.js';
 
+const LABEL = 'com.ksflow.ingester';
 const LOGIN_PRELUDE =
   '{ [ -f "$HOME/.zprofile" ] && source "$HOME/.zprofile"; ' +
   '[ -f "$HOME/.zshrc" ] && source "$HOME/.zshrc"; } 2>/dev/null;';
@@ -97,6 +97,23 @@ function run(s: Step): RunResult {
   return { code: r.status ?? 1, out, stdout: r.stdout ?? '' };
 }
 
+/** The launchd job's CLAUDE_PLUGIN_OPTION_* settings, so bootstrap renders the same plist from a plain shell. */
+function plistOptions(): Record<string, string> {
+  try {
+    const plist = join(home, 'Library', 'LaunchAgents', `${LABEL}.plist`);
+    const json = execFileSync('plutil', ['-extract', 'EnvironmentVariables', 'json', '-o', '-', plist], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    const env = JSON.parse(json) as Record<string, unknown>;
+    return Object.fromEntries(
+      Object.entries(env).filter(([k, v]) => k.startsWith('CLAUDE_PLUGIN_OPTION_') && typeof v === 'string') as [string, string][],
+    );
+  } catch {
+    return {};
+  }
+}
+
 function newRoot(plan: Parameters<Parameters<typeof runUpdate>[0]['newRoot']>[0]): string | null {
   if (plan.mode === 'clone') return pluginRoot;
   // The installed copy the KarmaSuite checkout now loads (read fresh from Claude
@@ -104,13 +121,36 @@ function newRoot(plan: Parameters<Parameters<typeof runUpdate>[0]['newRoot']>[0]
   return liveRoot('ks-flow', checkoutContext()) ?? newestCachedRoot(plan.marketplace, 'ks-flow', home);
 }
 
-// The restart steps live in lib/restart.ts.
 function bootstrap(root: string): RunResult {
-  return runBootstrap(root, bootstrapEnv(process.env, plistOptions(home), { projectPath }));
+  const env: NodeJS.ProcessEnv = { ...plistOptions(), ...process.env, KS_FLOW_NO_RESTART: '1' };
+  if (projectPath && !env.CLAUDE_PLUGIN_OPTION_project_path) env.CLAUDE_PLUGIN_OPTION_project_path = projectPath;
+  delete env.KS_FLOW_HOOK;
+  const r = spawnSync(join(root, 'scripts', 'bootstrap.sh'), [], { env, encoding: 'utf8', timeout: 20 * 60_000 });
+  const out = `${r.stdout ?? ''}${r.stderr ?? ''}${r.error ? r.error.message : ''}`;
+  if (out.trim()) process.stdout.write(out.endsWith('\n') ? out : `${out}\n`);
+  return { code: r.status ?? 1, out };
+}
+
+function restartDaemon(): RunResult {
+  const uid = process.getuid?.() ?? 0;
+  return run({ label: 'restart daemon', cmd: 'launchctl', args: ['kickstart', '-k', `gui/${uid}/${LABEL}`], cwd: home });
 }
 
 function restartBoard(root: string): RunResult | null {
-  return restartBoardIn(root, { run, home, env: boardEnv(process.env), log, plist: plistOptions(home) });
+  const port = process.env.CLAUDE_PLUGIN_OPTION_board_port || plistOptions().CLAUDE_PLUGIN_OPTION_board_port || '4317';
+  const up = spawnSync('lsof', ['-ti', `tcp:${port}`], { encoding: 'utf8' });
+  if (!(up.stdout ?? '').trim()) {
+    log(`board not running on port ${port}: not started`);
+    return null;
+  }
+  const bin = join(root, 'bin', 'ks-flow');
+  const closed = run({ label: 'close board', cmd: bin, args: ['close'], cwd: home });
+  if (closed.code !== 0) return closed;
+  const env = { ...process.env, KS_FLOW_NO_BROWSER: '1' };
+  const r = spawnSync(bin, ['open'], { env, encoding: 'utf8', timeout: 20 * 60_000 });
+  const out = `${r.stdout ?? ''}${r.stderr ?? ''}`;
+  if (out.trim()) process.stdout.write(out.endsWith('\n') ? out : `${out}\n`);
+  return { code: r.status ?? 1, out };
 }
 
 function main(): number {
@@ -133,7 +173,7 @@ function main(): number {
     run,
     newRoot,
     bootstrap,
-    restartDaemon: () => restartDaemon(run, home),
+    restartDaemon,
     restartBoard,
     writeState: (s) => writeUpdateState(DATA_DIR, s),
     log,

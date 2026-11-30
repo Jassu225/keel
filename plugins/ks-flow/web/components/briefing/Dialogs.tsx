@@ -3,7 +3,6 @@
 // Change due, and Archive (one item, or every open item of a card).
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { stageOf } from '@/lib/briefing-escalation';
-import { pushedCountOf } from '@/lib/personRows';
 import type { BriefingItemDoc, Resolution } from '@/lib/types';
 import { CalendarIcon, ExternalIcon } from '../icons';
 import {
@@ -382,7 +381,7 @@ export function DueDialog({
         </div>
         {later && (
           <p className="m-0 text-[12.5px] text-amber-300">
-            This moves the due time later. It will show as pushed {pushedCountOf(item) + 1}× on the item.
+            This moves the due time later. It will show as pushed {(item.pushedCount ?? 0) + 1}× on the item.
           </p>
         )}
         {past && (

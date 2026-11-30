@@ -7,15 +7,13 @@
 // after — instead of vanishing. Status, reindex and dry runs upload nothing and
 // are not recorded.
 //
-// Each device backs up only its own worktrees, and its store holds its own
-// runs only. A run carries the device it ran on (`deviceId`): its pid is
-// checked only on that device. Another device's runs come from its mirrored
-// `backupRuns` topic (`extra` of `listRuns`); one of them without an end counts
-// as running while that device is fresh (its `lastSeenAt`, from the mirror
-// files), else "interrupted". "Already running" and "swept today" count only
-// this device's runs. A run with no deviceId counts as this device's.
+// Several devices share the store, and each backs up only its own worktrees.
+// A run carries the device it ran on (`deviceId`): its pid is checked only on
+// that device; elsewhere it counts as running while its device's heartbeat
+// (devices/{id}.lastSeenAt) is fresh, else "interrupted". "Already running" and
+// "swept today" count only this device's runs. A run with no deviceId (before
+// the device backfill) counts as this device's.
 import type { BackupRunDoc, BackupStore } from './db/types.js';
-import { readPeers } from './peer/files.js';
 
 export type { BackupRunDoc, BackupTrigger, RunUnit, RunUpload } from './db/types.js';
 
@@ -73,29 +71,16 @@ export function runStatus(doc: BackupRunDoc, ctx: RunContext | ((pid: number) =>
   return fresh ? 'running' : 'interrupted';
 }
 
-/**
- * This device's recorded runs (the store's own rows) and `extra` (the linked
- * devices' `backupRuns` topics, from the mirror files), newest first.
- */
+/** Every recorded run (every device's), newest first. */
 export async function listRuns(
   store: BackupStore,
   projectId: string,
   ctx: RunContext | ((pid: number) => boolean) = {},
-  extra: readonly BackupRunDoc[] = [],
 ): Promise<BackupRun[]> {
-  const own = await store.getBackupRuns(projectId, typeof ctx === 'function' ? undefined : ctx.self);
-  const seen = new Set(own.map((d) => d.uid));
-  const docs = [...own, ...extra.filter((d) => !seen.has(d.uid))];
+  const docs = await store.getBackupRuns(projectId);
   return docs
     .map((doc) => ({ ...doc, status: runStatus(doc, ctx) }))
     .sort((a, b) => b.startedAt.localeCompare(a.startedAt));
-}
-
-/** The linked devices' newest runs: their `backupRuns` topics, as the mirror files keep them (a run with no `deviceId` gets its device's). */
-export function linkedBackupRuns(dataDir: string, now: number = Date.now()): BackupRunDoc[] {
-  return readPeers(dataDir, now).peers.flatMap((p) =>
-    Object.entries(p.topics.backupRuns ?? {}).map(([uid, d]) => ({ ...(d as unknown as BackupRunDoc), uid, deviceId: (d.deviceId as string | undefined) ?? p.deviceId })),
-  );
 }
 
 /** This device's sweep still going, if any: one runs at a time per device. */

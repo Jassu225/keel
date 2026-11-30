@@ -1,19 +1,7 @@
-// lib/versioning.ts — which ks-flow every device runs, against the linked
-// devices' (README "Versioning"). Pure, plus the local status file.
+// lib/versioning.ts — which ks-flow every device runs, against the store's
+// (README "Versioning"). Pure, plus the local status file.
 //
-// Since the links (docs/ks-flow-links-spec.md section 6, "Versions") the
-// numbers to compare with are the newest ones among the linked devices (each
-// publishes its `daemonVersion` and `schemaVersion` in its `device` topic;
-// `linkedVersion` below), no longer meta/settings'. A device's store is its
-// own, so another device's newer data format never turns this device's writes
-// off any more (`readOnly` stays false); being behind still starts the update.
-// The one exception for the change-over is `raisePatch`, and it serves only the
-// mark (lib/first-copy.ts): on Firestore, once this device's own part has been
-// copied from the flat layout 0.9 wrote, a release build raises the flat
-// meta/settings once, so a Mac on the old version (which still reads it) stops
-// writing there and updates. `ks-flow port-store unmark` lowers it again.
-//
-// meta/settings (before the links) held two numbers:
+// meta/settings holds two numbers:
 //   schemaVersion  an integer, raised only by a change that breaks older code
 //                  (SCHEMA_VERSION below). A device whose code is older is
 //                  BEHIND ON THE DATA FORMAT: its daemon drops every store write
@@ -37,12 +25,8 @@
 import { readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-/**
- * The data format this code writes. Raise it only for a change older code would break.
- * 2: devices talk over their doors, the store holds each device's own rows
- * (docs/ks-flow-links-spec.md); a daemon on 1 still uses the store as a channel.
- */
-export const SCHEMA_VERSION = 2;
+/** The data format this code writes. Raise it only for a change older code would break. */
+export const SCHEMA_VERSION = 1;
 
 export const VERSION_STATUS_FILE = 'version-status.json';
 export const UPDATE_STATE_FILE = 'update-state.json';
@@ -120,10 +104,9 @@ const storeSchema = (s: StoreVersion | null | undefined): number =>
   typeof s?.schemaVersion === 'number' && Number.isFinite(s.schemaVersion) ? s.schemaVersion : 0;
 
 /**
- * The merge that raises the flat layout's meta/settings to this code (the mark,
- * lib/first-copy.ts), or null: only upward, never from a dev build, and never
- * onto a store with no meta/settings (a store from before devices has none and
- * gets no mark: no 0.9 Mac there reads one).
+ * The merge that raises meta/settings to this code, or null: only upward,
+ * never from a dev build, and never onto a store with no meta/settings (that
+ * is the device backfill's to create).
  */
 export function raisePatch(store: StoreVersion | null, code: CodeVersion, by: string, at: string): StoreVersion | null {
   if (code.dev || !store) return null;
@@ -152,37 +135,6 @@ export function standing(store: StoreVersion | null, code: CodeVersion): Standin
     versionBehind: !!storeVersion && compareSemver(storeVersion, code.version) > 0,
     schemaBehind: storeSchemaVersion > code.schemaVersion,
   };
-}
-
-/** The fields of a device `linkedVersion` reads (a DeviceDoc fits). */
-export interface VersionedDevice {
-  deviceId: string;
-  daemonVersion?: string | null;
-  schemaVersion?: number | null;
-  devBuild?: boolean | null;
-  forgotten?: boolean | null;
-}
-
-/**
- * The newest release and data format among the linked devices: what
- * `decideVersion` compares this code with. This device, forgotten devices and
- * dev builds (a clone off `main` or with changes: they never raised the store
- * either) do not count; a version that is not semver is left out. No linked
- * device: no version and data format 0, so nothing is behind.
- */
-export function linkedVersion(devices: readonly VersionedDevice[], self: string): StoreVersion {
-  let version: string | null = null;
-  let schema = 0;
-  let by: string | null = null;
-  for (const d of devices) {
-    if (d.deviceId === self || d.forgotten === true || d.devBuild === true) continue;
-    if (typeof d.schemaVersion === 'number' && Number.isFinite(d.schemaVersion) && d.schemaVersion > schema) schema = d.schemaVersion;
-    if (parseSemver(d.daemonVersion) && compareSemver(d.daemonVersion, version) > 0) {
-      version = d.daemonVersion as string;
-      by = d.deviceId;
-    }
-  }
-  return { version, schemaVersion: schema, versionBy: by, versionAt: null };
 }
 
 // ── the update's own record (written by `ks-flow update`) ───────────────────
@@ -388,12 +340,12 @@ export interface VersionStatus {
   devReason: string | null;
   /** How this ks-flow was installed: the update's path. */
   mode: 'marketplace' | 'clone' | 'unknown';
-  /** The newest release and data format among the linked devices (`linkedVersion`; null / 0 with none). The names are from when meta/settings held them. */
+  /** meta/settings' numbers (null / 0 before the device backfill, or before the first read). */
   storeVersion: string | null;
   storeSchemaVersion: number;
   versionBehind: boolean;
   schemaBehind: boolean;
-  /** No store writes from this device (its daemon drops them; its board answers 409). Never set since the links: kept for the readers of the file. */
+  /** No store writes from this device (its daemon drops them; its board answers 409). */
   readOnly: boolean;
   update: UpdateState | null;
   /** The daemon's last release check (`ks-setup update --check`); null: none, out of date, or a dev build. */
@@ -443,9 +395,9 @@ export function storeWriteBlock(dataDir: string): string | null {
 }
 
 /**
- * The status a daemon starts with, before it has heard from the linked
- * devices: the last file's numbers are kept only while the code is the same.
- * It always starts writable (no other device can turn its writes off).
+ * The status a daemon starts with, before it has read meta/settings: the last
+ * file's read-only flag is kept only while the code is the same (still behind);
+ * new code starts writable and finds out on its first read.
  */
 export function startupStatus(prev: VersionStatus | null, base: Omit<VersionStatus, 'storeVersion' | 'storeSchemaVersion' | 'versionBehind' | 'schemaBehind' | 'readOnly' | 'updatedAt'>, now: string): VersionStatus {
   const same = !!prev && prev.version === base.version && prev.schemaVersion === base.schemaVersion;
@@ -457,8 +409,7 @@ export function startupStatus(prev: VersionStatus | null, base: Omit<VersionStat
     storeSchemaVersion: keep?.storeSchemaVersion ?? 0,
     versionBehind: st?.versionBehind ?? false,
     schemaBehind: st?.schemaBehind ?? false,
-    // Another device's newer data format never stops this device's writes (its store is its own).
-    readOnly: false,
+    readOnly: st?.schemaBehind ?? false,
     notified: keep?.notified ?? null,
     updatedAt: now,
   };
@@ -497,8 +448,7 @@ export function behindMessage(
   const what = s.versionBehind
     ? `is behind (${s.version} → ${s.storeVersion})`
     : `is behind on the data format (schema ${s.schemaVersion} → ${s.storeSchemaVersion})`;
-  // A device on an older data format keeps working on its own store; the other Macs refuse its changes (lib/peer/net.ts `needs_update`).
-  const ro = s.schemaBehind ? '; the other Macs refuse its changes until it updates' : '';
+  const ro = s.schemaBehind ? '; its board is read-only' : '';
   if (updating) return `ks-flow on ${s.deviceName} ${what}${ro}: updating`;
   const reason = s.dev
     ? `dev build: ${s.devReason ?? 'not a release'}`
@@ -506,7 +456,7 @@ export function behindMessage(
   return `ks-flow on ${s.deviceName} ${what}${ro}: run \`ks-flow update\` (${reason})`;
 }
 
-/** What the daemon does with the linked devices' numbers (`settings`: `linkedVersion`), on its heartbeat and when one changes. */
+/** What the daemon does with a fresh read of meta/settings (or its heartbeat). */
 export interface VersionDecision {
   status: VersionStatus;
   /** A macOS notice to send now (a new state), or null. */
@@ -547,8 +497,7 @@ export function decideVersion(input: {
     devReason: code.devReason,
     mode,
     ...st,
-    // Never set by another device any more (a device's store is its own): behind is an update, not a gate.
-    readOnly: false,
+    readOnly: st.schemaBehind,
     update,
     release,
     updatedAt: new Date(now).toISOString(),

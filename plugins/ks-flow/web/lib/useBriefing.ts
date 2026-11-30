@@ -9,15 +9,8 @@
 // ago still shows; enough for "archived today" and the daily log's recent days
 // without pulling the whole history on every change); the newest runs; the
 // daily logs of the same window.
-//
-// The Briefing lives on the master device (docs/ks-flow-links-spec.md, rule
-// 2): only there are these read from the store. On any other device they are
-// the master's topics from the link (lib/usePeers.ts), with this device's
-// changes still waiting for the master laid over them; mergeBriefing
-// (lib/peerMerge.ts) picks.
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { openLive } from './liveStore';
-import { isSelfMaster, mergeBriefing, type PeersData } from './peerMerge';
 import { getPb } from './pocketbase';
 import type { BoardConfig, BriefingItemDoc, BriefingRunDoc, DailyLogDoc } from './types';
 
@@ -37,19 +30,15 @@ export interface BriefingData {
 const sinceIso = (): string => new Date(Date.now() - WINDOW_DAYS * 86_400_000).toISOString();
 const sinceDate = (): string => sinceIso().slice(0, 10);
 
-export function useBriefing(cfg: BoardConfig, peers: PeersData): BriefingData {
+export function useBriefing(cfg: BoardConfig): BriefingData {
   const [items, setItems] = useState<BriefingItemDoc[]>([]);
   const [runs, setRuns] = useState<BriefingRunDoc[]>([]);
   const [dailyLogs, setDailyLogs] = useState<DailyLogDoc[]>([]);
   const [loaded, setLoaded] = useState(false);
   const reloadRef = useRef<() => Promise<void>>(async () => {});
-  const self = cfg.deviceId;
-  const master = isSelfMaster(peers.settings, self);
-  // PocketBase reads its own store only on the master device (Firestore: the server decides).
-  const subscribe = cfg.dbProvider === 'pocketbase' ? master === true : true;
 
   useEffect(() => {
-    if (!cfg.projectId || !subscribe) return;
+    if (!cfg.projectId) return;
     const s: Setters = { setItems, setRuns, setDailyLogs, setLoaded };
     const register = (fn: () => Promise<void>): void => {
       reloadRef.current = fn;
@@ -57,13 +46,9 @@ export function useBriefing(cfg: BoardConfig, peers: PeersData): BriefingData {
     return cfg.dbProvider === 'pocketbase'
       ? subscribePocketbase(cfg, s, register)
       : subscribeFirestore(cfg, s, register);
-  }, [cfg, subscribe]);
+  }, [cfg]);
 
-  const merged = useMemo(() => mergeBriefing({ items, runs, dailyLogs }, peers, self), [items, runs, dailyLogs, peers, self]);
-  // On another device the lists are the link's: loaded once the link feed sent them.
-  const isLoaded = master === false ? peers.ready : loaded;
-
-  return { ...merged, loaded: isLoaded, refresh: () => reloadRef.current() };
+  return { items, runs, dailyLogs, loaded, refresh: () => reloadRef.current() };
 }
 
 interface Setters {

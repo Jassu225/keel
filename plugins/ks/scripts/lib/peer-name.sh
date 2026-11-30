@@ -3,14 +3,13 @@
 #   name="$(ks_peer_name "$(session-title.sh --print)")"
 #
 # The name is the one ListAgents prints and SendMessage takes. When two or more
-# Macs are linked on the ks-flow board and this one has a label, it is prefixed with the
+# Macs share the ks-flow board and this one has a label, it is prefixed with the
 # label so agents on different Macs can be told apart: `B:KAR-123`, or with no
 # workflow unit `B:<git toplevel or cwd folder name>`. Otherwise it is the unit
 # alone (KAR-123), or nothing outside a workflow checkout.
 #
 # The label comes from <ks-flow dataDir>/device.json ({ deviceId, defaultName,
-# label, name, deviceCount }), which ks-flow's daemon writes (deviceCount: this
-# Mac and the Macs linked with it). The data dir is
+# label, name, deviceCount }), which ks-flow's daemon writes. The data dir is
 # KS_FLOW_DATA, else ks-flow's datadir.mjs for the project the current folder is
 # in (lib/project.sh). ks-flow still keeps its data per project and tracks only
 # the checkout named by KS_PROJECT_ROOT_PATH, so when the current project's
@@ -19,7 +18,7 @@
 
 declare -F ksp_project_root >/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/project.sh"
 
-# This device's label, only while 2+ Macs are linked on the board; else nothing.
+# This device's label, only while 2+ devices share the board; else nothing.
 ks_device_label() {
   local dd="${KS_FLOW_DATA:-}" flow proj legacy
   if [ -z "$dd" ]; then

@@ -1,9 +1,3 @@
-// From ks-flow 0.10 on nothing reads meta/settings.masterDeviceId (the master
-// device is board-settings.json's, shared over the links), and the store this
-// script opens (createProvider) is this device's own part of the database,
-// where every row is this device's anyway. This copy refuses to run (`RETIRED`)
-// and says why; its logic below is left as it was.
-//
 // scripts/one-off/retag-device.ts — move everything a wrong device id owns to
 // this device, then delete that id's devices/{id} record. For a daemon that
 // ran under a wrong id (the 0.2.0 dev build fell back to the host-name id
@@ -22,15 +16,7 @@ function arg(name: string): string | undefined {
 }
 const has = (name: string): boolean => process.argv.includes(name);
 
-/** ks-flow 0.10 needs no one-off move: its first start copies a store's data into this device's own part. */
-const RETIRED: boolean = true;
-const RETIRED_TEXT = 'this script is retired: ks-flow 0.10 does not need it (the first start of its daemon copies the data). Nothing was changed.';
-
 async function main(): Promise<number> {
-  if (RETIRED) {
-    console.error(`retag-device: ${RETIRED_TEXT}`);
-    return 1;
-  }
   const from = arg('--from');
   if (!from) {
     console.error('usage: retag-device.ts --from <wrong device id> [--dry-run] [--data-dir D] [--json]');

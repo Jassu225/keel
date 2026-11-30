@@ -1,11 +1,11 @@
-// GET /api/briefing/master — is the master session up? On the master device:
-// from <dataDir>/master/session.json + heartbeat.json and a live check of its
-// pid (lib/masterFiles.ts). On another device (board-settings.json names the
-// master): from the status that device publishes in its `device` topic, as
-// this device's daemon keeps its last copy (peers/<id>/device.json), with
-// `device` saying where the master runs and whether that device is offline
-// (not heard from for 5 min). Polled by the shared header every 15 s: it reads
-// only local files, never the store.
+// GET /api/briefing/master — is the master session up? On the master device
+// (and on PocketBase, or before the device backfill): from
+// <dataDir>/master/session.json + heartbeat.json and a live check of its pid
+// (lib/masterFiles.ts). On another device: from the status the master device's
+// daemon publishes to devices/{master}.master, as this device's daemon keeps it
+// in devices.json (its devices listener), with `device` saying where the master
+// runs and whether that device is offline (no heartbeat for 5 min). Polled by
+// the shared header every 15 s: it reads only local files, never the store.
 import { NextResponse } from 'next/server';
 import { masterStatus, masterStatusAnywhere } from '@/lib/masterFiles';
 

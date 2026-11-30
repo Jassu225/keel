@@ -19,8 +19,8 @@
 #   ks-setup statusline [--yes]    optional: the KS status line in the KarmaSuite
 #                                  checkout (its .claude/settings.local.json and
 #                                  its worktrees), runs ~/.local/bin/statusline
-#   ks-setup remote-control [--yes|--remove]  optional, suggested once 2+ Macs
-#                                  are linked on the ks-flow board: sets ks.KS_REMOTE_CONTROL=1,
+#   ks-setup remote-control [--yes|--remove]  optional, suggested once 2+ devices
+#                                  share the ks-flow board: sets ks.KS_REMOTE_CONTROL=1,
 #                                  so claude-ks starts Claude with --rc and agents can
 #                                  message across machines (also offers to remove the
 #                                  old `claude` shell function from the rc file)
@@ -45,10 +45,8 @@
 #                                  with Homebrew; only those, after a yes
 #   ks-setup store pocketbase | firestore --project <gcp id> --credentials <key.json>
 #                                  ks-flow's store, written to its per-project .env
-#                                  (changes nothing once a shared store choice exists:
-#                                  it is then changed on the board, Settings → Store)
 #   ks-setup memory init <git-url> [--dir <path>] [--yes]   optional, suggested once
-#                                  2+ Macs are linked on the ks-flow board: clone the private
+#                                  2+ devices share the ks-flow board: clone the private
 #                                  repo that holds Claude's memory for every Mac (default
 #                                  ~/git/claude-memory; an empty one is seeded) and set
 #                                  ks.KS_MEMORY_DIR; ks-flow keeps it in sync
@@ -100,7 +98,7 @@ RETIRED_SHIMS=(ks-claude claude-ks-rc claude-ks-rc-restart claude-ks-serena depl
 # follows plugin updates and needs no PATH.
 STATUSLINE_CMD='~/.local/bin/statusline'
 YES=0
-DEVICE_COUNT=""   # Macs on the ks-flow board: this one and the linked ones (device_check); empty when unknown
+DEVICE_COUNT=""   # devices sharing the ks-flow store (device_check); empty when unknown
 # The shell block earlier `ks-setup remote-control` wrote into the rc file (a
 # `claude` function adding --rc); now only found and removed.
 RC_BEGIN='# >>> ks remote-control (ks-setup remote-control) >>>'
@@ -146,16 +144,13 @@ load_mode() {
   else echo launcher; fi
 }
 
-# This device on the ks-flow board (ks-flow README, "Several devices"): its id
-# (`ks-flow device-id --json`: the hashed hardware id, or KS_DEVICE_ID) and name
-# and, with Firestore, whether the store is set up for devices (meta/settings,
-# read by the daemon's store-check). Info only. It also sets DEVICE_COUNT, the
-# number of Macs on the board (device.json's deviceCount: the daemon counts this
-# device and the linked ones), whatever the store.
+# This device on the shared ks-flow board (ks-flow README, "Several devices"):
+# its id (`ks-flow device-id --json`: the hashed hardware id, or KS_DEVICE_ID)
+# and name and, with Firestore, whether the store is set up for devices
+# (meta/settings, read by the daemon's store-check). Info only.
 device_check() { # flow-root data-dir store
   local flow="$1" dd="$2" dbp="$3" fbin=ks-flow dev did dname sc="" setup master
   have ks-flow || fbin="$flow/bin/ks-flow"
-  DEVICE_COUNT="$( [ -n "$dd" ] && jq -r '.deviceCount // empty' "$dd/device.json" 2>/dev/null || true)"
   dev="$("$fbin" device-id --json 2>/dev/null)"
   did="$(jq -r '.deviceId // empty' <<<"$dev" 2>/dev/null)"
   dname="$(jq -r '.defaultName // empty' <<<"$dev" 2>/dev/null)"
@@ -177,22 +172,20 @@ device_check() { # flow-root data-dir store
   [ -n "$sc" ] || sc='{}'
   setup="$(jq -r 'if .ok then (.devicesSetUp // false | tostring) else "unknown" end' <<<"$sc" 2>/dev/null)"
   master="$(jq -r '.masterDeviceId // empty' <<<"$sc" 2>/dev/null)"
-  local sc_count; sc_count="$(jq -r '.devices // empty' <<<"$sc" 2>/dev/null)"
-  [ -z "$sc_count" ] || DEVICE_COUNT="$sc_count"
+  DEVICE_COUNT="$(jq -r '.devices // empty' <<<"$sc" 2>/dev/null)"
   case "$setup" in
     true) check ks-flow:device info 1 "$me; store set up for devices${DEVICE_COUNT:+ ($DEVICE_COUNT)}, master device $master$([ "$master" = "$did" ] && echo ' (this one)')" ;;
     false) check ks-flow:device info 0 \
-      "$me; this device's part of the store is not copied yet: its daemon copies it from the old shared layout when it starts, and writes nothing else until then" \
-      "ks-flow start   (then ks-flow status; the board's Errors page says while the copy waits)" ;;
+      "$me; the store is not set up for devices yet (no meta/settings); the backfill runs once, on the device that has been using the board" \
+      "run the device backfill: cd \"$flow/src\" && npm ci && npx tsx ../scripts/one-off/backfill-devices.ts --data-dir \"$dd\" --dry-run   (then without --dry-run; ks-flow README, \"Several devices\")" ;;
     *) check ks-flow:device info 0 "$me; the store did not answer, so whether it is set up for devices is unknown" "ks-flow status" ;;
   esac
 }
 
-# This device's ks-flow against the newest of the linked devices' (ks-flow README
-# "Versioning"; version-status.json still names it "store"): <data-dir>/version-status.json,
-# written by the daemon every minute. Behind on the data format: an error (the
-# newer Macs refuse its changes); behind on the release, or a failed update: a
-# warning; else the version.
+# This device's ks-flow against the store's (ks-flow README "Versioning"):
+# <data-dir>/version-status.json, written by the daemon every minute. Behind on
+# the data format: an error (its board is read-only, its store writes are off);
+# behind on the release, or a failed update: a warning; else the version.
 version_check() { # data-dir
   local dd="$1" f row
   f="$dd/version-status.json"
@@ -205,13 +198,13 @@ version_check() { # data-dir
              elif failed then "the last update failed: \(.update.reason // "see update.log")"
              else "it updates itself" end;
     if .schemaBehind then
-      ["error", 0, "ks-flow \(.version) on this device is behind the linked Macs'"'"' data format (schema \(.schemaVersion) < \(.storeSchemaVersion)): they refuse its changes until it updates; \(why)", "ks-flow update"]
+      ["error", 0, "ks-flow \(.version) on this device is behind the store'"'"'s data format (schema \(.schemaVersion) < \(.storeSchemaVersion)): its board is read-only and its store writes are off; \(why)", "ks-flow update"]
     elif .versionBehind then
-      ["warn", 0, "ks-flow \(.version) on this device is behind the linked Macs'"'"' \(.storeVersion); \(why)", "ks-flow update"]
+      ["warn", 0, "ks-flow \(.version) on this device is behind the store'"'"'s \(.storeVersion); \(why)", "ks-flow update"]
     elif failed then
       ["warn", 0, "ks-flow \(.version): the last update failed: \(.update.reason // "see update.log")", "ks-flow update"]
     else
-      ["info", 1, "ks-flow \(.version) (data format \(.schemaVersion))\(if .storeVersion then ", up to date with the linked Macs" else "" end)\(if .dev then "; dev build: \(.devReason // "not a release")" else "" end)", ""]
+      ["info", 1, "ks-flow \(.version) (data format \(.schemaVersion))\(if .storeVersion then ", up to date with the store" else "" end)\(if .dev then "; dev build: \(.devReason // "not a release")" else "" end)", ""]
     end | @tsv' "$f" 2>/dev/null)"
   if [ -z "$row" ]; then check ks-flow:version warn 0 "ks-flow's version-status.json is unreadable" "ks-flow start"; return; fi
   local level ok msg fix
@@ -257,10 +250,8 @@ plannotator_check() {
   check plannotator info 0 "$msg" "$fix"
 }
 
-# Several Macs on one ks-flow board (device.json deviceCount >= 2: this device
-# and the linked ones, whatever the store): Tailscale, which carries the ks-flow
-# doors (door_check, links_check) and one Plannotator Inbox across the Macs.
-# Each Inbox listens only on its own Mac;
+# Several Macs on one ks-flow board (device.json deviceCount >= 2): one
+# Plannotator Inbox across them. Each Inbox listens only on its own Mac;
 # Plannotator publishes it over the person's tailnet (`tailscale serve`, HTTPS,
 # only to the Tailscale account that owns the Mac) and links two Inboxes once
 # with a code, after which each shows both Macs' threads and an answer reaches
@@ -276,7 +267,7 @@ machines_check() { # ks-flow data dir (or "")
   ts="$(command -v tailscale 2>/dev/null || true)"
   [ -z "$ts" ] && [ -x /Applications/Tailscale.app/Contents/MacOS/Tailscale ] && ts=/Applications/Tailscale.app/Contents/MacOS/Tailscale
   if [ -z "$ts" ]; then
-    check tailscale warn 0 "Tailscale is not installed: with $n Macs on the board, it is how their ks-flow doors and Plannotator Inboxes reach each other" \
+    check tailscale warn 0 "Tailscale is not installed: with $n Macs on the board, it is how their Plannotator Inboxes reach each other" \
       "install Tailscale (Mac App Store, tailscale.com/download, or brew install --cask tailscale) and log in with the same account on every Mac"
   else
     state="$("$ts" status --json 2>/dev/null | jq -r '.BackendState // empty' 2>/dev/null)"
@@ -316,179 +307,6 @@ errors_check() { # data-dir
   fi
 }
 
-# ks-flow:store — the store this Mac runs on against the one chosen for all
-# Macs (ks-flow src/lib/store-switch.ts). Files only: the choice in
-# board-settings.json (`store`), the store the daemon runs on (device.json
-# `store`; before its first start, what .env names), the last move
-# (store-switch.json), a daemon held on a store this Mac left (store-copy.json
-# `left`; device.json then says `held: "left"` and the store it started on) and
-# a daemon held because this Mac ran ks-flow 0.9 after its first-start copy
-# (store-copy.json `recopy`). A Mac never moves by itself: the fix is the
-# command a person runs on it.
-store_place_text() { if [ "$1" = firestore ]; then printf 'firestore%s' "${2:+ (project $2)}"; else printf 'pocketbase'; fi; }
-store_check() { # data-dir env-store env-project how
-  local dd="$1" kind="$2" proj="$3" how="$4" ck="" cp="" choice="" left="" recopy="" held="" sw="" swerr=""
-  if [ -n "$dd" ] && [ -f "$dd/device.json" ] && jq -e '(.store.kind? // "") | IN("pocketbase", "firestore")' "$dd/device.json" >/dev/null 2>&1; then
-    kind="$(jq -r '.store.kind' "$dd/device.json")"; proj="$(jq -r '.store.project // empty' "$dd/device.json")"; how="daemon"
-    held="$(jq -r '.store.held // empty' "$dd/device.json")"
-  fi
-  if [ -n "$dd" ] && [ -f "$dd/board-settings.json" ] && jq -e '(.store.kind? // "") | IN("pocketbase", "firestore")' "$dd/board-settings.json" >/dev/null 2>&1; then
-    ck="$(jq -r '.store.kind' "$dd/board-settings.json")"; cp="$(jq -r '.store.project // empty' "$dd/board-settings.json")"
-    choice="$(store_place_text "$ck" "$cp")"
-  fi
-  [ -n "$dd" ] && left="$(jq -r 'select(.state == "copying" and (.left.at? | type) == "string") | "\(.left.at[0:10]) (for \(.left.to // "another store"))"' "$dd/store-copy.json" 2>/dev/null || true)"
-  [ -n "$dd" ] && recopy="$(jq -r 'select(.state == "copying" and (.recopy.copiedAt? | type) == "string") | .recopy.copiedAt[0:10]' "$dd/store-copy.json" 2>/dev/null || true)"
-  local moving=""
-  # A store move's lock (ks-flow src/lib/move-lock.ts): a move runs, or stopped half way; nothing writes meanwhile.
-  [ -n "$dd" ] && [ -e "$dd/store-move.lock" ] && moving="$(jq -r '"from \(.from.kind // "?") to \(.to.kind // "?"), started \(.at // "?")"' "$dd/store-move.lock" 2>/dev/null || echo "of an unknown kind")"
-  [ -n "$dd" ] && sw="$(jq -r '.state // empty' "$dd/store-switch.json" 2>/dev/null || true)"
-  [ -n "$dd" ] && swerr="$(jq -r '.error // empty' "$dd/store-switch.json" 2>/dev/null || true)"
-  local here; here="$(store_place_text "$kind" "$proj")"
-  if [ -n "$moving" ]; then
-    check ks-flow:store error 0 "A store move is running, or stopped half way, on this Mac ($moving): ks-flow writes nothing until it ends" \
-      "ks-flow store-switch --back (in a terminal on this Mac)"
-  elif [ -n "$left" ]; then
-    # The store it started on: device.json when the held daemon wrote it, else what .env names (the daemon's own choice).
-    [ "$held" = left ] || here="$(store_place_text "$2" "$3")"
-    check ks-flow:store error 0 "ks-flow on this Mac started on $here, a store it left on $left: it writes nothing there, and the board and the KS commands are held" \
-      "put the store lines of the store it moved to back in $dd/.env and run ks-flow restart, or run: ks-flow store-switch --go --carry-this-store"
-  elif [ -n "$recopy" ]; then
-    check ks-flow:store error 0 "ks-flow on this Mac ran 0.9 after its data was copied on $recopy: what 0.9 wrote since is not in this Mac's part of the store, so it writes nothing, and the board and the KS commands are held" \
-      "ks-flow stop, then: ks-flow port-store recopy   (in a terminal on this Mac)"
-  elif [ "$sw" = moving ]; then
-    check ks-flow:store warn 0 "ks-flow store: $here [$how]; a store move stopped half way" "ks-flow store-switch --back (in a terminal on this Mac)"
-  elif [ -n "$choice" ] && { [ "$ck" != "$kind" ] || { [ "$ck" = firestore ] && [ "$cp" != "$proj" ]; }; }; then
-    check ks-flow:store warn 0 "ks-flow store: $here [$how]; the store chosen for all Macs is $choice${swerr:+ (the last move failed: $swerr)}" "ks-flow store-switch --go   (in a terminal on this Mac)"
-  else
-    check ks-flow:store info 1 "ks-flow store: $here [$how]${choice:+, the store chosen for all Macs}"
-  fi
-}
-
-# This device's door (ks-flow README, "Several devices"): the second listener
-# of the daemon, on 127.0.0.1, which `tailscale serve` publishes inside the
-# tailnet so linked Macs can reach this one. <data-dir>/door.json is written
-# when the door opens and every 5 minutes, so a file older than 15 minutes
-# means no daemon is keeping it. With no link, the door needs no address and
-# nothing is published: that is the normal state of one Mac, never a warning.
-# With links, the door must listen, have an address and be published.
-door_check() { # data-dir
-  local dd="$1" f n state port addr err
-  [ -n "$dd" ] || return 0
-  f="$dd/door.json"
-  n="$(jq -r '(.links // []) | length' "$dd/links.json" 2>/dev/null || true)"; n="${n:-0}"
-  state=none
-  if [ -f "$f" ]; then
-    state="$(jq -r 'def age: try (now - (.updatedAt | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601)) catch 1e9;
-      if (.port | type) != "number" then "none" elif age > 900 then "stale" elif .port == 0 then "closed" else "open" end' "$f" 2>/dev/null || true)"
-    state="${state:-none}"
-  fi
-  port="$(jq -r '.port // empty' "$f" 2>/dev/null || true)"
-  addr="$(jq -r '.address // empty' "$f" 2>/dev/null || true)"
-  err="$(jq -r '.error // empty' "$f" 2>/dev/null || true)"
-  if [ "$n" = 0 ]; then
-    if [ "$state" = open ]; then
-      check ks-flow:door info 1 "ks-flow door: listens on 127.0.0.1:$port; no Mac is linked, so nothing is published (one Mac needs no link)"
-    else
-      check ks-flow:door info 1 "ks-flow door: none open now; no Mac is linked, so nothing needs it (one Mac needs no link)"
-    fi
-    return 0
-  fi
-  if [ "$state" = closed ]; then
-    check ks-flow:door warn 0 "the ks-flow door could not open${err:+: $err}; the $n linked Mac(s) cannot reach this one" \
-      "free the port (another program holds it) or ks-flow restart; the daemon tries again every 5 minutes (the board's Errors page lists it)"
-  elif [ "$state" != open ]; then
-    check ks-flow:door warn 0 "the ks-flow door is not open ($([ "$state" = stale ] && echo "door.json is older than 15 minutes" || echo "no door.json")): the $n linked Mac(s) cannot reach this one" \
-      "ks-flow start (the daemon opens the door); if it stays closed, port ${port:-4327} may be taken: see the board's Errors page"
-  elif [ -z "$addr" ]; then
-    check ks-flow:door warn 0 "the ks-flow door listens on 127.0.0.1:$port but has no address on the tailnet: ${err:-Tailscale is not set up}; the $n linked Mac(s) cannot reach this one" \
-      "install Tailscale and log in with the same account on every Mac (the tailscale check); the daemon tries again every 5 minutes"
-  elif [ "$(jq -r '.published // false' "$f" 2>/dev/null)" != true ]; then
-    check ks-flow:door warn 0 "the ks-flow door has the address $addr but is not published on the tailnet${err:+: $err}" \
-      "open Tailscale and check it is running; the daemon tries again every 5 minutes (ks-flow restart to try now)"
-  else
-    check ks-flow:door info 1 "ks-flow door: published at $addr (local port $port)"
-  fi
-}
-
-# The links of this device (ks-flow README, "Several devices"): who is linked
-# (<data-dir>/links.json: only the ids and names are read, never the tokens) and
-# how each one is (<data-dir>/peers/<id>/state.json, its `device` topic copy).
-# One line per link: online; away since (a Mac that sleeps is normal, not a
-# warning); unlinked there (the other Mac removed the link: run ks-flow unlink
-# here too); needs update (its ks-flow or data format is older than this one's).
-# No link at all: ok, "none".
-links_check() { # data-dir
-  local dd="$1" ids id lname st dev mine row level line fix lines="" fixes="" bad=0 n=0
-  [ -n "$dd" ] || return 0
-  ids="$(jq -r '.links[]?.deviceId // empty' "$dd/links.json" 2>/dev/null || true)"
-  if [ -z "$ids" ]; then
-    check ks-flow:links info 1 "ks-flow links: none (one Mac needs none; to link a second: ks-flow link --offer here, ks-flow link <code> on the other)"
-    return 0
-  fi
-  mine="$(jq -c '{version, schemaVersion}' "$dd/version-status.json" 2>/dev/null || true)"; [ -n "$mine" ] || mine='{}'
-  for id in $ids; do
-    case "$id" in (*[!A-Za-z0-9_-]*) continue ;; esac
-    n=$((n + 1))
-    lname="$(jq -r --arg id "$id" '[.links[] | select(.deviceId == $id) | .name][0] // empty' "$dd/links.json" 2>/dev/null || true)"
-    st="$(jq -c . "$dd/peers/$id/state.json" 2>/dev/null || true)"; [ -n "$st" ] || st=null
-    dev="$(jq -c --arg id "$id" '.docs[$id] // null' "$dd/peers/$id/device.json" 2>/dev/null || true)"; [ -n "$dev" ] || dev=null
-    row="$(jq -nc --arg id "$id" --arg lname "$lname" --argjson st "$st" --argjson dev "$dev" --argjson mine "$mine" '
-      def secs: sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601;
-      def ver: tostring | split(".") | map(tonumber);
-      def older($a; $b): try (($a | ver) < ($b | ver)) catch false;
-      ($dev.label // null) as $label
-      | first([$dev.name, $dev.defaultName, $st.name, $lname, $id][] | select(. != null and . != "")) as $nm
-      | (if $label then "\($label) · \($nm)" else $nm end) as $who
-      | ($st.seenAt // null) as $seen
-      | (($st != null) and ($st.online == true) and ($seen != null) and ((try (now - ($seen | secs)) catch 1e9) <= 120)) as $online
-      | ($dev.schemaVersion // $st.hello.schemaVersion // null) as $ps
-      | ($dev.daemonVersion // $st.hello.version // null) as $pv
-      | ($mine.schemaVersion // null) as $ms
-      | ($mine.version // null) as $mv
-      | (($ps != null) and ($ms != null) and ($ps < $ms)) as $schemaOld
-      | (($pv != null) and ($mv != null) and older($pv; $mv)) as $verOld
-      | (if $schemaOld or $verOld then ", needs update (ks-flow \($pv // "?"), data format \($ps // "?"); this Mac has \($mv // "?"), \($ms // "?"))" else "" end) as $upd
-      | ($label // $id[0:8]) as $key
-      | first(
-          (select($st == null) | {level: "info", line: "\($who): not connected yet", fix: ""}),
-          (select($st.unlinked == true) | {level: "warn", line: "\($who): unlinked there (it removed the link): run ks-flow unlink here too", fix: "ks-flow unlink \($key)   (you type it; add --forget to keep its last copy on the board)"}),
-          (select($online) | {level: (if $schemaOld then "warn" else "info" end), line: "\($who): online\($upd)", fix: (if $schemaOld then "on \($who): ks-flow update" else "" end)}),
-          {level: (if $schemaOld then "warn" else "info" end),
-           line: "\($who): \(if $seen then "away since \($seen | .[0:16] | sub("T"; " ")) UTC" else "away (never connected)" end)\(if ($st.error // "") != "" then " (\($st.error | .[0:80]))" else "" end)\($upd)",
-           fix: (if $schemaOld then "on \($who): ks-flow update" else "" end)}
-        )' 2>/dev/null || true)"
-    [ -n "$row" ] || row="$(jq -nc --arg id "$id" '{level: "info", line: ($id | .[0:8]) + ": state unreadable", fix: ""}')"
-    level="$(jq -r '.level' <<<"$row")"; line="$(jq -r '.line' <<<"$row")"; fix="$(jq -r '.fix' <<<"$row")"
-    lines="$lines"$'\n'"    $line"
-    if [ "$level" = warn ]; then bad=1; [ -z "$fix" ] || fixes="${fixes:+$fixes; }$fix"; fi
-  done
-  [ "$n" -gt 0 ] || { check ks-flow:links info 1 "ks-flow links: none (one Mac needs none; to link a second: ks-flow link --offer here, ks-flow link <code> on the other)"; return 0; }
-  if [ "$bad" = 1 ]; then check ks-flow:links warn 0 "ks-flow links: $n linked Mac(s)$lines" "$fixes"
-  else check ks-flow:links info 1 "ks-flow links: $n linked Mac(s)$lines"; fi
-}
-
-# The master device board-settings.json names is neither this Mac nor linked with
-# it (not even a forgotten one whose last copy is kept): reminders do not fire and
-# notes and Briefing changes are refused (ks-flow README, "Several devices"). No
-# line when it is fine (this Mac, a linked Mac, or none named). Read from the
-# data folder only: board-settings.json, device.json, links.json, peers/.
-master_check() { # data-dir
-  local dd="$1" master self known
-  [ -n "$dd" ] || return 0
-  master="$(jq -r '.masterDeviceId // empty' "$dd/board-settings.json" 2>/dev/null || true)"
-  [ -n "$master" ] || return 0
-  self="$(jq -r '.deviceId // empty' "$dd/device.json" 2>/dev/null || true)"
-  [ -n "$self" ] && [ "$master" != "$self" ] || return 0
-  case "$master" in (*[!A-Za-z0-9_-]*) return 0 ;; esac
-  known="$(jq -r --arg m "$master" '[.links[]?.deviceId | select(. == $m)] | length' "$dd/links.json" 2>/dev/null || echo 0)"
-  [ "${known:-0}" = 0 ] || return 0
-  [ ! -f "$dd/peers/$master/state.json" ] || return 0
-  check ks-flow:master warn 0 "the master device ($master) is not linked with this Mac, so reminders do not fire and notes and Briefing changes are refused" \
-    "Choose this Mac as the master in Settings → Devices, or link the two Macs (ks-flow link --offer)."
-}
-
-# The sandbox is on in any of Claude's settings files (user, the KS project's,
-# managed). Off, nothing needs excluding.
 # A project's profile (lib/project.sh): the profile.json its own commands and
 # rules come from. When that profile is a plugin of the marketplace, its skills
 # and hooks reach Claude only once the plugin is enabled in the project.
@@ -547,6 +365,8 @@ projects_check() { # the checkout named by KS_PROJECT_ROOT_PATH (or "")
   fi
 }
 
+# The sandbox is on in any of Claude's settings files (user, the KS project's,
+# managed). Off, nothing needs excluding.
 sandbox_enabled() {
   local proj f
   proj="$(ksc_project_root 2>/dev/null || true)"
@@ -700,14 +520,12 @@ doctor() {
     local dd; dd="$(node "$flow/src/lib/datadir.mjs" --project "$proj" 2>/dev/null)"
     if [ -n "$dd" ] && [ -f "$dd/project.conf" ]; then check ks-flow:data info 1 "ks-flow data $dd"
     else check ks-flow:data warn 0 "ks-flow has not set up $proj yet" "start a Claude session in it, or: ks-flow set-project $proj"; fi
-    local dbp="" cred="" fmode="" gproj="" envbad=""
+    local dbp="" cred="" fmode="" gproj=""
     if [ -n "$dd" ]; then
-      # Read the way ks-flow reads them (lib/ks-config.sh ksc_flow_env: the first line, the plugin-option form first).
-      envbad="$(ksc_flow_provider_problem "$dd/.env")"
-      dbp="$(ksc_flow_provider "$dd/.env" 2>/dev/null || true)"
-      cred="$(ksc_expand_home "$(ksc_flow_env "$dd/.env" firestore_credentials FIRESTORE_CREDENTIALS 2>/dev/null || true)")"
-      fmode="$(ksc_flow_env "$dd/.env" firestore_mode FIRESTORE_MODE 2>/dev/null || true)"
-      gproj="$(ksc_flow_env "$dd/.env" gcp_project_id FIREBASE_PROJECT_ID 2>/dev/null || true)"
+      dbp="$(ksc_file_value DB_PROVIDER "$dd/.env" 2>/dev/null || true)"
+      cred="$(ksc_expand_home "$(ksc_file_value FIRESTORE_CREDENTIALS "$dd/.env" 2>/dev/null || true)")"
+      fmode="$(ksc_file_value FIRESTORE_MODE "$dd/.env" 2>/dev/null || true)"
+      gproj="$(ksc_file_value FIREBASE_PROJECT_ID "$dd/.env" 2>/dev/null || true)"
     fi
     # The same choice the daemon makes (ks-flow src/lib/config.ts resolveDbProvider):
     # an explicit DB_PROVIDER wins; else Firestore when a cloud project is set.
@@ -716,25 +534,16 @@ doctor() {
       how="auto"
       if [ "$fmode" = cloud ] && [ -n "$gproj" ]; then dbp=firestore; else dbp=pocketbase; fi
     fi
-    if [ -n "$envbad" ]; then check ks-flow:store error 0 "$envbad" "correct that line in $dd/.env, then: ks-flow restart"
-    else store_check "$dd" "$dbp" "$gproj" "$how"; fi
+    if [ "$dbp" = firestore ]; then check ks-flow:store info 1 "ks-flow store: firestore${gproj:+ (project $gproj)} [$how]"
+    else check ks-flow:store info 1 "ks-flow store: $dbp [$how]"; fi
     if [ "$dbp" = firestore ] && [ -n "$cred" ] && [ ! -r "$cred" ]; then
-      # With a shared store choice (board-settings.json `store`) `ks-setup store` changes nothing: the key is put back,
-      # or named again in the .env line, and the store itself is changed in Settings → Store.
-      local keyfix="ks-setup store firestore --project <id> --credentials <key.json>"
-      if [ -f "$dd/board-settings.json" ] && jq -e '(.store.kind? // "") | IN("pocketbase", "firestore")' "$dd/board-settings.json" >/dev/null 2>&1; then
-        keyfix="put the key file back, or name the right one in FIRESTORE_CREDENTIALS in $dd/.env (Settings → Edit .env on the board); the store itself is changed in Settings → Store"
-      fi
-      check ks-flow:firestore-key error 0 "Firestore key $cred is not readable" "$keyfix"
+      check ks-flow:firestore-key error 0 "Firestore key $cred is not readable" "ks-setup store firestore --project <id> --credentials <key.json>"
     fi
     if launchctl print "gui/$(id -u)/com.ksflow.ingester" >/dev/null 2>&1; then check ks-flow:daemon warn 1 "ks-flow daemon loaded"
     else check ks-flow:daemon warn 0 "ks-flow daemon not loaded" "ks-flow start"; fi
     device_check "$flow" "$dd" "$dbp"
     version_check "$dd"
     errors_check "$dd"
-    door_check "$dd"
-    links_check "$dd"
-    master_check "$dd"
   fi
   if have tmux && { [ -d /Applications/Ghostty.app ] || [ -d /System/Applications/Utilities/Terminal.app ]; }; then
     check master info 1 "master can run (tmux + a viewer app)"
@@ -834,14 +643,14 @@ remote_control_on() {
 }
 many_devices() { [ -n "$DEVICE_COUNT" ] && [ "$DEVICE_COUNT" -ge 2 ] 2>/dev/null; }
 remote_control_reason() {
-  if many_devices; then echo "$DEVICE_COUNT Macs are linked on the ks-flow board"
+  if many_devices; then echo "$DEVICE_COUNT devices share the ks-flow board"
   else echo "optional with one Mac"; fi
 }
 remote_control_check() {
   if remote_control_on; then
     check remote-control info 1 "Remote Control on for Claude in the project (claude-ks; agents can message across machines)"
   elif many_devices; then
-    check remote-control warn 0 "$DEVICE_COUNT Macs are linked on the ks-flow board, but claude-ks starts Claude without Remote Control, so agents on different Macs can't message each other" "ks-setup remote-control --yes"
+    check remote-control warn 0 "$DEVICE_COUNT devices share the ks-flow board, but claude-ks starts Claude without Remote Control, so agents on different Macs can't message each other" "ks-setup remote-control --yes"
   else
     check remote-control info 0 "Remote Control for the project is off (optional with one Mac; suggested once a second Mac shares the board)" "ks-setup remote-control --yes"
   fi
@@ -1039,31 +848,8 @@ ver_lt() { [ -n "$1" ] && [ -n "$2" ] && [ "$1" != "$2" ] && [ "$(printf '%s\n%s
 # <installed> needs <latest>: older, or not a version at all.
 ver_behind() { [ -n "$2" ] && [ "$1" != "$2" ] && { ! [[ "$1" =~ ^[0-9] ]] || ver_lt "$1" "$2"; }; }
 
-# What this device's ks-flow store is, from its data folder alone (no network, no
-# credential read or printed): "pocketbase", or "firestore (project <id>, part
-# <root>/<device id>)": the part is where this Mac's rows live (ks-flow status
-# and store-check say the same). The choice is the daemon's (config.ts
-# resolveDbProvider): an explicit DB_PROVIDER, else Firestore when a cloud
-# project is set; the root is firestore_root, default ksFlowDevices.
-flow_store_label() { # data-dir
-  local dd="$1" dbp fmode gproj root did where
-  [ -n "$dd" ] || return 0
-  dbp="$(ksc_flow_provider "$dd/.env" 2>/dev/null || true)"
-  fmode="$(ksc_flow_env "$dd/.env" firestore_mode FIRESTORE_MODE 2>/dev/null || true)"
-  gproj="$(ksc_flow_env "$dd/.env" gcp_project_id FIREBASE_PROJECT_ID 2>/dev/null || true)"
-  if [ -z "$dbp" ]; then
-    if [ "$fmode" = cloud ] && [ -n "$gproj" ]; then dbp=firestore; else dbp=pocketbase; fi
-  fi
-  if [ "$dbp" != firestore ]; then printf '%s' "$dbp"; return 0; fi
-  root="$(ksc_flow_env "$dd/.env" firestore_root FIRESTORE_ROOT 2>/dev/null || true)"
-  root="${root:-ksFlowDevices}"
-  did="$(jq -r '.deviceId // empty' "$dd/device.json" 2>/dev/null || true)"
-  if [ "$fmode" = cloud ] && [ -n "$gproj" ]; then where="project $gproj"; else where="emulator"; fi
-  printf 'firestore (%s, part %s/%s)' "$where" "$root" "${did:-<this device>}"
-}
-
 versions() {
-  local json=0 a p reg inst cmdv clv latest rows=() dd vs sl
+  local json=0 a p reg inst cmdv clv latest rows=() dd vs
   for a in "$@"; do [ "$a" = --json ] && json=1; done
   for p in ks ks-flow ks-master ks-browser; do
     reg="$(ksr_live_root "$p" 2>/dev/null || true)" # what the shims run
@@ -1083,8 +869,6 @@ versions() {
   local flow; flow="$(ks_root ks-flow 2>/dev/null || true)"
   dd=""; [ -n "$flow" ] && dd="$(ksc_project_root >/dev/null 2>&1 && node "$flow/src/lib/datadir.mjs" --project "$(ksc_project_root)" 2>/dev/null || true)"
   vs='null'; [ -n "$dd" ] && [ -f "$dd/version-status.json" ] && vs="$(jq -c '{daemon:.version, store:.storeVersion, schema:.schemaVersion, storeSchema:.storeSchemaVersion, dev:.dev, devReason:.devReason, behind:(.versionBehind or .schemaBehind), update:.update.state}' "$dd/version-status.json" 2>/dev/null || echo null)"
-  sl="$(flow_store_label "$dd")"
-  [ "$vs" = null ] || vs="$(jq -c --arg s "$sl" '. + {storeLabel: $s}' <<<"$vs" 2>/dev/null || echo "$vs")"
   local mdate; mdate="$(jq -r --arg m "$MARKETPLACE" '.[$m].lastUpdated // empty' "$(claude_plugins_dir)/known_marketplaces.json" 2>/dev/null)"
   local all; all="$(printf '%s\n' "${rows[@]}" | jq -s --argjson f "$vs" --arg md "$mdate" --arg mode "$(load_mode)" \
     '{mode:$mode, marketplaceUpdated:$md, plugins:., ksFlow:$f}')"
@@ -1100,9 +884,7 @@ versions() {
   echo
   printf '%s\n' "$all" | jq -r '
     if .ksFlow then
-      "ks-flow daemon \(.ksFlow.daemon // "?"), store: \(.ksFlow.storeLabel // "unknown")"
-        + (if .ksFlow.store then ", newest version among the linked Macs \(.ksFlow.store)" else "" end)
-        + " (data format \(.ksFlow.schema // "?")\(if .ksFlow.storeSchema and .ksFlow.storeSchema != .ksFlow.schema then " vs linked Macs \(.ksFlow.storeSchema)" else "" end))"
+      "ks-flow daemon \(.ksFlow.daemon // "?"), store \(.ksFlow.store // "?") (data format \(.ksFlow.schema // "?")\(if .ksFlow.storeSchema and .ksFlow.storeSchema != .ksFlow.schema then " vs store \(.ksFlow.storeSchema)" else "" end))"
         + ((.plugins[] | select(.plugin == "ks-flow") | .claude.version // "") as $cv
            | if $cv != "" and .ksFlow.daemon and $cv != .ksFlow.daemon then "  the daemon runs \(.ksFlow.daemon), Claude has \($cv) → ks-flow restart" else "" end)
         + (if .ksFlow.behind then "  BEHIND → ks-flow update (the daemon also runs it itself, at most hourly)" else "" end)
@@ -1681,12 +1463,6 @@ set_env_line() { # file key value
   { grep -v -E "^[[:space:]]*$2[[:space:]]*=" "$1" 2>/dev/null; printf '%s=%s\n' "$2" "$3"; } >"$tmp" && mv "$tmp" "$1"
   chmod 600 "$1"
 }
-# A store line of ks-flow, both forms: the plain line is set (added when missing), and a
-# CLAUDE_PLUGIN_OPTION_<opt> line, which ks-flow reads first, is set too when the file has one.
-set_store_line() { # file key opt value
-  set_env_line "$1" "$2" "$4"
-  if grep -q -E "^[[:space:]]*CLAUDE_PLUGIN_OPTION_$3[[:space:]]*=" "$1" 2>/dev/null; then set_env_line "$1" "CLAUDE_PLUGIN_OPTION_$3" "$4"; fi
-}
 store() {
   local kind="${1:-}"; shift || true
   local proj gcp="" cred=""
@@ -1697,24 +1473,16 @@ store() {
   proj="$(ksc_project_root)" || { say "KS_PROJECT_ROOT_PATH is not set (ks-config set ks.KS_PROJECT_ROOT_PATH <path>)"; return 1; }
   local flow dd; flow="$(ks_root ks-flow)" || { say "ks-flow plugin not found"; return 1; }
   dd="$(node "$flow/src/lib/datadir.mjs" --project "$proj")" || return 1
-  # Once the linked Macs share a store choice (board-settings.json has `store`), the store is chosen on the
-  # board, in one place, and each Mac is moved to it with ks-flow store-switch --go.
-  if [ -f "$dd/board-settings.json" ] \
-    && jq -e '(.store.kind? // "") | IN("pocketbase", "firestore")' "$dd/board-settings.json" >/dev/null 2>&1; then
-    say "One store is chosen for every linked Mac, so this command changes nothing."
-    say "Change it on the board, Settings → Store, then run ks-flow store-switch --go on each Mac."
-    return 1
-  fi
   mkdir -p "$dd"; touch "$dd/.env"
   case "$kind" in
-    pocketbase) set_store_line "$dd/.env" DB_PROVIDER db_provider pocketbase ;;
+    pocketbase) set_env_line "$dd/.env" DB_PROVIDER pocketbase ;;
     firestore)
       [ -n "$gcp" ] && [ -n "$cred" ] || { say "usage: ks-setup store firestore --project <gcp id> --credentials <key.json>"; return 2; }
       [ -r "$(ksc_expand_home "$cred")" ] || { say "can't read $cred"; return 1; }
-      set_store_line "$dd/.env" DB_PROVIDER db_provider firestore
-      set_store_line "$dd/.env" FIRESTORE_MODE firestore_mode cloud
-      set_store_line "$dd/.env" FIREBASE_PROJECT_ID gcp_project_id "$gcp"
-      set_store_line "$dd/.env" FIRESTORE_CREDENTIALS firestore_credentials "$cred" ;;
+      set_env_line "$dd/.env" DB_PROVIDER firestore
+      set_env_line "$dd/.env" FIRESTORE_MODE cloud
+      set_env_line "$dd/.env" FIREBASE_PROJECT_ID "$gcp"
+      set_env_line "$dd/.env" FIRESTORE_CREDENTIALS "$cred" ;;
     *) say "usage: ks-setup store pocketbase | firestore --project <gcp id> --credentials <key.json>"; return 2 ;;
   esac
   say "ks-flow store for $proj → $kind ($dd/.env). Restart:  ks-flow restart && ks-flow open"

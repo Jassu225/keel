@@ -178,9 +178,7 @@ const ksFlow = (args: string[], cwd: string, inherit = false) =>
  * - on another device that still has its worktree or a live session: refuse
  *   (throws "KAR-123 is on <name>: remove it there first");
  * - on another device that no longer has it: move the card here
- *   (`ks-flow card-move`) and say so -- the only way a card changes device.
- *   card-move exits 1 when the old owner refuses or is not linked: refused as
- *   above, with a sentence about linking (moveFailureMessage);
+ *   (`ks-flow card-move`) and say so -- the only way a card changes device;
  * - on this device, or no card yet: nothing to do.
  *
  * Only when ks-flow is installed and its store answers: otherwise (no
@@ -202,37 +200,15 @@ export function claimTicketDevice(unitId: string): void {
   if (info.decision !== 'move') return;
   console.log(chalk.yellow(`\n${info.message}`));
   const move = ksFlow(['card-move', unitId, '--json'], cwd);
-  if (move.error || move.status !== 0) throw new Error(moveFailureMessage(unitId, move));
-}
-
-/**
- * The sentence for a `ks-flow card-move` that did not move the card.
- *
- * Exit 1 means the old owner kept the ticket: it refused to release it (a
- * worktree or session is live there) or it is not linked with this device. That
- * is "the ticket is still on another device", the same as a ticket that is live
- * elsewhere. Any other ending (no answer, store unreadable) is a plain failure.
- */
-export function moveFailureMessage(
-  unitId: string,
-  move: { error?: Error; status: number | null; stdout?: string | null; stderr?: string | null },
-): string {
-  let why = (move.stderr || '').trim();
-  let device: string | undefined;
-  try {
-    const j = JSON.parse(move.stdout || '{}') as { message?: string; device?: string | null };
-    why = j.message ?? why;
-    device = j.device ?? undefined;
-  } catch {
-    /* keep stderr */
+  if (move.error || move.status !== 0) {
+    let why = (move.stderr || '').trim();
+    try {
+      why = JSON.parse(move.stdout || '{}').message ?? why;
+    } catch {
+      /* keep stderr */
+    }
+    throw new Error(`could not move ${unitId} to this device${why ? `: ${why}` : ''}`);
   }
-  if (!move.error && move.status === 1) {
-    return (
-      `${unitId} is still on ${device ?? 'another device'}: it did not let the ticket go${why ? ` (${why})` : ''}. ` +
-      'Remove the ticket there, or link the two Macs (ks-flow link --offer on one, ks-flow link <code> on the other), then start it again.'
-    );
-  }
-  return `could not move ${unitId} to this device${why ? `: ${why}` : ''}`;
 }
 
 /**

@@ -5,12 +5,6 @@
 // The master's only write path. There is deliberately no archive, delete or
 // un-archive here: only the person archives, on the board. `add` never touches
 // an archived item and never moves a due time the person set.
-//
-// Every row has a time per field (lib/person-rows.ts, section 35): a run gives
-// a new time only to the fields it actually changes (old and new values
-// compared), and lays them onto the item as it is just before the write, so a
-// person's archive or pushed due time and a run's text or evidence each keep
-// their own time and merge by field.
 import { randomUUID } from 'node:crypto';
 import type { BriefingSettings } from '../boardsettings.js';
 import type {
@@ -22,13 +16,13 @@ import type {
   DueChange,
   DueRule,
   DeviceDoc,
+  ProjectDoc,
   SlackRef,
   WorkUnitDoc,
 } from '../db/types.js';
 import { clockStartFor, dueFor } from './escalation.js';
 import { deviceMap, isLiveCard } from '../liveunits.js';
 import { groupKeyOf, inThread, itemUid, keyOf } from './keys.js';
-import { StampClock, applyWrite, liveRows, patchOf, stampAll, stampChanged, view, visible, type PersonRow } from '../person-rows.js';
 
 export interface BriefingEnv {
   store: BriefingStore;
@@ -46,30 +40,6 @@ const KINDS: BriefingKind[] = ['ask', 'promise', 'fyi'];
 const RULES: DueRule[] = ['message', 'promise', 'dm', 'mention', 'fyi', 'manual'];
 const TRIGGERS: BriefingRunDoc['trigger'][] = ['schedule', 'button', 'log-in', 'log-off', 'manual'];
 const ARCHIVED_RECENT_DAYS = 14;
-
-/** The items the CLI sees: the visible ones (lib/person-rows.ts view: not deleted, created). */
-async function itemsOf(env: BriefingEnv, filter?: Parameters<BriefingStore['getBriefingItems']>[1]): Promise<BriefingItemDoc[]> {
-  return liveRows(await env.store.getBriefingItems(env.projectId, filter));
-}
-
-/** One item as the CLI sees it: null for none, and for a hidden one (deleted, or not created yet). */
-async function itemOf(env: BriefingEnv, uid: string): Promise<BriefingItemDoc | null> {
-  return view(await env.store.getBriefingItem(env.projectId, uid));
-}
-
-/** A tombstone: the row is hidden by a delete (section 37, L4: the CLI never creates such an item again). */
-function deletedRow(row: BriefingItemDoc | null): boolean {
-  const d = (row as { deletedAt?: unknown } | null)?.deletedAt;
-  return !!row && !visible(row) && d !== undefined && d !== null && d !== '';
-}
-
-/** One stamping clock per run of the CLI (one env): its stamps are `env.now()`, strictly later than the last one it gave (section 37, item 6). */
-const clocks = new WeakMap<BriefingEnv, StampClock>();
-function stampOf(env: BriefingEnv): string {
-  let c = clocks.get(env);
-  if (!c) clocks.set(env, (c = new StampClock()));
-  return c.next(env.now().getTime());
-}
 
 /** An ISO time, normalised to UTC `…Z` so stored times sort as text. */
 function iso(v: unknown, what: string): string {
@@ -118,12 +88,14 @@ export interface BoardSummary {
 }
 
 /** The cards the board shows (worktree still a git worktree on its owner
- * device — Done ones too — across every linked device) and any unit with a Claude
- * process running, in the shape the master reads. */
-export function boardSummary(devices: DeviceDoc[], units: WorkUnitDoc[]): BoardSummary {
+ * device — Done ones too — across every device) and any unit with a Claude
+ * process running, in the shape the master reads. `project` is the retired
+ * meta/project, for cards with no owner yet (before the device backfill). */
+export function boardSummary(devices: DeviceDoc[], units: WorkUnitDoc[], project: ProjectDoc | null = null): BoardSummary {
   const byId = deviceMap(devices);
+  const legacy = project ? new Set(project.worktreePaths ?? []) : null;
   const shown = units
-    .filter((u) => isLiveCard(u, byId) || (u.liveSessions?.length ?? 0) > 0)
+    .filter((u) => isLiveCard(u, byId, legacy) || (u.liveSessions?.length ?? 0) > 0)
     .sort((a, b) => a.identifier.localeCompare(b.identifier));
   let inboxOpen = 0;
   const out = shown.map((u): BoardUnitSummary => {
@@ -174,11 +146,10 @@ const byDue = (a: BriefingItemDoc, b: BriefingItemDoc) => a.dueAt.localeCompare(
 
 export async function context(env: BriefingEnv, board: BoardSummary): Promise<BriefingContext> {
   const now = env.now();
-  const [all, runs] = await Promise.all([
+  const [items, runs] = await Promise.all([
     env.store.getBriefingItems(env.projectId),
     env.store.getBriefingRuns(env.projectId),
   ]);
-  const items = liveRows(all);
   const since = now.getTime() - ARCHIVED_RECENT_DAYS * 86_400_000;
   return {
     now: now.toISOString(),
@@ -186,8 +157,7 @@ export async function context(env: BriefingEnv, board: BoardSummary): Promise<Br
     lastRun: runs[0] ?? null,
     settings: { names: env.settings.names, halfTime: env.settings.halfTime, schedule: env.settings.schedule },
     open: items.filter((i) => i.status === 'open').sort(byDue),
-    // A deleted item's key too (section 37, L4): `add` skips it, it is never made again.
-    knownKeys: [...new Set([...items, ...all.filter(deletedRow)].map((i) => i.key).filter((k) => typeof k === 'string'))].sort(),
+    knownKeys: items.map((i) => i.key).sort(),
     archivedRecent: items
       .filter((i) => i.status === 'archived' && i.archivedAt && Date.parse(i.archivedAt) >= since)
       .sort((a, b) => (b.archivedAt ?? '').localeCompare(a.archivedAt ?? '')),
@@ -207,9 +177,9 @@ export type FindBy = { group: string } | { thread: string } | { key: string };
 /** Matching items, open and archived, oldest first. */
 export async function find(env: BriefingEnv, by: FindBy): Promise<BriefingItemDoc[]> {
   let items: BriefingItemDoc[];
-  if ('group' in by) items = await itemsOf(env, { groupKey: by.group });
+  if ('group' in by) items = await env.store.getBriefingItems(env.projectId, { groupKey: by.group });
   else {
-    const all = await itemsOf(env);
+    const all = await env.store.getBriefingItems(env.projectId);
     items =
       'key' in by
         ? all.filter((i) => i.key === by.key)
@@ -249,7 +219,7 @@ export interface BriefingItemInput {
 
 export type AddResult =
   | { uid: string; key: string; action: 'created' | 'updated' | 'unchanged'; dueAt: string; dueChanged?: true; dueKept?: true }
-  | { uid: string; key: string; skipped: 'archived' | 'deleted' };
+  | { uid: string; key: string; skipped: 'archived' };
 
 function parseSource(v: unknown, at: string): SlackRef {
   if (!isObj(v)) throw new InputError(`${at}.source: expected an object`);
@@ -291,7 +261,7 @@ function parseEvidence(v: unknown, at: string): BriefingItemDoc['evidence'] | un
 /** Check one input item and normalise its times. Throws InputError. */
 export function parseInput(v: unknown, at = 'item'): BriefingItemInput {
   if (!isObj(v)) throw new InputError(`${at}: expected an object`);
-  for (const derived of ['uid', 'groupKey', 'dueHistory', 'pushedCount', 'notified', 'status', 'archivedAt', 'resolution', 'archiveNote', 'createdAt', 'updatedAt', 'fieldAt'])
+  for (const derived of ['uid', 'groupKey', 'dueHistory', 'pushedCount', 'notified', 'status', 'archivedAt', 'resolution', 'archiveNote', 'createdAt', 'updatedAt'])
     if (v[derived] !== undefined) throw new InputError(`${at}.${derived}: derived by the CLI, leave it out`);
   if (!KINDS.includes(v.kind as BriefingKind)) throw new InputError(`${at}.kind: one of ${KINDS.join(', ')}`);
   if (!RULES.includes(v.dueRule as DueRule)) throw new InputError(`${at}.dueRule: one of ${RULES.join(', ')}`);
@@ -369,20 +339,17 @@ export async function add(env: BriefingEnv, inputs: BriefingItemInput[]): Promis
 }
 
 async function addOne(env: BriefingEnv, input: BriefingItemInput): Promise<AddResult> {
-  const now = stampOf(env);
+  const now = env.now().toISOString();
   const key = keyOf(input.source);
   const uid = itemUid(key);
   const halfTime = env.settings.halfTime.includes(input.source.from.id);
-  const raw = await env.store.getBriefingItem(env.projectId, uid);
-  const existing = view(raw);
+  const existing = await env.store.getBriefingItem(env.projectId, uid);
 
   if (!existing) {
-    // A deleted item is never made again (section 37, L4): its key is known (context's knownKeys).
-    if (deletedRow(raw)) return { uid, key, skipped: 'deleted' };
     const groupKey = groupKeyOf(input.source);
     let linkedTo = input.linkedTo;
     if (linkedTo === undefined) {
-      const group = await itemsOf(env, { groupKey });
+      const group = await env.store.getBriefingItems(env.projectId, { groupKey });
       const archived = group.filter((i) => i.status === 'archived');
       linkedTo =
         group.length && archived.length === group.length
@@ -407,6 +374,7 @@ async function addOne(env: BriefingEnv, input: BriefingItemInput): Promise<AddRe
       dueRule: input.dueRule,
       dueSetByYou: input.dueSetByYou ?? false,
       dueHistory: [first],
+      pushedCount: 0,
       fyiCap: input.fyiCap ?? input.kind === 'fyi',
       quick: input.quick ?? false,
       unit: input.unit ?? null,
@@ -422,15 +390,7 @@ async function addOne(env: BriefingEnv, input: BriefingItemInput): Promise<AddRe
       createdAt: now,
       updatedAt: now,
     };
-    // Created: every field at now (a set, lib/person-rows.ts stampAll). When the store holds the item hidden (a
-    // person's change that arrived before the create), the set is joined with it as every write is (applyWrite): a
-    // change later than the create is kept. A later run stamps only the fields it changes.
-    const created = stampAll(doc, now);
-    if (!raw) await env.store.upsertBriefingItem(env.projectId, created);
-    else {
-      const r = applyWrite('briefingItems', raw as unknown as PersonRow, { op: 'set', id: uid, doc: created }, env.now().getTime());
-      if ('row' in r && r.changed) await env.store.upsertBriefingItem(env.projectId, r.row as unknown as BriefingItemDoc);
-    }
+    await env.store.upsertBriefingItem(env.projectId, doc);
     return { uid, key, action: 'created', dueAt };
   }
 
@@ -468,39 +428,21 @@ async function addOne(env: BriefingEnv, input: BriefingItemInput): Promise<AddRe
   }
 
   const same = JSON.stringify(doc) === JSON.stringify(existing);
-  let dueAt = doc.dueAt;
   if (!same) {
-    // Only the fields this run changed, each at now, laid onto the item as it
-    // is right before the write (lib/person-rows.ts applyWrite): a person's
-    // archive or pushed due time made since the read above keeps its fields.
-    // Residual race: the store has no transaction (PocketBase REST), so a
-    // person's change landing between this read and the write is overwritten
-    // (a window of milliseconds).
-    const freshRaw = await env.store.getBriefingItem(env.projectId, uid);
-    const fresh = view(freshRaw);
-    if (fresh?.status === 'archived') return { uid, key, skipped: 'archived' };
-    if (deletedRow(freshRaw)) return { uid, key, skipped: 'deleted' };
-    const patch = patchOf(existing, doc, now);
-    if (fresh?.dueSetByYou && !existing.dueSetByYou) {
-      // The person set the due time since the read above: it is kept.
-      for (const k of ['dueAt', 'dueHistory', 'clockStart', 'dueRule']) {
-        delete patch[k];
-        delete (patch.fieldAt as Record<string, string>)[k];
-      }
-      if (dueChanged) dueKept = true;
-      dueChanged = false;
-    }
-    const r = applyWrite('briefingItems', (freshRaw ?? raw) as unknown as PersonRow | null, { op: 'patch', id: uid, doc: patch }, env.now().getTime());
-    if ('row' in r) {
-      if (r.changed) await env.store.upsertBriefingItem(env.projectId, r.row as unknown as BriefingItemDoc);
-      dueAt = String(r.row.dueAt ?? dueAt);
-    }
+    // Re-read right before the write: the person may have archived the item
+    // on the board since the read above. Residual race: the store has no
+    // transaction (PocketBase REST), so an archive landing between this read
+    // and the write below is still overwritten — a window of milliseconds.
+    if ((await env.store.getBriefingItem(env.projectId, uid))?.status === 'archived')
+      return { uid, key, skipped: 'archived' };
+    doc.updatedAt = now;
+    await env.store.upsertBriefingItem(env.projectId, doc);
   }
   return {
     uid,
     key,
     action: same ? 'unchanged' : 'updated',
-    dueAt,
+    dueAt: doc.dueAt,
     ...(dueChanged ? { dueChanged: true as const } : {}),
     ...(dueKept ? { dueKept: true as const } : {}),
   };
@@ -514,21 +456,18 @@ export async function evidence(
   text: string,
   url?: string,
 ): Promise<{ uid: string; evidence: BriefingItemDoc['evidence'] } | { uid: string; skipped: 'archived' }> {
-  const doc = await itemOf(env, uid);
+  const doc = await env.store.getBriefingItem(env.projectId, uid);
   if (!doc) throw new NotFoundError(`no briefing item ${uid}`);
   if (doc.status === 'archived') return { uid, skipped: 'archived' };
-  const now = stampOf(env);
-  // Re-read right before the write (see addOne): skip an item archived since, refuse one deleted since,
-  // and change only the evidence (its time alone moves).
-  const freshRaw = await env.store.getBriefingItem(env.projectId, uid);
-  const fresh = view(freshRaw);
-  if (!fresh) throw new NotFoundError(`no briefing item ${uid}`);
-  if (fresh.status === 'archived') return { uid, skipped: 'archived' };
-  const next = [...(fresh.evidence ?? []), { at: now, text, ...(url ? { url } : {}) }];
-  const r = applyWrite('briefingItems', freshRaw as unknown as PersonRow, { op: 'patch', id: uid, doc: { evidence: next, fieldAt: { evidence: now }, updatedAt: now } }, env.now().getTime());
-  if (!('row' in r)) return { uid, evidence: fresh.evidence };
-  if (r.changed) await env.store.upsertBriefingItem(env.projectId, r.row as unknown as BriefingItemDoc);
-  return { uid, evidence: r.row.evidence as BriefingItemDoc['evidence'] };
+  const now = env.now().toISOString();
+  doc.evidence = [...doc.evidence, { at: now, text, ...(url ? { url } : {}) }];
+  doc.updatedAt = now;
+  // Re-read right before the write (see addOne): skip an item archived since.
+  // Residual race: no transaction in the store, so an archive in the gap
+  // between this read and the write is still overwritten.
+  if ((await env.store.getBriefingItem(env.projectId, uid))?.status === 'archived') return { uid, skipped: 'archived' };
+  await env.store.upsertBriefingItem(env.projectId, doc);
+  return { uid, evidence: doc.evidence };
 }
 
 // ── runs ────────────────────────────────────────────────────────────────────
@@ -542,12 +481,11 @@ export async function runStart(
     throw new InputError(`--trigger: one of ${TRIGGERS.join(', ')}`);
   if (slot !== null && !/^([01]\d|2[0-3]):[0-5]\d$/.test(slot)) throw new InputError('--slot: HH:MM');
   const previousCursor = lastCursor(await env.store.getBriefingRuns(env.projectId));
-  const at = stampOf(env);
   const run: BriefingRunDoc = {
     uid: randomUUID(),
     trigger: trigger as BriefingRunDoc['trigger'],
     slot,
-    startedAt: at,
+    startedAt: env.now().toISOString(),
     endedAt: null,
     status: 'running',
     slackCursor: null,
@@ -555,11 +493,9 @@ export async function runStart(
     updated: 0,
     summary: null,
     error: null,
-    updatedAt: at,
   };
-  const stamped = stampAll(run, run.startedAt);
-  await env.store.upsertBriefingRun(env.projectId, stamped);
-  return { ...stamped, previousCursor };
+  await env.store.upsertBriefingRun(env.projectId, run);
+  return { ...run, previousCursor };
 }
 
 export async function runFinish(
@@ -573,22 +509,18 @@ export async function runFinish(
   if (r.cursor === undefined && r.failed === undefined) throw new InputError('--cursor is required (unless --failed)');
   for (const [k, n] of [['added', r.added], ['updated', r.updated]] as const)
     if (!Number.isInteger(n) || n < 0) throw new InputError(`--${k}: a whole number ≥ 0`);
-  const at = stampOf(env);
   const done: BriefingRunDoc = {
     ...run,
-    endedAt: at,
+    endedAt: env.now().toISOString(),
     status: r.failed === undefined ? 'ok' : 'failed',
     slackCursor: r.cursor === undefined ? null : iso(r.cursor, '--cursor'),
     added: r.added,
     updated: r.updated,
     summary: r.summary ?? null,
     error: r.failed ?? null,
-    updatedAt: at,
   };
-  // Only what the finish changed gets its time (lib/person-rows.ts stampChanged).
-  const stamped = stampChanged(run, done, at);
-  await env.store.upsertBriefingRun(env.projectId, stamped);
-  return stamped;
+  await env.store.upsertBriefingRun(env.projectId, done);
+  return done;
 }
 
 // ── daily log ───────────────────────────────────────────────────────────────
@@ -626,10 +558,9 @@ export async function dailySet(
   checkDate(date);
   if (part !== 'log-in' && part !== 'log-off') throw new InputError('--part: log-in or log-off');
   if (!isObj(report)) throw new InputError('the report must be a JSON object');
-  const now = stampOf(env);
+  const now = env.now().toISOString();
   const at = report.at === undefined ? now : iso(report.at, 'at');
-  const prev = await env.store.getDailyLog(env.projectId, date);
-  const doc: DailyLogDoc = prev ? { ...prev } : {
+  const doc: DailyLogDoc = (await env.store.getDailyLog(env.projectId, date)) ?? {
     uid: date,
     date,
     logInAt: null,
@@ -648,17 +579,10 @@ export async function dailySet(
   }
   if (report.sessions !== undefined) doc.sessions = parseSessions(report.sessions);
   doc.updatedAt = now;
-  // A new day: every field at now; a day already there: only what this part changed (a log-in and a log-off merge by field).
-  const stamped = prev ? stampChanged(prev, doc, now) : stampAll(doc, now);
-  await env.store.upsertDailyLog(env.projectId, stamped);
-  return stamped;
+  await env.store.upsertDailyLog(env.projectId, doc);
+  return doc;
 }
 
 export async function dailyGet(env: BriefingEnv, date?: string): Promise<DailyLogDoc | null> {
   return env.store.getDailyLog(env.projectId, checkDate(date ?? localDate(env.now())));
-}
-
-/** The commands that write the Briefing's rows (`context`, `find` and `daily get` only read). */
-export function writesBriefing(cmd: string, rest: string[]): boolean {
-  return cmd === 'add' || cmd === 'evidence' || cmd === 'run' || (cmd === 'daily' && rest[0] === 'set');
 }

@@ -112,7 +112,7 @@ export function Board({ config }: { config: BoardConfig }) {
   // Hide the stale backlog: an open card shows only if its worktree is a CURRENT
   // git worktree on its owner device (PocketBase keeps old records forever, so
   // worktreeDir alone isn't enough). A forgotten device's cards are removed cards.
-  const isLive = useMemo(() => liveCardTest(devices, !!settings, self), [devices, settings, self]);
+  const isLive = useMemo(() => liveCardTest(devices, !!settings), [devices, settings]);
   const visibleUnits = useMemo(
     () => workUnits.filter((u) => isLive(u) && !isDone(u)),
     [workUnits, isLive],

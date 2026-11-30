@@ -38,15 +38,13 @@ export function safeId(identifier: string): string {
 }
 
 /**
- * Every unit's entry for `projectId` that belongs to `self` (this device by
- * default: a store holds a device's own rows only, and the index is a cache, so
- * a unit another device backed up costs at most one repeat upload here). Throws
- * when the store cannot be reached: an empty index would make the next sweep
- * re-upload every unit, so callers decide what an unreachable store means for them.
+ * Every unit's entry for `projectId`. Throws when the store cannot be reached:
+ * an empty index would make the next sweep re-upload every unit, so callers
+ * decide what an unreachable store means for them.
  */
-export async function loadArchiveIndex(store: BackupStore, projectId: string, self: string = deviceId(dataDir())): Promise<ArchiveIndex> {
+export async function loadArchiveIndex(store: BackupStore, projectId: string): Promise<ArchiveIndex> {
   const units: Record<string, UnitArchive> = {};
-  for (const { uid: _uid, ...unit } of await store.getBackupUnits(projectId, self)) units[unit.identifier] = unit;
+  for (const { uid: _uid, ...unit } of await store.getBackupUnits(projectId)) units[unit.identifier] = unit;
   await importLegacyIndex(store, projectId, units);
   return { units };
 }
@@ -71,9 +69,8 @@ export async function saveUnit(
 
 /**
  * The device a rebuilt (--reindex) entry belongs to: the one it already named
- * in the store (this device's own entries); else the device with the unit's live
- * worktree (this one, or a linked device whose `device` topic, as the mirror
- * files keep it, lists it in `worktreePaths`); else none.
+ * in the store; else the device with the unit's live worktree (this one, or
+ * another whose devices/{id}.worktreePaths lists it); else none.
  */
 export function reindexOwner(input: {
   existing: string | undefined;

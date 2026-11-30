@@ -85,7 +85,7 @@ function runStreaming(
 
 export async function POST(req: Request): Promise<Response> {
   // Read-only while this device is behind the store's data format (lib/readonly.ts).
-  const readOnly = await readOnlyResponse();
+  const readOnly = readOnlyResponse();
   if (readOnly) return readOnly;
   let body: { path?: string; identifier?: string; title?: string };
   try {

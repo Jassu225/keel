@@ -7,27 +7,25 @@
 // POST { removeCommand?, gcsArchive?, reminders?, notes?, briefing? } → persist
 // (merges with existing; blocks this route doesn't know are kept as they are).
 //
-// Several devices: the shared blocks (briefing, notes, reminders, gcsArchive,
-// transcriptBackup) are in this same file, stamped with `sharedUpdatedAt`;
-// this device's daemon shares them over the links, and the newer save wins on
-// every linked device (docs/ks-flow-links-spec.md, "Shared settings"). A save
-// writes the file only, on both stores: nothing goes to meta/settings any more.
-// removeCommand is this device's own.
-//
-// The store chosen for every linked Mac (docs/ks-flow-links-spec.md section 23):
-// POST { store: { kind: 'pocketbase' | 'firestore', project? } } writes
-// `store: { kind, project?, at }` with a new `at`; the daemon shares it. No Mac
-// moves by itself: each moves when a person runs `ks-flow store-switch --go` on
-// it (src/lib/store-switch.ts). Only the project id is asked for Firestore: each
-// Mac's key stays in its own .env.
+// Several devices (src/lib/sharedsettings.ts): the shared blocks (briefing,
+// notes, reminders, gcsArchive, transcriptBackup) live in the store's
+// meta/settings; removeCommand stays local. board-settings.json is the local
+// mirror every synchronous reader keeps using, so a save writes BOTH: the file
+// (now) and meta/settings (queued in the outbox when offline), each stamped
+// with the same `sharedUpdatedAt`. The daemon mirrors other devices' saves
+// into the file and never lets an older store copy overwrite a newer local
+// save. A read takes the store's blocks when its copy is at least as new as
+// the file's. Before the device backfill (no meta/settings) and on PocketBase
+// (one device; its daemon pushes the file into its store) only the file is
+// written, as always.
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { NextResponse } from 'next/server';
 import { loadDataEnv } from '@/lib/envfile';
-import { SHARED_SETTINGS_BLOCKS } from '@/lib/serverdb';
+import { getSettingsDoc, mergeSettingsDoc, serverConfig, SHARED_SETTINGS_BLOCKS } from '@/lib/serverdb';
+import type { SettingsDoc } from '@/lib/types';
 import { readOnlyResponse } from '@/lib/readonly';
-import { PROJECT_ID, parseStoreChoice } from '@/lib/peerMerge';
 
 export const dynamic = 'force-dynamic';
 
@@ -122,6 +120,30 @@ const DEFAULT_REMINDERS: Reminders = {
 const DEFAULT_NOTES: Notes = { enabled: false, slack: false, linear: false };
 
 type Raw = Record<string, unknown>;
+const isObj = (v: unknown): v is Raw => typeof v === 'object' && v !== null && !Array.isArray(v);
+const stampOf = (v: unknown): string => (typeof v === 'string' ? v : '');
+
+/** The file with the store's shared blocks laid over it when the store's copy is at least as new. */
+function withStore(raw: Raw, doc: SettingsDoc | null | undefined): Raw {
+  if (!doc || stampOf(doc.sharedUpdatedAt) < stampOf(raw.sharedUpdatedAt)) return raw;
+  const out: Raw = { ...raw };
+  for (const k of SHARED_SETTINGS_BLOCKS) {
+    const v = (doc as unknown as Raw)[k];
+    if (isObj(v)) out[k] = v;
+    else delete out[k];
+  }
+  if (doc.sharedUpdatedAt) out.sharedUpdatedAt = doc.sharedUpdatedAt;
+  if (doc.masterDeviceId) out.masterDeviceId = doc.masterDeviceId;
+  return out;
+}
+
+/** The settings as stored: the file, with the store's newer shared blocks (Firestore). */
+async function readEffective(): Promise<{ raw: Raw; doc: SettingsDoc | null | undefined }> {
+  const raw = readRaw();
+  if (serverConfig().dbProvider !== 'firestore') return { raw, doc: undefined };
+  const doc = await getSettingsDoc();
+  return { raw: withStore(raw, doc), doc };
+}
 
 function read(raw: Raw = readRaw()): Settings {
   try {
@@ -179,33 +201,8 @@ export async function GET(): Promise<NextResponse> {
   // by permalink; Linear uses its key). Only booleans leave the server.
   const slackTokenPresent = !!(process.env.SLACK_TOKEN ?? '').trim();
   const linearKeyPresent = !!(process.env.LINEAR_API_KEY ?? '').trim();
-  const raw = readRaw();
-  return NextResponse.json({ ...read(raw), store: parseStoreChoice(raw.store), gcsBucketEnv, slackTokenPresent, linearKeyPresent });
-}
-
-/** board-settings.json whole: a temp file and a rename, so the daemon and the shell readers never see half a file. */
-function writeSettingsFile(content: Raw): void {
-  const dir = dataDir();
-  if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-  const tmp = join(dir, `.board-settings.json.${process.pid}.tmp`);
-  writeFileSync(tmp, JSON.stringify(content, null, 2));
-  renameSync(tmp, settingsPath());
-}
-
-/** Write the store choice with a new `at` (the rest of the file as it is; the shared blocks keep their `sharedUpdatedAt`). */
-async function saveStore(v: { kind?: unknown; project?: unknown } | null): Promise<NextResponse> {
-  const readOnly = await readOnlyResponse();
-  if (readOnly) return readOnly;
-  if (!v || (v.kind !== 'pocketbase' && v.kind !== 'firestore')) {
-    return NextResponse.json({ error: 'store.kind is pocketbase or firestore' }, { status: 400 });
-  }
-  const project = typeof v.project === 'string' ? v.project.trim() : '';
-  if (v.kind === 'firestore' && !PROJECT_ID.test(project)) {
-    return NextResponse.json({ error: 'a Firestore project id is 6 to 30 lower-case letters, digits and hyphens, and starts with a letter' }, { status: 400 });
-  }
-  const store = v.kind === 'firestore' ? { kind: 'firestore', project, at: new Date().toISOString() } : { kind: 'pocketbase', at: new Date().toISOString() };
-  writeSettingsFile({ ...readRaw(), store });
-  return NextResponse.json({ ok: true, store });
+  const { raw } = await readEffective();
+  return NextResponse.json({ ...read(raw), gcsBucketEnv, slackTokenPresent, linearKeyPresent });
 }
 
 export async function POST(req: Request): Promise<NextResponse> {
@@ -215,22 +212,20 @@ export async function POST(req: Request): Promise<NextResponse> {
     reminders?: Partial<Reminders>;
     notes?: Partial<Notes>;
     briefing?: Partial<Briefing>;
-    store?: { kind?: unknown; project?: unknown };
   };
   try {
     body = await req.json();
   } catch {
     return NextResponse.json({ error: 'invalid request body' }, { status: 400 });
   }
-  if (body.store !== undefined) return saveStore(body.store);
-  // The shared blocks reach the other devices: refused while this device is
-  // behind on the data format (lib/readonly.ts). removeCommand is this device's own.
+  // The shared blocks go to the store: refused while this device is behind the
+  // store's data format (lib/readonly.ts). removeCommand is this device's own.
   if (SHARED_SETTINGS_BLOCKS.some((k) => (body as Record<string, unknown>)[k] !== undefined)) {
-    const readOnly = await readOnlyResponse();
+    const readOnly = readOnlyResponse();
     if (readOnly) return readOnly;
   }
 
-  const raw = readRaw();
+  const { raw, doc } = await readEffective();
   const current = read(raw);
   const next: Settings = { ...current };
   if (typeof body.removeCommand === 'string') {
@@ -273,8 +268,30 @@ export async function POST(req: Request): Promise<NextResponse> {
     next.briefing = parseBriefing(body.briefing as Record<string, unknown>, current.briefing);
   }
 
+  const dir = dataDir();
+  if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
   const sharedUpdatedAt = new Date().toISOString();
-  writeSettingsFile({ ...raw, ...next, sharedUpdatedAt });
+  const content: Raw = { ...raw, ...next, sharedUpdatedAt };
+  // Temp file + rename: the daemon's mirror and the shell readers never see half a file.
+  const tmp = join(dir, `.board-settings.json.${process.pid}.tmp`);
+  writeFileSync(tmp, JSON.stringify(content, null, 2));
+  renameSync(tmp, settingsPath());
 
-  return NextResponse.json({ ok: true, ...next });
+  // Device mode on Firestore: meta/settings exists (or, offline, the daemon's
+  // mirror left its masterDeviceId in the file). Before the backfill the store
+  // is not touched: a partial meta/settings would switch every daemon over.
+  let storeWarning: string | undefined;
+  const deviceMode = doc != null || (doc === undefined && typeof raw.masterDeviceId === 'string' && raw.masterDeviceId !== '');
+  if (serverConfig().dbProvider === 'firestore' && deviceMode) {
+    const patch: Raw = { sharedUpdatedAt };
+    for (const k of SHARED_SETTINGS_BLOCKS) if (isObj(content[k])) patch[k] = content[k];
+    try {
+      await mergeSettingsDoc(patch as Partial<SettingsDoc>);
+    } catch (e) {
+      // The file has the save; the daemon pushes it to the store on its next pass.
+      storeWarning = `saved on this device; the shared copy is updated by the daemon shortly (${(e as Error)?.message ?? e})`;
+      console.error('[ks-flow] settings: meta/settings write failed:', (e as Error)?.message ?? e);
+    }
+  }
+  return NextResponse.json({ ok: true, ...next, ...(storeWarning ? { warning: storeWarning } : {}) });
 }

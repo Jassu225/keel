@@ -2,22 +2,16 @@
 //
 // GET                                              → all note rows for the project
 // POST   { section, text, dueAt?|relative? }       → create a note (+ optional reminder)
-// PATCH  { uid, text?, dueAt?|relative?, clearDue?, cleared?, done? } → edit a note (only the changed
-//        fields are sent, as a patch: two Macs editing different fields of one note both land)
+// PATCH  { uid, text?, dueAt?|relative?, clearDue?, cleared?, done? } → edit a note
 // DELETE { uid }                                   → remove a note
 //
 // A note's reminder (dueAt) is fired by the daemon's reminder ticker — at due,
 // then re-nagged once a day until `cleared` (same path as kind:'custom').
-// Notes live on the master device (lib/serverdb.ts): on another device GET
-// reads its last copy from the link and a write is a call to it; while it is
-// away the answer carries `queued: true` and the note shows here at once.
 import { randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
-import { writeFailure } from '@/lib/peerCalls';
-import { deleteReminder, dropAnswer, getProjectId, hiddenAnswer, listReminders, patchReminder, personTarget, upsertReminder } from '@/lib/serverdb';
-import { stamp } from '@/lib/personRows';
+import { deleteReminder, getProjectId, listReminders, upsertReminder } from '@/lib/serverdb';
 import type { ReminderDoc } from '@/lib/types';
-import { readOnlyResponse, takeoverBlock } from '@/lib/readonly';
+import { readOnlyResponse } from '@/lib/readonly';
 
 export const dynamic = 'force-dynamic';
 
@@ -56,9 +50,7 @@ export async function GET(req: Request): Promise<NextResponse> {
       if (archive) return r.done === true && !r.cleared;
       return !r.cleared && !r.done;
     });
-    // This device is the master and still takes the notes over from the old one: the page shows one line.
-    const takingOver = takeoverBlock(personTarget().self);
-    return NextResponse.json({ notes, ...(takingOver ? { takingOver } : {}) });
+    return NextResponse.json({ notes });
   } catch (e) {
     return NextResponse.json({ error: (e as Error)?.message ?? 'read failed' }, { status: 500 });
   }
@@ -66,7 +58,7 @@ export async function GET(req: Request): Promise<NextResponse> {
 
 export async function POST(req: Request): Promise<NextResponse> {
   // Read-only while this device is behind the store's data format (lib/readonly.ts).
-  const readOnly = await readOnlyResponse();
+  const readOnly = readOnlyResponse();
   if (readOnly) return readOnly;
   let body: {
     section?: string;
@@ -110,7 +102,6 @@ export async function POST(req: Request): Promise<NextResponse> {
     }
     sourceDate = new Date(t).toISOString();
   }
-  const at = stamp();
   const doc: ReminderDoc = {
     uid: randomUUID(),
     projectId: getProjectId(),
@@ -123,27 +114,19 @@ export async function POST(req: Request): Promise<NextResponse> {
     dueAt: due ?? undefined,
     lastFiredAt: null,
     cleared: false,
-    createdAt: at,
-    updatedAt: at, // a person's change: a merged take-over keeps the newer copy by it
+    createdAt: new Date().toISOString(),
   };
-  let queued = false;
   try {
-    const r = await upsertReminder(doc);
-    if (r.dropped) {
-      const a = dropAnswer(r.dropped, 'note');
-      return NextResponse.json(a.body, { status: a.status });
-    }
-    queued = r.queued;
+    await upsertReminder(doc);
   } catch (e) {
-    const f = writeFailure(e, 'write failed');
-    return NextResponse.json({ error: f.error }, { status: f.status });
+    return NextResponse.json({ error: (e as Error)?.message ?? 'write failed' }, { status: 500 });
   }
-  return NextResponse.json({ ok: true, note: doc, ...(queued ? { queued } : {}) });
+  return NextResponse.json({ ok: true, note: doc });
 }
 
 export async function PATCH(req: Request): Promise<NextResponse> {
   // Read-only while this device is behind the store's data format (lib/readonly.ts).
-  const readOnly = await readOnlyResponse();
+  const readOnly = readOnlyResponse();
   if (readOnly) return readOnly;
   let body: {
     uid?: string;
@@ -170,53 +153,34 @@ export async function PATCH(req: Request): Promise<NextResponse> {
   }
   if (!existing) return NextResponse.json({ error: 'note not found' }, { status: 404 });
 
-  // Only the fields this edit changes (a value equal to the copy's is not sent): the master applies each
-  // onto its row when its time is at least the stored field's. Nothing changed: nothing is sent.
-  const fields: Record<string, unknown> = {};
-  if (typeof body.text === 'string' && body.text.trim() && body.text.trim() !== existing.text) fields.text = body.text.trim();
-  if (typeof body.cleared === 'boolean' && body.cleared !== (existing.cleared ?? false)) fields.cleared = body.cleared;
-  if (typeof body.done === 'boolean' && body.done !== (existing.done ?? false)) fields.done = body.done;
+  const next: ReminderDoc = { ...existing };
+  if (typeof body.text === 'string' && body.text.trim()) next.text = body.text.trim();
+  if (typeof body.cleared === 'boolean') next.cleared = body.cleared;
+  if (typeof body.done === 'boolean') next.done = body.done;
   if (body.clearDue) {
-    if (existing.dueAt !== undefined) {
-      fields.dueAt = null; // removes the field on the master
-      fields.lastFiredAt = null; // part of the due change (the master's copy may have one this copy lacks)
-    }
+    next.dueAt = undefined;
+    next.lastFiredAt = null;
   } else {
     const due = resolveDueAt(body);
     if (due === null) {
       return NextResponse.json({ error: 'invalid dueAt / relative' }, { status: 400 });
     }
     if (due !== undefined && due !== existing.dueAt) {
-      fields.dueAt = due;
-      fields.lastFiredAt = null; // re-arm: a changed due time should fire again
+      next.dueAt = due;
+      next.lastFiredAt = null; // re-arm: a changed due time should fire again
     }
   }
-  let queued = false;
   try {
-    const r = await patchReminder(uid, fields);
-    if (r.dropped) {
-      const a = dropAnswer(r.dropped, 'note');
-      return NextResponse.json(a.body, { status: a.status });
-    }
-    // Stored, but the note is not visible after it (deleted on the master meanwhile): not found for the person.
-    if (r.hidden) {
-      const a = hiddenAnswer('note');
-      return NextResponse.json(a.body, { status: a.status });
-    }
-    queued = r.queued;
+    await upsertReminder(next);
   } catch (e) {
-    const f = writeFailure(e, 'write failed');
-    return NextResponse.json({ error: f.error }, { status: f.status });
+    return NextResponse.json({ error: (e as Error)?.message ?? 'write failed' }, { status: 500 });
   }
-  // The note as this edit leaves it (the fields laid over the copy that was read).
-  const next: ReminderDoc = { ...existing, ...(fields as Partial<ReminderDoc>), ...(Object.keys(fields).length ? { updatedAt: new Date().toISOString() } : {}) };
-  if (body.clearDue) delete next.dueAt;
-  return NextResponse.json({ ok: true, note: next, ...(queued ? { queued } : {}) });
+  return NextResponse.json({ ok: true, note: next });
 }
 
 export async function DELETE(req: Request): Promise<NextResponse> {
   // Read-only while this device is behind the store's data format (lib/readonly.ts).
-  const readOnly = await readOnlyResponse();
+  const readOnly = readOnlyResponse();
   if (readOnly) return readOnly;
   let body: { uid?: string };
   try {
@@ -226,17 +190,10 @@ export async function DELETE(req: Request): Promise<NextResponse> {
   }
   const uid = (body.uid ?? '').trim();
   if (!uid) return NextResponse.json({ error: 'uid is required' }, { status: 400 });
-  let queued = false;
   try {
-    const r = await deleteReminder(uid);
-    if (r.dropped) {
-      const a = dropAnswer(r.dropped, 'note');
-      return NextResponse.json(a.body, { status: a.status });
-    }
-    queued = r.queued;
+    await deleteReminder(uid);
   } catch (e) {
-    const f = writeFailure(e, 'delete failed');
-    return NextResponse.json({ error: f.error }, { status: f.status });
+    return NextResponse.json({ error: (e as Error)?.message ?? 'delete failed' }, { status: 500 });
   }
-  return NextResponse.json({ ok: true, ...(queued ? { queued } : {}) });
+  return NextResponse.json({ ok: true });
 }

@@ -8,7 +8,6 @@ import { join } from 'node:path';
 import type { BoardConfig } from './types';
 import { loadDataEnv } from '@/lib/envfile';
 import { deviceId } from '@/lib/device';
-import { pocketbaseUrl } from '@/lib/pbEndpoint';
 
 /** The data dir this board reads. The launcher (bin/ks-flow open) pins
  * CLAUDE_PLUGIN_DATA to the derived dir; KS_FLOW_DATA overrides. See
@@ -21,10 +20,8 @@ export function boardDataDir(): string {
   );
 }
 
-// Pull $CLAUDE_PLUGIN_DATA/.env into process.env (the real environment wins,
-// except for the names that pick the store: there a line in .env wins), so the
-// board reads the same file, and the same store, as the daemon. Mirrors
-// src/lib/envfile.ts.
+// Pull $CLAUDE_PLUGIN_DATA/.env into process.env (real env wins), so the
+// board reads the same file the daemon does. Mirrors src/lib/envfile.ts.
 export function loadBoardConfig(): BoardConfig {
   const dataDir = boardDataDir();
   loadDataEnv(join(dataDir, '.env'));
@@ -55,6 +52,9 @@ export function loadBoardConfig(): BoardConfig {
       : mode === 'cloud' && rawGcp
         ? 'firestore'
         : 'pocketbase';
+  const pbPort =
+    process.env.CLAUDE_PLUGIN_OPTION_pocketbase_port || process.env.POCKETBASE_PORT || '8090';
+  const pocketbaseUrl = process.env.POCKETBASE_URL || `http://127.0.0.1:${pbPort}`;
 
   return {
     projectId,
@@ -63,7 +63,7 @@ export function loadBoardConfig(): BoardConfig {
     dbProvider,
     firestoreMode: mode === 'cloud' ? 'cloud' : 'emulator',
     gcpProjectId,
-    pocketbaseUrl: pocketbaseUrl(),
+    pocketbaseUrl,
     deviceId: deviceId(dataDir),
   };
 }

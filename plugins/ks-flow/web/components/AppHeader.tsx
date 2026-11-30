@@ -59,11 +59,11 @@ function masterTitle(m: MasterStatus | null): string {
 }
 
 /**
- * The master status another device publishes in its record's `master` (the full
+ * The master status another device publishes in devices/{id}.master (the full
  * board MasterStatus plus heartbeatAt, pid, publishedAt), in the board's shape.
  * The heartbeat's age is computed here from heartbeatAt: the stored
  * heartbeatAgeMs is as old as the publish (written on change, at least every
- * ~30 s while the master lives). `briefing` falls back to the shared settings.
+ * ~30 s while the master lives). `briefing` falls back to meta/settings.
  */
 export function masterFromDevice(
   m: DeviceMasterStatus,
@@ -94,9 +94,9 @@ export function masterFromDevice(
 export function MasterChip() {
   const { master: served, board, now } = useShared();
   // The master runs on the device chosen in Settings → Devices. Elsewhere, its
-  // status is what that device's daemon publishes in its record's `master`:
-  // read live from the link here, with /api/briefing/master (polled every 15 s;
-  // it reads the same copy and adds `device`) as the fallback.
+  // status is what that device's daemon publishes in devices/{id}.master: read
+  // live from the store here, with /api/briefing/master (polled every 15 s; it
+  // reads the same doc and adds `device`) as the fallback.
   const masterId = board.settings?.masterDeviceId ?? served?.device?.deviceId ?? null;
   const remote = !!masterId && masterId !== board.self;
   const dev = remote ? (board.devices.find((d) => d.deviceId === masterId) ?? null) : null;
@@ -150,14 +150,13 @@ function StoreChip() {
 }
 
 /**
- * Versioning (README "Versioning"): a line per device behind the newest
- * release or data format among the devices (lib/versioning.ts), by name, on
- * every board; red when this board is read-only (behind on the data format).
- * Nothing while all are up to date.
+ * Versioning (README "Versioning"): a line per device behind the store's
+ * release, by name, on every board; red when this board is read-only (behind on
+ * the data format). Nothing while all are up to date.
  */
 function VersionBanner() {
   const { board, version } = useShared();
-  const notices = versionNotices({ devices: board.devices, self: board.self, local: version });
+  const notices = versionNotices({ devices: board.devices, settings: board.settings, self: board.self, local: version });
   if (notices.length === 0) return null;
   return (
     <div role="status" className="border-b border-slate-800 text-xs">

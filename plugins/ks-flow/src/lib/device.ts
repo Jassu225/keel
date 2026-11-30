@@ -48,13 +48,6 @@ export interface DeviceFile extends DeviceIdentity {
   label: string | null;
   name: string | null;
   deviceCount: number;
-  /**
-   * The store this device's daemon runs on (no key, no path), for display only
-   * (the board, the doctor): nothing decides by it. `held` when the daemon
-   * started on it and writes nothing there: `left` (this Mac left that store)
-   * or `recopy` (this Mac ran ks-flow 0.9 after its first-start copy).
-   */
-  store?: { kind: 'pocketbase' | 'firestore'; project: string | null; mode?: 'cloud' | 'emulator'; held?: 'left' | 'recopy' } | null;
 }
 
 /** Where the id came from: env override, the stored config, generated from the hardware, or the host name. */
@@ -237,16 +230,6 @@ export function readDeviceFile(dataDir: string): DeviceFile | null {
       label: typeof j.label === 'string' && j.label ? j.label : null,
       name: typeof j.name === 'string' && j.name ? j.name : null,
       deviceCount: typeof j.deviceCount === 'number' && j.deviceCount >= 0 ? j.deviceCount : 1,
-      ...(j.store && (j.store.kind === 'pocketbase' || j.store.kind === 'firestore')
-        ? {
-            store: {
-              kind: j.store.kind,
-              project: typeof j.store.project === 'string' ? j.store.project : null,
-              ...(j.store.mode === 'cloud' || j.store.mode === 'emulator' ? { mode: j.store.mode } : {}),
-              ...(j.store.held === 'left' || j.store.held === 'recopy' ? { held: j.store.held } : {}),
-            },
-          }
-        : {}),
     };
   } catch {
     return null;
@@ -261,7 +244,6 @@ export function writeDeviceFile(dataDir: string, f: DeviceIdentity & Partial<Dev
     label: f.label ?? null,
     name: f.name ?? null,
     deviceCount: f.deviceCount ?? 1,
-    ...(f.store ? { store: f.store } : {}),
   };
   mkdirSync(dataDir, { recursive: true });
   const path = join(dataDir, DEVICE_FILE);

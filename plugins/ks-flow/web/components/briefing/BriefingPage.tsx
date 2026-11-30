@@ -14,9 +14,6 @@ import {
 import { useShared } from '@/lib/boardData';
 import { isDone } from '@/lib/units';
 import { liveCardTest } from '@/lib/liveunits';
-import { takingOverSentence } from '@/lib/peerMerge';
-import { pushedCountOf } from '@/lib/personRows';
-import { TakeoverLine } from '../TakeoverLine';
 import type { BriefingItemDoc, BriefingRunDoc, BriefingStage, MasterStatus, SessionDoc, WorkUnitDoc } from '@/lib/types';
 import { AppHeader, masterLabel } from '../AppHeader';
 import { ChevronIcon, ExternalIcon } from '../icons';
@@ -89,8 +86,7 @@ const isToday = (iso: string | null | undefined, now: number): boolean => !!iso 
 function tagsFor(it: BriefingItemDoc, nextUp: boolean): string[] {
   const t: string[] = [];
   if (nextUp) t.push('next up');
-  const pushed = pushedCountOf(it);
-  if (pushed > 0) t.push(`pushed ${pushed}×`);
+  if (it.pushedCount > 0) t.push(`pushed ${it.pushedCount}×`);
   else if (it.dueSetByYou) t.push('due set by you');
   if (it.dueRule === 'message') t.push('deadline in message');
   if (Date.parse(it.clockStart) > Date.parse(it.receivedAt) + 60_000) t.push('weekend: clock from Mon 09:00');
@@ -414,9 +410,8 @@ const MASTER_DEVICE_OFFLINE_MS = 5 * 60_000;
 
 function MasterCard({ master, lastRun, now }: { master: MasterStatus | null; lastRun?: BriefingRunDoc; now: number }) {
   const { refreshMaster, board } = useShared();
-  // One master, on the device the shared settings name (masterDeviceId). On
-  // another device its buttons go to that device's daemon (a master.request
-  // call to its door, waiting in the queue while it is away); while that
+  // One master, on the device meta/settings.masterDeviceId names. On another
+  // device its buttons go to that device's daemon (masterRequests); while that
   // device is asleep or offline (no heartbeat for 5 min) "Brief me now" waits.
   const masterId = board.settings?.masterDeviceId ?? null;
   const remoteMaster = !!masterId && masterId !== board.self;
@@ -770,10 +765,7 @@ export function BriefingPage() {
   );
 
   // The board's live set (lib/liveunits.ts): the worktree is live on its owner device.
-  const isLive = useMemo(() => liveCardTest(board.devices, !!board.settings, board.self), [board.devices, board.settings, board.self]);
-  // This Mac became the master and still takes the Briefing over from the old one (master-takeover.json, on the settings key).
-  const tk = board.settings?.takeover;
-  const takingOver = tk && tk.state === 'taking' && tk.master === board.self ? takingOverSentence(tk.fromName || tk.from || 'the old master device') : null;
+  const isLive = useMemo(() => liveCardTest(board.devices, !!board.settings), [board.devices, board.settings]);
   const roll = useMemo(
     () => rollCall(board.workUnits, board.sessions, isLive, now),
     [board.workUnits, board.sessions, isLive, now],
@@ -815,7 +807,6 @@ export function BriefingPage() {
       <AppHeader />
       <div className="mx-auto flex max-w-[1392px] flex-wrap items-start gap-6 p-6">
         <main className="flex min-w-0 flex-[999_1_720px] flex-col gap-5">
-          {takingOver && <TakeoverLine text={takingOver} />}
           <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
             <div className="flex flex-col gap-0.5">
               <h1 className="m-0 text-[22px] font-bold text-slate-50">Briefing</h1>

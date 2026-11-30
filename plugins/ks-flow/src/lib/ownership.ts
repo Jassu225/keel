@@ -7,15 +7,12 @@
 // worktree for it). A card with no owner yet is written, stamped with this
 // device. Skipping a card is logged once per card.
 //
-// The owners are kept in memory: seeded from this device's own cards (rule 1
-// of docs/ks-flow-links-spec.md), and, for a card first seen later, looked up
-// once (the daemon's lookup: its own store row, else the linked devices'
-// `cards` topics; lib/card-owner.ts `ownerLookup`). A lookup that fails leaves
-// the card unwritten this time (it is retried on the next recompute): offline,
-// a write could otherwise land on top of another device's card once the
-// outbox syncs. `forget` drops what is known of a card, so the next decision
-// looks it up again: a card moved here (`card.release` on its old owner, then
-// a RefreshCard), or one that left another device's `cards` topic.
+// The owners are kept in memory: seeded from the cards the daemon reads at
+// start, kept current by the store's listener where there is one (another
+// device's card-move), and, for a card first seen later, read once. A read that
+// fails leaves the card unwritten this time (it is retried on the next
+// recompute): offline, a write could otherwise land on top of another
+// device's card once the outbox syncs.
 
 export type OwnerLookup = (unitId: string) => Promise<{ exists: boolean; deviceId: string | null }>;
 
@@ -80,17 +77,5 @@ export class CardOwners {
   /** This daemon wrote the card (stamped with itself). */
   wrote(unitId: string): void {
     this.owners.set(unitId, this.self);
-  }
-
-  /** Forget a card's owner: the next `decide` looks it up again. */
-  forget(unitId: string): void {
-    this.owners.delete(unitId);
-    this.skipped.delete(unitId);
-    this.readFailed.delete(unitId);
-  }
-
-  /** The cards known to belong to `deviceId`. */
-  ownedBy(deviceId: string): string[] {
-    return [...this.owners].filter(([, o]) => o === deviceId).map(([u]) => u);
   }
 }

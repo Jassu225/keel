@@ -24,16 +24,3 @@ export function isLiveCard(
   const d = devices.get(u.deviceId);
   return !!d && d.forgotten !== true && (d.worktreePaths ?? []).includes(u.worktreeDir);
 }
-
-/**
- * Every card this device can see: its own (from its store; a row with no owner
- * is this device's) and each linked device's `cards` topic (from the mirror
- * files, stamped with its device). A forgotten device's cards are left out.
- */
-export function cardsOfLinks(own: readonly WorkUnitDoc[], linked: ReadonlyArray<{ deviceId: string; id: string; doc: Record<string, unknown> }>, devices: readonly DeviceDoc[], self: string): WorkUnitDoc[] {
-  const forgotten = new Set(devices.filter((d) => d.forgotten === true).map((d) => d.deviceId));
-  return [
-    ...own.map((u) => ({ ...u, deviceId: u.deviceId ?? self })),
-    ...linked.filter((c) => c.deviceId !== self && !forgotten.has(c.deviceId)).map((c) => ({ ...(c.doc as unknown as WorkUnitDoc), unitId: c.id, deviceId: c.deviceId })),
-  ];
-}

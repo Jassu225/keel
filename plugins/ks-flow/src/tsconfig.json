@@ -14,5 +14,5 @@
     "resolveJsonModule": true
   },
   "include": ["*.ts", "lib/**/*.ts", "lib/**/*.mjs"],
-  "exclude": ["node_modules", "dist", "**/*.test.ts", "**/*.fixture.ts"]
+  "exclude": ["node_modules", "dist", "**/*.test.ts"]
 }

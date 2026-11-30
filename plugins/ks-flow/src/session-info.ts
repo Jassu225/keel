@@ -8,10 +8,9 @@
 //     deviceId/device: the card's owner device (id, name); local: it is this one
 //   ks-flow session            every unit with a live session, one per line
 //
-// A card on another device (found in that device's mirrored `cards`, since this
-// device's store holds its own cards only): its pid and tmux pane are that
-// device's, so the plain output says "on <name>" and the exit is 1, as for no
-// live session here (--json still prints the record, local: false).
+// A card on another device: its pid and tmux pane are that device's, so the
+// plain output says "on <name>" and the exit is 1, as for no live session
+// here (--json still prints the record, local: false).
 //
 // Exit: 0 found on this device; 1 unknown unit, no live session for it, or it
 // is on another device; 2 usage, or the store or daemon can't answer. The record trails reality by up to one daemon
@@ -20,10 +19,8 @@ import { dirname } from 'node:path';
 import { dataDir, loadConfig, readProjectConf } from './lib/config.js';
 import { createProvider } from './lib/db/index.js';
 import type { DeviceDoc, WorkUnitDoc } from './lib/db/types.js';
-import { deviceIdentity } from './lib/device.js';
-import { deviceName, linkedCardsFromFiles } from './lib/card-owner.js';
-import { knownDevices } from './lib/device-list.js';
-import { cardsOfLinks } from './lib/liveunits.js';
+import { deviceId } from './lib/device.js';
+import { deviceName } from './lib/card-owner.js';
 
 function fail(code: number, msg: string): never {
   console.error(`ks-flow session: ${msg}`);
@@ -32,8 +29,7 @@ function fail(code: number, msg: string): never {
 
 // <dataDir>/.env first: a KS_DEVICE_ID pinned there must name this device.
 loadConfig();
-const IDENTITY = deviceIdentity(dataDir());
-const SELF = IDENTITY.deviceId;
+const SELF = deviceId(dataDir());
 let devices = new Map<string, DeviceDoc>();
 
 function summary(u: WorkUnitDoc) {
@@ -61,13 +57,12 @@ async function main(): Promise<void> {
   let units: WorkUnitDoc[];
   try {
     const provider = createProvider(loadConfig());
-    // This device's own cards from its store; the other devices' from their mirror files.
     const [list, devs] = await Promise.all([
-      provider.source().getWorkUnits(conf.projectId, SELF),
-      knownDevices({ dataDir: dataDir(), self: IDENTITY, readOwn: () => provider.devices().getDevice(SELF) }),
+      provider.source().getWorkUnits(conf.projectId),
+      provider.devices().getDevices().catch(() => [] as DeviceDoc[]),
     ]);
+    units = list;
     devices = new Map(devs.map((d) => [d.deviceId, d]));
-    units = cardsOfLinks(list, linkedCardsFromFiles(dataDir()), devs, SELF);
   } catch (e) {
     fail(2, `can't read the store (${(e as Error).message}) — is the daemon running? \`ks-flow start\``);
   }

@@ -1,18 +1,16 @@
-// /api/devices — Settings → Devices (lib/devicesdb.ts).
+// /api/devices — Settings → Devices (store-only; lib/devicesdb.ts).
 //
-// GET  → { devices, settings, self, links, door }: this device's record and the
-//        linked devices' (from the link), board-settings.json's view, each
-//        link's state, and this device's door. No token is in it.
+// GET  → { devices, settings, self } (the board reads them live; this is for scripts and checks)
 // POST { changes: [
 //        { action: 'rename', deviceId, name: string | null },   // null/'' = back to its default name
 //        { action: 'label', deviceId, label: string | null },   // 1–3 chars A–Z/0–9, a letter first (uppercased);
 //                                                               // unique among non-forgotten devices (409);
 //                                                               // null/'' = its daemon assigns one
-//        { action: 'forget', deviceId, forgotten: true },       // unlink, keeping its last copy (not the master)
-//        { action: 'master', deviceId } ] }                     // board-settings.json masterDeviceId + masterAt
-//   This device's name and label go to its own record; another device's are a
-//   call to that device (409 while it is away). Every change is checked first,
-//   then they are written in that order: own record, calls, master, forgets.
+//        { action: 'forget', deviceId, forgotten: boolean },    // only a stale, non-master device
+//        { action: 'master', deviceId } ] }                     // meta/settings.masterDeviceId
+//   Every change is checked first; then all are written (merges), or none. A
+//   device taken back onto a label another device holds gives it up (null).
+//   409 before the device backfill (no meta/settings).
 import { NextResponse } from 'next/server';
 import { applyDevicesChanges, DevicesError, parseChanges, readDevices } from '@/lib/devicesdb';
 import { readOnlyResponse } from '@/lib/readonly';
@@ -34,7 +32,7 @@ export async function GET(): Promise<NextResponse> {
 
 export async function POST(req: Request): Promise<NextResponse> {
   // Read-only while this device is behind the store's data format (lib/readonly.ts).
-  const readOnly = await readOnlyResponse();
+  const readOnly = readOnlyResponse();
   if (readOnly) return readOnly;
   let body: unknown;
   try {

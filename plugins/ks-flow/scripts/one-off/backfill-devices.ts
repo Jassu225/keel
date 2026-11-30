@@ -1,11 +1,3 @@
-// ks-flow 0.10 does not need this: a Firestore store from before devices (no
-// meta/settings) is copied by the first start of a 0.10 daemon, which takes
-// every row as the master device (src/lib/first-copy.ts). Nothing reads
-// meta/settings.masterDeviceId from 0.10 on, and from 0.10 on the store this
-// script opens (createProvider) is this device's own part of the database, not
-// the flat layout it was written for: run it only with ks-flow 0.9. This copy
-// refuses to run (`RETIRED`) and says why; its logic below is left as it was.
-//
 // backfill-devices.ts — ONE-TIME move of the Firestore store to the
 // several-devices model (one ks-flow board for several devices). Not part of
 // the ks-flow CLI: run it by hand, once, on the device that has been using the
@@ -32,10 +24,8 @@
 //      masterEvents doc without a deviceId with this device (merge ops,
 //      ≤ 500 per batch, through the offline outbox);
 //   3. copies meta/project into devices/<this device>, then deletes it.
-// A daemon that started before this ran waits: it writes nothing to the store,
-// says so on the board's Errors page, and checks for meta/settings every minute.
-// Within a minute of the script creating it, that daemon carries on by itself
-// (it does not "switch" to anything: the devices/<id> rows are what it uses).
+// The running daemon notices meta/settings within a minute and switches to
+// devices/<id> on its own; until then it logs that this script is due.
 //
 // Exit: 0 done (or dry run), 1 refused, 2 error.
 import { readFileSync } from 'node:fs';
@@ -47,15 +37,7 @@ function arg(name: string): string | undefined {
 }
 const has = (name: string): boolean => process.argv.includes(name);
 
-/** ks-flow 0.10 needs no one-off move: its first start copies a store's data into this device's own part. */
-const RETIRED: boolean = true;
-const RETIRED_TEXT = 'this script is retired: ks-flow 0.10 does not need it (the first start of its daemon copies the data). Nothing was changed.';
-
 async function main(): Promise<number> {
-  if (RETIRED) {
-    console.error(`backfill-devices: ${RETIRED_TEXT}`);
-    return 1;
-  }
   // The data dir as `ks-flow` picks it, so the script works from any
   // directory; pinned in KS_FLOW_DATA before config.ts resolves it.
   const { pickDataDir } = await import('../../src/lib/pick-datadir.js');

@@ -7,31 +7,7 @@
 #   ks-flow stop              stop everything — board UI, daemon, and PocketBase (if running)
 #   ks-flow restart           stop, then start: daemon and board re-read their config (after a ks-config change)
 #   ks-flow status            print daemon, store (PocketBase or Firestore + offline outbox) and board status
-#   ks-flow port-store export [--own] [--out <dir>] [--orphans <deviceId>]
-#                             copy a store's rows into a private bundle folder (never changes the store it reads); on Firestore
-#                             without --own it reads the old flat layout 0.9 wrote, with --own this device's part
-#   ks-flow port-store import <bundle> [--write] [--force] [--as <deviceId>]
-#                             copy this device's rows from a bundle into the store .env names (on Firestore: this device's part):
-#                             a dry run unless --write; needs the daemon stopped
-#   ks-flow port-store unmark [--yes]
-#                             Firestore: put the old flat layout's data format and version back to what the mark replaced, so a Mac on
-#                             ks-flow 0.9 writes there again and no 0.10 daemon marks it again
-#   ks-flow port-store mark [--yes]
-#                             Firestore: make that mark by hand again after an unmark (needs this Mac's copy to be done)
-#   ks-flow port-store recopy [--yes]
-#                             Firestore: this Mac ran ks-flow 0.9 after its first copy: copy the old layout into its part again
-#                             (the old layout's rows win; asks for a typed yes; needs ks-flow stopped)
-#   ks-flow port-store recopy --keep-part
-#                             the same hold, the other way out: keep this Mac's part as it is and copy nothing (a typed yes at a
-#                             terminal; what 0.9 wrote since the copy then stays only in the old layout)
-#   ks-flow store-switch --go [--carry-this-store]
-#                             move this Mac to the store chosen for all Macs (Settings → Store), in a terminal: it takes
-#                             the move's lock, stops ks-flow, copies this Mac's rows over, changes only the store lines of
-#                             .env and starts ks-flow; Ctrl-C undoes it; a move that stopped half way is cleaned up first
-#   ks-flow store-switch --back
-#                             the last finished move the other way (the choice follows), or put back one that stopped half way
-#   ks-flow store-switch --status [--json]
-#                             the store chosen for all Macs, the one this Mac runs on, the last move, what to run next
+#   ks-flow migrate-store     copy the PocketBase store into Firestore (dry run; --write, --project, --credentials)
 #   ks-flow daemon            run the ingester in the foreground (debug)
 #   ks-flow set-project PATH  re-point the tracked project (rewrites project.conf)
 #   ks-flow archive PATH      archive one worktree's transcript+workflow to GCS
@@ -39,14 +15,10 @@
 #   ks-flow backup-enabled    exit 0 if cloud (GCS) backup is on in board settings, else 1
 #   ks-flow session [UNIT]    the Claude process (pid, tmux pane) live in a unit's worktree; --json
 #   ks-flow device-id         this device's id on the shared board; --json
-#   ks-flow devices           every device on the board: label, name, id, last seen, master (the daemon's cache; --live: this device's store row + the link files); --json
+#   ks-flow devices           every device on the shared board: label, name, id, last seen, master (the daemon's cache; --live: the store); --json
 #   ks-flow peers             every running Claude session on every device: ticket, title, state, address (bridge:<id>), pane; --md, --json
-#   ks-flow link --offer      link this device with another: prints a code (ten minutes, once); then on the other Mac: ks-flow link <code>
-#   ks-flow link <code>       link with the device that offered the code
-#   ks-flow link --list       the linked devices: state, address, calls waiting; this device's door
-#   ks-flow unlink <device> [--forget] [--yes]   take a device off the links; asks y/N first (--forget: keep its last copy, marked forgotten)
 #   ks-flow device-run <device> <command> [<arg>] [--from <who>] [--wait [s]]
-#                             the message board: a device's daemon runs one command (ping, start-ticket, new-session, restart-session, backup); a device that is away: queued (exit 4)
+#                             the message board: a device's daemon runs one command (ping, start-ticket, new-session, restart-session, backup)
 #   ks-flow commands          the newest commands on the message board, with their outcome
 #   ks-flow inbox-check       this Mac's Plannotator Inbox: running, on the tailnet, linked; fixes leftover Tailscale mappings and restarts it (--dry-run: only look)
 #   ks-flow card-owner UNIT   which device a card is on; --json
@@ -317,7 +289,7 @@ case "$cmd" in
     exec node "$DAEMON_DIR/dist/inbox-check.js" "$@"
     ;;
 
-  devices|peers|card-owner|card-move|device-run|commands|link|unlink)
+  devices|peers|card-owner|card-move|device-run|commands)
     # Every device on the board (label, name, id, last seen, master, stale;
     # from the daemon's devices.json cache, --live the store); every running
     # Claude session on every device (peers: the store, else that cache);
@@ -326,8 +298,7 @@ case "$cmd" in
     # no longer works it. ks-start-ticket runs card-owner and card-move.
     # device-run / commands: the message board (src/lib/device-commands.ts):
     # ask a device's daemon to run one command from a fixed list, and list
-    # the commands posted. link / unlink: link two devices by a code
-    # (src/lib/link-cli.ts; the daemon carries the request out).
+    # the commands posted.
     exec node "$DAEMON_DIR/dist/device-cli.js" "$@"
     ;;
 
@@ -346,9 +317,7 @@ case "$cmd" in
     # `git pull --ff-only`; a clone only on main and clean), then rebuild and
     # restart the daemon and the board. --no-fetch: rebuild and restart only
     # (ks-setup update runs that after it fetched). The daemon also starts it on
-    # its own, in two cases: a linked Mac runs a newer version or data format, or
-    # its own release check (at most hourly) finds a new release. A target it
-    # already tried is retried at most once an hour.
+    # its own, at most once an hour, when the store holds a newer version.
     shift
     [ -f "$DAEMON_DIR/dist/update.js" ] || { echo "ks-flow: the daemon isn't built yet (ks-flow start)" >&2; exit 1; }
     exec node "$DAEMON_DIR/dist/update.js" "$@"
@@ -389,34 +358,13 @@ case "$cmd" in
     exec node "$DAEMON_DIR/dist/migrate-legacy-archives.js" "$@"
     ;;
 
-  port-store)
-    # Move a store's rows into another store through a bundle folder (README,
-    # "Moving data between stores"): export reads and writes files only;
-    # import is a dry run unless --write, and --write needs `ks-flow stop`;
-    # unmark (Firestore) puts the flat layout's data format and version back to
-    # what the mark replaced, and mark makes the mark again by hand; both need
-    # a terminal or --yes. recopy (Firestore, ks-flow stopped) copies the old
-    # layout into this Mac's part again after this Mac ran 0.9 after its copy.
-    shift
-    exec node "$DAEMON_DIR/dist/port-store.js" "$@"
-    ;;
-
-  store-switch)
-    # A person moves this Mac to the store chosen for all Macs (src/lib/store-switch.ts):
-    # --go and --back stop and start ks-flow themselves (with this script, whose
-    # path they get in KS_FLOW_BIN) and need a person at a terminal; --status
-    # reads the files and the store once.
-    shift
-    [ -f "$DAEMON_DIR/dist/store-switch.js" ] || { echo "ks-flow: the daemon isn't built yet (ks-flow start)" >&2; exit 1; }
-    KS_FLOW_BIN="$PLUGIN_ROOT/bin/ks-flow" exec node "$DAEMON_DIR/dist/store-switch.js" "$@"
-    ;;
-
   migrate-store)
-    # Retired: a store move (store-switch --go) does this with its guards, and the
-    # old copy wrote through a gate that holds a part no daemon ever filled.
-    echo "ks-flow migrate-store is retired." >&2
-    echo "Choose the store on the board (Settings → Store), then run: ks-flow store-switch --go" >&2
-    exit 2
+    # One-off: copy the PocketBase store (reminders + Notes, Briefing, Activity,
+    # backup index, Slack names) into Firestore before switching db_provider.
+    # Dry run unless --write; PocketBase must be running. See the README,
+    # "Store: Firestore (cloud)".
+    shift
+    exec node "$DAEMON_DIR/dist/migrate-pocketbase-to-firestore.js" "$@"
     ;;
 
   install-daemon)
@@ -453,7 +401,7 @@ case "$cmd" in
     ;;
 
   *)
-    echo "usage: ks-flow {start|open|close|stop|restart|status|daemon|set-project <path>|archive <worktree>|backup-enabled|session [<unit>] [--json]|device-id [--json]|devices [--json] [--live]|peers [--md|--json]|link --offer|link <code>|link --list|unlink <device> [--forget]|device-run <device> <command> [<arg>] [--wait]|commands [--json]|inbox-check [--dry-run]|card-owner <unit> [--json]|card-move <unit> [--json]|briefing <command>|backfill-archive [--dry-run] [--force]|backup [--unit <id>] [--dry-run]|restore --unit <id>|migrate-archives [--dry-run]|port-store export [--own] [--out <dir>]|port-store import <bundle> [--write] [--force]|port-store unmark [--yes]|port-store mark [--yes]|port-store recopy [--yes|--keep-part]|store-switch --go [--carry-this-store]|store-switch --back|store-switch --status [--json]|update [--dry-run] [--no-fetch]}" >&2
+    echo "usage: ks-flow {start|open|close|stop|restart|status|daemon|set-project <path>|archive <worktree>|backup-enabled|session [<unit>] [--json]|device-id [--json]|devices [--json] [--live]|peers [--md|--json]|device-run <device> <command> [<arg>] [--wait]|commands [--json]|inbox-check [--dry-run]|card-owner <unit> [--json]|card-move <unit> [--json]|briefing <command>|backfill-archive [--dry-run] [--force]|backup [--unit <id>] [--dry-run]|restore --unit <id>|migrate-archives [--dry-run]|migrate-store [--write]|update [--dry-run] [--no-fetch]}" >&2
     exit 1
     ;;
 esac
