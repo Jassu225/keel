@@ -147,7 +147,7 @@ import { dayStr, fileDay, pruneRotations, rotateFile } from './lib/rotate.js';
 import { scheduler, type Scheduler } from './lib/schedule.js';
 import { LiveMirror, type LiveSpec } from './lib/live-mirror.js';
 import { liveSources } from './lib/live-sources.js';
-import { openErrors, recordError, resolveError } from './lib/errors-log.js';
+import { deadProblemKeys, openErrors, recordError, resolveError } from './lib/errors-log.js';
 import { DeviceCommandQueue, refusal, runCommand, type Step, type StepResult } from './lib/device-commands.js';
 import { fetchLinearFacts, type LinearFacts } from './lib/linear-sync.js';
 import { MemorySync, type GitRun } from './lib/memory-sync.js';
@@ -589,12 +589,12 @@ function problem(key: string, title: string, message: string, retryAt: number | 
   }
 }
 
-function problemSolved(key: string): void {
+function problemSolved(key: string, quiet = false): void {
   if (!openProblems.has(key)) return;
   openProblems.delete(key);
   try {
     const entry = resolveError(DATA_DIR, key);
-    if (entry && entry.count >= noticeAfter(key)) {
+    if (entry && !quiet && entry.count >= noticeAfter(key)) {
       log(`errors: ${entry.title} works again`);
       notify(`ks-flow-problem-${key}`, `${entry.title} works again`, `After ${entry.count} failure${entry.count === 1 ? '' : 's'} since ${new Date(entry.firstAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.`);
     }
@@ -1362,8 +1362,13 @@ async function recomputeDevice(joined: WorkUnitDoc[], deduped: WorkUnitDoc[]): P
     };
     const sig = docSig(facts);
     if (sig === lastDeviceSig) return;
-    lastDeviceSig = sig;
-    await devicesStore.mergeDevice(SELF.deviceId, facts);
+    // Kept only once the write worked: a failed one is tried again by the next recompute.
+    try {
+      await devicesStore.mergeDevice(SELF.deviceId, facts);
+      lastDeviceSig = sig;
+    } catch (e) {
+      log('devices: facts not written', (e as Error)?.message);
+    }
     return;
   }
   const projectDoc = {
@@ -1379,9 +1384,14 @@ async function recomputeDevice(joined: WorkUnitDoc[], deduped: WorkUnitDoc[]): P
   };
   const projectSig = docSig(projectDoc);
   if (projectSig !== lastProjectSig) {
-    lastProjectSig = projectSig;
     wroteLegacyProject = true;
-    await writer.upsertProject({ ...projectDoc, updatedAt: nowIso() });
+    // Kept only once the write worked: a failed one is tried again by the next recompute.
+    try {
+      await writer.upsertProject({ ...projectDoc, updatedAt: nowIso() });
+      lastProjectSig = projectSig;
+    } catch (e) {
+      log('devices: project not written', (e as Error)?.message);
+    }
   }
 }
 
@@ -1796,7 +1806,7 @@ async function reminderTick(): Promise<void> {
       if (lastAct - stoppedMs > RESUME_MARGIN_MS) {
         stopState.delete(sid);
         const pauseRec = reminders.find((r) => r.kind === 'pause' && r.sessionId === sid);
-        if (pauseRec) await writer.deleteReminder(projectId, pauseRec.uid).catch(() => {});
+        if (pauseRec) await writer.deleteReminder(projectId, pauseRec.uid).catch((e) => log('reminders: pause record not deleted', (e as Error)?.message));
         continue;
       }
       if (now - stoppedMs > maxAgeMs || st.count >= settings.capCount) {
@@ -2261,6 +2271,11 @@ function startWatchers(): void {
     },
     (name) => problemSolved(`job:${name}`),
   );
+  // A problem left open by an earlier version for a job or listener that is not registered now can never resolve: drop it (no notice).
+  for (const key of deadProblemKeys(openProblems, { jobs: clock.names(), listeners: mirror.status().map((s) => s.name) })) {
+    log(`errors: ${key} belongs to something this version does not have any more: closed`);
+    problemSolved(key, true);
+  }
   // No tick now: startup has just scanned state.yaml (backfill) and runs its own
   // reminder pass after reconstructStopState() — a reminder tick here would come
   // before the re-arm and use up the startup catch-up. The first tick is at

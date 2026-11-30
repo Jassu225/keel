@@ -62,6 +62,8 @@ export interface Config {
   firestoreCredentials: string | undefined;
   pocketbasePort: number;
   pocketbaseUrl: string;
+  /** How long one PocketBase call may take before it throws (default 30 s; set by tests only). */
+  pocketbaseTimeoutMs?: number;
   idleMinutes: number;
   notifyThrottleSec: number;
   boardPort: number;
@@ -98,6 +100,7 @@ export function loadConfig(): Config {
   const firestoreMode = mode === 'cloud' ? 'cloud' : 'emulator';
   // gcp_project_id (userConfig) with a raw-env fallback for manual runs
   const gcpProjectId = opt('gcp_project_id') ?? process.env.FIREBASE_PROJECT_ID;
+  // Only the plugin option names the port the daemon starts PocketBase on (bootstrap puts it in the plist from the option alone); a raw POCKETBASE_PORT is not read, here or in the board.
   const pocketbasePort = num('pocketbase_port', 8090);
   return {
     projectPath: opt('project_path'),
@@ -109,8 +112,9 @@ export function loadConfig(): Config {
     firestorePrivateKey: opt('firestore_private_key') ?? process.env.FIREBASE_PRIVATE_KEY,
     firestoreCredentials: opt('firestore_credentials') ?? process.env.FIRESTORE_CREDENTIALS,
     pocketbasePort,
-    pocketbaseUrl:
-      process.env.POCKETBASE_URL ?? `http://127.0.0.1:${pocketbasePort}`,
+    // An empty POCKETBASE_URL (a bare line in .env) is no URL: the server the daemon starts on pocketbasePort is the one to reach.
+    // The board reads both the same way (web/lib/pbEndpoint.ts).
+    pocketbaseUrl: process.env.POCKETBASE_URL || `http://127.0.0.1:${pocketbasePort}`,
     idleMinutes: num('idle_minutes', 30),
     notifyThrottleSec: num('notify_throttle_sec', 20),
     boardPort: num('board_port', 4317),

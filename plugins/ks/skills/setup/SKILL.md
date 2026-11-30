@@ -98,8 +98,15 @@ why in one line, and wait for it before step 2.
   4. Then `ks-setup claude-settings --yes` (the clone writable in the sandbox) and `ks-flow restart`. New sessions use the repo; open ones keep the old folder until restarted.
 - **ks-flow's store**, when they want the shared Firestore board: they copy the
   service-account key file onto the Mac themselves (never through chat or git)
-  and tell you its path; then ask and run
-  `ks-setup store firestore --project <gcp id> --credentials <key.json>`.
+  and tell you its path. Then, by what the doctor's `ks-flow:store` line says:
+  - **This Mac is on PocketBase and ks-flow has run here:** they type
+    `ks-flow store-switch --go --project <gcp id> --credentials <key.json>`
+    in their own terminal (it asks once and takes no `--yes`, so you cannot
+    run it). It copies this Mac's notes, reminders, Briefing and backup
+    history into Firestore, deletes nothing, switches the store and restarts
+    ks-flow.
+  - **ks-flow has never run on this Mac:** ask and run
+    `ks-setup store firestore --project <gcp id> --credentials <key.json>`.
 - **ks-flow's daemon** (`ks-flow:daemon`, `ks-flow:version`): ask, then
   `ks-flow start` (after a store or config change, `ks-flow restart`), and
   `ks-flow open` for the board.

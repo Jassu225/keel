@@ -7,7 +7,8 @@
 #   ks-flow stop              stop everything — board UI, daemon, and PocketBase (if running)
 #   ks-flow restart           stop, then start: daemon and board re-read their config (after a ks-config change)
 #   ks-flow status            print daemon, store (PocketBase or Firestore + offline outbox) and board status
-#   ks-flow migrate-store     copy the PocketBase store into Firestore (dry run; --write, --project, --credentials)
+#   ks-flow store-switch --go --project <gcp id> --credentials <key.json>
+#                             move this Mac from PocketBase onto the shared Firestore database: copy, switch, restart (asks first; needs a terminal)
 #   ks-flow daemon            run the ingester in the foreground (debug)
 #   ks-flow set-project PATH  re-point the tracked project (rewrites project.conf)
 #   ks-flow archive PATH      archive one worktree's transcript+workflow to GCS
@@ -358,13 +359,12 @@ case "$cmd" in
     exec node "$DAEMON_DIR/dist/migrate-legacy-archives.js" "$@"
     ;;
 
-  migrate-store)
-    # One-off: copy the PocketBase store (reminders + Notes, Briefing, Activity,
-    # backup index, Slack names) into Firestore before switching db_provider.
-    # Dry run unless --write; PocketBase must be running. See the README,
-    # "Store: Firestore (cloud)".
+  store-switch)
+    # Typed by a person in a terminal on a PocketBase Mac: copies what the daemon
+    # can't rebuild into Firestore, sets the database's settings up when it has
+    # none, points the data folder's .env at Firestore and restarts ks-flow.
     shift
-    exec node "$DAEMON_DIR/dist/migrate-pocketbase-to-firestore.js" "$@"
+    KS_FLOW_BIN="$PLUGIN_ROOT/bin/ks-flow" exec node "$DAEMON_DIR/dist/store-switch.js" "$@"
     ;;
 
   install-daemon)
@@ -401,7 +401,7 @@ case "$cmd" in
     ;;
 
   *)
-    echo "usage: ks-flow {start|open|close|stop|restart|status|daemon|set-project <path>|archive <worktree>|backup-enabled|session [<unit>] [--json]|device-id [--json]|devices [--json] [--live]|peers [--md|--json]|device-run <device> <command> [<arg>] [--wait]|commands [--json]|inbox-check [--dry-run]|card-owner <unit> [--json]|card-move <unit> [--json]|briefing <command>|backfill-archive [--dry-run] [--force]|backup [--unit <id>] [--dry-run]|restore --unit <id>|migrate-archives [--dry-run]|migrate-store [--write]|update [--dry-run] [--no-fetch]}" >&2
+    echo "usage: ks-flow {start|open|close|stop|restart|status|daemon|set-project <path>|archive <worktree>|backup-enabled|session [<unit>] [--json]|device-id [--json]|devices [--json] [--live]|peers [--md|--json]|device-run <device> <command> [<arg>] [--wait]|commands [--json]|inbox-check [--dry-run]|card-owner <unit> [--json]|card-move <unit> [--json]|briefing <command>|backfill-archive [--dry-run] [--force]|backup [--unit <id>] [--dry-run]|restore --unit <id>|migrate-archives [--dry-run]|store-switch --go --project <id> --credentials <key.json>|update [--dry-run] [--no-fetch]}" >&2
     exit 1
     ;;
 esac

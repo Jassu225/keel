@@ -14,6 +14,7 @@ import PocketBase from 'pocketbase';
 import { isNetworkError, outboxEntries, overlay, withTimeout, writeOrQueue, type StoreOp } from './outbox';
 import { readScopeCache } from './storeCache';
 import { deviceId } from './device';
+import { pocketbaseUrl } from './pbEndpoint';
 import type { BriefingItemDoc, DeviceDoc, MasterEventDoc, MasterRequestDoc, ReminderDoc, SettingsDoc } from './types';
 import { loadDataEnv } from '@/lib/envfile';
 
@@ -57,13 +58,11 @@ export function serverConfig(): ServerConfig {
       : mode === 'cloud' && rawGcp
         ? 'firestore'
         : 'pocketbase';
-  const pbPort =
-    process.env.CLAUDE_PLUGIN_OPTION_pocketbase_port || process.env.POCKETBASE_PORT || '8090';
   return {
     projectId,
     dataDir,
     dbProvider,
-    pocketbaseUrl: process.env.POCKETBASE_URL || `http://127.0.0.1:${pbPort}`,
+    pocketbaseUrl: pocketbaseUrl(),
     firestoreMode: mode === 'cloud' ? 'cloud' : 'emulator',
     gcpProjectId: rawGcp || 'ks-flow-emulator',
     clientEmail:

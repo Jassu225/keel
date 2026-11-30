@@ -53,8 +53,65 @@ function statusOf(e: unknown): number {
   return (e as { status?: number } | null)?.status ?? 0;
 }
 
+/** Delete the record `filter` finds in `col`; nothing happens when there is none (404). Any other failure is thrown: an unreachable store is not "gone". */
+async function deleteWhere(pb: PocketBase, col: string, filter: string, forget?: () => void): Promise<void> {
+  let id: string;
+  try {
+    id = (await pb.collection(col).getFirstListItem(filter)).id;
+  } catch (e) {
+    if (statusOf(e) === 404) return;
+    throw e;
+  }
+  try {
+    await pb.collection(col).delete(id);
+  } catch (e) {
+    if (statusOf(e) !== 404) throw e;
+  }
+  forget?.();
+}
+
+/** How long one PocketBase call may take: a server that never answers must not hold a caller for ever. */
+export const POCKETBASE_TIMEOUT_MS = 30_000;
+
+/** What a PocketBase call that ran out of time throws. */
+export class PocketbaseTimeout extends Error {
+  constructor(path: string, ms: number) {
+    super(`PocketBase did not answer ${path} within ${ms} ms`);
+    this.name = 'PocketbaseTimeout';
+  }
+}
+
+/**
+ * Every request the SDK makes (`send`, which each collection call, the batch and the filters' callers go through)
+ * is aborted after `ms` (the whole exchange, the body included) and throws a PocketbaseTimeout; a signal the
+ * caller passed still aborts it too. Realtime subscriptions are not requests and are not covered.
+ */
+export function withTimeout(pb: PocketBase, ms: number): PocketBase {
+  const send = pb.send.bind(pb) as (path: string, options?: Record<string, unknown>) => Promise<unknown>;
+  (pb as unknown as { send: typeof send }).send = (path, options) => {
+    const ctl = new AbortController();
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      ctl.abort();
+    }, ms);
+    const theirs = options?.signal as AbortSignal | undefined;
+    if (theirs) {
+      if (theirs.aborted) ctl.abort();
+      else theirs.addEventListener('abort', () => ctl.abort(), { once: true });
+    }
+    return send(path, { ...options, signal: ctl.signal })
+      .catch((e: unknown) => {
+        throw timedOut ? new PocketbaseTimeout(path, ms) : e;
+      })
+      .finally(() => clearTimeout(timer));
+  };
+  return pb;
+}
+
 function client(cfg: Config): PocketBase {
   const pb = new PocketBase(cfg.pocketbaseUrl);
+  withTimeout(pb, cfg.pocketbaseTimeoutMs ?? POCKETBASE_TIMEOUT_MS);
   // The daemon is long-lived and fires overlapping requests; PocketBase's SDK
   // auto-cancels same-key in-flight requests by default, which would abort our
   // upserts. Disable it.
@@ -172,21 +229,9 @@ class PocketbaseWriter implements SessionWriter {
     this.ids.set(cacheKey, rec.id);
   }
 
+  /** Nothing happens when the reminder is already gone (404); any other failure is thrown, so an unreachable store is not taken for a removal. */
   async deleteReminder(_projectId: string, uid: string): Promise<void> {
-    const cacheKey = `${REMINDERS}:${uid}`;
-    try {
-      let id = this.ids.get(cacheKey);
-      if (!id) {
-        const rec = await this.pb
-          .collection(REMINDERS)
-          .getFirstListItem(this.pb.filter('uid={:u}', { u: uid }));
-        id = rec.id;
-      }
-      await this.pb.collection(REMINDERS).delete(id);
-      this.ids.delete(cacheKey);
-    } catch {
-      // already gone
-    }
+    await deleteWhere(this.pb, REMINDERS, this.pb.filter('uid={:u}', { u: uid }), () => this.ids.delete(`${REMINDERS}:${uid}`));
   }
 }
 

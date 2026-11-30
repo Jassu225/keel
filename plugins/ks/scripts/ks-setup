@@ -535,6 +535,8 @@ doctor() {
       if [ "$fmode" = cloud ] && [ -n "$gproj" ]; then dbp=firestore; else dbp=pocketbase; fi
     fi
     if [ "$dbp" = firestore ]; then check ks-flow:store info 1 "ks-flow store: firestore${gproj:+ (project $gproj)} [$how]"
+    elif [ "$dbp" = pocketbase ]; then
+      check ks-flow:store info 1 "ks-flow store: pocketbase [$how]; a PocketBase board is this Mac only (to share one Firestore board: ks-flow store-switch --go --project <id> --credentials <key.json>)"
     else check ks-flow:store info 1 "ks-flow store: $dbp [$how]"; fi
     if [ "$dbp" = firestore ] && [ -n "$cred" ] && [ ! -r "$cred" ]; then
       check ks-flow:firestore-key error 0 "Firestore key $cred is not readable" "ks-setup store firestore --project <id> --credentials <key.json>"
@@ -1479,10 +1481,13 @@ store() {
     firestore)
       [ -n "$gcp" ] && [ -n "$cred" ] || { say "usage: ks-setup store firestore --project <gcp id> --credentials <key.json>"; return 2; }
       [ -r "$(ksc_expand_home "$cred")" ] || { say "can't read $cred"; return 1; }
-      set_env_line "$dd/.env" DB_PROVIDER firestore
-      set_env_line "$dd/.env" FIRESTORE_MODE cloud
+      # The key first, the mode and DB_PROVIDER last: ks-flow takes "cloud with a
+      # project" as Firestore even with no DB_PROVIDER line, so a stop between the
+      # lines must not leave that without its key, nor firestore without its mode.
+      set_env_line "$dd/.env" FIRESTORE_CREDENTIALS "$cred"
       set_env_line "$dd/.env" FIREBASE_PROJECT_ID "$gcp"
-      set_env_line "$dd/.env" FIRESTORE_CREDENTIALS "$cred" ;;
+      set_env_line "$dd/.env" FIRESTORE_MODE cloud
+      set_env_line "$dd/.env" DB_PROVIDER firestore ;;
     *) say "usage: ks-setup store pocketbase | firestore --project <gcp id> --credentials <key.json>"; return 2 ;;
   esac
   say "ks-flow store for $proj → $kind ($dd/.env). Restart:  ks-flow restart && ks-flow open"

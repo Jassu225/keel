@@ -172,6 +172,7 @@ function deviceDoctor(store: 'firestore' | 'pocketbase', check: object | null, v
   return {
     data,
     device: out.checks.find((c) => c.id === 'ks-flow:device'),
+    store: out.checks.find((c) => c.id === 'ks-flow:store'),
     version: out.checks.find((c) => c.id === 'ks-flow:version'),
     release: out.checks.find((c) => c.id === 'ks-flow:release'),
   }
@@ -206,6 +207,16 @@ test('ks-flow:device: PocketBase → just the id and name', () => {
   const { device } = deviceDoctor('pocketbase', null)
   assert.equal(device?.ok, true)
   assert.equal(device?.message, 'this device: Test Mac (0123456789abcdef)')
+})
+
+test('ks-flow:store: PocketBase says the board is this Mac only and names the move; Firestore does not', () => {
+  const pb = deviceDoctor('pocketbase', null).store
+  assert.equal(pb?.level, 'info')
+  assert.match(pb?.message ?? '', /this Mac only/)
+  assert.match(pb?.message ?? '', /ks-flow store-switch --go --project <id> --credentials <key\.json>/)
+  const fs = deviceDoctor('firestore', { ok: true, devicesSetUp: true, masterDeviceId: 'x' }).store
+  assert.match(fs?.message ?? '', /^ks-flow store: firestore \(project test-project\)/)
+  assert.doesNotMatch(fs?.message ?? '', /store-switch/)
 })
 
 // ks-flow:version — this device's ks-flow against the store's, from the

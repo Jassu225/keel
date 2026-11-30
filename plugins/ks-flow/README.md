@@ -258,26 +258,48 @@ FIRESTORE_CREDENTIALS=/Users/<you>/Documents/tkns/GCP/ks-flow/ks-flow-store.json
 `roles/datastore.user`. Its key is referenced by path. The private key is
 never copied into the launchd plist.
 
-**Moving from PocketBase:**
+**Moving from PocketBase:** one command, typed in a terminal on that Mac
+(it asks once before it writes, and has no `--yes`):
 
-1. With PocketBase still the store (and running), copy what the daemon can't
-   rebuild: `ks-flow migrate-store` (dry run: counts per collection), then
-   `ks-flow migrate-store --write --project ks-flow --credentials <key.json>`.
-   It covers:
+```
+ks-flow store-switch --go --project ks-flow --credentials <key.json>
+```
+
+A relative key path is taken from the folder you run it in and stored as an
+absolute one; `~/…` is stored as typed.
+
+1. **It checks** that it can: this Mac is on PocketBase and PocketBase answers
+   (it runs with the daemon), the key file reads, Firestore answers, and the
+   database's data format is not newer than this ks-flow's.
+2. **It counts and asks.** Per collection it prints how many rows it would
+   add and how many the database already has, then asks `y/N`. After a yes it
+   reads both stores again, so what changed while the question waited is
+   included. It covers what the daemon can't rebuild:
    - reminders, including Notes and pause flags
    - Briefing items, runs and daily logs
    - master events
    - backup runs and units (so the next sweep doesn't re-upload everything)
    - `slack_names`
+3. **It copies, and only adds.** A row the database does not have is added.
+   A row the database already has is left as it is and is not compared (the
+   same Briefing item or daily log can exist on both sides: the shared
+   board's stays). Nothing is deleted, in either store.
+4. **Settings.** A new, empty database gets its settings from this Mac, and
+   this Mac becomes the master device. A database other Macs already use is
+   left as it is: this Mac joins that board. A database from before devices
+   needs the one-time backfill first; the command says so and stops.
+5. **It switches** this Mac to Firestore (the four `.env` lines above, written
+   by `ks-setup store firestore`) and restarts ks-flow. The daemon's startup
+   backfill writes the cards and sessions.
 
-   It refuses to write if Firestore already holds ks-flow data, unless you pass
-   `--force`.
-2. Add the four `.env` lines, then `ks-flow restart` (it brings the board back too; `ks-flow open` opens it in the browser).
-   The daemon's startup backfill writes the cards and sessions.
-3. Keep `pocketbase/pb_data` as a backup for a couple of weeks.
+If it stops before step 5, the Mac is still on PocketBase as it was: run it
+again. ks-flow keeps running during the copy, so a note changed in those
+seconds stays in PocketBase.
 
-**Rollback:** remove the `.env` lines (or set `DB_PROVIDER=pocketbase`) and
-restart. PocketBase still holds the data as of the switch.
+**Rollback:** `ks-setup store pocketbase`, then `ks-flow restart`. PocketBase
+still holds the data as of the switch (keep `pocketbase/pb_data`); what was
+written after the switch stays in Firestore. No command copies data from
+Firestore back to PocketBase.
 
 **Offline mode.** firebase-admin keeps no local copy, so ks-flow keeps its own.
 
@@ -701,7 +723,7 @@ Settings → Devices shows each device's version, amber when it is behind.
 | `ks-flow restart` | `stop`, then `start`: the daemon and the board come back and re-read their config. Run it after a `ks-config` change (the daemon reads config once, at start; `start` alone keeps a running daemon). |
 | `ks-flow update [--dry-run] [--no-fetch]` | Update this device's ks-flow to the newest release (the fetch is ks's `ks-setup update`: every KS plugin, in the KarmaSuite checkout and its worktrees; a clone: `git pull --ff-only` on a clean `main` only), rebuild, restart the daemon and the board. `--no-fetch`: rebuild and restart only. The daemon runs it on its own when the store holds a newer version or its hourly check finds a new release. See [Versioning](#versioning). |
 | `ks-flow status` | Status of all services: daemon, store (PocketBase, or Firestore with its offline outbox count), board UI. |
-| `ks-flow migrate-store` | One-off copy of the PocketBase store into Firestore. Dry run unless `--write`; `--project`, `--credentials`, `--force`. |
+| `ks-flow store-switch --go --project <id> --credentials <key.json>` | Move this Mac from PocketBase onto the shared Firestore database: copy what the daemon can't rebuild (it only adds rows the database does not have; nothing replaced or deleted), switch `.env`, restart. Asks once; needs a terminal. See "Moving from PocketBase". |
 | `ks-flow daemon` | Run the ingester in the foreground (debug). |
 | `ks-flow set-project <path>` | Re-point the tracked project (rewrites `project.conf`, re-backfills). |
 | `ks-flow backup [target] [options]` | **The one uploader.** Targets: nothing = every live worktree; `--unit <id>`; `--worktree <path> [--identifier <id>]` (one worktree, live or about to be deleted); `--completed` (units whose worktree is gone). Options: `--since-hours <n>`, `--force`, `--dry-run`, `--json`, `--reindex` (upload nothing; rebuild the store's backup index from the bucket), `--runs` (upload nothing; print the run history), `--trigger <daily\|manual\|unit\|removal\|completed>` (recorded with the run; inferred from the target when left out). |

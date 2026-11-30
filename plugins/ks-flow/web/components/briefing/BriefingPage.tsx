@@ -765,7 +765,7 @@ export function BriefingPage() {
   );
 
   // The board's live set (lib/liveunits.ts): the worktree is live on its owner device.
-  const isLive = useMemo(() => liveCardTest(board.devices, !!board.settings), [board.devices, board.settings]);
+  const isLive = useMemo(() => liveCardTest(board.devices, !!board.settings, board.self), [board.devices, board.settings, board.self]);
   const roll = useMemo(
     () => rollCall(board.workUnits, board.sessions, isLive, now),
     [board.workUnits, board.sessions, isLive, now],

@@ -7,9 +7,10 @@
 // Cards of a forgotten device, or whose owner no longer lists the worktree,
 // are removed cards: "show removed" / Done, never dropped.
 //
-// Before the device backfill (no meta/settings) no device records exist: the
-// daemon then still nulls a card's worktreeDir once its worktree is gone, so a
-// card with a worktreeDir counts as live.
+// Without device records (before the device backfill; or this device's own
+// record, which its daemon writes, not there yet) the daemon still nulls a
+// card's worktreeDir once its worktree is gone, so a card with a worktreeDir
+// counts as live.
 import type { DeviceDoc, WorkUnitDoc } from './types';
 
 export type DeviceMap = ReadonlyMap<string, Pick<DeviceDoc, 'worktreePaths' | 'forgotten'>>;
@@ -30,12 +31,19 @@ export function isLiveCard(
   return !!d && d.forgotten !== true && (d.worktreePaths ?? []).includes(u.worktreeDir);
 }
 
-/** The board's live test: per owner once the store is set up for devices (`setUp`), else the worktreeDir alone. */
+/**
+ * The board's live test: per owner once the store is set up for devices
+ * (`setUp`), else the worktreeDir alone. With `self`, this device's own cards
+ * fall back to the worktreeDir alone while its own record is not there yet
+ * (its daemon writes it; a new store has none at first).
+ */
 export function liveCardTest(
   devices: DeviceDoc[],
   setUp: boolean,
+  self?: string,
 ): (u: Pick<WorkUnitDoc, 'deviceId' | 'worktreeDir'>) => boolean {
   if (!setUp) return (u) => !!u.worktreeDir;
   const byId = deviceMap(devices);
-  return (u) => isLiveCard(u, byId);
+  const selfMissing = !!self && !byId.has(self);
+  return (u) => (selfMissing && (u.deviceId ?? self) === self ? !!u.worktreeDir : isLiveCard(u, byId));
 }

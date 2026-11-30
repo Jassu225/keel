@@ -220,6 +220,11 @@ fi
 PB_VERSION=0.39.2
 # The raw names in $DATA_DIR/.env count too (the daemon and board load that file).
 envval() { [ -f "$DATA_DIR/.env" ] && sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*['\"]\{0,1\}\([^'\"]*\)['\"]\{0,1\}[[:space:]]*$/\1/p" "$DATA_DIR/.env" | tail -1; }
+# A file that does not end with a newline gets one before a line is appended to it.
+env_end_newline() {
+  [ -s "$1" ] || return 0
+  [ -z "$(tail -c 1 "$1")" ] || printf '\n' >>"$1"
+}
 : "${CLAUDE_PLUGIN_OPTION_db_provider:=$(envval DB_PROVIDER)}"
 : "${CLAUDE_PLUGIN_OPTION_firestore_mode:=$(envval FIRESTORE_MODE)}"
 : "${CLAUDE_PLUGIN_OPTION_gcp_project_id:=$(envval FIREBASE_PROJECT_ID)}"
@@ -270,6 +275,7 @@ if [ "$DBP" = "pocketbase" ]; then
       # Finite input → no SIGPIPE (a piped `tr </dev/urandom | head` aborts the
       # script under `set -o pipefail`).
       PB_PASS="$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | cut -c1-24)"
+      env_end_newline "$DATA_DIR/.env"
       printf 'POCKETBASE_ADMIN_EMAIL=%s\nPOCKETBASE_ADMIN_PASSWORD=%s\n' \
         "$PB_EMAIL" "$PB_PASS" >>"$DATA_DIR/.env"
     fi

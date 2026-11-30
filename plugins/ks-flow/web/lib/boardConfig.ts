@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import type { BoardConfig } from './types';
 import { loadDataEnv } from '@/lib/envfile';
 import { deviceId } from '@/lib/device';
+import { pocketbaseUrl } from '@/lib/pbEndpoint';
 
 /** The data dir this board reads. The launcher (bin/ks-flow open) pins
  * CLAUDE_PLUGIN_DATA to the derived dir; KS_FLOW_DATA overrides. See
@@ -52,9 +53,6 @@ export function loadBoardConfig(): BoardConfig {
       : mode === 'cloud' && rawGcp
         ? 'firestore'
         : 'pocketbase';
-  const pbPort =
-    process.env.CLAUDE_PLUGIN_OPTION_pocketbase_port || process.env.POCKETBASE_PORT || '8090';
-  const pocketbaseUrl = process.env.POCKETBASE_URL || `http://127.0.0.1:${pbPort}`;
 
   return {
     projectId,
@@ -63,7 +61,7 @@ export function loadBoardConfig(): BoardConfig {
     dbProvider,
     firestoreMode: mode === 'cloud' ? 'cloud' : 'emulator',
     gcpProjectId,
-    pocketbaseUrl,
+    pocketbaseUrl: pocketbaseUrl(),
     deviceId: deviceId(dataDir),
   };
 }

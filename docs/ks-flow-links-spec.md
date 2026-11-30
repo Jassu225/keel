@@ -8,6 +8,11 @@ what the owner decided.
 
 ## State (2026-11-30)
 
+**Sections 1 to 38 are history.** The owner replaced the links with one shared
+Firestore for more than one Mac (section 39); what is being built is section
+40. The block below describes the link build, which is kept only as the first
+commit of the branch.
+
 Built, in the working tree on branch `multi-project` (nothing committed since
 `6463071`): the links (phase 1, sections 4 to 8), the fix slice after review
 round 14 (sections 12, 16, 19), each Mac in its own part of Firestore with the
@@ -3759,3 +3764,351 @@ remove Tailscale, the links and all note syncing": **yes**.
 Then a design pass (section 40), slices (Sonnet high unless complicated), one
 check round (code only), the commit (the owner has an open question on it),
 and the two-Mac try.
+
+## 40. The design for section 39: 0.10 is 0.9.2 plus a one-command move (designer, 2026-11-30)
+
+**In one line.** `main`'s ks-flow (0.9.2) already is section 39: several Macs
+on one shared Firestore with the flat layout, one Mac on PocketBase. So the
+rebuild does not strip the link build down. It puts `plugins/ks-flow` back to
+`main` and adds a short list on top. The link build stays in history as the
+variant commit (`git log --oneline main..multi-project`, the first commit).
+
+**What this rests on** (three read-only inventories of the branch against
+`main`, 2026-11-30, and the designer's own reading of `main`):
+
+- Of the branch's change to ks-flow (229 files, +45,029 / −3,568), almost
+  everything is links, per-Mac parts, person-level sync, the take-over or the
+  store move. About 60 percent of the change to `daemon.ts` is link wiring.
+- What is none of those is a dozen small fixes (the list is in "Kept" below).
+- The store move as built is tied to the parts and to the person-level sync:
+  `store-switch.ts`, `port-store.ts` and `move-journal.ts` import
+  `first-copy`, `copy-gate`, `person-rows`, `person-lock`; they export "this
+  Mac's own rows" from a per-Mac part, import them with `exact`, and write
+  `meta/port` and `meta/left` per Mac. None of that maps onto a shared flat
+  database.
+- Multi-project step 1 (`plugins/ks`, `plugins/ks-karmasuite`) needs nothing
+  of the branch's ks-flow: every ks-flow command it calls (`backup-enabled`,
+  `card-owner`, `card-move`, `archive`, `device-id`, `update`,
+  `store-check.js`) is on `main`.
+- `main` has run on the owner's two Macs with a real Firestore. The branch's
+  ks-flow has run on no real hardware.
+
+### 40.1 The points section 39 left open
+
+| Point | Decided |
+|---|---|
+| The layout | 0.9's flat layout, unchanged: collections at the database root, rows carry `deviceId`. The data format stays `schemaVersion` 1. No per-Mac part, no first-start copy, no gate, no mark, `unmark`, `mark` or `recopy`, no `firestore_root`, no trial root. Updating a Mac from 0.9.2 moves no data. A `ksFlowDevices` collection, should one exist from a trial, is read by nothing. |
+| How a second Mac joins | As in 0.9: the Mac is put on Firestore in the same project (`ks-setup store firestore --project <id> --credentials <key.json>`), its daemon starts, finds `meta/settings` and writes its own `devices/<id>`. Nothing links two Macs. |
+| A second Mac on PocketBase | Nothing to refuse: two Macs on PocketBase are two separate boards, and neither can know of the other. The doctor's `ks-flow:store` line says a PocketBase board is this Mac only, and names the move. |
+| A PocketBase Mac that should join | One command, typed by a person on that Mac: `ks-flow store-switch --go` (40.3). |
+| Commands between Macs | As in 0.9: rows in `deviceCommands`, followed by one listener per Mac, taken once in a transaction, a fixed list of commands, no free text. The hand-over rule (announce through the door, digest) goes: it needed the door, and it protected PocketBase's public table, which has no commands again. Who may post a command is whoever holds the service-account key (deny-all rules, Admin SDK only), as in 0.9. On PocketBase the message board answers "needs the Firestore store", as in 0.9. |
+| Versioning between Macs | As in 0.9: `meta/settings.schemaVersion` and `version`, raised only upward and never by a dev build; a Mac behind on the data format is read-only and updates itself. |
+| The master Mac | As in 0.9: `meta/settings.masterDeviceId`, set in Settings → Devices. It only says which Mac runs the master session. Nothing is taken over. |
+| Notes, reminders, Briefing | As in 0.9: shared rows, written by any Mac's board, the outbox while offline, the last write of a document wins. |
+| The store move, the `.env` rule, the take-over code | The take-over goes. The move is rebuilt small (40.3). The "`.env` wins for the store names" rule goes with the old move: it existed so that a move's rewrite of `.env` could not be overruled; the new move writes the same lines `ks-setup store` writes, by the same code. |
+
+### 40.2 What goes, what is kept
+
+**Goes** (everything in the variant commit under `plugins/ks-flow` that is not
+listed under "Kept"): `src/lib/peer/`, `ks-flow link` / `unlink`, the door,
+Tailscale, the mirrors and the away queue; the per-Mac parts, the first-start
+copy, the gate, the mark and `recopy`; `ks-flow port-store`; the person-level
+rows, pull, digest, queue and tombstones; the master take-over; the store
+choice in the shared settings, Settings → Store, the lock, the journal, the
+hold, `meta/left`, `--back`, `--carry-this-store`; the `.env` rule's four
+readers; the command hand-over; the PocketBase `device_commands` table; the
+linked-clock check. In `plugins/ks`: the doctor's `ks-flow:door`,
+`ks-flow:links` and `ks-flow:master`, the reworked `ks-flow:store` and
+`ks-flow:device`, `ks-setup store`'s refusal, `ksc_flow_*` in `ks-config.sh`,
+the "link the two Macs" message of a refused `card-move`, the link steps in
+the setup skill and the rules, and the 18 tests of `lib/ks-setup.spec.ts` that
+test them. `plugins/ks-master` goes back to `main`.
+
+**Kept**, each ported onto `main`'s code by a slice that first confirms it
+still applies there, and drops it with a note when it does not:
+
+1. `bootstrap.sh`: a newline before the PocketBase admin keys are appended to
+   `.env` (the first key was glued onto a last line that had no newline).
+2. The board and the daemon read the PocketBase address by one rule (the
+   board no longer takes a raw `POCKETBASE_PORT` that no daemon reads; an
+   empty `POCKETBASE_URL` means the local server).
+3. PocketBase deletes count only "already gone" (404) as done; any other
+   failure is an error.
+4. A PocketBase call that never answers is given up after 30 s.
+5. Problems of jobs and listeners that no longer exist are closed at start.
+6. The board counts this Mac's own cards as live before its device record
+   exists.
+7. The test for `reminders-fired.ts` (firing and re-nagging never touch the
+   reminder's `updatedAt`).
+8. The board's `typecheck` and `test` scripts, with the tests that still have
+   a subject.
+
+The first inventory read the big diffs by their headers only, so a second pass
+read every line of the diff of `daemon.ts` (2,809 lines) and of the 25 other
+modified files under `src/` (4,942 lines), `main` against the variant commit,
+looking only for changes that are none of the dropped features. It found three
+more, and nothing else:
+
+9. `recomputeDevice` in `daemon.ts` stores the signature of the device facts
+   before it writes them. A write that fails is then never tried again until
+   the facts change, and the error leaves the card recompute. The signature is
+   kept only when the write worked.
+10. A pause record that cannot be deleted is logged (it was swallowed).
+11. `ks-flow briefing evidence` appends to the row it re-reads just before the
+    write, not to its first read, so a change the person made in between is
+    not written over.
+
+Looked at and not kept: a command whose `createdAt` lies in the future is
+expired (in `main` it runs at once, which is harmless without the door); the
+`addOne` re-read guard for a due time the person set in the same instant (it
+leans on per-field stamps); `docstores.ts` (it writes whole documents, and so
+does `main`'s Firestore provider).
+
+Not kept, though independent: the restart refactor (`lib/restart.ts`), the
+`configFromEnv` split, the daemon's PocketBase Slack-name store, the provider
+contract test. They served code that goes, or are refactors with no use left.
+
+### 40.3 The move: `ks-flow store-switch --go`
+
+The step from one Mac to two (section 39, point 7). It replaces 0.9's
+`ks-flow migrate-store --write` followed by `ks-setup store firestore …` and a
+restart, with one command that does the three in order. It is still typed by a
+person in a terminal on that Mac, asks once before it writes, and has no
+`--yes`. The daemon never does it.
+
+`ks-flow store-switch --go --project <gcp id> --credentials <key.json>`:
+
+1. **Check.** This Mac is on PocketBase and PocketBase answers; the key file
+   can be read; Firestore answers; the database's data format is not newer
+   than this build's (else: update first).
+2. **Count, then ask.** Read what PocketBase holds that the daemon cannot
+   rebuild (reminders with notes and pause flags, Briefing items, runs and
+   daily logs, master events, the backup index and run history, the Slack
+   names), compare with the database by id, and print per collection: to
+   add, to replace (this Mac's row is the newer), left as it is. One y/N.
+3. **Copy.** Write the rows to add and to replace. A row the database has and
+   that is the same age or newer stays. Nothing is removed, in either store.
+   Read the counts back.
+4. **Settings.** A database with no `meta/settings` and no `meta/project` (a
+   new one) gets `meta/settings` from this Mac's, with this Mac as the master.
+   A database that has one is left as it is: this Mac joins that board.
+5. **Switch.** Write the store lines into the data folder's `.env`, by the
+   code `ks-setup store` uses.
+6. **Restart** ks-flow. The daemon writes its cards, sessions and device
+   record at start, as it does on any start.
+
+Why there is no lock, journal or undo: nothing is removed anywhere, and `.env`
+is written after the copy. A run that stops before step 5 leaves the Mac on
+PocketBase exactly as it was; running it again writes the same rows. After
+step 5 the Mac is on Firestore, and its PocketBase store is still on disk as
+it was at the move: `ks-setup store pocketbase` and a restart go back to it
+(what was written after the move stays in Firestore). There is no `--back`.
+
+Accepted: ks-flow keeps running during the copy (PocketBase runs with the
+daemon), so a note changed in the seconds between the copy and the restart
+stays in PocketBase. The command says so before the y/N.
+
+`ks-flow migrate-store` goes (the new command is the same copy, safer, and
+whole). `ks-flow store-switch --status` is not built: `ks-flow status` already
+says which store a Mac is on.
+
+The daemon is not changed for a new database. A first idea, "the daemon
+creates `meta/settings` itself when the database has neither `meta/settings`
+nor `meta/project`", was dropped the same day: `main`'s daemon writes
+`meta/project` itself while it waits for the backfill, so "neither exists" is
+not a safe test inside the daemon. The move's step 4 covers the usual way
+onto a new database (a Mac starts on PocketBase, the default, and moves). A
+Mac set straight to Firestore on an empty database with `ks-setup store`
+still gets the backfill sentence, as in 0.9; the docs will say to use the
+move instead. A database that has `meta/project` and no `meta/settings` (one
+from before devices) is refused by the move with that same sentence.
+
+### 40.4 Slices
+
+Implementation subagents on Sonnet (high) unless said otherwise; the designer
+reruns every suite after each slice.
+
+| Slice | What |
+|---|---|
+| V | `plugins/ks-flow` back to `main` (the designer, with git). Suites green as on `main`. |
+| W | `plugins/ks`, `plugins/ks-master`, the marketplace file and the root `CLAUDE.md`: every hunk that belongs to the link build back to `main`'s text; multi-project step 1 untouched. This is a revert, not a docs pass: the rules, skills and `CLAUDE.md` are read by agents as instructions and must not name commands that are gone. |
+| X | The kept fixes of 40.2 (1 to 8, then 9 to 11 as a follow-up), onto `main`'s code, each with its test where one can be written. |
+| Y | The move (40.3), with tests over the memory store; the doctor's `ks-flow:store` line names it on PocketBase; `ks-flow` 0.10.0. |
+| Z | One check round by the checking session (code only), Highs fixed, then the docs for what changed (the move, the kept fixes), then the commit question to the owner, then the two-Mac try. |
+
+Versions: ks-flow 0.10.0 (one new command, one retired); ks 1.5.1 as on the
+branch; ks-master back to 0.1.1.
+
+### 40.5 As built: slices V and X (2026-11-30)
+
+**V.** `plugins/ks-flow` and `plugins/ks-master` are `main`'s content again
+(`git restore --source=main`); the marketplace file names ks-flow 0.9.2 and
+ks-master 0.1.1 until slice Y raises ks-flow. Measured on that state: 314
+tests in `plugins/ks-flow/src`, all pass; the type check clean.
+
+**X.** The eleven kept fixes are on top, in 14 files. Measured by the designer
+after the slice: 326 tests in `src` (all pass), type check clean; 7 tests in
+`web` (all pass), type check clean, `next build` compiles; `bash -n` on
+`bootstrap.sh` clean.
+
+- 1: `env_end_newline` in `bootstrap.sh`. No automated test (`bootstrap.sh` is
+  not run by a test); tried by hand on a file with no last newline.
+- 2: `web/lib/pbEndpoint.ts`, used by `boardConfig.ts` and `serverdb.ts`;
+  `config.ts` takes an empty `POCKETBASE_URL` as the local server. The daemon
+  and `bin/ks-flow` read only the plugin option `pocketbase_port`; the board
+  was the one reader of a raw `POCKETBASE_PORT`.
+- 3: `deleteWhere` in the PocketBase provider. `main` had one delete with a
+  catch-all, `deleteReminder`; it is the one switched. Its one caller in
+  `src/`, the pause-record delete in `reminderTick`, logs a failure (fix 10).
+- 4: `withTimeout`, `PocketbaseTimeout`, `pocketbaseTimeoutMs`.
+- 5: `deadProblemKeys`, `scheduler.names()`, one call in `startWatchers()`.
+  `main` already closed dead `listener:*` keys; the new part is `job:*`, and
+  closing one sends no "works again" notice.
+- 6: `liveCardTest(devices, setUp, self)` on the board.
+- 7, 8: the `reminders-fired` test; the board's `typecheck` and `test`
+  scripts with `test/register.mjs`, and tests for fixes 2 and 6.
+- 9: both branches of `recomputeDevice` (the device facts, and the legacy
+  `meta/project` write, which had the same order) keep the signature only
+  after the write worked, and log a failure.
+- 10: the pause-record delete logs a failure.
+- 11: `evidence()` appends to the re-read row. A row that is gone at the
+  re-read is "not found", as at the first read (before, it was written back).
+
+Noticed and left: `main`'s own loop that closes dead `listener:*` keys sends a
+"works again" notice for them; `bin/ks-flow` does not check that the
+PocketBase port is a number; the daemon's `lib/liveunits.ts` has no `self`
+fallback (the board's twin has it now; the daemon reads its own record from
+memory, so it is not needed there, not checked further).
+
+### 40.6 As built: slice W (2026-11-30)
+
+Outside `plugins/ks-flow`, every hunk of the link build is back to `main`'s
+text, and multi-project step 1 is as it was. Measured by the designer: 146
+tests in `plugins/ks/scripts`, 145 pass; the one failure is the old shim test
+("shims: rewrites the v2 shims…"), which fails the same way before the slice.
+`bash -n` clean on `ks-setup`, `lib/ks-config.sh`, `lib/peer-name.sh`.
+
+- `scripts/ks-setup`: `door_check`, `links_check`, `master_check`,
+  `store_check`, `flow_store_label` and `set_store_line` are gone; the
+  `ks-flow:store`, `ks-flow:firestore-key`, `ks-flow:device` and
+  `ks-flow:version` checks and `ks-setup store` are `main`'s. The `projects`,
+  `profile` and `profile:plugin` checks stay.
+- `lib/ks-config.sh`, `skills/setup/SKILL.md`, `skills/config/SKILL.md` and
+  `lib/ks-setup.spec.ts` have no difference from `main` left (the spec file's
+  whole change was 18 tests of the link build and their helper).
+- `lib/worktree.ts`: a refused `card-move` throws `main`'s message again;
+  `lib/worktree.spec.ts`, which tested only the "link the two Macs" message,
+  is deleted.
+- `lib/peer-name.sh`, `rules/ks-rules.md`, `scripts/README.md`: the link
+  wording is `main`'s; the step 1 parts stay.
+- Root `CLAUDE.md`: the ks-flow, Briefing and ks-master bullets, the Setup
+  paragraph and the version paragraph are `main`'s; the step 1 parts stay.
+  The designer compared the Setup paragraph word by word: everything the
+  link build had added to it was link, store or master text.
+- Left for the docs step: `plugins/ks/RELEASES.md` (its 2026-11-30 entry
+  still describes the link build) and the versions.
+
+### 40.7 As built: slice Y, the move (2026-11-30)
+
+The owner chose the smaller move (Inbox, 2026-11-30: "Yes, the smaller move").
+`ks-flow store-switch --go --project <gcp id> --credentials <key.json>` is
+built as 40.3 says; `ks-flow migrate-store` and
+`src/migrate-pocketbase-to-firestore.ts` are gone. ks-flow is 0.10.0.
+
+- `src/lib/store-switch.ts`: the six steps as one function over handed-in
+  dependencies, and `sortRows` (add; replace only when both rows have an
+  `updatedAt` that reads as a time and this Mac's is strictly later; else
+  leave). `src/store-switch.ts`: the entry with the real stores.
+- The copy list is the old script's: reminders, briefingItems, briefingRuns,
+  dailyLogs, masterEvents, backupRuns, backupUnits, slack_names. Master events
+  are read page by page (the old script read one page of them).
+- A device-owned row (masterEvents, backupRuns, backupUnits) without a
+  `deviceId` gets this Mac's. Current PocketBase rows carry one; rows from
+  before devices may not.
+- `meta/settings` on a new database: the shared blocks of this Mac's
+  PocketBase `meta/settings` (else of `board-settings.json`), `masterDeviceId`
+  this Mac, `sharedUpdatedAt` now: the shape `checkDeviceMode` creates on
+  PocketBase. The daemon raises the version fields at its start.
+- Order of the checks: usage (exit 2), terminal, store is PocketBase,
+  PocketBase answers, key file reads, `ks-setup` found, Firestore answers,
+  data format not newer, not a database from before devices.
+- `ks-setup` and `ks-flow restart` are run with the environment the command
+  started with, not with the old store lines that loading `.env` adds.
+- The read-back checks that every written id is there, not its content.
+- The doctor's `ks-flow:store` line on PocketBase says the board is this Mac
+  only and names the command.
+
+Measured by the designer: 354 tests in `plugins/ks-flow/src` (all pass; 28
+are the move's), type check clean; 7 in `web`, type check clean; 147 in
+`plugins/ks/scripts`, 146 pass (the old shim test fails as before); `bash -n`
+clean on `bin/ks-flow`, `bootstrap.sh`, `ks-setup`, `lib/ks-config.sh`.
+
+**Found by the designer reading the diff, and repaired:** the slice had
+deleted four cases from `bin/ks-flow` (`install-daemon`, `stop`, `restart`,
+`set-project`) while replacing `migrate-store`; no test reads that script, and
+`restart` is the command the move itself runs. They are back, word for word
+from `main`; the script's difference from `main` is now the header line, the
+`store-switch` case and the usage line. After that the designer read the
+difference from `main` of every file a slice touched for anything else
+removed by accident, and found nothing.
+
+**Run by no test:** the entry `src/store-switch.ts` (the real PocketBase and
+Firestore, the prompt, `ks-setup`, the restart) and `bin/ks-flow`. Never tried
+on a real Mac.
+
+### 40.8 Review round 23 (the checking session, 2026-11-30)
+
+One round, code only, from a frozen snapshot of the tree after slice Y (the
+checking session rebuilt it from `main` plus the snapshot and measured the
+same test counts). The revert was found clean on all four questions (nothing
+outside ks-flow names a command, file or check that is gone; nothing of
+multi-project step 1 was removed; `bin/ks-flow` has every case of `main`'s).
+Each of the eleven fixes was read as right on `main`'s code. All findings are
+in the move.
+
+| # | Finding | What was done |
+|---|---|---|
+| H1 | A relative `--credentials` path: the command reads the key from the terminal's folder, `ks-setup store` writes the path as typed, and the daemon and the board then look for it from their own folders. The Mac ends on a Firestore it cannot reach while the command says it worked. | Fixed: the path handed on is absolute (a leading `~/` is kept as typed). |
+| M1 | The source is read before the question and copied after it: what ks-flow writes to PocketBase while the question sits is not copied, and a second run refuses ("already on Firestore"). | Fixed: read and sorted again after the yes; the printed counts are a preview. |
+| M2 | "Replace when newer" can undo an archive: Briefing item ids come from the Slack thread and daily-log ids from the date, so two Macs hold the same ids, and a PocketBase row touched later replaces the shared row whole, status included. | Fixed by a simpler rule, decided by the designer: **the move only adds.** A row whose id the database has is left as it is, always. A Mac that moves joins the board as it is. This changes one sentence of what the owner approved ("replaced only when this Mac's is the newer one"); they are told, with the choice to have it back. |
+| M3 | Rows without `updatedAt` (reminders, backup rows, master events, Briefing runs, Slack names) were never compared, and the count line did not say so. | Covered by M2's rule: the line now reads "already there", and the sentence under it says such rows are not compared. Still true, and logged: after going back to PocketBase and moving again, edits made there to rows the database has stay behind; a unit both Macs have (the main checkout) keeps the other Mac's backup-index row, which costs one re-upload. |
+| L1 | `ks-setup store` writes the four `.env` lines one by one, `DB_PROVIDER` first; a stop in between reads as the emulator. | Fixed: `DB_PROVIDER` is written last. |
+| L2 | `ks-setup store` can exit 0 when the `.env` write failed (an unwritable data folder); the move then restarted and reported Firestore. | Fixed in the move: it reads the store back from `.env` after `ks-setup`, and stops when it is not Firestore. |
+| L3 | A client-email and private-key pair set for the daemon wins over the key file; the move clears it only for its own run, so the move can check one identity and the daemon use another. | Logged. |
+| L4 | `ks-setup store` needs `KS_PROJECT_ROOT_PATH`; without it the move fails at the switch, after the copy and after the settings were created. A second run is safe. | Logged. |
+| L5 | Settings created and the switch then failing leaves a database whose master is a Mac that is not on it yet; a second run on that Mac repairs it. | Logged. |
+| L6 | `recomputeDevice` now logs a failed write where it threw to its caller; a write that keeps failing for a reason other than the network is only in the log. `wroteLegacyProject` is set before the write, failed or not (as in `main`). | Logged. |
+| L7 | A note deleted on the shared board after a first move comes back on a second move from the old PocketBase copy. It follows from "never deletes". | Logged. |
+
+Per the working rule there is no second check round: the fixes above are
+covered by tests and read by the designer.
+
+**As built after round 23.** 40.3's step 2 and step 3 are changed by this:
+there is no "replace"; the count line reads `add N, already there N`, both
+stores are read again after the yes, and the copy uses that second reading.
+
+- `keyPath(typed, cwd)` in `lib/store-switch.ts`: `~` and `~/…` stay as
+  typed, anything else is resolved against the folder the command runs in;
+  the one value serves the key check, the Firestore config and `ks-setup`.
+- `sortRows` returns the rows to add and the number already there.
+- `storeInEnv(text)` reads the store a `.env` text names (the first
+  `DB_PROVIDER` line, else Firestore when the mode is `cloud` and a project
+  is set, else PocketBase), and the move stops without restarting when it is
+  not Firestore after `ks-setup`.
+- `ks-setup store firestore` writes the key, the project, the mode and then
+  `DB_PROVIDER`. The designer changed the slice's order (mode first) to this
+  one: ks-flow takes "cloud with a project" as Firestore even with no
+  `DB_PROVIDER` line, so the key has to be there before the mode is.
+
+Measured by the designer: 361 tests in `plugins/ks-flow/src` (all pass; 35
+are the move's), type check clean; 7 in `web`, type check clean; 147 in
+`plugins/ks/scripts`, 146 pass (the old shim test); `bash -n` clean on the
+four scripts. `bin/ks-flow` differs from `main` by 8 lines added and 8
+removed, as after the repair.
+
+Docs brought in line with the code after the round (not checked by the
+checking session): `plugins/ks/RELEASES.md` (the 2026-11-30 entry rewritten),
+`plugins/ks-flow/README.md` ("Moving from PocketBase", the command table),
+the root `CLAUDE.md` (the move in the ks-flow paragraph), the setup skill
+(which command for which Mac), and a note on the dropped section of
+`docs/multi-project-design.md`.

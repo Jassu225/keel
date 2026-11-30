@@ -222,6 +222,33 @@ test('add and evidence: an item archived while they run is skipped, never re-ope
   assert.deepEqual(ev.evidence, []);
 });
 
+test('evidence: a change the person made between the first read and the write is kept, with the new evidence on it', async () => {
+  const e = env();
+  const [r] = await add(e, [parseInput(raw(src('1.000001')))]);
+  const moved = '2026-10-28T09:00:00.000Z';
+  // The person moves the due time on the board right after the CLI's first read.
+  class MovesDueAfterFirstRead extends MemoryBriefing {
+    armed: string | null = null;
+    override async getBriefingItem(projectId: string, uid: string): Promise<BriefingItemDoc | null> {
+      const doc = await super.getBriefingItem(projectId, uid);
+      if (doc && uid === this.armed) {
+        this.armed = null;
+        await this.upsertBriefingItem(projectId, { ...doc, dueAt: moved, dueSetByYou: true });
+      }
+      return doc;
+    }
+  }
+  const store = new MovesDueAfterFirstRead();
+  await store.upsertBriefingItem(P, (await e.store.getBriefingItem(P, r.uid))!);
+  store.armed = r.uid;
+  const out = await evidence({ ...e, store }, r.uid, 'PR #12 merged');
+  assert.equal('evidence' in out && out.evidence?.length, 1);
+  const after = (await store.getBriefingItem(P, r.uid))!;
+  assert.equal(after.dueAt, moved, 'the due time the person moved is kept');
+  assert.equal(after.dueSetByYou, true);
+  assert.deepEqual(after.evidence, [{ at: MON.toISOString(), text: 'PR #12 merged' }]);
+});
+
 test('add: a due time the person set is never moved by the master', async () => {
   const e = env();
   const s = src('1761472800.000100');

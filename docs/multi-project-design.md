@@ -500,7 +500,7 @@ Answered by the owner in the Inbox thread "Multi-project KS", 2026-11-28.
 | 9 | Outside tools | A source is a described entry, with an optional command for the card ribbon and for starting from the board (section 2c). |
 | 10 | Module split | Linear, Slack and Grain become their own plugins; per-project choice lives in the profile (section 2a). Raised by the owner; the shape was not objected to. |
 | 11 | The main session | Today's always-on master goes away. Briefing, log-in and log-off become fresh sessions on a schedule. We build our own thin orchestrator, one per project, after the multi-project parts (section 6). Claude Code Projects is not available on the owner's Team plan. |
-| 12 | How devices talk to each other (chat, 2026-11-29) | Not through the database. Each Mac keeps its own store; daemons are linked once and talk over Tailscale, as Plannotator's Inboxes do. Tailscale only for now. The existing data is ported. See the last section. |
+| 12 | How devices talk to each other (chat, 2026-11-29) | Not through the database. Each Mac keeps its own store; daemons are linked once and talk over Tailscale, as Plannotator's Inboxes do. Tailscale only for now. The existing data is ported. See the last section. **Reversed by the owner on 2026-11-30:** more than one Mac means one shared Firestore, one Mac may use PocketBase; no links and no Tailscale in ks-flow (`docs/ks-flow-links-spec.md`, sections 39 and 40). |
 
 Nothing is open here; the last section lists its own open points.
 
@@ -931,6 +931,15 @@ to avoid.
   this marketplace then never gets the KarmaSuite plugin.
 
 ### Devices talk over Tailscale; the store is each Mac's own (2026-11-29)
+
+> **Reversed on 2026-11-30, before release.** The owner decided that more than
+> one Mac means one shared Firestore, and that one Mac may use PocketBase: no
+> links and no Tailscale in ks-flow. ks-flow went back to `main`'s 0.9.2 with
+> a short list on top (eleven fixes, and `ks-flow store-switch --go` for a
+> PocketBase Mac that joins). The decision and the build are sections 39 and
+> 40 of `docs/ks-flow-links-spec.md`. What follows is kept as the record of
+> the design that was built and dropped; its code is the branch's first
+> commit.
 
 Decided by the owner in the chat. **Built in two phases and checked by an
 independent session (round 14); not tried on real hardware** (see "Phase 2

@@ -456,16 +456,19 @@ export async function evidence(
   text: string,
   url?: string,
 ): Promise<{ uid: string; evidence: BriefingItemDoc['evidence'] } | { uid: string; skipped: 'archived' }> {
+  const first = await env.store.getBriefingItem(env.projectId, uid);
+  if (!first) throw new NotFoundError(`no briefing item ${uid}`);
+  if (first.status === 'archived') return { uid, skipped: 'archived' };
+  const now = env.now().toISOString();
+  // Re-read right before the write (see addOne) and append to that row, so a
+  // change the person made since the first read is kept, and an item archived
+  // since is skipped. Residual race: no transaction in the store, so a change
+  // in the gap between this read and the write is still overwritten.
   const doc = await env.store.getBriefingItem(env.projectId, uid);
   if (!doc) throw new NotFoundError(`no briefing item ${uid}`);
   if (doc.status === 'archived') return { uid, skipped: 'archived' };
-  const now = env.now().toISOString();
   doc.evidence = [...doc.evidence, { at: now, text, ...(url ? { url } : {}) }];
   doc.updatedAt = now;
-  // Re-read right before the write (see addOne): skip an item archived since.
-  // Residual race: no transaction in the store, so an archive in the gap
-  // between this read and the write is still overwritten.
-  if ((await env.store.getBriefingItem(env.projectId, uid))?.status === 'archived') return { uid, skipped: 'archived' };
   await env.store.upsertBriefingItem(env.projectId, doc);
   return { uid, evidence: doc.evidence };
 }
