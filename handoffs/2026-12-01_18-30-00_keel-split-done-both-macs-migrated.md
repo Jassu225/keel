@@ -49,10 +49,9 @@ task: Split the KS plugins into Keel, move both Macs and the store over, then bo
 
 - **Mac B uses only the remote marketplaces.** Owner: "even if we want to modify, I'll just use a new session and modify, and then push, and then update the marketplaces".
 - **Where Keel work happens.**
-  - The worktree is `~/git/ks-worktree/multi-project`, branch `keel-main`, tracking `keel/main`.
-  - Push with `git push keel keel-main:main`. A plain `git push` refuses because the names differ, and `push.default` is shared with `~/git/ks`, so it was left alone.
-  - The branch can't be named `main`, because `~/git/ks` (the same git store) has KS's `main` checked out.
-  - **Never edit `~/git/keel` directly**: it is Mac A's daemon clone, and once dirty it counts as a dev build (no release announce, no self-update). After a push, run `git -C ~/git/keel pull --ff-only`; Mac A's daemon then writes the release into the store and Mac B updates within a minute or two.
+  - Use a separate clone of `Jassu225/keel` on `main`: `~/git/keel-dev` (`git clone git@github.com:Jassu225/keel.git ~/git/keel-dev`). Plain `git pull` and `git push`.
+  - This session worked in `~/git/ks-worktree/multi-project` (a KS-repo worktree, branch `keel-main` → `keel/main`). It is retired; remove it with `git -C ~/git/ks worktree remove ~/git/ks-worktree/multi-project`.
+  - **Never edit `~/git/keel` directly**: it is Mac A's daemon clone, and once dirty it counts as a dev build (no release announce, no self-update; a restart also builds whatever is half-edited there). After a push, run `git -C ~/git/keel pull --ff-only`; Mac A's daemon then writes the release into the store and Mac B updates within a minute or two.
 - **The project switcher (owner, 2026-12-01; spec section 6 and D4 updated).**
   - **The master project:** `meta/settings.masterProjectId`, chosen in Settings → Devices. When unset, it is the followed project at this Mac's `KEEL_PROJECT_ROOT_PATH`.
   - **Pages tied to the master project:** Briefing, the Daily log and the master controls (Brief me, Restart master, both on the Briefing page). On another project those pages show "belongs to <master>" with a button to switch.
@@ -85,7 +84,7 @@ None after this handoff's commit. It includes `docs/keel-split-plan.md`, steps 8
 
 ## Resume Point
 
-The next session runs in the Keel repo's `main`. If it's a new checkout or worktree rather than this one, see the "Where Keel work happens" rule above: don't edit `~/git/keel` itself.
+The next session runs in `~/git/keel-dev` (a clone of Keel on `main`; see "Where Keel work happens" above). Don't edit `~/git/keel` itself.
 
 1. **Check 0.13.1 on both Macs.**
    - On Mac A: `git -C ~/git/keel pull --ff-only`, then `keel-board restart`.
