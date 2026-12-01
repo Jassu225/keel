@@ -182,17 +182,42 @@ function cutPart(input, chaptersFile, n) {
     else merged.push([...r]);
   }
 
-  // Pass 2: encode the kept frames.
+  // Pass 2: encode the kept frames, CHUNK ranges at a time. ffmpeg's expression
+  // parser gives up on a select with hundreds of between() terms (a long part
+  // with many stills: "Error while parsing expression … Cannot allocate
+  // memory"), so each chunk gets its own select over a slice of the raw file
+  // (-ss/-to around its ranges; -copyts keeps t on the raw timeline), and the
+  // chunks are joined. showinfo sits before setpts, so `kept` holds raw times
+  // in order and toCut(), chapters and cues work on the joined cut.
+  const CHUNK = 60;
   const cut = path.join(tmp, `cut-${n}.mp4`);
-  const select = merged.map(([a, b]) => `between(t,${Math.max(0, a).toFixed(4)},${b.toFixed(4)})`).join('+');
-  const filterFile = path.join(tmp, `filter-${n}.txt`);
-  fs.writeFileSync(filterFile, `select='${select}',showinfo,setpts=N/(${fps}*TB),scale=trunc(iw/2)*2:trunc(ih/2)*2`);
-  const encoded = run('ffmpeg', [
-    '-hide_banner', '-y', '-i', input, '-an', '-/filter:v', filterFile, '-r', String(fps),
-    '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-pix_fmt', 'yuv420p', cut,
-  ]);
-  const kept = showinfoTimes(encoded.stderr);
+  const pieces = [];
+  const kept = [];
+  for (let c = 0; c * CHUNK < merged.length; c++) {
+    const slice = merged.slice(c * CHUNK, (c + 1) * CHUNK);
+    const from = Math.max(0, slice[0][0] - 1);
+    const to = slice[slice.length - 1][1] + 1;
+    const select = slice.map(([a, b]) => `between(t,${Math.max(0, a).toFixed(4)},${b.toFixed(4)})`).join('+');
+    const filterFile = path.join(tmp, `filter-${n}-${c}.txt`);
+    fs.writeFileSync(filterFile, `select='${select}',showinfo,setpts=N/(${fps}*TB),scale=trunc(iw/2)*2:trunc(ih/2)*2`);
+    const piece = path.join(tmp, `cut-${n}-${c}.mp4`);
+    const encoded = run('ffmpeg', [
+      '-hide_banner', '-y', '-ss', from.toFixed(4), '-to', to.toFixed(4), '-copyts', '-i', input, '-an',
+      '-/filter:v', filterFile, '-r', String(fps),
+      '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-pix_fmt', 'yuv420p', piece,
+    ]);
+    const times = showinfoTimes(encoded.stderr);
+    if (!times.length) continue;
+    kept.push(...times);
+    pieces.push(piece);
+  }
   if (!kept.length) die(`no frames of ${input} survived the cut`);
+  if (pieces.length === 1) fs.renameSync(pieces[0], cut);
+  else {
+    const list = path.join(tmp, `pieces-${n}.txt`);
+    fs.writeFileSync(list, pieces.map((p) => `file '${p.replace(/'/g, "'\\''")}'`).join('\n') + '\n');
+    run('ffmpeg', ['-hide_banner', '-y', '-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', cut]);
+  }
   const length = kept.length / fps;
 
   // Raw time → time in this part's cut: the first kept frame at or after it.

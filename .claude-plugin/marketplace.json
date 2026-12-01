@@ -60,7 +60,7 @@
       "name": "keel-browser",
       "source": "./plugins/keel-browser",
       "description": "Browser testing on demand: the agent-browser MCP server and a skill that records a test run as a short review video with title cards and chapters",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "author": {
         "name": "Jaswanth Sai Sattenapalli"
       },

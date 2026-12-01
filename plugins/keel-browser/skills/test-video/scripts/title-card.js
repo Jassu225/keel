@@ -8,6 +8,9 @@
 //   __ksVideo.card(title, subtitle, ms, step)  title card over the blurred page for ms (default 6000)
 //   __ksVideo.verdict(pass, note, ms)          PASS/FAIL banner at the top for ms (default 6000)
 //   __ksVideo.note(text)                       transcript line, shown as a caption while recording
+//                                              ("Observed: …" warns when no show() just before had it all in view)
+//   __ksVideo.show(selector)                   promise: scroll the element to the middle, outline it 1.5 s,
+//                                              resolve {text, whole, hiddenParts, warning?} with only the text in view
 //   __ksVideo.hold(ms)                         promise that resolves after ms (the card's wait, in the same eval)
 //   __ksVideo.until(predicate, timeoutMs)      promise that resolves when predicate() is true (polls every 500 ms)
 //   __ksVideo.chapters()                       JSON {t0, chapters[]} for finish-video.mjs
@@ -101,7 +104,7 @@
   const CHECK = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
   const CROSS = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg>';
 
-  const show = (html, ms) => {
+  const overlay = (html, ms) => {
     const host = document.createElement('div');
     host.setAttribute('aria-hidden', 'true');
     host.setAttribute('inert', '');
@@ -281,6 +284,71 @@
     drawCaptions();
   };
 
+  // --- Show what an Observed note is based on --------------------------------
+  // show(target) scrolls the element to the middle of the window, outlines it
+  // for a moment and returns only the text a viewer can read in the frame: text
+  // inside the window and clear of the caption box. Never verify with
+  // innerText, which includes text scrolled out of view.
+  const SHOW_MS = 1500;
+  const SHOW_FRESH_MS = 60000;
+  let lastShow = null;
+  const outline = (r) => {
+    if (!ensurePointerLayer()) return;
+    const box = document.createElement('div');
+    box.style.cssText = `position:absolute;left:${r.left - 4}px;top:${r.top - 4}px;width:${r.width + 8}px;height:${r.height + 8}px;` +
+      'box-sizing:border-box;border:3px solid rgba(255,159,10,0.95);border-radius:8px;box-shadow:0 0 0 4px rgba(255,204,0,0.25);';
+    pointerWrap.appendChild(box);
+    setTimeout(() => box.remove(), SHOW_MS);
+  };
+  const captionRect = () => {
+    const cap = captionWrap && captionWrap.isConnected ? captionWrap.firstElementChild : null;
+    return cap ? cap.getBoundingClientRect() : null;
+  };
+  const readable = (rect, cap) =>
+    rect.width > 0 && rect.height > 0 &&
+    rect.top >= 0 && rect.left >= 0 && rect.bottom <= innerHeight && rect.right <= innerWidth &&
+    !(cap && rect.bottom > cap.top && rect.top < cap.bottom && rect.right > cap.left && rect.left < cap.right);
+  const visibleText = (el) => {
+    const cap = captionRect();
+    const shown = [];
+    let hidden = 0;
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const text = node.nodeValue.replace(/\s+/g, ' ').trim();
+      if (!text) continue;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const rects = [...range.getClientRects()];
+      if (!rects.length) continue; // not rendered (display: none)
+      if (rects.every((r) => readable(r, cap))) shown.push(text);
+      else hidden++;
+    }
+    return { shown, hidden };
+  };
+  const show = (target) => {
+    const el = typeof target === 'string' ? document.querySelector(target) : target;
+    if (!(el instanceof Element)) return Promise.reject(new Error(`show: nothing matches ${target}`));
+    el.scrollIntoView({ block: 'center', inline: 'nearest' });
+    return new Promise((resolve) => {
+      // Let the scroll (and a smooth-scrolling page) settle, then move the
+      // captions out of the way and read what is on screen.
+      setTimeout(() => {
+        const r = el.getBoundingClientRect();
+        trackAction(r.bottom);
+        if (highlightOn()) outline(r);
+        const { shown, hidden } = visibleText(el);
+        const whole = hidden === 0 && readable(r, captionRect());
+        lastShow = { at: Date.now(), whole };
+        resolve({
+          text: shown.join(' · '),
+          whole,
+          hiddenParts: hidden,
+          ...(whole ? {} : { warning: 'part of it is outside the window or under the caption: scroll and show() each part, and leave out what you could not see' }),
+        });
+      }, 400);
+    });
+  };
+
   // Captions still up are drawn again after a navigation, once there's a body.
   if (document.readyState === 'loading') addEventListener('DOMContentLoaded', drawCaptions, { once: true });
   else drawCaptions();
@@ -305,7 +373,7 @@
       return 'highlight and captions off';
     },
     card(title, subtitle = '', ms = CARD_MS, step = '') {
-      show(
+      overlay(
         '<div class="backdrop"></div><div class="center"><div class="card">' +
           (step ? `<div class="step">${esc(step)}</div>` : '') +
           `<div class="title">${esc(title)}</div>` +
@@ -316,7 +384,7 @@
       return record({ kind: 'card', title: String(title), subtitle: String(subtitle || ''), step: String(step || ''), t: Date.now() });
     },
     verdict(pass, note = '', ms = VERDICT_MS) {
-      show(
+      overlay(
         `<div class="top"><div class="pill ${pass ? 'pass' : 'fail'}">` +
           `<div class="icon">${pass ? CHECK : CROSS}</div>` +
           `<div><div class="label">${pass ? 'PASS' : 'FAIL'}</div>${note ? `<div class="note">${esc(note)}</div>` : ''}</div>` +
@@ -328,8 +396,16 @@
     note(text) {
       const line = String(text ?? '');
       caption(line);
-      return record({ kind: 'note', text: line, t: Date.now() });
+      const t = record({ kind: 'note', text: line, t: Date.now() });
+      // An Observed note must rest on what show() found on screen just before.
+      if (/^\s*observed\b/i.test(line)) {
+        const fresh = lastShow && Date.now() - lastShow.at < SHOW_FRESH_MS;
+        if (!fresh) return { t, warning: 'Observed note without a show() in the last minute: verify with __ksVideo.show(selector) first' };
+        if (!lastShow.whole) return { t, warning: 'the last show() target was not wholly in view: the note may claim text that is not on screen' };
+      }
+      return t;
     },
+    show,
     hold(ms) {
       return new Promise((resolve) => setTimeout(() => resolve(`held ${ms} ms`), ms));
     },

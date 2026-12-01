@@ -54,13 +54,19 @@ claude-keel-test            # same as: claude-keel --local-plugin keel-browser
     yellow circle that fades in, grows (ease-out) and fades out in 0.7 s,
     two for a double-click, and a field filled without a click gets one too.
     The pointer itself is agent-browser's `--cursor`;
+  - verification from the screen: `__ksVideo.show(selector)` scrolls the
+    checked element to the middle, outlines it and returns only the text in
+    view, which the "Observed:" note is built from (never `innerText`, which
+    includes off-screen text); an "Observed:" note warns when no such
+    `show()` had its element wholly in view;
   - a PASS/FAIL banner after each check, 6 s: a charcoal pill near the top
     with a green check or red cross, over the page left sharp so the result
     stays visible;
   - `scripts/finish-video.mjs` cuts the still stretches (the agent thinking
     between actions) so they play 8x faster, writes one MP4 chapter per
     check, and joins a long test recorded in parts into one video with
-    continuous chapters;
+    continuous chapters; it encodes 60 kept stretches at a time, because one
+    ffmpeg select with hundreds of ranges fails to parse on long recordings;
   - captions of the steps: each `__ksVideo.note(...)` says which page and
     what is clicked or typed, and one "Observed:" note ends each check (no
     explanations; the card already says what's tested and expected). They

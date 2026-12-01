@@ -121,8 +121,8 @@ where you are and what you click or type, then what you observed.
 - Captions sit at the bottom of the page and move to the top while the
   pointer or the field being typed in is in the bottom 30%. A note written
   while one is still up joins it as a second line. They're part of the
-  video, so if a result you verify sits at the bottom with no pointer near
-  it, scroll it higher up before the Observed note.
+  video, so verify a result with `__ksVideo.show(selector)` (Each check, step
+  3): it brings the element to the middle and keeps the captions off it.
 
 ### Each check
 
@@ -137,8 +137,22 @@ where you are and what you click or type, then what you observed.
 2. **Do the check.** Batch actions whose outcome you can predict (see
    Driving the app). Put a step note right before each action:
    `["eval", "__ksVideo.note(\"Expense Actuals: open the Fund filter, choose ENA.\")"]`.
-3. **Verify**, reading the actual values, then one Observed note:
-   `__ksVideo.note("Observed: 6 rows, all ENA; total $12,400.")`.
+3. **Verify from what is on screen**, then one Observed note. For each
+   element you check, one `ab_eval` (it waits for the promise):
+   `__ksVideo.show(".restrictions-panel")`. It scrolls the element to the
+   middle of the window, outlines it for the viewer, moves the captions out of
+   its way, and returns `{text, whole, hiddenParts, warning?}` where `text` is
+   only what can be read in the frame. Build the Observed note from that
+   `text`. When `whole` is false (the element is taller than the window, or
+   part of it is under a caption), scroll and `show()` each part, or leave out
+   what you couldn't see. Take an `ab_screenshot` when the value is drawn
+   rather than written (a chart, a colour, an icon). **Never** use
+   `innerText`, `textContent` or any DOM read that includes off-screen content
+   as evidence for an Observed note or a verdict: the video must show what the
+   note claims. Then:
+   `__ksVideo.note("Observed: 6 rows, all ENA; total $12,400.")`. A note
+   starting "Observed" returns a `warning` when no `show()` in the last minute
+   had its element wholly in view; fix that before the verdict.
 4. **Verdict banner**, one `ab_eval`:
    ```js
    __ksVideo.verdict(true, "6 ENA rows shown, total matches");
