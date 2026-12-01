@@ -385,3 +385,74 @@ test('a second run finds nothing to do', () => {
   // the old plugin entry is still listed for the person
   assert.match(r.out, /claude plugin uninstall ks@karmasuite/)
 })
+
+const PATH_LINES = (home: string) =>
+  [
+    '# FIRESTORE_CREDENTIALS=~/.config/ks/commented.json',
+    `FIRESTORE_CREDENTIALS=${home}/.config/ks/key.json`,
+    'KS_FLOW_PORT=4317',
+    `export GCS_CREDENTIALS="~/.config/ks/key.json"`,
+    'A=$HOME/.config/ks/k.json',
+    'B="${HOME}/.config/ks"',
+    'C=~/.config/ks-try/a',
+    'D=~/.claude/ks-time/x',
+    'E=~/.claude/plugins/data/ks-flow/mac/.env',
+    'F=~/.claude/plugins/data/ks-flow-karmasuite/x',
+    'G=~/.config/ksx/y',
+    '',
+  ].join('\n')
+
+test('paths to the old folders inside settings values follow the move', () => {
+  const m = oldMac()
+  const home = m.home
+  write(join(home, '.config', 'ks', 'gcs.env'), `GCS_BUCKET=bkt\nGCS_CREDENTIALS=~/.config/ks/key.json\n# note ~/.config/ks/key.json\n`)
+  write(join(home, '.claude', 'plugins', 'data', 'ks-flow', 'mac', '.env'), PATH_LINES(home))
+  write(join(home, '.config', 'ks-try', 'gcs.env'), 'GCS_CREDENTIALS=~/.config/ks-try/a\n')
+  const r = run(m)
+  assert.equal(r.status, 0, r.out)
+  assert.match(r.out, /rewrite paths to the old folders in 3 settings file\(s\) \(e\.g\. [A-Z_, ]+\)/)
+  assert.equal(read(home, '.config', 'keel', 'gcs.env'), `GCS_BUCKET=bkt\nGCS_CREDENTIALS=~/.config/keel/key.json\n# note ~/.config/ks/key.json\n`)
+  assert.equal(read(home, '.config', 'keel-try', 'gcs.env'), 'GCS_CREDENTIALS=~/.config/keel-try/a\n')
+  const env = read(home, '.claude', 'plugins', 'data', 'keel-board', 'mac', '.env')
+  assert.match(env, new RegExp(`^FIRESTORE_CREDENTIALS=${home}/\\.config/keel/key\\.json$`, 'm'))
+  assert.match(env, /^KEEL_BOARD_PORT=4317$/m)
+  assert.match(env, /^export GCS_CREDENTIALS="~\/\.config\/keel\/key\.json"$/m)
+  assert.match(env, /^A=\$HOME\/\.config\/keel\/k\.json$/m)
+  assert.match(env, /^B="\$\{HOME\}\/\.config\/keel"$/m)
+  assert.match(env, /^C=~\/\.config\/keel-try\/a$/m)
+  assert.match(env, /^D=~\/\.claude\/keel-time\/x$/m)
+  assert.match(env, /^E=~\/\.claude\/plugins\/data\/keel-board\/mac\/\.env$/m)
+  assert.match(env, /^# FIRESTORE_CREDENTIALS=~\/\.config\/ks\/commented\.json$/m) // a comment stays
+  assert.match(env, /^F=~\/\.claude\/plugins\/data\/ks-flow-karmasuite\/x$/m) // frozen legacy name stays
+  assert.match(env, /^G=~\/\.config\/ksx\/y$/m) // not a whole segment
+})
+
+test('a Mac already on the Keel folders gets its stale paths rewritten, once', () => {
+  const m = oldMac()
+  assert.equal(run(m).status, 0)
+  const env = join(m.home, '.claude', 'plugins', 'data', 'keel-board', 'mac', '.env')
+  writeFileSync(env, `FIRESTORE_CREDENTIALS=${m.home}/.config/ks/ks-flow-key.json\nFIRESTORE_PROJECT=p\n`)
+  const before = snap(m)
+  const dry = run(m, ['--dry-run'])
+  assert.match(dry.out, /rewrite paths to the old folders in 1 settings file\(s\) \(e\.g\. FIRESTORE_CREDENTIALS\)/)
+  assert.doesNotMatch(dry.out, /ks-flow-key/)
+  assert.deepEqual(snap(m), before)
+  const r = run(m)
+  assert.equal(r.status, 0, r.out)
+  assert.match(r.out, /rewrite paths to the old folders/)
+  assert.equal(read(env), `FIRESTORE_CREDENTIALS=${m.home}/.config/keel/ks-flow-key.json\nFIRESTORE_PROJECT=p\n`)
+  const after = snap(m)
+  const again = run(m)
+  assert.match(again.out, /nothing: this Mac is already on the Keel names/)
+  assert.deepEqual(snap(m), after)
+})
+
+test('--dry-run lists the path rewrite at the old places and changes nothing', () => {
+  const m = oldMac()
+  write(join(m.home, '.claude', 'plugins', 'data', 'ks-flow', 'mac', '.env'), PATH_LINES(m.home))
+  const before = snap(m)
+  const r = run(m, ['--dry-run'])
+  assert.equal(r.status, 0, r.out)
+  assert.match(r.out, /rewrite paths to the old folders in 1 settings file\(s\) \(e\.g\. FIRESTORE_CREDENTIALS, GCS_CREDENTIALS, A\)/)
+  assert.deepEqual(snap(m), before)
+})

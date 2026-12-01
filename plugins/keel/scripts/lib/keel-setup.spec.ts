@@ -969,3 +969,52 @@ test('memory link: two projects of one folder name in one call are refused befor
   assert.equal(m.auto(a), undefined)
   assert.equal(existsSync(join(m.clone, 'app')), false)
 })
+
+// `keel-setup deps` and `apply` cover every copy the commands can run: the one the
+// script was started from AND the live one (the shims' versioned install), which a
+// full-path run from the marketplace copy used to leave without node_modules.
+function depsEnv(live: string) {
+  const home = realpathSync(mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'keel-deps-')))
+  mkdirSync(join(home, '.claude'), { recursive: true })
+  writeFileSync(join(home, '.claude', 'settings.json'), '{}')
+  const fakebin = join(home, 'fakebin')
+  mkdirSync(fakebin, { recursive: true })
+  writeFileSync(join(fakebin, 'npm'), '#!/bin/bash\nexit 1\n', { mode: 0o755 })
+  return {
+    home,
+    env: {
+      PATH: `${fakebin}:${process.env.PATH ?? ''}`,
+      HOME: home,
+      SHELL: '/bin/zsh',
+      KEEL_ROOT_KEEL: live,
+      KEEL_SECURITY_BIN: '/usr/bin/false',
+      KEEL_LAUNCHCTL_BIN: '/usr/bin/false',
+      KSC_LEGACY_FILES: '',
+      KEEL_CLAUDE_BIN: '/usr/bin/false',
+    },
+  }
+}
+
+test('deps: reports both the running copy and the live copy', () => {
+  const live = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'keel-live-'))
+  mkdirSync(join(live, 'scripts', 'node_modules', 'tsx'), { recursive: true })
+  const { env } = depsEnv(live)
+  const r = spawnSync(join(SCRIPTS_DIR, 'keel-setup'), ['deps'], { encoding: 'utf8', env, timeout: 60_000 })
+  const out = `${r.stdout}${r.stderr}`
+  assert.ok(out.includes(`(${live})`), out)
+  assert.ok(out.includes(`(${SCRIPTS_DIR.replace(/\/scripts$/, '')})`), out)
+})
+
+test('apply: installs CLI dependencies into the live copy too, quiet when all are there', () => {
+  const live = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'keel-live-'))
+  mkdirSync(join(live, 'scripts'), { recursive: true }) // no node_modules
+  const { env } = depsEnv(live)
+  const r = spawnSync(join(SCRIPTS_DIR, 'keel-setup'), ['apply'], { encoding: 'utf8', env, timeout: 120_000, input: '' })
+  const out = `${r.stdout}${r.stderr}`
+  assert.match(out, /== keel CLI dependencies/)
+  assert.ok(out.includes(`not installed (${live};`), out)
+  // with every copy installed, apply says nothing about it
+  mkdirSync(join(live, 'scripts', 'node_modules', 'tsx'), { recursive: true })
+  const q = spawnSync(join(SCRIPTS_DIR, 'keel-setup'), ['apply'], { encoding: 'utf8', env, timeout: 120_000, input: '' })
+  assert.doesNotMatch(`${q.stdout}${q.stderr}`, /== keel CLI dependencies/)
+})

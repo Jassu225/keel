@@ -845,19 +845,28 @@ deps_install() {
   esac
   [ -d "$root/scripts/node_modules/tsx" ]
 }
-# keel-setup deps: the dependencies of the keel copy the commands run, and of the
-# one Claude loads for the project when that is another folder.
-deps_cmd() {
-  local roots=() r seen=" " rc=0 live
-  roots+=("$KEEL_ROOT_DIR")
-  live="$(cd "$(ksc_project_root 2>/dev/null || echo "$PWD")" 2>/dev/null; ksr_live_root keel 2>/dev/null)" && roots+=("$live")
-  for r in "${roots[@]}"; do
+# The keel copies whose CLI dependencies matter, one folder per line: the one the
+# commands run now ($KEEL_ROOT_DIR, e.g. the marketplace copy a full path starts) and
+# the one Claude loads for the project when that is another (the versioned install the
+# ~/.local/bin shims run).
+deps_roots() {
+  local r live seen=" "
+  live="$(cd "$(ksc_project_root 2>/dev/null || echo "$PWD")" 2>/dev/null; ksr_live_root keel 2>/dev/null)" || live=""
+  for r in "$KEEL_ROOT_DIR" "$live"; do
     [ -n "$r" ] && [ -d "$r" ] || continue
     case "$seen" in *" $r "*) continue ;; esac; seen="$seen$r "
+    printf '%s\n' "$r"
+  done
+  return 0
+}
+# keel-setup deps: the dependencies of every deps_roots copy.
+deps_cmd() {
+  local r rc=0
+  while IFS= read -r r; do
     if [ -d "$r/scripts/node_modules/tsx" ]; then say "ok   keel CLI dependencies already installed ($r)"
     elif deps_install "$r"; then say "ok   keel CLI dependencies installed ($r)"
     else say "ERR  keel CLI dependencies not installed ($r): needs npm and the network; log: $(claude_plugins_dir)/data/keel-$MARKETPLACE/deps/install.log"; rc=1; fi
-  done
+  done < <(deps_roots)
   return $rc
 }
 # <plugin>'s marketplace: keel's own, unless the plugin is installed only from
@@ -1439,11 +1448,15 @@ apply() {
   say "  shims written"
   add_path_line
 
-  if [ ! -d "$KEEL_ROOT_DIR/scripts/node_modules/tsx" ]; then
-    say "== keel CLI dependencies"
-    if deps_install "$KEEL_ROOT_DIR"; then say "  installed"
-    else say "  not installed (npm and the network needed): keel-setup deps"; fi
-  fi
+  # Every copy the commands can run: the one this was started from and the live one
+  # (the shims' versioned install), each only when it lacks them.
+  local dr dheading=0
+  while IFS= read -r dr; do
+    [ -d "$dr/scripts/node_modules/tsx" ] && continue
+    [ "$dheading" = 1 ] || { say "== keel CLI dependencies"; dheading=1; }
+    if deps_install "$dr"; then say "  installed ($dr)"
+    else say "  not installed ($dr; npm and the network needed): keel-setup deps"; fi
+  done < <(deps_roots)
 
   say "== project"
   if ! ksc_project_root >/dev/null 2>&1; then

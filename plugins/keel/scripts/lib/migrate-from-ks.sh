@@ -192,6 +192,72 @@ mig_data() {
   done
 }
 
+# ── folder paths inside settings values ─────────────────────────────────────
+# A value that names an old folder (FIRESTORE_CREDENTIALS=~/.config/ks/key.json,
+# GCS_CREDENTIALS, ...) keeps pointing at where the file was: it is rewritten to
+# the new folder, in the form it was written in (absolute, ~/, $HOME/, ${HOME}/).
+# Only whole path segments match (.config/ks, then /, a quote, a space or the end:
+# never .config/ks-try or plugins/data/ks-flow-karmasuite); comments and keys stay.
+MIG_PATH_MAP=".config/ks-try .config/keel-try
+.config/ks .config/keel
+.claude/plugins/data/ks-flow .claude/plugins/data/keel-board
+.claude/ks-time .claude/keel-time"
+mig_paths_sed() { # [keys] → the sed -E script, one command per line: rewrite (every rule in one loop until nothing changes), or with -n the keys of the lines it would change
+  local h q pre bnd o n
+  h="$(printf '%s' "$HOME" | sed -e 's/[]\/$*.^|[(){}+?]/\\&/g')"
+  q="'"
+  h="(~|\\\$HOME|\\\$\\{HOME\\}|$h)"
+  pre='(^|[=:"'"$q"'[:space:]])'
+  bnd='(\/|"|'"$q"'|[[:space:]]|$)'
+  printf '%s\n' '/^[[:space:]]*(export[[:space:]]+)?[A-Za-z_][A-Za-z0-9_]*[[:space:]]*=/{'
+  [ "${1:-}" = keys ] || printf '%s\n' ':a'
+  while read -r o n; do
+    o="$(printf '%s' "$o" | sed -e 's/[./]/\\&/g')"; n="$(printf '%s' "$n" | sed -e 's/[/]/\\&/g')"
+    printf 's/%s%s\\/%s%s/\\1\\2\\/%s\\3/\n' "$pre" "$h" "$o" "$bnd" "$n"
+  done <<<"$MIG_PATH_MAP"
+  if [ "${1:-}" = keys ]; then
+    printf '%s\n' 't k' 'b' ':k' 's/^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*=.*/\2/p' '}'
+  else printf '%s\n' 'ta' '}'; fi
+}
+# The settings files that can hold such a value; $1 = old: the places before the moves.
+mig_paths_files() { # [old]
+  local f g d roots
+  if [ "${1:-}" = old ]; then roots=("$HOME/.config/ks" "$HOME/.config/ks-try"); d="$HOME/.claude/plugins/data/ks-flow"
+  else roots=("$(ksc_dir)" "$HOME/.config/keel-try"); d="$HOME/.claude/plugins/data/keel-board"; fi
+  for f in "${roots[@]}"; do
+    for g in "$f"/*.env; do [ -f "$g" ] && [ ! -L "$g" ] && printf '%s\n' "$g"; done
+  done
+  [ -d "$d" ] && [ ! -L "$d" ] && find "$d" -maxdepth 2 -name .env -type f 2>/dev/null
+  return 0
+}
+mig_paths_apply() { # file → its text, rewritten, on stdout; with "keys": the keys of the lines it would change
+  local args=() l
+  while IFS= read -r l; do args+=(-e "$l"); done < <(mig_paths_sed "${2:-}")
+  if [ "${2:-}" = keys ]; then sed -nE "${args[@]}" "$1"; else sed -E "${args[@]}" "$1"; fi
+}
+mig_paths_keys() { mig_paths_apply "$1" keys 2>/dev/null; return 0; } # never a value
+mig_paths_real() {
+  local f tmp
+  while IFS= read -r f; do
+    tmp="$f.mig.$$"
+    mig_paths_apply "$f" >"$tmp" || { rm -f "$tmp"; return 1; }
+    cmp -s "$tmp" "$f" || cat "$tmp" >"$f" || { rm -f "$tmp"; return 1; }
+    rm -f "$tmp"
+  done < <(mig_paths_files)
+  return 0
+}
+mig_paths() {
+  local f k n=0 keys=""
+  while IFS= read -r f; do
+    k="$(mig_paths_keys "$f")"
+    [ -n "$k" ] || continue
+    n=$((n + 1)); keys="$keys$k"$'\n'
+  done < <(mig_paths_files; [ "$MIG_DRY" = 1 ] && mig_paths_files old)
+  [ "$n" -gt 0 ] || return 0
+  keys="$(printf '%s' "$keys" | awk 'NF && !s[$0]++' | head -3 | sed 's/$/, /' | tr -d '\n')"
+  mig_step "rewrite paths to the old folders in $n settings file(s) (e.g. ${keys%, })" mig_paths_real
+}
+
 # ── launchd ─────────────────────────────────────────────────────────────────
 mig_launchd_real() { # label
   local lc="${KEEL_LAUNCHCTL_BIN:-launchctl}"
@@ -388,6 +454,7 @@ mig_steps() {
   mig_keychain
   mig_data
   mig_dir "$HOME/.claude/ks-time" "$HOME/.claude/keel-time"
+  mig_paths
   mig_projects
   mig_settings "$SETTINGS" false
   mig_shims

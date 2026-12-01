@@ -148,7 +148,10 @@ read from the terminal; no `--yes`), then:
   `excludedCommands` and permission rules become the new ones (backup
   `settings.json.bak-ks`);
 - old `~/.local/bin` shims and the rc file's KS marks go (the PATH line stays, under
-  the Keel comment), the old names leave `plugins.json`, then `keel-setup apply` runs.
+  the Keel comment), the old names leave `plugins.json`, then `keel-setup apply` runs;
+- paths to the old folders inside the values of `*.env` files in `~/.config/keel[-try]` and
+  the board's data folder (`FIRESTORE_CREDENTIALS=~/.config/ks/key.json`) follow the move,
+  also on a Mac that already ran it; comments and keys stay.
 
 Nothing is overwritten: where the Keel name already exists, only what is missing is
 moved (`keel.env` gets the keys it lacks) and the rest is listed as kept. It does not
