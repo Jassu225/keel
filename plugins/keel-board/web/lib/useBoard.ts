@@ -177,7 +177,8 @@ function subscribeFirestore(cfg: BoardConfig, s: Setters, register: RegisterRelo
     onSnap: (key, docs) => {
       if (key === 'devices') s.setDevices(docs as DeviceDoc[]);
       else if (key === 'settings') s.setSettings((docs[0] as SettingsDoc | undefined) ?? null);
-      else if (key === 'projects') s.setProjects(docs as ProjectDoc[]);
+      // A legacy per-project doc from before devices shares the collection: it has no name or colour (as on PocketBase above).
+      else if (key === 'projects') s.setProjects((docs as ProjectDoc[]).filter((p) => typeof p.uid === 'string' && typeof p.name === 'string' && typeof p.colour === 'string'));
       else if (key === 'workUnits') s.setWorkUnits(docs as WorkUnitDoc[]);
       else if (key === 'sessions') s.setSessions(docs as SessionDoc[]);
       else if (key === 'reminders') s.setReminders(docs as ReminderDoc[]);
