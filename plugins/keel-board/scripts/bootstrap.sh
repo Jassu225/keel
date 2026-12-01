@@ -474,7 +474,7 @@ cat >"$NEW_PLIST" <<PLIST
   </array>
   <key>EnvironmentVariables</key>
   <dict>
-    <key>PATH</key><string>$NODE_DIR:/usr/local/bin:/usr/bin:/bin</string>
+    <key>PATH</key><string>$NODE_DIR:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
     <key>CLAUDE_PLUGIN_DATA</key><string>$DATA_DIR</string>
 $(emit_env)  </dict>
   <key>RunAtLoad</key><true/>

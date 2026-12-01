@@ -9,7 +9,7 @@
 // formats in one bucket meant the board could not restore anything archived at
 // removal time. Existing tarballs stay readable — restore falls back to them.
 import { execFileSync, spawn } from 'node:child_process';
-import { readFileSync, unlinkSync } from 'node:fs';
+import { existsSync, readFileSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { Storage, type StorageOptions } from '@google-cloud/storage';
@@ -101,7 +101,12 @@ export function resolveBinary(name: string): string | null {
     const out = execFileSync('/usr/bin/which', [name], { encoding: 'utf8' }).trim();
     if (out) return out;
   } catch {
-    // not on the current PATH — fall through to the shell prelude
+    // not on the current PATH — try Homebrew's folders, then the shell prelude
+  }
+  // Homebrew's two homes: a login shell's files may set them up only for interactive shells.
+  for (const dir of ['/opt/homebrew/bin', '/usr/local/bin']) {
+    const p = `${dir}/${name}`;
+    if (existsSync(p)) return p;
   }
   try {
     const prelude =
