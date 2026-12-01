@@ -26,8 +26,8 @@ task: Split the KS plugins into Keel, move both Macs and the store over, then bo
 
 **Both Macs moved (steps 8–10).**
 - **Mac A** (this one, `/Users/jassu`, device `c87e533f47cf9dd0`, master device):
-  - the Keel clone is at `~/git/keel` (dev-marketplace mode);
-  - its daemon is the one that writes Keel releases into the store.
+  - first ran from the Keel clone `~/git/keel` (dev-marketplace mode), and its daemon wrote Keel releases into the store;
+  - at the end of the session it was switched to the GitHub marketplaces like Mac B (`Jassu225/keel` and `karmasuite/ks`, both directory marketplaces removed). The doctor shows `load mode: marketplace`, all ok.
 - **Mac B** (`/Users/jaswanth`, device `86a12f3689ceb5ad`):
   - GitHub marketplaces only, by the owner's choice: edits happen in a session, get pushed, and Mac B updates itself;
   - it needed `keel-project reid karmasuite-t5ar5h karmasuite-kvvy5y`.
@@ -47,11 +47,11 @@ task: Split the KS plugins into Keel, move both Macs and the store over, then bo
 
 ## Key Decisions Made
 
-- **Mac B uses only the remote marketplaces.** Owner: "even if we want to modify, I'll just use a new session and modify, and then push, and then update the marketplaces".
+- **Both Macs use only the remote marketplaces.** Owner, for Mac B: "even if we want to modify, I'll just use a new session and modify, and then push, and then update the marketplaces"; then for Mac A: "no point loading the plugin directly from the repo". The cost: no daemon runs from a clone, so none writes releases into `meta/settings.releases`. After a push, each Mac updates at its hourly check, or at once with `keel-setup update` on it.
 - **Where Keel work happens.**
-  - Use a separate clone of `Jassu225/keel` on `main`: `~/git/keel-dev` (`git clone git@github.com:Jassu225/keel.git ~/git/keel-dev`). Plain `git pull` and `git push`.
+  - Use a clone of `Jassu225/keel` on `main`, with plain `git pull` and `git push`: `~/git/keel` (a plain clone now, see below) or a fresh `~/git/keel-dev`.
   - This session worked in `~/git/ks-worktree/multi-project` (a KS-repo worktree, branch `keel-main` → `keel/main`). It is retired; remove it with `git -C ~/git/ks worktree remove ~/git/ks-worktree/multi-project`.
-  - **Never edit `~/git/keel` directly**: it is Mac A's daemon clone, and once dirty it counts as a dev build (no release announce, no self-update; a restart also builds whatever is half-edited there). After a push, run `git -C ~/git/keel pull --ff-only`; Mac A's daemon then writes the release into the store and Mac B updates within a minute or two.
+  - `~/git/keel` and `~/git/ks` are no longer loaded by anything (both Macs install from GitHub), so they are plain clones now. After a push, run `keel-setup update` on each Mac for it at once (else within the hour).
 - **The project switcher (owner, 2026-12-01; spec section 6 and D4 updated).**
   - **The master project:** `meta/settings.masterProjectId`, chosen in Settings → Devices. When unset, it is the followed project at this Mac's `KEEL_PROJECT_ROOT_PATH`.
   - **Pages tied to the master project:** Briefing, the Daily log and the master controls (Brief me, Restart master, both on the Briefing page). On another project those pages show "belongs to <master>" with a button to switch.
@@ -84,11 +84,12 @@ None after this handoff's commit. It includes `docs/keel-split-plan.md`, steps 8
 
 ## Resume Point
 
-The next session runs in `~/git/keel-dev` (a clone of Keel on `main`; see "Where Keel work happens" above). Don't edit `~/git/keel` itself.
+The next session runs in a clone of Keel on `main` (`~/git/keel` or `~/git/keel-dev`; see "Where Keel work happens" above).
 
 1. **Check 0.13.1 on both Macs.**
-   - On Mac A: `git -C ~/git/keel pull --ff-only`, then `keel-board restart`.
-   - Mac B updates itself. To check, run `keel-setup version` there.
+   - Mac A already runs 0.13.1 from GitHub (doctor all ok after the switch).
+   - Mac B updates itself within the hour (or `keel-setup update` there). To check, run `keel-setup version` there.
+   - Restart the master session (board → Restart master, or `claude-keel-restart --master`) so it runs the installed copy.
    - On the board:
      - the switcher shows only karmasuite and agent-works;
      - Settings → Devices → Master project, set to karmasuite once;
