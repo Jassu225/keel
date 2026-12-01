@@ -7,7 +7,9 @@
 //                                                               // unique among non-forgotten devices (409);
 //                                                               // null/'' = its daemon assigns one
 //        { action: 'forget', deviceId, forgotten: boolean },    // only a stale, non-master device
-//        { action: 'master', deviceId } ] }                     // meta/settings.masterDeviceId
+//        { action: 'master', deviceId },                        // meta/settings.masterDeviceId
+//        { action: 'masterProject', projectId: string | null } ] } // meta/settings.masterProjectId: a project
+//                                                               // the store has a row for (404 else); null = automatic
 //   Every change is checked first; then all are written (merges), or none. A
 //   device taken back onto a label another device holds gives it up (null).
 //   409 before the device backfill (no meta/settings).

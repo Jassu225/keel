@@ -6,10 +6,12 @@ import { useSearchParams } from 'next/navigation';
 import { useMemo, useState } from 'react';
 import { stageOf } from '@/lib/briefing-escalation';
 import { useShared } from '@/lib/boardData';
+import { useSelectedProject } from '@/lib/selectedProject';
 import { WINDOW_DAYS } from '@/lib/useBriefing';
 import type { BriefingItemDoc, DailyLogDoc, Resolution } from '@/lib/types';
 import { AppHeader } from '../AppHeader';
 import { ArchiveDialog } from './Dialogs';
+import { MasterProjectNotice } from './MasterProjectNotice';
 import { CHIP_CLS, RESOLUTION_LABEL, hhmm, localDate, longDay, shortDay, span, when } from './format';
 
 const pill = 'justify-self-start rounded-full px-2 py-px text-xs';
@@ -83,7 +85,13 @@ function Card({ title, sub, children }: { title: string; sub?: string; children:
   );
 }
 
+/** The Daily log belongs to the master project: on another one, a notice instead (components/briefing/MasterProjectNotice.tsx). */
 export function DailyLogPage() {
+  const { onMaster } = useSelectedProject();
+  return onMaster ? <DailyLogBody /> : <MasterProjectNotice page="Daily log" />;
+}
+
+function DailyLogBody() {
   const { briefing, now } = useShared();
   const today = localDate(now);
   // ?date=YYYY-MM-DD opens that day (the Activity Log's log-in / log-off rows link here).

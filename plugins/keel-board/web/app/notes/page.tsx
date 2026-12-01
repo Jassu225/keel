@@ -8,9 +8,11 @@
 //   • Any note can carry an optional reminder; once lapsed the daemon nudges once
 //     a day until cleared, and the card glows red.
 import Link from 'next/link';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppHeader } from '@/components/AppHeader';
 import type { ReactNode } from 'react';
+import { notesOfProject } from '@/lib/projects';
+import { useSelectedProject } from '@/lib/selectedProject';
 import { useNow } from '@/lib/useNow';
 import type { ReminderDoc } from '@/lib/types';
 
@@ -497,16 +499,21 @@ function NoteModal({
 export default function Notes(): React.JSX.Element {
   const now = useNow(30_000);
   const [config, setConfig] = useState<NotesConfig | null>(null);
-  const [notes, setNotes] = useState<ReminderDoc[]>([]);
+  // Every note the store has; the page shows the selected project's (notesOfProject).
+  const { id: projectId, masterId } = useSelectedProject();
+  const [allNotes, setNotes] = useState<ReminderDoc[]>([]);
   const [loading, setLoading] = useState(true);
   const [menuOpen, setMenuOpen] = useState(false);
   const [modal, setModal] = useState<'slack' | 'generic' | null>(null);
   const [saving, setSaving] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<ReminderDoc | null>(null);
-  const [trashed, setTrashed] = useState<ReminderDoc[]>([]);
+  const [allTrashed, setTrashed] = useState<ReminderDoc[]>([]);
   const [showTrash, setShowTrash] = useState(false);
-  const [archived, setArchived] = useState<ReminderDoc[]>([]);
+  const [allArchived, setArchived] = useState<ReminderDoc[]>([]);
+  const notes = useMemo(() => notesOfProject(allNotes, projectId, masterId), [allNotes, projectId, masterId]);
+  const trashed = useMemo(() => notesOfProject(allTrashed, projectId, masterId), [allTrashed, projectId, masterId]);
+  const archived = useMemo(() => notesOfProject(allArchived, projectId, masterId), [allArchived, projectId, masterId]);
   const [showArchive, setShowArchive] = useState(false);
   // Resolved mention names (users + channels), cache-first via /api/notes/slack/names.
   const [slackNames, setSlackNames] = useState<Record<string, string>>({});
@@ -595,7 +602,7 @@ export default function Notes(): React.JSX.Element {
         const r = await fetch('/api/notes/slack/resolve', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ url: v.url, workType: v.workType, dueAt: v.dueAt }),
+          body: JSON.stringify({ url: v.url, workType: v.workType, dueAt: v.dueAt, projectId }),
         });
         const d: { error?: string } = await r.json();
         if (!r.ok) {
@@ -611,6 +618,7 @@ export default function Notes(): React.JSX.Element {
             text: v.text,
             workType: v.workType,
             dueAt: v.dueAt,
+            projectId,
           }),
         });
       }

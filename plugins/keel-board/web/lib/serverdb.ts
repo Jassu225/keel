@@ -224,7 +224,7 @@ async function pbUpsert(cfg: ServerConfig, doc: ReminderDoc): Promise<void> {
 
 async function pbList(cfg: ServerConfig): Promise<ReminderDoc[]> {
   const pb = pbClient(cfg);
-  // Every project's reminders (the Notes page keeps kind:'note': about the person).
+  // Every project's reminders (the Notes page keeps kind:'note'; it shows the selected project's).
   const recs = await pb.collection(REMINDERS).getFullList();
   return recs.map((r) => r.data as ReminderDoc).filter(Boolean);
 }
@@ -434,7 +434,7 @@ export async function deleteReminder(uid: string): Promise<void> {
   await fsWrite(cfg, [{ op: 'delete', path: `${projectPath(cfg, REMINDERS)}/${uid}` }]);
 }
 
-/** Every reminder doc (the Notes page keeps kind:'note': about the person, not a project). */
+/** Every reminder doc (the Notes page keeps kind:'note'; a note's projectId says whose, none = the master project's). */
 export async function listReminders(): Promise<ReminderDoc[]> {
   const cfg = serverConfig();
   if (cfg.dbProvider === 'pocketbase') return pbList(cfg);

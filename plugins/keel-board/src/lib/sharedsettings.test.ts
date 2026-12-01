@@ -65,6 +65,22 @@ test('reconcile: same stamp and same master is a no-op; a new master device alon
   assert.deepEqual(moved.file, { ...file, masterDeviceId: 'dev-b' });
 });
 
+test('reconcile: masterProjectId is mirrored from the store, and dropped when the store has none', () => {
+  const file = { notes: { enabled: true }, sharedUpdatedAt: T1, masterDeviceId: 'dev-a' };
+  const set = reconcile(file, { masterDeviceId: 'dev-a', masterProjectId: 'karma-111', notes: { enabled: true }, sharedUpdatedAt: T1 }, { pendingStoreWrite: false });
+  assert.deepEqual(set.file, { ...file, masterProjectId: 'karma-111' });
+  assert.equal(set.storePatch, null);
+  const mirrored = { ...file, masterProjectId: 'karma-111' };
+  const same = reconcile(mirrored, { masterDeviceId: 'dev-a', masterProjectId: 'karma-111', notes: { enabled: true }, sharedUpdatedAt: T1 }, { pendingStoreWrite: false });
+  assert.equal(same.file, null);
+  // Back to automatic: null (or no field) in the store removes it from the file; it is never pushed from the file.
+  for (const store of [{ masterDeviceId: 'dev-a', masterProjectId: null }, { masterDeviceId: 'dev-a' }]) {
+    const unset = reconcile(mirrored, { ...store, notes: { enabled: true }, sharedUpdatedAt: T1 }, { pendingStoreWrite: false });
+    assert.deepEqual(unset.file, file);
+    assert.equal(unset.storePatch, null);
+  }
+});
+
 test('reconcile: a device joining with an unstamped file takes the store copy', () => {
   const file = { removeCommand: 'x', gcsArchive: { enabled: false, bucket: 'old' } };
   const r = reconcile(file, { masterDeviceId: 'dev-a', gcsArchive: { enabled: true, bucket: 'b' }, sharedUpdatedAt: T1 }, { pendingStoreWrite: false });

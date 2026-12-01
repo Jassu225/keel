@@ -1,7 +1,9 @@
 // /api/notes — standalone Notes-page entries (reminders collection, kind:'note').
 //
-// GET                                              → all note rows for the project
-// POST   { section, text, dueAt?|relative? }       → create a note (+ optional reminder)
+// GET                                              → every note row (the page shows the selected project's)
+// POST   { section, text, projectId?, dueAt?|relative? } → create a note (+ optional reminder)
+//        projectId = the project selected on the board (a followed or known project, else 400);
+//        none = the master project's. Every note write keeps it: PATCH spreads the stored doc.
 // PATCH  { uid, text?, dueAt?|relative?, clearDue?, cleared?, done? } → edit a note
 // DELETE { uid }                                   → remove a note
 //
@@ -10,6 +12,7 @@
 import { randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { deleteReminder, listReminders, upsertReminder, queuedWriteRefusal } from '@/lib/serverdb';
+import { noteProjectOf } from '@/lib/noteProject';
 import type { ReminderDoc } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
@@ -67,12 +70,15 @@ export async function POST(req: Request): Promise<NextResponse> {
     relative?: string;
     sourceUrl?: string;
     sourceDate?: string;
+    projectId?: string | null;
   };
   try {
     body = await req.json();
   } catch {
     return NextResponse.json({ error: 'invalid request body' }, { status: 400 });
   }
+  const project = await noteProjectOf(body.projectId);
+  if ('error' in project) return NextResponse.json({ error: project.error }, { status: 400 });
   const section = (body.section ?? 'generic') as Section;
   if (!['generic', 'slack', 'linear'].includes(section)) {
     return NextResponse.json({ error: 'invalid section' }, { status: 400 });
@@ -103,7 +109,7 @@ export async function POST(req: Request): Promise<NextResponse> {
   }
   const doc: ReminderDoc = {
     uid: randomUUID(),
-    projectId: '', // a note is about the person, not a project
+    projectId: project.projectId, // the selected project; '' counts as the master project's
     kind: 'note',
     section,
     workType,

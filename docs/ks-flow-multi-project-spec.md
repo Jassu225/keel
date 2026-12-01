@@ -84,7 +84,7 @@ and updates itself, as `main` already does.
 | D1 | Which projects a Mac follows | The `ks` registry (`~/.config/ks/projects.json`), read through `ks-project list --json`, never parsed by ks-flow itself. A project is followed when its board switch is on and its root exists on this Mac. Re-read when the file changes (a file watch, checked on the 15 s clock; no store read). |
 | D2 | The project's id in the store | The registry id (`karmasuite-k3f9x2`). The shared `projects/<id>` row holds `name`, `colour`, `remotes[]`, `createdAt`, `createdBy`. When a Mac's registry id differs from a store row with a shared remote (both Macs ran the legacy import, each with its own random id), the Mac takes the store's id: the daemon runs `ks-project reid <old> <new>` (new, in `ks`) before its first write for that project, and logs it. No row is written under the local id first. |
 | D3 | Card id | `uid = <projectId>~<unit>`. `unitId` stays the bare unit (what people read, what Linear knows). New field `projectId`. `~` never occurs in a project id (`ID_RE`, `project.ts:74`) and never in a unit, so the split is exact. |
-| D4 | Rows that get `projectId` | `workUnits`, `sessions`, `reminders` of kind `custom` and `pause`, `backupUnits` (uid `<projectId>~<safeId(unit)>`), `backupRuns` (one run row per project per sweep), `deviceCommands` (as `args.project`, when the command is about one). Not: notes, Briefing, daily logs, master events and requests, devices, settings, Slack names (decision 5: they are about the person). |
+| D4 | Rows that get `projectId` | `workUnits`, `sessions`, `reminders` of kind `custom` and `pause`, `backupUnits` (uid `<projectId>~<safeId(unit)>`), `backupRuns` (one run row per project per sweep), `deviceCommands` (as `args.project`, when the command is about one). `reminders` of kind `note` too, from 2026-12-01 (the project selected when the note was made; none = the master project's). Not: Briefing, daily logs, master events and requests, devices, settings, Slack names (decision 5: they are about the person; Briefing, daily logs and master events go with the master project, section 6). |
 | D5 | Data folder | One per Mac: `~/.claude/plugins/data/ks-flow/mac/`. On update, `bootstrap.sh` renames the existing per-repo folder (the one the launchd plist's `CLAUDE_PLUGIN_DATA` names) to it, as it already moves the legacy folder (`:92-105`); other per-repo folders are left and the doctor names them. `project.conf` goes; no `projects/<id>/` subfolder (nothing per project needs one: checkpoints are keyed by session file, the status files carry the project in their rows). This differs from section 3's table on purpose. |
 | D6 | How hooks and the CLI know the project | The daemon writes `<dataDir>/tracked.json`: `{ "<commonDir>": {id, name, root, backup} }` for every followed project. The ks-flow hooks (`_common.sh`) and `bin/ks-flow` read it (one git call, one `jq`), instead of comparing with `project.conf`. A CLI call about a unit takes the project from the cwd through this file, or from `--project <id or name>`. |
 | D7 | Device record | `projects: { <id>: {path, commonDir, worktreePaths} }`. `worktreePaths` stays at the top as the union of all projects' (the liveness test needs only the folder, and an old board keeps working). `projectPath` and `commonDir` at the top go. |
@@ -248,11 +248,22 @@ thousand bucket objects).
 - **"Needs you" per project**: cards with an Inbox ask (`inbox.needsYou`),
   waiting on you (`waiting.active`) or an overdue reminder (the same three
   signals a card shows today, `SessionCard.tsx:507-526`).
-- **What follows the switcher**: Board (cards, sessions, reminders, pauses),
-  the bell's per-card counts, Activity's backup runs and Commands whose
-  command is about a project. Activity, Commands and Errors also show the rows
-  that have no project. **What ignores it**: Notes, Briefing, Daily log,
-  master events, Processes, Settings → Devices.
+- **What follows the switcher** (decided 2026-12-01): Board (cards, sessions,
+  reminders, pauses), the bell's per-card counts, Commands whose command is
+  about a project, and Notes (a note made now gets the selected project; one
+  with no project, every old note, is the master project's).
+  Commands and Errors also show the rows that have no project. **Activity does
+  not filter**: it shows every row with a Project column (a backup run's own
+  project; Briefing, Log-in / Log-off and Master rows are the master
+  project's). **The master project**: one master session per board lives in
+  one project's checkout, so Briefing, Daily log and the master's controls
+  (Brief me, Restart master) belong to it. `meta/settings.masterProjectId`
+  names it (Settings → Devices, "Master project"); unset, it is the followed
+  project whose root is this Mac's `KEEL_PROJECT_ROOT_PATH`, else the first
+  followed one. On another project those two pages show "Briefing belongs to
+  <master project>" with a button that switches to it, and the controls are
+  hidden. Processes (keel-board's own processes, per Mac) and Settings ignore
+  it; Settings keeps the switcher usable.
 - **Keys**: the card key becomes `uid` everywhere (`idField` in the store
   route, `Column.tsx`, lane sets, reminders, pause, card-refresh, the backup
   and restore streams `backup:<uid>`…). Routes that take a unit take the uid,

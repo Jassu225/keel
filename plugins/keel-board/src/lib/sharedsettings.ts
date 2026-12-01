@@ -22,7 +22,9 @@
 //     newest save.
 // masterDeviceId is always mirrored from the store (Settings → Devices writes
 // it alone, without a stamp); its presence in the file also tells a reader
-// with no store at hand that the store is in device mode.
+// with no store at hand that the store is in device mode. masterProjectId (the
+// project the master belongs to, written the same way) is mirrored too, and
+// dropped from the file when the store has none (automatic).
 //
 // Before the device backfill there is no meta/settings: nothing here runs and
 // the file is the only copy, as it always was.
@@ -82,6 +84,14 @@ export function reconcile(file: Json, store: SettingsDoc, opts: { pendingStoreWr
   if (typeof store.masterDeviceId === 'string' && store.masterDeviceId && file.masterDeviceId !== store.masterDeviceId) {
     edit().masterDeviceId = store.masterDeviceId;
     why = 'master device mirrored';
+  }
+  const storeProject = typeof store.masterProjectId === 'string' && store.masterProjectId ? store.masterProjectId : null;
+  const fileProject = typeof file.masterProjectId === 'string' && file.masterProjectId ? file.masterProjectId : null;
+  if (storeProject !== fileProject) {
+    const n = edit();
+    if (storeProject) n.masterProjectId = storeProject;
+    else delete n.masterProjectId;
+    why = 'master project mirrored';
   }
 
   if (storeAt > fileAt || (!fileAt && !storeAt)) {

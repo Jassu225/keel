@@ -159,6 +159,14 @@ export interface SettingsDoc {
   transcriptBackup?: Record<string, unknown>;
   /** The one device that runs the master session and the Briefing schedule. */
   masterDeviceId: string;
+  /**
+   * The project the master session belongs to (its Briefing and Daily log read that project's
+   * Slack; the board shows them, and the master's controls, only on that project). Optional,
+   * written by Settings → Devices alone, null or absent = automatic: the followed project whose
+   * folder is KEEL_PROJECT_ROOT_PATH, else the first followed one (web/lib/projects.ts
+   * effectiveMasterProject). Older code ignores it.
+   */
+  masterProjectId?: string | null;
   /** When the shared blocks were last saved (stops an older store copy overwriting a newer local save). */
   sharedUpdatedAt?: string | null;
   /** The device backfill's claim (scripts/one-off/backfill-devices.ts). */
@@ -535,6 +543,8 @@ export interface ReminderDoc {
   uid: string; // doc id — PB `uid` field / Firestore doc id
   projectId: string;
   kind: 'custom' | 'pause' | 'note';
+  // A note's projectId is the project selected when it was made; empty or absent (every note
+  // from before) counts as the master project's. Every write of a note keeps it.
   // kind: 'custom'
   unitId?: string; // the card
   dueAt?: string; // ISO — resolved from relative/absolute at set-time

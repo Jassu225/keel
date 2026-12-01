@@ -118,6 +118,8 @@ export interface SettingsDoc {
   gcsArchive?: Record<string, unknown>;
   transcriptBackup?: Record<string, unknown>;
   masterDeviceId: string;
+  /** The project the master session belongs to; null or absent = automatic (lib/projects.ts effectiveMasterProject). */
+  masterProjectId?: string | null;
   sharedUpdatedAt?: string | null;
   backfill?: { by: string; startedAt: string; state: 'running' | 'done'; endedAt?: string | null } | null;
   /** The newest data format any device writes (older code goes read-only). */
@@ -315,6 +317,8 @@ export interface ReminderDoc {
 export interface BoardConfig {
   /** The projects this Mac follows (<dataDir>/tracked.json, read per request): no single project any more. */
   tracked: TrackedProject[];
+  /** This Mac's KEEL_PROJECT_ROOT_PATH, `~/` expanded; null when unset. Names the master project when Settings → Devices names none. */
+  projectRootPath: string | null;
   /** The data dir this board is reading (one per Mac). */
   dataDir: string;
   /** Which backend the daemon is writing to — drives how useBoard reads.

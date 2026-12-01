@@ -15,6 +15,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { upsertReminder, queuedWriteRefusal } from '@/lib/serverdb';
+import { noteProjectOf } from '@/lib/noteProject';
 import type { ReminderDoc } from '@/lib/types';
 import { loadDataEnv } from '@/lib/envfile';
 import { defaultDataDir } from '@/lib/tryMode';
@@ -119,12 +120,14 @@ export async function POST(req: Request): Promise<NextResponse> {
   const token = (process.env.SLACK_TOKEN ?? '').trim();
   if (!token) return NextResponse.json({ error: 'SLACK_TOKEN is not set' }, { status: 400 });
 
-  let body: { url?: string; dueAt?: string; workType?: string };
+  let body: { url?: string; dueAt?: string; workType?: string; projectId?: string | null };
   try {
     body = await req.json();
   } catch {
     return NextResponse.json({ error: 'invalid request body' }, { status: 400 });
   }
+  const project = await noteProjectOf(body.projectId);
+  if ('error' in project) return NextResponse.json({ error: project.error }, { status: 400 });
   const workType: 'personal' | 'professional' =
     body.workType === 'personal' ? 'personal' : 'professional';
   const url = (body.url ?? '').trim();
@@ -156,7 +159,7 @@ export async function POST(req: Request): Promise<NextResponse> {
   // Deterministic uid so re-pasting the same link updates rather than duplicates.
   const doc: ReminderDoc = {
     uid: `note:slack:${link.channel}:${link.ts}`,
-    projectId: '', // a note is about the person, not a project
+    projectId: project.projectId, // the selected project; '' counts as the master project's
     kind: 'note',
     section: 'slack',
     workType,

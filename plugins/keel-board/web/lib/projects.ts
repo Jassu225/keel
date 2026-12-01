@@ -132,6 +132,73 @@ export function followedIds(
   return out;
 }
 
+// ── the master project ──────────────────────────────────────────────────────
+// One master session per board (it lives in one project's checkout, and its
+// Briefing and Daily log read that project's Slack). `meta/settings.masterProjectId`
+// names the project; with none set, this Mac's KEEL_PROJECT_ROOT_PATH decides.
+
+/** A folder path for comparing: trailing slashes off (`/` stays). */
+export const trimSlash = (p: string): string => (p.length > 1 ? p.replace(/\/+$/, '') || '/' : p);
+
+/**
+ * The project the master belongs to. The shared setting when it names a
+ * `projects` row; else the followed project whose root folder is this Mac's
+ * `KEEL_PROJECT_ROOT_PATH` (already `~/`-expanded); else the first followed
+ * project, by name; else the first `projects` row (a Mac that follows none).
+ * Null when there is no project at all.
+ */
+export function effectiveMasterProject(input: {
+  masterProjectId?: string | null;
+  rootPath?: string | null;
+  /** The projects this Mac follows, with their root folders (tracked.json). */
+  tracked: readonly { id: string; roots: readonly string[] }[];
+  followed: readonly NamedProject[];
+  projects: readonly Pick<ProjectDoc, 'uid' | 'name'>[];
+}): string | null {
+  const rows = new Set(input.projects.map((p) => p.uid));
+  const ok = (id: string | null | undefined): id is string => !!id && isProjectId(id) && (rows.size === 0 || rows.has(id));
+  if (ok(input.masterProjectId)) return input.masterProjectId;
+  const root = input.rootPath ? trimSlash(input.rootPath) : '';
+  if (root) {
+    const hit = input.tracked.find((t) => ok(t.id) && t.roots.some((r) => trimSlash(r) === root));
+    if (hit) return hit.id;
+  }
+  const followed = [...input.followed].sort(byName).find((p) => ok(p.id));
+  if (followed) return followed.id;
+  const first = [...input.projects].sort((a, b) => (a.name ?? '').localeCompare(b.name ?? '') || a.uid.localeCompare(b.uid))[0];
+  return first?.uid ?? null;
+}
+
+/** Whether the selected project is the master's (or there is nothing to tell apart): Briefing, Daily log and the master's controls show only then. */
+export const onMasterProject = (selected: string | null, master: string | null): boolean => !selected || !master || selected === master;
+
+// ── notes ───────────────────────────────────────────────────────────────────
+
+/**
+ * The project a note belongs to: its own `projectId`, else the master project's
+ * (every note from before notes had one). Null only with no project at all.
+ */
+export const noteProject = (n: Pick<ReminderDoc, 'projectId'>, masterId: string | null): string | null => n.projectId || masterId || null;
+
+/**
+ * The `projectId` a client sends with a new note: absent, null or '' = none (the
+ * note then counts as the master project's); a well-formed project id; anything
+ * else is an error. Whether the id is a known project is the route's check.
+ */
+export function parseNoteProject(raw: unknown): { projectId: string } | { error: string } {
+  if (raw === undefined || raw === null || raw === '') return { projectId: '' };
+  if (!isProjectId(raw)) return { error: 'projectId must be a project id' };
+  return { projectId: raw };
+}
+
+/** The notes shown for the selected project. With no project at all (a store with no `projects` row yet) every note shows. */
+export function notesOfProject<T extends Pick<ReminderDoc, 'projectId'>>(notes: readonly T[], selected: string | null, masterId: string | null): T[] {
+  return notes.filter((n) => {
+    const owner = noteProject(n, masterId);
+    return !owner || !selected || owner === selected;
+  });
+}
+
 // ── filters ─────────────────────────────────────────────────────────────────
 
 /** Rows of this project; with no project selected, none. A row with no `projectId` belongs to no project. */
@@ -145,17 +212,12 @@ export const cardsOfProject = (units: readonly WorkUnitDoc[], projectId: string 
 /** The board's sessions of this project. */
 export const sessionsOfProject = (sessions: readonly SessionDoc[], projectId: string | null): SessionDoc[] => inProject(sessions, projectId);
 
-/** Custom reminders and pauses of this project (notes are about the person: never here). */
+/** Custom reminders and pauses of this project (notes have their own rule: notesOfProject). */
 export const remindersOfProject = (reminders: readonly ReminderDoc[], projectId: string | null): ReminderDoc[] =>
   inProject(
     reminders.filter((r) => r.kind === 'custom' || r.kind === 'pause'),
     projectId,
   );
-
-/** Rows that are about this project or about none (Activity's backup runs). */
-export function ofProjectOrNone<T extends { projectId?: string | null }>(rows: readonly T[], projectId: string | null): T[] {
-  return rows.filter((r) => !r.projectId || r.projectId === projectId);
-}
 
 /** Commands about this project (`args.project`) or about none (a ping). */
 export function commandsOfProject(commands: readonly DeviceCommandDoc[], projectId: string | null): DeviceCommandDoc[] {

@@ -8,6 +8,8 @@
 //   Log-in / Log-off  the master's /keel-master:log-in and log-off runs
 //   Master    the daemon starting / hard-restarting the master, and requests
 //             sent to it (schedule, Brief me now, Restart master)
+// Every row shows whatever project the switcher has selected; the Project column
+// says which one a row is about (lib/activity.ts rowProject).
 // Filter chips narrow it by type (?type=backup|briefing|log|master). Briefing
 // runs and master events are live through the shared provider; backup runs
 // come from /api/backup-runs (their running/interrupted status is checked on
@@ -28,6 +30,7 @@ import {
   masterEventLabel,
   matches,
   rowDevice,
+  rowProject,
   rowStatus,
   type ActivityFilter,
   type ActivityRow,
@@ -39,7 +42,7 @@ import {
 } from '@/lib/activity';
 import { backupRunKey } from '@/lib/backupStreams';
 import { useShared } from '@/lib/boardData';
-import { ofProjectOrNone } from '@/lib/projects';
+import { colourOf } from '@/lib/projects';
 import { useSelectedProject } from '@/lib/selectedProject';
 import type { BriefingRunDoc, MasterEventDoc } from '@/lib/types';
 
@@ -130,6 +133,18 @@ function TypeChip({ type }: { type: ActivityType }) {
 }
 
 // ── row cells ───────────────────────────────────────────────────────────────
+
+/** A project's colour dot and name (a project the store has no row for: its id). */
+function ProjectCell({ id, info }: { id: string | null; info: ReadonlyMap<string, { name: string; colour: string }> }) {
+  if (!id) return null;
+  const p = info.get(id);
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: colourOf(p ? { colour: p.colour } : null) }} aria-hidden="true" />
+      <span className="max-w-[12rem] truncate font-mono text-xs">{p?.name ?? id}</span>
+    </span>
+  );
+}
 
 function whatOf(row: ActivityRow): string {
   if (row.type === 'backup') return BACKUP_TRIGGER[row.run.trigger] ?? row.run.trigger;
@@ -455,7 +470,10 @@ export function ActivityPage() {
   const params = useSearchParams();
   const typeParam = params?.get('type');
   const filter: ActivityFilter = isFilter(typeParam) ? typeParam : 'all';
-  const { id: projectId } = useSelectedProject();
+  // Activity shows every project's rows; the Project column says which one each is about.
+  const { choices, masterId } = useSelectedProject();
+  const projectCol = choices.length > 1;
+  const projectInfo = useMemo(() => new Map(choices.map((c) => [c.id, c])), [choices]);
   const setFilter = (f: ActivityFilter): void => {
     // Keep ?project=: the selected project (lib/selectedProject.tsx) must survive a filter change.
     const q = new URLSearchParams(params?.toString() ?? '');
@@ -513,11 +531,10 @@ export function ActivityPage() {
     void activity.refresh();
   };
 
-  // Backup runs follow the project switcher (a run with no project shows under every one); Briefing and master rows are about you, never filtered.
-  const projectBackups = useMemo(() => ofProjectOrNone(backups, projectId), [backups, projectId]);
+  // Every row, whatever project is selected (the switcher does not filter this page).
   const rows = useMemo(
-    () => activityRows(projectBackups, briefing.runs, activity.masterEvents),
-    [projectBackups, briefing.runs, activity.masterEvents],
+    () => activityRows(backups, briefing.runs, activity.masterEvents),
+    [backups, briefing.runs, activity.masterEvents],
   );
   const counts = useMemo(() => {
     const c = {} as Record<ActivityFilter, number>;
@@ -588,6 +605,7 @@ export function ActivityPage() {
               <tr>
                 <th className="whitespace-nowrap px-4 py-2 font-medium">Started</th>
                 <th className="px-4 py-2 font-medium">Type</th>
+                {projectCol && <th className="px-4 py-2 font-medium">Project</th>}
                 {deviceCol && <th className="px-4 py-2 font-medium">Device</th>}
                 <th className="px-4 py-2 font-medium">Trigger</th>
                 <th className="px-4 py-2 font-medium">Status</th>
@@ -598,7 +616,7 @@ export function ActivityPage() {
             <tbody className="divide-y divide-slate-800">
               {shown.length === 0 && (
                 <tr>
-                  <td colSpan={deviceCol ? 7 : 6} className="px-4 py-6 text-center text-slate-500">
+                  <td colSpan={6 + (deviceCol ? 1 : 0) + (projectCol ? 1 : 0)} className="px-4 py-6 text-center text-slate-500">
                     {stillLoading
                       ? 'Loading…'
                       : filter === 'all'
@@ -623,6 +641,11 @@ export function ActivityPage() {
                     <td className="whitespace-nowrap px-4 py-2">
                       <TypeChip type={row.type} />
                     </td>
+                    {projectCol && (
+                      <td className="whitespace-nowrap px-4 py-2 text-slate-400">
+                        <ProjectCell id={rowProject(row, masterId)} info={projectInfo} />
+                      </td>
+                    )}
                     {deviceCol && (
                       <td className="whitespace-nowrap px-4 py-2">
                         {rowDevice(row) && <DeviceChip deviceId={rowDevice(row)} />}

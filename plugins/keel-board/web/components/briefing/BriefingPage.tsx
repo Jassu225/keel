@@ -12,12 +12,14 @@ import {
   type BoardSection,
 } from '@/lib/briefing-escalation';
 import { useShared } from '@/lib/boardData';
+import { useSelectedProject } from '@/lib/selectedProject';
 import { isDone } from '@/lib/units';
 import { liveCardTest } from '@/lib/liveunits';
 import type { BriefingItemDoc, BriefingRunDoc, BriefingStage, MasterStatus, SessionDoc, WorkUnitDoc } from '@/lib/types';
 import { AppHeader, masterLabel } from '../AppHeader';
 import { ChevronIcon, ExternalIcon } from '../icons';
 import { ArchiveDialog, DueDialog, archiveNow } from './Dialogs';
+import { MasterProjectNotice } from './MasterProjectNotice';
 import {
   CARD_CLS,
   CHIP_CLS,
@@ -738,7 +740,13 @@ function TodayCard({ items, now }: { items: BriefingItemDoc[]; now: number }) {
 }
 
 // ── the page ──────────────────────────────────────────────────────────────────
+/** Briefing belongs to the master project: on another one, a notice instead (components/briefing/MasterProjectNotice.tsx). */
 export function BriefingPage() {
+  const { onMaster } = useSelectedProject();
+  return onMaster ? <BriefingBody /> : <MasterProjectNotice page="Briefing" />;
+}
+
+function BriefingBody() {
   const { board, briefing, master, now } = useShared();
   const [dialog, setDialog] = useState<DialogState>(null);
 

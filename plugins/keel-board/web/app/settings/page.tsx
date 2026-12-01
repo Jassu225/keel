@@ -13,6 +13,7 @@ import {
 } from '@/components/DeviceChip';
 import { useShared } from '@/lib/boardData';
 import { ProjectsSettings } from '@/components/ProjectsSettings';
+import { effectiveMasterProject } from '@/lib/projects';
 import { LABEL_MAX, isValidLabel, labelFormatError, normalizeLabel } from '@/lib/device-label';
 import type { DeviceDoc } from '@/lib/types';
 import { compareSemver } from '@/lib/versioning';
@@ -29,7 +30,8 @@ type DevicesChange =
   | { action: 'rename'; deviceId: string; name: string | null }
   | { action: 'label'; deviceId: string; label: string | null }
   | { action: 'forget'; deviceId: string; forgotten: boolean }
-  | { action: 'master'; deviceId: string };
+  | { action: 'master'; deviceId: string }
+  | { action: 'masterProject'; projectId: string | null };
 
 async function postDevices(changes: DevicesChange[]): Promise<void> {
   const r = await fetch('/api/devices', {
@@ -81,11 +83,13 @@ function DeviceVersion({ device: d, storeVersion }: { device: DeviceDoc; storeVe
 }
 
 function DevicesSection() {
-  const { board, now } = useShared();
-  const { devices, settings, self } = board;
+  const { board, now, config } = useShared();
+  const { devices, settings, self, projects } = board;
   const [names, setNames] = useState<Record<string, string>>({});
   const [labels, setLabels] = useState<Record<string, string>>({});
   const [master, setMaster] = useState<string | null>(null);
+  // The master's project: undefined = not edited, null = automatic.
+  const [masterProject, setMasterProject] = useState<string | null | undefined>(undefined);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -94,6 +98,18 @@ function DevicesSection() {
   const currentMaster = settings?.masterDeviceId ?? null;
   const shownMaster = master ?? currentMaster;
   const masterDoc = devices.find((d) => d.deviceId === currentMaster) ?? null;
+  const currentMasterProject = settings?.masterProjectId ?? null;
+  const shownMasterProject = masterProject === undefined ? currentMasterProject : masterProject;
+  const projectChoices = [...projects].sort((a, b) => a.name.localeCompare(b.name) || a.uid.localeCompare(b.uid));
+  // What "Automatic" means here: the followed project whose folder is KEEL_PROJECT_ROOT_PATH, else the first followed.
+  const autoProjectId = effectiveMasterProject({
+    masterProjectId: null,
+    rootPath: config.projectRootPath,
+    tracked: config.tracked,
+    followed: config.tracked.map((t) => ({ id: t.id, name: t.name })),
+    projects,
+  });
+  const autoProjectName = projects.find((p) => p.uid === autoProjectId)?.name ?? autoProjectId ?? 'none';
   const masterStale = !!currentMaster && !!masterDoc && isDeviceStale(masterDoc, now, MASTER_STALE_WARN_MS);
 
   // This device first, then by name; forgotten devices last.
@@ -135,6 +151,9 @@ function DevicesSection() {
       }
     }
     if (master && master !== currentMaster) out.push({ action: 'master', deviceId: master });
+    if (masterProject !== undefined && masterProject !== currentMasterProject) {
+      out.push({ action: 'masterProject', projectId: masterProject });
+    }
     return out;
   };
   const dirty = changes().length > 0;
@@ -152,6 +171,7 @@ function DevicesSection() {
       setNames({});
       setLabels({});
       setMaster(null);
+      setMasterProject(undefined);
       setSaved(true);
       setTimeout(() => setSaved(false), 2000);
     } catch (err) {
@@ -348,6 +368,33 @@ function DevicesSection() {
                 );
               })}
             </ul>
+            <div className="rounded border border-slate-800 bg-slate-950/40 p-3">
+              <label htmlFor="master-project" className="block text-xs font-medium text-slate-300">
+                Master project
+              </label>
+              <select
+                id="master-project"
+                value={shownMasterProject ?? ''}
+                onChange={(e) => {
+                  setMasterProject(e.target.value || null);
+                  setSaved(false);
+                }}
+                className="mt-1.5 w-full max-w-xs rounded border border-slate-700 bg-slate-800 px-2 py-1 text-sm text-slate-100 focus:border-indigo-500 focus:outline-none"
+              >
+                <option value="">Automatic ({autoProjectName})</option>
+                {projectChoices.map((p) => (
+                  <option key={p.uid} value={p.uid}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+              <p className="mt-1.5 text-[11px] text-slate-500">
+                There is one master session per board; it lives in one project&apos;s checkout and its Briefing and
+                Daily log read that project&apos;s Slack. The Briefing, the Daily log and the master&apos;s buttons
+                show only while that project is selected in the header. Automatic: the project whose folder is this
+                Mac&apos;s <code>KEEL_PROJECT_ROOT_PATH</code>, else the first one this Mac follows.
+              </p>
+            </div>
             {currentMaster && !masterDoc && (
               <p className="text-[11px] text-amber-400">
                 The master device ({currentMaster.slice(0, 8)}) has no device record: pick a master above.

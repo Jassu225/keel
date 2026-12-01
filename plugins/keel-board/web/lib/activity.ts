@@ -28,7 +28,7 @@ export interface BackupRun {
   uid: string;
   /** The device the sweep ran on. */
   deviceId?: string;
-  /** The project the sweep was for (a run from before projects has none: it shows under every project). */
+  /** The project the sweep was for (a run from before projects has none: its Project cell is empty). */
   projectId?: string;
   startedAt: string;
   endedAt?: string;
@@ -93,6 +93,16 @@ export function rowDevice(row: ActivityRow): string | null {
   if (row.type === 'backup') return row.run.deviceId ?? null;
   if (row.type === 'master') return row.event.deviceId ?? null;
   return null;
+}
+
+/**
+ * The project a row is about: a Backup row's own `projectId` (a run from before
+ * projects has none); Briefing, Log-in / Log-off and Master rows belong to the
+ * master project (one master session per board). Null: shown empty.
+ */
+export function rowProject(row: ActivityRow, masterId: string | null): string | null {
+  if (row.type === 'backup') return row.run.projectId || null;
+  return masterId;
 }
 
 export function matches(row: ActivityRow, f: ActivityFilter): boolean {

@@ -133,6 +133,9 @@ function withStore(raw: Raw, doc: SettingsDoc | null | undefined): Raw {
   }
   if (doc.sharedUpdatedAt) out.sharedUpdatedAt = doc.sharedUpdatedAt;
   if (doc.masterDeviceId) out.masterDeviceId = doc.masterDeviceId;
+  // The project the master belongs to (Settings → Devices): absent in the store = automatic.
+  if (doc.masterProjectId) out.masterProjectId = doc.masterProjectId;
+  else delete out.masterProjectId;
   return out;
 }
 

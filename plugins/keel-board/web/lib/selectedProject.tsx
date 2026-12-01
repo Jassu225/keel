@@ -15,7 +15,7 @@ import { useShared } from './boardData';
 import { liveCardTest } from './liveunits';
 import { needsYouByProject } from './needsYou';
 import { readStoredProject, writeStoredProject } from './projectStorage';
-import { colourOf, followedIds, selectProject, type NamedProject } from './projects';
+import { colourOf, effectiveMasterProject, followedIds, onMasterProject, selectProject, type NamedProject } from './projects';
 import type { ProjectDoc } from './types';
 import { isDone } from './units';
 
@@ -38,6 +38,11 @@ export interface SelectedProject {
   choices: ProjectChoice[];
   /** Cards needing you in projects other than the selected one (the button's badge). */
   otherNeedsYou: number;
+  /** The project the master belongs to (lib/projects.ts effectiveMasterProject), or null while there is none. */
+  masterId: string | null;
+  masterName: string | null;
+  /** The selected project is the master's: Briefing, Daily log and the master's controls show only then. */
+  onMaster: boolean;
   select: (id: string) => void;
 }
 
@@ -91,6 +96,19 @@ export function SelectedProjectProvider({ children }: { children: React.ReactNod
   const otherNeedsYou = useMemo(() => choices.filter((c) => c.id !== id).reduce((n, c) => n + c.needsYou, 0), [choices, id]);
   const project = useMemo(() => projects.find((p) => p.uid === id) ?? null, [projects, id]);
 
+  const masterId = useMemo(
+    () =>
+      effectiveMasterProject({
+        masterProjectId: settings?.masterProjectId,
+        rootPath: config.projectRootPath,
+        tracked: config.tracked,
+        followed: mine,
+        projects,
+      }),
+    [settings?.masterProjectId, config.projectRootPath, config.tracked, mine, projects],
+  );
+  const masterName = useMemo(() => (masterId ? (projects.find((p) => p.uid === masterId)?.name ?? mine.find((m) => m.id === masterId)?.name ?? masterId) : null), [masterId, projects, mine]);
+
   const select = useCallback(
     (next: string): void => {
       setStored(next);
@@ -102,7 +120,11 @@ export function SelectedProjectProvider({ children }: { children: React.ReactNod
     [router, pathname],
   );
 
-  const value = useMemo<SelectedProject>(() => ({ id, project, choices, otherNeedsYou, select }), [id, project, choices, otherNeedsYou, select]);
+  const onMaster = onMasterProject(id, masterId);
+  const value = useMemo<SelectedProject>(
+    () => ({ id, project, choices, otherNeedsYou, masterId, masterName, onMaster, select }),
+    [id, project, choices, otherNeedsYou, masterId, masterName, onMaster, select],
+  );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 

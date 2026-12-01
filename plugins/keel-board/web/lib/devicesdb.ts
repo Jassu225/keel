@@ -8,6 +8,7 @@
 //   devices/{id}.forgotten      Forget a stale device (the doc is kept; its cards
 //                               become removed cards), or take it back
 //   meta/settings.masterDeviceId  the device that runs the master
+//   meta/settings.masterProjectId the project the master belongs to (null = automatic)
 // Every other field of devices/{id} is its own daemon's (merge writes, so a
 // name write never touches them). Nothing here writes before the device
 // backfill (no meta/settings): a merge would create meta/settings and the
@@ -19,7 +20,8 @@
 // `data` (pb_migrations/1700000007_devices.js), read-modify-write of `data`.
 import type PocketBase from 'pocketbase';
 import { outboxEntries, overlay } from './outbox';
-import { adminFirestore, fsRead, fsWrite, pbClient, pbMergeData, pbMergeLocked, pbWriteGate, plainData, serverConfig, settingsLockPath, SETTINGS_PATH, type PbRows, type ServerConfig } from './serverdb';
+import { isProjectId } from './projects';
+import { adminFirestore, fsRead, fsWrite, getProjectDoc, pbClient, pbMergeData, pbMergeLocked, pbWriteGate, plainData, serverConfig, settingsLockPath, SETTINGS_PATH, type PbRows, type ServerConfig } from './serverdb';
 import { readScopeCache } from './storeCache';
 import { deviceId as selfDeviceId } from './device';
 import { isValidLabel, labelFormatError, normalizeLabel } from './device-label';
@@ -35,7 +37,9 @@ export type DevicesChange =
   | { action: 'rename'; deviceId: string; name: string | null }
   | { action: 'label'; deviceId: string; label: string | null }
   | { action: 'forget'; deviceId: string; forgotten: boolean }
-  | { action: 'master'; deviceId: string };
+  | { action: 'master'; deviceId: string }
+  /** The project the master belongs to; null = automatic. Not about a device. */
+  | { action: 'masterProject'; projectId: string | null };
 
 export class DevicesError extends Error {
   constructor(
@@ -144,6 +148,16 @@ export async function applyDevicesChanges(changes: DevicesChange[], now: number 
   const labelled = new Set<string>();
 
   for (const c of changes) {
+    if (c.action === 'masterProject') {
+      // A project the store has a row for (the board's choices are those rows), or null: automatic.
+      if (c.projectId !== null && !(await getProjectDoc(c.projectId))) {
+        throw new DevicesError(`No project ${c.projectId} in the store.`, 404);
+      }
+      if ((c.projectId ?? null) !== (state.settings.masterProjectId ?? null)) {
+        merges.push({ path: SETTINGS_PATH, data: { masterProjectId: c.projectId } });
+      }
+      continue;
+    }
     const d = byId.get(c.deviceId);
     if (!d) throw new DevicesError(`No device ${c.deviceId}.`, 404);
     const label = d.name || d.defaultName || c.deviceId;
@@ -215,6 +229,12 @@ export function parseChanges(body: unknown): DevicesChange[] {
   if (!Array.isArray(list) || list.length === 0) throw new DevicesError('changes: a non-empty list is required', 400);
   return list.map((raw): DevicesChange => {
     const c = raw as Record<string, unknown>;
+    if (c?.action === 'masterProject') {
+      if (c.projectId !== null && !isProjectId(c.projectId)) {
+        throw new DevicesError('masterProject: projectId must be a project id or null', 400);
+      }
+      return { action: 'masterProject', projectId: c.projectId as string | null };
+    }
     const id = typeof c?.deviceId === 'string' ? c.deviceId.trim() : '';
     if (!id || id.includes('/')) throw new DevicesError('deviceId is required', 400);
     if (c.action === 'rename') {

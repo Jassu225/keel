@@ -6,6 +6,7 @@
 import { join } from 'node:path';
 import type { BoardConfig } from './types';
 import { loadDataEnv } from '@/lib/envfile';
+import { expandHome } from '@/lib/ksconfig';
 import { deviceId } from '@/lib/device';
 import { pocketbaseUrl } from '@/lib/pbEndpoint';
 import { readTrackedProjects } from '@/lib/trackedFile';
@@ -48,6 +49,7 @@ export function loadBoardConfig(): BoardConfig {
 
   return {
     tracked: readTrackedProjects(dataDir),
+    projectRootPath: process.env.KEEL_PROJECT_ROOT_PATH ? expandHome(process.env.KEEL_PROJECT_ROOT_PATH) : null,
     dataDir,
     dbProvider,
     firestoreMode: mode === 'cloud' ? 'cloud' : 'emulator',

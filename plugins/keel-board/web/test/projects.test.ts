@@ -7,10 +7,14 @@ import {
   cardsOfProject,
   commandsOfProject,
   errorProject,
+  effectiveMasterProject,
   errorsOfProject,
   followedIds,
   isProjectColour,
-  ofProjectOrNone,
+  noteProject,
+  notesOfProject,
+  onMasterProject,
+  parseNoteProject,
   remindersOfProject,
   selectProject,
   sessionsOfProject,
@@ -125,10 +129,71 @@ test('reminders: custom and pause of the project; notes and rows without a proje
   assert.deepEqual(remindersOfProject(list, null), []);
 });
 
-test('backup runs: the selected project’s and the ones with no project', () => {
-  const runs = [{ uid: '1', projectId: 'a-111' }, { uid: '2', projectId: 'b-222' }, { uid: '3' }];
-  assert.deepEqual(ofProjectOrNone(runs, 'a-111').map((x) => x.uid), ['1', '3']);
-  assert.deepEqual(ofProjectOrNone(runs, null).map((x) => x.uid), ['3']);
+// ── the master project ──────────────────────────────────────────────────────
+
+const tracked = [
+  { id: 'zeta-aaa111', roots: ['/work/zeta'] },
+  { id: 'karma-ccc333', roots: ['/work/karma', '/work/karma-second/'] },
+];
+
+test('master project: the shared setting wins when it names a project row', () => {
+  const m = effectiveMasterProject({ masterProjectId: 'alpha-bbb222', rootPath: '/work/karma', tracked, followed, projects: rows });
+  assert.equal(m, 'alpha-bbb222');
+});
+
+test('master project: a setting that names no project row falls through to the rule', () => {
+  const m = effectiveMasterProject({ masterProjectId: 'gone-111', rootPath: '/work/karma', tracked, followed, projects: rows });
+  assert.equal(m, 'karma-ccc333');
+});
+
+test('master project: unset = the followed project whose root is KEEL_PROJECT_ROOT_PATH (trailing slash and second clone included)', () => {
+  assert.equal(effectiveMasterProject({ rootPath: '/work/karma', tracked, followed, projects: rows }), 'karma-ccc333');
+  assert.equal(effectiveMasterProject({ rootPath: '/work/karma-second', tracked, followed, projects: rows }), 'karma-ccc333');
+  assert.equal(effectiveMasterProject({ masterProjectId: null, rootPath: '/work/zeta/', tracked, followed, projects: rows }), 'zeta-aaa111');
+});
+
+test('master project: no root match = the first followed project by name; none followed = the first row', () => {
+  assert.equal(effectiveMasterProject({ rootPath: '/elsewhere', tracked, followed, projects: rows }), 'karma-ccc333');
+  assert.equal(effectiveMasterProject({ rootPath: null, tracked, followed, projects: rows }), 'karma-ccc333');
+  assert.equal(effectiveMasterProject({ rootPath: '/work/karma', tracked: [], followed: [], projects: rows }), 'alpha-bbb222');
+  assert.equal(effectiveMasterProject({ tracked: [], followed: [], projects: [] }), null);
+});
+
+test('master project: a root of a project with no row is skipped once rows have arrived', () => {
+  const t = [{ id: 'ghost-999', roots: ['/work/ghost'] }, ...tracked];
+  assert.equal(effectiveMasterProject({ rootPath: '/work/ghost', tracked: t, followed, projects: rows }), 'karma-ccc333');
+});
+
+test('Briefing, Daily log and the master controls show on the master project (or when nothing tells them apart)', () => {
+  assert.equal(onMasterProject('karma-ccc333', 'karma-ccc333'), true);
+  assert.equal(onMasterProject('zeta-aaa111', 'karma-ccc333'), false);
+  assert.equal(onMasterProject(null, 'karma-ccc333'), true);
+  assert.equal(onMasterProject('zeta-aaa111', null), true);
+});
+
+// ── notes ───────────────────────────────────────────────────────────────────
+
+test('notes: a note with a project belongs to it; one with none (every old note) to the master project', () => {
+  const n = (uid: string, projectId: string): ReminderDoc => ({ uid, kind: 'note', projectId, createdAt: '' }) as ReminderDoc;
+  const list = [n('old', ''), n('z', 'zeta-aaa111'), n('k', 'karma-ccc333')];
+  assert.deepEqual(notesOfProject(list, 'karma-ccc333', 'karma-ccc333').map((x) => x.uid), ['old', 'k']);
+  assert.deepEqual(notesOfProject(list, 'zeta-aaa111', 'karma-ccc333').map((x) => x.uid), ['z']);
+  assert.equal(noteProject(n('old', ''), 'karma-ccc333'), 'karma-ccc333');
+  assert.equal(noteProject(n('z', 'zeta-aaa111'), 'karma-ccc333'), 'zeta-aaa111');
+});
+
+test('notes: with no project to tell apart (no rows yet) every note shows', () => {
+  const list = [{ uid: 'a', projectId: '' }, { uid: 'b', projectId: 'zeta-aaa111' }] as ReminderDoc[];
+  assert.equal(notesOfProject(list, null, null).length, 2);
+  assert.deepEqual(notesOfProject(list, 'zeta-aaa111', null).map((x) => x.uid), ['a', 'b']);
+});
+
+test('notes: the project a client sends is none, or a project id', () => {
+  assert.deepEqual(parseNoteProject(undefined), { projectId: '' });
+  assert.deepEqual(parseNoteProject(null), { projectId: '' });
+  assert.deepEqual(parseNoteProject(''), { projectId: '' });
+  assert.deepEqual(parseNoteProject('karma-ccc333'), { projectId: 'karma-ccc333' });
+  for (const bad of ['Not An Id', '../x', 7, {}, 'a/b']) assert.ok('error' in parseNoteProject(bad), String(bad));
 });
 
 test('commands: args.project is the selected project, or there is none', () => {
