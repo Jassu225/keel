@@ -114,8 +114,9 @@ function ask(question: string): Promise<string> {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   return new Promise((resolve) => {
     rl.question(question, (a) => {
-      rl.close();
+      // resolve first: close() fires 'close' at once, and its resolve('') would win
       resolve(a);
+      rl.close();
     });
     rl.on('close', () => resolve(''));
   });
