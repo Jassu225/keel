@@ -1,0 +1,971 @@
+// Run: node --import tsx --test lib/keel-setup.spec.ts
+// `keel-setup doctor --json` is what /keel:setup reads: pin its shape, and that it
+// reports missing config without touching anything (throwaway HOME).
+import assert from 'node:assert/strict'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+
+import { SCRIPTS_DIR } from './env.js'
+import { planAdd, writeRegistry } from './project.js'
+
+test('doctor --json: mode, error count and well-formed checks', () => {
+  const home = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'keel-setup-'))
+  mkdirSync(join(home, '.claude'), { recursive: true })
+  writeFileSync(join(home, '.claude', 'settings.json'), '{}')
+  const r = spawnSync(join(SCRIPTS_DIR, 'keel-setup'), ['doctor', '--json'], {
+    encoding: 'utf8',
+    env: {
+      PATH: process.env.PATH ?? '',
+      HOME: home,
+      KEEL_SECURITY_BIN: '/usr/bin/false',
+      KSC_LEGACY_FILES: '',
+      KEEL_CLAUDE_BIN: '/usr/bin/false',
+    },
+    timeout: 60_000,
+  })
+  const out = JSON.parse(r.stdout) as {
+    mode: string
+    errors: number
+    checks: { id: string; level: string; ok: boolean; message: string; fix: string | null }[]
+  }
+  assert.equal(out.mode, 'launcher')
+  assert.ok(out.errors >= 2, 'project path and Linear key are missing')
+  assert.equal(r.status, 1)
+  for (const c of out.checks) {
+    assert.match(c.level, /^(error|warn|info)$/)
+    assert.equal(typeof c.ok, 'boolean')
+    assert.ok(c.message)
+  }
+  const linear = out.checks.find((c) => c.id === 'config:LINEAR_API_KEY')
+  assert.equal(linear?.ok, false)
+  assert.match(linear?.fix ?? '', /keel-config secret linear\.LINEAR_API_KEY/)
+  // The sandbox is off in these settings: nothing needs excluding.
+  const sandbox = out.checks.find((c) => c.id === 'sandbox')
+  assert.equal(sandbox?.ok, true)
+  assert.equal(sandbox?.level, 'info')
+  assert.equal(out.checks.find((c) => c.id === 'sandbox:keel-setup'), undefined)
+})
+
+test('doctor --json: sandbox on → keel-setup first, then the Keel commands', () => {
+  const home = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'keel-setup-'))
+  mkdirSync(join(home, '.claude'), { recursive: true })
+  writeFileSync(join(home, '.claude', 'settings.json'), JSON.stringify({ sandbox: { enabled: true } }))
+  const r = spawnSync(join(SCRIPTS_DIR, 'keel-setup'), ['doctor', '--json'], {
+    encoding: 'utf8',
+    env: { PATH: process.env.PATH ?? '', HOME: home, KEEL_SECURITY_BIN: '/usr/bin/false', KSC_LEGACY_FILES: '', KEEL_CLAUDE_BIN: '/usr/bin/false' },
+    timeout: 60_000,
+  })
+  const out = JSON.parse(r.stdout) as { checks: { id: string; level: string; ok: boolean; fix: string | null }[] }
+  const self = out.checks.find((c) => c.id === 'sandbox:keel-setup')
+  assert.equal(self?.ok, false)
+  assert.equal(self?.level, 'error')
+  assert.equal(self?.fix, '! keel-setup claude-settings --self')
+  const sandbox = out.checks.find((c) => c.id === 'sandbox')
+  assert.equal(sandbox?.ok, false)
+  assert.equal(sandbox?.level, 'warn')
+})
+
+test('doctor: a Keychain entry with an EMPTY value counts as unset', () => {
+  // `security find-generic-password -w` exits 0 and prints only a newline for
+  // an item stored with an empty password; the CLIs treat that as no token.
+  const home = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'keel-setup-'))
+  mkdirSync(join(home, '.claude'), { recursive: true })
+  writeFileSync(join(home, '.claude', 'settings.json'), '{}')
+  const sec = join(home, 'security')
+  writeFileSync(sec, '#!/bin/sh\necho ""\nexit 0\n', { mode: 0o755 })
+  const r = spawnSync(join(SCRIPTS_DIR, 'keel-setup'), ['doctor', '--json'], {
+    encoding: 'utf8',
+    env: {
+      PATH: process.env.PATH ?? '',
+      HOME: home,
+      KEEL_SECURITY_BIN: sec,
+      KSC_LEGACY_FILES: '',
+      KEEL_CLAUDE_BIN: '/usr/bin/false',
+    },
+    timeout: 60_000,
+  })
+  const out = JSON.parse(r.stdout) as { checks: { id: string; ok: boolean; fix: string | null }[] }
+  const linear = out.checks.find((c) => c.id === 'config:LINEAR_API_KEY')
+  assert.equal(linear?.ok, false)
+  assert.match(linear?.fix ?? '', /keel-config secret linear\.LINEAR_API_KEY/)
+})
+
+test('claude-settings --yes adds the Keychain deny rules; doctor then passes secrets:deny', () => {
+  const home = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'keel-setup-'))
+  mkdirSync(join(home, '.claude'), { recursive: true })
+  const settings = join(home, '.claude', 'settings.json')
+  writeFileSync(settings, JSON.stringify({ permissions: { deny: ['Read(.env)'] } }))
+  const env = {
+    PATH: process.env.PATH ?? '',
+    HOME: home,
+    KEEL_SECURITY_BIN: '/usr/bin/false',
+    KSC_LEGACY_FILES: '',
+    KEEL_CLAUDE_BIN: '/usr/bin/false',
+  }
+  const before = JSON.parse(
+    spawnSync(join(SCRIPTS_DIR, 'keel-setup'), ['doctor', '--json'], { encoding: 'utf8', env, timeout: 60_000 }).stdout,
+  ) as { checks: { id: string; ok: boolean }[] }
+  assert.equal(before.checks.find((c) => c.id === 'secrets:deny')?.ok, false)
+
+  const r = spawnSync(join(SCRIPTS_DIR, 'keel-setup'), ['claude-settings', '--yes'], { encoding: 'utf8', env, timeout: 60_000 })
+  assert.equal(r.status, 0, r.stderr)
+  const s = JSON.parse(readFileSync(settings, 'utf8')) as { permissions: { deny: string[] } }
+  assert.deepEqual(s.permissions.deny, ['Read(.env)', 'Bash(security *)', 'Bash(/usr/bin/security *)'])
+
+  const after = JSON.parse(
+    spawnSync(join(SCRIPTS_DIR, 'keel-setup'), ['doctor', '--json'], { encoding: 'utf8', env, timeout: 60_000 }).stdout,
+  ) as { checks: { id: string; ok: boolean }[] }
+  assert.equal(after.checks.find((c) => c.id === 'secrets:deny')?.ok, true)
+})
+
+// keel-board:device — this device on the shared board. A fake `keel-board` on PATH
+// answers `device-id --json`; a fake daemon store-check (in the data dir, where
+// bootstrap builds the real one) answers whether meta/settings exists.
+function deviceDoctor(store: 'firestore' | 'pocketbase', check: object | null, version: object | null = null) {
+  const home = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'keel-setup-'))
+  mkdirSync(join(home, '.claude'), { recursive: true })
+  writeFileSync(join(home, '.claude', 'settings.json'), '{}')
+  const bin = join(home, 'bin')
+  mkdirSync(bin)
+  writeFileSync(
+    join(bin, 'keel-board'),
+    '#!/bin/sh\n[ "$1 $2" = "device-id --json" ] && echo \'{"deviceId":"0123456789abcdef","defaultName":"Test Mac"}\' && exit 0\nexit 2\n',
+    { mode: 0o755 },
+  )
+  const proj = join(home, 'karmasuite')
+  mkdirSync(proj)
+  const data = join(home, 'keel-board-data')
+  mkdirSync(join(data, 'daemon', 'dist'), { recursive: true })
+  writeFileSync(join(data, 'project.conf'), '{}')
+  writeFileSync(
+    join(data, '.env'),
+    store === 'firestore'
+      ? 'DB_PROVIDER=firestore\nFIRESTORE_MODE=cloud\nFIREBASE_PROJECT_ID=test-project\n'
+      : 'DB_PROVIDER=pocketbase\n',
+  )
+  if (version) writeFileSync(join(data, 'version-status.json'), JSON.stringify(version))
+  if (check) {
+    // Answers only when the doctor hands it this data dir.
+    writeFileSync(
+      join(data, 'daemon', 'dist', 'store-check.js'),
+      `if (process.env.KEEL_BOARD_DATA === ${JSON.stringify(data)}) console.log(${JSON.stringify(JSON.stringify(check))})\n`,
+    )
+  }
+  const r = spawnSync(join(SCRIPTS_DIR, 'keel-setup'), ['doctor', '--json'], {
+    encoding: 'utf8',
+    env: {
+      PATH: `${bin}:${process.env.PATH ?? ''}`,
+      HOME: home,
+      KEEL_SECURITY_BIN: '/usr/bin/false',
+      KSC_LEGACY_FILES: '',
+      KEEL_CLAUDE_BIN: '/usr/bin/false',
+      KEEL_PROJECT_ROOT_PATH: proj,
+      KEEL_BOARD_DATA: data,
+    },
+    timeout: 60_000,
+  })
+  const out = JSON.parse(r.stdout) as {
+    checks: { id: string; level: string; ok: boolean; message: string; fix: string | null }[]
+  }
+  return {
+    data,
+    device: out.checks.find((c) => c.id === 'keel-board:device'),
+    store: out.checks.find((c) => c.id === 'keel-board:store'),
+    version: out.checks.find((c) => c.id === 'keel-board:version'),
+    release: out.checks.find((c) => c.id === 'keel-board:release'),
+  }
+}
+
+test('keel-board:device: Firestore not set up for devices → the backfill command, with this data dir', () => {
+  const { data, device } = deviceDoctor('firestore', { ok: true, devicesSetUp: false })
+  assert.equal(device?.level, 'info')
+  assert.equal(device?.ok, false)
+  assert.match(device?.message ?? '', /this device: Test Mac \(0123456789abcdef\)/)
+  assert.match(device?.message ?? '', /meta\/settings/)
+  assert.match(device?.fix ?? '', /^run the device backfill: /)
+  assert.match(device?.fix ?? '', /backfill-devices\.ts --data-dir/)
+  assert.ok(device?.fix?.includes(data), 'the fix names this data dir')
+  assert.match(device?.fix ?? '', /--dry-run/)
+})
+
+test('keel-board:device: set up → ok, names the master device', () => {
+  const { device } = deviceDoctor('firestore', { ok: true, devicesSetUp: true, masterDeviceId: '0123456789abcdef' })
+  assert.equal(device?.ok, true)
+  assert.match(device?.message ?? '', /master device 0123456789abcdef \(this one\)/)
+})
+
+test('keel-board:device: the store does not answer → unknown, not the backfill', () => {
+  const { device } = deviceDoctor('firestore', { ok: false, error: 'no answer in 8s' })
+  assert.equal(device?.ok, false)
+  assert.match(device?.message ?? '', /unknown/)
+  assert.doesNotMatch(device?.fix ?? '', /backfill/)
+})
+
+test('keel-board:device: PocketBase → just the id and name', () => {
+  const { device } = deviceDoctor('pocketbase', null)
+  assert.equal(device?.ok, true)
+  assert.equal(device?.message, 'this device: Test Mac (0123456789abcdef)')
+})
+
+test('keel-board:store: PocketBase says the board is this Mac only and names the move; Firestore does not', () => {
+  const pb = deviceDoctor('pocketbase', null).store
+  assert.equal(pb?.level, 'info')
+  assert.match(pb?.message ?? '', /this Mac only/)
+  assert.match(pb?.message ?? '', /keel-board store-switch --go --project <id> --credentials <key\.json>/)
+  const fs = deviceDoctor('firestore', { ok: true, devicesSetUp: true, masterDeviceId: 'x' }).store
+  assert.match(fs?.message ?? '', /^keel-board store: firestore \(project test-project\)/)
+  assert.doesNotMatch(fs?.message ?? '', /store-switch/)
+})
+
+// keel-board:version — this device's keel-board against the store's, from the
+// daemon's version-status.json in the data dir.
+const VERSION_BASE = {
+  version: '1.4.2',
+  schemaVersion: 1,
+  dev: false,
+  devReason: null,
+  storeVersion: '1.4.2',
+  storeSchemaVersion: 1,
+  versionBehind: false,
+  schemaBehind: false,
+  readOnly: false,
+  update: null,
+}
+
+test('keel-board:version: no status file yet → unknown, start the daemon', () => {
+  const { version } = deviceDoctor('pocketbase', null)
+  assert.equal(version?.ok, false)
+  assert.equal(version?.level, 'info')
+  assert.match(version?.message ?? '', /unknown/)
+  assert.equal(version?.fix, 'keel-board start')
+})
+
+test('keel-board:version: up to date → ok with the version; a dev build says so', () => {
+  const { version } = deviceDoctor('pocketbase', null, VERSION_BASE)
+  assert.equal(version?.ok, true)
+  assert.equal(version?.message, 'keel-board 1.4.2 (data format 1), up to date with the store')
+  const dev = deviceDoctor('pocketbase', null, { ...VERSION_BASE, dev: true, devReason: 'uncommitted changes' }).version
+  assert.equal(dev?.ok, true)
+  assert.match(dev?.message ?? '', /; dev build: uncommitted changes$/)
+})
+
+test('keel-board:version: behind on the release → a warning naming both versions', () => {
+  const { version } = deviceDoctor('pocketbase', null, { ...VERSION_BASE, storeVersion: '1.5.0', versionBehind: true })
+  assert.equal(version?.level, 'warn')
+  assert.equal(version?.ok, false)
+  assert.equal(version?.message, "keel-board 1.4.2 on this device is behind the store's 1.5.0; it updates itself")
+  assert.equal(version?.fix, 'keel-board update')
+})
+
+test('keel-board:version: behind on the data format → an error: read-only, with the failed update', () => {
+  const { version } = deviceDoctor('pocketbase', null, {
+    ...VERSION_BASE,
+    storeVersion: '2.0.0',
+    storeSchemaVersion: 2,
+    versionBehind: true,
+    schemaBehind: true,
+    readOnly: true,
+    update: { state: 'refused', startedAt: '2026-11-16T00:00:00Z', reason: 'the clone has uncommitted changes' },
+  })
+  assert.equal(version?.level, 'error')
+  assert.equal(version?.ok, false)
+  assert.match(version?.message ?? '', /behind the store's data format \(schema 1 < 2\): its board is read-only/)
+  assert.match(version?.message ?? '', /the last update failed: the clone has uncommitted changes$/)
+})
+
+// keel-board:release — the daemon's hourly `keel-setup update --check` (version-status.json .release).
+test('keel-board:release: absent → no line; available → a warning naming the versions; current → ok', () => {
+  assert.equal(deviceDoctor('pocketbase', null, VERSION_BASE).release, undefined)
+  const plugins = [
+    { plugin: 'keel', installed: '1.0.6', latest: '1.0.7' },
+    { plugin: 'keel-board', installed: '0.3.0', latest: '0.3.0' },
+  ]
+  const avail = deviceDoctor('pocketbase', null, {
+    ...VERSION_BASE,
+    release: { checkedAt: '2026-11-16T10:00:00Z', state: 'available', plugins, reason: null },
+  }).release
+  assert.equal(avail?.level, 'warn')
+  assert.equal(avail?.ok, false)
+  assert.equal(avail?.message, 'a new Keel release: keel 1.0.6 → 1.0.7 (checked 2026-11-16 10:00)')
+  assert.match(avail?.fix ?? '', /^keel-setup update/)
+  const cur = deviceDoctor('pocketbase', null, {
+    ...VERSION_BASE,
+    release: { checkedAt: '2026-11-16T10:00:00Z', state: 'current', plugins: [], reason: null },
+  }).release
+  assert.equal(cur?.ok, true)
+})
+
+// ── keel-setup update ─────────────────────────────────────────────────────────
+// A throwaway HOME with Claude's plugin files, the keel marketplace and
+// its cache, and a stub `claude` that logs "<cwd>|<argv>" and acts like the
+// real one on these files: `plugin marketplace update` applies $HOME/bump.json
+// to the marketplace's plugin.json versions; `plugin update <p>@keel
+// --scope <s>` copies the entry's folder to cache/<p>/<new version> and points
+// the entry (scope + cwd) at it. The cached keel has a stub scripts/keel-setup and
+// keel-board a stub bin/keel-board, each logging where it ran from.
+
+interface UpdateOut {
+  state: string
+  mode: string | null
+  plugins: { plugin: string; from: string | null; to: string | null; projects: { path: string | null; scope: string; from: string | null; to: string | null; ok: boolean }[] }[]
+  reason: string | null
+  log: string
+  by: string
+  restarted: boolean
+}
+
+const CLAUDE_STUB = String.raw`#!/bin/bash
+H="__HOME__"
+printf '%s|%s\n' "$PWD" "$*" >> "$H/claude-calls"
+pd="$H/.claude/plugins"
+case "$1 $2" in
+  "plugin marketplace")
+    [ -f "$H/bump.json" ] || exit 0
+    mk="$pd/marketplaces/$4"
+    for p in $(jq -r 'keys[]' "$H/bump.json"); do
+      f="$mk/plugins/$p/.claude-plugin/plugin.json"
+      [ -f "$f" ] || continue
+      jq --arg v "$(jq -r --arg p "$p" '.[$p]' "$H/bump.json")" '.version = $v' "$f" >"$f.t" && mv "$f.t" "$f"
+    done ;;
+  "plugin update")
+    id="$3"; p="$(printf %s "$id" | cut -d@ -f1)"; s="$5"; pp="$PWD"; [ "$s" = user ] && pp=""
+    m="$(printf %s "$id" | cut -d@ -f2)"; mk="$pd/marketplaces/$m"
+    [ -f "$H/fail-$p" ] && { echo "boom: $p"; exit 1; }
+    v="$(jq -r .version "$mk/plugins/$p/.claude-plugin/plugin.json")"
+    old="$(jq -r --arg id "$id" --arg s "$s" --arg pp "$pp" '.plugins[$id][] | select(.scope == $s and (.projectPath // "") == $pp) | .installPath' "$pd/installed_plugins.json" | head -1)"
+    new="$pd/cache/$m/$p/$v"
+    if [ ! -d "$new" ]; then
+      cp -R "$old" "$new"
+      jq --arg v "$v" '.version = $v' "$new/.claude-plugin/plugin.json" >"$new/t" && mv "$new/t" "$new/.claude-plugin/plugin.json"
+    fi
+    f="$pd/installed_plugins.json"
+    jq --arg id "$id" --arg s "$s" --arg pp "$pp" --arg v "$v" --arg ip "$new" \
+      '.plugins[$id] |= map(if .scope == $s and (.projectPath // "") == $pp then .version = $v | .installPath = $ip else . end)' "$f" >"$f.t" && mv "$f.t" "$f"
+    echo '{"ok":true}' ;;
+  "plugin list") echo '[]' ;;
+esac
+exit 0
+`
+
+function exe(path: string, text: string) {
+  mkdirSync(join(path, '..'), { recursive: true })
+  writeFileSync(path, text, { mode: 0o755 })
+}
+function pluginDir(dir: string, name: string, version: string) {
+  mkdirSync(join(dir, '.claude-plugin'), { recursive: true })
+  writeFileSync(join(dir, '.claude-plugin', 'plugin.json'), JSON.stringify({ name, version }))
+  return dir
+}
+/** Stubs for the copy's own keel-setup (shims) and keel-board (restart): they log their folder. */
+function stubCommands(home: string, keel: string | null, flow: string | null) {
+  if (keel) exe(join(keel, 'scripts', 'keel-setup'), `#!/bin/bash\nprintf '%s|%s\\n' "$(cd "$(dirname "$0")/.." && pwd)" "$*" >> "${home}/shims-calls"\n`)
+  if (flow) {
+    exe(
+      join(flow, 'bin', 'keel-board'),
+      `#!/bin/bash\nprintf '%s|%s|%s|NB=%s\\n' "$(cd "$(dirname "$0")/.." && pwd)" "$PWD" "$*" "$KEEL_BOARD_NO_BROWSER" >> "${home}/flow-calls"\n`,
+    )
+  }
+}
+
+function marketplaceFixture() {
+  const home = realpathSync(mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'ks-update-')))
+  const pd = join(home, '.claude', 'plugins')
+  const mk = join(pd, 'marketplaces', 'keel')
+  const mkk = join(pd, 'marketplaces', 'karmasuite')
+  const cache = join(pd, 'cache', 'keel')
+  const proj = join(home, 'karmasuite')
+  const wt1 = join(home, 'worktrees', 'kar-1')
+  const wt2 = join(home, 'worktrees', 'kar-2-removed') // never created: the worktree is gone
+  mkdirSync(proj, { recursive: true })
+  mkdirSync(wt1, { recursive: true })
+  mkdirSync(join(home, '.claude'), { recursive: true })
+  writeFileSync(join(home, '.claude', 'settings.json'), '{}')
+  const versions: Record<string, string> = { 'ks-suite': '1.0.0', keel: '1.0.6', 'keel-board': '0.2.2' }
+  // The bundle ks-suite is KarmaSuite's: it comes from marketplace karmasuite.
+  const mkOf = (p: string) => (p === 'ks-suite' ? mkk : mk)
+  const cacheOf = (p: string) => (p === 'ks-suite' ? join(pd, 'cache', 'karmasuite') : cache)
+  for (const [p, v] of Object.entries(versions)) {
+    pluginDir(join(mkOf(p), 'plugins', p), p, v)
+    pluginDir(join(cacheOf(p), p, v), p, v)
+  }
+  stubCommands(home, join(cache, 'keel', '1.0.6'), join(cache, 'keel-board', '0.2.2'))
+  for (const [m, name] of [[mk, 'keel'], [mkk, 'karmasuite']]) {
+    mkdirSync(join(m, '.claude-plugin'), { recursive: true })
+    writeFileSync(
+      join(m, '.claude-plugin', 'marketplace.json'),
+      JSON.stringify({ name, plugins: Object.entries(versions).filter(([p]) => mkOf(p) === m).map(([n, version]) => ({ name: n, source: `./plugins/${n}`, version })) }),
+    )
+  }
+  writeFileSync(
+    join(pd, 'known_marketplaces.json'),
+    JSON.stringify({
+      keel: { source: { source: 'github', repo: 'example/keel' }, installLocation: mk },
+      karmasuite: { source: { source: 'github', repo: 'example/ks' }, installLocation: mkk },
+    }),
+  )
+  const entry = (p: string, projectPath: string) => ({
+    scope: 'local',
+    projectPath,
+    installPath: join(cacheOf(p), p, versions[p]),
+    version: versions[p],
+  })
+  writeFileSync(
+    join(pd, 'installed_plugins.json'),
+    JSON.stringify({
+      version: 2,
+      plugins: {
+        'ks-suite@karmasuite': [entry('ks-suite', proj)],
+        'keel@keel': [entry('keel', proj), entry('keel', wt1), entry('keel', wt2)],
+        'keel-board@keel': [entry('keel-board', proj), entry('keel-board', wt1)],
+      },
+    }),
+  )
+  const bin = join(home, 'stub-bin')
+  exe(join(bin, 'claude'), CLAUDE_STUB.replace('__HOME__', home))
+  return { home, proj, wt1, wt2, cache, pd, bin }
+}
+
+function lines(file: string): string[] {
+  return existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').filter(Boolean) : []
+}
+
+function runUpdate(home: string, bin: string, args: string[], env: Record<string, string> = {}) {
+  const r = spawnSync(join(SCRIPTS_DIR, 'keel-setup'), ['update', ...args], {
+    encoding: 'utf8',
+    cwd: home,
+    env: {
+      PATH: `${bin}:${process.env.PATH ?? ''}`,
+      HOME: home,
+      KEEL_SECURITY_BIN: '/usr/bin/false',
+      KSC_LEGACY_FILES: '',
+      KEEL_CLAUDE_BIN: join(bin, 'claude'),
+      KEEL_PROJECT_ROOT_PATH: join(home, 'karmasuite'),
+      ...env,
+    },
+    timeout: 60_000,
+  })
+  let out: UpdateOut | null = null
+  try {
+    out = JSON.parse(r.stdout) as UpdateOut
+  } catch {
+    /* not --json, or it failed */
+  }
+  return { status: r.status, stdout: r.stdout, stderr: r.stderr, out }
+}
+
+test('update (installed): marketplace refresh, then one claude call per out-of-date install, in its folder', () => {
+  const f = marketplaceFixture()
+  writeFileSync(join(f.home, 'bump.json'), JSON.stringify({ keel: '1.0.7', 'keel-board': '0.3.0' }))
+  const r = runUpdate(f.home, f.bin, ['--json'])
+  assert.equal(r.status, 0, r.stderr)
+  assert.deepEqual(lines(join(f.home, 'claude-calls')), [
+    `${f.proj}|plugin marketplace update keel`,
+    `${f.proj}|plugin marketplace update karmasuite`,
+    `${f.proj}|plugin update keel@keel --scope local --json`,
+    `${f.wt1}|plugin update keel@keel --scope local --json`,
+    `${f.proj}|plugin update keel-board@keel --scope local --json`,
+    `${f.wt1}|plugin update keel-board@keel --scope local --json`,
+  ])
+  const out = r.out!
+  assert.equal(out.state, 'updated')
+  assert.equal(out.mode, 'marketplace')
+  assert.equal(out.reason, null)
+  assert.equal(out.by, 'manual')
+  assert.equal(out.log, join(f.home, '.config', 'keel', 'update.log'))
+  const keel = out.plugins.find((p) => p.plugin === 'keel')
+  assert.deepEqual(
+    { from: keel?.from, to: keel?.to },
+    { from: '1.0.6', to: '1.0.7' },
+  )
+  assert.deepEqual(keel?.projects, [
+    { path: f.proj, scope: 'local', from: '1.0.6', to: '1.0.7', ok: true },
+    { path: f.wt1, scope: 'local', from: '1.0.6', to: '1.0.7', ok: true },
+  ])
+  const suite = out.plugins.find((p) => p.plugin === 'ks-suite')
+  assert.deepEqual(suite?.projects, [{ path: f.proj, scope: 'local', from: '1.0.0', to: '1.0.0', ok: true }])
+  assert.ok(!r.stdout.includes('plugin marketplace'), 'stdout holds only the JSON')
+  // The NEW copies ran: keel 1.0.7's keel-setup shims, keel-board 0.3.0's update --no-fetch (no browser).
+  assert.deepEqual(lines(join(f.home, 'shims-calls')), [`${join(f.cache, 'keel', '1.0.7')}|shims`])
+  assert.deepEqual(lines(join(f.home, 'flow-calls')), [`${join(f.cache, 'keel-board', '0.3.0')}|${f.proj}|update --no-fetch|NB=1`])
+  assert.equal(out.restarted, true)
+  assert.ok(!existsSync(join(f.home, '.config', 'keel', 'update.lock')), 'the lock is released')
+  assert.match(readFileSync(out.log, 'utf8'), /\[keel-setup update\] done: updated: keel 1\.0\.6 → 1\.0\.7, keel-board 0\.2\.2 → 0\.3\.0/)
+})
+
+test('update --check: only the marketplace refresh; reports what is available, installs nothing', () => {
+  const f = marketplaceFixture()
+  writeFileSync(join(f.home, 'bump.json'), JSON.stringify({ keel: '1.0.7' }))
+  const before = readFileSync(join(f.pd, 'installed_plugins.json'), 'utf8')
+  const r = runUpdate(f.home, f.bin, ['--check', '--json', '--auto'])
+  assert.equal(r.status, 0, r.stderr)
+  assert.deepEqual(lines(join(f.home, 'claude-calls')), [`${f.proj}|plugin marketplace update keel`, `${f.proj}|plugin marketplace update karmasuite`])
+  assert.equal(readFileSync(join(f.pd, 'installed_plugins.json'), 'utf8'), before)
+  assert.equal(r.out?.state, 'available')
+  assert.equal(r.out?.by, 'auto')
+  const keel = r.out?.plugins.find((p) => p.plugin === 'keel')
+  assert.equal(keel?.to, '1.0.7')
+  assert.deepEqual(keel?.projects.map((p) => p.ok), [false, false])
+  assert.deepEqual(lines(join(f.home, 'flow-calls')), [])
+})
+
+test('update: nothing newer → current, no update calls, no restart', () => {
+  const f = marketplaceFixture()
+  const r = runUpdate(f.home, f.bin, ['--json'])
+  assert.equal(r.status, 0, r.stderr)
+  assert.equal(r.out?.state, 'current')
+  assert.deepEqual(lines(join(f.home, 'claude-calls')), [`${f.proj}|plugin marketplace update keel`, `${f.proj}|plugin marketplace update karmasuite`])
+  assert.deepEqual(lines(join(f.home, 'flow-calls')), [])
+  assert.deepEqual(lines(join(f.home, 'shims-calls')), [])
+})
+
+test('update --no-restart: updates, refreshes the shims, leaves keel-board running', () => {
+  const f = marketplaceFixture()
+  writeFileSync(join(f.home, 'bump.json'), JSON.stringify({ 'keel-board': '0.3.0' }))
+  const r = runUpdate(f.home, f.bin, ['--no-restart', '--json'])
+  assert.equal(r.status, 0, r.stderr)
+  assert.equal(r.out?.state, 'updated')
+  assert.equal(r.out?.restarted, false)
+  assert.deepEqual(lines(join(f.home, 'flow-calls')), [])
+  assert.equal(lines(join(f.home, 'shims-calls')).length, 1)
+})
+
+test('update: a failed install → failed (exit 1), the others still updated', () => {
+  const f = marketplaceFixture()
+  writeFileSync(join(f.home, 'bump.json'), JSON.stringify({ keel: '1.0.7', 'keel-board': '0.3.0' }))
+  writeFileSync(join(f.home, 'fail-keel-board'), '')
+  const r = runUpdate(f.home, f.bin, ['--no-restart', '--json'])
+  assert.equal(r.status, 1)
+  assert.equal(r.out?.state, 'failed')
+  assert.match(r.out?.reason ?? '', /keel-board in .*: claude plugin update failed \(exit 1\): boom: keel-board/)
+  assert.deepEqual(r.out?.plugins.find((p) => p.plugin === 'keel')?.projects.map((p) => p.ok), [true, true])
+  assert.deepEqual(r.out?.plugins.find((p) => p.plugin === 'keel-board')?.projects.map((p) => p.ok), [false, false])
+})
+
+test('update: another run holds the lock → busy, exit 3, nothing runs; a stale lock is taken', () => {
+  const f = marketplaceFixture()
+  const lock = join(f.home, '.config', 'keel', 'update.lock')
+  mkdirSync(lock, { recursive: true })
+  writeFileSync(join(lock, 'pid'), `${process.pid}\n`) // alive: this test runner
+  writeFileSync(join(lock, 'startedAt'), '2026-11-16T10:00:00Z\n')
+  const held = runUpdate(f.home, f.bin, ['--json'])
+  assert.equal(held.status, 3)
+  assert.equal(held.out?.state, 'busy')
+  assert.match(held.out?.reason ?? '', /another update is running/)
+  assert.deepEqual(lines(join(f.home, 'claude-calls')), [])
+  assert.ok(existsSync(join(lock, 'pid')), "another run's lock is left alone")
+
+  writeFileSync(join(lock, 'pid'), '999999\n') // gone
+  const stale = runUpdate(f.home, f.bin, ['--json'])
+  assert.equal(stale.status, 0, stale.stderr)
+  assert.equal(stale.out?.state, 'current')
+  assert.ok(!existsSync(lock))
+  assert.match(readFileSync(join(f.home, '.config', 'keel', 'update.log'), 'utf8'), /stale update lock \(pid 999999/)
+})
+
+test('update: unknown option → usage, exit 2', () => {
+  const f = marketplaceFixture()
+  const r = runUpdate(f.home, f.bin, ['--bogus'])
+  assert.equal(r.status, 2)
+  assert.match(r.stderr, /unknown option --bogus/)
+  assert.deepEqual(lines(join(f.home, 'claude-calls')), [])
+})
+
+// A clone: an "origin" bare repo, the clone the plugins run from (KEEL_ROOT_*), and
+// a second clone that pushes a release.
+function git(cwd: string, ...args: string[]) {
+  const r = spawnSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, ...GIT_ENV } })
+  assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`)
+  return r.stdout.trim()
+}
+const GIT_ENV = {
+  GIT_AUTHOR_NAME: 't',
+  GIT_AUTHOR_EMAIL: 't@example.com',
+  GIT_COMMITTER_NAME: 't',
+  GIT_COMMITTER_EMAIL: 't@example.com',
+  GIT_CONFIG_GLOBAL: '/dev/null',
+  GIT_CONFIG_NOSYSTEM: '1',
+}
+
+function cloneFixture() {
+  const home = realpathSync(mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'ks-update-clone-')))
+  mkdirSync(join(home, '.claude'), { recursive: true })
+  writeFileSync(join(home, '.claude', 'settings.json'), '{}')
+  mkdirSync(join(home, 'karmasuite'))
+  const origin = join(home, 'origin.git')
+  git(home, 'init', '--bare', '-b', 'main', origin)
+  const seed = join(home, 'seed')
+  git(home, 'clone', origin, seed)
+  git(seed, 'checkout', '-b', 'main')
+  pluginDir(join(seed, 'plugins', 'keel'), 'keel', '1.0.6')
+  pluginDir(join(seed, 'plugins', 'keel-board'), 'keel-board', '0.2.2')
+  stubCommands(home, join(seed, 'plugins', 'keel'), join(seed, 'plugins', 'keel-board'))
+  // the stubs log the folder they run from, so give each clone its own
+  git(seed, 'add', '-A')
+  git(seed, 'commit', '-m', 'init')
+  git(seed, 'push', '-u', 'origin', 'main')
+  const repo = join(home, 'ks')
+  git(home, 'clone', origin, repo)
+  const bin = join(home, 'stub-bin')
+  exe(join(bin, 'claude'), CLAUDE_STUB.replace('__HOME__', home))
+  const env = {
+    KEEL_ROOT_KEEL: join(repo, 'plugins', 'keel'),
+    KEEL_ROOT_KEEL_BOARD: join(repo, 'plugins', 'keel-board'),
+    KEEL_ROOT_KEEL_MASTER: join(home, 'none'),
+    KEEL_ROOT_KEEL_BROWSER: join(home, 'none'),
+    ...GIT_ENV,
+  }
+  const release = (files: Record<string, string>) => {
+    for (const [p, v] of Object.entries(files)) pluginDir(join(seed, 'plugins', p), p, v)
+    git(seed, 'commit', '-am', 'release')
+    git(seed, 'push')
+  }
+  return { home, repo, bin, env, release }
+}
+
+test('update (clone): refused off main and with uncommitted changes', () => {
+  const c = cloneFixture()
+  git(c.repo, 'checkout', '-b', 'feature')
+  const off = runUpdate(c.home, c.bin, ['--json'], c.env)
+  assert.equal(off.status, 1)
+  assert.equal(off.out?.state, 'refused')
+  assert.equal(off.out?.mode, 'clone')
+  assert.match(off.out?.reason ?? '', /on branch feature, not main/)
+  git(c.repo, 'checkout', 'main')
+  writeFileSync(join(c.repo, 'plugins', 'keel', '.claude-plugin', 'plugin.json'), '{"name":"keel","version":"9"}')
+  const dirty = runUpdate(c.home, c.bin, ['--json'], c.env)
+  assert.equal(dirty.status, 1)
+  assert.match(dirty.out?.reason ?? '', /uncommitted changes/)
+  assert.deepEqual(lines(join(c.home, 'claude-calls')), [], 'a clone never calls claude plugin')
+})
+
+test('update (clone): --check fetches and compares; update pulls, refreshes shims, restarts keel-board', () => {
+  const c = cloneFixture()
+  const head = git(c.repo, 'rev-parse', 'HEAD')
+  const none = runUpdate(c.home, c.bin, ['--check', '--json'], c.env)
+  assert.equal(none.out?.state, 'current', none.stderr)
+
+  c.release({ keel: '1.0.7', 'keel-board': '0.3.0' })
+  const chk = runUpdate(c.home, c.bin, ['--check', '--json'], c.env)
+  assert.equal(chk.status, 0, chk.stderr)
+  assert.equal(chk.out?.state, 'available')
+  assert.deepEqual(
+    chk.out?.plugins.map((p) => [p.plugin, p.from, p.to]),
+    [
+      ['keel', '1.0.6', '1.0.7'],
+      ['keel-board', '0.2.2', '0.3.0'],
+    ],
+  )
+  assert.equal(git(c.repo, 'rev-parse', 'HEAD'), head, '--check does not pull')
+
+  const r = runUpdate(c.home, c.bin, ['--json'], c.env)
+  assert.equal(r.status, 0, r.stderr)
+  assert.equal(r.out?.state, 'updated')
+  assert.notEqual(git(c.repo, 'rev-parse', 'HEAD'), head)
+  assert.deepEqual(lines(join(c.home, 'shims-calls')), [`${join(c.repo, 'plugins', 'keel')}|shims`])
+  assert.deepEqual(lines(join(c.home, 'flow-calls')), [`${join(c.repo, 'plugins', 'keel-board')}|${join(c.home, 'karmasuite')}|update --no-fetch|NB=1`])
+  assert.deepEqual(lines(join(c.home, 'claude-calls')), [])
+})
+
+test('shims: rewrites the shims from this copy, prunes gone and marketplace registry entries', () => {
+  const f = marketplaceFixture()
+  const cfg = join(f.home, '.config', 'keel')
+  mkdirSync(cfg, { recursive: true })
+  writeFileSync(
+    join(cfg, 'plugins.json'),
+    JSON.stringify({
+      keel: { root: join(f.cache, 'keel', '1.0.6'), mode: 'marketplace' },
+      'keel-master': { root: join(f.home, 'gone'), mode: 'local' },
+    }),
+  )
+  const r = spawnSync(join(SCRIPTS_DIR, 'keel-setup'), ['shims'], {
+    encoding: 'utf8',
+    cwd: f.home,
+    env: { PATH: `${f.bin}:${process.env.PATH ?? ''}`, HOME: f.home, KEEL_SECURITY_BIN: '/usr/bin/false', KSC_LEGACY_FILES: '', KEEL_CLAUDE_BIN: join(f.bin, 'claude') },
+    timeout: 60_000,
+  })
+  assert.equal(r.status, 0, r.stderr)
+  // (keel-master and keel-browser may be recorded again: here they resolve to this clone's siblings)
+  const reg = JSON.parse(readFileSync(join(cfg, 'plugins.json'), 'utf8')) as Record<string, { root: string; mode: string }>
+  assert.equal(reg.keel, undefined, 'the marketplace-mode entry is dropped')
+  assert.notEqual(reg['keel-master']?.root, join(f.home, 'gone'), 'the gone root is dropped')
+  const shim = readFileSync(join(f.home, '.local', 'bin', 'keel-board'), 'utf8')
+  assert.match(shim, /^# keel-shim v3$/m)
+  assert.deepEqual(lines(join(f.home, 'claude-calls')), [], 'never spawns claude')
+})
+
+// ── keel-board:schema, keel-board:datadir, keel-board:projects (several projects) ────
+
+/** The doctor with a throwaway HOME, a fake `keel-board`, a per-Mac data folder and a project list. */
+function multiDoctor(opts: {
+  version?: object | null
+  /** What the fake keel-board prints for `migrate-projects --count-v1 --json`; null = the command does not exist. */
+  count?: object | null
+  tracked?: Record<string, { id: string; name: string; root: string; backup: boolean }> | null
+  /** Projects to list, as [folder (relative to HOME), board]. */
+  projects?: [string, boolean][]
+  oldFolders?: string[]
+  /** Symlinks to the per-Mac folder at old per-repo paths (what a move leaves behind). */
+  linkedFolders?: string[]
+  /** Remove the per-Mac folder before the doctor runs (bootstrap refused to create it). */
+  noMac?: boolean
+  /** Write tracked.json listing every project in `projects` (their ids are not known beforehand). */
+  trackAll?: boolean
+}) {
+  const home = realpathSync(mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'keel-setup-')))
+  mkdirSync(join(home, '.claude'), { recursive: true })
+  writeFileSync(join(home, '.claude', 'settings.json'), '{}')
+  const bin = join(home, 'bin')
+  mkdirSync(bin)
+  const count = opts.count === undefined ? null : opts.count
+  writeFileSync(
+    join(bin, 'keel-board'),
+    `#!/bin/sh\n[ "$1 $2" = "device-id --json" ] && echo '{"deviceId":"0123456789abcdef","defaultName":"Test Mac"}' && exit 0\n` +
+      (count ? `[ "$1 $2 $3" = "migrate-projects --count-v1 --json" ] && echo '${JSON.stringify(count)}' && exit 0\n` : '') +
+      'exit 2\n',
+    { mode: 0o755 },
+  )
+  const data = join(home, '.claude', 'plugins', 'data', 'keel-board', 'mac')
+  mkdirSync(data, { recursive: true })
+  writeFileSync(join(data, '.env'), 'DB_PROVIDER=pocketbase\n')
+  if (opts.version) writeFileSync(join(data, 'version-status.json'), JSON.stringify(opts.version))
+  if (opts.tracked) writeFileSync(join(data, 'tracked.json'), JSON.stringify(opts.tracked))
+  for (const old of opts.oldFolders ?? []) {
+    mkdirSync(join(home, '.claude', 'plugins', 'data', 'keel-board', old), { recursive: true })
+    writeFileSync(join(home, '.claude', 'plugins', 'data', 'keel-board', old, 'project.conf'), '{}')
+  }
+  for (const link of opts.linkedFolders ?? []) {
+    writeFileSync(join(data, 'project.conf'), '{}') // visible through the link, as a moved folder's was
+    symlinkSync(data, join(home, '.claude', 'plugins', 'data', 'keel-board', link))
+  }
+  const cfg = join(home, '.config', 'keel')
+  const file = join(cfg, 'projects.json')
+  const ids: string[] = []
+  for (const [rel, board] of opts.projects ?? []) {
+    const dir = join(home, rel)
+    mkdirSync(dir, { recursive: true })
+    execFileSync('git', ['init', '-q', '-b', 'main', dir])
+    const r = planAdd(dir, { file, home, board })
+    writeRegistry(r.registry, file)
+    ids.push(r.project.id)
+  }
+  if (opts.trackAll) {
+    const tracked: Record<string, object> = {}
+    ;(opts.projects ?? []).forEach(([rel, board], i) => {
+      if (board) tracked[join(home, rel, '.git')] = { id: ids[i], name: rel, root: join(home, rel), backup: true }
+    })
+    writeFileSync(join(data, 'tracked.json'), JSON.stringify(tracked))
+  }
+  if (opts.noMac) rmSync(data, { recursive: true })
+  // The legacy import must not add anything on its own.
+  const reg = JSON.parse(existsSync(file) ? readFileSync(file, 'utf8') : '{"v":1,"projects":{}}')
+  reg.legacyImported = '2026-11-28T10:00:00.000Z'
+  mkdirSync(cfg, { recursive: true })
+  writeFileSync(file, JSON.stringify(reg))
+  const r = spawnSync(join(SCRIPTS_DIR, 'keel-setup'), ['doctor', '--json'], {
+    encoding: 'utf8',
+    env: {
+      PATH: `${bin}:${process.env.PATH ?? ''}`,
+      HOME: home,
+      KEEL_CONFIG_DIR: cfg,
+      KEEL_SECURITY_BIN: '/usr/bin/false',
+      KSC_LEGACY_FILES: '',
+      KEEL_CLAUDE_BIN: '/usr/bin/false',
+    },
+    timeout: 90_000,
+  })
+  const out = JSON.parse(r.stdout) as { checks: { id: string; level: string; ok: boolean; message: string; fix: string | null }[] }
+  const check = (id: string) => out.checks.find((c) => c.id === id)
+  return { home, data, ids, check }
+}
+
+const V2 = { version: '0.11.0', schemaVersion: 2, dev: false, storeVersion: '0.11.0', storeSchemaVersion: 2, versionBehind: false, schemaBehind: false, needsProjectMove: false, readOnly: false, update: null }
+
+test('keel-board:schema: the move is needed → an error that names the command', () => {
+  const { check } = multiDoctor({ version: { ...V2, storeSchemaVersion: 1, needsProjectMove: true, readOnly: true, readOnlyWhy: 'needs-project-move' } })
+  const c = check('keel-board:schema')
+  assert.equal(c?.level, 'error')
+  assert.equal(c?.ok, false)
+  assert.match(c?.message ?? '', /the one-time project move is needed: run `keel-board migrate-projects` in a terminal on one Mac/)
+})
+
+test('keel-board:schema: after the move, rows left without a project are counted; none is fine; no command or no status says nothing', () => {
+  const left = multiDoctor({ version: V2, count: { schemaVersion: 2, projectMove: 'done', rows: {}, total: 3 } }).check('keel-board:schema')
+  assert.equal(left?.level, 'warn')
+  assert.equal(left?.ok, false)
+  assert.match(left?.message ?? '', /3 row\(s\) in the store have no project yet/)
+  assert.match(left?.message ?? '', /run `keel-board migrate-projects --go` again/)
+  const clean = multiDoctor({ version: V2, count: { schemaVersion: 2, projectMove: 'done', rows: {}, total: 0 } }).check('keel-board:schema')
+  assert.equal(clean?.ok, true)
+  assert.equal(multiDoctor({ version: V2 }).check('keel-board:schema'), undefined, 'an older keel-board without the command')
+  assert.equal(multiDoctor({ version: { ...V2, storeSchemaVersion: 1 }, count: { total: 5 } }).check('keel-board:schema'), undefined, 'a store still on format 1 is not counted')
+  assert.equal(multiDoctor({}).check('keel-board:schema'), undefined, 'no status file yet: keel-board:version says so')
+})
+
+test('keel-board:datadir: per-project folders left from before are named, never deleted; the Mac\'s own is not one', () => {
+  const none = multiDoctor({ version: V2 })
+  assert.equal(none.check('keel-board:datadir'), undefined)
+  const old = multiDoctor({ version: V2, oldFolders: ['-Users-me-karmasuite-.git', 'other-folder'] })
+  const c = old.check('keel-board:datadir')
+  assert.equal(c?.level, 'info')
+  assert.equal(c?.ok, false)
+  assert.match(c?.message ?? '', /left from before/)
+  assert.match(c?.message ?? '', /safe to delete once the board works/)
+  assert.ok(c?.message.includes('-Users-me-karmasuite-.git'))
+  assert.ok(existsSync(join(old.home, '.claude', 'plugins', 'data', 'keel-board', '-Users-me-karmasuite-.git', 'project.conf')), 'nothing deleted')
+  assert.ok(!c?.message.includes('/mac'), 'the in-use folder is not listed')
+})
+
+test('keel-board:datadir: a symlink to the per-Mac folder (the move leaves one) is not a leftover', () => {
+  assert.equal(multiDoctor({ version: V2, linkedFolders: ['-Users-me-karmasuite-.git'] }).check('keel-board:datadir'), undefined)
+  const mixed = multiDoctor({ version: V2, linkedFolders: ['-Users-me-karmasuite-.git'], oldFolders: ['recreated'] }).check('keel-board:datadir')
+  assert.equal(mixed?.level, 'info')
+  assert.ok(mixed?.message.includes('recreated'), 'a real folder next to the per-Mac one is named')
+  assert.ok(!mixed?.message.includes('karmasuite'), 'the symlink is not')
+})
+
+test('keel-board:datadir: several per-repo folders and no per-Mac folder is an error naming the command', () => {
+  const c = multiDoctor({ version: V2, oldFolders: ['repo-a', 'repo-b'], noMac: true }).check('keel-board:datadir')
+  assert.equal(c?.level, 'error')
+  assert.equal(c?.ok, false)
+  assert.match(c?.message ?? '', /repo-a/)
+  assert.match(c?.message ?? '', /repo-b/)
+  assert.match(c?.fix ?? '', /^mv <the folder in use> .*\/keel-board\/mac$/)
+  // One folder and no per-Mac one: bootstrap moves it by itself; only named.
+  assert.equal(multiDoctor({ version: V2, oldFolders: ['repo-a'], noMac: true }).check('keel-board:datadir')?.level, 'info')
+})
+
+test('keel-board:projects: a listed project with its board on that the daemon does not follow is named, with why', () => {
+  const r = multiDoctor({ version: V2, projects: [['gone', true], ['kept', true], ['quiet', false]] })
+  // tracked.json is written after the ids exist: redo with it.
+  const home = r.home
+  const kept = join(home, 'kept')
+  const gone = join(home, 'gone')
+  writeFileSync(join(r.data, 'tracked.json'), JSON.stringify({ [join(kept, '.git')]: { id: r.ids[1], name: 'kept', root: kept, backup: true } }))
+  // Remove one folder from disk: its project cannot be followed.
+  execFileSync('rm', ['-rf', gone])
+  const doctor = spawnSync(join(SCRIPTS_DIR, 'keel-setup'), ['doctor', '--json'], {
+    encoding: 'utf8',
+    env: {
+      PATH: `${join(home, 'bin')}:${process.env.PATH ?? ''}`,
+      HOME: home,
+      KEEL_CONFIG_DIR: join(home, '.config', 'keel'),
+      KEEL_SECURITY_BIN: '/usr/bin/false',
+      KSC_LEGACY_FILES: '',
+      KEEL_CLAUDE_BIN: '/usr/bin/false',
+    },
+    timeout: 90_000,
+  })
+  const checks = (JSON.parse(doctor.stdout) as { checks: { id: string; level: string; ok: boolean; message: string }[] }).checks
+  const c = checks.find((x) => x.id === 'keel-board:projects')
+  assert.equal(c?.ok, false)
+  assert.equal(c?.level, 'warn')
+  assert.match(c?.message ?? '', new RegExp(`gone \\(${r.ids[0]}\\): its folder is not on this Mac`))
+  assert.ok(!c?.message.includes(r.ids[1]), 'a followed project is not named')
+  assert.ok(!c?.message.includes(r.ids[2]), 'a project with its board off is not expected')
+})
+
+test('keel-board:projects: not followed yet, followed → ok, and an empty list', () => {
+  const r = multiDoctor({ version: V2, projects: [['kept', true]] })
+  // Not followed yet: named, with the daemon as the reason (not a missing folder).
+  const c = r.check('keel-board:projects')
+  assert.equal(c?.ok, false)
+  assert.ok(c?.message.includes(r.ids[0]))
+  assert.doesNotMatch(c?.message ?? '', /not on this Mac/)
+  // Followed: ok, and a project with its board off is not expected to be.
+  const ok = multiDoctor({ version: V2, projects: [['kept', true], ['quiet', false]], trackAll: true }).check('keel-board:projects')
+  assert.equal(ok?.ok, true)
+  assert.equal(ok?.level, 'info')
+  // An empty list: nothing to follow.
+  assert.equal(multiDoctor({ version: V2 }).check('keel-board:projects')?.ok, true)
+})
+
+// ── keel-setup memory link: one folder name per project ───────────────────────
+
+function memoryFixture() {
+  const home = realpathSync(mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'ks-memory-')))
+  const cfg = join(home, '.config', 'keel')
+  const file = join(cfg, 'projects.json')
+  const git = (cwd: string, ...a: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+  // A clone with a bare remote, so the link's push works.
+  const remote = join(home, 'remote.git')
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', remote])
+  const clone = join(home, 'claude-memory')
+  execFileSync('git', ['clone', '-q', remote, clone], { stdio: 'ignore' })
+  git(clone, 'checkout', '-q', '-b', 'main')
+  writeFileSync(join(clone, 'README.md'), 'x\n')
+  git(clone, 'add', '-A')
+  git(clone, 'commit', '-q', '-m', 'init')
+  git(clone, 'push', '-q', '-u', 'origin', 'main')
+  const project = (rel: string) => {
+    const dir = join(home, rel)
+    mkdirSync(dir, { recursive: true })
+    execFileSync('git', ['init', '-q', '-b', 'main', dir])
+    git(dir, 'commit', '-q', '--allow-empty', '-m', 'first')
+    const r = planAdd(dir, { file, home })
+    writeRegistry(r.registry, file)
+    return dir
+  }
+  const link = (args: string[]) =>
+    spawnSync(join(SCRIPTS_DIR, 'keel-setup'), ['memory', 'link', ...args, '--yes'], {
+      encoding: 'utf8',
+      env: { PATH: process.env.PATH ?? '', HOME: home, KEEL_CONFIG_DIR: cfg, KEEL_MEMORY_DIR: clone, KEEL_SECURITY_BIN: '/usr/bin/false', KSC_LEGACY_FILES: '' },
+      timeout: 90_000,
+    })
+  const auto = (dir: string): string | undefined => {
+    try {
+      return JSON.parse(readFileSync(join(dir, '.claude', 'settings.local.json'), 'utf8')).autoMemoryDirectory
+    } catch {
+      return undefined
+    }
+  }
+  return { home, clone, project, link, auto }
+}
+
+test('memory link: refused when another linked project on this Mac already uses the folder name; --as names another; nothing is renamed', () => {
+  const m = memoryFixture()
+  const a = m.project('a/app')
+  const b = m.project('b/app')
+  const first = m.link([a])
+  assert.equal(first.status, 0, first.stdout + first.stderr)
+  assert.equal(m.auto(a), '~/claude-memory/app')
+  assert.ok(existsSync(join(m.clone, 'app', 'MEMORY.md')))
+
+  // The second project of the same folder name: refused, and it says which one and how to go on.
+  const second = m.link([b])
+  assert.equal(second.status, 1)
+  assert.ok(second.stdout.includes(a), 'names the project that has the folder')
+  assert.match(second.stdout, /--as <folder>/)
+  assert.equal(m.auto(b), undefined, 'nothing written for it')
+
+  // --as: another folder.
+  const named = m.link([b, '--as', 'app-b'])
+  assert.equal(named.status, 0, named.stdout + named.stderr)
+  assert.equal(m.auto(b), '~/claude-memory/app-b')
+  assert.ok(existsSync(join(m.clone, 'app-b', 'MEMORY.md')))
+  // The first project's folder is untouched, and re-linking it keeps its name.
+  assert.equal(m.auto(a), '~/claude-memory/app')
+  assert.equal(m.link([a]).status, 0)
+  assert.equal(m.auto(a), '~/claude-memory/app')
+  // Re-linking the renamed one without --as keeps app-b (never renamed back to "app").
+  assert.equal(m.link([b]).status, 0)
+  assert.equal(m.auto(b), '~/claude-memory/app-b')
+  // --as that is taken, or not a plain name, or with two projects: refused.
+  const c = m.project('c/other')
+  assert.equal(m.link([c, '--as', 'app']).status, 1)
+  assert.equal(m.link([c, '--as', '../x']).status, 2)
+  assert.equal(m.link([a, c, '--as', 'x']).status, 2)
+})
+
+test('memory link: two projects of one folder name in one call are refused before anything is written', () => {
+  const m = memoryFixture()
+  const a = m.project('a/app')
+  const b = m.project('b/app')
+  const r = m.link([a, b])
+  assert.equal(r.status, 1)
+  assert.match(r.stdout, /another project in this call uses that folder name/)
+  assert.equal(m.auto(a), undefined)
+  assert.equal(existsSync(join(m.clone, 'app')), false)
+})

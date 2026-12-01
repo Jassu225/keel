@@ -5,9 +5,9 @@
 #
 # The two Neon connections and their guard come with this plugin wherever it is
 # switched on, so the rule for using them comes the same way, from the plugin
-# itself. It does not go through the profile's `rules` (which the ks plugin adds
+# itself. It does not go through the profile's `rules` (which the keel plugin adds
 # for a project on its list): that would add it a second time there, and not at
-# all in a session the ks plugin does not serve.
+# all in a session the keel plugin does not serve.
 
 cat >/dev/null # the hook's input is not needed
 RULES="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}/rules/neon.md"

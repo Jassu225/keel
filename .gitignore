@@ -1,7 +1,7 @@
 .DS_Store
 node_modules/
 .env
-# old token files kept during the move to the Keychain (ks-config import-legacy)
+# old token files kept during the move to the Keychain (keel-config import-legacy)
 .env.bak*
 .env.*.bak
 dist/

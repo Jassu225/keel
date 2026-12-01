@@ -51,7 +51,7 @@ Goal: a complete inventory of the **getter and setter tRPC procedures** the page
 
 Produce a table: `procedure | server file | read/write | Core exists? | permission gate | side effects | client invalidation recipe | client-side derivations`. Present it to the user for scope confirmation.
 
-Prefer Serena (`find_symbol`, `find_referencing_symbols`) for this sweep; delegate to `ks:codebase-analyzer` agents for large pages.
+Prefer Serena (`find_symbol`, `find_referencing_symbols`) for this sweep; delegate to `keel:codebase-analyzer` agents for large pages.
 
 ## Phase 2 — Agent kind + skeleton handler
 

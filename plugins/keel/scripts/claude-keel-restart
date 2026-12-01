@@ -1,0 +1,297 @@
+#!/bin/bash
+# claude-keel-restart — replace a ticket's Claude session with a fresh one, which
+# carries on from the latest handoff. Remote Control as for any claude-keel
+# session (keel.KEEL_REMOTE_CONTROL); --rc turns it on for the new one regardless.
+#
+#   claude-keel-restart [<ticket>] [--rc] [--dry-run]
+#   claude-keel-restart --master [--handoff <file>] [--force] [--dry-run]
+#
+# <ticket> defaults to this checkout's workflow unit. keel-board (`keel-board session`)
+# says which Claude process works the ticket's worktree and in which tmux pane;
+# when this runs inside one of those sessions ($CLAUDE_PID), that one is the
+# target. The pid is checked against `ps` before it is signalled.
+#
+# The kill and relaunch run inside the tmux server (`tmux run-shell -b`), since
+# a session's own child dies with it: it waits 2 s so the calling agent gets
+# this script's output, SIGTERMs the session (SIGKILL after 10 s), then runs
+# `claude-keel --dir <worktree> --pane <pane>` with the project-manager prompt,
+# which reads the latest handoff and carries on. Log:
+# ~/Library/Logs/claude-keel-restart.log.
+#
+# --master replaces the keel-board master session (plugins/keel-master) instead: its
+# pid and tmux pane come from <keel-board data dir>/master/session.json, and the
+# new one is started with `claude-keel-master --pane <pane>` (a new tmux window
+# when the pane is gone). A graceful restart needs a handoff written since the
+# master started: `--handoff <file>` records it in session.json.handoff (else
+# the one already recorded there must be that recent). --force skips that check
+# — the daemon's hard restart of a stuck master. A master whose process is
+# already gone is simply started again. While session.json has no pid yet (the
+# mod fills it in once loaded) the process is found by its session id in
+# ~/.claude/sessions/*.json; when none is found and session.json is under
+# 3 minutes old the master is still starting, and this exits 1 (with --force
+# too) rather than start a second one.
+#
+# In try mode (KEEL_TRY=1) the command handed to `tmux run-shell` carries the try
+# variables (lib/try-guard.sh): the tmux server's environment is not this one's,
+# and the replacement session would otherwise run against the live ~/.config/keel.
+#
+# Runs ps, tmux and kill, so a sandboxed agent needs it in the sandbox's
+# excludedCommands.
+set -euo pipefail
+
+# Run from launchd (the keel-board daemon) PATH is bare: find Homebrew's tmux.
+export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+SELF="$SCRIPT_DIR/$(basename "$0")"
+. "$SCRIPT_DIR/lib/keel-root.sh"
+. "$SCRIPT_DIR/lib/try-guard.sh"
+# The keel-board CLI: its plugin folder (clone or installed), else whatever is on PATH.
+KEEL_BOARD="$(ks_root keel-board 2>/dev/null)/bin/keel-board"
+[ -x "$KEEL_BOARD" ] || KEEL_BOARD="$(command -v keel-board || echo keel-board)"
+LOG="$HOME/Library/Logs/claude-keel-restart.log"
+
+squash() { tr -s ' ' <<<"$1" | sed 's/^ //; s/ $//'; }
+
+# The live pid of the Claude process running session $1: its
+# ~/.claude/sessions/<pid>.json (kind interactive, that sessionId) whose pid
+# still runs `claude`. Empty when none. (Same lookup in claude-keel-master.)
+pid_for_session() {
+  local sid="$1" f pid
+  [ -n "$sid" ] || return 0
+  for f in "$HOME"/.claude/sessions/*.json; do
+    [ -f "$f" ] || continue
+    pid="$(jq -r --arg sid "$sid" 'select(.kind == "interactive" and .sessionId == $sid) | .pid // empty' "$f" 2>/dev/null || true)"
+    if [ -n "$pid" ] && [[ "$(ps -p "$pid" -o command= 2>/dev/null || true)" == *claude* ]]; then
+      echo "$pid"
+      return 0
+    fi
+  done
+}
+
+# Seconds since an ISO time like 2026-10-31T09:00:00.000Z (a large number when
+# it can't be read, so an unreadable startedAt never counts as recent).
+age_of() {
+  local at
+  at="$(date -j -u -f '%Y-%m-%dT%H:%M:%S' "${1%%.*}" +%s 2>/dev/null || echo 0)"
+  echo $(($(date +%s) - at))
+}
+
+# ── stage 2, inside the tmux server: claude-keel-restart --apply … ──────────
+if [ "${1-}" = "--apply" ]; then
+  PID="$2" DIR="$3" PROMPT="$4" PANE="$5" RC="${6-}"
+  echo "$(date '+%F %T') restart: pid $PID → $DIR (pane ${PANE:--})"
+  sleep 2
+  kill -TERM "$PID" 2>/dev/null || true
+  for _ in $(seq 1 20); do
+    kill -0 "$PID" 2>/dev/null || break
+    sleep 0.5
+  done
+  if kill -0 "$PID" 2>/dev/null; then
+    echo "pid $PID ignored SIGTERM for 10 s; sending SIGKILL"
+    kill -KILL "$PID" 2>/dev/null || true
+    sleep 0.5
+  fi
+  exec "$SCRIPT_DIR/claude-keel" --dir "$DIR" ${PANE:+--pane "$PANE"} ${RC:+--rc} "$PROMPT"
+fi
+
+# ── stage 2 for the master: claude-keel-restart --apply-master <pid|-> <pane|-> <session id|-> ──
+if [ "${1-}" = "--apply-master" ]; then
+  PID="${2--}" PANE="${3--}" OLD_SID="${4--}"
+  [ "$PID" != "-" ] || PID=""
+  [ "$PANE" != "-" ] || PANE=""
+  [ "$OLD_SID" != "-" ] || OLD_SID=""
+  # The session being replaced may still be in its first 3 minutes with no pid
+  # in session.json (found by session id): tell claude-keel-master it is this one.
+  export KEEL_MASTER_REPLACING="$OLD_SID"
+  echo "$(date '+%F %T') restart master: pid ${PID:--} (pane ${PANE:--})"
+  sleep 2
+  if [ -n "$PID" ]; then
+    kill -TERM "$PID" 2>/dev/null || true
+    for _ in $(seq 1 20); do
+      kill -0 "$PID" 2>/dev/null || break
+      sleep 0.5
+    done
+    if kill -0 "$PID" 2>/dev/null; then
+      echo "pid $PID ignored SIGTERM for 10 s; sending SIGKILL"
+      kill -KILL "$PID" 2>/dev/null || true
+      sleep 0.5
+    fi
+  fi
+  if [ -n "$PANE" ]; then
+    exec "$SCRIPT_DIR/claude-keel-master" --pane "$PANE"
+  else
+    exec "$SCRIPT_DIR/claude-keel-master" --detached
+  fi
+fi
+
+# ── stage 1: work out what to replace ───────────────────────────────────────
+TICKET="" DRY="" MASTER="" FORCE="" HANDOFF="" RC=""
+RC_USAGE="usage: claude-keel-restart [<ticket>] [--rc] [--dry-run] | --master [--handoff <file>] [--force] [--dry-run]"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --dry-run) DRY=1 ;;
+    --rc) RC=1 ;;
+    --master) MASTER=1 ;;
+    --force) FORCE=1 ;;
+    --handoff) HANDOFF="${2-}"; [ -n "$HANDOFF" ] || { echo "$RC_USAGE" >&2; exit 2; }; shift ;;
+    -*) echo "$RC_USAGE" >&2; exit 2 ;;
+    *) TICKET="$1" ;;
+  esac
+  shift
+done
+if [ -z "$MASTER" ] && { [ -n "$FORCE" ] || [ -n "$HANDOFF" ]; }; then
+  echo "claude-keel-restart: --force and --handoff go with --master" >&2
+  exit 2
+fi
+if [ -n "$MASTER" ] && [ -n "$RC" ]; then
+  echo "claude-keel-restart: the master always has Remote Control; --rc goes with a ticket" >&2
+  exit 2
+fi
+
+# ── stage 1, master mode ────────────────────────────────────────────────────
+if [ -n "$MASTER" ]; then
+  [ -z "$TICKET" ] || { echo "$RC_USAGE" >&2; exit 2; }
+  MASTER_DIR="${KEEL_MASTER_DIR:-}"
+  if [ -z "$MASTER_DIR" ]; then
+    . "$SCRIPT_DIR/lib/keel-config.sh"
+    PROJECT="$(ksc_project_root || true)"
+    [ -n "$PROJECT" ] && [ -d "$PROJECT" ] || { echo "claude-keel-restart: KEEL_PROJECT_ROOT_PATH is not set (keel-config set keel.KEEL_PROJECT_ROOT_PATH <path>)" >&2; exit 1; }
+    FLOW_ROOT="$(ks_root keel-board)" || { echo "claude-keel-restart: the keel-board plugin was not found (keel-root keel-board)" >&2; exit 1; }
+    MASTER_DIR="$(node "$FLOW_ROOT/src/lib/datadir.mjs" --cwd "$PROJECT")/master"
+  fi
+  # The new master uses the same dir (claude-keel-master honours KEEL_MASTER_DIR).
+  export KEEL_MASTER_DIR="$MASTER_DIR"
+  SESSION_FILE="$MASTER_DIR/session.json"
+  [ -f "$SESSION_FILE" ] || { echo "claude-keel-restart: no master session ($SESSION_FILE); start one with claude-keel-master" >&2; exit 1; }
+  PID="$(jq -r '.pid // empty' "$SESSION_FILE")"
+  RECORDED_PID="$PID"
+  SID="$(jq -r '.sessionId // empty' "$SESSION_FILE")"
+  PANE="$(jq -r '.tmuxPane // empty' "$SESSION_FILE")"
+  STARTED_AT="$(jq -r '.startedAt // empty' "$SESSION_FILE")"
+
+  # Is the pid still a Claude process? (ps is blocked in the sandbox.)
+  if ! ps -p 1 >/dev/null 2>&1; then
+    echo "claude-keel-restart: can't run ps here — sandboxed. Run claude-keel-restart as the first word of the command, nothing chained." >&2
+    exit 1
+  fi
+  if [ -n "$PID" ] && [[ "$(ps -p "$PID" -o command= 2>/dev/null || true)" != *claude* ]]; then
+    echo "Master pid $PID is not running."
+    PID=""
+  fi
+  # No pid (the mod fills it in once Claude has loaded): find the process by
+  # its session id, so a master still starting up is not left running beside
+  # the new one.
+  if [ -z "$PID" ]; then
+    PID="$(pid_for_session "$SID")"
+    [ -z "$PID" ] || echo "Master session $SID runs as pid $PID."
+  fi
+  if [ -z "$PID" ] && [ -z "$RECORDED_PID" ] && [ -n "$STARTED_AT" ] && [ "$(age_of "$STARTED_AT")" -lt 180 ]; then
+    # session.json is under 3 minutes old with no pid and no process found yet:
+    # Claude is still coming up. Starting another now would run two masters.
+    echo "claude-keel-restart: master is still starting (session $SID, started $STARTED_AT); try again in a few minutes" >&2
+    exit 1
+  fi
+  if [ -n "$PANE" ] && ! tmux display-message -p -t "$PANE" '#{pane_id}' >/dev/null 2>&1; then PANE=""; fi
+
+  # A graceful restart leaves a handoff behind; record the one named.
+  if [ -n "$HANDOFF" ]; then
+    case "$HANDOFF" in /*) ;; *) HANDOFF="$(pwd)/$HANDOFF" ;; esac
+    [ -f "$HANDOFF" ] || { echo "claude-keel-restart: no such handoff file: $HANDOFF" >&2; exit 1; }
+  fi
+  RECORDED="${HANDOFF:-$(jq -r '.handoff // empty' "$SESSION_FILE")}"
+  if [ -z "$FORCE" ] && [ -n "$PID" ]; then
+    FRESH=""
+    if [ -n "$RECORDED" ] && [ -f "$RECORDED" ]; then
+      # The handoff must be newer than this master's start.
+      START_EPOCH="$(date -j -u -f '%Y-%m-%dT%H:%M:%S' "${STARTED_AT%%.*}" +%s 2>/dev/null || echo 0)"
+      [ "$(stat -f %m "$RECORDED")" -ge "$START_EPOCH" ] && FRESH=1
+    fi
+    [ -n "$FRESH" ] || {
+      echo "claude-keel-restart: no handoff written since this master started ($STARTED_AT)." >&2
+      echo "Write one into the master handoffs folder and pass --handoff <file>, or use --force." >&2
+      exit 1
+    }
+  fi
+
+  if [ -n "$PID" ]; then WHAT="session pid $PID"; else WHAT="no live session"; fi
+  echo "keel-master: replacing $WHAT (tmux ${PANE:-new window}) with a new master"
+  [ -z "$RECORDED" ] || echo "Resumes from handoff: $RECORDED"
+  [ -z "$FORCE" ] || echo "(--force: no handoff required)"
+  [ -z "$DRY" ] || { echo "(dry run: nothing killed or written)"; exit 0; }
+
+  if [ -n "$HANDOFF" ]; then
+    TMP="$SESSION_FILE.tmp.$$"
+    jq --arg h "$HANDOFF" '.handoff = $h' "$SESSION_FILE" >"$TMP" && mv "$TMP" "$SESSION_FILE"
+  fi
+  if [ -z "$PID" ]; then
+    # Nothing to kill: start the new master straight away.
+    if [ -n "$PANE" ]; then exec "$SCRIPT_DIR/claude-keel-master" --pane "$PANE"; fi
+    exec "$SCRIPT_DIR/claude-keel-master" --detached
+  fi
+  if ! tmux has-session 2>/dev/null; then
+    echo "claude-keel-restart: the master isn't in tmux and no tmux server is running to run the restart in" >&2
+    exit 1
+  fi
+  mkdir -p "$(dirname "$LOG")"
+  ktg_try_env_args || exit 1
+  tmux run-shell -b "PATH=$(printf '%q' "$PATH") KEEL_MASTER_DIR=$(printf '%q' "$MASTER_DIR") $(ktg_try_env_quoted)$(printf '%q ' "$SELF" --apply-master "${PID:--}" "${PANE:--}" "${SID:--}") >>$(printf '%q' "$LOG") 2>&1"
+  echo "Restart scheduled: ${PID:+this master ends in ~2 s; }the new master starts in ${PANE:-a new tmux window}."
+  exit 0
+fi
+if [ -z "$TICKET" ]; then
+  TICKET="$("$SCRIPT_DIR/workflow-unit" 2>/dev/null | cut -f3 || true)"
+  [ -n "$TICKET" ] && [ "$TICKET" != "-" ] || {
+    echo "claude-keel-restart: not in a ticket checkout; name the ticket" >&2
+    exit 2
+  }
+fi
+
+INFO="$("$KEEL_BOARD" session "$TICKET" --json)" || [ -n "${INFO:-}" ] || exit 1
+DIR="$(jq -r '.worktreeDir // empty' <<<"$INFO")"
+WF="$(jq -r '.workflowDir' <<<"$INFO")"
+[ -n "$DIR" ] || { echo "claude-keel-restart: $TICKET has no live worktree" >&2; exit 1; }
+
+# The calling session if it is one of the ticket's, else the newest one.
+TARGET="$(jq -c --arg me "${CLAUDE_PID:-}" '
+  (.liveSessions | map(select((.pid | tostring) == $me)) | first) // .activeSession' <<<"$INFO")"
+[ "$TARGET" != "null" ] || { echo "claude-keel-restart: no live Claude session for $TICKET" >&2; exit 1; }
+PID="$(jq -r .pid <<<"$TARGET")"
+PANE="$(jq -r '.tmuxPane // empty' <<<"$TARGET")"
+LIVE_COUNT="$(jq '.liveSessions | length' <<<"$INFO")"
+
+# keel-board's record trails by up to a daemon tick: make sure the pid is still
+# that Claude process, not a newer process that reused the number. Claude
+# writes procStart in UTC; ps prints lstart in the local zone.
+STARTED="$(TZ=UTC ps -p "$PID" -o lstart= 2>/dev/null || true)"
+COMMAND="$(ps -p "$PID" -o command= 2>/dev/null || true)"
+if [ -z "$STARTED" ] && ! ps -p 1 >/dev/null 2>&1; then
+  echo "claude-keel-restart: can't run ps here — sandboxed. Run claude-keel-restart as the first word of the command, nothing chained." >&2
+  exit 1
+fi
+if [ "$(squash "$STARTED")" != "$(jq -r .procStart <<<"$TARGET")" ] || [[ "$COMMAND" != *claude* ]]; then
+  echo "claude-keel-restart: pid $PID is no longer $TICKET's session (keel-board catches up within 15 s)" >&2
+  exit 1
+fi
+if [ -z "$PANE" ] && ! tmux has-session 2>/dev/null; then
+  echo "claude-keel-restart: the session isn't in tmux and no tmux server is running to reopen it in" >&2
+  exit 1
+fi
+
+REL="${WF#"$DIR"/}"
+[ "$REL" = "$WF" ] || REL="./$REL"
+PROMPT="/keel:project-manager Let's work on $REL/ project"
+
+echo "$TICKET: replacing session pid $PID (tmux ${PANE:-new window}) with a fresh session in $DIR${RC:+ (Remote Control on)}"
+echo "First message: $PROMPT"
+[ "$LIVE_COUNT" -le 1 ] || echo "Note: $LIVE_COUNT sessions are live in this worktree; only pid $PID is replaced."
+[ -z "$DRY" ] || { echo "(dry run: nothing killed)"; exit 0; }
+
+mkdir -p "$(dirname "$LOG")"
+# The tmux server's PATH is launchd's bare one (no Homebrew tmux, no node), so
+# stage 2 carries this shell's; in try mode also the try variables (nothing else
+# of this environment reaches stage 2, and claude-keel --dir hands them on to the
+# new session's window or pane).
+ktg_try_env_args || exit 1
+tmux run-shell -b "PATH=$(printf '%q' "$PATH") $(ktg_try_env_quoted)$(printf '%q ' "$SELF" --apply "$PID" "$DIR" "$PROMPT" "$PANE" "$RC") >>$(printf '%q' "$LOG") 2>&1"
+echo "Restart scheduled: this session ends in ~2 s."

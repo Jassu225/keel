@@ -1,0 +1,5 @@
+#!/bin/bash
+# Development setup: init plus loading the clone as the keel directory
+# marketplace (plugins read in place; edits apply on /reload-plugins).
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+exec "$SCRIPT_DIR/init" --dev

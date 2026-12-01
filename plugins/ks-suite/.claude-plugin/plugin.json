@@ -1,13 +1,13 @@
 {
   "name": "ks-suite",
-  "version": "1.1.0",
-  "description": "Installs the KarmaSuite set in one go: ks (workflows, CLIs), ks-flow (session board) and ks-karmasuite (KarmaSuite's project profile). ks-master and ks-browser are loaded per session by their launchers.",
+  "version": "1.2.0",
+  "description": "Installs the KarmaSuite set in one go: keel (workflows, CLIs), keel-board (session board) and ks-karmasuite (KarmaSuite's project profile). keel-master and keel-browser are loaded per session by their launchers.",
   "author": {
     "name": "Jaswanth Sai Sattenapalli"
   },
   "dependencies": [
-    "ks",
-    "ks-flow",
+    "keel",
+    "keel-board",
     "ks-karmasuite"
   ]
 }

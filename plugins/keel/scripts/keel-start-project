@@ -1,0 +1,9 @@
+#!/bin/bash
+# Keel Start Project wrapper
+# Usage: ./keel-start-project <project-url> [output-path]
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ORIGINAL_DIR="$(pwd)"
+cd "$SCRIPT_DIR"
+
+KEEL_ORIGINAL_DIR="$ORIGINAL_DIR" npx tsx keel-start-project.ts "$@"

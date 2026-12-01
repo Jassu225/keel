@@ -1,0 +1,127 @@
+#!/bin/bash
+# ensure-setup.sh — the keel plugin's SessionStart hook (startup, resume, clear,
+# compact). Makes any session — a plain `claude`, the desktop app, an IDE — get
+# what only the claude-keel launcher used to give it:
+#   1. records this plugin's folder in ~/.config/keel/plugins.json when it is a
+#      clone (never a plugin-cache folder; see lib/keel-root.sh), and rewrites
+#      ~/.local/bin shims from before v2, which fell back to a versioned folder
+#   2. no node_modules: a clone runs npm ci in place; an installed copy installs into
+#      ${CLAUDE_PLUGIN_DATA}/deps (kept across updates, reinstalled only when
+#      package-lock.json changes) and links scripts/node_modules to them
+#   3. once per Mac, brings the checkout named by KEEL_PROJECT_ROOT_PATH onto the
+#      project list (lib/project.sh, ksp_import_legacy)
+#   4. in a project on the list, adds the rules as session context:
+#      rules/keel-rules.md (how the workflow and its commands are used), unless
+#      the session was started by a Keel launcher (scripts/keel-claude), which
+#      passes that file as --append-system-prompt-file and exports
+#      KEEL_RULES_APPENDED=1; then the project's own rules, the files its profile
+#      names (profile.json `rules`, in its profile plugin)
+#   5. one line when setup is incomplete: run /keel:setup. Said when no project
+#      is on the list, or when the Linear key is missing in a project whose
+#      profile names Linear as a source
+# In a folder that is not a project on the list, steps 4 and 5 add nothing
+# (except the "no project yet" line).
+# TRY MODE (KEEL_TRY=1, set only by plugins/keel-board/bin/keel-board-try): a test run of
+# a clone with its own config folder (KEEL_CONFIG_DIR, ~/.config/keel-try). Nothing
+# is written outside the try folders: step 1 records the clone only in that
+# folder's plugins.json (and not at all without KEEL_CONFIG_DIR) and never
+# rewrites the ~/.local/bin shims, and step 3 never imports the legacy checkout
+# (a project comes onto the list only by `keel-project add`, which the launcher
+# runs). Step 2 installs the CLI dependencies into the clone itself, as always.
+# Never fails the session: every step is best effort.
+ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+SCRIPTS="$ROOT/scripts"
+INPUT="$(cat)"
+CWD="$(jq -r '.cwd // empty' <<<"$INPUT" 2>/dev/null)"
+[ -n "$CWD" ] && [ -d "$CWD" ] || CWD="$PWD"
+
+TRY=0
+[ "${KEEL_TRY:-}" = 1 ] && TRY=1
+
+if . "$SCRIPTS/lib/keel-root.sh" 2>/dev/null; then
+  # Try mode: the registry is the try config folder's, or nothing.
+  if [ "$TRY" = 0 ] || [ -n "${KEEL_CONFIG_DIR:-}" ]; then
+    ks_register_root keel "$ROOT"
+  fi
+  # One grep per session; the rewrite runs once (every shim gets the v2 marker).
+  # Never in try mode: ~/.local/bin is the normal setup's.
+  if [ "$TRY" = 0 ] && [ -f "$HOME/.local/bin/keel-root" ] && ! grep -qF "$KSR_SHIM_MARK" "$HOME/.local/bin/keel-root" 2>/dev/null; then
+    ksr_upgrade_shims "$HOME/.local/bin" >/dev/null 2>&1
+  fi
+fi
+
+# 2. dependencies (an installed plugin's folder ships without node_modules).
+# A clone read in place (directory marketplace) installs into its own scripts/,
+# like `npm ci` there; an installed copy into the data dir, linked in.
+case "$ROOT" in "$HOME/.claude/plugins/cache/"*) IN_CACHE=1 ;; *) IN_CACHE=0 ;; esac
+if [ ! -d "$SCRIPTS/node_modules/tsx" ] && [ "$IN_CACHE" = 0 ] && command -v npm >/dev/null 2>&1; then
+  ( cd "$SCRIPTS" && npm ci --no-audit --no-fund >/dev/null 2>&1 )
+fi
+if [ ! -d "$SCRIPTS/node_modules/tsx" ] && [ "$IN_CACHE" = 1 ] && [ -n "${CLAUDE_PLUGIN_DATA:-}" ] && command -v npm >/dev/null 2>&1; then
+  DEPS="$CLAUDE_PLUGIN_DATA/deps"
+  mkdir -p "$DEPS"
+  if ! cmp -s "$SCRIPTS/package-lock.json" "$DEPS/package-lock.json" || [ ! -d "$DEPS/node_modules/tsx" ]; then
+    cp "$SCRIPTS/package.json" "$SCRIPTS/package-lock.json" "$DEPS/" \
+      && ( cd "$DEPS" && npm ci --no-audit --no-fund >"$DEPS/install.log" 2>&1 ) \
+      || rm -f "$DEPS/package-lock.json" # retry next session
+  fi
+  if [ -d "$DEPS/node_modules/tsx" ] && [ ! -e "$SCRIPTS/node_modules" ]; then
+    ln -s "$DEPS/node_modules" "$SCRIPTS/node_modules" 2>/dev/null
+  fi
+fi
+
+# 3 - 5. the project list, then context for the session
+CTX=""
+if . "$SCRIPTS/lib/keel-config.sh" 2>/dev/null && . "$SCRIPTS/lib/project.sh" 2>/dev/null; then
+  [ "$TRY" = 1 ] || ksp_import_legacy force
+  LISTED=0; ksp_project_root "$CWD" >/dev/null && LISTED=1
+  if [ "$LISTED" = 1 ] && [ "${KEEL_RULES_APPENDED:-}" != 1 ] && [ -f "$ROOT/rules/keel-rules.md" ]; then
+    CTX="$(cat "$ROOT/rules/keel-rules.md")"
+  fi
+  if [ "$LISTED" = 1 ] && PROFILE_DIR="$(ksp_profile_dir "$CWD")"; then
+    while IFS= read -r rules; do
+      case "$rules" in ''|/*|*..*) continue ;; esac
+      [ -f "$PROFILE_DIR/$rules" ] || continue
+      CTX="${CTX:+$CTX
+
+}$(cat "$PROFILE_DIR/$rules")"
+    done < <(jq -r '(.rules // [])[] | strings' "$PROFILE_DIR/profile.json" 2>/dev/null)
+    # The project's own plugin brings more than the profile this plugin reads:
+    # its skills and its hooks (a guard, its checks). Those load only where
+    # Claude has that plugin switched on, so say when it is not. Only when this
+    # plugin itself is switched on through the settings: loaded another way
+    # (--plugin-dir), there is nothing to compare with.
+    PROFILE_PLUGIN="$(jq -r '.name // empty' "$PROFILE_DIR/.claude-plugin/plugin.json" 2>/dev/null)"
+    if [ -n "$PROFILE_PLUGIN" ]; then
+      TOP="$(git -C "$CWD" rev-parse --show-toplevel 2>/dev/null || true)"
+      switched_on() { # plugin name → 0 when the settings for this folder enable it (from any marketplace)
+        local f v en=""
+        for f in "$HOME/.claude/settings.json" ${TOP:+"$TOP/.claude/settings.json" "$TOP/.claude/settings.local.json"}; do
+          v="$(jq -r --arg n "$1@" '[(.enabledPlugins // {}) | to_entries[] | select(.key | startswith($n)) | .value] | last // empty' "$f" 2>/dev/null)"
+          [ -n "$v" ] && en="$v"
+        done
+        [ "$en" = true ]
+      }
+      if switched_on keel && ! switched_on "$PROFILE_PLUGIN"; then
+        CTX="${CTX:+$CTX
+
+}This project's own plugin, $PROFILE_PLUGIN, is not switched on in this folder, so its skills and its hooks (its guards and checks) are NOT active here. Tell the user once, before any other work: run \`claude plugin install --scope local $PROFILE_PLUGIN@karmasuite\` in this project, then /reload-plugins."
+      fi
+    fi
+  fi
+  if ! ksp_any_project; then
+    CTX="Keel setup is incomplete on this machine (no project on the list yet). Tell the user once: run /keel:setup."
+  elif [ "$LISTED" = 1 ] && [ "$(ksc_source LINEAR_API_KEY)" = unset ] \
+    && ksp_profile_get '[.sources[]? | if type == "object" then .name else . end] | index("linear")' "$CWD" >/dev/null; then
+    CTX="${CTX:+$CTX
+
+}Keel setup is incomplete on this machine (the Linear key is missing). Tell the user once: run /keel:setup."
+  fi
+fi
+[ -n "$CTX" ] || exit 0
+if command -v jq >/dev/null 2>&1; then
+  jq -n --arg c "$CTX" '{hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: $c}}'
+else
+  printf '%s\n' "$CTX"
+fi
+exit 0

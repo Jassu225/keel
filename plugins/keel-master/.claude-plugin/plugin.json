@@ -1,0 +1,13 @@
+{
+  "name": "keel-master",
+  "version": "0.2.0",
+  "description": "The keel-board master session: reads Slack into the Briefing board on a schedule, runs log-in and log-off, and wakes itself on requests from the keel-board daemon and board",
+  "author": {
+    "name": "Jaswanth Sai Sattenapalli"
+  },
+  "defaultEnabled": false,
+  "dependencies": [
+    "keel",
+    "keel-board"
+  ]
+}

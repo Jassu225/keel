@@ -1,0 +1,14 @@
+#!/bin/bash
+# keel-root <plugin> — print a Keel plugin's folder (clone or installed); exit 1 when
+# it can't be found. Resolved live on every call: KEEL_ROOT_<NAME>, the directory
+# marketplace's folder, Claude Code's installed_plugins.json entry (the cwd's
+# project, then the KarmaSuite checkout, user scope, highest version), the registry
+# ~/.config/keel/plugins.json (clones only), the sibling folder, then
+# `claude plugin list --json`. See lib/keel-root.sh.
+#   keel-root --register <plugin> <folder>   record a clone's folder in the registry
+#                                          (plugin-cache folders are ignored)
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/keel-root.sh"
+if [ "${1:-}" = "--register" ]; then ks_register_root "${2:-}" "${3:-}"; exit 0; fi
+[ -n "${1:-}" ] || { echo "usage: keel-root <plugin> | keel-root --register <plugin> <folder>" >&2; exit 2; }
+ks_root "$1" || { echo "keel-root: plugin $1 not found (install it, or run /keel:setup)" >&2; exit 1; }
+echo

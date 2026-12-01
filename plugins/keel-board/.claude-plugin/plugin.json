@@ -1,0 +1,71 @@
+{
+  "name": "keel-board",
+  "version": "0.12.0",
+  "description": "Per-project Kanban board over your Claude Code sessions, with macOS notifications when a session blocks waiting for you",
+  "author": {
+    "name": "Jaswanth Sai Sattenapalli"
+  },
+  "defaultEnabled": false,
+  "userConfig": {
+    "project_path": {
+      "type": "directory",
+      "title": "Project path",
+      "description": "Main worktree / repo root to track (all of its git worktrees too; every other project is ignored). Leave empty to use KEEL_PROJECT_ROOT_PATH from the keel config (keel-config set keel.KEEL_PROJECT_ROOT_PATH <path>).",
+      "required": false
+    },
+    "workflow_user": {
+      "type": "string",
+      "title": "Workflow username",
+      "description": "The workflow/<username>/ segment to watch for state.yaml files. Defaults to the username found in a state.yaml, else derived from git config."
+    },
+    "db_provider": {
+      "type": "string",
+      "title": "DB provider",
+      "description": "Backing store. Leave blank to auto-select: 'pocketbase' (zero-config local default — a bundled server, no GCP) unless a cloud Firestore project is configured, in which case 'firestore'. Set explicitly to 'pocketbase' or 'firestore' to force."
+    },
+    "pocketbase_port": {
+      "type": "number",
+      "title": "PocketBase port",
+      "description": "Localhost port for the bundled PocketBase server (db_provider=pocketbase). The daemon starts it; the board reads from it.",
+      "default": 8090
+    },
+    "firestore_mode": {
+      "type": "string",
+      "title": "Firestore mode",
+      "description": "'emulator' (local-only, no GCP) or 'cloud' (durable archive in a real Firestore project). Only used when db_provider=firestore.",
+      "default": "emulator"
+    },
+    "gcp_project_id": {
+      "type": "string",
+      "title": "GCP project id",
+      "description": "Firestore/Firebase project id (service-account 'project_id'). Required when firestore_mode=cloud."
+    },
+    "firestore_credentials": {
+      "type": "file",
+      "title": "Firestore service-account key (optional)",
+      "description": "Optional fallback: path to the full service-account JSON, used only if the client-email/private-key fields are unset.",
+      "sensitive": true
+    },
+    "idle_minutes": {
+      "type": "number",
+      "title": "Idle threshold (minutes)",
+      "description": "A session with no timestamped activity for this many minutes is marked idle.",
+      "default": 30
+    },
+    "notify_throttle_sec": {
+      "type": "number",
+      "title": "Notify throttle (seconds)",
+      "description": "Suppress repeat notifications for the same session within this window.",
+      "default": 20
+    },
+    "board_port": {
+      "type": "number",
+      "title": "Board port",
+      "description": "Port the Next.js board listens on (keel-board open).",
+      "default": 4317
+    }
+  },
+  "dependencies": [
+    "keel"
+  ]
+}

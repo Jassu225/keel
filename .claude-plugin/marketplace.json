@@ -1,37 +1,37 @@
 {
-  "name": "karmasuite",
+  "name": "keel",
   "owner": {
     "name": "Jaswanth Sai Sattenapalli"
   },
   "metadata": {
-    "description": "KarmaSuite development plugins"
+    "description": "Keel: phased development workflows with Claude, a board over every session, and a master session, on every Mac"
   },
   "plugins": [
     {
       "name": "ks-suite",
       "source": "./plugins/ks-suite",
-      "description": "Installs the KarmaSuite set in one go: ks (workflows, CLIs), ks-flow (session board) and ks-karmasuite (KarmaSuite's project profile). ks-master and ks-browser are loaded per session by their launchers.",
-      "version": "1.1.0",
+      "description": "Installs the KarmaSuite set in one go: keel (workflows, CLIs), keel-board (session board) and ks-karmasuite (KarmaSuite's project profile). keel-master and keel-browser are loaded per session by their launchers.",
+      "version": "1.2.0",
       "author": {
         "name": "Jaswanth Sai Sattenapalli"
       },
-      "repository": "https://github.com/karmasuite/ks",
+      "repository": "https://github.com/Jassu225/keel",
       "keywords": [
         "karmasuite",
         "bundle"
       ]
     },
     {
-      "name": "ks",
-      "source": "./plugins/ks",
-      "description": "KarmaSuite development tools and workflows",
-      "version": "1.6.0",
+      "name": "keel",
+      "source": "./plugins/keel",
+      "description": "Keel: phased development workflows with Claude (slash commands, agents, launchers, rules and the status line)",
+      "version": "2.0.0",
       "author": {
         "name": "Jaswanth Sai Sattenapalli"
       },
-      "repository": "https://github.com/karmasuite/ks",
+      "repository": "https://github.com/Jassu225/keel",
       "keywords": [
-        "karmasuite",
+        "keel",
         "linear",
         "workflow",
         "project-management"
@@ -40,26 +40,26 @@
     {
       "name": "ks-karmasuite",
       "source": "./plugins/ks-karmasuite",
-      "description": "KarmaSuite's project profile for the ks workflow: its format, lint, type-check, worktree and deploy commands, its coding rules, its skills, its two Neon connections and the guard that keeps production read-only",
-      "version": "0.1.1",
+      "description": "KarmaSuite's project profile for the keel workflow: its format, lint, type-check, worktree and deploy commands, its coding rules, its skills, its two Neon connections and the guard that keeps production read-only",
+      "version": "0.1.2",
       "author": {
         "name": "Jaswanth Sai Sattenapalli"
       },
-      "repository": "https://github.com/karmasuite/ks",
+      "repository": "https://github.com/Jassu225/keel",
       "keywords": [
         "karmasuite",
         "profile"
       ]
     },
     {
-      "name": "ks-flow",
-      "source": "./plugins/ks-flow",
+      "name": "keel-board",
+      "source": "./plugins/keel-board",
       "description": "Per-project Kanban board over your Claude Code sessions, with macOS notifications when a session blocks waiting for you",
-      "version": "0.11.0",
+      "version": "0.12.0",
       "author": {
         "name": "Jaswanth Sai Sattenapalli"
       },
-      "repository": "https://github.com/karmasuite/ks",
+      "repository": "https://github.com/Jassu225/keel",
       "keywords": [
         "claude-code",
         "kanban",
@@ -69,46 +69,30 @@
       ]
     },
     {
-      "name": "ks-agent-limit",
-      "source": "./plugins/ks-agent-limit",
-      "description": "(disabled — not maintained) Caps how many Claude sessions and agents run at once on this machine; a spawn past the limit is refused and reported",
-      "version": "0.1.0",
+      "name": "keel-master",
+      "source": "./plugins/keel-master",
+      "description": "The keel-board master session: reads Slack into the Briefing board on a schedule, runs log-in and log-off, and wakes itself on requests from the keel-board daemon and board",
+      "version": "0.2.0",
       "author": {
         "name": "Jaswanth Sai Sattenapalli"
       },
-      "repository": "https://github.com/karmasuite/ks",
-      "keywords": [
-        "claude-code",
-        "agents",
-        "concurrency",
-        "limit"
-      ]
-    },
-    {
-      "name": "ks-master",
-      "source": "./plugins/ks-master",
-      "description": "The ks-flow master session: reads Slack into the Briefing board on a schedule, runs log-in and log-off, and wakes itself on requests from the ks-flow daemon and board",
-      "version": "0.1.1",
-      "author": {
-        "name": "Jaswanth Sai Sattenapalli"
-      },
-      "repository": "https://github.com/karmasuite/ks",
+      "repository": "https://github.com/Jassu225/keel",
       "keywords": [
         "claude-code",
         "slack",
         "briefing",
-        "ks-flow"
+        "keel-board"
       ]
     },
     {
-      "name": "ks-browser",
-      "source": "./plugins/ks-browser",
+      "name": "keel-browser",
+      "source": "./plugins/keel-browser",
       "description": "Browser testing on demand: the agent-browser MCP server and a skill that records a test run as a short review video with title cards and chapters",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "author": {
         "name": "Jaswanth Sai Sattenapalli"
       },
-      "repository": "https://github.com/karmasuite/ks",
+      "repository": "https://github.com/Jassu225/keel",
       "keywords": [
         "claude-code",
         "browser",

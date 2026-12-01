@@ -1,0 +1,98 @@
+#!/bin/bash
+# claude-keel — the way to start Claude for KarmaSuite (in the checkout or one of
+# its worktrees). A plain `claude` gets the plugins, rules, task list and tokens
+# too; claude-keel adds (scripts/keel-claude):
+#   - the session (peer) name: the workflow unit (KAR-123), prefixed with this
+#     Mac's keel-board device label once 2+ Macs share the board (B:KAR-123), so
+#     agents on other Macs can tell it apart and message it;
+#   - Remote Control when it is on (keel.KEEL_REMOTE_CONTROL=1, `keel-setup
+#     remote-control`), or for this session with --rc;
+#   - on-demand plugins: --local-plugin / --plugin <name> (keel-master, keel-browser)
+#     load for this session only.
+#
+#   claude-keel [--rc] [--local-plugin <name>]… [claude args…]          here
+#   claude-keel --dir <dir> [--pane <tmux-pane>] [--rc] [claude args…]  in another folder
+#
+# --rc (no value) turns Remote Control on for this one session, whatever the
+# setting; the name is the session's own. (`--rc=<name>`, `--remote-control
+# <name>` go to claude as given.)
+#
+# --dir starts the session in <dir>: in the --pane pane (%42) if it still
+# exists, replacing whatever runs there; else a new tmux window when tmux is
+# running, opened in the background (the terminal stays on the session that
+# ran it); else this terminal. In tmux the pane drops to a login shell when
+# Claude exits, so it stays usable. A first message is claude's own positional
+# prompt: claude-keel --dir ~/wt/KAR-123 "Let's work on …". claude-keel-restart
+# uses --dir/--pane to put a fresh session in the old one's pane.
+#
+# In try mode (KEEL_TRY=1) the new window or pane gets the try variables in its
+# command (`env KEEL_TRY=1 KEEL_BOARD_DATA=… keel-claude …`, lib/try-guard.sh): a tmux
+# window's environment is the tmux server's, not this one's, and a session
+# without them would run against the live ~/.config/keel.
+#
+# With --dir it runs tmux, so a sandboxed agent needs claude-keel in the
+# sandbox's excludedCommands (keel-setup claude-settings).
+set -euo pipefail
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+
+DIR="" PANE=""
+ARGS=() RC_ENV=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --dir) DIR="${2-}"; [ -n "$DIR" ] || { echo "claude-keel: --dir needs a folder" >&2; exit 2; }; shift 2 ;;
+    --pane) PANE="${2-}"; [ -n "$PANE" ] || { echo "claude-keel: --pane needs a tmux pane" >&2; exit 2; }; shift 2 ;;
+    # keel-claude reads the setting env first, so this covers this session only
+    # (and survives the hop through tmux, below, as part of the command).
+    --rc) RC_ENV=(env KEEL_REMOTE_CONTROL=1); shift ;;
+    *) ARGS+=("$1"); shift ;;
+  esac
+done
+
+if [ -z "$DIR" ]; then
+  [ -z "$PANE" ] || { echo "claude-keel: --pane goes with --dir" >&2; exit 2; }
+  exec ${RC_ENV[@]+"${RC_ENV[@]}"} "$SCRIPT_DIR/keel-claude" ${ARGS[@]+"${ARGS[@]}"}
+fi
+
+ABS="$(cd "$DIR" 2>/dev/null && pwd)" || { echo "claude-keel: no such directory: $DIR" >&2; exit 1; }
+DIR="$ABS"
+
+# The window title: the name keel-claude gives the session there, unless the
+# caller names it.
+NAME=""
+for ((i = 0; i < ${#ARGS[@]}; i++)); do
+  case "${ARGS[i]}" in
+    -n|--name) NAME="${ARGS[i+1]-}" ;;
+    --name=*) NAME="${ARGS[i]#--name=}" ;;
+  esac
+done
+if [ -z "$NAME" ]; then
+  . "$SCRIPT_DIR/lib/keel-config.sh"
+  . "$SCRIPT_DIR/lib/keel-root.sh"
+  . "$SCRIPT_DIR/lib/peer-name.sh"
+  NAME="$(ks_peer_name_in "$DIR")"
+fi
+
+CMD=(${RC_ENV[@]+"${RC_ENV[@]}"} "$SCRIPT_DIR/keel-claude" ${ARGS[@]+"${ARGS[@]}"})
+SH="${SHELL:-/bin/zsh}"
+# Try mode: the window's command carries the try variables (refuses when it cannot).
+. "$SCRIPT_DIR/lib/try-guard.sh"
+ktg_try_env_args || { echo "claude-keel: not starting $NAME in $DIR" >&2; exit 1; }
+TRY_PFX="$(ktg_try_env_quoted)"
+INNER="cd $(printf '%q' "$DIR") && ${TRY_PFX}$(printf '%q ' "${CMD[@]}"); exec $(printf '%q' "$SH") -l"
+
+if [ -n "$PANE" ] && tmux display-message -p -t "$PANE" '#{pane_id}' >/dev/null 2>&1; then
+  tmux respawn-pane -k -t "$PANE" -c "$DIR" "$SH" -lc "$INNER"
+  echo "claude-keel: started $NAME in tmux pane $PANE ($DIR)"
+elif [ -n "${TMUX:-}" ] || tmux has-session 2>/dev/null; then
+  # -d: in the background. Without it tmux switches the terminal to the new
+  # window, and the session that ran this looks replaced (it is still running,
+  # one window over).
+  WIN="$(tmux new-window -d -P -F '#{session_name}:#{window_index}' -c "$DIR" -n "$NAME" "$SH" -lc "$INNER")"
+  echo "claude-keel: started $NAME in a new tmux window in the background: $WIN ($DIR). This session keeps running; to look at the new one, Ctrl-b ${WIN##*:} (or Ctrl-b w)."
+elif [ -t 0 ] && [ -t 1 ]; then
+  cd "$DIR"
+  exec "${CMD[@]}"
+else
+  echo "claude-keel: no tmux and no terminal here to start the session in" >&2
+  exit 1
+fi

@@ -1,0 +1,12 @@
+{
+  "name": "keel-browser",
+  "version": "0.2.0",
+  "description": "Browser testing for Keel sessions: the agent-browser MCP server, and a skill that records a test run as a short review video with title cards and chapter markers",
+  "author": {
+    "name": "Jaswanth Sai Sattenapalli"
+  },
+  "defaultEnabled": false,
+  "dependencies": [
+    "keel"
+  ]
+}

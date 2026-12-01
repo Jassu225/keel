@@ -1,7 +1,7 @@
 # KarmaSuite Rules
 
 Rules for work in the KarmaSuite repository. They are added to a session by the
-ks plugin when the session's folder is in the KarmaSuite project (this file is
+keel plugin when the session's folder is in the KarmaSuite project (this file is
 named by `profile.json`).
 
 ## Pull Requests
@@ -57,7 +57,7 @@ Which Neon connection to use, and how, is in this plugin's `rules/neon.md`. The 
 
 ## Linear Operations
 
-Always use the `/ks:linear` command for any Linear-related operations:
+Always use the `/keel:linear` command for any Linear-related operations:
 - Reading tickets/issues (e.g., KAR-XXX)
 - Listing project issues or checking project status
 - Creating or updating issues
@@ -69,7 +69,7 @@ The `linear` CLI is available in `$PATH`. Do not use the Linear API directly or 
 
 ## Slack
 
-Always use the `/ks:slack` command for any Slack-related operations. The `slack` CLI is available in `$PATH`.
+Always use the `/keel:slack` command for any Slack-related operations. The `slack` CLI is available in `$PATH`.
 
 When a message should mention or address someone (e.g., "ask John…", "tell Sarah…") or a team ("ask the engineers…"), write the plain handle — `@john`, `@engineers` — in the message text. `slack message send` / `reply` / `update` encode handles into real mentions (`<@U…>` for users, `<!subteam^S…|@handle>` for user groups, `<!here>`/`<!channel>`/`<!everyone>` for the broadcast ones), so no manual ID lookup is needed. Confirm the handle exists first with `slack user info <name>` or `slack usergroup info <name>` — an unresolvable handle is silently left as literal text and notifies nobody. Handles inside `--blocks` JSON are NOT encoded; write `<@U…>` there yourself.
 
@@ -77,7 +77,7 @@ Always show the user the full message and target channel, and get explicit confi
 
 ## Slack Templates
 
-KarmaSuite's Slack message templates are files in the `slack-templates` folder of the `ks-karmasuite` plugin (`ks-root ks-karmasuite` prints the plugin's folder):
+KarmaSuite's Slack message templates are files in the `slack-templates` folder of the `ks-karmasuite` plugin (`keel-root ks-karmasuite` prints the plugin's folder):
 
 - `pr-review-request.md`: asking the team to review a pull request.
 - `release-announcement.md`: announcing a release.
