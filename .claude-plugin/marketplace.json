@@ -8,20 +8,6 @@
   },
   "plugins": [
     {
-      "name": "ks-suite",
-      "source": "./plugins/ks-suite",
-      "description": "Installs the KarmaSuite set in one go: keel (workflows, CLIs), keel-board (session board) and ks-karmasuite (KarmaSuite's project profile). keel-master and keel-browser are loaded per session by their launchers.",
-      "version": "1.2.0",
-      "author": {
-        "name": "Jaswanth Sai Sattenapalli"
-      },
-      "repository": "https://github.com/Jassu225/keel",
-      "keywords": [
-        "karmasuite",
-        "bundle"
-      ]
-    },
-    {
       "name": "keel",
       "source": "./plugins/keel",
       "description": "Keel: phased development workflows with Claude (slash commands, agents, launchers, rules and the status line)",
@@ -35,20 +21,6 @@
         "linear",
         "workflow",
         "project-management"
-      ]
-    },
-    {
-      "name": "ks-karmasuite",
-      "source": "./plugins/ks-karmasuite",
-      "description": "KarmaSuite's project profile for the keel workflow: its format, lint, type-check, worktree and deploy commands, its coding rules, its skills, its two Neon connections and the guard that keeps production read-only",
-      "version": "0.1.2",
-      "author": {
-        "name": "Jaswanth Sai Sattenapalli"
-      },
-      "repository": "https://github.com/Jassu225/keel",
-      "keywords": [
-        "karmasuite",
-        "profile"
       ]
     },
     {

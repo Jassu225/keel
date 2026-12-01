@@ -54,6 +54,7 @@ KarmaSuite-only content still inside `keel` (Linear-first commands, `create_pr`'
 10. `keel-board start` and `keel-setup doctor` on both Macs.
 11. Squash the KS repo's history to one commit; force-push to `jassu`, then `origin` (owner, 2026-12-01). Reset each Mac's KS clone to the new `main` (a pull can't follow a rewritten history).
 12. Memory files and the remaining docs.
+13. Bring back `ks-karmasuite`'s own tests in the KS repo. Keel's suite tested its Neon guard, hooks, deploy scripts, profile and Slack templates (15 tests, removed from Keel at step 4 because the files left with the plugin; see Keel's history of `plugins/keel/scripts/lib/project-sh.spec.ts` and `source-guard.spec.ts` before the step-4 commit).
 
 ## Rename rules (step 2)
 

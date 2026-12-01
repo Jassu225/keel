@@ -8,21 +8,26 @@ Monorepo for Claude Code plugins (marketplace `keel`):
 - **`keel-board`** — a per-project Kanban board over your Claude Code sessions, with macOS notifications when a session blocks waiting for you. One board can span several devices on a shared Firestore store: each card belongs to one device, settings are shared, the master runs on the device you choose. See `plugins/keel-board/README.md` ("Brand-new setup", "Several devices").
 - **`keel-master`** — the master session (Briefing over Slack, log-in / log-off); on demand, started by `claude-keel-master`, on the one device chosen in keel-board's Settings → Devices.
 - **`keel-browser`** — browser testing and test videos; on demand, started by `claude-keel-test`.
-- **`ks-suite`** — KarmaSuite's dependencies-only bundle: installs `keel`, `keel-board` and `ks-karmasuite`.
-- **`ks-karmasuite`** — KarmaSuite's project profile (its own rules, hooks, skills and deploy command).
+
+A project's own rules, hooks and commands live in its profile plugin, in its own repo (KarmaSuite's: `ks-karmasuite` and the `ks-suite` bundle, https://github.com/karmasuite/ks).
 
 ## Setup
 
 Two ways in, one end state (checked by `keel-setup doctor`).
 
 **Install** (standard Claude Code plugins), **per project**, from inside your
-KarmaSuite checkout:
+project's checkout:
 
 ```bash
-cd <your KarmaSuite checkout>
-claude plugin marketplace add <path or URL of this repo>
-claude plugin install --scope local ks-suite@karmasuite      # keel + keel-board (dependencies)
+cd <your checkout>
+claude plugin marketplace add https://github.com/Jassu225/keel
+claude plugin install --scope local keel@keel
+claude plugin install --scope local keel-board@keel      # the board (optional)
 ```
+
+In KarmaSuite, install its bundle instead, which brings both: add this
+marketplace, then `https://github.com/karmasuite/ks`, then
+`claude plugin install --scope local ks-suite@karmasuite`.
 
 `keel-master` and `keel-browser` are not installed: `claude-keel-master` and `claude-keel-test` load them for their own session from the marketplace's copy of this repo.
 

@@ -142,24 +142,3 @@ test('the CLIs run where the project names them, outside the list, and with the 
   passed(once)
   assert.doesNotMatch(once.err, /unknown option/)
 })
-
-test("slack templates are files of the KarmaSuite plugin; the slack command has no template part", () => {
-  const f = fixture()
-  // The subcommand is gone from the workflow plugin's CLI.
-  const gone = f.cli('slack-cli.ts', f.kar, ['template', 'list'])
-  assert.notEqual(gone.status, 0)
-  assert.match(gone.err, /unknown command|error/i)
-  // KarmaSuite's templates are in its plugin, with its channels, and its rules say where and when.
-  const kar = join(SCRIPTS_DIR, '..', '..', 'ks-karmasuite')
-  assert.match(readFileSync(join(kar, 'slack-templates', 'pr-review-request.md'), 'utf8'), /channel_id: C051A3TSM5K/)
-  assert.match(readFileSync(join(kar, 'slack-templates', 'release-announcement.md'), 'utf8'), /channel_id: C087VMGSD6X/)
-  const rules = readFileSync(join(kar, 'rules', 'karmasuite.md'), 'utf8')
-  assert.match(rules, /slack-templates/)
-  assert.match(rules, /pr-review-request\.md/)
-  assert.match(rules, /release-announcement\.md/)
-  // The workflow plugin holds no KarmaSuite channel and no template folder.
-  for (const core of ['commands/project-manager.md', 'commands/write-problem-statement.md', 'commands/slack.md', 'rules/keel-rules.md']) {
-    assert.doesNotMatch(readFileSync(join(SCRIPTS_DIR, '..', core), 'utf8'), /C051A3TSM5K|C087VMGSD6X|C05EY2TMDCN|slack template/, core)
-  }
-  assert.equal(existsSync(join(SCRIPTS_DIR, 'slack-templates')), false)
-})
