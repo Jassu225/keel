@@ -17,8 +17,11 @@ export function applyDue(
 ): BriefingItemDoc {
   const at = now.toISOString();
   const later = Date.parse(dueAt) > Date.parse(item.dueAt);
+  // A typed fyi (no Slack source) never escalates; a due makes it an ask.
+  const typedFyi = !item.source && item.kind === 'fyi';
   return {
     ...item,
+    ...(typedFyi ? { kind: 'ask' as const, fyiCap: false } : {}),
     dueAt,
     dueSetByYou: true,
     dueHistory: [

@@ -2,7 +2,7 @@
 
 The master session behind keel-board's **Briefing**: one long-lived Claude session
 that reads Slack every six hours and puts everything that needs the user on the
-keel-board board with a due time, runs the day's log-in and log-off, and restarts
+keel-board board's **Desk** page with a due time, and restarts
 itself before its context fills up. The design and every file format are in
 [`plugins/keel-board/docs/briefing.md`](../keel-board/docs/briefing.md); this README
 covers the plugin.
@@ -27,8 +27,7 @@ as a `masterRequests` doc in the store, which that daemon turns into a file in
 | `<master-dir>/mod.log` | One line per wake-up the mod submits, then `ran` (a slash command, through `$.command.run`: Claude Code refuses a plugin's `$.prompt.submit` that starts with `/`), `entered`, `dropped: <reason>` or `failed: <reason>` (the last two also written as `done/<request>.dropped`) |
 | `skills/start` | `/keel-master:start`: every new master's first message. Reads the newest master handoff (none = first master), finishes what it left half done, reports in two lines. Never resumes a ticket or project workflow |
 | `skills/briefing` | `/keel-master:briefing <trigger> [slot]`: one Slack pass. The master opens and closes the run; a subagent reads Slack and writes the items |
-| `skills/log-in` | `/keel-master:log-in`: catch-up pass, overdue/hot/promises, session roll call, the day's plan, saved to the daily log |
-| `skills/log-off` | `/keel-master:log-off`: last pass, archived/open/slipped, promises due tomorrow, roll call with suggestions, time from `keel-time`, a walk through open items (archive or keep: the user archives on the board), daily log, restart |
+| `stash/skills/` | `log-in` and `log-off`, kept for later and not loaded (Claude Code reads only `skills/`, as with `plugins/keel/stash/skills/`). The Daily log page is gone, so no daily logs are written; `keel-board briefing daily set` and `get` stays in the CLI for them |
 | `skills/restart` | `/keel-master:restart <reason>`: handoff into the master handoffs folder, then `claude-keel-restart --master --handoff <file>` |
 | `skills/docs-review` | `/keel-master:docs-review [paths]`: strict review of the uncommitted changes in `~/git/ks-docs/content` before the user commits them. A subagent checks OKF format, product knowledge vs code detail, the three gotcha checks (reusable, recurring, not local), and size and duplication. It returns a table with 1–5 scores (product value, reusability, recurrence, conciseness) and keep/trim/discard per file, plus trimmed text for each trim. Report only: it never edits, deletes, verifies or commits. The rubric and the report format are in `references/reviewer.md`; calibration pairs are in `references/examples.md` (add new real cases there) |
 

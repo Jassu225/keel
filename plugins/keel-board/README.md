@@ -116,7 +116,7 @@ For a new person on a new Mac, from nothing. Each step is safe to re-run.
 
    ```bash
    ! keel-config secret linear.LINEAR_API_KEY
-   ! keel-config secret slack.SLACK_TOKEN          # Briefing, Notes
+   ! keel-config secret slack.SLACK_TOKEN          # Desk (Briefing)
    ! keel-config secret grain.GRAIN_API_TOKEN      # optional
    ```
 
@@ -275,7 +275,7 @@ absolute one; `~/…` is stored as typed.
    add and how many the database already has, then asks `y/N`. After a yes it
    reads both stores again, so what changed while the question waited is
    included. It covers what the daemon can't rebuild:
-   - reminders, including Notes and pause flags
+   - reminders, including pause flags (and any old notes)
    - Briefing items, runs and daily logs
    - master events
    - backup runs and units (so the next sweep doesn't re-upload everything)
@@ -318,8 +318,8 @@ Firestore back to PocketBase.
     because firebase-admin may still deliver it late.
 - **Reads:** the board server keeps the last snapshot of each live scope in
   `<dataDir>/cache/<scope>.json`. A board opened offline shows that, with the
-  queued writes laid over it, so a note made offline shows at once. Notes and
-  Briefing reads on the server fall back to the same view.
+  queued writes laid over it, so a Desk item typed offline shows at once. Desk
+  reads on the server fall back to the same view.
   - The header shows **offline · N changes waiting to sync** until everything
     is synced.
 - **Status:** `keel-board status` prints the store's reachability, this device's
@@ -515,7 +515,7 @@ has been using the board, before keel-board starts on any other device**.
    `npx tsx`.
 4. The same command without `--dry-run`. It:
    - creates `meta/settings` from this device's `board-settings.json` (Briefing,
-     Notes, Reminders, GCS archive, transcript backup), with this device as the
+     Reminders, GCS archive, transcript backup), with this device as the
      master. It refuses when `meta/settings` already exists; a run cut short
      finishes when re-run on the same device.
    - tags every `workUnits`, `sessions`, `backupRuns`, `backupUnits` and
@@ -735,14 +735,14 @@ Settings → Devices shows each device's version, amber when it is behind.
 | `keel-board card-move <unit> [--json]` | Move a card to this device, only once its owner no longer has its worktree or a live session; else refuse (exit 1). The only way a card changes device; `keel-start-ticket` runs it. |
 | `keel-board backup-enabled` | Exit 0 when cloud (GCS) backup is switched on in Settings, else 1. Checked by `remove_worktree` and `keel-start-ticket`. |
 | `keel-board restore --unit <id> [--overwrite] [--workflow] [--workflow-only] [--workflow-dir <path>] [--overwrite-time-log] [--dry-run] [--json]` | Restore a unit's backed-up transcripts into `~/.claude/projects/<encoded>`, and merge its time log. Local files win unless `--overwrite`. Reads per-file objects, falling back to a legacy `transcript.tar.zst`. `--workflow` also unpacks the workflow folder; `--workflow-only` unpacks just that (no sessions, no time log); `--workflow-dir` says where it goes instead of working it out; `--overwrite-time-log` replaces the local time log instead of merging. |
-| `keel-board briefing <context\|find\|add\|evidence\|run\|daily> …` | The master session's read/write path for the [Briefing](#briefing-briefing): read what's known, look up items by thread, add or update items, attach evidence, record runs, write the daily log. It has no archive or delete: only the board archives. See `docs/briefing.md` ("CLI"). |
+| `keel-board briefing <context\|find\|add\|evidence\|run\|daily> …` | The master session's read/write path for the [Desk](#desk-desk): read what's known, look up items by thread, add or update items, attach evidence, record runs, (daily-log writing stays, unused). It has no archive or delete: only the board archives. See `docs/briefing.md` ("CLI"). |
 | `keel-board archive <worktree> [id]` | Familiar alias — forwards to `backup --worktree … --force`. |
 | `keel-board backfill-archive [--dry-run] [--force]` | Familiar alias — forwards to `backup --completed`. |
 | `keel-board migrate-archives [--dry-run] [--unit <id>] [--backup-prefix <p>] [--delete-legacy] [--force]` | Convert legacy `transcript.tar.zst` archives to the per-file layout, after server-side copying every affected object to a safety prefix. |
 
 ## Board UI
 
-`keel-board open` builds and serves the Next.js board (dark theme). Every page shares one header: keel-board with the board's version (the keel-board it was built from; amber when the daemon runs another, until `keel-board open` rebuilds it) and the project, tabs **Board · Briefing · Daily log · Notes · Activity Log** (Notes only when enabled), and on the right the **bell** (Briefing items hot or overdue, red when above zero), the **Inbox** button (opens the Plannotator Inbox; badge = open questions plus new messages), the **master** chip (live, busy, no heartbeat, starting, down, not started; "on <name>" when the master runs on another device, "device offline" once that device is stale), a **this device: <name>** chip, and links to Processes and Settings. The **Processes** page lists this Mac's keel-board daemon(s), board and PocketBase with what each runs: keel-board's version (the daemon's own, the board's build), Next.js, Node and PocketBase. Header actions (back up all, kill, Processes) act on this device only, and their tooltips say so. A page's own controls sit in a row under it.
+`keel-board open` builds and serves the Next.js board (dark theme). Every page shares one header: keel-board with the board's version (the keel-board it was built from; amber when the daemon runs another, until `keel-board open` rebuilds it) and the project, tabs **Board · Desk · Activity Log · Commands**, and on the right the **bell** (Desk items hot or overdue on every project, red when above zero), the **Inbox** button (opens the Plannotator Inbox; badge = open questions plus new messages), the **master** chip (live, busy, no heartbeat, starting, down, not started; "on <name>" when the master runs on another device, "device offline" once that device is stale), a **this device: <name>** chip, and links to Processes and Settings. The **Processes** page lists this Mac's keel-board daemon(s), board and PocketBase with what each runs: keel-board's version (the daemon's own, the board's build), Next.js, Node and PocketBase. Header actions (back up all, kill, Processes) act on this device only, and their tooltips say so. A page's own controls sit in a row under it.
 
 **This Mac only.** The board has no login, and its actions run commands, kill processes and remove worktrees, so it answers only this Mac's own pages, in three layers:
 
@@ -760,7 +760,6 @@ The Board's controls:
 - **↻ refresh** — manual re-pull of the project, work-units, and sessions from
   the store (the live subscription still pushes on its own; this is an on-demand
   pull, reused by UI actions such as worktree removal).
-- **📝 notes** — the [Notes](#notes-notes) page (saved notes & reminders). Only shown when Notes is enabled in Settings.
 - **▤ processes** — the running-processes page (below).
 - **⚙ settings** — the settings page (below).
 - **kill** — two-step kill switch that stops the daemon + PocketBase. They
@@ -812,7 +811,7 @@ so any field can be surfaced on the board without new daemon plumbing.
 
 ### Settings (`/settings`)
 
-Most settings are **shared by every device** on the board: Briefing, Notes,
+Most settings are **shared by every device** on the board: Briefing,
 Reminders, the GCS archive (enable flag, bucket, prefix) and the transcript
 backup live in the store's `meta/settings`. Each device keeps a local copy in
 its `board-settings.json` (what the hooks and CLIs read; the daemon keeps it
@@ -839,12 +838,8 @@ the device.
   zstd`). The enable flag, bucket, and optional object prefix are shared
   (`meta/settings`); **credentials never are**: each device keeps its own in
   its `.env` (see env below).
-- **Notes** — opt-in (off by default). Master **Enable Notes** toggle plus
-  per-source toggles (**Slack** needs `SLACK_TOKEN`, **Linear** needs
-  `LINEAR_API_KEY` in `.env` — both shown live as detected / missing). See
-  [Notes](#notes-notes).
 - **Edit .env** — an **Edit .env** button in the settings **header** (the `.env`
-  is shared by Notes, GCS archive, Firestore, … so it isn't tucked under one
+  is shared by the Desk's Slack links, GCS archive, Firestore, … so it isn't tucked under one
   panel) opens `$CLAUDE_PLUGIN_DATA/.env` in your default text editor (`open -t`,
   macOS).
   The file is **never read by the board and never sent over HTTP** — the server
@@ -959,7 +954,7 @@ One history of everything keel-board and the master session do in the background
 newest first, from every device: with two or more devices, a **Device** column
 names where each Backup and Master row ran (also in the title row of their
 dialogs). Each row has a type chip; filter chips narrow it (All · Backup ·
-Briefing · Log-in/off · Master, with counts; `?type=backup|briefing|log|master`
+Briefing · Log-in/off (older runs) · Master, with counts; `?type=backup|briefing|log|master`
 in the URL). Click a row for its details. It replaces the old Backups page:
 `/backups` redirects to `/activity?type=backup`.
 
@@ -967,7 +962,7 @@ in the URL). Click a row for its details. It replaces the old Backups page:
 |---|---|---|
 | **Backup** | `backup_runs` via `GET /api/backup-runs` (running / interrupted is checked on the server) | trigger (Daily, Back up now, Card backup, Worktree removal, Completed units), status, scope, files and units uploaded, uncompressed → compressed bytes, errors; *See logs* for a run this board started. The dialog lists every upload ([Run history](#transcript-backup--end-of-day)). |
 | **Briefing** | `briefing_runs`, trigger `schedule` / `button` / `manual` | Scheduled 06:00 (the slot) / Brief me / Manual, status, items added and updated, where Slack was read up to, the master's summary or the error, duration |
-| **Log-in / Log-off** | `briefing_runs`, trigger `log-in` / `log-off` | the same, plus a link to that day's `/daily?date=…` |
+| **Log-in / Log-off** | `briefing_runs`, trigger `log-in` / `log-off` | older runs only: log-in and log-off are stashed since 0.14.0, so no new ones appear |
 | **Master** | `master_events` | the daemon starting the master or hard-restarting it (why, and how the command exited), and each request sent to it — the daemon's schedule requests, the board's Brief me now / Restart master — written or *dropped* (one of that kind was already waiting) |
 
 Briefing runs and master events are live through the shared store
@@ -1366,10 +1361,10 @@ Three hooks fire a `terminal-notifier` notification the moment a session in the 
 
 ## Reminders
 
-Enabled by default; toggle + tune in `/settings`. **Enable reminders** is the master switch — turning it off silences **everything**: stop-nudges, per-card custom reminders, and Notes-page reminders. Reminder records live in the DB (`reminders` collection); the board's server writes them and the daemon (its `reminders` job on the one clock — every 30s, no OS scheduling) fires the notifications. "Remind on OS wake" is detected by a timer-gap on the daemon's tick, so no per-reminder OS jobs.
+Enabled by default; toggle + tune in `/settings`. **Enable reminders** is the master switch — turning it off silences **everything**: stop-nudges and per-card custom reminders. Reminder records live in the DB (`reminders` collection); the board's server writes them and the daemon (its `reminders` job on the one clock — every 30s, no OS scheduling) fires the notifications. "Remind on OS wake" is detected by a timer-gap on the daemon's tick, so no per-reminder OS jobs.
 
 - **Stop-nudge (auto).** When a session stops (end of turn → idle), the `Stop` hook records the event and the **daemon owns all notices** (the hook fires none): the first notice waits until the session has been **quiet for the debounce window** (default **60s**), then it repeats every **N min** (default 5) until the session **resumes**, **ends** (`SessionEnd`), or hits the **cap** (default 12 nudges). "Quiet" spans the session transcript, its worktree siblings, **and its teammates' subagent transcripts** (`<session>/subagents/*.jsonl`) — so a notice never misfires at a main-turn boundary while background teammates are still working. The gate is *time-since-last-activity* (not a stop-timestamp comparison), which sidesteps the `Stop` event's whole-second timestamp vs the transcript's millisecond timestamps. The daemon only nudges a session that **matches a tracked ticket/project** — an ad-hoc / main-checkout session (no work-unit) is silent rather than firing a generic notice — and it **drops the nudge once the work-unit is complete** (its terminal phase `implementation` COMPLETED, or a closed Linear status: Done / Canceled / Merged / Duplicate). Across a **daemon restart** the `events.jsonl` read offset is persisted (in `checkpoints.json`), so already-consumed Stops aren't replayed/duplicated; instead, startup **reconstructs** the nudge for any session still waiting (its last lifecycle event is a `Stop`, within maxAge — resumed/ended sessions stay quiet). To avoid an N-notice burst, those first post-restart notices are consolidated into **one grouped notice** (*"N sessions waiting on you"* with the identifiers in the body; a lone session gets its normal rich notice), after which each session resumes individual nudges. Each card shows an **▶ active / ⏸ paused** control — **Pause** mutes **all** of that card's notices (the stop-nudge **and** its per-card custom reminders, even a lapsed one) and hides the red overdue glow; it **auto-returns to Active** when the session resumes.
-- **Per-card custom reminder (manual).** The **⏰** control on a card sets a reminder — relative (`30m` / `2h` / `1d`) or an absolute datetime — with an optional note. It fires at due time, then **re-nags once a day** (and on OS-wake / daemon-start) until you stop it — **clear** it (✕), **reschedule** it (edit the due date — that's the snooze), or turn the master switch off. Notes-page reminders share this exact path (see **Notes** below).
+- **Per-card custom reminder (manual).** The **⏰** control on a card sets a reminder — relative (`30m` / `2h` / `1d`) or an absolute datetime — with an optional note. It fires at due time, then **re-nags once a day** (and on OS-wake / daemon-start) until you stop it — **clear** it (✕), **reschedule** it (edit the due date — that's the snooze), or turn the master switch off. 
 
 Settings: **Enable reminders**, **idle debounce (sec)**, **stop-nudge interval (min)**, **max nudges (cap)** — shared in `meta/settings` and mirrored into each device's `board-settings.json` (read by the hooks and the daemon; changes apply without a restart).
 
@@ -1377,45 +1372,35 @@ Settings: **Enable reminders**, **idle debounce (sec)**, **stop-nudge interval (
 
 ### Overdue glow
 
-Any card with a reminder whose due time has **passed** gets a **red travelling-border glow** — the same animated ring as an active session, in red (`.overdue-glow` in `globals.css`). When a session card is **both** active and overdue, the **indigo active glow wins** (an in-progress session is the more useful signal). A **paused** session card shows **no** red glow (pause silences its visual cue too). It's a live, clock-driven UI cue (self-updates on the shared `useNow` tick) and applies to **both** session **work-unit cards** (their per-card custom reminders) and **Notes-page cards**. Clearing or rescheduling the reminder removes the glow.
+Any card with a reminder whose due time has **passed** gets a **red travelling-border glow** — the same animated ring as an active session, in red (`.overdue-glow` in `globals.css`). When a session card is **both** active and overdue, the **indigo active glow wins** (an in-progress session is the more useful signal). A **paused** session card shows **no** red glow (pause silences its visual cue too). It's a live, clock-driven UI cue (self-updates on the shared `useNow` tick) and applies to session **work-unit cards** (their per-card custom reminders). Clearing or rescheduling the reminder removes the glow.
 
 **Requires `terminal-notifier`** (same as the other notifications). When reminders are enabled, `/settings` preflights it (`/api/reminders-preflight`) and offers an **Install** button (`brew install terminal-notifier`); the daemon also logs a one-line warning at startup if it's missing. Without it, every notification is a silent no-op.
 
 > Notifications only fire for sessions **in the tracked project**. The data dir is derived from the project's **git-common-dir** (`~/.claude/plugins/data/keel-board/<encoded-common-dir>/`), so hooks, daemon, and board always resolve the **same** dir regardless of how the plugin was loaded (inline `--plugin-dir` / `--local-plugin` vs marketplace). Set **`KEEL_BOARD_DATA`** to override the location. The single source of truth is `src/lib/datadir.mjs` (a zero-dep node module the bash entities call as a CLI and the TS daemon imports).
 
-## Notes (`/notes`)
+## Desk (`/desk`)
 
-An opt-in page for **saved notes & reminders**. **Off by default** — enable it under `/settings` → **Notes**; a **📝** link then appears in the board header. Note rows live in the `reminders` collection (`kind:'note'`); the board's server reads/writes them (`/api/notes`), the daemon fires them. Every note can carry an **optional reminder** that fires at its due time and **re-nags once a day until cleared** — the same scheduler path as a per-card custom reminder. Past-due cards get a **red glowing border** (see [overdue glow](#overdue-glow)).
+One page for what needs you. It replaces the Briefing, Daily log and Notes pages (`/briefing`, `/daily` and `/notes` redirect to `/desk`). Every entry is a Briefing item. It shows on every project, filtered to the selected one.
 
-**Adding** — the **+ Add note** button in the header opens a small menu:
-- **Any note** — free text. A modal takes the text, a **work type**, and an optional reminder.
-- **Slack note** — shown only when `SLACK_TOKEN` is set. The modal takes a **Slack message permalink**; the server parses `channel` + `ts` and fetches the message **text + date** via `conversations.history` (or `conversations.replies` for a thread link) — `/api/notes/slack/resolve`. Needs the channel **history** read scope the link's channel type requires (`channels|groups|im|mpim:history`) — the same read scope the keel slack-cli uses. Slack notes show the official **Slack icon** top-left + an *open in Slack* link. **Mentions are humanized + colored at render time**: `<@U123>` / `<#C123>` / `<#C1|general>` / `<https://x|label>` render as `@Alice` / `#general` / `label`, with **user mentions in indigo, channel mentions in sky, broadcasts (@here/@channel) in amber, and links as indigo anchors** — the **stored text stays raw**, this is display-only. User **and channel** IDs without an inline name resolve **cache-first** from the DB (`slack_names` collection, PocketBase and Firestore — a workspace-global id→name cache covering both); only misses hit Slack (`users.info` for `U…`, `conversations.info` for `C…` — needs `users:read` / `channels:read`) and are written back (`/api/notes/slack/names`). **Why paste, not auto-list?** Slack **retired the saved-for-later / `stars.list` read APIs in 2023** — *"there are no direct APIs for Save it for Later"* ([changelog](https://docs.slack.dev/changelog/2023-07-its-later-already-for-stars-and-reminders/)) — so saved messages can't be enumerated, but a *single* message is still fetchable by its permalink.
+- **Slack or Typed:** a card with a Slack `source` is tagged **Slack** (the master's pass, or a Slack link you paste); one without is tagged **Typed** (made on the board with **+ Add**, id `typed:<uuid>`, `createdBy: 'you'`). A typed item has text and an optional due time; with no due time it is an FYI (Worth knowing, never past warm). Typed items can be edited; Slack items stay as the master wrote them. There are no personal items.
+- **+ Add a Slack link** works only where Settings → Briefing is on and the project's profile names `slack` in its sources. The server reads the message with `conversations.history` (or `conversations.replies` for a thread link; `/api/desk/slack`, names through `/api/desk/slack/names`, cached in `slack_names`). It needs the history read scope of the link's channel type. A thread that already has a card gets the link as evidence, not a second card.
+- **Which projects use Slack:** each daemon writes its followed projects' profile `sources` into `projects/<id>.sources` (through keel's `project-context`, refreshed every 5 minutes); the board reads them.
+- **Notes are gone:** no Notes page, no Settings → Notes, no note reminders. Old notes stay in the store. `scripts/one-off/notes-to-desk.ts --project <id> [--dry-run]` (run once by hand, outside Claude's sandbox, after both Macs run 0.14.0) turns non-personal, non-Trash notes into items (Slack notes → Slack items, one per thread; plain notes → typed; archived → archived, resolution done) and gives existing items without a `projectId` the named project. It only adds. Personal notes and Trash stay hidden.
+- **No Daily log:** log-in and log-off are stashed in keel-master, so no new daily logs are written. Existing ones stay in the store untouched.
 
-**Layout** — the board splits by **work type**: **Professional** on the left, **Personal** on the right (each note picks one in the add modal; Professional is the default). Each column is **reverse-chronological** — newest-added (`createdAt`) first.
+The master's Slack pass, below, is the Briefing part of Desk.
 
-**Editing** — free-text (non-Slack) notes show a **✎** button → inline textarea → **save** (`PATCH {uid, text}`) / **cancel**. Slack notes are **read-only** (the body is the fetched message), so they have no ✎.
+### Briefing (the Slack pass)
 
-**Each card has three lifecycle actions** — don't confuse them with the reminder's **clear**, which only removes the ⏰ due time and leaves the note on the board:
-- **✓ Done → Archive** — sets `done` (kept in the DB, hidden from the board, daemon skips it so it stops nagging). The header **✓ Archive** (with a count) lists completed notes; each can be **Reopened** (un-`done`, back to the board). Semantic: *finished this.*
-- **✕ Delete → Trash** (soft) — asks for confirmation, then sets `cleared` (also hidden + daemon-skipped). The header **🗑 Trash** (with a count) lists soft-deleted notes; each can be **Restored** (un-`cleared`) or **Deleted forever** (the only hard `DELETE`). Semantic: *mistake / didn't matter.* So an accidental ✕ is always recoverable.
-
-`done` and `cleared` are **independent flags** — Archive and Trash are separate drawers; GET filters are `?archive=1` (`done && !cleared`), `?trash=1` (`cleared`), and active (`!done && !cleared`).
-
-**Notification titles** — a fired note reminder is titled by its work type + source: **Professional Slack note** / **Personal Slack note** / **Professional note** / **Personal note** (the daemon builds the subtitle from `workType` + whether `section === 'slack'`).
-
-> Gating (`/api/notes/config`): the page + **Any note** show on the Notes **toggle**; the **Slack note** option also needs `SLACK_TOKEN` present (a `LINEAR_API_KEY` slot is wired for a future Linear source). Only a boolean (`tokenPresent` / `keyPresent`) is reported to the UI — the token never leaves the server. Set tokens with the **Edit .env** button in the settings header (see [Settings](#settings-settings)).
-
-## Briefing (`/briefing`)
-
-A master Claude session (the `keel-master` plugin, started by `claude-keel-master`) reads Slack every six hours and puts what needs you on the board with a due time. The full design and the contract between the parts is `docs/briefing.md`. **Off by default**: turn it on under `/settings` → **Briefing**.
+A master Claude session (the `keel-master` plugin, started by `claude-keel-master`) reads Slack every six hours and puts what needs you on the board with a due time. The full design and the contract between the parts is `docs/briefing.md`. **Off by default**: turn it on under `/settings` → **Briefing**; it then runs for each project whose profile names `slack` in its sources.
 
 - **What it reads:** your DMs (group DMs too), your @mentions, your name written anywhere (Settings → Briefing → names), and your own messages (to spot promises and replies). No channel is read in full.
 - **Items:** an *ask* (someone wants something from you), a *promise* (you said you'd do something), or *FYI* (a mention or DM that asks nothing). Each stores the exact message link and, for a thread reply, the thread's first message link. Items from one thread show as one card.
 - **Due times:** a deadline in the message as is; a promise as said ("by EOD" 19:00, "tomorrow" 12:00 the next working day); DM +4h; mention +24h; FYI +24h. Something arriving on a weekend starts its clock Monday 09:00, and a due time landing on a weekend moves to Monday at the same time (never a deadline from the message or one you set). Senders on the half-time list get half the time. Change any due time on the card; every change is kept, and pushing one later counts as "pushed N×".
 - **Escalation:** calm (under 50% of the time used), warm (50–80%), hot (80–100%, one notice), overdue (full red, one notice, then a reminder at each scheduled run). FYI never passes warm. Several notices owed at once become one summary. The reminders switch mutes them, and pausing a card mutes items linked to its ticket. The daemon keeps what it sent in its own `<dataDir>/master/notices.json` and never writes an item, so it can't undo an archive or a due change.
 - **Only you archive.** Nothing closes on its own, a reply doesn't close an ask, and the master can only attach "looks done" evidence. Archive asks Done / Not mine / Won't do and an optional note.
-- **The page:** Next up, then Overdue, Hot, Quick replies, Due today, Later, and Worth knowing (folded); nearest due first in each, except Overdue, which shows the most recently due first (Next up is its top card). The sidebar has the master (Brief me now and Restart master while one runs, both disabled or refused while none does; **Start master** while none does, which the daemon launches right away even with the Briefing off; Open in Claude; one viewer window, opened by `claude-keel-master` when none is open, always shows it and reattaches after every restart), the session roll call and today's counts. **Daily log** (`/daily`) shows what `/keel-master:log-off` wrote: archived, slipped, promises due tomorrow, where each session stopped, engaged time.
-- **The master:** one per board, on the device chosen in Settings → **Devices** (see [Several devices](#several-devices)); only that device's daemon runs the Briefing schedule and supervises it. It is woken by request files in that device's `<dataDir>/master/requests/` (daemon at each slot, the board's buttons); its mod submits them as turns when it's idle. A board on another device sends Brief me / Restart as a `masterRequests` doc that the master device's daemon turns into a request file (requests older than 15 min are dropped), and reads the master's status from `devices/<master>.master`. While the master device is asleep or offline, Brief me is disabled ("master device <name> is offline"). The daemon starts it when it's down and hard-restarts it when a request sits unanswered for 15 min with no heartbeat for 5 (the launch commands' output goes to `<dataDir>/master/launch.log`). A master counts as running while its process lives (found by pid, or by session id before the pid is recorded) or, for its first 3 minutes, while it is still starting: nothing starts a second one beside it. It restarts itself with a handoff (`/keel-master:restart`) after log-off or past 70% context. Each start, restart and request is kept in the store (`master_events`) and listed in the [Activity Log](#activity-log-activity) with the briefing, log-in and log-off runs. See `plugins/keel-master/README.md`.
+- **The page:** (Desk) Next up, then Overdue, Hot, Quick replies, Due today, Later, and Worth knowing (folded); nearest due first in each, except Overdue, which shows the most recently due first (Next up is its top card). The sidebar has the master (Brief me now and Restart master while one runs, both disabled or refused while none does; **Start master** while none does, which the daemon launches right away even with the Briefing off; Open in Claude; one viewer window, opened by `claude-keel-master` when none is open, always shows it and reattaches after every restart), the session roll call and today's counts.
+- **The master:** one per board, on the device chosen in Settings → **Devices** (see [Several devices](#several-devices)); only that device's daemon runs the Briefing schedule and supervises it. It is woken by request files in that device's `<dataDir>/master/requests/` (daemon at each slot, the board's buttons); its mod submits them as turns when it's idle. A board on another device sends Brief me / Restart as a `masterRequests` doc that the master device's daemon turns into a request file (requests older than 15 min are dropped), and reads the master's status from `devices/<master>.master`. While the master device is asleep or offline, Brief me is disabled ("master device <name> is offline"). The daemon starts it when it's down and hard-restarts it when a request sits unanswered for 15 min with no heartbeat for 5 (the launch commands' output goes to `<dataDir>/master/launch.log`). A master counts as running while its process lives (found by pid, or by session id before the pid is recorded) or, for its first 3 minutes, while it is still starting: nothing starts a second one beside it. It restarts itself with a handoff (`/keel-master:restart`) past 70% context. Each start, restart and request is kept in the store (`master_events`) and listed in the [Activity Log](#activity-log-activity) with the briefing runs (and older log-in and log-off runs). See `plugins/keel-master/README.md`.
 
 ## Development
 

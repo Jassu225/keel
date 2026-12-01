@@ -1,6 +1,6 @@
 'use client';
 // The header every page shares: keel-board + the project switcher, the page tabs, then the
-// bell (briefing items hot or overdue), the Inbox button, the master chip, and
+// bell (Desk items hot or overdue, every project), the Inbox button, the master chip, and
 // the Processes / Settings icons. A page's own controls go in `toolbar`, a
 // slim second row under it (the board's swimlanes, refresh, backup, kill…).
 import Link from 'next/link';
@@ -15,11 +15,9 @@ import { DeviceChip, agoText, deviceLabel, isDeviceStale } from './DeviceChip';
 import { ProjectSwitcher } from './ProjectSwitcher';
 import { BellIcon, GearIcon, InboxIcon, ProcessesIcon, WarningIcon } from './icons';
 
-const TABS: { href: string; label: string; notesOnly?: boolean }[] = [
+const TABS: { href: string; label: string }[] = [
   { href: '/', label: 'Board' },
-  { href: '/briefing', label: 'Briefing' },
-  { href: '/daily', label: 'Daily log' },
-  { href: '/notes', label: 'Notes', notesOnly: true },
+  { href: '/desk', label: 'Desk' },
   { href: '/activity', label: 'Activity Log' },
   { href: '/commands', label: 'Commands' },
 ];
@@ -203,7 +201,7 @@ export function TryChip() {
 
 export function AppHeader({ toolbar }: { toolbar?: ReactNode }) {
   const pathname = usePathname() ?? '/';
-  const { board, notesEnabled, bellCount, version, boardVersion, ksVersion, errorCount } = useShared();
+  const { board, bellCount, version, boardVersion, ksVersion, errorCount } = useShared();
   // The board's own version; amber when its daemon runs another one (the board
   // wasn't rebuilt: `keel-board open` does it).
   const daemonVersion = version?.version ?? null;
@@ -274,7 +272,7 @@ export function AppHeader({ toolbar }: { toolbar?: ReactNode }) {
           <ProjectSwitcher />
         </div>
         <nav aria-label="Pages" className="flex flex-wrap gap-1">
-          {TABS.filter((t) => !t.notesOnly || notesEnabled || pathname === t.href).map((t) => {
+          {TABS.map((t) => {
             const active = isActive(pathname, t.href);
             return (
               <Link
@@ -295,9 +293,9 @@ export function AppHeader({ toolbar }: { toolbar?: ReactNode }) {
         <div className="grow" />
         <div className="flex flex-wrap items-center gap-2">
           <Link
-            href="/briefing"
-            aria-label={`Briefing: ${bellCount} hot or overdue`}
-            title={hot ? `${bellCount} briefing item${bellCount === 1 ? '' : 's'} hot or overdue` : 'Nothing hot or overdue'}
+            href="/desk"
+            aria-label={`Desk: ${bellCount} hot or overdue`}
+            title={hot ? `${bellCount} Desk item${bellCount === 1 ? '' : 's'} hot or overdue, across every project` : 'Nothing hot or overdue'}
             className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 ${
               hot
                 ? 'border-red-900 bg-[#2a0d12] text-red-200 hover:bg-red-950'

@@ -33,7 +33,7 @@ export interface OutboxEntry {
 }
 
 /** = src/lib/versioning.ts SCHEMA_VERSION (src/lib/db/outbox.test.ts checks the two agree). */
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 export interface StoreOp {
   op: OutboxOp;

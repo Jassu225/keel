@@ -36,7 +36,7 @@ const SETTINGS: BriefingSettings = {
 
 function env(now = MON): BriefingEnv & { store: MemoryBriefing; clock: { now: Date } } {
   const clock = { now };
-  return { store: new MemoryBriefing(), projectId: P, settings: SETTINGS, now: () => clock.now, clock };
+  return { store: new MemoryBriefing(), projectId: 'any', project: P, settings: SETTINGS, now: () => clock.now, clock };
 }
 
 const URL_BASE = 'https://acme.slack.com/archives/C123';
@@ -414,4 +414,62 @@ test('daily set log-in then log-off; get defaults to today (local)', async () =>
   await assert.rejects(dailySet(e, '26/10/2026', 'log-in', {}), InputError);
   await assert.rejects(dailySet(e, date, 'lunch', {}), InputError);
   await assert.rejects(dailySet(e, date, 'log-in', { sessions: [{ unit: 'KAR-1' }] }), InputError);
+});
+
+// ── Desk: items belong to a project ─────────────────────────────────────────
+
+test('add stamps the current project; context and find read only that project', async () => {
+  const e = env();
+  await add(e, [parseInput(raw(src('1761472800.000100')))]);
+  const a = (await find(e, { key: keyOf(src('1761472800.000100')) }))[0];
+  assert.equal(a.projectId, P);
+
+  // The same flat store, another project's item and an old one without a project.
+  const other = env();
+  other.store = e.store;
+  other.project = 'other-proj';
+  await add(other, [parseInput(raw(src('1761472900.000200')))]);
+  const old = { ...(await find(other, { key: keyOf(src('1761472900.000200')) }))[0], uid: 'old', key: 'slack:C123:1.1', groupKey: 'slack:C123:1.1' } as Partial<BriefingItemDoc>;
+  delete old.projectId;
+  await e.store.upsertBriefingItem('any', old as BriefingItemDoc);
+
+  const ctx = await context(e, { units: [], inboxOpen: 0 });
+  assert.deepEqual(ctx.open.map((i) => i.key), [keyOf(src('1761472800.000100'))]);
+  // knownKeys: every item of the store (other project, untagged), so the master never re-adds one.
+  assert.deepEqual(ctx.knownKeys, [keyOf(src('1761472800.000100')), keyOf(src('1761472900.000200')), 'slack:C123:1.1'].sort());
+  assert.deepEqual((await find(e, { key: keyOf(src('1761472900.000200')) })).length, 0, 'the other project is not found');
+  assert.equal((await find(e, { thread: src('1761472800.000100').messageUrl })).length, 1);
+  assert.equal((await find(other, { group: groupKeyOf(src('1761472900.000200')) })).length, 1);
+
+  // add never overwrites another project's item; an untagged one may be claimed.
+  const again = await add(e, [parseInput(raw(src('1761472900.000200')))]);
+  assert.equal((again[0] as { skipped?: string }).skipped, 'other-project');
+  assert.match((again[0] as { reason: string }).reason, /other-proj/);
+  assert.equal((await find(other, { key: keyOf(src('1761472900.000200')) }))[0].projectId, 'other-proj');
+});
+
+test('add, context and find refuse outside a listed project; evidence works on any uid', async () => {
+  const e = env();
+  await add(e, [parseInput(raw(src('1761472800.000100')))]);
+  const none = { ...e, project: null };
+  await assert.rejects(add(none, [parseInput(raw(src('1761472900.000200')))]), InputError);
+  await assert.rejects(context(none, { units: [], inboxOpen: 0 }), /not in a project/);
+  await assert.rejects(find(none, { key: 'x' }), InputError);
+  const r = await evidence(none, itemUid(keyOf(src('1761472800.000100'))), 'looks done');
+  assert.ok('evidence' in r && r.evidence.length === 1);
+});
+
+test('evidence works on a typed item (no source)', async () => {
+  const e = env();
+  const uid = itemUid('typed:abc');
+  const doc: BriefingItemDoc = {
+    uid, key: 'typed:abc', groupKey: 'typed:abc', projectId: P, kind: 'fyi', title: 't', why: '', receivedAt: MON.toISOString(), clockStart: MON.toISOString(),
+    dueAt: MON.toISOString(), dueRule: 'manual', dueSetByYou: false, dueHistory: [], pushedCount: 0, fyiCap: true, quick: false, unit: null, links: [], evidence: [],
+    linkedTo: null, status: 'open', archivedAt: null, resolution: null, archiveNote: null, createdBy: 'you', runId: null, createdAt: MON.toISOString(), updatedAt: MON.toISOString(),
+  };
+  await e.store.upsertBriefingItem('any', doc);
+  const r = await evidence(e, uid, 'a hint');
+  assert.ok('evidence' in r && r.evidence[0].text === 'a hint');
+  assert.equal((await find(e, { key: 'typed:abc' })).length, 1, 'find by key reaches a typed item');
+  assert.equal((await find(e, { thread: 'https://x/archives/C123/p1761472800000100' })).length, 0, 'a typed item has no thread');
 });

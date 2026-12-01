@@ -55,9 +55,10 @@ export function dueText(item: Pick<BriefingItemDoc, 'dueAt' | 'kind'>, now: numb
   return `${past ? 'was due' : 'due'} ${when(item.dueAt, now)}`;
 }
 
-/** Where it came from: "DM · Marcus", "#ai · Dana", "#ai thread" (your own promise). */
+/** Where it came from: "DM · Marcus", "#ai · Dana", "#ai thread" (your own promise); "You" for a typed item (no Slack source). */
 export function sourceLabel(item: BriefingItemDoc): string {
   const s = item.source;
+  if (!s) return 'You';
   const where = s?.channelName || 'Slack';
   if (item.kind === 'promise') return `${where}${s?.threadTs ? ' thread' : ''}`;
   return s?.from?.name ? `${where} · ${s.from.name}` : where;

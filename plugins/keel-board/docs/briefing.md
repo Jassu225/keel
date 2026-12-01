@@ -1,11 +1,16 @@
 # Briefing — design and build contract
 
 A master Claude session reads Slack every six hours and puts everything that
-needs the user on the keel-board board with a due time. Each item escalates
+needs the user on the keel-board board (the **Desk** page) with a due time. The
+user can also type items on the board. Each item escalates
 (calm → warm → hot → overdue) as its time runs out, and **only the person
 archives** — nothing closes or archives on its own. Goals: accountability
 (nothing owed is lost, "I'll do it" is tracked as a promise) and efficiency
 (one ordered list, no repeats, quick asks batched).
+
+Since 0.14.0 Briefing, the Daily log and Notes are one board page, **Desk**
+(`/desk`; see "Board" and the 2026-12-01 decisions at the end). Where this file
+still says Briefing page, Daily log or Notes, read Desk.
 
 The design started as two claude.ai artifacts (a plan and a canvas of
 screens: Briefing page, item dialogs, log-off review), since deleted; the user
@@ -33,6 +38,16 @@ reads filter server-side. Rules public (`""`) — PocketBase binds 127.0.0.1.
 | `briefing_runs` | uuid | `startedAt` | unique (uid); (projectKey, startedAt) |
 | `daily_logs` | `YYYY-MM-DD` (local date) | `date` | unique (projectKey, uid) |
 | `master_events` | uuid | `at` | unique (uid); (projectKey, at) |
+
+The store's data format is 3 since 0.14.0 (`SCHEMA_VERSION`): a typed item has
+no `source`, and an older board reads `item.source.*`, so an older device goes
+read-only until it updates. Collection and table names did not change.
+
+Each daemon also writes its followed projects' profile `sources` into
+`projects/<id>.sources` (through keel's `project-context`; rewritten only when
+they change, refreshed every 5 minutes). The board reads `slack` from there.
+Briefing (the master's Slack pass, Brief me, a Slack link in `+ Add`) works for a
+project only when Settings → Briefing is on **and** its profile names `slack`.
 
 Firestore: `projects/<id>/briefingItems`, `briefingRuns`, `dailyLogs`, `masterEvents`.
 
@@ -66,13 +81,14 @@ export interface DueChange {
 
 export interface BriefingItemDoc {
   uid: string;
-  key: string;                // `slack:<channel>:<ts>` — one item per Slack message
-  groupKey: string;           // `slack:<channel>:<threadTs ?? ts>` — every item in one thread shares it → one card
+  projectId: string;          // the project the item belongs to (Desk shows each project's own)
+  key: string;                // `slack:<channel>:<ts>` — one item per Slack message; `typed:<uuid>` for a typed item
+  groupKey: string;           // `slack:<channel>:<threadTs ?? ts>` — every item in one thread shares it → one card; a typed item is its own group
   kind: BriefingKind;
   title: string;              // one line, what is asked or promised
   why: string;                // one line: why it is on the list / why this due time
-  source: SlackRef;
-  receivedAt: string;         // ISO (= source.sentAt)
+  source?: SlackRef;          // present = a Slack item (card tag "Slack"); absent = typed on the board (tag "Typed")
+  receivedAt: string;         // ISO (= source.sentAt; the creation time for a typed item)
   clockStart: string;         // ISO: receivedAt, or the next Monday 09:00 when received on a weekend
   dueAt: string;              // ISO
   dueRule: DueRule;
@@ -90,7 +106,7 @@ export interface BriefingItemDoc {
   resolution: Resolution | null;
   archiveNote: string | null;
   // (no `notified`: the daemon keeps the notices it sent in <dataDir>/master/notices.json)
-  createdBy: 'master' | 'you';
+  createdBy: 'master' | 'you';  // a typed item: 'you', dueRule 'manual'
   runId: string | null;
   createdAt: string;
   updatedAt: string;
@@ -148,6 +164,13 @@ stops the action):
 - **board** (`POST /api/briefing/request`): each Brief me now / Restart master
   press — `ok` (the file name), `dropped`, or `failed` (the write error).
 
+**Typed items.** Created on the board with `+ Add` (text, optional due time):
+no `source`, `createdBy: 'you'`, `dueRule: 'manual'`, key and uid
+`typed:<uuid>` (through `itemUid`). A typed item without a due time is
+`kind: 'fyi'` (`fyiCap`): it sits in Worth knowing and never passes warm. Typed
+items can be edited (text, due); Slack items stay as the master wrote them.
+There are no personal items.
+
 `itemUid(key)`: `key` with every character outside `[A-Za-z0-9_-]` replaced by
 `_` (`slack:C123:1730392.45` → `slack_C123_1730392_45`).
 
@@ -202,7 +225,10 @@ Local time = the machine's timezone. Holidays: later, via Google Calendar.
 
 Node entry `src/briefing-cli.ts` → `dist/briefing-cli.js`; `bin/keel-board briefing "$@"`.
 All output JSON with `--json` (default for `context` and `find`). Writes go
-through the daemon-side store (`src/lib/db`) for the configured project.
+through the daemon-side store (`src/lib/db`). The CLI works per project: `add`
+stamps `projectId` from the current folder's project and refuses outside a
+listed project; `context` and `find` read only that project's items;
+`evidence` works on any item, typed ones included.
 **There is no archive, delete or un-archive command** — the board alone does that.
 
 | Command | Does |
@@ -213,8 +239,8 @@ through the daemon-side store (`src/lib/db`) for the configured project.
 | `evidence <uid> --text <t> [--url <u>]` | append one evidence line |
 | `run start --trigger <t> [--slot 06:00]` | creates a running `BriefingRunDoc`, prints it (uid, previous cursor) |
 | `run finish <runUid> --cursor <iso> --added <n> --updated <n> [--summary <s>] [--failed <error>]` | completes the run, moves the cursor |
-| `daily set <YYYY-MM-DD> --part log-in\|log-off <file.json>` | writes that part of the daily log (+ `sessions`, `logInAt`/`logOffAt`) |
-| `daily get [<YYYY-MM-DD>]` | one daily log |
+| `daily set <YYYY-MM-DD> --part log-in\|log-off <file.json>` | writes that part of the daily log (+ `sessions`, `logInAt`/`logOffAt`). Unused since 0.14.0 (log-in and log-off are stashed); kept so a stashed skill still works if it returns |
+| `daily get [<YYYY-MM-DD>]` | one daily log (same) |
 
 Board settings (`board-settings.json`, block `briefing`): `{ enabled: boolean,
 schedule: ['00:00','06:00','12:00','18:00'], names: ['<your name>'], halfTime:
@@ -224,8 +250,8 @@ not a setting: the master reads it each pass (`slack user me --json`).
 ## The master
 
 - **Plugin `plugins/keel-master/`**, loaded only by `claude-keel-master`
-  (`claude-keel --local-plugin keel-master …`): skills `briefing`, `log-in`,
-  `log-off`, `restart` (`/keel-master:…`), the wake-up mod `hooks/register.ts`,
+  (`claude-keel --local-plugin keel-master …`): skills `briefing`, `restart`
+  (`/keel-master:…`; `log-in` and `log-off` are stashed in `stash/skills/` since 0.3.0), the wake-up mod `hooks/register.ts`,
   the master instructions it sends as hidden `prompt.submit` context.
 - **Runs in** the karmasuite main checkout (`KEEL_PROJECT_ROOT_PATH` from
   `plugins/keel/.config`), always in its own tmux session `keel-master`, Remote Control on.
@@ -244,7 +270,7 @@ not a setting: the master reads it each pass (`slack user me --json`).
   One pending request per trigger (a second one is dropped).
 - **Restart**:
   - Graceful (`trigger: 'restart'`, or the master deciding to — context over
-    ~70%, or after log-off): the master writes a handoff with
+    ~70%): the master writes a handoff with
     `/keel:create_handoff` into `workflow/<user>/keel-master/handoffs/`, records it in
     `session.json.handoff`, then runs `claude-keel-restart --master`.
   - Hard (daemon: a request pending > 15 min and heartbeat older than 5 min):
@@ -279,13 +305,18 @@ not a setting: the master reads it each pass (`slack user me --json`).
 
 ## Board
 
-Pages share one header: keel-board + project, tabs **Board · Briefing · Daily log ·
-Notes · Activity Log** (Notes only when enabled), then on the right the 🔔 count
+Pages share one header: keel-board + project, tabs **Board · Desk · Activity
+Log · Commands**, then on the right the 🔔 count
 (hot + overdue; an inline bell SVG, red when > 0), an **Inbox** button opening
 the Plannotator Inbox (badge = open questions + unseen messages across cards),
 and a **master** chip (live/busy/stale/starting/down, from heartbeat + session.json).
 
-- **Briefing** (`/briefing`): screens' "Briefing page". Next-up card (first
+- **Desk** (`/desk`; `/briefing`, `/daily` and `/notes` redirect to it): the
+  former Briefing page, shown on every project and filtered to the selected one.
+  Each card has a small **Slack** or **Typed** tag. `+ Add`: a typed item (text,
+  optional due; none = fyi), or a Slack link, only where Briefing is on and the
+  project uses Slack (resolved by `conversations.history` / `replies`; a thread
+  that already has a card gets the link as evidence, not a second card). Next-up card (first
   card of the first non-empty section), sections in `SECTION_ORDER`, cards
   grouped by `groupKey`, FYI folded, "Show N archived today". Sidebar: master
   card (Brief me now → `button` request, Restart master → `restart` request,
@@ -299,26 +330,29 @@ and a **master** chip (live/busy/stale/starting/down, from heartbeat + session.j
   when later. Shows the item's due history.
 - **Archive** dialog: the item, its evidence (marked "a hint only"), links, a
   note, resolution Done / Not mine / Won't do, red **Archive** button.
-- **Daily log** (`/daily`, `?date=YYYY-MM-DD` opens a day): screens' "Log-off
-  review" from `daily_logs` plus items archived / created / gone overdue /
-  pushed that day.
+- **No Daily log page.** Log-in and log-off are stashed, so no new daily logs
+  are written; existing `daily_logs` stay in the store untouched and nothing
+  shows them. The master card (Brief me now, Restart, Start) stays on Desk for
+  the master project.
 - **Activity Log** (`/activity`, replaces the Backups page; `/backups`
   redirects to `/activity?type=backup`): every background run, newest first,
   with a type chip and filter chips — Backup (`backup_runs`), Briefing
   (`briefing_runs` schedule / button / manual), Log-in / Log-off
-  (`briefing_runs` with those triggers, linked to that day's `/daily`), Master
+  (older `briefing_runs` with those triggers), Master
   (`master_events`).
 - API routes (server-side writes, like `app/api/reminders`):
   `POST /api/briefing/due`, `POST /api/briefing/archive` (one or many uids),
   `POST /api/briefing/request` (`button` | `restart`, writes the request file
   and a `master_events` record),
   `GET /api/briefing/master` (session.json + heartbeat + live check).
+  Slack permalink resolution is `/api/desk/slack`, name lookup
+  `/api/desk/slack/names`.
 
 ## Decisions made while building
 
 - `briefing.enabled` defaults to **false**: no master is scheduled or started until it is turned on in Settings.
 - The launcher loads the plugin with `claude-keel --local-plugin keel-master` (the repo folder, no install). The master instructions ride as hidden `prompt.submit` context on the conversation's first prompt and on every wake-up. They were a `prompt.compose` section at first, but Claude Code's built-in guard `cc-plugin-sec-default` (Team/Enterprise accounts) skips that event for user-tier plugins, so they never arrived. The mod logs every wake-up it submits to `master/mod.log` with whether it entered or was dropped (and why).
-- A fourth skill, `/keel-master:restart <reason>`, holds the graceful restart (handoff into `$KEEL_MASTER_HANDOFFS`, then `claude-keel-restart --master --handoff <file>`). Log-off, the board's restart request and the mod's context check (past 70%, once, when idle) all use it.
+- A fourth skill, `/keel-master:restart <reason>`, holds the graceful restart (handoff into `$KEEL_MASTER_HANDOFFS`, then `claude-keel-restart --master --handoff <file>`). The board's restart request and the mod's context check (past 70%, once, when idle) all use it.
 - The launcher exports `KEEL_MASTER_DIR=<dataDir>/master` and `KEEL_MASTER_HANDOFFS`; without `KEEL_MASTER_DIR` the mod does nothing. Only the master `session.json` names may write `session.json` and the heartbeat.
 - Request file names are `<new Date().toISOString()>-<trigger>.json`, written as a dot-file and renamed; a request is dropped when one with the same trigger is pending.
 - `<dataDir>/master/daemon-state.json` `{v, slotAt, lastActionAt, lastAction}` is the daemon's own (slots handled, the 10-minute action gap). Others may read it, never write it.
@@ -335,6 +369,32 @@ and a **master** chip (live/busy/stale/starting/down, from heartbeat + session.j
 - **The Activity Log's backup rows still come from `/api/backup-runs`** (the CLI judges running vs interrupted by the run's pid); the shared provider subscribes to `backup_runs` only as a change signal for that re-read. `useBriefing` keeps the newest 100 briefing runs (was 30) so the log reaches back further.
 
 - **Start master** (board, shown while no master runs, in place of Restart): the board writes `<dataDir>/master/start-request.json` `{v:1, at, by}`; the daemon watches the folder and takes it within a second (its 60 s tick catches one it missed), briefing on or off, and runs `claude-keel-master --detached` unless a master runs or is starting (no 10-minute gap: a person asked). Recorded in `master_events` (`kind: 'start'`, `by: 'board'`). Restart with no running master is refused (409), and a master drops any `restart` request made before its `startedAt`, so a fresh master never restarts itself on an old click.
+
+
+## Decisions of 2026-12-01 (Desk)
+
+Owner's decisions (Inbox thread "Notes backfill, Briefing + Daily log as one
+page"), built as keel-board 0.14.0 and keel-master 0.3.0:
+
+- Briefing, the Daily log and Notes become one page, **Desk**. Every entry is a
+  Briefing item (same due times, escalation, sections, evidence; only the user
+  archives).
+- An item comes from Slack or is typed. There are no personal items; old
+  personal notes and notes in Trash stay hidden in the store.
+- Every project shows Desk. The Slack pass and Slack links work only where
+  Briefing is on and the project's profile names `slack`.
+- Notes are gone, with their reminders; per-card custom reminders and pauses
+  stay. Desk items notify as Briefing items do: once when hot, once when
+  overdue, then a nag at each schedule slot.
+- The Daily log goes. Log-in and log-off are stashed; old daily logs stay in
+  the store untouched.
+- Moving old notes is one run, by hand, outside Claude's sandbox, after both
+  Macs run 0.14.0: `scripts/one-off/notes-to-desk.ts --project <id> [--dry-run]`.
+  It only adds. Non-personal, non-Trash notes become items (Slack notes → Slack
+  items, one per thread; plain → typed, fyi without a due time; archived →
+  archived, resolution done), and existing items without `projectId` get the
+  named project.
+- Collection names did not change, so no store move.
 
 ## Build notes (all parts)
 

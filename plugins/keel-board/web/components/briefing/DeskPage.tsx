@@ -1,7 +1,8 @@
 'use client';
-// /briefing — everything the master found in Slack that needs the person, one
-// card per Slack thread (groupKey), in SECTION_ORDER, escalating live
-// (screens: "Briefing page"). Only the person archives; see Dialogs.tsx.
+// /desk — what needs the person, per project: what the master found in Slack
+// and what the person typed (or pasted from Slack), one card per groupKey, in
+// SECTION_ORDER, escalating live (screens: "Briefing page"). Only the person
+// archives; see Dialogs.tsx. Each card says Slack or Typed (lib/desk.ts tagOf).
 import { useMemo, useState } from 'react';
 import {
   SECTION_ORDER,
@@ -12,14 +13,16 @@ import {
   type BoardSection,
 } from '@/lib/briefing-escalation';
 import { useShared } from '@/lib/boardData';
+import { briefingApplies, isTyped, itemsOfProject, tagOf } from '@/lib/desk';
+import { cardsOfProject, sessionsOfProject } from '@/lib/projects';
 import { useSelectedProject } from '@/lib/selectedProject';
 import { isDone } from '@/lib/units';
 import { liveCardTest } from '@/lib/liveunits';
 import type { BriefingItemDoc, BriefingRunDoc, BriefingStage, MasterStatus, SessionDoc, WorkUnitDoc } from '@/lib/types';
 import { AppHeader, masterLabel } from '../AppHeader';
 import { ChevronIcon, ExternalIcon } from '../icons';
+import { AddDialog, EditDialog } from './AddDialogs';
 import { ArchiveDialog, DueDialog, archiveNow } from './Dialogs';
-import { MasterProjectNotice } from './MasterProjectNotice';
 import {
   CARD_CLS,
   CHIP_CLS,
@@ -46,10 +49,24 @@ interface Group {
   section: BoardSection;
 }
 
-type DialogState = { kind: 'due'; uid: string } | { kind: 'archive'; uids: string[] } | null;
+type DialogState = { kind: 'due'; uid: string } | { kind: 'edit'; uid: string } | { kind: 'add' } | { kind: 'archive'; uids: string[] } | null;
 
 const btnSmall =
   'rounded-md border px-2.5 py-1 text-[12.5px] focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400';
+
+/** The small Slack / Typed tag on a card. */
+function TagChip({ it }: { it: BriefingItemDoc }) {
+  const slack = !isTyped(it);
+  return (
+    <span
+      className={`rounded border px-1.5 py-px text-[10.5px] font-semibold uppercase tracking-wide ${
+        slack ? 'border-sky-900 text-sky-300' : 'border-slate-700 text-slate-400'
+      }`}
+    >
+      {tagOf(it)}
+    </span>
+  );
+}
 
 // ── data shaping ──────────────────────────────────────────────────────────────
 function buildGroups(items: BriefingItemDoc[], now: number): Group[] {
@@ -103,6 +120,7 @@ function ItemRow({
   now,
   nextUp,
   onDue,
+  onEdit,
   onArchive,
 }: {
   it: BriefingItemDoc;
@@ -110,6 +128,7 @@ function ItemRow({
   now: number;
   nextUp: boolean;
   onDue: () => void;
+  onEdit: () => void;
   onArchive: () => void;
 }) {
   const ev = it.evidence?.[it.evidence.length - 1];
@@ -120,8 +139,9 @@ function ItemRow({
           <span className={`rounded px-2 py-0.5 text-[11px] font-bold tracking-wide ${KIND_CLS[it.kind]}`}>
             {KIND_LABEL[it.kind]}
           </span>
-          <span>{sourceLabel(it)}</span>
-          <span className="text-slate-500">·</span>
+          <TagChip it={it} />
+          {it.source && <span>{sourceLabel(it)}</span>}
+          {it.source && <span className="text-slate-500">·</span>}
           <span title={it.source?.sentAt ? new Date(it.source.sentAt).toLocaleString() : undefined}>
             {when(it.source?.sentAt ?? it.receivedAt, now)}
           </span>
@@ -172,6 +192,11 @@ function ItemRow({
               Slack
               <ExternalIcon size={11} />
             </a>
+          )}
+          {isTyped(it) && (
+            <button type="button" onClick={onEdit} className={`${btnSmall} border-slate-700 text-slate-300 hover:bg-slate-800`}>
+              Edit…
+            </button>
           )}
           <button type="button" onClick={onDue} className={`${btnSmall} border-slate-700 text-slate-300 hover:bg-slate-800`}>
             Due…
@@ -240,6 +265,7 @@ function GroupCard({
             now={now}
             nextUp={nextUp && i === 0}
             onDue={() => setDialog({ kind: 'due', uid: it.uid })}
+            onEdit={() => setDialog({ kind: 'edit', uid: it.uid })}
             onArchive={() => setDialog({ kind: 'archive', uids: [it.uid] })}
           />
         </div>
@@ -265,8 +291,10 @@ function NextUp({ g, now, setDialog }: { g: Group; now: number; setDialog: (d: D
         <span className={`rounded px-2 py-0.5 text-[11px] font-bold tracking-wide ${KIND_CLS[it.kind]}`}>
           {KIND_LABEL[it.kind]}
         </span>
+        <TagChip it={it} />
         <span className={`text-[13px] ${accent}`}>
-          {sourceLabel(it)} · {when(it.source?.sentAt ?? it.receivedAt, now)}
+          {it.source ? `${sourceLabel(it)} · ` : ''}
+          {when(it.source?.sentAt ?? it.receivedAt, now)}
         </span>
         <span className="grow" />
         <span className={`${CHIP_CLS[stage]} text-[13px]`}>{leftText(it.dueAt, now)}</span>
@@ -286,6 +314,15 @@ function NextUp({ g, now, setDialog }: { g: Group; now: number; setDialog: (d: D
           >
             Open in Slack <ExternalIcon size={13} />
           </a>
+        )}
+        {isTyped(it) && (
+          <button
+            type="button"
+            onClick={() => setDialog({ kind: 'edit', uid: it.uid })}
+            className="rounded-md border border-red-900 px-3.5 py-1.5 text-red-200 hover:bg-red-950"
+          >
+            Edit…
+          </button>
         )}
         <button
           type="button"
@@ -338,8 +375,9 @@ function FyiSection({ groups, now }: { groups: Group[]; now: number }) {
         <div className="rounded-[10px] border border-slate-800 bg-[#0b1222]">
           {rows.map(({ it, stage }) => (
             <div key={it.uid} className="flex flex-wrap items-center gap-3 border-b border-slate-800 px-4 py-2.5 last:border-b-0">
-              <span className="w-32 truncate font-mono text-xs text-slate-400" title={sourceLabel(it)}>
-                {sourceLabel(it)}
+              <span className="flex w-32 items-center gap-1.5 truncate font-mono text-xs text-slate-400" title={sourceLabel(it)}>
+                <TagChip it={it} />
+                {it.source && <span className="truncate">{sourceLabel(it)}</span>}
               </span>
               <span className="min-w-0 flex-[999_1_360px] text-slate-300">
                 {it.source?.messageUrl ? (
@@ -410,7 +448,7 @@ function ArchivedToday({ items, now }: { items: BriefingItemDoc[]; now: number }
 /** The master device's heartbeat older than this: asleep or offline (web/lib/masterFiles.ts DEVICE_OFFLINE_MS). */
 const MASTER_DEVICE_OFFLINE_MS = 5 * 60_000;
 
-function MasterCard({ master, lastRun, now }: { master: MasterStatus | null; lastRun?: BriefingRunDoc; now: number }) {
+function MasterCard({ master, lastRun, now, briefingOn }: { master: MasterStatus | null; lastRun?: BriefingRunDoc; now: number; briefingOn: boolean }) {
   const { refreshMaster, board } = useShared();
   // One master, on the device meta/settings.masterDeviceId names. On another
   // device its buttons go to that device's daemon (masterRequests); while that
@@ -502,20 +540,24 @@ function MasterCard({ master, lastRun, now }: { master: MasterStatus | null; las
             </dd>
           </>
         )}
-        <dt className="text-slate-400">Last run</dt>
-        <dd className="m-0">
-          {lastRun
-            ? `${when(lastRun.startedAt, now)} · ${lastRun.trigger}${lastRun.slot ? ` ${lastRun.slot}` : ''} · ${
-                lastRun.status === 'ok'
-                  ? `${lastRun.added} new, ${lastRun.updated} updated`
-                  : lastRun.status === 'running'
-                    ? 'running'
-                    : 'failed'
-              }`
-            : 'none yet'}
-        </dd>
-        <dt className="text-slate-400">Next run</dt>
-        <dd className="m-0">{next}</dd>
+        {briefingOn && (
+          <>
+            <dt className="text-slate-400">Last run</dt>
+            <dd className="m-0">
+              {lastRun
+                ? `${when(lastRun.startedAt, now)} · ${lastRun.trigger}${lastRun.slot ? ` ${lastRun.slot}` : ''} · ${
+                    lastRun.status === 'ok'
+                      ? `${lastRun.added} new, ${lastRun.updated} updated`
+                      : lastRun.status === 'running'
+                        ? 'running'
+                        : 'failed'
+                  }`
+                : 'none yet'}
+            </dd>
+            <dt className="text-slate-400">Next run</dt>
+            <dd className="m-0">{next}</dd>
+          </>
+        )}
         {master && master.pending.length > 0 && (
           <>
             <dt className="text-slate-400">Waiting</dt>
@@ -532,6 +574,7 @@ function MasterCard({ master, lastRun, now }: { master: MasterStatus | null; las
         )}
       </dl>
       <div className="flex flex-wrap gap-2">
+        {briefingOn && (
         <button
           type="button"
           disabled={!running || masterOffline}
@@ -547,6 +590,7 @@ function MasterCard({ master, lastRun, now }: { master: MasterStatus | null; las
         >
           Brief me now
         </button>
+        )}
         {running ? (
           <button
             type="button"
@@ -701,56 +745,22 @@ function SessionsCard({ rows }: { rows: RollRow[] }) {
   );
 }
 
-function TodayCard({ items, now }: { items: BriefingItemDoc[]; now: number }) {
-  const { briefing } = useShared();
-  const archived = items.filter((i) => i.status === 'archived' && isToday(i.archivedAt, now)).length;
-  const created = items.filter((i) => isToday(i.createdAt, now)).length;
-  const pushed = items.reduce(
-    (n, i) =>
-      n +
-      (i.dueHistory ?? []).filter(
-        (h) => h.by === 'you' && isToday(h.at, now) && h.from != null && Date.parse(h.to) > Date.parse(h.from),
-      ).length,
-    0,
-  );
-  const log = briefing.dailyLogs.find((d) => d.uid === localDate(now));
-  return (
-    <section className="flex flex-col gap-2 rounded-[10px] border border-slate-800 bg-slate-900 p-4">
-      <h2 className="m-0 text-sm font-bold">Today so far</h2>
-      <div className="grid grid-cols-3 gap-2 text-center">
-        <div className="flex flex-col">
-          <span className="text-xl font-bold">{archived}</span>
-          <span className="text-xs text-slate-400">archived</span>
-        </div>
-        <div className="flex flex-col">
-          <span className="text-xl font-bold">{created}</span>
-          <span className="text-xs text-slate-400">new</span>
-        </div>
-        <div className="flex flex-col">
-          <span className={`text-xl font-bold ${pushed > 0 ? 'text-red-300' : ''}`}>{pushed}</span>
-          <span className="text-xs text-slate-400">pushed</span>
-        </div>
-      </div>
-      <span className="text-[12.5px] text-slate-400">
-        {log?.logInAt ? `Logged in ${when(log.logInAt, now)}` : 'Not logged in yet (/keel-master:log-in)'}
-        {log?.logOffAt ? ` · logged off ${when(log.logOffAt, now)}` : ''}
-      </span>
-    </section>
-  );
-}
-
 // ── the page ──────────────────────────────────────────────────────────────────
-/** Briefing belongs to the master project: on another one, a notice instead (components/briefing/MasterProjectNotice.tsx). */
-export function BriefingPage() {
-  const { onMaster } = useSelectedProject();
-  return onMaster ? <BriefingBody /> : <MasterProjectNotice page="Briefing" />;
-}
-
-function BriefingBody() {
+/** Desk: the selected project's items; the master's controls only on the master project where Briefing applies. */
+export function DeskPage() {
   const { board, briefing, master, now } = useShared();
+  const { id: projectId, project, onMaster } = useSelectedProject();
   const [dialog, setDialog] = useState<DialogState>(null);
 
-  const groups = useMemo(() => buildGroups(briefing.items, now), [briefing.items, now]);
+  // Settings → Briefing (the shared block, else this Mac's file through the master status) AND the project's profile uses Slack.
+  const enabled = board.settings?.briefing ? board.settings.briefing.enabled === true : master?.briefing.enabled === true;
+  const slackOk = briefingApplies(enabled, project);
+  // The master's start/restart show on the master project; the Slack pass (Brief me, runs) only where Briefing applies.
+  const showMaster = onMaster;
+  const showBriefing = slackOk && onMaster;
+  const items = useMemo(() => itemsOfProject(briefing.items, projectId), [briefing.items, projectId]);
+
+  const groups = useMemo(() => buildGroups(items, now), [items, now]);
   const bySection = useMemo(() => {
     const m = new Map<BoardSection, Group[]>();
     for (const s of SECTION_ORDER) m.set(s, []);
@@ -766,21 +776,22 @@ function BriefingBody() {
 
   const archivedToday = useMemo(
     () =>
-      briefing.items
+      items
         .filter((i) => i.status === 'archived' && isToday(i.archivedAt, now))
         .sort((a, b) => (b.archivedAt ?? '').localeCompare(a.archivedAt ?? '')),
-    [briefing.items, now],
+    [items, now],
   );
 
   // The board's live set (lib/liveunits.ts): the worktree is live on its owner device.
   const isLive = useMemo(() => liveCardTest(board.devices, !!board.settings, board.self), [board.devices, board.settings, board.self]);
   const roll = useMemo(
-    () => rollCall(board.workUnits, board.sessions, isLive, now),
-    [board.workUnits, board.sessions, isLive, now],
+    () => rollCall(cardsOfProject(board.workUnits, projectId), sessionsOfProject(board.sessions, projectId), isLive, now),
+    [board.workUnits, board.sessions, projectId, isLive, now],
   );
 
-  const byUid = useMemo(() => new Map(briefing.items.map((i) => [i.uid, i])), [briefing.items]);
+  const byUid = useMemo(() => new Map(items.map((i) => [i.uid, i])), [items]);
   const dueItem = dialog?.kind === 'due' ? byUid.get(dialog.uid) : undefined;
+  const editItem = dialog?.kind === 'edit' ? byUid.get(dialog.uid) : undefined;
   const archiveItems =
     dialog?.kind === 'archive'
       ? dialog.uids.map((u) => byUid.get(u)).filter((i): i is BriefingItemDoc => !!i && i.status === 'open')
@@ -793,10 +804,11 @@ function BriefingBody() {
 
   const sched = master?.briefing;
   const nextRun = sched?.enabled ? nextSlot(sched.schedule, now) : null;
+  // The master's runs are about the Slack pass: said only where its controls show.
   const subtitle = [
     `${longDay(new Date(now))} · ${hhmm(new Date(now))}`,
-    runLine(briefing.runs[0], now),
-    nextRun ? `next run ${nextRun}` : sched ? 'scheduled runs off' : null,
+    showBriefing ? runLine(briefing.runs[0], now) : null,
+    showBriefing ? (nextRun ? `next run ${nextRun}` : sched ? 'scheduled runs off' : null) : null,
   ]
     .filter(Boolean)
     .join(' · ');
@@ -808,10 +820,18 @@ function BriefingBody() {
         <main className="flex min-w-0 flex-[999_1_720px] flex-col gap-5">
           <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
             <div className="flex flex-col gap-0.5">
-              <h1 className="m-0 text-[22px] font-bold text-slate-50">Briefing</h1>
+              <h1 className="m-0 text-[22px] font-bold text-slate-50">Desk</h1>
               <span className="text-[13px] text-slate-400">{subtitle}</span>
             </div>
             <div className="grow" />
+            <button
+              type="button"
+              onClick={() => setDialog({ kind: 'add' })}
+              disabled={!projectId}
+              className="rounded-md border border-indigo-600 bg-indigo-600 px-3 py-1.5 text-[13px] font-semibold text-white hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-300 disabled:opacity-50"
+            >
+              + Add
+            </button>
             <div className="flex flex-wrap gap-2 text-[13px]">
               {pills.map((p) => (
                 <span key={p.s} className={`rounded-full px-2.5 py-1 ${SECTION_META[p.s].pill}`}>
@@ -825,7 +845,9 @@ function BriefingBody() {
             <p className="text-sm text-slate-500">Loading…</p>
           ) : groups.length === 0 ? (
             <div className="rounded-[10px] border border-slate-800 bg-slate-900 p-5 text-sm text-slate-400">
-              Nothing on your list. The master adds what Slack asks of you at each run; “Brief me now” runs one.
+              {showBriefing
+                ? 'Nothing on your list. The master adds what Slack asks of you at each run; “Brief me now” runs one. “+ Add” puts something there yourself.'
+                : 'Nothing on your list. “+ Add” puts something there.'}
             </div>
           ) : null}
 
@@ -873,14 +895,19 @@ function BriefingBody() {
         </main>
 
         <aside className="flex min-w-0 flex-[1_1_320px] flex-col gap-4">
-          <MasterCard master={master} lastRun={briefing.runs[0]} now={now} />
+          {showMaster && <MasterCard master={master} lastRun={briefing.runs[0]} now={now} briefingOn={showBriefing} />}
           <SessionsCard rows={roll} />
-          <TodayCard items={briefing.items} now={now} />
         </aside>
       </div>
 
       {dueItem && dueItem.status === 'open' && (
         <DueDialog key={dueItem.uid} item={dueItem} now={now} onClose={() => setDialog(null)} />
+      )}
+      {dialog?.kind === 'add' && projectId && (
+        <AddDialog projectId={projectId} slackOk={slackOk} now={now} onClose={() => setDialog(null)} />
+      )}
+      {dialog?.kind === 'edit' && editItem && editItem.status === 'open' && (
+        <EditDialog key={editItem.uid} item={editItem} onClose={() => setDialog(null)} />
       )}
       {archiveItems.length > 0 && <ArchiveDialog items={archiveItems} now={now} onClose={() => setDialog(null)} />}
     </div>

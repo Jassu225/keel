@@ -19,7 +19,6 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AppHeader } from '@/components/AppHeader';
 import { DeviceChip, showDeviceChips } from '@/components/DeviceChip';
-import { localDate } from '@/components/briefing/format';
 import { RefreshIcon } from '@/components/icons';
 import { SeeLogs, useStreams } from '@/components/StreamPanel';
 import {
@@ -365,7 +364,6 @@ function BackupDialog({ run, onClose }: { run: BackupRun; onClose: () => void })
 
 function BriefingDialog({ row, status, onClose }: { row: BriefingRow; status: RowStatus; onClose: () => void }) {
   const run = row.run;
-  const day = localDate(run.startedAt);
   return (
     <Dialog
       label="Briefing run details"
@@ -410,15 +408,9 @@ function BriefingDialog({ row, status, onClose }: { row: BriefingRow; status: Ro
         </section>
       )}
       <p className="flex flex-wrap gap-4 text-xs">
-        {row.type === 'briefing' ? (
-          <Link href="/briefing" className="text-indigo-300 hover:text-indigo-200">
-            Open the Briefing →
-          </Link>
-        ) : (
-          <Link href={`/daily?date=${day}`} className="text-indigo-300 hover:text-indigo-200">
-            Open the daily log for {day} →
-          </Link>
-        )}
+        <Link href="/desk" className="text-indigo-300 hover:text-indigo-200">
+          Open Desk →
+        </Link>
       </p>
     </Dialog>
   );

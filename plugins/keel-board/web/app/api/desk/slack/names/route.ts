@@ -1,4 +1,4 @@
-// /api/notes/slack/names — resolve Slack IDs from mentions to names.
+// /api/desk/slack/names — resolve Slack IDs from mentions to names.
 //
 // POST { ids: string[] } → { names: { U123: "Alice", C123: "general", … } }
 //
@@ -6,53 +6,16 @@
 // <#C…>) via conversations.info. Cache-first: the id→name map is persisted in the
 // DB (the top-level `slack_names` collection in both PocketBase and Firestore, via serverdb). Only cache
 // misses hit Slack (needs `users:read` / `channels:read` etc.), and those are
-// written back. Note text in the DB is never rewritten — substitution is render-time.
+// written back. Text in the DB is never rewritten — substitution is render-time.
 // Names are stored bare (no @/# sigil); the client adds the sigil per mention type.
-import { join } from 'node:path';
 import { NextResponse } from 'next/server';
 import { getSlackNames, putSlackNames } from '@/lib/serverdb';
-import { loadDataEnv } from '@/lib/envfile';
-import { defaultDataDir } from '@/lib/tryMode';
+import { fetchName, slackToken } from '@/lib/slackApi';
 
 export const dynamic = 'force-dynamic';
 
-function dataDir(): string {
-  return (
-    process.env.KEEL_BOARD_DATA ||
-    process.env.CLAUDE_PLUGIN_DATA ||
-    defaultDataDir()
-  );
-}
-
-interface SlackUser {
-  name?: string;
-  real_name?: string;
-  profile?: { display_name?: string; real_name?: string };
-}
-
-async function fetchName(token: string, id: string): Promise<string | null> {
-  try {
-    if (id.startsWith('C')) {
-      const url = new URL('https://slack.com/api/conversations.info');
-      url.searchParams.set('channel', id);
-      const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
-      const d = (await res.json()) as { ok: boolean; channel?: { name?: string } };
-      return d.ok ? d.channel?.name || null : null;
-    }
-    const url = new URL('https://slack.com/api/users.info');
-    url.searchParams.set('user', id);
-    const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
-    const d = (await res.json()) as { ok: boolean; user?: SlackUser };
-    if (!d.ok || !d.user) return null;
-    const u = d.user;
-    return u.profile?.display_name || u.profile?.real_name || u.real_name || u.name || null;
-  } catch {
-    return null;
-  }
-}
-
 export async function POST(req: Request): Promise<NextResponse> {
-  loadDataEnv(join(dataDir(), '.env'));
+  const token = slackToken();
   let body: { ids?: unknown };
   try {
     body = await req.json();
@@ -75,7 +38,6 @@ export async function POST(req: Request): Promise<NextResponse> {
     /* DB unavailable → treat as empty cache */
   }
   const missing = ids.filter((id) => !(id in cache));
-  const token = (process.env.SLACK_TOKEN ?? '').trim();
 
   if (missing.length && token) {
     const resolved = await Promise.all(missing.map((id) => fetchName(token, id)));

@@ -285,6 +285,8 @@ export interface DeviceStore {
    * off, offline): the caller tells these apart.
    */
   setUnitPrefix(id: string, prefix: string): Promise<void>;
+  /** Merge `{sources}` into `projects/<id>` (the profile's source names, published by the daemon). Throws ProjectRowMissingError without a row. */
+  setProjectSources(id: string, sources: string[]): Promise<void>;
   /**
    * The next unit number of a project, in one transaction: n = max(row.nextUnit
    * ?? 1, atLeast), then past every n whose card `workUnits/<id>~<PREFIX>-<n>`
@@ -356,6 +358,8 @@ export interface ProjectDoc {
   unitPrefix?: string;
   /** The next unit number to hand out (`keel-board projects next-unit`; only ever raised, in a transaction). */
   nextUnit?: number;
+  /** The names in the project's profile `sources` (`linear`, `slack`, `grain`, `vercel`), published by a daemon that follows the project. Absent or empty: the project uses none. */
+  sources?: string[];
 }
 
 /** `setUnitPrefix`: another project already has this prefix. */
@@ -702,12 +706,15 @@ export interface DueChange {
 
 export interface BriefingItemDoc {
   uid: string; // itemUid(key) — doc id
-  key: string; // `slack:<channel>:<ts>` — one item per Slack message
+  key: string; // `slack:<channel>:<ts>` — one item per Slack message; `typed:<uuid>` for a typed item
   groupKey: string; // `slack:<channel>:<threadTs ?? ts>` — one card per thread
+  /** The project the item belongs to (a `projects` row id). New items always set it; an old doc may lack it and is then shown nowhere until `scripts/one-off/notes-to-desk.ts` tags it. */
+  projectId: string;
   kind: BriefingKind;
   title: string; // one line, what is asked or promised
   why: string; // one line: why it is on the list / why this due time
-  source: SlackRef;
+  /** Where it came from in Slack. Absent on a typed item (key `typed:<uuid>`, createdBy 'you', dueRule 'manual'). */
+  source?: SlackRef;
   receivedAt: string; // ISO (= source.sentAt)
   clockStart: string; // ISO: receivedAt, or the next Monday 09:00 when received on a weekend
   dueAt: string; // ISO

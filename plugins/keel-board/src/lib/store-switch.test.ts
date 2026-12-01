@@ -204,7 +204,7 @@ test('a run onto an empty database copies, creates the settings, then keel-setup
 });
 
 test('a run onto a database that has its settings leaves them and every row it has, adds the rest, removes nothing', async () => {
-  const settings = { masterDeviceId: 'mac-b', schemaVersion: SCHEMA_VERSION, briefing: { enabled: false } };
+  const settings = { masterDeviceId: 'mac-b', schemaVersion: 2, briefing: { enabled: false } };
   const r = rig({
     db: {
       'meta/settings': settings,
@@ -320,7 +320,7 @@ test('refusal: --project or --credentials missing is a usage error, exit 2', asy
 });
 
 test('a settings doc with an older data format is fine', async () => {
-  const r = rig({ db: { 'meta/settings': { masterDeviceId: 'x', schemaVersion: SCHEMA_VERSION } } });
+  const r = rig({ db: { 'meta/settings': { masterDeviceId: 'x', schemaVersion: 2 } } }); // older than this code (3), same as the rig's PocketBase
   assert.equal(await storeSwitch(ARGS, r.deps), 0);
 });
 

@@ -134,7 +134,7 @@ export function followedIds(
 
 // ── the master project ──────────────────────────────────────────────────────
 // One master session per board (it lives in one project's checkout, and its
-// Briefing and Daily log read that project's Slack). `meta/settings.masterProjectId`
+// Slack pass reads that project's Slack). `meta/settings.masterProjectId`
 // names the project; with none set, this Mac's KEEL_PROJECT_ROOT_PATH decides.
 
 /** A folder path for comparing: trailing slashes off (`/` stays). */
@@ -169,35 +169,8 @@ export function effectiveMasterProject(input: {
   return first?.uid ?? null;
 }
 
-/** Whether the selected project is the master's (or there is nothing to tell apart): Briefing, Daily log and the master's controls show only then. */
+/** Whether the selected project is the master's (or there is nothing to tell apart): the master's controls on Desk show only then. */
 export const onMasterProject = (selected: string | null, master: string | null): boolean => !selected || !master || selected === master;
-
-// ── notes ───────────────────────────────────────────────────────────────────
-
-/**
- * The project a note belongs to: its own `projectId`, else the master project's
- * (every note from before notes had one). Null only with no project at all.
- */
-export const noteProject = (n: Pick<ReminderDoc, 'projectId'>, masterId: string | null): string | null => n.projectId || masterId || null;
-
-/**
- * The `projectId` a client sends with a new note: absent, null or '' = none (the
- * note then counts as the master project's); a well-formed project id; anything
- * else is an error. Whether the id is a known project is the route's check.
- */
-export function parseNoteProject(raw: unknown): { projectId: string } | { error: string } {
-  if (raw === undefined || raw === null || raw === '') return { projectId: '' };
-  if (!isProjectId(raw)) return { error: 'projectId must be a project id' };
-  return { projectId: raw };
-}
-
-/** The notes shown for the selected project. With no project at all (a store with no `projects` row yet) every note shows. */
-export function notesOfProject<T extends Pick<ReminderDoc, 'projectId'>>(notes: readonly T[], selected: string | null, masterId: string | null): T[] {
-  return notes.filter((n) => {
-    const owner = noteProject(n, masterId);
-    return !owner || !selected || owner === selected;
-  });
-}
 
 // ── filters ─────────────────────────────────────────────────────────────────
 
@@ -212,7 +185,7 @@ export const cardsOfProject = (units: readonly WorkUnitDoc[], projectId: string 
 /** The board's sessions of this project. */
 export const sessionsOfProject = (sessions: readonly SessionDoc[], projectId: string | null): SessionDoc[] => inProject(sessions, projectId);
 
-/** Custom reminders and pauses of this project (notes have their own rule: notesOfProject). */
+/** Custom reminders and pauses of this project. */
 export const remindersOfProject = (reminders: readonly ReminderDoc[], projectId: string | null): ReminderDoc[] =>
   inProject(
     reminders.filter((r) => r.kind === 'custom' || r.kind === 'pause'),

@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import { mergeDeep, nextUnitLockPath, pbClient, pbMergeData, pbMergeLocked, pbWriteGate, PocketbaseTimeout, queuedWriteRefusal, settingsLockPath, withRequestTimeout, type PbRows } from '@/lib/serverdb';
 import { PB_MERGE_BUDGET_MS, PB_REQUEST_TIMEOUT_MS } from '@/lib/fileLock';
 import PocketBase from 'pocketbase';
-import { writeOrQueue } from '@/lib/outbox';
+import { SCHEMA_VERSION, writeOrQueue } from '@/lib/outbox';
 
 const dir = (): string => mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'keel-board-serverdb-'));
 
@@ -94,7 +94,7 @@ test('M6: under settings-unread writeOrQueue queues (reason held) without writin
   const files = readdirSync(join(d, 'outbox')).filter((f) => f.endsWith('.json'));
   assert.equal(files.length, 1);
   const e = JSON.parse(readFileSync(join(d, 'outbox', files[0]), 'utf8'));
-  assert.deepEqual([e.reason, e.path, e.schemaVersion], ['held', 'reminders/r1', 2]);
+  assert.deepEqual([e.reason, e.path, e.schemaVersion], ['held', 'reminders/r1', SCHEMA_VERSION]);
   for (const st of [{ readOnly: true, needsProjectMove: true, readOnlyWhy: 'needs-project-move' }, { readOnly: true, readOnlyWhy: 'schema-behind', schemaVersion: 2, storeSchemaVersion: 3 }]) {
     const d2 = dir();
     status(d2, st);

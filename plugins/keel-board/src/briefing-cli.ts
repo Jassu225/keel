@@ -4,13 +4,15 @@
 //
 //   context [--json]                         what the master needs for a pass (always JSON)
 //   find --group <groupKey> | --thread <threadUrl|messageUrl|ts> | --key <key>   (always JSON)
-//   add <file.json | ->                      upsert one item or an array
+//   add <file.json | ->                      upsert one item or an array (stamped with the current folder's project)
 //   evidence <uid> --text <t> [--url <u>]    append one "looks done" hint
 //   run start --trigger <t> [--slot HH:MM]
 //   run finish <runUid> --cursor <iso> --added <n> --updated <n> [--summary <s>] [--failed <error>]
 //   daily set <YYYY-MM-DD> --part log-in|log-off <file.json | ->
 //   daily get [<YYYY-MM-DD>]
 //
+// add, context and find work on the project of the current folder (keel's
+// project-context) and refuse outside a listed project; evidence takes any uid.
 // There is no archive, delete or un-archive: the person does that on the board.
 // Exit: 0 done (an archived item skipped counts as done); 1 the item or run
 // named doesn't exist, or the run already finished; 2 usage, bad input, or the
@@ -36,6 +38,7 @@ import {
 import { loadConfig } from './lib/config.js';
 import { ANY_PROJECT } from './lib/projects.js';
 import { createProvider } from './lib/db/index.js';
+import { currentProject } from './lib/project-sources.js';
 
 const USAGE = `usage: keel-board briefing <command>
   context [--json]
@@ -111,10 +114,12 @@ async function main(): Promise<void> {
   }
 
   const provider = createProvider(loadConfig());
-  // The Briefing is about the person, not a project (spec D4): no project key.
+  // The collections are flat (no project key in the store); an item carries its
+  // `projectId`, and add / context / find work on the current folder's project.
   const env: BriefingEnv = {
     store: provider.briefing(),
     projectId: ANY_PROJECT,
+    project: currentProject(process.cwd())?.id ?? null,
     settings: briefingSettings(),
     now: () => new Date(),
   };
@@ -148,7 +153,7 @@ async function main(): Promise<void> {
       if (json) out(Array.isArray(body) ? results : results[0]);
       else
         for (const r of results)
-          console.log('skipped' in r ? `skipped (archived)  ${r.uid}` : `${r.action.padEnd(9)} ${r.uid}  due ${r.dueAt}${r.dueKept ? '  (due kept: set by you)' : ''}`);
+          console.log('skipped' in r ? `skipped (${r.skipped === 'archived' ? 'archived' : r.reason})  ${r.uid}` : `${r.action.padEnd(9)} ${r.uid}  due ${r.dueAt}${r.dueKept ? '  (due kept: set by you)' : ''}`);
       return;
     }
 

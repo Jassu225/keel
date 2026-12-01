@@ -26,7 +26,10 @@ import { groupKeyOf, inThread, itemUid, keyOf } from './keys.js';
 
 export interface BriefingEnv {
   store: BriefingStore;
+  /** The store's project argument (ANY_PROJECT: the collections are flat). */
   projectId: string;
+  /** The project of the folder the CLI runs in (keel's project-context); null outside a listed project. Items are stamped with it and context / find read only its items. */
+  project: string | null;
   settings: BriefingSettings;
   now: () => Date;
 }
@@ -35,6 +38,13 @@ export interface BriefingEnv {
 export class InputError extends Error {}
 /** The thing named doesn't exist (or can't be changed): exit 1. */
 export class NotFoundError extends Error {}
+
+/** The current project, or a refusal: add, context and find work on one project's items. */
+function projectOf(env: BriefingEnv): string {
+  if (!env.project)
+    throw new InputError('not in a project on this Mac\'s list (keel-project list): run this from a project checkout or worktree');
+  return env.project;
+}
 
 const KINDS: BriefingKind[] = ['ask', 'promise', 'fyi'];
 const RULES: DueRule[] = ['message', 'promise', 'dm', 'mention', 'fyi', 'manual'];
@@ -146,10 +156,12 @@ const byDue = (a: BriefingItemDoc, b: BriefingItemDoc) => a.dueAt.localeCompare(
 
 export async function context(env: BriefingEnv, board: BoardSummary): Promise<BriefingContext> {
   const now = env.now();
-  const [items, runs] = await Promise.all([
+  const project = projectOf(env);
+  const [all, runs] = await Promise.all([
     env.store.getBriefingItems(env.projectId),
     env.store.getBriefingRuns(env.projectId),
   ]);
+  const items = all.filter((i) => i.projectId === project);
   const since = now.getTime() - ARCHIVED_RECENT_DAYS * 86_400_000;
   return {
     now: now.toISOString(),
@@ -157,7 +169,8 @@ export async function context(env: BriefingEnv, board: BoardSummary): Promise<Br
     lastRun: runs[0] ?? null,
     settings: { names: env.settings.names, halfTime: env.settings.halfTime, schedule: env.settings.schedule },
     open: items.filter((i) => i.status === 'open').sort(byDue),
-    knownKeys: items.map((i) => i.key).sort(),
+    // Every item of the store, any project (untagged too): a message that is already an item is never added again.
+    knownKeys: all.map((i) => i.key).sort(),
     archivedRecent: items
       .filter((i) => i.status === 'archived' && i.archivedAt && Date.parse(i.archivedAt) >= since)
       .sort((a, b) => (b.archivedAt ?? '').localeCompare(a.archivedAt ?? '')),
@@ -176,6 +189,7 @@ export type FindBy = { group: string } | { thread: string } | { key: string };
 
 /** Matching items, open and archived, oldest first. */
 export async function find(env: BriefingEnv, by: FindBy): Promise<BriefingItemDoc[]> {
+  const project = projectOf(env);
   let items: BriefingItemDoc[];
   if ('group' in by) items = await env.store.getBriefingItems(env.projectId, { groupKey: by.group });
   else {
@@ -183,8 +197,9 @@ export async function find(env: BriefingEnv, by: FindBy): Promise<BriefingItemDo
     items =
       'key' in by
         ? all.filter((i) => i.key === by.key)
-        : all.filter((i) => inThread(i.source, i.groupKey, by.thread));
+        : all.filter((i) => i.source && inThread(i.source, i.groupKey, by.thread));
   }
+  items = items.filter((i) => i.projectId === project);
   return items.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 
@@ -219,7 +234,8 @@ export interface BriefingItemInput {
 
 export type AddResult =
   | { uid: string; key: string; action: 'created' | 'updated' | 'unchanged'; dueAt: string; dueChanged?: true; dueKept?: true }
-  | { uid: string; key: string; skipped: 'archived' };
+  | { uid: string; key: string; skipped: 'archived' }
+  | { uid: string; key: string; skipped: 'other-project'; reason: string };
 
 function parseSource(v: unknown, at: string): SlackRef {
   if (!isObj(v)) throw new InputError(`${at}.source: expected an object`);
@@ -339,6 +355,7 @@ export async function add(env: BriefingEnv, inputs: BriefingItemInput[]): Promis
 }
 
 async function addOne(env: BriefingEnv, input: BriefingItemInput): Promise<AddResult> {
+  const projectId = projectOf(env);
   const now = env.now().toISOString();
   const key = keyOf(input.source);
   const uid = itemUid(key);
@@ -364,6 +381,7 @@ async function addOne(env: BriefingEnv, input: BriefingItemInput): Promise<AddRe
       uid,
       key,
       groupKey,
+      projectId,
       kind: input.kind,
       title: input.title,
       why: input.why,
@@ -394,9 +412,13 @@ async function addOne(env: BriefingEnv, input: BriefingItemInput): Promise<AddRe
     return { uid, key, action: 'created', dueAt };
   }
 
+  if (existing.projectId && existing.projectId !== projectId) {
+    return { uid, key, skipped: 'other-project', reason: `already an item of project ${existing.projectId}` };
+  }
   if (existing.status === 'archived') return { uid, key, skipped: 'archived' };
 
   const doc: BriefingItemDoc = { ...existing };
+  if (!doc.projectId) doc.projectId = projectId; // an item from before projects: the first pass in a project claims it
   if (input.title !== doc.title) doc.title = input.title;
   if (input.why !== doc.why) doc.why = input.why;
   if (input.quick !== undefined) doc.quick = input.quick;

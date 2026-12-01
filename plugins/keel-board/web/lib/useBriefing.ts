@@ -1,18 +1,17 @@
 'use client';
 // useBriefing — live subscription to the Briefing collections (docs/briefing.md,
-// "Data"): briefing_items, briefing_runs, daily_logs. Same two backends as
-// useBoard: PocketBase (REST load + SSE re-load) or Firestore (the board
-// server's live stream, app/api/store/live).
+// "Data"): briefing_items and briefing_runs for the Desk page (the daily logs
+// are no longer read). Same two backends as useBoard: PocketBase (REST load +
+// SSE re-load) or Firestore (the board server's live stream, app/api/store/live).
 //
 // What it loads: every OPEN item, plus items archived within the last
 // WINDOW_DAYS (by `archivedAt`, so an item archived today that fell due long
-// ago still shows; enough for "archived today" and the daily log's recent days
-// without pulling the whole history on every change); the newest runs; the
-// daily logs of the same window.
+// ago still shows; enough for "archived today"
+// without pulling the whole history on every change); the newest runs.
 import { useEffect, useRef, useState } from 'react';
 import { openLive } from './liveStore';
 import { getPb } from './pocketbase';
-import type { BoardConfig, BriefingItemDoc, BriefingRunDoc, DailyLogDoc } from './types';
+import type { BoardConfig, BriefingItemDoc, BriefingRunDoc } from './types';
 
 export const WINDOW_DAYS = 60;
 /** Newest runs kept: the Briefing page shows the last one, the Activity Log lists them. */
@@ -21,24 +20,21 @@ const RUNS = 100;
 export interface BriefingData {
   items: BriefingItemDoc[];
   runs: BriefingRunDoc[];
-  dailyLogs: DailyLogDoc[];
   /** True once the first load came back (so pages can tell "empty" from "loading"). */
   loaded: boolean;
   refresh: () => Promise<void>;
 }
 
 const sinceIso = (): string => new Date(Date.now() - WINDOW_DAYS * 86_400_000).toISOString();
-const sinceDate = (): string => sinceIso().slice(0, 10);
 
 export function useBriefing(cfg: BoardConfig): BriefingData {
   const [items, setItems] = useState<BriefingItemDoc[]>([]);
   const [runs, setRuns] = useState<BriefingRunDoc[]>([]);
-  const [dailyLogs, setDailyLogs] = useState<DailyLogDoc[]>([]);
   const [loaded, setLoaded] = useState(false);
   const reloadRef = useRef<() => Promise<void>>(async () => {});
 
   useEffect(() => {
-    const s: Setters = { setItems, setRuns, setDailyLogs, setLoaded };
+    const s: Setters = { setItems, setRuns, setLoaded };
     const register = (fn: () => Promise<void>): void => {
       reloadRef.current = fn;
     };
@@ -47,13 +43,12 @@ export function useBriefing(cfg: BoardConfig): BriefingData {
       : subscribeFirestore(cfg, s, register);
   }, [cfg]);
 
-  return { items, runs, dailyLogs, loaded, refresh: () => reloadRef.current() };
+  return { items, runs, loaded, refresh: () => reloadRef.current() };
 }
 
 interface Setters {
   setItems: (v: BriefingItemDoc[]) => void;
   setRuns: (v: BriefingRunDoc[]) => void;
-  setDailyLogs: (v: DailyLogDoc[]) => void;
   setLoaded: (v: boolean) => void;
 }
 
@@ -66,14 +61,14 @@ function subscribePocketbase(
   register: (fn: () => Promise<void>) => void,
 ): () => void {
   const pb = getPb(cfg);
-  // Briefing is about the person, not a project: no projectKey filter.
+  // Every project's items arrive (the page filters by `projectId`): no projectKey filter.
   let cancelled = false;
   // A master run writes many records in a burst; coalesce into one trailing re-load.
   let inFlight: Promise<void> | null = null;
   let again = false;
 
   const load = async (): Promise<void> => {
-    const [items, runs, logs] = await Promise.all([
+    const [items, runs] = await Promise.all([
       pb
         .collection('briefing_items')
         .getFullList({
@@ -88,16 +83,10 @@ function subscribePocketbase(
         .getList(1, RUNS, { sort: '-startedAt' })
         .then((res) => res.items.map((r) => r.data as BriefingRunDoc).filter(Boolean))
         .catch(() => [] as BriefingRunDoc[]),
-      pb
-        .collection('daily_logs')
-        .getFullList({ filter: pb.filter('date>={:d}', { d: sinceDate() }) })
-        .then((rs) => rs.map((r) => r.data as DailyLogDoc).filter(Boolean))
-        .catch(() => [] as DailyLogDoc[]),
     ]);
     if (cancelled) return;
     s.setItems(items);
     s.setRuns(runs.sort(byStartedDesc));
-    s.setDailyLogs(logs);
     s.setLoaded(true);
   };
 
@@ -120,7 +109,7 @@ function subscribePocketbase(
   register(reload);
   void reload();
 
-  const cols = ['briefing_items', 'briefing_runs', 'daily_logs'];
+  const cols = ['briefing_items', 'briefing_runs'];
   for (const col of cols) {
     pb.collection(col)
       .subscribe('*', () => void reload())
@@ -158,7 +147,6 @@ function subscribeFirestore(
         recent = docs as BriefingItemDoc[];
         emitItems();
       } else if (key === 'runs') s.setRuns((docs as BriefingRunDoc[]).sort(byStartedDesc));
-      else if (key === 'dailyLogs') s.setDailyLogs(docs as DailyLogDoc[]);
     },
   });
   register(live.reload);

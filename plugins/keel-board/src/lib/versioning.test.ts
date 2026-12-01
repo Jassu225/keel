@@ -136,8 +136,8 @@ test('raisePatch: never raises the data format from before the project move (1 â
   assert.deepEqual(raisePatch({ version: '1.5.0', schemaVersion: 2 }, release('1.5.0', 3), 'dev-a', AT), { schemaVersion: 3, versionBy: 'dev-a', versionAt: AT });
 });
 
-test('SCHEMA_VERSION is 2', () => {
-  assert.equal(SCHEMA_VERSION, 2);
+test('SCHEMA_VERSION is 3', () => {
+  assert.equal(SCHEMA_VERSION, 3);
 });
 
 test('raisePatch: a dev build never raises; nor does anything before meta/settings exists', () => {
@@ -968,7 +968,7 @@ test('settings-unread: the write gate and the 409 say "starting"; decideVersion 
 
 test('M6: under settings-unread an outbox QUEUES (reason held) and flushes after the read; behind or waiting for the move it still DROPS', async () => {
   const dir = tmp();
-  const base = { deviceId: 'dev-a', deviceName: 'Mac A', version: '1.6.0', schemaVersion: 2, dev: false, devReason: null, mode: 'marketplace' as const, update: null, release: null };
+  const base = { deviceId: 'dev-a', deviceName: 'Mac A', version: '1.6.0', schemaVersion: 3, dev: false, devReason: null, mode: 'marketplace' as const, update: null, release: null };
   writeVersionStatus(dir, startupStatus(null, base, AT));
   assert.equal(storeWriteWaits(dir), true);
   const applied: StoreOp[][] = [];
@@ -988,11 +988,11 @@ test('M6: under settings-unread an outbox QUEUES (reason held) and flushes after
   await ob.write([{ op: 'set', path: 'reminders/r1', data: { a: 1 } }]);
   assert.equal(applied.length, 0, 'not written before the read');
   assert.equal(ob.dropped, 0, 'not dropped');
-  assert.deepEqual(ob.entries().map((e) => [e.entry.reason, e.entry.schemaVersion]), [['held', 2]]);
+  assert.deepEqual(ob.entries().map((e) => [e.entry.reason, e.entry.schemaVersion]), [['held', 3]]);
   assert.equal((await ob.flush()).applied, 0, 'the flush waits for the read');
   // The read: same data format, writable.
-  writeVersionStatus(dir, { ...startupStatus(null, base, AT), readOnly: false, readOnlyWhy: null, storeSchemaVersion: 2 });
-  storeSchema = 2;
+  writeVersionStatus(dir, { ...startupStatus(null, base, AT), readOnly: false, readOnlyWhy: null, storeSchemaVersion: 3 });
+  storeSchema = 3;
   assert.equal(storeWriteWaits(dir), false);
   assert.equal((await ob.flush()).applied, 1);
   assert.equal(ob.pending(), 0);
@@ -1001,14 +1001,14 @@ test('M6: under settings-unread an outbox QUEUES (reason held) and flushes after
   await ob.write([{ op: 'set', path: 'reminders/r2', data: { a: 2 } }]); // written (writable)
   writeVersionStatus(dir, startupStatus(null, base, AT));
   await ob.write([{ op: 'set', path: 'reminders/r3', data: { a: 3 } }]);
-  writeVersionStatus(dir, { ...startupStatus(null, base, AT), readOnly: false, readOnlyWhy: null, storeSchemaVersion: 3 });
-  storeSchema = 3;
+  writeVersionStatus(dir, { ...startupStatus(null, base, AT), readOnly: false, readOnlyWhy: null, storeSchemaVersion: 4 });
+  storeSchema = 4;
   const r = await ob.flush();
   assert.deepEqual([r.applied, r.failed], [0, 1]);
 
   // Behind on the data format, or waiting for the move: dropped as before.
   for (const st of [
-    { readOnly: true, readOnlyWhy: 'schema-behind' as const, schemaBehind: true, storeSchemaVersion: 3 },
+    { readOnly: true, readOnlyWhy: 'schema-behind' as const, schemaBehind: true, storeSchemaVersion: 4 },
     { readOnly: true, readOnlyWhy: 'needs-project-move' as const, needsProjectMove: true, storeSchemaVersion: 1 },
   ]) {
     writeVersionStatus(dir, { ...startupStatus(null, base, AT), ...st });

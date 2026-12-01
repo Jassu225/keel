@@ -41,7 +41,7 @@ export interface SelectedProject {
   /** The project the master belongs to (lib/projects.ts effectiveMasterProject), or null while there is none. */
   masterId: string | null;
   masterName: string | null;
-  /** The selected project is the master's: Briefing, Daily log and the master's controls show only then. */
+  /** The selected project is the master's: the master's controls on Desk show only then. */
   onMaster: boolean;
   select: (id: string) => void;
 }

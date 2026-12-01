@@ -373,7 +373,7 @@ export async function getBriefingItems(uids: string[]): Promise<BriefingItemDoc[
   );
 }
 
-/** Write one briefing item back (it must exist: the board never creates items). */
+/** Write one briefing item back (it must exist; createBriefingItem makes new ones). */
 export async function putBriefingItem(doc: BriefingItemDoc): Promise<void> {
   const cfg = serverConfig();
   if (cfg.dbProvider === 'pocketbase') {
@@ -395,6 +395,102 @@ export async function putBriefingItem(doc: BriefingItemDoc): Promise<void> {
     return;
   }
   await fsWrite(cfg, [{ op: 'set', path: `${projectPath(cfg, FS_BRIEFING_ITEMS)}/${doc.uid}`, data: plainData(doc) }]);
+}
+
+export class BriefingItemExistsError extends Error {
+  constructor(uid: string) {
+    super(`briefing item ${uid} already exists`);
+    this.name = 'BriefingItemExistsError';
+  }
+}
+
+/** One briefing item by uid (null when none). */
+export async function getBriefingItem(uid: string): Promise<BriefingItemDoc | null> {
+  const cfg = serverConfig();
+  if (cfg.dbProvider === 'pocketbase') {
+    const pb = pbClient(cfg);
+    const recs = await pb.collection(BRIEFING_ITEMS).getFullList({ filter: pb.filter('uid={:u}', { u: uid }) });
+    return (recs[0]?.data as BriefingItemDoc | undefined) ?? null;
+  }
+  const fs = await adminFirestore(cfg);
+  return fsRead(
+    async () => {
+      const snap = await fs.doc(`${projectPath(cfg, FS_BRIEFING_ITEMS)}/${uid}`).get();
+      return snap.exists ? (snap.data() as BriefingItemDoc) : null;
+    },
+    () => {
+      const snaps = readScopeCache(cfg.dataDir, 'briefing')?.snaps ?? {};
+      const cached = [...(snaps.recentItems ?? []), ...(snaps.openItems ?? [])] as BriefingItemDoc[];
+      return overlay(cached, outboxEntries(cfg.dataDir), projectPath(cfg, FS_BRIEFING_ITEMS), (d) => d.uid).find((d) => d.uid === uid) ?? null;
+    },
+  );
+}
+
+/**
+ * Create one briefing item (a typed one, or a Slack link the person pasted: the
+ * only items the board makes; the master's come through the CLI). Same store
+ * shape as the daemon's write (src/lib/db/providers/pocketbase.ts
+ * upsertBriefingItem for ANY_PROJECT: `projectKey` '' and the mirrored
+ * key/groupKey/status/dueAt/archivedAt fields; Firestore briefingItems/<uid>).
+ * The project is `projectId` in the doc's data. The caller checked the uid is free.
+ */
+export async function createBriefingItem(doc: BriefingItemDoc): Promise<void> {
+  const cfg = serverConfig();
+  if (cfg.dbProvider === 'pocketbase') {
+    pbWriteGate(cfg);
+    const pb = pbClient(cfg);
+    // Create-only: a row with this uid fails it (a race can't overwrite).
+    if ((await pb.collection(BRIEFING_ITEMS).getFullList({ filter: pb.filter('uid={:u}', { u: doc.uid }) })).length > 0) {
+      throw new BriefingItemExistsError(doc.uid);
+    }
+    await pb.collection(BRIEFING_ITEMS).create({
+      uid: doc.uid,
+      projectKey: '',
+      key: doc.key,
+      groupKey: doc.groupKey,
+      status: doc.status,
+      dueAt: doc.dueAt,
+      archivedAt: doc.archivedAt ?? '',
+      data: doc,
+    });
+    return;
+  }
+  const path = `${projectPath(cfg, FS_BRIEFING_ITEMS)}/${doc.uid}`;
+  // Online and not held: a create-only write (ALREADY_EXISTS fails it). Offline, held or
+  // behind a queue: the outbox's set (the caller read the uid free just before).
+  if (!settingsUnread(cfg.dataDir) && !readOnlyReason(cfg.dataDir) && outboxEntries(cfg.dataDir).length === 0) {
+    try {
+      await withTimeout((await adminFirestore(cfg)).doc(path).create(plainData(doc)));
+      return;
+    } catch (e) {
+      if ((e as { code?: number | string })?.code === 6 || (e as { code?: string })?.code === 'already-exists') {
+        throw new BriefingItemExistsError(doc.uid);
+      }
+      if (!isNetworkError(e)) throw e;
+    }
+  }
+  await fsWrite(cfg, [{ op: 'set', path, data: plainData(doc) }]);
+}
+
+/** Every briefing item (open or archived) of this thread: `groupKey` (the project is the caller's filter). */
+export async function getBriefingItemsByGroup(groupKey: string): Promise<BriefingItemDoc[]> {
+  const cfg = serverConfig();
+  if (cfg.dbProvider === 'pocketbase') {
+    const pb = pbClient(cfg);
+    const recs = await pb.collection(BRIEFING_ITEMS).getFullList({ filter: pb.filter('groupKey={:g}', { g: groupKey }) });
+    return recs.map((r) => r.data as BriefingItemDoc).filter(Boolean);
+  }
+  const col = await fsProjectCol(cfg, FS_BRIEFING_ITEMS);
+  return fsRead(
+    async () => (await col.where('groupKey', '==', groupKey).get()).docs.map((d) => d.data() as BriefingItemDoc),
+    () => {
+      const snaps = readScopeCache(cfg.dataDir, 'briefing')?.snaps ?? {};
+      const cached = [...(snaps.recentItems ?? []), ...(snaps.openItems ?? [])] as BriefingItemDoc[];
+      return overlay(cached, outboxEntries(cfg.dataDir), projectPath(cfg, FS_BRIEFING_ITEMS), (d) => d.uid).filter(
+        (d) => d.groupKey === groupKey,
+      );
+    },
+  );
 }
 
 // ── master_events: the board's own requests to the master (Activity Log) ────

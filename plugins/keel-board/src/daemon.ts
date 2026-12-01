@@ -46,6 +46,7 @@ import type {
   WorkUnitDoc,
 } from './lib/db/types.js';
 import { syncUnitPrefixRows } from './lib/unit-prefix-sync.js';
+import { defaultProjectContextRunnerAsync, parseProjectContext, sourcesToPublish } from './lib/project-sources.js';
 import { backupSettings, briefingSettings, reminderSettings } from './lib/boardsettings.js';
 import { composeNotices, owedNotices, recordNotices } from './lib/briefing/notices.js';
 import {
@@ -1346,11 +1347,13 @@ const JOB_TITLES: Record<string, string> = {
   devices: 'Device heartbeat',
   memory: 'Shared memory sync',
   projects: 'Followed projects (registry check)',
+  projectSources: 'Project sources (profile)',
   'projects-list': 'Followed projects (keel-project list)',
   'project-reid': 'Project id realign (keel-project reid)',
 };
 const REMINDER_TICK_MS = 30_000; // 2 ticks
 const LINEAR_SYNC_MS = 180_000; // 12 ticks
+const PROJECT_SOURCES_MS = 300_000; // 20 ticks
 // Activity newer than the stop by more than this = a genuine resume (not the
 // turn-ending transcript line, which trails the Stop event by a few seconds).
 const RESUME_MARGIN_MS = 30_000;
@@ -2210,11 +2213,12 @@ async function reminderTick(): Promise<void> {
     }
   }
 
-  // Custom per-card reminders + standalone Notes-page reminders: fire at due,
+  // Custom per-card reminders: fire at due,
   // then re-nag ONCE A DAY until cleared (also on wake / startup so a lapse that
   // straddled sleep still nags). Never more than once per 24h on a plain tick.
   // Gated by the same master `reminders.enabled` switch as stop-nudges — turning
-  // reminders OFF silences every notification (stop-nudge + custom + note).
+  // reminders OFF silences every notification (stop-nudge + custom). Note reminders
+  // (the retired Notes page) no longer fire: Desk items notify as Briefing items do.
   // Every device notifies: what THIS device already sent lives in its own
   // <dataDir>/reminders-fired.json (lib/reminders-fired.ts), never in the
   // shared reminder doc, which the daemon does not write.
@@ -2225,17 +2229,12 @@ async function reminderTick(): Promise<void> {
   const due: Array<{ r: ReminderDoc; subtitle: string }> = [];
   if (settings.enabled) {
     for (const r of reminders) {
-      if ((r.kind !== 'custom' && r.kind !== 'note') || r.cleared || r.done || !r.dueAt) continue;
-      // Paused card → silence its custom reminder too (notes have no unit/pause).
-      if (r.kind === 'custom' && reminderPaused(r)) continue;
+      if (r.kind !== 'custom' || r.cleared || r.done || !r.dueAt) continue;
+      // Paused card → silence its custom reminder too.
+      if (reminderPaused(r)) continue;
       // First fire, or a day has passed since the last, or we woke / just started.
       if (!shouldFire(r, fired, now, { wake, startup })) continue;
-      const subtitle =
-        r.kind === 'note'
-          ? `${r.workType === 'personal' ? 'Personal' : 'Professional'} ${
-              r.section === 'slack' ? 'Slack note' : 'note'
-            }`
-          : withProject(r.projectId, unitTitle(r.unitId, r.projectId) ?? r.unitId ?? 'reminder');
+      const subtitle = withProject(r.projectId, unitTitle(r.unitId, r.projectId) ?? r.unitId ?? 'reminder');
       due.push({ r, subtitle });
       fired = recordFired(fired, r, now);
       firedChanged = true;
@@ -2542,6 +2541,37 @@ async function ensureProjectRows(): Promise<void> {
   void syncUnitPrefixes().catch((e) => log('projects: unit prefixes not checked', (e as Error)?.message));
   // The registry now holds the store's id: load the contexts again (the next tick would too).
   if (realigned) void reloadContexts(true).catch((e) => log('projects: reload after the realign failed', (e as Error)?.message));
+}
+
+let publishingSources = false;
+/**
+ * Each followed project's profile `sources` (keel's scripts/project-context run
+ * in its checkout) onto `projects/<id>.sources`, only where the row differs.
+ * Same gate as the other project-row writes; the rows come from the `projects`
+ * listener (Firestore) or one read (PocketBase), never a timed Firestore read.
+ */
+async function publishProjectSources(): Promise<void> {
+  if (publishingSources || !projectRowsApply() || !settingsRead || versionStatus.readOnly || contexts.length === 0) return;
+  publishingSources = true;
+  try {
+    const rows = live ? live.projects.get() : await devicesStore.getProjects();
+    if (!rows) return;
+    const run = defaultProjectContextRunnerAsync();
+    const found = new Map<string, string[]>();
+    for (const c of contexts) {
+      if (!mayWriteProject(c.id)) continue;
+      const root = c.roots.find((r) => existsSync(r.root))?.root;
+      if (!root) continue;
+      const out = parseProjectContext(await run(root));
+      if (out?.listed) found.set(c.id, out.sources);
+    }
+    for (const m of sourcesToPublish(rows, found)) {
+      await devicesStore.setProjectSources(m.id, m.sources);
+      log(`projects: ${m.id}: sources ${m.sources.join(', ') || '(none)'} put on the row`);
+    }
+  } finally {
+    publishingSources = false;
+  }
 }
 
 let syncingPrefixes = false;
@@ -3038,6 +3068,11 @@ function startWatchers(): void {
       // when they changed, the contexts are loaded again (keel-project list).
       // A file stat per tick, no store read.
       projects: { every: TICK_MS, run: () => reloadContexts() },
+
+      // Each followed project's profile `sources` onto its store row (every
+      // five minutes; the first run is the clock's first tick). A write only on
+      // a change, compared with the rows the `projects` listener holds.
+      projectSources: { every: PROJECT_SOURCES_MS, run: publishProjectSources },
     },
     (name, e) => {
       log(`${name} failed`, (e as Error)?.message);

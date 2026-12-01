@@ -196,6 +196,8 @@ export interface ProjectDoc {
   /** Prefix of the project's unit ids (AGW → AGW-1, AGW-2, …); set by `keel-project prefix`. */
   unitPrefix?: string;
   nextUnit?: number;
+  /** The profile's source names (`slack`, `linear`, …); the daemon writes them. A project "uses Slack" when this has 'slack'. */
+  sources?: string[];
 }
 
 /** RETIRED (meta/project): legacy daemons still write it until the device backfill. */
@@ -369,7 +371,10 @@ export interface BriefingItemDoc {
   kind: BriefingKind;
   title: string;
   why: string;
-  source: SlackRef;
+  /** Where it came from in Slack; absent on a typed item (key `typed:<uuid>`, createdBy 'you', dueRule 'manual'). */
+  source?: SlackRef;
+  /** The project the item belongs to. An item without one (from before Desk) shows nowhere. */
+  projectId: string;
   receivedAt: string;
   clockStart: string;
   dueAt: string;

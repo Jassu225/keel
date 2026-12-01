@@ -1,6 +1,6 @@
 'use client';
 // Settings — the projects this Mac follows (name, colour, stop showing one), the
-// worktree-removal command, the archive, reminders, notes, briefing and devices.
+// worktree-removal command, the archive, reminders, briefing and devices.
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { AppHeader } from '@/components/AppHeader';
@@ -457,15 +457,6 @@ export default function Settings() {
   const [remInstalling, setRemInstalling] = useState(false);
   const [remInstallMsg, setRemInstallMsg] = useState<string | null>(null);
 
-  // Notes page.
-  const [notesEnabled, setNotesEnabled] = useState(false);
-  const [notesSlack, setNotesSlack] = useState(false);
-  const [notesLinear, setNotesLinear] = useState(false);
-  const [slackTokenPresent, setSlackTokenPresent] = useState(false);
-  const [linearKeyPresent, setLinearKeyPresent] = useState(false);
-  const [notesSaving, setNotesSaving] = useState(false);
-  const [notesSaved, setNotesSaved] = useState(false);
-
   // Briefing (the master session's scheduled Slack passes). Defaults mirror
   // src/lib/boardsettings.ts briefingSettings().
   const [brEnabled, setBrEnabled] = useState(false);
@@ -477,7 +468,7 @@ export default function Settings() {
   const [brSaved, setBrSaved] = useState(false);
   const [brError, setBrError] = useState<string | null>(null);
 
-  // A shared block's save (briefing, notes, reminders, gcsArchive) that reached
+  // A shared block's save (briefing, reminders, gcsArchive) that reached
   // this device's file but not the store: /api/settings answers with `warning`
   // (the daemon pushes it to meta/settings shortly). Shown under that Save button.
   const [saveWarn, setSaveWarn] = useState<Record<string, string>>({});
@@ -590,10 +581,7 @@ export default function Settings() {
             capCount?: number;
             debounceSec?: number;
           };
-          notes?: { enabled?: boolean; slack?: boolean; linear?: boolean };
           briefing?: Partial<BriefingSettingsForm>;
-          slackTokenPresent?: boolean;
-          linearKeyPresent?: boolean;
         }) => {
           setRemoveCommand(s.removeCommand ?? '');
           setGcsEnabled(s.gcsArchive?.enabled === true);
@@ -607,11 +595,6 @@ export default function Settings() {
           if (typeof s.reminders?.capCount === 'number') setRemCap(s.reminders.capCount);
           if (typeof s.reminders?.debounceSec === 'number') setRemDebounce(s.reminders.debounceSec);
           if (remOn) void checkReminderPreflight();
-          setNotesEnabled(s.notes?.enabled === true);
-          setNotesSlack(s.notes?.slack === true);
-          setNotesLinear(s.notes?.linear === true);
-          setSlackTokenPresent(s.slackTokenPresent === true);
-          setLinearKeyPresent(s.linearKeyPresent === true);
           if (s.briefing) applyBriefing(s.briefing);
         },
       )
@@ -652,27 +635,6 @@ export default function Settings() {
     } catch {
       // best-effort — nothing to surface; the editor either opened or didn't
     }
-  };
-
-  const saveNotes = async (e: React.FormEvent): Promise<void> => {
-    e.preventDefault();
-    setNotesSaving(true);
-    setNotesSaved(false);
-    try {
-      const r = await fetch('/api/settings', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          notes: { enabled: notesEnabled, slack: notesSlack, linear: notesLinear },
-        }),
-      });
-      await noteWarning('notes', r);
-      setNotesSaved(true);
-      setTimeout(() => setNotesSaved(false), 2000);
-    } catch {
-      // best-effort
-    }
-    setNotesSaving(false);
   };
 
   const toggleGcs = (next: boolean): void => {
@@ -975,83 +937,6 @@ export default function Settings() {
           </form>
         </section>
 
-        <section className="mt-6 rounded-lg border border-slate-800 bg-slate-900 p-5">
-          <h2 className="text-sm font-semibold text-slate-200">Notes</h2>
-          <p className="mt-1 text-xs text-slate-400">
-            A <Link href="/notes" className="text-indigo-400 hover:text-indigo-300">Notes</Link> page
-            for saved notes & reminders, in three sections. The generic section shows whenever Notes
-            is on. The <span className="text-slate-300">Slack</span> and{' '}
-            <span className="text-slate-300">Linear</span> sections also need their token in{' '}
-            <code className="text-slate-300">$CLAUDE_PLUGIN_DATA/.env</code> (
-            <code className="text-slate-300">SLACK_TOKEN</code> /{' '}
-            <code className="text-slate-300">LINEAR_API_KEY</code>; set with{' '}
-            <span className="text-slate-300">Edit .env</span> in the header). In Slack you paste a
-            message link and the text + date are fetched via the token (Slack can't list saved
-            messages — that API was retired). A note reminder fires at its due time, then nags once a
-            day until cleared.
-          </p>
-
-          <form onSubmit={saveNotes} className="mt-4 space-y-3">
-            <label className="flex items-center gap-2 text-sm text-slate-200">
-              <input
-                type="checkbox"
-                checked={notesEnabled}
-                onChange={(e) => setNotesEnabled(e.target.checked)}
-                className="h-4 w-4 rounded border-slate-600 bg-slate-800"
-              />
-              Enable Notes
-            </label>
-
-            <div className="space-y-2 border-t border-slate-800 pt-3">
-              <label className="flex items-center gap-2 text-sm text-slate-200">
-                <input
-                  type="checkbox"
-                  checked={notesSlack}
-                  disabled={!notesEnabled}
-                  onChange={(e) => setNotesSlack(e.target.checked)}
-                  className="h-4 w-4 rounded border-slate-600 bg-slate-800 disabled:opacity-40"
-                />
-                Slack
-                {notesSlack &&
-                  (slackTokenPresent ? (
-                    <span className="text-[11px] text-emerald-400">SLACK_TOKEN detected ✓</span>
-                  ) : (
-                    <span className="text-[11px] text-amber-400">
-                      no SLACK_TOKEN in .env — section stays hidden
-                    </span>
-                  ))}
-              </label>
-              <label className="flex items-center gap-2 text-sm text-slate-200">
-                <input
-                  type="checkbox"
-                  checked={notesLinear}
-                  disabled={!notesEnabled}
-                  onChange={(e) => setNotesLinear(e.target.checked)}
-                  className="h-4 w-4 rounded border-slate-600 bg-slate-800 disabled:opacity-40"
-                />
-                Linear <span className="text-[11px] text-slate-500">(placeholder for now)</span>
-                {notesLinear &&
-                  (linearKeyPresent ? (
-                    <span className="text-[11px] text-emerald-400">LINEAR_API_KEY detected ✓</span>
-                  ) : (
-                    <span className="text-[11px] text-amber-400">
-                      no LINEAR_API_KEY in .env — section stays hidden
-                    </span>
-                  ))}
-              </label>
-            </div>
-
-            <button
-              type="submit"
-              disabled={notesSaving}
-              className="rounded bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
-            >
-              {notesSaving ? 'Saving…' : notesSaved ? 'Saved ✓' : 'Save notes settings'}
-            </button>
-            <SaveWarning text={saveWarn.notes} />
-          </form>
-        </section>
-
         <DevicesSection />
 
         <section className="mt-6 rounded-lg border border-slate-800 bg-slate-900 p-5" aria-labelledby="briefing-settings">
@@ -1061,8 +946,8 @@ export default function Settings() {
           <p className="mt-1 text-xs text-slate-400">
             A long-running master Claude session reads Slack (DMs, @mentions, your name, your own
             promises) and puts what needs you on the{' '}
-            <Link href="/briefing" className="text-indigo-400 hover:text-indigo-300">
-              Briefing
+            <Link href="/desk" className="text-indigo-400 hover:text-indigo-300">
+              Desk
             </Link>{' '}
             page with a due time. Only you archive items there.
           </p>

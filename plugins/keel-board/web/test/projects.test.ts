@@ -11,10 +11,7 @@ import {
   errorsOfProject,
   followedIds,
   isProjectColour,
-  noteProject,
-  notesOfProject,
   onMasterProject,
-  parseNoteProject,
   remindersOfProject,
   selectProject,
   sessionsOfProject,
@@ -169,31 +166,6 @@ test('Briefing, Daily log and the master controls show on the master project (or
   assert.equal(onMasterProject('zeta-aaa111', 'karma-ccc333'), false);
   assert.equal(onMasterProject(null, 'karma-ccc333'), true);
   assert.equal(onMasterProject('zeta-aaa111', null), true);
-});
-
-// ── notes ───────────────────────────────────────────────────────────────────
-
-test('notes: a note with a project belongs to it; one with none (every old note) to the master project', () => {
-  const n = (uid: string, projectId: string): ReminderDoc => ({ uid, kind: 'note', projectId, createdAt: '' }) as ReminderDoc;
-  const list = [n('old', ''), n('z', 'zeta-aaa111'), n('k', 'karma-ccc333')];
-  assert.deepEqual(notesOfProject(list, 'karma-ccc333', 'karma-ccc333').map((x) => x.uid), ['old', 'k']);
-  assert.deepEqual(notesOfProject(list, 'zeta-aaa111', 'karma-ccc333').map((x) => x.uid), ['z']);
-  assert.equal(noteProject(n('old', ''), 'karma-ccc333'), 'karma-ccc333');
-  assert.equal(noteProject(n('z', 'zeta-aaa111'), 'karma-ccc333'), 'zeta-aaa111');
-});
-
-test('notes: with no project to tell apart (no rows yet) every note shows', () => {
-  const list = [{ uid: 'a', projectId: '' }, { uid: 'b', projectId: 'zeta-aaa111' }] as ReminderDoc[];
-  assert.equal(notesOfProject(list, null, null).length, 2);
-  assert.deepEqual(notesOfProject(list, 'zeta-aaa111', null).map((x) => x.uid), ['a', 'b']);
-});
-
-test('notes: the project a client sends is none, or a project id', () => {
-  assert.deepEqual(parseNoteProject(undefined), { projectId: '' });
-  assert.deepEqual(parseNoteProject(null), { projectId: '' });
-  assert.deepEqual(parseNoteProject(''), { projectId: '' });
-  assert.deepEqual(parseNoteProject('karma-ccc333'), { projectId: 'karma-ccc333' });
-  for (const bad of ['Not An Id', '../x', 7, {}, 'a/b']) assert.ok('error' in parseNoteProject(bad), String(bad));
 });
 
 test('commands: args.project is the selected project, or there is none', () => {

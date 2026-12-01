@@ -2,7 +2,7 @@
 // lib/boardData.tsx — the ONE live store subscription, shared by every page.
 //
 // The root layout mounts BoardDataProvider (app/providers.tsx), so the board,
-// the Briefing, Daily log and Activity Log pages and the shared header all read the same
+// the Desk and Activity Log pages and the shared header all read the same
 // data, and a move between pages keeps the subscription (and the shared
 // clock) instead of re-loading. Two subscriptions to one PocketBase collection
 // would also fight: unsubscribe() drops every listener on that collection.
@@ -25,8 +25,7 @@ export interface SharedData {
   refreshMaster: () => Promise<void>;
   /** One shared clock (30 s) for stages, glows and "left" chips. */
   now: number;
-  notesEnabled: boolean;
-  /** Open briefing items that are hot or overdue right now. */
+  /** Open Desk items (of any project) that are hot or overdue right now. */
   bellCount: number;
   /** Inbox questions waiting + unseen messages, across every card of every project (the header counts the selected project's). */
   inboxCount: number;
@@ -134,20 +133,12 @@ export function BoardDataProvider({ config, children }: { config: BoardConfig; c
     };
   }, []);
 
-  // The Notes tab is opt-in (Settings → Notes).
-  const [notesEnabled, setNotesEnabled] = useState(false);
-  useEffect(() => {
-    fetch('/api/notes/config')
-      .then((r) => r.json())
-      .then((c: { enabled?: boolean }) => setNotesEnabled(!!c?.enabled))
-      .catch(() => {});
-  }, []);
-
   const bellCount = useMemo(() => {
     const d = new Date(now);
     let n = 0;
     for (const it of briefing.items) {
-      if (it.status !== 'open') continue;
+      // An item without a project (from before Desk) shows on no page, so it does not ring the bell.
+      if (it.status !== 'open' || !it.projectId) continue;
       const st = stageOf(it, d);
       if (st === 'hot' || st === 'overdue') n++;
     }
@@ -157,8 +148,8 @@ export function BoardDataProvider({ config, children }: { config: BoardConfig; c
   const inboxCount = useMemo(() => inboxWaiting(board.workUnits), [board.workUnits]);
 
   const value = useMemo<SharedData>(
-    () => ({ config, board, briefing, activity, master, refreshMaster, now, notesEnabled, bellCount, inboxCount, version, boardVersion, ksVersion, tryMode, errorCount }),
-    [config, board, briefing, activity, master, refreshMaster, now, notesEnabled, bellCount, inboxCount, version, boardVersion, ksVersion, tryMode, errorCount],
+    () => ({ config, board, briefing, activity, master, refreshMaster, now, bellCount, inboxCount, version, boardVersion, ksVersion, tryMode, errorCount }),
+    [config, board, briefing, activity, master, refreshMaster, now, bellCount, inboxCount, version, boardVersion, ksVersion, tryMode, errorCount],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

@@ -128,13 +128,6 @@ function sources(fs: Firestore, scope: Scope): Source[] {
         idField: 'uid',
         order: desc('startedAt', RUNS),
       },
-      {
-        key: 'dailyLogs',
-        query: col('dailyLogs').where('date', '>=', since.slice(0, 10)),
-        coll: path('dailyLogs'),
-        idField: 'uid',
-        keep: (d) => typeof d.date === 'string' && d.date >= since.slice(0, 10),
-      },
     ];
   }
   return [

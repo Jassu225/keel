@@ -19,6 +19,7 @@ function item(over: Partial<BriefingItemDoc> = {}): BriefingItemDoc {
     uid: 'slack_C1_1',
     key: 'slack:C1:1',
     groupKey: 'slack:C1:1',
+    projectId: 'proj',
     kind: 'ask',
     title: 'Review the PR',
     why: 'asked in a DM',
@@ -170,4 +171,11 @@ test('dueLabel: time today, weekday + time otherwise', () => {
   const now = L(OCT, 26, 9);
   assert.equal(dueLabel(L(OCT, 26, 7, 5).toISOString(), now), '07:05');
   assert.equal(dueLabel(L(OCT, 27, 12).toISOString(), now), 'Tue 12:00');
+});
+
+test('composeNotices: a typed item (no source) has a notice without the sender', () => {
+  const now = L(OCT, 26, 14, 5);
+  const typed = item({ uid: 'typed_x', key: 'typed:x', groupKey: 'typed:x', source: undefined, createdBy: 'you', dueRule: 'manual' });
+  const [n] = composeNotices(owedNotices([typed], now, NONE, ON), now);
+  assert.equal(n!.message, 'Review the PR');
 });

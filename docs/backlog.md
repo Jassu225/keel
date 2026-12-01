@@ -54,10 +54,10 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
     under `~/git/ks-docs` (tracked per agent id), add the rulebook to its
     context. It acts like the native nested load, reaches subagents and plain
     `claude` sessions, and costs nothing in sessions that never touch ks-docs.
-  - **`claude-ks` launcher:** `--add-dir ~/git/ks-docs` with
+  - **`claude-keel` launcher:** `--add-dir ~/git/ks-docs` with
     `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1`. Built-in, but it loads
     the rulebook into every karmasuite session at start, and only in
-    `claude-ks` sessions.
+    `claude-keel` sessions.
 
 - **Try `linear issue batch-update --state` on real tickets.** The single-ticket
   fix that keeps an issue's place in the manual order is verified (KAR-13002);

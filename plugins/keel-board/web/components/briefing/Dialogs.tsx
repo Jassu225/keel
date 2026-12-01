@@ -1,6 +1,7 @@
 'use client';
-// The Briefing item dialogs (screens: "Changing a due time and archiving"):
-// Change due, and Archive (one item, or every open item of a card).
+// The Desk item dialogs (screens: "Changing a due time and archiving"):
+// Change due, and Archive (one item, or every open item of a card). Add and
+// Edit are in AddDialogs.tsx; they reuse the shell and the field styles here.
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { stageOf } from '@/lib/briefing-escalation';
 import type { BriefingItemDoc, Resolution } from '@/lib/types';
@@ -19,7 +20,7 @@ import {
 } from './format';
 
 // ── modal shell ───────────────────────────────────────────────────────────────
-function Modal({
+export function Modal({
   label,
   onClose,
   children,
@@ -85,12 +86,12 @@ function Modal({
   );
 }
 
-const inputCls =
+export const inputCls =
   'rounded-md border border-slate-700 bg-slate-950 px-2.5 py-2 text-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400';
-const btnGhost =
+export const btnGhost =
   'rounded-md border border-slate-700 px-3.5 py-1.5 text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400';
 
-async function post(url: string, body: unknown): Promise<string | null> {
+export async function post(url: string, body: unknown): Promise<string | null> {
   try {
     const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
     const j = (await r.json().catch(() => ({}))) as { error?: string };
@@ -572,8 +573,7 @@ export function ArchiveDialog({
         </div>
       </form>
       <p className="m-0 text-[12.5px] text-slate-500">
-        Archiving happens only here: the master has no archive. “Won’t do” and “Not mine” are counted separately in the
-        daily log.
+        Archiving happens only here: the master has no archive.
       </p>
     </Modal>
   );

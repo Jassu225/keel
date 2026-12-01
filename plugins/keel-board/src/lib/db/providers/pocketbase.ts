@@ -768,6 +768,11 @@ class PocketbaseDevices implements DeviceStore {
     }
     await this.pb.collection(PROJECTS).update(cur.id, { data: { ...cur.data, unitPrefix: prefix } });
   }
+  async setProjectSources(id: string, sources: string[]): Promise<void> {
+    this.refuse(`projects/${id}`);
+    const cur = await this.projectRow(id);
+    await this.pb.collection(PROJECTS).update(cur.id, { data: { ...cur.data, sources } });
+  }
   /** The lock file around the counter's read-modify-write (tests point it elsewhere). */
   lockFile = (): string => join(dataDir(), 'locks', 'next-unit.lock');
   async nextUnitNumber(id: string, atLeast: number): Promise<number> {

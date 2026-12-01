@@ -270,3 +270,14 @@ test('PocketBase nextUnitNumber (L12): two calls at once get two numbers (a lock
   const { existsSync } = await import('node:fs');
   assert.equal(existsSync(lock()), false, 'the lock is gone afterwards');
 });
+
+test('docDeviceStore: setProjectSources merges the list into an existing row only', async () => {
+  const store = docDeviceStore(new MemoryDocDb());
+  await assert.rejects(store.setProjectSources('alpha-aaaaaa', ['slack']), /no project row|alpha-aaaaaa/);
+  await store.createProjectIfAbsent(proj());
+  await store.setProjectSources(proj().uid, ['slack', 'linear']);
+  assert.deepEqual((await store.getProjects())[0].sources, ['slack', 'linear']);
+  await store.setProjectSources(proj().uid, []);
+  assert.deepEqual((await store.getProjects())[0].sources, []);
+  assert.equal((await store.getProjects())[0].name, proj().name, 'the rest of the row is untouched');
+});

@@ -1,6 +1,6 @@
 ---
 name: briefing
-description: Run one Briefing pass — read Slack since the last cursor (DMs and group DMs, @mentions, the user's name written anywhere, and their own messages for promises), and put everything that needs them on the keel-board board as items with due times. The keel-master session's job on every scheduled slot, the board's "Brief me now", log-in and log-off. Arguments - <trigger> [slot], trigger one of schedule, button, log-in, log-off, manual.
+description: Run one Briefing pass — read Slack since the last cursor (DMs and group DMs, @mentions, the user's name written anywhere, and their own messages for promises), and put everything that needs them on the keel-board board as items with due times. The keel-master session's job on every scheduled slot and the Desk page's "Brief me now". Arguments - <trigger> [slot], trigger one of schedule, button, log-in, log-off, manual.
 argument-hint: <schedule|button|log-in|log-off|manual> [HH:MM]
 ---
 

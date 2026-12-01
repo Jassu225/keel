@@ -127,6 +127,10 @@ export function docDeviceStore(db: DocDb): DeviceStore {
       );
       if (!out) throw new Error('store writes are off');
     },
+    async setProjectSources(id, sources) {
+      if (!(await db.get(`${PROJECTS}/${id}`))) throw new ProjectRowMissingError(id);
+      await db.write([{ op: 'merge', path: `${PROJECTS}/${id}`, data: { sources } }]);
+    },
     async nextUnitNumber(id, atLeast) {
       if (!db.transact) throw new Error('this store has no transactions');
       let n = 0;
