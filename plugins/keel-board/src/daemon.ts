@@ -462,7 +462,8 @@ let releasesSeen: string | null = null;
 /** meta/settings changed: a release newer than what is installed here → check now. */
 function onReleasesAnnounced(settings: SettingsDoc): void {
   if (!GATES.update) return;
-  const sig = JSON.stringify(settings.releases ?? {});
+  // Keys sorted: the listener and the 60 s read give them in different orders.
+  const sig = JSON.stringify(Object.entries(settings.releases ?? {}).sort(([a], [b]) => a.localeCompare(b)));
   if (sig === releasesSeen) return;
   releasesSeen = sig;
   const newer = newerAnnounced(settings.releases, installedVersions(Object.keys(settings.releases ?? {})));
