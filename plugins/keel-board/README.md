@@ -826,6 +826,13 @@ Each card carries quick links + live state:
   nothing to lift; a settings file that is not valid JSON refuses turning auto on (and
   changes nothing), and the settings are restored if the state.yaml write then fails.
   Setting the value it already has changes nothing.
+  **A command never lifts silently**: when the `auto` command turns auto on and lifted
+  something, or `start-ticket --auto` prepares its worktree (the notice comes once
+  `keel-start-ticket` has printed the worktree, whether or not the window then opens),
+  the daemon posts a macOS notice (`Auto-mode on: <unit>`, "Turned on from <who> — git
+  commit/push prompts lifted in this worktree", or "… lifted if the worktree had them"
+  when `auto.lifted_ask` can't be read) and writes a log line, also when the command was
+  posted by this same Mac. (`lib/auto-notice.ts`.)
 - **`keel-board auto on|off|status [--unit <id>] [--json]`** — auto-mode from a
   terminal or the agent's own session (an agent cannot edit `settings.local.json`, so
   `/keel:auto` calls this). Without `--unit` it acts on the unit whose live state.yaml

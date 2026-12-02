@@ -22,6 +22,7 @@
 import { realpathSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import type { DeviceCommandDoc, DeviceCommandName, DeviceCommandStatus, DeviceStore } from './db/types.js';
+import type { AutoNoticeInput } from './auto-notice.js';
 import { isProjectId } from './projects.js';
 import { tryMode } from './trymode.js';
 
@@ -120,9 +121,16 @@ export interface CommandContext {
   /**
    * The `auto` command: write `auto: { on, since, by }` into the unit's live state.yaml
    * (lib/auto-state.ts), the card's worktree copy. Resolves to a one-line outcome; throws
-   * with the reason when there is no such card on this device or the write fails.
+   * with the reason when there is no such card on this device or the write fails. `lifted`: the ask rules it took out.
    */
-  setAuto?: (projectId: string, unit: string, on: boolean, by: string) => Promise<string>;
+  setAuto?: (projectId: string, unit: string, on: boolean, by: string) => Promise<{ message: string; lifted: number }>;
+  /**
+   * How many ask rules a worktree's state.yaml says were lifted (`auto.lifted_ask`), or null
+   * when it can't be read. Used after `start-ticket --auto`.
+   */
+  liftedIn?: (worktree: string) => number | null;
+  /** Show the notice for an auto-mode turned on here by a command (lib/auto-notice.ts): a macOS notice and a log line. */
+  announceAuto?: (n: AutoNoticeInput) => void;
 }
 
 /**
@@ -289,6 +297,8 @@ export async function runCommand(
       });
       const worktree = printed(prep.output, 'KEEL_WORKTREE');
       const prompt = printed(prep.output, 'KEEL_PROMPT');
+      // keel-start-ticket --auto lifted the worktree's commit / push ask rules: say so, whether or not the window then opens.
+      if (auto && worktree) ctx.announceAuto?.({ unit: (ticket.match(/[A-Za-z][A-Za-z0-9]*-\d+/)?.[0] ?? ticket).toUpperCase(), by: askedBy(doc.from), lifted: ctx.liftedIn?.(worktree) ?? null });
       if (!worktree || !prompt) {
         return {
           status: 'failed',
@@ -311,8 +321,10 @@ export async function runCommand(
       const on = a.on === true;
       if (!ctx.setAuto) return { status: 'failed', message: 'this daemon cannot write auto-mode', output: '', exitCode: null };
       try {
-        const message = await ctx.setAuto(proj().id, a.unit!, on, askedBy(doc.from));
-        return { status: 'ok', message, output: '', exitCode: 0 };
+        const by = askedBy(doc.from);
+        const r = await ctx.setAuto(proj().id, a.unit!, on, by);
+        if (on && r.lifted > 0) ctx.announceAuto?.({ unit: a.unit!, by, lifted: r.lifted });
+        return { status: 'ok', message: r.message, output: '', exitCode: 0 };
       } catch (e) {
         return { status: 'failed', message: `auto-mode not changed: ${(e as Error).message}`, output: '', exitCode: null };
       }

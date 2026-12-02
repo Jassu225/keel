@@ -306,3 +306,9 @@ Every part builds against this. A change to it goes here first.
   Keel never adds these rules otherwise.
 - `/keel:auto` runs `keel-board auto on|off|status`, because a session can't
   write `.claude/settings.local.json` (the sandbox and Claude Code both refuse).
+- **Remote lifting stays, and it is never silent** (owner, 2026-12-02). Anything
+  holding the store key can post `auto on` or `start-ticket --auto`, and either
+  lifts the prompts: a loosening of the message board's "no free text" rule,
+  accepted because the key lives only on the owner's Macs and in ks-works.
+  Auto still never merges or releases. Each lift by a device command posts a
+  macOS notice on the target Mac (keel-board 0.16.1).

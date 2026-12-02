@@ -88,7 +88,9 @@ import {
 } from './lib/master.js';
 import { effectiveMasterProject, fillMastersOnce, isMasterDevice, masterStopChange, mastersFillIn, MasterRequestQueue, mastersOnDevice, requestProject, unfollowedMasters } from './lib/master-device.js';
 import { masterEvent, recordMasterEvent, scheduleRequestEvent } from './lib/master-events.js';
-import { autoMessage, statePathProblem, writeAuto } from './lib/auto-state.js';
+import { autoNotice } from './lib/auto-notice.js';
+import { findLiveState } from './lib/auto-find.js';
+import { autoMessage, readAuto, statePathProblem, writeAuto } from './lib/auto-state.js';
 import { inFlightOf, planHandoffSync, settleInFlight, type InFlightEntry, readHandoffDoc, scanHandoffDir, writeHandoffFile } from './lib/master-handoffs.js';
 import {
   defaultDeviceName,
@@ -4124,7 +4126,22 @@ const commandContext: CommandContext = {
     if (bad) throw new Error(`${card.stateYamlPath}: ${bad}`);
     const r = writeAuto(card.stateYamlPath, { on, by });
     if (r.changed) rescanUnitStateYaml(uid);
-    return autoMessage(card.unitId, on, r);
+    return { message: autoMessage(card.unitId, on, r), lifted: r.settings.lifted.length };
+  },
+  // start-ticket --auto: keel-start-ticket wrote the new worktree's state.yaml; its `auto.lifted_ask` says what it lifted.
+  liftedIn: (worktree) => {
+    try {
+      const f = findLiveState([worktree], worktree);
+      return f.ok ? (readAuto(f.path).lifted_ask?.length ?? 0) : null;
+    } catch {
+      return null;
+    }
+  },
+  // Lifting git commit / push ask rules is never silent: a notice and a log line.
+  announceAuto: (input) => {
+    const n = autoNotice(input);
+    log(`commands: ${n.log}`);
+    notify(`keel-board-auto-${input.unit}`, n.subtitle, n.body, n.title);
   },
 };
 
