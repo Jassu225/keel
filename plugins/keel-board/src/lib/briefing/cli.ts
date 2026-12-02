@@ -23,6 +23,7 @@ import type {
 import { clockStartFor, dueFor } from './escalation.js';
 import { deviceMap, isLiveCard } from '../liveunits.js';
 import { groupKeyOf, inThread, itemUid, keyOf } from './keys.js';
+import { runsOfProject } from '../master-device.js';
 
 export interface BriefingEnv {
   store: BriefingStore;
@@ -30,6 +31,8 @@ export interface BriefingEnv {
   projectId: string;
   /** The project of the folder the CLI runs in (keel's project-context); null outside a listed project. Items are stamped with it and context / find read only its items. */
   project: string | null;
+  /** The project the one master before projects had their own belonged to: a run with no projectId counts as its (master-device.ts runProject). Null: untagged runs count for no project. */
+  legacyProject?: string | null;
   settings: BriefingSettings;
   now: () => Date;
 }
@@ -48,7 +51,7 @@ function projectOf(env: BriefingEnv): string {
 
 const KINDS: BriefingKind[] = ['ask', 'promise', 'fyi'];
 const RULES: DueRule[] = ['message', 'promise', 'dm', 'mention', 'fyi', 'manual'];
-const TRIGGERS: BriefingRunDoc['trigger'][] = ['schedule', 'button', 'log-in', 'log-off', 'manual'];
+const TRIGGERS: BriefingRunDoc['trigger'][] = ['schedule', 'button', 'catchup', 'log-in', 'log-off', 'manual'];
 const ARCHIVED_RECENT_DAYS = 14;
 
 /** An ISO time, normalised to UTC `…Z` so stored times sort as text. */
@@ -157,10 +160,12 @@ const byDue = (a: BriefingItemDoc, b: BriefingItemDoc) => a.dueAt.localeCompare(
 export async function context(env: BriefingEnv, board: BoardSummary): Promise<BriefingContext> {
   const now = env.now();
   const project = projectOf(env);
-  const [all, runs] = await Promise.all([
+  const [all, allRuns] = await Promise.all([
     env.store.getBriefingItems(env.projectId),
     env.store.getBriefingRuns(env.projectId),
   ]);
+  // The collections are flat: each project's cursor comes from its own runs only.
+  const runs = runsOfProject(allRuns, project, env.legacyProject ?? null);
   const items = all.filter((i) => i.projectId === project);
   const since = now.getTime() - ARCHIVED_RECENT_DAYS * 86_400_000;
   return {
@@ -505,9 +510,11 @@ export async function runStart(
   if (!TRIGGERS.includes(trigger as BriefingRunDoc['trigger']))
     throw new InputError(`--trigger: one of ${TRIGGERS.join(', ')}`);
   if (slot !== null && !/^([01]\d|2[0-3]):[0-5]\d$/.test(slot)) throw new InputError('--slot: HH:MM');
-  const previousCursor = lastCursor(await env.store.getBriefingRuns(env.projectId));
+  const project = projectOf(env);
+  const previousCursor = lastCursor(runsOfProject(await env.store.getBriefingRuns(env.projectId), project, env.legacyProject ?? null));
   const run: BriefingRunDoc = {
     uid: randomUUID(),
+    projectId: project,
     trigger: trigger as BriefingRunDoc['trigger'],
     slot,
     startedAt: env.now().toISOString(),

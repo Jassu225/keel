@@ -15,8 +15,9 @@ import { useShared } from './boardData';
 import { liveCardTest } from './liveunits';
 import { needsYouByProject } from './needsYou';
 import { readStoredProject, writeStoredProject } from './projectStorage';
-import { colourOf, effectiveMasterProject, followedIds, onMasterProject, selectProject, type NamedProject } from './projects';
-import type { ProjectDoc } from './types';
+import { masterView, type MasterView } from './masterView';
+import { colourOf, effectiveMasterProject, followedIds, masterSettingOf, selectProject, type NamedProject } from './projects';
+import type { MasterSetting, MasterStatus, ProjectDoc } from './types';
 import { isDone } from './units';
 
 /** One entry of the switcher's menu. */
@@ -38,11 +39,14 @@ export interface SelectedProject {
   choices: ProjectChoice[];
   /** Cards needing you in projects other than the selected one (the button's badge). */
   otherNeedsYou: number;
-  /** The project the master belongs to (lib/projects.ts effectiveMasterProject), or null while there is none. */
-  masterId: string | null;
-  masterName: string | null;
-  /** The selected project is the master's: the master's controls on Desk show only then. */
-  onMaster: boolean;
+  /** The project's master (one per project): its device, whether it is stopped, and the status to show. */
+  master: MasterView;
+  /** Re-read the master's status now (after a request, say). */
+  refreshMaster: () => Promise<void>;
+  /** The project the old single master (and every briefing run from before `projectId` was stamped) belongs to. */
+  legacyMasterProject: string | null;
+  /** Any project's master as the settings name it (Settings → Masters). */
+  masterOf: (projectId: string) => MasterSetting;
   select: (id: string) => void;
 }
 
@@ -96,7 +100,8 @@ export function SelectedProjectProvider({ children }: { children: React.ReactNod
   const otherNeedsYou = useMemo(() => choices.filter((c) => c.id !== id).reduce((n, c) => n + c.needsYou, 0), [choices, id]);
   const project = useMemo(() => projects.find((p) => p.uid === id) ?? null, [projects, id]);
 
-  const masterId = useMemo(
+  // A store from before data format 4 has one master (masterDeviceId) for one project: the fallback until `masters` is filled in.
+  const legacyMasterId = useMemo(
     () =>
       effectiveMasterProject({
         masterProjectId: settings?.masterProjectId,
@@ -107,7 +112,39 @@ export function SelectedProjectProvider({ children }: { children: React.ReactNod
       }),
     [settings?.masterProjectId, config.projectRootPath, config.tracked, mine, projects],
   );
-  const masterName = useMemo(() => (masterId ? (projects.find((p) => p.uid === masterId)?.name ?? mine.find((m) => m.id === masterId)?.name ?? masterId) : null), [masterId, projects, mine]);
+  const masterOf = useCallback((projectId: string): MasterSetting => masterSettingOf(settings, projectId, legacyMasterId), [settings, legacyMasterId]);
+
+  // The selected project's master status, from this board's server (this device's files, or what the master device published).
+  const [served, setServed] = useState<{ projectId: string; status: MasterStatus } | null>(null);
+  const refreshMaster = useCallback(async (): Promise<void> => {
+    if (!id) return;
+    try {
+      const r = await fetch(`/api/briefing/master?project=${encodeURIComponent(id)}`, { cache: 'no-store' });
+      if (r.ok) setServed({ projectId: id, status: (await r.json()) as MasterStatus });
+    } catch {
+      // board server restarting — keep the last status
+    }
+  }, [id]);
+  useEffect(() => {
+    void refreshMaster();
+    const t = setInterval(() => void refreshMaster(), 15_000);
+    return () => clearInterval(t);
+  }, [refreshMaster]);
+  const setting = useMemo(() => masterOf(id ?? ''), [masterOf, id]);
+  const master = useMemo(
+    () =>
+      masterView({
+        setting,
+        projectId: id,
+        self,
+        devices,
+        // Never another project's answer.
+        served: served && served.projectId === id ? served.status : null,
+        now,
+        settingsBriefing: settings?.briefing,
+      }),
+    [setting, id, self, devices, served, now, settings?.briefing],
+  );
 
   const select = useCallback(
     (next: string): void => {
@@ -120,10 +157,9 @@ export function SelectedProjectProvider({ children }: { children: React.ReactNod
     [router, pathname],
   );
 
-  const onMaster = onMasterProject(id, masterId);
   const value = useMemo<SelectedProject>(
-    () => ({ id, project, choices, otherNeedsYou, masterId, masterName, onMaster, select }),
-    [id, project, choices, otherNeedsYou, masterId, masterName, onMaster, select],
+    () => ({ id, project, choices, otherNeedsYou, master, refreshMaster, legacyMasterProject: legacyMasterId, masterOf, select }),
+    [id, project, choices, otherNeedsYou, master, refreshMaster, legacyMasterId, masterOf, select],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

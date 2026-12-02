@@ -6,6 +6,7 @@ import {
   addEvidence,
   applyTypedText,
   briefingApplies,
+  masterBriefingApplies,
   buildSlackItem,
   buildTypedItem,
   decideSlack,
@@ -204,4 +205,14 @@ test('applyDue: a due on a typed fyi makes it an ask that escalates; a Slack ite
   assert.equal(next.dueSetByYou, true);
   const slack = applyDue(slackItem({ kind: 'fyi' }), new Date('2026-12-10T10:00:00Z').toISOString(), null, NOW);
   assert.equal(slack.kind, 'fyi');
+});
+
+test('masterBriefingApplies: Briefing on AND the project names at least one source (any, not only Slack)', () => {
+  assert.equal(masterBriefingApplies(true, { sources: ['slack'] }), true);
+  assert.equal(masterBriefingApplies(true, { sources: ['linear'] }), true);
+  assert.equal(masterBriefingApplies(false, { sources: ['slack'] }), false);
+  assert.equal(masterBriefingApplies(true, { sources: [] }), false);
+  assert.equal(masterBriefingApplies(true, {}), false);
+  assert.equal(masterBriefingApplies(true, null), false);
+  assert.equal(masterBriefingApplies(true, undefined), false);
 });

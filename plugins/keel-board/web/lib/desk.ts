@@ -26,6 +26,15 @@ export const usesSlack = (project: Pick<ProjectDoc, 'sources'> | null | undefine
 export const briefingApplies = (enabled: boolean, project: Pick<ProjectDoc, 'sources'> | null | undefined): boolean =>
   enabled && usesSlack(project);
 
+/**
+ * Briefing runs for a project's master when Settings → Briefing is on AND the
+ * project's profile names at least one source (`projects/<id>.sources`, a
+ * non-empty array). Each run reads only the sources it has a step for (Slack
+ * today). Wider than briefingApplies, which is about Slack links on Desk.
+ */
+export const masterBriefingApplies = (enabled: boolean, project: Pick<ProjectDoc, 'sources'> | null | undefined): boolean =>
+  enabled && Array.isArray(project?.sources) && project!.sources!.length > 0;
+
 // ── ids (twin of src/lib/briefing/keys.ts) ──────────────────────────────────
 
 /** `key` with every character outside [A-Za-z0-9_-] replaced by `_`. */

@@ -1,21 +1,37 @@
 # keel-master
 
-The master session behind keel-board's **Briefing**: one long-lived Claude session
-that reads Slack every six hours and puts everything that needs the user on the
-keel-board board's **Desk** page with a due time, and restarts
-itself before its context fills up. The design and every file format are in
-[`plugins/keel-board/docs/briefing.md`](../keel-board/docs/briefing.md); this README
-covers the plugin.
+The master session of a project: one long-lived Claude session per project that
+does the work the user hands it (it plans it, starts and follows sessions on any
+Mac of the board: `delegate`), and where Briefing applies reads the project's
+sources every six hours and puts everything that needs the user on the
+keel-board board's **Desk** page with a due time. It restarts itself before its
+context fills up and ends itself when the board stops it. The design and every
+file format are in [`plugins/keel-board/docs/briefing.md`](../keel-board/docs/briefing.md);
+this README covers the plugin.
 
 Loaded **only** by `claude-keel-master` (`plugins/keel/scripts/`). Don't add it to
 `KEEL_EXTRA_PLUGINS`: without the launcher's environment its mod does nothing,
-and its skills only make sense in the master.
+and its skills only make sense in a master.
 
-One master per keel-board board, on the device chosen in keel-board's Settings →
-**Devices**. Only that device's daemon writes the schedule requests, starts the
-master and hard-restarts it. A board on another device sends Brief me / Restart
-as a `masterRequests` doc in the store, which that daemon turns into a file in
-`requests/`, so the mod sees no difference (keel-board README, "Several devices").
+**One master per project.** Every project can have its own, on the device chosen
+for it in keel-board's Settings → **Masters** (any device of the board; at most
+one device runs a project's master). Only that device's daemon writes the
+schedule requests and starts the master when you press Start (never on its own: a master that is gone is marked stopped and stays down until Start). A board on another
+device sends Brief me / Restart / Stop as a `masterRequests` doc or a settings
+change in the store, which that daemon turns into a file in `requests/`, so the
+mod sees no difference (keel-board README, "Several devices").
+
+- **Names.** The tmux session, Claude's peer name and the Remote Control name are
+  `<project name>-master` (the project's name in `~/.config/keel/projects.json`),
+  for example `karmasuite-master` and `agent-works-master`. `keel-board peers`
+  lists it under that name, without a device prefix.
+- **Briefing applies** to a project when it is on in the board's settings and the
+  project's profile names at least one source. A pass reads only the sources the
+  `briefing` skill has a step for, which today is Slack. A master of a project
+  without sources still exists, for `delegate`.
+- **Work only on request.** A master starts sessions only when the user asks it
+  for work (`delegate`), and never restarts or replaces a session the user did not
+  ask about.
 
 ## What's in it
 
@@ -26,22 +42,38 @@ as a `masterRequests` doc in the store, which that daemon turns into a file in
 | `instructions.md` | The master instructions, with this launch's paths filled in, attached by the mod as hidden `prompt.submit` context to the conversation's first prompt and to every wake-up. Not `prompt.compose`: on Team/Enterprise accounts Claude Code's built-in guard `cc-plugin-sec-default` sends that event past user-tier plugins ("its prompt.compose hook was skipped") |
 | `<master-dir>/mod.log` | One line per wake-up the mod submits, then `ran` (a slash command, through `$.command.run`: Claude Code refuses a plugin's `$.prompt.submit` that starts with `/`), `entered`, `dropped: <reason>` or `failed: <reason>` (the last two also written as `done/<request>.dropped`) |
 | `skills/start` | `/keel-master:start`: every new master's first message. Reads the newest master handoff (none = first master), finishes what it left half done, reports in two lines. Never resumes a ticket or project workflow |
-| `skills/briefing` | `/keel-master:briefing <trigger> [slot]`: one Slack pass. The master opens and closes the run; a subagent reads Slack and writes the items |
+| `skills/briefing` | `/keel-master:briefing <trigger> [slot]`, trigger `schedule`, `catchup` (one pass after a stop that missed slots), `button`, `manual`: one pass over the project's sources, read from keel's `scripts/project-context` (Slack today; a project with none of them gets no run). The master opens and closes the run; a subagent reads Slack and writes the items |
+| `skills/delegate` | `/keel-master:delegate`: when the user asks for work (a ticket, or words, maybe naming a Mac or a project), plan it, split it into sessions when it splits cleanly and start them: `keel-start-ticket KAR-123` / `keel-start "<words>"` on its own Mac, `keel-board device-run <device> start-ticket KAR-123` or `new-session <checkout>` (then the task as a message: device commands carry no free text) on another. It finds sessions with `keel-board peers --md`, messages them, follows their cards, and reports through the Plannotator Inbox when one needs a decision, is stuck or finishes. Never starts a session unasked, never restarts or replaces one the user didn't ask about |
 | `stash/skills/` | `log-in` and `log-off`, kept for later and not loaded (Claude Code reads only `skills/`, as with `plugins/keel/stash/skills/`). The Daily log page is gone, so no daily logs are written; `keel-board briefing daily set` and `get` stays in the CLI for them |
 | `skills/restart` | `/keel-master:restart <reason>`: handoff into the master handoffs folder, then `claude-keel-restart --master --handoff <file>` |
+| `skills/stop` | `/keel-master:stop <reason>`: when the user asks the master to stop, it runs `keel-board master stop` (the project's Stop switch, so the daemon does not bring it back) and ends the turn; on the board's stop request it closes a running Briefing run, writes the handoff, then runs `claude-keel-restart --master --stop --handoff <file>`, which ends the session and starts none |
 | `skills/docs-review` | `/keel-master:docs-review [paths]`: strict review of the uncommitted changes in `~/git/ks-docs/content` before the user commits them. A subagent checks OKF format, product knowledge vs code detail, the three gotcha checks (reusable, recurring, not local), and size and duplication. It returns a table with 1–5 scores (product value, reusability, recurrence, conciseness) and keep/trim/discard per file, plus trimmed text for each trim. Report only: it never edits, deletes, verifies or commits. The rubric and the report format are in `references/reviewer.md`; calibration pairs are in `references/examples.md` (add new real cases there) |
 
-## Starting and restarting
+## Starting, restarting and stopping
 
-- `claude-keel-master` — in this terminal. `--detached` — always in the tmux
-  session `keel-master` (a new window there when it exists, else that session
-  created), not attached; it opens the viewer (`plugins/keel/scripts/keel-master-view`, a self-reattaching `tmux attach -t keel-master` in Ghostty, else Terminal.app) when none is open, so one window always shows the master; what the keel-board daemon runs when no master is alive. `--pane <id>`
-  — in that pane. `--dry-run` — print, start nothing.
-- `claude-keel-restart --master [--handoff <file>] [--force] [--dry-run]` —
+Every command takes the project: `--project <id>` (its id in
+`~/.config/keel/projects.json`; `keel-project list`). Without it, inside a master
+session it is that master's own (`$KEEL_MASTER_PROJECT`), else the project of the
+folder it runs in.
+
+- `claude-keel-master [--project <id>]` — in this terminal. `--detached` — always
+  in the tmux session `<project name>-master` (a new window there when it exists,
+  else that session created), not attached; it opens the project's viewer
+  (`plugins/keel/scripts/keel-master-view <master-dir> <session>`, a
+  self-reattaching `tmux attach -t <session>` in Ghostty, else Terminal.app) when
+  none is open (`<master-dir>/viewer.pid`), so one window per project always
+  shows its master; what the keel-board daemon runs when a master that should be
+  up is not alive. `--pane <id>` — in that pane. `--dry-run` — print the project
+  and what it would start, start nothing.
+- `claude-keel-restart --master [--project <id>] [--handoff <file>] [--force] [--dry-run]` —
   replace the running master in its pane. A graceful restart needs a handoff
   written since the master started (`--handoff` records it); `--force` skips
-  that (the daemon's hard restart).
-- Neither starts a second master: while `session.json` has no pid yet, both
+  that.
+- `claude-keel-restart --master --stop [--project <id>] [--handoff <file>]` —
+  record the handoff, end the session and close its tmux window, start nothing
+  (the stop skill's last step). A stopped master stays stopped until it is started
+  again on the board.
+- Neither starts a second master of a project: while `session.json` has no pid yet, both
   find the process by session id in `~/.claude/sessions/*.json`, and one
   under 3 minutes old with no process yet counts as still starting (refused,
   exit 1).
@@ -49,23 +81,49 @@ as a `masterRequests` doc in the store, which that daemon turns into a file in
 See `plugins/keel/scripts/README.md`, "keel-board master".
 
 The launcher runs `claude-keel --local-plugin keel-master` (this folder, so edits
-hot-reload; no `claude plugin install` needed) in the karmasuite main checkout
-(`KEEL_PROJECT_ROOT_PATH` from `plugins/keel/.config`), with Remote Control on
-(name `keel-master`), a fresh `--session-id`, and the first message "Let's resume
-working on this project". It exports:
+hot-reload; no `claude plugin install` needed) in the project's main checkout
+(its first root in `projects.json` that exists), with Remote Control on (name
+`<project name>-master`), a fresh `--session-id`, and the first message
+`/keel-master:start`. It exports:
 
 | Variable | Value |
 |---|---|
-| `KEEL_MASTER_DIR` | `<keel-board data dir>/master` — the data dir from `plugins/keel-board/src/lib/datadir.mjs` (honours `KEEL_BOARD_DATA`) |
-| `KEEL_MASTER_HANDOFFS` | `<project>/workflow/<user>/keel-master/handoffs` — `<user>` is `KEEL_MASTER_USER`, else the only folder under `workflow/`, else `id -un` |
+| `KEEL_MASTER_DIR` | `<keel-board data dir>/master/<project id>` — the data dir from `plugins/keel-board/src/lib/datadir.mjs` (honours `KEEL_BOARD_DATA`) |
+| `KEEL_MASTER_HANDOFFS` | `$KEEL_MASTER_DIR/handoffs` |
+| `KEEL_MASTER_PROJECT` | the project's id |
+| `KEEL_MASTER_PROJECT_NAME` | the project's name |
+| `KEEL_MASTER_NAME` | `<project name, tmux-safe>-master`: the tmux session, peer and Remote Control name; the instructions' `{{MASTER_NAME}}`, and what the skills pass as `--from` |
 
 The mod reads the data dir from `KEEL_MASTER_DIR` rather than resolving it again
 (a mod can't import `datadir.mjs` or run git cheaply); the launcher resolved it
-with keel-board's own resolver, so they agree.
+with keel-board's own resolver, so they agree. An inherited `KEEL_MASTER_DIR` is
+used only when its last folder is the project's id, so one project's master never
+starts another's in its own folder.
+
+**Files per project**, all in `<dataDir>/master/<project id>/`: `session.json`,
+`heartbeat.json`, `requests/`, `done/`, `daemon-state.json`, `notices.json`,
+`launch.log`, `viewer.pid`, `mod.log` and `handoffs/`. Nothing is read or written
+in `<dataDir>/master/` itself any more.
+
+**Moving KarmaSuite's old handoffs** (once, by hand; a new master with no handoff
+starts clean). The old ones are in the project's `workflow/<user>/keel-master/handoffs`;
+the new folder is under keel-board's data dir:
+
+```bash
+mkdir -p "<dataDir>/master/<karmasuite id>/handoffs"
+cp -n "<karmasuite root>/workflow/<user>/keel-master/handoffs/"*.md "<dataDir>/master/<karmasuite id>/handoffs/"
+```
+
+`<dataDir>` is what `node "$(keel-root keel-board)/src/lib/datadir.mjs" --cwd <karmasuite root>`
+prints, `<karmasuite id>` the id in `keel-project list`.
+
+The master that ran before this change (tmux session `keel-master`) is left running
+after the update; its daemon no longer watches it, so close it yourself. The new
+`karmasuite-master` starts in its place.
 
 ## The wake-up mod
 
-All under `$KEEL_MASTER_DIR`:
+All under `$KEEL_MASTER_DIR` (this project's folder):
 
 - **session.json** — written by the launcher (`pid: null`). The mod finds its
   own pid in `~/.claude/sessions/<pid>.json` (matched by session id; after three
@@ -82,8 +140,12 @@ All under `$KEEL_MASTER_DIR`:
   with the same trigger and any unreadable file are moved to `done/` without
   being submitted. A request with no `prompt` gets its trigger's default:
   `schedule` → `/keel-master:briefing schedule <slot>`, `button` →
-  `/keel-master:briefing button`, `restart` → `/keel-master:restart requested from
-  the board`.
+  `/keel-master:briefing button`, `catchup` → `/keel-master:briefing catchup`,
+  `restart` → `/keel-master:restart requested from the board`, `stop` →
+  `/keel-master:stop requested from the board`. A `stop` request goes first and
+  drops every other pending one (a stopped project runs no Briefing); a `restart`
+  or `stop` written before this master started is dropped (it was meant for an
+  earlier one).
 - **Context** — after each turn the mod reads `$.session.usage().context.percent`;
   past 70 % it submits `/keel-master:restart context N%` once, when idle.
 
@@ -101,9 +163,10 @@ still waits for idle before taking a request, so a request stays in
 
 ## Sandbox
 
-In the karmasuite project's sandbox, `keel-board`, `slack`, `keel-time` and
-`claude-keel-restart` must be excluded first-word commands (`"keel-board *"`,
-`"claude-keel-restart *"`, …), and PocketBase on 127.0.0.1 reachable.
+In the project's sandbox, `keel-board`, `slack`, `keel-time`, `keel-start`,
+`keel-start-ticket` and `claude-keel-restart` must be excluded first-word commands
+(`"keel-board *"`, `"claude-keel-restart *"`, …), and PocketBase on 127.0.0.1
+reachable.
 
 ## Checks
 

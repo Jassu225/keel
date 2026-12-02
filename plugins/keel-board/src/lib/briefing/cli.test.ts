@@ -345,6 +345,36 @@ test('runs: start, finish moves the cursor; failed runs do not; context reads it
   await assert.rejects(runStart(e, 'schedule', '6am'), InputError);
 });
 
+test('runs belong to a project: start stamps it, the cursor reads only that project\'s runs, an untagged run is the legacy project\'s', async () => {
+  const e = env();
+  e.legacyProject = P;
+  // an old run (no projectId): the legacy project's
+  await e.store.upsertBriefingRun('any', {
+    uid: 'old', trigger: 'schedule', slot: null, startedAt: '2026-10-20T06:00:00.000Z', endedAt: '2026-10-20T06:01:00.000Z',
+    status: 'ok', slackCursor: '2026-10-20T06:00:00.000Z', added: 0, updated: 0, summary: null, error: null,
+  });
+  // another project's newer run
+  await e.store.upsertBriefingRun('any', {
+    uid: 'other', projectId: 'elsewhere', trigger: 'button', slot: null, startedAt: '2026-10-25T06:00:00.000Z', endedAt: '2026-10-25T06:01:00.000Z',
+    status: 'ok', slackCursor: '2026-10-25T06:00:00.000Z', added: 0, updated: 0, summary: null, error: null,
+  });
+  const run = await runStart(e, 'catchup', null);
+  assert.equal(run.projectId, P);
+  assert.equal(run.trigger, 'catchup');
+  assert.equal(run.previousCursor, '2026-10-20T06:00:00.000Z', 'the other project\'s newer cursor is not used');
+  const ctx = await context(e, { units: [], inboxOpen: 0 });
+  assert.equal(ctx.cursor, '2026-10-20T06:00:00.000Z');
+  assert.equal(ctx.lastRun?.uid, run.uid);
+  // another project's context sees only its own run
+  const other = { ...e, project: 'elsewhere' };
+  assert.equal((await context(other, { units: [], inboxOpen: 0 })).cursor, '2026-10-25T06:00:00.000Z');
+  // with no legacy project, an untagged run counts for nobody
+  const none = { ...e, legacyProject: null };
+  assert.equal((await context(none, { units: [], inboxOpen: 0 })).cursor, null);
+  // outside a listed project a run cannot start
+  await assert.rejects(runStart({ ...e, project: null }, 'schedule', null), InputError);
+});
+
 test('context: open by due, every key, archived in the last 14 days', async () => {
   const e = env();
   const [a, b, c] = await add(e, [

@@ -22,7 +22,7 @@ export interface RetagResult {
   retagged: Record<OwnedCollection, number>;
   /** devices/{from}: deleted (or would be), or missing. */
   device: 'deleted' | 'missing';
-  /** meta/settings.masterDeviceId was the old id and is (or would be) moved. */
+  /** meta/settings.masterDeviceId, or a project's master device in meta/settings.masters, was the old id and is (or would be) moved. */
   master: boolean;
   batches: number;
 }
@@ -51,7 +51,10 @@ export async function retagDevice(db: DocDb, opts: RetagOptions): Promise<RetagR
   res.device = old ? 'deleted' : 'missing';
 
   const settings = await db.get('meta/settings');
-  res.master = settings?.masterDeviceId === from;
+  const oldMaster = settings?.masterDeviceId === from;
+  const masters = (settings?.masters ?? null) as Record<string, { deviceId?: string | null }> | null;
+  const movedMasters = masters ? Object.entries(masters).filter(([, m]) => m?.deviceId === from).map(([id]) => id) : [];
+  res.master = oldMaster || movedMasters.length > 0;
 
   for (const coll of OWNED_COLLECTIONS) {
     const ids = (await db.list(coll, ['deviceId'])).filter((d) => d.data.deviceId === from).map((d) => d.id);
@@ -65,9 +68,15 @@ export async function retagDevice(db: DocDb, opts: RetagOptions): Promise<RetagR
     if (ids.length) log(`${coll}: moved ${ids.length} doc(s) to ${to}`);
   }
   if (opts.dryRun) return res;
-  if (res.master) {
+  if (oldMaster) {
     await db.write([{ op: 'merge', path: 'meta/settings', data: { masterDeviceId: to } }]);
     log(`meta/settings: master device ${from} → ${to}`);
+  }
+  if (masters && movedMasters.length) {
+    // The whole map, replaced: a merge of one entry could keep fields it no longer has.
+    const next = Object.fromEntries(Object.entries(masters).map(([id, m]) => [id, movedMasters.includes(id) ? { ...m, deviceId: to } : m]));
+    await db.write([{ op: 'merge', path: 'meta/settings', data: { masters: next }, replace: ['masters'] }]);
+    log(`meta/settings: master of ${movedMasters.join(', ')}: device ${from} → ${to}`);
   }
   if (old) {
     await db.write([{ op: 'delete', path: `devices/${from}` }]);

@@ -6,6 +6,10 @@
 // GET  → { removeCommand, gcsArchive, reminders, notes, briefing, … }
 // POST { removeCommand?, gcsArchive?, reminders?, notes?, briefing? } → persist
 // (merges with existing; blocks this route doesn't know are kept as they are).
+// POST { action: 'masterDevice', projectId, deviceId: string | null }   → meta/settings.masters[projectId].deviceId
+// POST { action: 'masterStop', projectId, stopped: boolean }            → .stopped, and .stoppedAt (now, or null)
+//   Settings → Masters and the Desk master card; store-only, one action per request
+//   (the same code as /api/devices' changes: lib/devicesdb.ts). 409 before the device backfill.
 //
 // Several devices (src/lib/sharedsettings.ts): the shared blocks (briefing,
 // notes, reminders, gcsArchive, transcriptBackup) live in the store's
@@ -21,6 +25,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { NextResponse } from 'next/server';
+import { applyDevicesChanges, DevicesError, parseChanges } from '@/lib/devicesdb';
 import { loadDataEnv } from '@/lib/envfile';
 import { getSettingsDoc, mergeSettingsDoc, serverConfig, SHARED_SETTINGS_BLOCKS, queuedWriteRefusal } from '@/lib/serverdb';
 import type { SettingsDoc } from '@/lib/types';
@@ -133,9 +138,11 @@ function withStore(raw: Raw, doc: SettingsDoc | null | undefined): Raw {
   }
   if (doc.sharedUpdatedAt) out.sharedUpdatedAt = doc.sharedUpdatedAt;
   if (doc.masterDeviceId) out.masterDeviceId = doc.masterDeviceId;
-  // The project the master belongs to (Settings → Devices): absent in the store = automatic.
+  // The retired master project, and each project's master (Settings → Masters).
   if (doc.masterProjectId) out.masterProjectId = doc.masterProjectId;
   else delete out.masterProjectId;
+  if (isObj(doc.masters)) out.masters = doc.masters;
+  else delete out.masters;
   return out;
 }
 
@@ -209,6 +216,7 @@ export async function GET(): Promise<NextResponse> {
 
 export async function POST(req: Request): Promise<NextResponse> {
   let body: {
+    action?: string;
     removeCommand?: string;
     gcsArchive?: Partial<GcsArchive>;
     reminders?: Partial<Reminders>;
@@ -219,6 +227,19 @@ export async function POST(req: Request): Promise<NextResponse> {
     body = await req.json();
   } catch {
     return NextResponse.json({ error: 'invalid request body' }, { status: 400 });
+  }
+  // A master action (Settings → Masters, the Desk master card): store-only, not a settings block.
+  const action = (body as { action?: unknown }).action;
+  if (action === 'masterDevice' || action === 'masterStop') {
+    const readOnly = queuedWriteRefusal();
+    if (readOnly) return readOnly;
+    try {
+      await applyDevicesChanges(parseChanges({ changes: [body] }));
+      return NextResponse.json({ ok: true });
+    } catch (e) {
+      if (e instanceof DevicesError) return NextResponse.json({ error: e.message }, { status: e.status });
+      return NextResponse.json({ error: (e as Error)?.message ?? 'store error' }, { status: 500 });
+    }
   }
   // The shared blocks go to the store: refused while this device is behind the
   // store's data format or waits for the move; queued while its daemon starts

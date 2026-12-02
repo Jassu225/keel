@@ -1,4 +1,4 @@
-// Shared formatting and styling for the Briefing and Daily log pages.
+// Shared formatting and styling for the Desk page.
 import type { BoardSection } from '@/lib/briefing-escalation';
 import type { BriefingItemDoc, BriefingStage, Resolution } from '@/lib/types';
 

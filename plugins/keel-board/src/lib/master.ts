@@ -1,18 +1,19 @@
-// lib/master.ts — the daemon's side of the Briefing master session
-// (docs/briefing.md, "The master" and "Daemon"): the scheduled request files
-// and the supervisor that starts or hard-restarts the master.
+// lib/master.ts — the daemon's side of a project's master session
+// (docs/briefing.md, "The master" and "Daemon"): the scheduled request files,
+// the supervisor that starts or hard-restarts the master, and the stop.
 //
-// Files, all under <dataDir>/master/ (the same dir claude-keel-master and the
-// keel-master mod use):
+// Every project can have its own master, so every project has its own dir,
+// <dataDir>/master/<projectId>/ (the same dir claude-keel-master and the
+// keel-master mod use, KEEL_MASTER_DIR). Its files:
 //   session.json        { v: 1, sessionId, pid, tmuxPane, cwd, startedAt, handoff } — the launcher writes it, the mod fills pid
 //   heartbeat.json      { sessionId, at, busy } — the mod, every 30 s
-//   requests/<iso>-<trigger>.json  { v: 1, id, trigger, slot, createdAt, prompt } — the daemon writes `schedule` ones
-//   daemon-state.json   { v: 1, slotAt, lastActionAt, lastAction } — the daemon's own memory across restarts
+//   requests/<iso>-<trigger>.json  { v: 1, id, trigger, slot, createdAt, prompt } — the daemon writes `schedule`, `catchup` and `stop` ones
+//   daemon-state.json   { v: 1, slotAt, lastActionAt, lastAction, wasStopped, stopRequestedAt, missedWhileStopped } — the daemon's own memory across restarts
 //   notices.json        { v: 1, items: { <uid>: { hot?, overdue?, lastNag? } } } — the briefing notices the daemon sent
 //   launch.log          output of the start/restart commands the daemon runs (append)
 //   start-request.json  { v: 1, at, by } — the board's "Start master"; the daemon takes it on its next tick
 //
-// The decisions (which slot to write, start or restart) are pure functions with
+// The decisions (which slot to write, start, restart or stop) are pure functions with
 // tests (master.test.ts); the rest is file and process I/O for daemon.ts. What
 // the daemon did (starts, restarts, schedule requests) is also kept as history
 // in the store's master_events (lib/master-events.ts) for the Activity Log.
@@ -39,19 +40,15 @@ import { ksPluginRoot } from './ksroot.js';
 
 // ── the commands the daemon runs (plugins/keel/scripts) ──────────────────────
 // Kept here, in one place: part D owns these scripts and their flags.
-/** No live master: start one in a new tmux window (or a new tmux session). */
-export const MASTER_START_CMD = ['claude-keel-master', '--detached'] as const;
-/** A master that stopped taking requests: replace it, no handoff. */
-export const MASTER_RESTART_CMD = ['claude-keel-restart', '--master', '--force'] as const;
-/** Earlier keel releases' names for a command, used while the keel plugin here is still older. */
-const OLD_SCRIPT_NAMES: Record<string, string> = { 'claude-keel-restart': 'claude-keel-rc-restart' };
+/** The launcher that starts a master (the scripts dir is found by it). */
+export const MASTER_START_SCRIPT = 'claude-keel-master';
+/** No live master: start the project's in a new tmux window (or a new tmux session). */
+export const masterStartCmd = (projectId: string): readonly string[] => [MASTER_START_SCRIPT, '--project', projectId, '--detached'];
 
 /** A request older than this, with a stale heartbeat, means the master is stuck. */
 export const REQUEST_STUCK_MS = 15 * 60_000;
 /** A heartbeat older than this is stale (the mod writes one every 30 s). */
 export const HEARTBEAT_STALE_MS = 5 * 60_000;
-/** At most one start or restart per this long. */
-export const ACTION_GAP_MS = 10 * 60_000;
 /** A session.json this young with no pid yet is a master still starting up. */
 export const START_GRACE_MS = 3 * 60_000;
 /** With no pid yet, a heartbeat of the same session this fresh also means
@@ -59,8 +56,12 @@ export const START_GRACE_MS = 3 * 60_000;
 export const STARTING_BEAT_MS = 2 * 60_000;
 /** A schedule slot missed (daemon down, Mac asleep) is still written within this long. */
 export const MISSED_SLOT_MS = 6 * 3_600_000;
+/** A stop request the session has not acted on within this long: the daemon ends the session. */
+export const STOP_GRACE_MS = 3 * 60_000;
+/** The most a stop request that was taken (the master is running its stop skill) may take before the daemon ends the session anyway (a wedged session). */
+export const STOP_MAX_MS = 20 * 60_000;
 
-export type Trigger = 'schedule' | 'button' | 'restart';
+export type Trigger = 'schedule' | 'button' | 'restart' | 'catchup' | 'stop';
 
 export interface MasterSession {
   v: 1;
@@ -94,6 +95,14 @@ export interface DaemonState {
   /** ISO of the last start/restart the daemon ran. */
   lastActionAt: string | null;
   lastAction: 'start' | 'restart' | null;
+  /** The `stopped` flag the daemon last acted on: a change of it is what starts or ends a stop. */
+  wasStopped: boolean;
+  /** ISO of the stop request it wrote. */
+  stopRequestedAt: string | null;
+  /** ISO of when the request was seen taken (gone from requests/): the master began its stop skill. The session still alive STOP_GRACE_MS later (and not busy), or STOP_MAX_MS later, is ended. */
+  stopTakenAt: string | null;
+  /** A scheduled Briefing run came due while the master was stopped: Start writes one `catchup`. */
+  missedWhileStopped: boolean;
 }
 
 // ── schedule slots ─────────────────────────────────────────────────────────
@@ -116,29 +125,33 @@ export function latestSlot(now: Date, schedule: readonly string[]): { slot: stri
 
 /**
  * What the schedule job does at `now`. Each slot is handled once: written as a
- * request when briefing is on and the slot is at most MISSED_SLOT_MS old, else
- * only marked handled (off, too old, or the very first run — which arms the
- * clock rather than firing a slot that passed before the feature existed).
- * `advanceTo` is the new `slotAt` to remember; null = nothing to do.
+ * request when Briefing applies (`enabled`: on, and the project's profile names
+ * a source) and the slot is at most MISSED_SLOT_MS old, else only marked handled
+ * (not applying, too old, or the very first run — which arms the clock rather
+ * than firing a slot that passed before the feature existed). While the master
+ * is `stopped` a slot that would have been written is counted (`missed`), not
+ * written. `advanceTo` is the new `slotAt` to remember; null = nothing to do.
  */
 export function decideSchedule(input: {
   now: Date;
   schedule: readonly string[];
   enabled: boolean;
   slotAt: string | null;
-}): { write: { slot: string; at: Date } | null; advanceTo: Date | null; why: string } {
+  stopped?: boolean;
+}): { write: { slot: string; at: Date } | null; advanceTo: Date | null; missed: boolean; why: string } {
   const latest = latestSlot(input.now, input.schedule);
-  if (!latest) return { write: null, advanceTo: null, why: 'no schedule' };
+  if (!latest) return { write: null, advanceTo: null, missed: false, why: 'no schedule' };
   const handled = input.slotAt ? Date.parse(input.slotAt) : NaN;
   if (Number.isFinite(handled) && handled >= latest.at.getTime()) {
-    return { write: null, advanceTo: null, why: 'slot already handled' };
+    return { write: null, advanceTo: null, missed: false, why: 'slot already handled' };
   }
-  if (!Number.isFinite(handled)) return { write: null, advanceTo: latest.at, why: 'first run: armed' };
-  if (!input.enabled) return { write: null, advanceTo: latest.at, why: 'briefing off' };
+  if (!Number.isFinite(handled)) return { write: null, advanceTo: latest.at, missed: false, why: 'first run: armed' };
+  if (!input.enabled) return { write: null, advanceTo: latest.at, missed: false, why: 'briefing does not apply' };
   if (input.now.getTime() - latest.at.getTime() > MISSED_SLOT_MS) {
-    return { write: null, advanceTo: latest.at, why: 'missed by more than 6 h' };
+    return { write: null, advanceTo: latest.at, missed: false, why: 'missed by more than 6 h' };
   }
-  return { write: latest, advanceTo: latest.at, why: 'due' };
+  if (input.stopped) return { write: null, advanceTo: latest.at, missed: true, why: 'master stopped: slot counted as missed' };
+  return { write: latest, advanceTo: latest.at, missed: false, why: 'due' };
 }
 
 /** The scheduled request's prompt (the keel-master briefing skill: `<trigger> [slot]`). */
@@ -146,19 +159,65 @@ export function schedulePrompt(slot: string): string {
   return `/keel-master:briefing schedule ${slot}`;
 }
 
+/** The one run after a stop in which slots were missed. */
+export const CATCHUP_PROMPT = '/keel-master:briefing catchup';
+/** The stop request: the master writes a handoff and ends its session. */
+export const STOP_PROMPT = '/keel-master:stop requested from the board';
+
 // ── supervision ────────────────────────────────────────────────────────────
 
-export type SupervisorAction = 'start' | 'restart';
+/** What the supervisor does to a master that is not stopped: mark a gone one stopped (it never starts one). */
+export type SupervisorAction = 'markStopped';
 
 /**
- * Start, hard-restart or leave the master. `alive` = session.json names a
- * running Claude process (by pid, or by its session id among live sessions).
+ * A master that is starting, not down: no live process yet, and session.json has
+ * no pid and was written under START_GRACE_MS ago, or the mod is beating for this
+ * session (its pid is not recorded nor its process seen yet), or — when
+ * `lastActionAt` is given — the daemon ran a start or restart command that long
+ * ago and it has not finished starting.
+ */
+export function masterStarting(input: {
+  now: number;
+  session: MasterSession | null;
+  alive: boolean;
+  heartbeat: Heartbeat | null;
+  lastActionAt?: number | null;
+}): boolean {
+  if (input.alive) return false;
+  const { now, session } = input;
+  if (input.lastActionAt != null && now - input.lastActionAt < START_GRACE_MS) return true;
+  if (!session || session.pid !== null) return false;
+  const started = Date.parse(session.startedAt);
+  // A heartbeat from THIS session (a previous master's last beat says nothing
+  // about this one) under STARTING_BEAT_MS old: the mod is running.
+  const beatAt = input.heartbeat && input.heartbeat.sessionId === session.sessionId ? Date.parse(input.heartbeat.at) : NaN;
+  return (Number.isFinite(started) && now - started < START_GRACE_MS) || (Number.isFinite(beatAt) && now - beatAt < STARTING_BEAT_MS);
+}
+
+/** What this session's heartbeat says right now: `busy` / `idle` while it is fresh (under HEARTBEAT_STALE_MS), `none` when missing, stale or another session's. */
+export function beatState(now: number, session: MasterSession | null, heartbeat: Heartbeat | null): 'busy' | 'idle' | 'none' {
+  if (!session || !heartbeat || heartbeat.sessionId !== session.sessionId) return 'none';
+  const at = Date.parse(heartbeat.at);
+  if (!Number.isFinite(at) || now - at >= HEARTBEAT_STALE_MS) return 'none';
+  return heartbeat.busy ? 'busy' : 'idle';
+}
+
+/**
+ * What a master that is not stopped needs from its device's daemon. A master
+ * is never started or restarted by the daemon on its own (owner's decision): it
+ * runs only after Start, and once it is gone (it crashed, exited, the Mac
+ * rebooted, or a start failed) it is marked stopped, so it stays down until
+ * someone presses Start again. `alive` = session.json names a running Claude
+ * process (by pid, or by its session id among live sessions); `lastActionAt` =
+ * the daemon's last start command, whose grace counts as starting;
  * `oldestRequestAt` = ms epoch of the oldest file still in requests/.
- * Rules: no live master → start; a request pending > 15 min and a heartbeat
- * older than 5 min (or none) → restart; never two actions within 10 min.
+ * Rules: stopped → nothing; running or still starting → nothing (a request
+ * pending > 15 min with a heartbeat older than 5 min, or none, is only
+ * reported: Restart is the board's); gone → mark it stopped.
  */
 export function decideSupervision(input: {
   now: number;
+  stopped?: boolean;
   session: MasterSession | null;
   alive: boolean;
   heartbeat: Heartbeat | null;
@@ -166,53 +225,65 @@ export function decideSupervision(input: {
   lastActionAt: number | null;
 }): { action: SupervisorAction | null; why: string } {
   const { now } = input;
-  let want: { action: SupervisorAction; why: string } | null = null;
-  const started = input.session ? Date.parse(input.session.startedAt) : NaN;
-  // A heartbeat from THIS session (a previous master's last beat says nothing
-  // about this one) under STARTING_BEAT_MS old: the mod is running.
-  const beatAt = input.heartbeat && input.session && input.heartbeat.sessionId === input.session.sessionId
-    ? Date.parse(input.heartbeat.at)
-    : NaN;
-  const ownBeatFresh = Number.isFinite(beatAt) && now - beatAt < STARTING_BEAT_MS;
-  if (!input.session) want = { action: 'start', why: 'no session.json' };
-  else if (
-    !input.alive &&
-    input.session.pid === null &&
-    ((Number.isFinite(started) && now - started < START_GRACE_MS) || ownBeatFresh)
-  ) {
-    // Starting, not down: just launched (by anyone) and the mod has not filled
-    // pid yet, or the mod is beating for this session but its pid is not
-    // recorded (nor its process seen) yet. Starting another would run two masters.
-    return { action: null, why: 'ok' };
-  } else if (!input.alive) {
-    want = {
-      action: 'start',
-      why: input.session.pid ? `pid ${input.session.pid} is not running` : 'no live process for session.json',
-    };
-  } else if (input.oldestRequestAt !== null && now - input.oldestRequestAt > REQUEST_STUCK_MS) {
-    const beat = input.heartbeat ? Date.parse(input.heartbeat.at) : NaN;
-    const beatAge = Number.isFinite(beat) ? now - beat : Infinity;
-    if (beatAge > HEARTBEAT_STALE_MS) {
-      const mins = Math.round((now - input.oldestRequestAt) / 60_000);
-      want = {
-        action: 'restart',
-        why: `a request pending ${mins} min, heartbeat ${
-          Number.isFinite(beatAge) ? `${Math.round(beatAge / 60_000)} min old` : 'missing'
-        }`,
-      };
+  if (input.stopped) return { action: null, why: 'stopped' };
+  if (input.alive) {
+    if (input.oldestRequestAt !== null && now - input.oldestRequestAt > REQUEST_STUCK_MS) {
+      const beat = input.heartbeat ? Date.parse(input.heartbeat.at) : NaN;
+      const beatAge = Number.isFinite(beat) ? now - beat : Infinity;
+      if (beatAge > HEARTBEAT_STALE_MS) {
+        const mins = Math.round((now - input.oldestRequestAt) / 60_000);
+        return {
+          action: null,
+          why: `stuck: a request pending ${mins} min, heartbeat ${
+            Number.isFinite(beatAge) ? `${Math.round(beatAge / 60_000)} min old` : 'missing'
+          } (Restart it on the board)`,
+        };
+      }
     }
+    return { action: null, why: 'ok' };
   }
-  if (!want) return { action: null, why: 'ok' };
-  if (input.lastActionAt !== null && now - input.lastActionAt < ACTION_GAP_MS) {
-    return { action: null, why: `${want.action} wanted (${want.why}) but the last action was under 10 min ago` };
+  // Starting, not gone: just launched (by anyone, or by the daemon's start command
+  // under its grace) and the mod has not filled pid yet, or the mod is beating for
+  // this session but its pid is not recorded (nor its process seen) yet.
+  if (masterStarting({ now, session: input.session, alive: false, heartbeat: input.heartbeat, lastActionAt: input.lastActionAt })) {
+    return { action: null, why: 'ok' };
   }
-  return want;
+  const why = !input.session
+    ? 'no master session'
+    : input.session.pid
+      ? `pid ${input.session.pid} is not running`
+      : 'no live process for session.json';
+  return { action: 'markStopped', why };
+}
+
+/**
+ * Whether a "Start master" press should launch one: yes unless a master is
+ * running or still starting (the same test as decideSupervision, without the
+ * daemon's own last start: a person asked for it).
+ */
+export function decideManualStart(input: {
+  now: number;
+  stopped?: boolean;
+  session: MasterSession | null;
+  alive: boolean;
+  heartbeat: Heartbeat | null;
+}): { start: boolean; why: string } {
+  if (input.stopped) return { start: false, why: 'the master is stopped (Start it on the board first)' };
+  const d = decideSupervision({ ...input, oldestRequestAt: null, lastActionAt: null });
+  if (d.action === 'markStopped') return { start: true, why: `requested from the board (${d.why})` };
+  return { start: false, why: input.alive ? 'the master is already running' : 'the master is still starting' };
 }
 
 // ── file I/O ───────────────────────────────────────────────────────────────
 
-export function masterDir(dataDir: string): string {
+/** <dataDir>/master: every project's master dir lives under it. */
+export function masterRoot(dataDir: string): string {
   return join(dataDir, 'master');
+}
+
+/** One project's master dir (KEEL_MASTER_DIR for its launcher and mod). */
+export function masterDir(dataDir: string, projectId: string): string {
+  return join(masterRoot(dataDir), projectId);
 }
 
 function readJson(path: string): unknown {
@@ -272,22 +343,6 @@ export function takeStartRequest(dir: string): { at: string | null; by: string; 
   };
 }
 
-/**
- * Whether a "Start master" press should launch one: yes unless a master is
- * running or still starting (the same test as decideSupervision, without its
- * 10-minute gap or stuck-request rule — a person asked for it).
- */
-export function decideManualStart(input: {
-  now: number;
-  session: MasterSession | null;
-  alive: boolean;
-  heartbeat: Heartbeat | null;
-}): { start: boolean; why: string } {
-  const d = decideSupervision({ ...input, oldestRequestAt: null, lastActionAt: null });
-  if (d.action === 'start') return { start: true, why: `requested from the board (${d.why})` };
-  return { start: false, why: input.alive ? 'the master is already running' : 'the master is still starting' };
-}
-
 export function readHeartbeat(dir: string): Heartbeat | null {
   const raw = readJson(join(dir, 'heartbeat.json'));
   if (!isObject(raw) || typeof raw.at !== 'string') return null;
@@ -301,13 +356,21 @@ export function readHeartbeat(dir: string): Heartbeat | null {
 export function readDaemonState(dir: string): DaemonState {
   const raw = readJson(join(dir, 'daemon-state.json'));
   const str = (v: unknown) => (typeof v === 'string' ? v : null);
-  if (!isObject(raw)) return { v: 1, slotAt: null, lastActionAt: null, lastAction: null };
+  if (!isObject(raw)) return emptyDaemonState();
   return {
     v: 1,
     slotAt: str(raw.slotAt),
     lastActionAt: str(raw.lastActionAt),
     lastAction: raw.lastAction === 'start' || raw.lastAction === 'restart' ? raw.lastAction : null,
+    wasStopped: raw.wasStopped === true,
+    stopRequestedAt: str(raw.stopRequestedAt),
+    stopTakenAt: str(raw.stopTakenAt),
+    missedWhileStopped: raw.missedWhileStopped === true,
   };
+}
+
+export function emptyDaemonState(): DaemonState {
+  return { v: 1, slotAt: null, lastActionAt: null, lastAction: null, wasStopped: false, stopRequestedAt: null, stopTakenAt: null, missedWhileStopped: false };
 }
 
 export function writeDaemonState(dir: string, state: DaemonState): void {
@@ -388,6 +451,211 @@ export function writeRequest(
   return req;
 }
 
+/** Remove the pending request files of one trigger (a stop request, when the master was started again before it ran). Returns how many. */
+export function removePendingRequests(dir: string, trigger: Trigger): number {
+  let n = 0;
+  for (const r of pendingRequests(dir)) {
+    if (r.trigger !== trigger) continue;
+    try {
+      unlinkSync(join(dir, 'requests', r.name));
+      n++;
+    } catch {
+      // taken by the mod meanwhile
+    }
+  }
+  return n;
+}
+
+// ── stopping ───────────────────────────────────────────────────────────────
+
+export interface StopDecision {
+  /** Write the `stop` request (the stopped flag just turned on and a master lives or is starting). */
+  writeStop: boolean;
+  /** The master did not stop in time (see decideStop) and the session still lives: end it. */
+  kill: boolean;
+  /** The stopped flag just turned off: start the master as a Start press does. */
+  start: boolean;
+  /** …and write one `catchup` request (a scheduled run was missed while stopped and Briefing applies). */
+  catchup: boolean;
+  /** A stop request still waiting would stop the master just started: remove it. */
+  dropStop: boolean;
+  next: { wasStopped: boolean; stopRequestedAt: number | null; stopTakenAt: number | null; missedWhileStopped: boolean };
+  why: string;
+}
+
+/**
+ * What the `stopped` flag (meta/settings.masters[id].stopped) asks of the
+ * daemon, from the flag it last acted on (`wasStopped`, kept in daemon-state):
+ * - turned on, a master lives or is still starting (`starting`: its process
+ *   is not seen yet; the mod takes the request once it has loaded) → write the
+ *   stop request;
+ * - the request is then watched: seen gone from requests/ (`stopPending` false)
+ *   = taken, the master runs its stop skill (`stopTakenAt`). The session still
+ *   lives STOP_GRACE_MS after that and its heartbeat does not say busy → end it;
+ *   whatever the heartbeat says, STOP_MAX_MS after → end it (a wedged session).
+ *   A request nobody took while the mod is not beating (`beat` none) for
+ *   STOP_GRACE_MS → end it (nothing will take it). A master that beats and is
+ *   busy with something else is left to finish and take it. Asked again after
+ *   the same wait while it lives;
+ * - turned off → start the master, plus one catch-up run when slots were
+ *   missed while stopped and Briefing applies. While Briefing's applicability
+ *   is still unknown (`briefingApplies` null) the missed flag is kept, and the
+ *   catch-up decided on a later call (the not-stopped branch) once it is known.
+ * A master someone launched by hand while stopped is left alone.
+ */
+export function decideStop(input: {
+  now: number;
+  stopped: boolean;
+  wasStopped: boolean;
+  alive: boolean;
+  /** No live process yet, but a master is launching (masterStarting). */
+  starting?: boolean;
+  stopRequestedAt: number | null;
+  stopTakenAt?: number | null;
+  /** A `stop` request file is still in requests/ (default: yes, as long as nothing says otherwise). */
+  stopPending?: boolean;
+  /** The master's heartbeat now (beatState); default `none`. */
+  beat?: 'busy' | 'idle' | 'none';
+  missedWhileStopped: boolean;
+  briefingApplies: boolean | null;
+}): StopDecision {
+  const none = { writeStop: false, kill: false, start: false, catchup: false, dropStop: false };
+  const takenAt = input.stopTakenAt ?? null;
+  const beat = input.beat ?? 'none';
+  const keep = { wasStopped: input.stopped, stopRequestedAt: input.stopRequestedAt, stopTakenAt: takenAt, missedWhileStopped: input.missedWhileStopped };
+  const lives = input.alive || input.starting === true;
+  if (input.stopped) {
+    if (!input.wasStopped) {
+      if (!lives) return { ...none, next: { ...keep, stopRequestedAt: null, stopTakenAt: null }, why: 'stopped, no master running' };
+      return {
+        ...none,
+        writeStop: true,
+        next: { ...keep, stopRequestedAt: input.now, stopTakenAt: null },
+        why: input.alive ? 'stopped: asking the master to stop' : 'stopped: the master is still starting, its stop request waits for it',
+      };
+    }
+    if (input.stopRequestedAt === null) return { ...none, next: keep, why: 'stopped' };
+    if (!lives) return { ...none, next: { ...keep, stopRequestedAt: null, stopTakenAt: null }, why: 'stopped: the master ended' };
+    // Taken: the request left requests/ (the mod took it, or dropped it).
+    const taken = takenAt ?? (input.stopPending === false ? input.now : null);
+    const next = { ...keep, stopTakenAt: taken };
+    if (!input.alive) return { ...none, next, why: 'stopped: waiting for the starting master to take the stop request' };
+    let kill = false;
+    let why = 'stopped: waiting for the master to stop';
+    if (taken !== null) {
+      const age = input.now - taken;
+      if (age >= STOP_MAX_MS) {
+        kill = true;
+        why = 'the master did not finish stopping within 20 min: ending its session';
+      } else if (age >= STOP_GRACE_MS && beat !== 'busy') {
+        kill = true;
+        why = 'the master did not stop within 3 min of taking the request: ending its session';
+      }
+    } else if (beat === 'none' && input.now - input.stopRequestedAt >= STOP_GRACE_MS) {
+      kill = true;
+      why = 'nothing took the stop request within 3 min (the master is not beating): ending its session';
+    }
+    if (kill) return { ...none, kill: true, next: { ...next, stopRequestedAt: input.now, stopTakenAt: input.now }, why };
+    return { ...none, next, why };
+  }
+  if (!input.wasStopped) {
+    // Started earlier while Briefing's applicability was unknown: decide the catch-up now it is.
+    if (input.missedWhileStopped && input.briefingApplies !== null) {
+      return {
+        ...none,
+        catchup: input.briefingApplies,
+        next: { ...keep, missedWhileStopped: false },
+        why: input.briefingApplies ? 'a run was missed while stopped: catching up' : 'not stopped',
+      };
+    }
+    return { ...none, next: keep, why: 'not stopped' };
+  }
+  const catchup = input.missedWhileStopped && input.briefingApplies === true;
+  const wait = input.missedWhileStopped && input.briefingApplies === null;
+  return {
+    ...none,
+    start: true,
+    catchup,
+    dropStop: true,
+    next: { wasStopped: false, stopRequestedAt: null, stopTakenAt: null, missedWhileStopped: wait },
+    why: catchup ? 'started again; a run was missed while stopped' : wait ? 'started again; a run was missed while stopped (the catch-up waits for the project\'s sources)' : 'started again',
+  };
+}
+
+/** The state a project's daemon file starts from when its master has just moved to this device: nothing of an earlier stint here (stop, taken request, missed runs) carries over, `wasStopped` is the flag as it is now (so no stop or start fires for it). The schedule's slot and the last action are kept. */
+export function stateOnTakeover(prev: DaemonState, stopped: boolean): DaemonState {
+  return { ...prev, wasStopped: stopped, stopRequestedAt: null, stopTakenAt: null, missedWhileStopped: false };
+}
+
+/** The tmux session name chars: tmux can't hold `.`, `:` or blanks, so the launcher (lib/master-project.sh kmp_resolve, `tr -c 'A-Za-z0-9_-' '-'`) turns every other byte into `-`. */
+export function safeMasterName(name: string): string {
+  return Array.from(Buffer.from(name, 'utf8'), (b) => (/[A-Za-z0-9_-]/.test(String.fromCharCode(b)) ? String.fromCharCode(b) : '-')).join('');
+}
+
+/** The project's master tmux session, peer name and Remote Control name: `<safe project name>-master`. */
+export function masterTmuxSession(projectName: string): string {
+  return `${safeMasterName(projectName)}-master`;
+}
+
+/** What endMasterSession runs; replaced in tests. */
+export interface EndDeps {
+  /** The tmux session name of a pane (null when it cannot be told). */
+  paneSession(pane: string): string | null;
+  killPane(pane: string): void;
+  kill(pid: number): void;
+}
+
+const tmuxEnv = (): NodeJS.ProcessEnv => ({ ...process.env, PATH: `/opt/homebrew/bin:/usr/local/bin:${process.env.PATH ?? ''}` });
+
+const realEnd: EndDeps = {
+  // tmux lives in Homebrew, which launchd's PATH lacks (as the launcher adds).
+  paneSession(pane) {
+    try {
+      return execFileSync('tmux', ['display-message', '-p', '-t', pane, '#{session_name}'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], env: tmuxEnv() }).trim() || null;
+    } catch {
+      return null;
+    }
+  },
+  killPane(pane) {
+    execFileSync('tmux', ['kill-pane', '-t', pane], { stdio: 'ignore', env: tmuxEnv() });
+  },
+  kill(pid) {
+    process.kill(pid, 'SIGTERM');
+  },
+};
+
+/**
+ * End a master session that did not stop: its tmux pane — only when the pane
+ * sits in the project's own master tmux session `tmuxSession` (never a terminal
+ * the master was run from by hand, as claude-keel-restart --stop checks) — then
+ * its process (SIGTERM). Returns what was done, for the log.
+ */
+export function endMasterSession(session: MasterSession | null, pid: number | null, tmuxSession: string | null = null, deps: EndDeps = realEnd): string {
+  const done: string[] = [];
+  if (session?.tmuxPane) {
+    const pane = session.tmuxPane;
+    const inSession = tmuxSession ? deps.paneSession(pane) : null;
+    if (tmuxSession && inSession === tmuxSession) {
+      try {
+        deps.killPane(pane);
+        done.push(`killed tmux pane ${pane}`);
+      } catch {
+        done.push(`tmux pane ${pane} not killed`);
+      }
+    } else done.push(`tmux pane ${pane} left (not in ${tmuxSession ?? 'the master tmux session'})`);
+  }
+  const target = pid ?? session?.pid ?? null;
+  if (target) {
+    try {
+      deps.kill(target);
+      done.push(`SIGTERM to ${target}`);
+    } catch {
+      done.push(`pid ${target} not signalled`);
+    }
+  }
+  return done.join(', ') || 'nothing to end';
+}
+
 // ── processes ──────────────────────────────────────────────────────────────
 
 /** Whether `pid` is a running Claude process (the same test claude-keel-master
@@ -416,7 +684,7 @@ let scriptsDirCache: string | null = null;
  */
 export function ksScriptsDir(): string | null {
   if (scriptsDirCache) return scriptsDirCache;
-  const has = (d: string) => existsSync(join(d, MASTER_START_CMD[0]));
+  const has = (d: string) => existsSync(join(d, MASTER_START_SCRIPT));
   const env = process.env.KEEL_SCRIPTS_DIR;
   if (env && has(env)) return (scriptsDirCache = env);
   const ksRoot = ksPluginRoot('keel');
@@ -430,7 +698,7 @@ export function ksScriptsDir(): string | null {
     dir = up;
   }
   try {
-    const found = execFileSync('/bin/zsh', ['-c', `${LOGIN_PRELUDE} command -v ${MASTER_START_CMD[0]}`], {
+    const found = execFileSync('/bin/zsh', ['-c', `${LOGIN_PRELUDE} command -v ${MASTER_START_SCRIPT}`], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore'],
     }).trim();
@@ -448,7 +716,7 @@ const LOGIN_PRELUDE =
   '[ -f "$HOME/.zshrc" ] && source "$HOME/.zshrc"; } 2>/dev/null;';
 
 /**
- * Run a supervisor command (MASTER_START_CMD / MASTER_RESTART_CMD) from
+ * Run a supervisor command (masterStartCmd) from
  * plugins/keel/scripts through the login shell's PATH, detached so it outlives a
  * daemon restart. Its output goes to `<masterDir>/launch.log` (append), not to
  * pipes: a pipe to the daemon would SIGPIPE the command if the daemon exited
@@ -482,9 +750,7 @@ export function runMasterCommand(
     return;
   }
   const [name, ...args] = cmd;
-  let script = join(dir, name!);
-  const old = OLD_SCRIPT_NAMES[name!];
-  if (old && !existsSync(script) && existsSync(join(dir, old))) script = join(dir, old);
+  const script = join(dir, name!);
   const logPath = join(masterDirPath, 'launch.log');
   let out: number;
   try {
@@ -505,7 +771,7 @@ export function runMasterCommand(
     const child = spawn('/bin/zsh', ['-c', `${prelude} exec "$0" "$@"`, script, ...args], {
       stdio: ['ignore', out, out],
       detached: true,
-      // KEEL_MASTER_DIR: the scripts use the daemon's master dir instead of
+      // KEEL_MASTER_DIR: the scripts use the project's master dir instead of
       // resolving the data dir again under launchd's environment. Set only for
       // these two commands, not in the daemon's own env.
       env: { ...process.env, KEEL_BOARD_NODE_DIR: dirname(process.execPath), KEEL_MASTER_DIR: masterDirPath },
@@ -528,7 +794,7 @@ export function runMasterCommand(
   }
 }
 
-// ── the master's status (published to devices/{self}.master) ───────────────
+// ── the master's status (published to devices/{self}.masters[projectId]) ───
 // A port of the board's read (web/lib/masterFiles.ts masterStatus): the master
 // device's daemon publishes it so the boards of other devices can show it
 // (they can't read this device's files). Keep the two in step.
@@ -538,7 +804,7 @@ export const STATUS_STALE_MS = 2 * 60_000;
 
 export type MasterState = 'none' | 'starting' | 'down' | 'stale' | 'busy' | 'live';
 
-/** The board's MasterStatus (web/lib/types.ts), plus what devices/{id}.master needs. */
+/** The board's MasterStatus (web/lib/types.ts), plus what devices/{id}.masters needs. */
 export interface MasterStatusView {
   state: MasterState;
   session: MasterSession | null;
@@ -547,7 +813,10 @@ export interface MasterStatusView {
   heartbeatAgeMs: number | null;
   bridgeSessionId: string | null;
   pending: string[];
-  briefing: { enabled: boolean; schedule: string[] };
+  /** Briefing's switch and slots, and whether it applies to this project (on, and its profile names a source). */
+  briefing: { enabled: boolean; schedule: string[]; applies: boolean };
+  /** The master is stopped on purpose (meta/settings.masters[id].stopped). */
+  stopped: boolean;
   /** The heartbeat's time (null without one): a remote board computes the age itself. */
   heartbeatAt: string | null;
   /** The master's live pid, or null. */
@@ -564,9 +833,10 @@ export function masterStatusOf(input: {
   pid: number | null;
   bridgeSessionId: string | null;
   pending: string[];
-  briefing: { enabled: boolean; schedule: string[] };
+  briefing: { enabled: boolean; schedule: string[]; applies: boolean };
+  stopped: boolean;
 }): MasterStatusView {
-  const { now, session, pending, briefing } = input;
+  const { now, session, pending, briefing, stopped } = input;
   const publishedAt = new Date(now).toISOString();
   if (!session) {
     return {
@@ -578,6 +848,7 @@ export function masterStatusOf(input: {
       bridgeSessionId: null,
       pending,
       briefing,
+      stopped,
       heartbeatAt: input.heartbeat?.at ?? null,
       pid: null,
       publishedAt,
@@ -601,6 +872,7 @@ export function masterStatusOf(input: {
     bridgeSessionId: alive ? input.bridgeSessionId : null,
     pending,
     briefing,
+    stopped,
     heartbeatAt: beat?.at ?? null,
     pid: input.pid,
     publishedAt,
@@ -648,7 +920,12 @@ function bridgeSessionIdOf(session: MasterSession, pid: number | null): string |
 /** Read the master's status from its files (what the board's /api/briefing/master shows on this device). */
 export function readMasterStatus(
   dir: string,
-  opts: { now?: number; briefing: { enabled: boolean; schedule: string[] }; isClaude?: (pid: number) => boolean },
+  opts: {
+    now?: number;
+    briefing: { enabled: boolean; schedule: string[]; applies: boolean };
+    stopped?: boolean;
+    isClaude?: (pid: number) => boolean;
+  },
 ): MasterStatusView {
   const now = opts.now ?? Date.now();
   const session = readSession(dir);
@@ -665,6 +942,7 @@ export function readMasterStatus(
     bridgeSessionId: session ? bridgeSessionIdOf(session, pid) : null,
     pending,
     briefing: opts.briefing,
+    stopped: opts.stopped === true,
   });
 }
 

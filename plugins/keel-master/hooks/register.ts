@@ -17,15 +17,17 @@ import {
 } from './master'
 
 // The keel-master wake-up mod. Loaded only by `claude-keel-master`, which exports
-// KEEL_MASTER_DIR (= <keel-board data dir>/master) and KEEL_MASTER_HANDOFFS; without
-// KEEL_MASTER_DIR every hook passes straight through.
+// KEEL_MASTER_DIR (= <keel-board data dir>/master/<project id>: one master per
+// project), KEEL_MASTER_HANDOFFS, KEEL_MASTER_PROJECT, KEEL_MASTER_PROJECT_NAME and KEEL_MASTER_NAME;
+// without KEEL_MASTER_DIR every hook passes straight through.
 //
 // - session.json: fills in `pid` once loaded (and the session id after a
 //   `/clear`), only while this process is the master the file names.
 // - heartbeat.json every 30 s and on every main-loop turn start/end:
 //   `{ sessionId, at, busy }`, busy = a main-loop turn is running.
 // - requests/: checked every 15 s. When idle, the oldest request is moved to
-//   done/ and its prompt submitted as a turn.
+//   done/ and its prompt submitted as a turn (a `stop` request goes first and
+//   drops the others). Triggers: schedule, button, restart, catchup, stop.
 // - Context past 70 %: once, when idle, submits `/keel-master:restart context`.
 // - The master instructions (../instructions.md) as hidden context on the
 //   conversation's first prompt and on every wake-up (see the prompt.submit hook).
@@ -42,6 +44,8 @@ import {
 
 let masterDir = ''
 let handoffsDir = ''
+let projectId = ''
+let projectName = ''
 let sessionsDir = ''
 let instructions: string | null = null
 /** Session ids whose first prompt already carried the instructions. */
@@ -196,9 +200,12 @@ export const register: Register = on => {
     if (!dir) return next(e)
     masterDir = dir.replace(/\/+$/, '')
     handoffsDir = (await $.env.get('KEEL_MASTER_HANDOFFS')) ?? ''
+    projectId = (await $.env.get('KEEL_MASTER_PROJECT')) ?? ''
+    projectName = (await $.env.get('KEEL_MASTER_PROJECT_NAME')) ?? ''
+    const masterName = (await $.env.get('KEEL_MASTER_NAME')) ?? ''
     sessionsDir = `${(await $.env.get('HOME')) ?? ''}/.claude/sessions`
     const template = await readText($, `${$.plugin.root}/instructions.md`)
-    instructions = template ? instructionsSection(template, { masterDir, handoffsDir, cwd: e.cwd }) : null
+    instructions = template ? instructionsSection(template, { masterDir, handoffsDir, cwd: e.cwd, project: projectId, projectName, masterName }) : null
 
     const result = await next(e)
     await beat($).catch(() => undefined)

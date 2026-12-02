@@ -4,7 +4,7 @@
 # session (keel.KEEL_REMOTE_CONTROL); --rc turns it on for the new one regardless.
 #
 #   claude-keel-restart [<ticket>] [--rc] [--dry-run]
-#   claude-keel-restart --master [--handoff <file>] [--force] [--dry-run]
+#   claude-keel-restart --master [--project <id>] [--handoff <file>] [--force] [--stop] [--dry-run]
 #
 # <ticket> defaults to this checkout's workflow unit. keel-board (`keel-board session`)
 # says which Claude process works the ticket's worktree and in which tmux pane;
@@ -18,18 +18,26 @@
 # which reads the latest handoff and carries on. Log:
 # ~/Library/Logs/claude-keel-restart.log.
 #
-# --master replaces the keel-board master session (plugins/keel-master) instead: its
-# pid and tmux pane come from <keel-board data dir>/master/session.json, and the
-# new one is started with `claude-keel-master --pane <pane>` (a new tmux window
-# when the pane is gone). A graceful restart needs a handoff written since the
-# master started: `--handoff <file>` records it in session.json.handoff (else
-# the one already recorded there must be that recent). --force skips that check
-# — the daemon's hard restart of a stuck master. A master whose process is
-# already gone is simply started again. While session.json has no pid yet (the
-# mod fills it in once loaded) the process is found by its session id in
-# ~/.claude/sessions/*.json; when none is found and session.json is under
-# 3 minutes old the master is still starting, and this exits 1 (with --force
-# too) rather than start a second one.
+# --master replaces a project's master session (plugins/keel-master) instead: its
+# pid and tmux pane come from <keel-board data dir>/master/<project id>/session.json,
+# and the new one is started with `claude-keel-master --project <id> --pane <pane>`
+# (a new tmux window when the pane is gone). The project is --project, else
+# $KEEL_MASTER_PROJECT (inside a master session), else the one the folder is in.
+# A graceful restart needs a handoff written since the master started:
+# `--handoff <file>` records it in session.json.handoff (else the one already
+# recorded there must be that recent). --force skips that check — the daemon's
+# hard restart of a stuck master. A master whose process is already gone is
+# simply started again. While session.json has no pid yet (the mod fills it in
+# once loaded) the process is found by its session id in ~/.claude/sessions/*.json;
+# when none is found and session.json is under 3 minutes old the master is still
+# starting, and this exits 1 (with --force too) rather than start a second one.
+#
+# --master --stop ends the master and starts nothing (the board's Stop master, via
+# the master's /keel-master:stop): the handoff is recorded the same way (the same
+# fresh-handoff check applies, --force skips it), the session is ended (SIGTERM,
+# SIGKILL after 10 s) and its tmux pane is closed, but only when that pane sits in
+# the project's `<name>-master` tmux session (never a terminal the master was run
+# from by hand).
 #
 # In try mode (KEEL_TRY=1) the command handed to `tmux run-shell` carries the try
 # variables (lib/try-guard.sh): the tmux server's environment is not this one's,
@@ -95,16 +103,16 @@ if [ "${1-}" = "--apply" ]; then
   exec "$SCRIPT_DIR/claude-keel" --dir "$DIR" ${PANE:+--pane "$PANE"} ${RC:+--rc} "$PROMPT"
 fi
 
-# ── stage 2 for the master: claude-keel-restart --apply-master <pid|-> <pane|-> <session id|-> ──
+# ── stage 2 for the master: claude-keel-restart --apply-master <pid|-> <pane|-> <session id|-> <project id> <restart|stop> <tmux session> ──
 if [ "${1-}" = "--apply-master" ]; then
-  PID="${2--}" PANE="${3--}" OLD_SID="${4--}"
+  PID="${2--}" PANE="${3--}" OLD_SID="${4--}" PROJECT_ID="${5-}" WHAT="${6-restart}" TMUX_SESSION="${7-}"
   [ "$PID" != "-" ] || PID=""
   [ "$PANE" != "-" ] || PANE=""
   [ "$OLD_SID" != "-" ] || OLD_SID=""
   # The session being replaced may still be in its first 3 minutes with no pid
   # in session.json (found by session id): tell claude-keel-master it is this one.
   export KEEL_MASTER_REPLACING="$OLD_SID"
-  echo "$(date '+%F %T') restart master: pid ${PID:--} (pane ${PANE:--})"
+  echo "$(date '+%F %T') $WHAT master ${PROJECT_ID:-?}: pid ${PID:--} (pane ${PANE:--})"
   sleep 2
   if [ -n "$PID" ]; then
     kill -TERM "$PID" 2>/dev/null || true
@@ -118,30 +126,41 @@ if [ "${1-}" = "--apply-master" ]; then
       sleep 0.5
     fi
   fi
+  if [ "$WHAT" = "stop" ]; then
+    # Close the master's pane, only when it is in the project's master tmux session.
+    if [ -n "$PANE" ] && [ -n "$TMUX_SESSION" ] \
+      && [ "$(tmux display-message -p -t "$PANE" '#{session_name}' 2>/dev/null || true)" = "$TMUX_SESSION" ]; then
+      tmux kill-pane -t "$PANE" 2>/dev/null || true
+    fi
+    echo "master ${PROJECT_ID:-?} stopped"
+    exit 0
+  fi
   if [ -n "$PANE" ]; then
-    exec "$SCRIPT_DIR/claude-keel-master" --pane "$PANE"
+    exec "$SCRIPT_DIR/claude-keel-master" ${PROJECT_ID:+--project "$PROJECT_ID"} --pane "$PANE"
   else
-    exec "$SCRIPT_DIR/claude-keel-master" --detached
+    exec "$SCRIPT_DIR/claude-keel-master" ${PROJECT_ID:+--project "$PROJECT_ID"} --detached
   fi
 fi
 
 # ── stage 1: work out what to replace ───────────────────────────────────────
-TICKET="" DRY="" MASTER="" FORCE="" HANDOFF="" RC=""
-RC_USAGE="usage: claude-keel-restart [<ticket>] [--rc] [--dry-run] | --master [--handoff <file>] [--force] [--dry-run]"
+TICKET="" DRY="" MASTER="" FORCE="" HANDOFF="" RC="" PROJECT_ARG="" STOP=""
+RC_USAGE="usage: claude-keel-restart [<ticket>] [--rc] [--dry-run] | --master [--project <id>] [--handoff <file>] [--force] [--stop] [--dry-run]"
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY=1 ;;
     --rc) RC=1 ;;
     --master) MASTER=1 ;;
     --force) FORCE=1 ;;
+    --stop) STOP=1 ;;
+    --project) PROJECT_ARG="${2-}"; [ -n "$PROJECT_ARG" ] || { echo "$RC_USAGE" >&2; exit 2; }; shift ;;
     --handoff) HANDOFF="${2-}"; [ -n "$HANDOFF" ] || { echo "$RC_USAGE" >&2; exit 2; }; shift ;;
     -*) echo "$RC_USAGE" >&2; exit 2 ;;
     *) TICKET="$1" ;;
   esac
   shift
 done
-if [ -z "$MASTER" ] && { [ -n "$FORCE" ] || [ -n "$HANDOFF" ]; }; then
-  echo "claude-keel-restart: --force and --handoff go with --master" >&2
+if [ -z "$MASTER" ] && { [ -n "$FORCE" ] || [ -n "$HANDOFF" ] || [ -n "$STOP" ] || [ -n "$PROJECT_ARG" ]; }; then
+  echo "claude-keel-restart: --force, --handoff, --stop and --project go with --master" >&2
   exit 2
 fi
 if [ -n "$MASTER" ] && [ -n "$RC" ]; then
@@ -152,18 +171,19 @@ fi
 # ── stage 1, master mode ────────────────────────────────────────────────────
 if [ -n "$MASTER" ]; then
   [ -z "$TICKET" ] || { echo "$RC_USAGE" >&2; exit 2; }
-  MASTER_DIR="${KEEL_MASTER_DIR:-}"
-  if [ -z "$MASTER_DIR" ]; then
-    . "$SCRIPT_DIR/lib/keel-config.sh"
-    PROJECT="$(ksc_project_root || true)"
-    [ -n "$PROJECT" ] && [ -d "$PROJECT" ] || { echo "claude-keel-restart: KEEL_PROJECT_ROOT_PATH is not set (keel-config set keel.KEEL_PROJECT_ROOT_PATH <path>)" >&2; exit 1; }
-    FLOW_ROOT="$(ks_root keel-board)" || { echo "claude-keel-restart: the keel-board plugin was not found (keel-root keel-board)" >&2; exit 1; }
-    MASTER_DIR="$(node "$FLOW_ROOT/src/lib/datadir.mjs" --cwd "$PROJECT")/master"
-  fi
+  . "$SCRIPT_DIR/lib/keel-config.sh"
+  . "$SCRIPT_DIR/lib/project.sh"
+  . "$SCRIPT_DIR/lib/master-project.sh"
+  KMP_WHO=claude-keel-restart
+  kmp_pick_id "$PROJECT_ARG" || exit 1
+  PROJECT_ID="$KMP_ID"
+  kmp_resolve "$PROJECT_ID" || exit 1
+  TMUX_SESSION="$KMP_SAFE_NAME-master"
+  MASTER_DIR="$(kmp_master_dir "$PROJECT_ID")" || exit 1
   # The new master uses the same dir (claude-keel-master honours KEEL_MASTER_DIR).
   export KEEL_MASTER_DIR="$MASTER_DIR"
   SESSION_FILE="$MASTER_DIR/session.json"
-  [ -f "$SESSION_FILE" ] || { echo "claude-keel-restart: no master session ($SESSION_FILE); start one with claude-keel-master" >&2; exit 1; }
+  [ -f "$SESSION_FILE" ] || { echo "claude-keel-restart: no master session for $KMP_NAME ($SESSION_FILE); start one with claude-keel-master --project $PROJECT_ID" >&2; exit 1; }
   PID="$(jq -r '.pid // empty' "$SESSION_FILE")"
   RECORDED_PID="$PID"
   SID="$(jq -r '.sessionId // empty' "$SESSION_FILE")"
@@ -215,7 +235,11 @@ if [ -n "$MASTER" ]; then
   fi
 
   if [ -n "$PID" ]; then WHAT="session pid $PID"; else WHAT="no live session"; fi
-  echo "keel-master: replacing $WHAT (tmux ${PANE:-new window}) with a new master"
+  if [ -n "$STOP" ]; then
+    echo "keel-master: stopping $KMP_NAME's master ($WHAT, tmux ${PANE:-none}); no new master is started"
+  else
+    echo "keel-master: replacing $KMP_NAME's master ($WHAT, tmux ${PANE:-new window}) with a new master"
+  fi
   [ -z "$RECORDED" ] || echo "Resumes from handoff: $RECORDED"
   [ -z "$FORCE" ] || echo "(--force: no handoff required)"
   [ -z "$DRY" ] || { echo "(dry run: nothing killed or written)"; exit 0; }
@@ -224,10 +248,20 @@ if [ -n "$MASTER" ]; then
     TMP="$SESSION_FILE.tmp.$$"
     jq --arg h "$HANDOFF" '.handoff = $h' "$SESSION_FILE" >"$TMP" && mv "$TMP" "$SESSION_FILE"
   fi
+  # A pane that is the master's own tmux window (not a terminal it was run from by hand).
+  pane_is_master_window() {
+    [ -n "$PANE" ] && [ "$(tmux display-message -p -t "$PANE" '#{session_name}' 2>/dev/null || true)" = "$TMUX_SESSION" ]
+  }
   if [ -z "$PID" ]; then
+    if [ -n "$STOP" ]; then
+      # Nothing running: close what is left of its window and start nothing.
+      if pane_is_master_window; then tmux kill-pane -t "$PANE" 2>/dev/null || true; fi
+      echo "Stopped: no master process was running."
+      exit 0
+    fi
     # Nothing to kill: start the new master straight away.
-    if [ -n "$PANE" ]; then exec "$SCRIPT_DIR/claude-keel-master" --pane "$PANE"; fi
-    exec "$SCRIPT_DIR/claude-keel-master" --detached
+    if [ -n "$PANE" ]; then exec "$SCRIPT_DIR/claude-keel-master" --project "$PROJECT_ID" --pane "$PANE"; fi
+    exec "$SCRIPT_DIR/claude-keel-master" --project "$PROJECT_ID" --detached
   fi
   if ! tmux has-session 2>/dev/null; then
     echo "claude-keel-restart: the master isn't in tmux and no tmux server is running to run the restart in" >&2
@@ -235,8 +269,14 @@ if [ -n "$MASTER" ]; then
   fi
   mkdir -p "$(dirname "$LOG")"
   ktg_try_env_args || exit 1
-  tmux run-shell -b "PATH=$(printf '%q' "$PATH") KEEL_MASTER_DIR=$(printf '%q' "$MASTER_DIR") $(ktg_try_env_quoted)$(printf '%q ' "$SELF" --apply-master "${PID:--}" "${PANE:--}" "${SID:--}") >>$(printf '%q' "$LOG") 2>&1"
-  echo "Restart scheduled: ${PID:+this master ends in ~2 s; }the new master starts in ${PANE:-a new tmux window}."
+  ACTION=restart
+  [ -z "$STOP" ] || ACTION=stop
+  tmux run-shell -b "PATH=$(printf '%q' "$PATH") KEEL_MASTER_DIR=$(printf '%q' "$MASTER_DIR") $(ktg_try_env_quoted)$(printf '%q ' "$SELF" --apply-master "${PID:--}" "${PANE:--}" "${SID:--}" "$PROJECT_ID" "$ACTION" "$TMUX_SESSION") >>$(printf '%q' "$LOG") 2>&1"
+  if [ -n "$STOP" ]; then
+    echo "Stop scheduled: this master ends in ~2 s and no new master is started."
+  else
+    echo "Restart scheduled: ${PID:+this master ends in ~2 s; }the new master starts in ${PANE:-a new tmux window}."
+  fi
   exit 0
 fi
 if [ -z "$TICKET" ]; then

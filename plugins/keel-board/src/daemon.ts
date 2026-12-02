@@ -25,7 +25,7 @@ import {
   type FSWatcher,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
 import { loadConfig } from './lib/config.js';
@@ -38,6 +38,7 @@ import type {
   LiveSession,
   MasterEventDoc,
   MasterRequestDoc,
+  MasterSetting,
   ProjectDoc,
   ReminderDoc,
   SessionDoc,
@@ -50,20 +51,29 @@ import { defaultProjectContextRunnerAsync, parseProjectContext, sourcesToPublish
 import { backupSettings, briefingSettings, reminderSettings } from './lib/boardsettings.js';
 import { composeNotices, owedNotices, recordNotices } from './lib/briefing/notices.js';
 import {
+  beatState,
+  CATCHUP_PROMPT,
   decideManualStart,
   decideSchedule,
+  decideStop,
   decideSupervision,
-  MASTER_RESTART_CMD,
-  MASTER_START_CMD,
+  endMasterSession,
   masterDir,
+  masterRoot,
+  masterStarting,
+  masterStartCmd,
+  masterTmuxSession,
   pendingRequests,
   pidIsClaude,
   readDaemonState,
   readHeartbeat,
   readNotices,
   readSession,
+  removePendingRequests,
   runMasterCommand,
   schedulePrompt,
+  stateOnTakeover,
+  STOP_PROMPT,
   takeStartRequest,
   writeDaemonState,
   writeNotices,
@@ -73,9 +83,10 @@ import {
   readMasterStatus,
   writeStartRequest,
   ksScriptsDir,
+  type DaemonState,
 } from './lib/master.js';
-import { isMasterDevice, MasterRequestQueue } from './lib/master-device.js';
-import { masterEvent, recordMasterEvent, scheduleRequestEvent, supervisorEvent } from './lib/master-events.js';
+import { effectiveMasterProject, fillMastersOnce, isMasterDevice, masterStopChange, mastersFillIn, MasterRequestQueue, mastersOnDevice, requestProject, unfollowedMasters } from './lib/master-device.js';
+import { masterEvent, recordMasterEvent, scheduleRequestEvent } from './lib/master-events.js';
 import {
   defaultDeviceName,
   deviceConfigFile,
@@ -723,7 +734,7 @@ async function checkDeviceMode(): Promise<void> {
   await maybeRaiseVersion().catch((e) => log('version: raise failed (retried next minute):', (e as Error)?.message));
   if (!deviceMode) {
     deviceMode = true;
-    log(`devices: meta/settings found — device mode on (this device ${SELF.deviceId}, master device ${settings.masterDeviceId})`);
+    log(`devices: meta/settings found — device mode on (this device ${SELF.deviceId})`);
     await onDeviceModeOn();
   }
 }
@@ -943,16 +954,18 @@ function settingsWritePending(): boolean {
 
 /** Take a freshly read meta/settings: remember it, mirror it into the file (one pass at a time). */
 function applySettings(settings: SettingsDoc): void {
-  const before = sharedSettings?.masterDeviceId;
+  const first = sharedSettings === null;
+  const before = sharedSettings?.masters ?? null;
   sharedSettings = settings;
   onReleasesAnnounced(settings);
   // First: a newer data format in the store turns this device's writes off
   // before anything else here writes; then project writes may start (M2).
   versionTick(settings);
   markSettingsRead();
-  // masterDeviceId is followed whatever sharedUpdatedAt says: Settings →
-  // Devices changes it alone, without a stamp (the stamp guards the blocks only).
-  if (before !== settings.masterDeviceId) onMasterDeviceChanged(before ?? null, settings.masterDeviceId);
+  // `masters` is followed whatever sharedUpdatedAt says: Settings → Masters
+  // changes it alone, without a stamp (the stamp guards the blocks only).
+  if (first || JSON.stringify(before) !== JSON.stringify(settings.masters ?? null)) onMastersChanged(first ? undefined : before, settings.masters ?? null);
+  void fillMasters().catch((e) => log('master: masters not filled in (retried on the next status tick):', (e as Error)?.message));
   settingsSyncing = settingsSyncing
     .then(() =>
       syncSharedSettings({
@@ -1126,7 +1139,7 @@ function saveDevicesCache(devices: DeviceDoc[]): void {
     writeDevicesCache(DATA_DIR, {
       updatedAt: nowIso(),
       self: SELF.deviceId,
-      devices: listDevices(devices, SELF.deviceId, sharedSettings?.masterDeviceId ?? null, Date.now()),
+      devices: listDevices(devices, SELF.deviceId, sharedSettings?.masters ?? null, Date.now()),
     });
   } catch (e) {
     log('devices: devices.json not written', (e as Error)?.message);
@@ -2556,6 +2569,7 @@ async function publishProjectSources(): Promise<void> {
   try {
     const rows = live ? live.projects.get() : await devicesStore.getProjects();
     if (!rows) return;
+    if (!live) pbProjectRows = rows;
     const run = defaultProjectContextRunnerAsync();
     const found = new Map<string, string[]>();
     for (const c of contexts) {
@@ -2563,7 +2577,10 @@ async function publishProjectSources(): Promise<void> {
       const root = c.roots.find((r) => existsSync(r.root))?.root;
       if (!root) continue;
       const out = parseProjectContext(await run(root));
-      if (out?.listed) found.set(c.id, out.sources);
+      if (out?.listed) {
+        found.set(c.id, out.sources);
+        foundSources.set(c.id, out.sources);
+      }
     }
     for (const m of sourcesToPublish(rows, found)) {
       await devicesStore.setProjectSources(m.id, m.sources);
@@ -2939,19 +2956,28 @@ function startWatchers(): void {
   procWatcher.on('unlink', rescanLiveSessions);
   procWatcher.on('error', (e) => log('sessions watcher error (continuing):', (e as Error)?.message));
 
-  // The board's "Start master" drops master/start-request.json: act on it now,
-  // not at the master job's next 60 s tick. The job itself reads and removes
-  // the file, so a press caught here and by the tick is still one start.
+  // The board's "Start master" drops master/<project>/start-request.json: act
+  // on it now, not at the master job's next 60 s tick. The job itself reads and
+  // removes the file, so a press caught here and by the tick is still one start.
+  // depth 1: a project's own dir under master/ (a file straight in master/ is
+  // an older release's, no longer read).
   try {
-    mkdirSync(MASTER_DIR, { recursive: true });
-    const startWatcher = chokidar.watch(MASTER_DIR, { ignoreInitial: true, usePolling: usePoll, depth: 0 });
+    mkdirSync(MASTER_ROOT, { recursive: true });
+    const startWatcher = chokidar.watch(MASTER_ROOT, { ignoreInitial: true, usePolling: usePoll, depth: 1 });
+    /** master/<project>/<file> → [project, file]; null for anything else. */
+    const masterFile = (p: string): [string, string] | null => {
+      const parts = relative(MASTER_ROOT, p).split(sep);
+      return parts.length === 2 && parts[0] && parts[0] !== '..' ? [parts[0], parts[1]!] : null;
+    };
     startWatcher.on('add', (p) => {
-      if (p.endsWith('/start-request.json')) setTimeout(masterSuperviseTick, 250);
+      const f = masterFile(p);
+      if (f?.[1] === 'start-request.json') setTimeout(() => superviseMaster(f[0]), 250);
     });
     // The master's own files changed (a start, a pid filled in, a heartbeat):
     // publish its status now rather than at the next 15 s tick.
     const onMasterFile = (p: string): void => {
-      if (p.endsWith('/session.json') || p.endsWith('/heartbeat.json')) scheduleMasterPublish();
+      const f = masterFile(p);
+      if (f && (f[1] === 'session.json' || f[1] === 'heartbeat.json')) scheduleMasterPublish();
     };
     startWatcher.on('add', onMasterFile);
     startWatcher.on('change', onMasterFile);
@@ -3043,16 +3069,16 @@ function startWatchers(): void {
       // card's Refresh runs the same read.
       inbox: { every: TICK_MS, run: pollInbox, runFor: pollInbox },
 
-      // Briefing (docs/briefing.md): stage notices for the items, the master's
-      // scheduled requests, and its supervisor. Nothing card-specific, so a
-      // card's Refresh leaves them out.
+      // Briefing (docs/briefing.md): stage notices for the items, each master's
+      // scheduled requests, and each master's supervisor. Nothing card-specific,
+      // so a card's Refresh leaves them out.
       briefingNotices: { every: BRIEFING_TICK_MS, run: briefingNoticeTick },
-      // Both only on the master device (meta/settings.masterDeviceId).
+      // All three, for each project whose master is on this device (meta/settings.masters).
       briefingSchedule: { every: BRIEFING_TICK_MS, run: briefingScheduleTick },
       master: { every: BRIEFING_TICK_MS, run: masterSuperviseTick },
 
-      // The master device: its master's status to devices/{self}.master (when
-      // it changed), and other devices' masterRequests (the listener's fallback).
+      // Each master here: its status to devices/{self}.masters (when it
+      // changed), and other devices' masterRequests (the listener's fallback).
       masterStatus: { every: TICK_MS, run: masterStatusTick },
       masterRequests: { every: TICK_MS, run: masterRequestsTick },
 
@@ -3344,190 +3370,383 @@ function startBackupSweep(c: ProjectContext, sinceHours: number, today: string):
   });
 }
 
-// ── briefing (docs/briefing.md, "Daemon") ───────────────────────────────────
+// ── briefing and the masters (docs/briefing.md, "The master" and "Daemon") ──
 //
-// Three clock jobs: stage notices for briefing items (lib/briefing/notices),
-// the scheduled request files for the master, and the master's supervisor
-// (lib/master). The store holds the items; <dataDir>/master/ holds the master's
-// files, and daemon-state.json there remembers the last slot handled and the
-// last start/restart across daemon restarts.
+// Every project can have its own master (meta/settings.masters names its
+// device), so these jobs run once per project whose master is on this device:
+// stage notices for its briefing items (lib/briefing/notices), write its
+// scheduled request files, and supervise its master (lib/master). The store
+// holds the items; <dataDir>/master/<projectId>/ holds a master's files, and
+// daemon-state.json there remembers the last slot handled, the last
+// start/restart and the stop across daemon restarts.
 const BRIEFING_TICK_MS = 60_000; // 4 ticks
 const briefingStore = provider.briefing();
-/** Record a master event (lib/master-events), stamped with this device. */
-function recordEvent(doc: MasterEventDoc, l: (...a: unknown[]) => void = log): Promise<void> {
-  // Master events are about the person, not a project (D4).
-  return recordMasterEvent(briefingStore, ANY_PROJECT, { ...doc, deviceId: SELF.deviceId }, l);
+/** Record a master event (lib/master-events), stamped with this device and the project whose master it was. */
+function recordEvent(doc: MasterEventDoc, projectId: string, l: (...a: unknown[]) => void = log): Promise<void> {
+  // Master events are kept under no project (D4); `projectId` says whose master it was.
+  return recordMasterEvent(briefingStore, ANY_PROJECT, { ...doc, projectId, deviceId: SELF.deviceId }, l);
 }
-const MASTER_DIR = masterDir(DATA_DIR);
-let masterState: ReturnType<typeof readDaemonState> | null = null; // read on first use
-let lastMasterWhy: string | null = null; // the supervisor's last "held" reason (log once)
+const MASTER_ROOT = masterRoot(DATA_DIR);
+const masterDirOf = (projectId: string): string => masterDir(DATA_DIR, projectId);
+const masterStates = new Map<string, DaemonState>(); // per project, read on first use
+const lastMasterWhy = new Map<string, string>(); // the supervisor's last "held" reason, per project (log once)
 
-function saveMasterState(): void {
-  if (!masterState) return;
-  try {
-    writeDaemonState(MASTER_DIR, masterState);
-  } catch (e) {
-    log('master: daemon-state.json write failed', (e as Error)?.message);
+function masterStateOf(projectId: string): DaemonState {
+  let st = masterStates.get(projectId);
+  if (!st) {
+    st = readDaemonState(masterDirOf(projectId));
+    masterStates.set(projectId, st);
   }
+  return st;
+}
+
+function saveMasterState(projectId: string): void {
+  const st = masterStates.get(projectId);
+  if (!st) return;
+  try {
+    writeDaemonState(masterDirOf(projectId), st);
+  } catch (e) {
+    log(`master ${projectId}: daemon-state.json write failed`, (e as Error)?.message);
+  }
+}
+
+/** The project's master is stopped on purpose (Settings → Masters, Desk). */
+function masterStopped(projectId: string): boolean {
+  return sharedSettings?.masters?.[projectId]?.stopped === true;
+}
+
+/** The projects as the store has them (the `projects` listener; PocketBase: the last read of publishProjectSources). */
+let pbProjectRows: ProjectDoc[] = [];
+/** Each followed project's profile sources as this device read them (publishProjectSources), ahead of the row. */
+const foundSources = new Map<string, string[]>();
+
+/** The project's profile `sources`: this device's own read, else its row's; null while neither is known. */
+function projectSourcesOf(projectId: string): string[] | null {
+  const own = foundSources.get(projectId);
+  if (own) return own;
+  const row = (live ? live.projects.get() ?? [] : pbProjectRows).find((r) => r.uid === projectId);
+  return row ? row.sources ?? [] : null;
+}
+
+/**
+ * Briefing applies to a project when it is on (Settings → Briefing) and the
+ * project's profile names at least one source. Null: on, but the project's
+ * sources are not known yet (the schedule waits rather than skip a slot).
+ */
+function briefingApplies(projectId: string): boolean | null {
+  if (!briefingSettings().enabled) return false;
+  const sources = projectSourcesOf(projectId);
+  return sources ? sources.length > 0 : null;
 }
 
 /**
  * The `briefingNotices` job: a notice when an open item first turns hot, one
  * when it turns overdue, and a re-nag for each still-overdue item at every
- * schedule slot. Several owed in one tick (the first tick after a start finds
- * everything that crossed while the daemon was down) go out as ONE summary.
- * Muted by the reminders switch and by a paused card (an item's `unit`).
- * What was sent lives in <dataDir>/master/notices.json (the daemon's own file),
- * never in the items: the board and the CLI are the items' only writers, so a
- * notice cannot undo an archive or a due change landing at the same moment.
- * The file is written before the notice is sent, so a failed write never
- * repeats a notice every minute; uids no longer open are pruned from it.
+ * schedule slot. Each project's items are handled by the daemon of the
+ * project's master device. Several owed in one tick (the first tick after a
+ * start finds everything that crossed while the daemon was down) go out as ONE
+ * summary. Muted by the reminders switch and by a paused card (an item's `unit`).
+ * What was sent lives in <dataDir>/master/<projectId>/notices.json (the daemon's
+ * own file), never in the items: the board and the CLI are the items' only
+ * writers, so a notice cannot undo an archive or a due change landing at the
+ * same moment. The file is written before the notice is sent, so a failed write
+ * never repeats a notice every minute; uids no longer open are pruned from it.
  */
 async function briefingNoticeTick(): Promise<void> {
+  const projects = masterProjectsHere();
+  if (!projects.length) return;
   // The open items listener's copy (Firestore); none yet: next minute.
   const items = live ? live.openItems.get() : await briefingStore.getBriefingItems(ANY_PROJECT, { status: 'open' });
   if (!items) return;
   const now = new Date();
-  const sent = readNotices(MASTER_DIR);
-  const owed = owedNotices(items, now, sent, {
-    schedule: briefingSettings().schedule,
-    enabled: reminderSettings().enabled,
-    pausedUnits: pausedUnitIds,
-  });
-  const { map, changed } = recordNotices(sent, owed, new Set(items.map((i) => i.uid)));
-  if (!changed) return;
-  try {
-    writeNotices(MASTER_DIR, map);
-  } catch (e) {
-    log('briefing: notices.json write failed, not sending', (e as Error)?.message);
-    return;
+  for (const projectId of projects) {
+    const mine = items.filter((i) => i.projectId === projectId);
+    const dir = masterDirOf(projectId);
+    const sent = readNotices(dir);
+    const owed = owedNotices(mine, now, sent, {
+      schedule: briefingSettings().schedule,
+      enabled: reminderSettings().enabled,
+      pausedUnits: pausedUnitIds,
+    });
+    const { map, changed } = recordNotices(sent, owed, new Set(mine.map((i) => i.uid)));
+    if (!changed) continue;
+    try {
+      writeNotices(dir, map);
+    } catch (e) {
+      log(`briefing ${projectId}: notices.json write failed, not sending`, (e as Error)?.message);
+      continue;
+    }
+    for (const n of composeNotices(owed, now)) notify(n.group, n.subtitle, n.message, n.title);
+    if (owed.length) log(`briefing ${projectId}: ${owed.map((o) => `${o.kind} ${o.uid}`).join(', ')}`);
   }
-  for (const n of composeNotices(owed, now)) notify(n.group, n.subtitle, n.message, n.title);
-  if (owed.length) log(`briefing: ${owed.map((o) => `${o.kind} ${o.uid}`).join(', ')}`);
 }
 
 /**
- * The `briefingSchedule` job: at each briefing.schedule slot (local) write a
- * `schedule` request for the master — none while briefing is off, and none
- * when one is still pending (one per trigger). A slot missed while the daemon
- * was down is written on the first tick if it is at most 6 h old.
+ * The `briefingSchedule` job: for each project whose master is here, at each
+ * briefing.schedule slot (local) write a `schedule` request for its master —
+ * only where Briefing applies, and none when one is still pending (one per
+ * trigger). A slot missed while the daemon was down is written on the first tick
+ * if it is at most 6 h old. While the master is stopped nothing is written: the
+ * slot is counted (`missedWhileStopped`) for the one catch-up run at Start.
  */
 function briefingScheduleTick(): void {
-  if (!masterHere()) return; // another device is the master device
-  masterState ??= readDaemonState(MASTER_DIR);
   const s = briefingSettings();
-  const d = decideSchedule({ now: new Date(), schedule: s.schedule, enabled: s.enabled, slotAt: masterState.slotAt });
-  if (!d.advanceTo) return;
-  if (d.write) {
-    const req = writeRequest(MASTER_DIR, {
-      trigger: 'schedule',
-      slot: d.write.slot,
-      prompt: schedulePrompt(d.write.slot),
+  for (const projectId of masterProjectsHere()) {
+    const applies = briefingApplies(projectId);
+    if (applies === null) continue; // its sources are not known yet
+    const st = masterStateOf(projectId);
+    const d = decideSchedule({
+      now: new Date(),
+      schedule: s.schedule,
+      enabled: applies,
+      slotAt: st.slotAt,
+      stopped: masterStopped(projectId),
     });
-    log(
-      req
-        ? `briefing: schedule request for the ${d.write.slot} slot written (${req.id})`
-        : `briefing: ${d.write.slot} slot — a schedule request is already pending, not writing another`,
-    );
-    void recordEvent(scheduleRequestEvent(d.write.slot, req), log);
-  } else if (s.enabled) {
-    log(`briefing: ${slotLabel(d.advanceTo)} slot not requested (${d.why})`);
+    if (!d.advanceTo) continue;
+    if (d.write) {
+      const req = writeRequest(masterDirOf(projectId), {
+        trigger: 'schedule',
+        slot: d.write.slot,
+        prompt: schedulePrompt(d.write.slot),
+      });
+      log(
+        req
+          ? `briefing ${projectId}: schedule request for the ${d.write.slot} slot written (${req.id})`
+          : `briefing ${projectId}: ${d.write.slot} slot — a schedule request is already pending, not writing another`,
+      );
+      void recordEvent(scheduleRequestEvent(d.write.slot, req), projectId, log);
+    } else if (applies) {
+      log(`briefing ${projectId}: ${slotLabel(d.advanceTo)} slot not requested (${d.why})`);
+    }
+    if (d.missed) st.missedWhileStopped = true;
+    st.slotAt = d.advanceTo.toISOString();
+    saveMasterState(projectId);
   }
-  masterState.slotAt = d.advanceTo.toISOString();
-  saveMasterState();
 }
 
 function slotLabel(d: Date): string {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
+/** The master's live Claude process: session.json's pid or session id among the running Claude processes (liveSessions), else its pid running `claude`. */
+function liveMasterPid(session: ReturnType<typeof readSession>): number | null {
+  if (!session) return null;
+  const l = liveSessions.find((x) => x.sessionId === session.sessionId || (session.pid !== null && x.pid === session.pid));
+  if (l) return l.pid;
+  return session.pid !== null && pidIsClaude(session.pid) ? session.pid : null;
+}
+
 /**
- * The `master` job. First, always (briefing on or off): the board's "Start
- * master" press (start-request.json) launches claude-keel-master --detached unless
- * a master runs or is starting. Then, only while briefing is on: no live process
- * for session.json → claude-keel-master --detached; a request pending > 15 min
- * with a heartbeat older than 5 min → claude-keel-restart --master --force. At
- * most one of either per 10 min. Live = session.json's pid or session id among
- * the running Claude processes (liveSessions), else its pid running `claude`.
+ * The `master` job: superviseMaster for each project whose master is on this
+ * device (and again for one project when its start-request.json appears or its
+ * `stopped` flag changes).
  */
 function masterSuperviseTick(): void {
-  // Another device is the master device: no start, no restart here. A master
-  // session already running on this device is left as it is.
-  if (!masterHere()) return;
-  masterState ??= readDaemonState(MASTER_DIR);
-  const session = readSession(MASTER_DIR);
-  const alive =
-    !!session &&
-    (liveSessions.some((l) => l.sessionId === session.sessionId || (session.pid !== null && l.pid === session.pid)) ||
-      (session.pid !== null && pidIsClaude(session.pid)));
+  for (const projectId of masterProjectsHere()) superviseMaster(projectId);
+}
+
+/**
+ * One project's master. First, the `stopped` flag (decideStop): turned on → a
+ * `stop` request for the master, and its session ended if it still lives 3 min
+ * later; turned off → a start like the board's "Start master" press, plus one
+ * `catchup` Briefing run when scheduled runs were missed while stopped. Then,
+ * unless stopped, always (Briefing on or off): the board's "Start master" press
+ * (start-request.json) launches `claude-keel-master --project <id> --detached`
+ * unless a master runs or is starting; no live process for session.json → the
+ * same; a request pending > 15 min with a heartbeat older than 5 min →
+ * `claude-keel-restart --master --project <id> --force`. At most one of either
+ * per 10 min.
+ */
+function superviseMaster(projectId: string): void {
+  // Another device runs this project's master: no start, no restart here. A
+  // master session already running on this device is left as it is.
+  if (!masterHere(projectId)) return;
+  const dir = masterDirOf(projectId);
+  const state = masterStateOf(projectId);
+  const session = readSession(dir);
+  const pid = liveMasterPid(session);
+  const alive = pid !== null;
+  const stopped = masterStopped(projectId);
   const now = Date.now();
-  const press = takeStartRequest(MASTER_DIR);
+
+  const stopAt = state.stopRequestedAt ? Date.parse(state.stopRequestedAt) : NaN;
+  const takenAt = state.stopTakenAt ? Date.parse(state.stopTakenAt) : NaN;
+  const lastActionMs = state.lastActionAt ? Date.parse(state.lastActionAt) : NaN;
+  const heartbeat = readHeartbeat(dir);
+  const sd = decideStop({
+    now,
+    stopped,
+    wasStopped: state.wasStopped,
+    alive,
+    // A master just launched has no process to see yet: its stop is still written, the mod takes it once loaded.
+    starting: masterStarting({ now, session, alive, heartbeat, lastActionAt: Number.isFinite(lastActionMs) ? lastActionMs : null }),
+    stopRequestedAt: Number.isFinite(stopAt) ? stopAt : null,
+    stopTakenAt: Number.isFinite(takenAt) ? takenAt : null,
+    stopPending: pendingRequests(dir).some((r) => r.trigger === 'stop'),
+    beat: beatState(now, session, heartbeat),
+    missedWhileStopped: state.missedWhileStopped,
+    briefingApplies: briefingApplies(projectId),
+  });
+  if (sd.writeStop) {
+    const req = writeRequest(dir, { trigger: 'stop', slot: null, prompt: STOP_PROMPT });
+    log(`master ${projectId}: ${sd.why}${req ? '' : ' (a stop request is already pending)'}`);
+    void recordEvent(
+      masterEvent({
+        kind: 'request',
+        trigger: 'stop',
+        reason: 'Stop master (board)',
+        by: 'daemon',
+        result: req ? 'ok' : 'dropped',
+        detail: req ? `request ${req.id}` : 'a stop request was already pending',
+      }),
+      projectId,
+      log,
+    );
+  }
+  if (sd.kill) {
+    const did = endMasterSession(session, pid, masterTmuxSession(ctxById(projectId)?.name ?? projectId));
+    log(`master ${projectId}: ${sd.why} (${did})`);
+    void recordEvent(
+      masterEvent({ kind: 'request', trigger: 'stop', reason: 'Stop master: no stop within 3 min', by: 'daemon', result: 'ok', detail: did }),
+      projectId,
+      log,
+    );
+  }
+  if (sd.dropStop && removePendingRequests(dir, 'stop')) log(`master ${projectId}: started again before the stop request ran: it is removed`);
+  if (sd.catchup) {
+    const req = writeRequest(dir, { trigger: 'catchup', slot: null, prompt: CATCHUP_PROMPT });
+    log(`master ${projectId}: ${sd.why} → ${req ? 'catch-up request written' : 'a catch-up request is already pending'}`);
+    void recordEvent(
+      masterEvent({
+        kind: 'request',
+        trigger: 'catchup',
+        reason: 'Briefing run missed while stopped',
+        by: 'daemon',
+        result: req ? 'ok' : 'dropped',
+        detail: req ? `request ${req.id}` : 'a catch-up request was already pending',
+      }),
+      projectId,
+      log,
+    );
+  }
+  if (sd.start) writeStartRequest(dir, { by: 'board' });
+  const isoOrNull = (ms: number | null): string | null => (ms === null ? null : new Date(ms).toISOString());
+  const next = {
+    stopRequestedAt: isoOrNull(sd.next.stopRequestedAt),
+    stopTakenAt: isoOrNull(sd.next.stopTakenAt),
+    wasStopped: sd.next.wasStopped,
+    missedWhileStopped: sd.next.missedWhileStopped,
+  };
+  if (
+    next.stopRequestedAt !== state.stopRequestedAt ||
+    next.stopTakenAt !== state.stopTakenAt ||
+    next.wasStopped !== state.wasStopped ||
+    next.missedWhileStopped !== state.missedWhileStopped
+  ) {
+    Object.assign(state, next);
+    saveMasterState(projectId);
+  }
+
+  const press = takeStartRequest(dir);
   // A press on another device's board (masterRequests) names that device.
   const pressReason = press?.from ? `Start master (board on ${press.from})` : 'Start master (board)';
   if (press) {
-    const m = decideManualStart({ now, session, alive, heartbeat: readHeartbeat(MASTER_DIR) });
+    const m = decideManualStart({ now, stopped, session, alive, heartbeat });
     if (!m.start) {
-      log(`master: start requested from the board, not starting (${m.why})`);
+      log(`master ${projectId}: start requested from the board, not starting (${m.why})`);
       void recordEvent(
         masterEvent({ kind: 'start', reason: pressReason, by: 'board', result: 'dropped', detail: m.why }),
+        projectId,
         log,
       );
       return;
     }
-    log(`master: start (${m.why}) → ${MASTER_START_CMD.join(' ')}`);
-    masterState.lastActionAt = new Date(now).toISOString();
-    masterState.lastAction = 'start';
-    saveMasterState();
+    const cmd = masterStartCmd(projectId);
+    log(`master ${projectId}: start (${m.why}) → ${cmd.join(' ')}`);
+    state.lastActionAt = new Date(now).toISOString();
+    state.lastAction = 'start';
+    saveMasterState(projectId);
     const ev = masterEvent({ kind: 'start', reason: pressReason, by: 'board' });
-    const recorded = recordEvent(ev, log);
-    runMasterCommand(MASTER_START_CMD, MASTER_DIR, log, (outcome) => {
-      void recorded.then(() => recordEvent({ ...ev, ...outcome }, log));
+    const recorded = recordEvent(ev, projectId, log);
+    runMasterCommand(cmd, dir, log, (outcome) => {
+      void recorded.then(() => recordEvent({ ...ev, ...outcome }, projectId, log));
     });
     return;
   }
-  if (!briefingSettings().enabled) return;
-  const pending = pendingRequests(MASTER_DIR);
-  const lastAction = masterState.lastActionAt ? Date.parse(masterState.lastActionAt) : NaN;
+  if (stopped) return;
+  const pending = pendingRequests(dir);
+  const lastAction = state.lastActionAt ? Date.parse(state.lastActionAt) : NaN;
   const d = decideSupervision({
     now,
     session,
     alive,
-    heartbeat: readHeartbeat(MASTER_DIR),
+    heartbeat,
     oldestRequestAt: pending.length ? Math.min(...pending.map((p) => p.createdAt)) : null,
     lastActionAt: Number.isFinite(lastAction) ? lastAction : null,
   });
   if (!d.action) {
     // A held action is logged once, not on every tick of its 10 min.
-    if (d.why !== 'ok' && d.why !== lastMasterWhy) log(`master: ${d.why}`);
-    lastMasterWhy = d.why;
+    if (d.why !== 'ok' && d.why !== lastMasterWhy.get(projectId)) log(`master ${projectId}: ${d.why}`);
+    lastMasterWhy.set(projectId, d.why);
     return;
   }
-  lastMasterWhy = null;
-  const cmd = d.action === 'start' ? MASTER_START_CMD : MASTER_RESTART_CMD;
-  log(`master: ${d.action} (${d.why}) → ${cmd.join(' ')}`);
-  masterState.lastActionAt = new Date(now).toISOString();
-  masterState.lastAction = d.action;
-  saveMasterState();
-  // The Activity Log's record: written now (no result while the command runs),
-  // completed when it exits — after the first write settled, so the update
-  // finds the record instead of creating a second one.
-  const ev = supervisorEvent(d.action, d.why);
-  const recorded = recordEvent(ev, log);
-  runMasterCommand(cmd, MASTER_DIR, log, (outcome) => {
-    void recorded.then(() => recordEvent({ ...ev, ...outcome }, log));
-  });
+  lastMasterWhy.delete(projectId);
+  // Gone (d.action === 'markStopped'): never started again by the daemon; it stays down until Start.
+  markMasterStopped(projectId, d.why, now);
 }
 
-// ── the master device (lib/master-device.ts) ────────────────────────────────
-// One master, on the device meta/settings.masterDeviceId names. Only its
-// daemon runs the two jobs above, publishes the master's status to
-// devices/{self}.master and takes other devices' masterRequests. Before the
-// device backfill every device is its own master (as before).
+/** When this daemon last marked each project's master stopped (ms): its listener brings the flag back, so it is written once, not on every tick until then. */
+const markedStoppedAt = new Map<string, number>();
 
-/** This device runs the master. */
-function masterHere(): boolean {
+/** A master gone on its own (crash, exit, reboot, failed start): set masters[id].stopped, as Stop does, so it stays down until Start. */
+function markMasterStopped(projectId: string, why: string, now: number): void {
+  const last = markedStoppedAt.get(projectId);
+  if (last !== undefined && now - last < 60_000) return;
+  markedStoppedAt.set(projectId, now);
+  const store = devicesStore;
+  if (!store) return;
+  const at = new Date(now);
+  const change = (cur: SettingsDoc | null): Partial<SettingsDoc> | null => {
+    const c = masterStopChange(cur, projectId, true, at);
+    return 'patch' in c ? c.patch : null;
+  };
+  const write = store.raiseVersion
+    ? store.raiseVersion(change).then(() => undefined)
+    : store.getSettings().then((cur) => {
+        const p = change(cur);
+        return p ? store.mergeSettings(p) : undefined;
+      });
+  void write.then(
+    () => {
+      log(`master ${projectId}: gone (${why}) → marked stopped; it stays down until Start`);
+      void recordEvent(
+        masterEvent({ kind: 'request', trigger: 'stop', reason: 'master gone: marked stopped (no automatic restart)', by: 'daemon', result: 'ok', detail: why }),
+        projectId,
+        log,
+      );
+    },
+    (e) => {
+      markedStoppedAt.delete(projectId);
+      log(`master ${projectId}: gone (${why}), not marked stopped (${(e as Error)?.message}); next tick retries`);
+    },
+  );
+}
+
+// ── the master devices (lib/master-device.ts) ───────────────────────────────
+// Each project's master is on the device meta/settings.masters[id].deviceId
+// names. Only that device's daemon runs the jobs above for it, publishes its
+// status to devices/{self}.masters[id] and takes the masterRequests for it. A
+// device with no meta/settings (before the backfill) runs no master.
+
+/** The project's master runs on this device, and this device follows the project (its checkout is where the master starts). */
+function masterHere(projectId: string): boolean {
   // Try mode: no master session here, so no supervision, start, restart or request (GATES.master).
-  return GATES.master && isMasterDevice(sharedSettings, SELF.deviceId, deviceMode);
+  return GATES.master && isMasterDevice(sharedSettings, projectId, SELF.deviceId) && !!ctxById(projectId);
+}
+
+/** The projects whose master this device runs. */
+function masterProjectsHere(): string[] {
+  return GATES.master ? mastersOnDevice(sharedSettings, SELF.deviceId).filter((id) => !!ctxById(id)) : [];
 }
 
 /** Store-side master work applies in device mode, and not on PocketBase (one device, the board uses local files). */
@@ -3535,15 +3754,66 @@ function masterStoreSide(): boolean {
   return deviceMode && provider.name !== 'pocketbase';
 }
 
+/** The project the one master before projects had their own belonged to (a masterRequests doc without a projectId is for it). */
+function legacyMasterProject(): string | null {
+  return effectiveMasterProject({
+    masterProjectId: sharedSettings?.masterProjectId,
+    rootPath: process.env.KEEL_PROJECT_ROOT_PATH ?? null,
+    followed: contexts.map((c) => ({ id: c.id, name: c.name, roots: c.roots.map((r) => r.root) })),
+    rows: live ? live.projects.get() ?? [] : pbProjectRows,
+  });
+}
 
-/** meta/settings named a (new) master device: start or stop being it. */
-function onMasterDeviceChanged(before: string | null, now: string): void {
+let fillingMasters = false;
+/**
+ * The one-time `masters`: while meta/settings has none, merge in the old master
+ * device for the old master project (lib/master-device mastersFillIn). Waits for
+ * the followed projects to be loaded (the project is picked among them), and
+ * retries on the status tick until it went through.
+ */
+async function fillMasters(): Promise<void> {
+  const s = sharedSettings;
+  if (!s || s.masters != null || fillingMasters || !contextsLoaded || !deviceWritesOpen()) return;
+  fillingMasters = true;
+  try {
+    const rows = live ? live.projects.get() : await devicesStore.getProjects();
+    if (!rows) return;
+    const ctx = { rootPath: process.env.KEEL_PROJECT_ROOT_PATH ?? null, followed: contexts.map((c) => ({ id: c.id, name: c.name, roots: c.roots.map((r) => r.root) })), rows };
+    if (!mastersFillIn(s, SELF.deviceId, ctx)) return; // nothing to fill in yet (waits for the old master device, or a project)
+    // Only while `masters` is still absent, checked and written in one transaction
+    // (this daemon's copy of the settings may be stale; another device's daemon may
+    // have filled it in, or a person set a master, since): never over an existing one.
+    const written = await fillMastersOnce(devicesStore, SELF.deviceId, ctx);
+    if (written) log(`master: meta/settings.masters filled in from the old master device and project: ${JSON.stringify(written)}`);
+    else log('master: meta/settings.masters was set meanwhile (or nothing to fill in): left as it is');
+  } finally {
+    fillingMasters = false;
+  }
+}
+
+/** meta/settings named other masters than before: start or stop being a project's master device. `before` undefined: the first read. */
+function onMastersChanged(before: SettingsDoc['masters'] | undefined, now: SettingsDoc['masters']): void {
   const self = SELF.deviceId;
-  if (before !== null) log(`devices: master device is now ${now}${now === self ? ' (this device)' : ''}`);
-  if (now === self) {
-    if (before !== null && before !== self) log('master: this device is the master device now — the Briefing schedule and the master supervisor run here');
-  } else if (before === self) {
-    log(`master: ${now} is the master device now — the Briefing schedule and the master supervisor stop here; a master session still running on this device is left as it is`);
+  for (const id of new Set([...Object.keys(before ?? {}), ...Object.keys(now ?? {})])) {
+    const was = before?.[id];
+    const is = now?.[id];
+    const wasHere = was?.deviceId === self;
+    const isHere = is?.deviceId === self;
+    if (before !== undefined) {
+      if (isHere && !wasHere) {
+        log(`master ${id}: this device is its master device now — its Briefing schedule and supervisor run here`);
+        // What an earlier stint here left in daemon-state.json (a stop, a taken request, missed runs) is stale: start from the flag as it is now, so no stop or start fires for it.
+        masterStates.set(id, stateOnTakeover(readDaemonState(masterDirOf(id)), is?.stopped === true));
+        saveMasterState(id);
+        lastMasterWhy.delete(id);
+      } else if (wasHere && !isHere) {
+        log(`master ${id}: ${is?.deviceId ?? 'no device'} is its master device now — its Briefing schedule and supervisor stop here; a master session still running on this device is left as it is`);
+        masterStates.delete(id);
+      }
+      if (isHere && wasHere && was?.stopped !== is?.stopped) log(`master ${id}: ${is?.stopped ? 'stopped' : 'started again'} on the board`);
+    }
+    // Act on a Stop or Start now, not at the next 60 s tick.
+    if (isHere && (was?.stopped === true) !== (is?.stopped === true)) setTimeout(() => superviseMaster(id), 250);
   }
   syncMasterRequestsListener();
   scheduleMasterPublish();
@@ -3559,8 +3829,8 @@ async function deviceLabel(deviceId: string): Promise<string> {
   }
 }
 
-// devices/{self}.master: always written whole (every field, nulls included),
-// on change; `master: null` once when this device is (no longer) the master.
+// devices/{self}.masters: every master here, always written whole (every
+// field, nulls included), on change; `masters: null` once when none is here.
 let lastMasterSig: string | null = null;
 let masterPublishTimer: NodeJS.Timeout | null = null;
 let masterPublishing = false;
@@ -3573,21 +3843,54 @@ function scheduleMasterPublish(): void {
   }, 500);
 }
 
+/** Projects reported as "master assigned here but not followed" (once each, until followed or moved). */
+const unfollowedReported = new Set<string>();
+
+/** Settings put a project's master on this device, but this Mac doesn't follow the project: nothing can run for it, so say so (log once, the Errors page and a notice). */
+function reportUnfollowedMasters(): void {
+  if (!GATES.master || !contextsLoaded) return;
+  const missing = new Set(unfollowedMasters(sharedSettings, SELF.deviceId, new Set(contexts.map((c) => c.id))));
+  for (const id of missing) {
+    if (unfollowedReported.has(id)) continue;
+    unfollowedReported.add(id);
+    log(`master ${id}: assigned to this device, but this Mac doesn't follow the project (keel-project list) — no master runs for it`);
+    const name = (live ? live.projects.get() ?? [] : pbProjectRows).find((r) => r.uid === id)?.name ?? id;
+    problem(`master-unfollowed:${id}`, `Master for ${name}`, `master assigned here but this Mac doesn't follow ${name}`);
+  }
+  for (const id of [...unfollowedReported]) {
+    if (missing.has(id)) continue;
+    unfollowedReported.delete(id);
+    problemSolved(`master-unfollowed:${id}`, true);
+  }
+}
+
 async function masterStatusTick(): Promise<void> {
+  reportUnfollowedMasters();
+  void fillMasters().catch((e) => log('master: masters not filled in (retried in 15 s):', (e as Error)?.message));
   if (!deviceWritesOpen() || masterPublishing) return;
   masterPublishing = true;
   try {
-    if (!masterHere()) {
+    const ids = masterProjectsHere();
+    if (!ids.length) {
       if (lastMasterSig === 'null') return;
-      await devicesStore.mergeDevice(SELF.deviceId, { master: null });
+      await devicesStore.mergeDevice(SELF.deviceId, { masters: null }, { replace: ['masters'] });
       lastMasterSig = 'null';
       return;
     }
     const b = briefingSettings();
-    const st = readMasterStatus(MASTER_DIR, { briefing: { enabled: b.enabled, schedule: b.schedule } });
-    const sig = masterStatusSig(st);
+    const masters: Record<string, DeviceMasterStatus> = {};
+    const sigs: string[] = [];
+    for (const id of ids) {
+      const st = readMasterStatus(masterDirOf(id), {
+        briefing: { enabled: b.enabled, schedule: b.schedule, applies: briefingApplies(id) === true },
+        stopped: masterStopped(id),
+      });
+      masters[id] = st as unknown as DeviceMasterStatus;
+      sigs.push(`${id}:${masterStatusSig(st)}`);
+    }
+    const sig = sigs.join('|');
     if (sig === lastMasterSig) return;
-    await devicesStore.mergeDevice(SELF.deviceId, { master: st as unknown as DeviceMasterStatus }, { replace: ['master'] });
+    await devicesStore.mergeDevice(SELF.deviceId, { masters }, { replace: ['masters'] });
     lastMasterSig = sig;
   } finally {
     masterPublishing = false;
@@ -3600,34 +3903,58 @@ const BOARD_REASON: Record<'button' | 'restart', string> = {
   restart: 'Restart master',
 };
 
+/** The project a masterRequests doc is for (its own, else the old setting's), null when it names none. */
+function projectOfRequest(req: MasterRequestDoc): string | null {
+  return requestProject(req, req.projectId ? null : legacyMasterProject());
+}
+
 /** Turn one request into the local file this device's board would have written, and record it. */
 async function handleMasterRequest(req: MasterRequestDoc, expired: boolean): Promise<void> {
+  const projectId = projectOfRequest(req);
+  if (!projectId) return; // never accepted without one (masterRequests' accepts)
+  const dir = masterDirOf(projectId);
   const from = await deviceLabel(req.from);
   const label = req.trigger === 'start' ? 'Start master' : BOARD_REASON[req.trigger];
   const reason = `${label} (board on ${from})`;
   const kind = req.trigger === 'start' ? 'start' : 'request';
   const trigger = req.trigger === 'start' ? undefined : req.trigger;
+  const dropped = async (detail: string): Promise<void> => {
+    await recordEvent(masterEvent({ kind, trigger, reason, by: 'board', result: 'dropped', detail }), projectId);
+  };
   if (expired) {
     const mins = Math.round((Date.now() - Date.parse(req.createdAt)) / 60_000);
-    log(`master: ${req.trigger} request from ${from} dropped: ${Number.isFinite(mins) ? `${mins} min old` : 'no time'} (requests expire after 15 min)`);
-    await recordEvent(masterEvent({ kind, trigger, reason, by: 'board', result: 'dropped', detail: 'asked more than 15 min ago' }));
+    log(`master ${projectId}: ${req.trigger} request from ${from} dropped: ${Number.isFinite(mins) ? `${mins} min old` : 'no time'} (requests expire after 15 min)`);
+    await dropped('asked more than 15 min ago');
     return;
   }
   if (req.trigger === 'start') {
     // The master job takes it (and records the event) like a local press.
-    writeStartRequest(MASTER_DIR, { by: 'board', from });
-    setTimeout(masterSuperviseTick, 250);
-    log(`master: start requested from ${from}`);
+    writeStartRequest(dir, { by: 'board', from });
+    setTimeout(() => superviseMaster(projectId), 250);
+    log(`master ${projectId}: start requested from ${from}`);
     return;
   }
   const b = briefingSettings();
-  if (!readMasterStatus(MASTER_DIR, { briefing: { enabled: b.enabled, schedule: b.schedule } }).alive) {
-    log(`master: ${req.trigger} request from ${from} dropped: no master is running`);
-    await recordEvent(masterEvent({ kind, trigger, reason, by: 'board', result: 'dropped', detail: 'no master is running' }));
+  const applies = briefingApplies(projectId) === true;
+  const stopped = masterStopped(projectId);
+  const status = readMasterStatus(dir, { briefing: { enabled: b.enabled, schedule: b.schedule, applies }, stopped });
+  if (stopped) {
+    log(`master ${projectId}: ${req.trigger} request from ${from} dropped: the master is stopped`);
+    await dropped('the master is stopped');
     return;
   }
-  const written = writeRequest(MASTER_DIR, { trigger: req.trigger, slot: null, prompt: BOARD_PROMPTS[req.trigger] });
-  log(`master: ${req.trigger} request from ${from} ${written ? 'written' : 'dropped (one is already pending)'}`);
+  if (!status.alive) {
+    log(`master ${projectId}: ${req.trigger} request from ${from} dropped: no master is running`);
+    await dropped('no master is running');
+    return;
+  }
+  if (req.trigger === 'button' && !applies) {
+    log(`master ${projectId}: ${req.trigger} request from ${from} dropped: Briefing does not apply to this project`);
+    await dropped('Briefing does not apply to this project');
+    return;
+  }
+  const written = writeRequest(dir, { trigger: req.trigger, slot: null, prompt: BOARD_PROMPTS[req.trigger] });
+  log(`master ${projectId}: ${req.trigger} request from ${from} ${written ? 'written' : 'dropped (one is already pending)'}`);
   await recordEvent(
     masterEvent({
       kind,
@@ -3637,24 +3964,29 @@ async function handleMasterRequest(req: MasterRequestDoc, expired: boolean): Pro
       result: written ? 'ok' : 'dropped',
       detail: written ? `${written.createdAt}-${req.trigger}.json` : `a ${req.trigger} request was already pending`,
     }),
+    projectId,
   );
   scheduleMasterPublish();
 }
 
-const masterRequests = new MasterRequestQueue(devicesStore, handleMasterRequest, (m) => log(m));
+/** Only requests for a project whose master is here: the other devices' are left for them. */
+const masterRequests = new MasterRequestQueue(devicesStore, handleMasterRequest, (m) => log(m), (req) => {
+  const projectId = projectOfRequest(req);
+  return !!projectId && masterHere(projectId);
+});
 
-/** The masterRequests listener runs while this is the master device (Firestore). */
+/** The masterRequests listener runs while this device runs a master (Firestore). */
 function syncMasterRequestsListener(): void {
-  live && mirror.want('masterRequests', masterStoreSide() && masterHere());
+  live && mirror.want('masterRequests', masterStoreSide() && masterProjectsHere().length > 0);
 }
 
-/** The `masterRequests` job: keeps the listener on the master device only; PocketBase reads them. */
+/** The `masterRequests` job: keeps the listener on a master device only; PocketBase reads them. */
 async function masterRequestsTick(): Promise<void> {
   if (live) {
     syncMasterRequestsListener();
     return;
   }
-  if (!masterStoreSide() || !masterHere()) return;
+  if (!masterStoreSide() || !masterProjectsHere().length) return;
   await masterRequests.take();
 }
 

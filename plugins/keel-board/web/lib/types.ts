@@ -101,7 +101,10 @@ export interface DeviceDoc {
   inboxId?: string | null;
   inboxLinks?: string[];
   linearCheckedAt: string | null;
+  /** Retired: one status per project in `masters` (0.14 devices still write this one). */
   master?: DeviceMasterStatus | null;
+  /** The status of each project's master this device runs, by project id (one master per project). */
+  masters?: Record<string, DeviceMasterStatus> | null;
   forgotten?: boolean;
   /** The data format its code writes (src/lib/versioning.ts SCHEMA_VERSION). */
   schemaVersion?: number;
@@ -110,16 +113,28 @@ export interface DeviceDoc {
   devReason?: string | null;
 }
 
-/** `meta/settings`: the settings every device shares, and the master device. */
+/** One project's master, `meta/settings.masters[projectId]` (src/lib/db/types.ts MasterSetting). */
+export interface MasterSetting {
+  /** The device that runs the project's master; null = the project has none. */
+  deviceId: string | null;
+  /** Stopped from the board: no restarts, no scheduled runs, until it is started again. */
+  stopped: boolean;
+  stoppedAt: string | null;
+}
+
+/** `meta/settings`: the settings every device shares, and the master of each project. */
 export interface SettingsDoc {
   briefing?: Record<string, unknown>;
   notes?: Record<string, unknown>;
   reminders?: Record<string, unknown>;
   gcsArchive?: Record<string, unknown>;
   transcriptBackup?: Record<string, unknown>;
+  /** Retired by `masters`: kept for 0.14 devices, only read while `masters` is absent. */
   masterDeviceId: string;
-  /** The project the master session belongs to; null or absent = automatic (lib/projects.ts effectiveMasterProject). */
+  /** Retired with `masterDeviceId`. */
   masterProjectId?: string | null;
+  /** Each project's master: device and stop state, by project id. Absent on a store before data format 4. */
+  masters?: Record<string, MasterSetting> | null;
   sharedUpdatedAt?: string | null;
   backfill?: { by: string; startedAt: string; state: 'running' | 'done'; endedAt?: string | null } | null;
   /** The newest data format any device writes (older code goes read-only). */
@@ -183,6 +198,8 @@ export interface MasterRequestDoc {
   trigger: 'start' | 'button' | 'restart';
   from: string;
   createdAt: string;
+  /** The project whose master it is for; absent = settings.masterProjectId's project (only a 0.14 board writes none). */
+  projectId?: string | null;
 }
 
 /** A project's shared row, `projects/{id}` (src/lib/db/types.ts ProjectDoc). */
@@ -401,7 +418,7 @@ export interface BriefingItemDoc {
 
 export interface BriefingRunDoc {
   uid: string;
-  trigger: 'schedule' | 'button' | 'log-in' | 'log-off' | 'manual';
+  trigger: 'schedule' | 'button' | 'catchup' | 'log-in' | 'log-off' | 'manual';
   slot: string | null;
   startedAt: string;
   endedAt: string | null;
@@ -411,6 +428,8 @@ export interface BriefingRunDoc {
   updated: number;
   summary: string | null;
   error: string | null;
+  /** The project whose master ran it (the CLI stamps the folder's project); a run from before has none: it is the old master project's. */
+  projectId?: string | null;
 }
 
 export interface DailyLogDoc {
@@ -458,7 +477,9 @@ export interface MasterEventDoc {
   deviceId?: string;
   at: string;
   kind: 'start' | 'restart' | 'request';
-  trigger?: 'schedule' | 'button' | 'restart';
+  /** The project whose master it was; absent on an older event (it shows under every project). */
+  projectId?: string | null;
+  trigger?: 'schedule' | 'button' | 'restart' | 'catchup' | 'stop';
   slot?: string | null;
   reason: string;
   by: 'daemon' | 'board';
@@ -501,7 +522,7 @@ export interface MasterStatus {
   /** Requests waiting in master/requests (file names). */
   pending: string[];
   /** board-settings.json `briefing`: whether scheduled passes run, and when. */
-  briefing: { enabled: boolean; schedule: string[] };
+  briefing: { enabled: boolean; schedule: string[]; /** Briefing applies to this project (on, and a source): published by the master device. */ applies?: boolean };
   /** Where the master runs (Firestore after the device backfill; lib/masterFiles.ts). */
   device?: MasterDeviceInfo;
 }

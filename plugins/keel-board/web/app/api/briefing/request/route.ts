@@ -1,24 +1,33 @@
-// POST /api/briefing/request — "Brief me now" / "Restart master" on the
-// Briefing page. Writes <dataDir>/master/requests/<iso>-<trigger>.json; the
+// POST /api/briefing/request — "Brief me now" / "Restart master" / "Start
+// master" on a project's Desk master card. Writes
+// <dataDir>/master/<projectId>/requests/<iso>-<trigger>.json; the project's
 // master's mod submits it when the session is idle. Each press is also one
-// master_events record (written, dropped or failed) for the Activity Log; a
-// failed record is logged and never fails the request.
+// master_events record (written, dropped or failed, with the projectId) for the
+// Activity Log; a failed record is logged and never fails the request.
 //
-// Body: { trigger: 'button' | 'restart' | 'start' } → { ok, file, dropped }
-// dropped: one of that trigger was already waiting, so nothing new was written.
-// 'start' ("Start master", shown when no master runs) leaves start-request.json
-// for the daemon instead of a request file; the daemon records that event.
+// Body: { trigger: 'button' | 'restart' | 'start', projectId } → { ok, file, dropped }
+// 400 without a valid projectId. dropped: one of that trigger was already
+// waiting, so nothing new was written. 'start' ("Start master", shown when the
+// master is down) leaves start-request.json for the daemon instead of a request
+// file; the daemon records that event.
+// 'button' is refused (409) where Briefing does not apply to the project
+// (Settings → Briefing off, or the project's profile names no source).
 // 'button' and 'restart' with no master running are refused (409): a request
-// file would sit unread, and a master started later must not act on it.
+// file would sit unread, and a master started later must not act on it. All
+// three are refused (409) for a project with no master device (Settings →
+// Masters) and while its master is stopped (use Start there).
 //
-// The master on another device (meta/settings.masterDeviceId): the same three
-// buttons write a masterRequests doc instead ({trigger, from, createdAt});
-// that device's daemon writes the file, records the master event, and drops a
-// request older than 15 min. Refused (409) while the master device is offline
-// (no heartbeat for 5 min) for 'button', and when its published status says no
-// master runs (button, restart) or one already does (start).
+// The master on another device (meta/settings.masters[projectId].deviceId): the
+// same three buttons write a masterRequests doc instead ({trigger, from,
+// createdAt, projectId}); that device's daemon writes the file, records the
+// master event, and drops a request older than 15 min. Refused (409) while the
+// master device is offline (no heartbeat for 5 min) for 'button', and when its
+// published status says no master runs (button, restart) or one already does
+// (start).
 import { randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
+import { masterBriefingApplies } from '@/lib/desk';
+import { briefingEnabled, deskProjectOf } from '@/lib/deskProject';
 import {
   masterStatus,
   masterTarget,
@@ -39,7 +48,7 @@ const REASON: Record<BoardTrigger, string> = {
   restart: 'Restart master (board)',
 };
 
-async function record(trigger: BoardTrigger, result: NonNullable<MasterEventDoc['result']>, detail: string): Promise<void> {
+async function record(projectId: string, trigger: BoardTrigger, result: NonNullable<MasterEventDoc['result']>, detail: string): Promise<void> {
   try {
     // A store that doesn't answer must not hold up the button's reply.
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -50,6 +59,7 @@ async function record(trigger: BoardTrigger, result: NonNullable<MasterEventDoc[
       uid: randomUUID(),
       at: new Date().toISOString(),
       kind: 'request',
+      projectId,
       trigger,
       slot: null,
       reason: REASON[trigger],
@@ -72,7 +82,7 @@ export async function POST(req: Request): Promise<NextResponse> {
   // 409 while behind the store's data format or waiting for the move; queued while the daemon starts (lib/serverdb.ts queuedWriteRefusal).
   const readOnly = queuedWriteRefusal();
   if (readOnly) return readOnly;
-  let body: { trigger?: string };
+  let body: { trigger?: string; projectId?: unknown };
   try {
     body = await req.json();
   } catch {
@@ -81,16 +91,37 @@ export async function POST(req: Request): Promise<NextResponse> {
   if (body.trigger !== 'start' && body.trigger !== 'button' && body.trigger !== 'restart') {
     return NextResponse.json({ error: "trigger must be 'button', 'restart' or 'start'" }, { status: 400 });
   }
+  const project = await deskProjectOf(body.projectId);
+  if ('error' in project) return NextResponse.json({ error: project.error }, { status: 400 });
+  const projectId = project.projectId;
+  if (body.trigger === 'button' && !masterBriefingApplies(await briefingEnabled(), project.row)) {
+    return NextResponse.json(
+      { error: 'Briefing does not apply to this project: turn it on in Settings → Briefing and give the project a source.' },
+      { status: 409 },
+    );
+  }
   let target: MasterTarget;
   try {
-    target = await masterTarget();
+    target = await masterTarget(projectId);
   } catch {
-    target = { local: true, masterDeviceId: null }; // store unreachable: this device's files
+    target = { local: true, masterDeviceId: null, stopped: false }; // store unreachable: this device's files
   }
-  if (!target.local) return remote(target, body.trigger);
+  if (target.local && target.none) {
+    return NextResponse.json(
+      { error: 'This project has no master: pick a device in Settings → Masters.' },
+      { status: 409 },
+    );
+  }
+  if (target.stopped) {
+    return NextResponse.json(
+      { error: 'The master is stopped. Start it first (the Start switch here or in Settings → Masters).' },
+      { status: 409 },
+    );
+  }
+  if (!target.local) return remote(target, projectId, body.trigger);
   if (body.trigger === 'start') {
     try {
-      const s = writeStartRequest();
+      const s = writeStartRequest(projectId);
       return NextResponse.json({ ok: true, dropped: s.dropped, why: s.why });
     } catch (e) {
       return NextResponse.json({ error: (e as Error)?.message ?? 'write failed' }, { status: 500 });
@@ -102,7 +133,7 @@ export async function POST(req: Request): Promise<NextResponse> {
   const trigger = body.trigger as BoardTrigger;
   // Both need a running master: a request file nobody reads would sit there,
   // and a later master would act on a click that is long stale.
-  if (!masterStatus().alive) {
+  if (!masterStatus(projectId).alive) {
     return NextResponse.json(
       {
         error:
@@ -115,13 +146,14 @@ export async function POST(req: Request): Promise<NextResponse> {
   }
   let r: ReturnType<typeof writeRequest>;
   try {
-    r = writeRequest(trigger);
+    r = writeRequest(projectId, trigger);
   } catch (e) {
     const msg = (e as Error)?.message ?? 'write failed';
-    await record(trigger, 'failed', msg);
+    await record(projectId, trigger, 'failed', msg);
     return NextResponse.json({ error: msg }, { status: 500 });
   }
   await record(
+    projectId,
     trigger,
     r.dropped ? 'dropped' : 'ok',
     r.dropped ? `a ${trigger} request was already pending` : (r.file ?? 'request written'),
@@ -132,9 +164,10 @@ export async function POST(req: Request): Promise<NextResponse> {
 /** The master runs on another device: ask its daemon through a masterRequests doc. */
 async function remote(
   target: Extract<MasterTarget, { local: false }>,
+  projectId: string,
   trigger: 'start' | 'button' | 'restart',
 ): Promise<NextResponse> {
-  const st = remoteMasterStatus(target);
+  const st = remoteMasterStatus(target, projectId);
   const name = st.device?.name ?? target.masterDeviceId;
   if (trigger === 'button' && st.device?.offline) {
     return NextResponse.json({ error: `master device ${name} is offline` }, { status: 409 });
@@ -158,7 +191,7 @@ async function remote(
     );
   }
   try {
-    const doc = await writeRemoteRequest(target, trigger);
+    const doc = await writeRemoteRequest(target, projectId, trigger);
     return NextResponse.json({
       ok: true,
       dropped: false,

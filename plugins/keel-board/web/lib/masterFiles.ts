@@ -1,7 +1,7 @@
-// lib/masterFiles.ts — SERVER-only: the master session's files under
-// <dataDir>/master/ (docs/briefing.md, "The master"). The board finds the
-// master only through these, and asks it for a run or a restart by dropping a
-// request file the master's mod picks up.
+// lib/masterFiles.ts — SERVER-only: a project's master session files under
+// <dataDir>/master/<projectId>/ (docs/briefing.md, "The master"). One master
+// per project; the board finds it only through these, and asks it for a run or
+// a restart by dropping a request file the master's mod picks up.
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
@@ -10,8 +10,20 @@ import { join } from 'node:path';
 import { boardDataDir } from './boardConfig';
 import { cachedDevice } from './daemonFiles';
 import { deviceId, deviceIdentity } from './device';
+import { effectiveMasterProject, isProjectId, masterSettingOf } from './projects';
 import { addMasterRequestDoc, getDeviceDoc, getSettingsDoc, serverConfig } from './serverdb';
-import type { DeviceDoc, MasterDeviceInfo, MasterHeartbeatFile, MasterRequestDoc, MasterSessionFile, MasterStatus } from './types';
+import { readTrackedProjects } from './trackedFile';
+import { expandHome } from './ksconfig';
+import type {
+  DeviceDoc,
+  DeviceMasterStatus,
+  MasterDeviceInfo,
+  MasterHeartbeatFile,
+  MasterRequestDoc,
+  MasterSessionFile,
+  MasterStatus,
+  SettingsDoc,
+} from './types';
 
 /** No heartbeat for this long while the process lives → 'stale' (it beats every 30 s). */
 const STALE_MS = 2 * 60_000;
@@ -24,8 +36,12 @@ const PROMPTS: Record<BoardTrigger, string> = {
   restart: '/keel-master:restart requested from the board',
 };
 
-const masterDir = (): string => join(boardDataDir(), 'master');
-const requestsDir = (): string => join(masterDir(), 'requests');
+/** A project's own folder: <dataDir>/master/<projectId>. The id is checked (a project id never holds a `/` or `..`). */
+export function masterDirOf(projectId: string, dataDir: string = boardDataDir()): string {
+  if (!isProjectId(projectId)) throw new Error(`not a project id: ${String(projectId)}`);
+  return join(dataDir, 'master', projectId);
+}
+const requestsDir = (projectId: string): string => join(masterDirOf(projectId), 'requests');
 
 function readJson<T>(path: string): T | null {
   try {
@@ -83,17 +99,17 @@ function livePid(session: MasterSessionFile): number | null {
  * (src/lib/master.ts pendingRequests; the web can't import src, so this is a
  * deliberate copy: keep the two in step). An unreadable file counts with its
  * name's trigger, so it still blocks a duplicate. */
-function pendingRequests(): { name: string; trigger: string | null }[] {
+function pendingRequests(projectId: string): { name: string; trigger: string | null }[] {
   let names: string[];
   try {
-    names = readdirSync(requestsDir())
+    names = readdirSync(requestsDir(projectId))
       .filter((n) => n.endsWith('.json') && !n.startsWith('.'))
       .sort();
   } catch {
     return [];
   }
   return names.map((name) => {
-    const raw = readJson<{ trigger?: unknown }>(join(requestsDir(), name));
+    const raw = readJson<{ trigger?: unknown }>(join(requestsDir(projectId), name));
     const trigger =
       raw && typeof raw.trigger === 'string' ? raw.trigger : (/-([a-z-]+)\.json$/.exec(name)?.[1] ?? null);
     return { name, trigger };
@@ -124,10 +140,12 @@ function briefingSchedule(): MasterStatus['briefing'] {
   return { enabled: b.enabled === true, schedule };
 }
 
-export function masterStatus(now = Date.now()): MasterStatus {
-  const session = readJson<MasterSessionFile>(join(masterDir(), 'session.json'));
-  const heartbeat = readJson<MasterHeartbeatFile>(join(masterDir(), 'heartbeat.json'));
-  const pending = pendingRequests().map((r) => r.name);
+/** One project's master, from this device's files for it. */
+export function masterStatus(projectId: string, now = Date.now()): MasterStatus {
+  const dir = masterDirOf(projectId);
+  const session = readJson<MasterSessionFile>(join(dir, 'session.json'));
+  const heartbeat = readJson<MasterHeartbeatFile>(join(dir, 'heartbeat.json'));
+  const pending = pendingRequests(projectId).map((r) => r.name);
   const briefing = briefingSchedule();
   if (!session || typeof session.sessionId !== 'string') {
     return {
@@ -175,17 +193,17 @@ export function masterStatus(now = Date.now()): MasterStatus {
 
 /**
  * "Start master": leave `<masterDir>/start-request.json` for the daemon, which
- * watches for it and launches claude-keel-master --detached within a second
- * (its 60 s tick is the fallback), briefing on or off (src/daemon.ts
- * masterSuperviseTick). The board doesn't launch it
- * itself: the daemon owns that, with its own checks. Refused when a master is
+ * watches for it and launches claude-keel-master --project <id> --detached
+ * within a second (its 60 s tick is the fallback), briefing on or off
+ * (src/daemon.ts masterSuperviseTick). The board doesn't launch it
+ * itself: the daemon owns that, with its own checks. Refused when the master is
  * running or starting ({ dropped, why }).
  */
-export function writeStartRequest(now = Date.now()): { dropped: boolean; why: string } {
-  const st = masterStatus(now);
+export function writeStartRequest(projectId: string, now = Date.now()): { dropped: boolean; why: string } {
+  const st = masterStatus(projectId, now);
   if (st.alive) return { dropped: true, why: 'the master is already running' };
   if (st.state === 'starting') return { dropped: true, why: 'the master is still starting' };
-  const dir = masterDir();
+  const dir = masterDirOf(projectId);
   mkdirSync(dir, { recursive: true });
   const tmp = join(dir, `.start-request.json.${process.pid}.tmp`);
   writeFileSync(tmp, `${JSON.stringify({ v: 1, at: new Date(now).toISOString(), by: 'board' }, null, 2)}\n`);
@@ -193,61 +211,113 @@ export function writeStartRequest(now = Date.now()): { dropped: boolean; why: st
   return { dropped: false, why: 'the daemon starts it now' };
 }
 
-// ── the master on another device ─────────────────────────────────────────────
-// One master, on the device meta/settings.masterDeviceId names. On that device
-// the board uses the files above. Elsewhere it reads the status its daemon
-// publishes to devices/{master}.master (src/lib/master.ts readMasterStatus,
-// the same read as masterStatus() above) and asks through a masterRequests
-// doc, which the master device's daemon turns into these files. On PocketBase
-// (one device) and before the device backfill, always the local files.
+// ── the master of a project, wherever it runs ───────────────────────────────
+// Each project's master runs on the device meta/settings.masters[projectId]
+// names. On that device the board uses the files above. Elsewhere it reads the
+// status its daemon publishes to devices/{id}.masters[projectId]
+// (src/lib/master.ts readMasterStatus, the same read as masterStatus() above)
+// and asks through a masterRequests doc (with the projectId), which the master
+// device's daemon turns into these files. On PocketBase (one device) and
+// before the device backfill, always the local files. A project with no master
+// device has status "none" and no files are read.
 
 /** The master device's heartbeat older than this: asleep or offline. */
 export const DEVICE_OFFLINE_MS = 5 * 60_000;
 
 export type { MasterDeviceInfo };
 
-/** GET /api/briefing/master: the board's MasterStatus, plus where the master runs. */
-export type MasterStatusResponse = MasterStatus & { device?: MasterDeviceInfo };
+/** GET /api/briefing/master: the board's MasterStatus, plus where the master runs and whether it is stopped. */
+export type MasterStatusResponse = MasterStatus & { device?: MasterDeviceInfo; stopped?: boolean };
 
 export type MasterTarget =
-  | { local: true; masterDeviceId: string | null }
-  | { local: false; masterDeviceId: string; self: string; device: DeviceDoc | null };
+  /** `none`: the project has no master device (nothing to read or ask). */
+  | { local: true; masterDeviceId: string | null; none?: boolean; stopped: boolean }
+  | { local: false; masterDeviceId: string; self: string; device: DeviceDoc | null; stopped: boolean };
 
-/** The file mirror's masterDeviceId (the daemon writes it there; src/lib/sharedsettings.ts). */
-function mirroredMasterDeviceId(): string | null {
-  const s = readJson<{ masterDeviceId?: unknown }>(join(boardDataDir(), 'board-settings.json'));
-  return typeof s?.masterDeviceId === 'string' && s.masterDeviceId ? s.masterDeviceId : null;
+/** The daemon's mirror of the shared settings (board-settings.json): `masters` and the retired masterDeviceId / masterProjectId. */
+export interface MirroredSettings {
+  masters?: SettingsDoc['masters'];
+  masterDeviceId?: string | null;
+  masterProjectId?: string | null;
+}
+function mirroredSettings(): MirroredSettings | null {
+  return readJson<MirroredSettings>(join(boardDataDir(), 'board-settings.json'));
 }
 
-/** Where the master runs, as this board sees it. */
-export async function masterTarget(): Promise<MasterTarget> {
-  if (serverConfig().dbProvider !== 'firestore') return { local: true, masterDeviceId: null };
-  const settings = await getSettingsDoc();
-  // Offline with no snapshot: the daemon's mirror in board-settings.json.
-  const masterDeviceId = settings === undefined ? mirroredMasterDeviceId() : (settings?.masterDeviceId ?? null);
-  const self = deviceId(boardDataDir());
-  if (!masterDeviceId || masterDeviceId === self) return { local: true, masterDeviceId };
-  const device = await getDeviceDoc(masterDeviceId).catch(() => null);
-  return { local: false, masterDeviceId, self, device };
+/** The project the retired single master belonged to, for a store with no `masters` yet (this Mac's tracked.json and KEEL_PROJECT_ROOT_PATH). */
+export function legacyMasterProject(masterProjectId?: string | null): string | null {
+  const tracked = readTrackedProjects(boardDataDir());
+  const root = process.env.KEEL_PROJECT_ROOT_PATH ? expandHome(process.env.KEEL_PROJECT_ROOT_PATH) : null;
+  return effectiveMasterProject({
+    masterProjectId,
+    rootPath: root,
+    tracked,
+    followed: tracked.map((t) => ({ id: t.id, name: t.name })),
+    projects: [],
+  });
+}
+
+/** Where a project's master runs, from the shared settings alone: none, this device, or another (pure; `self` = this device's id). */
+export function placeOf(
+  settings: MirroredSettings | null | undefined,
+  projectId: string,
+  self: string,
+  legacyProject: string | null = legacyMasterProject(settings?.masterProjectId),
+): { place: 'none' | 'here' | 'elsewhere'; deviceId: string | null; stopped: boolean } {
+  const set = masterSettingOf(settings as Pick<SettingsDoc, 'masters' | 'masterDeviceId' | 'masterProjectId'> | null, projectId, legacyProject);
+  if (!set.deviceId) return { place: 'none', deviceId: null, stopped: set.stopped };
+  return { place: set.deviceId === self ? 'here' : 'elsewhere', deviceId: set.deviceId, stopped: set.stopped };
 }
 
 /**
- * Where the master runs, from this device's daemon's files only (no store
- * read): masterDeviceId from its board-settings.json mirror, the master
+ * PocketBase (one device): the master is always this device's, but the shared
+ * settings row still says whether a project has one and whether it is stopped
+ * (no master / stopped are refused as on Firestore). A row that holds no master
+ * setting at all (no `masters`, no old masterDeviceId: never set up) leaves
+ * this device's files as they were.
+ */
+export function pocketbaseTarget(settings: MirroredSettings | null | undefined, projectId: string): MasterTarget {
+  if (!settings || (!settings.masters && !settings.masterDeviceId)) return { local: true, masterDeviceId: null, stopped: false };
+  const p = placeOf(settings, projectId, deviceId(boardDataDir()));
+  if (p.place === 'none') return { local: true, masterDeviceId: null, none: true, stopped: p.stopped };
+  return { local: true, masterDeviceId: p.deviceId, stopped: p.stopped };
+}
+
+/** Where the project's master runs, as this board sees it. */
+export async function masterTarget(projectId: string): Promise<MasterTarget> {
+  if (serverConfig().dbProvider !== 'firestore') return pocketbaseTarget(await getSettingsDoc(), projectId);
+  const settings = await getSettingsDoc();
+  // No meta/settings (before the device backfill): this device's files.
+  if (settings === null) return { local: true, masterDeviceId: null, stopped: false };
+  // Unreadable (offline, no snapshot): the daemon's mirror in board-settings.json.
+  const p = placeOf(settings === undefined ? mirroredSettings() : settings, projectId, deviceId(boardDataDir()));
+  if (p.place === 'none') return { local: true, masterDeviceId: null, none: true, stopped: p.stopped };
+  if (p.place === 'here') return { local: true, masterDeviceId: p.deviceId, stopped: p.stopped };
+  const device = await getDeviceDoc(p.deviceId!).catch(() => null);
+  return { local: false, masterDeviceId: p.deviceId!, self: deviceId(boardDataDir()), device, stopped: p.stopped };
+}
+
+/**
+ * Where the project's master runs, from this device's daemon's files only (no
+ * store read): `masters` from its board-settings.json mirror, the master
  * device's published status from devices.json, which the daemon rewrites on
  * every change of its devices listener. For GET /api/briefing/master, which
  * every open tab polls. Actions (a press) use masterTarget(): one store read.
  */
-export function masterTargetFromFiles(): MasterTarget {
-  if (serverConfig().dbProvider !== 'firestore') return { local: true, masterDeviceId: null };
-  const masterDeviceId = mirroredMasterDeviceId();
+export function masterTargetFromFiles(projectId: string): MasterTarget {
+  const mirror = mirroredSettings();
+  if (serverConfig().dbProvider !== 'firestore') return pocketbaseTarget(mirror, projectId);
+  // Before the device backfill the mirror has no master at all: this device's files.
+  if (!mirror || (!mirror.masters && !mirror.masterDeviceId)) return { local: true, masterDeviceId: null, stopped: false };
   const self = deviceId(boardDataDir());
-  if (!masterDeviceId || masterDeviceId === self) return { local: true, masterDeviceId };
-  const c = cachedDevice(masterDeviceId);
+  const p = placeOf(mirror, projectId, self);
+  if (p.place === 'none') return { local: true, masterDeviceId: null, none: true, stopped: p.stopped };
+  if (p.place === 'here') return { local: true, masterDeviceId: p.deviceId, stopped: p.stopped };
+  const c = cachedDevice(p.deviceId!);
   const device = c
-    ? ({ deviceId: c.deviceId, name: c.name, lastSeenAt: c.lastSeenAt, master: c.masterStatus ?? undefined } as unknown as DeviceDoc)
+    ? ({ deviceId: c.deviceId, name: c.name, lastSeenAt: c.lastSeenAt, masters: c.masters ?? c.mastersStatus ?? undefined } as unknown as DeviceDoc)
     : null;
-  return { local: false, masterDeviceId, self, device };
+  return { local: false, masterDeviceId: p.deviceId!, self, device, stopped: p.stopped };
 }
 
 function deviceInfo(id: string, d: DeviceDoc | null, remote: boolean, now: number): MasterDeviceInfo {
@@ -261,9 +331,29 @@ function deviceInfo(id: string, d: DeviceDoc | null, remote: boolean, now: numbe
   };
 }
 
-/** The master's status from what the master device published (devices/{id}.master). */
-export function remoteMasterStatus(target: Extract<MasterTarget, { local: false }>, now = Date.now()): MasterStatusResponse {
-  const m = (target.device?.master ?? null) as Partial<MasterStatus> & { heartbeatAt?: string | null } | null;
+/** A project with no master: nothing to read. */
+function noMaster(stopped = false): MasterStatusResponse {
+  return {
+    state: 'none',
+    session: null,
+    heartbeat: null,
+    alive: false,
+    heartbeatAgeMs: null,
+    bridgeSessionId: null,
+    pending: [],
+    briefing: briefingSchedule(),
+    ...(stopped ? { stopped } : {}),
+  };
+}
+
+/** The project's master status from what its device published (devices/{id}.masters[projectId]). */
+export function remoteMasterStatus(
+  target: Extract<MasterTarget, { local: false }>,
+  projectId: string,
+  now = Date.now(),
+): MasterStatusResponse {
+  const published = (target.device?.masters ?? null) as Record<string, DeviceMasterStatus> | null;
+  const m = (published?.[projectId] ?? null) as (Partial<MasterStatus> & { heartbeatAt?: string | null }) | null;
   const beatAt = m?.heartbeatAt ? Date.parse(m.heartbeatAt) : NaN;
   const status: MasterStatus = {
     state: m?.state ?? 'none',
@@ -277,43 +367,46 @@ export function remoteMasterStatus(target: Extract<MasterTarget, { local: false 
     // The shared settings: this device's mirror of meta/settings.
     briefing: briefingSchedule(),
   };
-  return { ...status, device: deviceInfo(target.masterDeviceId, target.device, true, now) };
+  return { ...status, ...(target.stopped ? { stopped: true } : {}), device: deviceInfo(target.masterDeviceId, target.device, true, now) };
 }
 
-/** GET /api/briefing/master's answer, wherever the master runs. */
-export async function masterStatusAnywhere(now = Date.now()): Promise<MasterStatusResponse> {
-  const target = masterTargetFromFiles();
+/** GET /api/briefing/master's answer for one project, wherever its master runs. */
+export async function masterStatusAnywhere(projectId: string, now = Date.now()): Promise<MasterStatusResponse> {
+  const target = masterTargetFromFiles(projectId);
   if (target.local) {
-    const st = masterStatus(now);
+    if (target.none) return noMaster(target.stopped);
+    const st = masterStatus(projectId, now);
     return target.masterDeviceId
       ? {
           ...st,
+          ...(target.stopped ? { stopped: true } : {}),
           // This device (its default name: no store read on every poll; the board has its chosen name).
           device: { deviceId: target.masterDeviceId, name: deviceIdentity(boardDataDir()).defaultName, remote: false, lastSeenAt: null, offline: false },
         }
       : st;
   }
-  return remoteMasterStatus(target, now);
+  return remoteMasterStatus(target, projectId, now);
 }
 
 /** Ask the master device's daemon (masterRequests/{uid}); it writes the file this board would have. */
 export async function writeRemoteRequest(
   target: Extract<MasterTarget, { local: false }>,
+  projectId: string,
   trigger: 'start' | 'button' | 'restart',
 ): Promise<MasterRequestDoc> {
-  const doc: MasterRequestDoc = { uid: randomUUID(), trigger, from: target.self, createdAt: new Date().toISOString() };
+  const doc: MasterRequestDoc = { uid: randomUUID(), trigger, from: target.self, createdAt: new Date().toISOString(), projectId };
   await addMasterRequestDoc(doc);
   return doc;
 }
 
 /**
- * Drop a `button` or `restart` request for the master. One pending request per
+ * Drop a `button` or `restart` request for the project's master. One pending request per
  * trigger: when one is already waiting, nothing is written ({dropped: true}).
  * Written to a dot-file first and renamed, so the mod never reads half a file.
  */
-export function writeRequest(trigger: BoardTrigger): { file: string | null; dropped: boolean } {
-  const dir = requestsDir();
-  if (pendingRequests().some((r) => r.trigger === trigger)) return { file: null, dropped: true };
+export function writeRequest(projectId: string, trigger: BoardTrigger): { file: string | null; dropped: boolean } {
+  const dir = requestsDir(projectId);
+  if (pendingRequests(projectId).some((r) => r.trigger === trigger)) return { file: null, dropped: true };
   mkdirSync(dir, { recursive: true });
   const createdAt = new Date().toISOString();
   const name = `${createdAt}-${trigger}.json`;

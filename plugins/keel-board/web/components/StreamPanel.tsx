@@ -57,6 +57,11 @@ export interface RunStreamOpts {
   mapEarlyError?: (payload: unknown, status: number) => PanelState | undefined;
   /** Extra keys this stream answers to, read off its output as it arrives. */
   aliasesFrom?: (output: string) => string[];
+  /** For an action that ends by restarting this board (Update now): the stream
+   * stopping with no `exit` line (or the connection dropping) is expected, not a
+   * failure. The panel then reads "Board restarting…" and stays running while this
+   * waits for the board to answer again (it reloads the page). */
+  onDisconnect?: (output: string) => void | Promise<void>;
 }
 
 interface StreamsApi {
@@ -128,6 +133,13 @@ export function StreamPanelProvider({ children }: { children: React.ReactNode })
       inFlight.current.add(key);
       let output = opts.initial ?? '';
       let aliases: string[] = [];
+      let sawExit = false;
+      // The stream ended without an `exit` line: the board went down under it (opts.onDisconnect).
+      const disconnected = async (): Promise<number> => {
+        update(key, { kind: 'running', title: opts.title, output: `${output.replace(/\n*$/, '\n')}\nBoard restarting…\n` }, true);
+        await opts.onDisconnect?.(output);
+        return 0;
+      };
       patch(key, () => ({ key, view: { kind: 'running', title: opts.title, output }, isOpen: true, isRunning: true, aliases }));
       try {
         const res = await fetch(opts.url, {
@@ -169,7 +181,10 @@ export function StreamPanelProvider({ children }: { children: React.ReactNode })
             if (!line.trim()) continue;
             try {
               const ev = JSON.parse(line) as { type: string; data?: string; code?: number };
-              if (ev.type === 'exit') code = ev.code ?? 0;
+              if (ev.type === 'exit') {
+                code = ev.code ?? 0;
+                sawExit = true;
+              }
               else if (ev.data) output += ev.data;
             } catch {
               output += line + '\n'; // a non-JSON line still belongs in the log
@@ -179,6 +194,7 @@ export function StreamPanelProvider({ children }: { children: React.ReactNode })
           update(key, { kind: 'running', title: opts.title, output }, true, aliases);
         }
 
+        if (!sawExit && opts.onDisconnect) return await disconnected();
         if (code === 0) {
           update(key, { kind: 'ok', title: opts.title, output: output + (opts.successNote ? `\n${opts.successNote}` : '') }, false);
           await opts.onSuccess?.();
@@ -188,6 +204,7 @@ export function StreamPanelProvider({ children }: { children: React.ReactNode })
         }
         return code;
       } catch (e) {
+        if (!sawExit && opts.onDisconnect) return await disconnected();
         const msg = (e as Error)?.message ?? String(e);
         update(key, { kind: 'err', title: opts.title, output: output + `\n${msg}` }, false);
         opts.onFailure?.(msg, -1);

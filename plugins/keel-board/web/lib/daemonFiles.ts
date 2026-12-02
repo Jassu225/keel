@@ -3,7 +3,7 @@
 // (src/lib/live-mirror.ts):
 //   backup-status.json  each unit's backup status, the newest backup runs, the last sweep (src/lib/backup-status.ts)
 //   errors.json         this device's keel-board problems (src/lib/errors-log.ts)
-//   devices.json        every device, with the master status it published (src/lib/device-list.ts)
+//   devices.json        every device, with the master statuses it published (one per project) (src/lib/device-list.ts)
 // The shapes are the daemon's; only the fields the board reads are typed here.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -63,7 +63,12 @@ export interface CachedDevice {
   deviceId: string;
   name: string;
   lastSeenAt: string | null;
+  /** Retired single-master status (0.14 devices). */
   masterStatus?: Record<string, unknown> | null;
+  /** Each project's master status this device published (devices/<id>.masters), as the daemon's devices.json carries it
+   * (`masters`; `mastersStatus` is read too, in case the daemon names it as it names `masterStatus`). */
+  masters?: Record<string, unknown> | null;
+  mastersStatus?: Record<string, unknown> | null;
 }
 
 /** One device from devices.json (written on every change of the devices listener), or null. */

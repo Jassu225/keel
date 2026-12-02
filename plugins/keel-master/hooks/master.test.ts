@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { claimed, defaultPrompt, instructionsSection, owns, parseRequest, parseSession, pidFromSessionFile, plan, requestOrder } from './master'
+import { claimed, defaultPrompt, instructionsSection, owns, parseRequest, parseSession, pidFromSessionFile, plan, requestOrder, safeName } from './master'
 
 const session = parseSession(
   JSON.stringify({ v: 1, sessionId: 's1', pid: null, tmuxPane: '%5', cwd: '/repo', startedAt: '2026-10-31T09:00:00.000Z', handoff: null }),
@@ -58,11 +58,54 @@ test('a restart request made before this master started is dropped; other trigge
   expect(plan([{ name: 'r', request: at('restart', '2026-10-31T14:19:21.070Z') }]).take?.name).toBe('r')
 })
 
+test('a stop request made before this master started is dropped; a current one goes first and drops the rest', () => {
+  const at = (trigger: string, createdAt: string) =>
+    parseRequest(JSON.stringify({ v: 1, id: trigger, trigger, slot: null, createdAt, prompt: 'p' }))
+  const started = Date.parse('2026-10-31T14:30:00.000Z')
+  const old = plan([{ name: 'old-stop', request: at('stop', '2026-10-31T14:00:00.000Z') }], started)
+  expect(old.take).toBe(null)
+  expect(old.drop).toEqual(['old-stop'])
+  const out = plan(
+    [
+      { name: 'a-catchup', request: at('catchup', '2026-10-31T14:31:00.000Z') },
+      { name: 'b-stop', request: at('stop', '2026-10-31T14:32:00.000Z') },
+      { name: 'c-button', request: at('button', '2026-10-31T14:33:00.000Z') },
+      { name: 'd-bad', request: null },
+    ],
+    started,
+  )
+  expect(out.take?.name).toBe('b-stop')
+  expect(out.drop.sort()).toEqual(['a-catchup', 'c-button', 'd-bad'])
+  // Without a stop, catchup is an ordinary request: oldest first, one per trigger.
+  const two = plan([
+    { name: 'x', request: at('catchup', '') },
+    { name: 'y', request: at('catchup', '') },
+  ])
+  expect(two.take?.name).toBe('x')
+  expect(two.drop).toEqual(['y'])
+})
+
 test('a request without a prompt gets its trigger’s default', () => {
   expect(parseRequest('{"trigger":"schedule","slot":"06:00"}')?.prompt).toBe('/keel-master:briefing schedule 06:00')
   expect(parseRequest('{"trigger":"button","prompt":"  "}')?.prompt).toBe(defaultPrompt('button', null))
   expect(parseRequest('{"trigger":"restart","prompt":"Restart please"}')?.prompt).toBe('Restart please')
+  expect(parseRequest('{"trigger":"catchup"}')?.prompt).toBe('/keel-master:briefing catchup')
+  expect(parseRequest('{"trigger":"stop"}')?.prompt).toBe('/keel-master:stop requested from the board')
   expect(parseRequest('{"trigger":"nope"}')).toBe(null)
+})
+
+test('the instructions get this launch’s project', () => {
+  expect(
+    instructionsSection('{{PROJECT_NAME}} ({{PROJECT}})', { masterDir: '/d', handoffsDir: '/h', cwd: '/repo', project: 'p-1', projectName: 'agent-works' }),
+  ).toBe('agent-works (p-1)')
+})
+
+test('the master name is the launcher’s KEEL_MASTER_NAME, else the project name made tmux-safe', () => {
+  const vars = { masterDir: '/d', handoffsDir: '/h', cwd: '/repo', project: 'p-1', projectName: 'My App.v2' }
+  expect(instructionsSection('{{MASTER_NAME}}', { ...vars, masterName: 'My-App-v2-master' })).toBe('My-App-v2-master')
+  expect(instructionsSection('{{MASTER_NAME}}', vars)).toBe('My-App-v2-master')
+  expect(safeName('a b:c.d_e-f')).toBe('a-b-c-d_e-f')
+  expect(safeName('é')).toBe('--')
 })
 
 test('the instructions get this launch’s paths', () => {

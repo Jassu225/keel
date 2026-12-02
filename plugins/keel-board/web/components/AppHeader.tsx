@@ -9,10 +9,12 @@ import { useMemo, type ReactNode } from 'react';
 import { inboxWaiting, useShared } from '@/lib/boardData';
 import { cardsOfProject } from '@/lib/projects';
 import { useSelectedProject } from '@/lib/selectedProject';
-import type { DeviceMasterStatus, MasterStatus } from '@/lib/types';
+import type { MasterShown } from '@/lib/masterView';
+import type { MasterStatus } from '@/lib/types';
 import { versionNotices } from '@/lib/versioning';
-import { DeviceChip, agoText, deviceLabel, isDeviceStale } from './DeviceChip';
+import { DeviceChip, agoText, deviceLabel } from './DeviceChip';
 import { ProjectSwitcher } from './ProjectSwitcher';
+import { UpdateCheck } from './UpdateCheck';
 import { BellIcon, GearIcon, InboxIcon, ProcessesIcon, WarningIcon } from './icons';
 
 const TABS: { href: string; label: string }[] = [
@@ -26,8 +28,8 @@ function isActive(pathname: string, href: string): boolean {
   return href === '/' ? pathname === '/' : pathname === href || pathname.startsWith(`${href}/`);
 }
 
-export function masterLabel(m: MasterStatus | null): { text: string; dot: string; cls: string } {
-  switch (m?.state) {
+export function masterLabel(m: MasterStatus | null, shown: MasterShown | null = m?.state ?? null): { text: string; dot: string; cls: string } {
+  switch (shown) {
     case 'live':
       return { text: 'idle', dot: 'bg-green-500', cls: 'border-green-900 text-green-300' };
     case 'busy':
@@ -38,8 +40,12 @@ export function masterLabel(m: MasterStatus | null): { text: string; dot: string
       return { text: 'starting', dot: 'bg-sky-400 animate-pulse', cls: 'border-sky-900 text-sky-300' };
     case 'down':
       return { text: 'down', dot: 'bg-red-500', cls: 'border-red-900 text-red-300' };
+    case 'stopped':
+      return { text: 'stopped', dot: 'bg-slate-500', cls: 'border-slate-700 text-slate-400' };
+    case 'offline':
+      return { text: 'device offline', dot: 'bg-slate-500', cls: 'border-slate-700 text-slate-400' };
     case 'none':
-      return { text: 'not started', dot: 'bg-slate-500', cls: 'border-slate-700 text-slate-400' };
+      return { text: m ? 'not started' : 'no master', dot: 'bg-slate-500', cls: 'border-slate-700 text-slate-400' };
     default:
       return { text: '…', dot: 'bg-slate-600', cls: 'border-slate-800 text-slate-500' };
   }
@@ -47,80 +53,43 @@ export function masterLabel(m: MasterStatus | null): { text: string; dot: string
 
 function masterTitle(m: MasterStatus | null): string {
   if (!m) return 'Master: checking…';
-  if (m.state === 'none') return 'Master: no session.json yet — the daemon starts it.';
+  if (m.state === 'none') return 'Master: no session yet — it runs once you press Start.';
   const lines = [`Master session ${m.session?.sessionId ?? '?'}`];
   if (m.session?.tmuxPane) lines.push(`tmux ${m.session.tmuxPane}`);
   if (m.heartbeatAgeMs != null) lines.push(`heartbeat ${Math.round(m.heartbeatAgeMs / 1000)}s ago`);
   if (m.state === 'starting') lines.push('starting up — Claude is still loading');
-  else if (!m.alive) lines.push('process not running — the daemon restarts it');
+  else if (!m.alive) lines.push('process not running — its daemon marks it stopped; press Start to run it again');
   if (m.pending.length) lines.push(`${m.pending.length} request${m.pending.length === 1 ? '' : 's'} waiting`);
   return lines.join('\n');
 }
 
-/**
- * The master status another device publishes in devices/{id}.master (the full
- * board MasterStatus plus heartbeatAt, pid, publishedAt), in the board's shape.
- * The heartbeat's age is computed here from heartbeatAt: the stored
- * heartbeatAgeMs is as old as the publish (written on change, at least every
- * ~30 s while the master lives). `briefing` falls back to meta/settings.
- */
-export function masterFromDevice(
-  m: DeviceMasterStatus,
-  now: number,
-  settingsBriefing?: Record<string, unknown> | null,
-): MasterStatus {
-  const STATES: MasterStatus['state'][] = ['none', 'starting', 'down', 'stale', 'busy', 'live'];
-  const state = STATES.includes(m.state as MasterStatus['state']) ? (m.state as MasterStatus['state']) : 'none';
-  const hb = m.heartbeatAt ? Date.parse(m.heartbeatAt) : NaN;
-  const sb = settingsBriefing ?? null;
-  const briefing =
-    (m.briefing as MasterStatus['briefing'] | undefined) ??
-    (sb
-      ? { enabled: sb.enabled === true, schedule: Array.isArray(sb.schedule) ? (sb.schedule as string[]) : [] }
-      : { enabled: false, schedule: [] });
-  return {
-    state,
-    session: (m.session as MasterStatus['session']) ?? null,
-    heartbeat: (m.heartbeat as MasterStatus['heartbeat']) ?? null,
-    alive: typeof m.alive === 'boolean' ? m.alive : state === 'live' || state === 'busy' || state === 'stale',
-    heartbeatAgeMs: Number.isFinite(hb) ? Math.max(0, now - hb) : null,
-    bridgeSessionId: m.bridgeSessionId ?? null,
-    pending: Array.isArray(m.pending) ? (m.pending as string[]) : [],
-    briefing,
-  };
-}
-
+/** The selected project's master: its state, and where it runs (one master per project; Settings → Masters). */
 export function MasterChip() {
-  const { master: served, board, now } = useShared();
-  // The master runs on the device chosen in Settings → Devices. Elsewhere, its
-  // status is what that device's daemon publishes in devices/{id}.master: read
-  // live from the store here, with /api/briefing/master (polled every 15 s; it
-  // reads the same doc and adds `device`) as the fallback.
-  const masterId = board.settings?.masterDeviceId ?? served?.device?.deviceId ?? null;
-  const remote = !!masterId && masterId !== board.self;
-  const dev = remote ? (board.devices.find((d) => d.deviceId === masterId) ?? null) : null;
-  const name = remote ? (dev ? deviceLabel(dev, masterId) : (served?.device?.name ?? masterId.slice(0, 8))) : null;
-  // Offline as the route decides it: no daemon heartbeat (lastSeenAt) for 5 min.
-  const lastSeenAt = dev?.lastSeenAt ?? served?.device?.lastSeenAt ?? null;
-  const offline = remote && (dev ? isDeviceStale(dev, now) : served?.device?.offline === true);
-  const master = remote && dev?.master ? masterFromDevice(dev.master, now, board.settings?.briefing) : served;
-  const l = offline
-    ? { text: 'device offline', dot: 'bg-slate-500', cls: 'border-slate-700 text-slate-400' }
-    : masterLabel(master);
-  const published = remote && typeof dev?.master?.publishedAt === 'string' ? dev.master.publishedAt : null;
-  const pid = remote && typeof dev?.master?.pid === 'number' ? dev.master.pid : null;
+  const { now } = useShared();
+  const { master: view, id: projectId, project } = useSelectedProject();
+  const { status: master, remote, device: dev, offline, deviceId, shown } = view;
+  const name = remote && deviceId ? deviceLabel(dev, deviceId) : null;
+  const lastSeenAt = dev?.lastSeenAt ?? null;
+  const l = masterLabel(master, shown);
+  const published = remote && projectId ? dev?.masters?.[projectId] : undefined;
+  const publishedAt = typeof published?.publishedAt === 'string' ? published.publishedAt : null;
+  const pid = typeof published?.pid === 'number' ? published.pid : null;
   const lines = [
-    `Master on ${name}` + (offline ? `: ${name} was last seen ${agoText(lastSeenAt, now)}` : ''),
-    masterTitle(master),
+    `Master of ${project?.name ?? 'this project'}` + (name ? ` on ${name}` : ''),
+    ...(name && offline ? [`${name} was last seen ${agoText(lastSeenAt, now)}`] : []),
+    shown === 'none'
+      ? 'No master: pick a device in Settings → Masters.'
+      : shown === 'stopped'
+        ? 'Stopped: nothing starts it and no scheduled run happens until you press Start (Desk or Settings → Masters).'
+        : masterTitle(master),
   ];
   if (pid) lines.push(`pid ${pid}`);
-  if (published) lines.push(`status published ${agoText(published, now)}`);
-  const title = remote ? lines.join('\n') : masterTitle(master);
+  if (publishedAt) lines.push(`status published ${agoText(publishedAt, now)}`);
   return (
-    <span className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[13px] ${l.cls}`} title={title}>
+    <span className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[13px] ${l.cls}`} title={lines.join('\n')}>
       <span className={`h-2 w-2 rounded-full ${l.dot}`} aria-hidden="true" />
       master · {l.text}
-      {remote && <span className="text-slate-500">on {name}</span>}
+      {name && <span className="text-slate-500">on {name}</span>}
     </span>
   );
 }
@@ -332,6 +301,7 @@ export function AppHeader({ toolbar }: { toolbar?: ReactNode }) {
           <DeviceChip deviceId={board.self} prefix="this device: " className="!max-w-[16rem] !px-2 !py-1 !text-xs" />
           <DevBuildChip />
           <MasterChip />
+          <UpdateCheck />
           <Link
             href="/errors"
             aria-label={errorCount ? `${errorCount} keel-board problem${errorCount === 1 ? '' : 's'} on this device` : 'No keel-board problems on this device'}

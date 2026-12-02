@@ -11,7 +11,7 @@ import {
   errorsOfProject,
   followedIds,
   isProjectColour,
-  onMasterProject,
+  masterSettingOf,
   remindersOfProject,
   selectProject,
   sessionsOfProject,
@@ -126,7 +126,7 @@ test('reminders: custom and pause of the project; notes and rows without a proje
   assert.deepEqual(remindersOfProject(list, null), []);
 });
 
-// ── the master project ──────────────────────────────────────────────────────
+// ── the retired master project (the fallback while `masters` is absent) ──────────────────────────────────────────────────────
 
 const tracked = [
   { id: 'zeta-aaa111', roots: ['/work/zeta'] },
@@ -161,11 +161,35 @@ test('master project: a root of a project with no row is skipped once rows have 
   assert.equal(effectiveMasterProject({ rootPath: '/work/ghost', tracked: t, followed, projects: rows }), 'karma-ccc333');
 });
 
-test('Briefing, Daily log and the master controls show on the master project (or when nothing tells them apart)', () => {
-  assert.equal(onMasterProject('karma-ccc333', 'karma-ccc333'), true);
-  assert.equal(onMasterProject('zeta-aaa111', 'karma-ccc333'), false);
-  assert.equal(onMasterProject(null, 'karma-ccc333'), true);
-  assert.equal(onMasterProject('zeta-aaa111', null), true);
+// ── one master per project ──────────────────────────────────────────────────
+
+test('masterSettingOf: with `masters` present only the project’s own entry counts (no entry = no master)', () => {
+  const settings = {
+    masterDeviceId: 'dev-old',
+    masterProjectId: 'karma-ccc333',
+    masters: {
+      'karma-ccc333': { deviceId: 'dev-a', stopped: false, stoppedAt: null },
+      'zeta-aaa111': { deviceId: 'dev-b', stopped: true, stoppedAt: '2026-12-01T10:00:00Z' },
+      'alpha-bbb222': { deviceId: null, stopped: false, stoppedAt: null },
+    },
+  };
+  assert.deepEqual(masterSettingOf(settings, 'karma-ccc333', 'karma-ccc333'), { deviceId: 'dev-a', stopped: false, stoppedAt: null });
+  assert.deepEqual(masterSettingOf(settings, 'zeta-aaa111', null), { deviceId: 'dev-b', stopped: true, stoppedAt: '2026-12-01T10:00:00Z' });
+  assert.equal(masterSettingOf(settings, 'alpha-bbb222', null).deviceId, null);
+  assert.equal(masterSettingOf(settings, 'other-ddd444', null).deviceId, null);
+  // The retired fields are not read once `masters` exists.
+  assert.equal(masterSettingOf({ masterDeviceId: 'dev-old', masters: {} }, 'karma-ccc333', 'karma-ccc333').deviceId, null);
+});
+
+test('masterSettingOf: while `masters` is absent the retired master belongs to masterProjectId, else the effective project', () => {
+  assert.equal(masterSettingOf({ masterDeviceId: 'dev-a', masterProjectId: 'zeta-aaa111' }, 'zeta-aaa111', 'karma-ccc333').deviceId, 'dev-a');
+  assert.equal(masterSettingOf({ masterDeviceId: 'dev-a', masterProjectId: 'zeta-aaa111' }, 'karma-ccc333', 'karma-ccc333').deviceId, null);
+  assert.equal(masterSettingOf({ masterDeviceId: 'dev-a' }, 'karma-ccc333', 'karma-ccc333').deviceId, 'dev-a');
+  assert.equal(masterSettingOf({ masterDeviceId: 'dev-a' }, 'zeta-aaa111', 'karma-ccc333').deviceId, null);
+  assert.equal(masterSettingOf({ masterDeviceId: 'dev-a', masters: null }, 'karma-ccc333', 'karma-ccc333').deviceId, 'dev-a');
+  assert.equal(masterSettingOf({ masterDeviceId: '' }, 'karma-ccc333', 'karma-ccc333').deviceId, null);
+  assert.equal(masterSettingOf(null, 'karma-ccc333', 'karma-ccc333').deviceId, null);
+  assert.equal(masterSettingOf({ masterDeviceId: 'dev-a' }, null, 'karma-ccc333').deviceId, null);
 });
 
 test('commands: args.project is the selected project, or there is none', () => {

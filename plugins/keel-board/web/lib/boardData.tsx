@@ -6,13 +6,13 @@
 // data, and a move between pages keeps the subscription (and the shared
 // clock) instead of re-loading. Two subscriptions to one PocketBase collection
 // would also fight: unsubscribe() drops every listener on that collection.
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { stageOf } from './briefing-escalation';
 import { useActivity, type ActivityData } from './useActivity';
 import { useBoard, type BoardData } from './useBoard';
 import { useBriefing, type BriefingData } from './useBriefing';
 import { useNow } from './useNow';
-import type { BoardConfig, MasterStatus, VersionStatus, WorkUnitDoc } from './types';
+import type { BoardConfig, VersionStatus, WorkUnitDoc } from './types';
 
 export interface SharedData {
   config: BoardConfig;
@@ -20,9 +20,6 @@ export interface SharedData {
   briefing: BriefingData;
   /** The Activity Log's master events and the backup_runs change signal. */
   activity: ActivityData;
-  master: MasterStatus | null;
-  /** Re-read the master's status now (after a request, say). */
-  refreshMaster: () => Promise<void>;
   /** One shared clock (30 s) for stages, glows and "left" chips. */
   now: number;
   /** Open Desk items (of any project) that are hot or overdue right now. */
@@ -68,21 +65,6 @@ export function BoardDataProvider({ config, children }: { config: BoardConfig; c
   const briefing = useBriefing(config);
   const activity = useActivity(config);
   const now = useNow(30_000);
-
-  const [master, setMaster] = useState<MasterStatus | null>(null);
-  const refreshMaster = useCallback(async (): Promise<void> => {
-    try {
-      const r = await fetch('/api/briefing/master', { cache: 'no-store' });
-      if (r.ok) setMaster((await r.json()) as MasterStatus);
-    } catch {
-      // board server restarting — keep the last status
-    }
-  }, []);
-  useEffect(() => {
-    void refreshMaster();
-    const id = setInterval(() => void refreshMaster(), 15_000);
-    return () => clearInterval(id);
-  }, [refreshMaster]);
 
   // This device's version status (the banner; read-only while behind on the
   // store's data format). Polled: the daemon rewrites it every minute.
@@ -148,8 +130,8 @@ export function BoardDataProvider({ config, children }: { config: BoardConfig; c
   const inboxCount = useMemo(() => inboxWaiting(board.workUnits), [board.workUnits]);
 
   const value = useMemo<SharedData>(
-    () => ({ config, board, briefing, activity, master, refreshMaster, now, bellCount, inboxCount, version, boardVersion, ksVersion, tryMode, errorCount }),
-    [config, board, briefing, activity, master, refreshMaster, now, bellCount, inboxCount, version, boardVersion, ksVersion, tryMode, errorCount],
+    () => ({ config, board, briefing, activity, now, bellCount, inboxCount, version, boardVersion, ksVersion, tryMode, errorCount }),
+    [config, board, briefing, activity, now, bellCount, inboxCount, version, boardVersion, ksVersion, tryMode, errorCount],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

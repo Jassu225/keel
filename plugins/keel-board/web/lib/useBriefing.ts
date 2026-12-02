@@ -14,7 +14,7 @@ import { getPb } from './pocketbase';
 import type { BoardConfig, BriefingItemDoc, BriefingRunDoc } from './types';
 
 export const WINDOW_DAYS = 60;
-/** Newest runs kept: the Briefing page shows the last one, the Activity Log lists them. */
+/** Newest runs kept: the Desk shows the last one, the Activity Log lists them. */
 const RUNS = 100;
 
 export interface BriefingData {

@@ -16,7 +16,8 @@
 // listening TCP port). Classifies the daemon, PocketBase, and the board itself.
 import { execFileSync } from 'node:child_process';
 import { readFileSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { homedir } from 'node:os';
+import { join, sep } from 'node:path';
 import { NextResponse } from 'next/server';
 import { readVersionStatus } from '@/lib/readonly';
 import { boardDataDir } from '@/lib/boardConfig';
@@ -29,6 +30,12 @@ interface Version {
   version: string;
 }
 
+/** Where a keel-board process was built from: `dev` when that folder is not an installed copy (a clone, e.g. `kb-switch dev`). */
+interface Build {
+  dev: boolean;
+  pluginRoot: string;
+}
+
 interface ProcInfo {
   name: string;
   pid: number;
@@ -37,6 +44,25 @@ interface ProcInfo {
   port: number | null;
   command: string;
   versions: Version[];
+  /** Daemon: its <dataDir>/daemon/build.json (bootstrap); board: the .keel-board-build.json `keel-board open` wrote. Absent when not recorded. */
+  build?: Build;
+}
+
+/** The plugin folder a build file names, as a Build (twin of src/lib/build-info.ts isMarketplaceCopy: an installed copy lives under ~/.claude/plugins/cache/). */
+function buildFrom(path: string): Build | undefined {
+  try {
+    const root = JSON.parse(readFileSync(path, 'utf8'))?.pluginRoot;
+    if (typeof root !== 'string' || !root) return undefined;
+    return { dev: !root.startsWith(join(homedir(), '.claude', 'plugins', 'cache') + sep), pluginRoot: root };
+  } catch {
+    return undefined;
+  }
+}
+
+function buildOf(name: string): Build | undefined {
+  if (name === 'keel-board daemon') return buildFrom(join(boardDataDir(), 'daemon', 'build.json'));
+  if (name === 'board (web)') return buildFrom(join(process.cwd(), '.keel-board-build.json'));
+  return undefined;
 }
 
 // `<binary> --version`, cached per path and mtime (a binary replaced in place
@@ -176,7 +202,8 @@ function collectProcesses(): ProcInfo[] {
     } catch {
       /* leave null */
     }
-    processes.push({ name, pid, startedAt, startedAtRaw, port, command, versions: versionsOf(name, pid, command) });
+    const build = buildOf(name);
+    processes.push({ name, pid, startedAt, startedAtRaw, port, command, versions: versionsOf(name, pid, command), ...(build ? { build } : {}) });
   }
 
   // daemons first (so duplicates are obvious), then by name, then pid.

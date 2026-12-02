@@ -58,3 +58,21 @@ test('retagDevice: moves the master choice when it named the old id', async () =
   assert.equal(r.master, true);
   assert.equal((await db.get('meta/settings'))?.masterDeviceId, 'good');
 });
+
+test('retagDevice: moves each project master that named the old id', async () => {
+  const db = seeded();
+  await db.write([
+    {
+      op: 'merge',
+      path: 'meta/settings',
+      data: { masters: { 'a-1': { deviceId: 'wrong', stopped: true, stoppedAt: 't' }, 'b-2': { deviceId: 'other', stopped: false, stoppedAt: null }, 'c-3': { deviceId: 'wrong', stopped: false, stoppedAt: null } } },
+    },
+  ]);
+  const r = await retagDevice(db, { from: 'wrong', to: 'good', now: () => NOW });
+  assert.equal(r.master, true);
+  assert.deepEqual((await db.get('meta/settings'))?.masters, {
+    'a-1': { deviceId: 'good', stopped: true, stoppedAt: 't' },
+    'b-2': { deviceId: 'other', stopped: false, stoppedAt: null },
+    'c-3': { deviceId: 'good', stopped: false, stoppedAt: null },
+  });
+});

@@ -1,15 +1,16 @@
-// lib/master-events.ts — the history of what the daemon does to the master
+// lib/master-events.ts — the history of what the daemon does to the masters
 // (docs/briefing.md, "Activity Log"): each start / hard restart it runs and
 // each schedule request it writes or drops is one MasterEventDoc in the store
 // (`master_events`). The board's request route writes its own (button /
 // restart) the same shape. The request files and daemon-state.json keep only
 // what is pending and the last action; this is what the Activity Log lists.
+// Each event carries the `projectId` whose master it was.
 //
 // Recording is best-effort: a failed write is logged and never stops the
 // action it describes.
 import { randomUUID } from 'node:crypto';
 import type { BriefingStore, MasterEventDoc } from './db/types.js';
-import type { MasterRequest, SupervisorAction } from './master.js';
+import type { MasterRequest } from './master.js';
 
 export type { MasterEventDoc } from './db/types.js';
 
@@ -22,17 +23,12 @@ export function masterEvent(
   now: Date = new Date(),
 ): MasterEventDoc {
   const doc: MasterEventDoc = { uid: randomUUID(), at: now.toISOString(), kind: input.kind, reason: input.reason, by: input.by };
+  if (input.projectId !== undefined) doc.projectId = input.projectId;
   if (input.trigger !== undefined) doc.trigger = input.trigger;
   if (input.slot !== undefined) doc.slot = input.slot;
   if (input.result !== undefined) doc.result = input.result;
   if (input.detail !== undefined) doc.detail = input.detail;
   return doc;
-}
-
-/** The supervisor starting or hard-restarting the master. No result yet: the
- * command runs detached, and `launchOutcome` fills it in when it exits. */
-export function supervisorEvent(action: SupervisorAction, why: string, now?: Date): MasterEventDoc {
-  return masterEvent({ kind: action, reason: why, by: 'daemon' }, now);
 }
 
 /** The daemon's schedule request for a slot: written (`req`) or dropped
@@ -55,7 +51,7 @@ export function scheduleRequestEvent(slot: string, req: MasterRequest | null, no
 /** A start/restart command's end: exit 0 → ok; else failed, with how it ended. */
 export function launchOutcome(code: number | null, signal: string | null): EventOutcome {
   if (code === 0) return { result: 'ok', detail: 'exited 0' };
-  return { result: 'failed', detail: `${signal ? `killed by ${signal}` : `exited ${code ?? '?'}`} — see master/launch.log` };
+  return { result: 'failed', detail: `${signal ? `killed by ${signal}` : `exited ${code ?? '?'}`} — see master/<project>/launch.log` };
 }
 
 /**

@@ -1,9 +1,10 @@
 'use client';
 // Settings — the projects this Mac follows (name, colour, stop showing one), the
-// worktree-removal command, the archive, reminders, briefing and devices.
+// worktree-removal command, the archive, reminders, devices, each project's
+// master (device, stop / start) and briefing.
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import { AppHeader } from '@/components/AppHeader';
+import { AppHeader, masterLabel } from '@/components/AppHeader';
 import {
   DeviceChip,
   MASTER_STALE_WARN_MS,
@@ -13,9 +14,12 @@ import {
 } from '@/components/DeviceChip';
 import { useShared } from '@/lib/boardData';
 import { ProjectsSettings } from '@/components/ProjectsSettings';
-import { effectiveMasterProject } from '@/lib/projects';
+import { setMasterDevice, setMasterStopped } from '@/lib/masterActions';
+import { followsProject, masterView } from '@/lib/masterView';
+import { colourOf, effectiveMasterProject, masterSettingOf } from '@/lib/projects';
+import { useSelectedProject } from '@/lib/selectedProject';
 import { LABEL_MAX, isValidLabel, labelFormatError, normalizeLabel } from '@/lib/device-label';
-import type { DeviceDoc } from '@/lib/types';
+import type { DeviceDoc, MasterStatus } from '@/lib/types';
 import { compareSemver } from '@/lib/versioning';
 
 /** board-settings.json `briefing` (docs/briefing.md). */
@@ -29,9 +33,7 @@ interface BriefingSettingsForm {
 type DevicesChange =
   | { action: 'rename'; deviceId: string; name: string | null }
   | { action: 'label'; deviceId: string; label: string | null }
-  | { action: 'forget'; deviceId: string; forgotten: boolean }
-  | { action: 'master'; deviceId: string }
-  | { action: 'masterProject'; projectId: string | null };
+  | { action: 'forget'; deviceId: string; forgotten: boolean };
 
 async function postDevices(changes: DevicesChange[]): Promise<void> {
   const r = await fetch('/api/devices', {
@@ -50,7 +52,7 @@ const BACKFILL_CMD = 'npx tsx ../scripts/one-off/backfill-devices.ts --dry-run';
 
 /**
  * Settings → Devices: every device that runs keel-board on this store (any
- * number), live from the board's subscription. Names and the master are a
+ * number), live from the board's subscription. Names and labels are a
  * draft until saved; Forget (stale devices only) and taking a device back
  * write at once. Store-only (/api/devices): nothing goes to board-settings.json.
  */
@@ -83,34 +85,23 @@ function DeviceVersion({ device: d, storeVersion }: { device: DeviceDoc; storeVe
 }
 
 function DevicesSection() {
-  const { board, now, config } = useShared();
-  const { devices, settings, self, projects } = board;
+  const { board, now } = useShared();
+  const { devices, settings, self } = board;
   const [names, setNames] = useState<Record<string, string>>({});
   const [labels, setLabels] = useState<Record<string, string>>({});
-  const [master, setMaster] = useState<string | null>(null);
-  // The master's project: undefined = not edited, null = automatic.
-  const [masterProject, setMasterProject] = useState<string | null | undefined>(undefined);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
-  const currentMaster = settings?.masterDeviceId ?? null;
-  const shownMaster = master ?? currentMaster;
-  const masterDoc = devices.find((d) => d.deviceId === currentMaster) ?? null;
-  const currentMasterProject = settings?.masterProjectId ?? null;
-  const shownMasterProject = masterProject === undefined ? currentMasterProject : masterProject;
-  const projectChoices = [...projects].sort((a, b) => a.name.localeCompare(b.name) || a.uid.localeCompare(b.uid));
-  // What "Automatic" means here: the followed project whose folder is KEEL_PROJECT_ROOT_PATH, else the first followed.
-  const autoProjectId = effectiveMasterProject({
-    masterProjectId: null,
-    rootPath: config.projectRootPath,
-    tracked: config.tracked,
-    followed: config.tracked.map((t) => ({ id: t.id, name: t.name })),
-    projects,
-  });
-  const autoProjectName = projects.find((p) => p.uid === autoProjectId)?.name ?? autoProjectId ?? 'none';
-  const masterStale = !!currentMaster && !!masterDoc && isDeviceStale(masterDoc, now, MASTER_STALE_WARN_MS);
+  // Devices that run some project's master (Settings → Masters): they cannot be forgotten.
+  const masterDevices = new Set<string>(
+    settings?.masters
+      ? Object.values(settings.masters).flatMap((m) => (m?.deviceId ? [m.deviceId] : []))
+      : settings?.masterDeviceId
+        ? [settings.masterDeviceId]
+        : [],
+  );
 
   // This device first, then by name; forgotten devices last.
   const rows = [...devices].sort(
@@ -150,10 +141,6 @@ function DevicesSection() {
         out.push({ action: 'label', deviceId: d.deviceId, label: normalizeLabel(label) || null });
       }
     }
-    if (master && master !== currentMaster) out.push({ action: 'master', deviceId: master });
-    if (masterProject !== undefined && masterProject !== currentMasterProject) {
-      out.push({ action: 'masterProject', projectId: masterProject });
-    }
     return out;
   };
   const dirty = changes().length > 0;
@@ -170,8 +157,6 @@ function DevicesSection() {
       // The live subscription brings the new values; drop the drafts.
       setNames({});
       setLabels({});
-      setMaster(null);
-      setMasterProject(undefined);
       setSaved(true);
       setTimeout(() => setSaved(false), 2000);
     } catch (err) {
@@ -210,8 +195,7 @@ function DevicesSection() {
         Every device whose keel-board writes to this store. Each card belongs to the device its worktree is on;
         only that device backs it up, refreshes or removes it. Your name for a device shows on its chips, after
         its label (A, B, …: each device gets a free one, and you can change it here), which also names its Claude
-        sessions (B:KAR-123). The master session runs on one device: Brief me and Restart from any other device
-        are sent to it.
+        sessions (B:KAR-123). Which device runs a project&apos;s master session is set under Masters, below.
       </p>
 
       {!settings ? (
@@ -219,23 +203,13 @@ function DevicesSection() {
           <div className="font-medium">This store is not set up for devices yet: run the device backfill</div>
           <p className="mt-1 text-amber-300/90">
             Run it once, on the device that has used keel-board so far, from <code>plugins/keel-board/src</code>: it
-            tags the existing records to that device and makes it the master device. Check the counts with{' '}
+            tags the existing records to that device and makes it the first project&apos;s master device. Check the counts with{' '}
             <code>--dry-run</code> first, then run it without. Then restart the daemon and the board.
           </p>
           <pre className="mt-2 overflow-x-auto font-mono text-[11px] text-amber-200">{BACKFILL_CMD}</pre>
         </div>
       ) : (
         <>
-          {masterStale && (
-            <div
-              role="alert"
-              className="mt-4 rounded border border-amber-900 bg-amber-950/50 px-3 py-2 text-xs text-amber-200"
-            >
-              The master device {deviceLabel(masterDoc, masterDoc!.deviceId)} was last seen{' '}
-              {agoText(masterDoc?.lastSeenAt, now)}: no Briefing runs until it is back. Pick a new master device
-              below and save.
-            </div>
-          )}
           <form onSubmit={save} className="mt-4 space-y-3">
             {rows.length === 0 && <p className="text-xs text-slate-500">No device has checked in yet.</p>}
             <ul className="space-y-2">
@@ -243,7 +217,7 @@ function DevicesSection() {
                 const isSelf = d.deviceId === self;
                 const forgotten = d.forgotten === true;
                 const stale = isDeviceStale(d, now);
-                const canForget = !forgotten && !isSelf && stale && d.deviceId !== currentMaster;
+                const canForget = !forgotten && !isSelf && stale && !masterDevices.has(d.deviceId);
                 const worktrees = d.worktreePaths?.length ?? 0;
                 return (
                   <li
@@ -258,30 +232,6 @@ function DevicesSection() {
                       {isSelf && <span className="text-[11px] font-medium text-emerald-400">this device</span>}
                       {forgotten && <span className="text-[11px] text-slate-500">removed device</span>}
                       <DeviceVersion device={d} storeVersion={settings.version ?? null} />
-                      <div className="grow" />
-                      <label
-                        className={`flex items-center gap-1.5 text-xs ${forgotten ? 'text-slate-600' : 'text-slate-300'}`}
-                        title={
-                          forgotten
-                            ? 'A forgotten device cannot run the master'
-                            : stale
-                              ? `${deviceLabel(d, d.deviceId)} is asleep or offline: the master starts when it is back`
-                              : 'Run the master session on this device'
-                        }
-                      >
-                        <input
-                          type="radio"
-                          name="master-device"
-                          checked={shownMaster === d.deviceId}
-                          disabled={forgotten}
-                          onChange={() => {
-                            setMaster(d.deviceId);
-                            setSaved(false);
-                          }}
-                          className="accent-indigo-500"
-                        />
-                        Master
-                      </label>
                     </div>
                     <div className="mt-2 flex flex-wrap items-center gap-2">
                       <label htmlFor={`device-label-${d.deviceId}`} className="sr-only">
@@ -368,38 +318,6 @@ function DevicesSection() {
                 );
               })}
             </ul>
-            <div className="rounded border border-slate-800 bg-slate-950/40 p-3">
-              <label htmlFor="master-project" className="block text-xs font-medium text-slate-300">
-                Master project
-              </label>
-              <select
-                id="master-project"
-                value={shownMasterProject ?? ''}
-                onChange={(e) => {
-                  setMasterProject(e.target.value || null);
-                  setSaved(false);
-                }}
-                className="mt-1.5 w-full max-w-xs rounded border border-slate-700 bg-slate-800 px-2 py-1 text-sm text-slate-100 focus:border-indigo-500 focus:outline-none"
-              >
-                <option value="">Automatic ({autoProjectName})</option>
-                {projectChoices.map((p) => (
-                  <option key={p.uid} value={p.uid}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-              <p className="mt-1.5 text-[11px] text-slate-500">
-                There is one master session per board; it lives in one project&apos;s checkout and its Briefing and
-                Daily log read that project&apos;s Slack. The Briefing, the Daily log and the master&apos;s buttons
-                show only while that project is selected in the header. Automatic: the project whose folder is this
-                Mac&apos;s <code>KEEL_PROJECT_ROOT_PATH</code>, else the first one this Mac follows.
-              </p>
-            </div>
-            {currentMaster && !masterDoc && (
-              <p className="text-[11px] text-amber-400">
-                The master device ({currentMaster.slice(0, 8)}) has no device record: pick a master above.
-              </p>
-            )}
             {error && (
               <p role="alert" className="text-xs text-red-400">
                 {error}
@@ -414,12 +332,217 @@ function DevicesSection() {
             </button>
             <p className="text-[11px] text-slate-500">
               An empty name goes back to the device&apos;s own name; an empty label gets a free one from its
-              device within a minute. A new master device takes over within a minute; the old one stops
-              supervising the master.
+              device within a minute.
             </p>
           </form>
         </>
       )}
+    </section>
+  );
+}
+
+/**
+ * Settings → Masters: one row per project on the board — the device that runs
+ * its master session (None, or any device that is not forgotten; an asleep one
+ * is marked), the master's status, and a Stop / Start switch. A change is
+ * written at once to meta/settings.masters (POST /api/settings); the live
+ * subscription brings it back. Stopped: the master's device ends the session
+ * and nothing restarts it, and no scheduled run happens, until it is started
+ * again (then one Briefing run if a scheduled one was missed).
+ */
+function MastersSection() {
+  const { board, now } = useShared();
+  const { config } = useShared();
+  const { masterOf } = useSelectedProject();
+  const { devices, settings, self, projects } = board;
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  // PocketBase (one Mac): no device publishes a status to the store, so each row's status is this board's own, from its master files.
+  const local = config.dbProvider === 'pocketbase';
+  const [served, setServed] = useState<Record<string, MasterStatus>>({});
+  const projectIds = projects.map((p) => p.uid).join(',');
+  useEffect(() => {
+    if (!local || !projectIds) return;
+    let live = true;
+    const load = async (): Promise<void> => {
+      for (const id of projectIds.split(',')) {
+        try {
+          const r = await fetch(`/api/briefing/master?project=${encodeURIComponent(id)}`, { cache: 'no-store' });
+          if (r.ok && live) {
+            const status = (await r.json()) as MasterStatus;
+            setServed((prev) => ({ ...prev, [id]: status }));
+          }
+        } catch {
+          // board server restarting: keep what was read
+        }
+      }
+    };
+    void load();
+    const t = setInterval(() => void load(), 15_000);
+    return () => {
+      live = false;
+      clearInterval(t);
+    };
+  }, [local, projectIds]);
+
+  const rows = [...projects].sort((a, b) => a.name.localeCompare(b.name) || a.uid.localeCompare(b.uid));
+  const choices = devices
+    .filter((d) => d.forgotten !== true)
+    .sort(
+      (a, b) =>
+        Number(b.deviceId === self) - Number(a.deviceId === self) || deviceLabel(a, a.deviceId).localeCompare(deviceLabel(b, b.deviceId)),
+    );
+
+  const act = async (projectId: string, fn: () => Promise<void>): Promise<void> => {
+    setBusy(projectId);
+    setError(null);
+    try {
+      await fn();
+    } catch (err) {
+      setError((err as Error).message || 'Save failed — is the board server still running?');
+    }
+    setBusy(null);
+  };
+
+  return (
+    <section className="mt-6 rounded-lg border border-slate-800 bg-slate-900 p-5" aria-labelledby="masters-settings" id="masters">
+      <h2 id="masters-settings" className="text-sm font-semibold text-slate-200">
+        Masters
+      </h2>
+      <p className="mt-1 text-xs text-slate-400">
+        Every project can have its own master: a long-running Claude session in the project&apos;s checkout that does
+        what you ask of it (start a ticket, plan and split a job into sessions, on any device) and, where{' '}
+        <a href="#briefing-settings" className="text-indigo-400 hover:text-indigo-300">
+          Briefing
+        </a>{' '}
+        applies, reads the project&apos;s sources into the{' '}
+        <Link href="/desk" className="text-indigo-400 hover:text-indigo-300">
+          Desk
+        </Link>
+        . Pick the device that runs each one (at most one per project, and one that follows the project). Stop keeps a master stopped: no
+        restarts, no scheduled runs, until you start it again.
+      </p>
+      {!settings ? (
+        <p className="mt-4 text-xs text-amber-300">
+          This store is not set up for devices yet (see Devices above): masters are picked once it is.
+        </p>
+      ) : rows.length === 0 ? (
+        <p className="mt-4 text-xs text-slate-500">No project on this board yet.</p>
+      ) : (
+        <ul className="mt-4 space-y-2">
+          {rows.map((p) => {
+            const setting = masterOf(p.uid);
+            const view = masterView({
+              setting,
+              projectId: p.uid,
+              self,
+              devices,
+              served: local ? (served[p.uid] ?? null) : null,
+              now,
+              settingsBriefing: settings.briefing,
+            });
+            // PocketBase with no master set under Masters: a master running here still shows, from its files.
+            const here = local && !setting.deviceId ? (served[p.uid] ?? null) : null;
+            const shownState = here && here.state !== 'none' ? here.state : view.shown;
+            const l = masterLabel(here && here.state !== 'none' ? here : view.status, shownState);
+            const current = setting.deviceId ? devices.find((d) => d.deviceId === setting.deviceId) : undefined;
+            // A daemon runs a master only for a project it follows (the current device stays listed, so the row reads true).
+            const offered = choices.filter((d) => followsProject(d, p.uid) || d.deviceId === setting.deviceId);
+            const currentGone = !!setting.deviceId && (!current || current.forgotten === true);
+            const masterStale = !!current && isDeviceStale(current, now, MASTER_STALE_WARN_MS);
+            const rowBusy = busy === p.uid;
+            return (
+              <li key={p.uid} className="rounded border border-slate-800 bg-slate-950/40 p-3">
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className="flex min-w-[8rem] items-center gap-2 text-sm font-medium text-slate-100">
+                    <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: colourOf(p) }} aria-hidden="true" />
+                    {p.name}
+                  </span>
+                  <label htmlFor={`master-device-${p.uid}`} className="sr-only">
+                    Master device for {p.name}
+                  </label>
+                  <select
+                    id={`master-device-${p.uid}`}
+                    value={setting.deviceId ?? ''}
+                    disabled={rowBusy}
+                    onChange={(e) => void act(p.uid, () => setMasterDevice(p.uid, e.target.value || null))}
+                    className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-sm text-slate-100 focus:border-indigo-500 focus:outline-none disabled:opacity-50"
+                  >
+                    <option value="">None</option>
+                    {currentGone && setting.deviceId && (
+                      <option value={setting.deviceId} disabled>
+                        {current ? `${deviceLabel(current, current.deviceId)} (forgotten)` : `${setting.deviceId.slice(0, 8)} (unknown device)`}
+                      </option>
+                    )}
+                    {offered.map((d) => (
+                      <option key={d.deviceId} value={d.deviceId}>
+                        {deviceLabel(d, d.deviceId)}
+                        {d.deviceId === self ? ' (this device)' : ''}
+                        {isDeviceStale(d, now) ? ' (asleep)' : ''}
+                      </option>
+                    ))}
+                  </select>
+                  <span className={`flex items-center gap-1.5 text-xs ${l.cls.split(' ').find((c) => c.startsWith('text-')) ?? ''}`}>
+                    <span className={`h-2 w-2 rounded-full ${l.dot}`} aria-hidden="true" />
+                    {shownState === 'live' ? 'live · idle' : shownState === 'busy' ? 'live · busy' : l.text}
+                  </span>
+                  <div className="grow" />
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={!!setting.deviceId && !setting.stopped}
+                    aria-label={`${p.name} master running`}
+                    disabled={!setting.deviceId || rowBusy}
+                    onClick={() => void act(p.uid, () => setMasterStopped(p.uid, !setting.stopped))}
+                    title={
+                      !setting.deviceId
+                        ? 'Pick a device first'
+                        : setting.stopped
+                          ? 'Start the master: it launches again, with one Briefing run if a scheduled one was missed'
+                          : 'Stop the master: no restarts and no scheduled runs until you start it'
+                    }
+                    className="flex items-center gap-2 text-xs text-slate-300 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <span
+                      className={`relative h-5 w-9 rounded-full transition-colors ${
+                        setting.deviceId && !setting.stopped ? 'bg-emerald-600' : 'bg-slate-700'
+                      }`}
+                    >
+                      <span
+                        className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all ${
+                          setting.deviceId && !setting.stopped ? 'left-[18px]' : 'left-0.5'
+                        }`}
+                      />
+                    </span>
+                    {setting.stopped ? 'Start' : 'Stop'}
+                  </button>
+                </div>
+                {masterStale && !setting.stopped && (
+                  <p role="alert" className="mt-2 text-[11px] text-amber-300">
+                    {deviceLabel(current, current!.deviceId)} was last seen {agoText(current?.lastSeenAt, now)}: this
+                    master does not run until it is back. Pick another device to move it.
+                  </p>
+                )}
+                {setting.stopped && (
+                  <p className="mt-1.5 text-[11px] text-slate-500">
+                    Stopped{setting.stoppedAt ? ` ${agoText(setting.stoppedAt, now)}` : ''}: no restarts and no scheduled
+                    runs.
+                  </p>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {error && (
+        <p role="alert" className="mt-3 text-xs text-red-400">
+          {error}
+        </p>
+      )}
+      <p className="mt-3 text-[11px] text-slate-500">
+        A new device takes a master over within a minute; the old one stops supervising it, and a session left running
+        there is yours to close. A master starts sessions only when you ask it.
+      </p>
     </section>
   );
 }
@@ -939,17 +1062,20 @@ export default function Settings() {
 
         <DevicesSection />
 
+        <MastersSection />
+
         <section className="mt-6 rounded-lg border border-slate-800 bg-slate-900 p-5" aria-labelledby="briefing-settings">
           <h2 id="briefing-settings" className="text-sm font-semibold text-slate-200">
             Briefing
           </h2>
           <p className="mt-1 text-xs text-slate-400">
-            A long-running master Claude session reads Slack (DMs, @mentions, your name, your own
-            promises) and puts what needs you on the{' '}
+            Each project&apos;s master Claude session (see Masters) reads the project&apos;s sources (Slack today: DMs,
+            @mentions, your name, your own promises) and puts what needs you on the{' '}
             <Link href="/desk" className="text-indigo-400 hover:text-indigo-300">
               Desk
             </Link>{' '}
-            page with a due time. Only you archive items there.
+            page with a due time. Briefing runs for a project when it is on here and the project names at least one
+            source; the times and names below are one set for the whole board. Only you archive items there.
           </p>
 
           <form onSubmit={saveBriefing} className="mt-4 space-y-4">
@@ -967,9 +1093,9 @@ export default function Settings() {
                 Enable scheduled briefings
               </label>
               <p className="mt-1 pl-6 text-[11px] text-slate-500">
-                When on, the daemon asks the master for a Slack pass at each time below, and starts
-                the master (or restarts it) when it is down. Off: nothing is scheduled; “Brief me
-                now” on the Briefing page still works while a master runs.
+                When on, the daemon asks each master whose project has a source for a Slack pass at each
+                time below. Masters are started, restarted when down, and stopped under Masters. Off: nothing is
+                scheduled, and “Brief me now” is not offered on the Desk (masters still run, for the work you ask of them).
               </p>
             </div>
 

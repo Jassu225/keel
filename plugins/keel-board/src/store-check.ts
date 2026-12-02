@@ -23,6 +23,8 @@ async function main(): Promise<void> {
   let ok = false;
   let error = '';
   let masterDeviceId: string | null = null;
+  let mastersHere = 0;
+  let mastersAll = 0;
   let devicesSetUp = false;
   let name: string | null = null;
   let deviceCount: number | null = null;
@@ -38,6 +40,9 @@ async function main(): Promise<void> {
       ok = true;
       devicesSetUp = !!settings;
       masterDeviceId = settings?.masterDeviceId ?? null;
+      const masters = Object.values(settings?.masters ?? {}).filter((m) => m?.deviceId);
+      mastersAll = masters.length;
+      mastersHere = masters.filter((m) => m.deviceId === self.deviceId).length;
       if (devicesSetUp) {
         // The name chosen in Settings → Devices (the doctor shows it beside the id).
         const dev = await Promise.race([
@@ -71,6 +76,8 @@ async function main(): Promise<void> {
         name: name ?? undefined,
         devicesSetUp: ok ? devicesSetUp : undefined,
         masterDeviceId: masterDeviceId ?? undefined,
+        masters: mastersAll,
+        mastersHere,
         devices: deviceCount ?? undefined,
       }),
     );
@@ -81,7 +88,7 @@ async function main(): Promise<void> {
   if (ok) {
     console.log(
       devicesSetUp
-        ? `  devices: set up${deviceCount != null ? `, ${deviceCount} device(s)` : ''} (master device ${masterDeviceId}${masterDeviceId === self.deviceId ? ', this one' : ''})`
+        ? `  devices: set up${deviceCount != null ? `, ${deviceCount} device(s)` : ''} (${mastersAll} project master(s), ${mastersHere} on this device)`
         : '  devices: NOT set up — run the one-time backfill (plugins/keel-board/scripts/one-off/backfill-devices.ts)',
     );
   }

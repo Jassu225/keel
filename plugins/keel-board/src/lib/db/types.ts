@@ -133,8 +133,14 @@ export interface DeviceDoc {
   inboxLinks?: string[];
   /** When this device's daemon last read its tickets from Linear (successfully). */
   linearCheckedAt: string | null;
-  /** Published only by the master device (phase 5). */
+  /** Retired (one master per project: `masters`): schema 3 devices wrote it, nothing writes it now. */
   master?: DeviceMasterStatus | null;
+  /**
+   * The status of each master this device runs, by project id (written whole by
+   * its daemon: only projects whose master is here, so a project that moved
+   * away drops out). Boards of other devices show it.
+   */
+  masters?: Record<string, DeviceMasterStatus> | null;
   /** Set by Settings → Devices' Forget: its cards show as removed cards. */
   forgotten?: boolean;
   /**
@@ -157,16 +163,24 @@ export interface SettingsDoc {
   reminders?: Record<string, unknown>;
   gcsArchive?: Record<string, unknown>;
   transcriptBackup?: Record<string, unknown>;
-  /** The one device that runs the master session and the Briefing schedule. */
+  /**
+   * Retired by `masters` (schema 4): the device of the one master before projects had their
+   * own. Still kept in step by schema 3 code; read only once, for the first `masters`.
+   */
   masterDeviceId: string;
   /**
-   * The project the master session belongs to (its Briefing and Daily log read that project's
-   * Slack; the board shows them, and the master's controls, only on that project). Optional,
-   * written by Settings → Devices alone, null or absent = automatic: the followed project whose
-   * folder is KEEL_PROJECT_ROOT_PATH, else the first followed one (web/lib/projects.ts
-   * effectiveMasterProject). Older code ignores it.
+   * Retired by `masters`: the project that one master belonged to, null or absent = automatic
+   * (the followed project whose folder is KEEL_PROJECT_ROOT_PATH, else the first followed one;
+   * web/lib/projects.ts effectiveMasterProject). Read for the first `masters`, and for a
+   * masterRequests doc without a projectId.
    */
   masterProjectId?: string | null;
+  /**
+   * Each project's master, by project id: the device that runs it (null: none) and whether it
+   * is stopped (no start, restart or scheduled run until started again). Absent until the first
+   * schema 4 daemon fills it in from masterDeviceId and masterProjectId.
+   */
+  masters?: Record<string, MasterSetting> | null;
   /** When the shared blocks were last saved (stops an older store copy overwriting a newer local save). */
   sharedUpdatedAt?: string | null;
   /** The device backfill's claim (scripts/one-off/backfill-devices.ts). */
@@ -200,12 +214,24 @@ export interface ProjectMoveClaim {
   doneAt?: string | null;
 }
 
-/** `masterRequests/{uid}`: a board on another device asking the master device's daemon for a pass. */
+/** meta/settings.masters[projectId]: where a project's master runs and whether it is stopped. */
+export interface MasterSetting {
+  /** The device that runs the master; null: the project has none. */
+  deviceId: string | null;
+  /** Stopped on purpose (the board's Stop): nothing restarts it and no run is scheduled. */
+  stopped: boolean;
+  /** When it was stopped (ISO); null while not stopped. */
+  stoppedAt: string | null;
+}
+
+/** `masterRequests/{uid}`: a board on another device asking a project's master device's daemon for a pass. */
 export interface MasterRequestDoc {
   uid: string;
   trigger: 'start' | 'button' | 'restart';
   from: string; // the asking device's id
   createdAt: string;
+  /** The project whose master it is for; absent (a request from a board on schema 3): settings.masterProjectId's project. */
+  projectId?: string | null;
 }
 
 /** What a device's daemon can be asked to run (lib/device-commands.ts). A fixed list: never a shell command. */
@@ -743,7 +769,9 @@ export interface BriefingItemDoc {
 /** One pass of the master over Slack. Written running; finished by `run finish`. */
 export interface BriefingRunDoc {
   uid: string; // uuid — doc id
-  trigger: 'schedule' | 'button' | 'log-in' | 'log-off' | 'manual';
+  /** The project whose master made the pass. Absent on runs from before masters belonged to projects: those count as the legacy master project's (master-device.ts runProject). */
+  projectId?: string | null;
+  trigger: 'schedule' | 'button' | 'catchup' | 'log-in' | 'log-off' | 'manual';
   slot: string | null; // '06:00' for a scheduled run
   startedAt: string;
   endedAt: string | null;
@@ -783,10 +811,12 @@ export interface MasterEventDoc {
   uid: string; // uuid — doc id
   /** The device whose daemon or board recorded it. */
   deviceId?: string;
+  /** The project whose master it was (absent on events from before masters belonged to projects). */
+  projectId?: string | null;
   at: string; // ISO
   kind: 'start' | 'restart' | 'request';
   /** A request's trigger. */
-  trigger?: 'schedule' | 'button' | 'restart';
+  trigger?: 'schedule' | 'button' | 'restart' | 'catchup' | 'stop';
   /** A schedule request's slot ('06:00'). */
   slot?: string | null;
   /** Why: the supervisor's reason (`no live process for session.json`), or what asked. */

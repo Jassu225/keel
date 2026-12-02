@@ -7,9 +7,10 @@
 //   Briefing  the master's passes over Slack (scheduled, Brief me, by hand)
 //   Log-in / Log-off  the master's /keel-master:log-in and log-off runs
 //   Master    the daemon starting / hard-restarting the master, and requests
-//             sent to it (schedule, Brief me now, Restart master)
-// Every row shows whatever project the switcher has selected; the Project column
-// says which one a row is about (lib/activity.ts rowProject).
+//             sent to it (schedule, catch-up, Brief me now, Restart master, Stop)
+// Backup and Briefing rows show every project (the Project column says which one
+// a row is about: lib/activity.ts rowProject); Master rows only the selected
+// project's (one master per project; an event with no project shows under all).
 // Filter chips narrow it by type (?type=backup|briefing|log|master). Briefing
 // runs and master events are live through the shared provider; backup runs
 // come from /api/backup-runs (their running/interrupted status is checked on
@@ -29,6 +30,7 @@ import {
   masterEventLabel,
   matches,
   rowDevice,
+  masterEventsOfProject,
   rowProject,
   rowStatus,
   type ActivityFilter,
@@ -463,7 +465,7 @@ export function ActivityPage() {
   const typeParam = params?.get('type');
   const filter: ActivityFilter = isFilter(typeParam) ? typeParam : 'all';
   // Activity shows every project's rows; the Project column says which one each is about.
-  const { choices, masterId } = useSelectedProject();
+  const { choices, id: selectedId, legacyMasterProject } = useSelectedProject();
   const projectCol = choices.length > 1;
   const projectInfo = useMemo(() => new Map(choices.map((c) => [c.id, c])), [choices]);
   const setFilter = (f: ActivityFilter): void => {
@@ -523,10 +525,11 @@ export function ActivityPage() {
     void activity.refresh();
   };
 
-  // Every row, whatever project is selected (the switcher does not filter this page).
+  // Backup and Briefing rows of every project (the Project column says which); Master rows of the selected project
+  // only (one master per project; an event from before that shows under every project).
   const rows = useMemo(
-    () => activityRows(backups, briefing.runs, activity.masterEvents),
-    [backups, briefing.runs, activity.masterEvents],
+    () => activityRows(backups, briefing.runs, masterEventsOfProject(activity.masterEvents, selectedId)),
+    [backups, briefing.runs, activity.masterEvents, selectedId],
   );
   const counts = useMemo(() => {
     const c = {} as Record<ActivityFilter, number>;
@@ -635,7 +638,7 @@ export function ActivityPage() {
                     </td>
                     {projectCol && (
                       <td className="whitespace-nowrap px-4 py-2 text-slate-400">
-                        <ProjectCell id={rowProject(row, masterId)} info={projectInfo} />
+                        <ProjectCell id={rowProject(row, selectedId, legacyMasterProject)} info={projectInfo} />
                       </td>
                     )}
                     {deviceCol && (

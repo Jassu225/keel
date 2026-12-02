@@ -39,13 +39,15 @@ import { loadConfig } from './lib/config.js';
 import { ANY_PROJECT } from './lib/projects.js';
 import { createProvider } from './lib/db/index.js';
 import { currentProject } from './lib/project-sources.js';
+import { effectiveMasterProject } from './lib/master-device.js';
+import { loadContexts } from './lib/projects.js';
 
 const USAGE = `usage: keel-board briefing <command>
   context [--json]
   find --group <groupKey> | --thread <threadUrl|messageUrl|ts> | --key <key>
   add <file.json | ->
   evidence <uid> --text <t> [--url <u>]
-  run start --trigger schedule|button|log-in|log-off|manual [--slot HH:MM]
+  run start --trigger schedule|button|catchup|log-in|log-off|manual [--slot HH:MM]
   run finish <runUid> --cursor <iso> --added <n> --updated <n> [--summary <s>] [--failed <error>]
   daily set <YYYY-MM-DD> --part log-in|log-off <file.json | ->
   daily get [<YYYY-MM-DD>]
@@ -103,6 +105,32 @@ function count(flags: Map<string, string>, name: string): number {
   return n;
 }
 
+/**
+ * The project a run with no projectId belongs to (the one master before projects
+ * had their own): settings.masterProjectId, else the automatic pick (the followed
+ * project whose folder is KEEL_PROJECT_ROOT_PATH, else the first). Null when it
+ * can't be told — the runs then count for no project.
+ */
+async function legacyProjectOf(provider: ReturnType<typeof createProvider>): Promise<string | null> {
+  try {
+    const [settings, rows] = await Promise.all([provider.devices().getSettings(), provider.devices().getProjects()]);
+    let followed: { id: string; name: string; roots: string[] }[] = [];
+    try {
+      followed = loadContexts().map((c) => ({ id: c.id, name: c.name, roots: c.roots.map((r) => r.root) }));
+    } catch {
+      // keel-project not readable: the rows decide
+    }
+    return effectiveMasterProject({
+      masterProjectId: settings?.masterProjectId,
+      rootPath: process.env.KEEL_PROJECT_ROOT_PATH ?? null,
+      followed,
+      rows,
+    });
+  } catch {
+    return null;
+  }
+}
+
 const out = (v: unknown) => console.log(JSON.stringify(v, null, 2));
 
 async function main(): Promise<void> {
@@ -123,6 +151,8 @@ async function main(): Promise<void> {
     settings: briefingSettings(),
     now: () => new Date(),
   };
+  // Only the commands that read runs need the legacy rule (an old run has no projectId).
+  if (cmd === 'context' || (cmd === 'run' && rest[0] === 'start')) env.legacyProject = await legacyProjectOf(provider);
 
   switch (cmd) {
     case 'context': {

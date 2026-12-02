@@ -9,7 +9,6 @@ import {
   masterEvent,
   recordMasterEvent,
   scheduleRequestEvent,
-  supervisorEvent,
 } from './master-events.js';
 
 const NOW = new Date('2026-10-31T06:00:05.000Z');
@@ -20,14 +19,6 @@ test('masterEvent: uid + at, unset optional fields left out (Firestore refuses u
   assert.equal(e.at, NOW.toISOString());
   assert.deepEqual(Object.keys(e).sort(), ['at', 'by', 'kind', 'reason', 'uid']);
   assert.notEqual(masterEvent({ kind: 'start', reason: 'x', by: 'daemon' }).uid, e.uid);
-});
-
-test('supervisorEvent: a start/restart by the daemon, no result until the command exits', () => {
-  const e = supervisorEvent('restart', 'a request pending 16 min, heartbeat 7 min old', NOW);
-  assert.equal(e.kind, 'restart');
-  assert.equal(e.by, 'daemon');
-  assert.equal(e.reason, 'a request pending 16 min, heartbeat 7 min old');
-  assert.equal('result' in e, false);
 });
 
 test('scheduleRequestEvent: written → ok with the request id; already pending → dropped', () => {
@@ -53,7 +44,7 @@ test('launchOutcome: exit 0 ok, anything else failed with how it ended', () => {
 test('recordMasterEvent: stores the doc; an update by uid replaces it (one record)', async () => {
   const store = new MemoryBriefing();
   const logs: unknown[][] = [];
-  const e = supervisorEvent('start', 'no session.json', NOW);
+  const e = masterEvent({ kind: 'start', reason: 'Start master (board)', by: 'board' }, NOW);
   await recordMasterEvent(store, 'p', e, (...a) => logs.push(a));
   await recordMasterEvent(store, 'p', { ...e, ...launchOutcome(0, null) }, (...a) => logs.push(a));
   const all = await store.getMasterEvents('p');
@@ -69,7 +60,7 @@ test('recordMasterEvent: a failing store is logged, never thrown', async () => {
       throw new Error('pocketbase down');
     },
   };
-  await recordMasterEvent(failing, 'p', supervisorEvent('start', 'x', NOW), (...a) => logs.push(a));
+  await recordMasterEvent(failing, 'p', masterEvent({ kind: 'start', reason: 'x', by: 'board' }, NOW), (...a) => logs.push(a));
   assert.equal(logs.length, 1);
   assert.match(String(logs[0]![1]), /pocketbase down/);
 });

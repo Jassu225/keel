@@ -1,21 +1,22 @@
 #!/bin/bash
-# keel-master-view — the one terminal that shows the keel-board master: attach to
-# the tmux session `keel-master`, and whenever that session ends (the master was
-# killed, or restarted into a new session) wait for the next one and attach
-# again. claude-keel-master opens it (Ghostty, else Terminal.app) when no viewer
-# is running; close its window to stop it, and the next master start opens a
-# new one.
+# keel-master-view — the one terminal that shows a project's master: attach to
+# its tmux session (`<project name>-master`), and whenever that session ends (the
+# master was killed, or restarted into a new session) wait for the next one and
+# attach again. claude-keel-master opens it (Ghostty, else Terminal.app) when no
+# viewer of that project is running; close its window to stop it, and the next
+# master start opens a new one.
 #
-#   keel-master-view <master-dir>
+#   keel-master-view <master-dir> <tmux-session>
 #
-# <master-dir> = <keel-board dataDir>/master. The viewer's pid goes in
-# <master-dir>/viewer.pid so only one runs: a second one exits at once.
+# <master-dir> = <keel-board dataDir>/master/<project id>. The viewer's pid goes
+# in <master-dir>/viewer.pid so only one runs per project: a second one exits
+# at once. <tmux-session> is the project's `<name>-master`.
 set -uo pipefail
 
 export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
-NAME="keel-master"
 MASTER_DIR="${1:-${KEEL_MASTER_DIR:-}}"
-[ -n "$MASTER_DIR" ] || { echo "usage: keel-master-view <master-dir>" >&2; exit 2; }
+NAME="${2:-}"
+[ -n "$MASTER_DIR" ] && [ -n "$NAME" ] || { echo "usage: keel-master-view <master-dir> <tmux-session>" >&2; exit 2; }
 PIDFILE="$MASTER_DIR/viewer.pid"
 
 # One viewer: a live pid in the file that is another keel-master-view wins.
@@ -40,7 +41,7 @@ while true; do
     tmux has-session -t "=$NAME" 2>/dev/null && exit 0
   elif [ -z "$waiting" ]; then
     clear
-    echo "keel-master is not running. This window attaches as soon as it starts"
+    echo "$NAME is not running. This window attaches as soon as it starts"
     echo "(Start master on the keel-board board, or the daemon's next start)."
     waiting=1
   fi

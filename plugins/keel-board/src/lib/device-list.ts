@@ -11,7 +11,8 @@
 // A reader recomputes `self` and `stale` against now; `--live` reads the store.
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { DeviceDoc, PeerSession } from './db/types.js';
+import type { DeviceDoc, PeerSession, SettingsDoc } from './db/types.js';
+import { mastersOnDevice } from './master-device.js';
 
 /** As the board's DeviceChip: a device not seen this long is asleep or offline. */
 export const DEVICE_STALE_MS = 5 * 60_000;
@@ -24,14 +25,17 @@ export interface DeviceRow {
   deviceId: string;
   lastSeenAt: string | null;
   self: boolean;
+  /** It runs at least one project's master (`masterProjects` says which). */
   master: boolean;
+  /** The projects whose master the settings put on it (meta/settings.masters). */
+  masterProjects: string[];
   forgotten: boolean;
   /** Not seen for 5 min (or never). */
   stale: boolean;
   /** Its running Claude sessions as it published them (devices/{id}.sessions; lib/peers.ts). */
   sessions: PeerSession[];
-  /** The master's status as the master device published it (devices/{id}.master), else null. */
-  masterStatus?: Record<string, unknown> | null;
+  /** Each master's status as its device published it (devices/{id}.masters, by project id), else absent. */
+  masters?: Record<string, Record<string, unknown>>;
 }
 
 export interface DevicesCache {
@@ -68,23 +72,27 @@ export function refreshRows(rows: readonly DeviceRow[], selfId: string, now: num
 export function listDevices(
   devices: readonly DeviceDoc[],
   selfId: string,
-  masterDeviceId: string | null,
+  masters: SettingsDoc['masters'],
   now: number,
 ): DeviceRow[] {
-  const rows = devices.map(
-    (d): DeviceRow => ({
+  const rows = devices.map((d): DeviceRow => {
+    const here = mastersOnDevice({ masters }, d.deviceId);
+    return {
       label: d.label || null,
       name: d.name?.trim() || d.defaultName || d.deviceId.slice(0, 8),
       deviceId: d.deviceId,
       lastSeenAt: d.lastSeenAt || null,
       self: false,
-      master: !!masterDeviceId && d.deviceId === masterDeviceId,
+      master: here.length > 0,
+      masterProjects: here,
       forgotten: d.forgotten === true,
       stale: false,
       sessions: cleanSessions(d.sessions),
-      ...(d.master && typeof d.master === 'object' ? { masterStatus: d.master as unknown as Record<string, unknown> } : {}),
-    }),
-  );
+      ...(d.masters && typeof d.masters === 'object' && Object.keys(d.masters).length
+        ? { masters: d.masters as unknown as Record<string, Record<string, unknown>> }
+        : {}),
+    };
+  });
   return refreshRows(rows, selfId, now);
 }
 
@@ -117,10 +125,11 @@ export function readDevicesCache(dataDir: string): DevicesCache | null {
         lastSeenAt: str(r.lastSeenAt),
         self: r.self === true,
         master: r.master === true,
+        masterProjects: Array.isArray(r.masterProjects) ? r.masterProjects.filter((x): x is string => typeof x === 'string') : [],
         forgotten: r.forgotten === true,
         stale: r.stale === true,
         sessions: cleanSessions(r.sessions),
-        ...(r.masterStatus && typeof r.masterStatus === 'object' ? { masterStatus: r.masterStatus as Record<string, unknown> } : {}),
+        ...(r.masters && typeof r.masters === 'object' && !Array.isArray(r.masters) ? { masters: r.masters as Record<string, Record<string, unknown>> } : {}),
       });
     }
     return { updatedAt, self: str(j.self) ?? '', devices };
@@ -158,7 +167,7 @@ export function formatDevices(rows: readonly DeviceRow[], now: number, asOf: str
     r.name,
     r.deviceId,
     agoText(r.lastSeenAt, now),
-    [r.self && 'this device', r.master && 'master', r.forgotten ? 'forgotten' : r.stale && 'stale'].filter(Boolean).join(', '),
+    [r.self && 'this device', r.master && `master${r.masterProjects.length ? ` (${r.masterProjects.join(' ')})` : ''}`, r.forgotten ? 'forgotten' : r.stale && 'stale'].filter(Boolean).join(', '),
   ]);
   const all = [head, ...body];
   const widths = head.map((_, i) => Math.max(...all.map((row) => row[i].length)));

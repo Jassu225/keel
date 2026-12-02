@@ -71,7 +71,7 @@ How:
 
 ## Peers
 
-Sessions started with `claude-keel` are named `<device label>:<unit>` (`B:ABC-123`) once two or more Macs share the keel-board board; with one Mac, just the unit (`ABC-123`). A Mac that follows two or more projects puts the project's name before the unit (`B:acme/ABC-123`). The `keel-master` session has no prefix.
+Sessions started with `claude-keel` are named `<device label>:<unit>` (`B:ABC-123`) once two or more Macs share the keel-board board; with one Mac, just the unit (`ABC-123`). A Mac that follows two or more projects puts the project's name before the unit (`B:acme/ABC-123`). A project's master session (`<project name>-master`, e.g. `karmasuite-master`) has no prefix.
 
 To list peers (the running Claude sessions, on every Mac), run `keel-board peers --md` (its own Bash command, nothing chained) and show its table as it is. Don't build the table from ListAgents. It covers every session keel-board sees on every device sharing the board:
 - **Device** (`A · MacBook Pro (this Mac)`), **Peer** (its name; `(you)` marks this session), **Ticket** and the card's **Title**.

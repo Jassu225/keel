@@ -1,6 +1,6 @@
 ---
 name: restart
-description: Gracefully restart the keel-master session - write a handoff into the master handoffs folder, record it, and replace this session with a fresh master in the same tmux pane (claude-keel-restart --master). Use when context is past ~70% or when a restart is requested from the board. Arguments - why (context N%, requested from the board).
+description: Gracefully restart this project's master session - write a handoff into the master handoffs folder, record it, and replace this session with a fresh master in the same tmux pane (claude-keel-restart --master). Use when context is past ~70% or when a restart is requested from the board. Arguments - why (context N%, requested from the board).
 argument-hint: <reason>
 ---
 
@@ -16,6 +16,7 @@ You hand off and get replaced by a fresh master in the same tmux pane. Reason:
   `keel-board briefing run finish <run> --added 0 --updated 0 --failed "restart"`
   so the next pass reads the window again.
 - Anything you were in the middle of with the user (a question): note it for the handoff; don't start new work.
+- Sessions you started for the user and are following: list each (peer name, ticket or unit, what it does, what you are waiting for) in the handoff; don't stop or restart them.
 
 ## 2. Write the handoff
 
@@ -29,6 +30,7 @@ Write it into the master handoffs folder (`$KEEL_MASTER_HANDOFFS`, run
 - **What Happened**: since the last handoff, in 1–3 sentences.
 - **Open with the user**: questions you asked them and are waiting on, things they
   asked you to do later.
+- **Sessions you follow**: the ones you started for the user that are not done.
 - **Decisions they made** that change how you brief (a sender to treat as
   half-time, a channel or person to ignore, a wording they want).
 - **Resume Point**: the exact next action, or "Nothing open: wait for the next
@@ -40,11 +42,14 @@ Write it into the master handoffs folder (`$KEEL_MASTER_HANDOFFS`, run
 claude-keel-restart --master --handoff <absolute path of the handoff>
 ```
 
+The project is this master's own (`$KEEL_MASTER_PROJECT`); nothing else to name.
 It records the handoff in `session.json`, then ends this session in about two
-seconds and starts a new master in this tmux pane. Its first message is
+seconds and starts a new master of the same project in this tmux pane, with the
+same environment (`KEEL_MASTER_DIR`, `KEEL_MASTER_HANDOFFS`, `KEEL_MASTER_PROJECT`,
+`KEEL_MASTER_PROJECT_NAME`). Its first message is
 `/keel-master:start`, which reads your handoff first. Say one line
 ("Restarting: handoff <file>") and stop; do nothing after the command.
 
 If the command fails (it prints why — for example, it can't run `ps` because
 it was not the first word of the command), fix the call and run it again. Never
-use `--force` yourself: that is the daemon's hard restart for a stuck master.
+use `--force` yourself: it skips the handoff check, and only the user asks for that.

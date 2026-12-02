@@ -30,8 +30,9 @@
 //                                       or from the store with --live; --json:
 //     { source: cache | store, updatedAt: the cache's last store read (store: now),
 //       self: <this deviceId>,
-//       devices: [{ label, name, deviceId, lastSeenAt, self, master, forgotten,
-//                   stale (not seen for 5 min, against now), sessions }] }
+//       devices: [{ label, name, deviceId, lastSeenAt, self, master (runs a project's
+//                   master), masterProjects, masters (each one's status, by project id),
+//                   forgotten, stale (not seen for 5 min, against now), sessions }] }
 //   keel-board peers [--md|--json]         every running Claude session on every
 //                                       device (lib/peers.ts): device, peer name,
 //                                       ticket and title, state (working, idle,
@@ -60,6 +61,17 @@
 //                                       --wait: until it finishes (default 180 s)
 //                                       and print the outcome. Firestore only.
 //   keel-board commands [--limit <n>] [--json]   the newest commands on the board
+//   keel-board master stop|start [--project <id|name>] [--json]
+//                                       keep a project's master stopped (no restarts,
+//                                       no scheduled runs), or start it again: writes
+//                                       meta/settings.masters[<project>].stopped as the
+//                                       board's Settings → Masters does; the project's
+//                                       master device's daemon then acts (a stop request
+//                                       for the running master; a start plus one catch-up
+//                                       Briefing run if a scheduled one was missed).
+//                                       Project: --project, else $KEEL_MASTER_PROJECT,
+//                                       else the current folder's. Refused when the
+//                                       project has no master.
 //
 // Exit: 0 answered / moved / nothing to move / the command ran (or was posted);
 // 1 card-move refused, or the command failed, was refused or expired; 2 usage,
@@ -70,6 +82,7 @@ import { deviceIdentity, resolveDeviceId } from './lib/device.js';
 import { cardOwner, moveCard, startDecision } from './lib/card-owner.js';
 import { agoText, formatDevices, listDevices, readDevicesCache, refreshRows } from './lib/device-list.js';
 import { unitIdsCommand } from './lib/unit-ids.js';
+import { masterStopChange } from './lib/master-device.js';
 import { formatPeers, formatPeersMarkdown, peerRows, type PeerRow } from './lib/peers.js';
 import { randomUUID } from 'node:crypto';
 import { COMMANDS, isCommandName } from './lib/device-commands.js';
@@ -142,7 +155,7 @@ async function main(): Promise<void> {
       const store = createProvider(loadConfig()).devices();
       try {
         const [devices, settings] = await timed(Promise.all([store.getDevices(), store.getSettings()]));
-        const list = listDevices(devices, self.deviceId, settings?.masterDeviceId ?? null, now);
+        const list = listDevices(devices, self.deviceId, settings?.masters ?? null, now);
         out = { source: 'store', updatedAt: new Date(now).toISOString(), self: self.deviceId, devices: list };
       } catch (e) {
         fail(2, `can't read the store (${(e as Error).message})`);
@@ -182,8 +195,9 @@ async function main(): Promise<void> {
   }
   if (cmd === 'device-run') return deviceRun(rest, self.deviceId, json);
   if (cmd === 'commands') return listCommands(rest, self.deviceId, json);
+  if (cmd === 'master') return masterCmd(rest, json);
   if (cmd === 'projects') return projectsCmd(rest, json);
-  if (cmd !== 'card-owner' && cmd !== 'card-move') fail(2, 'usage: device-cli.js {device-id|devices|peers|device-run|commands|projects find --remote <r>|card-owner <unit>|card-move <unit>} [--project <id|name>] [--json]');
+  if (cmd !== 'card-owner' && cmd !== 'card-move') fail(2, 'usage: device-cli.js {device-id|devices|peers|device-run|commands|master stop|start|projects find --remote <r>|card-owner <unit>|card-move <unit>} [--project <id|name>] [--json]');
   if (!unit) fail(2, `usage: keel-board ${cmd} <unit> [--project <id|name>] [--json]`);
 
   const store = createProvider(loadConfig()).devices();
@@ -264,6 +278,52 @@ async function projectsCmd(rest: string[], json: boolean): Promise<void> {
   if (json) console.log(JSON.stringify(found ?? {}, null, 2));
   else if (found) console.log(`${found.uid}\t${found.name}`);
   else console.log('no project in the store shares these remotes');
+  process.exit(0);
+}
+
+/**
+ * `keel-board master stop|start [--project <id|name>]`: writes the project's
+ * `masters[id].stopped` (lib/master-device masterStopChange), in one transaction
+ * where the store has them. Exit 0 written or already so; 1 refused (no master);
+ * 2 usage or the store can't answer.
+ */
+async function masterCmd(rest: string[], json: boolean): Promise<void> {
+  const sub = positional(rest, ['--project'])[0];
+  if (sub !== 'stop' && sub !== 'start') fail(2, 'usage: keel-board master stop|start [--project <id|name>] [--json]');
+  const stopped = sub === 'stop';
+  const store = createProvider(loadConfig()).devices();
+  const tracked = readTracked(dataDir());
+  const arg = flag(rest, '--project') ?? (process.env.KEEL_MASTER_PROJECT || undefined);
+  let rows: NamedProject[] = [];
+  if (arg && !resolveProjectArg(arg, trackedProjects(tracked))) rows = (await projectRows(store)).map((r) => ({ id: r.uid, name: r.name }));
+  const p = projectForCli({ arg, cwdCommonDir: gitCommonDirOf(process.cwd()), tracked, rows });
+  if ('error' in p) fail(2, p.error);
+  let result: ReturnType<typeof masterStopChange> | null = null;
+  try {
+    if (store.raiseVersion) {
+      await timed(
+        store.raiseVersion((cur) => {
+          result = masterStopChange(cur, p.id, stopped, new Date());
+          return 'patch' in result ? result.patch : null;
+        }),
+      );
+    } else {
+      result = masterStopChange(await timed(store.getSettings()), p.id, stopped, new Date());
+      if ('patch' in result) await timed(store.mergeSettings(result.patch));
+    }
+  } catch (e) {
+    fail(2, `can't write the store (${(e as Error).message})`);
+  }
+  const r = result as ReturnType<typeof masterStopChange> | null;
+  if (!r) fail(2, 'the store has no meta/settings yet (is the daemon running? `keel-board start`)');
+  if ('error' in r) {
+    if (json) console.log(JSON.stringify({ project: p.id, ok: false, error: r.error }));
+    else console.error(`keel-board: ${r.error}`);
+    process.exit(1);
+  }
+  const message = 'unchanged' in r ? `${p.name}'s master is already ${stopped ? 'stopped' : 'started'}` : `${p.name}'s master is ${stopped ? 'stopped' : 'started'}: its device's daemon acts on it within a minute`;
+  if (json) console.log(JSON.stringify({ project: p.id, ok: true, stopped, changed: !('unchanged' in r), message }));
+  else console.log(message);
   process.exit(0);
 }
 

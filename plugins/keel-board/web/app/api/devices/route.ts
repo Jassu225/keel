@@ -6,10 +6,16 @@
 //        { action: 'label', deviceId, label: string | null },   // 1–3 chars A–Z/0–9, a letter first (uppercased);
 //                                                               // unique among non-forgotten devices (409);
 //                                                               // null/'' = its daemon assigns one
-//        { action: 'forget', deviceId, forgotten: boolean },    // only a stale, non-master device
-//        { action: 'master', deviceId },                        // meta/settings.masterDeviceId
-//        { action: 'masterProject', projectId: string | null } ] } // meta/settings.masterProjectId: a project
-//                                                               // the store has a row for (404 else); null = automatic
+//        { action: 'forget', deviceId, forgotten: boolean },    // only a stale device that runs no master
+//        { action: 'masterDevice', projectId, deviceId: string | null }, // meta/settings.masters[projectId].deviceId:
+//                                                               // a project the store has a row for (404 else);
+//                                                               // null = the project has no master; any other device must
+//                                                               // not be forgotten and follow the project (409 else); while the
+//                                                               // store has no `masters` and the old master is on another device
+//                                                               // with no masterProjectId: 409 (its daemon carries it over first)
+//        { action: 'masterStop', projectId, stopped: boolean } ] } // meta/settings.masters[projectId].stopped / stoppedAt
+//                                                               // (409 for a project with no master)
+//   (POST /api/settings takes the two master actions alone, one per request, and runs the same code.)
 //   Every change is checked first; then all are written (merges), or none. A
 //   device taken back onto a label another device holds gives it up (null).
 //   409 before the device backfill (no meta/settings).

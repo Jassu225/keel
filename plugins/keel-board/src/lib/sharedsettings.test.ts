@@ -81,6 +81,18 @@ test('reconcile: masterProjectId is mirrored from the store, and dropped when th
   }
 });
 
+test('reconcile: masters is mirrored from the store, and dropped when the store has none', () => {
+  const file = { notes: { enabled: true }, sharedUpdatedAt: T1, masterDeviceId: 'dev-a' };
+  const masters = { 'proj-1': { deviceId: 'dev-b', stopped: false, stoppedAt: null } };
+  const set = reconcile(file, { masterDeviceId: 'dev-a', masters, notes: { enabled: true }, sharedUpdatedAt: T1 }, { pendingStoreWrite: false });
+  assert.deepEqual(set.file, { ...file, masters });
+  assert.equal(set.storePatch, null);
+  const mirrored = { ...file, masters };
+  assert.equal(reconcile(mirrored, { masterDeviceId: 'dev-a', masters, notes: { enabled: true }, sharedUpdatedAt: T1 }, { pendingStoreWrite: false }).file, null);
+  const unset = reconcile(mirrored, { masterDeviceId: 'dev-a', notes: { enabled: true }, sharedUpdatedAt: T1 }, { pendingStoreWrite: false });
+  assert.deepEqual(unset.file, file);
+});
+
 test('reconcile: a device joining with an unstamped file takes the store copy', () => {
   const file = { removeCommand: 'x', gcsArchive: { enabled: false, bucket: 'old' } };
   const r = reconcile(file, { masterDeviceId: 'dev-a', gcsArchive: { enabled: true, bucket: 'b' }, sharedUpdatedAt: T1 }, { pendingStoreWrite: false });

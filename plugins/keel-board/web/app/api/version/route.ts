@@ -8,6 +8,9 @@
 // `build`: this board's Next.js build id (.next/BUILD_ID): an open tab that
 // sees it change reloads itself (lib/boardData.tsx), so an update never leaves
 // a tab showing the old board.
+// `instance`: this server process (pid and start time): it changes on every restart,
+// even one that rebuilt nothing, so a page waiting for the board to come back after
+// an update (components/UpdateCheck.tsx) knows it is a new process.
 // `try`: this board runs in try mode (KEEL_TRY=1): the header shows a TRY chip.
 // Polled by the shared header (lib/boardData.tsx) for the version
 // banner and the version next to the keel-board name.
@@ -56,6 +59,16 @@ function ksVersion(): string | null {
   }
 }
 
+/** This server process: its pid and the second it started, worked out once (a restart gives another pid or another second). */
+const INSTANCE = `${process.pid}-${Math.round(Date.now() / 1000 - process.uptime())}`;
+
 export async function GET(): Promise<NextResponse> {
-  return NextResponse.json({ status: readVersionStatus(), board: boardVersion(), keel: ksVersion(), build: buildId(), try: isTry() });
+  return NextResponse.json({
+    status: readVersionStatus(),
+    board: boardVersion(),
+    keel: ksVersion(),
+    build: buildId(),
+    instance: INSTANCE,
+    try: isTry(),
+  });
 }

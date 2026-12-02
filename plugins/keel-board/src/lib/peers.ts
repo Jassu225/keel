@@ -170,7 +170,7 @@ const deviceText = (d: PeerDevice): string => `${d.label ? `${d.label} · ` : ''
 const cut = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 const peerName = (r: PeerRow): string => (r.session ? `${r.session.name ?? `(unnamed, ${r.session.folder})`}${r.you ? ' (you)' : ''}` : '—');
 const titleText = (s: PeerSession | null): string =>
-  !s ? '' : s.title ?? (s.name === 'keel-master' ? 'master session' : `folder ${s.folder}`);
+  !s ? '' : s.title ?? (s.name === 'keel-master' || s.name?.endsWith('-master') ? 'master session' : `folder ${s.folder}`);
 
 /** The table as Markdown: what an agent shows the person as is. A Project column only with two or more projects. */
 export function formatPeersMarkdown(rows: readonly PeerRow[], now: number, projectNames: ReadonlyMap<string, string> = new Map()): string {

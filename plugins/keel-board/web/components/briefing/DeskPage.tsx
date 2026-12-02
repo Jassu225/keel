@@ -1,8 +1,9 @@
 'use client';
 // /desk — what needs the person, per project: what the master found in Slack
 // and what the person typed (or pasted from Slack), one card per groupKey, in
-// SECTION_ORDER, escalating live (screens: "Briefing page"). Only the person
+// SECTION_ORDER, escalating live (docs/briefing.md, "Screens"). Only the person
 // archives; see Dialogs.tsx. Each card says Slack or Typed (lib/desk.ts tagOf).
+import Link from 'next/link';
 import { useMemo, useState } from 'react';
 import {
   SECTION_ORDER,
@@ -13,12 +14,14 @@ import {
   type BoardSection,
 } from '@/lib/briefing-escalation';
 import { useShared } from '@/lib/boardData';
-import { briefingApplies, isTyped, itemsOfProject, tagOf } from '@/lib/desk';
+import { briefingRunsOfProject } from '@/lib/activity';
+import { briefingApplies, isTyped, itemsOfProject, masterBriefingApplies, tagOf } from '@/lib/desk';
+import { setMasterStopped } from '@/lib/masterActions';
 import { cardsOfProject, sessionsOfProject } from '@/lib/projects';
 import { useSelectedProject } from '@/lib/selectedProject';
 import { isDone } from '@/lib/units';
 import { liveCardTest } from '@/lib/liveunits';
-import type { BriefingItemDoc, BriefingRunDoc, BriefingStage, MasterStatus, SessionDoc, WorkUnitDoc } from '@/lib/types';
+import type { BriefingItemDoc, BriefingRunDoc, BriefingStage, SessionDoc, WorkUnitDoc } from '@/lib/types';
 import { AppHeader, masterLabel } from '../AppHeader';
 import { ChevronIcon, ExternalIcon } from '../icons';
 import { AddDialog, EditDialog } from './AddDialogs';
@@ -445,43 +448,49 @@ function ArchivedToday({ items, now }: { items: BriefingItemDoc[]; now: number }
 }
 
 // ── sidebar ───────────────────────────────────────────────────────────────────
-/** The master device's heartbeat older than this: asleep or offline (web/lib/masterFiles.ts DEVICE_OFFLINE_MS). */
-const MASTER_DEVICE_OFFLINE_MS = 5 * 60_000;
-
-function MasterCard({ master, lastRun, now, briefingOn }: { master: MasterStatus | null; lastRun?: BriefingRunDoc; now: number; briefingOn: boolean }) {
-  const { refreshMaster, board } = useShared();
-  // One master, on the device meta/settings.masterDeviceId names. On another
-  // device its buttons go to that device's daemon (masterRequests); while that
-  // device is asleep or offline (no heartbeat for 5 min) "Brief me now" waits.
-  const masterId = board.settings?.masterDeviceId ?? null;
-  const remoteMaster = !!masterId && masterId !== board.self;
-  const masterDev = masterId ? board.devices.find((d) => d.deviceId === masterId) : undefined;
-  const masterName = masterDev?.name || masterDev?.defaultName || masterId || '';
-  const seenAt = masterDev?.lastSeenAt ? Date.parse(masterDev.lastSeenAt) : NaN;
-  const masterOffline = remoteMaster && (!Number.isFinite(seenAt) || now - seenAt > MASTER_DEVICE_OFFLINE_MS);
+/** The selected project's master (one master per project; Settings → Masters picks its device). Brief me only where Briefing applies. */
+function MasterCard({ lastRun, now, briefingOn }: { lastRun?: BriefingRunDoc; now: number; briefingOn: boolean }) {
+  const { id: projectId, project, master: view, refreshMaster } = useSelectedProject();
+  const { status: master, remote: remoteMaster, offline: masterOffline, shown, setting } = view;
+  // On another device the buttons go to that device's daemon (masterRequests);
+  // while that device is asleep or offline (no heartbeat for 5 min) "Brief me now" waits.
+  const masterName = view.device?.name?.trim() || view.device?.defaultName || view.deviceId || '';
   // A note describes the master as it was when its button was pressed, so it
   // shows only while the master's state is still that one: once "Starting…"
   // turns live (or a restart goes through), it disappears by itself.
   const [noteRaw, setNoteRaw] = useState<{ text: string; state: string | undefined } | null>(null);
-  const setNote = (text: string | null): void => setNoteRaw(text ? { text, state: master?.state } : null);
-  const note = noteRaw && noteRaw.state === master?.state ? noteRaw.text : null;
-  const [armed, setArmed] = useState(false);
-  const l = masterLabel(master);
+  const setNote = (text: string | null): void => setNoteRaw(text ? { text, state: shown ?? undefined } : null);
+  const note = noteRaw && noteRaw.state === (shown ?? undefined) ? noteRaw.text : null;
+  const [armed, setArmed] = useState<'restart' | 'stop' | null>(null);
+  const [busy, setBusy] = useState(false);
+  const l = masterLabel(master, shown);
   const sched = master?.briefing;
   const next = sched ? (sched.enabled ? nextSlot(sched.schedule, now) : 'scheduled runs off') : '…';
+  const stopped = setting.stopped;
 
   // Restart needs a running master; with none (or a dead one) the button
   // starts one instead, through the daemon.
-  const running = !!master?.alive;
+  const running = !!master?.alive && !stopped;
   const starting = master?.state === 'starting';
 
+  const arm = (what: 'restart' | 'stop', go: () => void): void => {
+    if (armed !== what) {
+      setArmed(what);
+      setTimeout(() => setArmed((a) => (a === what ? null : a)), 4000);
+      return;
+    }
+    setArmed(null);
+    go();
+  };
+
   const request = async (trigger: 'button' | 'restart' | 'start'): Promise<void> => {
+    if (!projectId) return;
     setNote(null);
     try {
       const r = await fetch('/api/briefing/request', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ trigger }),
+        body: JSON.stringify({ trigger, projectId }),
       });
       const j = (await r.json()) as { dropped?: boolean; error?: string; why?: string; remote?: boolean };
       if (!r.ok) setNote(j.error ?? 'request failed');
@@ -510,6 +519,42 @@ function MasterCard({ master, lastRun, now, briefingOn }: { master: MasterStatus
     }
   };
 
+  /** Stop / Start: written to the shared settings; the master device's daemon acts on the change. */
+  const setStopped = async (next: boolean): Promise<void> => {
+    if (!projectId) return;
+    setBusy(true);
+    setNote(null);
+    try {
+      await setMasterStopped(projectId, next);
+      setNote(
+        next
+          ? `Stopping: ${remoteMaster ? masterName : 'the master'} writes a handoff and ends the session; nothing restarts it until you start it.`
+          : `Starting: ${remoteMaster ? masterName : 'the daemon'} launches the master${briefingOn ? ' (one Briefing run if a scheduled one was missed)' : ''}.`,
+      );
+    } catch (e) {
+      setNote((e as Error).message || 'Save failed — is the board server still running?');
+    }
+    setBusy(false);
+  };
+
+  if (!view.deviceId) {
+    return (
+      <section className="flex flex-col gap-2 rounded-[10px] border border-slate-800 bg-slate-900 p-4">
+        <div className="flex items-center gap-2">
+          <span className={`h-[9px] w-[9px] rounded-full ${l.dot}`} aria-hidden="true" />
+          <h2 className="m-0 text-sm font-bold">Master</h2>
+          <span className="truncate text-[12px] text-slate-400">{project?.name ?? ''}</span>
+        </div>
+        <p className="m-0 text-[13px] text-slate-400">
+          No master — pick a device in{' '}
+          <Link href="/settings#masters" className="text-indigo-400 hover:text-indigo-300">
+            Settings → Masters
+          </Link>
+        </p>
+      </section>
+    );
+  }
+
   const s = master?.session;
   const handoff = s?.handoff ? s.handoff.split('/').pop() : null;
   return (
@@ -518,7 +563,7 @@ function MasterCard({ master, lastRun, now, briefingOn }: { master: MasterStatus
         <span className={`h-[9px] w-[9px] rounded-full ${l.dot}`} aria-hidden="true" />
         <h2 className="m-0 text-sm font-bold">Master</h2>
         <span className={`text-[13px] ${l.cls.split(' ').find((c) => c.startsWith('text-')) ?? ''}`}>
-          {master?.state === 'live' || master?.state === 'busy' ? `live · ${l.text}` : l.text}
+          {shown === 'live' || shown === 'busy' ? `live · ${l.text}` : l.text}
         </span>
         {remoteMaster && (
           <span className="ml-auto truncate text-[12px] text-slate-400" title={`The master runs on ${masterName}`}>
@@ -529,8 +574,14 @@ function MasterCard({ master, lastRun, now, briefingOn }: { master: MasterStatus
       <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[13px]">
         <dt className="text-slate-400">Session</dt>
         <dd className="m-0 truncate font-mono text-xs" title={s?.sessionId}>
-          {s ? `keel-master${s.tmuxPane ? ` · tmux ${s.tmuxPane}` : ''}` : 'not started'}
+          {s ? `${project?.name ? `${project.name} · ` : ''}${s.tmuxPane ? `tmux ${s.tmuxPane}` : 'running'}` : 'not started'}
         </dd>
+        {stopped && (
+          <>
+            <dt className="text-slate-400">Stopped</dt>
+            <dd className="m-0">{setting.stoppedAt ? when(setting.stoppedAt, now) : 'yes'}</dd>
+          </>
+        )}
         {s?.startedAt && (
           <>
             <dt className="text-slate-400">Started</dt>
@@ -540,7 +591,7 @@ function MasterCard({ master, lastRun, now, briefingOn }: { master: MasterStatus
             </dd>
           </>
         )}
-        {briefingOn && (
+        {briefingOn && !stopped && (
           <>
             <dt className="text-slate-400">Last run</dt>
             <dd className="m-0">
@@ -566,7 +617,7 @@ function MasterCard({ master, lastRun, now, briefingOn }: { master: MasterStatus
             </dd>
           </>
         )}
-        {master?.heartbeatAgeMs != null && (
+        {master?.heartbeatAgeMs != null && !stopped && (
           <>
             <dt className="text-slate-400">Heartbeat</dt>
             <dd className="m-0">{span(master.heartbeatAgeMs)} ago</dd>
@@ -574,53 +625,79 @@ function MasterCard({ master, lastRun, now, briefingOn }: { master: MasterStatus
         )}
       </dl>
       <div className="flex flex-wrap gap-2">
-        {briefingOn && (
-        <button
-          type="button"
-          disabled={!running || masterOffline}
-          onClick={() => void request('button')}
-          title={
-            masterOffline
-              ? `master device ${masterName} is offline`
-              : running
-                ? 'Ask the master for a Slack pass now'
-                : 'No master is running: start one first'
-          }
-          className="rounded-md border border-indigo-600 bg-indigo-600 px-3 py-1.5 font-semibold text-white hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-300 disabled:cursor-not-allowed disabled:border-slate-700 disabled:bg-slate-800 disabled:text-slate-500"
-        >
-          Brief me now
-        </button>
-        )}
-        {running ? (
+        {briefingOn && !stopped && (
           <button
             type="button"
-            onClick={() => {
-              if (!armed) {
-                setArmed(true);
-                setTimeout(() => setArmed(false), 4000);
-                return;
-              }
-              setArmed(false);
-              void request('restart');
-            }}
+            disabled={!running || masterOffline}
+            onClick={() => void request('button')}
+            title={
+              masterOffline
+                ? `master device ${masterName} is offline`
+                : running
+                  ? 'Ask the master for a Slack pass now'
+                  : 'No master is running: start one first'
+            }
+            className="rounded-md border border-indigo-600 bg-indigo-600 px-3 py-1.5 font-semibold text-white hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-300 disabled:cursor-not-allowed disabled:border-slate-700 disabled:bg-slate-800 disabled:text-slate-500"
+          >
+            Brief me now
+          </button>
+        )}
+        {running && (
+          <button
+            type="button"
+            onClick={() => arm('restart', () => void request('restart'))}
             className={`rounded-md border px-3 py-1.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
-              armed ? 'border-amber-600 bg-amber-950 text-amber-200' : 'border-slate-700 text-slate-300 hover:bg-slate-800'
+              armed === 'restart' ? 'border-amber-600 bg-amber-950 text-amber-200' : 'border-slate-700 text-slate-300 hover:bg-slate-800'
             }`}
           >
-            {armed ? 'Confirm restart?' : 'Restart master'}
+            {armed === 'restart' ? 'Confirm restart?' : 'Restart master'}
           </button>
+        )}
+        {stopped ? (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void setStopped(false)}
+            title="Start the master again: it restarts, and runs one Briefing if a scheduled run was missed while it was stopped"
+            className="rounded-md border border-emerald-700 px-3 py-1.5 text-emerald-300 hover:bg-emerald-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 disabled:opacity-60"
+          >
+            Start
+          </button>
+        ) : !running ? (
+          <>
+            <button
+              type="button"
+              disabled={starting || masterOffline}
+              onClick={() => void request('start')}
+              title={starting ? 'A master was just launched and is still loading' : 'Ask the daemon to launch the master in tmux'}
+              className="rounded-md border border-emerald-700 px-3 py-1.5 text-emerald-300 hover:bg-emerald-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 disabled:cursor-default disabled:opacity-60"
+            >
+              {starting ? 'Starting…' : 'Start'}
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void setStopped(true)}
+              title="Keep it stopped: no restarts and no scheduled runs until you start it"
+              className="rounded-md border border-slate-700 px-3 py-1.5 text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 disabled:opacity-60"
+            >
+              Stop
+            </button>
+          </>
         ) : (
           <button
             type="button"
-            disabled={starting}
-            onClick={() => void request('start')}
-            title={starting ? 'A master was just launched and is still loading' : 'Ask the daemon to launch claude-keel-master in tmux'}
-            className="rounded-md border border-emerald-700 px-3 py-1.5 text-emerald-300 hover:bg-emerald-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 disabled:cursor-default disabled:opacity-60"
+            disabled={busy}
+            onClick={() => arm('stop', () => void setStopped(true))}
+            title="Stop the master: it writes a handoff and ends; nothing restarts it and no scheduled run happens until you start it"
+            className={`rounded-md border px-3 py-1.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 disabled:opacity-60 ${
+              armed === 'stop' ? 'border-amber-600 bg-amber-950 text-amber-200' : 'border-slate-700 text-slate-300 hover:bg-slate-800'
+            }`}
           >
-            {starting ? 'Starting…' : 'Start master'}
+            {armed === 'stop' ? 'Confirm stop?' : 'Stop'}
           </button>
         )}
-        {master?.bridgeSessionId && (
+        {master?.bridgeSessionId && !stopped && (
           <a
             href={`https://claude.ai/code/${master.bridgeSessionId}`}
             target="_blank"
@@ -746,19 +823,24 @@ function SessionsCard({ rows }: { rows: RollRow[] }) {
 }
 
 // ── the page ──────────────────────────────────────────────────────────────────
-/** Desk: the selected project's items; the master's controls only on the master project where Briefing applies. */
+/** Desk: the selected project's items and its master (Brief me only where Briefing applies). */
 export function DeskPage() {
-  const { board, briefing, master, now } = useShared();
-  const { id: projectId, project, onMaster } = useSelectedProject();
+  const { board, briefing, now } = useShared();
+  const { id: projectId, project, master: masterView, legacyMasterProject } = useSelectedProject();
+  const master = masterView.status;
   const [dialog, setDialog] = useState<DialogState>(null);
 
-  // Settings → Briefing (the shared block, else this Mac's file through the master status) AND the project's profile uses Slack.
+  // Settings → Briefing (the shared block, else this Mac's file through the master status).
   const enabled = board.settings?.briefing ? board.settings.briefing.enabled === true : master?.briefing.enabled === true;
+  // Pasting Slack links needs the project's profile to use Slack; the master's Briefing (Brief me, runs) needs any source.
   const slackOk = briefingApplies(enabled, project);
-  // The master's start/restart show on the master project; the Slack pass (Brief me, runs) only where Briefing applies.
-  const showMaster = onMaster;
-  const showBriefing = slackOk && onMaster;
+  const briefingRuns = masterBriefingApplies(enabled, project);
+  // The master card shows for every project; the Slack pass (Brief me, runs) only where Briefing applies and a master exists.
+  const showMaster = !!projectId;
+  const showBriefing = briefingRuns && !!masterView.deviceId;
   const items = useMemo(() => itemsOfProject(briefing.items, projectId), [briefing.items, projectId]);
+  // The selected project's own Briefing runs (a run from before runs were per project is the old master project's).
+  const projectRuns = useMemo(() => briefingRunsOfProject(briefing.runs, projectId, legacyMasterProject), [briefing.runs, projectId, legacyMasterProject]);
 
   const groups = useMemo(() => buildGroups(items, now), [items, now]);
   const bySection = useMemo(() => {
@@ -807,7 +889,7 @@ export function DeskPage() {
   // The master's runs are about the Slack pass: said only where its controls show.
   const subtitle = [
     `${longDay(new Date(now))} · ${hhmm(new Date(now))}`,
-    showBriefing ? runLine(briefing.runs[0], now) : null,
+    showBriefing ? runLine(projectRuns[0], now) : null,
     showBriefing ? (nextRun ? `next run ${nextRun}` : sched ? 'scheduled runs off' : null) : null,
   ]
     .filter(Boolean)
@@ -895,7 +977,7 @@ export function DeskPage() {
         </main>
 
         <aside className="flex min-w-0 flex-[1_1_320px] flex-col gap-4">
-          {showMaster && <MasterCard master={master} lastRun={briefing.runs[0]} now={now} briefingOn={showBriefing} />}
+          {showMaster && <MasterCard key={projectId} lastRun={projectRuns[0]} now={now} briefingOn={briefingRuns} />}
           <SessionsCard rows={roll} />
         </aside>
       </div>

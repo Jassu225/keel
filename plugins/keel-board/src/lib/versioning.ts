@@ -26,7 +26,7 @@ import { readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 /** The data format this code writes. Raise it only for a change older code would break. */
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 /**
  * The first data format with projects (`<projectId>~<unit>` card ids, a

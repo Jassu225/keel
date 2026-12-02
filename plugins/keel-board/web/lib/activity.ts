@@ -2,7 +2,7 @@
 // the master session record, merged newest first, each with its type.
 //
 //   backup            backup_runs (GET /api/backup-runs: status checked server-side)
-//   briefing          briefing_runs, trigger schedule / button / manual
+//   briefing          briefing_runs, trigger schedule / catchup / button / manual
 //   log-in / log-off  briefing_runs with those triggers
 //   master            master_events: the daemon starting / restarting the
 //                     master, requests written or dropped for it
@@ -97,12 +97,31 @@ export function rowDevice(row: ActivityRow): string | null {
 
 /**
  * The project a row is about: a Backup row's own `projectId` (a run from before
- * projects has none); Briefing, Log-in / Log-off and Master rows belong to the
- * master project (one master session per board). Null: shown empty.
+ * projects has none); a Master row's own `projectId` (one master per project;
+ * an event from before that has none: `fallback`, the selected project);
+ * a Briefing or Log-in / Log-off row's own `projectId`, and a run from before
+ * that (it has none) belongs to the old single master's project,
+ * `legacyProject` (briefingRunProject). Null: shown empty.
  */
-export function rowProject(row: ActivityRow, masterId: string | null): string | null {
+export function rowProject(row: ActivityRow, fallback: string | null, legacyProject: string | null = null): string | null {
   if (row.type === 'backup') return row.run.projectId || null;
-  return masterId;
+  if (row.type === 'master') return row.event.projectId || fallback;
+  return briefingRunProject(row.run, legacyProject);
+}
+
+/** The project a briefing run belongs to: its own, else (a run from before one master per project) the old master project's. */
+export function briefingRunProject(run: Pick<BriefingRunDoc, 'projectId'>, legacyProject: string | null): string | null {
+  return run.projectId || legacyProject || null;
+}
+
+/** The briefing runs of one project (newest first as given); with no project selected, none. */
+export function briefingRunsOfProject<T extends Pick<BriefingRunDoc, 'projectId'>>(runs: readonly T[], projectId: string | null, legacyProject: string | null): T[] {
+  return projectId ? runs.filter((r) => briefingRunProject(r, legacyProject) === projectId) : [];
+}
+
+/** The master events of one project: those about it, and those with no project (from before one master per project) under every project. With no project selected, all. */
+export function masterEventsOfProject(events: readonly MasterEventDoc[], projectId: string | null): MasterEventDoc[] {
+  return projectId ? events.filter((e) => !e.projectId || e.projectId === projectId) : [...events];
 }
 
 export function matches(row: ActivityRow, f: ActivityFilter): boolean {
@@ -116,13 +135,15 @@ export function matches(row: ActivityRow, f: ActivityFilter): boolean {
   }
 }
 
-/** What started a briefing run: "Scheduled 06:00", "Brief me", "Manual", "Log-in", "Log-off". */
+/** What started a briefing run: "Scheduled 06:00", "Catch-up", "Brief me", "Manual", "Log-in", "Log-off". */
 export function briefingTriggerLabel(run: Pick<BriefingRunDoc, 'trigger' | 'slot'>): string {
   switch (run.trigger) {
     case 'schedule':
       return run.slot ? `Scheduled ${run.slot}` : 'Scheduled';
     case 'button':
       return 'Brief me';
+    case 'catchup':
+      return 'Catch-up';
     case 'log-in':
       return 'Log-in';
     case 'log-off':
@@ -132,12 +153,22 @@ export function briefingTriggerLabel(run: Pick<BriefingRunDoc, 'trigger' | 'slot
   }
 }
 
-/** What a master event was: "Start", "Hard restart", "Request · Scheduled 06:00", "Request · Brief me", "Request · Restart". */
+/** What a master event was: "Start", "Hard restart", "Request · Scheduled 06:00", "Request · Brief me", "Request · Restart", "Request · Catch-up", "Request · Stop". */
 export function masterEventLabel(e: Pick<MasterEventDoc, 'kind' | 'trigger' | 'slot'>): string {
   if (e.kind === 'start') return 'Start';
   if (e.kind === 'restart') return 'Hard restart';
   const what =
-    e.trigger === 'schedule' ? (e.slot ? `Scheduled ${e.slot}` : 'Scheduled') : e.trigger === 'button' ? 'Brief me' : 'Restart';
+    e.trigger === 'schedule'
+      ? e.slot
+        ? `Scheduled ${e.slot}`
+        : 'Scheduled'
+      : e.trigger === 'button'
+        ? 'Brief me'
+        : e.trigger === 'catchup'
+          ? 'Catch-up'
+          : e.trigger === 'stop'
+            ? 'Stop'
+            : 'Restart';
   return `Request · ${what}`;
 }
 

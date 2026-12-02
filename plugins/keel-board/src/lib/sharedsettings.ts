@@ -24,7 +24,8 @@
 // it alone, without a stamp); its presence in the file also tells a reader
 // with no store at hand that the store is in device mode. masterProjectId (the
 // project the master belongs to, written the same way) is mirrored too, and
-// dropped from the file when the store has none (automatic).
+// dropped from the file when the store has none (automatic). `masters` (each
+// project's master device and stopped flag) is mirrored the same way.
 //
 // Before the device backfill there is no meta/settings: nothing here runs and
 // the file is the only copy, as it always was.
@@ -92,6 +93,17 @@ export function reconcile(file: Json, store: SettingsDoc, opts: { pendingStoreWr
     if (storeProject) n.masterProjectId = storeProject;
     else delete n.masterProjectId;
     why = 'master project mirrored';
+  }
+  // masters (one master per project; Settings → Masters writes it alone, without
+  // a stamp) is mirrored the same way, so the board's synchronous reader
+  // (masterFiles.ts masterTargetFromFiles) sees each project's master device.
+  const storeMasters = isObject(store.masters) ? (store.masters as Json) : null;
+  const fileMasters = isObject(file.masters) ? file.masters : null;
+  if (!same(storeMasters, fileMasters)) {
+    const n = edit();
+    if (storeMasters) n.masters = storeMasters;
+    else delete n.masters;
+    why = 'masters mirrored';
   }
 
   if (storeAt > fileAt || (!fileAt && !storeAt)) {

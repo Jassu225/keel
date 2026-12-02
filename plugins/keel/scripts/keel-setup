@@ -163,7 +163,7 @@ load_mode() {
 # and name and, with Firestore, whether the store is set up for devices
 # (meta/settings, read by the daemon's store-check). Info only.
 device_check() { # flow-root data-dir store
-  local flow="$1" dd="$2" dbp="$3" fbin=keel-board dev did dname sc="" setup master
+  local flow="$1" dd="$2" dbp="$3" fbin=keel-board dev did dname sc="" setup
   have keel-board || fbin="$flow/bin/keel-board"
   dev="$("$fbin" device-id --json 2>/dev/null)"
   did="$(jq -r '.deviceId // empty' <<<"$dev" 2>/dev/null)"
@@ -185,10 +185,9 @@ device_check() { # flow-root data-dir store
     && sc="$(KEEL_BOARD_DATA="$dd" node "$dd/daemon/dist/store-check.js" --json 2>/dev/null)"
   [ -n "$sc" ] || sc='{}'
   setup="$(jq -r 'if .ok then (.devicesSetUp // false | tostring) else "unknown" end' <<<"$sc" 2>/dev/null)"
-  master="$(jq -r '.masterDeviceId // empty' <<<"$sc" 2>/dev/null)"
   DEVICE_COUNT="$(jq -r '.devices // empty' <<<"$sc" 2>/dev/null)"
   case "$setup" in
-    true) check keel-board:device info 1 "$me; store set up for devices${DEVICE_COUNT:+ ($DEVICE_COUNT)}, master device $master$([ "$master" = "$did" ] && echo ' (this one)')" ;;
+    true) check keel-board:device info 1 "$me; store set up for devices${DEVICE_COUNT:+ ($DEVICE_COUNT)} (each project's master device: keel-board Settings → Masters)" ;;
     false) check keel-board:device info 0 \
       "$me; the store is not set up for devices yet (no meta/settings); the backfill runs once, on the device that has been using the board" \
       "run the device backfill: cd \"$flow/src\" && npm ci && npx tsx ../scripts/one-off/backfill-devices.ts --data-dir \"$dd\" --dry-run   (then without --dry-run; keel-board README, \"Several devices\")" ;;

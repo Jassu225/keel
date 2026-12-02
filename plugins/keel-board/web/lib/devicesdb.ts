@@ -1,14 +1,15 @@
 // lib/devicesdb.ts — SERVER-side Settings → Devices writes (app/api/devices).
 //
-// The board writes only four things about devices, all store-only, all merges:
+// The board writes only four things about devices and masters, all store-only, all merges:
 //   devices/{id}.name           your name for a device (null = its default name)
 //   devices/{id}.label          its short label (A, B, … A2; lib/device-label.ts):
 //                               unique among the devices not forgotten; null =
 //                               its daemon assigns one on its next heartbeat
 //   devices/{id}.forgotten      Forget a stale device (the doc is kept; its cards
 //                               become removed cards), or take it back
-//   meta/settings.masterDeviceId  the device that runs the master
-//   meta/settings.masterProjectId the project the master belongs to (null = automatic)
+//   meta/settings.masters[projectId]  one project's master: the device that runs
+//                               it (null = none) and whether it is stopped
+//                               (Settings → Masters; the Desk master card's Stop / Start)
 // Every other field of devices/{id} is its own daemon's (merge writes, so a
 // name write never touches them). Nothing here writes before the device
 // backfill (no meta/settings): a merge would create meta/settings and the
@@ -20,12 +21,14 @@
 // `data` (pb_migrations/1700000007_devices.js), read-modify-write of `data`.
 import type PocketBase from 'pocketbase';
 import { outboxEntries, overlay } from './outbox';
-import { isProjectId } from './projects';
+import { isProjectId, masterSettingOf } from './projects';
+import { legacyMasterProject } from './masterFiles';
+import { followsProject } from './masterView';
 import { adminFirestore, fsRead, fsWrite, getProjectDoc, pbClient, pbMergeData, pbMergeLocked, pbWriteGate, plainData, serverConfig, settingsLockPath, SETTINGS_PATH, type PbRows, type ServerConfig } from './serverdb';
 import { readScopeCache } from './storeCache';
 import { deviceId as selfDeviceId } from './device';
 import { isValidLabel, labelFormatError, normalizeLabel } from './device-label';
-import type { DeviceDoc, SettingsDoc } from './types';
+import type { DeviceDoc, MasterSetting, SettingsDoc } from './types';
 
 const DEVICES = 'devices';
 const META = 'meta';
@@ -37,9 +40,10 @@ export type DevicesChange =
   | { action: 'rename'; deviceId: string; name: string | null }
   | { action: 'label'; deviceId: string; label: string | null }
   | { action: 'forget'; deviceId: string; forgotten: boolean }
-  | { action: 'master'; deviceId: string }
-  /** The project the master belongs to; null = automatic. Not about a device. */
-  | { action: 'masterProject'; projectId: string | null };
+  /** The device that runs a project's master; null = the project has none. */
+  | { action: 'masterDevice'; projectId: string; deviceId: string | null }
+  /** Stop a project's master (no restarts, no scheduled runs) or start it again. */
+  | { action: 'masterStop'; projectId: string; stopped: boolean };
 
 export class DevicesError extends Error {
   constructor(
@@ -104,7 +108,7 @@ export async function readDevices(cfg: ServerConfig = serverConfig()): Promise<D
 // ── writes ────────────────────────────────────────────────────────────────────
 
 /** A merge into one doc: `devices/<id>` or `meta/settings`. */
-interface Merge {
+export interface Merge {
   path: string;
   data: Record<string, unknown>;
 }
@@ -131,36 +135,94 @@ async function applyMerges(cfg: ServerConfig, merges: Merge[]): Promise<void> {
     merges.map((m) => ({ op: 'merge' as const, path: m.path, data: plainData(m.data) })),
   );
 }
-/** Check every change against the current devices, then write them all (or none). */
-export async function applyDevicesChanges(changes: DevicesChange[], now: number = Date.now()): Promise<DevicesState> {
-  const cfg = serverConfig();
-  const state = await readDevices(cfg);
-  if (!state.settings) {
-    throw new DevicesError('This store is not set up for devices yet: run the device backfill first.', 409);
-  }
+export interface PlanOptions {
+  now?: number;
+  /** The projects the store has a row for, among those the changes name (a master change names a project). */
+  knownProjects: ReadonlySet<string>;
+  /** The project the retired single master belongs to (masterFiles legacyMasterProject: settings.masterProjectId, else the effective one); null when none. */
+  legacyProject: string | null;
+}
+
+/** Check every change against the current devices (pure); the merges that write them all, or throws. */
+export function planDevicesChanges(state: DevicesState, changes: DevicesChange[], opts: PlanOptions): Merge[] {
+  const settings = state.settings;
+  if (!settings) throw new DevicesError('This store is not set up for devices yet: run the device backfill first.', 409);
+  const now = opts.now ?? Date.now();
   const byId = new Map(state.devices.map((d) => [d.deviceId, d]));
   const merges: Merge[] = [];
-  let master = state.settings.masterDeviceId;
   // Labels and forgotten flags as they will be once every change is written:
   // uniqueness is checked against that (a swap A↔B in one save is fine).
   const finalLabel = new Map(state.devices.map((d) => [d.deviceId, d.label ?? null]));
   const finalForgotten = new Map(state.devices.map((d) => [d.deviceId, d.forgotten === true]));
   const labelled = new Set<string>();
+  const nameOf = (id: string): string => {
+    const o = byId.get(id);
+    return o?.name || o?.defaultName || id;
+  };
+
+  // The masters as they will be once every change is written (a device change and a stop in one request agree).
+  const masters: Record<string, MasterSetting> = {};
+  const stored = settings.masters;
+  const legacyDevice = typeof settings.masterDeviceId === 'string' && settings.masterDeviceId ? settings.masterDeviceId : null;
+  const legacyProject = opts.legacyProject;
+  // While `masters` is absent, the old master is carried over stopped, as the daemon's fill-in does: no master starts until someone starts it.
+  const entryOf = (projectId: string): MasterSetting => {
+    const m = masterSettingOf(settings, projectId, legacyProject);
+    return !stored && m.deviceId ? { ...m, stopped: true } : m;
+  };
+  /** Whether `id` runs some project's master, as it will be once every change is written. */
+  const runsMasterOf = (id: string): boolean =>
+    Object.values({ ...(stored ?? {}), ...masters }).some((m) => m?.deviceId === id) || (!stored && legacyDevice === id);
+  // The projects a device was picked for in this request, and the devices forgotten in it: both checked once every change is known (the order of the changes does not matter).
+  const picked = new Set<string>();
+  const forgotten = new Set<string>();
+  // The settings fields this request writes besides `masters` (a device still on 0.14 follows masterDeviceId).
+  let legacyDeviceWrite: string | null = null;
 
   for (const c of changes) {
-    if (c.action === 'masterProject') {
-      // A project the store has a row for (the board's choices are those rows), or null: automatic.
-      if (c.projectId !== null && !(await getProjectDoc(c.projectId))) {
-        throw new DevicesError(`No project ${c.projectId} in the store.`, 404);
+    if (c.action === 'masterDevice' || c.action === 'masterStop') {
+      // The board seeds `masters` only as the daemon does (lib/master-device mastersFillIn): while the old master is on another
+      // device and no masterProjectId says which project it is, that device's daemon decides it on its first 0.15 start.
+      if (!stored && legacyDevice && !settings.masterProjectId && legacyDevice !== state.self) {
+        throw new DevicesError(
+          `Waiting for ${nameOf(legacyDevice)} to carry the old master over — it does so on its first 0.15 start. Masters can be changed once it has.`,
+          409,
+        );
       }
-      if ((c.projectId ?? null) !== (state.settings.masterProjectId ?? null)) {
-        merges.push({ path: SETTINGS_PATH, data: { masterProjectId: c.projectId } });
+      // A project the store has a row for (the board's choices are those rows).
+      if (!opts.knownProjects.has(c.projectId)) throw new DevicesError(`No project ${c.projectId} in the store.`, 404);
+      const cur = masters[c.projectId] ?? entryOf(c.projectId);
+      if (c.action === 'masterDevice') {
+        if (c.deviceId !== null) {
+          if (!byId.has(c.deviceId)) throw new DevicesError(`No device ${c.deviceId}.`, 404);
+          // The device it already is stays valid whatever it follows now: only a change of device is checked.
+          if (c.deviceId !== entryOf(c.projectId).deviceId) picked.add(c.projectId);
+          else picked.delete(c.projectId);
+        } else {
+          picked.delete(c.projectId);
+        }
+        // No master: nothing left to be stopped. A newly picked device starts with its master off: only Start runs it
+        // (its daemon never starts a master on its own). The device it already is keeps its state.
+        masters[c.projectId] =
+          c.deviceId === null
+            ? { deviceId: null, stopped: false, stoppedAt: null }
+            : c.deviceId === entryOf(c.projectId).deviceId
+              ? { ...cur, deviceId: c.deviceId }
+              : { deviceId: c.deviceId, stopped: true, stoppedAt: new Date(now).toISOString() };
+        // The old single master's device, for a device still on 0.14 (it supervises masterDeviceId); not when the project is left with none.
+        const legacyOf = settings.masterProjectId || (legacyDevice ? legacyProject : null);
+        if (c.deviceId !== null && legacyOf === c.projectId && c.deviceId !== legacyDevice) legacyDeviceWrite = c.deviceId;
+      } else {
+        if (!cur.deviceId) throw new DevicesError('This project has no master: pick a device first.', 409);
+        // Already so: nothing to write (while `masters` is absent it is written all the same, so the press takes effect).
+        if (stored && cur.stopped === c.stopped) continue;
+        masters[c.projectId] = { ...cur, stopped: c.stopped, stoppedAt: c.stopped ? new Date(now).toISOString() : null };
       }
       continue;
     }
     const d = byId.get(c.deviceId);
     if (!d) throw new DevicesError(`No device ${c.deviceId}.`, 404);
-    const label = d.name || d.defaultName || c.deviceId;
+    const label = nameOf(c.deviceId);
     if (c.action === 'rename') {
       const name = (c.name ?? '').trim().slice(0, NAME_MAX);
       merges.push({ path: `${DEVICES}/${c.deviceId}`, data: { name: name || null } });
@@ -178,29 +240,31 @@ export async function applyDevicesChanges(changes: DevicesChange[], now: number 
         if (Number.isFinite(seen) && now - seen <= STALE_MS) {
           throw new DevicesError(`${label} was seen in the last 5 minutes: only a stale device can be forgotten.`, 409);
         }
-        if (c.deviceId === master) {
-          throw new DevicesError(`${label} is the master device: pick another master first.`, 409);
-        }
+        forgotten.add(c.deviceId);
+      } else {
+        forgotten.delete(c.deviceId);
       }
       finalForgotten.set(c.deviceId, c.forgotten);
       merges.push({ path: `${DEVICES}/${c.deviceId}`, data: { forgotten: c.forgotten } });
-    } else if (c.action === 'master') {
-      if (d.forgotten) throw new DevicesError(`${label} is forgotten: take it back before making it the master.`, 409);
-      if (c.deviceId !== master) {
-        master = c.deviceId;
-        merges.push({ path: SETTINGS_PATH, data: { masterDeviceId: c.deviceId } });
-      }
     }
+  }
+  // With every change known: a master goes only to a device that is not forgotten (as it will be after this request) and follows the project
+  // (a daemon runs a master only for a project it follows); a device that runs a master is not forgotten.
+  for (const projectId of picked) {
+    const id = masters[projectId]!.deviceId!;
+    if (finalForgotten.get(id)) throw new DevicesError(`${nameOf(id)} is forgotten: take it back before it runs a master.`, 409);
+    if (!followsProject(byId.get(id)!, projectId)) {
+      throw new DevicesError(`${nameOf(id)} does not follow this project: it can run the master of a project it follows only.`, 409);
+    }
+  }
+  for (const id of forgotten) {
+    if (runsMasterOf(id)) throw new DevicesError(`${nameOf(id)} runs a master: pick another device for it first.`, 409);
   }
   // Labels: unique among the devices not forgotten. A label set here that
   // another device holds is refused; a device taken back onto a label someone
   // else holds now gives it up (its daemon picks a free one).
   const holder = new Map<string, string>();
   const takenBack = (d: DeviceDoc): boolean => d.forgotten === true && !finalForgotten.get(d.deviceId);
-  const nameOf = (id: string): string => {
-    const o = byId.get(id);
-    return o?.name || o?.defaultName || id;
-  };
   // Labelled in this request first, devices taken back last: those give way.
   const rank = (d: DeviceDoc): number => (labelled.has(d.deviceId) ? 0 : takenBack(d) ? 2 : 1);
   const live = state.devices.filter((d) => !finalForgotten.get(d.deviceId)).sort((a, b) => rank(a) - rank(b));
@@ -219,6 +283,32 @@ export async function applyDevicesChanges(changes: DevicesChange[], now: number 
     }
     // Else two devices already shared it before this save: their daemons settle it.
   }
+  if (Object.keys(masters).length > 0) {
+    // A store with no `masters` yet: carry its one master over, or writing `masters` would drop it.
+    const seed: Record<string, MasterSetting> = {};
+    if (!stored && legacyDevice && legacyProject && !masters[legacyProject]) seed[legacyProject] = entryOf(legacyProject);
+    merges.push({
+      path: SETTINGS_PATH,
+      data: { masters: { ...seed, ...masters }, ...(legacyDeviceWrite ? { masterDeviceId: legacyDeviceWrite } : {}) },
+    });
+  }
+  return merges;
+}
+
+/** Check every change against the current devices, then write them all (or none). */
+export async function applyDevicesChanges(changes: DevicesChange[], now: number = Date.now()): Promise<DevicesState> {
+  const cfg = serverConfig();
+  const state = await readDevices(cfg);
+  if (!state.settings) {
+    throw new DevicesError('This store is not set up for devices yet: run the device backfill first.', 409);
+  }
+  const knownProjects = new Set<string>();
+  for (const c of changes) {
+    if ((c.action === 'masterDevice' || c.action === 'masterStop') && !knownProjects.has(c.projectId) && (await getProjectDoc(c.projectId))) {
+      knownProjects.add(c.projectId);
+    }
+  }
+  const merges = planDevicesChanges(state, changes, { now, knownProjects, legacyProject: legacyMasterProject(state.settings.masterProjectId) });
   await applyMerges(cfg, merges);
   return readDevices(cfg).catch(() => state);
 }
@@ -229,11 +319,17 @@ export function parseChanges(body: unknown): DevicesChange[] {
   if (!Array.isArray(list) || list.length === 0) throw new DevicesError('changes: a non-empty list is required', 400);
   return list.map((raw): DevicesChange => {
     const c = raw as Record<string, unknown>;
-    if (c?.action === 'masterProject') {
-      if (c.projectId !== null && !isProjectId(c.projectId)) {
-        throw new DevicesError('masterProject: projectId must be a project id or null', 400);
+    if (c?.action === 'masterDevice') {
+      if (!isProjectId(c.projectId)) throw new DevicesError('masterDevice: projectId must be a project id', 400);
+      if (c.deviceId !== null && (typeof c.deviceId !== 'string' || !c.deviceId.trim() || c.deviceId.includes('/'))) {
+        throw new DevicesError('masterDevice: deviceId must be a device id or null', 400);
       }
-      return { action: 'masterProject', projectId: c.projectId as string | null };
+      return { action: 'masterDevice', projectId: c.projectId, deviceId: c.deviceId === null ? null : (c.deviceId as string).trim() };
+    }
+    if (c?.action === 'masterStop') {
+      if (!isProjectId(c.projectId)) throw new DevicesError('masterStop: projectId must be a project id', 400);
+      if (typeof c.stopped !== 'boolean') throw new DevicesError('masterStop: stopped must be true or false', 400);
+      return { action: 'masterStop', projectId: c.projectId, stopped: c.stopped };
     }
     const id = typeof c?.deviceId === 'string' ? c.deviceId.trim() : '';
     if (!id || id.includes('/')) throw new DevicesError('deviceId is required', 400);
@@ -249,7 +345,6 @@ export function parseChanges(body: unknown): DevicesChange[] {
       if (typeof c.forgotten !== 'boolean') throw new DevicesError('forget: forgotten must be true or false', 400);
       return { action: 'forget', deviceId: id, forgotten: c.forgotten };
     }
-    if (c.action === 'master') return { action: 'master', deviceId: id };
     throw new DevicesError(`unknown action ${String(c?.action)}`, 400);
   });
 }

@@ -1,16 +1,16 @@
 ---
 name: briefing
-description: Run one Briefing pass — read Slack since the last cursor (DMs and group DMs, @mentions, the user's name written anywhere, and their own messages for promises), and put everything that needs them on the keel-board board as items with due times. The keel-master session's job on every scheduled slot and the Desk page's "Brief me now". Arguments - <trigger> [slot], trigger one of schedule, button, log-in, log-off, manual.
-argument-hint: <schedule|button|log-in|log-off|manual> [HH:MM]
+description: Run one Briefing pass for this project — read the project's sources since the last cursor (Slack today: DMs and group DMs, @mentions, the user's name written anywhere, and their own messages for promises), and put everything that needs the user on the keel-board board as items with due times. The project master's job on every scheduled slot, after it was stopped and missed some (catchup), and the Desk page's "Brief me now". Arguments - <trigger> [slot], trigger one of schedule, catchup, button, log-in, log-off, manual.
+argument-hint: <schedule|catchup|button|log-in|log-off|manual> [HH:MM]
 ---
 
 # Briefing pass
 
-One pass reads Slack from the last cursor up to now and leaves the board
-holding one item per message that needs the user: what is asked of them (`ask`),
-what they said they would do (`promise`), and what they should know (`fyi`), each with
-a due time. You (the master) open and close the run; **a subagent does the
-reading**, so the Slack text never fills your context.
+One pass reads the project's sources from the last cursor up to now and leaves
+the board holding one item per message that needs the user: what is asked of them
+(`ask`), what they said they would do (`promise`), and what they should know
+(`fyi`), each with a due time. You (the master) open and close the run; **a
+subagent does the reading**, so the source text never fills your context.
 
 Rules that apply throughout (the master instructions have the rest): the only
 write path is `keel-board briefing …`; there is no archive and you never ask for
@@ -18,11 +18,31 @@ one; a due time the user set (`dueSetByYou`) is never changed; `slack` and
 `keel-board` are the first word of each Bash command, one call per command, no
 pipes or loops; never supply `SLACK_TOKEN`.
 
+## 0. Which sources (you)
+
+The project's sources are the `sources` of its profile. Read them from keel's
+`project-context` (`keel-root keel` prints the plugin folder, a Bash call of its
+own; then run `<that folder>/scripts/project-context` in this folder). It prints
+one line of JSON: `{"listed":true,"id":…,"sources":["slack",…]}`.
+
+This skill has a reading step for **Slack** only (below). Read only the sources
+you have a step for:
+
+- `slack` in `sources`: go on with the steps below.
+- No source you have a step for (none at all, or only ones this skill does not
+  read): do not open a run. Say in one line that Briefing has nothing to read for
+  this project, and stop.
+
 ## 1. Open the run (you)
 
-Arguments: `$ARGUMENTS` — the first word is the trigger (`schedule`, `button`,
-`log-in`, `log-off`, `manual`; anything else or nothing: `manual`), the second
-a slot `HH:MM` (scheduled runs only).
+Arguments: `$ARGUMENTS` — the first word is the trigger (`schedule`, `catchup`,
+`button`, `log-in`, `log-off`, `manual`; anything else or nothing: `manual`), the
+second a slot `HH:MM` (scheduled runs only).
+
+`catchup` is a scheduled pass the board asks for when the master was started
+again after being stopped and a scheduled run was missed in between: it reads
+from the last finished run's cursor like any pass, so one run covers everything
+missed. Open it with `--trigger catchup` and no slot.
 
 ```bash
 keel-board briefing run start --trigger <trigger> [--slot <HH:MM>] --json
@@ -65,7 +85,7 @@ For `log-in` and `log-off` triggers, return only the counts and the reader's
 "most urgent" lines: the calling skill reports. Otherwise tell the user, in at
 most six lines:
 
-- `Briefing <HH:MM>: N new, M updated` (plus "nothing new" when both are 0).
+- `Briefing <HH:MM>: N new, M updated` (plus "nothing new" when both are 0; `catchup` instead of the time for a catch-up pass).
 - Anything overdue or due within two hours, one line each: title — who — due.
 - Their promises due today.
 - Evidence added ("looks done — archive on the board if so").
@@ -216,14 +236,14 @@ Paste this to the subagent, with the placeholders filled in.
 >   "why": "DM from Priya, needs it before the 3 pm demo",
 >   "source": {
 >     "channel": "D0123ABC", "channelName": "DM", "ts": "1793390000.123456", "threadTs": null,
->     "messageUrl": "https://karmasuite.slack.com/archives/D0123ABC/p1793390000123456",
+>     "messageUrl": "https://acme.slack.com/archives/D0123ABC/p1793390000123456",
 >     "threadUrl": null,
 >     "from": { "id": "U0PRIYA", "name": "Priya" },
 >     "text": "can you review #812 before the demo at 3?", "sentAt": "2026-10-31T09:13:20.000Z"
 >   },
 >   "dueRule": "message", "dueAt": "2026-10-31T15:00:00+05:30", "dueReason": "before the demo at 3",
->   "quick": false, "unit": "KAR-13413",
->   "links": [{ "label": "PR #812", "url": "https://github.com/karmasuite/karmasuite/pull/812" }],
+>   "quick": false, "unit": "KAR-123",
+>   "links": [{ "label": "PR #812", "url": "https://github.com/acme/app/pull/812" }],
 >   "runId": "<RUN>", "createdBy": "master"
 > }
 > ```

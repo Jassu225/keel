@@ -8,6 +8,7 @@ import type { DeviceDoc, PeerSession } from './db/types.js';
 import { cleanSessions, formatDevices, listDevices, readDevicesCache, refreshRows, writeDevicesCache } from './device-list.js';
 
 const NOW = Date.parse('2026-11-17T12:00:00.000Z');
+const masterOn = (deviceId: string, projectId = 'proj-1') => ({ [projectId]: { deviceId, stopped: false, stoppedAt: null } });
 const ago = (ms: number) => new Date(NOW - ms).toISOString();
 const sess = (p: Partial<PeerSession> & { sessionId: string }): PeerSession => ({
   name: null,
@@ -48,7 +49,7 @@ test('listDevices: this device first, then by label (none last), with every flag
       dev({ deviceId: 'd5', label: 'A' }),
     ],
     'me',
-    'd2',
+    masterOn('d2'),
     NOW,
   );
   assert.deepEqual(
@@ -62,6 +63,7 @@ test('listDevices: this device first, then by label (none last), with every flag
     lastSeenAt: ago(30_000),
     self: true,
     master: false,
+    masterProjects: [],
     forgotten: false,
     stale: false,
     sessions: [],
@@ -69,9 +71,31 @@ test('listDevices: this device first, then by label (none last), with every flag
   const byId = new Map(rows.map((r) => [r.deviceId, r]));
   assert.equal(byId.get('d2')!.name, 'Mini', 'the user name over the default name');
   assert.equal(byId.get('d2')!.master, true);
+  assert.deepEqual(byId.get('d2')!.masterProjects, ['proj-1']);
   assert.equal(byId.get('d3')!.stale, true);
   assert.equal(byId.get('d3')!.label, null);
   assert.equal(byId.get('d4')!.forgotten, true);
+});
+
+test('listDevices: several projects on one device; the published masters ride along', () => {
+  const status = { state: 'live', heartbeatAt: null, bridgeSessionId: null, pid: 7 };
+  const rows = listDevices(
+    [dev({ deviceId: 'a', masters: { 'proj-1': status, 'proj-2': { ...status, state: 'down' } } }), dev({ deviceId: 'b' })],
+    'b',
+    { 'proj-2': { deviceId: 'a', stopped: true, stoppedAt: ago(1000) }, 'proj-1': { deviceId: 'a', stopped: false, stoppedAt: null }, 'proj-3': { deviceId: null, stopped: false, stoppedAt: null } },
+    NOW,
+  );
+  const a = rows.find((r) => r.deviceId === 'a')!;
+  assert.equal(a.master, true);
+  assert.deepEqual(a.masterProjects, ['proj-1', 'proj-2']);
+  assert.equal((a.masters!['proj-2'] as { state: string }).state, 'down');
+  const b = rows.find((r) => r.deviceId === 'b')!;
+  assert.equal(b.master, false);
+  assert.equal(b.masters, undefined);
+  // And it survives the cache file.
+  const dir = mkdtempSync(join(tmpdir(), 'ksf-devcache-'));
+  writeDevicesCache(dir, { updatedAt: ago(0), self: 'b', devices: rows });
+  assert.deepEqual(readDevicesCache(dir)!.devices, rows);
 });
 
 test('listDevices: never seen counts as stale', () => {
@@ -85,14 +109,14 @@ test('formatDevices: an aligned table, this device marked', () => {
   const rows = listDevices(
     [dev({ deviceId: 'aaaa', label: 'A' }), dev({ deviceId: 'bb', label: 'B', name: 'Long name here', lastSeenAt: ago(3 * 3600_000) })],
     'bb',
-    'aaaa',
+    masterOn('aaaa'),
     NOW,
   );
   const lines = formatDevices(rows, NOW).split('\n');
   assert.equal(lines.length, 3);
   assert.match(lines[0], /^\s+LABEL\s+NAME\s+DEVICE\s+LAST SEEN$/);
   assert.match(lines[1], /^\*\s+B\s+Long name here\s+bb\s+3h ago\s+this device, stale$/);
-  assert.match(lines[2], /^\s+A\s+Mac aaaa\s+aaaa\s+just now\s+master$/);
+  assert.match(lines[2], /^\s+A\s+Mac aaaa\s+aaaa\s+just now\s+master \(proj-1\)$/);
   const col = lines[0].indexOf('DEVICE');
   assert.equal(lines[1].indexOf('bb'), col);
   assert.equal(lines[2].indexOf('aaaa', lines[2].indexOf('Mac aaaa') + 8), col);
@@ -119,7 +143,7 @@ test('devices.json: written, read back; self and stale recomputed against now; b
   const rows = listDevices(
     [dev({ deviceId: 'me', label: 'A', sessions: [sess({ sessionId: 's1' })] }), dev({ deviceId: 'peer', label: 'B' })],
     'me',
-    'peer',
+    masterOn('peer'),
     NOW,
   );
   writeDevicesCache(dir, { updatedAt: ago(0), self: 'me', devices: rows });
@@ -151,6 +175,7 @@ test('devices.json: written, read back; self and stale recomputed against now; b
       lastSeenAt: null,
       self: false,
       master: false,
+      masterProjects: [],
       forgotten: false,
       stale: false,
       sessions: [{ sessionId: 'n' }],

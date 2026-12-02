@@ -513,7 +513,7 @@ const refusals: Array<[string, Parameters<typeof rig>[0], MoveArgs, RegExp, numb
     /already has project karmasuite \(karmasuite-zz9\).*--project karmasuite-zz9/,
     1,
   ],
-  ['the data format is newer than this code', { db: new MemoryDocDb({ ...seed(), 'meta/settings': { masterDeviceId: 'mac-a', schemaVersion: 4 } }) }, GO, /newer than this keel-board's.*keel-board update/, 1],
+  ['the data format is newer than this code', { db: new MemoryDocDb({ ...seed(), 'meta/settings': { masterDeviceId: 'mac-a', schemaVersion: 5 } }) }, GO, /newer than this keel-board's.*keel-board update/, 1],
   ['the bucket is configured but cannot be used', { over: { bucket: null, bucketProblem: 'credentials (set GCS_CREDENTIALS)' } }, GO, /bucket cannot be used \(credentials/, 1],
   ['--take-over without --go', {}, { go: false, takeOver: 'mac-b' }, /--take-over goes with --go/, 1],
   ['--take-over with no running move', {}, { go: true, takeOver: 'mac-b' }, /no running move to take over/, 1],

@@ -13,6 +13,8 @@ interface ProcInfo {
   port: number | null;
   command: string;
   versions?: { name: string; version: string }[];
+  /** Where it was built from; `dev`: not an installed copy (a clone). */
+  build?: { dev: boolean; pluginRoot: string };
 }
 
 function fmtStarted(p: ProcInfo): string {
@@ -167,6 +169,14 @@ export default function ProcessesPage() {
                   <tr key={p.pid} className={killable ? 'bg-amber-950/30' : ''}>
                     <td className="px-4 py-2 text-slate-200" title={p.command}>
                       {p.name}
+                      {p.build?.dev && (
+                        <span
+                          className="ml-2 rounded border border-amber-700 bg-amber-950/50 px-1 py-px text-[10px] uppercase tracking-wide text-amber-300"
+                          title={`Dev build: built from ${p.build.pluginRoot}, not an installed release`}
+                        >
+                          dev
+                        </span>
+                      )}
                       {dup && p.pid === keeperPid && (
                         <span className="ml-2 text-[10px] uppercase tracking-wide text-emerald-400">
                           kept

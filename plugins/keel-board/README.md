@@ -211,7 +211,7 @@ from those listeners:
 - `backup-status.json` holds each card's backup chip and Restore, the last sweep
   and the Activity Log's Backup rows. The bucket is listed again only after a
   backup changes the index or a run.
-- `devices.json` holds the master chip on another device.
+- `devices.json` holds the master chip on another device (each device's `masters`, one status per project). The daemon also mirrors `meta/settings.masters` into `board-settings.json` (`masters`), which the board reads to tell where a project's master runs.
 - `errors.json` drives the ⚠ icon.
 
 The board's live data comes from its SSE stream's listeners. On PocketBase (a
@@ -457,35 +457,54 @@ Linear status stays frozen until it wakes, since only the owner reads it.
 **Forget** (Settings → Devices) is for a device that is gone: sold, replaced, or
 given a new id. It is offered only on a stale device that is neither this one
 nor the master; `/api/devices` itself refuses to forget this device, a device
-seen in the last 5 minutes, or the master. **Take back** undoes Forget. It marks the device
+seen in the last 5 minutes, or a device that runs a master. **Take back** undoes Forget. It marks the device
 `forgotten: true`; nothing is deleted. Its
 cards stay tagged to it and are shown as removed cards (behind **show removed**,
 in Done), with Restore and archiving like any removed card, never vanishing
 silently. Its chip shows the name in grey, struck through. `keel-start-ticket` can then
 move any of its tickets to the device you're on.
 
-### One master
+### One master per project
 
-The master session runs on one device, chosen with the **Master** choice in
-Settings → Devices (`meta/settings.masterDeviceId`). Only that device's daemon
-runs the Briefing schedule and starts and supervises the master. A board on any
-other device sends Brief me and Restart as a `masterRequests` doc that the
-master device's daemon turns into a request file, and reads the master's status
-from that device's record. The master chip says "on <name>".
+Every project can have its own master session. Each project's master runs on
+one device, chosen in Settings → **Masters** (`meta/settings.masters[projectId]`,
+`{ deviceId, stopped, stoppedAt }`; a project with no entry, or with a null
+`deviceId`, has no master). Any device on the board can be picked, and at most one
+device runs a project's master. Only that device's daemon runs the project's
+Briefing schedule and starts and supervises its master. A board on any other
+device sends Brief me and Restart as a `masterRequests` doc (with the
+`projectId`) that the master device's daemon turns into a request file, and
+reads the master's status from that device's record
+(`devices/<id>.masters[projectId]`). The master chip, for the selected project,
+says "on <name>".
 
-- On a switch, the old device's daemon stops supervising within a minute and
-  the new one starts the master. The old master session is **left running**
+- A master is **off until you press Start**: the first fill-in, a device picked
+  for a project, and a switch to another device all leave it stopped. Once
+  started, it is never restarted by itself: when it crashes, exits or the Mac
+  reboots, its device's daemon marks it stopped, and it stays down (scheduled
+  runs counted as missed) until you press Start (one catch-up run).
+- On a switch, the old device's daemon stops supervising within a minute; the
+  new one waits for Start. The old master session is **left running**
   (only its supervision stops); close it yourself (its tmux session
-  `keel-master`) once the new one is up.
+  `<project name>-master`) once the new one is up.
 - While the master device is asleep or offline, Brief me is disabled ("master
-  device <name> is offline"). After an hour, Settings asks you to pick another
-  master device. The master never moves on its own.
-- The master device needs `keel-master` installed, `tmux`, Ghostty or
-  Terminal.app, and the Slack token.
+  device <name> is offline"). After an hour, Settings → Masters asks you to pick
+  another device for it. A master never moves on its own.
+- **Stop** keeps a project's master stopped: no restarts and no scheduled runs.
+  The board writes `masters[projectId].stopped` first (so nothing restarts it);
+  the master device's daemon then asks the master to write a handoff and end. A
+  stopped master is started again with **Start** (Desk's master card or Settings →
+  Masters); if scheduled runs were missed meanwhile, it does one Briefing run.
+- The master device needs `tmux`, Ghostty or Terminal.app, and (where Briefing
+  applies) the Slack token. `keel-master` itself is never installed: its launcher
+  loads it.
+- A store from before data format 4 has one master (`masterDeviceId` and
+  `masterProjectId`); the first 0.15 daemon fills `masters` in from them, and
+  until then the board reads those two fields as the master of that one project.
 
 Reminders and Briefing notices fire **on every device**: each keeps its own
 "already notified" state (reminders in `<dataDir>/reminders-fired.json`,
-Briefing notices in `<dataDir>/master/notices.json`). Stop-nudges and blocked-session notices come from the
+Briefing notices in `<dataDir>/master/<projectId>/notices.json`). Stop-nudges and blocked-session notices come from the
 session's own device.
 
 ### Upgrading to devices: the one-time backfill
@@ -552,8 +571,8 @@ On the new device:
    from the second device and, once you agree, runs `keel-setup remote-control --yes`. Claude sessions in the
    KarmaSuite checkout then start with Remote Control, so agents on different
    Macs see each other in `/peers` and can message each other.
-7. **Master:** leave it where it is, or pick this device (it needs `keel-master`
-   and the Slack token).
+7. **Masters:** leave each project's master where it is, or pick this device for
+   one in Settings → Masters (it needs `tmux`, a terminal and, for Briefing, the Slack token).
 8. `keel-setup doctor` shows `this device: <name> (<id>); store set up for
    devices`.
 9. **Shared memory**, if the other Macs use it: `keel-setup memory init <repo URL>`
@@ -742,7 +761,9 @@ Settings → Devices shows each device's version, amber when it is behind.
 
 ## Board UI
 
-`keel-board open` builds and serves the Next.js board (dark theme). Every page shares one header: keel-board with the board's version (the keel-board it was built from; amber when the daemon runs another, until `keel-board open` rebuilds it) and the project, tabs **Board · Desk · Activity Log · Commands**, and on the right the **bell** (Desk items hot or overdue on every project, red when above zero), the **Inbox** button (opens the Plannotator Inbox; badge = open questions plus new messages), the **master** chip (live, busy, no heartbeat, starting, down, not started; "on <name>" when the master runs on another device, "device offline" once that device is stale), a **this device: <name>** chip, and links to Processes and Settings. The **Processes** page lists this Mac's keel-board daemon(s), board and PocketBase with what each runs: keel-board's version (the daemon's own, the board's build), Next.js, Node and PocketBase. Header actions (back up all, kill, Processes) act on this device only, and their tooltips say so. A page's own controls sit in a row under it.
+`keel-board open` builds and serves the Next.js board (dark theme). Every page shares one header: keel-board with the board's version (the keel-board it was built from; amber when the daemon runs another, until `keel-board open` rebuilds it) and the project, tabs **Board · Desk · Activity Log · Commands**, and on the right the **bell** (Desk items hot or overdue on every project, red when above zero), the **Inbox** button (opens the Plannotator Inbox; badge = open questions plus new messages), the selected project's **master** chip (live, busy, no heartbeat, starting, down, stopped, not started, no master; "on <name>" when it runs on another device, "device offline" once that device is stale), **Check for updates** (below), a **this device: <name>** chip, and links to Processes and Settings. The **Processes** page lists this Mac's keel-board daemon(s), board and PocketBase with what each runs: keel-board's version (the daemon's own, the board's build), Next.js, Node and PocketBase. A daemon or board built from a clone rather than an installed release (`<data>/daemon/build.json`, `<data>/web/.keel-board-build.json`: the folder it was built from) has a **dev** label, its folder in the tooltip, so a board and a daemon built from different copies show it. Header actions (back up all, kill, Processes) act on this device only, and their tooltips say so. A page's own controls sit in a row under it.
+
+**Check for updates** (the header button) asks `POST /api/update/check` (a POST, not a GET: it runs a command, and only a write is held to the board's own origin by `web/proxy.ts`), which runs `keel-setup update --check --json` on this Mac (it refreshes the marketplaces and installs nothing) and answers `{ ok, upToDate, plugins: [{ name, installed, latest }], raw }`. A small popover says "every Keel plugin is the newest release", or which plugins have a new release; `ok: false` means the check itself failed (another update running, offline), with the reason and the command's output. With a release out, **Update now** posts `/api/update/run`, which streams `keel-board update` into a bottom-right log panel, like a backup's (**See logs** is not needed: the panel stays until hidden). The update restarts the board at its end, so the stream stops: the panel then says "Board restarting…" and the page polls `/api/version` (every 500 ms) until the board answers as another process (`instance`: pid and start time, or another build) or comes back after being down, then reloads. The update gets the board's environment without `NODE_ENV`, `PORT`, `KEEL_BOARD_PLUGIN_ROOT` and Next's and npm's own variables (`NODE_ENV=production` would make npm skip the dev dependencies the rebuild needs). The command runs detached with its output in `<dataDir>/update-run.log`, so the restart does not kill it halfway; one runs at a time, and the read-only mode does not block it (an update is what ends it).
 
 **This Mac only.** The board has no login, and its actions run commands, kill processes and remove worktrees, so it answers only this Mac's own pages, in three layers:
 
@@ -821,10 +842,20 @@ the device.
 - **Devices** — every device on the board: its chip, an editable name (empty =
   its default name), its short id, "this device", last seen, platform, keel-board
   version (amber when behind the store's; **dev build** marked, see
-  [Versioning](#versioning)) and worktree count; a **Master** choice (where the master session runs), with
-  a warning when the master device has been stale over an hour; **Forget** /
-  **Take back** for a device that is gone. Before the backfill it shows the
-  backfill command instead. See [Several devices](#several-devices).
+  [Versioning](#versioning)) and worktree count; an editable short label;
+  **Forget** / **Take back** for a device that is gone (a device that runs a
+  master cannot be forgotten). Before the backfill it shows the backfill command
+  instead. See [Several devices](#several-devices).
+- **Masters** — one row per project on the board: the **device** that runs its
+  master (None, or a device that is not forgotten and **follows the project**, since a daemon runs a master only for a project it follows; an asleep one is marked; the server refuses any other with a 409), the
+  master's **status** (live, busy, starting, stopped, down, none, or "device
+  offline"), and a **Stop / Start** switch (off a project with no device).
+  Each change is written at once (`POST /api/settings` with
+  `{ action: 'masterDevice', projectId, deviceId | null }` or
+  `{ action: 'masterStop', projectId, stopped }`: `meta/settings.masters`, merged,
+  `stoppedAt` set when stopping and cleared on start; a newly picked device starts with its master stopped); the live subscription
+  brings it back. Moving the project the old single master belonged to also writes `masterDeviceId`, so a device still on 0.14 stops supervising it. While `masters` does not exist yet and the old master is on another device with no `masterProjectId`, the write is refused (409: "Waiting for <device> to carry the old master over"): that device's daemon fills `masters` in on its first 0.15 start, the board never guesses the project. On PocketBase the status shown is this device's own, from its master files. It warns when a master's device has been stale over an hour.
+  See [One master per project](#one-master-per-project).
 - **Tracked project** — re-point the board at another repo. The path is
   validated as a git repo; the daemon re-points and re-backfills on save.
 - **Worktree removal command** — the command a card's **Remove** runs (see
@@ -961,16 +992,16 @@ in the URL). Click a row for its details. It replaces the old Backups page:
 | Type | Source | Row shows |
 |---|---|---|
 | **Backup** | `backup_runs` via `GET /api/backup-runs` (running / interrupted is checked on the server) | trigger (Daily, Back up now, Card backup, Worktree removal, Completed units), status, scope, files and units uploaded, uncompressed → compressed bytes, errors; *See logs* for a run this board started. The dialog lists every upload ([Run history](#transcript-backup--end-of-day)). |
-| **Briefing** | `briefing_runs`, trigger `schedule` / `button` / `manual` | Scheduled 06:00 (the slot) / Brief me / Manual, status, items added and updated, where Slack was read up to, the master's summary or the error, duration |
+| **Briefing** | `briefing_runs` (each with the `projectId` it was for; a run from before has none and is the old master project's), trigger `schedule` / `button` / `manual` | Scheduled 06:00 (the slot) / Brief me / Manual, status, items added and updated, where Slack was read up to, the master's summary or the error, duration |
 | **Log-in / Log-off** | `briefing_runs`, trigger `log-in` / `log-off` | older runs only: log-in and log-off are stashed since 0.14.0, so no new ones appear |
-| **Master** | `master_events` | the daemon starting the master or hard-restarting it (why, and how the command exited), and each request sent to it — the daemon's schedule requests, the board's Brief me now / Restart master — written or *dropped* (one of that kind was already waiting) |
+| **Master** | `master_events` | the daemon starting the master or hard-restarting it (why, and how the command exited), and each request sent to it — the daemon's schedule and catch-up requests, the board's Brief me now / Restart master, the stop request — written or *dropped* (one of that kind was already waiting). Each event carries the `projectId` whose master it was |
 
-Briefing runs and master events are live through the shared store
+Master rows show for the **selected project** (an event with no `projectId`, from before one master per project, shows under every project); Backup and Briefing rows list every project, with a Project column (a Briefing row shows its run's project). Briefing runs and master events are live through the shared store
 subscription; backup rows re-read when `backup_runs` changes and every 30 s
 (a run whose process died turns *interrupted* without a write). A briefing
 run with no end two hours on shows as *interrupted*; a start/restart whose
 exit the daemon never saw (it restarted meanwhile) shows *No result* after 15
-min — `<dataDir>/master/launch.log` has its output.
+min — `<dataDir>/master/<projectId>/launch.log` has its output.
 
 ### GCS archive on removal
 
@@ -1392,15 +1423,15 @@ The master's Slack pass, below, is the Briefing part of Desk.
 
 ### Briefing (the Slack pass)
 
-A master Claude session (the `keel-master` plugin, started by `claude-keel-master`) reads Slack every six hours and puts what needs you on the board with a due time. The full design and the contract between the parts is `docs/briefing.md`. **Off by default**: turn it on under `/settings` → **Briefing**; it then runs for each project whose profile names `slack` in its sources.
+A master Claude session (the `keel-master` plugin, started by `claude-keel-master`) reads Slack every six hours and puts what needs you on the board with a due time. The full design and the contract between the parts is `docs/briefing.md`. **Off by default**: turn it on under `/settings` → **Briefing**; it then runs for each project whose profile names at least one source (each run reads only the sources it has a step for: Slack today). Settings → Briefing is one set (times, names) for the whole board.
 
 - **What it reads:** your DMs (group DMs too), your @mentions, your name written anywhere (Settings → Briefing → names), and your own messages (to spot promises and replies). No channel is read in full.
 - **Items:** an *ask* (someone wants something from you), a *promise* (you said you'd do something), or *FYI* (a mention or DM that asks nothing). Each stores the exact message link and, for a thread reply, the thread's first message link. Items from one thread show as one card.
 - **Due times:** a deadline in the message as is; a promise as said ("by EOD" 19:00, "tomorrow" 12:00 the next working day); DM +4h; mention +24h; FYI +24h. Something arriving on a weekend starts its clock Monday 09:00, and a due time landing on a weekend moves to Monday at the same time (never a deadline from the message or one you set). Senders on the half-time list get half the time. Change any due time on the card; every change is kept, and pushing one later counts as "pushed N×".
 - **Escalation:** calm (under 50% of the time used), warm (50–80%), hot (80–100%, one notice), overdue (full red, one notice, then a reminder at each scheduled run). FYI never passes warm. Several notices owed at once become one summary. The reminders switch mutes them, and pausing a card mutes items linked to its ticket. The daemon keeps what it sent in its own `<dataDir>/master/notices.json` and never writes an item, so it can't undo an archive or a due change.
 - **Only you archive.** Nothing closes on its own, a reply doesn't close an ask, and the master can only attach "looks done" evidence. Archive asks Done / Not mine / Won't do and an optional note.
-- **The page:** (Desk) Next up, then Overdue, Hot, Quick replies, Due today, Later, and Worth knowing (folded); nearest due first in each, except Overdue, which shows the most recently due first (Next up is its top card). The sidebar has the master (Brief me now and Restart master while one runs, both disabled or refused while none does; **Start master** while none does, which the daemon launches right away even with the Briefing off; Open in Claude; one viewer window, opened by `claude-keel-master` when none is open, always shows it and reattaches after every restart), the session roll call and today's counts.
-- **The master:** one per board, on the device chosen in Settings → **Devices** (see [Several devices](#several-devices)); only that device's daemon runs the Briefing schedule and supervises it. It is woken by request files in that device's `<dataDir>/master/requests/` (daemon at each slot, the board's buttons); its mod submits them as turns when it's idle. A board on another device sends Brief me / Restart as a `masterRequests` doc that the master device's daemon turns into a request file (requests older than 15 min are dropped), and reads the master's status from `devices/<master>.master`. While the master device is asleep or offline, Brief me is disabled ("master device <name> is offline"). The daemon starts it when it's down and hard-restarts it when a request sits unanswered for 15 min with no heartbeat for 5 (the launch commands' output goes to `<dataDir>/master/launch.log`). A master counts as running while its process lives (found by pid, or by session id before the pid is recorded) or, for its first 3 minutes, while it is still starting: nothing starts a second one beside it. It restarts itself with a handoff (`/keel-master:restart`) past 70% context. Each start, restart and request is kept in the store (`master_events`) and listed in the [Activity Log](#activity-log-activity) with the briefing runs (and older log-in and log-off runs). See `plugins/keel-master/README.md`.
+- **The page:** (Desk) Next up, then Overdue, Hot, Quick replies, Due today, Later, and Worth knowing (folded); nearest due first in each, except Overdue, which shows the most recently due first (Next up is its top card). The sidebar has the selected project's **master card** (on every project, not only one), the session roll call and today's counts. The card shows the project's master (status, where it runs, session, start, and where Briefing applies the last and next run) with **Brief me now** (only where Briefing applies to the project: Briefing on and at least one profile source; disabled while no master runs), **Restart master**, a **Stop / Start** switch (**Stop** asks to confirm and writes `stopped: true`; **Start** while stopped writes `stopped: false`, and while the master is down asks the daemon to launch it right away, Briefing on or off) and Open in Claude. A project with no master shows "No master — pick a device in Settings → Masters". One viewer window per project, opened by `claude-keel-master --project <id>` when none is open, always shows it and reattaches after every restart.
+- **The master:** one per project, on the device chosen in Settings → **Masters** (see [One master per project](#one-master-per-project)); only that device's daemon runs the project's Briefing schedule (where Briefing applies: on, and the project names a source) and starts it on Start (never on its own; a master gone is marked stopped). It is woken by request files in that project's `<dataDir>/master/<projectId>/requests/` (daemon at each slot, the board's buttons); its mod submits them as turns when it's idle. A board on another device sends Brief me / Restart as a `masterRequests` doc that the master device's daemon turns into a request file (requests older than 15 min are dropped), and reads the master's status from `devices/<master>.masters[projectId]`. While the master device is asleep or offline, Brief me is disabled ("master device <name> is offline"). The daemon starts it when it's down (unless it is stopped) and hard-restarts it when a request sits unanswered for 15 min with no heartbeat for 5 (the launch commands' output goes to `<dataDir>/master/<projectId>/launch.log`). A master counts as running while its process lives (found by pid, or by session id before the pid is recorded) or, for its first 3 minutes, while it is still starting: nothing starts a second one beside it. It restarts itself with a handoff (`/keel-master:restart`) past 70% context. Each start, restart and request is kept in the store (`master_events`) and listed in the [Activity Log](#activity-log-activity) with the briefing runs (and older log-in and log-off runs). The Desk's master card shows the selected project's own last run. See `plugins/keel-master/README.md`.
 
 ## Development
 

@@ -31,6 +31,8 @@
 #   keel-board card-move UNIT    move a card to this device (only once its owner no longer works it); --project <id|name>
 #   keel-board projects find --remote <r> [--remote <r>…] [--json]
 #                             the store's project row sharing a git remote ({} when none)
+#   keel-board master stop|start [--project <id|name>]
+#                                keep a project's master stopped (no restarts, no scheduled runs), or start it again
 #   keel-board briefing CMD      the master's Briefing CLI: context, find, add, evidence, run, daily
 #   keel-board update            update keel-board to the newest release, rebuild, restart daemon + board (--dry-run; --no-fetch: rebuild + restart only)
 set -euo pipefail
@@ -129,6 +131,11 @@ case "$cmd" in
     # version it runs; recorded only after a build, the header kept the old one.
     [ -n "${BUILD_FAILED:-}" ] \
       || jq -r '.version // empty' "$PLUGIN_ROOT/.claude-plugin/plugin.json" >"$WEB/.keel-board-version" 2>/dev/null || true
+    # …and the folder it was built from (the Processes page labels a board built from a
+    # clone "dev", as it does the daemon from <data>/daemon/build.json).
+    [ -n "${BUILD_FAILED:-}" ] \
+      || jq -n --arg v "$(jq -r '.version // empty' "$PLUGIN_ROOT/.claude-plugin/plugin.json" 2>/dev/null)" --arg r "$PLUGIN_ROOT" \
+        --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{version: $v, pluginRoot: $r, builtAt: $t}' >"$WEB/.keel-board-build.json" 2>/dev/null || true
 
     echo "Board → http://localhost:$BOARD_PORT" >&2
     # A board already listening: without a rebuild, reuse it. After a rebuild it
@@ -315,7 +322,7 @@ case "$cmd" in
     exec node "$DAEMON_DIR/dist/inbox-check.js" "$@"
     ;;
 
-  devices|peers|card-owner|card-move|device-run|commands|projects)
+  devices|peers|card-owner|card-move|device-run|commands|master|projects)
     # Every device on the board (label, name, id, last seen, master, stale;
     # from the daemon's devices.json cache, --live the store); every running
     # Claude session on every device (peers: the store, else that cache);
@@ -327,7 +334,9 @@ case "$cmd" in
     # the commands posted. projects find: the store's project sharing a remote
     # (keel-project add joins its id); projects list | set-prefix | next-unit:
     # the unit ids <PREFIX>-<n> (keel-project prefix, keel-start; exit 2 = the
-    # store can't answer, 1 = refused).
+    # store can't answer, 1 = refused). master stop|start: the Stop / Start
+    # switch of Settings → Masters for a project's master, from a terminal or
+    # the master's own session.
     exec node "$DAEMON_DIR/dist/device-cli.js" "$@"
     ;;
 
@@ -439,7 +448,7 @@ case "$cmd" in
     ;;
 
   *)
-    echo "usage: keel-board {start|open|close|stop|restart|status|daemon|set-project <path>|archive <worktree>|backup-enabled|session [<unit>] [--json]|device-id [--json]|devices [--json] [--live]|peers [--md|--json]|device-run <device> <command> [<arg>] [--wait]|commands [--json]|inbox-check [--dry-run]|card-owner <unit> [--project <id|name>] [--json]|card-move <unit> [--project <id|name>] [--json]|projects find --remote <r> [--json]|briefing <command>|backfill-archive [--dry-run] [--force]|backup [--unit <id>] [--dry-run]|restore --unit <id>|migrate-archives [--dry-run]|store-switch --go --project <id> --credentials <key.json>|update [--dry-run] [--no-fetch]}" >&2
+    echo "usage: keel-board {start|open|close|stop|restart|status|daemon|set-project <path>|archive <worktree>|backup-enabled|session [<unit>] [--json]|device-id [--json]|devices [--json] [--live]|peers [--md|--json]|device-run <device> <command> [<arg>] [--wait]|commands [--json]|master stop|start [--project <id|name>]|inbox-check [--dry-run]|card-owner <unit> [--project <id|name>] [--json]|card-move <unit> [--project <id|name>] [--json]|projects find --remote <r> [--json]|briefing <command>|backfill-archive [--dry-run] [--force]|backup [--unit <id>] [--dry-run]|restore --unit <id>|migrate-archives [--dry-run]|store-switch --go --project <id> --credentials <key.json>|update [--dry-run] [--no-fetch]}" >&2
     exit 1
     ;;
 esac

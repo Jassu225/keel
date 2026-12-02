@@ -6,7 +6,7 @@
 //
 // The stream sends every project's rows; the board filters them here by the
 // selected project (D12). A row with no `projectId` belongs to no project.
-import type { DeviceCommandDoc, ProjectDoc, ReminderDoc, SessionDoc, WorkUnitDoc } from './types';
+import type { DeviceCommandDoc, MasterSetting, ProjectDoc, ReminderDoc, SessionDoc, SettingsDoc, WorkUnitDoc } from './types';
 
 // ── ids, uids, colours (twins of src/lib/projects.ts) ───────────────────────
 
@@ -132,20 +132,23 @@ export function followedIds(
   return out;
 }
 
-// ── the master project ──────────────────────────────────────────────────────
-// One master session per board (it lives in one project's checkout, and its
-// Slack pass reads that project's Slack). `meta/settings.masterProjectId`
-// names the project; with none set, this Mac's KEEL_PROJECT_ROOT_PATH decides.
+// ── the master of a project ─────────────────────────────────────────────────
+// One master per project: `meta/settings.masters[projectId]` names the device
+// that runs it and whether it is stopped. A store from before data format 4
+// has no `masters`: its one master (`masterDeviceId`) belongs to
+// `masterProjectId`, or with none set to the project Mac's KEEL_PROJECT_ROOT_PATH
+// decides (effectiveMasterProject), until a 0.15 daemon fills `masters` in.
 
 /** A folder path for comparing: trailing slashes off (`/` stays). */
 export const trimSlash = (p: string): string => (p.length > 1 ? p.replace(/\/+$/, '') || '/' : p);
 
 /**
- * The project the master belongs to. The shared setting when it names a
- * `projects` row; else the followed project whose root folder is this Mac's
- * `KEEL_PROJECT_ROOT_PATH` (already `~/`-expanded); else the first followed
- * project, by name; else the first `projects` row (a Mac that follows none).
- * Null when there is no project at all.
+ * The project the retired single master belonged to. The shared setting when it
+ * names a `projects` row; else the followed project whose root folder is this
+ * Mac's `KEEL_PROJECT_ROOT_PATH` (already `~/`-expanded); else the first
+ * followed project, by name; else the first `projects` row (a Mac that follows
+ * none). Null when there is no project at all. Only the fallback for a store
+ * that has no `masters` yet.
  */
 export function effectiveMasterProject(input: {
   masterProjectId?: string | null;
@@ -169,8 +172,36 @@ export function effectiveMasterProject(input: {
   return first?.uid ?? null;
 }
 
-/** Whether the selected project is the master's (or there is nothing to tell apart): the master's controls on Desk show only then. */
-export const onMasterProject = (selected: string | null, master: string | null): boolean => !selected || !master || selected === master;
+/** No master: what a project with no entry in `masters` has. */
+export const NO_MASTER: MasterSetting = { deviceId: null, stopped: false, stoppedAt: null };
+
+/**
+ * One project's master as the shared settings name it. With `masters` present
+ * (data format 4) only its entry counts; a project with none, or with
+ * `deviceId: null`, has no master. While `masters` is absent, the retired
+ * `masterDeviceId` is the master of `masterProjectId`, or of `legacyProjectId`
+ * (effectiveMasterProject) when that is unset.
+ */
+export function masterSettingOf(
+  settings: Pick<SettingsDoc, 'masters' | 'masterDeviceId' | 'masterProjectId'> | null | undefined,
+  projectId: string | null | undefined,
+  legacyProjectId: string | null | undefined,
+): MasterSetting {
+  if (!settings || !projectId) return NO_MASTER;
+  const masters = settings.masters;
+  if (masters && typeof masters === 'object' && !Array.isArray(masters)) {
+    const m = masters[projectId];
+    if (!m || typeof m !== 'object') return NO_MASTER;
+    return {
+      deviceId: typeof m.deviceId === 'string' && m.deviceId ? m.deviceId : null,
+      stopped: m.stopped === true,
+      stoppedAt: typeof m.stoppedAt === 'string' ? m.stoppedAt : null,
+    };
+  }
+  const legacyDevice = typeof settings.masterDeviceId === 'string' && settings.masterDeviceId ? settings.masterDeviceId : null;
+  const legacyProject = settings.masterProjectId || legacyProjectId || null;
+  return legacyDevice && legacyProject === projectId ? { deviceId: legacyDevice, stopped: false, stoppedAt: null } : NO_MASTER;
+}
 
 // ── filters ─────────────────────────────────────────────────────────────────
 
