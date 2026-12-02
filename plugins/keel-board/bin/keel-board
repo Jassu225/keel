@@ -100,9 +100,10 @@ case "$cmd" in
   open)
     WEB="$DATA_DIR/web"
     # Rebuild when missing OR when the bundled board source changed — otherwise
-    # `open` would keep serving a stale build (the bug that shipped old UI).
+    # `open` would keep serving a stale build (the bug that shipped old UI). A build
+    # that failed leaves .next without BUILD_ID and the sources already synced: rebuild.
     NEED_BUILD=0
-    if [ ! -d "$WEB/node_modules" ] || [ ! -d "$WEB/.next" ]; then
+    if [ ! -d "$WEB/node_modules" ] || [ ! -f "$WEB/.next/BUILD_ID" ]; then
       NEED_BUILD=1
     else
       for d in app components lib; do
