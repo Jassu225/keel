@@ -379,6 +379,19 @@ ${chalk.cyan('Example:')}
 
   const issueUrl = args[0];
 
+  // No terminal (an agent's Bash tool, a script) and a launch asked for: a foreground
+  // claude would answer one turn on stdout and end. Agents start tickets through the
+  // message board instead, which opens the session in its own window.
+  if (process.env.KEEL_NO_LAUNCH !== '1' && (!process.stdin.isTTY || !process.stdout.isTTY)) {
+    const ticket = issueUrl.match(/[A-Za-z]+-\d+/)?.[0] ?? issueUrl;
+    console.error(
+      `keel-start-ticket: no terminal here to run the session in. From an agent or a script, start the ticket with:\n` +
+        `  keel-board device-run self start-ticket ${ticket}${auto ? ' --auto' : ''} --wait\n` +
+        `(another Mac: its label instead of self). keel-start-ticket with a launch is for your own terminal; --no-launch only prepares.`,
+    );
+    process.exit(2);
+  }
+
   try {
     // Parse URL
     console.log(chalk.bold('\n🎫 Keel Start Ticket\n'));

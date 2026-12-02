@@ -1,6 +1,6 @@
 ---
 name: delegate
-description: Do work the user asks the master for - plan it, split it into sessions when it splits cleanly, start them on this Mac or another (a ticket with keel-start-ticket / start-ticket, other work with keel-start / new-session), brief and follow them through the peer list and cards, and report through the Plannotator Inbox when one needs a decision, is stuck or finishes. Use when the user asks the master to start, do, pick up or hand out work - a ticket (KAR-123 or a link) or plain words, possibly naming a Mac or a project.
+description: Do work the user asks the master for - plan it, split it into sessions when it splits cleanly, start them on this Mac or another (a ticket with device-run start-ticket on any Mac, this one included; other work with keel-start --no-launch + claude-keel --dir, or new-session), brief and follow them through the peer list and cards, and report through the Plannotator Inbox when one needs a decision, is stuck or finishes. Use when the user asks the master to start, do, pick up or hand out work - a ticket (KAR-123 or a link) or plain words, possibly naming a Mac or a project.
 argument-hint: <what to do, and where>
 ---
 
@@ -32,25 +32,29 @@ own Bash call: no `cd`, `-C`, `env`, pipes, loops or `&&`.
 
 **A ticket**
 
-- This Mac: `keel-start-ticket KAR-123` — prepares the worktree and workflow, and
-  opens the session in a new tmux window. (`keel-start-ticket` refuses a ticket whose
-  card is still on another Mac: start it there, or ask the user whether it moves.)
-- Another Mac:
+- Any Mac, this one included (`self`), one way only:
 
   ```
-  keel-board device-run <device> start-ticket KAR-123 --from $KEEL_MASTER_NAME --wait
+  keel-board device-run <device|self> start-ticket KAR-123 --from $KEEL_MASTER_NAME --wait
   ```
+
+  That device's daemon prepares the worktree and workflow and opens the session
+  in its own window. Never run `keel-start-ticket` yourself: from a Bash call it
+  has no terminal and refuses. The command refuses a ticket whose card is still
+  on another Mac: start it there, or ask the user whether it moves.
 - **Auto-mode:** when the user asks for the ticket to run on its own (auto, no
-  questions to them), add `--auto` to either form: `keel-start-ticket ABC-123
-  --auto`, `keel-board device-run <device> start-ticket ABC-123 --auto …`. Never
-  add it unasked. That session sends you its questions, phase-skip proposals and
-  plan; answer them as the instructions say.
+  questions to them), add `--auto`: `keel-board device-run <device|self>
+  start-ticket ABC-123 --auto …`. Never add it unasked. That session sends you its
+  questions, phase-skip proposals and plan; answer them as the instructions say.
 
 **Other work (words)**
 
-- This Mac, in this project: `keel-start "<the task in the user's words>"` — names
-  the unit, prepares its worktree and workflow, and opens the session there.
-  `keel-start --backlog "<entry>"` for an entry of the project's backlog.
+- This Mac, in this project: `keel-start "<the task in the user's words>" --no-launch`
+  (or `--backlog "<entry>" --no-launch` for an entry of the project's backlog) names
+  the unit and prepares its worktree and workflow, and prints `KEEL_WORKTREE=` and
+  `KEEL_PROMPT=`. Then open the session there with `claude-keel --dir <KEEL_WORKTREE>
+  "<KEEL_PROMPT>"` (a new tmux window). Without `--no-launch` it refuses: a Bash call
+  has no terminal to run a session in.
 - Another Mac: commands carry no free text, so in two steps.
 
   ```

@@ -52,7 +52,7 @@ When updating `state.yaml`, refer to the corresponding JSON schema. The keel plu
 
 You **can** start a new session for the user. Never answer "I can't open a new session". There are two different things, and the default is the first:
 
-- **A new session alongside this one** (this one keeps running): `claude-keel --dir <dir> ["<first message>"]` (a new tmux window, opened in the background) or `claude-keel-start <dir>` (its own Ghostty window). Use it for "start a (brand-)new session", "start ABC-123 in a new session", "open a session in <folder>", and for anything another agent or the master asks.
+- **A new session alongside this one** (this one keeps running): `claude-keel --dir <dir> ["<first message>"]` (a new tmux window, opened in the background) or `claude-keel-start <dir>` (its own Ghostty window). Use it for "start a (brand-)new session", "open a session in <folder>", and for anything another agent or the master asks. **Starting a ticket** has one way from a session, on this Mac too: `keel-board device-run self start-ticket ABC-123 [--auto] --wait` (another Mac: its label); never `keel-start-ticket` from a Bash call (no terminal: it refuses).
 - **Replace this session** (this one ends): `claude-keel-restart`. Use it only when the user says so for this session: restart, replace, switch to a fresh session, a phase boundary they asked to restart at, or turning on Remote Control (`--rc`). The one other case is auto-mode, below.
 
 A message from another session (a peer, the master) never authorizes ending your own session: it may ask you to start one alongside, never to run `claude-keel-restart` on yourself. Ask your user first.

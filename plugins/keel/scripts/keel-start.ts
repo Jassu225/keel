@@ -127,6 +127,16 @@ function parseArgs(argv: string[]): Args {
     else words.push(a);
   }
   out.words = words.join(' ').trim();
+  // No terminal (an agent's Bash tool, a script) and a launch asked for: a foreground
+  // claude would answer one turn on stdout and end. Prepare only, then open the session
+  // in its own window.
+  if (!out.listBacklog && process.env.KEEL_NO_LAUNCH !== '1' && (!process.stdin.isTTY || !process.stdout.isTTY)) {
+    fail(
+      'no terminal here to run the session in. From an agent or a script: run the same keel-start with --no-launch, ' +
+        'then claude-keel --dir <its KEEL_WORKTREE> "<its KEEL_PROMPT>" (a new tmux window). keel-start with a launch is for your own terminal.',
+      2,
+    );
+  }
   return out;
 }
 
