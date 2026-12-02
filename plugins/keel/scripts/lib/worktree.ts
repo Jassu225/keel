@@ -4,6 +4,7 @@ import * as path from 'path';
 import chalk from 'chalk';
 import { execSync, spawn, spawnSync } from 'child_process';
 import * as readline from 'readline';
+import { liftAskForAuto } from './auto-ask.js';
 import { SCRIPTS_DIR } from './env.js';
 import { resolveProject, type ResolveOptions } from './project.js';
 
@@ -314,6 +315,32 @@ function restoreCloudSessions(unitId: string, worktreePath: string): void {
   }
 }
 
+/** What an auto-mode session is started with: keel-browser (the P0 tests run in it) and Remote Control (the master answers over it). */
+export const AUTO_LOCAL_PLUGINS = ['keel-browser'];
+
+/**
+ * Extra launcher arguments and environment for a session started under
+ * auto-mode. Remote Control goes in as KEEL_REMOTE_CONTROL=1, which
+ * keel-claude reads before its setting (what `claude-keel --rc` sets too): a
+ * bare `--rc` in front of the first-message prompt would take the prompt as its name.
+ */
+export function autoLaunch(auto: boolean): { args: string[]; env: Record<string, string> } {
+  if (!auto) return { args: [], env: {} };
+  return { args: AUTO_LOCAL_PLUGINS.flatMap((p) => ['--local-plugin', p]), env: { KEEL_REMOTE_CONTROL: '1' } };
+}
+
+/**
+ * Auto-mode on, worktree in place: its `git commit` / `git push` ask rules are
+ * lifted from `.claude/settings.local.json` and recorded in the state files'
+ * `auto.lifted_ask` (lib/auto-ask.ts), so the agent can commit and push without a prompt.
+ */
+function liftAskInWorktree(worktreePath: string, workflowRelPath: string, outputPath: string): void {
+  const removed = liftAskForAuto(worktreePath, [path.join(worktreePath, workflowRelPath, 'state.yaml'), outputPath]);
+  if (removed.length > 0) {
+    console.log(chalk.green(`✓ Auto-mode: git commit and git push no longer ask in this worktree (${removed.length} rule(s) lifted: ${removed.join(', ')})`));
+  }
+}
+
 /**
  * Launch Claude in `worktreePath` via `keel-claude` (scripts/keel-claude).
  *
@@ -324,12 +351,14 @@ function restoreCloudSessions(unitId: string, worktreePath: string): void {
  * tracking and notifications) + the rules. Either way the session is named
  * after the ticket (keel-claude's --name from the checkout's workflow unit).
  */
-function launchClaude(worktreePath: string, workflowRelPath: string): void {
+function launchClaude(worktreePath: string, workflowRelPath: string, auto = false): void {
   const initialPrompt = `/keel:project-manager Let's work on ./${workflowRelPath}/ project`;
   // --no-launch (the /keel:start-ticket skill): report where to start, don't start.
   if (process.env.KEEL_NO_LAUNCH === '1') {
     console.log(`\nKEEL_WORKTREE=${worktreePath}`);
     console.log(`KEEL_PROMPT=${initialPrompt}`);
+    // Auto-mode: the session needs Remote Control and keel-browser (autoLaunch).
+    if (auto) console.log('KEEL_AUTO=1');
     process.exit(0);
   }
   console.log(chalk.blue('\nLaunching Claude in worktree...'));
@@ -338,8 +367,10 @@ function launchClaude(worktreePath: string, workflowRelPath: string): void {
   process.chdir(worktreePath);
 
   const launcher = path.join(SCRIPTS_DIR, 'keel-claude');
-  const claude = spawn(launcher, [initialPrompt], {
+  const launch = autoLaunch(auto);
+  const claude = spawn(launcher, [...launch.args, initialPrompt], {
     stdio: 'inherit',
+    env: { ...process.env, ...launch.env },
   });
 
   claude.on('error', (err) => {
@@ -365,12 +396,14 @@ function launchClaude(worktreePath: string, workflowRelPath: string): void {
  * @param outputPath - Absolute path to the state.yaml file
  * @param restoreSessionsOf - A ticket whose cloud-backup sessions to restore once
  *   the worktree exists (the user already said yes in offerCloudRestore)
+ * @param options.auto - Start the session under auto-mode (autoLaunch)
  */
 export async function createWorktreeAndLaunchClaude(
   worktreeName: string,
   workflowRelPath: string,
   outputPath: string,
   restoreSessionsOf?: string,
+  options: { auto?: boolean } = {},
 ): Promise<void> {
   const existingWorktree = findExistingWorktree(worktreeName);
 
@@ -380,11 +413,12 @@ export async function createWorktreeAndLaunchClaude(
     console.log(chalk.gray(`  Branch: ${worktreeName} (kept as-is, along with any uncommitted work)`));
 
     syncStateIntoWorktree(outputPath, existingWorktree, workflowRelPath);
+    if (options.auto) liftAskInWorktree(existingWorktree, workflowRelPath, outputPath);
     if (restoreSessionsOf) restoreCloudSessions(restoreSessionsOf, existingWorktree);
 
     // The pause only gives the notice time to be read; nobody reads it with --no-launch.
     if (process.env.KEEL_NO_LAUNCH !== '1') await waitOrEnter(REUSE_NOTICE_SECONDS);
-    launchClaude(existingWorktree, workflowRelPath);
+    launchClaude(existingWorktree, workflowRelPath, options.auto);
     return;
   }
 
@@ -435,8 +469,9 @@ export async function createWorktreeAndLaunchClaude(
       updateWorktreeDir(worktreeStatePath, worktreePath);
     }
 
+    if (options.auto) liftAskInWorktree(worktreePath, workflowRelPath, outputPath);
     if (restoreSessionsOf) restoreCloudSessions(restoreSessionsOf, worktreePath);
-    launchClaude(worktreePath, workflowRelPath);
+    launchClaude(worktreePath, workflowRelPath, options.auto);
   } catch (error) {
     if (error instanceof Error && 'status' in error) {
       console.error(chalk.red(`\n✗ Failed to create worktree`));

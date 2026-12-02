@@ -17,7 +17,7 @@ import type { NextResponse } from 'next/server';
 import { readScopeCache } from './storeCache';
 import { deviceId } from './device';
 import { pocketbaseUrl } from './pbEndpoint';
-import type { BriefingItemDoc, DeviceDoc, MasterEventDoc, MasterRequestDoc, ProjectDoc, ReminderDoc, SettingsDoc } from './types';
+import type { BriefingItemDoc, DeviceCommandDoc, DeviceDoc, MasterEventDoc, MasterRequestDoc, ProjectDoc, ReminderDoc, SettingsDoc } from './types';
 import { loadDataEnv } from '@/lib/envfile';
 import { defaultDataDir, isTry } from '@/lib/tryMode';
 
@@ -689,6 +689,39 @@ export async function addMasterRequestDoc(doc: MasterRequestDoc): Promise<void> 
   const cfg = serverConfig();
   if (cfg.dbProvider === 'pocketbase') throw new Error('masterRequests are not used on PocketBase (one device)');
   await fsWrite(cfg, [{ op: 'set', path: `${FS_MASTER_REQUESTS}/${doc.uid}`, data: plainData(doc) }]);
+}
+
+/** The part of a card the AUTO switch needs: where its live state.yaml is, and which device owns it. */
+export interface CardRef {
+  stateYamlPath: string | null;
+  deviceId: string | null;
+}
+
+/**
+ * A card by project and unit (`workUnits/<projectId>~<unit>`; PocketBase: its `work_units` row):
+ * null when there is none; offline, from the board's last snapshot.
+ */
+export async function getCardRef(projectId: string, unit: string): Promise<CardRef | null> {
+  const cfg = serverConfig();
+  const uid = `${projectId}~${unit}`;
+  const ref = (d: Record<string, unknown> | null | undefined): CardRef | null =>
+    d ? { stateYamlPath: typeof d.stateYamlPath === 'string' && d.stateYamlPath ? d.stateYamlPath : null, deviceId: typeof d.deviceId === 'string' && d.deviceId ? d.deviceId : null } : null;
+  if (cfg.dbProvider === 'pocketbase') return ref(await pbRow(cfg, 'work_units', uid));
+  const fs = await adminFirestore(cfg);
+  return fsRead<CardRef | null>(
+    async () => {
+      const snap = await fs.doc(`workUnits/${uid}`).get();
+      return snap.exists ? ref(snap.data() as Record<string, unknown>) : null;
+    },
+    () => ref(cachedBoard(cfg, 'workUnits')?.find((x) => x.uid === uid)),
+  );
+}
+
+/** Post a command on the message board (deviceCommands/{uid}; Firestore only, queued when offline). */
+export async function addDeviceCommandDoc(doc: DeviceCommandDoc): Promise<void> {
+  const cfg = serverConfig();
+  if (cfg.dbProvider === 'pocketbase') throw new Error('the message board needs the Firestore store (PocketBase is one device)');
+  await fsWrite(cfg, [{ op: 'set', path: `deviceCommands/${doc.uid}`, data: plainData(doc) }]);
 }
 
 // ── projects/{id}: the shared row of a project (name, colour) ────────────────

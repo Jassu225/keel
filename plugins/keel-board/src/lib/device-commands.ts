@@ -34,10 +34,11 @@ export const OUTPUT_MAX = 8000;
 
 export const COMMANDS: Record<DeviceCommandName, string> = {
   ping: 'Check that the device answers: its keel-board version.',
-  'start-ticket': 'Start a ticket: prepare its worktree (keel-start-ticket) and open a claude-keel session there in a new window.',
+  'start-ticket': 'Start a ticket: prepare its worktree (keel-start-ticket) and open a claude-keel session there in a new window (with --auto: in auto-mode, with Remote Control and keel-browser).',
   'new-session': "Open a new claude-keel session in a folder (a followed project's checkout or one of its worktrees), in a new window, with no first message.",
   'restart-session': "Replace a ticket's running session with a fresh one (claude-keel-restart), in the same tmux pane.",
   backup: "Back up the device's sessions now (one ticket's with a unit), as the daily sweep does.",
+  auto: "Turn auto-mode on or off for a ticket or unit: the daemon writes `auto` into the unit's live state.yaml itself.",
 };
 
 export function isCommandName(v: unknown): v is DeviceCommandName {
@@ -48,9 +49,19 @@ const TICKET = /^[A-Za-z]+-\d+$/;
 const LINEAR_URL = /^https:\/\/linear\.app\/[^\s/]+\/issue\/[A-Za-z]+-\d+(?:\/[^\s]*)?$/;
 const UNIT = /^[A-Za-z0-9._-]+$/;
 /** The only arguments a command may carry. */
-const ARGS = new Set(['ticket', 'dir', 'unit', 'project']);
+const ARGS = new Set(['ticket', 'dir', 'unit', 'project', 'auto', 'on']);
 /** The commands that may name a project (D13). */
-const TAKES_PROJECT = new Set<DeviceCommandName>(['start-ticket', 'new-session', 'restart-session', 'backup']);
+const TAKES_PROJECT = new Set<DeviceCommandName>(['start-ticket', 'new-session', 'restart-session', 'backup', 'auto']);
+
+/**
+ * Who asked, as the `auto` block's `by` and keel-start-ticket's KEEL_AUTO_BY take it: the
+ * command's `from.by` cut down to plain characters (it lands in a state.yaml and is an
+ * environment value, never a shell string), never starting with a dash; `device-run` when nothing is left.
+ */
+export function askedBy(from: { by?: unknown } | undefined): string {
+  const by = typeof from?.by === 'string' ? from.by : '';
+  return by.replace(/[^\w .:@-]/g, '').replace(/^[-\s]+/, '').trim().slice(0, 64) || 'device-run';
+}
 
 /** The variables try mode needs from this process to stay in try mode (the daemon's plist sets them). */
 export const TRY_REQUIRED = ['KEEL_BOARD_DATA', 'KEEL_CONFIG_DIR', 'KEEL_ROOT_KEEL', 'KEEL_ROOT_KEEL_BOARD'] as const;
@@ -106,6 +117,12 @@ export interface CommandProject {
 export interface CommandContext {
   /** The projects this device follows now (the daemon's contexts). */
   projects: () => CommandProject[];
+  /**
+   * The `auto` command: write `auto: { on, since, by }` into the unit's live state.yaml
+   * (lib/auto-state.ts), the card's worktree copy. Resolves to a one-line outcome; throws
+   * with the reason when there is no such card on this device or the write fails.
+   */
+  setAuto?: (projectId: string, unit: string, on: boolean, by: string) => Promise<string>;
 }
 
 /**
@@ -140,6 +157,9 @@ export function refusal(doc: Pick<DeviceCommandDoc, 'command' | 'args'>, ctx: Co
   const extra = Object.keys(a).filter((k) => !ARGS.has(k));
   if (extra.length) return `unknown argument${extra.length > 1 ? 's' : ''} ${extra.join(', ')} (commands carry no free text: a session's first message is never taken from a command)`;
   if (a.project != null && !TAKES_PROJECT.has(doc.command)) return `${doc.command} takes no project`;
+  if (a.auto !== undefined && doc.command !== 'start-ticket') return `${doc.command} takes no auto flag (only start-ticket does)`;
+  if (a.auto !== undefined && typeof a.auto !== 'boolean') return 'auto must be true or false';
+  if (a.on !== undefined && doc.command !== 'auto') return `${doc.command} takes no on flag (only auto does)`;
   if (a.project != null && !isProjectId(a.project)) return 'project must be a project id (keel-project list)';
   // Try mode: a session opened in a new window must carry the try variables, or it runs against the live setup.
   if (OPENS_SESSION.has(doc.command)) {
@@ -174,6 +194,10 @@ export function refusal(doc: Pick<DeviceCommandDoc, 'command' | 'args'>, ctx: Co
       return typeof a.ticket === 'string' && TICKET.test(a.ticket.trim()) ? chosen() : 'restart-session needs a ticket: KAR-123';
     case 'backup':
       return a.unit == null || (typeof a.unit === 'string' && UNIT.test(a.unit)) ? chosen() : 'backup: unit must be a ticket or unit id';
+    case 'auto':
+      if (typeof a.unit !== 'string' || !UNIT.test(a.unit)) return 'auto needs a unit: a ticket or unit id';
+      if (typeof a.on !== 'boolean') return 'auto needs on: true or false';
+      return chosen();
   }
 }
 
@@ -224,7 +248,7 @@ export function tail(output: string): string {
  * own node). `about`: this daemon's version and device name, for `ping`.
  */
 export async function runCommand(
-  doc: Pick<DeviceCommandDoc, 'command' | 'args'>,
+  doc: Pick<DeviceCommandDoc, 'command' | 'args'> & Partial<Pick<DeviceCommandDoc, 'from'>>,
   ctx: CommandContext,
   exec: (step: Step) => Promise<StepResult>,
   about: { version: string; device: string },
@@ -254,7 +278,15 @@ export async function runCommand(
       return { status: 'ok', message: `keel-board ${about.version} on ${about.device} answers`, output: '', exitCode: 0 };
     case 'start-ticket': {
       const ticket = a.ticket!.trim();
-      const prep = await exec({ kind: 'keel', name: 'keel-start-ticket', args: [ticket, '--no-launch'], cwd: proj().roots[0] });
+      // --auto: the ticket starts in auto-mode (KEEL_AUTO_BY: who asked) and its session opens with Remote Control and keel-browser, as keel-start-ticket --auto would launch it.
+      const auto = a.auto === true;
+      const prep = await exec({
+        kind: 'keel',
+        name: 'keel-start-ticket',
+        args: [ticket, '--no-launch', ...(auto ? ['--auto'] : [])],
+        cwd: proj().roots[0],
+        ...(auto ? { env: { KEEL_AUTO_BY: askedBy(doc.from) } } : {}),
+      });
       const worktree = printed(prep.output, 'KEEL_WORKTREE');
       const prompt = printed(prep.output, 'KEEL_PROMPT');
       if (!worktree || !prompt) {
@@ -265,16 +297,26 @@ export async function runCommand(
           exitCode: prep.code,
         };
       }
-      const open = await exec({ kind: 'keel', name: 'claude-keel-start', args: [worktree, prompt], ...tryEnv });
+      const open = await exec({ kind: 'keel', name: 'claude-keel-start', args: [worktree, ...(auto ? ['--rc', '--local-plugin', 'keel-browser'] : []), prompt], ...tryEnv });
       const both = `${prep.output}\n── claude-keel-start\n${open.output}`;
       return open.code === 0
-        ? { status: 'ok', message: `${ticket}: a new session in its worktree ${worktree}, in a new window${prep.code ? ` (keel-start-ticket exited ${prep.code}: ${lastLine(prep.output)})` : ''}`, output: tail(both), exitCode: 0 }
+        ? { status: 'ok', message: `${ticket}: a new session${auto ? ' (auto-mode)' : ''} in its worktree ${worktree}, in a new window${prep.code ? ` (keel-start-ticket exited ${prep.code}: ${lastLine(prep.output)})` : ''}`, output: tail(both), exitCode: 0 }
         : { status: 'failed', message: `the worktree is ready (${worktree}), but claude-keel-start exited ${open.code ?? 'by a signal'}: ${lastLine(open.output) || 'no output'}`, output: tail(both), exitCode: open.code };
     }
     case 'new-session':
       return one({ kind: 'keel', name: 'claude-keel-start', args: [a.dir!], ...tryEnv }, () => `a new session in ${a.dir}, in a new window`);
     case 'restart-session':
       return one({ kind: 'keel', name: 'claude-keel-restart', args: [a.ticket!.trim().toUpperCase()], cwd: proj().roots[0], ...tryEnv }, (r) => lastLine(r.output) || `${a.ticket} restarted`);
+    case 'auto': {
+      const on = a.on === true;
+      if (!ctx.setAuto) return { status: 'failed', message: 'this daemon cannot write auto-mode', output: '', exitCode: null };
+      try {
+        const message = await ctx.setAuto(proj().id, a.unit!, on, askedBy(doc.from));
+        return { status: 'ok', message, output: '', exitCode: 0 };
+      } catch (e) {
+        return { status: 'failed', message: `auto-mode not changed: ${(e as Error).message}`, output: '', exitCode: null };
+      }
+    }
     case 'backup': {
       // The backup CLI takes the project from its folder (and --project, from P3 on).
       const p = proj();

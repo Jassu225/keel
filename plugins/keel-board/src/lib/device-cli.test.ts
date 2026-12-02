@@ -23,6 +23,8 @@ function cli(args: string[], opts: { cwd?: string; tracked?: Record<string, unkn
     cwd: opts.cwd ?? base,
     env: {
       PATH: process.env.PATH,
+      // tsx keeps a cache under the temp folder (a sandbox allows only its own).
+      ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}),
       HOME: base,
       KEEL_BOARD_DATA: data,
       KEEL_CONFIG_DIR: join(base, 'cfg'),
@@ -81,4 +83,37 @@ test('keel-board card-owner: refused with no project to choose; --project builds
   const unknown = cli(['card-owner', 'KAR-1', '--project', 'nope'], { tracked });
   assert.equal(unknown.status, 2);
   assert.match(unknown.stderr, /no project "nope"/);
+});
+
+test('keel-board master-address: refused (exit 1, one line of why) with no master running; --json still prints; usage errors exit 2', () => {
+  const tracked = { '/k/.git': { id: 'karmasuite-k3f9x2', name: 'karmasuite', root: '/k', backup: true } };
+  const r = cli(['master-address', '--project', 'karmasuite', '--json'], { tracked });
+  assert.equal(r.status, 1, r.stderr);
+  const out = JSON.parse(r.stdout);
+  assert.equal(out.project, 'karmasuite-k3f9x2');
+  assert.equal(out.master, null);
+  assert.deepEqual(out.self, { peer: null, address: null });
+  assert.match(out.why, /no master session is running for karmasuite \(looked for karmasuite-master\)/);
+  assert.equal(r.stderr.trim().split('\n').length, 1, 'one line of why');
+  assert.match(r.stderr, /keel-board: no master session is running for karmasuite/);
+  // Without --project: the only project this Mac follows.
+  assert.equal(cli(['master-address'], { tracked }).status, 1);
+  assert.equal(cli(['master-address', '--project', 'nope'], { tracked }).status, 2);
+  assert.equal(cli(['master-address', '--project'], { tracked }).status, 2);
+  assert.equal(cli(['master-address']).status, 2, 'no project to choose');
+});
+
+test('keel-board device-run: --auto only on start-ticket; auto needs a unit and on|off (checked before the store is read)', () => {
+  const run = (...a: string[]) => cli(['device-run', 'self', ...a]);
+  const ping = run('ping', '--auto');
+  assert.equal(ping.status, 2);
+  assert.match(ping.stderr, /--auto goes with start-ticket only/);
+  assert.match(run('backup', '--auto').stderr, /--auto goes with start-ticket only/);
+  assert.match(run('auto', 'KAR-1').stderr, /usage: keel-board device-run <device> auto <unit> on\|off/);
+  assert.match(run('auto', 'KAR-1', 'maybe').stderr, /usage: keel-board device-run <device> auto <unit> on\|off/);
+  assert.match(run('auto', 'on').stderr, /usage: keel-board device-run <device> auto <unit> on\|off/);
+  assert.match(run('ping', 'extra', 'more').stderr, /takes one argument/);
+  // Well-formed: it gets as far as the device lookup (the in-memory store has none).
+  assert.match(run('auto', 'KAR-1', 'on').stderr, /no device "self"/);
+  assert.match(run('start-ticket', 'KAR-1', '--auto').stderr, /no device "self"/);
 });

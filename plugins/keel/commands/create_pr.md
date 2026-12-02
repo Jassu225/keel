@@ -10,6 +10,8 @@ Create a pull request for the specified branch with a conventional commit title 
 
 > **Unit workflow:** when `state.yaml` has a top-level `unit:` block (work started with `keel-start`, not from a Linear ticket), read "Unit Workflow" in `/keel:project-manager` first. Its rules replace this command's Linear, Slack and `~/git/ks-docs` steps.
 
+> **Auto-mode:** when the workflow's `state.yaml` has `auto.on`, nobody waits on the user. The command only creates and records the PR: it never sends the PR for review in Slack (the project's review-request step), never asks to install an extension (step 9: decline it, say the PRs are only manually stacked) and does not suggest `/code-review` (step 12: `/keel:implement-plan`'s finish runs the project's review loop). A missing ticket number (step 1) goes to the project's master as `question` (keel-rules.md, "Auto-mode: asking the master").
+
 ## Arguments
 
 - `$1` - Branch name (required)

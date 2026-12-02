@@ -19,7 +19,8 @@ When invoked:
    - If `unit` key exists → **Unit Workflow** (phases 1, 2, 9, 10 only, with the rules of [Unit Workflow](#unit-workflow) below)
    - If `project` key exists → **Project Workflow** (all 10 phases)
 6. Parse the `phases` array to determine status (phases not in array are NOT_STARTED)
-7. Determine status:
+6a. **Auto-mode:** read `auto.on` from `state.yaml` once. Set means the [Auto-mode](#auto-mode) rules below apply; absent or false means they do not.
+7. Determine status (in auto-mode, say it in one line and go on: no "Ready to begin?", no asking which phase to continue from; take the first phase that is not COMPLETED or SKIPPED):
    - **Ticket workflow**: "I see this is a ticket workflow: {ticket.identifier} - {ticket.name}. This uses an abbreviated workflow (Phases 1, 2, 9, 10). Ready to begin?"
    - **Unit workflow**: "I see this is a unit of work: {unit.identifier} - {unit.name} (from {unit.source.kind}). This uses an abbreviated workflow (Phases 1, 2, 9, 10). Ready to begin?"
    - **Project workflow (fresh)**: "I see this is a fresh project: {project-name}. Ready to begin Phase 1 (Context Creation)?"
@@ -60,28 +61,32 @@ Show the update body to the user and ask for confirmation before posting. Use th
 - **Phase 6:** "Completed PRD with product requirements. Please review"
 - **Phase 7:** "Created draft TAD. Please review"
 
-**Starting the fresh session (after phases 1, 2 in a ticket workflow, 8, 9):** You *can* start it. Write the handoff first if the phase's pattern calls for one. Then tell the user "{next phase} starts a fresh session. Want me to switch this session over to it now?" On yes:
-1. Run `claude-keel-restart --dry-run`, on its own and with nothing chained. It shows which session (pid, tmux pane) gets replaced.
-2. If that succeeds, say in one line that this session ends now and the next one starts in the same pane, then run `claude-keel-restart` the same way. The new session opens with `/keel:project-manager Let's work on ./{project-directory-path}/ project`.
+**The plan and the implementation each get their own session (every ticket, auto or not).** Phase 9 never runs in the session that ran Phase 1 or Phase 2, and Phase 10 never runs in the session that ran Phase 9 (unless Phase 9 was SKIPPED). Each phase records the session that started it (`session`, below); the keel mod refuses `/keel:create_plan` and `/keel:implement-plan` in a wrong session, and both commands state the same check for a session without it. So **before starting Phase 9 or Phase 10**, write the previous phase's handoff, apply that check (this session's `echo $CLAUDE_CODE_SESSION_ID` against the recorded `session`s), and when it refuses, switch:
+- **Outside auto-mode:** stop and say "{next phase} runs in a fresh session. Switch this session over to it now?" On yes:
+  1. Run `claude-keel-restart --dry-run`, on its own and with nothing chained. It shows which session (pid, tmux pane) gets replaced.
+  2. If that succeeds, say in one line that this session ends now and the next one starts in the same pane, then run `claude-keel-restart` the same way. The new session opens with `/keel:project-manager Let's work on ./{project-directory-path}/ project`.
 
-If the user says no, or the dry run fails (not in tmux, or keel-board not running), give the manual command instead: `cd {cwd} && claude-keel "/keel:project-manager Let's work on ./{project-directory-path}/ project"`. Rules: keel-rules.md, "New sessions and Remote Control".
+  On no, the phase does not start here: give the manual command, `cd {cwd} && claude-keel "/keel:project-manager Let's work on ./{project-directory-path}/ project"`, and stop. If the dry run fails (not in tmux, or keel-board not running), give the same manual command and stop.
+- **In auto-mode:** switch on your own, the same two steps, without asking (keel-rules.md, "New sessions and Remote Control": auto is the permission). If the dry run fails, send the user a note in the Plannotator Inbox with the manual command and stop.
+
+After Phase 1, Phase 2 may also start in a fresh session. That one stays an offer: outside auto-mode, ask "Want me to switch this session over to it now?" and follow the same steps on yes; in auto-mode, carry on in this session. Rules: keel-rules.md, "New sessions and Remote Control".
 
 #### Phase 1: Context Creation
 - **Pull ks-docs first:** `/keel:user-context-generator` starts with `git -C ~/git/ks-docs pull --ff-only origin main`, so it reads the concepts other devices and people pushed since this clone was last pulled.
-- **Post-completion:** Phase 2 (Codebase Research) starts a fresh session — see **Starting the fresh session** above.
+- **Post-completion:** Phase 2 (Codebase Research) may start in a fresh session — see the offer under **The plan and the implementation each get their own session** above. Auto-mode takes over after this phase: Phase 1 is always done with the user.
 
 #### Phase 2: Codebase Research
 - **Post-completion (project workflow):** Ask user: "Ready to proceed to Phase 3 (Initial PRD Draft)?"
-- **Post-completion (ticket workflow):** Phase 9 (Implementation Plan Creation) starts a fresh session — see **Starting the fresh session** above.
+- **Post-completion (ticket workflow):** Phase 9 (Implementation Plan Creation) starts a fresh session (required) — see **The plan and the implementation each get their own session** above. In auto-mode, first send the phase-skip proposal (see [Auto-mode](#auto-mode)).
 
 #### Phase 8: Linear Tickets Creation
 - **This phase is optional** — offer to skip if user prefers manual ticket creation
-- **Post-completion:** Phase 9 (Implementation Plan Creation) starts a fresh session — see **Starting the fresh session** above.
+- **Post-completion:** Phase 9 (Implementation Plan Creation) starts a fresh session (required) — see **The plan and the implementation each get their own session** above.
 
 #### Phase 9: Implementation Plan
-- Runs in **plan mode** — do NOT create tasks or start implementation. See `/keel:create_plan` for the full list of restrictions.
+- Runs in **plan mode** (in auto-mode there is no plan mode: the plan goes to the master) — do NOT create tasks or start implementation. See `/keel:create_plan` for the full list of restrictions.
 - Supports **iteration** — see Phase 9-10 Iteration below
-- **Post-completion:** Phase 10 (Implementation) starts a fresh session — see **Starting the fresh session** above.
+- **Post-completion:** Phase 10 (Implementation) starts a fresh session (required, unless Phase 9 was SKIPPED) — see **The plan and the implementation each get their own session** above.
 
 #### Phase 10: Implementation
 - Supports **iteration** — see Phase 9-10 Iteration below
@@ -94,20 +99,33 @@ If the user says no, or the dry run fails (not in tmux, or keel-board not runnin
 
 For each phase:
 
-1. **Offer to skip:** "Ready to start Phase X? Or skip?"
-2. **If skipping:** Update state.yaml with `status: "SKIPPED"`, proceed to next phase
+1. **Offer to skip:** "Ready to start Phase X? Or skip?" (auto-mode: no question, see [Auto-mode](#auto-mode))
+2. **If skipping:** set the phase `status: "SKIPPED"`, `ended_at: {timestamp}` and `skipped_by: <who>` (`you` when the user said so, `master` when the master did) in state.yaml, proceed to next phase
 3. **If proceeding:**
-   - **Phases 1-8:** Update state.yaml: `status: "IN_PROGRESS"`, `started_at: {timestamp}`
-   - **Phases 9-10:** Update state.yaml: `status: "IN_PROGRESS"`, append new entry to `iterations` array with `started_at: {timestamp}`, `ended_at: null` (or update existing entry if resuming current iteration)
+   - **Phases 1-8:** Update state.yaml: `status: "IN_PROGRESS"`, `started_at: {timestamp}`, `session: <the output of `echo $CLAUDE_CODE_SESSION_ID`>`
+   - **Phases 9-10:** Update state.yaml: `status: "IN_PROGRESS"`, append a new entry to `iterations` with `started_at: {timestamp}`, `ended_at: null` and the same `session`
+   - **Resuming a phase already `IN_PROGRESS`** (after a restart): no new iteration; overwrite `session` (and the last iteration's, for 9-10) with the current id: the latest session to work a phase is the one the check must see
    - Run the phase's command and verify output files
    - Post Linear update if applicable (phases 3, 5, 6, 7)
    - Perform any **phase-specific instructions** from the Phase-Specific Instructions section above
-   - **Confirm:** "Phase X complete. Mark as COMPLETED?"
+   - **Confirm:** "Phase X complete. Mark as COMPLETED?" (auto-mode: answer yes)
    - **Phases 1-8:** Update state.yaml: `status: "COMPLETED"`, `ended_at: {timestamp}`
    - **Phases 9-10:** Update state.yaml: `status: "COMPLETED"`, set `ended_at: {timestamp}` on the latest `iterations` entry
    - Run `/keel:create_handoff {project-directory-path}`
 
 > **Phases 9 and 10 support iteration** — see Phase 9-10 Iteration below.
+---
+
+## Auto-mode
+
+Applies to ticket and unit workflows while `state.yaml` has `auto.on` (checked once, at the start). On a project workflow, treat auto-mode as off. Phase 1 stays with the user: run it as written. Auto-mode takes over after it, so nobody waits on the user:
+
+- **No questions to the user:** no `AskUserQuestion`, no "Ready to begin?" / "Ready to start Phase X? Or skip?", no "Mark as COMPLETED?" (answer yes), no research-plan check, no plan mode, no pauses between Phase 10's steps. A question you cannot answer yourself, a phase-skip proposal and the plan go to the project's master through the channel in keel-rules.md, "Auto-mode: asking the master"; this file does not repeat it.
+- **Phase-skip proposal:** when Phase 1 or Phase 2 completes, and the change looks clear and small, send `skip?` with a short summary (what the work is, why it is small). On `skip`, mark each remaining phase before Phase 10 `SKIPPED` with `skipped_by: master` (Phase 2 when the proposal followed Phase 1, and Phase 9); on `no-skip`, go on with the next phase. Phase 9 then needs no session switch, and `/keel:implement-plan` writes the P0 requirements itself (its "Auto-mode"). Do not send a proposal when the change is not clearly small.
+- **Session switches:** the two required ones (before Phase 9 and Phase 10) happen on their own, as above. Every auto restart carries Remote Control and keel-browser (`claude-keel-restart` adds both).
+- **Phase 10:** before recording Phase 10 as started, run the keel-browser / Remote Control check in `/keel:implement-plan`, "Auto-mode"; it restarts first when one is missing. Phase 10 ends with the finish described there, and stops: it never merges, releases or deploys, and it sends no Slack review request.
+- **Sends outside this Mac** (Slack, Linear) still need the user's yes (keel-rules.md, "Sending Outside This Mac"); auto-mode is not that yes.
+
 ---
 
 ## Phase Revisit

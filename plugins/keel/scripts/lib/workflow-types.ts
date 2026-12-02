@@ -34,6 +34,33 @@ export interface Phase {
   ended_at: string | null;
   /** Engaged minutes in this phase, all iterations together; written by `keel-time --write`. */
   engaged_minutes?: number;
+  /** The Claude session id that started the phase (written when the agent starts or resumes it; a resume overwrites it); absent = unknown, which never refuses anything. */
+  session?: string;
+  /** Who skipped the phase (status SKIPPED): the project's master, or the user. */
+  skipped_by?: string;
+  /** Phases 9 and 10: one entry per run; the current iteration number is the array length. */
+  iterations?: PhaseIteration[];
+}
+
+/** One run of an iterating phase (9 or 10). */
+export interface PhaseIteration {
+  started_at: string | null;
+  ended_at: string | null;
+  /** The Claude session id that started this iteration; absent = unknown. */
+  session?: string;
+  /** Phase 10: the ks-docs substep's outcome (see /keel:project-manager). */
+  docs?: Record<string, unknown>;
+}
+
+/** `auto:` in state.yaml: auto-mode for the unit. Absent = off. */
+export interface AutoState {
+  on: boolean;
+  /** When it was last turned on or off (ISO 8601). */
+  since: string;
+  /** Who: `you` (/keel:auto), `keel-start-ticket`, `board`, or a peer name (device-run). */
+  by: string;
+  /** The exact `permissions.ask` rules (`Bash(git commit:*)`, …) turning auto on lifted from the worktree's settings.local.json; turning it off puts them back. */
+  lifted_ask?: string[];
 }
 
 /** `time_spent:` in state.yaml: totals from the keel time log, written by `keel-time --write`. */

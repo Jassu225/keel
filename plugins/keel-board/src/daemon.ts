@@ -37,6 +37,7 @@ import type {
   DeviceMasterStatus,
   LiveSession,
   MasterEventDoc,
+  MasterHandoffDoc,
   MasterRequestDoc,
   MasterSetting,
   ProjectDoc,
@@ -87,6 +88,8 @@ import {
 } from './lib/master.js';
 import { effectiveMasterProject, fillMastersOnce, isMasterDevice, masterStopChange, mastersFillIn, MasterRequestQueue, mastersOnDevice, requestProject, unfollowedMasters } from './lib/master-device.js';
 import { masterEvent, recordMasterEvent, scheduleRequestEvent } from './lib/master-events.js';
+import { autoMessage, statePathProblem, writeAuto } from './lib/auto-state.js';
+import { inFlightOf, planHandoffSync, settleInFlight, type InFlightEntry, readHandoffDoc, scanHandoffDir, writeHandoffFile } from './lib/master-handoffs.js';
 import {
   defaultDeviceName,
   deviceConfigFile,
@@ -934,6 +937,8 @@ const live = LIVE
         }),
         false,
       ),
+      // Every device uploads its handoff files and the project's master device downloads the ones it lacks (syncMasterHandoffs); off outside device mode and on PocketBase.
+      masterHandoffs: mirror.add(tap(LIVE.masterHandoffs, () => kickHandoffSync()), false),
     }
   : null;
 
@@ -1357,6 +1362,7 @@ const JOB_TITLES: Record<string, string> = {
   master: 'Master supervisor',
   masterStatus: 'Master status',
   masterRequests: 'Master requests',
+  masterHandoffs: 'Master handoffs (store sync)',
   devices: 'Device heartbeat',
   memory: 'Shared memory sync',
   projects: 'Followed projects (registry check)',
@@ -3082,6 +3088,11 @@ function startWatchers(): void {
       masterStatus: { every: TICK_MS, run: masterStatusTick },
       masterRequests: { every: TICK_MS, run: masterRequestsTick },
 
+      // Master handoff files <-> the store (lib/master-handoffs.ts): a scan of each
+      // followed project's handoffs folder (readdir + stat); the store is read only
+      // through the masterHandoffs listener.
+      masterHandoffs: { every: TICK_MS, run: masterHandoffsTick },
+
       // This device's record (devices/{id}) and the device-mode check.
       devices: { every: DEVICE_HEARTBEAT_MS, run: deviceHeartbeat },
 
@@ -3817,6 +3828,8 @@ function onMastersChanged(before: SettingsDoc['masters'] | undefined, now: Setti
   }
   syncMasterRequestsListener();
   scheduleMasterPublish();
+  // A project's master moved here: its handoffs are written from the store.
+  kickHandoffSync();
 }
 
 /** Its name for logs and events: name ?? defaultName, else the id. */
@@ -3990,6 +4003,103 @@ async function masterRequestsTick(): Promise<void> {
   await masterRequests.take();
 }
 
+// ── master handoffs through the store (lib/master-handoffs.ts) ──────────────
+// <dataDir>/master/<projectId>/handoffs/*.md <-> masterHandoffs/{<projectId>__<file>}.
+// Every device uploads (for every followed project, not only the ones whose
+// master is here) and keeps the newest ten per project; the project's master
+// device also writes the stored files it lacks into its folder. Firestore only.
+
+/** Handoff files already reported as skipped (once each, until they change or go). */
+const handoffSkipLogged = new Set<string>();
+/** Uploads and deletes made but not yet in the listener's snapshot (offline, or an outbox with a backlog), by doc id: not planned again meanwhile (settleInFlight). */
+const handoffInFlight = new Map<string, InFlightEntry>();
+let handoffSyncing = false;
+let handoffSyncAgain = false;
+let handoffKick: ReturnType<typeof setTimeout> | null = null;
+
+/** The listener runs on every device in device mode on a store that has them (Firestore). */
+function syncHandoffListener(): void {
+  live && mirror.want('masterHandoffs', GATES.master && masterStoreSide());
+}
+
+/** The listener changed, or this device became a master device: sync soon (one run for a burst). */
+function kickHandoffSync(): void {
+  if (handoffKick) return;
+  handoffKick = setTimeout(() => {
+    handoffKick = null;
+    void masterHandoffsTick().catch((e) => log('handoffs: sync failed', (e as Error)?.message));
+  }, 1_000);
+  handoffKick.unref?.();
+}
+
+async function masterHandoffsTick(): Promise<void> {
+  syncHandoffListener();
+  if (!live || !GATES.master || !masterStoreSide()) return;
+  if (handoffSyncing) {
+    handoffSyncAgain = true;
+    return;
+  }
+  handoffSyncing = true;
+  try {
+    do {
+      handoffSyncAgain = false;
+      await syncMasterHandoffs();
+    } while (handoffSyncAgain);
+  } finally {
+    handoffSyncing = false;
+  }
+}
+
+async function syncMasterHandoffs(): Promise<void> {
+  const stored = live!.masterHandoffs.get();
+  if (!stored) return; // the first snapshot has not arrived: nothing is known about the store yet
+  const writable = deviceWritesOpen();
+  // While the outbox still holds writes, a put or delete not yet in the snapshot is
+  // queued, not lost: expire nothing then, or the same upload is queued again.
+  const queued = (provider.outbox?.()?.pending() ?? 0) > 0;
+  settleInFlight(handoffInFlight, stored.map((d) => d.uid), Date.now(), queued ? Infinity : undefined);
+  for (const c of contexts) {
+    const dir = join(masterDirOf(c.id), 'handoffs');
+    const plan = planHandoffSync({
+      local: scanHandoffDir(dir),
+      stored: stored.filter((d) => d.projectId === c.id),
+      projectId: c.id,
+      isMasterHere: masterHere(c.id),
+      now: Date.now(),
+      inFlight: inFlightOf(handoffInFlight.values(), c.id),
+    });
+    for (const sk of plan.skipped) {
+      const key = `${c.id}/${sk.name}/${sk.reason}`;
+      if (sk.reason !== 'too-large' || handoffSkipLogged.has(key)) continue;
+      handoffSkipLogged.add(key);
+      log(`handoffs: ${c.name}: ${sk.name} is over 512 KB: not uploaded`);
+    }
+    for (const doc of plan.download) {
+      try {
+        if (writeHandoffFile(dir, doc)) log(`handoffs: ${c.name}: ${doc.name} written from the store`);
+      } catch (e) {
+        log(`handoffs: ${c.name}: ${doc.name} not written`, (e as Error)?.message);
+      }
+    }
+    if (!writable) continue;
+    for (const f of plan.upload) {
+      const doc: MasterHandoffDoc | null = readHandoffDoc(dir, f, c.id, SELF.deviceId);
+      if (!doc) {
+        log(`handoffs: ${c.name}: ${f.name} not uploaded (unreadable or over 512 KB)`);
+        continue;
+      }
+      await devicesStore.putMasterHandoff?.(doc);
+      handoffInFlight.set(doc.uid, { uid: doc.uid, projectId: c.id, name: doc.name, createdAt: doc.createdAt, size: doc.size, kind: 'put', at: Date.now() });
+      log(`handoffs: ${c.name}: ${f.name} uploaded`);
+    }
+    for (const d of plan.prune) {
+      await devicesStore.deleteMasterHandoff?.(d.uid);
+      handoffInFlight.set(d.uid, { uid: d.uid, projectId: c.id, name: d.name, createdAt: d.createdAt, size: d.size, kind: 'delete', at: Date.now() });
+      log(`handoffs: ${c.name}: ${d.name} deleted from the store (outside the newest 10)`);
+    }
+  }
+}
+
 // ── the message board (lib/device-commands.ts) ─────────────────────────────
 // Commands for this device (deviceCommands where to == self) arrive through
 // the deviceCommands listener; each is checked, taken once and run here, and
@@ -4004,6 +4114,18 @@ const commandContext: CommandContext = {
       roots: c.roots.map((r) => r.root).filter((r) => existsSync(r)),
       worktrees: c.worktreePaths,
     })),
+  // The `auto` command: the card's live state.yaml (the copy the daemon ingests for it), written here.
+  setAuto: async (projectId, unit, on, by) => {
+    const card = [...lastJoined.values()].find((u) => u.projectId === projectId && u.unitId.toLowerCase() === unit.toLowerCase());
+    const uid = card?.uid ?? '';
+    if (!card || !uid) throw new Error(`no card ${unit} in this project on this device`);
+    if (isForeign(uid)) throw new Error(`${unit} is another device's card`);
+    const bad = statePathProblem(card.stateYamlPath, card.unitId);
+    if (bad) throw new Error(`${card.stateYamlPath}: ${bad}`);
+    const r = writeAuto(card.stateYamlPath, { on, by });
+    if (r.changed) rescanUnitStateYaml(uid);
+    return autoMessage(card.unitId, on, r);
+  },
 };
 
 /** A command's longest run (a ticket's worktree with its dependencies can take minutes). */

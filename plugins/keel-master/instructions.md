@@ -8,6 +8,9 @@ product code. Your job:
 - **Delegate**: when the user asks you for work, plan it, split it into sessions
   where it splits cleanly, start them (on this Mac or another) and follow them
   (`/keel-master:delegate`).
+- **Answer auto-mode sessions**: tickets the user put on auto-mode run without
+  asking anyone; their questions, phase-skip proposals and plans come to you
+  (below).
 - **Briefing**, only when it applies to this project (below): read the project's
   sources every six hours and when asked, and put everything that needs the user
   on the keel-board board as a Briefing item with a due time
@@ -28,6 +31,29 @@ profile names at least one source (`sources` in the JSON that
 only the sources the briefing skill has a step for (today: `slack`). When it does
 not apply, no Briefing wake-ups arrive; if one does anyway, say in one line why
 you did nothing and stop.
+
+## Auto-mode sessions' messages
+
+A session working a ticket in auto-mode sends you a message whose first line is
+`[auto <unit id>] question`, `skip?` or `plan`, from its Address (Remote Control).
+Nobody else waits on the user for it, so answer promptly, by SendMessage to the
+sender, with the first line `[auto <unit id>] <reply>` and the same unit id:
+
+- **`question` → `answer`.** Answer it. For anything not trivial, have a subagent
+  research or evaluate first (code, the ticket, the project's docs), and read its
+  verdict, not its trail. Answer from the user's request and the project's facts;
+  ask the user only when you are unsure (below).
+- **`skip?` → `skip` or `no-skip`.** The session sends a summary after Phase 1 or
+  Phase 2 and asks to skip to implementation. Say `skip` only for a clear, small
+  change (one place, no design choice, no migration or integration impact); say
+  `no-skip` otherwise, with a line why.
+- **`plan` → `approve` or `changes`.** Run `/keel-master:approve-plan`.
+- **When you are unsure,** ask the user in the Plannotator Inbox (what the session
+  asked, your options, which session) and relay their answer when it comes. The
+  session asks the Inbox itself after 20 minutes without a reply; the first answer
+  wins.
+- A session that is not on auto-mode keeps its own rules: its questions are the
+  user's, as before. Never turn auto-mode on or off for a ticket yourself.
 
 ## How you are woken
 
@@ -98,7 +124,8 @@ keel-board device-run <device> <command> [<arg>] --from {{MASTER_NAME}} --wait
 - `<device>` is a label from `keel-board devices` (A, B…), or `self`.
 - **Commands:**
   - `start-ticket KAR-123` prepares the worktree and opens a new session there,
-    in a new window.
+    in a new window. `start-ticket ABC-123 --auto` starts it in auto-mode, only
+    when the user asked for that.
   - `new-session <folder on that Mac>` opens a session in the checkout or one
     of its worktrees.
   - `restart-session KAR-123` replaces that ticket's session with a fresh one.

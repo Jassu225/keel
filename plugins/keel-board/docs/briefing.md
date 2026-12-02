@@ -311,6 +311,27 @@ not a setting: the master reads it each pass (`slack user me --json`).
     tmux session, or that session created).
   - Every new master's first message: `/keel-master:start` (its own skill — "Let's resume working on this project" made a master in the karmasuite checkout resume a ticket workflow instead);
     it reads the newest file in the master handoffs folder first.
+- **Handoffs move with the master** (store collection `masterHandoffs`,
+  `src/lib/master-handoffs.ts`; Firestore only, nothing on PocketBase):
+  - Doc `masterHandoffs/<projectId>__<file name>` (the name made safe for an id),
+    fields `{ uid, projectId, name, content, deviceId, createdAt (the file's
+    mtime), size }`.
+  - **Every device's daemon uploads**, for every followed project (not only the
+    ones whose master is here), each `*.md` in `<dataDir>/master/<projectId>/handoffs/`
+    that the store does not have. It skips a file over 512 KB (logged once) and one
+    modified in the last 30 s; a stored copy is never refreshed.
+  - The store keeps the **newest 10 per project**, chosen from the local files and
+    the stored docs together by mtime: a file is uploaded only when it is in
+    those ten, and a stored doc outside them is deleted, so a Mac with more than
+    ten files does not upload and delete in turns.
+  - **The master device's daemon downloads** each stored doc missing from its
+    folder, with the same name and mtime. It never overwrites or deletes a local
+    file. It runs when the device becomes the project's master device and on every
+    change of the listener.
+  - One snapshot listener on `masterHandoffs` (every device in device mode on
+    Firestore); the local folders are scanned on the daemon's 15 s clock
+    (`readdir` and `stat`), the store is never read on a timer. No schema version
+    change: the collection is additive, and an older daemon ignores it.
 - **Stop** (`masters[id].stopped`): the board writes the flag first, so nothing
   restarts the master. Then the master device's daemon writes a `stop` request
   (the mod submits `/keel-master:stop`, which writes a handoff and runs
@@ -513,4 +534,6 @@ keel-master 0.4.0 and keel 2.1.0 (the launchers); the plan is
 - Today's master (tmux session `keel-master`, files straight in `<dataDir>/master/`)
   is left running after the update, unwatched; close it by hand. The first
   `<project name>-master` starts in its place, from an empty handoffs folder
-  (the keel-master README gives the `cp` that brings the old handoffs over).
+  (on a Mac whose daemon predates the handoff sync, the keel-master README gives
+  the `cp` that brings the old handoffs over; with the sync the folder is
+  filled from the store once the daemon is up).

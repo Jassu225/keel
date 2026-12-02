@@ -356,7 +356,7 @@ An agent can start a session elsewhere, or swap itself for a fresh one; Remote C
 - **`claude-keel-start [<dir>] [--rc] [claude-keel args…]`** opens `<dir>` (default: here) in a **brand-new terminal window** running a `claude-keel` session; **`claude-start [<dir>] [claude args…]`** does the same with plain `claude` (no Keel launcher). `lib/terminal.sh`:
   - The window is Ghostty (a new instance that doesn't restore saved windows and quits when its window closes), else Terminal.app. `claude-keel-master`'s viewer opens the same way.
   - With tmux installed, the session runs in a new tmux session named after it (`B:KAR-123` → `B-KAR-123`, `-2` when taken), so `claude-keel-restart` can replace it there, and closing the window only detaches it (`tmux attach -t <name>`). Without tmux it runs straight in the window.
-- **`claude-keel-restart [<ticket>] [--rc] [--dry-run]`** replaces a ticket's session. The ticket defaults to this checkout's unit (`workflow-unit`).
+- **`claude-keel-restart [<ticket>] [--rc] [--local-plugin <name>]… [--dry-run]`** replaces a ticket's session. `--local-plugin` (repeatable) loads an on-demand plugin in the new session (`keel-browser`), as for `claude-keel`. When the ticket's live `state.yaml` has `auto.on: true` (auto-mode, "Auto-mode state" below) it adds `--rc` and `--local-plugin keel-browser` by itself, once each, and says so; `--dry-run` prints that too. The ticket defaults to this checkout's unit (`workflow-unit`).
   - It asks keel-board which Claude process works the ticket's worktree (`keel-board session <ticket> --json`; the daemon matches `~/.claude/sessions/<pid>.json` to cards by cwd). It picks the calling session when `$CLAUDE_PID` is one of them, else the newest.
   - It re-checks the pid's start time and command with `ps` before signalling it.
   - It hands the rest to the tmux server (`tmux run-shell -b`), because a session's own child dies with it. After 2 s, so the agent sees the output, it SIGTERMs the session (SIGKILL after 10 s). Then it runs `claude-keel --dir <worktree> --pane <pane>` (with `--rc` when asked).
@@ -438,6 +438,40 @@ time_spent:
 Both are in the ticket and project schemas. They count only what the events close (no running turn), and a ticket restart (`keel-start-ticket`) keeps them.
 
 The log keeps events, not totals, so a different cut-off recounts the past. keel-board's backup sweep uploads each unit's log beside its transcripts (`time-log.jsonl.zst`).
+
+### Auto-mode state (`auto`, `phases[].session`)
+
+Auto-mode lets a ticket's agent run the phases after Phase 1 without waiting on the
+user (design and contract: `docs/auto-mode-plan.md`). There is no command for its
+state: the agent edits `state.yaml` against the schemas, as it does for phase status.
+
+- **`auto`** (top level, all three schemas): `{ on, since, by }`; `by` is who
+  changed it (`you`, `keel-start-ticket`, `board`, a peer's name). Absent means off.
+  `keel-start-ticket <ticket> --auto` writes it itself (`by`: `$KEEL_AUTO_BY`, else
+  `keel-start-ticket`) and launches the session with Remote Control
+  (`KEEL_REMOTE_CONTROL=1` in its environment, which keel-claude reads like
+  `claude-keel --rc`; a bare `--rc` before the first-message prompt would take the
+  prompt as its name) and `--local-plugin keel-browser`; with `--no-launch` it prints
+  `KEEL_AUTO=1` beside `KEEL_WORKTREE=` and `KEEL_PROMPT=`. A restart of a ticket
+  (`keel-start-ticket` again) keeps the block (`lib/ticket-state.ts`).
+- **`auto.lifted_ask`** (optional list of strings): with `--auto`, once the worktree
+  exists, `keel-start-ticket` removes every `git commit` / `git push` rule from
+  `permissions.ask` in the worktree's `.claude/settings.local.json` (`Bash(git commit:*)`,
+  `Bash(git commit *)`, `Bash(git push:*)`, `Bash(git push *)`, bare `Bash(git commit)` /
+  `Bash(git push)`), so the agent commits and pushes without a prompt, and records the
+  exact strings here so that turning auto off (keel-board) can put them back. Every other
+  key stays, the file is written through a tmp file and a rename, a missing file is
+  nothing to lift, and a re-run keeps the recorded list (`lib/auto-ask.ts`,
+  `lib/auto-ask.spec.ts`).
+- **`phases[].session`** is the Claude session id (`$CLAUDE_CODE_SESSION_ID`) that
+  started the phase; on phases 9 and 10 each `iterations[]` entry has its own.
+  Resuming a phase already in progress overwrites it (and the last iteration's) with
+  the current id: the latest session to work a phase is the one the session check
+  must see. `skipped_by` says who skipped a SKIPPED phase. An absent `session` is
+  unknown and never refuses anything.
+- **`claude-keel-restart`** reads `auto.on` of the ticket it restarts (see "New
+  sessions").
+- Tests: `lib/ticket-state.spec.ts`, and the restart cases in `lib/try-windows.spec.ts`.
 
 ### Projects (`keel-project`)
 
@@ -552,7 +586,8 @@ Every field is optional; a script whose part is missing does nothing.
   "rules": ["rules/example.md"],
   "sources": [{ "name": "linear", "use": "how the agent uses it", "can": ["start", "context", "status", "updates"] }],
   "knowledge": { "path": "~/docs/example-knowledge" },
-  "ticketPrefixes": ["EX"]
+  "ticketPrefixes": ["EX"],
+  "review": { "loop": "greploop" }
 }
 ```
 
@@ -590,6 +625,13 @@ Every field is optional; a script whose part is missing does nothing.
   prefix`), and the prefix may never be one of these keys, nor one of the
   `workflow/*/tickets/<KEY>-<n>` folders' keys. Without the field only those
   folders are looked at.
+- **`review.loop`** is the name of the review-loop skill the project's agent
+  runs after it opens its PR (`"greploop"`): the finish of an auto-mode run
+  (PR, then the loop, then the P0 tests) and any session that wants a review
+  before the PR goes to people. The commands read it with `keel-project profile
+  --json` (`.profile.review.loop`; TypeScript: `reviewLoopOf` in `lib/profile.ts`).
+  Generic by design: the skill is the project's to install (a plugin of its
+  own), and a profile without the field has no loop, so the agent skips that step.
 - **Sources are enforced** (`lib/source-guard.ts`): in a project on the list,
   `slack`, `linear`, `grain` and `keel-start-ticket` refuse to run unless the
   profile names that source, and print the project's sources. A project without

@@ -9,9 +9,10 @@
 //   backupRuns     the newest 100 backupRuns         the daily sweep check, backup status, Activity
 //   backupUnits    backupUnits                      backup status (what the bucket holds per unit)
 //   masterRequests masterRequests                   the master device only
+//   masterHandoffs masterHandoffs                   the newest ten handoff files per project (upload on every device, download on the master's)
 //   deviceCommands deviceCommands where to == self  the message board: commands for this device
 //   projects       projects                         each followed project's shared row (D2: created or realigned)
-import type { DeviceStore, DocDb, WatchQuery, DeviceCommandDoc, BackupRunDoc, BackupUnitDoc, BriefingItemDoc, DeviceDoc, MasterRequestDoc, ProjectDoc, ReminderDoc, SettingsDoc } from './db/types.js';
+import type { DeviceStore, DocDb, WatchQuery, DeviceCommandDoc, BackupRunDoc, BackupUnitDoc, BriefingItemDoc, DeviceDoc, MasterHandoffDoc, MasterRequestDoc, ProjectDoc, ReminderDoc, SettingsDoc } from './db/types.js';
 import type { LiveSpec } from './live-mirror.js';
 
 /** The newest backup runs the listener keeps: today's sweep check needs a few, Activity's history the rest. */
@@ -38,6 +39,7 @@ export interface LiveSources {
   backupRuns: LiveSpec<BackupRunDoc[]>;
   backupUnits: LiveSpec<BackupUnitDoc[]>;
   masterRequests: LiveSpec<MasterRequestDoc[]>;
+  masterHandoffs: LiveSpec<MasterHandoffDoc[]>;
   deviceCommands: LiveSpec<DeviceCommandDoc[]>;
   projects: LiveSpec<ProjectDoc[]>;
 }
@@ -54,6 +56,7 @@ export function liveSources(db: DocDb | undefined, store: DeviceStore, self: str
     backupRuns: collection<BackupRunDoc>(db, 'backupRuns', 'Backup runs', 'backupRuns', { orderBy: 'startedAt', desc: true, limit: BACKUP_RUNS_KEPT }),
     backupUnits: collection<BackupUnitDoc>(db, 'backupUnits', 'Backup index', 'backupUnits'),
     masterRequests: { name: 'masterRequests', label: 'Master requests', attach: (d, e) => store.watchMasterRequests!(d, e) },
+    masterHandoffs: collection<MasterHandoffDoc>(db, 'masterHandoffs', 'Master handoffs', 'masterHandoffs'),
     deviceCommands: { name: 'deviceCommands', label: 'Commands for this device', attach: (d, e) => store.watchDeviceCommands!(self, d, e) },
     projects: collection<ProjectDoc>(db, 'projects', 'Projects', 'projects'),
   };

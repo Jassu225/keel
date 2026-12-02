@@ -5,6 +5,7 @@
 //   devices/{deviceId}       ← one per device; merge writes only (deep; `replace` for whole fields)
 //   meta/settings            ← the shared settings + masterDeviceId
 //   masterRequests/{uid}     ← asks for the master device's daemon
+//   masterHandoffs/{<projectId>__<file>} ← the newest ten master handoff files per project (lib/master-handoffs.ts)
 //   workUnits/{uid}          ← the cards, uid = <projectId>~<unit> (owner = `deviceId`)
 //   projects/{projectId}     ← one per project (name, colour, remotes); created once, never replaced here
 //   meta/project             ← retired; read and deleted by the backfill
@@ -14,6 +15,7 @@ import type {
   DeviceDoc,
   DeviceStore,
   DocDb,
+  MasterHandoffDoc,
   MasterRequestDoc,
   LegacyProjectDoc,
   ProjectDoc,
@@ -27,6 +29,7 @@ export const DEVICES = 'devices';
 export const SETTINGS_PATH = 'meta/settings';
 export const LEGACY_PROJECT_PATH = 'meta/project';
 export const MASTER_REQUESTS = 'masterRequests';
+export const MASTER_HANDOFFS = 'masterHandoffs';
 export const WORK_UNITS = 'workUnits';
 export const DEVICE_COMMANDS = 'deviceCommands';
 export const PROJECTS = 'projects';
@@ -98,6 +101,12 @@ export function docDeviceStore(db: DocDb): DeviceStore {
     },
     async deleteMasterRequest(uid) {
       await db.write([{ op: 'delete', path: `${MASTER_REQUESTS}/${uid}` }]);
+    },
+    async putMasterHandoff(doc: MasterHandoffDoc) {
+      await db.write([{ op: 'set', path: `${MASTER_HANDOFFS}/${doc.uid}`, data: plain(doc) }]);
+    },
+    async deleteMasterHandoff(uid: string) {
+      await db.write([{ op: 'delete', path: `${MASTER_HANDOFFS}/${uid}` }]);
     },
     async getWorkUnit(uid) {
       return (await db.get(`${WORK_UNITS}/${uid}`)) as WorkUnitDoc | null;

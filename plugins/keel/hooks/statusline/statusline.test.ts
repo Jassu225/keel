@@ -70,11 +70,12 @@ test('parses a ticket state.yaml, ignoring look-alike keys in the summary', () =
     name: 'Map employee fails to assign expenses to the correct BC',
     url: 'https://linear.app/karmasuite/issue/KAR-13147/map-employee',
     phases: [
-      { number: 0, name: 'ticket-initialization', status: 'COMPLETED' },
-      { number: 1, name: 'context-creation', status: 'COMPLETED' },
-      { number: 2, name: 'codebase-research', status: 'COMPLETED' },
-      { number: 9, name: 'implementation-plan-creation', status: 'IN_PROGRESS' },
+      { number: 0, name: 'ticket-initialization', status: 'COMPLETED', session: null, iterations: [] },
+      { number: 1, name: 'context-creation', status: 'COMPLETED', session: null, iterations: [] },
+      { number: 2, name: 'codebase-research', status: 'COMPLETED', session: null, iterations: [] },
+      { number: 9, name: 'implementation-plan-creation', status: 'IN_PROGRESS', session: null, iterations: [{ session: null }] },
     ],
+    auto: { on: false, since: '', by: '' },
   })
 })
 

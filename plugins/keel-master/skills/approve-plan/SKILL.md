@@ -1,0 +1,67 @@
+---
+name: approve-plan
+description: Check the implementation plan of an auto-mode ticket session against the ticket brief, the Phase 1 user context and the Phase 2 research, and answer approve or changes (with reasons) to the session that sent it. Use when a message starting `[auto <unit id>] plan` arrives from a session. The message carries the plan's path and full content.
+argument-hint: "[auto <unit id>] plan message"
+---
+
+# Approve an auto session's plan
+
+The message's first line is `[auto <unit id>] plan`; the body is the plan file's
+path and its full content. The sender is a session working that ticket or unit
+with nobody to ask. Your answer decides whether it starts implementing. The plan
+may sit on another Mac: work from what the message carries, and add what you can
+reach yourself.
+
+Every `keel-*`, `git`, `gh` and `linear` command is the first word of its own
+Bash call: no `cd`, `-C`, `env`, pipes, loops or `&&`.
+
+## 1. Gather what the plan answers to
+
+- **The ticket brief:** `linear issue get <id>` when the project's tracker is
+  Linear and the id is a ticket; for a unit, the request as the message or the
+  card (`keel-board` card for the unit) gives it.
+- **Phase 1 user context** and **Phase 2 research:** the plan's References name
+  them. Read them only if the worktree is on this Mac (the card gives its path;
+  `keel-board peers --md` shows the device). If it is not, judge the plan on its
+  own "Current State Analysis", the brief and this checkout, and say in the
+  answer which inputs you could not check.
+- **The code:** when this checkout is the same repository, check what the plan
+  says exists. For anything beyond a few lookups, hand it to a subagent
+  (read-only) with the plan's file and symbol claims, and read its verdict, not
+  its trail.
+
+## 2. Check
+
+The plan is approved when none of these blocks it:
+
+- **Scope:** every part of the brief and of the user context is planned; nothing
+  is added that they do not ask for; "What We're NOT Doing" is consistent with them.
+- **Grounded:** the files, functions and patterns it names exist as it says
+  (research, or a lookup); known issues in its area are named with what the plan
+  does about each.
+- **P0 requirements:** present; each is one requirement with a test that someone
+  can follow in a browser with nothing else (where to start, who is signed in,
+  what to do, what they should see); together they cover the brief's acceptance
+  criteria. A P0 that cannot be run, or a brief criterion with no P0, blocks.
+- **Complete:** no open questions; phases small enough to verify one by one;
+  automated checks named; migrations and rollbacks considered where the change
+  has any.
+
+Style, wording and taste do not block. Mention them as notes in an `approve`.
+
+On a second or later round of the same plan, check that each earlier reason was
+addressed and look for new blockers only, not new preferences.
+
+## 3. Answer
+
+SendMessage to the sender's Address (the reply to its message; else its row in
+`keel-board peers --json`, by ticket or peer name). First line:
+
+- `[auto <unit id>] approve`, then any non-blocking notes; or
+- `[auto <unit id>] changes`, then numbered reasons. Each says what is wrong,
+  where in the plan, and what would fix it, tied to the brief, the context or the
+  research line it contradicts.
+
+If you cannot decide (the brief is ambiguous in a way that changes the plan), ask
+the user in the Plannotator Inbox as the instructions say, then answer with the
+user's decision. Never edit the plan or the session's files.

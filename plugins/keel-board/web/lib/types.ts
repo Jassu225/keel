@@ -261,6 +261,8 @@ export interface WorkUnitDoc {
   priority: { value: number | null; name: string } | null;
   estimate: number | null;
   worktreeDir: string | null;
+  /** The card's live state.yaml on its owner device (the copy the daemon ingests). */
+  stateYamlPath?: string;
   currentPhase: PhaseRef | null;
   pr: PrRef | null;
   waiting: WaitingState | null;
@@ -456,9 +458,9 @@ export interface DeviceCommandDoc {
   uid: string;
   to: string;
   from: { deviceId: string; by: string };
-  command: 'ping' | 'start-ticket' | 'new-session' | 'restart-session' | 'backup';
-  /** `project`: the registry id of the project the command is about (absent for a ping or `new-session <dir>`). */
-  args: { ticket?: string; dir?: string; unit?: string; project?: string };
+  command: 'ping' | 'start-ticket' | 'new-session' | 'restart-session' | 'backup' | 'auto';
+  /** `project`: the registry id of the project the command is about (absent for a ping or `new-session <dir>`). `auto`: start-ticket in auto-mode; `on`: the `auto` command's switch. */
+  args: { ticket?: string; dir?: string; unit?: string; project?: string; auto?: boolean; on?: boolean };
   note?: string | null;
   createdAt: string;
   status: 'queued' | 'running' | 'ok' | 'failed' | 'refused' | 'expired';

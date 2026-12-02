@@ -23,8 +23,10 @@
 #   keel-board device-id         this device's id on the shared board; --json
 #   keel-board devices           every device on the shared board: label, name, id, last seen, master (the daemon's cache; --live: the store); --json
 #   keel-board peers             every running Claude session on every device: ticket, title, state, address (bridge:<id>), pane; --md, --json
-#   keel-board device-run <device> <command> [<arg>] [--project <id|name>] [--from <who>] [--wait [s]]
-#                             the message board: a device's daemon runs one command (ping, start-ticket, new-session, restart-session, backup)
+#   keel-board auto on|off|status   auto-mode of the current worktree's unit (--unit <id>, --json): writes `auto` in its state.yaml and lifts / restores its git commit and push ask rules
+#   keel-board master-address    where to message a project's master (its peer name, Remote Control address, device, state); --project <id|name>, --json; exit 1 and why when it can't be reached
+#   keel-board device-run <device> <command> [<arg>] [--project <id|name>] [--from <who>] [--wait [s]] [--auto]
+#                             the message board: a device's daemon runs one command (ping, start-ticket [--auto], new-session, restart-session, backup, auto <unit> on|off)
 #   keel-board commands          the newest commands on the message board, with their outcome
 #   keel-board inbox-check       this Mac's Plannotator Inbox: running, on the tailnet, linked; fixes leftover Tailscale mappings and restarts it (--dry-run: only look)
 #   keel-board card-owner UNIT   which device a card is on; --project <id|name> (else the cwd's project), --json
@@ -309,6 +311,14 @@ case "$cmd" in
     exec node "$DAEMON_DIR/dist/session-info.js" "$@"
     ;;
 
+  auto)
+    # Auto-mode of a unit (docs/auto-mode-plan.md): on | off | status [--unit <id>] [--json].
+    # Writes `auto` into the unit's live state.yaml and, on, lifts the git commit / push
+    # ask rules of its worktree's .claude/settings.local.json (off puts them back).
+    shift
+    exec node "$DAEMON_DIR/dist/auto-cmd.js" "$@"
+    ;;
+
   device-id)
     # This device's id for the shared board (KEEL_DEVICE_ID, else the daemon's
     # device.json, else computed from the hashed hardware id). --json adds its name.
@@ -324,7 +334,7 @@ case "$cmd" in
     exec node "$DAEMON_DIR/dist/inbox-check.js" "$@"
     ;;
 
-  devices|peers|card-owner|card-move|device-run|commands|master|projects)
+  devices|peers|master-address|card-owner|card-move|device-run|commands|master|projects)
     # Every device on the board (label, name, id, last seen, master, stale;
     # from the daemon's devices.json cache, --live the store); every running
     # Claude session on every device (peers: the store, else that cache);
@@ -338,7 +348,8 @@ case "$cmd" in
     # the unit ids <PREFIX>-<n> (keel-project prefix, keel-start; exit 2 = the
     # store can't answer, 1 = refused). master stop|start: the Stop / Start
     # switch of Settings → Masters for a project's master, from a terminal or
-    # the master's own session.
+    # the master's own session. master-address: the project's master row of the
+    # peers data (where an auto session sends its questions).
     exec node "$DAEMON_DIR/dist/device-cli.js" "$@"
     ;;
 
@@ -450,7 +461,7 @@ case "$cmd" in
     ;;
 
   *)
-    echo "usage: keel-board {start|open|close|stop|restart|status|daemon|set-project <path>|archive <worktree>|backup-enabled|session [<unit>] [--json]|device-id [--json]|devices [--json] [--live]|peers [--md|--json]|device-run <device> <command> [<arg>] [--wait]|commands [--json]|master stop|start [--project <id|name>]|inbox-check [--dry-run]|card-owner <unit> [--project <id|name>] [--json]|card-move <unit> [--project <id|name>] [--json]|projects find --remote <r> [--json]|briefing <command>|backfill-archive [--dry-run] [--force]|backup [--unit <id>] [--dry-run]|restore --unit <id>|migrate-archives [--dry-run]|store-switch --go --project <id> --credentials <key.json>|update [--dry-run] [--no-fetch]}" >&2
+    echo "usage: keel-board {start|open|close|stop|restart|status|daemon|set-project <path>|archive <worktree>|backup-enabled|session [<unit>] [--json]|device-id [--json]|devices [--json] [--live]|peers [--md|--json]|master-address [--project <id|name>] [--json]|auto on|off|status [--unit <id>] [--json]|device-run <device> <command> [<arg>] [--wait] [--auto]|commands [--json]|master stop|start [--project <id|name>]|inbox-check [--dry-run]|card-owner <unit> [--project <id|name>] [--json]|card-move <unit> [--project <id|name>] [--json]|projects find --remote <r> [--json]|briefing <command>|backfill-archive [--dry-run] [--force]|backup [--unit <id>] [--dry-run]|restore --unit <id>|migrate-archives [--dry-run]|store-switch --go --project <id> --credentials <key.json>|update [--dry-run] [--no-fetch]}" >&2
     exit 1
     ;;
 esac

@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { MemoryDocDb } from './db/docdb.js';
 import { docDeviceStore } from './db/devicestore.js';
 import type { DeviceCommandDoc } from './db/types.js';
-import { DeviceCommandQueue, EXPIRE_MS, KEEP_MS, pickProject, printed, refusal, runCommand, tryCarry, type CommandContext, type Step } from './device-commands.js';
+import { askedBy, COMMANDS, DeviceCommandQueue, EXPIRE_MS, KEEP_MS, pickProject, printed, refusal, runCommand, tryCarry, type CommandContext, type Step } from './device-commands.js';
 
 // These tests choose try mode through the `env` they pass; a try session running them must not change the rest.
 delete process.env.KEEL_TRY;
@@ -288,4 +288,116 @@ test('try mode: the steps that open a session carry the try env (and the built p
   assert.equal(t.out.status, 'failed');
   assert.match(t.out.message, /lacks KEEL_BOARD_DATA/);
   assert.equal(t.steps.length, 0);
+});
+
+// ── auto-mode: start-ticket --auto and the `auto` command ──
+test('refusal: auto is a boolean on start-ticket only; unknown arguments still refused', () => {
+  assert.equal(refusal({ command: 'start-ticket', args: { ticket: 'KAR-1', auto: true } }, ctx), null);
+  assert.equal(refusal({ command: 'start-ticket', args: { ticket: 'KAR-1', auto: false } }, ctx), null);
+  assert.match(refusal({ command: 'start-ticket', args: { ticket: 'KAR-1', auto: 'true' as never } }, ctx)!, /auto must be true or false/);
+  assert.match(refusal({ command: 'start-ticket', args: { ticket: 'KAR-1', auto: 1 as never } }, ctx)!, /auto must be true or false/);
+  assert.match(refusal({ command: 'start-ticket', args: { ticket: 'KAR-1', auto: null as never } }, ctx)!, /auto must be true or false/);
+  // Refused on every other command.
+  assert.match(refusal({ command: 'ping', args: { auto: true } }, ctx)!, /ping takes no auto flag/);
+  for (const [command, args] of [
+    ['new-session', { dir: root }],
+    ['restart-session', { ticket: 'KAR-1' }],
+    ['backup', {}],
+    ['auto', { unit: 'KAR-1', on: true }],
+  ] as const) {
+    assert.match(refusal({ command, args: { ...args, auto: true } }, ctx)!, /takes no auto flag/, command);
+  }
+  // Still no free text: an unknown argument is refused, auto or not.
+  assert.match(refusal({ command: 'start-ticket', args: { ticket: 'KAR-1', auto: true, prompt: 'x' } as never }, ctx)!, /unknown argument prompt/);
+  assert.match(refusal({ command: 'start-ticket', args: { ticket: 'KAR-1', auto: true, by: 'me' } as never }, ctx)!, /unknown argument by/);
+});
+
+test('refusal: the auto command needs a unit and a boolean on', () => {
+  assert.equal(refusal({ command: 'auto', args: { unit: 'KAR-1', on: true } }, ctx), null);
+  assert.equal(refusal({ command: 'auto', args: { unit: 'my-unit.2', on: false } }, ctx), null);
+  assert.match(refusal({ command: 'auto', args: { on: true } }, ctx)!, /needs a unit/);
+  assert.match(refusal({ command: 'auto', args: { unit: 'a b', on: true } }, ctx)!, /needs a unit/);
+  assert.match(refusal({ command: 'auto', args: { unit: 'KAR-1; rm -rf ~', on: true } }, ctx)!, /needs a unit/);
+  assert.match(refusal({ command: 'auto', args: { unit: 'KAR-1' } }, ctx)!, /needs on/);
+  assert.match(refusal({ command: 'auto', args: { unit: 'KAR-1', on: 'true' as never } }, ctx)!, /needs on/);
+  assert.match(refusal({ command: 'auto', args: { unit: 'KAR-1', on: 1 as never } }, ctx)!, /needs on/);
+  // on belongs to the auto command only.
+  assert.match(refusal({ command: 'ping', args: { on: true } }, ctx)!, /ping takes no on flag/);
+  assert.match(refusal({ command: 'start-ticket', args: { ticket: 'KAR-1', on: true } }, ctx)!, /start-ticket takes no on flag/);
+  // The project rules of the other commands: several projects need one named.
+  assert.match(refusal({ command: 'auto', args: { unit: 'KAR-1', on: true } }, two)!, /several projects: name one with --project/);
+  assert.equal(refusal({ command: 'auto', args: { unit: 'KAR-1', on: true, project: 'other-a1b2c3' } }, two), null);
+  assert.ok(COMMANDS.auto);
+});
+
+test('start-ticket --auto: keel-start-ticket gets --auto and KEEL_AUTO_BY, the session opens with Remote Control and keel-browser', async () => {
+  const steps: Step[] = [];
+  const out = await runCommand(
+    { command: 'start-ticket', args: { ticket: 'KAR-9', auto: true }, from: { deviceId: 'dev-a', by: 'karmasuite-master' } },
+    ctx,
+    async (s) => {
+      steps.push(s);
+      return s.name === 'keel-start-ticket' ? { code: 0, output: 'KEEL_WORKTREE=/wt/kar-9\nKEEL_PROMPT=/keel:project-manager go\n' } : { code: 0, output: 'opened' };
+    },
+    { version: '0.16.0', device: 'B' },
+    {},
+  );
+  assert.deepEqual(steps[0], { kind: 'keel', name: 'keel-start-ticket', args: ['KAR-9', '--no-launch', '--auto'], cwd: root, env: { KEEL_AUTO_BY: 'karmasuite-master' } });
+  assert.deepEqual(steps[1], { kind: 'keel', name: 'claude-keel-start', args: ['/wt/kar-9', '--rc', '--local-plugin', 'keel-browser', '/keel:project-manager go'] });
+  assert.equal(out.status, 'ok');
+  assert.match(out.message, /auto-mode/);
+  // auto: false behaves as no flag at all.
+  const plain: Step[] = [];
+  await runCommand(
+    { command: 'start-ticket', args: { ticket: 'KAR-9', auto: false }, from: { deviceId: 'dev-a', by: 'x' } },
+    ctx,
+    async (s) => {
+      plain.push(s);
+      return s.name === 'keel-start-ticket' ? { code: 0, output: 'KEEL_WORKTREE=/wt/kar-9\nKEEL_PROMPT=go\n' } : { code: 0, output: 'opened' };
+    },
+    { version: '0.16.0', device: 'B' },
+    {},
+  );
+  assert.deepEqual(plain.map((s) => s.args), [['KAR-9', '--no-launch'], ['/wt/kar-9', 'go']]);
+  assert.equal(plain[0].env, undefined);
+});
+
+test('the auto command writes through the context: project, unit, on/off and who asked; a failure is a failed command', async () => {
+  const calls: unknown[][] = [];
+  const withAuto = (c: CommandContext, fail?: string): CommandContext => ({
+    ...c,
+    setAuto: async (...args) => {
+      calls.push(args);
+      if (fail) throw new Error(fail);
+      return `auto-mode ${args[2] ? 'on' : 'off'} for ${args[1]}`;
+    },
+  });
+  const noExec = async (): Promise<never> => {
+    throw new Error('no script runs for auto');
+  };
+  const about = { version: '0.16.0', device: 'B' };
+  const a = await runCommand({ command: 'auto', args: { unit: 'KAR-9', on: true }, from: { deviceId: 'dev-a', by: 'A:KAR-3' } }, withAuto(ctx), noExec, about, {});
+  assert.deepEqual(a, { status: 'ok', message: 'auto-mode on for KAR-9', output: '', exitCode: 0 });
+  const b = await runCommand({ command: 'auto', args: { unit: 'KAR-9', on: false, project: 'other-a1b2c3' }, from: { deviceId: 'dev-a', by: 'board' } }, withAuto(two), noExec, about, {});
+  assert.equal(b.status, 'ok');
+  assert.deepEqual(calls, [
+    ['karmasuite-k3f9x2', 'KAR-9', true, 'A:KAR-3'],
+    ['other-a1b2c3', 'KAR-9', false, 'board'],
+  ]);
+  const f = await runCommand({ command: 'auto', args: { unit: 'KAR-404', on: true }, from: { deviceId: 'dev-a', by: 'cli' } }, withAuto(ctx, 'no card KAR-404 on this device'), noExec, about, {});
+  assert.equal(f.status, 'failed');
+  assert.match(f.message, /no card KAR-404 on this device/);
+  const none = await runCommand({ command: 'auto', args: { unit: 'KAR-9', on: true } }, ctx, noExec, about, {});
+  assert.equal(none.status, 'failed');
+});
+
+test('askedBy: plain characters only, never a leading dash, a default when nothing is left', () => {
+  assert.equal(askedBy({ by: 'B:KAR-123' }), 'B:KAR-123');
+  assert.equal(askedBy({ by: 'karmasuite-master' }), 'karmasuite-master');
+  assert.equal(askedBy({ by: '--unit; rm -rf ~ $(x)' }), 'unit rm -rf  x');
+  assert.equal(askedBy({ by: '---' }), 'device-run');
+  assert.equal(askedBy({ by: '' }), 'device-run');
+  assert.equal(askedBy(undefined), 'device-run');
+  assert.equal(askedBy({ by: 42 }), 'device-run');
+  assert.equal(askedBy({ by: 'x'.repeat(200) }).length, 64);
 });

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { PeerSession } from './db/types.js';
 import type { LiveProcess } from './claude-sessions.js';
-import { formatPeers, formatPeersMarkdown, peerRows, peerSessions, peerSessionsSig, type PeerSource } from './peers.js';
+import { formatPeers, formatPeersMarkdown, masterAddress, peerRows, peerSessions, peerSessionsSig, type PeerSource } from './peers.js';
 
 const NOW = Date.parse('2026-11-17T12:00:00.000Z');
 const ago = (ms: number) => new Date(NOW - ms).toISOString();
@@ -169,4 +169,73 @@ test('peerSessions: the project from the card, else from the folder', () => {
     (cwd) => (cwd.startsWith('/o') ? 'other-a1b2c3' : null),
   );
   assert.deepEqual(out.map((s) => s.projectId), ['karmasuite-k3f9x2', 'other-a1b2c3']);
+});
+
+// ── keel-board master-address ──
+const KS = { id: 'karmasuite-k3f9x2', name: 'karmasuite' };
+const dev = (deviceId: string, label: string, seenAgoMs: number, sessions: PeerSession[]): PeerSource => ({ deviceId, label, name: `Mac ${label}`, lastSeenAt: ago(seenAgoMs), sessions });
+
+test('masterAddress: the <project name>-master row, with its address, state and freshness; self from the asking pid', () => {
+  const rows = peerRows(
+    [
+      dev('dev-a', 'A', 10_000, [sess({ sessionId: 's1', pid: 11, name: 'A:KAR-7', bridgeSessionId: 'session_me' })]),
+      dev('dev-b', 'B', 20_000, [sess({ sessionId: 's2', pid: 21, name: 'karmasuite-master', bridgeSessionId: 'session_m', status: 'idle' })]),
+    ],
+    'dev-a',
+    NOW,
+    11,
+  );
+  const r = masterAddress(rows, KS);
+  assert.deepEqual(r.master, { peer: 'karmasuite-master', device: 'B · Mac B', address: 'bridge:session_m', state: 'idle', fresh: true });
+  assert.deepEqual(r.self, { peer: 'A:KAR-7', address: 'bridge:session_me' });
+  assert.equal(r.why, null);
+});
+
+test('masterAddress: no master, no address, or a device not current: master as far as known, and one line of why', () => {
+  const none = masterAddress(peerRows([dev('dev-a', 'A', 1000, [sess({ sessionId: 's1', pid: 1, name: 'A:KAR-7' })])], 'dev-a', NOW, null), KS);
+  assert.equal(none.master, null);
+  assert.deepEqual(none.self, { peer: null, address: null }, 'no caller pid: no self');
+  assert.match(none.why!, /no master session is running for karmasuite \(looked for karmasuite-master\)/);
+
+  const noAddr = masterAddress(peerRows([dev('dev-b', 'B', 1000, [sess({ sessionId: 's2', pid: 2, name: 'karmasuite-master' })])], 'dev-a', NOW, null), KS);
+  assert.equal(noAddr.master?.address, null);
+  assert.match(noAddr.why!, /has no Remote Control address/);
+
+  const stale = masterAddress(
+    peerRows([dev('dev-b', 'B', 20 * 60_000, [sess({ sessionId: 's2', pid: 2, name: 'karmasuite-master', bridgeSessionId: 'session_m' })])], 'dev-a', NOW, null),
+    KS,
+  );
+  assert.equal(stale.master?.fresh, false);
+  assert.match(stale.master!.state, /^last seen /);
+  assert.match(stale.why!, /not current \(last seen /);
+});
+
+test('masterAddress: names match ignoring case; the legacy keel-master counts unless it belongs to another project; a reachable one wins', () => {
+  const dev2 = (sessions: PeerSession[]) => peerRows([dev('dev-b', 'B', 1000, sessions)], 'dev-a', NOW, null);
+  assert.equal(masterAddress(dev2([sess({ sessionId: 's', pid: 2, name: 'KarmaSuite-Master', bridgeSessionId: 'session_m' })]), KS).master?.peer, 'KarmaSuite-Master');
+  const legacy = dev2([sess({ sessionId: 's', pid: 2, name: 'keel-master', bridgeSessionId: 'session_l' })]);
+  assert.equal(masterAddress(legacy, KS, { followedCount: 1 }).master?.peer, 'keel-master', 'no project on the row, one project followed');
+  assert.equal(masterAddress(legacy, KS, { followedCount: 2, legacyProjectId: KS.id }).master?.peer, 'keel-master', 'the store’s legacy master project');
+  assert.equal(masterAddress(legacy, KS, { followedCount: 2 }).master, null, 'two projects followed: it may be the other one’s');
+  assert.equal(masterAddress(legacy, KS, { followedCount: 2, legacyProjectId: 'other-a1b2c3' }).master, null);
+  assert.equal(masterAddress(legacy, KS).master, null, 'nothing known: not assumed');
+  const own = dev2([sess({ sessionId: 's', pid: 2, name: 'keel-master', bridgeSessionId: 'session_l', projectId: KS.id })]);
+  assert.equal(masterAddress(own, KS, { followedCount: 3 }).master?.peer, 'keel-master', 'the row names the project');
+  assert.equal(masterAddress(dev2([sess({ sessionId: 's', pid: 2, name: 'keel-master', bridgeSessionId: 'session_l', projectId: 'other-a1b2c3' })]), KS, { followedCount: 1 }).master, null);
+  assert.equal(masterAddress(dev2([sess({ sessionId: 's', pid: 2, name: 'agent-works-master', bridgeSessionId: 'session_w' })]), KS).master, null, 'another project’s master');
+  const both = masterAddress(
+    dev2([sess({ sessionId: 's1', pid: 2, name: 'karmasuite-master' }), sess({ sessionId: 's2', pid: 3, name: 'karmasuite-master', bridgeSessionId: 'session_ok' })]),
+    KS,
+  );
+  assert.equal(both.master?.address, 'bridge:session_ok');
+  assert.equal(both.why, null);
+});
+
+test('masterAddress: self.address is the Remote Control id only, never the name', () => {
+  // The asking session is on this device with a name but no Remote Control: its name would reach it here, but it has no address.
+  const rows = peerRows([dev('dev-a', 'A', 1000, [sess({ sessionId: 's1', pid: 11, name: 'A:KAR-7' })])], 'dev-a', NOW, 11);
+  assert.equal(rows[0].address, 'A:KAR-7', 'the peers table still shows the name on this device');
+  assert.deepEqual(masterAddress(rows, KS).self, { peer: 'A:KAR-7', address: null });
+  const rc = peerRows([dev('dev-a', 'A', 1000, [sess({ sessionId: 's1', pid: 11, name: 'A:KAR-7', bridgeSessionId: 'session_me' })])], 'dev-a', NOW, 11);
+  assert.deepEqual(masterAddress(rc, KS).self, { peer: 'A:KAR-7', address: 'bridge:session_me' });
 });

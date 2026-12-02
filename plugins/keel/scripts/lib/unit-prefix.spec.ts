@@ -10,7 +10,7 @@ import { PassThrough } from 'node:stream'
 import { test } from 'node:test'
 
 import { findStoreProject, listStoreProjects, nextStoreUnit, setStorePrefix, storeCardUnits, type Runner } from './flow-projects.js'
-import { ticketPrefixesOf } from './profile.js'
+import { reviewLoopOf, ticketPrefixesOf } from './profile.js'
 import type { ProjectEntry, Registry } from './project.js'
 import { askPrefix, clashFor, decidePrefix, pickUnitNumber, remoteBranchNames, saveToStore, storePrefixWins, storeRowsOf } from './unit-prefix-io.js'
 import {
@@ -288,4 +288,12 @@ test('storeCardUnits: the units of the project\'s cards; a bad answer or a failu
   assert.equal(storeCardUnits('a', flow({ units: { status: 0, stdout: '{}' } }).run, '/s/keel-root').kind, 'unavailable')
   assert.equal(storeCardUnits('a', flow({ units: { status: 2, stderr: 'keel-board: offline' } }).run, '/s/keel-root').kind, 'unavailable')
   assert.equal(storeCardUnits('a', flow({}, null).run, '/s/keel-root').kind, 'no-flow')
+})
+
+test('reviewLoopOf: the profile\'s review.loop; null when absent, empty or malformed', () => {
+  assert.equal(reviewLoopOf({ review: { loop: ' greploop ' } }), 'greploop')
+  assert.equal(reviewLoopOf({}), null)
+  assert.equal(reviewLoopOf(undefined), null)
+  assert.equal(reviewLoopOf({ review: { loop: '' } }), null)
+  assert.equal(reviewLoopOf({ review: { loop: 3 as unknown as string } }), null)
 })

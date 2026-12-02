@@ -1,17 +1,29 @@
 ---
 description: Create detailed implementation plans from PRDs for KarmaSuite features through interactive research
 argument-hint: [project-directory-path]
-allowed-tools: Read, Write, Edit, Glob, Grep, Task, AskUserQuestion, ExitPlanMode, Bash(linear:*)
+allowed-tools: Read, Write, Edit, Glob, Grep, Task, AskUserQuestion, ExitPlanMode, SendMessage, Bash(linear:*), Bash(keel-board:*)
 plan-mode: true
 ---
 
 # Implementation Plan Creator
 
-**This command runs in PLAN MODE.** You MUST call `EnterPlanMode` immediately before doing anything else. Do not read files, do not research — enter plan mode first. Focus on research, analysis, and planning. When the plan is finalized and the user is satisfied, use `ExitPlanMode` to formally approve the plan.
+**Before anything else, two checks:**
+1. **Session:** this session must not be the one that ran Phase 1 or Phase 2. Compare `echo $CLAUDE_CODE_SESSION_ID` (its own Bash command) with Phase 1's and Phase 2's `session` in `state.yaml`; if one equals it, you may not plan here. A missing `session` never refuses. (The keel mod refuses this command in that session; this is the same rule for a session without it.) When refused: stop, and tell the user Phase 9 needs a fresh session (`/keel:project-manager`, "The plan and the implementation each get their own session"); in auto-mode, restart per keel-rules.md instead.
+2. **Auto-mode:** `auto.on` in `state.yaml`. `on` means the [Auto-mode](#auto-mode) branch below; otherwise the rest of this command is as written.
+
+**Outside auto-mode this command runs in PLAN MODE.** You MUST call `EnterPlanMode` right after those checks, before reading files or researching. Focus on research, analysis, and planning. When the plan is finalized and the user is satisfied, use `ExitPlanMode` to formally approve the plan.
 
 > **Unit workflow:** when `state.yaml` has a top-level `unit:` block (work started with `keel-start`, not from a Linear ticket), read "Unit Workflow" in `/keel:project-manager` first. Its rules replace this command's Linear, Slack and `~/git/ks-docs` steps.
 
 You are tasked with creating detailed implementation plans for KarmaSuite features through an interactive, iterative process. You should be skeptical, thorough, and work collaboratively with the user to produce high-quality technical specifications.
+
+## Auto-mode
+
+While `auto.on` is set in `state.yaml`, nobody waits on the user, and the plan is approved by the project's master (keel-rules.md, "Auto-mode: asking the master" defines the channel; it is not repeated here). The differences:
+- **No `EnterPlanMode`, no `ExitPlanMode`.** The Phase 9 boundary in "Plan Mode Rules" below still holds: research and write the plan, change no source.
+- **No `AskUserQuestion`, no "Does this phasing make sense?" rounds.** Decide Steps 2 and 3 yourself from the research. A question research cannot answer goes to the master as `question`.
+- **Write the plan straight to `{project-directory-path}/resources/implementation-plan-{NN}.md`** (Step 4), not to Claude Code's plan file.
+- **Send it to the master** as `[auto <unit id>] plan` (Step 5), end the turn, and revise on `changes` until the reply is `approve`.
 
 ## Input & Output
 
@@ -141,7 +153,7 @@ When this command is invoked:
    - Note assumptions that need verification
    - Determine true scope based on codebase reality
 
-5. **Present informed understanding and focused questions**:
+5. **Present informed understanding and focused questions** (auto-mode: send each question you cannot answer from the code to the master as `question`; skip the presentation and go to Step 2):
    ```
    Based on the [PRD, TAD / Linear ticket details] and my research of the codebase, I understand we need to [accurate summary].
 
@@ -230,7 +242,7 @@ Once aligned on approach:
 
 After structure approval:
 
-1. **Write the plan** to Claude Code's plan file (plan mode writes to its own location by default)
+1. **Write the plan** to Claude Code's plan file (plan mode writes to its own location by default). In auto-mode, write it to `{project-directory-path}/resources/implementation-plan-{NN}.md` instead.
 
 2. **Use this template structure**:
 
@@ -278,6 +290,18 @@ The prototype from Phase 5 is committed in the working tree. For each area the p
 ## Desired End State
 
 [A specification of the desired end state after this plan is complete, and how to verify it]
+
+## P0 requirements
+
+[The requirements this change must meet, each with the test that shows it. This list replaces the manual-verification steps for these cases: a case listed here is not repeated under Manual Verification or Manual Testing Steps. Outside auto-mode it is the checklist the user verifies by hand; in auto-mode each test is run in a browser at the end and recorded on video. So write every test as steps someone can follow with nothing else: where to start (URL, who is signed in, which data), what to do, what they should see.]
+
+### P0-1: [The requirement, one sentence]
+- [ ] **Test:**
+  1. [Step]
+  2. [Step]
+- **Expected:** [What is on screen or in the data when it works]
+
+### P0-2: [...]
 
 ## What We're NOT Doing
 
@@ -340,12 +364,11 @@ cd packages/prisma && pnpm migrate:dev
 - [ ] Build succeeds
 
 #### Manual Verification:
-- [ ] Feature works as expected in UI at http://localhost:3000
+[Only what the P0 requirements do not cover. Reference a P0 by number instead of repeating its steps.]
 - [ ] No console errors in browser
-- [ ] Edge cases handled properly
 - [ ] No regressions in related features
 
-**Implementation Note**: After completing this phase and all automated verification passes, pause here for manual confirmation from the human that the manual testing was successful before proceeding to the next phase.
+**Implementation Note**: After completing this phase and all automated verification passes, pause here for manual confirmation from the human that the manual testing was successful before proceeding to the next phase. (In auto-mode `/keel:implement-plan` does not pause: the P0 tests run at the end.)
 
 ---
 
@@ -370,9 +393,9 @@ cd packages/prisma && pnpm migrate:dev
 - [End-to-end scenarios]
 
 ### Manual Testing Steps:
+[Cases beyond the P0 requirements only; the P0 list above is the one list for the rest.]
 1. [Specific step to verify feature]
-2. [Another verification step]
-3. [Edge case to test manually]
+2. [Edge case to test manually]
 
 ## KarmaSuite-Specific Considerations
 
@@ -419,7 +442,9 @@ refactor(prisma): (KAR-1236) alphabetize Organization model attributes
 
 ### Step 5: Finalize the Plan
 
-When the plan is complete:
+**Auto-mode:** the plan file is already in `{project-directory-path}/resources/`. Send it to the master as `[auto <unit id>] plan` (path and full content), end the turn, and wait. On `changes`, revise the file for each reason and send it again; on `approve`, the plan is final and ready for Phase 10. No `ExitPlanMode`, no copy step.
+
+**Otherwise,** when the plan is complete:
 1. Use `ExitPlanMode` to formally finalize the plan
 2. Include any `allowedPrompts` for actions needed during implementation
 3. **IMPORTANT**: After ExitPlanMode is approved, copy the plan from Claude Code's plan file to the project directory:
@@ -431,8 +456,8 @@ When the plan is complete:
 ## Important Guidelines
 
 1. **Plan Mode Rules — ABSOLUTE BOUNDARY, NO EXCEPTIONS**:
-   - This command runs in plan mode — research and planning ONLY
-   - Use `ExitPlanMode` when the plan is complete
+   - This command runs in plan mode (not in auto-mode) — research and planning ONLY
+   - Use `ExitPlanMode` when the plan is complete (not in auto-mode)
    - **YOU MUST NOT EDIT, CREATE, OR MODIFY ANY SOURCE CODE FILES.** Not even "small" changes, not "preparatory" work, not "just this one file." ZERO implementation happens in this phase.
    - **FORBIDDEN**: Editing source code, config files, schema files, test files, or any file that is not the implementation plan itself
    - **FORBIDDEN**: Running database migrations, installing dependencies, or making any changes to the codebase
@@ -447,7 +472,7 @@ When the plan is complete:
    - Ask "why" and "what about"
    - Don't assume - verify with code
 
-3. **Be Interactive**:
+3. **Be Interactive** (outside auto-mode; in auto-mode the master takes the user's place, and questions go to it):
    - Don't write the full plan in one shot
    - Get buy-in at each major step
    - Allow course corrections
@@ -489,7 +514,7 @@ When the plan is complete:
    - Migrations: `cd packages/prisma && pnpm migrate:dev`
    - Type checking, compilation
 
-2. **Manual Verification** (requires human testing):
+2. **Manual Verification** (requires human testing; the plan's **P0 requirements** section is where the cases that matter most go, each with its test):
    - UI/UX functionality
    - Performance under real conditions
    - Edge cases hard to automate

@@ -191,10 +191,10 @@ test('keel-board:device: Firestore not set up for devices → the backfill comma
   assert.match(device?.fix ?? '', /--dry-run/)
 })
 
-test('keel-board:device: set up → ok, names the master device', () => {
-  const { device } = deviceDoctor('firestore', { ok: true, devicesSetUp: true, masterDeviceId: '0123456789abcdef' })
+test('keel-board:device: set up → ok, points to each project\'s master device', () => {
+  const { device } = deviceDoctor('firestore', { ok: true, devicesSetUp: true })
   assert.equal(device?.ok, true)
-  assert.match(device?.message ?? '', /master device 0123456789abcdef \(this one\)/)
+  assert.match(device?.message ?? '', /each project's master device: keel-board Settings → Masters/)
 })
 
 test('keel-board:device: the store does not answer → unknown, not the backfill', () => {

@@ -40,6 +40,11 @@ own Bash call: no `cd`, `-C`, `env`, pipes, loops or `&&`.
   ```
   keel-board device-run <device> start-ticket KAR-123 --from $KEEL_MASTER_NAME --wait
   ```
+- **Auto-mode:** when the user asks for the ticket to run on its own (auto, no
+  questions to them), add `--auto` to either form: `keel-start-ticket ABC-123
+  --auto`, `keel-board device-run <device> start-ticket ABC-123 --auto …`. Never
+  add it unasked. That session sends you its questions, phase-skip proposals and
+  plan; answer them as the instructions say.
 
 **Other work (words)**
 
@@ -72,7 +77,9 @@ fix the argument once, and report it if it still fails.
   progress (phase, PR, Linear status). Check on the sessions when the user asks
   and whenever a message arrives; don't poll in a loop.
 - Answer a session's question yourself only when the user's request already
-  settles it; otherwise it is a decision for the user (next section).
+  settles it; otherwise it is a decision for the user (next section). Sessions on
+  auto-mode are the exception: they ask you, and you answer (instructions, "Auto-mode
+  sessions' messages").
 - Never ask a session to start, restart or end sessions or itself, and never use
   an interactive session for errands.
 

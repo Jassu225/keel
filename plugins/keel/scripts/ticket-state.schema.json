@@ -11,6 +11,22 @@
       "type": "string",
       "description": "Absolute path to the git worktree directory, with ~ for home (e.g., '~/karmasuite/karmasuite-worktree/my-feature')"
     },
+    "auto": {
+      "type": "object",
+      "description": "Auto-mode: the agent runs the phases after Phase 1 without waiting on the user (questions and the plan go to the project's master). Written by the agent (`/keel:auto`), `keel-start-ticket --auto` and keel-board's switch; absent = off",
+      "required": ["on", "since", "by"],
+      "additionalProperties": false,
+      "properties": {
+        "on": { "type": "boolean", "description": "Whether auto-mode is on" },
+        "since": { "type": "string", "format": "date-time", "description": "When it was last turned on or off (ISO 8601)" },
+        "by": { "type": "string", "description": "Who turned it on or off: you (/keel:auto), keel-start-ticket, board, or a peer name (device-run)" },
+        "lifted_ask": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "The exact `permissions.ask` rules (`Bash(git commit:*)`, `Bash(git push *)`, …) that turning auto on took out of the worktree's .claude/settings.local.json so the agent can commit and push without a prompt; turning auto off puts them back. Written by `keel-start-ticket --auto` and keel-board"
+        }
+      }
+    },
     "ticket": {
       "type": "object",
       "description": "Linear ticket/issue information",
@@ -290,6 +306,14 @@
           "minimum": 0,
           "description": "Engaged minutes spent in this phase, all iterations together, from the keel time log: Claude working plus your gaps between turns under the idle cut-off. Written by `keel-time --write` (the time-log.sh hook runs it on Stop and SessionEnd); absent until the phase has logged time"
         },
+        "session": {
+          "type": "string",
+          "description": "The Claude session id ($CLAUDE_CODE_SESSION_ID) that started this phase. Written by the agent when it starts or resumes the phase (on a resume, the latest session overwrites it); absent = unknown, and an unknown session never refuses anything. /keel:create_plan refuses in the session that ran Phase 1 or 2, /keel:implement-plan in the one that ran Phase 9"
+        },
+        "skipped_by": {
+          "type": "string",
+          "description": "Who skipped this phase (status SKIPPED): the project's master, or you. Written by the agent when the master (or the user) skips it"
+        },
         "iterations": {
           "type": "array",
           "description": "Iteration history for phases that can cycle (phases 9 and 10). Used instead of top-level started_at/ended_at; the current iteration number is the array length",
@@ -298,6 +322,10 @@
             "required": ["started_at", "ended_at"],
             "additionalProperties": false,
             "properties": {
+              "session": {
+                "type": "string",
+                "description": "The Claude session id that started this iteration; absent = unknown"
+              },
               "started_at": {
                 "type": ["string", "null"],
                 "format": "date-time",

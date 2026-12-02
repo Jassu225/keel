@@ -3,8 +3,14 @@
 # carries on from the latest handoff. Remote Control as for any claude-keel
 # session (keel.KEEL_REMOTE_CONTROL); --rc turns it on for the new one regardless.
 #
-#   claude-keel-restart [<ticket>] [--rc] [--dry-run]
+#   claude-keel-restart [<ticket>] [--rc] [--local-plugin <name>]… [--dry-run]
 #   claude-keel-restart --master [--project <id>] [--handoff <file>] [--force] [--stop] [--dry-run]
+#
+# --local-plugin <name> (repeatable) loads an on-demand plugin (keel-browser) in the
+# new session, as for claude-keel. When the ticket's live state.yaml has
+# `auto.on: true` (auto-mode, `/keel:auto`), the restart adds --rc and
+# --local-plugin keel-browser by itself (no duplicates): an auto session needs Remote
+# Control (the master answers over it) and keel-browser (the P0 tests run in it).
 #
 # <ticket> defaults to this checkout's workflow unit. keel-board (`keel-board session`)
 # says which Claude process works the ticket's worktree and in which tmux pane;
@@ -88,6 +94,9 @@ age_of() {
 # ── stage 2, inside the tmux server: claude-keel-restart --apply … ──────────
 if [ "${1-}" = "--apply" ]; then
   PID="$2" DIR="$3" PROMPT="$4" PANE="$5" RC="${6-}"
+  # The rest are on-demand plugins for the new session (--local-plugin each).
+  LP=()
+  if [ $# -ge 7 ]; then for p in "${@:7}"; do LP+=(--local-plugin "$p"); done; fi
   echo "$(date '+%F %T') restart: pid $PID → $DIR (pane ${PANE:--})"
   sleep 2
   kill -TERM "$PID" 2>/dev/null || true
@@ -100,7 +109,7 @@ if [ "${1-}" = "--apply" ]; then
     kill -KILL "$PID" 2>/dev/null || true
     sleep 0.5
   fi
-  exec "$SCRIPT_DIR/claude-keel" --dir "$DIR" ${PANE:+--pane "$PANE"} ${RC:+--rc} "$PROMPT"
+  exec "$SCRIPT_DIR/claude-keel" --dir "$DIR" ${PANE:+--pane "$PANE"} ${RC:+--rc} ${LP[@]+"${LP[@]}"} "$PROMPT"
 fi
 
 # ── stage 2 for the master: claude-keel-restart --apply-master <pid|-> <pane|-> <session id|-> <project id> <restart|stop> <tmux session> ──
@@ -143,12 +152,13 @@ if [ "${1-}" = "--apply-master" ]; then
 fi
 
 # ── stage 1: work out what to replace ───────────────────────────────────────
-TICKET="" DRY="" MASTER="" FORCE="" HANDOFF="" RC="" PROJECT_ARG="" STOP=""
-RC_USAGE="usage: claude-keel-restart [<ticket>] [--rc] [--dry-run] | --master [--project <id>] [--handoff <file>] [--force] [--stop] [--dry-run]"
+TICKET="" DRY="" MASTER="" FORCE="" HANDOFF="" RC="" PROJECT_ARG="" STOP="" LOCAL_PLUGINS=()
+RC_USAGE="usage: claude-keel-restart [<ticket>] [--rc] [--local-plugin <name>]… [--dry-run] | --master [--project <id>] [--handoff <file>] [--force] [--stop] [--dry-run]"
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY=1 ;;
     --rc) RC=1 ;;
+    --local-plugin) [ -n "${2-}" ] || { echo "$RC_USAGE" >&2; exit 2; }; LOCAL_PLUGINS+=("$2"); shift ;;
     --master) MASTER=1 ;;
     --force) FORCE=1 ;;
     --stop) STOP=1 ;;
@@ -165,6 +175,10 @@ if [ -z "$MASTER" ] && { [ -n "$FORCE" ] || [ -n "$HANDOFF" ] || [ -n "$STOP" ] 
 fi
 if [ -n "$MASTER" ] && [ -n "$RC" ]; then
   echo "claude-keel-restart: the master always has Remote Control; --rc goes with a ticket" >&2
+  exit 2
+fi
+if [ -n "$MASTER" ] && [ ${#LOCAL_PLUGINS[@]} -gt 0 ]; then
+  echo "claude-keel-restart: --local-plugin goes with a ticket" >&2
   exit 2
 fi
 
@@ -322,7 +336,25 @@ REL="${WF#"$DIR"/}"
 [ "$REL" = "$WF" ] || REL="./$REL"
 PROMPT="/keel:project-manager Let's work on $REL/ project"
 
+# Auto-mode on in the ticket's live state.yaml (the worktree's copy): the new session
+# gets Remote Control and keel-browser too, whatever the caller passed.
+AUTO=""
+if [ -f "$WF/state.yaml" ] && awk '
+    /^auto:[ ]*\{.*on:[ ]*true/ { found = 1 }
+    /^auto:[ ]*$/ { inauto = 1; next }
+    /^[^ #]/ { inauto = 0 }
+    inauto && /^[ ]+on:[ ]*true/ { found = 1 }
+    END { exit !found }' "$WF/state.yaml"; then
+  AUTO=1
+  RC=1
+  has_plugin=""
+  for p in ${LOCAL_PLUGINS[@]+"${LOCAL_PLUGINS[@]}"}; do [ "$p" != keel-browser ] || has_plugin=1; done
+  [ -n "$has_plugin" ] || LOCAL_PLUGINS+=(keel-browser)
+fi
+
 echo "$TICKET: replacing session pid $PID (tmux ${PANE:-new window}) with a fresh session in $DIR${RC:+ (Remote Control on)}"
+[ -z "$AUTO" ] || echo "Auto-mode is on for $TICKET: Remote Control and keel-browser are added."
+[ ${#LOCAL_PLUGINS[@]} -eq 0 ] || echo "Plugins loaded for it: ${LOCAL_PLUGINS[*]}"
 echo "First message: $PROMPT"
 [ "$LIVE_COUNT" -le 1 ] || echo "Note: $LIVE_COUNT sessions are live in this worktree; only pid $PID is replaced."
 [ -z "$DRY" ] || { echo "(dry run: nothing killed)"; exit 0; }
@@ -333,5 +365,5 @@ mkdir -p "$(dirname "$LOG")"
 # of this environment reaches stage 2, and claude-keel --dir hands them on to the
 # new session's window or pane).
 ktg_try_env_args || exit 1
-tmux run-shell -b "PATH=$(printf '%q' "$PATH") $(ktg_try_env_quoted)$(printf '%q ' "$SELF" --apply "$PID" "$DIR" "$PROMPT" "$PANE" "$RC") >>$(printf '%q' "$LOG") 2>&1"
+tmux run-shell -b "PATH=$(printf '%q' "$PATH") $(ktg_try_env_quoted)$(printf '%q ' "$SELF" --apply "$PID" "$DIR" "$PROMPT" "$PANE" "$RC" ${LOCAL_PLUGINS[@]+"${LOCAL_PLUGINS[@]}"}) >>$(printf '%q' "$LOG") 2>&1"
 echo "Restart scheduled: this session ends in ~2 s."

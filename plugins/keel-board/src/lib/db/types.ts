@@ -234,8 +234,28 @@ export interface MasterRequestDoc {
   projectId?: string | null;
 }
 
+/**
+ * `masterHandoffs/{<projectId>__<file name>}`: a master handoff file, kept so a master moved to
+ * another device starts with them (lib/master-handoffs.ts). The newest ten per project;
+ * Firestore only (PocketBase is one Mac).
+ */
+export interface MasterHandoffDoc {
+  /** = doc id (lib/master-handoffs.ts handoffDocId). */
+  uid: string;
+  projectId: string;
+  /** The file name, `*.md`. */
+  name: string;
+  content: string;
+  /** The device whose folder it came from. */
+  deviceId: string;
+  /** The file's modified time (ISO). */
+  createdAt: string;
+  /** Bytes of `content`. */
+  size: number;
+}
+
 /** What a device's daemon can be asked to run (lib/device-commands.ts). A fixed list: never a shell command. */
-export type DeviceCommandName = 'ping' | 'start-ticket' | 'new-session' | 'restart-session' | 'backup';
+export type DeviceCommandName = 'ping' | 'start-ticket' | 'new-session' | 'restart-session' | 'backup' | 'auto';
 
 /** queued → running → ok | failed; refused (bad arguments, unknown command); expired (queued over 15 min). */
 export type DeviceCommandStatus = 'queued' | 'running' | 'ok' | 'failed' | 'refused' | 'expired';
@@ -257,9 +277,11 @@ export interface DeviceCommandDoc {
    * The command's arguments (lib/device-commands.ts checks them before running).
    * No free text on purpose: whoever can write the store must not be able to
    * hand a Claude session its first message. A session starts with the fixed
-   * project-manager prompt keel-start-ticket prints, or none.
+   * project-manager prompt keel-start-ticket prints, or none. The two booleans
+   * are checked flags, not text: `auto` (start-ticket: start in auto-mode) and
+   * `on` (the `auto` command: turn auto-mode on or off for `unit`).
    */
-  args: { ticket?: string; dir?: string; unit?: string; project?: string };
+  args: { ticket?: string; dir?: string; unit?: string; project?: string; auto?: boolean; on?: boolean };
   /** Why, in a few words (shown on the Commands page). */
   note?: string | null;
   createdAt: string;
@@ -364,6 +386,9 @@ export interface DeviceStore {
   raiseVersion?(patch: (current: SettingsDoc | null) => Partial<SettingsDoc> | null): Promise<SettingsDoc | null>;
   /** meta/settings, live (null while it does not exist). Absent where the store can't listen. */
   watchSettings?(onChange: (settings: SettingsDoc | null) => void, onError?: (e: Error) => void): Unsubscribe;
+  /** Put a master handoff in the store (a whole doc, through the outbox). Absent where the store has no handoffs (PocketBase). */
+  putMasterHandoff?(doc: MasterHandoffDoc): Promise<void>;
+  deleteMasterHandoff?(uid: string): Promise<void>;
   /** The waiting masterRequests, live, oldest first. Absent where the store can't listen. */
   watchMasterRequests?(onChange: (requests: MasterRequestDoc[]) => void, onError?: (e: Error) => void): Unsubscribe;
 }

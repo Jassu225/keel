@@ -50,6 +50,7 @@
         }
       }
     },
+    "auto": { "$ref": "ticket-state.schema.json#/properties/auto" },
     "slack": { "$ref": "ticket-state.schema.json#/properties/slack" },
     "prs": { "$ref": "ticket-state.schema.json#/properties/prs" },
     "phases": { "$ref": "ticket-state.schema.json#/properties/phases" },

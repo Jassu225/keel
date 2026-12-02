@@ -102,3 +102,12 @@ test('parseStateYaml: ticket and project files are read as before (no source, ne
   assert.equal(parseStateYaml(writeState('workflow/x/tickets/KAR-2/state.yaml', PHASES))!.doc.type, 'ticket');
   assert.equal(parseStateYaml(writeState('workflow/x/other/state.yaml', PHASES))!.doc.type, 'project');
 });
+
+test('state.yaml: the top-level auto block reaches the card as state.auto (the board reads it there)', () => {
+  const path = writeState(
+    'workflow/x/tickets/kar-9/state.yaml',
+    ['ticket:', '  identifier: KAR-9', '  title: T', 'auto:', '  on: true', '  since: "2026-12-02T10:00:00.000Z"', '  by: keel-start-ticket', 'phases: []', ''].join('\n'),
+  );
+  const parsed = parseStateYaml(path);
+  assert.deepEqual(parsed?.doc.state?.auto, { on: true, since: '2026-12-02T10:00:00.000Z', by: 'keel-start-ticket' });
+});

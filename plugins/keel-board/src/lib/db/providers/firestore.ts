@@ -10,6 +10,7 @@
 //   meta/settings           ← shared settings + masterDeviceId (lib/db/devicestore.ts)
 //   devices/{deviceId}      ← one per device (merge writes only)
 //   masterRequests/{uid}    ← asks for the master device's daemon
+//   masterHandoffs/{id}     ← the newest ten master handoff files per project (id = <projectId>__<file>; lib/master-handoffs.ts)
 //   workUnits/{uid}         ← the cards (uid = <projectId>~<unit>; carries projectId)
 //   sessions/{sessionId}    ← JSONL-derived activity
 //   reminders/{uid}

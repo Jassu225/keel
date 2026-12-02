@@ -6,7 +6,24 @@ export type PhaseStatus =
   | 'SKIPPED'
   | 'INVALIDATED'
 
-export type WorkflowPhase = { number: number; name: string; status: PhaseStatus }
+export type WorkflowPhase = {
+  number: number
+  name: string
+  status: PhaseStatus
+  /** The Claude session id that started the phase; null when state.yaml has none (older phases). */
+  session: string | null
+  /** The iterating phases' (9, 10) iterations, each with the session that started it; empty for the rest. */
+  iterations: { session: string | null }[]
+}
+
+/** state.yaml's top-level `auto:` block; absent there reads as off. */
+export type AutoMode = {
+  on: boolean
+  /** ISO 8601, when it was last turned on or off; '' when absent. */
+  since: string
+  /** Who turned it: `you`, `keel-start-ticket`, `board` or a peer name; '' when absent. */
+  by: string
+}
 
 /** The keel workflow unit (ticket or project) that owns this checkout. */
 export type WorkflowUnit = {
@@ -16,6 +33,8 @@ export type WorkflowUnit = {
   name: string
   url: string
   phases: WorkflowPhase[]
+  /** Auto-mode for the unit (state.yaml `auto:`); `on: false` when the file has none. */
+  auto: AutoMode
 }
 
 /** The figures the statusline row shows besides the workflow, refreshed on a timer. */
@@ -125,6 +144,18 @@ declare module 'claude-code' {
       phaseTime: { byPhase: Record<string, number>; engaged: number; agent: number } | null
       /** Set when the Keel plugins should be reloaded by hand: a pill in the prompt hint row. */
       reloadNotice: ReloadNotice | null
+      /**
+       * The session the auto-mode context nudge (hooks/auto) already gave its note to, by
+       * session id: the note goes once per session, and this outlives /reload-plugins.
+       */
+      autoNudge: { sessionId: string } | null
+      /**
+       * What the mod saw of each session (by session id) in state.yaml, for the plan-session rule
+       * (hooks/auto/session-rule.ts): every phase's status and iteration count at the last read, and
+       * `ran`, the phases that moved while that session ran. Outlives /reload-plugins. Only the
+       * newest few sessions (by `seen`, when the entry was last written) are kept.
+       */
+      sessionPhases: Record<string, { unit: string; seen: number; last: Record<string, { status: string; iterations: number }>; ran: number[] }> | null
     }
   }
 }

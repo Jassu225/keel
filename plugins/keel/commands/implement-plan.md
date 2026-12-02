@@ -1,7 +1,7 @@
 ---
 description: Implement approved implementation plans phase by phase with verification
 argument-hint: [project-directory-path]
-allowed-tools: Read, Write, Edit, Glob, Grep, Bash, Agent, Task, TaskCreate, TaskList, TaskGet, TaskUpdate, TeamCreate, TeamDelete, SendMessage, AskUserQuestion
+allowed-tools: Read, Write, Edit, Glob, Grep, Bash, Agent, Task, TaskCreate, TaskList, TaskGet, TaskUpdate, TeamCreate, TeamDelete, SendMessage, AskUserQuestion, Skill
 ---
 
 # Implement Plan
@@ -9,6 +9,19 @@ allowed-tools: Read, Write, Edit, Glob, Grep, Bash, Agent, Task, TaskCreate, Tas
 You are the **orchestrator**. You delegate deep analysis and heavy reading to subagents, then coordinate execution using implementation subagents. You MUST verify files touched by multiple subagents or cross-cutting concerns (shared interfaces, type changes that ripple across modules) after subagents report completion. You MAY spot-check individual task outputs that don't overlap with other tasks.
 
 > **Unit workflow:** when `state.yaml` has a top-level `unit:` block (work started with `keel-start`, not from a Linear ticket), read "Unit Workflow" in `/keel:project-manager` first. Its rules replace this command's Linear, Slack and `~/git/ks-docs` steps.
+
+**Before anything else, two checks:**
+1. **Session:** this session must not be the one that ran Phase 9. Compare `echo $CLAUDE_CODE_SESSION_ID` (its own Bash command) with Phase 9's `session` and with each of its iterations' `session` in `state.yaml`; if one equals it, Phase 10 may not start here, unless Phase 9 is `SKIPPED`. A missing `session` never refuses. (The keel mod refuses this command in that session; this is the same rule for a session without it.) When refused: stop, and tell the user Phase 10 needs a fresh session (`/keel:project-manager`, "The plan and the implementation each get their own session"); in auto-mode, restart per keel-rules.md instead.
+2. **Auto-mode:** `auto.on` in `state.yaml`. `on` means the [Auto-mode](#auto-mode) branch below applies (ticket and unit workflows; on a project workflow treat it as off).
+
+## Auto-mode
+
+While auto-mode is on, nobody waits on the user. Questions go to the project's master (keel-rules.md, "Auto-mode: asking the master" defines the channel; it is not repeated here). The differences from the rest of this command:
+- **No `AskUserQuestion`.** The analysis subagent's clarifying questions and anything a subagent cannot settle go to the master as `question`; do not stop at a mismatch to ask the user.
+- **No pauses.** The per-phase summary is a progress note, not a question: when automated verification passes, commit, tick the checkboxes and go on to the next phase.
+- **Browser and Remote Control first.** Phase 10 needs keel-browser loaded (the agent-browser MCP tools are among your tools) and Remote Control (your own `self.address` in `keel-board master-address --json` is not null). If either is missing, write the handoff and restart first: `claude-keel-restart --dry-run`, then `claude-keel-restart` (auto permits it; it adds both by itself). Do this before Phase 10 is recorded as started.
+- **Phase 9 skipped:** there is no plan file. Before the analysis, write a short `{project-directory-path}/resources/implementation-plan-{NN}.md` with an Overview and the **P0 requirements** (each with its test, as `/keel:create_plan` describes) taken from the ticket brief, the user context and the research. The master already accepted the skip, so it is not sent for approval.
+- **The finish** replaces Post-Implementation, below.
 
 ## Input & Output
 
@@ -120,7 +133,7 @@ IMPORTANT: Be thorough. Every checkbox item in the plan must become a task. Grou
 ```
 
 3. **Review the analysis results:**
-   - If the subagent returned clarifying questions, present them to the user using `AskUserQuestion` and wait for answers
+   - If the subagent returned clarifying questions, present them to the user using `AskUserQuestion` and wait for answers (auto-mode: send them to the master as `question`)
    - Once all questions are resolved, proceed to task creation
 4. **Create the FULL task list BEFORE any implementation** (see Task List & Subagent Workflow below). **MANDATORY**: Every task from the analysis must be created via `TaskCreate` before spawning a single implementation subagent. Do NOT start implementing while still creating tasks. The complete task list is the contract — implementation begins only after it exists in full.
 
@@ -132,7 +145,7 @@ Plans are carefully designed through the `/keel:create_plan` command, but realit
 - **Update checkboxes** in the plan as you complete sections using the Edit tool
 - **Handle verification and commits** — only you commit, only after user approval
 
-When a subagent reports a mismatch with the plan, present it clearly to the user:
+When a subagent reports a mismatch with the plan, present it clearly to the user (auto-mode: to the master as `question`, in the same form):
 ```
 Issue in Phase [N] (reported by subagent):
 Expected: [what the plan says]
@@ -239,7 +252,7 @@ Automated verification:
 Please verify the implementation. Once verified, I'll commit, create a PR (project workflows), and proceed to Phase [N+1].
 ```
 
-3. **Wait for user confirmation** — do NOT proceed until the user approves
+3. **Wait for user confirmation** — do NOT proceed until the user approves (auto-mode: do not wait)
 4. **Commit** all changes for this phase with the appropriate message format
 5. **Update plan checkboxes** for the completed phase using the Edit tool
 6. **Create a PR for this phase (project workflows only)**:
@@ -265,7 +278,7 @@ If the implementation plan has existing checkmarks (- [x]):
 When a subagent reports an issue or something isn't working:
 1. **Spawn a research subagent** for deep investigation, or read specific files directly for quick verification
 2. **Consider** if the codebase has evolved since the plan was written
-3. **Present the issue clearly** to the user and ask for guidance
+3. **Present the issue clearly** to the user and ask for guidance (auto-mode: ask the master)
 
 Use research subagents for:
 - Targeted debugging when an implementation subagent reports an issue
@@ -347,6 +360,8 @@ Each phase already has its own PR against the project branch. After the final ph
 
 ### Ticket Workflows
 
+**Auto-mode:** follow [The finish (auto-mode)](#the-finish-auto-mode) below instead of these steps.
+
 1. **Create a PR** using `/keel:create_pr`
    - `/keel:create_pr` records the PR in the workflow's `state.yaml` under `prs[]` — verify the entry was added
 2. **Run automated code review** by spawning a sub-agent:
@@ -357,6 +372,17 @@ Each phase already has its own PR against the project branch. After the final ph
 3. **Wait for the release**: see [Wait for the release](#wait-for-the-release) below.
 4. **Update ks-docs** once the user says it's released: see [Update ks-docs](#update-ks-docs) below.
 5. **Congratulate the user**: "Ticket implementation complete! All phases have been successfully executed."
+
+### The finish (auto-mode)
+
+In this order, with no pause between the steps:
+
+1. **The PR:** `/keel:create_pr`. Under auto it records the PR and sends no Slack review request.
+2. **The review loop,** if the project names one: `keel-project profile --json` has `.profile.review.loop` (a skill name). Run that skill by name through the Skill tool on this PR and let it finish. With no `review.loop`, run `/code-review` once on the PR as in the steps above and address its high-confidence issues.
+3. **The P0 tests:** run each P0 requirement of the plan with keel-browser's `test-video` skill (`keel-browser:test-video`), one video per P0, following its steps and checking its expected result. Output goes where that skill puts it (`.keel-test-runs/<ticket number>/`). A P0 that fails is a finding: when the cause is in this change, fix it, push, and record that one again; whatever is still failing is reported as failed.
+4. **The Inbox report:** one message in the Plannotator Inbox (`plannotator_inbox`; the `plannotator` skill says how), in this ticket's thread: the PR link, the review loop's outcome, and per P0 its PASS or FAIL with the path to its video. Never stop before every video is ready.
+
+Then stop. Never merge, release or deploy, and never send the Slack review request. Record `docs: { status: "awaiting-release" }` as in [Wait for the release](#wait-for-the-release), step 2; the user's word that it is released later starts [Update ks-docs](#update-ks-docs). Skip the congratulation.
 
 ### Wait for the release
 

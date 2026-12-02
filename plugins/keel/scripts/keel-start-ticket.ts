@@ -26,7 +26,8 @@ import chalk from 'chalk';
 
 import { loadEnv, SCRIPTS_DIR } from './lib/env.js';
 import { getLinearClient, getPriorityName } from './lib/linear-client.js';
-import type { SlackThread, Phase, PrEntry, TimeSpent } from './lib/workflow-types.js';
+import type { SlackThread } from './lib/workflow-types.js';
+import { autoBlock, mergeWithExistingState, withAutoBlock, type TicketWorkflowState } from './lib/ticket-state.js';
 import { parseSlackMessageUrl } from './lib/slack.js';
 import { claimTicketDevice, createWorktreeAndLaunchClaude, findExistingWorktree, offerCloudRestore } from './lib/worktree.js';
 import { guardSource } from './lib/source-guard.js';
@@ -38,54 +39,6 @@ guardSource('linear');
 // ============================================================================
 // Types
 // ============================================================================
-
-interface TicketWorkflowState {
-  worktree_dir: string | null;
-  ticket: {
-    id: string;
-    identifier: string;
-    name: string;
-    url: string;
-    summary: string | null;
-    dates: {
-      created_at: string;
-      updated_at: string;
-      due_date: string | null;
-    };
-    priority: {
-      value: number | null;
-      name: string;
-    };
-    status: {
-      id: string;
-      name: string;
-    } | null;
-    labels: Array<{ id: string; name: string }>;
-    assignee: {
-      id: string;
-      name: string;
-    } | null;
-    whoami: {
-      id: string;
-      name: string;
-      username: string;
-      email: string;
-    } | null;
-    estimate: number | null;
-    parent_project: {
-      id: string;
-      name: string;
-      url: string;
-    } | null;
-  };
-  slack: {
-    project_thread: SlackThread | null;
-    release_thread: SlackThread | null;
-  };
-  prs: PrEntry[];
-  phases: Phase[];
-  time_spent?: TimeSpent;
-}
 
 // ============================================================================
 // URL Parsing
@@ -281,34 +234,6 @@ function loadExistingState(outputPath: string): TicketWorkflowState | null {
   }
 }
 
-/**
- * Carry the accumulated workflow forward onto freshly fetched ticket data.
- *
- * Linear owns the `ticket:` block -- a reopened ticket has a new status, and
- * may have picked up labels, an estimate or a different assignee since the
- * last run, so that half is always taken from `fresh`. Everything else is
- * history this script cannot re-derive, so it comes from `existing`.
- */
-function mergeWithExistingState(
-  fresh: TicketWorkflowState,
-  existing: TicketWorkflowState
-): TicketWorkflowState {
-  return {
-    ...fresh,
-    worktree_dir: existing.worktree_dir ?? fresh.worktree_dir,
-    slack: {
-      // `fresh.slack.project_thread` is already the existing thread when there
-      // was one; it is only newly resolved when the old state had none.
-      project_thread: fresh.slack.project_thread ?? existing.slack?.project_thread ?? null,
-      release_thread: existing.slack?.release_thread ?? null
-    },
-    prs: existing.prs ?? [],
-    phases: existing.phases?.length ? existing.phases : fresh.phases,
-    // Time already spent survives a restart; `keel-time --write` keeps it current.
-    ...(existing.time_spent ? { time_spent: existing.time_spent } : {})
-  };
-}
-
 // ============================================================================
 // YAML Formatting
 // ============================================================================
@@ -375,6 +300,9 @@ function formatYaml(state: TicketWorkflowState): string {
       formattedLines.push('');
       formattedLines.push('  # Parent project (if any)');
       formattedLines.push(line);
+    } else if (line.startsWith('auto:')) {
+      formattedLines.push('# Auto-mode (/keel:auto on|off)');
+      formattedLines.push(line);
     } else if (line.startsWith('slack:')) {
       formattedLines.push('');
       formattedLines.push('# Slack thread references');
@@ -402,7 +330,14 @@ function formatYaml(state: TicketWorkflowState): string {
 async function main() {
   // --no-launch: prepare the ticket and its worktree, then print KEEL_WORKTREE= and
   // KEEL_PROMPT= instead of starting Claude (the /keel:start-ticket skill starts it).
+  // --auto: auto-mode on for the ticket (state.yaml `auto`), and the session starts with
+  // Remote Control and keel-browser (lib/worktree.ts autoLaunch).
+  let auto = false;
   const args = process.argv.slice(2).filter((a) => {
+    if (a === '--auto') {
+      auto = true;
+      return false;
+    }
     if (a !== '--no-launch') return true;
     process.env.KEEL_NO_LAUNCH = '1';
     return false;
@@ -413,11 +348,13 @@ async function main() {
 ${chalk.bold('Keel Start Ticket')} - Initialize a Keel workflow from a single Linear ticket
 
 ${chalk.cyan('Usage:')}
-  keel-start-ticket <issue-url | KAR-123> [output-path] [--no-launch]
+  keel-start-ticket <issue-url | KAR-123> [output-path] [--no-launch] [--auto]
 
 ${chalk.cyan('Arguments:')}
   issue-url      Linear issue URL (e.g., https://linear.app/karmasuite/issue/KAR-123/fix-bug), or just its identifier (KAR-123)
   output-path    Optional output file path (default: ./workflow/{username}/tickets/{identifier}/state.yaml)
+  --auto         Auto-mode on: writes auto: { on, since, by } into state.yaml (by: $KEEL_AUTO_BY, else
+                 keel-start-ticket) and starts the session with Remote Control and keel-browser
 
 ${chalk.cyan('Environment:')}
   LINEAR_API_KEY  Required. Get from https://linear.app/settings/api
@@ -512,7 +449,12 @@ ${chalk.cyan('Example:')}
     // Generate workflow state
     console.log(chalk.blue('\nGenerating workflow state...'));
     const freshState = await generateTicketWorkflowState(issue, viewer, projectThread);
-    const workflowState = existingState ? mergeWithExistingState(freshState, existingState) : freshState;
+    const merged = existingState ? mergeWithExistingState(freshState, existingState) : freshState;
+    // --auto goes into the state that is written to the copy in use: the worktree's when it exists
+    // (existingState came from it), and carried into a new worktree by create-worktree.
+    // A re-run keeps what an earlier --auto lifted (auto.lifted_ask): `auto off` puts it back.
+    const lifted = existingState?.auto?.lifted_ask;
+    const workflowState = withAutoBlock(merged, auto ? { ...autoBlock(), ...(lifted?.length ? { lifted_ask: lifted } : {}) } : merged.auto ?? null);
 
     // Format and write YAML
     const yamlContent = formatYaml(workflowState);
@@ -535,6 +477,7 @@ ${chalk.cyan('Example:')}
     console.log(`  Assignee: ${workflowState.ticket.assignee?.name || 'Unassigned'}`);
     console.log(`  Project: ${workflowState.ticket.parent_project?.name || 'No project'}`);
     console.log(`  Estimate: ${workflowState.ticket.estimate ?? 'Not estimated'} points`);
+    if (workflowState.auto?.on) console.log(`  Auto-mode: on (by ${workflowState.auto.by})`);
     if (existingState) {
       console.log(`  Carried over: ${workflowState.phases.length} phase(s), ${workflowState.prs.length} PR(s)`);
     }
@@ -548,6 +491,7 @@ ${chalk.cyan('Example:')}
       workflowRelPath,
       outputPath,
       restoreSessions ? issue.identifier : undefined,
+      { auto },
     );
 
   } catch (error) {

@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import type { InboxAddress, InboxThreadRef, ReminderDoc, SessionDoc, WorkUnitDoc } from '@/lib/types';
+import { AutoSwitch } from '@/components/AutoSwitch';
 import { RemoveWorktree } from '@/components/RemoveWorktree';
 import { TranscriptBackup } from '@/components/TranscriptBackup';
 import { useBackupStatus } from '@/lib/backupStatus';
@@ -657,6 +658,7 @@ export function WorkUnitCard({
               ⏳ waiting: {unit.waiting?.tool}
             </span>
           ))}
+        <AutoSwitch unit={unit} isMine={isMine} ownerId={ownerId} ownerName={ownerName} canSwitch={!done && !dimmed} />
         {unit.worktreeDir && <CopyPath path={unit.worktreeDir} on={elsewhere} />}
         {live.length > 0 && (
           <button

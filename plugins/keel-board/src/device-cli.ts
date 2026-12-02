@@ -45,14 +45,30 @@
 //       rows: [{ device: { deviceId, label, name, self, stale, lastSeenAt },
 //                session: PeerSession | null (a device with none), state,
 //                address, you (this is the asking session: $CLAUDE_PID) }] }
+//   keel-board master-address [--project <id|name>] [--json]
+//                                       where to message a project's master (the peers
+//                                       data: the row named <project name>-master, else the
+//                                       legacy keel-master where it is
+//                                       this project's). Exit 1, one line of why, when
+//                                       it has no Remote Control address or its device is
+//                                       not current ("last seen …"). --json (printed also
+//                                       on exit 1):
+//     { project, master: { peer, device, address, state, fresh } | null,
+//       self: { peer | null, address | null } (the asking session, $CLAUDE_PID;
+//               address = its Remote Control id only),
+//       why: string | null }
+//                                       Project: --project, else $KEEL_MASTER_PROJECT,
+//                                       else the current folder's.
 //   keel-board device-run <device> <command> [<ticket|dir|unit>] [--project <id|name>]
-//                      [--from <who>] [--note <why>] [--wait [<seconds>]] [--json]
+//                      [--from <who>] [--note <why>] [--wait [<seconds>]] [--auto] [--json]
 //                                       the message board (lib/device-commands.ts):
 //                                       ask <device>'s daemon (its label A/B, name,
 //                                       id, or "self") to run one command: ping,
 //                                       start-ticket <KAR-123|URL>, new-session
 //                                       <absolute dir on that device>,
-//                                       restart-session <KAR-123>, backup [<unit>].
+//                                       restart-session <KAR-123>, backup [<unit>],
+//                                       auto <unit> on|off (auto-mode for a ticket or
+//                                       unit); start-ticket also takes --auto.
 //                                       --project: which project (an id, or a name
 //                                       resolved through the store's projects rows);
 //                                       needed when that device follows several.
@@ -83,7 +99,7 @@ import { cardOwner, moveCard, startDecision } from './lib/card-owner.js';
 import { agoText, formatDevices, listDevices, readDevicesCache, refreshRows } from './lib/device-list.js';
 import { unitIdsCommand } from './lib/unit-ids.js';
 import { masterStopChange } from './lib/master-device.js';
-import { formatPeers, formatPeersMarkdown, peerRows, type PeerRow } from './lib/peers.js';
+import { formatPeers, formatPeersMarkdown, masterAddress, peerRows, type PeerRow } from './lib/peers.js';
 import { randomUUID } from 'node:crypto';
 import { COMMANDS, isCommandName } from './lib/device-commands.js';
 import type { DeviceCommandDoc, DeviceDoc, DeviceStore, ProjectDoc } from './lib/db/types.js';
@@ -110,6 +126,65 @@ function timed<T>(p: Promise<T>): Promise<T> {
     p,
     new Promise<never>((_, rej) => setTimeout(() => rej(new Error(`no answer in ${READ_TIMEOUT_MS / 1000}s`)), READ_TIMEOUT_MS).unref()),
   ]);
+}
+
+/**
+ * The rows of `keel-board peers`: from the store, else the daemon's devices cache
+ * (exit 2 when neither answers). `names`: project id → name for the Project column.
+ */
+async function readPeers(selfId: string, now: number): Promise<{ source: 'store' | 'cache'; updatedAt: string; rows: PeerRow[]; names: Map<string, string> }> {
+  const pid = Number(process.env.CLAUDE_PID);
+  const callerPid = Number.isInteger(pid) && pid > 0 ? pid : null;
+  let names = projectNames();
+  try {
+    const store = createProvider(loadConfig()).devices();
+    const devices = await timed(store.getDevices());
+    const rows = peerRows(devices, selfId, now, callerPid);
+    // Names for the Project column, only needed with two or more projects in the rows.
+    if (new Set(rows.map((r) => r.session?.projectId).filter(Boolean)).size > 1) names = projectNames(await projectRows(store));
+    return { source: 'store', updatedAt: new Date(now).toISOString(), rows, names };
+  } catch (e) {
+    const cache = readDevicesCache(dataDir());
+    if (!cache) fail(2, `can't read the store (${(e as Error).message}) and the daemon has no devices cache yet`);
+    return { source: 'cache', updatedAt: cache.updatedAt, rows: peerRows(cache.devices, selfId, now, callerPid), names };
+  }
+}
+
+/**
+ * `keel-board master-address [--project <id|name>] [--json]`: where to message a
+ * project's master (lib/peers.ts masterAddress). Exit 0 when it has an address
+ * and its device is current, 1 (one line of why) when not, 2 usage / no store.
+ */
+async function masterAddressCmd(rest: string[], selfId: string, json: boolean): Promise<void> {
+  if (rest.includes('--project') && flag(rest, '--project') === undefined) fail(2, '--project needs a project id or name');
+  const arg = flag(rest, '--project') ?? (process.env.KEEL_MASTER_PROJECT || undefined);
+  const tracked = readTracked(dataDir());
+  let rows: NamedProject[] = [];
+  if (arg && !resolveProjectArg(arg, trackedProjects(tracked))) {
+    try {
+      rows = (await projectRows(createProvider(loadConfig()).devices())).map((r) => ({ id: r.uid, name: r.name }));
+    } catch {
+      rows = [];
+    }
+  }
+  const p = projectForCli({ arg, cwdCommonDir: gitCommonDirOf(process.cwd()), tracked, rows });
+  if ('error' in p) fail(2, p.error);
+  const peers = await readPeers(selfId, Date.now());
+  // A legacy `keel-master` with no project is this one's when this Mac follows only it, or the store's old master project is.
+  let legacyProjectId: string | null = null;
+  try {
+    legacyProjectId = peers.source === 'store' ? ((await timed(createProvider(loadConfig()).devices().getSettings()))?.masterProjectId ?? null) : null;
+  } catch {
+    legacyProjectId = null;
+  }
+  const found = masterAddress(peers.rows, p, { followedCount: trackedProjects(tracked).length, legacyProjectId });
+  if (json) console.log(JSON.stringify({ project: p.id, ...found }, null, 2));
+  else if (!found.why) console.log(`${found.master!.peer}\t${found.master!.address}\t${found.master!.device}\t${found.master!.state}`);
+  if (found.why) {
+    console.error(`keel-board: ${found.why}`);
+    process.exit(1);
+  }
+  process.exit(0);
 }
 
 /** The store's projects rows, or [] when it can't answer (in time). */
@@ -167,25 +242,7 @@ async function main(): Promise<void> {
   }
   if (cmd === 'peers') {
     const now = Date.now();
-    const pid = Number(process.env.CLAUDE_PID);
-    const callerPid = Number.isInteger(pid) && pid > 0 ? pid : null;
-    let source: 'store' | 'cache' = 'store';
-    let updatedAt = new Date(now).toISOString();
-    let rows: PeerRow[];
-    let names = projectNames();
-    try {
-      const store = createProvider(loadConfig()).devices();
-      const devices = await timed(store.getDevices());
-      rows = peerRows(devices, self.deviceId, now, callerPid);
-      // Names for the Project column, only needed with two or more projects in the rows.
-      if (new Set(rows.map((r) => r.session?.projectId).filter(Boolean)).size > 1) names = projectNames(await projectRows(store));
-    } catch (e) {
-      const cache = readDevicesCache(dataDir());
-      if (!cache) fail(2, `can't read the store (${(e as Error).message}) and the daemon has no devices cache yet`);
-      source = 'cache';
-      updatedAt = cache.updatedAt;
-      rows = peerRows(cache.devices, self.deviceId, now, callerPid);
-    }
+    const { source, updatedAt, rows, names } = await readPeers(self.deviceId, now);
     if (json) console.log(JSON.stringify({ source, updatedAt, self: self.deviceId, rows }, null, 2));
     else if (rest.includes('--md')) {
       console.log(formatPeersMarkdown(rows, now, names));
@@ -193,11 +250,12 @@ async function main(): Promise<void> {
     } else console.log(formatPeers(rows, now, source === 'cache' ? updatedAt : null, names));
     process.exit(0);
   }
+  if (cmd === 'master-address') return masterAddressCmd(rest, self.deviceId, json);
   if (cmd === 'device-run') return deviceRun(rest, self.deviceId, json);
   if (cmd === 'commands') return listCommands(rest, self.deviceId, json);
   if (cmd === 'master') return masterCmd(rest, json);
   if (cmd === 'projects') return projectsCmd(rest, json);
-  if (cmd !== 'card-owner' && cmd !== 'card-move') fail(2, 'usage: device-cli.js {device-id|devices|peers|device-run|commands|master stop|start|projects find --remote <r>|card-owner <unit>|card-move <unit>} [--project <id|name>] [--json]');
+  if (cmd !== 'card-owner' && cmd !== 'card-move') fail(2, 'usage: device-cli.js {device-id|devices|peers|master-address|device-run|commands|master stop|start|projects find --remote <r>|card-owner <unit>|card-move <unit>} [--project <id|name>] [--json]');
   if (!unit) fail(2, `usage: keel-board ${cmd} <unit> [--project <id|name>] [--json]`);
 
   const store = createProvider(loadConfig()).devices();
@@ -362,18 +420,35 @@ function findDevice(devices: DeviceDoc[], key: string, self: string): DeviceDoc 
 const TERMINAL = new Set(['ok', 'failed', 'refused', 'expired']);
 
 function describe(c: DeviceCommandDoc, names: Map<string, string>): string {
-  const arg = `${c.args?.ticket ?? c.args?.dir ?? c.args?.unit ?? ''}${c.args?.project ? ` (${c.args.project})` : ''}`.trim();
+  const arg = `${c.args?.ticket ?? c.args?.dir ?? c.args?.unit ?? ''}${c.args?.on !== undefined ? ` ${c.args.on ? 'on' : 'off'}` : ''}${c.args?.auto ? ' --auto' : ''}${c.args?.project ? ` (${c.args.project})` : ''}`.trim();
   const to = names.get(c.to) ?? c.to.slice(0, 8);
   return `${c.createdAt.slice(0, 16).replace('T', ' ')}  ${c.from?.by ?? '?'} → ${to}: ${c.command}${arg ? ` ${arg}` : ''}  [${c.status}]${c.message ? ` ${c.message}` : ''}`;
 }
 
 async function deviceRun(rest: string[], selfId: string, json: boolean): Promise<void> {
   const valued = ['--from', '--note', '--wait', '--project'];
-  const [deviceKey, command, arg] = positional(rest, valued);
+  const [deviceKey, command, arg, arg2] = positional(rest, valued);
   if (!deviceKey || !command) {
-    fail(2, `usage: keel-board device-run <device> <command> [<ticket|dir|unit>] [--project <id|name>] [--from <who>] [--note <why>] [--wait [<s>]] [--json]\ncommands:\n${Object.entries(COMMANDS).map(([n, d]) => `  ${n.padEnd(16)} ${d}`).join('\n')}`);
+    fail(2, `usage: keel-board device-run <device> <command> [<ticket|dir|unit>] [--project <id|name>] [--from <who>] [--note <why>] [--wait [<s>]] [--auto] [--json]\n  auto-mode: start-ticket <KAR-123> --auto | auto <unit> on|off\ncommands:\n${Object.entries(COMMANDS).map(([n, d]) => `  ${n.padEnd(16)} ${d}`).join('\n')}`);
   }
   if (!isCommandName(command)) fail(2, `unknown command "${command}" (one of: ${Object.keys(COMMANDS).join(', ')})`);
+  const args: DeviceCommandDoc['args'] = {};
+  if (rest.includes('--auto')) {
+    if (command !== 'start-ticket') fail(2, `--auto goes with start-ticket only (${command} takes no auto flag); to turn auto-mode on or off for a ticket: device-run <device> auto <unit> on|off`);
+    args.auto = true;
+  }
+  if (command === 'auto') {
+    if (!arg || (arg2 !== 'on' && arg2 !== 'off')) fail(2, 'usage: keel-board device-run <device> auto <unit> on|off [--project <id|name>] [--from <who>]');
+    args.unit = arg;
+    args.on = arg2 === 'on';
+  } else if (arg2 !== undefined) fail(2, `${command} takes one argument (got "${arg2}" too)`);
+  if (command === 'start-ticket' || command === 'restart-session') {
+    if (!arg) fail(2, `${command} needs a ticket (KAR-123)`);
+    args.ticket = arg;
+  } else if (command === 'new-session') {
+    if (!arg) fail(2, 'new-session needs an absolute folder on that device');
+    args.dir = arg;
+  } else if (command === 'backup' && arg) args.unit = arg;
   const store = createProvider(loadConfig()).devices();
   if (!store.addDeviceCommand || !store.watchDeviceCommand) fail(2, 'the message board needs the Firestore store');
   let devices: DeviceDoc[];
@@ -384,14 +459,6 @@ async function deviceRun(rest: string[], selfId: string, json: boolean): Promise
   }
   const target = findDevice(devices, deviceKey, selfId);
   if (!target) fail(2, `no device "${deviceKey}" (devices: ${devices.filter((d) => !d.forgotten).map((d) => `${d.label ?? '?'} ${d.name || d.defaultName}`).join(', ')})`);
-  const args: DeviceCommandDoc['args'] = {};
-  if (command === 'start-ticket' || command === 'restart-session') {
-    if (!arg) fail(2, `${command} needs a ticket (KAR-123)`);
-    args.ticket = arg;
-  } else if (command === 'new-session') {
-    if (!arg) fail(2, 'new-session needs an absolute folder on that device');
-    args.dir = arg;
-  } else if (command === 'backup' && arg) args.unit = arg;
   const projectArg = flag(rest, '--project');
   if (projectArg !== undefined) {
     if (command === 'ping') fail(2, 'ping takes no --project');
@@ -420,7 +487,7 @@ async function deviceRun(rest: string[], selfId: string, json: boolean): Promise
   const name = `${target.label ? `${target.label} · ` : ''}${target.name || target.defaultName || target.deviceId}`;
   if (!rest.includes('--wait')) {
     if (json) console.log(JSON.stringify({ posted: true, ...doc }, null, 2));
-    else console.log(`posted ${command}${arg ? ` ${arg}` : ''} for ${name} (${doc.uid}); keel-board commands shows its outcome`);
+    else console.log(`posted ${command}${arg ? ` ${arg}` : ''}${command === 'auto' ? ` ${arg2}` : ''}${args.auto ? ' --auto' : ''} for ${name} (${doc.uid}); keel-board commands shows its outcome`);
     process.exit(0);
   }
   const secs = Number(flag(rest, '--wait') ?? 180);

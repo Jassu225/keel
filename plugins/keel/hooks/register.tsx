@@ -15,6 +15,9 @@ import { formatClock, formatWhen, projectInfo, workflowLabel } from './project/i
 import { PULSE_FRAMES, PULSE_MS, pulseCell } from './project/pulse'
 import { COLORS, limitViews } from './statusline/usage'
 import { newlyCompleted, parseState, progress } from './statusline/workflow'
+import { IDLE_MS, NUDGE_NOTE, idleNudgeDue, nudgeDue } from './auto/nudge'
+import type { NudgeFacts } from './auto/nudge'
+import { recordObserved, ruleKindOf, sessionRuleReason } from './auto/session-rule'
 import type { Progress } from './statusline/workflow'
 
 // The keel statusline is split in two. scripts/statusline draws the static half
@@ -46,6 +49,8 @@ const deployAtom = atom({ plugin: 'keel', key: 'previewDeploys' } as const, null
 const paneOpenAtom = atom({ plugin: 'keel', key: 'paneOpen' } as const, false)
 const phaseTimeAtom = atom({ plugin: 'keel', key: 'phaseTime' } as const, null)
 const reloadNoticeAtom = atom({ plugin: 'keel', key: 'reloadNotice' } as const, null)
+const autoNudgeAtom = atom({ plugin: 'keel', key: 'autoNudge' } as const, null)
+const sessionPhasesAtom = atom({ plugin: 'keel', key: 'sessionPhases' } as const, null)
 
 const PANE = 'keel-project'
 const PANE_COMMAND = 'keel-project'
@@ -210,6 +215,20 @@ async function findStateFile($: EngineInterface): Promise<string | null> {
 let statePath: string | null = null
 let mtimeMs = 0
 
+/**
+ * The plan-session rule's second source (hooks/auto/session-rule.ts): which phases of the unit moved while
+ * this session ran, from the unit as last read, kept in an atom by session id. The first look in a
+ * session is its baseline. Writes only a change.
+ */
+async function observeUnit($: EngineInterface): Promise<void> {
+  const unit = await read($, unitAtom)
+  if (!unit) return
+  const id = await $.session.id()
+  if (!id) return
+  const next = recordObserved(await read($, sessionPhasesAtom), id, unit, await $.clock.now())
+  if (next) await update($, sessionPhasesAtom, () => next)
+}
+
 async function loadUnit($: EngineInterface): Promise<void> {
   const stat = statePath ? await $.fs.stat(statePath).catch(() => null) : null
   if (!statePath || !stat) {
@@ -226,6 +245,7 @@ async function loadUnit($: EngineInterface): Promise<void> {
   if (!unit) return
   const before = await read($, unitAtom)
   await update($, unitAtom, () => unit)
+  await observeUnit($).catch(() => undefined)
   await loadInfo($)
 
   // Only a change seen while the session watched: the first read is not news.
@@ -752,8 +772,79 @@ async function loadFacts($: EngineInterface): Promise<void> {
   if (JSON.stringify(was) !== JSON.stringify(facts)) await update($, factsAtom, () => facts)
 }
 
+/**
+ * The auto-mode context nudge (hooks/auto/nudge.ts): while the unit has `auto.on`, one note once the
+ * context passes the threshold. Primary path: a hidden context on a tool result (`tool.call`). Backup:
+ * the session goes idle above the threshold with the note not yet given, and after IDLE_MS it is
+ * submitted as a turn. Either way the session id goes in the atom, which outlives /reload-plugins.
+ */
+let sessionStatus: 'busy' | 'waiting' | 'idle' = 'idle'
+let idleTimer: Timer | null = null
+/** Session ids the note was claimed for in this module: the atom write is async, parallel tool results must not both take it. */
+const nudgeClaimed = new Set<string>()
+
+async function nudgeFacts($: EngineInterface): Promise<NudgeFacts> {
+  const [unit, nudged, usage, sessionId] = await Promise.all([
+    read($, unitAtom),
+    read($, autoNudgeAtom),
+    $.session.usage().catch(() => null),
+    $.session.id(),
+  ])
+  const phaseOneOpen = unit?.phases.some(ph => ph.number === 1 && ph.status === 'IN_PROGRESS') ?? false
+  return { autoOn: unit?.auto.on, phaseOneOpen, percent: usage?.context.percent, sessionId, nudgedSession: nudged?.sessionId }
+}
+
+/** Takes the note for this session if it is due (synchronously after the reads, so only one caller wins); the facts it took on, else null. */
+async function takeNudge($: EngineInterface, due: (facts: NudgeFacts) => boolean): Promise<NudgeFacts | null> {
+  const facts = await nudgeFacts($)
+  if (!due(facts) || nudgeClaimed.has(facts.sessionId)) return null
+  nudgeClaimed.add(facts.sessionId)
+  try {
+    await update($, autoNudgeAtom, () => ({ sessionId: facts.sessionId }))
+  } catch {
+    nudgeClaimed.delete(facts.sessionId)
+    return null
+  }
+  return facts
+}
+
+/** The idle backup: the note as a turn of its own. */
+async function idleNudge($: EngineInterface): Promise<void> {
+  const facts = await takeNudge($, f => idleNudgeDue(f, sessionStatus))
+  if (!facts) return
+  try {
+    await $.prompt.submit({ text: NUDGE_NOTE })
+  } catch {
+    // Not delivered: give the note back so a tool result or the next idle can carry it.
+    nudgeClaimed.delete(facts.sessionId)
+    await update($, autoNudgeAtom, () => null).catch(() => undefined)
+  }
+}
+
+/**
+ * The plan-session rule (hooks/auto/session-rule.ts): the reason `command` may not run in this session, or null.
+ * The unit is read afresh first: a state.yaml written a moment ago is not yet in the atom.
+ */
+async function sessionRuleRefusal($: EngineInterface, command: string | undefined): Promise<string | null> {
+  const kind = ruleKindOf(command)
+  if (!kind) return null
+  try {
+    await loadUnit($)
+    // Fold any change into what this session ran first (loadUnit does when the file moved), then decide.
+    await observeUnit($).catch(() => undefined)
+    const id = await $.session.id()
+    const observed = (await read($, sessionPhasesAtom))?.[id]
+    return sessionRuleReason(await read($, unitAtom), id, kind, observed)
+  } catch {
+    // The rule is a guard against a mistake, never a gate: whatever cannot be read allows.
+    return null
+  }
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
+    idleTimer?.cancel()
+    idleTimer = null
     await $.command.register({
       name: PANE_COMMAND,
       description: "Show this checkout's keel workflow: ticket, phases, Slack threads, PRs and its folder",
@@ -762,6 +853,8 @@ export const register: Register = on => {
     await hostOffset($)
     await startAutoReload($, typeof e.cwd === 'string' ? e.cwd : '').catch(() => undefined)
     await Promise.all([discoverUnit($), loadFacts($)])
+    // A new session id (this start, a /clear) starts watching the unit from what it holds now.
+    await observeUnit($).catch(() => undefined)
     // The pane outlives a reload (and a resume reopens it): start from where it stands.
     paneIsOpen = (await $.ui.panes().catch(() => [])).some(p => p.id === PANE)
     await update($, paneOpenAtom, () => paneIsOpen)
@@ -807,7 +900,12 @@ export const register: Register = on => {
 
   // A prompt on its way in holds the auto reload: inside prompt.submit with no time
   // limit, then until its turn starts (Plannotator's notePromptSubmitting / notePromptLeft).
+  // The plan-session rule, the user's way in: a typed `/keel:create_plan` or `/keel:implement-plan` in
+  // a session that ran the earlier phase. A `{ drop }` stops a command before it is rendered, and its
+  // reason is shown to the user. Asked first, before the auto reload is told a prompt is on its way.
   on('prompt.submit', async ($, e, next) => {
+    const reason = e.command ? await sessionRuleRefusal($, e.command.name) : null
+    if (reason) return { drop: reason }
     const reload = autoReload
     reload?.notePromptSubmitting()
     let entered
@@ -836,6 +934,40 @@ export const register: Register = on => {
     const { Box } = $.ui.resolve(e)
     return <Box />
   })
+
+  // Auto-mode: past the threshold, the first main-loop tool result of the session carries the note
+  // (`context`: what the model reads after the result, never shown to the person). A subagent's own
+  // calls are skipped; the Agent tool's result in the main loop is the call that follows its end.
+  on('tool.call', async ($, e, next) => {
+    const ran = await next(e)
+    if (e.agentId !== undefined || ran.deny !== undefined) return ran
+    try {
+      if (!(await takeNudge($, nudgeDue))) return ran
+    } catch {
+      return ran
+    }
+    return { ...ran, context: [...(ran.context ?? []), NUDGE_NOTE] } as typeof ran
+  }).catch(($, e, next) => next(e))
+
+  // The plan-session rule, the model's way in: the Skill tool naming `/keel:create_plan` or
+  // `/keel:implement-plan`. The call is denied before it runs; the model reads the reason as its error.
+  on('tool.call', { tool: 'Skill' }, async ($, e, next) => {
+    const reason = await sessionRuleRefusal($, e.skill)
+    return reason ? { deny: reason } : next(e)
+  }).catch(($, e, next) => next(e))
+
+  // The backup: idle above the threshold with the note not given, so no tool result carried it.
+  on('session.state', async ($, e, next) => {
+    sessionStatus = e.status
+    idleTimer?.cancel()
+    idleTimer = null
+    if (e.status === 'idle') {
+      idleTimer = $.clock.after(IDLE_MS, () => {
+        void idleNudge($).catch(() => undefined)
+      })
+    }
+    return next(e)
+  }).catch(($, e, next) => next(e))
 
   // A push starts a Vercel build: watch closely now (while the pane shows it) rather than at the next idle interval.
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {

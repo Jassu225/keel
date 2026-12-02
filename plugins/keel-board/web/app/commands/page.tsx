@@ -38,7 +38,8 @@ function took(c: DeviceCommandDoc): string {
 }
 
 function argOf(c: DeviceCommandDoc): string {
-  return c.args?.ticket ?? c.args?.dir ?? c.args?.unit ?? '';
+  const arg = c.args?.ticket ?? c.args?.dir ?? c.args?.unit ?? '';
+  return `${arg}${c.args?.on !== undefined ? ` ${c.args.on ? 'on' : 'off'}` : ''}${c.args?.auto ? ' --auto' : ''}`.trim();
 }
 
 export default function CommandsPage() {
@@ -79,7 +80,7 @@ export default function CommandsPage() {
         <p className="text-xs text-slate-400">
           The message board: commands one device asks another device&apos;s keel-board daemon to run (
           <span className="font-mono text-slate-300">keel-board device-run</span>; the master uses it to start tickets on
-          another Mac). Only a fixed list runs (ping, start-ticket, new-session, restart-session, backup), with checked
+          another Mac). Only a fixed list runs (ping, start-ticket, new-session, restart-session, backup, auto), with checked
           arguments and never a first message for Claude. Kept 30 days.
         </p>
 

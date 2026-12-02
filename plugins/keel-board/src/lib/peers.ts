@@ -151,6 +151,77 @@ export function peerRows(
   return rows;
 }
 
+/** The legacy name of the one master there was before each project had its own. */
+export const LEGACY_MASTER_PEER = 'keel-master';
+
+export interface MasterAddress {
+  /** The project's master session as the peers table has it; null when no such session is running. */
+  master: {
+    peer: string;
+    /** `<label> · <name>` of the device it runs on. */
+    device: string;
+    /** `bridge:<Remote Control id>` (or the name, on this device); null when it has none. */
+    address: string | null;
+    /** The peers table's State column (working, idle, `last seen …`). */
+    state: string;
+    /** Its device's daemon is current (the state is not `last seen …`). */
+    fresh: boolean;
+  } | null;
+  /**
+   * The asking session (its pid is $CLAUDE_PID on this device); peer null when none is marked.
+   * `address` is its Remote Control id only (`bridge:session_…`): null without Remote Control,
+   * even though the name would reach it on this Mac.
+   */
+  self: { peer: string | null; address: string | null };
+  /** One line saying why the master can't be reached (no row, no Remote Control address, device not fresh); null when it can. */
+  why: string | null;
+}
+
+const deviceName = (d: PeerDevice): string => `${d.label ? `${d.label} · ` : ''}${d.name}`;
+
+/** What decides whether a legacy `keel-master` row with no project is this project's. */
+export interface LegacyMasterContext {
+  /** How many projects this Mac follows. */
+  followedCount?: number;
+  /** The store's legacy master project (settings.masterProjectId), when known. */
+  legacyProjectId?: string | null;
+}
+
+/**
+ * The project's master in the peers rows: the session named `<project name>-master`
+ * (case ignored). The legacy `keel-master` counts when its row names this project, or
+ * names none and this Mac follows exactly one project (or the store's legacy master
+ * project is this one); otherwise it may be another project's.
+ * Several matches: one that can be reached (an address, a current device) first.
+ * `why` is set unless the master has an Address and its device is current.
+ */
+export function masterAddress(rows: readonly PeerRow[], project: { id: string; name: string }, legacy: LegacyMasterContext = {}): MasterAddress {
+  const want = `${project.name}-master`.toLowerCase();
+  const legacyIsMine = (pid: string | null | undefined): boolean =>
+    pid ? pid === project.id : legacy.followedCount === 1 || legacy.legacyProjectId === project.id;
+  const matches = rows.filter((r) => {
+    const n = r.session?.name?.trim().toLowerCase();
+    if (!n) return false;
+    return n === want || (n === LEGACY_MASTER_PEER && legacyIsMine(r.session?.projectId));
+  });
+  const reachable = (r: PeerRow): number => Number(!!r.address && !r.device.stale) * 2 + Number(!r.device.stale);
+  const best = [...matches].sort((a, b) => reachable(b) - reachable(a))[0] ?? null;
+  const you = rows.find((r) => r.you && r.session);
+  const self = { peer: you?.session?.name?.trim() || null, address: you?.session?.bridgeSessionId ? `bridge:${you.session.bridgeSessionId}` : null };
+  if (!best?.session) return { master: null, self, why: `no master session is running for ${project.name} (looked for ${project.name}-master)` };
+  const master = {
+    peer: best.session.name!.trim(),
+    device: deviceName(best.device),
+    address: best.address,
+    state: best.state,
+    fresh: !best.device.stale,
+  };
+  let why: string | null = null;
+  if (!master.address) why = `${master.peer} on ${master.device} has no Remote Control address`;
+  else if (!master.fresh) why = `${master.peer} is on ${master.device}, which is not current (${master.state})`;
+  return { master, self, why };
+}
+
 /**
  * The Project column's text per row, or null when the rows hold at most one
  * project (the column is shown only with two or more). `names` maps a project

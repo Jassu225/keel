@@ -183,7 +183,7 @@ The KarmaSuite setup keeps the store in Firestore: GCP project `ks-flow`, its
 project holds one board, so the collections are **flat, at the database root**
 (no per-project level): `devices`, `meta/settings`, `workUnits`, `sessions`,
 `reminders`, `backupUnits`, `backupRuns`, `briefingItems`, `briefingRuns`,
-`dailyLogs`, `masterEvents`, `masterRequests`, `deviceCommands` (the
+`dailyLogs`, `masterEvents`, `masterRequests`, `masterHandoffs`, `deviceCommands` (the
 [message board](#message-board-commands)) and the `slack_names` cache.
 `meta/project` is retired: the [device backfill](#several-devices) moves it into
 `devices/<id>`. One board may span [several devices](#several-devices); a
@@ -200,7 +200,7 @@ no browser API key, and no client access at all.
 daemon keeps one snapshot listener per collection a job needs (`src/lib/live-sources.ts`):
 `meta/settings`, `devices`, the cards other devices own (`workUnits` where
 `deviceId != self`), `reminders`, the open `briefingItems`, the newest 100
-`backupRuns`, `backupUnits`, and `masterRequests` on the master device. Its jobs
+`backupRuns`, `backupUnits`, `masterHandoffs`, and `masterRequests` on the master device. Its jobs
 read their latest copies from memory. A listener costs one read per doc when it
 attaches and one per changed doc after that, so an idle store costs nothing. The
 daemon has **one timer, every 15 s**: it first attaches again any listener that
@@ -749,6 +749,7 @@ Settings → Devices shows each device's version, amber when it is behind.
 | `keel-board session [<unit>] [--json]` | The Claude Code process live in a unit's worktree, as the daemon recorded it: `{ unitId, worktreeDir, workflowDir, activeSession, liveSessions, deviceId, device, local }`. A card on another device prints `on <name>` (`--json`: the record with `local: false`) and exits 1, since its pid and tmux pane are that device's. Exit 1 for an unknown unit or one with no live session; exit 2 when the store is unreachable or the running daemon predates live-session tracking. No unit lists every unit with a live session. The record can be up to one tick (15s) old, so check the pid before signalling it. |
 | `keel-board device-id [--json]` | This device's id on the shared board (`KEEL_DEVICE_ID`, else the stored `keel.KEEL_DEVICE_ID`, else the daemon's `device.json`, else generated). `--json`: `{ deviceId, defaultName, source, hardwareMatches }`. See [Several devices](#several-devices). |
 | `keel-board devices [--json] [--live]` | Every device on the board: this device first (marked `*`), then by label. Read from the daemon's cache `<dataDir>/devices.json` (instant, offline; a line says how old it is), from the store with `--live` or when the cache is missing. Plain: a table of label, name, id, last seen and flags (`this device`, `master`, `stale`, `forgotten`). `--json`: `{ source: cache\|store, updatedAt, self: <deviceId>, devices: [{ label, name, deviceId, lastSeenAt, self, master, forgotten, stale, sessions }] }` (`name`: yours, else its default name; `stale`: not seen for 5 min, against now; `updatedAt`: the cache's last store read, or now). Exit 2 when the store can't answer (10 s). See [Several devices](#several-devices). |
+| `keel-board master-address [--project <id\|name>] [--json]` | Where to message a project's master, from the peers data: the row named `<project name>-master` (the legacy `keel-master` only when its row names this project, or names none and this Mac follows only this project or the store's old master project is it), as `{ project, master: { peer, device, address, state, fresh } \| null, self: { peer, address }, why }` with `--json` (also printed on exit 1). Exit 1 and one line of why when it has no Remote Control address or its device is not current (`last seen …`). `self` is the asking session (`$CLAUDE_PID`); its `address` is its Remote Control id (`bridge:session_…`) only, null without Remote Control (its name would still reach it on this Mac). |
 | `keel-board peers [--md\|--json]` | Every running Claude session on every device (each device's `sessions`), grouped by device, this one first: device (`A · name`), peer name (`(you)` = the asking session, by `$CLAUDE_PID`), ticket, the card's title, state (`working`, `idle`, `waiting on you`, or `last seen …` for a device quiet for 5 min), address (`bridge:<Remote Control id>`; on this device the name works too; none = not reachable), tmux pane, started. A device with no session still gets a row. Reads the store; the daemon's cache when the store can't answer (10 s; a line says how old). `--md`: a Markdown table (what agents show; the Keel rules' "Peers"); `--json`: `{ source, updatedAt, self, rows: [{ device, session, state, address, you }] }`. |
 | `keel-board card-owner <unit> [--json]` | Which device a card is on: owner id and name, whether it is this one, whether the owner still has its worktree or a live session, and what `keel-start-ticket` would do (`none`, `refuse`, `move`). Exit 2 when the store can't answer. |
 | `keel-board card-move <unit> [--json]` | Move a card to this device, only once its owner no longer has its worktree or a live session; else refuse (exit 1). The only way a card changes device; `keel-start-ticket` runs it. |
@@ -806,6 +807,36 @@ Each card carries quick links + live state:
   entry in the top-level `prs[]` array, written at PR creation; legacy
   `slack.pr_review_threads[]` is a read fallback). Each shown only when present.
 - **⧉ path** — copy the card's worktree directory to the clipboard.
+- **● AUTO / ○ auto** — auto-mode of the unit, read from `auto.on` in its state.yaml
+  (on the card as `state.auto`; hover: since when, set by whom). The chip is a switch.
+  On this device's card the board writes `auto: { on, since, by: board }` into the
+  card's live state.yaml itself (`POST /api/auto`, through the daemon's `dist/auto-cli.js`,
+  `src/lib/auto-state.ts`: the `yaml` Document API, comments kept, temp file + rename);
+  on another device's card it posts the `auto` command to its daemon, which writes it
+  the same way. The card follows once the owner's daemon has read state.yaml again.
+  **Turning auto on also lifts the ask rules for committing and pushing**: the one
+  writer (`writeAuto`, used by the board, the `auto` command and the CLI below) removes
+  every `permissions.ask` entry of the unit's worktree `.claude/settings.local.json`
+  that is a plain `git commit` / `git push` Bash rule (`Bash(git commit)`,
+  `Bash(git commit:*)`, `Bash(git commit *)` and the same for `push`; a narrower rule
+  such as `Bash(git push --force *)` stays), so the agent can commit and push without
+  a prompt, and records the exact strings as `auto.lifted_ask: [...]` in state.yaml.
+  Turning it off adds them back (no duplicates) and drops `lifted_ask`. Every other key
+  of the JSON stays as it was (temp file + rename); a missing settings file means
+  nothing to lift; a settings file that is not valid JSON refuses turning auto on (and
+  changes nothing), and the settings are restored if the state.yaml write then fails.
+  Setting the value it already has changes nothing.
+- **`keel-board auto on|off|status [--unit <id>] [--json]`** — auto-mode from a
+  terminal or the agent's own session (an agent cannot edit `settings.local.json`, so
+  `/keel:auto` calls this). Without `--unit` it acts on the unit whose live state.yaml
+  (the copy whose `worktree_dir` is the current git root) belongs to this checkout;
+  with `--unit <id>` on that unit's live copy, from the main checkout or any worktree of
+  the project. `on` / `off` write `by: you` and print what changed (the rules lifted or
+  put back); `status` prints on or off, since when and by whom. `--json`:
+  `{ unit, path, on, since, by, changed, lifted, restored, settings }` (`status` has
+  `unit, path, on, since, by, lifted`). Exit 0 done, 1 no live state.yaml for the unit
+  (a unit on another device is changed there, or with `device-run <device> auto <unit>
+  on|off`), 2 usage or an error (several units claim this worktree: name one).
 - **priority / estimate / waiting** badges; a `⏳ waiting` badge (amber ring) when
   a session is blocked on you (`⏳ waiting: Inbox` when it asked in the Plannotator Inbox).
 - **NEEDS YOU** — a diagonal sash across the card's top-right corner when an Inbox
@@ -901,7 +932,7 @@ One device (the master, an agent, you) can ask another device's keel-board daemo
 to do something on that Mac:
 
 ```
-keel-board device-run <device> <command> [<arg>] [--from <who>] [--note <why>] [--wait [<s>]] [--json]
+keel-board device-run <device> <command> [<arg>] [--from <who>] [--note <why>] [--wait [<s>]] [--auto] [--json]
 keel-board commands [--limit <n>] [--json]
 ```
 
@@ -917,6 +948,13 @@ command:
 | `new-session <dir>` | `claude-keel-start <dir>`, with no first message. `<dir>` must be the checkout or one of its live worktrees |
 | `restart-session <KAR-123>` | `claude-keel-restart <KAR-123>` |
 | `backup [<unit>]` | the backup sweep now, as "Back up now" (one unit with an argument) |
+| `auto <unit> on\|off` | auto-mode for a ticket or unit: the daemon writes `auto: { on, since, by: <from> }` into the unit's live state.yaml (the worktree copy) itself, and on turning it on lifts that worktree's git commit / push ask rules (turning it off puts them back) |
+
+`start-ticket <KAR-123> --auto` (`args.auto: true`, a strict boolean, refused on any
+other command) starts the ticket in auto-mode: `keel-start-ticket --auto` runs with
+`KEEL_AUTO_BY` set to the command's `from`, and the session opens with Remote Control
+and keel-browser. `auto` takes `unit` and a strict boolean `on`. An older daemon refuses
+both (unknown argument or command) instead of starting a ticket without auto-mode.
 
 **How a command runs:**
 - **Posting:** `device-run` writes `deviceCommands/{uid}` with `to`, `from`
@@ -1431,7 +1469,7 @@ A master Claude session (the `keel-master` plugin, started by `claude-keel-maste
 - **Escalation:** calm (under 50% of the time used), warm (50–80%), hot (80–100%, one notice), overdue (full red, one notice, then a reminder at each scheduled run). FYI never passes warm. Several notices owed at once become one summary. The reminders switch mutes them, and pausing a card mutes items linked to its ticket. The daemon keeps what it sent in its own `<dataDir>/master/notices.json` and never writes an item, so it can't undo an archive or a due change.
 - **Only you archive.** Nothing closes on its own, a reply doesn't close an ask, and the master can only attach "looks done" evidence. Archive asks Done / Not mine / Won't do and an optional note.
 - **The page:** (Desk) Next up, then Overdue, Hot, Quick replies, Due today, Later, and Worth knowing (folded); nearest due first in each, except Overdue, which shows the most recently due first (Next up is its top card). The sidebar has the selected project's **master card** (on every project, not only one), the session roll call and today's counts. The card shows the project's master (status, where it runs, session, start, and where Briefing applies the last and next run) with **Brief me now** (only where Briefing applies to the project: Briefing on and at least one profile source; disabled while no master runs), **Restart master**, a **Stop / Start** switch (**Stop** asks to confirm and writes `stopped: true`; **Start** while stopped writes `stopped: false`, and while the master is down asks the daemon to launch it right away, Briefing on or off) and Open in Claude. A project with no master shows "No master — pick a device in Settings → Masters". One viewer window per project, opened by `claude-keel-master --project <id>` when none is open, always shows it and reattaches after every restart.
-- **The master:** one per project, on the device chosen in Settings → **Masters** (see [One master per project](#one-master-per-project)); only that device's daemon runs the project's Briefing schedule (where Briefing applies: on, and the project names a source) and starts it on Start (never on its own; a master gone is marked stopped). It is woken by request files in that project's `<dataDir>/master/<projectId>/requests/` (daemon at each slot, the board's buttons); its mod submits them as turns when it's idle. A board on another device sends Brief me / Restart as a `masterRequests` doc that the master device's daemon turns into a request file (requests older than 15 min are dropped), and reads the master's status from `devices/<master>.masters[projectId]`. While the master device is asleep or offline, Brief me is disabled ("master device <name> is offline"). The daemon starts it when it's down (unless it is stopped) and hard-restarts it when a request sits unanswered for 15 min with no heartbeat for 5 (the launch commands' output goes to `<dataDir>/master/<projectId>/launch.log`). A master counts as running while its process lives (found by pid, or by session id before the pid is recorded) or, for its first 3 minutes, while it is still starting: nothing starts a second one beside it. It restarts itself with a handoff (`/keel-master:restart`) past 70% context. Each start, restart and request is kept in the store (`master_events`) and listed in the [Activity Log](#activity-log-activity) with the briefing runs (and older log-in and log-off runs). The Desk's master card shows the selected project's own last run. See `plugins/keel-master/README.md`.
+- **The master:** one per project, on the device chosen in Settings → **Masters** (see [One master per project](#one-master-per-project)); only that device's daemon runs the project's Briefing schedule (where Briefing applies: on, and the project names a source) and starts it on Start (never on its own; a master gone is marked stopped). It is woken by request files in that project's `<dataDir>/master/<projectId>/requests/` (daemon at each slot, the board's buttons); its mod submits them as turns when it's idle. A board on another device sends Brief me / Restart as a `masterRequests` doc that the master device's daemon turns into a request file (requests older than 15 min are dropped), and reads the master's status from `devices/<master>.masters[projectId]`. While the master device is asleep or offline, Brief me is disabled ("master device <name> is offline"). The daemon starts it when it's down (unless it is stopped) and hard-restarts it when a request sits unanswered for 15 min with no heartbeat for 5 (the launch commands' output goes to `<dataDir>/master/<projectId>/launch.log`). A master counts as running while its process lives (found by pid, or by session id before the pid is recorded) or, for its first 3 minutes, while it is still starting: nothing starts a second one beside it. It restarts itself with a handoff (`/keel-master:restart`) past 70% context. **Master handoffs move with the master:** every device's daemon uploads the `*.md` files of each followed project's `<dataDir>/master/<projectId>/handoffs/` to the store (`masterHandoffs/<projectId>__<file>`; files over 512 KB and ones modified in the last 30 s are skipped; the newest 10 per project are kept, older docs deleted), and the project's master device's daemon writes the stored ones it lacks into its own folder (same name and mtime; a local file is never overwritten or deleted), when it becomes the master device and on each listener change. Firestore only (`src/lib/master-handoffs.ts`, no schema version change). Each start, restart and request is kept in the store (`master_events`) and listed in the [Activity Log](#activity-log-activity) with the briefing runs (and older log-in and log-off runs). The Desk's master card shows the selected project's own last run. See `plugins/keel-master/README.md`.
 
 ## Development
 

@@ -7,7 +7,7 @@
 // exactly what the built command carried.
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -263,10 +263,11 @@ test('claude-keel-start under KEEL_TRY=1 (Terminal.app): the do script text, une
 })
 
 /** A ticket whose worktree keel-board says has a live claude session (pid 4242, tmux pane %9). */
-function restartFixture() {
+function restartFixture(stateYaml?: string) {
   const f = fixture()
   const wt = join(f.home, 'personal-wt')
   mkdirSync(join(wt, 'workflow'), { recursive: true })
+  if (stateYaml !== undefined) writeFileSync(join(wt, 'workflow', 'state.yaml'), stateYaml)
   mkdirSync(join(f.tryEnv.KEEL_ROOT_KEEL_BOARD, 'bin'), { recursive: true })
   const live = { pid: 4242, procStart: 'Mon Dec 1 10:00:00 2026', tmuxPane: '%9' }
   const info = { worktreeDir: wt, workflowDir: join(wt, 'workflow'), liveSessions: [live], activeSession: live }
@@ -298,6 +299,90 @@ test('claude-keel-restart without KEEL_TRY: nothing extra in the run-shell comma
   assert.equal(r.status, 0, r.stderr + r.stdout)
   const cmd = f.calls().find((c) => c[1] === 'run-shell')!.at(-1)!
   assert.ok(!/KEEL_TRY|KEEL_BOARD_DATA|KEEL_CONFIG_DIR|CLAUDE_PLUGIN_OPTION|\benv /.test(cmd), cmd)
+})
+
+// ── auto-mode: --local-plugin, and what a restart adds by itself ─────────────────
+
+const FLOW_ENV = (f: ReturnType<typeof fixture>) => ({ KEEL_ROOT_KEEL_BOARD: f.tryEnv.KEEL_ROOT_KEEL_BOARD, KEEL_ROOT_KEEL: f.tryEnv.KEEL_ROOT_KEEL })
+/** The words the tmux server's shell sees after `--apply`: pid, dir, prompt, pane, rc, then the plugins. */
+function applyWords(f: ReturnType<typeof fixture>): string[] {
+  const cmd = f.calls().find((c) => c[1] === 'run-shell')!.at(-1)!
+  const words = spawnSync('/bin/bash', ['-c', `set -- ${cmd.replace(/^PATH=\S+ /, '').replace(/ >>.*$/, '')}; printf '%s\\n' "$@"`], { encoding: 'utf8' }).stdout.split('\n')
+  return words.slice(words.indexOf('--apply') + 1, -1)
+}
+const AUTO_ON = 'worktree_dir: "~/x"\nauto:\n  on: true\n  since: "2026-12-02T10:00:00.000Z"\n  by: "you"\nphases: []\n'
+
+test('claude-keel-restart --local-plugin: the plugins reach the apply stage; no auto, no Remote Control added', () => {
+  const f = restartFixture('worktree_dir: "~/x"\nphases: []\n')
+  const r = f.run('claude-keel-restart', ['KAR-12', '--local-plugin', 'keel-browser', '--local-plugin', 'other'], FLOW_ENV(f))
+  assert.equal(r.status, 0, r.stderr + r.stdout)
+  const [, , , , rc, ...plugins] = applyWords(f)
+  assert.equal(rc, '')
+  assert.deepEqual(plugins, ['keel-browser', 'other'])
+  assert.doesNotMatch(r.stdout, /Auto-mode/)
+})
+
+test('claude-keel-restart on a ticket with auto.on: adds --rc and keel-browser by itself, once', () => {
+  const f = restartFixture(AUTO_ON)
+  const r = f.run('claude-keel-restart', ['KAR-12'], FLOW_ENV(f))
+  assert.equal(r.status, 0, r.stderr + r.stdout)
+  assert.match(r.stdout, /Auto-mode is on for KAR-12/)
+  assert.match(r.stdout, /Remote Control on/)
+  const [, , , , rc, ...plugins] = applyWords(f)
+  assert.equal(rc, '1')
+  assert.deepEqual(plugins, ['keel-browser'])
+
+  // the caller already passed both: no duplicates
+  const g = restartFixture(AUTO_ON)
+  const r2 = g.run('claude-keel-restart', ['KAR-12', '--rc', '--local-plugin', 'keel-browser'], FLOW_ENV(g))
+  assert.equal(r2.status, 0, r2.stderr + r2.stdout)
+  const [, , , , rc2, ...plugins2] = applyWords(g)
+  assert.equal(rc2, '1')
+  assert.deepEqual(plugins2, ['keel-browser'])
+})
+
+test('claude-keel-restart with auto off or absent adds nothing; --dry-run says what it would do and schedules nothing', () => {
+  const off = restartFixture('auto:\n  on: false\n  since: "2026-12-02T10:00:00.000Z"\n  by: "you"\nphases:\n  - number: 1\n    on: true\n')
+  const r = off.run('claude-keel-restart', ['KAR-12'], FLOW_ENV(off))
+  assert.equal(r.status, 0, r.stderr + r.stdout)
+  assert.deepEqual(applyWords(off).slice(4), [''])
+  assert.doesNotMatch(r.stdout, /Auto-mode/)
+
+  const on = restartFixture(AUTO_ON)
+  const dry = on.run('claude-keel-restart', ['KAR-12', '--dry-run'], FLOW_ENV(on))
+  assert.equal(dry.status, 0, dry.stderr + dry.stdout)
+  assert.match(dry.stdout, /Remote Control on/)
+  assert.match(dry.stdout, /Plugins loaded for it: keel-browser/)
+  assert.match(dry.stdout, /dry run/)
+  assert.ok(!on.calls().some((c) => c[1] === 'run-shell'))
+})
+
+test('claude-keel-restart --master refuses --local-plugin', () => {
+  const f = restartFixture()
+  const r = f.run('claude-keel-restart', ['--master', '--local-plugin', 'keel-browser'], FLOW_ENV(f))
+  assert.equal(r.status, 2)
+})
+
+test('claude-keel-restart --apply hands the plugins and Remote Control to claude-keel --dir', () => {
+  const f = fixture()
+  // A copy of the script beside a stand-in claude-keel that prints its arguments.
+  const dir = join(f.base, 'scripts')
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, 'claude-keel-restart'), readFileSync(join(SCRIPTS_DIR, 'claude-keel-restart'), 'utf8'))
+  chmodSync(join(dir, 'claude-keel-restart'), 0o755)
+  symlinkSync(join(SCRIPTS_DIR, 'lib'), join(dir, 'lib'))
+  writeFileSync(join(dir, 'claude-keel'), `#!/bin/bash\nprintf '[%s]' "$@" > "${f.out}"\n`)
+  chmodSync(join(dir, 'claude-keel'), 0o755)
+  const run = (args: string[]) => spawnSync(join(dir, 'claude-keel-restart'), ['--apply', ...args], { cwd: f.repo, env: f.env(FLOW_ENV(f)), encoding: 'utf8', timeout: 60_000 })
+
+  const r = run(['999999', '/some/dir', 'the prompt', '%9', '1', 'keel-browser', 'other'])
+  assert.equal(r.status, 0, r.stderr)
+  assert.equal(readFileSync(f.out, 'utf8'), '[--dir][/some/dir][--pane][%9][--rc][--local-plugin][keel-browser][--local-plugin][other][the prompt]')
+
+  // as before when there are none (a six-argument call from an older script)
+  const plain = run(['999999', '/some/dir', 'the prompt', '', ''])
+  assert.equal(plain.status, 0, plain.stderr)
+  assert.equal(readFileSync(f.out, 'utf8'), '[--dir][/some/dir][the prompt]')
 })
 
 test('claude-keel-restart under KEEL_TRY=1 refuses when a try variable is missing (nothing scheduled)', () => {

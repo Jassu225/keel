@@ -9,6 +9,8 @@ You are tasked with conducting comprehensive research across the codebase to ans
 
 > **Unit workflow:** when `state.yaml` has a top-level `unit:` block (work started with `keel-start`, not from a Linear ticket), read "Unit Workflow" in `/keel:project-manager` first. Its rules replace this command's Linear, Slack and `~/git/ks-docs` steps.
 
+> **Auto-mode:** read `auto.on` from the workflow's `state.yaml` once at the start. When it is set, nobody waits on the user: skip the research-plan check (Initial Setup, steps 4 and 5) and go straight to the steps below; skip the follow-up question at the end of Step 7; a question you cannot answer from the code goes to the project's master as `question` (keel-rules.md, "Auto-mode: asking the master"). The phase-skip proposal after this phase is `/keel:project-manager`'s.
+
 ## CRITICAL: YOUR ONLY JOB IS TO DOCUMENT AND EXPLAIN THE CODEBASE AS IT EXISTS TODAY
 - DO NOT suggest improvements or changes unless the user explicitly asks for them
 - DO NOT perform root cause analysis unless the user explicitly asks for them
@@ -170,7 +172,7 @@ update_log:
 - If updating, highlight what's new vs. what was already documented
 - Include key file references for easy navigation
 - **Return the research file path**: `{project-directory-path}/resources/codebase-research.md`
-- Ask if they have follow-up questions or need clarification
+- Ask if they have follow-up questions or need clarification (auto-mode: do not ask; end here)
 
 ### Step 8: Handle follow-up questions
 

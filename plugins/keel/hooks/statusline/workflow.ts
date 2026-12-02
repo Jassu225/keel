@@ -1,4 +1,4 @@
-import type { PhaseStatus, WorkflowPhase, WorkflowUnit } from '../../types'
+import type { AutoMode, PhaseStatus, WorkflowPhase, WorkflowUnit } from '../../types'
 
 export type ParsedState = WorkflowUnit
 
@@ -73,11 +73,17 @@ export function parseState(text: string): ParsedState | null {
   let url = ''
   const phases: WorkflowPhase[] = []
   let phase: WorkflowPhase | null = null
+  const auto: AutoMode = { on: false, since: '', by: '' }
+  /** Inside the current phase's `iterations:` list (its items sit at six spaces, their fields at eight). */
+  let inIterations = false
+  let iteration: { session: string | null } | null = null
 
   for (const line of text.split('\n')) {
     const top = /^([A-Za-z_]+):/.exec(line)
     if (top) {
       block = top[1] ?? ''
+      inIterations = false
+      iteration = null
       if (block === 'ticket' || block === 'project') kind = block
       // A unit from any other source (`unit:`, written by keel-start) runs the
       // ticket's phases and has the same three fields; its url may be empty.
@@ -91,23 +97,52 @@ export function parseState(text: string): ParsedState | null {
       if (m[1] === 'identifier') identifier = value
       else if (m[1] === 'name') name = value
       else url = value
-    } else if (block === 'phases') {
-      const m = /^ {2}(- | {2})(number|name|status):(.*)$/.exec(line)
+    } else if (block === 'auto') {
+      const m = /^ {2}(on|since|by):(.*)$/.exec(line)
       if (!m) continue
-      if (m[1] === '- ') {
-        phase = { number: -1, name: '', status: 'NOT_STARTED' }
-        phases.push(phase)
+      const value = scalar(m[2] ?? '')
+      if (m[1] === 'on') auto.on = value === 'true'
+      else if (m[1] === 'since') auto.since = value
+      else auto.by = value
+    } else if (block === 'phases') {
+      const m = /^ {2}(- | {2})(number|name|status|session):(.*)$/.exec(line)
+      if (m) {
+        inIterations = false
+        iteration = null
+        if (m[1] === '- ') {
+          phase = { number: -1, name: '', status: 'NOT_STARTED', session: null, iterations: [] }
+          phases.push(phase)
+        }
+        if (!phase) continue
+        const value = scalar(m[3] ?? '')
+        if (m[2] === 'number') phase.number = Number(value)
+        else if (m[2] === 'name') phase.name = value
+        else if (m[2] === 'session') phase.session = value || null
+        else phase.status = STATUSES[value] ?? 'NOT_STARTED'
+        continue
       }
       if (!phase) continue
-      const value = scalar(m[3] ?? '')
-      if (m[2] === 'number') phase.number = Number(value)
-      else if (m[2] === 'name') phase.name = value
-      else phase.status = STATUSES[value] ?? 'NOT_STARTED'
+      // Another key of the phase at four spaces: `iterations:` opens the list, any other closes it.
+      const key = /^ {4}([A-Za-z_]+):/.exec(line)
+      if (key) {
+        inIterations = key[1] === 'iterations'
+        iteration = null
+        continue
+      }
+      if (!inIterations) continue
+      const item = /^ {6}- ([A-Za-z_]+):(.*)$/.exec(line)
+      const field = item ?? /^ {8}([A-Za-z_]+):(.*)$/.exec(line)
+      if (!field) continue
+      if (item) {
+        iteration = { session: null }
+        phase.iterations.push(iteration)
+      }
+      if (iteration && field[1] === 'session') iteration.session = scalar(field[2] ?? '') || null
     }
   }
 
   if (!kind) return null
-  return { kind, identifier: identifier || null, name, url, phases }
+  return { kind, identifier: identifier || null, name, url, phases, auto }
 }
 
 export type PhaseCell = { number: number; label: string; status: PhaseStatus }

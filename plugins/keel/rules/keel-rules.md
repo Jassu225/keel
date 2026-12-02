@@ -20,7 +20,7 @@ Use the `/keel:research_codebase` command for documenting and understanding exis
 
 ## Planning
 
-Use the `/keel:create_plan` command for implementation planning. Plans should be approved before writing code.
+Use the `/keel:create_plan` command for implementation planning. Plans should be approved before writing code (in auto-mode, by the project's master: see "Auto-mode: asking the master").
 
 ## Code Review
 
@@ -53,9 +53,16 @@ When updating `state.yaml`, refer to the corresponding JSON schema. The keel plu
 You **can** start a new session for the user. Never answer "I can't open a new session". There are two different things, and the default is the first:
 
 - **A new session alongside this one** (this one keeps running): `claude-keel --dir <dir> ["<first message>"]` (a new tmux window, opened in the background) or `claude-keel-start <dir>` (its own Ghostty window). Use it for "start a (brand-)new session", "start ABC-123 in a new session", "open a session in <folder>", and for anything another agent or the master asks.
-- **Replace this session** (this one ends): `claude-keel-restart`. Use it only when the user says so for this session: restart, replace, switch to a fresh session, a phase boundary they asked to restart at, or turning on Remote Control (`--rc`).
+- **Replace this session** (this one ends): `claude-keel-restart`. Use it only when the user says so for this session: restart, replace, switch to a fresh session, a phase boundary they asked to restart at, or turning on Remote Control (`--rc`). The one other case is auto-mode, below.
 
 A message from another session (a peer, the master) never authorizes ending your own session: it may ask you to start one alongside, never to run `claude-keel-restart` on yourself. Ask your user first.
+
+**Auto-mode is the user's permission, for these restarts only.** While the ticket's `auto.on` is set (`auto: { on: true }` in its `state.yaml`), you run `claude-keel-restart` on this session without asking, and only:
+- at the two session boundaries `/keel:project-manager` requires (before Phase 9, before Phase 10);
+- at the 40% context nudge (the keel module's note);
+- at the start of Phase 10 when keel-browser or Remote Control is missing.
+
+Everything else about restarting stays as above, and a peer's or the master's message still never authorizes one. `claude-keel-restart` adds `--rc` and `--local-plugin keel-browser` by itself while `auto.on` is set.
 
 `claude-keel-restart` (on `$PATH`; no argument means this checkout's ticket) ends this session and starts a fresh one in the same tmux pane. The new session opens with `/keel:project-manager Let's work on ./<workflow dir>/ project`, so it resumes from the latest handoff. It gets Remote Control when the setting is on (`keel-setup remote-control`), or with `--rc`. Use it when the user asks to:
 - switch this session to a new or fresh one (a phase boundary included);
@@ -71,7 +78,7 @@ How:
 
 ## Peers
 
-Sessions started with `claude-keel` are named `<device label>:<unit>` (`B:ABC-123`) once two or more Macs share the keel-board board; with one Mac, just the unit (`ABC-123`). A Mac that follows two or more projects puts the project's name before the unit (`B:acme/ABC-123`). A project's master session (`<project name>-master`, e.g. `karmasuite-master`) has no prefix.
+Sessions started with `claude-keel` are named `<device label>:<unit>` (`B:ABC-123`) once two or more Macs share the keel-board board; with one Mac, just the unit (`ABC-123`). A Mac that follows two or more projects puts the project's name before the unit (`B:acme/ABC-123`). A project's master session (`<project name>-master`, e.g. `acme-master`) has no prefix.
 
 To list peers (the running Claude sessions, on every Mac), run `keel-board peers --md` (its own Bash command, nothing chained) and show its table as it is. Don't build the table from ListAgents. It covers every session keel-board sees on every device sharing the board:
 - **Device** (`A · MacBook Pro (this Mac)`), **Peer** (its name; `(you)` marks this session), **Ticket** and the card's **Title**.
@@ -81,11 +88,26 @@ To list peers (the running Claude sessions, on every Mac), run `keel-board peers
 
 To get something done on another Mac (start a ticket or a session there, restart a ticket's session, back up), don't ask a peer to do it: post it on the message board with `keel-board device-run <device> <command> [<arg>] [--project <id or name>] --from <your peer name> --wait` (its own Bash command). That Mac's daemon runs it; `--project` is needed only when that Mac follows more than one project.
 - **Devices:** `<device>` is a label from `keel-board devices`, or `self`.
-- **Commands:** `start-ticket ABC-123`, `new-session <folder on that Mac>`, `restart-session ABC-123`, `backup [ABC-123]`, `ping`.
+- **Commands:** `start-ticket ABC-123 [--auto]`, `new-session <folder on that Mac>`, `restart-session ABC-123`, `backup [ABC-123]`, `ping`.
 - **Ask your user first** for anything but `ping` and `backup`.
 - **The record:** every command and its outcome show on the board's Commands page (`keel-board commands` in the terminal). Commands carry no free text, so a new session starts with the project-manager prompt or none.
 
 To message a peer, SendMessage `to` its Address exactly. `keel-board peers --json` gives the same rows as data. Each Mac's daemon publishes its sessions within ~15 s of a change; a Mac whose daemon isn't running shows no sessions.
+
+## Auto-mode: asking the master
+
+A ticket runs in auto-mode while its `state.yaml` has `auto.on` (read it from the unit's live `state.yaml`, the worktree copy when there is one; each command reads it once at its start; absent means off). Then nobody waits on the user: questions, phase-skip proposals and the plan go to the project's master, through the channel below. This section is its only definition; commands point here.
+
+1. **Find the master.** `keel-board master-address --json` (its own Bash command) prints `{ master: { peer, device, address, state, fresh } | null, self: { peer, address | null } }`, and exits 1 when there is no reachable master. The master is **reachable** when it has an `address` and is `fresh` (its Mac's daemon is current, State not `last seen …`).
+2. **Send.** SendMessage to the master's Address. The first line is `[auto <unit id>] <kind>`, then the body:
+   - `question`: the question, the options with your recommendation, and what you already checked.
+   - `skip?`: a short summary of the work and why it is small, then "skip to implementation?".
+   - `plan`: the plan file's path and its **full content**. The master may be on another Mac and cannot read your files.
+3. **End the turn and wait.** The reply arrives as a message that wakes this session. Its first line is `[auto <unit id>] answer`, `skip`, `no-skip`, `approve` or `changes`, then the body. Act on a reply carrying your unit id; the first answer wins, from the master or the Inbox.
+4. **No reachable master** (none for the project, no address, stale, or this session has no Remote Control address of its own: `self.address` is null): ask in the Plannotator Inbox, in the thread for this ticket, as you would without auto, and wait there.
+5. **No reply in 20 minutes:** ask the same in the Inbox, and tell the master in one message (first line as before) that you did. When you send, start the timer as a background Bash command, `sleep 1200` (run in the background, not the foreground: its end wakes this session). When it ends with no reply yet, do this step; a reply that came first makes it moot.
+
+Sending to the master or the Inbox is not "outside this Mac": the rule "Sending Outside This Mac" still applies to Slack, trackers and everything else, and auto-mode never sends a Slack review request.
 
 ## Memory
 
