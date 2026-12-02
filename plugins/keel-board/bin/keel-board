@@ -120,8 +120,9 @@ case "$cmd" in
       # Sync source over the deployed copy (node_modules + .next are preserved;
       # they live only in $WEB, never in the bundled source). `cp -R` only adds,
       # so clear the source dirs first: a route or component deleted upstream
-      # would otherwise stay in the build (as /api/linear-refresh did).
-      rm -rf "$WEB/app" "$WEB/components" "$WEB/lib"
+      # would otherwise stay in the build (as /api/linear-refresh did), and another
+      # copy's test/ would fail this build's type check.
+      rm -rf "$WEB/app" "$WEB/components" "$WEB/lib" "$WEB/test"
       rsync -a --exclude node_modules --exclude .next "$PLUGIN_ROOT/web/" "$WEB/"
       ( cd "$WEB" && npm install --no-audit --no-fund --cache "$DATA_DIR/.npm" && npm run build ) || BUILD_FAILED=1
     fi
