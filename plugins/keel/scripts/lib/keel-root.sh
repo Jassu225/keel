@@ -113,8 +113,8 @@ ks_root() {
 # <name>'s folder in the keel marketplace's own copy of the repo,
 # installed or not: a clone (directory marketplace) or Claude Code's clone of
 # the GitHub repo (~/.claude/plugins/marketplaces/keel), which every
-# marketplace update refreshes. The on-demand plugins (keel-master, keel-browser)
-# load from here with --plugin-dir, so they need no install on any machine.
+# marketplace update refreshes. The on-demand plugin (keel-master)
+# loads from here with --plugin-dir, so it needs no install on any machine.
 ksr_marketplace_root() {
   local d
   d="$(jq -r '.keel | (.installLocation // .source.path) // empty' \

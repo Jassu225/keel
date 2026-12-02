@@ -330,7 +330,7 @@ test('refusal: the auto command needs a unit and a boolean on', () => {
   assert.ok(COMMANDS.auto);
 });
 
-test('start-ticket --auto: keel-start-ticket gets --auto and KEEL_AUTO_BY, the session opens with Remote Control and keel-browser', async () => {
+test('start-ticket --auto: keel-start-ticket gets --auto and KEEL_AUTO_BY, the session opens with Remote Control', async () => {
   const steps: Step[] = [];
   const out = await runCommand(
     { command: 'start-ticket', args: { ticket: 'KAR-9', auto: true }, from: { deviceId: 'dev-a', by: 'karmasuite-master' } },
@@ -343,7 +343,7 @@ test('start-ticket --auto: keel-start-ticket gets --auto and KEEL_AUTO_BY, the s
     {},
   );
   assert.deepEqual(steps[0], { kind: 'keel', name: 'keel-start-ticket', args: ['KAR-9', '--no-launch', '--auto'], cwd: root, env: { KEEL_AUTO_BY: 'karmasuite-master' } });
-  assert.deepEqual(steps[1], { kind: 'keel', name: 'claude-keel-start', args: ['/wt/kar-9', '--rc', '--local-plugin', 'keel-browser', '/keel:project-manager go'] });
+  assert.deepEqual(steps[1], { kind: 'keel', name: 'claude-keel-start', args: ['/wt/kar-9', '--rc', '/keel:project-manager go'] });
   assert.equal(out.status, 'ok');
   assert.match(out.message, /auto-mode/);
   // auto: false behaves as no flag at all.

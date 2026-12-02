@@ -100,14 +100,15 @@ MANAGED_SETTINGS="/Library/Application Support/ClaudeCode/managed-settings.json"
 DENY=('Bash(security *)' 'Bash(/usr/bin/security *)')
 # Commands that get a ~/.local/bin shim (plugin:command).
 SHIMS=(keel:linear keel:slack keel:grain keel:keel-time keel:keel-config keel:keel-setup keel:keel-root keel:keel-project keel:keel-start keel:claude-keel
-  keel:claude-keel-start keel:claude-start keel:claude-keel-master keel:claude-keel-restart keel:claude-keel-test keel:keel-master-view
+  keel:claude-keel-start keel:claude-start keel:claude-keel-master keel:claude-keel-restart keel:keel-master-view
   keel:remove_worktree keel:create-worktree keel:keel-start-ticket keel:keel-start-project
   keel:spec_metadata.sh keel:quit-chrome keel:mem-info keel:resolve-plugin-dir keel:statusline
   keel-board:keel-board)
 # Shims earlier versions wrote for commands that are gone (claude-keel-rc is now
 # `claude-keel --dir`, claude-keel-rc-restart is claude-keel-restart, keel-claude runs
-# only by path): removed when the shims are written, if they are Keel shims.
-RETIRED_SHIMS=(keel-claude claude-keel-rc claude-keel-rc-restart claude-ks-serena deploy.sh pre-deploy.sh quality-typecheck.sh)
+# only by path, claude-keel-test is gone: keel-browser is installed like keel-board):
+# removed when the shims are written, if they are Keel shims.
+RETIRED_SHIMS=(keel-claude claude-keel-test claude-keel-rc claude-keel-rc-restart claude-ks-serena deploy.sh pre-deploy.sh quality-typecheck.sh)
 # The status line command written by `keel-setup statusline`: the shim, so it
 # follows plugin updates and needs no PATH.
 STATUSLINE_CMD='~/.local/bin/statusline'
@@ -532,17 +533,17 @@ doctor() {
          "keel-setup apply --dev   (clone)  or, in your KarmaSuite checkout:  claude plugin install --scope local ks-suite@karmasuite" ;;
   esac
   local p root
-  for p in keel:error keel-board:warn; do
+  for p in keel:error keel-board:warn keel-browser:warn; do
     lvl="${p#*:}"; p="${p%%:*}"
     if root="$(ks_root "$p")"; then check "plugin:$p" "$lvl" 1 "$p at $root"
     else check "plugin:$p" "$lvl" 0 "$p not found" "in your KarmaSuite checkout: claude plugin install --scope local $p@$MARKETPLACE"; fi
   done
-  # On-demand plugins are never installed: their launchers load them with
-  # --plugin-dir from the marketplace's copy of the repo. An install of one
-  # (any scope) blocks that copy, and enabling one via settings made Claude
+  # keel-master is on demand and never installed: its launcher loads it with
+  # --plugin-dir from the marketplace's copy of the repo. An install of it
+  # (any scope) blocks that copy, and enabling it via settings made Claude
   # Code install it user-wide.
   local ip; ip="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/installed_plugins.json"
-  for p in keel-master keel-browser; do
+  for p in keel-master; do
     if root="$(ksr_marketplace_root "$p")"; then check "plugin:$p" info 1 "$p loads on demand from $root"
     else check "plugin:$p" info 0 "$p is not in the $MARKETPLACE marketplace's folder" "claude plugin marketplace update $MARKETPLACE"; fi
     local where; where="$(jq -r --arg id "$p@$MARKETPLACE" '(.plugins[$id] // [])[] | "\(.scope)\(if .projectPath then " " + .projectPath else "" end)"' "$ip" 2>/dev/null | paste -sd ';' -)"
@@ -793,7 +794,7 @@ remote_control_settings() {
     say "Remote Control is already on for claude-keel sessions (keel.KEEL_REMOTE_CONTROL=1)"
   else
     say "To set keel.KEEL_REMOTE_CONTROL=1 in $(ksc_dir)/keel.env: Claude started with claude-keel"
-    say "(claude-keel-restart, claude-keel-test too) gets --rc (Remote Control); a plain \`claude\` is unchanged."
+    say "(claude-keel-restart too) gets --rc (Remote Control); a plain \`claude\` is unchanged."
     say "Remote Control keeps those sessions' transcripts on Anthropic's servers; commands still run only here."
     if ! interactive && [ "$YES" = 0 ]; then
       # No one to ask: one command does both (the old block, if any, goes too).

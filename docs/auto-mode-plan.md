@@ -312,3 +312,15 @@ Every part builds against this. A change to it goes here first.
   accepted because the key lives only on the owner's Macs and in ks-works.
   Auto still never merges or releases. Each lift by a device command posts a
   macOS notice on the target Mac (keel-board 0.16.1).
+
+## Update, 2026-12-02: keel-browser is installed normally
+
+keel-browser is installed per project like keel-board, no longer loaded on
+demand, and `claude-keel-test` is gone. The auto launches no longer pass
+`--local-plugin keel-browser`: `claude-keel-restart` under auto adds only `--rc`,
+`keel-start-ticket --auto` launches with Remote Control only, and a
+`device-run … start-ticket --auto` runs `claude-keel-start <worktree> --rc <prompt>`.
+Phase 10 under auto restarts only for Remote Control; when the agent-browser
+tools are missing, keel-browser isn't installed or enabled in the project, and
+the agent tells the master or the user instead of restarting. The text above
+describes the earlier on-demand design.

@@ -1,9 +1,0 @@
-#!/bin/bash
-# claude-keel-test — claude (via keel-claude) with the keel-browser plugin (browser testing: the
-# agent-browser MCP server and the test-video skill) loaded for this session.
-#
-#   claude-keel-test [<claude-keel args>…]
-#
-# Every argument passes through to claude, e.g. `claude-keel-test --name KAR-123`.
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-exec "$SCRIPT_DIR/keel-claude" --local-plugin keel-browser "$@"

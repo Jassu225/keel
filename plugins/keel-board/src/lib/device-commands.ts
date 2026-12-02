@@ -35,7 +35,7 @@ export const OUTPUT_MAX = 8000;
 
 export const COMMANDS: Record<DeviceCommandName, string> = {
   ping: 'Check that the device answers: its keel-board version.',
-  'start-ticket': 'Start a ticket: prepare its worktree (keel-start-ticket) and open a claude-keel session there in a new window (with --auto: in auto-mode, with Remote Control and keel-browser).',
+  'start-ticket': 'Start a ticket: prepare its worktree (keel-start-ticket) and open a claude-keel session there in a new window (with --auto: in auto-mode, with Remote Control).',
   'new-session': "Open a new claude-keel session in a folder (a followed project's checkout or one of its worktrees), in a new window, with no first message.",
   'restart-session': "Replace a ticket's running session with a fresh one (claude-keel-restart), in the same tmux pane.",
   backup: "Back up the device's sessions now (one ticket's with a unit), as the daily sweep does.",
@@ -286,7 +286,7 @@ export async function runCommand(
       return { status: 'ok', message: `keel-board ${about.version} on ${about.device} answers`, output: '', exitCode: 0 };
     case 'start-ticket': {
       const ticket = a.ticket!.trim();
-      // --auto: the ticket starts in auto-mode (KEEL_AUTO_BY: who asked) and its session opens with Remote Control and keel-browser, as keel-start-ticket --auto would launch it.
+      // --auto: the ticket starts in auto-mode (KEEL_AUTO_BY: who asked) and its session opens with Remote Control, as keel-start-ticket --auto would launch it.
       const auto = a.auto === true;
       const prep = await exec({
         kind: 'keel',
@@ -307,7 +307,7 @@ export async function runCommand(
           exitCode: prep.code,
         };
       }
-      const open = await exec({ kind: 'keel', name: 'claude-keel-start', args: [worktree, ...(auto ? ['--rc', '--local-plugin', 'keel-browser'] : []), prompt], ...tryEnv });
+      const open = await exec({ kind: 'keel', name: 'claude-keel-start', args: [worktree, ...(auto ? ['--rc'] : []), prompt], ...tryEnv });
       const both = `${prep.output}\n── claude-keel-start\n${open.output}`;
       return open.code === 0
         ? { status: 'ok', message: `${ticket}: a new session${auto ? ' (auto-mode)' : ''} in its worktree ${worktree}, in a new window${prep.code ? ` (keel-start-ticket exited ${prep.code}: ${lastLine(prep.output)})` : ''}`, output: tail(both), exitCode: 0 }

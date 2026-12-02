@@ -331,7 +331,7 @@ async function main() {
   // --no-launch: prepare the ticket and its worktree, then print KEEL_WORKTREE= and
   // KEEL_PROMPT= instead of starting Claude (the /keel:start-ticket skill starts it).
   // --auto: auto-mode on for the ticket (state.yaml `auto`), and the session starts with
-  // Remote Control and keel-browser (lib/worktree.ts autoLaunch).
+  // Remote Control (lib/worktree.ts autoLaunch).
   let auto = false;
   const args = process.argv.slice(2).filter((a) => {
     if (a === '--auto') {
@@ -354,7 +354,7 @@ ${chalk.cyan('Arguments:')}
   issue-url      Linear issue URL (e.g., https://linear.app/karmasuite/issue/KAR-123/fix-bug), or just its identifier (KAR-123)
   output-path    Optional output file path (default: ./workflow/{username}/tickets/{identifier}/state.yaml)
   --auto         Auto-mode on: writes auto: { on, since, by } into state.yaml (by: $KEEL_AUTO_BY, else
-                 keel-start-ticket) and starts the session with Remote Control and keel-browser
+                 keel-start-ticket) and starts the session with Remote Control
 
 ${chalk.cyan('Environment:')}
   LINEAR_API_KEY  Required. Get from https://linear.app/settings/api

@@ -1,10 +1,11 @@
 # keel-browser
 
-Browser testing for Keel sessions. Loaded only on demand:
-
-```bash
-claude-keel-test            # same as: claude-keel --local-plugin keel-browser
-```
+Browser testing for Keel sessions. Installed per project, like `keel-board`: in
+the project's checkout, `claude plugin install --scope local keel-browser@keel`
+(or through the project's bundle, which lists it, such as `ks-suite` for
+KarmaSuite). It is then present in every session there, with no launcher. If the
+agent-browser tools are missing from a session, the plugin isn't installed or
+enabled in that project (`keel-setup doctor` says which).
 
 ## What's in it
 

@@ -1,7 +1,7 @@
 #!/bin/bash
 # keel-claude — start `claude` for KarmaSuite: behind claude-keel (the command to
 # type) and the other Keel launchers (claude-keel-restart, claude-keel-master,
-# claude-keel-test, keel-start-ticket). Not on PATH: they run it by its path.
+# keel-start-ticket). Not on PATH: they run it by its path.
 #
 #   keel-claude [--local-plugin <name>]… [--plugin <name>]… [claude args…]
 #
@@ -10,7 +10,7 @@
 # plain `claude`. The plugins, the Keel rules (SessionStart context; only in a
 # project on the list, lib/project.sh), the task
 # list (the worktree's settings.local.json) and the tokens (Keychain) come
-# from the plugin system; an on-demand plugin (keel-master, keel-browser) loads for
+# from the plugin system; an on-demand plugin (keel-master) loads for
 # this session only with --plugin-dir, from the keel marketplace's copy
 # of the repo (a clone: its own folder). It is never installed: enabling one
 # with --settings made Claude Code install it user-wide on every launch, and an

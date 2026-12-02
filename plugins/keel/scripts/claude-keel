@@ -7,7 +7,7 @@
 #     agents on other Macs can tell it apart and message it;
 #   - Remote Control when it is on (keel.KEEL_REMOTE_CONTROL=1, `keel-setup
 #     remote-control`), or for this session with --rc;
-#   - on-demand plugins: --local-plugin / --plugin <name> (keel-master, keel-browser)
+#   - on-demand plugins: --local-plugin / --plugin <name> (keel-master)
 #     load for this session only.
 #
 #   claude-keel [--rc] [--local-plugin <name>]… [claude args…]          here

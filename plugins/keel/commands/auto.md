@@ -22,11 +22,11 @@ Phase 1 (context) stays with the user. After it, nobody waits on the user:
 - No questions, no plan mode, no "Mark as COMPLETED?", no pauses in Phase 10.
 - Questions, phase-skip proposals and the plan go to the project's master, which answers (it asks the user in the Plannotator Inbox only when it is unsure). With no reachable master they go to the Inbox. The channel is in keel-rules.md, "Auto-mode: asking the master".
 - The master can skip Phase 2 and Phase 9 when the change is clearly small. Otherwise the plan is approved by the master before Phase 10.
-- The plan and the implementation each run in a fresh session; auto restarts on its own at those boundaries and at the 40% context nudge, with Remote Control and keel-browser.
+- The plan and the implementation each run in a fresh session; auto restarts on its own at those boundaries and at the 40% context nudge, with Remote Control.
 - Phase 10 ends with the finish: the PR, the project's review loop if it has one, the P0 tests recorded on video with keel-browser, and a report in the Plannotator Inbox. It then stops. Merging, releasing, deploying and the Slack review request stay with the user.
 
 `off` hands every one of those back to the user from the next step. Turning it off does not undo a phase skip.
 
 ## After `on`
 
-Check this session. If keel-browser is not loaded (no agent-browser MCP tools among yours), or Remote Control is off (`keel-board master-address --json` has `.self.address` null), say in one line that a restart will happen before Phase 10 starts (it needs both; auto permits it). Do not restart now.
+Check this session. If Remote Control is off (`keel-board master-address --json` has `.self.address` null), say in one line that a restart will happen before Phase 10 starts (auto permits it). Do not restart now. If the agent-browser tools are missing from yours, keel-browser isn't installed or enabled in this project: say so in one line (the P0 tests need it) rather than restart for it.

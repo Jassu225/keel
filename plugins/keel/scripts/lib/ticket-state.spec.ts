@@ -53,7 +53,7 @@ test('--auto writes on, now, and $KEEL_AUTO_BY or keel-start-ticket', () => {
   assert.equal(autoBlock({ KEEL_AUTO_BY: '  ' }, now).by, 'keel-start-ticket')
 })
 
-test('an auto session launches with keel-browser and Remote Control; others as before', () => {
-  assert.deepEqual(autoLaunch(true), { args: ['--local-plugin', 'keel-browser'], env: { KEEL_REMOTE_CONTROL: '1' } })
+test('an auto session launches with Remote Control; others as before', () => {
+  assert.deepEqual(autoLaunch(true), { args: [], env: { KEEL_REMOTE_CONTROL: '1' } })
   assert.deepEqual(autoLaunch(false), { args: [], env: {} })
 })

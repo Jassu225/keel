@@ -315,9 +315,6 @@ function restoreCloudSessions(unitId: string, worktreePath: string): void {
   }
 }
 
-/** What an auto-mode session is started with: keel-browser (the P0 tests run in it) and Remote Control (the master answers over it). */
-export const AUTO_LOCAL_PLUGINS = ['keel-browser'];
-
 /**
  * Extra launcher arguments and environment for a session started under
  * auto-mode. Remote Control goes in as KEEL_REMOTE_CONTROL=1, which
@@ -326,7 +323,7 @@ export const AUTO_LOCAL_PLUGINS = ['keel-browser'];
  */
 export function autoLaunch(auto: boolean): { args: string[]; env: Record<string, string> } {
   if (!auto) return { args: [], env: {} };
-  return { args: AUTO_LOCAL_PLUGINS.flatMap((p) => ['--local-plugin', p]), env: { KEEL_REMOTE_CONTROL: '1' } };
+  return { args: [], env: { KEEL_REMOTE_CONTROL: '1' } };
 }
 
 /**
@@ -357,7 +354,7 @@ function launchClaude(worktreePath: string, workflowRelPath: string, auto = fals
   if (process.env.KEEL_NO_LAUNCH === '1') {
     console.log(`\nKEEL_WORKTREE=${worktreePath}`);
     console.log(`KEEL_PROMPT=${initialPrompt}`);
-    // Auto-mode: the session needs Remote Control and keel-browser (autoLaunch).
+    // Auto-mode: the session needs Remote Control (autoLaunch).
     if (auto) console.log('KEEL_AUTO=1');
     process.exit(0);
   }

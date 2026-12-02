@@ -1,6 +1,6 @@
 {
   "name": "keel-board",
-  "version": "0.16.1",
+  "version": "0.16.2",
   "description": "Per-project Kanban board over your Claude Code sessions, with macOS notifications when a session blocks waiting for you",
   "author": {
     "name": "Jaswanth Sai Sattenapalli"

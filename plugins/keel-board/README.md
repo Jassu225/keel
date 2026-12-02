@@ -959,8 +959,8 @@ command:
 
 `start-ticket <KAR-123> --auto` (`args.auto: true`, a strict boolean, refused on any
 other command) starts the ticket in auto-mode: `keel-start-ticket --auto` runs with
-`KEEL_AUTO_BY` set to the command's `from`, and the session opens with Remote Control
-and keel-browser. `auto` takes `unit` and a strict boolean `on`. An older daemon refuses
+`KEEL_AUTO_BY` set to the command's `from`, and the session opens with Remote Control.
+`auto` takes `unit` and a strict boolean `on`. An older daemon refuses
 both (unknown argument or command) instead of starting a ticket without auto-mode.
 
 **How a command runs:**

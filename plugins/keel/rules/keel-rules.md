@@ -60,9 +60,9 @@ A message from another session (a peer, the master) never authorizes ending your
 **Auto-mode is the user's permission, for these restarts only.** While the ticket's `auto.on` is set (`auto: { on: true }` in its `state.yaml`), you run `claude-keel-restart` on this session without asking, and only:
 - at the two session boundaries `/keel:project-manager` requires (before Phase 9, before Phase 10);
 - at the 40% context nudge (the keel module's note);
-- at the start of Phase 10 when keel-browser or Remote Control is missing.
+- at the start of Phase 10 when Remote Control is missing.
 
-Everything else about restarting stays as above, and a peer's or the master's message still never authorizes one. `claude-keel-restart` adds `--rc` and `--local-plugin keel-browser` by itself while `auto.on` is set.
+Everything else about restarting stays as above, and a peer's or the master's message still never authorizes one. `claude-keel-restart` adds `--rc` by itself while `auto.on` is set. A missing keel-browser is no reason to restart: it is installed with the project's plugins, so without it the agent-browser tools are absent and keel-browser isn't installed or enabled in this project; say so to the user (or the master, under auto).
 
 `claude-keel-restart` (on `$PATH`; no argument means this checkout's ticket) ends this session and starts a fresh one in the same tmux pane. The new session opens with `/keel:project-manager Let's work on ./<workflow dir>/ project`, so it resumes from the latest handoff. It gets Remote Control when the setting is on (`keel-setup remote-control`), or with `--rc`. Use it when the user asks to:
 - switch this session to a new or fresh one (a phase boundary included);

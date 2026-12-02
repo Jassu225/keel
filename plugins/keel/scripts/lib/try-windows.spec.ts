@@ -314,15 +314,15 @@ const AUTO_ON = 'worktree_dir: "~/x"\nauto:\n  on: true\n  since: "2026-12-02T10
 
 test('claude-keel-restart --local-plugin: the plugins reach the apply stage; no auto, no Remote Control added', () => {
   const f = restartFixture('worktree_dir: "~/x"\nphases: []\n')
-  const r = f.run('claude-keel-restart', ['KAR-12', '--local-plugin', 'keel-browser', '--local-plugin', 'other'], FLOW_ENV(f))
+  const r = f.run('claude-keel-restart', ['KAR-12', '--local-plugin', 'plugin-a', '--local-plugin', 'other'], FLOW_ENV(f))
   assert.equal(r.status, 0, r.stderr + r.stdout)
   const [, , , , rc, ...plugins] = applyWords(f)
   assert.equal(rc, '')
-  assert.deepEqual(plugins, ['keel-browser', 'other'])
+  assert.deepEqual(plugins, ['plugin-a', 'other'])
   assert.doesNotMatch(r.stdout, /Auto-mode/)
 })
 
-test('claude-keel-restart on a ticket with auto.on: adds --rc and keel-browser by itself, once', () => {
+test('claude-keel-restart on a ticket with auto.on: adds --rc by itself, once, and no plugin', () => {
   const f = restartFixture(AUTO_ON)
   const r = f.run('claude-keel-restart', ['KAR-12'], FLOW_ENV(f))
   assert.equal(r.status, 0, r.stderr + r.stdout)
@@ -330,15 +330,16 @@ test('claude-keel-restart on a ticket with auto.on: adds --rc and keel-browser b
   assert.match(r.stdout, /Remote Control on/)
   const [, , , , rc, ...plugins] = applyWords(f)
   assert.equal(rc, '1')
-  assert.deepEqual(plugins, ['keel-browser'])
+  assert.deepEqual(plugins, [])
+  assert.doesNotMatch(r.stdout, /keel-browser/)
 
-  // the caller already passed both: no duplicates
+  // the caller's own --local-plugin still passes through, and --rc is not doubled
   const g = restartFixture(AUTO_ON)
-  const r2 = g.run('claude-keel-restart', ['KAR-12', '--rc', '--local-plugin', 'keel-browser'], FLOW_ENV(g))
+  const r2 = g.run('claude-keel-restart', ['KAR-12', '--rc', '--local-plugin', 'other'], FLOW_ENV(g))
   assert.equal(r2.status, 0, r2.stderr + r2.stdout)
   const [, , , , rc2, ...plugins2] = applyWords(g)
   assert.equal(rc2, '1')
-  assert.deepEqual(plugins2, ['keel-browser'])
+  assert.deepEqual(plugins2, ['other'])
 })
 
 test('claude-keel-restart with auto off or absent adds nothing; --dry-run says what it would do and schedules nothing', () => {
@@ -352,14 +353,14 @@ test('claude-keel-restart with auto off or absent adds nothing; --dry-run says w
   const dry = on.run('claude-keel-restart', ['KAR-12', '--dry-run'], FLOW_ENV(on))
   assert.equal(dry.status, 0, dry.stderr + dry.stdout)
   assert.match(dry.stdout, /Remote Control on/)
-  assert.match(dry.stdout, /Plugins loaded for it: keel-browser/)
+  assert.doesNotMatch(dry.stdout, /Plugins loaded for it/)
   assert.match(dry.stdout, /dry run/)
   assert.ok(!on.calls().some((c) => c[1] === 'run-shell'))
 })
 
 test('claude-keel-restart --master refuses --local-plugin', () => {
   const f = restartFixture()
-  const r = f.run('claude-keel-restart', ['--master', '--local-plugin', 'keel-browser'], FLOW_ENV(f))
+  const r = f.run('claude-keel-restart', ['--master', '--local-plugin', 'plugin-a'], FLOW_ENV(f))
   assert.equal(r.status, 2)
 })
 
@@ -375,9 +376,9 @@ test('claude-keel-restart --apply hands the plugins and Remote Control to claude
   chmodSync(join(dir, 'claude-keel'), 0o755)
   const run = (args: string[]) => spawnSync(join(dir, 'claude-keel-restart'), ['--apply', ...args], { cwd: f.repo, env: f.env(FLOW_ENV(f)), encoding: 'utf8', timeout: 60_000 })
 
-  const r = run(['999999', '/some/dir', 'the prompt', '%9', '1', 'keel-browser', 'other'])
+  const r = run(['999999', '/some/dir', 'the prompt', '%9', '1', 'plugin-a', 'other'])
   assert.equal(r.status, 0, r.stderr)
-  assert.equal(readFileSync(f.out, 'utf8'), '[--dir][/some/dir][--pane][%9][--rc][--local-plugin][keel-browser][--local-plugin][other][the prompt]')
+  assert.equal(readFileSync(f.out, 'utf8'), '[--dir][/some/dir][--pane][%9][--rc][--local-plugin][plugin-a][--local-plugin][other][the prompt]')
 
   // as before when there are none (a six-argument call from an older script)
   const plain = run(['999999', '/some/dir', 'the prompt', '', ''])
