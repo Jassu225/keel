@@ -80,10 +80,10 @@ approved ("Yes, build it"), 2026-12-02. The build contract is at the end.
 6. **The finish, in this order:**
    1. The PR.
    2. The project's review loop, if its profile names one.
-   3. The P0 tests with keel-browser `test-video`, one video each.
-   4. An Inbox report with the videos. Then it stops.
+   3. The P0 tests with keel-browser `test-video`: each P0 one part, joined into one review video (a chapter per check).
+   4. An Inbox report with the video. Then it stops.
 
-   It never stops before the videos are ready. Merging, releasing and
+   It never stops before the video is ready. Merging, releasing and
    deploying stay yours, and so does the Slack review request.
 7. **The review loop is generic in keel and named in the profile.**
    - Profile field `review.loop` (e.g. `"greploop"`), documented in

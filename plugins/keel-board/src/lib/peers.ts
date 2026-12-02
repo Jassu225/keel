@@ -204,8 +204,12 @@ export function masterAddress(rows: readonly PeerRow[], project: { id: string; n
     if (!n) return false;
     return n === want || (n === LEGACY_MASTER_PEER && legacyIsMine(r.session?.projectId));
   });
+  // A master under the project's own name wins outright: a legacy `keel-master` left
+  // running from before masters were per project (pre-0.15) is never chosen beside it.
+  const named = matches.filter((r) => r.session?.name?.trim().toLowerCase() === want);
+  const pool = named.length ? named : matches;
   const reachable = (r: PeerRow): number => Number(!!r.address && !r.device.stale) * 2 + Number(!r.device.stale);
-  const best = [...matches].sort((a, b) => reachable(b) - reachable(a))[0] ?? null;
+  const best = [...pool].sort((a, b) => reachable(b) - reachable(a))[0] ?? null;
   const you = rows.find((r) => r.you && r.session);
   const self = { peer: you?.session?.name?.trim() || null, address: you?.session?.bridgeSessionId ? `bridge:${you.session.bridgeSessionId}` : null };
   if (!best?.session) return { master: null, self, why: `no master session is running for ${project.name} (looked for ${project.name}-master)` };

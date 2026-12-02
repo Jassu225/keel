@@ -208,9 +208,9 @@ tokens or customer data (use the test data's names and amounts).
    ```bash
    node <this skill's folder>/scripts/finish-video.mjs <dir>/raw-1.webm <dir>/raw-2.webm --chapters <dir>/chapters-1.json --chapters <dir>/chapters-2.json
    ```
-   It writes `<dir>/raw-review.mp4` (`--out` to change it) with its chapters
+   It writes `<dir>/review.mp4` (`--out` to change it) with its chapters
    (the captions are already in the picture), writes the transcript beside it as
-   `<dir>/raw-review.vtt`, and prints the video's length and each chapter's
+   `<dir>/review.vtt`, and prints the video's length and each chapter's
    start time. `--still-speedup N` changes how much faster still stretches
    play (default 8).
 4. Write `<dir>/report.md`: one row per check with its title, PASS/FAIL, what

@@ -219,6 +219,26 @@ if [ -n "$MASTER" ]; then
     PID="$(pid_for_session "$SID")"
     [ -z "$PID" ] || echo "Master session $SID runs as pid $PID."
   fi
+  # A master started before masters were per project (keel-board < 0.15) is
+  # recorded only in the old <data dir>/master/session.json. If it is still
+  # running in this project's checkout, it is the one to replace; its old record
+  # is then retired so it is never picked again.
+  LEGACY_FILE="$(dirname "$MASTER_DIR")/session.json"
+  LEGACY=""
+  if [ -z "$PID" ] && [ -f "$LEGACY_FILE" ]; then
+    LPID="$(jq -r '.pid // empty' "$LEGACY_FILE")"
+    if [ -n "$LPID" ] && [[ "$(ps -p "$LPID" -o command= 2>/dev/null || true)" == *claude* ]]; then
+      LCWD="$(lsof -a -p "$LPID" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1)"
+      if [ -n "$LCWD" ] && { [ "$LCWD" = "$KMP_ROOT" ] || [ "$(cd "$LCWD" 2>/dev/null && pwd -P)" = "$(cd "$KMP_ROOT" && pwd -P)" ]; }; then
+        PID="$LPID"
+        SID="$(jq -r '.sessionId // empty' "$LEGACY_FILE")"
+        PANE="$(jq -r '.tmuxPane // empty' "$LEGACY_FILE")"
+        STARTED_AT="$(jq -r '.startedAt // empty' "$LEGACY_FILE")"
+        LEGACY=1
+        echo "Found a master from before per-project masters (pid $PID, recorded in $LEGACY_FILE): it is the one replaced."
+      fi
+    fi
+  fi
   if [ -z "$PID" ] && [ -z "$RECORDED_PID" ] && [ -n "$STARTED_AT" ] && [ "$(age_of "$STARTED_AT")" -lt 180 ]; then
     # session.json is under 3 minutes old with no pid and no process found yet:
     # Claude is still coming up. Starting another now would run two masters.
@@ -257,6 +277,8 @@ if [ -n "$MASTER" ]; then
   [ -z "$FORCE" ] || echo "(--force: no handoff required)"
   [ -z "$DRY" ] || { echo "(dry run: nothing killed or written)"; exit 0; }
 
+  # The old record is not used again once its master is replaced.
+  [ -z "$LEGACY" ] || mv "$LEGACY_FILE" "$LEGACY_FILE.retired" 2>/dev/null || true
   if [ -n "$HANDOFF" ]; then
     TMP="$SESSION_FILE.tmp.$$"
     jq --arg h "$HANDOFF" '.handoff = $h' "$SESSION_FILE" >"$TMP" && mv "$TMP" "$SESSION_FILE"

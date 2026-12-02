@@ -231,6 +231,31 @@ test('masterAddress: names match ignoring case; the legacy keel-master counts un
   assert.equal(both.why, null);
 });
 
+test('masterAddress: a running <project>-master wins over a legacy keel-master left from before 0.15', () => {
+  const rows = peerRows(
+    [
+      dev('dev-b', 'B', 1000, [
+        sess({ sessionId: 'old', pid: 2, name: 'keel-master', bridgeSessionId: 'session_old' }),
+        sess({ sessionId: 'new', pid: 3, name: 'karmasuite-master', bridgeSessionId: 'session_new' }),
+      ]),
+    ],
+    'dev-a',
+    NOW,
+    null,
+  );
+  const r = masterAddress(rows, KS, { followedCount: 1 });
+  assert.equal(r.master?.peer, 'karmasuite-master');
+  assert.equal(r.master?.address, 'bridge:session_new');
+  // Even one without Remote Control: the legacy one is not picked beside it.
+  const noRc = peerRows(
+    [dev('dev-b', 'B', 1000, [sess({ sessionId: 'old', pid: 2, name: 'keel-master', bridgeSessionId: 'session_old' }), sess({ sessionId: 'new', pid: 3, name: 'karmasuite-master' })])],
+    'dev-a',
+    NOW,
+    null,
+  );
+  assert.equal(masterAddress(noRc, KS, { followedCount: 1 }).master?.peer, 'karmasuite-master');
+});
+
 test('masterAddress: self.address is the Remote Control id only, never the name', () => {
   // The asking session is on this device with a name but no Remote Control: its name would reach it here, but it has no address.
   const rows = peerRows([dev('dev-a', 'A', 1000, [sess({ sessionId: 's1', pid: 11, name: 'A:KAR-7' })])], 'dev-a', NOW, 11);

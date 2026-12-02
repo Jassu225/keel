@@ -61,7 +61,9 @@ function parseArgs(argv) {
   if (!(opts.readCps > 0)) die('--read-cps must be a positive number');
   if (!opts.out) {
     const p = path.parse(opts.inputs[0]);
-    opts.out = path.join(p.dir, `${p.name.replace(/[.-]raw(-\d+)?$|-\d+$/, '').replace(/^raw(-\d+)?$/, 'raw')}-review.mp4`);
+    // raw.webm / raw-N.webm → review.mp4; checkout-raw.webm → checkout-review.mp4
+    const base = p.name.replace(/[.-]raw(-\d+)?$|-\d+$/, '').replace(/^raw(-\d+)?$/, '');
+    opts.out = path.join(p.dir, base ? `${base}-review.mp4` : 'review.mp4');
   }
   return opts;
 }

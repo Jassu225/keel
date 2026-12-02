@@ -100,8 +100,8 @@ can't write outside the checkout, so a request for another location gets a
 ```
 raw.webm                 the raw recording (agent-browser, 24 fps)
 chapters.json            title cards and verdicts with their times
-raw-review.mp4           the review video: stills cut, chapters added, captions in the picture
-raw-review.vtt           the transcript: title cards, the agent's notes and verdicts, timed to the review video
+review.mp4               the review video: stills cut, chapters added, captions in the picture
+review.vtt               the transcript: title cards, the agent's notes and verdicts, timed to the review video
 report.md                one row per check: PASS/FAIL, what was seen, time in the video
 ```
 
