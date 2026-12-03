@@ -96,6 +96,13 @@ approved ("Yes, build it"), 2026-12-02. The build contract is at the end.
      - ks-karmasuite's `profile.json` sets `review.loop: "greploop"`.
    - About greploop: it uses `gh` only, needs no API key, and stops at 5/5 with
      no open comments, or after 5 rounds.
+   - Profile field `review.rerequest` (owner, 2026-12-03): the PR comment that
+     asks the reviewer for a new review, posted after every push to an open PR
+     made outside the review loop (greploop asks for its own). The rule is in
+     keel-rules, which every session loads: on KAR-13587 the later pushes were
+     chat-requested fixes in sessions that never had implement-plan's "re-run
+     the code review" line, so Greptile reviewed only the first commit.
+     KarmaSuite: `"@greptileai"`.
 
 ## D. The context nudge (keel mod)
 
@@ -312,6 +319,14 @@ Every part builds against this. A change to it goes here first.
   accepted because the key lives only on the owner's Macs and in ks-works.
   Auto still never merges or releases. Each lift by a device command posts a
   macOS notice on the target Mac (keel-board 0.16.1).
+- **Commits still prompted** with the ask rules lifted, in bypass mode
+  (KAR-13587, 2026-12-02/03): every commit prompted, no push did. Every commit
+  command had a line break (a heredoc, or a newline inside a quoted `-m`);
+  every push was one line. Allow rules can't help in bypass (everything is
+  allowed already), so keel-rules "Commits" (keel 2.3.3) makes a commit one line
+  per call: `git add` alone, the message written with Write to the unit's
+  workflow folder, `git commit -q -F <file>`. A test: if commits still prompt,
+  the line break wasn't the cause.
 
 ## Update, 2026-12-02: keel-browser is installed normally
 

@@ -10,9 +10,18 @@ Where a project's work and context come from is in its profile: `keel-project pr
 
 Before you send or change anything outside this Mac that other people see (a chat message, a tracker item, a comment, a status), show the user exactly what will be sent and where it goes, and get an explicit yes. Use only the sources this project names (`keel-project profile --json`, `sources`): the `slack`, `linear` and `grain` commands refuse to run in a project that does not name them, and that refusal is not something to work around.
 
+## Commits
+
+One line per Bash call, so the commit doesn't stop on a permission prompt (a command with a line break in it, a heredoc or a newline inside a quoted `-m`, can prompt even where commits are allowed):
+- `git add <files>` as its own call, never chained with `&&`.
+- Write the message with the Write tool to a file in the unit's workflow folder (`{workflow dir}/commit-msg.txt`), then `git commit -q -F <that file>` as its own call. Never add the message file to the commit.
+- Never a heredoc (`-F - <<EOF`) or a multi-line `-m`.
+
 ## Pull Requests
 
 Use the `/keel:create_pr` command to create PRs.
+
+**Re-review after every push.** When the project's profile names a re-review comment (`keel-project profile --json`, `.profile.review.rerequest`), post it on the PR after every push to an open PR's branch made outside the project's review loop (a fix after a failed test, a change the user asked for in chat, in any session): `gh pr comment <number> --body "<that text>"`, its own Bash call. The review loop asks for its own reviews.
 
 ## Codebase Research
 

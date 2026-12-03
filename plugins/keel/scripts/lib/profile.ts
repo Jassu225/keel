@@ -10,6 +10,7 @@
  *   knowledge         path of its knowledge base
  *   ticketPrefixes    the keys of its tracker's tickets (`KAR`), so no unit prefix takes one
  *   review.loop       the name of the review-loop skill the agent runs after its PR (`greploop`)
+ *   review.rerequest  the PR comment that asks the project's reviewer for a re-review, posted after every push
  *
  * A project on the list uses the profile folder a person gave it
  * (`keel-project profile --set <folder>`), else the first profile that names one
@@ -41,7 +42,7 @@ export interface Profile {
   /** The keys of the project's tracker tickets (`["KAR"]`): a unit prefix never takes one (lib/unit-prefix.ts). */
   ticketPrefixes?: string[];
   /** What the agent does with a PR once it is open. The commands read it with `keel-project profile --json` (`.profile.review.loop`). */
-  review?: { loop?: string };
+  review?: { loop?: string; rerequest?: string };
   [key: string]: unknown;
 }
 
@@ -193,4 +194,10 @@ export function ticketPrefixesOf(profile: Profile | undefined | null): string[] 
 export function reviewLoopOf(profile: Profile | undefined | null): string | null {
   const loop = profile?.review?.loop;
   return typeof loop === 'string' && loop.trim() !== '' ? loop.trim() : null;
+}
+
+/** The profile's `review.rerequest` (the PR comment asking for a re-review, e.g. a reviewer bot's mention); null when it names none. */
+export function reviewRerequestOf(profile: Profile | undefined | null): string | null {
+  const text = profile?.review?.rerequest;
+  return typeof text === 'string' && text.trim() !== '' ? text.trim() : null;
 }

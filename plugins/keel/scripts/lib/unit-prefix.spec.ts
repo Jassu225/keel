@@ -10,7 +10,7 @@ import { PassThrough } from 'node:stream'
 import { test } from 'node:test'
 
 import { findStoreProject, listStoreProjects, nextStoreUnit, setStorePrefix, storeCardUnits, type Runner } from './flow-projects.js'
-import { reviewLoopOf, ticketPrefixesOf } from './profile.js'
+import { reviewLoopOf, reviewRerequestOf, ticketPrefixesOf } from './profile.js'
 import type { ProjectEntry, Registry } from './project.js'
 import { askPrefix, clashFor, decidePrefix, pickUnitNumber, remoteBranchNames, saveToStore, storePrefixWins, storeRowsOf } from './unit-prefix-io.js'
 import {
@@ -296,4 +296,12 @@ test('reviewLoopOf: the profile\'s review.loop; null when absent, empty or malfo
   assert.equal(reviewLoopOf(undefined), null)
   assert.equal(reviewLoopOf({ review: { loop: '' } }), null)
   assert.equal(reviewLoopOf({ review: { loop: 3 as unknown as string } }), null)
+})
+
+test('reviewRerequestOf: the profile\'s review.rerequest; null when absent, empty or malformed', () => {
+  assert.equal(reviewRerequestOf({ review: { rerequest: ' @bot review ' } }), '@bot review')
+  assert.equal(reviewRerequestOf({ review: { loop: 'greploop' } }), null)
+  assert.equal(reviewRerequestOf(undefined), null)
+  assert.equal(reviewRerequestOf({ review: { rerequest: ' ' } }), null)
+  assert.equal(reviewRerequestOf({ review: { rerequest: 3 as unknown as string } }), null)
 })

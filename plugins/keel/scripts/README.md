@@ -583,7 +583,7 @@ Every field is optional; a script whose part is missing does nothing.
   "sources": [{ "name": "linear", "use": "how the agent uses it", "can": ["start", "context", "status", "updates"] }],
   "knowledge": { "path": "~/docs/example-knowledge" },
   "ticketPrefixes": ["EX"],
-  "review": { "loop": "greploop" }
+  "review": { "loop": "greploop", "rerequest": "@reviewer-bot review" }
 }
 ```
 
@@ -628,6 +628,11 @@ Every field is optional; a script whose part is missing does nothing.
   --json` (`.profile.review.loop`; TypeScript: `reviewLoopOf` in `lib/profile.ts`).
   Generic by design: the skill is the project's to install (a plugin of its
   own), and a profile without the field has no loop, so the agent skips that step.
+- **`review.rerequest`** is the PR comment that asks the project's reviewer for
+  a new review (a review bot's mention). The agent posts it after every push to
+  an open PR's branch made outside the review loop, which asks for its own
+  reviews (keel-rules, "Pull Requests"; TypeScript: `reviewRerequestOf`).
+  Without the field no comment is posted.
 - **Sources are enforced** (`lib/source-guard.ts`): in a project on the list,
   `slack`, `linear`, `grain` and `keel-start-ticket` refuse to run unless the
   profile names that source, and print the project's sources. A project without
