@@ -16,12 +16,15 @@ One line per Bash call, so the commit doesn't stop on a permission prompt (a com
 - `git add <files>` as its own call, never chained with `&&`.
 - Write the message with the Write tool to a file in the unit's workflow folder (`{workflow dir}/commit-msg.txt`), then `git commit -q -F <that file>` as its own call. Never add the message file to the commit.
 - Never a heredoc (`-F - <<EOF`) or a multi-line `-m`.
+- This holds inside other skills too: where a skill (a review loop such as greploop) says `git add -A` or `git commit -m "…"`, add the files it changed by name and commit as above.
 
 ## Pull Requests
 
 Use the `/keel:create_pr` command to create PRs.
 
 **Re-review after every push.** When the project's profile names a re-review comment (`keel-project profile --json`, `.profile.review.rerequest`), post it on the PR after every push to an open PR's branch made outside the project's review loop (a fix after a failed test, a change the user asked for in chat, in any session): `gh pr comment <number> --body "<that text>"`, its own Bash call. The review loop asks for its own reviews.
+
+**`gh` in a skill's waits.** `gh` (like `git` and the Keel commands) runs outside the sandbox only as the first word of its own Bash call. Inside a shell loop (`until …; do gh api …; done`, `while`, `for`), after `cd … &&` or in a pipe, it runs sandboxed and fails (`x509: OSStatus -26276`). Where a skill polls with such a loop (greploop waiting for its review), make one bare `gh` call per Bash call instead, with a `sleep 30` run in the background between them, and stop after the skill's own limit.
 
 ## Codebase Research
 
