@@ -93,7 +93,9 @@ enabled in that project (`keel-setup doctor` says which).
 
 The `test-video` skill writes to `<checkout>/.keel-test-runs/<ticket number>/`
 (a timestamp when there's no ticket), which is in the karmasuite checkout's
-`.git/info/exclude`. `finish-video.mjs` runs in the sandboxed shell, which
+`.git/info/exclude`. In a ticket's worktree it is deleted with the worktree
+(`remove_worktree`, the board's Remove): copy a video you want to keep, or
+upload it, before removing. `finish-video.mjs` runs in the sandboxed shell, which
 can't write outside the checkout, so a request for another location gets a
 `cp` command at the end.
 

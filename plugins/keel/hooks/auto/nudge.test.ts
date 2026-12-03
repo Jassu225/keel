@@ -6,16 +6,16 @@ import { parseState } from '../statusline/workflow'
 
 const facts = { autoOn: true, percent: 55, sessionId: 's1', nudgedSession: null } as const
 
-test('the threshold is 40% and the note says so', () => {
-  expect(THRESHOLD_PERCENT).toBe(40)
-  expect(NUDGE_NOTE).toContain('Context is past 40% (auto-mode)')
+test('the threshold is 50% and the note says so', () => {
+  expect(THRESHOLD_PERCENT).toBe(50)
+  expect(NUDGE_NOTE).toContain('Context is past 50% (auto-mode)')
   expect(NUDGE_NOTE).toContain('claude-keel-restart')
 })
 
 test('due when the fill reaches the threshold, not below it', () => {
-  expect(nudgeDue({ ...facts, percent: 39 })).toBe(false)
-  expect(nudgeDue({ ...facts, percent: 39.9 })).toBe(false)
-  expect(nudgeDue({ ...facts, percent: 40 })).toBe(true)
+  expect(nudgeDue({ ...facts, percent: 49 })).toBe(false)
+  expect(nudgeDue({ ...facts, percent: 49.9 })).toBe(false)
+  expect(nudgeDue({ ...facts, percent: 50 })).toBe(true)
   expect(nudgeDue({ ...facts, percent: 90 })).toBe(true)
   // No response measured yet: nothing to compare.
   expect(nudgeDue({ ...facts, percent: undefined })).toBe(false)
@@ -151,7 +151,7 @@ test('auto on: the first tool result past the threshold carries the note, once',
   await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
 
   expect((await $.tool.call({ tool: 'Bash', command: 'ls' })).context).toBeUndefined()
-  percent = 41
+  percent = 51
   expect((await $.tool.call({ tool: 'Bash', command: 'ls' })).context).toEqual([NUDGE_NOTE])
   expect((await $.tool.call({ tool: 'Bash', command: 'ls' })).context).toBeUndefined()
   percent = 70

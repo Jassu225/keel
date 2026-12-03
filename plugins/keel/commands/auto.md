@@ -22,7 +22,7 @@ Phase 1 (context) stays with the user. After it, nobody waits on the user:
 - No questions, no plan mode, no "Mark as COMPLETED?", no pauses in Phase 10.
 - Questions, phase-skip proposals and the plan go to the project's master, which answers (it asks the user in the Plannotator Inbox only when it is unsure). With no reachable master they go to the Inbox. The channel is in keel-rules.md, "Auto-mode: asking the master".
 - The master can skip Phase 2 and Phase 9 when the change is clearly small. Otherwise the plan is approved by the master before Phase 10.
-- The plan and the implementation each run in a fresh session; auto restarts on its own at those boundaries and at the 40% context nudge, with Remote Control.
+- The plan and the implementation each run in a fresh session; auto restarts on its own at those boundaries and at the 50% context nudge, with Remote Control.
 - Phase 10 ends with the finish: the PR, the project's review loop if it has one, the P0 tests recorded on video with keel-browser, and a report in the Plannotator Inbox. It then stops. Merging, releasing, deploying and the Slack review request stay with the user.
 
 `off` hands every one of those back to the user from the next step. Turning it off does not undo a phase skip.

@@ -46,7 +46,7 @@ approved ("Yes, build it"), 2026-12-02. The build contract is at the end.
    - no Phase 10 pauses between steps.
 3. **Restarts:** auto on counts as your permission for its restarts:
    - at the phase boundaries in A;
-   - at the 40% context nudge (D).
+   - at the 50% context nudge (D).
 
    The keel rules will say so. Every auto restart passes
    `--local-plugin keel-browser`, because the browser tests run in the
@@ -110,15 +110,15 @@ approved ("Yes, build it"), 2026-12-02. The build contract is at the end.
   auto-mode off it does nothing. Never while Phase 1 is in progress (it stays with you).
 - **How it checks:** on each tool result (`tool.call`, also after a subagent
   ends), it compares the last measured context (`session.measure` /
-  `turn.complete` → `$.session.usage()`) with **40% (owner changed it from 60%, 2026-12-02)**.
-- **What it adds:** the first time 40% is crossed in a session, one hidden
+  `turn.complete` → `$.session.usage()`) with **50% (owner: 60% → 40% on 2026-12-02, → 50% on 2026-12-03)**.
+- **What it adds:** the first time 50% is crossed in a session, one hidden
   note on that tool result. The agent sees it mid-turn, before its next step.
 - **The note says:**
   - near the end of the phase: finish it, mark it, write the handoff, restart;
   - otherwise: wrap up the current step, write a handoff saying where in the
     phase you are, restart and resume the same phase.
 - **Once per session:** a state atom, so it survives `/reload-plugins`.
-- **Backup:** if the session went idle above 40% without seeing the note, an
+- **Backup:** if the session went idle above 50% without seeing the note, an
   idle timer submits it once.
 
 ## E. Checks for the build session to do first

@@ -8,7 +8,7 @@
 // it, as one turn of its own after IDLE_MS. Once per session id.
 
 /** Context fill (a whole percentage, as `$.session.usage().context.percent`) at which the note is due. */
-export const THRESHOLD_PERCENT = 40
+export const THRESHOLD_PERCENT = 50
 
 /** How long the session must stay idle before the backup submits the note as a turn. */
 export const IDLE_MS = 30_000

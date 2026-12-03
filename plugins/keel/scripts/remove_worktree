@@ -145,16 +145,19 @@ cd "$WORKTREE_PATH"
 git restore --source=HEAD -- .claude/ 2>/dev/null || true
 success "Restored .claude/ to clean state"
 
-# Step 2: Check for uncommitted changes (staged, unstaged, and untracked)
+# Step 2: Check for uncommitted changes (staged, unstaged, and untracked).
+# keel-browser's test-run output (.keel-test-runs/: raw recordings, review
+# videos) doesn't count: it is deleted with the worktree, just before removal.
+TEST_RUNS_DIR=".keel-test-runs"
 DIRTY=""
-if [[ -n "$(git status --porcelain)" ]]; then
+if [[ -n "$(git status --porcelain -- . ":(exclude)${TEST_RUNS_DIR}")" ]]; then
     DIRTY=true
 fi
 
 if [[ -n "$DIRTY" ]]; then
     error "Worktree has uncommitted changes. Clean up before removing."
     echo ""
-    git status --short
+    git status --short -- . ":(exclude)${TEST_RUNS_DIR}"
     echo ""
     echo "Commit or discard changes, then retry."
     exit 1
@@ -250,6 +253,13 @@ fi
 # ============================================================================
 # Remove the worktree
 # ============================================================================
+
+# keel-browser's test-run output would block `git worktree remove` (untracked
+# files): deleted here, after the checks and the backup have passed.
+if [[ -d "$WORKTREE_PATH/$TEST_RUNS_DIR" ]]; then
+    rm -rf "${WORKTREE_PATH:?}/$TEST_RUNS_DIR"
+    success "Deleted $TEST_RUNS_DIR (test-run videos)"
+fi
 
 info "Removing git worktree..."
 if ! git -C "$KEEL_PROJECT_ROOT" worktree remove "$WORKTREE_PATH"; then
