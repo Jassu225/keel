@@ -12,11 +12,17 @@ import { LinearClient, Issue, Project, Team, User, Document, Comment, IssueLabel
 import { Command, Option } from 'commander';
 import chalk from 'chalk';
 import { readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join as joinPath } from 'node:path';
 
 import { loadEnv, restoreCallerCwd } from './lib/env.js';
 import { guardSource } from './lib/source-guard.js';
 import { getLinearClient } from './lib/linear-client.js';
 import { ISSUE_SORTS, issueSort, type IssueSort } from './lib/issue-sort.js';
+import {
+  AREAS, KINDS, dedupe, downloadUploads, findUploads, isUploadUrl, safeName, selectFiles, uploadFile,
+  type Area, type ExternalLink, type FileFilter, type FoundFile, type Kind,
+} from './lib/linear-files.js';
 
 loadEnv();
 restoreCallerCwd();
@@ -2015,6 +2021,167 @@ async function deleteComment(commentId: string, options: { json?: boolean }): Pr
   }
 }
 
+
+// ============================================================================
+// File Commands (uploads.linear.app: lib/linear-files.ts)
+// ============================================================================
+
+interface ItemFiles {
+  files: FoundFile[];
+  links: ExternalLink[];
+}
+
+async function commentFiles(comments: Comment[], area: Area, where: string): Promise<FoundFile[]> {
+  const out: FoundFile[] = [];
+  for (const c of comments) {
+    if (!c.body.includes('uploads.linear.app')) continue;
+    const user = await c.user;
+    out.push(...findUploads(c.body, area, `${where}comment ${c.id} by ${user?.name ?? 'Unknown'} (${formatDate(c.createdAt)})`));
+  }
+  return out;
+}
+
+async function documentFiles(doc: Document): Promise<FoundFile[]> {
+  const label = `document "${doc.title}"`;
+  const comments = await doc.comments({ first: 250 });
+  return [...findUploads(doc.content, 'documents', label), ...(await commentFiles(comments.nodes, 'documents', `${label} `))];
+}
+
+async function issueFiles(client: LinearClient, identifier: string): Promise<ItemFiles> {
+  const issue = await requireIssue(client, identifier);
+  const files: FoundFile[] = [...findUploads(issue.description, 'description', 'description')];
+  files.push(...(await commentFiles((await issue.comments({ first: 250 })).nodes, 'comments', '')));
+  const links: ExternalLink[] = [];
+  for (const a of (await issue.attachments({ first: 250 })).nodes) {
+    if (isUploadUrl(a.url)) files.push(uploadFile(a.url, 'attachments', `attachment "${a.title}"`, a.title));
+    else links.push({ title: a.title, url: a.url, source: `attachment${a.sourceType ? ` (${a.sourceType})` : ''}` });
+  }
+  // DocumentFilter's type has no `issue`, but the API takes it (listDocuments --issue does the same).
+  const byIssue: Record<string, unknown> = { issue: { id: { eq: issue.id } } };
+  const docs = await client.documents({ first: 250, filter: byIssue });
+  for (const d of docs.nodes) files.push(...(await documentFiles(d)));
+  return { files: dedupe(files), links };
+}
+
+async function projectFiles(client: LinearClient, idOrSlugOrUrl: string): Promise<ItemFiles> {
+  const project = await client.project(await resolveProjectId(client, idOrSlugOrUrl));
+  const files: FoundFile[] = [
+    ...findUploads(project.description, 'description', 'description'),
+    ...findUploads(project.content, 'description', 'description'),
+  ];
+  for (const u of (await project.projectUpdates({ first: 250 })).nodes) {
+    const label = `update ${formatDate(u.createdAt)}`;
+    files.push(...findUploads(u.body, 'updates', label));
+    files.push(...(await commentFiles((await u.comments({ first: 250 })).nodes, 'updates', `${label} `)));
+  }
+  for (const d of (await project.documents({ first: 250 })).nodes) files.push(...(await documentFiles(d)));
+  return { files: dedupe(files), links: [] };
+}
+
+async function docFiles(client: LinearClient, idOrSlug: string): Promise<ItemFiles> {
+  return { files: dedupe(await documentFiles(await findDocument(client, idOrSlug))), links: [] };
+}
+
+interface FilesOptions {
+  out?: string;
+  list?: boolean;
+  json?: boolean;
+  type?: string[];
+  from?: string[];
+  name?: string;
+  id?: string[];
+  pick?: string[];
+}
+
+/** Repeatable or comma-separated option values, checked against `allowed` when given. */
+function listOption<T extends string>(values: string[] | undefined, flag: string, allowed?: readonly T[]): T[] | undefined {
+  const all = (values ?? []).flatMap(v => v.split(',')).map(v => v.trim()).filter(Boolean);
+  if (!all.length) return undefined;
+  if (allowed) {
+    const bad = all.filter(v => !allowed.includes(v as T));
+    if (bad.length) {
+      console.error(chalk.red(`${flag}: unknown ${bad.join(', ')} (one of ${allowed.join(', ')})`));
+      process.exit(2);
+    }
+  }
+  return all as T[];
+}
+
+function fileFilter(options: FilesOptions): FileFilter {
+  const pick = listOption(options.pick, '--pick')?.map(Number);
+  if (pick?.some(n => !Number.isInteger(n) || n < 1)) {
+    console.error(chalk.red('--pick takes the numbers --list prints (1, 2, …)'));
+    process.exit(2);
+  }
+  return {
+    types: listOption<Kind>(options.type, '--type', KINDS),
+    from: listOption<Area>(options.from, '--from', AREAS),
+    name: options.name,
+    ids: listOption(options.id, '--id'),
+    pick,
+  };
+}
+
+/** List or download the files of one issue, project or document, filtered. Exit 1 when a download failed. */
+async function runFiles(label: string, collect: (client: LinearClient) => Promise<ItemFiles>, options: FilesOptions): Promise<void> {
+  const client = getClient();
+  const filter = fileFilter(options);
+  const { files, links } = await collect(client);
+  const chosen = selectFiles(files, filter);
+  const dir = options.out ?? joinPath(process.env.TMPDIR || tmpdir(), 'linear-files', safeName(label));
+
+  if (options.list) {
+    if (options.json) {
+      output({ target: label, total: files.length, files: chosen, links }, true);
+      return;
+    }
+    console.log(chalk.bold(`${label}: ${chosen.length} of ${files.length} file(s)`));
+    for (const f of chosen) {
+      console.log(`  ${String(f.n).padStart(2)}. ${f.name ?? f.id}  ${chalk.dim(`[${f.kind ?? '?'}] ${f.source}  id ${f.id}`)}`);
+    }
+    printLinks(links);
+    return;
+  }
+
+  const results = await downloadUploads(chosen, dir, process.env.LINEAR_API_KEY!, { types: filter.types });
+  const failed = results.filter(r => r.error);
+  if (options.json) {
+    output({ target: label, dir, total: files.length, files: results, links }, true);
+  } else {
+    const saved = results.filter(r => r.path);
+    console.log(chalk.bold(`${label}: ${saved.length} file(s) saved${chosen.length < files.length ? ` (${chosen.length} of ${files.length} chosen)` : ''} in ${dir}`));
+    for (const r of results) {
+      if (r.path) console.log(`  ${r.path}  ${chalk.dim(`[${r.kind}] ${r.source}`)}`);
+      else if (r.skipped) console.log(chalk.dim(`  skipped ${r.id}: ${r.skipped} (${r.source})`));
+      else console.log(chalk.red(`  failed ${r.url}: ${r.error} (${r.source})`));
+    }
+    printLinks(links);
+  }
+  if (failed.length) process.exit(1);
+}
+
+function printLinks(links: ExternalLink[]): void {
+  if (!links.length) return;
+  console.log(chalk.bold('Links outside Linear (not downloaded):'));
+  for (const l of links) console.log(`  ${l.title}  ${chalk.dim(`${l.source}  ${l.url}`)}`);
+}
+
+/** `linear file download <url…>`: uploads.linear.app links only. */
+async function downloadFiles(urls: string[], options: { out?: string; json?: boolean }): Promise<void> {
+  getClient();
+  const bad = urls.filter(u => !isUploadUrl(u));
+  if (bad.length) {
+    console.error(chalk.red(`Only https://uploads.linear.app/… links can be fetched with the Linear key: ${bad.join(', ')}`));
+    process.exit(2);
+  }
+  const dir = options.out ?? joinPath(process.env.TMPDIR || tmpdir(), 'linear-files', 'downloads');
+  const files = urls.map((u, i) => ({ ...uploadFile(u, 'description', 'link'), n: i + 1 }));
+  const results = await downloadUploads(files, dir, process.env.LINEAR_API_KEY!);
+  if (options.json) output({ dir, files: results }, true);
+  else for (const r of results) console.log(r.path ? r.path : chalk.red(`failed ${r.url}: ${r.error}`));
+  if (results.some(r => r.error)) process.exit(1);
+}
+
 // ============================================================================
 // Cycle Commands
 // ============================================================================
@@ -2154,6 +2321,20 @@ projectCmd
   .option('-j, --json', 'Output as JSON')
   .action((project, opts) => editProject(project, { ...opts, priority: opts.priority !== undefined ? parseInt(opts.priority) : undefined }));
 
+
+/** The options every `files` command takes. */
+function withFileOptions(cmd: Command): Command {
+  return cmd
+    .option('-o, --out <dir>', 'Folder to save into (default: $TMPDIR/linear-files/<item>)')
+    .option('-l, --list', 'Only list the files (numbered, for --pick); download nothing')
+    .option('-t, --type <kinds...>', `Only these kinds: ${KINDS.join(', ')} (repeat or comma-separate)`)
+    .option('--from <areas...>', `Only from: ${AREAS.join(', ')}`)
+    .option('-n, --name <text>', 'Only files whose name (or id) contains this text, any case')
+    .option('--id <ids...>', 'Only these files, by id (the last part of the uploads.linear.app URL)')
+    .option('-p, --pick <numbers...>', 'Only these files, by the numbers --list prints')
+    .option('-j, --json', 'Output as JSON');
+}
+
 // Issue commands
 const issueCmd = program.command('issue').description('Issue operations');
 
@@ -2253,11 +2434,21 @@ issueCmd
   .option('-j, --json', 'Output as JSON')
   .action(unrelateIssues);
 
+withFileOptions(issueCmd
+  .command('files <identifier>')
+  .description('Download the files uploaded to an issue (images, video, PDFs, any file) from its description, comments, attachments and documents; links outside Linear are listed'))
+  .action((identifier: string, opts: FilesOptions) => runFiles(identifier.toUpperCase(), c => issueFiles(c, identifier), opts));
+
 issueCmd
   .command('attachments <identifier>')
   .description('List attachments/resources for an issue (e.g., KAR-123)')
   .option('-j, --json', 'Output as JSON')
   .action(getAttachments);
+
+withFileOptions(projectCmd
+  .command('files <project>')
+  .description('Download the files uploaded to a project (id, slug or URL): its description, updates and their comments, documents and their comments'))
+  .action((project: string, opts: FilesOptions) => runFiles(`project-${project.split('/').filter(Boolean).pop()}`, c => projectFiles(c, project), opts));
 
 // Team commands
 const teamCmd = program.command('team').description('Team operations');
@@ -2368,6 +2559,11 @@ docCommentCmd
   .option('-j, --json', 'Output as JSON')
   .action(deleteComment);
 
+withFileOptions(docCmd
+  .command('files <id>')
+  .description('Download the files uploaded to a document (id or slug): its content and comments'))
+  .action((id: string, opts: FilesOptions) => runFiles(`document-${id}`, c => docFiles(c, id), opts));
+
 // Label commands
 const labelCmd = program.command('label').description('Label operations');
 
@@ -2413,6 +2609,16 @@ attachmentCmd
   .description('Delete an attachment by ID')
   .option('-j, --json', 'Output as JSON')
   .action(deleteAttachment);
+
+// File commands
+const fileCmd = program.command('file').description('Files uploaded to Linear (uploads.linear.app)');
+
+fileCmd
+  .command('download <urls...>')
+  .description('Download uploads.linear.app links with the Linear key (other hosts are refused)')
+  .option('-o, --out <dir>', 'Folder to save into (default: $TMPDIR/linear-files/downloads)')
+  .option('-j, --json', 'Output as JSON')
+  .action(downloadFiles);
 
 // Comment commands
 const commentCmd = program.command('comment').description('Comment operations');

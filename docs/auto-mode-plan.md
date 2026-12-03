@@ -339,6 +339,15 @@ Every part builds against this. A change to it goes here first.
   drops an old `lifted_ask` at the next change. The session got past the prompt by
   building the merge with `git commit-tree` / `update-ref`; keel-rules "Commits" now
   forbids standing in for commit, merge or push with such low-level commands.
+- **The 50% nudge reminds until the restart** (2026-12-03, keel 2.6.0). KAR-13450
+  got the note, wrote the handoff, ended its turn waiting on a release and never
+  restarted; the note came once per session, so nothing reminded it, and it was
+  compacted later. The note now says the restart is due even while the next step
+  waits on the user (the handoff alone does not count). A session still over the
+  threshold under the same id (no restart ran) gets a reminder on a tool result
+  every 10 points more, and on every message the person sends there
+  (`hooks/auto/nudge.ts`, `promptNudgeDue`). A compaction drops the fill below the
+  threshold and ends the reminders.
 
 ## Update, 2026-12-02: keel-browser is installed normally
 

@@ -15,7 +15,7 @@ import { formatClock, formatWhen, projectInfo, workflowLabel } from './project/i
 import { PULSE_FRAMES, PULSE_MS, pulseCell } from './project/pulse'
 import { COLORS, limitViews } from './statusline/usage'
 import { newlyCompleted, parseState, progress } from './statusline/workflow'
-import { IDLE_MS, NUDGE_NOTE, idleNudgeDue, nudgeDue } from './auto/nudge'
+import { IDLE_MS, idleNudgeDue, noteFor, nudgeDue, promptNudgeDue } from './auto/nudge'
 import type { NudgeFacts } from './auto/nudge'
 import { recordObserved, ruleKindOf, sessionRuleReason } from './auto/session-rule'
 import type { Progress } from './statusline/workflow'
@@ -780,15 +780,18 @@ async function loadFacts($: EngineInterface): Promise<void> {
 }
 
 /**
- * The auto-mode context nudge (hooks/auto/nudge.ts): while the unit has `auto.on`, one note once the
- * context passes the threshold. Primary path: a hidden context on a tool result (`tool.call`). Backup:
- * the session goes idle above the threshold with the note not yet given, and after IDLE_MS it is
- * submitted as a turn. Either way the session id goes in the atom, which outlives /reload-plugins.
+ * The auto-mode context nudge (hooks/auto/nudge.ts): while the unit has `auto.on`, a note once the
+ * context passes the threshold, and reminders while the same session stays over it (no restart ran).
+ * Primary path: a hidden context on a tool result (`tool.call`). Backup: the session goes idle above
+ * the threshold with the note not yet given, and after IDLE_MS it is submitted as a turn. Reminder:
+ * every message the person sends carries it (`prompt.submit`). The session id and the fill go in the
+ * atom, which outlives /reload-plugins.
  */
 let sessionStatus: 'busy' | 'waiting' | 'idle' = 'idle'
 let idleTimer: Timer | null = null
-/** Session ids the note was claimed for in this module: the atom write is async, parallel tool results must not both take it. */
-const nudgeClaimed = new Set<string>()
+type NudgeGiven = { sessionId: string; percent?: number }
+/** The last note this module gave, set synchronously: parallel tool results must not both take one. */
+let lastNudge: NudgeGiven | null = null
 
 async function nudgeFacts($: EngineInterface): Promise<NudgeFacts> {
   const [unit, nudged, usage, sessionId] = await Promise.all([
@@ -798,18 +801,28 @@ async function nudgeFacts($: EngineInterface): Promise<NudgeFacts> {
     $.session.id(),
   ])
   const phaseOneOpen = unit?.phases.some(ph => ph.number === 1 && ph.status === 'IN_PROGRESS') ?? false
-  return { autoOn: unit?.auto.on, phaseOneOpen, percent: usage?.context.percent, sessionId, nudgedSession: nudged?.sessionId }
+  const given = (lastNudge?.sessionId === sessionId ? lastNudge : nudged) as NudgeGiven | null | undefined
+  return {
+    autoOn: unit?.auto.on,
+    phaseOneOpen,
+    percent: usage?.context.percent,
+    sessionId,
+    nudgedSession: given?.sessionId,
+    nudgedPercent: given?.percent,
+  }
 }
 
-/** Takes the note for this session if it is due (synchronously after the reads, so only one caller wins); the facts it took on, else null. */
+/** Takes the note if it is due and no other caller took one meanwhile; the facts it took on, else null. */
 async function takeNudge($: EngineInterface, due: (facts: NudgeFacts) => boolean): Promise<NudgeFacts | null> {
+  const before = lastNudge
   const facts = await nudgeFacts($)
-  if (!due(facts) || nudgeClaimed.has(facts.sessionId)) return null
-  nudgeClaimed.add(facts.sessionId)
+  if (!due(facts) || lastNudge !== before) return null
+  const given: NudgeGiven = { sessionId: facts.sessionId, percent: facts.percent }
+  lastNudge = given
   try {
-    await update($, autoNudgeAtom, () => ({ sessionId: facts.sessionId }))
+    await update($, autoNudgeAtom, () => given)
   } catch {
-    nudgeClaimed.delete(facts.sessionId)
+    if (lastNudge === given) lastNudge = before
     return null
   }
   return facts
@@ -817,14 +830,15 @@ async function takeNudge($: EngineInterface, due: (facts: NudgeFacts) => boolean
 
 /** The idle backup: the note as a turn of its own. */
 async function idleNudge($: EngineInterface): Promise<void> {
+  const before = lastNudge
   const facts = await takeNudge($, f => idleNudgeDue(f, sessionStatus))
   if (!facts) return
   try {
-    await $.prompt.submit({ text: NUDGE_NOTE })
+    await $.prompt.submit({ text: noteFor(facts, false) })
   } catch {
     // Not delivered: give the note back so a tool result or the next idle can carry it.
-    nudgeClaimed.delete(facts.sessionId)
-    await update($, autoNudgeAtom, () => null).catch(() => undefined)
+    lastNudge = before
+    await update($, autoNudgeAtom, () => before).catch(() => undefined)
   }
 }
 
@@ -913,6 +927,12 @@ export const register: Register = on => {
   on('prompt.submit', async ($, e, next) => {
     const reason = e.command ? await sessionRuleRefusal($, e.command.name) : null
     if (reason) return { drop: reason }
+    // Auto-mode over the threshold: the person's message carries the note (a reminder when one was
+    // given and no restart ran). Not on a plugin's own prompt, the idle note included.
+    if (e.origin?.kind !== 'plugin' && !(typeof e.text === 'string' && e.text.startsWith('Context is '))) {
+      const facts = await takeNudge($, promptNudgeDue).catch(() => null)
+      if (facts) e = { ...e, context: [...(e.context ?? []), noteFor(facts, true)] }
+    }
     const reload = autoReload
     reload?.notePromptSubmitting()
     let entered
@@ -943,17 +963,20 @@ export const register: Register = on => {
   })
 
   // Auto-mode: past the threshold, the first main-loop tool result of the session carries the note
-  // (`context`: what the model reads after the result, never shown to the person). A subagent's own
+  // (`context`: what the model reads after the result, never shown to the person), and again each
+  // STEP_PERCENT points further while the session has not restarted. A subagent's own
   // calls are skipped; the Agent tool's result in the main loop is the call that follows its end.
   on('tool.call', async ($, e, next) => {
     const ran = await next(e)
     if (e.agentId !== undefined || ran.deny !== undefined) return ran
+    let facts: NudgeFacts | null
     try {
-      if (!(await takeNudge($, nudgeDue))) return ran
+      facts = await takeNudge($, nudgeDue)
     } catch {
       return ran
     }
-    return { ...ran, context: [...(ran.context ?? []), NUDGE_NOTE] } as typeof ran
+    if (!facts) return ran
+    return { ...ran, context: [...(ran.context ?? []), noteFor(facts, false)] } as typeof ran
   }).catch(($, e, next) => next(e))
 
   // The plan-session rule, the model's way in: the Skill tool naming `/keel:create_plan` or

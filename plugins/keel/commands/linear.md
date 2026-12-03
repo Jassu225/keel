@@ -1,5 +1,5 @@
 ---
-description: Interact with Linear (linear.app) — read tickets/projects, create/update issues, change ticket status, post comments, post project status updates, manage attachments/documents/labels/cycles/initiatives, and more. ALWAYS invoke this skill for ANY Linear operation — never call the `linear` CLI directly via Bash, never use the Linear API or web. Triggers (non-exhaustive) - linear, linear.app, Linear ticket, KAR-XXXX, read ticket, get ticket, list tickets, check project, create issue, update issue, edit issue, mark ticket, change status, set status, move ticket, in review, in progress, in triage, done, cancelled, blocked, backlog, todo, assign ticket, reassign, set priority, set estimate, add label, project update, post update, project status, comment on ticket, add comment, attachment, link to ticket, document, label, cycle, initiative, roadmap.
+description: Interact with Linear (linear.app) — read tickets/projects, create/update issues, change ticket status, post comments, post project status updates, manage attachments/documents/labels/cycles/initiatives, and more. ALWAYS invoke this skill for ANY Linear operation — never call the `linear` CLI directly via Bash, never use the Linear API or web. Triggers (non-exhaustive) - linear, linear.app, Linear ticket, KAR-XXXX, read ticket, get ticket, list tickets, check project, create issue, update issue, edit issue, mark ticket, change status, set status, move ticket, in review, in progress, in triage, done, cancelled, blocked, backlog, todo, assign ticket, reassign, set priority, set estimate, add label, project update, post update, project status, comment on ticket, add comment, attachment, link to ticket, document, label, cycle, initiative, roadmap, screenshot or image in a ticket, uploads.linear.app, download a Linear file.
 argument-hint: <action> [args...]
 allowed-tools: Bash(linear:*), Read
 ---
@@ -123,6 +123,36 @@ linear attachment update <attachment-id> --title "New Title" --subtitle "Updated
 linear attachment delete <attachment-id>
 ```
 
+### Files (images, video, PDFs, any upload)
+
+Files people put into Linear (pasted screenshots, videos, PDFs, spreadsheets, any upload) sit on `uploads.linear.app`, which needs the Linear key: `curl` and WebFetch can't open them. These commands download them with the CLI's key and print the local paths; open each with Read.
+
+```bash
+# What an issue holds: description, comments, uploaded attachments, its documents (numbered)
+linear issue files KAR-123 --list
+
+# Download all of them (default folder: $TMPDIR/linear-files/KAR-123)
+linear issue files KAR-123
+
+# Only some: by kind, place, name, id or number from --list (combine freely)
+linear issue files KAR-123 --type image            # image, video, audio, pdf, document, other
+linear issue files KAR-123 --from comments         # description, comments, attachments, documents, updates
+linear issue files KAR-123 --name "Screenshot"     # part of the name, any case
+linear issue files KAR-123 --id 4e6c0466-3a9c-…    # the last part of the uploads.linear.app URL
+linear issue files KAR-123 --pick 1,3 --out ./shots
+
+# A project (id, slug or URL): description, updates and their comments, documents and their comments
+linear project files <project> --type pdf
+
+# A document: content and comments
+linear document files <id>
+
+# One or more uploads.linear.app links you already have
+linear file download https://uploads.linear.app/… [--out <dir>]
+```
+
+`--json` gives each file's `path`, `kind`, `source`, `contentType` and `bytes`. Links outside Linear (GitHub PRs, Slack threads, Figma, …) are listed, never downloaded. The key is sent to `uploads.linear.app` only.
+
 ### Comments
 
 ```bash
@@ -208,7 +238,7 @@ linear initiative list
 
 When the user asks to interact with Linear:
 
-1. **Reading a ticket/issue**: Use `linear issue get KAR-XXX --full` to get complete details including comments. To read many issues at once, use `linear issue batch-get KAR-1 KAR-2 …` rather than a series of `issue get` calls
+1. **Reading a ticket/issue**: Use `linear issue get KAR-XXX --full` to get complete details including comments. When the description or a comment has `uploads.linear.app` links (screenshots, videos, files), get them with `linear issue files KAR-XXX` (narrow with `--type`, `--from`, `--name`, `--pick`) and Read the paths it prints; never open the issue in a browser for them. To read many issues at once, use `linear issue batch-get KAR-1 KAR-2 …` rather than a series of `issue get` calls
 2. **Reading a project**: Use `linear project from-url <url>` or `linear project get <id>`, then `linear issue list --project <id>` for its issues
 3. **Finding issues**: Use appropriate filters — `--assignee me`, `--state`, `--team`, `--project`, `--cycle current`. Add `--sort manual` when the user wants the order they arranged issues in
 4. **Creating issues**: Always require `--title` and `--team`. Ask the user for missing details before creating

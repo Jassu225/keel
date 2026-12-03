@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
-import { IDLE_MS, NUDGE_NOTE, THRESHOLD_PERCENT, idleNudgeDue, nudgeDue } from './nudge'
+import { IDLE_MS, NUDGE_NOTE, STEP_PERCENT, THRESHOLD_PERCENT, idleNudgeDue, noteFor, nudgeDue, promptNudgeDue } from './nudge'
 import { parseState } from '../statusline/workflow'
 
 const facts = { autoOn: true, percent: 55, sessionId: 's1', nudgedSession: null } as const
@@ -28,9 +28,34 @@ test('never during Phase 1: it stays with the user', () => {
   expect(nudgeDue({ ...facts, phaseOneOpen: false })).toBe(true)
 })
 
-test('once per session: a session already nudged is not nudged again, a new one is', () => {
-  expect(nudgeDue({ ...facts, nudgedSession: 's1' })).toBe(false)
-  expect(nudgeDue({ ...facts, nudgedSession: 'older-session' })).toBe(true)
+test('a session already nudged is reminded on a tool result only 10 points further on; a new one at once', () => {
+  expect(STEP_PERCENT).toBe(10)
+  expect(nudgeDue({ ...facts, nudgedSession: 's1', nudgedPercent: 52 })).toBe(false)
+  expect(nudgeDue({ ...facts, percent: 61, nudgedSession: 's1', nudgedPercent: 52 })).toBe(false)
+  expect(nudgeDue({ ...facts, percent: 62, nudgedSession: 's1', nudgedPercent: 52 })).toBe(true)
+  // an atom from before the fill was kept: taken as given at the threshold
+  expect(nudgeDue({ ...facts, percent: 59, nudgedSession: 's1' })).toBe(false)
+  expect(nudgeDue({ ...facts, percent: 60, nudgedSession: 's1' })).toBe(true)
+  expect(nudgeDue({ ...facts, nudgedSession: 'older-session', nudgedPercent: 90 })).toBe(true)
+})
+
+test('every message the person sends over the threshold carries it; below it (a compaction), none does', () => {
+  expect(promptNudgeDue({ ...facts, nudgedSession: 's1', nudgedPercent: 55 })).toBe(true)
+  expect(promptNudgeDue({ ...facts, nudgedSession: null })).toBe(true)
+  expect(promptNudgeDue({ ...facts, percent: 20, nudgedSession: 's1', nudgedPercent: 55 })).toBe(false)
+  expect(promptNudgeDue({ ...facts, autoOn: false })).toBe(false)
+  expect(promptNudgeDue({ ...facts, phaseOneOpen: true })).toBe(false)
+})
+
+test('the note says the restart is due even while waiting on the user; a reminder says no restart ran', () => {
+  expect(NUDGE_NOTE).toContain('Restart even when the next step waits on the user')
+  expect(NUDGE_NOTE).toContain('the handoff alone does not count')
+  expect(noteFor({ ...facts, nudgedSession: null }, false)).toBe(NUDGE_NOTE)
+  const again = noteFor({ ...facts, percent: 63.4, nudgedSession: 's1', nudgedPercent: 52 }, false)
+  expect(again).toContain('Context is at 63% (auto-mode) and this session has not restarted')
+  expect(again).toContain('claude-keel-restart')
+  expect(again).toContain('the handoff alone does not count')
+  expect(noteFor({ ...facts, nudgedSession: 's1' }, true)).toContain('Answer this message')
 })
 
 test('auto off, or no unit: never', () => {
@@ -42,7 +67,7 @@ test('the idle backup asks the same, and only while idle', () => {
   expect(idleNudgeDue(facts, 'idle')).toBe(true)
   expect(idleNudgeDue(facts, 'busy')).toBe(false)
   expect(idleNudgeDue(facts, 'waiting')).toBe(false)
-  expect(idleNudgeDue({ ...facts, nudgedSession: 's1' }, 'idle')).toBe(false)
+  expect(idleNudgeDue({ ...facts, nudgedSession: 's1', nudgedPercent: 55 }, 'idle')).toBe(false)
   expect(idleNudgeDue({ ...facts, autoOn: false }, 'idle')).toBe(false)
   expect(idleNudgeDue({ ...facts, percent: 10 }, 'idle')).toBe(false)
 })
@@ -112,8 +137,9 @@ phases:
 `
 
 /** Answers git, grep, the file system and the session's figures beneath the plugin; the percent is read at each call. */
-function session(on: On, opts: { auto: boolean; percent: () => number | undefined; id?: () => string }): { prompts: string[] } {
+function session(on: On, opts: { auto: boolean; percent: () => number | undefined; id?: () => string }): { prompts: string[]; contexts: Array<string[] | undefined> } {
   const prompts: string[] = []
+  const contexts: Array<string[] | undefined> = []
   mock.env(on, { HOME: '/home/u' })
   on('command.register', (_$, e) => ({ value: { command: e.name } }))
   on('process.run', (_$, e) => {
@@ -139,12 +165,13 @@ function session(on: On, opts: { auto: boolean; percent: () => number | undefine
   on('session.state', (_$, e) => ({ status: e.status }))
   on('prompt.submit', (_$, e) => {
     prompts.push(e.text)
+    contexts.push(e.context)
     return { text: e.text }
   })
-  return { prompts }
+  return { prompts, contexts }
 }
 
-test('auto on: the first tool result past the threshold carries the note, once', async ($, on) => {
+test('auto on: the first tool result past the threshold carries the note; a reminder 10 points on', async ($, on) => {
   mock.clock(on)
   let percent: number | undefined = 25
   const { prompts } = session(on, { auto: true, percent: () => percent })
@@ -154,9 +181,32 @@ test('auto on: the first tool result past the threshold carries the note, once',
   percent = 51
   expect((await $.tool.call({ tool: 'Bash', command: 'ls' })).context).toEqual([NUDGE_NOTE])
   expect((await $.tool.call({ tool: 'Bash', command: 'ls' })).context).toBeUndefined()
-  percent = 70
+  percent = 60
+  expect((await $.tool.call({ tool: 'Bash', command: 'ls' })).context).toBeUndefined()
+  percent = 61
+  const again = (await $.tool.call({ tool: 'Bash', command: 'ls' })).context
+  expect(again?.length).toBe(1)
+  expect(again?.[0]).toContain('Context is at 61% (auto-mode) and this session has not restarted')
   expect((await $.tool.call({ tool: 'Bash', command: 'ls' })).context).toBeUndefined()
   expect(prompts).toEqual([])
+})
+
+test('a message the person sends over the threshold carries the note; below it (after a compaction) none', async ($, on) => {
+  mock.clock(on)
+  let percent = 55
+  const { prompts, contexts } = session(on, { auto: true, percent: () => percent })
+  await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+
+  expect((await $.tool.call({ tool: 'Bash', command: 'ls' })).context).toEqual([NUDGE_NOTE])
+  await $.prompt.submit({ text: 'the PR is released' })
+  expect(contexts.at(-1)?.[0]).toContain('this session has not restarted since the note')
+  expect(contexts.at(-1)?.[0]).toContain('Answer this message')
+  await $.prompt.submit({ text: 'and post the review request' })
+  expect(contexts.at(-1)?.[0]).toContain('this session has not restarted')
+  percent = 20
+  await $.prompt.submit({ text: 'after a compaction' })
+  expect(contexts.at(-1)).toBeUndefined()
+  expect(prompts).toEqual(['the PR is released', 'and post the review request', 'after a compaction'])
 })
 
 test('a subagent call does not take the note', async ($, on) => {
