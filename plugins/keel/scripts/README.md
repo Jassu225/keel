@@ -108,9 +108,10 @@ keel-config list
   run it by its path): plain `claude`
   once the plugins are installed (in the checkout's `.claude/settings*.json` or
   user-wide), the old `--plugin-dir` launch before. An on-demand plugin
-  (keel-master) is never installed: it loads for that session with
-  `--plugin-dir` from the keel marketplace's copy of the repo
-  (`ksr_marketplace_root`). It names the session (`--name`) after the workflow
+  (keel-master, and a project's own master-only plugins from its profile's
+  `master.plugins`) is never installed: it loads for that session with
+  `--plugin-dir` from its marketplace's copy of the repo (`ksr_marketplace_root`:
+  keel's marketplace first, then any other known one). It names the session (`--name`) after the workflow
   unit, prefixed with this Mac's keel-board device label once 2+ Macs share the
   board (`B:KAR-123`, or `B:<folder>` with no unit; `lib/peer-name.sh` reads
   `<keel-board dataDir>/device.json`), unless the caller passes `--name` (taken as
@@ -583,7 +584,8 @@ Every field is optional; a script whose part is missing does nothing.
   "sources": [{ "name": "linear", "use": "how the agent uses it", "can": ["start", "context", "status", "updates"] }],
   "knowledge": { "path": "~/docs/example-knowledge" },
   "ticketPrefixes": ["EX"],
-  "review": { "loop": "greploop", "rerequest": "@reviewer-bot review" }
+  "review": { "loop": "greploop", "rerequest": "@reviewer-bot review" },
+  "master": { "plugins": ["example-master"] }
 }
 ```
 
@@ -633,6 +635,15 @@ Every field is optional; a script whose part is missing does nothing.
   an open PR's branch made outside the review loop, which asks for its own
   reviews (keel-rules, "Pull Requests"; TypeScript: `reviewRerequestOf`).
   Without the field no comment is posted.
+- **`master.plugins`** are the project's own master-only plugins: the master
+  session loads them for itself, after keel-master, the same way (`claude-keel-master`
+  passes `--local-plugin <name>`; `keel-claude` loads each with `--plugin-dir` from
+  its marketplace's copy and switches it on as `<name>@inline` for that session).
+  They are never installed and are no part of a bundle; give them
+  `"defaultEnabled": false` in the marketplace. Found in any known marketplace
+  (`ksr_marketplace_root`: keel's first, then the others; the marketplace.json
+  entry's `source`, else `plugins/<name>`). A master started before the field was
+  set picks them up at its next start or restart.
 - **Sources are enforced** (`lib/source-guard.ts`): in a project on the list,
   `slack`, `linear`, `grain` and `keel-start-ticket` refuse to run unless the
   profile names that source, and print the project's sources. A project without

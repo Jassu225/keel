@@ -110,18 +110,30 @@ ks_root() {
   return 1
 }
 
-# <name>'s folder in the keel marketplace's own copy of the repo,
-# installed or not: a clone (directory marketplace) or Claude Code's clone of
-# the GitHub repo (~/.claude/plugins/marketplaces/keel), which every
-# marketplace update refreshes. The on-demand plugin (keel-master)
-# loads from here with --plugin-dir, so it needs no install on any machine.
+# <name>'s folder in a marketplace's own copy of its repo, installed or not: a
+# clone (directory marketplace) or Claude Code's clone of the GitHub repo
+# (~/.claude/plugins/marketplaces/<marketplace>), which every marketplace update
+# refreshes. The keel marketplace first, then every other known one (a
+# project's own master-only plugin, named in its profile's master.plugins, comes
+# from the project's marketplace). The path is the marketplace.json entry's
+# `source`, else plugins/<name>; the folder must declare <name>. The on-demand
+# plugins (keel-master and those) load from here with --plugin-dir, so they need
+# no install on any machine.
 ksr_marketplace_root() {
-  local d
-  d="$(jq -r '.keel | (.installLocation // .source.path) // empty' \
-    "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/known_marketplaces.json" 2>/dev/null)"
-  d="${d%/}"
-  [ -n "$d" ] && [ -d "$d/plugins/$1" ] && [ "$(ksr_declared_name "$d/plugins/$1")" = "$1" ] || return 1
-  printf '%s' "$d/plugins/$1"
+  local km d src c
+  km="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/known_marketplaces.json"
+  while IFS= read -r d; do
+    d="${d%/}"
+    [ -n "$d" ] && [ -d "$d" ] || continue
+    src="$(jq -r --arg n "$1" '[.plugins[]? | select(.name == $n) | .source | strings] | first // empty' \
+      "$d/.claude-plugin/marketplace.json" 2>/dev/null)"
+    for c in ${src:+"$d/${src#./}"} "$d/plugins/$1"; do
+      c="${c%/}"
+      if [ -d "$c" ] && [ "$(ksr_declared_name "$c")" = "$1" ]; then printf '%s' "$c"; return 0; fi
+    done
+  done < <(jq -r '(.keel | objects | (.installLocation // .source.path) // empty),
+      (to_entries[] | select(.key != "keel") | .value | objects | (.installLocation // .source.path) // empty)' "$km" 2>/dev/null)
+  return 1
 }
 
 # Record <name> → <root> in the registry as a local (clone) root. A root under

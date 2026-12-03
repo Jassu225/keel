@@ -55,10 +55,11 @@ enabled() {
   done
   [ "$en" = true ]
 }
-# Has an install entry anywhere (Claude Code's installed_plugins.json; no `claude` spawn).
+# Has an install entry anywhere, from any marketplace (Claude Code's
+# installed_plugins.json; no `claude` spawn). Prints its id.
 installed() {
-  jq -e --arg id "$1@$MARKETPLACE" '(.plugins[$id] // []) | length > 0' \
-    "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/installed_plugins.json" >/dev/null 2>&1
+  jq -er --arg n "$1@" '[(.plugins // {}) | to_entries[] | select((.key | startswith($n)) and ((.value | length) > 0)) | .key] | first // empty' \
+    "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/installed_plugins.json" 2>/dev/null
 }
 
 ON_DEMAND=()
@@ -121,9 +122,9 @@ if [ -n "$TRY" ] || enabled keel; then
     if root="$(ksr_marketplace_root "$p")" || root="$(ks_root "$p")"; then
       ARGS+=(--plugin-dir "$root")
       SESSION_PLUGINS="$(jq -c --arg id "$p@inline" '.[$id] = true' <<<"$SESSION_PLUGINS")"
-      installed "$p" && echo "keel-claude: $p is also installed; that copy can stop this one loading: claude plugin uninstall $p@$MARKETPLACE (in the folder it was installed for)" >&2
+      _iid="$(installed "$p")" && echo "keel-claude: $p is also installed; that copy can stop this one loading: claude plugin uninstall $_iid (in the folder it was installed for)" >&2
     else
-      echo "keel-claude: plugin $p not found in the $MARKETPLACE marketplace (claude plugin marketplace update $MARKETPLACE)" >&2
+      echo "keel-claude: plugin $p not found in any known marketplace (claude plugin marketplace update <its marketplace>)" >&2
     fi
   done
   [ "$SESSION_PLUGINS" = "{}" ] || ARGS+=(--settings "{\"enabledPlugins\":$SESSION_PLUGINS}")
