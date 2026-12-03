@@ -88,6 +88,8 @@ const CAP_LEFT = ''
 const CAP_RIGHT = ''
 
 const TICKET_BG = '#7c3aed'
+/** The AUTO badge: the unit's `auto.on` (auto-mode, docs/auto-mode-plan.md). */
+const AUTO_BG = '#0e7490'
 const TICKET_HOVER_BG = '#8b5cf6'
 const PILL_TEXT = '#ffffff'
 const ACCENT = '#f59e0b'
@@ -145,6 +147,11 @@ function pill(els: Els, key: string, text: string, colors: { bg: string; fg: str
       </Text>
     </Box>
   )
+}
+
+/** The AUTO badge, beside the ticket pill while the unit's auto-mode is on. */
+function autoPill(els: Els) {
+  return pill(els, 'auto-pill', 'AUTO', { bg: AUTO_BG, fg: PILL_TEXT })
 }
 
 /** The ticket pill: links to Linear, brighter under the pointer. */
@@ -1016,6 +1023,11 @@ export const register: Register = on => {
             <Box key="ticket" flexShrink={0}>
               {ticketPill(els, unit.identifier, unit.url)}
             </Box>,
+            unit.auto.on && (
+              <Box key="auto" flexShrink={0} marginLeft={1}>
+                {autoPill(els)}
+              </Box>
+            ),
             status.phase && (
               <Box key="phase" flexShrink={0} marginLeft={1}>
                 <Text color={ACCENT} bold>
@@ -1148,6 +1160,17 @@ export const register: Register = on => {
       <Box flexDirection="column">
         <Box flexDirection="row" flexWrap="wrap">
           <Box marginRight={1}>{ticketPill(els, info.identifier, info.url)}</Box>
+          {/* Auto-mode: the badge, and when and by whom it was turned on. */}
+          {unit?.auto.on && (
+            <Box flexDirection="row" marginRight={1}>
+              {autoPill(els)}
+              {(unit.auto.since || unit.auto.by) && (
+                <Text dimColor>
+                  {` ${[unit.auto.since && `since ${formatWhen(unit.auto.since, offset)}`, unit.auto.by && `by ${unit.auto.by}`].filter(Boolean).join(' ')}`}
+                </Text>
+              )}
+            </Box>
+          )}
           {/* The Linear issue's state: live while the pane is open, else as keel-start-ticket recorded it. */}
           {!usesLinear ? null : live ? (
             <Box flexDirection="row">

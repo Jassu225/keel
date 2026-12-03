@@ -144,7 +144,7 @@ test('times read in the host offset; the clock with its meridian', () => {
 })
 
 /** A keel workflow checkout, answered beneath the plugin. */
-function checkout(on: On, sources: string[] = ['linear', 'slack', 'vercel']): void {
+function checkout(on: On, sources: string[] = ['linear', 'slack', 'vercel'], autoBlock = ''): void {
   mock.env(on, { HOME: '/home/u' })
   on('session.start', () => ({ cwd: ROOT }))
   on('command.register', (_$, e) => ({ value: { command: e.name } }))
@@ -169,7 +169,7 @@ function checkout(on: On, sources: string[] = ['linear', 'slack', 'vercel']): vo
   on('fs.stat', () => ({ value: { kind: 'file' as const, size: 1, mtimeMs: 1, isLink: false } }))
   on('fs.read', (_$, e) => ({
     value: e.path === STATE
-      ? 'ticket:\n  identifier: "KAR-13147"\n  url: "https://linear.app/x"\nphases:\n  - number: 1\n    name: "context-creation"\n    status: "COMPLETED"\n  - number: 9\n    name: "implementation-plan-creation"\n    status: "IN_PROGRESS"\n'
+      ? autoBlock + 'ticket:\n  identifier: "KAR-13147"\n  url: "https://linear.app/x"\nphases:\n  - number: 1\n    name: "context-creation"\n    status: "COMPLETED"\n  - number: 9\n    name: "implementation-plan-creation"\n    status: "IN_PROGRESS"\n'
       : '',
   }))
   on('fs.list', () => ({ value: [] }))
@@ -220,8 +220,22 @@ test('the pane shows the ticket, phases, Slack, PRs and workspace', async ($, on
     // Every link draws the same way: its text underlined, then the arrow.
     const ticket = await ui.find({ type: 'Link', text: 'KAR-13147 ↗' })
     expect(JSON.stringify(ticket)).toContain('underline')
+    // Auto-mode is off here: no badge.
+    expect(await ui.find({ type: 'Text', text: 'AUTO' })).toBeUndefined()
     await ui.unmount()
   }
+})
+
+test('auto-mode on: the pane shows the AUTO badge, since when and by whom', async ($, on) => {
+  mock.clock(on)
+  checkout(on, undefined, 'auto:\n  on: true\n  since: "2026-12-02T10:31:00Z"\n  by: board\n')
+  await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+
+  const ui = await $.ui.mount({ plugin: 'keel', surface: 'terminal', ...PANE })
+  expect(await ui.find({ type: 'Text', text: 'AUTO' })).toBeDefined()
+  // The host offset is +0530: 10:31Z reads 16:01.
+  expect(await ui.find({ type: 'Text', text: ' since Dec 2 16:01 by board' })).toBeDefined()
+  await ui.unmount()
 })
 
 test('the pane shows only the parts the project names as sources', async ($, on) => {

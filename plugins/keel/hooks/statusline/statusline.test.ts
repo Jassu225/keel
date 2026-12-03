@@ -229,6 +229,8 @@ test('hint line carries the engine line, then the ticket and phase pills and the
     expect(await ui.find({ type: 'Text', text: '● IN PROGRESS' })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: '5h: 10%' })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: 'bypass permissions on' })).toBeDefined()
+    // Auto-mode is off: no badge.
+    expect(await ui.find({ type: 'Text', text: 'AUTO' })).toBeUndefined()
     await ui.unmount()
   }
 
@@ -236,9 +238,17 @@ test('hint line carries the engine line, then the ticket and phase pills and the
   mtime = 2
   await clock.advance(6000)
 
-  const ui = await $.ui.mount({ plugin: 'keel', surface: 'terminal', ...HINT })
+  let ui = await $.ui.mount({ plugin: 'keel', surface: 'terminal', ...HINT })
   expect(await ui.find({ type: 'Text', text: 'Implement phase' })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: '◎ NEXT · NEW SESSION' })).toBeDefined()
+  await ui.unmount()
+
+  // Auto-mode turned on: the AUTO badge beside the ticket pill.
+  yaml = 'auto:\n  on: true\n  since: "2026-12-02T10:31:00Z"\n  by: board\n' + ticketYaml('COMPLETED')
+  mtime = 3
+  await clock.advance(6000)
+  ui = await $.ui.mount({ plugin: 'keel', surface: 'terminal', ...HINT })
+  expect(await ui.find({ type: 'Text', text: 'AUTO' })).toBeDefined()
   await ui.unmount()
 })
 
