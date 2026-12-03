@@ -11,6 +11,8 @@
 //                                              ("Observed: …" warns when no show() just before had it all in view)
 //   __ksVideo.show(selector)                   promise: scroll the element to the middle, outline it 1.5 s,
 //                                              resolve {text, whole, hiddenParts, warning?} with only the text in view
+//                                              (in view: inside the window and every clipping scroll container,
+//                                              with 32 px to spare from their edges)
 //   __ksVideo.hold(ms)                         promise that resolves after ms (the card's wait, in the same eval)
 //   __ksVideo.until(predicate, timeoutMs)      promise that resolves when predicate() is true (polls every 500 ms)
 //   __ksVideo.chapters()                       JSON {t0, chapters[]} for finish-video.mjs
@@ -304,9 +306,56 @@
     const cap = captionWrap && captionWrap.isConnected ? captionWrap.firstElementChild : null;
     return cap ? cap.getBoundingClientRect() : null;
   };
-  const readable = (rect, cap) =>
+  // The part of the window where el's content can be seen: the window cut by
+  // every ancestor that clips its overflow (a grid's own scroll viewport, a
+  // panel with overflow: hidden), per axis.
+  const clipOf = (el) => {
+    const c = { top: 0, left: 0, bottom: innerHeight, right: innerWidth };
+    for (let a = el && el.parentElement; a && a !== document.body && a !== document.documentElement; a = a.parentElement) {
+      const cs = getComputedStyle(a);
+      const clipX = cs.overflowX !== 'visible';
+      const clipY = cs.overflowY !== 'visible';
+      if (!clipX && !clipY) continue;
+      const r = a.getBoundingClientRect();
+      if (clipX) { c.left = Math.max(c.left, r.left); c.right = Math.min(c.right, r.right); }
+      if (clipY) { c.top = Math.max(c.top, r.top); c.bottom = Math.min(c.bottom, r.bottom); }
+    }
+    return c;
+  };
+  // Room an element needs between it and the edges of what clips it, so it
+  // isn't flush with a grid's bottom edge or the window's: 32 px, less when the
+  // element nearly fills the space (then centred).
+  const BUFFER = 32;
+  const roomIn = (span, size) => Math.max(0, Math.min(BUFFER, (span - size) / 2));
+  const inset = (c, r) => {
+    const y = roomIn(c.bottom - c.top, r.height);
+    const x = roomIn(c.right - c.left, r.width);
+    return { top: c.top + y, bottom: c.bottom - y, left: c.left + x, right: c.right - x };
+  };
+  // Scroll each scroll container (innermost first: a grid's own viewport) so
+  // el clears its edges by the buffer; scrollIntoView alone can leave it at the
+  // very edge, or cut off, in a grid that positions its rows itself.
+  const ensureBuffer = (el) => {
+    for (let a = el.parentElement; a && a !== document.body && a !== document.documentElement; a = a.parentElement) {
+      const cs = getComputedStyle(a);
+      const r = el.getBoundingClientRect();
+      const ar = a.getBoundingClientRect();
+      if (/(auto|scroll)/.test(cs.overflowY) && a.scrollHeight > a.clientHeight) {
+        const y = roomIn(a.clientHeight, r.height);
+        if (r.bottom > ar.top + a.clientTop + a.clientHeight - y) a.scrollTop += r.bottom - (ar.top + a.clientTop + a.clientHeight - y);
+        else if (r.top < ar.top + a.clientTop + y) a.scrollTop -= ar.top + a.clientTop + y - r.top;
+      }
+      if (/(auto|scroll)/.test(cs.overflowX) && a.scrollWidth > a.clientWidth) {
+        const x = roomIn(a.clientWidth, r.width);
+        if (r.right > ar.left + a.clientLeft + a.clientWidth - x) a.scrollLeft += r.right - (ar.left + a.clientLeft + a.clientWidth - x);
+        else if (r.left < ar.left + a.clientLeft + x) a.scrollLeft -= ar.left + a.clientLeft + x - r.left;
+      }
+    }
+  };
+  // 1 px of slack for sub-pixel layout.
+  const readable = (rect, cap, clip) =>
     rect.width > 0 && rect.height > 0 &&
-    rect.top >= 0 && rect.left >= 0 && rect.bottom <= innerHeight && rect.right <= innerWidth &&
+    rect.top >= clip.top - 1 && rect.left >= clip.left - 1 && rect.bottom <= clip.bottom + 1 && rect.right <= clip.right + 1 &&
     !(cap && rect.bottom > cap.top && rect.top < cap.bottom && rect.right > cap.left && rect.left < cap.right);
   const visibleText = (el) => {
     const cap = captionRect();
@@ -318,9 +367,11 @@
       if (!text) continue;
       const range = document.createRange();
       range.selectNodeContents(node);
-      const rects = [...range.getClientRects()];
+      // A line break (white-space: pre-line, <br>) gives an empty box: no text to read.
+      const rects = [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0);
       if (!rects.length) continue; // not rendered (display: none)
-      if (rects.every((r) => readable(r, cap))) shown.push(text);
+      const clip = clipOf(node.parentElement);
+      if (rects.every((r) => readable(r, cap, clip))) shown.push(text);
       else hidden++;
     }
     return { shown, hidden };
@@ -330,22 +381,24 @@
     if (!(el instanceof Element)) return Promise.reject(new Error(`show: nothing matches ${target}`));
     el.scrollIntoView({ block: 'center', inline: 'nearest' });
     return new Promise((resolve) => {
-      // Let the scroll (and a smooth-scrolling page) settle, then move the
-      // captions out of the way and read what is on screen.
+      // Let the scroll (and a smooth-scrolling page) settle, give the element
+      // room inside its scroll containers, then move the captions out of the
+      // way and read what is on screen.
+      setTimeout(() => ensureBuffer(el), 250);
       setTimeout(() => {
         const r = el.getBoundingClientRect();
         trackAction(r.bottom);
         if (highlightOn()) outline(r);
         const { shown, hidden } = visibleText(el);
-        const whole = hidden === 0 && readable(r, captionRect());
+        const whole = hidden === 0 && readable(r, captionRect(), inset(clipOf(el), r));
         lastShow = { at: Date.now(), whole };
         resolve({
           text: shown.join(' · '),
           whole,
           hiddenParts: hidden,
-          ...(whole ? {} : { warning: 'part of it is outside the window or under the caption: scroll and show() each part, and leave out what you could not see' }),
+          ...(whole ? {} : { warning: 'part of it is outside the window, cut off by a scroll container (a grid\'s viewport) or under the caption: scroll that container and show() each part, and leave out what you could not see' }),
         });
-      }, 400);
+      }, 650);
     });
   };
 

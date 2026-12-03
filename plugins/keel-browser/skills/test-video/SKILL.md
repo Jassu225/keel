@@ -171,12 +171,22 @@ where you are and what you click or type, then what you observed.
 3. **Verify from what is on screen**, then one Observed note. For each
    element you check, one `ab_eval` (it waits for the promise):
    `__ksVideo.show(".restrictions-panel")`. It scrolls the element to the
-   middle of the window, outlines it for the viewer, moves the captions out of
-   its way, and returns `{text, whole, hiddenParts, warning?}` where `text` is
-   only what can be read in the frame. Build the Observed note from that
-   `text`. When `whole` is false (the element is taller than the window, or
-   part of it is under a caption), scroll and `show()` each part, or leave out
-   what you couldn't see. Take an `ab_screenshot` when the value is drawn
+   middle of the window, scrolls its scroll containers (a grid's own
+   viewport) until it clears their edges by 32 px, outlines it for the viewer,
+   moves the captions out of its way, and returns
+   `{text, whole, hiddenParts, warning?}` where `text` is only what can be
+   read in the frame. `whole` is true only when the element is inside the
+   window and every container that clips it, with that room to spare, and
+   clear of the captions. Build the Observed note from that `text`. When
+   `whole` is false (the element is taller than the window or its container,
+   or part of it is under a caption), say so in the note, scroll and `show()`
+   each part, or leave out what you couldn't see.
+   **Show what the verdict is about.** When the verdict is about an element (a
+   row's height, a cell's text, a column's width), `show()` that element
+   itself and get `whole: true`. A panel or overlay you add with measured
+   numbers may sit beside it as extra evidence, but never replaces it: the
+   viewer must see the row the verdict is about, not only numbers about it.
+   Take an `ab_screenshot` when the value is drawn
    rather than written (a chart, a colour, an icon). **Never** use
    `innerText`, `textContent` or any DOM read that includes off-screen content
    as evidence for an Observed note or a verdict: the video must show what the
