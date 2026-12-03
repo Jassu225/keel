@@ -24,6 +24,27 @@ what you do, and what you expect to see. Each check is one chapter. Keep them
 on one origin (the app's URL): chapters are kept in the page's
 `localStorage`.
 
+**Choose the data each check runs on.** A check proves only what its data
+exercises. For each check, decide which records it uses, and why. When the
+plan gives the check's data, use those records; when it gives only what the
+data must show, pick records that show it. Otherwise:
+- **The data the issue names.** When the ticket, bug report or thread names
+  specific records (an account, a customer, a document, a period), test on
+  those first: many problems happen only there.
+- **The condition that triggers it.** When the behaviour depends on a
+  condition (a setting, a kind or state of record, a size, a combination),
+  pick records that meet it, and one that doesn't when the check is that
+  others are unaffected.
+- **The part of the app.** When the change reaches only some pages or flows,
+  pick data that leads through them.
+- **Otherwise,** ordinary data that exercises the change; say that's what you
+  chose.
+
+Then check that data exists in the environment under test, read-only (look in
+the app, or use the project's read-only tools). Where it's missing, plan how
+to create it (step 2). Write the plan down: per check, its records and the
+condition they show, kept out of cards and notes when they are customer data.
+
 Output folder: `<checkout>/.keel-test-runs/<ticket number>/` (`KAR-13284`; with
 no ticket, `YYYY-MM-DD_HH-MM-SS`), created with `mkdir -p`. If it already
 holds an earlier run, ask the user whether to replace it or keep it (then use
@@ -55,6 +76,16 @@ the user signs in once per checkout.
    checks don't need.
 4. A page stuck loading for a long time (a cold preview) gets one reload
    before you treat it as a failure; note it in the transcript.
+
+5. **Prepare the data** step 1 found missing, before recording. Set up the
+   condition the check needs (or the report describes, to reproduce a
+   problem) through the app itself, or the project's own seed or fixture
+   tools, and only in an environment that allows it (a local or preview
+   environment, never production). Create no more than the checks need, and
+   read it back to confirm it's in place. Where it can't be created (no write
+   access, it needs an outside system, it exists only in production), don't
+   fake it or test on stand-in data: ask the user (in auto-mode, the master)
+   and, without an answer, mark that check NOT RUN with the reason.
 
 Then go to the page where the first check starts.
 
@@ -213,12 +244,15 @@ tokens or customer data (use the test data's names and amounts).
    `<dir>/review.vtt`, and prints the video's length and each chapter's
    start time. `--still-speedup N` changes how much faster still stretches
    play (default 8).
-4. Write `<dir>/report.md`: one row per check with its title, PASS/FAIL, what
-   you saw, and its start time in the review video.
+4. Write `<dir>/report.md`: one row per check with its title, the data it ran
+   on (customer data described, not named), PASS, FAIL or NOT RUN, what you
+   saw (or why it didn't run), and its start time in the review video. Then
+   list the data you created in step 2, so it can be found and removed.
 
 ## 6. Report back
 
 Give the review video's path, the transcript's path and the checks table.
-Say which checks failed and what you saw. The user opens the video in
+Say which checks failed and what you saw, which didn't run and why, and what
+test data you created. The user opens the video in
 QuickTime, IINA or VLC, where the chapters show in the chapter list. `open` is
 blocked in the sandbox, so give the path, don't open it.

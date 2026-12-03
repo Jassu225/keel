@@ -293,9 +293,10 @@ The prototype from Phase 5 is committed in the working tree. For each area the p
 
 ## P0 requirements
 
-[The requirements this change must meet, each with the test that shows it. This list replaces the manual-verification steps for these cases: a case listed here is not repeated under Manual Verification or Manual Testing Steps. Outside auto-mode it is the checklist the user verifies by hand; in auto-mode each test is run in a browser at the end and recorded on video. So write every test as steps someone can follow with nothing else: where to start (URL, who is signed in, which data), what to do, what they should see.]
+[The requirements this change must meet, each with the test that shows it. This list replaces the manual-verification steps for these cases: a case listed here is not repeated under Manual Verification or Manual Testing Steps. Outside auto-mode it is the checklist the user verifies by hand; in auto-mode each test is run in a browser at the end and recorded on video. So write every test as steps someone can follow with nothing else: where to start (URL, who is signed in, which data), what to do, what they should see. For each test, say what its data must show: the condition the change depends on (plus a case without it, when the point is that others are unaffected), or the part of the app it must reach. Name the records only when they are already known (the ticket names them, or the research found them), describing customer records rather than naming them; otherwise leave the choice to the test run, which picks and, where needed, creates the data (never in production).]
 
 ### P0-1: [The requirement, one sentence]
+- **Data:** [What the data must show; the records too, only when already known; else "chosen at test time"]
 - [ ] **Test:**
   1. [Step]
   2. [Step]
