@@ -11,7 +11,7 @@
       "name": "keel",
       "source": "./plugins/keel",
       "description": "Keel: phased development workflows with Claude (slash commands, agents, launchers, rules and the status line)",
-      "version": "2.4.0",
+      "version": "2.5.0",
       "author": {
         "name": "Jaswanth Sai Sattenapalli"
       },
@@ -27,7 +27,7 @@
       "name": "keel-board",
       "source": "./plugins/keel-board",
       "description": "Per-project Kanban board over your Claude Code sessions, with macOS notifications when a session blocks waiting for you",
-      "version": "0.16.3",
+      "version": "0.17.0",
       "author": {
         "name": "Jaswanth Sai Sattenapalli"
       },

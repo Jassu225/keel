@@ -77,17 +77,18 @@ function repo(): string {
   return root;
 }
 
-test('keel-board auto: on lifts the git ask rules, status reports, off puts them back; by is you', () => {
+test('keel-board auto: on, status, off; by is you; settings.local.json is never touched', () => {
   const root = repo();
   const settings = join(root, '.claude', 'settings.local.json');
+  const before = readFileSync(settings, 'utf8');
   const on = run(root, 'on', '--json');
   assert.equal(on.status, 0, on.stderr);
   const j = JSON.parse(on.stdout);
   assert.equal(j.unit, 'KAR-9');
   assert.equal(j.on, true);
   assert.equal(j.by, 'you');
-  assert.deepEqual(j.lifted.sort(), ['Bash(git commit:*)', 'Bash(git push *)']);
-  assert.deepEqual(JSON.parse(readFileSync(settings, 'utf8')).permissions.ask, ['Bash(rm *)']);
+  assert.equal(j.changed, true);
+  assert.equal(readFileSync(settings, 'utf8'), before);
   const st = run(root, 'status');
   assert.equal(st.status, 0);
   assert.match(st.stdout, /KAR-9: auto-mode on since .* \(by you\)/);
@@ -95,7 +96,7 @@ test('keel-board auto: on lifts the git ask rules, status reports, off puts them
   assert.equal(sj.on, true);
   const off = run(root, 'off');
   assert.equal(off.status, 0, off.stderr);
-  assert.deepEqual(JSON.parse(readFileSync(settings, 'utf8')).permissions.ask.sort(), ['Bash(git commit:*)', 'Bash(git push *)', 'Bash(rm *)']);
+  assert.equal(readFileSync(settings, 'utf8'), before);
   assert.match(run(root, 'status').stdout, /auto-mode off/);
 });
 

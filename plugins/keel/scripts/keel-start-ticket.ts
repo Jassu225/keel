@@ -465,9 +465,7 @@ ${chalk.cyan('Example:')}
     const merged = existingState ? mergeWithExistingState(freshState, existingState) : freshState;
     // --auto goes into the state that is written to the copy in use: the worktree's when it exists
     // (existingState came from it), and carried into a new worktree by create-worktree.
-    // A re-run keeps what an earlier --auto lifted (auto.lifted_ask): `auto off` puts it back.
-    const lifted = existingState?.auto?.lifted_ask;
-    const workflowState = withAutoBlock(merged, auto ? { ...autoBlock(), ...(lifted?.length ? { lifted_ask: lifted } : {}) } : merged.auto ?? null);
+    const workflowState = withAutoBlock(merged, auto ? autoBlock() : merged.auto ?? null);
 
     // Format and write YAML
     const yamlContent = formatYaml(workflowState);

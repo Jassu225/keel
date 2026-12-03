@@ -3,7 +3,11 @@
 # type) and the other Keel launchers (claude-keel-restart, claude-keel-master,
 # keel-start-ticket). Not on PATH: they run it by its path.
 #
-#   keel-claude [--local-plugin <name>]… [--plugin <name>]… [claude args…]
+#   keel-claude [--local-plugin <name>]… [--plugin <name>]… [--append-rules <file>]… [claude args…]
+#
+# --append-rules: a rules file appended to the system prompt after the Keel rules
+# (the master's launcher passes its project's profile `master.rules`). Several
+# files go in as one, joined in order.
 #
 # Installed plugins (keel@keel enabled in ~/.claude/settings.json or, the
 # usual per-project install, the checkout's .claude/settings*.json): runs
@@ -63,10 +67,12 @@ installed() {
 }
 
 ON_DEMAND=()
+EXTRA_RULES=()
 PASSTHROUGH=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --local-plugin|--plugin) shift; ON_DEMAND+=("$1"); shift ;;
+    --append-rules) shift; EXTRA_RULES+=("$1"); shift ;;
     *) PASSTHROUGH+=("$1"); shift ;;
   esac
 done
@@ -90,6 +96,7 @@ fi
 export KEEL_MOD_STATUSLINE=1
 
 ARGS=()
+SYSTEM_RULES=() # appended to the system prompt, in order (below)
 TRY=
 if [ "${KEEL_TRY:-}" = 1 ]; then
   TRY=1
@@ -133,7 +140,7 @@ if [ -n "$TRY" ] || enabled keel; then
   # skips them). Only in a project on the list (lib/project.sh); the project's
   # own rules, from its profile, are the hook's to add.
   if ksp_project_root >/dev/null; then
-    ARGS+=(--append-system-prompt-file "$PLUGIN_DIR/rules/keel-rules.md")
+    SYSTEM_RULES+=("$PLUGIN_DIR/rules/keel-rules.md")
     export KEEL_RULES_APPENDED=1
   fi
 else
@@ -159,10 +166,26 @@ else
     else echo "keel-claude: plugin not found: $extra" >&2; fi
   done
   if ksp_project_root >/dev/null; then
-    ARGS+=(--append-system-prompt-file "$PLUGIN_DIR/rules/keel-rules.md")
+    SYSTEM_RULES+=("$PLUGIN_DIR/rules/keel-rules.md")
     # The keel SessionStart hook would add the same rules as context: skip it.
     export KEEL_RULES_APPENDED=1
   fi
+fi
+
+# The system prompt's additions: the Keel rules (in a project on the list), then
+# each --append-rules file. One file as it is; several joined into one, since
+# the launch passes a single --append-system-prompt-file. Claude records the
+# text with the session, so the joined copy is needed only at start.
+for f in "${EXTRA_RULES[@]}"; do
+  if [ -f "$f" ]; then SYSTEM_RULES+=("$f")
+  else echo "keel-claude: rules file not found, not appended: $f" >&2; fi
+done
+if [ ${#SYSTEM_RULES[@]} -eq 1 ]; then
+  ARGS+=(--append-system-prompt-file "${SYSTEM_RULES[0]}")
+elif [ ${#SYSTEM_RULES[@]} -gt 1 ]; then
+  _joined="$(mktemp "${TMPDIR:-/tmp}/keel-system-prompt.XXXXXX")"
+  for f in "${SYSTEM_RULES[@]}"; do cat "$f"; printf '\n\n'; done >"$_joined"
+  ARGS+=(--append-system-prompt-file "$_joined")
 fi
 
 # Name the session after the checkout's workflow unit (KAR-123, or a project's

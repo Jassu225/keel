@@ -936,6 +936,28 @@ test('keel-claude: passes the Keel rules only in a project on the list', () => {
   assert.equal(launch(f, unlisted, {}).includes('--append-system-prompt-file'), false)
 })
 
+test('keel-claude: --append-rules files join the Keel rules in one system-prompt file; alone outside a project', () => {
+  const f = fixture()
+  const mine = f.repo('mine')
+  const unlisted = f.repo('unlisted')
+  f.add(mine)
+  f.imported()
+  const extra = join(f.base, 'master-rules.md')
+  writeFileSync(extra, 'MASTER ONLY RULE')
+  const read = (args: string[]) => {
+    const i = args.indexOf('--append-system-prompt-file')
+    assert.ok(i >= 0, 'a system-prompt file is passed')
+    assert.equal(args.filter((a) => a === '--append-system-prompt-file').length, 1, 'only one')
+    assert.ok(!args.includes('--append-rules'), 'the option is keel-claude\'s own, never passed to claude')
+    return readFileSync(args[i + 1], 'utf8')
+  }
+  const joined = read(launch(f, mine, {}, ['--append-rules', extra]))
+  assert.ok(joined.includes('MASTER ONLY RULE'))
+  assert.ok(joined.indexOf('MASTER ONLY RULE') > 0, 'after the Keel rules')
+  // Outside a project on the list there are no Keel rules: the file is passed as it is.
+  assert.equal(read(launch(f, unlisted, {}, ['--append-rules', extra])), 'MASTER ONLY RULE')
+})
+
 test('keel-claude: --rc never takes the prompt as its name when nothing else is passed', () => {
   const f = fixture()
   const unlisted = f.repo('unlisted')

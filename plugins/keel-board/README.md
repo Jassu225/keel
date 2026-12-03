@@ -814,34 +814,15 @@ Each card carries quick links + live state:
   `src/lib/auto-state.ts`: the `yaml` Document API, comments kept, temp file + rename);
   on another device's card it posts the `auto` command to its daemon, which writes it
   the same way. The card follows once the owner's daemon has read state.yaml again.
-  **Turning auto on also lifts the ask rules for committing and pushing**: the one
-  writer (`writeAuto`, used by the board, the `auto` command and the CLI below) removes
-  every `permissions.ask` entry of the unit's worktree `.claude/settings.local.json`
-  that is a plain `git commit` / `git push` Bash rule (`Bash(git commit)`,
-  `Bash(git commit:*)`, `Bash(git commit *)` and the same for `push`; a narrower rule
-  such as `Bash(git push --force *)` stays), so the agent can commit and push without
-  a prompt, and records the exact strings as `auto.lifted_ask: [...]` in state.yaml.
-  Turning it off adds them back (no duplicates) and drops `lifted_ask`. Every other key
-  of the JSON stays as it was (temp file + rename); a missing settings file means
-  nothing to lift; a settings file that is not valid JSON refuses turning auto on (and
-  changes nothing), and the settings are restored if the state.yaml write then fails.
-  Setting the value it already has changes nothing.
-  **A command never lifts silently**: when the `auto` command turns auto on and lifted
-  something, or `start-ticket --auto` prepares its worktree (the notice comes once
-  `keel-start-ticket` has printed the worktree, whether or not the window then opens),
-  the daemon posts a macOS notice (`Auto-mode on: <unit>`, "Turned on from <who> — git
-  commit/push prompts lifted in this worktree", or "… lifted if the worktree had them"
-  when `auto.lifted_ask` can't be read) and writes a log line, also when the command was
-  posted by this same Mac. (`lib/auto-notice.ts`.)
+  Auto-mode changes no permission settings (keel-board 0.17.0); an older state.yaml's
+  `auto.lifted_ask` is dropped at the next change. Setting the value it already has
+  changes nothing.
 - **`keel-board auto on|off|status [--unit <id>] [--json]`** — auto-mode from a
-  terminal or the agent's own session (an agent cannot edit `settings.local.json`, so
-  `/keel:auto` calls this). Without `--unit` it acts on the unit whose live state.yaml
+  terminal or the agent's own session (`/keel:auto` calls this). Without `--unit` it acts on the unit whose live state.yaml
   (the copy whose `worktree_dir` is the current git root) belongs to this checkout;
   with `--unit <id>` on that unit's live copy, from the main checkout or any worktree of
-  the project. `on` / `off` write `by: you` and print what changed (the rules lifted or
-  put back); `status` prints on or off, since when and by whom. `--json`:
-  `{ unit, path, on, since, by, changed, lifted, restored, settings }` (`status` has
-  `unit, path, on, since, by, lifted`). Exit 0 done, 1 no live state.yaml for the unit
+  the project. `on` / `off` write `by: you` and print what changed; `status` prints on or off, since when and by whom. `--json`:
+  `{ unit, path, on, since, by, changed }` (`status` has `unit, path, on, since, by`). Exit 0 done, 1 no live state.yaml for the unit
   (a unit on another device is changed there, or with `device-run <device> auto <unit>
   on|off`), 2 usage or an error (several units claim this worktree: name one).
 - **priority / estimate / waiting** badges; a `⏳ waiting` badge (amber ring) when
@@ -955,7 +936,7 @@ command:
 | `new-session <dir>` | `claude-keel-start <dir>`, with no first message. `<dir>` must be the checkout or one of its live worktrees |
 | `restart-session <KAR-123>` | `claude-keel-restart <KAR-123>` |
 | `backup [<unit>]` | the backup sweep now, as "Back up now" (one unit with an argument) |
-| `auto <unit> on\|off` | auto-mode for a ticket or unit: the daemon writes `auto: { on, since, by: <from> }` into the unit's live state.yaml (the worktree copy) itself, and on turning it on lifts that worktree's git commit / push ask rules (turning it off puts them back) |
+| `auto <unit> on\|off` | auto-mode for a ticket or unit: the daemon writes `auto: { on, since, by: <from> }` into the unit's live state.yaml (the worktree copy) itself |
 
 `start-ticket <KAR-123> --auto` (`args.auto: true`, a strict boolean, refused on any
 other command) starts the ticket in auto-mode: `keel-start-ticket --auto` runs with

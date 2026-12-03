@@ -23,7 +23,7 @@
         "lifted_ask": {
           "type": "array",
           "items": { "type": "string" },
-          "description": "The exact `permissions.ask` rules (`Bash(git commit:*)`, `Bash(git push *)`, …) that turning auto on took out of the worktree's .claude/settings.local.json so the agent can commit and push without a prompt; turning auto off puts them back. Written by `keel-start-ticket --auto` and keel-board"
+          "description": "Retired (keel 2.5.0): auto-mode no longer changes permission settings. Older files may still have it; keel-board drops it at the next change"
         }
       }
     },

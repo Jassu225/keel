@@ -17,6 +17,7 @@ One line per Bash call, so the commit doesn't stop on a permission prompt (a com
 - Write the message with the Write tool to a file in the unit's workflow folder (`{workflow dir}/commit-msg.txt`), then `git commit -q -F <that file>` as its own call. Never add the message file to the commit.
 - Never a heredoc (`-F - <<EOF`) or a multi-line `-m`.
 - This holds inside other skills too: where a skill (a review loop such as greploop) says `git add -A` or `git commit -m "…"`, add the files it changed by name and commit as above.
+- Commit, merge and push only with `git commit`, `git merge` / `git pull` / `git rebase` and `git push`. Never use low-level commands to stand in for them or to get past a prompt or a refusal: no `git commit-tree`, `git update-ref`, `git write-tree` / `git read-tree`, `git symbolic-ref`, `git reset` or `git branch -f` to move a branch to a commit you built. If the normal command is refused or keeps prompting, stop and say so.
 
 ## Pull Requests
 

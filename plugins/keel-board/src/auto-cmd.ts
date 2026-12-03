@@ -4,15 +4,12 @@
 //
 //   keel-board auto on|off [--unit <id>] [--json]
 //     Writes `auto: { on, since, by: you }` into the unit's live state.yaml (the worktree
-//     copy), through lib/auto-state.ts; turning it on also takes the `git commit` /
-//     `git push` ask rules out of that worktree's .claude/settings.local.json (kept in
-//     `auto.lifted_ask`), turning it off puts them back. The agent cannot edit that file
-//     itself, so /keel:auto calls this.
+//     copy), through lib/auto-state.ts. /keel:auto calls this.
 //   keel-board auto status [--unit <id>] [--json]
 //     on or off, since when, by whom.
 //   Without --unit: the unit whose worktree is the current folder's git root. With
 //   --unit: that unit's live copy, in this worktree or another worktree of the project.
-//   --json: { unit, path, on, since, by, changed, lifted: [...], restored: [...], settings }
+//   --json: { unit, path, on, since, by, changed }
 //
 // Exit: 0 done / answered; 1 no such unit (or no live state.yaml for it); 2 usage or an error.
 import { toplevel, listWorktrees } from './lib/worktree.js';
@@ -42,14 +39,14 @@ if (!found.ok) fail(1, found.error);
 try {
   if (word === 'status') {
     const a = readAuto(found.path);
-    if (json) console.log(JSON.stringify({ unit: found.identifier, path: found.path, on: a.on, since: a.since || null, by: a.by || null, lifted: a.lifted_ask ?? [] }));
+    if (json) console.log(JSON.stringify({ unit: found.identifier, path: found.path, on: a.on, since: a.since || null, by: a.by || null }));
     else console.log(`${found.identifier}: auto-mode ${a.on ? 'on' : 'off'}${a.since ? ` since ${a.since}` : ''}${a.by ? ` (by ${a.by})` : ''}`);
     process.exit(0);
   }
   const r = writeAuto(found.path, { on: word === 'on', by: 'you' });
   if (json) {
     console.log(
-      JSON.stringify({ unit: found.identifier, path: found.path, on: r.auto.on, since: r.auto.since || null, by: r.auto.by || null, changed: r.changed, lifted: r.settings.lifted, restored: r.settings.restored, settings: r.settings.path || null }),
+      JSON.stringify({ unit: found.identifier, path: found.path, on: r.auto.on, since: r.auto.since || null, by: r.auto.by || null, changed: r.changed }),
     );
   } else console.log(autoMessage(found.identifier, word === 'on', r));
 } catch (e) {

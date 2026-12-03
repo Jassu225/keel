@@ -327,6 +327,18 @@ Every part builds against this. A change to it goes here first.
   per call: `git add` alone, the message written with Write to the unit's
   workflow folder, `git commit -q -F <file>`. A test: if commits still prompt,
   the line break wasn't the cause.
+- **The cause, and lifting is gone** (owner, 2026-12-03; keel 2.5.0, keel-board
+  0.17.0). KAR-13659, started after keel 2.3.5, still prompted at its commit. Claude
+  Code applies the main checkout's `.claude/settings.local.json` in every worktree
+  of the repository (docs: worktrees, "What worktrees share"), so the worktree's own
+  copy, the one auto edited, never counted, and the main checkout's ask rules kept
+  prompting. The user removed the `git commit` / `git push` ask rules from the main
+  checkout (and the worktree copies) on both Macs by a one-off script, and auto no
+  longer touches permission settings: `lib/auto-ask.ts` and keel-board's
+  `lib/auto-notice.ts` are deleted, `writeAuto` writes `{ on, since, by }` only and
+  drops an old `lifted_ask` at the next change. The session got past the prompt by
+  building the merge with `git commit-tree` / `update-ref`; keel-rules "Commits" now
+  forbids standing in for commit, merge or push with such low-level commands.
 
 ## Update, 2026-12-02: keel-browser is installed normally
 

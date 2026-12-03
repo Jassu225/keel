@@ -12,6 +12,7 @@
  *   review.loop       the name of the review-loop skill the agent runs after its PR (`greploop`)
  *   review.rerequest  the PR comment that asks the project's reviewer for a re-review, posted after every push
  *   master.plugins    plugins the project's master session loads for itself (--plugin-dir, never installed)
+ *   master.rules      files of the profile plugin appended to the master's system prompt, after the Keel rules
  *
  * A project on the list uses the profile folder a person gave it
  * (`keel-project profile --set <folder>`), else the first profile that names one
@@ -44,8 +45,8 @@ export interface Profile {
   ticketPrefixes?: string[];
   /** What the agent does with a PR once it is open. The commands read it with `keel-project profile --json` (`.profile.review.loop`). */
   review?: { loop?: string; rerequest?: string };
-  /** The project's master session: `plugins`, loaded by claude-keel-master after keel-master (--plugin-dir from their marketplace's copy, never installed). */
-  master?: { plugins?: string[] };
+  /** The project's master session: `plugins`, loaded by claude-keel-master after keel-master (--plugin-dir from their marketplace's copy, never installed); `rules`, files of the profile plugin appended to the master's system prompt after the Keel rules. */
+  master?: { plugins?: string[]; rules?: string[] };
   [key: string]: unknown;
 }
 

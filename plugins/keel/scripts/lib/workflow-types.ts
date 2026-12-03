@@ -59,7 +59,7 @@ export interface AutoState {
   since: string;
   /** Who: `you` (/keel:auto), `keel-start-ticket`, `board`, or a peer name (device-run). */
   by: string;
-  /** The exact `permissions.ask` rules (`Bash(git commit:*)`, …) turning auto on lifted from the worktree's settings.local.json; turning it off puts them back. */
+  /** Retired (keel 2.5.0): auto no longer changes permission settings. Older files may still have it; keel-board drops it at the next change. */
   lifted_ask?: string[];
 }
 

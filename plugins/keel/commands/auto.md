@@ -10,11 +10,11 @@ Turns auto-mode on or off for the ticket (or unit) of this checkout, or shows it
 
 Run `keel-board auto $ARGUMENTS` (its own Bash command, first word `keel-board`; no argument: `keel-board auto status`). It acts on this checkout's unit and prints the result; say it back in one line. If it finds no unit here, say so and stop.
 
-- `on` sets the top-level `auto` block in the unit's live `state.yaml` (`on: true`, `since`, `by: you`). It also lifts this worktree's `git commit` / `git push` ask rules from `.claude/settings.local.json`, so the agent can commit and push without a prompt, and records them as `auto.lifted_ask`.
-- `off` sets `on: false` and puts the lifted rules back.
+- `on` sets the top-level `auto` block in the unit's live `state.yaml` (`on: true`, `since`, `by: you`).
+- `off` sets `on: false`.
 - `status` prints `on` or `off` (absent is off), with `since` and `by`.
 
-Don't edit `state.yaml` or `.claude/settings.local.json` for this by hand: the settings file can't be written from a session. The flag survives restarts and `keel-start-ticket`, and the board card shows **AUTO**. A session that is already running may keep asking before commits until it restarts. Auto restarts before Phase 10 anyway.
+Don't edit `state.yaml` for this by hand. Auto-mode changes no permission settings. The flag survives restarts and `keel-start-ticket`, and the board card shows **AUTO**.
 
 ## What changes while it is on
 

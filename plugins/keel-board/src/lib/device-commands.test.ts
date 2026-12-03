@@ -369,7 +369,7 @@ test('the auto command writes through the context: project, unit, on/off and who
     setAuto: async (...args) => {
       calls.push(args);
       if (fail) throw new Error(fail);
-      return { message: `auto-mode ${args[2] ? 'on' : 'off'} for ${args[1]}`, lifted: 2 };
+      return { message: `auto-mode ${args[2] ? 'on' : 'off'} for ${args[1]}` };
     },
   });
   const noExec = async (): Promise<never> => {
@@ -389,35 +389,6 @@ test('the auto command writes through the context: project, unit, on/off and who
   assert.match(f.message, /no card KAR-404 on this device/);
   const none = await runCommand({ command: 'auto', args: { unit: 'KAR-9', on: true } }, ctx, noExec, about, {});
   assert.equal(none.status, 'failed');
-});
-
-test('announceAuto: the auto command announces only when it lifted rules; start-ticket --auto announces with what the worktree says', async () => {
-  const seen: unknown[] = [];
-  const noExec = async (): Promise<never> => {
-    throw new Error('no script runs for auto');
-  };
-  const about = { version: '0.16.0', device: 'B' };
-  const mk = (lifted: number, over: Partial<CommandContext> = {}): CommandContext => ({
-    ...ctx,
-    setAuto: async () => ({ message: 'ok', lifted }),
-    announceAuto: (n) => seen.push(n),
-    ...over,
-  });
-  const from = { deviceId: 'dev-a', by: 'karmasuite-master' };
-  await runCommand({ command: 'auto', args: { unit: 'KAR-9', on: true }, from }, mk(2), noExec, about, {});
-  assert.deepEqual(seen, [{ unit: 'KAR-9', by: 'karmasuite-master', lifted: 2 }]);
-  seen.length = 0;
-  await runCommand({ command: 'auto', args: { unit: 'KAR-9', on: true }, from }, mk(0), noExec, about, {});
-  await runCommand({ command: 'auto', args: { unit: 'KAR-9', on: false }, from }, mk(3), noExec, about, {});
-  assert.deepEqual(seen, [], 'nothing lifted, or turning off: no notice');
-  const exec = async (s: Step) => (s.name === 'keel-start-ticket' ? { code: 0, output: 'KEEL_WORKTREE=/wt/kar-9\nKEEL_PROMPT=go\n' } : { code: 0, output: 'opened' });
-  await runCommand({ command: 'start-ticket', args: { ticket: 'kar-9', auto: true }, from }, mk(0, { liftedIn: (w) => (w === '/wt/kar-9' ? 2 : null) }), exec, about, {});
-  await runCommand({ command: 'start-ticket', args: { ticket: 'https://linear.app/karmasuite/issue/KAR-9/x', auto: true }, from }, mk(0), exec, about, {});
-  await runCommand({ command: 'start-ticket', args: { ticket: 'KAR-9' }, from }, mk(0), exec, about, {});
-  assert.deepEqual(seen, [
-    { unit: 'KAR-9', by: 'karmasuite-master', lifted: 2 },
-    { unit: 'KAR-9', by: 'karmasuite-master', lifted: null },
-  ]);
 });
 
 test('askedBy: plain characters only, never a leading dash, a default when nothing is left', () => {

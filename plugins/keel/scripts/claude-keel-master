@@ -154,11 +154,19 @@ PREV_HANDOFF="$(jq -r '.handoff // empty' "$SESSION_FILE" 2>/dev/null || true)"
 SESSION_ID="$(uuidgen | tr '[:upper:]' '[:lower:]')"
 # The project's own master-only plugins (its profile's master.plugins), loaded
 # like keel-master: --plugin-dir from their marketplace's copy, never installed.
-PLUGIN_ARGS=(--local-plugin keel-master)
+# And its master-only rules (master.rules, files of the profile plugin): appended
+# to the master's system prompt after the Keel rules (keel-claude --append-rules).
+MASTER_ARGS=(--local-plugin keel-master)
 while IFS= read -r _p; do
-  [ -n "$_p" ] && [ "$_p" != keel-master ] && PLUGIN_ARGS+=(--local-plugin "$_p")
+  [ -n "$_p" ] && [ "$_p" != keel-master ] && MASTER_ARGS+=(--local-plugin "$_p")
 done < <(ksp_profile_get '.master.plugins' "$PROJECT" 2>/dev/null | jq -r '.[]? | strings' 2>/dev/null)
-ARGS=("$SCRIPT_DIR/keel-claude" "${PLUGIN_ARGS[@]}" --name "$NAME" --session-id "$SESSION_ID" --remote-control "$NAME" "$FIRST_MESSAGE")
+_PROFILE_DIR="$(ksp_profile_dir "$PROJECT" 2>/dev/null || true)"
+while IFS= read -r _r; do
+  [ -n "$_r" ] && [ -n "$_PROFILE_DIR" ] || continue
+  if [ -f "$_PROFILE_DIR/$_r" ]; then MASTER_ARGS+=(--append-rules "$_PROFILE_DIR/$_r")
+  else echo "claude-keel-master: master.rules names $_r, not found in $_PROFILE_DIR; not appended" >&2; fi
+done < <(ksp_profile_get '.master.rules' "$PROJECT" 2>/dev/null | jq -r '.[]? | strings' 2>/dev/null)
+ARGS=("$SCRIPT_DIR/keel-claude" "${MASTER_ARGS[@]}" --name "$NAME" --session-id "$SESSION_ID" --remote-control "$NAME" "$FIRST_MESSAGE")
 SH="${SHELL:-/bin/zsh}"
 INNER="export KEEL_MASTER_DIR=$(printf '%q' "$MASTER_DIR") KEEL_MASTER_HANDOFFS=$(printf '%q' "$HANDOFFS") KEEL_MASTER_PROJECT=$(printf '%q' "$PROJECT_ID") KEEL_MASTER_PROJECT_NAME=$(printf '%q' "$PROJECT_NAME") KEEL_MASTER_NAME=$(printf '%q' "$NAME"); cd $(printf '%q' "$PROJECT") && $(printf '%q ' "${ARGS[@]}"); exec $(printf '%q' "$SH") -l"
 

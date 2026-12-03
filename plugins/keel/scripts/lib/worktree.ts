@@ -4,7 +4,6 @@ import * as path from 'path';
 import chalk from 'chalk';
 import { execSync, spawn, spawnSync } from 'child_process';
 import * as readline from 'readline';
-import { liftAskForAuto } from './auto-ask.js';
 import { SCRIPTS_DIR } from './env.js';
 import { resolveProject, type ResolveOptions } from './project.js';
 
@@ -327,18 +326,6 @@ export function autoLaunch(auto: boolean): { args: string[]; env: Record<string,
 }
 
 /**
- * Auto-mode on, worktree in place: its `git commit` / `git push` ask rules are
- * lifted from `.claude/settings.local.json` and recorded in the state files'
- * `auto.lifted_ask` (lib/auto-ask.ts), so the agent can commit and push without a prompt.
- */
-function liftAskInWorktree(worktreePath: string, workflowRelPath: string, outputPath: string): void {
-  const removed = liftAskForAuto(worktreePath, [path.join(worktreePath, workflowRelPath, 'state.yaml'), outputPath]);
-  if (removed.length > 0) {
-    console.log(chalk.green(`✓ Auto-mode: git commit and git push no longer ask in this worktree (${removed.length} rule(s) lifted: ${removed.join(', ')})`));
-  }
-}
-
-/**
  * Launch Claude in `worktreePath` via `keel-claude` (scripts/keel-claude).
  *
  * With the plugins installed that is a plain `claude`: the plugins, rules,
@@ -410,7 +397,6 @@ export async function createWorktreeAndLaunchClaude(
     console.log(chalk.gray(`  Branch: ${worktreeName} (kept as-is, along with any uncommitted work)`));
 
     syncStateIntoWorktree(outputPath, existingWorktree, workflowRelPath);
-    if (options.auto) liftAskInWorktree(existingWorktree, workflowRelPath, outputPath);
     if (restoreSessionsOf) restoreCloudSessions(restoreSessionsOf, existingWorktree);
 
     // The pause only gives the notice time to be read; nobody reads it with --no-launch.
@@ -466,7 +452,6 @@ export async function createWorktreeAndLaunchClaude(
       updateWorktreeDir(worktreeStatePath, worktreePath);
     }
 
-    if (options.auto) liftAskInWorktree(worktreePath, workflowRelPath, outputPath);
     if (restoreSessionsOf) restoreCloudSessions(restoreSessionsOf, worktreePath);
     launchClaude(worktreePath, workflowRelPath, options.auto);
   } catch (error) {

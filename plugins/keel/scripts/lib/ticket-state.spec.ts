@@ -31,7 +31,7 @@ test('a restart keeps auto, with the phases and their sessions', () => {
   assert.deepEqual(merged.auto, existing.auto)
   assert.equal(merged.phases[0].session, 's-plan')
   assert.equal(merged.phases[0].iterations?.[0].session, 's-plan')
-  // what an earlier --auto lifted survives too (turning auto off puts it back)
+  // an older file's retired lifted_ask is carried as it is (keel-board drops it at the next change)
   const lifted = { on: true, since: '2026-12-02T10:00:00.000Z', by: 'you', lifted_ask: ['Bash(git commit:*)'] }
   assert.deepEqual(mergeWithExistingState(base(), base({ auto: lifted })).auto, lifted)
   // no auto before: none after

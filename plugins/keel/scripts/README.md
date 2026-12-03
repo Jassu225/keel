@@ -451,15 +451,8 @@ state: the agent edits `state.yaml` against the schemas, as it does for phase st
   prompt as its name); with `--no-launch` it prints
   `KEEL_AUTO=1` beside `KEEL_WORKTREE=` and `KEEL_PROMPT=`. A restart of a ticket
   (`keel-start-ticket` again) keeps the block (`lib/ticket-state.ts`).
-- **`auto.lifted_ask`** (optional list of strings): with `--auto`, once the worktree
-  exists, `keel-start-ticket` removes every `git commit` / `git push` rule from
-  `permissions.ask` in the worktree's `.claude/settings.local.json` (`Bash(git commit:*)`,
-  `Bash(git commit *)`, `Bash(git push:*)`, `Bash(git push *)`, bare `Bash(git commit)` /
-  `Bash(git push)`), so the agent commits and pushes without a prompt, and records the
-  exact strings here so that turning auto off (keel-board) can put them back. Every other
-  key stays, the file is written through a tmp file and a rename, a missing file is
-  nothing to lift, and a re-run keeps the recorded list (`lib/auto-ask.ts`,
-  `lib/auto-ask.spec.ts`).
+- **`auto.lifted_ask`** is retired (keel 2.5.0): auto-mode no longer changes permission
+  settings. An older file may still have it; keel-board drops it at the next change.
 - **`phases[].session`** is the Claude session id (`$CLAUDE_CODE_SESSION_ID`) that
   started the phase; on phases 9 and 10 each `iterations[]` entry has its own.
   Resuming a phase already in progress overwrites it (and the last iteration's) with
@@ -585,7 +578,7 @@ Every field is optional; a script whose part is missing does nothing.
   "knowledge": { "path": "~/docs/example-knowledge" },
   "ticketPrefixes": ["EX"],
   "review": { "loop": "greploop", "rerequest": "@reviewer-bot review" },
-  "master": { "plugins": ["example-master"] }
+  "master": { "plugins": ["example-master"], "rules": ["rules/master.md"] }
 }
 ```
 
@@ -644,6 +637,14 @@ Every field is optional; a script whose part is missing does nothing.
   (`ksr_marketplace_root`: keel's first, then the others; the marketplace.json
   entry's `source`, else `plugins/<name>`). A master started before the field was
   set picks them up at its next start or restart.
+- **`master.rules`** are rules only the project's master gets: files of the
+  profile plugin (paths relative to its folder, like `rules`), appended to the
+  master's system prompt after the Keel rules (`claude-keel-master` passes
+  `--append-rules <file>` to `keel-claude`, which joins them into one
+  `--append-system-prompt-file`). In the system prompt they survive compaction,
+  and Claude records them with the session. A change reaches the master at its
+  next start or restart. The top-level `rules` still go to every session in the
+  project, the master included.
 - **Sources are enforced** (`lib/source-guard.ts`): in a project on the list,
   `slack`, `linear`, `grain` and `keel-start-ticket` refuse to run unless the
   profile names that source, and print the project's sources. A project without
