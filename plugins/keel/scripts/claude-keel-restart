@@ -18,9 +18,14 @@
 #
 # The kill and relaunch run inside the tmux server (`tmux run-shell -b`), since
 # a session's own child dies with it: it waits 2 s so the calling agent gets
-# this script's output, SIGTERMs the session (SIGKILL after 10 s), then runs
-# `claude-keel --dir <worktree> --pane <pane>` with the project-manager prompt,
-# which reads the latest handoff and carries on. Log:
+# this script's output, SIGTERMs the session (SIGKILL after 10 s), then stops
+# every process the session started that is still running (its Bash tool's
+# background shells: a dev server, a watcher; also MCP servers that outlive it;
+# listed before the kill, signalled after it, SIGKILL
+# after 5 s; tmux and agent-browser are left alone; --dry-run lists them), then
+# runs `claude-keel --dir <worktree> --pane <pane>` with the project-manager prompt,
+# which reads the latest handoff and carries on. A master restart or stop does
+# the same. Log:
 # ~/Library/Logs/claude-keel-restart.log.
 #
 # --master replaces a project's master session (plugins/keel-master) instead: its
@@ -90,6 +95,85 @@ age_of() {
   echo $(($(date +%s) - at))
 }
 
+# The processes a session started (every process below it: its Bash tool's
+# shells, background ones included, such as a dev server, a watcher or a test
+# run, and its MCP servers), one line each:
+# pid<TAB>start time<TAB>command. Everything below pid $1, not $1 itself.
+# Claude does not stop them when it is signalled, and once it is gone they
+# belong to launchd, out of reach, so the list is taken while it still runs.
+# Left out with all they started: tmux (a session started from this one runs
+# under the tmux server) and agent-browser (keel-browser's browser, shared with
+# the next session in this checkout, which keeps its sign-in and tabs). $2: more
+# pids to leave out the same way (this command's own shells, in a dry run).
+session_tree() {
+  ps -A -o pid=,ppid=,lstart=,args= 2>/dev/null | awk -F' ' -v root="$1" -v skip=" ${2-} " '
+    {
+      pid = $1; ppid = $2
+      start[pid] = $3 " " $4 " " $5 " " $6 " " $7
+      cmd = $0
+      sub(/^ *[0-9]+ +[0-9]+ +[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+ */, "", cmd)
+      args[pid] = cmd
+      kids[ppid] = kids[ppid] " " pid
+    }
+    function walk(p,    n, a, i, c, first) {
+      n = split(kids[p], a, " ")
+      for (i = 1; i <= n; i++) {
+        c = a[i]
+        if (index(skip, " " c " ")) continue
+        first = args[c]; sub(/ .*/, "", first); sub(/.*\//, "", first)
+        if (first ~ /^tmux/ || args[c] ~ /agent-browser/) continue
+        print c "\t" start[c] "\t" args[c]
+        walk(c)
+      }
+    }
+    END { walk(root) }'
+}
+
+# Stops what session_tree listed ($1) once the session has ended: each pid still
+# running with the same start time (not a newer process that reused the number),
+# with whatever it started since. SIGTERM, SIGKILL after 5 s.
+stop_left_behind() {
+  local p st cmd cur targets="" t
+  [ -n "$1" ] || return 0
+  while IFS=$'\t' read -r p st cmd; do
+    cur="$(squash "$(ps -p "$p" -o lstart= 2>/dev/null || true)")"
+    [ -n "$cur" ] && [ "$cur" = "$st" ] || continue
+    echo "stopping what the session left running: pid $p: $cmd"
+    targets="$targets $p $(session_tree "$p" | cut -f1 | tr '\n' ' ')"
+  done <<<"$1"
+  [ -n "${targets// /}" ] || return 0
+  # shellcheck disable=SC2086
+  kill -TERM $targets 2>/dev/null || true
+  for _ in $(seq 1 10); do
+    sleep 0.5
+    for t in $targets; do kill -0 "$t" 2>/dev/null && continue 2; done
+    return 0
+  done
+  for t in $targets; do
+    if kill -0 "$t" 2>/dev/null; then
+      echo "pid $t ignored SIGTERM for 5 s; sending SIGKILL"
+      kill -KILL "$t" 2>/dev/null || true
+    fi
+  done
+}
+
+# Dry run: what the session would leave running, leaving out this command's own
+# shells (the ones between this script and the session).
+show_left_behind() {
+  local own="" p="$$" lines
+  while [ -n "$p" ] && [ "$p" != "$1" ] && [ "$p" -gt 1 ]; do
+    own="$own $p"
+    p="$(ps -p "$p" -o ppid= 2>/dev/null | tr -d ' ')"
+  done
+  lines="$(session_tree "$1" "$own")"
+  if [ -z "$lines" ]; then
+    echo "Nothing else the session started is running."
+  else
+    echo "Also stopped once the session ends (what it started and left running):"
+    cut -f1,3 <<<"$lines" | sed 's/^/  /; s/\t/  /'
+  fi
+}
+
 # ── stage 2, inside the tmux server: claude-keel-restart --apply … ──────────
 if [ "${1-}" = "--apply" ]; then
   PID="$2" DIR="$3" PROMPT="$4" PANE="$5" RC="${6-}"
@@ -98,6 +182,7 @@ if [ "${1-}" = "--apply" ]; then
   if [ $# -ge 7 ]; then for p in "${@:7}"; do LP+=(--local-plugin "$p"); done; fi
   echo "$(date '+%F %T') restart: pid $PID → $DIR (pane ${PANE:--})"
   sleep 2
+  LEFT="$(session_tree "$PID" || true)"
   kill -TERM "$PID" 2>/dev/null || true
   for _ in $(seq 1 20); do
     kill -0 "$PID" 2>/dev/null || break
@@ -108,6 +193,9 @@ if [ "${1-}" = "--apply" ]; then
     kill -KILL "$PID" 2>/dev/null || true
     sleep 0.5
   fi
+  # After the session is gone, not before: a background shell that ends while
+  # it still runs would start it on a new turn.
+  stop_left_behind "$LEFT" || true
   exec "$SCRIPT_DIR/claude-keel" --dir "$DIR" ${PANE:+--pane "$PANE"} ${RC:+--rc} ${LP[@]+"${LP[@]}"} "$PROMPT"
 fi
 
@@ -123,6 +211,7 @@ if [ "${1-}" = "--apply-master" ]; then
   echo "$(date '+%F %T') $WHAT master ${PROJECT_ID:-?}: pid ${PID:--} (pane ${PANE:--})"
   sleep 2
   if [ -n "$PID" ]; then
+    LEFT="$(session_tree "$PID" || true)"
     kill -TERM "$PID" 2>/dev/null || true
     for _ in $(seq 1 20); do
       kill -0 "$PID" 2>/dev/null || break
@@ -133,6 +222,7 @@ if [ "${1-}" = "--apply-master" ]; then
       kill -KILL "$PID" 2>/dev/null || true
       sleep 0.5
     fi
+    stop_left_behind "$LEFT" || true
   fi
   if [ "$WHAT" = "stop" ]; then
     # Close the master's pane, only when it is in the project's master tmux session.
@@ -275,6 +365,7 @@ if [ -n "$MASTER" ]; then
   fi
   [ -z "$RECORDED" ] || echo "Resumes from handoff: $RECORDED"
   [ -z "$FORCE" ] || echo "(--force: no handoff required)"
+  [ -z "$PID" ] || show_left_behind "$PID" || true
   [ -z "$DRY" ] || { echo "(dry run: nothing killed or written)"; exit 0; }
 
   # The old record is not used again once its master is replaced.
@@ -375,6 +466,7 @@ echo "$TICKET: replacing session pid $PID (tmux ${PANE:-new window}) with a fres
 [ ${#LOCAL_PLUGINS[@]} -eq 0 ] || echo "Plugins loaded for it: ${LOCAL_PLUGINS[*]}"
 echo "First message: $PROMPT"
 [ "$LIVE_COUNT" -le 1 ] || echo "Note: $LIVE_COUNT sessions are live in this worktree; only pid $PID is replaced."
+show_left_behind "$PID" || true
 [ -z "$DRY" ] || { echo "(dry run: nothing killed)"; exit 0; }
 
 mkdir -p "$(dirname "$LOG")"
