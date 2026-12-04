@@ -15,7 +15,7 @@ import { formatClock, formatWhen, projectInfo, workflowLabel } from './project/i
 import { PULSE_FRAMES, PULSE_MS, pulseCell } from './project/pulse'
 import { COLORS, limitViews } from './statusline/usage'
 import { newlyCompleted, parseState, progress } from './statusline/workflow'
-import { IDLE_MS, idleNudgeDue, noteFor, nudgeDue, promptNudgeDue } from './auto/nudge'
+import { IDLE_MS, idleNudgeDue, noteFor, nudgeDue } from './auto/nudge'
 import type { NudgeFacts } from './auto/nudge'
 import { recordObserved, ruleKindOf, sessionRuleReason } from './auto/session-rule'
 import type { Progress } from './statusline/workflow'
@@ -782,14 +782,14 @@ async function loadFacts($: EngineInterface): Promise<void> {
 /**
  * The auto-mode context nudge (hooks/auto/nudge.ts): while the unit has `auto.on`, a note once the
  * context passes the threshold, and reminders while the same session stays over it (no restart ran).
- * Primary path: a hidden context on a tool result (`tool.call`). Backup: the session goes idle above
- * the threshold with the note not yet given, and after IDLE_MS it is submitted as a turn. Reminder:
- * every message the person sends carries it (`prompt.submit`). The session id and the fill go in the
- * atom, which outlives /reload-plugins.
+ * Primary path: a hidden context on a tool result (`tool.call`), again each STEP_PERCENT points. At
+ * idle (after IDLE_MS): the note as a turn when no tool result carried it, or, when the session ended
+ * its turn after the note without restarting, the stop note (once per session). The session id, the
+ * fill and the stop flag go in the atom, which outlives /reload-plugins.
  */
 let sessionStatus: 'busy' | 'waiting' | 'idle' = 'idle'
 let idleTimer: Timer | null = null
-type NudgeGiven = { sessionId: string; percent?: number }
+type NudgeGiven = { sessionId: string; percent?: number; stopReminded?: boolean }
 /** The last note this module gave, set synchronously: parallel tool results must not both take one. */
 let lastNudge: NudgeGiven | null = null
 
@@ -809,15 +809,19 @@ async function nudgeFacts($: EngineInterface): Promise<NudgeFacts> {
     sessionId,
     nudgedSession: given?.sessionId,
     nudgedPercent: given?.percent,
+    stopReminded: given?.stopReminded,
   }
 }
 
 /** Takes the note if it is due and no other caller took one meanwhile; the facts it took on, else null. */
-async function takeNudge($: EngineInterface, due: (facts: NudgeFacts) => boolean): Promise<NudgeFacts | null> {
+async function takeNudge($: EngineInterface, due: (facts: NudgeFacts) => boolean, atStop = false): Promise<NudgeFacts | null> {
   const before = lastNudge
   const facts = await nudgeFacts($)
   if (!due(facts) || lastNudge !== before) return null
-  const given: NudgeGiven = { sessionId: facts.sessionId, percent: facts.percent }
+  const sameSession = facts.nudgedSession === facts.sessionId
+  // The stop note is the one given at idle in a session that already had the note.
+  const stopReminded = (sameSession && facts.stopReminded === true) || (atStop && sameSession)
+  const given: NudgeGiven = { sessionId: facts.sessionId, percent: facts.percent, ...(stopReminded ? { stopReminded } : {}) }
   lastNudge = given
   try {
     await update($, autoNudgeAtom, () => given)
@@ -831,10 +835,10 @@ async function takeNudge($: EngineInterface, due: (facts: NudgeFacts) => boolean
 /** The idle backup: the note as a turn of its own. */
 async function idleNudge($: EngineInterface): Promise<void> {
   const before = lastNudge
-  const facts = await takeNudge($, f => idleNudgeDue(f, sessionStatus))
+  const facts = await takeNudge($, f => idleNudgeDue(f, sessionStatus), true)
   if (!facts) return
   try {
-    await $.prompt.submit({ text: noteFor(facts, false) })
+    await $.prompt.submit({ text: noteFor(facts, true) })
   } catch {
     // Not delivered: give the note back so a tool result or the next idle can carry it.
     lastNudge = before
@@ -927,12 +931,6 @@ export const register: Register = on => {
   on('prompt.submit', async ($, e, next) => {
     const reason = e.command ? await sessionRuleRefusal($, e.command.name) : null
     if (reason) return { drop: reason }
-    // Auto-mode over the threshold: the person's message carries the note (a reminder when one was
-    // given and no restart ran). Not on a plugin's own prompt, the idle note included.
-    if (e.origin?.kind !== 'plugin' && !(typeof e.text === 'string' && e.text.startsWith('Context is '))) {
-      const facts = await takeNudge($, promptNudgeDue).catch(() => null)
-      if (facts) e = { ...e, context: [...(e.context ?? []), noteFor(facts, true)] }
-    }
     const reload = autoReload
     reload?.notePromptSubmitting()
     let entered
@@ -986,7 +984,8 @@ export const register: Register = on => {
     return reason ? { deny: reason } : next(e)
   }).catch(($, e, next) => next(e))
 
-  // The backup: idle above the threshold with the note not given, so no tool result carried it.
+  // At idle above the threshold: the note as a turn if no tool result carried it, or the stop note
+  // when the session ended its turn after the note without restarting.
   on('session.state', async ($, e, next) => {
     sessionStatus = e.status
     idleTimer?.cancel()

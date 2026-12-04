@@ -339,15 +339,18 @@ Every part builds against this. A change to it goes here first.
   drops an old `lifted_ask` at the next change. The session got past the prompt by
   building the merge with `git commit-tree` / `update-ref`; keel-rules "Commits" now
   forbids standing in for commit, merge or push with such low-level commands.
-- **The 50% nudge reminds until the restart** (2026-12-03, keel 2.6.0). KAR-13450
-  got the note, wrote the handoff, ended its turn waiting on a release and never
-  restarted; the note came once per session, so nothing reminded it, and it was
-  compacted later. The note now says the restart is due even while the next step
-  waits on the user (the handoff alone does not count). A session still over the
-  threshold under the same id (no restart ran) gets a reminder on a tool result
-  every 10 points more, and on every message the person sends there
-  (`hooks/auto/nudge.ts`, `promptNudgeDue`). A compaction drops the fill below the
-  threshold and ends the reminders.
+- **The 50% nudge: restart at the stop, whatever it waits for** (2026-12-03/04,
+  keel 2.6.1). KAR-13450 got the note, wrote the handoff, ended its turn waiting
+  on a release and never restarted; the note came once per session, so nothing
+  reminded it, and it was compacted later. The note now says: at the nearest
+  stopping point, and at the latest before ending the turn, write the handoff and
+  restart, even when the next step waits on the user; never end a turn past the
+  limit without restarting. A session that still ends its turn past the limit
+  after the note (same session id: no restart ran) gets one stop note as a turn
+  after 30 s idle: "You ended your turn … without restarting … restart now". While
+  it works on, a tool result carries the note again every 10 points. The person's
+  own messages never carry it (2.6.0 did so on every message; the owner did not
+  want that). A compaction drops the fill below the threshold and ends it all.
 
 ## Update, 2026-12-02: keel-browser is installed normally
 
