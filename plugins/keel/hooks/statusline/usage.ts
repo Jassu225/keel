@@ -9,16 +9,21 @@ export const COLORS = {
   green: '#87d787', // 114
 } as const
 
-const WINDOWS: Record<string, { label: string; seconds: number }> = {
-  five_hour: { label: '5h', seconds: 5 * 3600 },
-  seven_day: { label: '7d', seconds: 7 * 86400 },
+/**
+ * `minElapsed`: how much of the window (a whole percentage) must have passed before
+ * it shows `/<elapsed>%` and is colored by pace. Five hours: 10 (30 minutes). Seven
+ * days: from the start (10% would be 16 h 48 m).
+ */
+const WINDOWS: Record<string, { label: string; seconds: number; minElapsed: number }> = {
+  five_hour: { label: '5h', seconds: 5 * 3600, minElapsed: 10 },
+  seven_day: { label: '7d', seconds: 7 * 86400, minElapsed: 0 },
 }
 
 export type LimitFigure = { kind: string; percentUsed: number; resetsAt?: string }
 
 export type LimitView = {
   kind: string
-  /** `5h: 10%`, then `/74%` when the window is far enough along to project. */
+  /** `5h: 10%`, then `/74%` once the window is far enough along (5h: 10%; 7d: from the start). */
   text: string
   color: string
   /** `(4h 31m)`, drawn muted; empty without a reset time. */
@@ -48,14 +53,18 @@ export function formatReset(resetMs: number, nowMs: number): string {
 /**
  * Red when the window is on course to run out before it resets, yellow past 80%
  * of that, green otherwise; `budget` is how much of the window has elapsed, the
- * share that would be on pace. Early in a window (under 10% elapsed), or without
- * a reset time, it falls back to the raw percentage: red from 80, yellow from 50.
+ * share that would be on pace (shown whole, rounded down). The pace itself uses the
+ * exact time passed, so it holds from the first minute (the week's first 1 h 41 m show
+ * `/0%`). Before `minElapsed` percent of the window has passed (budget null), or
+ * without a reset time, the color falls back to the raw percentage: red from 80,
+ * yellow from 50.
  */
 export function usageColor(
   percentUsed: number,
   resetMs: number | null,
   windowSeconds: number,
   nowMs: number,
+  minElapsed = 10,
 ): { color: string; budget: number | null } {
   const used = roundHalfEven(percentUsed)
   const raw = { color: used >= 80 ? COLORS.red : used >= 50 ? COLORS.yellow : COLORS.green, budget: null }
@@ -64,9 +73,9 @@ export function usageColor(
   const elapsed = windowSeconds - Math.floor((resetMs - nowMs) / 1000)
   if (elapsed <= 0) return raw
   const budget = Math.floor((elapsed * 100) / windowSeconds)
-  if (budget < 10) return raw
+  if (budget < minElapsed) return raw
 
-  const projected = Math.floor((used * 100) / budget)
+  const projected = Math.floor((used * windowSeconds) / elapsed)
   const color = projected >= 100 ? COLORS.red : projected >= 80 ? COLORS.yellow : COLORS.green
   return { color, budget }
 }
@@ -80,7 +89,7 @@ export function limitViews(limits: LimitFigure[], nowMs: number): LimitView[] {
     // never `/NaN%` or `(NaNm)`.
     const parsedReset = limit.resetsAt ? Date.parse(limit.resetsAt) : Number.NaN
     const resetMs = Number.isFinite(parsedReset) ? parsedReset : null
-    const { color, budget } = usageColor(limit.percentUsed, resetMs, window.seconds, nowMs)
+    const { color, budget } = usageColor(limit.percentUsed, resetMs, window.seconds, nowMs, window.minElapsed)
     const used = roundHalfEven(limit.percentUsed)
     return [
       {

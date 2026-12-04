@@ -162,6 +162,26 @@ test('limitViews shows five-hour then seven-day', () => {
   ])
 })
 
+test('the seven-day window shows its elapsed share from the start; five hours waits for 10%', () => {
+  const now = Date.parse('2026-10-07T12:00:00Z')
+  const week = 7 * 86400
+  const at = (window: number, share: number) => new Date(now + Math.round(window * (1 - share)) * 1000).toISOString()
+  const views = limitViews(
+    [
+      { kind: 'five_hour', percentUsed: 4, resetsAt: at(18000, 0.05) },
+      { kind: 'seven_day', percentUsed: 4, resetsAt: at(week, 0.03) },
+    ],
+    now,
+  )
+  expect(views.map(v => v.text)).toEqual(['5h: 4%', '7d: 4%/3%'])
+  // 4% used with 3% gone: on pace for 133% → red, from the start of the week.
+  expect(views[1].color).toBe(COLORS.red)
+  // The first hour of the week: /0%, and already colored by pace (1% in one hour is on course for 168%).
+  expect(usageColor(1, now + (week - 3600) * 1000, week, now, 0)).toEqual({ color: COLORS.red, budget: 0 })
+  expect(usageColor(0, now + (week - 3600) * 1000, week, now, 0)).toEqual({ color: COLORS.green, budget: 0 })
+  expect(limitViews([{ kind: 'seven_day', percentUsed: 4, resetsAt: at(week, 0.001) }], now)[0].text).toBe('7d: 4%/0%')
+})
+
 /** The session's start, answered beneath the plugin as the engine would. */
 function start(on: On, cwd: string): void {
   on('session.start', () => ({ cwd }))

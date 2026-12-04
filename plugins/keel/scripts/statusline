@@ -89,11 +89,14 @@ format_reset() {
 # pct_elapsed = the safe-usage budget at this moment (how much of the window has passed).
 # Color is driven by projected usage at reset (current_pct * 100 / pct_elapsed):
 # red >= 100%, yellow >= 80%, green otherwise.
-# Falls back to raw-pct thresholds when reset/window missing or window is too early (<10% elapsed).
-usage_color() {
+# The projection uses the exact seconds elapsed, so it holds from the first minute.
+# Falls back to raw-pct thresholds when reset/window missing or the window is too early:
+# under <min elapsed> percent (5h: 10; 7d: 0, so it shows and colors from the start).
+usage_color() { # pct reset_epoch window_seconds [min_elapsed, default 10]
     local pct="$1"
     local reset_epoch="$2"
     local window_seconds="$3"
+    local min_elapsed="${4:-10}"
     local int_pct
     int_pct=$(printf '%.0f' "$pct")
 
@@ -115,11 +118,11 @@ usage_color() {
         raw_color; return
     fi
     pct_elapsed=$((time_elapsed * 100 / window_seconds))
-    if [ "$pct_elapsed" -lt 10 ]; then
+    if [ "$pct_elapsed" -lt "$min_elapsed" ]; then
         raw_color; return
     fi
 
-    projected=$((int_pct * 100 / pct_elapsed))
+    projected=$((int_pct * window_seconds / time_elapsed))
     if [ "$projected" -ge 100 ]; then
         echo "167 $pct_elapsed"  # muted red
     elif [ "$projected" -ge 80 ]; then
@@ -144,7 +147,7 @@ if [ -n "$five_h_pct" ] || [ -n "$seven_d_pct" ]; then
         fi
     fi
     if [ -n "$seven_d_pct" ]; then
-        read -r color budget < <(usage_color "$seven_d_pct" "$seven_d_reset" 604800)
+        read -r color budget < <(usage_color "$seven_d_pct" "$seven_d_reset" 604800 0)
         rate_limits+=$(printf ' \033[38;5;%sm7d: %.0f%%' "$color" "$seven_d_pct")
         if [ -n "$budget" ]; then
             rate_limits+=$(printf '/%s%%' "$budget")
