@@ -548,8 +548,11 @@ under `workflow/<user>/units/`, its worktree and its branch are lower case
   a prefix another project has); a Mac joining the project takes the store's.
 - **`keel-start`** never asks. With no prefix yet it makes the rule's one and keeps
   it when nothing clashes; on a clash it stops with the text `This project has no
-  unit prefix yet, and "<P>" is taken (<why>). Run once in a terminal:
-  keel-project prefix <up to 4 letters or digits>`.
+  unit prefix yet, and "<P>" is taken (<why>). Ask the user for one (1 to 4
+  letters or digits, starting with a letter), then run: keel-project prefix <P>`.
+  An agent asks the user and runs `keel-project prefix` itself: it needs no
+  terminal. `keel-setup doctor` (`project:prefix`) lists the projects on this Mac
+  that have none yet.
 - **The number** is the store's (`keel-board projects next-unit <id> --at-least
   <n>`: a counter on the project's row, in a transaction), never below the
   highest `<PREFIX>-<n>` in the project's unit folders (main checkout and

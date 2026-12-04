@@ -1900,7 +1900,7 @@ test('keel-start: a prefix that clashes stops with the exact words, makes nothin
   assert.equal(r.status, 1)
   assert.equal(
     r.err,
-    `This project has no unit prefix yet, and "MIN" is taken (project other (${other}) uses it). Run once in a terminal: keel-project prefix <up to 4 letters or digits>`,
+    `This project has no unit prefix yet, and "MIN" is taken (project other (${other}) uses it). Ask the user for one (1 to 4 letters or digits, starting with a letter), then run: keel-project prefix <P>`,
   )
   assert.equal(existsSync(join(mine, 'workflow')), false)
   assert.equal(existsSync(join(f.base, 'mine-worktree')), false)
@@ -1909,7 +1909,7 @@ test('keel-start: a prefix that clashes stops with the exact words, makes nothin
   const g = unitProject()
   const viaStore = start(g.f, g.mine, ['Add a dark mode toggle'], stubFlow(g.f, '{}', 0, { list: '[{"uid":"third-cccccc","name":"Third","unitPrefix":"MIN"}]' }).env)
   assert.equal(viaStore.status, 1)
-  assert.match(viaStore.err, /"MIN" is taken \(project Third \(third-cccccc\) uses it\)\. Run once in a terminal/)
+  assert.match(viaStore.err, /"MIN" is taken \(project Third \(third-cccccc\) uses it\)\. Ask the user for one/)
   // A prefix the person sets then lets it through.
   assert.equal(g.f.run('keel-project', ['prefix', 'MNE'], { cwd: g.mine }).status, 0)
   assert.equal(start(g.f, g.mine, ['Add a dark mode toggle']).worktree, join(g.f.base, 'mine-worktree', 'mne-1'))
@@ -1933,5 +1933,5 @@ test('keel-start: a profile\'s ticketPrefixes keep the prefix off a ticket key',
   f.imported()
   const r = start(f, repo, ['Add a dark mode toggle'])
   assert.equal(r.status, 1)
-  assert.match(r.err, /"KAR" is taken \(it is a ticket key of this project \(KAR-123\)\)\. Run once in a terminal: keel-project prefix/)
+  assert.match(r.err, /"KAR" is taken \(it is a ticket key of this project \(KAR-123\)\)\. Ask the user for one .*then run: keel-project prefix <P>/)
 })

@@ -1,6 +1,6 @@
 ---
 name: delegate
-description: Do work the user asks the master for - plan it, split it into sessions when it splits cleanly, start them on this Mac or another (a ticket with device-run start-ticket on any Mac, this one included; other work with keel-start --no-launch + claude-keel --dir, or new-session), brief and follow them through the peer list and cards, and report through the Plannotator Inbox when one needs a decision, is stuck or finishes. Use when the user asks the master to start, do, pick up or hand out work - a ticket (KAR-123 or a link) or plain words, possibly naming a Mac or a project.
+description: Do work the user asks the master for - plan it, split it into sessions when it splits cleanly, start them on this Mac or another (a ticket with device-run start-ticket on any Mac, this one included; other work with keel-start --no-launch + claude-keel-start, or new-session), brief and follow them through the peer list and cards, and report through the Plannotator Inbox when one needs a decision, is stuck or finishes. Use when the user asks the master to start, do, pick up or hand out work - a ticket (KAR-123 or a link) or plain words, possibly naming a Mac or a project.
 argument-hint: <what to do, and where>
 ---
 
@@ -52,9 +52,11 @@ own Bash call: no `cd`, `-C`, `env`, pipes, loops or `&&`.
 - This Mac, in this project: `keel-start "<the task in the user's words>" --no-launch`
   (or `--backlog "<entry>" --no-launch` for an entry of the project's backlog) names
   the unit and prepares its worktree and workflow, and prints `KEEL_WORKTREE=` and
-  `KEEL_PROMPT=`. Then open the session there with `claude-keel --dir <KEEL_WORKTREE>
-  "<KEEL_PROMPT>"` (a new tmux window). Without `--no-launch` it refuses: a Bash call
-  has no terminal to run a session in.
+  `KEEL_PROMPT=`. Then open the session there with `claude-keel-start <KEEL_WORKTREE>
+  "<KEEL_PROMPT>"` (its own Bash call): its own tmux session and its own window, like
+  a ticket's. Never `claude-keel --dir` here: that opens it as a background window
+  inside your own tmux session, where the user can't find it. Without `--no-launch`
+  `keel-start` refuses: a Bash call has no terminal to run a session in.
 - Another Mac: commands carry no free text, so in two steps.
 
   ```

@@ -86,7 +86,7 @@ MARKETPLACE=keel
 # keel-setup comes first and alone (`claude-settings --self`, which you run): once
 # it is excluded, Claude can run the rest of setup, including the other entries
 # (after you agree). keel-board's entry is added only when keel-board is in use.
-EXCLUDED=(linear slack grain gh keel-config keel-time keel-start-ticket keel-start create-worktree
+EXCLUDED=(linear slack grain gh keel-config keel-time keel-start-ticket keel-start keel-project create-worktree
   tmux claude-keel claude-keel-start claude-start claude-keel-master claude-keel-restart quit-chrome mem-info)
 SELF_EXCLUDED=keel-setup
 FLOW_EXCLUDED=keel-board
@@ -454,6 +454,13 @@ projects_check() { # the checkout named by KEEL_PROJECT_ROOT_PATH (or "")
     return 0
   fi
   n="$(jq -r '.projects | length' "$file" 2>/dev/null || echo 0)"
+  # A project with no unit prefix: keel-start makes one from its name, or stops when that one is taken.
+  local missing
+  missing="$(jq -r '[.projects[] | select((.unitPrefix // "") == "") | .name // empty] | join(", ")' "$file" 2>/dev/null)"
+  if [ -n "$missing" ]; then
+    check project:prefix info 0 "no unit prefix yet: $missing (keel-start makes one from the name, or stops when that one is taken: a ticket key, another project's)" \
+      "ask the user for one, then in that project: keel-project prefix <up to 4 letters or digits>"
+  fi
   [ -n "$proj" ] && [ -d "$proj" ] || { check projects info 1 "projects on this Mac: ${n:-0} (keel-project list)"; return 0; }
   if _ksp_listed "$(ksp_main_root "$proj" 2>/dev/null)" "$file"; then
     check projects warn 1 "the checkout named by KEEL_PROJECT_ROOT_PATH is on the project list (${n:-0} project(s): keel-project list)"

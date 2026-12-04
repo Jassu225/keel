@@ -288,8 +288,8 @@ async function main(): Promise<void> {
       if (dec.kind === 'conflict') {
         failExact(
           dec.computed
-            ? `This project has no unit prefix yet, and "${dec.computed}" is taken (${dec.reason}). Run once in a terminal: keel-project prefix <up to 4 letters or digits>`
-            : `This project has no unit prefix yet, and ${dec.reason}. Run once in a terminal: keel-project prefix <up to 4 letters or digits>`,
+            ? `This project has no unit prefix yet, and "${dec.computed}" is taken (${dec.reason}). Ask the user for one (1 to 4 letters or digits, starting with a letter), then run: keel-project prefix <P>`
+            : `This project has no unit prefix yet, and ${dec.reason}. Ask the user for one (1 to 4 letters or digits, starting with a letter), then run: keel-project prefix <P>`,
         );
       }
       prefix = dec.prefix;
@@ -298,7 +298,7 @@ async function main(): Promise<void> {
           const kept = saveToStore(here.project, prefix);
           if (kept.note) console.log(chalk.gray(`  ${kept.note}`));
         } catch (e) {
-          failExact(`This project has no unit prefix yet, and "${prefix}" is taken (${(e as Error).message}). Run once in a terminal: keel-project prefix <up to 4 letters or digits>`);
+          failExact(`This project has no unit prefix yet, and "${prefix}" is taken (${(e as Error).message}). Ask the user for one (1 to 4 letters or digits, starting with a letter), then run: keel-project prefix <P>`);
         }
       }
       if (dec.kind !== 'have') keep(prefix, `This project's unit ids are ${prefix}-1, ${prefix}-2, … (change it: keel-project prefix <P>).`);
