@@ -90,6 +90,8 @@ slack message reply general 1234567890.123456 --text-file /abs/path/reply.md --n
 
 **Unfurling can't be turned off on a message with files.** Slack's file upload takes no unfurl option, so the CLI refuses `--file` with `--no-unfurl`. When a message that should go out with `--no-unfurl` also has attachments, tell the user its links will show previews, and on their confirmation send it with `--file` and without `--no-unfurl`.
 
+**Rich messages: look for a block before saying no.** Plain text (mrkdwn) has no tables, columns, headers, buttons or images, but Block Kit often does: `table`, `header`, `section` with `fields`, `divider`, `rich_text` (lists, quotes, code), `image`, `context`, `actions`. When the user asks for a layout plain text can't give (a table, say), read Slack's Block Kit reference (https://docs.slack.dev/reference/block-kit/blocks) for a block that fits, build the JSON and send it with `message send --blocks` (the text argument stays as the fallback shown in notifications). Only say it can't be done once the reference shows no block for it. Keep backticks out of the `--blocks` JSON (on the command line they make the call run sandboxed): for inline code use a `rich_text` element with `"style": {"code": true}`.
+
 Mention encoding skips email addresses and mentions you already encoded yourself, and leaves unknown handles untouched. It does **not** touch `--blocks` JSON — encode mentions inline there.
 
 ### Users
@@ -222,6 +224,7 @@ When the user asks to interact with Slack:
    - First, check whether the project has a message template for this kind of message: its rules say where its templates are (a project without such a rule has none)
    - If a matching template exists, read the file, then fill in the template variables with the actual values from context. If the template frontmatter includes a `channel_id`, use that as the target channel for sending. If it includes a `tone` property (e.g., `tone: non-technical, product-focused`), write the message in that style. Follow any send flags the template prescribes (e.g. `pr-review-request` sends with `--no-unfurl`) unless the user says otherwise.
    - If no template matches, compose the message from scratch
+   - **Formatting the message needs** (a table, columns, a header, buttons): look up a Block Kit block for it (see "Rich messages" above) and send with `--blocks`, rather than saying Slack can't
    - **Mentioning users**: If the message should mention or address someone (e.g., the user says "ask John…", "tell Sarah…", "ping @username…"), resolve the person's name to a Slack user ID first by running `slack user info <name> --json` and extracting the `id` field. If the lookup fails (user not found), the name may be misspelled — run `slack user list --json` and find the closest match by comparing real names and display names. Then use `<@USER_ID>` in the message text so the person gets a proper Slack mention/notification. For example, if the user says "ask Jas about the deploy", resolve "Jas" → `U01ABCDEF`, then compose the message with `<@U01ABCDEF>` in the text.
    - **Always show the user the target channel and full message content, then ask for explicit confirmation before sending.**
    - Once confirmed, use `slack message send <channel> "text"` — supports Block Kit via `--blocks`, attachments via repeatable `--file <path>`
