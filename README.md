@@ -9,6 +9,22 @@ Monorepo for Claude Code plugins (marketplace `keel`):
 - **`keel-master`** — the master session (Briefing over Slack, log-in / log-off); on demand, started by `claude-keel-master`, on the one device chosen in keel-board's Settings → Devices.
 - **`keel-browser`** — browser testing and test videos; installed per project like `keel-board`.
 
+### keel-board
+
+The board: a card for each ticket in the column of its workflow phase, with its Linear status, PRs, auto-mode, backups and the device it runs on.
+
+![keel-board: tickets by phase](docs/images/keel-board-board.jpg)
+
+The Desk: what needs you from Slack (asks, your promises, FYIs), each with a due time that turns red when it passes, beside the master session and the sessions it follows.
+
+![keel-board Desk](docs/images/keel-board-desk.jpg)
+
+The Activity Log: everything keel-board and the master do in the background (backups, Slack briefings, master starts and requests), on every device.
+
+![keel-board Activity Log](docs/images/keel-board-activity.jpg)
+
+The project and data in these screenshots are made up.
+
 A project's own rules, hooks and commands live in its profile plugin, in its own repo (KarmaSuite's: `ks-karmasuite` and the `ks-suite` bundle, https://github.com/karmasuite/ks).
 
 ## Setup
