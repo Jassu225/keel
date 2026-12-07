@@ -42,7 +42,9 @@
 #                                  shares one install in Claude's plugin data dir
 #   keel-setup tools [--yes] [name...]   install the missing tools setup checks (node,
 #                                  git, jq, tmux, terminal-notifier, zstd, ffmpeg, gh)
-#                                  with Homebrew; only those, after a yes
+#                                  with Homebrew; only those, after a yes. `crv`, named
+#                                  only: claude-real-video for grain recording watch
+#                                  (pipx and ffmpeg from Homebrew, then pipx install)
 #   keel-setup store pocketbase | firestore --project <gcp id> --credentials <key.json>
 #                                  keel-board's store, written to its per-project .env
 #   keel-setup memory init <git-url> [--dir <path>] [--yes]   optional, suggested once
@@ -575,6 +577,15 @@ doctor() {
       *) check "config:$k" "$lvl" 1 "$k set ($src)" ;;
     esac
   done
+  # crv only matters where Grain is set up (`grain recording watch`)
+  if [ "$(ksc_source GRAIN_API_TOKEN)" != unset ]; then
+    local cv; cv="$(crv_version || true)"
+    if [ -z "$cv" ] && ! crv_bin >/dev/null; then
+      check tool:crv warn 0 "crv (claude-real-video) is missing: grain recording watch can't run" "keel-setup tools --yes crv"
+    elif [ -z "$cv" ]; then check tool:crv info 1 "crv found at $(crv_bin) (version unreadable)"
+    elif version_at_least "$cv" "$CRV_MIN"; then check tool:crv info 1 "crv $cv"
+    else check tool:crv warn 0 "crv $cv is older than $CRV_MIN" "keel-setup tools --yes crv"; fi
+  fi
 
   # The copy the Keel commands run here (ksr_live_root, as the shims resolve it) against
   # the one Claude loads in the checkout (installed_root). They differ when this
@@ -1576,10 +1587,17 @@ TOOL_NAMES=(node npm git jq tmux terminal-notifier zstd ffmpeg gh)
 tool_formula() { case "$1" in npm) echo node ;; *) echo "$1" ;; esac; }
 tools_install() {
   local a want=() t f missing=()
-  for a in "$@"; do case "$a" in --yes) YES=1 ;; -*) ;; *) want+=("$a") ;; esac; done
+  local crv=0
+  for a in "$@"; do case "$a" in --yes) YES=1 ;; -*) ;; crv) crv=1 ;; *) want+=("$a") ;; esac; done
+  # crv is asked for by name only: a large download, needed only for Grain watches
+  if [ "$crv" = 1 ]; then
+    [ ${#want[@]} -gt 0 ] || { crv_install; return; }
+    tools_install "${want[@]}" || return
+    crv_install; return
+  fi
   [ ${#want[@]} -gt 0 ] || want=("${TOOL_NAMES[@]}")
   for t in "${want[@]}"; do
-    case " ${TOOL_NAMES[*]} " in *" $t "*) ;; *) say "keel-setup tools: $t is not one of: ${TOOL_NAMES[*]}"; return 2 ;; esac
+    case " ${TOOL_NAMES[*]} " in *" $t "*) ;; *) say "keel-setup tools: $t is not one of: ${TOOL_NAMES[*]} crv"; return 2 ;; esac
     f="$(tool_formula "$t")"
     if [ "$t" = node ] && have node \
       && ! node -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>18||(a===18&&b>=17)?0:1)'; then
@@ -1599,6 +1617,59 @@ tools_install() {
     return 1
   fi
   brew install "${missing[@]}"
+}
+
+# ── crv (claude-real-video, for `grain recording watch`) ──────────────────────
+# A Python tool, installed with pipx (from Homebrew) into its own venv; pipx puts
+# its command in ~/.local/bin, already on PATH for the shims. It is not a brew
+# formula, so it has its own install, run by `keel-setup tools crv`.
+CRV_MIN=0.10.1
+CRV_SPEC="claude-real-video[whisper]>=$CRV_MIN"
+crv_bin() { # the crv command grain runs: GRAIN_CRV_BIN, else crv on PATH or in ~/.local/bin
+  local b; b="$(ksc_get GRAIN_CRV_BIN 2>/dev/null || true)"; b="${b:-crv}"
+  if command -v "$b" >/dev/null 2>&1; then command -v "$b"
+  elif [ "$b" = crv ] && [ -x "$LOCAL_BIN/crv" ]; then echo "$LOCAL_BIN/crv"
+  else return 1; fi
+}
+crv_version() { # installed version, from the package metadata (crv has no --version)
+  local b py; b="$(crv_bin)" || return 1
+  py="$(head -n1 "$b" 2>/dev/null | sed -n 's/^#! *//p' | awk '{print $NF}')"
+  case "$py" in *python*) ;; *) return 1 ;; esac
+  "$py" -c "import importlib.metadata as m; print(m.version('claude-real-video'))" 2>/dev/null
+}
+version_at_least() { # have min → 0 when have >= min
+  [ "$(printf '%s\n%s\n' "$2" "$1" | sort -t. -k1,1n -k2,2n -k3,3n | head -n1)" = "$2" ]
+}
+crv_install() {
+  local v brew_missing=()
+  v="$(crv_version || true)"
+  if [ -n "$v" ] && version_at_least "$v" "$CRV_MIN"; then say "crv $v is installed"; return 0; fi
+  have pipx || brew_missing+=(pipx)
+  have ffmpeg || brew_missing+=(ffmpeg)
+  if [ ${#brew_missing[@]} -gt 0 ] && ! have brew; then
+    say "Homebrew is missing. Install it from https://brew.sh (it asks for your password),"
+    say "then run again. Needed: ${brew_missing[*]}"
+    return 1
+  fi
+  if [ -n "$v" ]; then say "crv $v is older than $CRV_MIN: pipx upgrade claude-real-video"
+  else
+    [ ${#brew_missing[@]} = 0 ] || say "To install with Homebrew: ${brew_missing[*]}"
+    say "To install: pipx install \"$CRV_SPEC\" (its own Python venv; whisper pulls in torch, several hundred MB)"
+  fi
+  if ! ask "Install?"; then
+    interactive || say "Once you agree:  keel-setup tools --yes crv"
+    return 1
+  fi
+  [ ${#brew_missing[@]} = 0 ] || brew install "${brew_missing[@]}" || return 1
+  if [ -n "$v" ]; then
+    if pipx list --short 2>/dev/null | grep -q '^claude-real-video '; then pipx upgrade claude-real-video || return 1
+    else say "crv at $(crv_bin) was not installed by pipx: upgrade it the way it was installed"; return 1; fi
+  else
+    PIPX_BIN_DIR="$LOCAL_BIN" pipx install "$CRV_SPEC" || return 1
+  fi
+  v="$(crv_version || true)"
+  if [ -n "$v" ]; then say "crv $v installed ($(crv_bin))"
+  else say "pipx finished, but crv is not found on PATH or in $LOCAL_BIN"; return 1; fi
 }
 
 # ── store ───────────────────────────────────────────────────────────────────

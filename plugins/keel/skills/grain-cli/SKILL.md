@@ -199,7 +199,7 @@ grain recording watch <id> --skip-export                    # reuse an existing 
 grain recording watch <id-a> <id-b> -j                      # batch, machine-readable paths
 ```
 
-Requires `crv` and `ffmpeg` on `PATH` (`pipx install "claude-real-video[whisper]"`, `brew install ffmpeg` — `./init` offers to install them). Without them the command fails with those install lines; it never silently degrades.
+Requires `crv` and `ffmpeg` on `PATH` (`keel-setup tools --yes crv` installs both; `keel-setup doctor` checks crv once Grain is set up). Without crv the command fails with that install line; it never silently degrades.
 
 Output lands in `<recording folder>/crv-out/`:
 

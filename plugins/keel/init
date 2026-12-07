@@ -27,7 +27,7 @@ echo "=== Optional: claude-real-video (grain recording watch) ==="
 if command -v crv >/dev/null 2>&1; then
   echo "crv found: $(command -v crv)"
 else
-  echo "Not installed. Later: pipx install \"claude-real-video[whisper]\" && brew install ffmpeg"
+  echo "Not installed. Later: keel-setup tools --yes crv"
 fi
 
 echo ""

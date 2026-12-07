@@ -153,7 +153,7 @@ Runs `export` (media forced on), then invokes [claude-real-video](https://github
 | `--skip-export` | off | Reuse an already-exported folder; fails if no media is there |
 | `--force` | off | Re-download and overwrite export files |
 
-**Preconditions:** `crv` **0.10.1 or newer** and `ffmpeg`/`ffprobe` on `PATH`. Missing `crv` exits 1 with `pip install "claude-real-video[whisper]"`; a missing `ffmpeg` surfaces as a crv failure. crv's exit status is propagated.
+**Preconditions:** `crv` **0.10.1 or newer** and `ffmpeg`/`ffprobe` on `PATH`. Missing or older `crv` exits 1 with `keel-setup tools --yes crv`; a missing `ffmpeg` surfaces as a crv failure. crv's exit status is propagated.
 
 The version gate has two halves. `--frame-width`/`--from` (0.10.0) are sniffed out of `crv --help`. 0.10.1 added no flag — it fixed behaviour `watch` now depends on — so the version is read from the installed distribution: the resolved launcher's shebang names its interpreter, and that interpreter is asked for `importlib.metadata.version('claude-real-video')`. Below 0.10.1 exits 1 with an upgrade hint. A launcher that is not a Python console script prints a warning naming both symptoms and continues.
 

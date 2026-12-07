@@ -1478,8 +1478,7 @@ function requireCrv(binary: string): void {
   const probe = spawnSync(binary, ['--help'], { encoding: 'utf8' });
   if (probe.error) {
     console.error(chalk.red(`Cannot run \`${binary}\` — claude-real-video is not installed or not on PATH`));
-    console.error(chalk.yellow('Install it with:  pip install "claude-real-video[whisper]"'));
-    console.error(chalk.yellow('It also needs ffmpeg/ffprobe on PATH (brew install ffmpeg).'));
+    console.error(chalk.yellow('Install it with:  keel-setup tools --yes crv   (pipx, plus ffmpeg)'));
     process.exit(1);
   }
 
@@ -1489,7 +1488,7 @@ function requireCrv(binary: string): void {
   const help = `${probe.stdout || ''}${probe.stderr || ''}`;
   if (!help.includes('--frame-width')) {
     console.error(chalk.red(`\`${binary}\` is older than 0.10.0 — it has no --frame-width or --from`));
-    console.error(chalk.yellow('Upgrade it with:  pipx upgrade claude-real-video   (or pip install -U claude-real-video)'));
+    console.error(chalk.yellow('Upgrade it with:  keel-setup tools --yes crv'));
     process.exit(1);
   }
 
@@ -1504,7 +1503,7 @@ function requireCrv(binary: string): void {
     console.error(
       chalk.yellow(
         `In ${version}, --to destroys every frame timestamp and the transcript ignores the window.\n` +
-          'Upgrade it with:  pipx upgrade claude-real-video   (or pip install -U claude-real-video)'
+          'Upgrade it with:  keel-setup tools --yes crv'
       )
     );
     process.exit(1);
@@ -1514,7 +1513,7 @@ function requireCrv(binary: string): void {
       chalk.yellow(
         `Cannot read the \`${binary}\` version, so ${MIN_CRV} cannot be confirmed — continuing.\n` +
           `If frames come back without timestamps, or a windowed transcript covers the whole call,\n` +
-          `the install is older than ${MIN_CRV}: pipx upgrade claude-real-video`
+          `the install is older than ${MIN_CRV}: keel-setup tools --yes crv`
       )
     );
   }

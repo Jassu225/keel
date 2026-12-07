@@ -44,7 +44,10 @@ why in one line, and wait for it before step 2.
 - **Tools** (`tool:*`, `master`): ask, listing what is missing, then
   `keel-setup tools --yes <names>` (Homebrew; it installs only the tools setup
   checks). If it says Homebrew is missing, give the user https://brew.sh: its
-  installer needs their password.
+  installer needs their password. `tool:crv` (claude-real-video, checked only
+  when Grain is set up) is `keel-setup tools --yes crv`: pipx and ffmpeg from
+  Homebrew, then pipx installs crv with whisper (torch, several hundred MB, so
+  say so when asking).
 - **`keel-setup apply`**: no question needed. It creates `~/.config/keel/`, records
   a clone's plugin folders (installed ones are found live), writes command
   shims to `~/.local/bin` and adds that
