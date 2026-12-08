@@ -5,13 +5,15 @@
  *
  * Usage: npx tsx slack-cli.ts <command> [options]
  *
- * Environment: SLACK_TOKEN must be set (loaded from .env file)
+ * Environment: SLACK_TOKEN, loaded by lib/env.ts (the Keychain via keel-config,
+ * or the legacy .env); never passed in by the caller.
  */
 
 import { WebClient } from '@slack/web-api';
 import { Command, Option } from 'commander';
 import chalk from 'chalk';
-import { createReadStream, readFileSync } from 'fs';
+import { createReadStream, mkdirSync, readFileSync, statSync, writeFileSync } from 'fs';
+import { tmpdir } from 'os';
 import { basename, join, dirname, resolve } from 'path';
 
 import { loadEnv, restoreCallerCwd } from './lib/env.js';
@@ -1446,6 +1448,132 @@ async function getFileInfo(fileId: string, options: { json?: boolean }): Promise
   }
 }
 
+interface DownloadableFile {
+  id?: string;
+  name?: string;
+  mimetype?: string;
+  url_private?: string;
+  url_private_download?: string;
+  mode?: string;
+}
+
+/** A file name safe to write: the id first (names repeat), no path parts. */
+function downloadName(f: DownloadableFile): string {
+  const name = basename(f.name || 'file').replace(/[^\w.\-]+/g, '_').replace(/^\.+/, '') || 'file';
+  return `${f.id || 'file'}-${name}`;
+}
+
+/**
+ * Download files' bytes with the token the CLI already holds (url_private needs
+ * it in an Authorization header). Ids, or every file in a thread
+ * (--channel + --thread). Writes into --out (a directory; default
+ * <tmpdir>/slack-files), or to --out itself when it names one file.
+ */
+async function downloadFiles(
+  ids: string[],
+  options: { out?: string; channel?: string; thread?: string; json?: boolean },
+): Promise<void> {
+  const client = getClient();
+  const token = process.env.SLACK_TOKEN!;
+  if (!!options.channel !== !!options.thread) {
+    console.error(chalk.red('--channel and --thread go together'));
+    process.exit(1);
+  }
+  if (!ids.length && !options.thread) {
+    console.error(chalk.red('Give one or more file ids, or --channel <channel> --thread <ts>'));
+    process.exit(1);
+  }
+
+  const files: DownloadableFile[] = [];
+  try {
+    for (const id of ids) {
+      const r = await client.files.info({ file: id });
+      if (!r.file) {
+        console.error(chalk.red(`File not found: ${id}`));
+        process.exit(1);
+      }
+      files.push(r.file as DownloadableFile);
+    }
+    if (options.channel && options.thread) {
+      const channelId = await resolveChannel(client, options.channel);
+      let cursor: string | undefined;
+      do {
+        const r = await client.conversations.replies({ channel: channelId, ts: options.thread, limit: 1000, ...(cursor ? { cursor } : {}) });
+        for (const m of r.messages || []) {
+          for (const f of ((m as { files?: DownloadableFile[] }).files || [])) files.push(f);
+        }
+        cursor = r.response_metadata?.next_cursor || undefined;
+      } while (cursor);
+    }
+  } catch (error) {
+    const err = error as Error & { data?: { error?: string } };
+    console.error(chalk.red(`Failed to look up the files: ${err.data?.error || err.message}`));
+    process.exit(1);
+  }
+
+  const seen = new Set<string>();
+  const wanted = files.filter((f) => {
+    if (!f.id || seen.has(f.id)) return false;
+    seen.add(f.id);
+    return true;
+  });
+  if (!wanted.length) {
+    if (options.json) output([], true);
+    else console.log(chalk.gray('No files in that thread.'));
+    return;
+  }
+
+  // --out: a directory, unless it names one file (a single download, and not an existing directory).
+  let outDir = resolve(options.out || join(tmpdir(), 'slack-files'));
+  let outFile: string | null = null;
+  if (options.out && wanted.length === 1 && !options.out.endsWith('/')) {
+    let isDir = false;
+    try {
+      isDir = statSync(outDir).isDirectory();
+    } catch {
+      isDir = false;
+    }
+    if (!isDir) {
+      outFile = outDir;
+      outDir = dirname(outDir);
+    }
+  }
+  mkdirSync(outDir, { recursive: true });
+
+  const results: Array<{ id: string; name?: string; path?: string; size?: number; contentType?: string; error?: string }> = [];
+  for (const f of wanted) {
+    const url = f.url_private_download || f.url_private;
+    if (!url || f.mode === 'tombstone' || f.mode === 'hidden_by_limit') {
+      results.push({ id: f.id!, name: f.name, error: f.mode === 'hidden_by_limit' ? 'hidden by the workspace plan limit' : 'no download URL (deleted or external)' });
+      continue;
+    }
+    try {
+      const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, redirect: 'follow' });
+      const contentType = res.headers.get('content-type') || '';
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      // Without access (or the files:read scope) Slack answers 200 with its sign-in page.
+      if (contentType.startsWith('text/html') && !(f.mimetype || '').startsWith('text/html')) {
+        throw new Error('Slack returned its sign-in page: the token lacks files:read or cannot see this file');
+      }
+      const bytes = Buffer.from(await res.arrayBuffer());
+      const path = outFile ?? join(outDir, downloadName(f));
+      writeFileSync(path, bytes);
+      results.push({ id: f.id!, name: f.name, path, size: bytes.length, contentType: contentType.split(';')[0] || f.mimetype });
+    } catch (e) {
+      results.push({ id: f.id!, name: f.name, error: (e as Error).message });
+    }
+  }
+
+  if (options.json) output(results, true);
+  else {
+    for (const r of results) {
+      if (r.error) console.error(chalk.red(`✗ ${r.id} ${r.name || ''}: ${r.error}`));
+      else console.log(`${chalk.green('✓')} ${r.path}  ${chalk.gray(`${Math.max(1, Math.round((r.size || 0) / 1024))}KB ${r.contentType || ''}`)}`);
+    }
+  }
+  if (results.some((r) => r.error)) process.exit(1);
+}
+
 async function deleteFile(fileId: string, options: { json?: boolean }): Promise<void> {
   const client = getClient();
 
@@ -2092,6 +2220,15 @@ fileCmd
   .description('Get file info')
   .option('-j, --json', 'Output as JSON')
   .action(getFileInfo);
+
+fileCmd
+  .command('download [files...]')
+  .description("Download files' bytes (ids, or every file in a thread); prints each path, size and content type")
+  .option('-o, --out <path>', 'Directory to write into (default: <tmpdir>/slack-files), or a file path for a single file')
+  .option('-c, --channel <channel>', 'With --thread: the thread\'s channel')
+  .option('-t, --thread <ts>', "With --channel: download every file in this thread")
+  .option('-j, --json', 'Output as JSON')
+  .action(downloadFiles);
 
 fileCmd
   .command('delete <file>')

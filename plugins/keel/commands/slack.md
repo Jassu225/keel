@@ -8,9 +8,9 @@ allowed-tools: Bash(slack:*), Read
 
 Use the `slack` CLI (already in `$PATH`) to interact with Slack. All commands support `--json` / `-j` for machine-readable output. Channel and user arguments accept names or IDs.
 
-> **The token is automatic — never supply it.** The CLI loads `SLACK_TOKEN` itself from `plugins/keel/scripts/.env`, resolved relative to the script's own location, so it works from any working directory. Just run `slack ...`. Do **not** prefix commands with `SLACK_TOKEN=…`, do not `export` it, do not `source .env` first, and do not pass a token as a flag — there is no such flag. Do not read `.env` to fetch the token either; it is a secret and the CLI already has it. If you see `Error: SLACK_TOKEN environment variable is not set`, the cause is a missing or empty entry in that `.env` file (or the sandbox blocking the read) — tell the user, rather than trying to route a token in yourself.
+> **The token is automatic — never supply it.** The CLI loads `SLACK_TOKEN` itself from Keel's config (the macOS Keychain, through `keel-config`; the legacy `plugins/keel/scripts/.env` only until `keel-config import-legacy`), so it works from any working directory. Just run `slack ...`. Do **not** prefix commands with `SLACK_TOKEN=…`, do not `export` it, do not `source .env` first, and do not pass a token as a flag — there is no such flag. Do not read the Keychain or `.env` to fetch the token either; it is a secret and the CLI already has it. Anything that needs the token, such as a file's bytes, goes through the CLI (`slack file download`), never `curl` with the token. If you see `Error: SLACK_TOKEN environment variable is not set`, the token is not set up (`keel-config list` shows where it is looked for) — tell the user, rather than trying to route a token in yourself.
 
-> **Run unsandboxed.** The `slack` CLI needs network access to `slack.com`, reads `SLACK_TOKEN` from `plugins/keel/scripts/.env`, and uses `tsx` which opens a Unix IPC pipe in `/tmp`. All three are blocked in the default Claude Code sandbox (you'll see `EPERM` on the pipe or an empty-token error). Invoke `slack ...` with `dangerouslyDisableSandbox: true`, or have the user whitelist `Bash(slack:*)` outside the sandbox.
+> **Run unsandboxed.** The `slack` CLI needs network access to `slack.com`, reads `SLACK_TOKEN` from the Keychain, and uses `tsx` which opens a Unix IPC pipe in `/tmp`. All three are blocked in the default Claude Code sandbox (you'll see `EPERM` on the pipe or an empty-token error). Invoke `slack ...` with `dangerouslyDisableSandbox: true`, or have the user whitelist `Bash(slack:*)` outside the sandbox.
 
 ## Quick Reference
 
@@ -158,6 +158,13 @@ slack file list --user @username
 # Get file info / delete
 slack file info F01ABCDEF
 slack file delete F01ABCDEF
+
+# Download files' bytes (screenshots in a thread, …); prints each path, size and content type
+slack file download F01ABCDEF                                   # into <tmpdir>/slack-files/<id>-<name>
+slack file download F01ABCDEF F02GHIJKL --out /abs/dir           # several, into a directory
+slack file download F01ABCDEF --out /abs/dir/shot.png           # one file, to that path
+slack file download --channel general --thread 1234567890.123456 # every file in a thread
+slack file download F01ABCDEF --json                            # [{id, name, path, size, contentType}]
 ```
 
 ### Reactions
@@ -234,7 +241,7 @@ When the user asks to interact with Slack:
      - If you suspect a send failed, verify with the non-mutating `slack channel history <channel> --limit 1` before retrying.
 4. **Threading**: **Always show the user the target channel, thread, and full reply content, then ask for explicit confirmation before sending.** Once confirmed, use `slack message reply <channel> <ts> "text"`. The same "never re-run to inspect output" rule from step 3 applies.
 5. **Finding users**: Use `slack user list` or `slack user info <name/email/ID>`
-6. **Uploading files**: Use `slack file upload <channel> <path...>` (one or many paths) with optional `--title` (single file), `--comment`, `--thread-ts`
+6. **Uploading files**: Use `slack file upload <channel> <path...>` (one or many paths) with optional `--title` (single file), `--comment`, `--thread-ts`. **Downloading** (to view a screenshot or read an attachment): `slack file download <id...>` or `--channel <ch> --thread <ts>`, then Read the printed path. `url_private` needs the token, so never fetch it with `curl`
 7. **Searching**: Use `slack search messages "query"` (requires user token)
 8. **Setting status**: Use `slack status set "text"` with `--emoji` (requires user token)
 
@@ -247,7 +254,7 @@ When the user asks to interact with Slack:
 - Search and status commands require a user token (`xoxp-`), not a bot token
 - Use `--json` when you need to parse output programmatically or extract IDs/timestamps
 - `--json` responses can be long (especially `message send` with attachments — includes file metadata and OAuth scopes). The `"ok"` / `"ts"` / `"channel"` fields are at the **top** of the response, so `head` works but `tail` will clip to noisy auth/scope blocks that can look like errors. Prefer redirecting to a temp file and inspecting it, or piping to `jq`. Re-running a `send` / `reply` / `update` / `delete` to "see more output" posts again — verify via `channel history` instead.
-- Token is read from `SLACK_TOKEN` in `scripts/.env` by the CLI itself — never supply, export, or unset it (see the note at the top). If a call fails with `token_revoked` or `invalid_auth`, **stop and tell the user**; do not attempt to work around it
+- The token (`SLACK_TOKEN`) is loaded by the CLI itself from Keel's config — never supply, export, or unset it (see the note at the top). If a call fails with `token_revoked` or `invalid_auth`, **stop and tell the user**; do not attempt to work around it
 - **Invoke `slack` as the leading token of the command line.** The sandbox exclusion is matched against the first word, so `slack …` runs unsandboxed but `env … slack …`, `cd /x && slack …`, and `for q in …; do slack …; done` all fall back into the sandbox, where the `npx tsx` wrapper dies on a blocked Unix socket: `Error: listen EPERM … /tmp/claude-501/tsx-501/<pid>.pipe`. One `slack` call per Bash invocation, no wrappers, no `cd &&`, no loops, no batching. Two dead ends not worth retrying: repointing `TMPDIR` (the `listen` syscall is blocked, not the path) and `node --import tsx/esm slack-cli.ts …` (clears the EPERM, then hangs — sandboxed egress to slack.com never connects)
 - **`--json` key style is not uniform — check before writing a `jq` path.** Subcommands that map the response use **camelCase** (`channel list` → `numMembers`, `isPrivate`; `channel history` → `replyCount`, `threadTs`; `message thread` → `threadTs`, `isParent`, `datetime`; both carry `reactions[]` whose own keys are Slack's `name`/`count`/`users`, and the key is **absent** when a message has none), while those that pass Slack's payload straight through keep **snake_case** (`user list` → `real_name`, `is_bot`, `is_app_user`, `display_name`; `usergroup list` → `user_count`, `auto_type`, `default_channels`). `search messages` has no multi-word keys at all (`channel`, `user`, `text`, `ts`, `permalink`). Carrying a `user list` habit over to `message thread` yields silent `null`s rather than an error, which reads like missing data
 - **Getting a parent `ts` for `message thread`**: `search messages` is the practical route — its `permalink` carries `?thread_ts=<parent>` when the hit is a reply, so the parent ts is right there in the URL
