@@ -81,13 +81,6 @@ async function main(): Promise<void> {
   if (workflowDirAt >= 0 && (!workflowDir || workflowDir.startsWith('--'))) fail('--workflow-dir needs a path', 2);
 
   loadDataEnv(join(dataDir(), '.env'));
-  const settings = readArchiveSettings();
-  if (!settings.enabled) fail('GCS archive is disabled in settings — nothing to restore from.');
-
-  const { config, missing } = resolveGcsConfig(settings);
-  const zstdPath = resolveBinary('zstd');
-  if (!config) fail('GCS archive misconfigured: ' + missing.join('; '));
-  if (!zstdPath) fail('zstd not installed (brew install zstd)');
 
   // Prefer a live worktree, so the restore lands where Claude Code will look.
   // Then the same fallbacks the board's status uses to decide a Restore is on
@@ -103,6 +96,14 @@ async function main(): Promise<void> {
   if ('error' in chosen) fail(chosen.error, 2);
   const project = chosen as Exclude<typeof chosen, { error: string }>;
   const projectId = project.id;
+  // The project's own archive settings (lib/projectsettings.ts).
+  const settings = readArchiveSettings(projectId);
+  if (!settings.enabled) fail('GCS archive is disabled in settings — nothing to restore from.');
+
+  const { config, missing } = resolveGcsConfig(settings);
+  const zstdPath = resolveBinary('zstd');
+  if (!config) fail('GCS archive misconfigured: ' + missing.join('; '));
+  if (!zstdPath) fail('zstd not installed (brew install zstd)');
   // The unit id is matched ignoring case everywhere (L13): the local units, the
   // bucket's folder, the backup index; each answer keeps its own spelling.
   const pick = (list: UnitTarget[]): UnitTarget | undefined => {

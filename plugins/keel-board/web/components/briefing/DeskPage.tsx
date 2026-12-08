@@ -18,6 +18,7 @@ import { briefingRunsOfProject } from '@/lib/activity';
 import { briefingApplies, isTyped, itemsOfProject, masterBriefingApplies, tagOf } from '@/lib/desk';
 import { setMasterStopped } from '@/lib/masterActions';
 import { cardsOfProject, sessionsOfProject } from '@/lib/projects';
+import { projectBlock } from '@/lib/projectSettings';
 import { useSelectedProject } from '@/lib/selectedProject';
 import { isDone } from '@/lib/units';
 import { liveCardTest } from '@/lib/liveunits';
@@ -830,8 +831,9 @@ export function DeskPage() {
   const master = masterView.status;
   const [dialog, setDialog] = useState<DialogState>(null);
 
-  // Settings → Briefing (the shared block, else this Mac's file through the master status).
-  const enabled = board.settings?.briefing ? board.settings.briefing.enabled === true : master?.briefing.enabled === true;
+  // The project's Settings → Briefing (its own block in the shared settings, else this Mac's file through the master status).
+  const ownBriefing = board.settings ? projectBlock(board.settings as unknown as Record<string, unknown>, projectId, 'briefing') : undefined;
+  const enabled = ownBriefing ? ownBriefing.enabled === true : master?.briefing.enabled === true;
   // Pasting Slack links needs the project's profile to use Slack; the master's Briefing (Brief me, runs) needs any source.
   const slackOk = briefingApplies(enabled, project);
   const briefingRuns = masterBriefingApplies(enabled, project);

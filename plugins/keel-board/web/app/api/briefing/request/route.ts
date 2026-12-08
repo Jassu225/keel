@@ -94,7 +94,7 @@ export async function POST(req: Request): Promise<NextResponse> {
   const project = await deskProjectOf(body.projectId);
   if ('error' in project) return NextResponse.json({ error: project.error }, { status: 400 });
   const projectId = project.projectId;
-  if (body.trigger === 'button' && !masterBriefingApplies(await briefingEnabled(), project.row)) {
+  if (body.trigger === 'button' && !masterBriefingApplies(await briefingEnabled(project.projectId), project.row)) {
     return NextResponse.json(
       { error: 'Briefing does not apply to this project: turn it on in Settings → Briefing and give the project a source.' },
       { status: 409 },

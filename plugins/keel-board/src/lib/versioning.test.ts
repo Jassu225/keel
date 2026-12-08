@@ -136,8 +136,8 @@ test('raisePatch: never raises the data format from before the project move (1 â
   assert.deepEqual(raisePatch({ version: '1.5.0', schemaVersion: 2 }, release('1.5.0', 3), 'dev-a', AT), { schemaVersion: 3, versionBy: 'dev-a', versionAt: AT });
 });
 
-test('SCHEMA_VERSION is 4', () => {
-  assert.equal(SCHEMA_VERSION, 4);
+test('SCHEMA_VERSION is 5', () => {
+  assert.equal(SCHEMA_VERSION, 5);
 });
 
 test('raisePatch: a dev build never raises; nor does anything before meta/settings exists', () => {

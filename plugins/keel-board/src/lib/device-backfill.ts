@@ -34,6 +34,9 @@ export function sharedBlocks(boardSettings: unknown): Partial<SettingsDoc> {
       const v = (boardSettings as Record<string, unknown>)[k];
       if (v && typeof v === 'object' && !Array.isArray(v)) out[k] = v;
     }
+    // Each project's own settings (schema 5) travel with them.
+    const ps = (boardSettings as Record<string, unknown>).projectSettings;
+    if (ps && typeof ps === 'object' && !Array.isArray(ps)) out.projectSettings = ps;
   }
   return out as Partial<SettingsDoc>;
 }

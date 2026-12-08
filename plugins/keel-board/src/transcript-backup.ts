@@ -260,7 +260,7 @@ async function main(): Promise<void> {
     return emitAndExit({ ok: true, runs, lastSweepAt: lastSweepAt(runs, self) }, 0);
   }
 
-  const settings = readArchiveSettings();
+  const settings = readArchiveSettings('error' in chosen ? null : chosen.id);
   if (!settings.enabled) {
     if (args.json) process.stdout.write(JSON.stringify({ ok: true, disabled: true }) + '\n');
     else log('GCS archive disabled in settings — skipping.');

@@ -851,12 +851,28 @@ so any field can be surfaced on the board without new daemon plumbing.
 
 ### Settings (`/settings`)
 
-Most settings are **shared by every device** on the board: Briefing,
-Reminders, the GCS archive (enable flag, bucket, prefix) and the transcript
-backup live in the store's `meta/settings`. Each device keeps a local copy in
-its `board-settings.json` (what the hooks and CLIs read; the daemon keeps it
-in step). The tracked project and the worktree removal command stay local to
-the device.
+The page has two parts. **Global settings**, the same for every project:
+Projects, Devices and Briefing's names and half-time senders. **Project
+settings**, for the board's selected project (the project switcher, or the
+picker at the top of the part): its Master, its worktree removal command, its
+GCS archive and daily transcript backup, its Reminders and its Briefing on/off
+and schedule. Each project has its own.
+
+Where they live (data format 5, `src/lib/projectsettings.ts`): a project's
+settings are `meta/settings.projectSettings[<projectId>]` (`gcsArchive`,
+`reminders`, `transcriptBackup`, `briefing` with `enabled` and `schedule`, and
+`updatedAt`, that project's last save, so saves of two projects on two devices
+never undo each other); the global names are the top-level `briefing` block.
+The top-level `gcsArchive`, `reminders` and `transcriptBackup` blocks stay as
+they were, as the fallback for a project with no entry (and for what has no
+project: a session not matched to a card yet, `backup-enabled` outside a followed
+folder); the page no longer edits them. Once the store is at data format 5, a
+daemon gives each project without an entry a copy of them once (today's values;
+a transaction, never over an entry someone saved). Each device keeps a local copy of all of it in its
+`board-settings.json` (what the hooks and CLIs read; the daemon keeps it in
+step, per project). The worktree removal command is **per project and per
+device**: `board-settings.json` `removeCommands[<projectId>]` (else the old
+single `removeCommand`), never in the store, since it runs through a shell.
 
 - **Devices** — every device on the board: its chip, an editable name (empty =
   its default name), its short id, "this device", last seen, platform, keel-board
@@ -865,7 +881,7 @@ the device.
   **Forget** / **Take back** for a device that is gone (a device that runs a
   master cannot be forgotten). Before the backfill it shows the backfill command
   instead. See [Several devices](#several-devices).
-- **Masters** — one row per project on the board: the **device** that runs its
+- **Master** (Project settings) — the selected project's master: the **device** that runs its
   master (None, or a device that is not forgotten and **follows the project**, since a daemon runs a master only for a project it follows; an asleep one is marked; the server refuses any other with a 409), the
   master's **status** (live, busy, starting, stopped, down, none, or "device
   offline"), and a **Stop / Start** switch (off a project with no device).
@@ -877,17 +893,20 @@ the device.
   See [One master per project](#one-master-per-project).
 - **Tracked project** — re-point the board at another repo. The path is
   validated as a git repo; the daemon re-points and re-backfills on save.
-- **Worktree removal command** — the command a card's **Remove** runs (see
-  [Removing a worktree](#removing-a-worktree)). Local to this device, stored in
-  `board-settings.json` (separate from `project.conf`, so bootstrap never
-  clobbers it).
+- **Worktree removal command** — the command one of the project's cards' **Remove** runs on
+  this device (see [Removing a worktree](#removing-a-worktree)). Per project and
+  per device (worktrees need not be in the same place on every device), stored in
+  `board-settings.json` `removeCommands` (separate from `project.conf`, so
+  bootstrap never clobbers it); empty: `remove_worktree -D {{path}}`.
 - **Archive to Google Cloud Storage** — opt-in (off by default). When enabled,
   Remove first archives the worktree before deleting it (see below). Toggling it
   on runs a **package preflight** (`/api/archive-preflight`) and, if `zstd` (or
   `tar`) is missing, shows a banner with the install command (`brew install
-  zstd`). The enable flag, bucket, and optional object prefix are shared
-  (`meta/settings`); **credentials never are**: each device keeps its own in
-  its `.env` (see env below).
+  zstd`). The enable flag, bucket, and optional object prefix are the
+  project's, shared by every device (`meta/settings.projectSettings`);
+  **credentials never are**: each device keeps its own in its `.env` (see env
+  below). Below it, the project's **daily transcript backup**: on/off and the
+  time.
 - **Edit .env** — an **Edit .env** button in the settings **header** (the `.env`
   is shared by the Desk's Slack links, GCS archive, Firestore, … so it isn't tucked under one
   panel) opens `$CLAUDE_PLUGIN_DATA/.env` in your default text editor (`open -t`,
@@ -1252,7 +1271,7 @@ CLI prints `run <uid> started` — so the Activity Log's Backup row for that run
 See logs too. Routes emit the `{ type: 'stdout' | 'stderr' | 'exit' }` line
 protocol via `web/lib/streamproc.ts`.
 
-**Settings** (`board-settings.json`, alongside `gcsArchive`):
+**Settings** (per project: `projectSettings[<projectId>].transcriptBackup`, else the top-level block; alongside `gcsArchive`):
 
 ```json
 "transcriptBackup": { "enabled": true, "hour": 23, "minute": 45, "sinceHours": 0 }
@@ -1423,7 +1442,7 @@ Enabled by default; toggle + tune in `/settings`. **Enable reminders** is the ma
 - **Stop-nudge (auto).** When a session stops (end of turn → idle), the `Stop` hook records the event and the **daemon owns all notices** (the hook fires none): the first notice waits until the session has been **quiet for the debounce window** (default **60s**), then it repeats every **N min** (default 5) until the session **resumes**, **ends** (`SessionEnd`), or hits the **cap** (default 12 nudges). "Quiet" spans the session transcript, its worktree siblings, **and its teammates' subagent transcripts** (`<session>/subagents/*.jsonl`) — so a notice never misfires at a main-turn boundary while background teammates are still working. The gate is *time-since-last-activity* (not a stop-timestamp comparison), which sidesteps the `Stop` event's whole-second timestamp vs the transcript's millisecond timestamps. The daemon only nudges a session that **matches a tracked ticket/project** — an ad-hoc / main-checkout session (no work-unit) is silent rather than firing a generic notice — and it **drops the nudge once the work-unit is complete** (its terminal phase `implementation` COMPLETED, or a closed Linear status: Done / Canceled / Merged / Duplicate). Across a **daemon restart** the `events.jsonl` read offset is persisted (in `checkpoints.json`), so already-consumed Stops aren't replayed/duplicated; instead, startup **reconstructs** the nudge for any session still waiting (its last lifecycle event is a `Stop`, within maxAge — resumed/ended sessions stay quiet). To avoid an N-notice burst, those first post-restart notices are consolidated into **one grouped notice** (*"N sessions waiting on you"* with the identifiers in the body; a lone session gets its normal rich notice), after which each session resumes individual nudges. Each card shows an **▶ active / ⏸ paused** control — **Pause** mutes **all** of that card's notices (the stop-nudge **and** its per-card custom reminders, even a lapsed one) and hides the red overdue glow; it **auto-returns to Active** when the session resumes.
 - **Per-card custom reminder (manual).** The **⏰** control on a card sets a reminder — relative (`30m` / `2h` / `1d`) or an absolute datetime — with an optional note. It fires at due time, then **re-nags once a day** (and on OS-wake / daemon-start) until you stop it — **clear** it (✕), **reschedule** it (edit the due date — that's the snooze), or turn the master switch off. 
 
-Settings: **Enable reminders**, **idle debounce (sec)**, **stop-nudge interval (min)**, **max nudges (cap)** — shared in `meta/settings` and mirrored into each device's `board-settings.json` (read by the hooks and the daemon; changes apply without a restart).
+Settings (per project): **Enable reminders**, **idle debounce (sec)**, **stop-nudge interval (min)**, **max nudges (cap)** — `meta/settings.projectSettings[<projectId>].reminders` (a session follows its card's project), mirrored into each device's `board-settings.json` (read by the hooks and the daemon; changes apply without a restart).
 
 **Every device notifies.** A reminder's "already notified today" is kept per device in `<dataDir>/reminders-fired.json` (`{uid: {firedAt, dueAt}}`), not in the shared reminder doc, so one device firing it doesn't silence the others; a changed due time re-arms it. Stop-nudges come from the session's own device only, since its hooks write the events. The panel also has the **Open Notification Settings** button (Alerts setup, above).
 

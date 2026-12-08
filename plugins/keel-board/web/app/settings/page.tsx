@@ -3,7 +3,7 @@
 // worktree-removal command, the archive, reminders, devices, each project's
 // master (device, stop / start) and briefing.
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AppHeader, masterLabel } from '@/components/AppHeader';
 import {
   DeviceChip,
@@ -18,6 +18,7 @@ import { setMasterDevice, setMasterStopped } from '@/lib/masterActions';
 import { followsProject, masterView } from '@/lib/masterView';
 import { colourOf, effectiveMasterProject, masterSettingOf } from '@/lib/projects';
 import { useSelectedProject } from '@/lib/selectedProject';
+import { projectBlock } from '@/lib/projectSettings';
 import { LABEL_MAX, isValidLabel, labelFormatError, normalizeLabel } from '@/lib/device-label';
 import type { DeviceDoc, MasterStatus } from '@/lib/types';
 import { compareSemver } from '@/lib/versioning';
@@ -350,7 +351,7 @@ function DevicesSection() {
  * and nothing restarts it, and no scheduled run happens, until it is started
  * again (then one Briefing run if a scheduled one was missed).
  */
-function MastersSection() {
+function MastersSection({ projectId }: { projectId: string }) {
   const { board, now } = useShared();
   const { config } = useShared();
   const { masterOf } = useSelectedProject();
@@ -360,7 +361,7 @@ function MastersSection() {
   // PocketBase (one Mac): no device publishes a status to the store, so each row's status is this board's own, from its master files.
   const local = config.dbProvider === 'pocketbase';
   const [served, setServed] = useState<Record<string, MasterStatus>>({});
-  const projectIds = projects.map((p) => p.uid).join(',');
+  const projectIds = projects.filter((p) => p.uid === projectId).map((p) => p.uid).join(',');
   useEffect(() => {
     if (!local || !projectIds) return;
     let live = true;
@@ -385,7 +386,7 @@ function MastersSection() {
     };
   }, [local, projectIds]);
 
-  const rows = [...projects].sort((a, b) => a.name.localeCompare(b.name) || a.uid.localeCompare(b.uid));
+  const rows = projects.filter((p) => p.uid === projectId);
   const choices = devices
     .filter((d) => d.forgotten !== true)
     .sort(
@@ -407,10 +408,10 @@ function MastersSection() {
   return (
     <section className="mt-6 rounded-lg border border-slate-800 bg-slate-900 p-5" aria-labelledby="masters-settings" id="masters">
       <h2 id="masters-settings" className="text-sm font-semibold text-slate-200">
-        Masters
+        Master
       </h2>
       <p className="mt-1 text-xs text-slate-400">
-        Every project can have its own master: a long-running Claude session in the project&apos;s checkout that does
+        The project&apos;s master: a long-running Claude session in its checkout that does
         what you ask of it (start a ticket, plan and split a job into sessions, on any device) and, where{' '}
         <a href="#briefing-settings" className="text-indigo-400 hover:text-indigo-300">
           Briefing
@@ -419,7 +420,7 @@ function MastersSection() {
         <Link href="/desk" className="text-indigo-400 hover:text-indigo-300">
           Desk
         </Link>
-        . Pick the device that runs each one (at most one per project, and one that follows the project). Stop keeps a master stopped: no
+        . Pick the device that runs it (one that follows the project). Stop keeps the master stopped: no
         restarts, no scheduled runs, until you start it again.
       </p>
       {!settings ? (
@@ -427,7 +428,7 @@ function MastersSection() {
           This store is not set up for devices yet (see Devices above): masters are picked once it is.
         </p>
       ) : rows.length === 0 ? (
-        <p className="mt-4 text-xs text-slate-500">No project on this board yet.</p>
+        <p className="mt-4 text-xs text-slate-500">This project has no row in the store yet.</p>
       ) : (
         <ul className="mt-4 space-y-2">
           {rows.map((p) => {
@@ -439,7 +440,7 @@ function MastersSection() {
               devices,
               served: local ? (served[p.uid] ?? null) : null,
               now,
-              settingsBriefing: settings.briefing,
+              settingsBriefing: projectBlock(settings as unknown as Record<string, unknown>, p.uid, 'briefing') ?? null,
             });
             // PocketBase with no master set under Masters: a master running here still shows, from its files.
             const here = local && !setting.deviceId ? (served[p.uid] ?? null) : null;
@@ -554,6 +555,17 @@ function SaveWarning({ text }: { text?: string }) {
 }
 
 export default function Settings() {
+  // The project whose settings the Project section shows: the board's selected one.
+  const { id: projectId, project, choices, select } = useSelectedProject();
+  // The project whose values the forms hold: until they are in, the forms are off,
+  // so a save never writes one project's values into another.
+  const [loadedFor, setLoadedFor] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  // The project shown now, for a save's answer that lands after a switch.
+  const shownProject = useRef(projectId);
+  shownProject.current = projectId;
+  // The global names: loaded on their own (no project needed); their form is off until then.
+  const [namesLoaded, setNamesLoaded] = useState(false);
   // Worktree-removal command (run by a card's Remove).
   const [removeCommand, setRemoveCommand] = useState('');
   const [cmdSaving, setCmdSaving] = useState(false);
@@ -580,8 +592,15 @@ export default function Settings() {
   const [remInstalling, setRemInstalling] = useState(false);
   const [remInstallMsg, setRemInstallMsg] = useState<string | null>(null);
 
+  // Daily transcript backup (src/lib/boardsettings.ts backupSettings()).
+  const [bkEnabled, setBkEnabled] = useState(true);
+  const [bkTime, setBkTime] = useState('23:45');
+  const [bkSaving, setBkSaving] = useState(false);
+  const [bkSaved, setBkSaved] = useState(false);
+
   // Briefing (the master session's scheduled Slack passes). Defaults mirror
-  // src/lib/boardsettings.ts briefingSettings().
+  // src/lib/boardsettings.ts briefingSettings(). On/off and the schedule are the
+  // project's; names and half-time senders are global.
   const [brEnabled, setBrEnabled] = useState(false);
   const [brSchedule, setBrSchedule] = useState<string[]>(['00:00', '06:00', '12:00', '18:00']);
   const [brSlot, setBrSlot] = useState('09:00');
@@ -590,6 +609,17 @@ export default function Settings() {
   const [brSaving, setBrSaving] = useState(false);
   const [brSaved, setBrSaved] = useState(false);
   const [brError, setBrError] = useState<string | null>(null);
+  const [nmSaving, setNmSaving] = useState(false);
+  const [nmSaved, setNmSaved] = useState(false);
+  const [nmError, setNmError] = useState<string | null>(null);
+
+  /** POST one save to /api/settings, for the shown project. */
+  const post = (body: Record<string, unknown>): Promise<Response> =>
+    fetch('/api/settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projectId, ...body }),
+    });
 
   // A shared block's save (briefing, reminders, gcsArchive) that reached
   // this device's file but not the store: /api/settings answers with `warning`
@@ -620,21 +650,12 @@ export default function Settings() {
     setBrSaved(false);
     setBrError(null);
     try {
-      const r = await fetch('/api/settings', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          briefing: {
-            enabled: brEnabled,
-            schedule: brSchedule,
-            names: splitList(brNames),
-            halfTime: splitList(brHalfTime),
-          },
-        }),
-      });
+      const r = await post({ briefing: { enabled: brEnabled, schedule: brSchedule } });
       if (!r.ok) throw new Error();
       const d: { briefing?: BriefingSettingsForm; warning?: string } = await r.json();
-      if (d.briefing) applyBriefing(d.briefing);
+      // A switch meanwhile: the answer is the other project's, not the one shown.
+      if (shownProject.current !== projectId) return;
+      if (d.briefing) applyProjectBriefing(d.briefing);
       setSaveWarn((w) => {
         const next = { ...w };
         if (d.warning) next.briefing = d.warning;
@@ -649,12 +670,65 @@ export default function Settings() {
     setBrSaving(false);
   };
 
-  const applyBriefing = (b: Partial<BriefingSettingsForm>): void => {
+  // Global: the names and half-time senders, the same for every project.
+  const saveNames = async (e: React.FormEvent): Promise<void> => {
+    e.preventDefault();
+    setNmSaving(true);
+    setNmSaved(false);
+    setNmError(null);
+    try {
+      const r = await post({ briefing: { names: splitList(brNames), halfTime: splitList(brHalfTime) } });
+      if (!r.ok) throw new Error();
+      await noteWarning('names', r);
+      setNmSaved(true);
+      setTimeout(() => setNmSaved(false), 2000);
+    } catch {
+      setNmError('Save failed — is the board server still running?');
+    }
+    setNmSaving(false);
+  };
+
+  const saveBackup = async (e: React.FormEvent): Promise<void> => {
+    e.preventDefault();
+    const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(bkTime);
+    if (!m) return;
+    setBkSaving(true);
+    setBkSaved(false);
+    try {
+      const r = await post({ transcriptBackup: { enabled: bkEnabled, hour: Number(m[1]), minute: Number(m[2]) } });
+      if (!r.ok) throw new Error();
+      await noteWarning('transcriptBackup', r);
+      setBkSaved(true);
+      setTimeout(() => setBkSaved(false), 2000);
+    } catch {
+      // best-effort — surfaced via the lack of the saved tick
+    }
+    setBkSaving(false);
+  };
+
+  /** The project's part of Briefing (on/off, schedule); names are global and loaded on their own. */
+  const applyProjectBriefing = (b: Partial<BriefingSettingsForm>): void => {
     setBrEnabled(b.enabled === true);
     if (Array.isArray(b.schedule)) setBrSchedule(b.schedule);
-    if (Array.isArray(b.names)) setBrNames(b.names.join(', '));
-    if (Array.isArray(b.halfTime)) setBrHalfTime(b.halfTime.join(', '));
   };
+
+  // Global: Briefing's names and half-time senders (GET with no project).
+  useEffect(() => {
+    let current = true;
+    fetch('/api/settings')
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+      .then((s: { briefing?: Partial<BriefingSettingsForm> }) => {
+        if (!current) return;
+        if (Array.isArray(s.briefing?.names)) setBrNames(s.briefing.names.join(', '));
+        if (Array.isArray(s.briefing?.halfTime)) setBrHalfTime(s.briefing.halfTime.join(', '));
+        setNamesLoaded(true);
+      })
+      .catch(() => current && setNmError('Could not load these settings — reload the page.'));
+    return () => {
+      current = false;
+    };
+  }, []);
+
 
   const checkReminderPreflight = async (): Promise<void> => {
     try {
@@ -691,8 +765,12 @@ export default function Settings() {
   };
 
   useEffect(() => {
-    fetch('/api/settings')
-      .then((r) => r.json())
+    if (!projectId) return;
+    let current = true;
+    setLoadedFor(null);
+    setLoadError(null);
+    fetch(`/api/settings?project=${encodeURIComponent(projectId)}`)
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
       .then(
         (s: {
           removeCommand?: string;
@@ -705,7 +783,10 @@ export default function Settings() {
             debounceSec?: number;
           };
           briefing?: Partial<BriefingSettingsForm>;
+          transcriptBackup?: { enabled?: boolean; hour?: number; minute?: number };
         }) => {
+          if (!current) return; // another project was picked meanwhile
+          setSaveWarn({});
           setRemoveCommand(s.removeCommand ?? '');
           setGcsEnabled(s.gcsArchive?.enabled === true);
           setGcsBucket(s.gcsArchive?.bucket ?? '');
@@ -718,29 +799,34 @@ export default function Settings() {
           if (typeof s.reminders?.capCount === 'number') setRemCap(s.reminders.capCount);
           if (typeof s.reminders?.debounceSec === 'number') setRemDebounce(s.reminders.debounceSec);
           if (remOn) void checkReminderPreflight();
-          if (s.briefing) applyBriefing(s.briefing);
+          if (s.briefing) applyProjectBriefing(s.briefing);
+          setBkEnabled(s.transcriptBackup?.enabled !== false);
+          const hh = String(s.transcriptBackup?.hour ?? 23).padStart(2, '0');
+          const mm = String(s.transcriptBackup?.minute ?? 45).padStart(2, '0');
+          setBkTime(`${hh}:${mm}`);
+          setLoadedFor(projectId);
         },
       )
-      .catch(() => {});
-  }, []);
+      .catch(() => current && setLoadError('Could not load this project\'s settings — reload the page.'));
+    return () => {
+      current = false;
+    };
+  }, [projectId]);
 
   const saveReminders = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault();
     setRemSaving(true);
     setRemSaved(false);
     try {
-      const r = await fetch('/api/settings', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          reminders: {
-            enabled: remEnabled,
-            stopIntervalMin: remInterval,
-            capCount: remCap,
-            debounceSec: remDebounce,
-          },
-        }),
+      const r = await post({
+        reminders: {
+          enabled: remEnabled,
+          stopIntervalMin: remInterval,
+          capCount: remCap,
+          debounceSec: remDebounce,
+        },
       });
+      if (!r.ok) throw new Error();
       await noteWarning('reminders', r);
       setRemSaved(true);
       setTimeout(() => setRemSaved(false), 2000);
@@ -772,13 +858,8 @@ export default function Settings() {
     setGcsSaving(true);
     setGcsSaved(false);
     try {
-      const r = await fetch('/api/settings', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          gcsArchive: { enabled: gcsEnabled, bucket: gcsBucket, prefix: gcsPrefix },
-        }),
-      });
+      const r = await post({ gcsArchive: { enabled: gcsEnabled, bucket: gcsBucket, prefix: gcsPrefix } });
+      if (!r.ok) throw new Error();
       await noteWarning('gcsArchive', r);
       setGcsSaved(true);
       setTimeout(() => setGcsSaved(false), 2000);
@@ -794,11 +875,8 @@ export default function Settings() {
     setCmdSaving(true);
     setCmdSaved(false);
     try {
-      await fetch('/api/settings', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ removeCommand }),
-      });
+      const r = await post({ removeCommand });
+      if (!r.ok) throw new Error();
       setCmdSaved(true);
       setTimeout(() => setCmdSaved(false), 2000);
     } catch {
@@ -827,12 +905,129 @@ export default function Settings() {
       />
 
       <main className="mx-auto max-w-2xl px-5 py-8">
+        <div className="mt-10 border-b border-slate-800 pb-2 first:mt-0">
+          <h2 className="text-base font-semibold text-slate-100">Global settings</h2>
+          <p className="mt-0.5 text-xs text-slate-400">The same for every project, on every device.</p>
+        </div>
+
         <ProjectsSettings />
 
-        <section className="mt-6 rounded-lg border border-slate-800 bg-slate-900 p-5">
-          <h2 className="text-sm font-semibold text-slate-200">Worktree removal command</h2>
+        <DevicesSection />
+
+        <section className="mt-6 rounded-lg border border-slate-800 bg-slate-900 p-5" aria-labelledby="names-settings">
+          <h2 id="names-settings" className="text-sm font-semibold text-slate-200">
+            Briefing: you
+          </h2>
           <p className="mt-1 text-xs text-slate-400">
-            Run when you click a card&apos;s <span className="text-slate-300">Remove</span>. Executed with{' '}
+            Who you are to every project&apos;s Briefing: the names people write you by, and whose asks get a shorter window.
+          </p>
+          <form onSubmit={saveNames} className="mt-4">
+            <fieldset disabled={!namesLoaded} className="min-w-0 space-y-4 disabled:opacity-60">
+            <div>
+              <label htmlFor="br-names" className="block text-xs text-slate-400">
+                Your names
+              </label>
+              <input
+                id="br-names"
+                type="text"
+                value={brNames}
+                onChange={(e) => {
+                  setBrNames(e.target.value);
+                  setNmSaved(false);
+                }}
+                placeholder="Jaswanth"
+                className="mt-1 w-full rounded border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-slate-100 focus:border-indigo-500 focus:outline-none"
+              />
+              <p className="mt-1 text-[11px] text-slate-500">
+                Comma-separated. A message that writes one of these anywhere counts as written to you.
+              </p>
+            </div>
+
+            <div>
+              <label htmlFor="br-halftime" className="block text-xs text-slate-400">
+                Half-time senders (Slack user ids)
+              </label>
+              <input
+                id="br-halftime"
+                type="text"
+                value={brHalfTime}
+                onChange={(e) => {
+                  setBrHalfTime(e.target.value);
+                  setNmSaved(false);
+                }}
+                placeholder="U012ABCDEF, U034GHIJKL"
+                className="mt-1 w-full rounded border border-slate-700 bg-slate-800 px-3 py-2 font-mono text-sm text-slate-100 focus:border-indigo-500 focus:outline-none"
+              />
+              <p className="mt-1 text-[11px] text-slate-500">
+                Asks from these people get half the usual window (a DM is due in 2h, not 4h). Empty by default.
+              </p>
+              {splitList(brHalfTime).some((id) => !/^[UW][A-Z0-9]+$/.test(id)) && (
+                <p className="mt-1 text-[11px] text-amber-400">
+                  Slack user ids look like U012ABCDEF (not names).
+                </p>
+              )}
+            </div>
+
+            {nmError && (
+              <p role="alert" className="text-xs text-red-400">
+                {nmError}
+              </p>
+            )}
+            <button
+              type="submit"
+              disabled={nmSaving}
+              className="rounded bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
+            >
+              {nmSaving ? 'Saving…' : nmSaved ? 'Saved ✓' : 'Save'}
+            </button>
+            <SaveWarning text={saveWarn.names} />
+            </fieldset>
+          </form>
+        </section>
+
+        <div className="mt-10 border-b border-slate-800 pb-2 first:mt-0">
+          <h2 className="text-base font-semibold text-slate-100">{project ? `Project settings: ${project.name}` : 'Project settings'}</h2>
+          <p className="mt-0.5 text-xs text-slate-400">Only this project&apos;s; each project has its own. The worktree removal command is also per device.</p>
+          {choices.length > 1 && (
+            <div className="mt-2 flex items-center gap-2">
+              <label htmlFor="settings-project" className="text-xs text-slate-400">
+                Project
+              </label>
+              <select
+                id="settings-project"
+                value={projectId ?? ''}
+                onChange={(e) => select(e.target.value)}
+                className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-sm text-slate-100 focus:border-indigo-500 focus:outline-none"
+              >
+                {choices.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+        </div>
+
+        {projectId ? (
+          <>
+            <MastersSection projectId={projectId} />
+
+            {loadError && (
+              <p role="alert" className="mt-4 text-xs text-red-400">
+                {loadError}
+              </p>
+            )}
+            <fieldset disabled={loadedFor !== projectId} className="min-w-0 disabled:opacity-60">
+
+        <section className="mt-6 rounded-lg border border-slate-800 bg-slate-900 p-5">
+          <h2 className="text-sm font-semibold text-slate-200">
+            Worktree removal command <span className="font-normal text-slate-500">· this device</span>
+          </h2>
+          <p className="mt-1 text-xs text-slate-400">
+            Run when you click one of this project&apos;s cards&apos; <span className="text-slate-300">Remove</span> on this
+            device. Each device keeps its own (worktrees need not be in the same place on every device), and it never
+            leaves this device. Executed with{' '}
             <code className="text-slate-300">zsh -c</code> from the card&apos;s project root. Use{' '}
             <code className="text-slate-300">{'{{path}}'}</code>,{' '}
             <code className="text-slate-300">{'{{identifier}}'}</code>, or{' '}
@@ -954,6 +1149,48 @@ export default function Settings() {
             </button>
             <SaveWarning text={saveWarn.gcsArchive} />
           </form>
+
+          <form onSubmit={saveBackup} className="mt-5 space-y-3 border-t border-slate-800 pt-4">
+            <label className="flex items-center gap-2 text-sm text-slate-200">
+              <input
+                type="checkbox"
+                checked={bkEnabled}
+                onChange={(e) => {
+                  setBkEnabled(e.target.checked);
+                  setBkSaved(false);
+                }}
+                className="h-4 w-4 rounded border-slate-600 bg-slate-800"
+              />
+              Daily transcript backup
+            </label>
+            <p className="pl-6 text-[11px] text-slate-500">
+              Each device uploads this project&apos;s sessions, workflow and time logs once a day (and catches up
+              after sleeping through it). Needs the archive above on.
+            </p>
+            <div className="pl-6">
+              <label htmlFor="bk-time" className="block text-xs text-slate-400">
+                Time (local)
+              </label>
+              <input
+                id="bk-time"
+                type="time"
+                value={bkTime}
+                onChange={(e) => {
+                  setBkTime(e.target.value);
+                  setBkSaved(false);
+                }}
+                className="mt-1 rounded border border-slate-700 bg-slate-800 px-3 py-1.5 font-mono text-sm text-slate-100 focus:border-indigo-500 focus:outline-none"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={bkSaving}
+              className="rounded bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
+            >
+              {bkSaving ? 'Saving…' : bkSaved ? 'Saved ✓' : 'Save backup settings'}
+            </button>
+            <SaveWarning text={saveWarn.transcriptBackup} />
+          </form>
         </section>
 
         <section className="mt-6 rounded-lg border border-slate-800 bg-slate-900 p-5">
@@ -963,8 +1200,7 @@ export default function Settings() {
             until it resumes, ends, or hits the cap. Pause a session's nudge from its card; set
             per-card reminders with the <span className="text-slate-300">⏰</span> control. On by
             default. <span className="text-slate-300">Enable reminders</span> is the master switch —
-            turning it off silences <em>everything</em>: stop-nudges, per-card reminders, and
-            Notes-page reminders.
+            turning it off silences <em>everything</em> of this project: stop-nudges and per-card reminders.
           </p>
 
           <div className="mt-3 rounded border border-slate-800 bg-slate-950/40 px-3 py-2 text-xs text-slate-400">
@@ -1060,10 +1296,6 @@ export default function Settings() {
           </form>
         </section>
 
-        <DevicesSection />
-
-        <MastersSection />
-
         <section className="mt-6 rounded-lg border border-slate-800 bg-slate-900 p-5" aria-labelledby="briefing-settings">
           <h2 id="briefing-settings" className="text-sm font-semibold text-slate-200">
             Briefing
@@ -1074,8 +1306,8 @@ export default function Settings() {
             <Link href="/desk" className="text-indigo-400 hover:text-indigo-300">
               Desk
             </Link>{' '}
-            page with a due time. Briefing runs for a project when it is on here and the project names at least one
-            source; the times and names below are one set for the whole board. Only you archive items there.
+            page with a due time. Briefing runs for this project when it is on here and the project names at least
+            one source. Your names and half-time senders are global (above). Only you archive items there.
           </p>
 
           <form onSubmit={saveBriefing} className="mt-4 space-y-4">
@@ -1093,8 +1325,8 @@ export default function Settings() {
                 Enable scheduled briefings
               </label>
               <p className="mt-1 pl-6 text-[11px] text-slate-500">
-                When on, the daemon asks each master whose project has a source for a Slack pass at each
-                time below. Masters are started, restarted when down, and stopped under Masters. Off: nothing is
+                When on, the daemon asks this project&apos;s master for a Slack pass at each time below (when the
+                project has a source). The master is started and stopped under Master. Off: nothing is
                 scheduled, and “Brief me now” is not offered on the Desk (masters still run, for the work you ask of them).
               </p>
             </div>
@@ -1147,51 +1379,6 @@ export default function Settings() {
               </div>
             </fieldset>
 
-            <div className="border-t border-slate-800 pt-3">
-              <label htmlFor="br-names" className="block text-xs text-slate-400">
-                Your names
-              </label>
-              <input
-                id="br-names"
-                type="text"
-                value={brNames}
-                onChange={(e) => {
-                  setBrNames(e.target.value);
-                  setBrSaved(false);
-                }}
-                placeholder="Jaswanth"
-                className="mt-1 w-full rounded border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-slate-100 focus:border-indigo-500 focus:outline-none"
-              />
-              <p className="mt-1 text-[11px] text-slate-500">
-                Comma-separated. A message that writes one of these anywhere counts as written to you.
-              </p>
-            </div>
-
-            <div>
-              <label htmlFor="br-halftime" className="block text-xs text-slate-400">
-                Half-time senders (Slack user ids)
-              </label>
-              <input
-                id="br-halftime"
-                type="text"
-                value={brHalfTime}
-                onChange={(e) => {
-                  setBrHalfTime(e.target.value);
-                  setBrSaved(false);
-                }}
-                placeholder="U012ABCDEF, U034GHIJKL"
-                className="mt-1 w-full rounded border border-slate-700 bg-slate-800 px-3 py-2 font-mono text-sm text-slate-100 focus:border-indigo-500 focus:outline-none"
-              />
-              <p className="mt-1 text-[11px] text-slate-500">
-                Asks from these people get half the usual window (a DM is due in 2h, not 4h). Empty by default.
-              </p>
-              {splitList(brHalfTime).some((id) => !/^[UW][A-Z0-9]+$/.test(id)) && (
-                <p className="mt-1 text-[11px] text-amber-400">
-                  Slack user ids look like U012ABCDEF (not names).
-                </p>
-              )}
-            </div>
-
             {brError && (
               <p role="alert" className="text-xs text-red-400">
                 {brError}
@@ -1207,6 +1394,11 @@ export default function Settings() {
             <SaveWarning text={saveWarn.briefing} />
           </form>
         </section>
+            </fieldset>
+          </>
+        ) : (
+          <p className="mt-4 text-xs text-slate-500">No project on this board yet: add one under Projects.</p>
+        )}
       </main>
     </div>
   );

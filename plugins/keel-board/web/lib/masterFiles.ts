@@ -8,6 +8,7 @@ import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { boardDataDir } from './boardConfig';
+import { projectBlock } from './projectSettings';
 import { cachedDevice } from './daemonFiles';
 import { deviceId, deviceIdentity } from './device';
 import { effectiveMasterProject, isProjectId, masterSettingOf } from './projects';
@@ -128,12 +129,10 @@ function bridgeSessionId(session: MasterSessionFile, pid: number | null): string
 
 const DEFAULT_SCHEDULE = ['00:00', '06:00', '12:00', '18:00'];
 
-/** board-settings.json's `briefing` block, the parts the page shows (src/lib/boardsettings.ts owns it). */
-function briefingSchedule(): MasterStatus['briefing'] {
-  const s = readJson<{ briefing?: { enabled?: unknown; schedule?: unknown } }>(
-    join(boardDataDir(), 'board-settings.json'),
-  );
-  const b = s?.briefing ?? {};
+/** A project's `briefing` settings, the parts the page shows (src/lib/boardsettings.ts owns them; lib/projectSettings.ts). */
+function briefingSchedule(projectId: string | null): MasterStatus['briefing'] {
+  const s = readJson<Record<string, unknown>>(join(boardDataDir(), 'board-settings.json'));
+  const b = ((s ? projectBlock(s, projectId, 'briefing') : undefined) ?? {}) as { enabled?: unknown; schedule?: unknown };
   const schedule = Array.isArray(b.schedule)
     ? [...new Set(b.schedule.filter((x): x is string => typeof x === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(x)))].sort()
     : DEFAULT_SCHEDULE;
@@ -146,7 +145,7 @@ export function masterStatus(projectId: string, now = Date.now()): MasterStatus 
   const session = readJson<MasterSessionFile>(join(dir, 'session.json'));
   const heartbeat = readJson<MasterHeartbeatFile>(join(dir, 'heartbeat.json'));
   const pending = pendingRequests(projectId).map((r) => r.name);
-  const briefing = briefingSchedule();
+  const briefing = briefingSchedule(projectId);
   if (!session || typeof session.sessionId !== 'string') {
     return {
       state: 'none',
@@ -332,7 +331,7 @@ function deviceInfo(id: string, d: DeviceDoc | null, remote: boolean, now: numbe
 }
 
 /** A project with no master: nothing to read. */
-function noMaster(stopped = false): MasterStatusResponse {
+function noMaster(projectId: string, stopped = false): MasterStatusResponse {
   return {
     state: 'none',
     session: null,
@@ -341,7 +340,7 @@ function noMaster(stopped = false): MasterStatusResponse {
     heartbeatAgeMs: null,
     bridgeSessionId: null,
     pending: [],
-    briefing: briefingSchedule(),
+    briefing: briefingSchedule(projectId),
     ...(stopped ? { stopped } : {}),
   };
 }
@@ -365,7 +364,7 @@ export function remoteMasterStatus(
     bridgeSessionId: m?.bridgeSessionId ?? null,
     pending: Array.isArray(m?.pending) ? m!.pending : [],
     // The shared settings: this device's mirror of meta/settings.
-    briefing: briefingSchedule(),
+    briefing: briefingSchedule(projectId),
   };
   return { ...status, ...(target.stopped ? { stopped: true } : {}), device: deviceInfo(target.masterDeviceId, target.device, true, now) };
 }
@@ -374,7 +373,7 @@ export function remoteMasterStatus(
 export async function masterStatusAnywhere(projectId: string, now = Date.now()): Promise<MasterStatusResponse> {
   const target = masterTargetFromFiles(projectId);
   if (target.local) {
-    if (target.none) return noMaster(target.stopped);
+    if (target.none) return noMaster(projectId, target.stopped);
     const st = masterStatus(projectId, now);
     return target.masterDeviceId
       ? {

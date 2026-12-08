@@ -27,12 +27,12 @@ import { join } from 'node:path';
 import { NextResponse } from 'next/server';
 import { readOnlyResponse } from '@/lib/readonly';
 import { isProjectId } from '@/lib/projects';
-import { substitutePlaceholders } from '@/lib/removeCommand';
+import { DEFAULT_REMOVE_COMMAND, substitutePlaceholders } from '@/lib/removeCommand';
+import { projectBlock, removeCommandFor } from '@/lib/projectSettings';
 import { projectRoot } from '@/lib/trackedFile';
 import { defaultDataDir } from '@/lib/tryMode';
 
 /** The remove command when Settings has none: the keel plugin's worktree remover. */
-const DEFAULT_REMOVE_COMMAND = 'remove_worktree -D {{path}}';
 
 export const dynamic = 'force-dynamic';
 
@@ -103,25 +103,24 @@ export async function POST(req: Request): Promise<Response> {
     return NextResponse.json({ error: 'A worktree path is required.' }, { status: 400 });
   }
 
-  const settings = readJson(join(dataDir(), 'board-settings.json'), {
-    removeCommand: '',
-    gcsArchive: { enabled: false } as { enabled?: boolean },
-  });
+  // cwd = the card's project root on this Mac (tracked.json) so relative git invocations resolve.
+  const projectId = (body.projectId ?? '').trim();
+  const cwd = isProjectId(projectId) ? projectRoot(dataDir(), projectId) : undefined;
+
+  // The card's project's settings (lib/projectSettings.ts): this device's removal
+  // command for it, and its own archive switch.
+  const settings = readJson<Record<string, unknown>>(join(dataDir(), 'board-settings.json'), {});
+  const pid = isProjectId(projectId) ? projectId : null;
   // Unset → the keel plugin's remove_worktree (on PATH through the Keel shims),
   // run from the project root below; no personal alias needed.
-  const configured = typeof settings.removeCommand === 'string' ? settings.removeCommand.trim() : '';
-  const removeCommand = configured || DEFAULT_REMOVE_COMMAND;
-  const archiveEnabled = settings.gcsArchive?.enabled === true;
+  const removeCommand = removeCommandFor(settings, pid) || DEFAULT_REMOVE_COMMAND;
+  const archiveEnabled = projectBlock(settings, pid, 'gcsArchive')?.enabled === true;
 
   const identifier = (body.identifier ?? '').trim();
   const title = (body.title ?? '').trim();
   // Never the raw values: each placeholder becomes a quoted reference to its
   // environment variable (set below), so a title cannot run shell.
   const command = substitutePlaceholders(removeCommand);
-
-  // cwd = the card's project root on this Mac (tracked.json) so relative git invocations resolve.
-  const projectId = (body.projectId ?? '').trim();
-  const cwd = isProjectId(projectId) ? projectRoot(dataDir(), projectId) : undefined;
 
   // Compiled backup entrypoint (bootstrap copies src → $CLAUDE_PLUGIN_DATA/daemon).
   // One uploader for everything: --worktree archives this single worktree in the

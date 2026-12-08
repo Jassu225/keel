@@ -15,6 +15,7 @@ import { basename, dirname, join } from 'node:path';
 import { Storage, type StorageOptions } from '@google-cloud/storage';
 import { REQUIRED_BINARIES, type RequiredBinary } from './archive-deps.js';
 import { dataDir } from './config.js';
+import { projectBlock } from './projectsettings.js';
 
 // ── settings + config ────────────────────────────────────────────────────────
 /** The `gcsArchive` block persisted in board-settings.json (UI-editable). */
@@ -36,11 +37,11 @@ export interface GcsConfig {
 
 const DEFAULT_SETTINGS: ArchiveSettings = { enabled: false, bucket: '' };
 
-/** Read the `gcsArchive` block out of board-settings.json (disabled if absent). */
-export function readArchiveSettings(): ArchiveSettings {
+/** A project's `gcsArchive` block out of board-settings.json (its own, else the top-level one; disabled if absent). */
+export function readArchiveSettings(projectId?: string | null): ArchiveSettings {
   try {
     const s = JSON.parse(readFileSync(join(dataDir(), 'board-settings.json'), 'utf8'));
-    const g = s.gcsArchive;
+    const g = projectBlock(s, projectId, 'gcsArchive');
     if (!g || typeof g !== 'object') return DEFAULT_SETTINGS;
     return {
       enabled: g.enabled === true,

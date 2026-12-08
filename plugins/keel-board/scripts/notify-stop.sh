@@ -17,10 +17,13 @@ init_data_dir "$HOOK_CWD"                 # derive DATA_DIR from the cwd's repo
 require_in_project "$HOOK_CWD"            # exits 0 if out-of-project
 [ -n "$HOOK_SID" ] || exit 0
 
-# reminders.enabled defaults to true; skip only if explicitly false.
+# reminders.enabled defaults to true; skip only if explicitly false. The
+# project's own reminders block (projectSettings[<id>], src/lib/projectsettings.ts),
+# else the top-level one.
 SETTINGS="$DATA_DIR/board-settings.json"
 if [ -f "$SETTINGS" ]; then
-  enabled=$(jq -r '.reminders.enabled // true' "$SETTINGS" 2>/dev/null || echo true)
+  # `!= false`, not `// true`: jq's `//` treats false as missing.
+  enabled=$(jq -r --arg p "$PROJECT_ID" '((.projectSettings // {})[$p].reminders // .reminders // {}).enabled != false' "$SETTINGS" 2>/dev/null || echo true)
   [ "$enabled" = "false" ] && exit 0
 fi
 

@@ -27,6 +27,9 @@
 // dropped from the file when the store has none (automatic). `masters` (each
 // project's master device and stopped flag) is mirrored the same way.
 //
+// projectSettings (each project's own blocks, schema 5: lib/projectsettings.ts)
+// follows the same rule per project, by each entry's `updatedAt`.
+//
 // Before the device backfill there is no meta/settings: nothing here runs and
 // the file is the only copy, as it always was.
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
@@ -134,6 +137,33 @@ export function reconcile(file: Json, store: SettingsDoc, opts: { pendingStoreWr
       why = 'local save pushed to the store';
     }
   }
+  // projectSettings: the same rule, per project, by each entry's own updatedAt
+  // (a save of one project on one device never undoes another project's save
+  // made elsewhere). The store's entries are never removed from the file.
+  const fileProjects = isObject(file.projectSettings) ? file.projectSettings : {};
+  const storeProjects = isObject(store.projectSettings) ? (store.projectSettings as Json) : {};
+  const pushProjects: Json = {};
+  for (const id of new Set([...Object.keys(fileProjects), ...Object.keys(storeProjects)])) {
+    const f = isObject(fileProjects[id]) ? (fileProjects[id] as Json) : null;
+    const s = isObject(storeProjects[id]) ? (storeProjects[id] as Json) : null;
+    const fAt = stamp(f?.updatedAt);
+    const sAt = stamp(s?.updatedAt);
+    if (s && (!f || sAt > fAt || (!fAt && !sAt))) {
+      if (!f || !same(f, s)) {
+        const n = edit();
+        n.projectSettings = { ...(isObject(n.projectSettings) ? n.projectSettings : {}), [id]: s };
+        why = 'project settings applied';
+      }
+    } else if (f && fAt > sAt) {
+      if (opts.pendingStoreWrite) why = 'local save waiting in the outbox';
+      else pushProjects[id] = f;
+    }
+  }
+  if (Object.keys(pushProjects).length) {
+    storePatch = { ...(storePatch ?? {}), projectSettings: pushProjects as SettingsDoc['projectSettings'] };
+    why = 'local project save pushed to the store';
+  }
+
   if (next && same(next, file)) next = null;
   return { file: next, storePatch, why };
 }

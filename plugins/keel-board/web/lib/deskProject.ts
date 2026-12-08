@@ -4,6 +4,7 @@
 // The client sends the selected project; it counts only when it is a project
 // this Mac follows (tracked.json) or one the store has a row for. Desk items
 // always have a project: there is no "none".
+import { projectBlock, projectEntry } from '@/lib/projectSettings';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { boardDataDir } from './boardConfig';
@@ -25,8 +26,8 @@ export async function deskProjectOf(raw: unknown): Promise<{ projectId: string; 
   return { error: `unknown project ${raw}` };
 }
 
-/** Settings → Briefing `enabled`: the store's shared block when it is at least as new as the file's, else the file's. */
-export async function briefingEnabled(): Promise<boolean> {
+/** A project's Briefing `enabled` (its own settings, lib/projectSettings.ts): the store's entry when it is at least as new as the file's, else the file's. */
+export async function briefingEnabled(projectId: string): Promise<boolean> {
   let file: Record<string, unknown> = {};
   try {
     const s = JSON.parse(readFileSync(join(boardDataDir(), 'board-settings.json'), 'utf8'));
@@ -34,11 +35,16 @@ export async function briefingEnabled(): Promise<boolean> {
   } catch {
     // no settings file: Briefing is off
   }
-  let block = file.briefing as Record<string, unknown> | undefined;
+  let src: Record<string, unknown> = file;
   if (serverConfig().dbProvider === 'firestore') {
-    const doc = await getSettingsDoc().catch(() => undefined);
+    const doc = (await getSettingsDoc().catch(() => undefined)) as Record<string, unknown> | null | undefined;
     const stamp = (v: unknown): string => (typeof v === 'string' ? v : '');
-    if (doc && stamp(doc.sharedUpdatedAt) >= stamp(file.sharedUpdatedAt)) block = doc.briefing;
+    const own = (s: Record<string, unknown>) => projectEntry(s, projectId);
+    if (doc) {
+      const storeNewer = own(doc) ? stamp(own(doc)!.updatedAt) >= stamp(own(file)?.updatedAt) : !own(file) && stamp(doc.sharedUpdatedAt) >= stamp(file.sharedUpdatedAt);
+      if (storeNewer) src = doc;
+    }
   }
+  const block = projectBlock(src, projectId, 'briefing');
   return !!block && block.enabled === true;
 }

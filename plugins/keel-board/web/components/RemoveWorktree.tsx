@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom';
 import { SeeLogs, useStreams } from '@/components/StreamPanel';
 import { removeKey } from '@/lib/backupStreams';
 import { uidOf } from '@/lib/projects';
-import { substitutePlaceholders } from '@/lib/removeCommand';
+import { DEFAULT_REMOVE_COMMAND, substitutePlaceholders } from '@/lib/removeCommand';
 import type { WorkUnitDoc } from '@/lib/types';
 
 interface BusyProc {
@@ -48,14 +48,14 @@ export function RemoveWorktree({
   // Fetched when the dialog opens, not per card: the board renders dozens.
   useEffect(() => {
     if (!confirming || removeCommand !== null) return;
-    fetch('/api/settings')
+    fetch(`/api/settings${unit.projectId ? `?project=${encodeURIComponent(unit.projectId)}` : ''}`)
       .then((r) => r.json())
       .then((s: { removeCommand?: string; gcsArchive?: { enabled?: boolean } }) => {
         setRemoveCommand(s.removeCommand ?? '');
         setBackupFirst(s.gcsArchive?.enabled === true);
       })
       .catch(() => setRemoveCommand(''));
-  }, [confirming, removeCommand]);
+  }, [confirming, removeCommand, unit.projectId]);
 
   // Stream the remove command, optionally killing live sessions in the worktree
   // first (only after the user confirmed). Updates the panel live + on exit.
@@ -104,15 +104,6 @@ export function RemoveWorktree({
   const onConfirm = async (): Promise<void> => {
     setConfirming(false);
     if (!unit.worktreeDir || busy) return;
-    if (removeCommand !== null && !removeCommand.trim()) {
-      show(key, {
-        kind: 'warn',
-        title: 'No remove command',
-        msg: 'Set a removal command in Settings before removing a worktree.',
-        settingsLink: true,
-      });
-      return;
-    }
     show(key, { kind: 'running', title: unit.identifier, output: 'checking for live sessions…' }, { isRunning: true });
     try {
       const busyRes = await fetch('/api/worktree-busy', {
@@ -240,9 +231,8 @@ function RemoveDialog({
     return () => window.removeEventListener('keydown', onKey);
   }, [onCancel]);
 
-  const command = removeCommand?.trim()
-    ? substitutePlaceholders(removeCommand) // what the board runs: variable references, not the values
-    : null;
+  // What the board runs (variable references, not the values); empty: the default remove_worktree.
+  const command = removeCommand === null ? null : substitutePlaceholders(removeCommand.trim() || DEFAULT_REMOVE_COMMAND);
 
   return createPortal(
     <div

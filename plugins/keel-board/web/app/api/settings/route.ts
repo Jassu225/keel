@@ -1,27 +1,31 @@
-// /api/settings — read/write board-local settings (NOT project.conf, which the
-// bootstrap rewrites). Holds the worktree-removal command and the GCS-archive
-// config (enable + bucket + optional object prefix; sensitive creds live in
-// $CLAUDE_PLUGIN_DATA/.env, never here).
+// /api/settings — read/write the board's settings (NOT project.conf, which the
+// bootstrap rewrites; sensitive creds live in $CLAUDE_PLUGIN_DATA/.env, never here).
 //
-// GET  → { removeCommand, gcsArchive, reminders, notes, briefing, … }
-// POST { removeCommand?, gcsArchive?, reminders?, notes?, briefing? } → persist
-// (merges with existing; blocks this route doesn't know are kept as they are).
+// Per project (data format 5, lib/projectSettings.ts): the GCS archive, the
+// transcript backup, reminders and Briefing's on/off and schedule live in
+// meta/settings.projectSettings[<projectId>] (each project's own `updatedAt`);
+// the worktree removal command is this device's own, per project, in
+// board-settings.json `removeCommands` (it runs through a shell: never from the
+// store). Global: Briefing's names and halfTime (the top-level `briefing`
+// block, stamped with `sharedUpdatedAt`).
+//
+// GET  ?project=<id> → { projectId, removeCommand, gcsArchive, reminders, transcriptBackup, briefing, … }
+//      (no project: the top-level blocks, the fallback of a project without its own)
+// POST { projectId, removeCommand?, gcsArchive?, reminders?, transcriptBackup?, briefing? } → persist
+//      (briefing names/halfTime need no project; everything else does: 400 without one)
 // POST { action: 'masterDevice', projectId, deviceId: string | null }   → meta/settings.masters[projectId].deviceId
 // POST { action: 'masterStop', projectId, stopped: boolean }            → .stopped, and .stoppedAt (now, or null)
 //   Settings → Masters and the Desk master card; store-only, one action per request
 //   (the same code as /api/devices' changes: lib/devicesdb.ts). 409 before the device backfill.
 //
-// Several devices (src/lib/sharedsettings.ts): the shared blocks (briefing,
-// notes, reminders, gcsArchive, transcriptBackup) live in the store's
-// meta/settings; removeCommand stays local. board-settings.json is the local
+// Several devices (src/lib/sharedsettings.ts): board-settings.json is the local
 // mirror every synchronous reader keeps using, so a save writes BOTH: the file
-// (now) and meta/settings (queued in the outbox when offline), each stamped
-// with the same `sharedUpdatedAt`. The daemon mirrors other devices' saves
-// into the file and never lets an older store copy overwrite a newer local
-// save. A read takes the store's blocks when its copy is at least as new as
-// the file's. Before the device backfill (no meta/settings) and on PocketBase
-// (one device; its daemon pushes the file into its store) only the file is
-// written, as always.
+// (now) and meta/settings (queued in the outbox when offline). The daemon
+// mirrors other devices' saves into the file and never lets an older store
+// copy overwrite a newer local save. A read takes the store's copy when it is
+// at least as new as the file's. Before the device backfill (no meta/settings)
+// and on PocketBase (one device; its daemon pushes the file into its store)
+// only the file is written, as always.
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { NextResponse } from 'next/server';
@@ -30,6 +34,9 @@ import { loadDataEnv } from '@/lib/envfile';
 import { getSettingsDoc, mergeSettingsDoc, serverConfig, SHARED_SETTINGS_BLOCKS, queuedWriteRefusal } from '@/lib/serverdb';
 import type { SettingsDoc } from '@/lib/types';
 import { defaultDataDir } from '@/lib/tryMode';
+import { isProjectId } from '@/lib/projects';
+import { deskProjectOf } from '@/lib/deskProject';
+import { PROJECT_BRIEFING_KEYS, projectBlock, removeCommandFor } from '@/lib/projectSettings';
 
 export const dynamic = 'force-dynamic';
 
@@ -71,11 +78,22 @@ interface Briefing {
   names: string[];
   halfTime: string[];
 }
+interface TranscriptBackup {
+  enabled: boolean;
+  hour: number;
+  minute: number;
+  sinceHours: number;
+}
 interface Settings {
+  /** The project these are for (null: the top-level blocks, read before a project is picked). */
+  projectId: string | null;
+  /** This device's removal command for the project. */
   removeCommand: string;
   gcsArchive: GcsArchive;
   reminders: Reminders;
+  transcriptBackup: TranscriptBackup;
   notes: Notes;
+  /** enabled and schedule: the project's; names and halfTime: global. */
   briefing: Briefing;
 }
 
@@ -114,14 +132,13 @@ function readRaw(): Record<string, unknown> {
   }
 }
 
-const DEFAULT_GCS: GcsArchive = { enabled: false, bucket: '', prefix: '' };
 const DEFAULT_REMINDERS: Reminders = {
   enabled: true,
   stopIntervalMin: 5,
   capCount: 12,
   debounceSec: 60,
 };
-const DEFAULT_NOTES: Notes = { enabled: false, slack: false, linear: false };
+const DEFAULT_BACKUP: TranscriptBackup = { enabled: true, hour: 23, minute: 45, sinceHours: 0 };
 
 type Raw = Record<string, unknown>;
 const isObj = (v: unknown): v is Raw => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -129,20 +146,33 @@ const stampOf = (v: unknown): string => (typeof v === 'string' ? v : '');
 
 /** The file with the store's shared blocks laid over it when the store's copy is at least as new. */
 function withStore(raw: Raw, doc: SettingsDoc | null | undefined): Raw {
-  if (!doc || stampOf(doc.sharedUpdatedAt) < stampOf(raw.sharedUpdatedAt)) return raw;
+  if (!doc) return raw;
   const out: Raw = { ...raw };
-  for (const k of SHARED_SETTINGS_BLOCKS) {
-    const v = (doc as unknown as Raw)[k];
-    if (isObj(v)) out[k] = v;
-    else delete out[k];
+  if (stampOf(doc.sharedUpdatedAt) >= stampOf(raw.sharedUpdatedAt)) {
+    for (const k of SHARED_SETTINGS_BLOCKS) {
+      const v = (doc as unknown as Raw)[k];
+      if (isObj(v)) out[k] = v;
+      else delete out[k];
+    }
+    if (doc.sharedUpdatedAt) out.sharedUpdatedAt = doc.sharedUpdatedAt;
   }
-  if (doc.sharedUpdatedAt) out.sharedUpdatedAt = doc.sharedUpdatedAt;
   if (doc.masterDeviceId) out.masterDeviceId = doc.masterDeviceId;
   // The retired master project, and each project's master (Settings → Masters).
   if (doc.masterProjectId) out.masterProjectId = doc.masterProjectId;
   else delete out.masterProjectId;
   if (isObj(doc.masters)) out.masters = doc.masters;
   else delete out.masters;
+  // Each project's own settings, per project, when the store's entry is at least as new.
+  if (isObj(doc.projectSettings)) {
+    const mine = isObj(raw.projectSettings) ? raw.projectSettings : {};
+    const merged: Raw = { ...mine };
+    for (const [id, e] of Object.entries(doc.projectSettings)) {
+      if (!isObj(e)) continue;
+      const f = isObj(mine[id]) ? (mine[id] as Raw) : null;
+      if (!f || stampOf(e.updatedAt) >= stampOf(f.updatedAt)) merged[id] = e;
+    }
+    out.projectSettings = merged;
+  }
   return out;
 }
 
@@ -154,54 +184,54 @@ async function readEffective(): Promise<{ raw: Raw; doc: SettingsDoc | null | un
   return { raw: withStore(raw, doc), doc };
 }
 
-function read(raw: Raw = readRaw()): Settings {
-  try {
-    const s = raw as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
-    const g = s.gcsArchive ?? {};
-    const r = s.reminders ?? {};
-    const n = s.notes ?? {};
-    return {
-      removeCommand: typeof s.removeCommand === 'string' ? s.removeCommand : '',
-      gcsArchive: {
-        enabled: g.enabled === true,
-        bucket: typeof g.bucket === 'string' ? g.bucket : '',
-        prefix: typeof g.prefix === 'string' ? g.prefix : '',
-      },
-      reminders: {
-        enabled: r.enabled !== false,
-        stopIntervalMin:
-          typeof r.stopIntervalMin === 'number' && r.stopIntervalMin > 0
-            ? r.stopIntervalMin
-            : DEFAULT_REMINDERS.stopIntervalMin,
-        capCount:
-          typeof r.capCount === 'number' && r.capCount > 0 ? r.capCount : DEFAULT_REMINDERS.capCount,
-        debounceSec:
-          typeof r.debounceSec === 'number' && r.debounceSec >= 0
-            ? r.debounceSec
-            : DEFAULT_REMINDERS.debounceSec,
-      },
-      notes: {
-        enabled: n.enabled === true,
-        slack: n.slack === true,
-        linear: n.linear === true,
-      },
-      briefing: parseBriefing(
-        s.briefing && typeof s.briefing === 'object' ? s.briefing : {},
-        DEFAULT_BRIEFING,
-      ),
-    };
-  } catch {
-    return {
-      removeCommand: '',
-      gcsArchive: { ...DEFAULT_GCS },
-      reminders: { ...DEFAULT_REMINDERS },
-      notes: { ...DEFAULT_NOTES },
-      briefing: { ...DEFAULT_BRIEFING },
-    };
-  }
+function parseGcs(g: Raw | undefined): GcsArchive {
+  const v = g ?? {};
+  return {
+    enabled: v.enabled === true,
+    bucket: typeof v.bucket === 'string' ? v.bucket : '',
+    prefix: typeof v.prefix === 'string' ? v.prefix : '',
+  };
+}
+function parseReminders(r: Raw | undefined): Reminders {
+  const v = r ?? {};
+  return {
+    enabled: v.enabled !== false,
+    stopIntervalMin:
+      typeof v.stopIntervalMin === 'number' && v.stopIntervalMin > 0 ? v.stopIntervalMin : DEFAULT_REMINDERS.stopIntervalMin,
+    capCount: typeof v.capCount === 'number' && v.capCount > 0 ? v.capCount : DEFAULT_REMINDERS.capCount,
+    debounceSec: typeof v.debounceSec === 'number' && v.debounceSec >= 0 ? v.debounceSec : DEFAULT_REMINDERS.debounceSec,
+  };
+}
+const int = (v: unknown, dflt: number, min: number, max: number): number =>
+  typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max ? Math.floor(v) : dflt;
+/** Defaults and limits mirror src/lib/boardsettings.ts backupSettings(). */
+function parseBackup(b: Raw | undefined): TranscriptBackup {
+  const v = b ?? {};
+  return {
+    enabled: v.enabled !== false,
+    hour: int(v.hour, DEFAULT_BACKUP.hour, 0, 23),
+    minute: int(v.minute, DEFAULT_BACKUP.minute, 0, 59),
+    sinceHours: int(v.sinceHours, DEFAULT_BACKUP.sinceHours, 0, 24 * 30),
+  };
 }
 
-export async function GET(): Promise<NextResponse> {
+/** One project's settings as the board shows them (no project: the top-level blocks). */
+function read(raw: Raw, projectId: string | null): Settings {
+  const n = isObj(raw.notes) ? raw.notes : {};
+  return {
+    projectId,
+    removeCommand: removeCommandFor(raw, projectId),
+    gcsArchive: parseGcs(projectBlock(raw, projectId, 'gcsArchive')),
+    reminders: parseReminders(projectBlock(raw, projectId, 'reminders')),
+    transcriptBackup: parseBackup(projectBlock(raw, projectId, 'transcriptBackup')),
+    notes: { enabled: n.enabled === true, slack: n.slack === true, linear: n.linear === true },
+    briefing: parseBriefing(projectBlock(raw, projectId, 'briefing') ?? {}, DEFAULT_BRIEFING),
+  };
+}
+
+const projectParam = (v: unknown): string | null => (typeof v === 'string' && isProjectId(v.trim()) ? v.trim() : null);
+
+export async function GET(req: Request): Promise<NextResponse> {
   loadDataEnv(join(dataDir(), '.env'));
   // When GCS_BUCKET is set in .env it WINS over the stored value (see
   // archive-core.ts resolveGcsConfig); the UI shows it read-only in that case.
@@ -211,15 +241,18 @@ export async function GET(): Promise<NextResponse> {
   const slackTokenPresent = !!(process.env.SLACK_TOKEN ?? '').trim();
   const linearKeyPresent = !!(process.env.LINEAR_API_KEY ?? '').trim();
   const { raw } = await readEffective();
-  return NextResponse.json({ ...read(raw), gcsBucketEnv, slackTokenPresent, linearKeyPresent });
+  const projectId = projectParam(new URL(req.url).searchParams.get('project'));
+  return NextResponse.json({ ...read(raw, projectId), gcsBucketEnv, slackTokenPresent, linearKeyPresent });
 }
 
 export async function POST(req: Request): Promise<NextResponse> {
   let body: {
     action?: string;
+    projectId?: string;
     removeCommand?: string;
     gcsArchive?: Partial<GcsArchive>;
     reminders?: Partial<Reminders>;
+    transcriptBackup?: Partial<TranscriptBackup>;
     notes?: Partial<Notes>;
     briefing?: Partial<Briefing>;
   };
@@ -241,61 +274,90 @@ export async function POST(req: Request): Promise<NextResponse> {
       return NextResponse.json({ error: (e as Error)?.message ?? 'store error' }, { status: 500 });
     }
   }
+  const projectId = projectParam(body.projectId);
+  const b = body as Raw;
+  // Everything but Briefing's names and halfTime is a project's own: it needs a project.
+  const projectKeys = ['removeCommand', 'gcsArchive', 'reminders', 'transcriptBackup'].filter((k) => b[k] !== undefined);
+  const briefingProject = isObj(b.briefing) && PROJECT_BRIEFING_KEYS.some((k) => k in (b.briefing as Raw));
+  if ((projectKeys.length || briefingProject) && !projectId) {
+    return NextResponse.json({ error: 'projectId is required: these settings are per project' }, { status: 400 });
+  }
+  // Only a project this device follows or the store has a row for (never a stray entry in the shared settings).
+  if (projectId && (projectKeys.length || briefingProject)) {
+    const known = await deskProjectOf(projectId);
+    if ('error' in known) return NextResponse.json({ error: known.error }, { status: 400 });
+  }
   // The shared blocks go to the store: refused while this device is behind the
   // store's data format or waits for the move; queued while its daemon starts
   // (lib/serverdb.ts queuedWriteRefusal). removeCommand is this device's own.
-  if (SHARED_SETTINGS_BLOCKS.some((k) => (body as Record<string, unknown>)[k] !== undefined)) {
+  if (projectKeys.some((k) => k !== 'removeCommand') || isObj(b.briefing) || isObj(b.notes)) {
     const readOnly = queuedWriteRefusal();
     if (readOnly) return readOnly;
   }
 
   const { raw, doc } = await readEffective();
-  const current = read(raw);
-  const next: Settings = { ...current };
-  if (typeof body.removeCommand === 'string') {
-    next.removeCommand = body.removeCommand.trim();
+  const current = read(raw, projectId);
+  const now = new Date().toISOString();
+  const content: Raw = { ...raw };
+  const storePatch: Raw = {};
+  let globalChanged = false;
+
+  // This device's removal command for the project (never in the store: it runs through a shell).
+  if (projectId && typeof body.removeCommand === 'string') {
+    content.removeCommands = { ...(isObj(raw.removeCommands) ? raw.removeCommands : {}), [projectId]: body.removeCommand.trim() };
   }
-  if (body.gcsArchive && typeof body.gcsArchive === 'object') {
-    const g = body.gcsArchive;
-    next.gcsArchive = {
-      enabled: typeof g.enabled === 'boolean' ? g.enabled : current.gcsArchive.enabled,
-      bucket: typeof g.bucket === 'string' ? g.bucket.trim() : current.gcsArchive.bucket,
-      prefix: typeof g.prefix === 'string' ? g.prefix.trim() : current.gcsArchive.prefix,
+
+  // The project's entry: today's (or the seeded) blocks, with what this save changes.
+  if (projectId && (projectKeys.some((k) => k !== 'removeCommand') || briefingProject)) {
+    const entry: Raw = {
+      gcsArchive: { ...current.gcsArchive },
+      reminders: { ...current.reminders },
+      transcriptBackup: { ...current.transcriptBackup },
+      briefing: { enabled: current.briefing.enabled, schedule: current.briefing.schedule },
     };
+    if (isObj(body.gcsArchive)) {
+      const g = body.gcsArchive;
+      entry.gcsArchive = {
+        enabled: typeof g.enabled === 'boolean' ? g.enabled : current.gcsArchive.enabled,
+        bucket: typeof g.bucket === 'string' ? g.bucket.trim() : current.gcsArchive.bucket,
+        prefix: typeof g.prefix === 'string' ? g.prefix.trim() : current.gcsArchive.prefix,
+      };
+    }
+    if (isObj(body.reminders)) entry.reminders = parseReminders({ ...current.reminders, ...(body.reminders as Raw) });
+    if (isObj(body.transcriptBackup)) entry.transcriptBackup = parseBackup({ ...current.transcriptBackup, ...(body.transcriptBackup as Raw) });
+    if (briefingProject) {
+      const p = parseBriefing(body.briefing as Raw, current.briefing);
+      entry.briefing = { enabled: p.enabled, schedule: p.schedule };
+    }
+    entry.updatedAt = now;
+    content.projectSettings = { ...(isObj(raw.projectSettings) ? raw.projectSettings : {}), [projectId]: entry };
+    storePatch.projectSettings = { [projectId]: entry };
   }
-  if (body.reminders && typeof body.reminders === 'object') {
-    const r = body.reminders;
-    next.reminders = {
-      enabled: typeof r.enabled === 'boolean' ? r.enabled : current.reminders.enabled,
-      stopIntervalMin:
-        typeof r.stopIntervalMin === 'number' && r.stopIntervalMin > 0
-          ? r.stopIntervalMin
-          : current.reminders.stopIntervalMin,
-      capCount:
-        typeof r.capCount === 'number' && r.capCount > 0 ? r.capCount : current.reminders.capCount,
-      debounceSec:
-        typeof r.debounceSec === 'number' && r.debounceSec >= 0
-          ? r.debounceSec
-          : current.reminders.debounceSec,
-    };
+
+  // Global: Briefing's names and halfTime (and the retired notes block), stamped with sharedUpdatedAt.
+  if (isObj(b.briefing) && ('names' in (b.briefing as Raw) || 'halfTime' in (b.briefing as Raw))) {
+    const top = parseBriefing(isObj(raw.briefing) ? raw.briefing : {}, DEFAULT_BRIEFING);
+    const p = parseBriefing(b.briefing as Raw, top);
+    content.briefing = { ...(isObj(raw.briefing) ? raw.briefing : {}), names: p.names, halfTime: p.halfTime };
+    globalChanged = true;
   }
-  if (body.notes && typeof body.notes === 'object') {
+  if (isObj(body.notes)) {
     const n = body.notes;
-    next.notes = {
+    content.notes = {
       enabled: typeof n.enabled === 'boolean' ? n.enabled : current.notes.enabled,
       slack: typeof n.slack === 'boolean' ? n.slack : current.notes.slack,
       linear: typeof n.linear === 'boolean' ? n.linear : current.notes.linear,
     };
+    globalChanged = true;
   }
-
-  if (body.briefing && typeof body.briefing === 'object') {
-    next.briefing = parseBriefing(body.briefing as Record<string, unknown>, current.briefing);
+  if (globalChanged) {
+    content.sharedUpdatedAt = now;
+    storePatch.sharedUpdatedAt = now;
+    for (const k of SHARED_SETTINGS_BLOCKS) if (isObj(content[k])) storePatch[k] = content[k];
   }
 
   const dir = dataDir();
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-  const sharedUpdatedAt = new Date().toISOString();
-  const content: Raw = { ...raw, ...next, sharedUpdatedAt };
   // Temp file + rename: the daemon's mirror and the shell readers never see half a file.
   const tmp = join(dir, `.board-settings.json.${process.pid}.tmp`);
   writeFileSync(tmp, JSON.stringify(content, null, 2));
@@ -306,16 +368,14 @@ export async function POST(req: Request): Promise<NextResponse> {
   // is not touched: a partial meta/settings would switch every daemon over.
   let storeWarning: string | undefined;
   const deviceMode = doc != null || (doc === undefined && typeof raw.masterDeviceId === 'string' && raw.masterDeviceId !== '');
-  if (serverConfig().dbProvider === 'firestore' && deviceMode) {
-    const patch: Raw = { sharedUpdatedAt };
-    for (const k of SHARED_SETTINGS_BLOCKS) if (isObj(content[k])) patch[k] = content[k];
+  if (serverConfig().dbProvider === 'firestore' && deviceMode && Object.keys(storePatch).length) {
     try {
-      await mergeSettingsDoc(patch as Partial<SettingsDoc>);
+      await mergeSettingsDoc(storePatch as Partial<SettingsDoc>);
     } catch (e) {
       // The file has the save; the daemon pushes it to the store on its next pass.
       storeWarning = `saved on this device; the shared copy is updated by the daemon shortly (${(e as Error)?.message ?? e})`;
       console.error('[keel-board] settings: meta/settings write failed:', (e as Error)?.message ?? e);
     }
   }
-  return NextResponse.json({ ok: true, ...next, ...(storeWarning ? { warning: storeWarning } : {}) });
+  return NextResponse.json({ ok: true, ...read(content, projectId), ...(storeWarning ? { warning: storeWarning } : {}) });
 }

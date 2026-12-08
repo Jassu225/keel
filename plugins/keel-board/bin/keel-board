@@ -18,7 +18,7 @@
 #   keel-board backup [--project <id|name>] [--unit U]   back up transcripts (per project; the cwd's project, else the only one)
 #   keel-board restore --unit U [--project <id|name>]    restore a unit's transcripts from the cloud
 #   keel-board backfill-archive  archive all completed (worktree-removed) workflows (--project <id|name>)
-#   keel-board backup-enabled    exit 0 if cloud (GCS) backup is on in board settings, else 1 (--project <id|name>: and on for that project)
+#   keel-board backup-enabled    exit 0 if cloud (GCS) backup is on for the project (--project <id|name>, else the current folder's; its own settings, else the shared ones), else 1
 #   keel-board session [UNIT]    the Claude process (pid, tmux pane) live in a unit's worktree; --project <id|name>, --json
 #   keel-board device-id         this device's id on the shared board; --json
 #   keel-board devices           every device on the shared board: label, name, id, last seen, master (the daemon's cache; --live: the store); --json
@@ -286,8 +286,11 @@ case "$cmd" in
     # The one switch other tools (remove_worktree, keel-start-ticket) check before
     # backing up to or restoring from the cloud: gcsArchive.enabled in this
     # Mac's board-settings.json — the same flag the daemon and board read. With
-    # --project <id>, that project must also be followed here with its backup
-    # switch on (tracked.json); a project this Mac does not follow is "off".
+    # --project <id|name>, that project's own gcsArchive (projectSettings[<id>],
+    # src/lib/projectsettings.ts; else the top-level block), and it must be
+    # followed here with its backup switch on (tracked.json); a project this
+    # Mac does not follow is "off". Without --project: the current folder's
+    # project, else (outside every followed project) the top-level block.
     shift
     BE_PROJECT=""
     while [ $# -gt 0 ]; do
@@ -297,9 +300,19 @@ case "$cmd" in
         *) shift ;;
       esac
     done
-    jq -e '.gcsArchive.enabled == true' "$DATA_DIR/board-settings.json" >/dev/null 2>&1 || exit 1
+    if [ -z "$BE_PROJECT" ]; then
+      # No --project: the current folder's project, when this Mac follows it
+      # (its git common dir is a key of tracked.json, as the hooks resolve it).
+      BE_COMMON="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
+      [ -n "$BE_COMMON" ] && BE_COMMON="$(cd "$BE_COMMON" 2>/dev/null && pwd -P || true)"
+      [ -n "$BE_COMMON" ] && BE_PROJECT="$(jq -r --arg k "$BE_COMMON" '.[$k].id // empty' "$DATA_DIR/tracked.json" 2>/dev/null || true)"
+    fi
     if [ -n "$BE_PROJECT" ]; then
-      jq -e --arg p "$BE_PROJECT" '[to_entries[] | select(.value.id == $p or (.value.name | ascii_downcase) == ($p | ascii_downcase)) | .value.backup != false] | any' "$DATA_DIR/tracked.json" >/dev/null 2>&1 || exit 1
+      BE_ID="$(jq -r --arg p "$BE_PROJECT" '[to_entries[] | select(.value.id == $p or (.value.name | ascii_downcase) == ($p | ascii_downcase)) | select(.value.backup != false) | .value.id] | first // empty' "$DATA_DIR/tracked.json" 2>/dev/null)"
+      [ -n "$BE_ID" ] || exit 1
+      jq -e --arg p "$BE_ID" '((.projectSettings // {})[$p].gcsArchive // .gcsArchive // {}).enabled == true' "$DATA_DIR/board-settings.json" >/dev/null 2>&1 || exit 1
+    else
+      jq -e '.gcsArchive.enabled == true' "$DATA_DIR/board-settings.json" >/dev/null 2>&1 || exit 1
     fi
     ;;
 

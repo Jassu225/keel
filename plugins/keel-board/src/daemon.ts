@@ -104,6 +104,7 @@ import { planSelfLabel } from './lib/device-label.js';
 import { listDevices, writeDevicesCache } from './lib/device-list.js';
 import { sharedBlocks } from './lib/device-backfill.js';
 import { pendingSettingsWrite, syncSharedSettings } from './lib/sharedsettings.js';
+import { seedPatch } from './lib/projectsettings.js';
 import { pruneFired, readFired, recordFired, shouldFire, writeFired } from './lib/reminders-fired.js';
 import { CardOwners } from './lib/ownership.js';
 import { activeRun, doneSweeps, lastSweepAt, listRuns, runStatus, type BackupRun } from './lib/backup-runs.js';
@@ -1607,8 +1608,8 @@ async function pollInbox(): Promise<void> {
  */
 function noticeInbox(cards: WorkUnitDoc[]): void {
   if (!inboxRead) return; // cards recomputed before the first read know no threads yet
-  const enabled = reminderSettings().enabled;
   for (const card of cards) {
+    const enabled = reminderSettings(card.projectId).enabled;
     const fresh = (card.inbox?.threads ?? [])
       .flatMap((t) => t.questions)
       .filter((q) => q.state === 'open' && !inboxAnnounced.has(q.id));
@@ -2117,7 +2118,6 @@ async function reminderTick(): Promise<void> {
       return; // transient — retry next tick
     }
   }
-  const settings = reminderSettings();
   const now = Date.now();
   const wake =
     reminderLastTickMs !== 0 && now - reminderLastTickMs > Math.max(2 * REMINDER_TICK_MS, 120_000);
@@ -2155,10 +2155,7 @@ async function reminderTick(): Promise<void> {
   // kills the nudge. Quiet-duration sidesteps that entirely. `lastAct` spans the
   // session transcript, its worktree siblings, AND its teammates' subagent
   // transcripts → active (incl. mid-multi-agent-turn) ⇒ no notice.
-  if (settings.enabled) {
-    const intervalMs = settings.stopIntervalMin * 60_000;
-    const debounceMs = settings.debounceSec * 1000;
-    const maxAgeMs = settings.capCount * intervalMs;
+  {
     // First notices of sessions armed at startup are collected here and fired as
     // ONE grouped notice (so a restart with N still-waiting sessions yields a
     // single "N sessions waiting" notice, not N separate ones). Later nudges go
@@ -2166,6 +2163,13 @@ async function reminderTick(): Promise<void> {
     const restartBatch: Array<{ sid: string; st: StopState; label: string; detail: string }> = [];
     for (const [sid, st] of [...stopState]) {
       const doc = sessionDocs.get(sid);
+      // The session's project's reminder settings (its card's; none matched yet: the top-level ones).
+      const ownUnit = doc ? [...units.values()].find((u) => sessionMatchesUnit(doc, u)) : undefined;
+      const settings = reminderSettings(ownUnit?.projectId);
+      if (!settings.enabled) continue;
+      const intervalMs = settings.stopIntervalMin * 60_000;
+      const debounceMs = settings.debounceSec * 1000;
+      const maxAgeMs = settings.capCount * intervalMs;
       const stoppedMs = Date.parse(st.stoppedAt);
       const lastAct = Math.max(latestActivity(doc), subagentActivityMs(sid), stoppedMs);
       // Genuine resume: activity well past the stop (margin clears the turn-end
@@ -2184,7 +2188,7 @@ async function reminderTick(): Promise<void> {
       // main-checkout session, or a Stop whose worktree is gone) → skip the
       // generic notice; it's not meaningful work to wait on. Left in stopState
       // so a late-parsing unit can still fire; maxAge cleans it otherwise.
-      const unit = doc ? [...units.values()].find((u) => sessionMatchesUnit(doc, u)) : undefined;
+      const unit = ownUnit;
       if (!unit) continue;
       // Ticket/project finished its workflow → an idle session here is done
       // work, not a session waiting on the user. Drop the nudge.
@@ -2246,9 +2250,11 @@ async function reminderTick(): Promise<void> {
   let firedChanged = pruned.changed;
   fired = pruned.map;
   const due: Array<{ r: ReminderDoc; subtitle: string }> = [];
-  if (settings.enabled) {
+  {
     for (const r of reminders) {
       if (r.kind !== 'custom' || r.cleared || r.done || !r.dueAt) continue;
+      // The card's project's reminders switch (lib/projectsettings.ts).
+      if (!reminderSettings(r.projectId).enabled) continue;
       // Paused card → silence its custom reminder too.
       if (reminderPaused(r)) continue;
       // First fire, or a day has passed since the last, or we woke / just started.
@@ -3212,8 +3218,8 @@ async function backupRuns(): Promise<BackupRun[] | null> {
 let backupChecking = false;
 
 // ── backup status for the board (lib/backup-status.ts) ──────────────────────
-/** The bucket as last listed, and the index/runs signature it was listed for. */
-let bucketListing: { sig: string; objects: RemoteObject[]; at: string } | null = null;
+/** Each bucket root as last listed, and the index/runs signature it was listed for. */
+const bucketListings = new Map<string, { sig: string; objects: RemoteObject[]; at: string }>();
 
 /** Changes when the bucket may have: an index entry written, or a run finished (any device's). */
 function bucketSig(bucket: string, root: string, units: Array<{ uid: string }>, runs: BackupRun[]): string {
@@ -3246,46 +3252,58 @@ async function backupStatusTick(): Promise<void> {
     units: [],
     lastSweepAt: lastSweepAt(runs, self),
     runs,
-    listedAt: bucketListing?.at ?? null,
+    listedAt: null,
   };
-  const settings = readArchiveSettings();
-  if (!settings.enabled) {
-    out.disabled = true;
-    writeBackupStatus(DATA_DIR, out);
-    return;
-  }
-  const { config, missing } = resolveGcsConfig(settings);
-  if (!config) {
-    out.ok = false;
-    out.error = `GCS archive is on but misconfigured: ${missing.join('; ')}`;
-    writeBackupStatus(DATA_DIR, out);
-    return;
-  }
-  const root = bucketRoot(config);
-  const sig = bucketSig(config.bucket, root, unitDocs, runs);
-  try {
-    if (!bucketListing || bucketListing.sig !== sig) {
-      bucketListing = { sig, objects: await listObjects(config, root), at: nowIso() };
-      out.listedAt = bucketListing.at;
+  // Each project its own archive settings (bucket, prefix: lib/projectsettings.ts);
+  // one listing per bucket root, kept until that root's index or runs change.
+  const units: BackupStatusFile['units'] = [];
+  // Shown on the board (each prefixed with its project); only a bucket that can't be
+  // read is the job's problem (the Errors page), as before: a device without the
+  // GCS key (credentials are per device) just shows the misconfiguration.
+  const problems: string[] = [];
+  const failures: string[] = [];
+  let anyOn = false;
+  for (const c of contexts) {
+    if (!c.backup) continue;
+    const settings = readArchiveSettings(c.id);
+    if (!settings.enabled) continue;
+    anyOn = true;
+    const { config, missing } = resolveGcsConfig(settings);
+    if (!config) {
+      problems.push(`${c.name}: GCS archive is on but misconfigured: ${missing.join('; ')}`);
+      continue;
     }
-    // Per followed project with backup on: its checkout and its index rows
-    // (a row with no projectId, from before the project move, counts for each).
-    // The one listing covers the whole prefix; unitStatuses keeps the objects
-    // under <prefix>/<projectId>/ (D8).
-    const units: BackupStatusFile['units'] = [];
-    for (const c of contexts) {
-      if (!c.backup) continue;
+    const root = bucketRoot(config);
+    const sig = bucketSig(config.bucket, root, unitDocs, runs);
+    try {
+      let listing = bucketListings.get(`${config.bucket}/${root}`);
+      if (!listing || listing.sig !== sig) {
+        listing = { sig, objects: await listObjects(config, root), at: nowIso() };
+        bucketListings.set(`${config.bucket}/${root}`, listing);
+      }
+      out.listedAt = out.listedAt && out.listedAt < listing.at ? out.listedAt : listing.at;
+      // Its checkout and its index rows (a row with no projectId, from before the
+      // project move, counts for each). unitStatuses keeps the objects under
+      // <prefix>/<projectId>/ (D8).
       const mine = unitDocs.filter((u) => !u.projectId || u.projectId === c.id);
       const index = { units: Object.fromEntries(mine.map(({ uid: _uid, ...u }) => [u.identifier, u])) };
-      const statuses = await unitStatuses(c, config, null, c.id, { objects: bucketListing.objects, index });
+      const statuses = await unitStatuses(c, config, null, c.id, { objects: listing.objects, index });
       units.push(...statuses.map((st) => ({ ...st, projectId: c.id })));
+    } catch (e) {
+      const msg = `${c.name}: could not read the bucket: ${(e as Error)?.message ?? e}`;
+      problems.push(msg);
+      failures.push(msg);
     }
-    out.units = units;
-  } catch (e) {
+  }
+  out.units = units;
+  if (!anyOn) out.disabled = true;
+  if (problems.length) {
     out.ok = false;
-    out.error = `could not read the bucket: ${(e as Error)?.message ?? e}`;
+    out.error = problems.join('\n');
+  }
+  if (failures.length) {
     writeBackupStatus(DATA_DIR, out);
-    throw e; // the job's problem (the Errors page)
+    throw new Error(failures.join('\n')); // the job's problem (the Errors page)
   }
   writeBackupStatus(DATA_DIR, out);
 }
@@ -3302,15 +3320,21 @@ function backupSelf(): string | undefined {
  * checkout with `--project <id>` (P3 makes the CLI act on that project).
  */
 async function backupTick(): Promise<void> {
-  const s = backupSettings();
-  if (!s.enabled || backupRunning || backupChecking) return;
-  // Try mode: only with a bucket named in this data folder's own settings.
-  if (!tryBackupAllowed(readArchiveSettings())) return;
+  if (backupRunning || backupChecking) return;
   if (backupBlocked('the daily backup')) return;
 
   const now = new Date();
   const today = dayStr();
-  const due = contexts.filter((c) => c.backup && backupLastAttemptDay.get(c.id) !== today);
+  // Each project's own settings (lib/projectsettings.ts): its daily backup on, its
+  // archive on, and (try mode) a bucket named in this data folder's own settings.
+  const due = contexts.filter(
+    (c) =>
+      c.backup &&
+      backupLastAttemptDay.get(c.id) !== today &&
+      backupSettings(c.id).enabled &&
+      readArchiveSettings(c.id).enabled &&
+      tryBackupAllowed(readArchiveSettings(c.id)),
+  );
   // Once per calendar day per project at most, regardless of how the trigger fired.
   if (due.length === 0) return;
 
@@ -3324,9 +3348,10 @@ async function backupTick(): Promise<void> {
   // No snapshot of the runs yet: not knowing today's sweep, wait for it.
   if (live && !runs) return;
   if (runs && activeRun(runs, backupSelf())) return;
-  const dueByClock =
-    now.getHours() > s.hour || (now.getHours() === s.hour && now.getMinutes() >= s.minute);
   for (const c of due) {
+    const s = backupSettings(c.id);
+    const dueByClock =
+      now.getHours() > s.hour || (now.getHours() === s.hour && now.getMinutes() >= s.minute);
     // Today's sweep is any full sweep of THIS device for this project (a run
     // with no projectId, from before the move, counts for each) that started
     // today and did its job — the daily one or a "Back up now". One card's
@@ -3445,7 +3470,7 @@ function projectSourcesOf(projectId: string): string[] | null {
  * sources are not known yet (the schedule waits rather than skip a slot).
  */
 function briefingApplies(projectId: string): boolean | null {
-  if (!briefingSettings().enabled) return false;
+  if (!briefingSettings(projectId).enabled) return false;
   const sources = projectSourcesOf(projectId);
   return sources ? sources.length > 0 : null;
 }
@@ -3475,8 +3500,8 @@ async function briefingNoticeTick(): Promise<void> {
     const dir = masterDirOf(projectId);
     const sent = readNotices(dir);
     const owed = owedNotices(mine, now, sent, {
-      schedule: briefingSettings().schedule,
-      enabled: reminderSettings().enabled,
+      schedule: briefingSettings(projectId).schedule,
+      enabled: reminderSettings(projectId).enabled,
       pausedUnits: pausedUnitIds,
     });
     const { map, changed } = recordNotices(sent, owed, new Set(mine.map((i) => i.uid)));
@@ -3501,8 +3526,8 @@ async function briefingNoticeTick(): Promise<void> {
  * slot is counted (`missedWhileStopped`) for the one catch-up run at Start.
  */
 function briefingScheduleTick(): void {
-  const s = briefingSettings();
   for (const projectId of masterProjectsHere()) {
+    const s = briefingSettings(projectId);
     const applies = briefingApplies(projectId);
     if (applies === null) continue; // its sources are not known yet
     const st = masterStateOf(projectId);
@@ -3877,9 +3902,49 @@ function reportUnfollowedMasters(): void {
   }
 }
 
+/**
+ * Give each project without its own settings (meta/settings.projectSettings) a
+ * copy of the top-level blocks, today's values (lib/projectsettings.ts). Read,
+ * checked and written in one transaction, so an entry someone saved meanwhile is
+ * never overwritten. Every project row in the store, and every project this
+ * device follows.
+ */
+let seedingProjectSettings = false;
+async function seedProjectSettings(): Promise<void> {
+  const s = sharedSettings;
+  if (!s || seedingProjectSettings || !contextsLoaded || !deviceWritesOpen()) return;
+  // Only once the store is at the per-project data format: a dev build (which never
+  // raises it) would otherwise seed entries that devices still on 4 never follow.
+  if ((s.schemaVersion ?? 0) < SCHEMA_VERSION) return;
+  const rows = live ? live.projects.get() : await devicesStore.getProjects();
+  const ids = new Set<string>([...(rows ?? []).map((r) => r.uid), ...contexts.map((c) => c.id)]);
+  if (!seedPatch(s as unknown as Record<string, unknown>, ids)) return;
+  seedingProjectSettings = true;
+  try {
+    let added: string[] = [];
+    const change = (cur: SettingsDoc | null): Partial<SettingsDoc> | null => {
+      const p = cur ? seedPatch(cur as unknown as Record<string, unknown>, ids) : null;
+      added = p ? Object.keys(p.projectSettings) : [];
+      return p as Partial<SettingsDoc> | null;
+    };
+    if (devicesStore.raiseVersion) {
+      // The doc as written: taken at once (PocketBase has no listener to bring it back).
+      const next = await devicesStore.raiseVersion(change);
+      if (next && added.length) applySettings(next);
+    } else {
+      const p = change(await devicesStore.getSettings());
+      if (p) await devicesStore.mergeSettings(p);
+    }
+    if (added.length) log(`settings: per-project settings seeded from the shared ones for ${added.join(', ')}`);
+  } finally {
+    seedingProjectSettings = false;
+  }
+}
+
 async function masterStatusTick(): Promise<void> {
   reportUnfollowedMasters();
   void fillMasters().catch((e) => log('master: masters not filled in (retried in 15 s):', (e as Error)?.message));
+  void seedProjectSettings().catch((e) => log('settings: per-project settings not seeded (retried in 15 s):', (e as Error)?.message));
   if (!deviceWritesOpen() || masterPublishing) return;
   masterPublishing = true;
   try {
@@ -3890,12 +3955,11 @@ async function masterStatusTick(): Promise<void> {
       lastMasterSig = 'null';
       return;
     }
-    const b = briefingSettings();
     const masters: Record<string, DeviceMasterStatus> = {};
     const sigs: string[] = [];
     for (const id of ids) {
       const st = readMasterStatus(masterDirOf(id), {
-        briefing: { enabled: b.enabled, schedule: b.schedule, applies: briefingApplies(id) === true },
+        briefing: { enabled: briefingSettings(id).enabled, schedule: briefingSettings(id).schedule, applies: briefingApplies(id) === true },
         stopped: masterStopped(id),
       });
       masters[id] = st as unknown as DeviceMasterStatus;
@@ -3947,7 +4011,7 @@ async function handleMasterRequest(req: MasterRequestDoc, expired: boolean): Pro
     log(`master ${projectId}: start requested from ${from}`);
     return;
   }
-  const b = briefingSettings();
+  const b = briefingSettings(projectId);
   const applies = briefingApplies(projectId) === true;
   const stopped = masterStopped(projectId);
   const status = readMasterStatus(dir, { briefing: { enabled: b.enabled, schedule: b.schedule, applies }, stopped });

@@ -123,6 +123,16 @@ export interface MasterSetting {
 }
 
 /** `meta/settings`: the settings every device shares, and the master of each project. */
+/** One project's entry in meta/settings.projectSettings (src/lib/db/types.ts). */
+export interface ProjectSettingsDoc {
+  gcsArchive?: Record<string, unknown>;
+  reminders?: Record<string, unknown>;
+  transcriptBackup?: Record<string, unknown>;
+  /** Only `enabled` and `schedule`: names and halfTime stay in the top-level block. */
+  briefing?: Record<string, unknown>;
+  updatedAt?: string | null;
+}
+
 export interface SettingsDoc {
   briefing?: Record<string, unknown>;
   notes?: Record<string, unknown>;
@@ -136,6 +146,8 @@ export interface SettingsDoc {
   /** Each project's master: device and stop state, by project id. Absent on a store before data format 4. */
   masters?: Record<string, MasterSetting> | null;
   sharedUpdatedAt?: string | null;
+  /** Each project's own settings (data format 5; web/lib/projectSettings.ts). */
+  projectSettings?: Record<string, ProjectSettingsDoc> | null;
   backfill?: { by: string; startedAt: string; state: 'running' | 'done'; endedAt?: string | null } | null;
   /** The newest data format any device writes (older code goes read-only). */
   schemaVersion?: number | null;

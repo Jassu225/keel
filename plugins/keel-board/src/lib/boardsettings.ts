@@ -1,12 +1,39 @@
-// lib/boardsettings.ts — read the board's reminder settings on the daemon side.
+// lib/boardsettings.ts — read the board's settings on the daemon side, per project.
 //
-// The reminder ENABLE flag + stop-nudge interval + cap live in
-// $CLAUDE_PLUGIN_DATA/board-settings.json (UI-editable; the reminder DATA lives
-// in the DB). mtime-gated so the daemon picks up Settings changes without a
-// restart, without re-reading the file every tick.
+// Reminders, Briefing and the transcript backup live in
+// $CLAUDE_PLUGIN_DATA/board-settings.json (UI-editable, mirrored from
+// meta/settings; the reminder DATA lives in the DB). mtime-gated so the daemon
+// picks up Settings changes without a restart, without re-reading the file every tick.
 import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { dataDir } from './config.js';
+import { projectBlock } from './projectsettings.js';
+
+// board-settings.json, parsed once per change (mtime-gated). Each getter takes
+// the project whose settings it wants (lib/projectsettings.ts: its own entry,
+// else the top-level block); no project = the top-level block.
+let fileCache: Record<string, unknown> | null = null;
+let fileMtime = -1;
+function settingsFile(): Record<string, unknown> | null {
+  const path = join(dataDir(), 'board-settings.json');
+  let mtime: number;
+  try {
+    mtime = statSync(path).mtimeMs;
+  } catch {
+    fileCache = null;
+    fileMtime = -1;
+    return null;
+  }
+  if (mtime === fileMtime) return fileCache;
+  fileMtime = mtime;
+  try {
+    const s = JSON.parse(readFileSync(path, 'utf8'));
+    fileCache = s && typeof s === 'object' && !Array.isArray(s) ? s : null;
+  } catch {
+    fileCache = null;
+  }
+  return fileCache;
+}
 
 export interface ReminderSettings {
   enabled: boolean;
@@ -25,41 +52,17 @@ const DEFAULTS: ReminderSettings = {
   debounceSec: 60,
 };
 
-let cached: ReminderSettings = DEFAULTS;
-let cachedMtime = -1;
-
-export function reminderSettings(): ReminderSettings {
-  const path = join(dataDir(), 'board-settings.json');
-  let mtime: number;
-  try {
-    mtime = statSync(path).mtimeMs;
-  } catch {
-    cached = DEFAULTS; // no settings file → defaults (enabled)
-    cachedMtime = -1;
-    return cached;
-  }
-  if (mtime === cachedMtime) return cached;
-  cachedMtime = mtime;
-  try {
-    const s = JSON.parse(readFileSync(path, 'utf8'));
-    const r = (s.reminders ?? {}) as Partial<ReminderSettings>;
-    cached = {
-      enabled: r.enabled !== false, // default ON
-      stopIntervalMin:
-        typeof r.stopIntervalMin === 'number' && r.stopIntervalMin > 0
-          ? r.stopIntervalMin
-          : DEFAULTS.stopIntervalMin,
-      capCount:
-        typeof r.capCount === 'number' && r.capCount > 0 ? r.capCount : DEFAULTS.capCount,
-      debounceSec:
-        typeof r.debounceSec === 'number' && r.debounceSec >= 0
-          ? r.debounceSec
-          : DEFAULTS.debounceSec,
-    };
-  } catch {
-    cached = DEFAULTS;
-  }
-  return cached;
+export function reminderSettings(projectId?: string | null): ReminderSettings {
+  const s = settingsFile();
+  if (!s) return DEFAULTS; // no settings file → defaults (enabled)
+  const r = (projectBlock(s, projectId, 'reminders') ?? {}) as Partial<ReminderSettings>;
+  return {
+    enabled: r.enabled !== false, // default ON
+    stopIntervalMin:
+      typeof r.stopIntervalMin === 'number' && r.stopIntervalMin > 0 ? r.stopIntervalMin : DEFAULTS.stopIntervalMin,
+    capCount: typeof r.capCount === 'number' && r.capCount > 0 ? r.capCount : DEFAULTS.capCount,
+    debounceSec: typeof r.debounceSec === 'number' && r.debounceSec >= 0 ? r.debounceSec : DEFAULTS.debounceSec,
+  };
 }
 
 // ── briefing (the master session's Slack passes) ─────────────────────────────
@@ -81,39 +84,22 @@ const BRIEFING_DEFAULTS: BriefingSettings = {
   halfTime: [],
 };
 
-let cachedBriefing: BriefingSettings = BRIEFING_DEFAULTS;
-let cachedBriefingMtime = -1;
-
-/** Read the `briefing` block out of board-settings.json. Off until the person
- * turns it on: on, the daemon schedules passes of a long-running master session. */
-export function briefingSettings(): BriefingSettings {
-  const path = join(dataDir(), 'board-settings.json');
-  let mtime: number;
-  try {
-    mtime = statSync(path).mtimeMs;
-  } catch {
-    cachedBriefing = BRIEFING_DEFAULTS;
-    cachedBriefingMtime = -1;
-    return cachedBriefing;
-  }
-  if (mtime === cachedBriefingMtime) return cachedBriefing;
-  cachedBriefingMtime = mtime;
-  try {
-    const s = JSON.parse(readFileSync(path, 'utf8'));
-    const b = (s.briefing ?? {}) as Partial<Record<keyof BriefingSettings, unknown>>;
-    const strings = (v: unknown, dflt: string[], ok: (x: string) => boolean = () => true): string[] =>
-      Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && ok(x)) : dflt;
-    const slot = (x: string) => /^([01]\d|2[0-3]):[0-5]\d$/.test(x);
-    cachedBriefing = {
-      enabled: b.enabled === true,
-      schedule: [...new Set(strings(b.schedule, BRIEFING_DEFAULTS.schedule, slot))].sort(),
-      names: strings(b.names, BRIEFING_DEFAULTS.names, (x) => x.trim() !== ''),
-      halfTime: strings(b.halfTime, BRIEFING_DEFAULTS.halfTime),
-    };
-  } catch {
-    cachedBriefing = BRIEFING_DEFAULTS;
-  }
-  return cachedBriefing;
+/** The `briefing` settings of a project (its enabled and schedule; names and
+ * halfTime are global). Off until the person turns it on: on, the daemon
+ * schedules passes of the project's long-running master session. */
+export function briefingSettings(projectId?: string | null): BriefingSettings {
+  const s = settingsFile();
+  if (!s) return BRIEFING_DEFAULTS;
+  const b = (projectBlock(s, projectId, 'briefing') ?? {}) as Partial<Record<keyof BriefingSettings, unknown>>;
+  const strings = (v: unknown, dflt: string[], ok: (x: string) => boolean = () => true): string[] =>
+    Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && ok(x)) : dflt;
+  const slot = (x: string) => /^([01]\d|2[0-3]):[0-5]\d$/.test(x);
+  return {
+    enabled: b.enabled === true,
+    schedule: [...new Set(strings(b.schedule, BRIEFING_DEFAULTS.schedule, slot))].sort(),
+    names: strings(b.names, BRIEFING_DEFAULTS.names, (x) => x.trim() !== ''),
+    halfTime: strings(b.halfTime, BRIEFING_DEFAULTS.halfTime),
+  };
 }
 
 // ── transcript backup (end-of-day sweep) ─────────────────────────────────────
@@ -136,37 +122,19 @@ const BACKUP_DEFAULTS: BackupSettings = {
   sinceHours: 0,
 };
 
-let cachedBackup: BackupSettings = BACKUP_DEFAULTS;
-let cachedBackupMtime = -1;
-
-/** Read the `transcriptBackup` block out of board-settings.json. Defaults ON:
- * the feature is already gated by the opt-in `gcsArchive.enabled`, so a user who
- * turned archiving on wants their transcripts kept. */
-export function backupSettings(): BackupSettings {
-  const path = join(dataDir(), 'board-settings.json');
-  let mtime: number;
-  try {
-    mtime = statSync(path).mtimeMs;
-  } catch {
-    cachedBackup = BACKUP_DEFAULTS;
-    cachedBackupMtime = -1;
-    return cachedBackup;
-  }
-  if (mtime === cachedBackupMtime) return cachedBackup;
-  cachedBackupMtime = mtime;
-  try {
-    const s = JSON.parse(readFileSync(path, 'utf8'));
-    const b = (s.transcriptBackup ?? {}) as Partial<BackupSettings>;
-    const int = (v: unknown, dflt: number, min: number, max: number): number =>
-      typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max ? Math.floor(v) : dflt;
-    cachedBackup = {
-      enabled: b.enabled !== false,
-      hour: int(b.hour, BACKUP_DEFAULTS.hour, 0, 23),
-      minute: int(b.minute, BACKUP_DEFAULTS.minute, 0, 59),
-      sinceHours: int(b.sinceHours, BACKUP_DEFAULTS.sinceHours, 0, 24 * 30),
-    };
-  } catch {
-    cachedBackup = BACKUP_DEFAULTS;
-  }
-  return cachedBackup;
+/** A project's `transcriptBackup` settings. Defaults ON: the feature is already
+ * gated by the opt-in `gcsArchive.enabled`, so a user who turned archiving on
+ * wants their transcripts kept. */
+export function backupSettings(projectId?: string | null): BackupSettings {
+  const s = settingsFile();
+  if (!s) return BACKUP_DEFAULTS;
+  const b = (projectBlock(s, projectId, 'transcriptBackup') ?? {}) as Partial<BackupSettings>;
+  const int = (v: unknown, dflt: number, min: number, max: number): number =>
+    typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max ? Math.floor(v) : dflt;
+  return {
+    enabled: b.enabled !== false,
+    hour: int(b.hour, BACKUP_DEFAULTS.hour, 0, 23),
+    minute: int(b.minute, BACKUP_DEFAULTS.minute, 0, 59),
+    sinceHours: int(b.sinceHours, BACKUP_DEFAULTS.sinceHours, 0, 24 * 30),
+  };
 }

@@ -25,8 +25,12 @@
 import { readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-/** The data format this code writes. Raise it only for a change older code would break. */
-export const SCHEMA_VERSION = 4;
+/**
+ * The data format this code writes. Raise it only for a change older code would break.
+ * 5: settings per project (meta/settings.projectSettings): older code would keep
+ * applying the top-level blocks to every project (a backup the person turned off).
+ */
+export const SCHEMA_VERSION = 5;
 
 /**
  * The first data format with projects (`<projectId>~<unit>` card ids, a

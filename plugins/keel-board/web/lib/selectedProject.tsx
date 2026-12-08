@@ -16,6 +16,7 @@ import { liveCardTest } from './liveunits';
 import { needsYouByProject } from './needsYou';
 import { readStoredProject, writeStoredProject } from './projectStorage';
 import { masterView, type MasterView } from './masterView';
+import { projectBlock } from './projectSettings';
 import { colourOf, effectiveMasterProject, followedIds, masterSettingOf, selectProject, type NamedProject } from './projects';
 import type { MasterSetting, MasterStatus, ProjectDoc } from './types';
 import { isDone } from './units';
@@ -141,9 +142,10 @@ export function SelectedProjectProvider({ children }: { children: React.ReactNod
         // Never another project's answer.
         served: served && served.projectId === id ? served.status : null,
         now,
-        settingsBriefing: settings?.briefing,
+        // The project's own Briefing settings (lib/projectSettings.ts).
+        settingsBriefing: settings ? (projectBlock(settings as unknown as Record<string, unknown>, id, 'briefing') ?? null) : null,
       }),
-    [setting, id, self, devices, served, now, settings?.briefing],
+    [setting, id, self, devices, served, now, settings],
   );
 
   const select = useCallback(

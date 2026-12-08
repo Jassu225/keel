@@ -157,6 +157,17 @@ export interface DeviceDoc {
 }
 
 /** `meta/settings`: the board settings every device shares (formerly each device's board-settings.json). */
+/** One project's entry in meta/settings.projectSettings. */
+export interface ProjectSettingsDoc {
+  gcsArchive?: Record<string, unknown>;
+  reminders?: Record<string, unknown>;
+  transcriptBackup?: Record<string, unknown>;
+  /** Only `enabled` and `schedule`: names and halfTime stay in the top-level block. */
+  briefing?: Record<string, unknown>;
+  /** When this project's settings were last saved (per project, so saves of two projects never undo each other). */
+  updatedAt?: string | null;
+}
+
 export interface SettingsDoc {
   briefing?: Record<string, unknown>;
   notes?: Record<string, unknown>;
@@ -183,6 +194,14 @@ export interface SettingsDoc {
   masters?: Record<string, MasterSetting> | null;
   /** When the shared blocks were last saved (stops an older store copy overwriting a newer local save). */
   sharedUpdatedAt?: string | null;
+  /**
+   * Each project's own settings, by project id (schema 5): gcsArchive, reminders,
+   * transcriptBackup and briefing's `enabled` and `schedule`, with the time that
+   * project's settings were last saved. The top-level blocks are the fallback for a
+   * project without an entry, and keep Briefing's `names` and `halfTime`, which are
+   * one set for the whole board (lib/projectsettings.ts).
+   */
+  projectSettings?: Record<string, ProjectSettingsDoc> | null;
   /** The device backfill's claim (scripts/one-off/backfill-devices.ts). */
   backfill?: { by: string; startedAt: string; state: 'running' | 'done'; endedAt?: string | null } | null;
   /** The newest data format any device writes; older code stops writing (lib/versioning.ts). */

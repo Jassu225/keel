@@ -35,7 +35,7 @@ export async function POST(req: Request): Promise<NextResponse> {
   }
   const project = await deskProjectOf(body.projectId);
   if ('error' in project) return NextResponse.json({ error: project.error }, { status: 400 });
-  if (!briefingApplies(await briefingEnabled(), project.row)) {
+  if (!briefingApplies(await briefingEnabled(project.projectId), project.row)) {
     return NextResponse.json(
       { error: 'Slack links need Briefing on (Settings → Briefing) and a project whose profile uses Slack' },
       { status: 400 },

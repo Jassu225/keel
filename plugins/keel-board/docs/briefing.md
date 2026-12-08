@@ -253,9 +253,11 @@ listed project; `context` and `find` read only that project's items;
 | `daily set <YYYY-MM-DD> --part log-in\|log-off <file.json>` | writes that part of the daily log (+ `sessions`, `logInAt`/`logOffAt`). Unused since 0.14.0 (log-in and log-off are stashed); kept so a stashed skill still works if it returns |
 | `daily get [<YYYY-MM-DD>]` | one daily log (same) |
 
-Board settings (`board-settings.json`, block `briefing`): `{ enabled: boolean,
-schedule: ['00:00','06:00','12:00','18:00'], names: ['<your name>'], halfTime:
-string[] /* Slack user ids, empty for now */ }`. The person's own Slack id is
+Board settings (`board-settings.json`, mirrored from `meta/settings`): per
+project, `projectSettings[<projectId>].briefing` `{ enabled: boolean, schedule:
+['00:00','06:00','12:00','18:00'] }` (data format 5; a project with no entry
+reads the top-level block); global, the top-level `briefing` block's `names:
+['<your name>']` and `halfTime: string[] /* Slack user ids */`. The person's own Slack id is
 not a setting: the master reads it each pass (`slack user me --json`).
 
 ## The master

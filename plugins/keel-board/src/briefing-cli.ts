@@ -144,11 +144,13 @@ async function main(): Promise<void> {
   const provider = createProvider(loadConfig());
   // The collections are flat (no project key in the store); an item carries its
   // `projectId`, and add / context / find work on the current folder's project.
+  const here = currentProject(process.cwd())?.id ?? null;
   const env: BriefingEnv = {
     store: provider.briefing(),
     projectId: ANY_PROJECT,
-    project: currentProject(process.cwd())?.id ?? null,
-    settings: briefingSettings(),
+    project: here,
+    // The current folder's project's Briefing settings (lib/projectsettings.ts).
+    settings: briefingSettings(here),
     now: () => new Date(),
   };
   // Only the commands that read runs need the legacy rule (an old run has no projectId).

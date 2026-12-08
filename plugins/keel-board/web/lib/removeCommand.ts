@@ -47,3 +47,6 @@ export function substitutePlaceholders(command: string): string {
   }
   return out;
 }
+
+/** What Remove runs when the project's command on this device is empty: the keel plugin's remove_worktree (on PATH through the Keel shims). */
+export const DEFAULT_REMOVE_COMMAND = 'remove_worktree -D {{path}}';
