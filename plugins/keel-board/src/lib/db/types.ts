@@ -591,6 +591,8 @@ export interface SessionDoc {
   filePath: string;
   firstActivity: string | null;
   lastActivity: string | null; // last line WITH a timestamp
+  /** Newest write to the session's subagent transcripts (`<sessionId>/subagents/*.jsonl`): a subagent at work while the main agent waits. */
+  subagentActivity?: string | null;
   userMsgs: number;
   assistantMsgs: number;
   version: string | null;

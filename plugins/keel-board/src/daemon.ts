@@ -1479,6 +1479,8 @@ function snapshot(acc: SessionAcc, projectId: string): SessionDoc {
   });
   doc.deviceId = SELF.deviceId;
   doc.projectId = projectId;
+  const sub = subagentActivityMs(acc.sessionId);
+  doc.subagentActivity = sub > 0 ? new Date(sub).toISOString() : null;
   sessionProject.set(acc.sessionId, projectId);
   sessionDocs.set(acc.sessionId, doc);
   return doc;
@@ -2054,6 +2056,20 @@ function subagentActivityMs(sid: string): number {
     }
   }
   return max;
+}
+
+const SUBAGENT_REPUBLISH_MS = 60_000;
+
+/** Subagent writes in a running session republish it (at most once a minute
+ * per session), so its card glows while a subagent works and the main agent waits. */
+function subagentTick(): void {
+  for (const p of liveProcs) {
+    if (!accs.has(p.sessionId)) continue;
+    const m = subagentActivityMs(p.sessionId);
+    if (m <= 0) continue;
+    const prev = sessionDocs.get(p.sessionId)?.subagentActivity;
+    if (!prev || m - Date.parse(prev) >= SUBAGENT_REPUBLISH_MS) scheduleSessionUpsert(p.sessionId);
+  }
 }
 
 // Re-arm stop-nudges after a daemon restart. The events.jsonl read offset is
@@ -3039,6 +3055,10 @@ function startWatchers(): void {
       // Live Claude processes per card: a crashed session leaves its pid file
       // behind, so liveness is re-checked here, not only on watcher events.
       liveSessions: { every: TICK_MS, run: rescanLiveSessions, runFor: rescanLiveSessions },
+
+      // A running session's subagents write to their own transcripts, which the
+      // watcher never reads: republish the session when they moved on.
+      subagents: { every: TICK_MS, run: subagentTick },
 
       // state.yaml: a recursive chokidar `**` glob over the workflow tree opens an
       // FSWatcher per directory and blows the FD limit (EMFILE) on a big tree.

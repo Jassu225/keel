@@ -314,6 +314,8 @@ export interface SessionDoc {
   gitBranch: string | null;
   worktreePath: string | null;
   lastActivity: string | null;
+  /** Newest write to the session's subagent transcripts (a subagent at work while the main agent waits). */
+  subagentActivity?: string | null;
   activity: 'active' | 'idle';
   waitingSince: string | null;
   waitingTool: string | null;

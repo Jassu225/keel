@@ -518,8 +518,9 @@ export function WorkUnitCard({
 
   const live = sessions.filter((s) => unit.sessionIds.includes(s.sessionId));
   // Recency-based, not the daemon's snapshot flag → glow self-expires.
-  const active = ownerAsleep ? 0 : live.filter(
-    (s) => s.lastActivity && now - Date.parse(s.lastActivity) < ACTIVE_WINDOW_MS,
+  // A subagent at work counts too (the main agent may sit idle meanwhile).
+  const active = ownerAsleep ? 0 : live.filter((s) =>
+    [s.lastActivity, s.subagentActivity].some((t) => t && now - Date.parse(t) < ACTIVE_WINDOW_MS),
   ).length;
   const waiting = unit.waiting?.active;
   const needsYou = !!unit.inbox?.needsYou;

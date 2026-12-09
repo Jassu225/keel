@@ -43,7 +43,7 @@ export function joinUnit(
   let waiting: WaitingState | null = null;
   let lastActivity = unit.lastActivity;
   for (const s of matched) {
-    lastActivity = maxIso(lastActivity, s.lastActivity);
+    lastActivity = maxIso(maxIso(lastActivity, s.lastActivity), s.subagentActivity ?? null);
     if (s.waitingTool && s.waitingSince) {
       // carry the oldest blocking wait across the unit's sessions
       if (!waiting || s.waitingSince < waiting.since) {
