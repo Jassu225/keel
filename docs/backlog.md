@@ -5,6 +5,37 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
 
 ## ks-flow
 
+- **Master throttles sessions when the 7-day plan usage runs ahead of pace.**
+  Several ticket sessions at once can use up the account's 7-day Claude limit
+  before it resets, and nothing warns the master or slows them down. Decided
+  with the user on 2026-12-09:
+  1. **Source: the status line only.** The keel `scripts/statusline` already
+     gets `rate_limits.seven_day` / `five_hour` (`used_percentage`,
+     `resets_at`) on stdin; it also writes them, with a timestamp, to a shared
+     file in keel-board's data folder. Never call
+     `GET api.anthropic.com/api/oauth/usage`: it is undocumented and strictly
+     limited per account (429, Retry-After up to 3600 s, shared with every
+     Claude Code session's own polling), and with no session running there is
+     nothing to throttle.
+  2. **Detect:** the daemon reads that file every few minutes and projects the
+     usage at reset (used % × window ÷ time elapsed, the status line's colour
+     math). Past a threshold (default 90% projected) it drops
+     `/keel-master:throttle on` into the master's `requests/`; back under it, or
+     after the reset, `/keel-master:throttle off`.
+  3. **Pause:** a keel `PreToolUse` hook reads a throttle file naming the
+     unit(s) allowed to run and blocks every other ticket session's tool calls
+     ("Paused by the master: 7-day usage limit; wait for your turn"). Sessions
+     keep their context.
+  4. **One at a time:** the master writes the allowed unit into the throttle
+     file and tells that session it's its turn; when it finishes or goes idle,
+     the turn passes to the next (oldest first unless the user orders them).
+     Cap default 1 running session, configurable (e.g. 2).
+  5. **Master rules:** the user's standing permission for the master to pause
+     and resume sessions, only through this throttle.
+
+  Open: the threshold and cap defaults (to confirm with the user). The limit is
+  per account, so when both Macs share one account, the reading and the
+  throttle go through the shared board.
 - **Keep each Mac's ks-docs clone current.** Nothing pulls `~/git/ks-docs`
   today, so docs committed on one Mac stay invisible to the other Mac's agents
   until someone pulls there by hand. Add a `docs` job on the daemon's 15 s
