@@ -16,7 +16,10 @@
 # navigation and interaction, recording and batch, saved sign-in state, tabs).
 set -euo pipefail
 
-AGENT_BROWSER_VERSION="0.41.2"
+# The newest agent-browser release on every start (npx re-resolves `latest`
+# against the registry). KEEL_AGENT_BROWSER_VERSION pins one, e.g. to step
+# back from a release that broke something.
+AGENT_BROWSER_VERSION="${KEEL_AGENT_BROWSER_VERSION:-latest}"
 
 plugin_root="$(cd "$(dirname "$0")/.." && pwd)"
 root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"

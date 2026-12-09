@@ -10,8 +10,9 @@ enabled in that project (`keel-setup doctor` says which).
 ## What's in it
 
 - **agent-browser MCP server** (`.mcp.json` → `scripts/agent-browser-mcp`):
-  [agent-browser](https://agent-browser.dev) (Vercel Labs, Apache-2.0), pinned
-  to `0.41.2` and run with `npx`. It drives Chrome over CDP with compact
+  [agent-browser](https://agent-browser.dev) (Vercel Labs, Apache-2.0), run
+  with `npx` at its newest release on every start (`KEEL_AGENT_BROWSER_VERSION`
+  pins one, e.g. `0.41.2`, to step back from a release that broke something). It drives Chrome over CDP with compact
   accessibility snapshots and `@eN` refs, which take far fewer tokens than full
   page dumps. Tools are `mcp__plugin_keel-browser_agent-browser__agent_browser_*`.
   - **One browser per checkout:** the MCP server script (`scripts/agent-browser-mcp`) sets `AGENT_BROWSER_SESSION`
