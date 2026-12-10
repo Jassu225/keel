@@ -12,6 +12,8 @@
 // even one that rebuilt nothing, so a page waiting for the board to come back after
 // an update (components/UpdateCheck.tsx) knows it is a new process.
 // `try`: this board runs in try mode (KEEL_TRY=1): the header shows a TRY chip.
+// `devMode`: dev mode is on (bin/keel-board-dev; <dataDir>/dev-mode.json): { root, since }
+// or null. The header shows DEV and hides "Check for updates".
 // Polled by the shared header (lib/boardData.tsx) for the version
 // banner and the version next to the keel-board name.
 import { readFileSync } from 'node:fs';
@@ -20,6 +22,8 @@ import { NextResponse } from 'next/server';
 import { readVersionStatus } from '@/lib/readonly';
 import { liveRoot, rootContext } from '@/lib/ksroot';
 import { isTry } from '@/lib/tryMode';
+import { boardDataDir } from '@/lib/boardConfig';
+import { readDevMode } from '@/lib/devMode';
 
 export const dynamic = 'force-dynamic';
 
@@ -70,5 +74,6 @@ export async function GET(): Promise<NextResponse> {
     build: buildId(),
     instance: INSTANCE,
     try: isTry(),
+    devMode: readDevMode(boardDataDir()),
   });
 }

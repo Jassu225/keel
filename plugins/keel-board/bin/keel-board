@@ -46,7 +46,7 @@ PLUGIN_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # project a command about a unit means comes from the cwd through the
 # daemon's <dataDir>/tracked.json, or --project (D6).
 #
-# TRY MODE (KEEL_TRY=1, set only by bin/keel-board-try): a separate test setup. Its
+# TRY MODE (KEEL_TRY=1, set only by stash/bin/keel-board-try): a separate test setup. Its
 # own data folder (.../keel-board/try), launchd job (com.keel.board.try),
 # board port (4318) and PocketBase port (8091); every command below addresses
 # those and nothing of the normal setup (not its job, folder, board or PocketBase).
@@ -55,10 +55,10 @@ TRY=0
 if [ "$TRY" = 1 ]; then
   DATA_DIR="${KEEL_BOARD_DATA:-$HOME/.claude/plugins/data/keel-board/try}"
   if [ "${DATA_DIR%/}" = "$HOME/.claude/plugins/data/keel-board/mac" ]; then
-    echo "keel-board: try mode (KEEL_TRY=1) is pointed at the normal data folder ($DATA_DIR): refusing. Unset KEEL_BOARD_DATA, or use bin/keel-board-try." >&2
+    echo "keel-board: try mode (KEEL_TRY=1) is pointed at the normal data folder ($DATA_DIR): refusing. Unset KEEL_BOARD_DATA, or use stash/bin/keel-board-try." >&2
     exit 1
   fi
-  # Its own Keel config folder (bin/keel-board-try makes it), never ~/.config/keel.
+  # Its own Keel config folder (stash/bin/keel-board-try makes it), never ~/.config/keel.
   export KEEL_CONFIG_DIR="${KEEL_CONFIG_DIR:-$HOME/.config/keel-try}"
 else
   DATA_DIR="${KEEL_BOARD_DATA:-$HOME/.claude/plugins/data/keel-board/mac}"
@@ -98,6 +98,41 @@ PB_MATCH="pocketbase serve --http=127.0.0.1:$PB_PORT --dir=${DATA_DIR%/}/pocketb
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 
 cmd="${1:-status}"
+
+# DEV MODE (bin/keel-board-dev on): the daemon and board run from a clone named in
+# <data>/dev-mode.json, on the real data folder and store. Another copy (the
+# installed one, which the `keel-board` shim and every session's SessionStart
+# reach) then never rebuilds or restarts them: start, restart, open and
+# install-daemon are handed to the dev copy, and update is skipped (exit 0: a
+# skip, not a failure, for `keel-setup update`). Everything else (status, backup,
+# device-run, …) runs as usual: it uses the daemon build in <data>/daemon, the
+# dev one. A marker whose folder is gone is ignored. Never in try mode.
+DEV_MARK="$DATA_DIR/dev-mode.json"
+DEV_ROOT=""
+if [ "$TRY" = 0 ] && [ -f "$DEV_MARK" ]; then
+  DEV_ROOT="$(jq -r '.root // empty' "$DEV_MARK" 2>/dev/null || true)"
+  if [ -n "$DEV_ROOT" ] && [ -x "$DEV_ROOT/bin/keel-board" ]; then
+    if [ "$(cd "$DEV_ROOT" && pwd -P)" = "$(cd "$PLUGIN_ROOT" && pwd -P)" ]; then
+      DEV_ROOT="" # this is the dev copy itself
+    fi
+  else
+    [ -z "$DEV_ROOT" ] || echo "keel-board: dev mode names $DEV_ROOT, which has no bin/keel-board: ignoring it (keel-board-dev off clears it)" >&2
+    DEV_ROOT=""
+  fi
+fi
+if [ -n "$DEV_ROOT" ]; then
+  case "$cmd" in
+    start | restart | open | install-daemon)
+      echo "keel-board: dev mode — $cmd runs from $DEV_ROOT (keel-board-dev off goes back to this copy)" >&2
+      exec "$DEV_ROOT/bin/keel-board" "$@"
+      ;;
+    update)
+      echo "keel-board: dev mode — the board runs from $DEV_ROOT: update skipped (keel-board-dev off first)" >&2
+      exit 0
+      ;;
+  esac
+fi
+
 case "$cmd" in
   open)
     WEB="$DATA_DIR/web"

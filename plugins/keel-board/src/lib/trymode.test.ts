@@ -1,4 +1,4 @@
-// Try mode (KEEL_TRY=1, bin/keel-board-try): the daemon-side helper (which side
+// Try mode (KEEL_TRY=1, stash/bin/keel-board-try): the daemon-side helper (which side
 // effects are off, which store, which ports, the data folder) and the places
 // that read it (datadir.mjs, config.ts, pick-datadir.ts).
 import { test } from 'node:test';

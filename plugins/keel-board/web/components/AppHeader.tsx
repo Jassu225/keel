@@ -140,9 +140,19 @@ function VersionBanner() {
   );
 }
 
-/** "dev build" beside this device's chip: a clone off main or with uncommitted changes. */
+/** "dev build" beside this device's chip: a clone off main or with uncommitted changes. In dev mode (bin/keel-board-dev), an amber "DEV" naming the clone. */
 function DevBuildChip() {
-  const { version } = useShared();
+  const { version, devMode } = useShared();
+  if (devMode) {
+    return (
+      <span
+        className="rounded border border-amber-700 bg-amber-950/60 px-1.5 py-0.5 text-[11px] font-semibold text-amber-200"
+        title={`Dev mode: the daemon and board run from ${devMode.root}${devMode.since ? ` (since ${devMode.since})` : ''}, on the real store. No update checks or self-updates; \`keel-board-dev off\` goes back to the installed copy.`}
+      >
+        DEV
+      </span>
+    );
+  }
   if (!version?.dev) return null;
   return (
     <span
@@ -154,7 +164,7 @@ function DevBuildChip() {
   );
 }
 
-/** "TRY" beside the name: this board is the test setup (KEEL_TRY=1, bin/keel-board-try), not the normal keel-board. */
+/** "TRY" beside the name: this board is the test setup (KEEL_TRY=1, stash/bin/keel-board-try), not the normal keel-board. */
 export function TryChip() {
   const { tryMode } = useShared();
   if (!tryMode) return null;
@@ -170,7 +180,7 @@ export function TryChip() {
 
 export function AppHeader({ toolbar }: { toolbar?: ReactNode }) {
   const pathname = usePathname() ?? '/';
-  const { board, bellCount, version, boardVersion, ksVersion, errorCount } = useShared();
+  const { board, bellCount, version, boardVersion, ksVersion, devMode, errorCount } = useShared();
   // The board's own version; amber when its daemon runs another one (the board
   // wasn't rebuilt: `keel-board open` does it).
   const daemonVersion = version?.version ?? null;
@@ -301,7 +311,7 @@ export function AppHeader({ toolbar }: { toolbar?: ReactNode }) {
           <DeviceChip deviceId={board.self} prefix="this device: " className="!max-w-[16rem] !px-2 !py-1 !text-xs" />
           <DevBuildChip />
           <MasterChip />
-          <UpdateCheck />
+          {devMode ? null : <UpdateCheck />}
           <Link
             href="/errors"
             aria-label={errorCount ? `${errorCount} keel-board problem${errorCount === 1 ? '' : 's'} on this device` : 'No keel-board problems on this device'}

@@ -647,8 +647,9 @@ two numbers, plus who raised them last and when (`versionBy`, `versionAt`):
 newer code raises `version` (and `schemaVersion` if its code needs it) in a
 transaction, only upward; nothing is raised before the device backfill. A
 **dev build** never raises them: a clone that isn't on `main`, or has
-uncommitted changes to tracked files (git in the plugin's folder). Its board
-shows **dev build** next to the device chip, and Settings → Devices marks it.
+uncommitted changes to tracked files (git in the plugin's folder), or any build
+while [dev mode](#dev-mode-test-a-change-on-the-real-board-binkeel-board-dev) is on. Its board
+shows **dev build** next to the device chip (**DEV** in dev mode), and Settings → Devices marks it.
 
 **Behind on the data format** (the code's schema is older than the store's):
 
@@ -680,7 +681,7 @@ It also checks at once when an installed version changed since its last check
 other devices in a minute or two instead of at their hourly check:
 `meta/settings.releases` holds each Keel plugin's newest pushed version. A daemon
 running from a clone that is on `main`, clean and level with its upstream
-(pushed) raises it once a minute from the clone's `.claude-plugin/marketplace.json`,
+(pushed), and not in dev mode, raises it once a minute from the clone's `.claude-plugin/marketplace.json`,
 only upward, in a transaction; anything unpushed is never announced. Every
 daemon watches `meta/settings` (onSnapshot): when it names a plugin newer than
 the one installed here, the daemon runs its release check at once, and an
@@ -1507,5 +1508,48 @@ cd plugins/keel-board/src && npm test         # daemon tests (node:test + tsx): 
 ```
 
 Tests are excluded from the daemon build (`tsconfig.json`).
+
+### Dev mode: test a change on the real board (`bin/keel-board-dev`)
+
+To see a change working before releasing it, run the daemon and board from your
+clone on this Mac's real data folder and store, then go back to the installed copy:
+
+```bash
+~/git/keel/plugins/keel-board/bin/keel-board-dev on       # stop the installed daemon + board, start both from the clone
+~/git/keel/plugins/keel-board/bin/keel-board-dev on       # again after an edit: rebuilds what changed, restarts
+~/git/keel/plugins/keel-board/bin/keel-board-dev status   # on or off, and which folder the daemon and board were built from
+~/git/keel/plugins/keel-board/bin/keel-board-dev off      # stop the clone's, start the installed copy's again
+```
+
+`on` writes `<dataDir>/dev-mode.json` (`{ root, since }`). While it is there:
+
+- **The installed copy leaves the board alone.** Every session's SessionStart
+  (`scripts/bootstrap.sh`) builds and reloads nothing, and the installed
+  `keel-board start|restart|open|install-daemon` hand over to the clone; its
+  `update` is skipped (exit 0, so `keel-setup update` doesn't call it a failure).
+  Other commands (status, backup, device-run, …) run as usual, on the dev build
+  in `<dataDir>/daemon`. A marker whose folder is gone is ignored.
+- **The daemon is a dev build** (`src/lib/build-info.ts`, even on a clean `main`):
+  no self-update, no release check or release announce, and it never raises the
+  store's version.
+- **The board shows an amber DEV chip and hides "Check for updates"**;
+  `/api/update/check` and `/api/update/run` answer 409.
+
+Everything else is real: the shared store, the other Mac, and every action
+(Remove, backup, device commands). So is the data the dev build writes: a dev
+build never raises the store's data format, so when the clone's `SCHEMA_VERSION`
+is above the installed copy's, `on` says so and asks for a typed `yes` (it
+refuses without a terminal). Stop the other Mac's board first unless the change
+is additive (see "Store changes" in the repo's CLAUDE.md). The installed copy carries the guard only from
+keel-board 0.20.0 on; with an older one, `on` warns that a new session may
+rebuild over the dev copy (check with `status`).
+
+Releasing a change tested this way: `keel-board-dev off`, commit with a raised
+version (plugin.json and marketplace.json), push, then `keel-board update` (or
+let the daemon update itself).
+
+**Try mode is deprecated** and stashed (`stash/bin/keel-board-try`, off PATH; `KEEL_TRY=1`): it still works,
+on a fresh PocketBase and only in a folder with no Keel install, but dev mode is
+the way to test. It prints a deprecation line on every run.
 
 See `docs/IMPLEMENTATION_PLAN.md` for the full design.

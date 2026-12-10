@@ -21,7 +21,7 @@
 #      profile names Linear as a source
 # In a folder that is not a project on the list, steps 4 and 5 add nothing
 # (except the "no project yet" line).
-# TRY MODE (KEEL_TRY=1, set only by plugins/keel-board/bin/keel-board-try): a test run of
+# TRY MODE (KEEL_TRY=1, set only by plugins/keel-board/stash/bin/keel-board-try): a test run of
 # a clone with its own config folder (KEEL_CONFIG_DIR, ~/.config/keel-try). Nothing
 # is written outside the try folders: step 1 records the clone only in that
 # folder's plugins.json (and not at all without KEEL_CONFIG_DIR) and never

@@ -1,4 +1,4 @@
-// lib/trymode.ts — "try mode": KEEL_TRY=1, set only by bin/keel-board-try. A second,
+// lib/trymode.ts — "try mode": KEEL_TRY=1, set only by stash/bin/keel-board-try. A second,
 // separate keel-board for trying a branch on one project without touching the live
 // one: its own data folder (datadir.mjs), launchd label, board and PocketBase
 // ports, and a PocketBase store only. Everything that reaches outside those

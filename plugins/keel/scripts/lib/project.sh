@@ -99,7 +99,7 @@ _ksp_listed() { _ksp_entry "$1" "$2" >/dev/null; }
 # (session start and keel-setup).
 ksp_import_legacy() {
   local file legacy dir stamp err
-  # Try mode (KEEL_TRY=1, plugins/keel-board/bin/keel-board-try): a project comes onto the
+  # Try mode (KEEL_TRY=1, plugins/keel-board/stash/bin/keel-board-try): a project comes onto the
   # list only by `keel-project add`; the legacy checkout is never imported.
   [ "${KEEL_TRY:-}" = 1 ] && return 0
   file="$(ksp_registry)"

@@ -11,7 +11,7 @@ import { MemoryDocDb } from './db/docdb.js';
 import { docDeviceStore } from './db/devicestore.js';
 import { Outbox, type DocStore, type StoreOp } from './db/outbox.js';
 import type { SettingsDoc } from './db/types.js';
-import { cloneState, detectBuild, devReason, installMode, type Git } from './build-info.js';
+import { cloneState, DEV_MODE_FILE, DEV_MODE_REASON, detectBuild, devReason, installMode, readDevMode, type Git } from './build-info.js';
 import { marketplaceOf, newestCachedRoot, planUpdate, runUpdate, type Step } from './update.js';
 import {
   initialSchemaVersion,
@@ -575,6 +575,29 @@ test('detectBuild: plugin.json version from build.json; a dirty clone is a dev b
   writeFileSync(join(root, '.claude-plugin', 'plugin.json'), JSON.stringify({ version: '1.6.0' }));
   const found = detectBuild({ daemonDir: noFile, findRoot: () => root, fallbackVersion: '0.1.0', git: fakeGit({ top: null }), home: '/nohome' });
   assert.deepEqual(found, { version: '1.6.0', pluginRoot: root, mode: 'unknown', dev: false, devReason: null });
+});
+
+test('detectBuild: dev mode (keel-board-dev) makes even a clean main clone a dev build', () => {
+  const dataDir = tmp();
+  const daemonDir = join(dataDir, 'daemon');
+  mkdirSync(daemonDir);
+  const root = tmp();
+  writeFileSync(join(daemonDir, 'build.json'), JSON.stringify({ version: '1.5.0', pluginRoot: root }));
+  const git = fakeGit({ top: '/repo', branch: 'main' });
+  assert.equal(detectBuild({ daemonDir, findRoot: () => null, fallbackVersion: '0.1.0', git, home: '/nohome' }).dev, false);
+  writeFileSync(join(dataDir, DEV_MODE_FILE), JSON.stringify({ root, since: '2026-12-10T00:00:00Z' }));
+  // A marker whose clone has no bin/keel-board (moved, deleted) is no dev mode.
+  assert.equal(readDevMode(dataDir), null);
+  mkdirSync(join(root, 'bin'));
+  writeFileSync(join(root, 'bin', 'keel-board'), '#!/bin/bash\n');
+  assert.deepEqual(readDevMode(dataDir), { root, since: '2026-12-10T00:00:00Z' });
+  const b = detectBuild({ daemonDir, findRoot: () => null, fallbackVersion: '0.1.0', git, home: '/nohome' });
+  assert.deepEqual(b, { version: '1.5.0', pluginRoot: root, mode: 'clone', dev: true, devReason: DEV_MODE_REASON });
+  // An explicit data folder wins over the folder above daemonDir; a marker without a root is no dev mode.
+  const other = tmp();
+  writeFileSync(join(other, DEV_MODE_FILE), JSON.stringify({ since: 'x' }));
+  assert.equal(readDevMode(other), null);
+  assert.equal(detectBuild({ daemonDir, dataDir: other, findRoot: () => null, fallbackVersion: '0.1.0', git, home: '/nohome' }).dev, false);
 });
 
 test('cloneState / devReason / installMode', () => {

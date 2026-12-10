@@ -1,5 +1,5 @@
 // Try mode through the real shell scripts: scripts/bootstrap.sh, bin/keel-board and
-// bin/keel-board-try, each run in a throwaway HOME with stand-ins for launchctl,
+// stash/bin/keel-board-try, each run in a throwaway HOME with stand-ins for launchctl,
 // lsof, pkill, pgrep, npm, curl, open and claude on PATH. Nothing here touches
 // the real home, launchd, a port, or a daemon: the stand-ins only log their
 // arguments. The normal setup is faked (a plist, a per-repo data folder, a
@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 const FLOW = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const BOOTSTRAP = join(FLOW, 'scripts', 'bootstrap.sh');
 const KEEL_BOARD = join(FLOW, 'bin', 'keel-board');
-const TRY_BIN = join(FLOW, 'bin', 'keel-board-try');
+const TRY_BIN = join(FLOW, 'stash', 'bin', 'keel-board-try');
 
 const exe = (file: string, body: string): void => {
   mkdirSync(dirname(file), { recursive: true });

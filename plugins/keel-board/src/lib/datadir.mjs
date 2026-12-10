@@ -13,7 +13,7 @@
 // Resolution precedence:
 //   1. $KEEL_BOARD_DATA           — explicit override (tests, the CLIs' children)
 //   2. KEEL_TRY=1: ~/.claude/plugins/data/keel-board/try (try mode, set only by
-//      bin/keel-board-try: a separate test setup that never touches the live one)
+//      stash/bin/keel-board-try: a separate test setup that never touches the live one)
 //   3. ~/.claude/plugins/data/keel-board/mac
 // $CLAUDE_PLUGIN_DATA is not read: in a Claude session it is Claude's own data
 // folder for the installed plugin, and the launchd plist sets KEEL_BOARD's folder
@@ -77,7 +77,7 @@ export function macDataDir(home = homedir()) {
 }
 
 /**
- * Try mode: KEEL_TRY=1, set only by bin/keel-board-try. A separate data folder,
+ * Try mode: KEEL_TRY=1, set only by stash/bin/keel-board-try. A separate data folder,
  * launchd label, ports and PocketBase store; the live keel-board is never touched.
  * @param {NodeJS.ProcessEnv} [env]
  * @returns {boolean}

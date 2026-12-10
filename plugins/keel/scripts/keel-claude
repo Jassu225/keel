@@ -24,7 +24,7 @@
 # keel, KEEL_EXTRA_PLUGINS and each --local-plugin, the rules as
 # --append-system-prompt-file, and the legacy scripts/.env exported.
 #
-# Try mode (KEEL_TRY=1, set by bin/keel-board-try and inherited by every session started
+# Try mode (KEEL_TRY=1, set by stash/bin/keel-board-try and inherited by every session started
 # from one): this clone's keel and keel-board always load, both with --plugin-dir from
 # KEEL_ROOT_KEEL / KEEL_ROOT_KEEL_BOARD (never an installed copy: a missing or cached path
 # refuses), and the launch is refused in a folder where an installed keel / keel-board /
@@ -105,7 +105,7 @@ if [ "${KEEL_TRY:-}" = 1 ]; then
     _name="${_pair#*:}"
     _dir="${!_v:-}"
     if [ -z "$_dir" ] || [ ! -d "$_dir" ] || [ "$(ksr_declared_name "$_dir")" != "$_name" ]; then
-      echo "keel-claude: try mode (KEEL_TRY=1) needs $_v to be this clone's $_name plugin folder (got '${_dir}'): refusing to start a session without it. Start it with bin/keel-board-try." >&2
+      echo "keel-claude: try mode (KEEL_TRY=1) needs $_v to be this clone's $_name plugin folder (got '${_dir}'): refusing to start a session without it. Start it with stash/bin/keel-board-try." >&2
       exit 1
     fi
     case "$_dir" in */plugins/cache/*)

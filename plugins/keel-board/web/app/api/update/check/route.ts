@@ -9,6 +9,8 @@
 // lib/localguard.ts). A press within 20 s of the last
 // answer gets that answer, so two tabs don't refresh the marketplaces twice.
 import { NextResponse } from 'next/server';
+import { boardDataDir } from '@/lib/boardConfig';
+import { DEV_MODE_UPDATE_REFUSED, readDevMode } from '@/lib/devMode';
 import { runShell } from '@/lib/shellrun';
 import { parseUpdateCheck, type UpdateCheckResult } from '@/lib/updateCheck';
 
@@ -25,6 +27,8 @@ async function check(): Promise<UpdateCheckResult> {
 }
 
 export async function POST(): Promise<NextResponse> {
+  // Dev mode (bin/keel-board-dev): the button is hidden; refuse a call that comes anyway.
+  if (readDevMode(boardDataDir())) return NextResponse.json({ error: DEV_MODE_UPDATE_REFUSED }, { status: 409 });
   if (last && Date.now() - last.at < CACHE_MS) return NextResponse.json(last.result);
   inflight ??= check().finally(() => {
     inflight = null;

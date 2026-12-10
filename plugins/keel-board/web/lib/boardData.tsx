@@ -34,6 +34,8 @@ export interface SharedData {
   ksVersion: string | null;
   /** The board runs in try mode (KEEL_TRY=1; GET /api/version `try`): the header shows a TRY chip. */
   tryMode: boolean;
+  /** Dev mode (bin/keel-board-dev; GET /api/version `devMode`): the clone the board runs from, else null. The header shows DEV and hides "Check for updates". */
+  devMode: { root: string; since: string | null } | null;
   /** This device's open keel-board problems (GET /api/errors `open`): the header's ⚠ lights up. */
   errorCount: number;
 }
@@ -72,6 +74,7 @@ export function BoardDataProvider({ config, children }: { config: BoardConfig; c
   const [boardVersion, setBoardVersion] = useState<string | null>(null);
   const [ksVersion, setKsVersion] = useState<string | null>(null);
   const [tryMode, setTryMode] = useState(false);
+  const [devMode, setDevMode] = useState<{ root: string; since: string | null } | null>(null);
   // This device's open problems (the daemon's errors.json: a local file, no store read).
   const [errorCount, setErrorCount] = useState(0);
   // The board's build id when this tab loaded: a new one (an update rebuilt and
@@ -85,7 +88,7 @@ export function BoardDataProvider({ config, children }: { config: BoardConfig; c
         .catch(() => {});
       fetch('/api/version', { cache: 'no-store' })
         .then((r) => (r.ok ? r.json() : null))
-        .then((d: { status?: VersionStatus | null; board?: string | null; keel?: string | null; build?: string | null; try?: boolean } | null) => {
+        .then((d: { status?: VersionStatus | null; board?: string | null; keel?: string | null; build?: string | null; try?: boolean; devMode?: { root: string; since: string | null } | null } | null) => {
           if (d?.build) {
             if (!loadedBuild.current) loadedBuild.current = d.build;
             else if (d.build !== loadedBuild.current && !typing()) {
@@ -98,6 +101,7 @@ export function BoardDataProvider({ config, children }: { config: BoardConfig; c
             setBoardVersion(d.board ?? null);
             setKsVersion(d.keel ?? null);
             setTryMode(d.try === true);
+            setDevMode(d.devMode ?? null);
           }
         })
         .catch(() => {});
@@ -130,8 +134,8 @@ export function BoardDataProvider({ config, children }: { config: BoardConfig; c
   const inboxCount = useMemo(() => inboxWaiting(board.workUnits), [board.workUnits]);
 
   const value = useMemo<SharedData>(
-    () => ({ config, board, briefing, activity, now, bellCount, inboxCount, version, boardVersion, ksVersion, tryMode, errorCount }),
-    [config, board, briefing, activity, now, bellCount, inboxCount, version, boardVersion, ksVersion, tryMode, errorCount],
+    () => ({ config, board, briefing, activity, now, bellCount, inboxCount, version, boardVersion, ksVersion, tryMode, devMode, errorCount }),
+    [config, board, briefing, activity, now, bellCount, inboxCount, version, boardVersion, ksVersion, tryMode, devMode, errorCount],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

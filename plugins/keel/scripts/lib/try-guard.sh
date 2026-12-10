@@ -5,7 +5,7 @@
 #   ktg_check "<project folder>" "<who is asking>" || exit 1
 #   ktg_try_env_args || exit 1; PFX="$(ktg_try_env_quoted)"   # see the end of this file
 #
-# Try mode (KEEL_TRY=1: bin/keel-board-try, and keel-claude under it) loads THIS clone's
+# Try mode (KEEL_TRY=1: stash/bin/keel-board-try, and keel-claude under it) loads THIS clone's
 # keel and keel-board with `--plugin-dir`. An installed `keel`, `keel-board` or `ks-suite`
 # (any marketplace) that would load in the same folder blocks that (the installed
 # copy wins), and its bootstrap then works on the LIVE keel-board job and data
@@ -141,7 +141,7 @@ ktg_check() {
 # (Two steps because `set -e` does not see a failure inside $( ).)
 # The list is also in keel-board's src/lib/device-commands.ts (TRY_ENV).
 #
-# A window also drops what bin/keel-board-try's try_env unsets (the normal setup's
+# A window also drops what stash/bin/keel-board-try's try_env unsets (the normal setup's
 # store and cloud, which the tmux server or Launch Services may carry): the
 # `env -u NAME` words come first, so a new window's environment matches
 # keel-board-try's exactly. Keep KTG_TRY_UNSET the same list as try_env's `unset`.
@@ -161,7 +161,7 @@ ktg_try_env_args() {
     [ -n "${!v:-}" ] || missing="$missing $v"
   done
   if [ -n "$missing" ]; then
-    printf 'try mode (KEEL_TRY=1) lacks%s: refusing to open a session that could not stay in try mode. Start it with bin/keel-board-try.\n' "$missing" >&2
+    printf 'try mode (KEEL_TRY=1) lacks%s: refusing to open a session that could not stay in try mode. Start it with stash/bin/keel-board-try.\n' "$missing" >&2
     return 1
   fi
   local board="${KEEL_TRY_BOARD_PORT:-4318}" pb="${KEEL_TRY_PB_PORT:-8091}"

@@ -27,7 +27,10 @@
 # Time logs still go to the real ~/.claude/keel-time, on purpose.
 #
 # bash 3.2 (macOS). Meant to be typed by a person: `start` asks before adding a project.
+# DEPRECATED: test on the real board with bin/keel-board-dev instead (README,
+# "Dev mode"). Try mode still works; every run prints one line saying so.
 set -euo pipefail
+echo "keel-board-try is deprecated: test with keel-board-dev on/off instead (keel-board README, \"Dev mode\")" >&2
 
 # --- where this clone is (follow a symlink to the real file) -----------------
 SRC="${BASH_SOURCE[0]}"
@@ -36,7 +39,7 @@ while [ -L "$SRC" ]; do
   SRC="$(readlink "$SRC")"
   case "$SRC" in /*) ;; *) SRC="$DIR/$SRC" ;; esac
 done
-FLOW_ROOT="$(cd "$(dirname "$SRC")/.." && pwd)"
+FLOW_ROOT="$(cd "$(dirname "$SRC")/../.." && pwd)" # stash/bin/ → the plugin folder
 KEEL_DIR="$(cd "$FLOW_ROOT/../keel" 2>/dev/null && pwd)" || {
   echo "keel-board-try: the keel plugin was not found next to $FLOW_ROOT (expected plugins/keel): run this from a clone of the repository" >&2
   exit 1

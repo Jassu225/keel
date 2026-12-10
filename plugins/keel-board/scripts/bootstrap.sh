@@ -7,7 +7,7 @@
 #      follows every project added with `keel-project add` (no project.conf).
 #   2. node_modules diff-install + build into <data folder>/daemon
 #   3. render + (re)load the launchd agent so the daemon runs 24/7
-# TRY MODE (KEEL_TRY=1, set only by bin/keel-board-try): a second, separate keel-board
+# TRY MODE (KEEL_TRY=1, set only by stash/bin/keel-board-try): a second, separate keel-board
 # for trying this clone on one project. Own data folder (~/.claude/plugins/data/
 # keel-board/try, KEEL_BOARD_DATA overrides), own launchd job (com.keel.board.try),
 # own ports (board 4318, PocketBase 8091), PocketBase only (a Firestore store is
@@ -37,7 +37,7 @@ if [ "$TRY" = 1 ]; then
     echo "[keel-board] try mode: ports $TRY_BOARD_PORT / $TRY_PB_PORT refused (not 4317 or 8090, not equal, numbers only): nothing started" >&2
     exit 0
   fi
-  # Its own Keel config folder (bin/keel-board-try makes it): never ~/.config/keel.
+  # Its own Keel config folder (stash/bin/keel-board-try makes it): never ~/.config/keel.
   export KEEL_CONFIG_DIR="${KEEL_CONFIG_DIR:-$HOME/.config/keel-try}"
 else
   LABEL="com.keel.board"
@@ -93,8 +93,21 @@ else
 fi
 # Try mode must never run in the normal setup's folder (a stray KEEL_BOARD_DATA).
 if [ "$TRY" = 1 ] && [ "${DATA_DIR%/}" = "$DATA_ROOT/mac" ]; then
-  echo "[keel-board] try mode (KEEL_TRY=1) is pointed at the normal data folder ($DATA_DIR): not started. Unset KEEL_BOARD_DATA, or use bin/keel-board-try." >&2
+  echo "[keel-board] try mode (KEEL_TRY=1) is pointed at the normal data folder ($DATA_DIR): not started. Unset KEEL_BOARD_DATA, or use stash/bin/keel-board-try." >&2
   exit 0
+fi
+
+# Dev mode (bin/keel-board-dev on): the daemon and board run from the clone named in
+# <data>/dev-mode.json. Any other copy (the installed one, run by every session's
+# SessionStart) builds, renders and reloads nothing: its build would replace the
+# dev one in <data>/daemon. A marker whose folder is gone is ignored.
+if [ "$TRY" = 0 ] && [ -f "$DATA_DIR/dev-mode.json" ]; then
+  DEV_ROOT="$(jq -r '.root // empty' "$DATA_DIR/dev-mode.json" 2>/dev/null || true)"
+  if [ -n "$DEV_ROOT" ] && [ -x "$DEV_ROOT/bin/keel-board" ] \
+     && [ "$(cd "$DEV_ROOT" && pwd -P)" != "$(cd "$PLUGIN_ROOT" && pwd -P)" ]; then
+    echo "[keel-board] dev mode: the board runs from $DEV_ROOT — this copy leaves it alone (keel-board-dev off goes back)" >&2
+    exit 0
+  fi
 fi
 
 # One-time move into the per-Mac folder, when it does not exist yet: the folder

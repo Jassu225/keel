@@ -1,5 +1,5 @@
 // lib/tryMode.ts — "try mode" as the board server sees it: KEEL_TRY=1, set only by
-// bin/keel-board-try (src/lib/trymode.ts is the daemon's copy; web can't import
+// stash/bin/keel-board-try (src/lib/trymode.ts is the daemon's copy; web can't import
 // src/). A separate test setup: its own data folder, launchd label, board port
 // (4318) and PocketBase (8091, store PocketBase only). Nothing here may fall
 // back to the live ones.

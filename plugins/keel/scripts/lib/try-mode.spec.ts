@@ -1,5 +1,5 @@
 // Run: node --import tsx --test lib/try-mode.spec.ts
-// Try mode (KEEL_TRY=1, set only by plugins/keel-board/bin/keel-board-try): the keel
+// Try mode (KEEL_TRY=1, set only by plugins/keel-board/stash/bin/keel-board-try): the keel
 // plugin's SessionStart hook writes nothing outside the try folders. Every case
 // runs the real scripts in a throwaway HOME and config folder.
 import assert from 'node:assert/strict'

@@ -19,7 +19,7 @@ THROTTLE_SEC="${CLAUDE_PLUGIN_OPTION_notify_throttle_sec:-20}"
 # after read_payload, before any function that touches DATA_DIR. (The cwd
 # argument is kept for the callers; it no longer picks the folder.)
 init_data_dir() {
-  # KEEL_TRY=1 (try mode, bin/keel-board-try): its own folder, never the normal one.
+  # KEEL_TRY=1 (try mode, stash/bin/keel-board-try): its own folder, never the normal one.
   if [ "${KEEL_TRY:-}" = 1 ]; then
     DATA_DIR="${KEEL_BOARD_DATA:-$HOME/.claude/plugins/data/keel-board/try}"
   else

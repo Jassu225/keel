@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import { NextResponse } from 'next/server';
 import { boardDataDir } from '@/lib/boardConfig';
 import { pidAlive, streamDetached } from '@/lib/detachedStream';
+import { DEV_MODE_UPDATE_REFUSED, readDevMode } from '@/lib/devMode';
 import { SHELL, shellArgs, updateEnv } from '@/lib/shellrun';
 
 export const dynamic = 'force-dynamic';
@@ -22,6 +23,8 @@ const TIMEOUT_MS = 30 * 60_000;
 let running: number | undefined;
 
 export async function POST(): Promise<Response> {
+  // Dev mode (bin/keel-board-dev): an update would put the installed copy back.
+  if (readDevMode(boardDataDir())) return NextResponse.json({ error: DEV_MODE_UPDATE_REFUSED }, { status: 409 });
   if (pidAlive(running)) {
     return NextResponse.json({ error: 'An update is already running: wait for it to finish.' }, { status: 409 });
   }

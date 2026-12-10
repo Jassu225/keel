@@ -13,12 +13,37 @@
 //   unknown      neither: it can't be updated by `keel-board update`
 // A clone not on `main`, or with uncommitted changes to tracked files, is a dev
 // build: it never raises meta/settings' version and never auto-updates.
+// So is any build while dev mode is on (bin/keel-board-dev on: <dataDir>/dev-mode.json,
+// beside <dataDir>/daemon): there the clone is often on a clean `main` (just
+// committed, or just pulled), and the daemon must still never update itself,
+// check for or announce a release, or raise the store's version.
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, sep } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 
 export const BUILD_FILE = 'build.json';
+/** bin/keel-board-dev's marker, in the data folder: { root, since }. */
+export const DEV_MODE_FILE = 'dev-mode.json';
+export const DEV_MODE_REASON = 'dev mode (keel-board-dev)';
+
+export interface DevMode {
+  /** The clone the daemon and board run from. */
+  root: string;
+  since?: string;
+}
+
+/** Dev mode's marker in `dataDir`, or null when dev mode is off, the file is unreadable, or its clone has no
+ * bin/keel-board (moved or deleted: bin/keel-board and bootstrap.sh ignore such a marker too). */
+export function readDevMode(dataDir: string): DevMode | null {
+  try {
+    const j = JSON.parse(readFileSync(join(dataDir, DEV_MODE_FILE), 'utf8')) as { root?: unknown; since?: unknown };
+    if (typeof j.root !== 'string' || !j.root || !existsSync(join(j.root, 'bin', 'keel-board'))) return null;
+    return { root: j.root, ...(typeof j.since === 'string' ? { since: j.since } : {}) };
+  } catch {
+    return null;
+  }
+}
 
 /** Runs git in a folder and returns its stdout (trimmed); throws when git fails. */
 export type Git = (args: string[], cwd: string) => string;
@@ -121,6 +146,8 @@ export function detectBuild(opts: {
   fallbackVersion: string;
   git?: Git;
   home?: string;
+  /** The data folder holding dev mode's marker; default: the folder above `daemonDir`. */
+  dataDir?: string;
 }): BuildInfo {
   const file = readBuildFile(opts.daemonDir);
   let root = file?.pluginRoot && existsSync(file.pluginRoot) ? file.pluginRoot : null;
@@ -128,6 +155,7 @@ export function detectBuild(opts: {
   const version = file?.version || (root ? pluginVersion(root) : null) || opts.fallbackVersion;
   const clone = root && !isMarketplaceCopy(root, opts.home) ? cloneState(root, opts.git ?? realGit) : null;
   const mode = installMode(root, clone, opts.home);
-  const why = clone ? devReason(clone) : null;
+  const devMode = readDevMode(opts.dataDir ?? dirname(opts.daemonDir));
+  const why = devMode ? DEV_MODE_REASON : clone ? devReason(clone) : null;
   return { version, pluginRoot: root, mode, dev: !!why, devReason: why };
 }

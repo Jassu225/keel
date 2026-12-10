@@ -323,7 +323,8 @@ const DEVICE_HEARTBEAT_MS = 60_000;
 // ── versioning (lib/versioning.ts, README "Versioning") ──────────────────────
 // This build: keel-board's plugin.json version (bootstrap leaves it in
 // <dataDir>/daemon/build.json), how it was installed, and whether it is a dev
-// build (a clone not on main, or with uncommitted changes).
+// build (a clone not on main, or with uncommitted changes, or any build while
+// dev mode is on: <dataDir>/dev-mode.json, bin/keel-board-dev).
 const DAEMON_DIR = join(dirname(fileURLToPath(import.meta.url)), '..');
 function packageVersion(): string {
   try {
@@ -498,6 +499,8 @@ let announcedHead: string | null = null;
  */
 async function maybeAnnounceRelease(): Promise<void> {
   if (!GATES.update) return;
+  // A dev build announces nothing: in dev mode (keel-board-dev) the clone may be clean and pushed.
+  if (CODE.dev) return;
   if (BUILD.mode !== 'clone' || !BUILD.pluginRoot || !devicesStore.raiseVersion) return;
   const st = cloneState(BUILD.pluginRoot, realGit);
   if (!st || st.branch !== 'main' || st.dirty) return;
