@@ -100,7 +100,7 @@ For a new person on a new Mac, from nothing. Each step is safe to re-run.
    ```bash
    cd <your KarmaSuite checkout>
    claude plugin marketplace add <path or URL of the keel repo>
-   claude plugin install --scope local ks-suite@karmasuite     # keel + keel-board
+   claude plugin install --scope local ks-suite@karmasuite     # keel, keel-linear/-slack/-grain, keel-board
    ```
 
    `keel-master` is not installed, on the master device either: its launcher loads it

@@ -43,9 +43,16 @@ claude plugin marketplace add https://github.com/Jassu225/keel
 claude plugin install --scope local keel@keel
 claude plugin install --scope local keel-board@keel      # the board (optional)
 claude plugin install --scope local keel-browser@keel    # browser testing (optional)
+claude plugin install --scope local keel-linear@keel     # Linear: the linear CLI, Linear tickets (optional)
+claude plugin install --scope local keel-slack@keel      # Slack: the slack CLI, the master's Briefing (optional)
+claude plugin install --scope local keel-grain@keel      # Grain: the grain CLI, recording watcher (optional)
 ```
 
-In KarmaSuite, install its bundle instead, which brings both: add this
+Install `keel-linear`, `keel-slack` or `keel-grain` where the project's profile
+names that source; `keel-setup doctor` says when one is missing. Without them,
+keel works on units of work (`keel-start`) with no tracker or chat.
+
+In KarmaSuite, install its bundle instead, which brings all of them: add this
 marketplace, then `https://github.com/karmasuite/ks`, then
 `claude plugin install --scope local ks-suite@karmasuite`.
 

@@ -27,7 +27,8 @@ mod sees no difference (keel-board README, "Several devices").
   lists it under that name, without a device prefix.
 - **Briefing applies** to a project when it is on in the board's settings and the
   project's profile names at least one source. A pass reads only the sources the
-  `briefing` skill has a step for, which today is Slack. A master of a project
+  `briefing` skill has a step for, which today is Slack (the `slack` command of
+  the keel-slack plugin, installed in the project). A master of a project
   without sources still exists, for `delegate`.
 - **Work only on request.** A master starts sessions only when the user asks it
   for work (`delegate`), and never restarts or replaces a session the user did not
@@ -168,7 +169,7 @@ still waits for idle before taking a request, so a request stays in
 
 ## Sandbox
 
-In the project's sandbox, `keel-board`, `slack`, `keel-time`, `keel-start`,
+In the project's sandbox, `keel-board`, `slack` (keel-slack), `keel-time`, `keel-start`,
 `keel-start-ticket` and `claude-keel-restart` must be excluded first-word commands
 (`"keel-board *"`, `"claude-keel-restart *"`, …), and PocketBase on 127.0.0.1
 reachable.
