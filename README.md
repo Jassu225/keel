@@ -76,8 +76,6 @@ plugins. A plain `claude` — and the desktop app and IDEs — still gets the
 plugins, the Keel rules (SessionStart context), a task list per worktree
 (`.claude/settings.local.json`) and the tokens.
 
-**Coming from the old KS names?** With the old board stopped (`ks-flow stop`), run once per Mac, by full path (the `keel-*` shims don't exist yet): `~/git/keel/plugins/keel/scripts/keel-setup migrate-from-ks` (`--dry-run` shows the plan). It moves the config, Keychain items, board data, time logs and project settings to the Keel names; see `plugins/keel/scripts/README.md`.
-
 **Updating.** `keel-setup update` brings every Keel plugin on the machine to the
 newest release: installed, each out-of-date install (the checkout and every
 worktree) through `claude plugin update`; a clone, `git pull --ff-only` on a

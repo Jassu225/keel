@@ -35,7 +35,7 @@ A monorepo for Claude Code plugins:
 │       ├── hooks/project/             # Project pane logic (/keel-project): ticket, phases, Slack threads, PRs, docs
 │       ├── types/index.d.ts           # The mod's $.state contract (named in plugin.json "types")
 │       ├── skills/                    # Skills (grain-cli, setup, config, start-ticket)
-│       ├── stash/                     # Stashed, not loaded: coding-standards skills, gh-cli command
+│       ├── stash/                     # Stashed, not loaded: coding-standards skills, gh-cli, migrate-from-ks, machine helpers
 │       ├── scripts/                   # CLI tools and scripts
 │       ├── rules/keel-rules.md        # Plugin-level rules
 │       ├── init / init-dev            # Setup scripts
@@ -100,10 +100,6 @@ plugins/keel/scripts/keel-time KAR-123          # or no argument: this checkout'
 # prompt first; --rc: with Remote Control); claude-keel --dir <dir> [--pane <pane>]
 # starts a session in another folder
 plugins/keel/scripts/claude-keel-restart [KAR-123] [--rc] [--dry-run]
-
-# Machine helpers (sandbox-excluded; see plugins/keel/scripts/README.md, "Machine helpers")
-plugins/keel/scripts/quit-chrome              # quit Chrome cleanly, verify it exited
-plugins/keel/scripts/mem-info [N]             # memory pressure, usage breakdown, swap, top N processes
 
 # The projects Keel works in on this Mac (docs/multi-project-design.md). The keel
 # plugin's hooks follow this list (lib/project.sh); keel-board, the master launchers

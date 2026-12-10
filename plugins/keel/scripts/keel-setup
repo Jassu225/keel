@@ -61,15 +61,6 @@
 #                                  uses that name (--as <folder> names another; a folder
 #                                  already in the repo is never renamed)
 #   keel-setup memory status         the clone, linked projects, local memory not linked
-#   keel-setup migrate-from-ks [--dry-run]   ONE TIME, per Mac, with the old KS board stopped
-#                                  (ks-flow stop): moves the old state to the Keel names,
-#                                  asking once (Move? [y/N]): ~/.config/ks and ks-try,
-#                                  KS_ keys, Keychain ks.<ns> items, the board's data
-#                                  folder, ~/.claude/ks-time, the old launchd job, the
-#                                  master's workflow folder, old shims, rc marks, and
-#                                  the old plugin entries in each project's checkout and
-#                                  worktrees; then runs apply. Starts nothing. --dry-run
-#                                  only prints the plan. A second run finds nothing to do.
 #
 # Without a terminal (from Claude's Bash tool) every question becomes a printed
 # `!` command to run instead.
@@ -78,7 +69,6 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/lib/keel-config.sh"
 . "$SCRIPT_DIR/lib/keel-root.sh"
 . "$SCRIPT_DIR/lib/project.sh"
-. "$SCRIPT_DIR/lib/migrate-from-ks.sh"
 KEEL_ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 SETTINGS="$HOME/.claude/settings.json"
 LOCAL_BIN="$HOME/.local/bin"
@@ -89,7 +79,7 @@ MARKETPLACE=keel
 # it is excluded, Claude can run the rest of setup, including the other entries
 # (after you agree). keel-board's entry is added only when keel-board is in use.
 EXCLUDED=(linear slack grain gh keel-config keel-time keel-start-ticket keel-start keel-project create-worktree
-  tmux claude-keel claude-keel-start claude-start claude-keel-master claude-keel-restart quit-chrome mem-info)
+  tmux claude-keel claude-keel-start claude-start claude-keel-master claude-keel-restart)
 SELF_EXCLUDED=keel-setup
 FLOW_EXCLUDED=keel-board
 # Where Claude may turn the sandbox on (managed settings win; any of them on = on).
@@ -104,13 +94,13 @@ DENY=('Bash(security *)' 'Bash(/usr/bin/security *)')
 SHIMS=(keel:linear keel:slack keel:grain keel:keel-time keel:keel-config keel:keel-setup keel:keel-root keel:keel-project keel:keel-start keel:claude-keel
   keel:claude-keel-start keel:claude-start keel:claude-keel-master keel:claude-keel-restart keel:keel-master-view
   keel:remove_worktree keel:create-worktree keel:keel-start-ticket keel:keel-start-project
-  keel:spec_metadata.sh keel:quit-chrome keel:mem-info keel:resolve-plugin-dir keel:statusline
+  keel:spec_metadata.sh keel:resolve-plugin-dir keel:statusline
   keel-board:keel-board)
 # Shims earlier versions wrote for commands that are gone (claude-keel-rc is now
 # `claude-keel --dir`, claude-keel-rc-restart is claude-keel-restart, keel-claude runs
 # only by path, claude-keel-test is gone: keel-browser is installed like keel-board):
 # removed when the shims are written, if they are Keel shims.
-RETIRED_SHIMS=(keel-claude claude-keel-test claude-keel-rc claude-keel-rc-restart claude-ks-serena deploy.sh pre-deploy.sh quality-typecheck.sh)
+RETIRED_SHIMS=(keel-claude claude-keel-test claude-keel-rc claude-keel-rc-restart claude-ks-serena deploy.sh pre-deploy.sh quality-typecheck.sh quit-chrome mem-info)
 # The status line command written by `keel-setup statusline`: the shim, so it
 # follows plugin updates and needs no PATH.
 STATUSLINE_CMD='~/.local/bin/statusline'
@@ -1982,7 +1972,6 @@ case "$sub" in
   shims) shims_refresh ;;
   deps) deps_cmd "$@" ;;
   memory) memory_cmd "$@" ;;
-  migrate-from-ks) migrate_from_ks "$@" ;;
   -h|--help|help) awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0" ;;
   *) echo "keel-setup: unknown command $sub (try: keel-setup help)" >&2; exit 2 ;;
 # `exit` on the same line as `esac`: `keel-setup update` may rewrite this file

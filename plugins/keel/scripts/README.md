@@ -124,43 +124,11 @@ keel-config list
   KarmaSuite checkout go through `create-worktree`, others get Claude's default
   `.claude/worktrees/<name>`).
 
-### Moving a Mac from the old KS names (`keel-setup migrate-from-ks`)
+### Moving a Mac from the old KS names (stashed)
 
-One time, per Mac, after the plugins were renamed from KS to Keel and with the old
-board stopped (`ks-flow stop`; close the Claude sessions there). It is the only
-code that knows the old names. Run it by its full path, since the `keel-*` shims
-do not exist yet: `~/git/keel/plugins/keel/scripts/keel-setup migrate-from-ks`.
-It refuses while the old board runs (the launchd job `com.ksflow.ingester[.try]`
-loaded with a pid, a process in the old data folder listening on a board port, or
-PocketBase serving from it), prints what it will move, asks once (`Move? [y/N]`,
-read from the terminal; no `--yes`), then:
-
-- `~/.config/ks` and `ks-try` become `keel` and `keel-try` (`ks.env` → `keel.env`,
-  keys `KS_FLOW_X` → `KEEL_BOARD_X`, `KS_X` → `KEEL_X`);
-- each Keychain item `ks.<ns>` is copied to `keel.<ns>` (account renamed the same
-  way), read back, compared, and only then deleted; a secret is never printed;
-- `~/.claude/plugins/data/ks-flow` → `keel-board` (its `.env` keys renamed; links
-  into the old folder removed), `~/.claude/ks-time` → `keel-time`;
-- the launchd job and its plist are removed (the new board writes its own);
-- `workflow/<user>/ks-master` → `keel-master` in each listed project;
-- in each listed project's checkout and worktrees, `.claude/settings.local.json`
-  loses the `ks@`, `ks-flow@`, `ks-master@`, `ks-browser@`, `ks-agent-limit@karmasuite`
-  entries (the rest stays); old command names in `~/.claude/settings.json`'s sandbox
-  `excludedCommands` and permission rules become the new ones (backup
-  `settings.json.bak-ks`);
-- old `~/.local/bin` shims and the rc file's KS marks go (the PATH line stays, under
-  the Keel comment), the old names leave `plugins.json`, then `keel-setup apply` runs;
-- paths to the old folders inside the values of `*.env` files in `~/.config/keel[-try]` and
-  the board's data folder (`FIRESTORE_CREDENTIALS=~/.config/ks/key.json`) follow the move,
-  also on a Mac that already ran it; comments and keys stay.
-
-Nothing is overwritten: where the Keel name already exists, only what is missing is
-moved (`keel.env` gets the keys it lacks) and the rest is listed as kept. It does not
-start the board. It lists the old `claude plugin install` entries still in Claude's
-registry for you to uninstall. A second run finds nothing to do. `--dry-run` prints
-the plan only. Tests: `lib/migrate-from-ks.spec.ts` (a throwaway HOME, a fake
-`security` and `launchctl`; `KEEL_SECURITY_BIN`, `KEEL_LAUNCHCTL_BIN`, `KEEL_LSOF_BIN`,
-`KEEL_PGREP_BIN` and `KEEL_MIGRATE_TTY` point them elsewhere).
+`keel-setup migrate-from-ks`, the one-time move from the KS names to Keel, is in
+`plugins/keel/stash/scripts/lib/` (not loaded, not on PATH): every Mac has made
+that move.
 
 ## Scripts
 
@@ -383,12 +351,10 @@ With several keel-board devices, a project's master runs on the device chosen fo
 
 The ticket form (`claude-keel-restart [<ticket>] [--dry-run]`) is unchanged. `claude-keel-master` needs the same sandbox exclusion as the others (`"claude-keel-master *"`); the keel-board daemon runs it unsandboxed. A master session left over from before this change (tmux session `keel-master`, one master for the whole board) is not touched by these commands: its daemon no longer watches it, and you close it yourself.
 
-### Machine helpers (`quit-chrome`, `mem-info`)
+### Machine helpers (stashed)
 
-Small macOS scripts for things the Bash sandbox blocks (`osascript`, the process list, `sysctl`). An agent can run them only when they're in the sandbox's `excludedCommands` (`"quit-chrome"`, `"quit-chrome *"`, `"mem-info"`, `"mem-info *"`) and called as the first word of the command.
-
-- **`quit-chrome`** quits Google Chrome cleanly (the same as Cmd+Q) and waits up to 10 s for it to exit. It prints `Chrome not running`, `Chrome quit`, or exits 1 when Chrome is still running (a dialog may be holding it open). Add it to `permissions.ask` as well, so every quit asks you first. `pgrep -x "Google Chrome"` (also excluded) confirms it on its own.
-- **`mem-info [N]`** shows memory pressure (`Normal`/`Warning`/`Critical`, from `kern.memorystatus_vm_pressure_level`) and the free percentage. It breaks usage down the way Activity Monitor counts it: app, wired, compressed (with the compression ratio), cached and free. It also shows swap, and the top `N` processes by memory (default 10). Read-only.
+`quit-chrome` and `mem-info` are in `plugins/keel/stash/scripts/` (not on PATH;
+`keel-setup` removes their old `~/.local/bin` shims).
 
 ### Time tracking (`time-log.sh`, `keel-time`)
 
