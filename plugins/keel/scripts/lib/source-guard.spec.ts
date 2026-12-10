@@ -66,11 +66,13 @@ function fixture() {
     KEEL_SECURITY_BIN: '/usr/bin/false',
   }
   /** Runs a CLI's source as its wrapper does, from `cwd`. */
+  // A script of keel's scripts/, or `guard:<source>`: lib/guard-fixture.ts standing in for that source's CLI.
   const cli = (script: string, cwd: string, args: string[]) => {
+    const guard = script.startsWith('guard:') ? script.slice('guard:'.length) : null
     const r = spawnSync(
       'node',
-      ['--import', join(SCRIPTS_DIR, 'node_modules', 'tsx', 'dist', 'loader.mjs'), join(SCRIPTS_DIR, script), ...args],
-      { cwd: SCRIPTS_DIR, env: { ...env, KEEL_ORIGINAL_DIR: cwd }, encoding: 'utf8', timeout: 60_000 },
+      ['--import', join(SCRIPTS_DIR, 'node_modules', 'tsx', 'dist', 'loader.mjs'), join(SCRIPTS_DIR, guard ? 'lib/guard-fixture.ts' : script), ...args],
+      { cwd: SCRIPTS_DIR, env: { ...env, KEEL_ORIGINAL_DIR: cwd, ...(guard ? { GUARD_SOURCE: guard } : {}) }, encoding: 'utf8', timeout: 60_000 },
     )
     return { status: r.status, out: r.stdout, err: r.stderr }
   }
@@ -112,7 +114,8 @@ test('sourceRefusal: only what the project names; anything outside the list', ()
 test('the CLIs refuse before they do anything, in a project that does not name them', () => {
   const f = fixture()
   for (const [script, source, args] of [
-    ['slack-cli.ts', 'slack', ['message', 'send', 'C0123456789', 'hello']],
+    ['guard:slack', 'slack', ['message', 'send', 'C0123456789', 'hello']],
+    ['guard:linear', 'linear', ['issue', 'get', 'ABC-1']],
     ['grain-cli.ts', 'grain', ['recording', 'list']],
     ['keel-start-ticket.ts', 'linear', ['ABC-1', '--no-launch']],
   ] as const) {
@@ -127,16 +130,17 @@ test('the CLIs refuse before they do anything, in a project that does not name t
 
 test('the CLIs run where the project names them, outside the list, and with the flag', () => {
   const f = fixture()
-  // No token in this throwaway home: getting as far as asking for it means the guard let the command through.
+  // Past the guard the stand-in exits 3: the guard let the command through.
   const passed = (r: { status: number | null; out: string; err: string }) => {
     assert.doesNotMatch(r.err + r.out, /does not use/)
     assert.notEqual(r.status, 2, r.err)
   }
-  passed(f.cli('slack-cli.ts', f.kar, ['channel', 'list']))
-  passed(f.cli('slack-cli.ts', f.loose, ['channel', 'list']))
-  passed(f.cli('slack-cli.ts', f.base, ['channel', 'list']))
+  passed(f.cli('guard:slack', f.kar, ['channel', 'list']))
+  passed(f.cli('guard:linear', f.kar, ['issue', 'get', 'ABC-1']))
+  passed(f.cli('guard:slack', f.loose, ['channel', 'list']))
+  passed(f.cli('guard:slack', f.base, ['channel', 'list']))
   // A deliberate one-off; the flag is taken out before the CLI reads its arguments.
-  const once = f.cli('slack-cli.ts', f.mine, ['channel', 'list', OUTSIDE_PROFILE_FLAG])
+  const once = f.cli('guard:slack', f.mine, ['channel', 'list', OUTSIDE_PROFILE_FLAG])
   passed(once)
   assert.doesNotMatch(once.err, /unknown option/)
 })

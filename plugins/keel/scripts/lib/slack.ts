@@ -1,11 +1,38 @@
-import { WebClient } from '@slack/web-api';
+import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import * as path from 'node:path';
+import { SCRIPTS_DIR } from './env.js';
 import type { SlackThread } from './workflow-types.js';
 
+/** The keel-slack plugin's `slack` wrapper, or null when keel-slack is not installed. */
+export function slackBin(keelRoot: string = path.join(SCRIPTS_DIR, 'keel-root')): string | null {
+  try {
+    const root = execFileSync(keelRoot, ['keel-slack'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    const bin = path.join(root, 'scripts', 'slack');
+    return root && existsSync(bin) ? bin : null;
+  } catch {
+    return null;
+  }
+}
+
+/** `#name` of a Slack channel through keel-slack's `slack channel info`; '' without keel-slack or on any failure. */
+function channelName(channelId: string, bin: string | null): string {
+  if (!bin) return '';
+  try {
+    const out = execFileSync(bin, ['channel', 'info', channelId, '--json'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 30_000 });
+    const name = (JSON.parse(out) as { name?: unknown }).name;
+    return typeof name === 'string' && name ? `#${name}` : '';
+  } catch {
+    return '';
+  }
+}
+
 /**
- * Parse a Slack message URL into channel/timestamp components.
- * Optionally resolves channel name via Slack API if SLACK_TOKEN is set.
+ * Parse a Slack message URL into channel/timestamp components. The channel's
+ * name is best-effort, asked of the keel-slack plugin's `slack` command when
+ * it is installed (keel itself has no Slack code).
  */
-export async function parseSlackMessageUrl(url: string): Promise<SlackThread> {
+export async function parseSlackMessageUrl(url: string, bin: string | null = slackBin()): Promise<SlackThread> {
   const match = url.match(/slack\.com\/archives\/([A-Z0-9]+)\/p(\d+)/i);
   if (!match) {
     throw new Error('Invalid Slack message URL. Expected format: https://{workspace}.slack.com/archives/{channel}/p{timestamp}');
@@ -14,18 +41,5 @@ export async function parseSlackMessageUrl(url: string): Promise<SlackThread> {
   const rawTs = match[2];
   // Insert dot before last 6 digits: 1234567890123456 -> 1234567890.123456
   const ts = rawTs.slice(0, -6) + '.' + rawTs.slice(-6);
-
-  let channel_name = '';
-  const slackToken = process.env.SLACK_TOKEN;
-  if (slackToken) {
-    try {
-      const slack = new WebClient(slackToken);
-      const result = await slack.conversations.info({ channel: channel_id });
-      channel_name = result.channel?.name ? `#${result.channel.name}` : '';
-    } catch {
-      // Non-fatal -- channel name is best-effort
-    }
-  }
-
-  return { channel_id, channel_name, ts, url };
+  return { channel_id, channel_name: channelName(channel_id, bin), ts, url };
 }

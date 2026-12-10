@@ -82,9 +82,9 @@ EXCLUDED=(linear slack grain gh keel-config keel-time keel-start-ticket keel-sta
   tmux claude-keel claude-keel-start claude-start claude-keel-master claude-keel-restart)
 SELF_EXCLUDED=keel-setup
 # The Keel plugins (each found with keel-root; one not installed is skipped).
-KEEL_PLUGINS=(keel keel-board keel-master keel-browser keel-linear)
+KEEL_PLUGINS=(keel keel-board keel-master keel-browser keel-linear keel-slack)
 # The ones with a CLI of their own (scripts/ensure-deps.sh installs its dependencies).
-CLI_PLUGINS=(keel-linear)
+CLI_PLUGINS=(keel-linear keel-slack)
 FLOW_EXCLUDED=keel-board
 # Where Claude may turn the sandbox on (managed settings win; any of them on = on).
 MANAGED_SETTINGS="/Library/Application Support/ClaudeCode/managed-settings.json"
@@ -95,7 +95,7 @@ MANAGED_SETTINGS="/Library/Application Support/ClaudeCode/managed-settings.json"
 # prompt injection, not a wall: a wrapped call (sh -c, a script) gets past it.
 DENY=('Bash(security *)' 'Bash(/usr/bin/security *)')
 # Commands that get a ~/.local/bin shim (plugin:command).
-SHIMS=(keel-linear:linear keel:slack keel:grain keel:keel-time keel:keel-config keel:keel-setup keel:keel-root keel:keel-project keel:keel-start keel:claude-keel
+SHIMS=(keel-linear:linear keel-slack:slack keel:grain keel:keel-time keel:keel-config keel:keel-setup keel:keel-root keel:keel-project keel:keel-start keel:claude-keel
   keel:claude-keel-start keel:claude-start keel:claude-keel-master keel:claude-keel-restart keel:keel-master-view
   keel:remove_worktree keel:create-worktree keel:keel-start-ticket keel:keel-start-project
   keel:spec_metadata.sh keel:resolve-plugin-dir keel:statusline
@@ -426,9 +426,9 @@ profile_check() { # a checkout on the list
     return 0
   fi
   check profile info 1 "profile of $proj: $dir"
-  # A source the profile names that has its own Keel plugin needs that plugin (linear → keel-linear).
+  # A source the profile names that has its own Keel plugin needs that plugin (linear → keel-linear, slack → keel-slack).
   local src root
-  for src in linear; do
+  for src in linear slack; do
     jq -e --arg s "$src" '[.sources[]? | if type == "object" then .name else . end] | index($s) != null' "$dir/profile.json" >/dev/null 2>&1 || continue
     if root="$(ks_root "keel-$src" 2>/dev/null)"; then check "plugin:keel-$src" info 1 "keel-$src at $root (the profile names $src)"
     else check "plugin:keel-$src" error 0 "the profile of $proj names $src, but keel-$src is not installed" "cd $proj && claude plugin install --scope local keel-$src@$MARKETPLACE"; fi
@@ -1081,7 +1081,7 @@ versions() {
 #    reason: string|null, log: <update.log>, by: manual|auto, restarted: bool}
 #   (projects: the installs, marketplace mode only; ok = at the newest now.)
 # Exit: 0 updated / current / available, 1 refused / failed, 2 usage, 3 busy.
-UPD_PLUGINS=(ks-suite keel keel-board keel-master keel-browser keel-linear)
+UPD_PLUGINS=(ks-suite keel keel-board keel-master keel-browser keel-linear keel-slack)
 U_JSON=0 U_LOG="" U_LOCK="" U_STATE="" U_MODE="" U_REASON="" U_PLUG="" U_PROJ="" U_CHANGED=0 U_FLOW_CHANGED=0 U_FAILS=""
 U_CLAUDE="${KEEL_CLAUDE_BIN:-claude}"
 

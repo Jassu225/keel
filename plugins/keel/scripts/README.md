@@ -142,14 +142,15 @@ read Linear through it (`lib/linear.ts`: `keel-root keel-linear`, then
 **Relative paths are the caller's.** The `linear`, `slack` and `grain` wrappers
 `cd` into `scripts/` so `npx tsx` resolves, and export the caller's directory as
 `KEEL_ORIGINAL_DIR`; each CLI changes back to it on startup (`restoreCallerCwd` in
-`lib/env.ts`), so `--content-file doc.md`, `slack … -f shot.png` and
+keel's `lib/env.ts`, which keel-linear and keel-slack load from here), so `--content-file doc.md`, `slack … -f shot.png` and
 `grain … -o out.mp4` resolve where you ran them.
 
-**Slack text with backticks goes in a file.** `slack message send`, `reply` and
-`update` take `--text-file <path>` (`-` for stdin) instead of the inline text. A
-backtick anywhere on the command line, even quoted, stops the sandbox from
-matching `slack` as excluded, and the CLI then dies with `listen EPERM` before
-posting. A trailing newline in the file is dropped.
+### Slack CLI (keel-slack)
+
+The `slack` command and `/keel-slack:slack` are in the keel-slack plugin
+(`plugins/keel-slack/README.md`). `keel-start-ticket` and `keel-start-project`
+ask it for a Slack thread's channel name (`lib/slack.ts`); without it the name
+stays blank.
 
 ### Grain CLI
 

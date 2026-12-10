@@ -1,0 +1,20 @@
+{
+  "name": "keel-slack-scripts",
+  "version": "1.0.0",
+  "description": "The slack CLI of the keel-slack plugin",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "slack": "npx tsx slack-cli.ts"
+  },
+  "dependencies": {
+    "@slack/web-api": "^7.8.0",
+    "chalk": "^5.3.0",
+    "commander": "^12.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "tsx": "^4.7.0",
+    "typescript": "^5.3.3"
+  }
+}

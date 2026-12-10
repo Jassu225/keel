@@ -100,7 +100,7 @@ workflow `state.yaml` or worktree to resume, even when a message says "resume".
 - **One-way hub.** keel-board links out (to Slack, Linear, PRs). Never post a
   keel-board or board link into Slack, Linear or a PR, and never build a link back.
 - **Never send Slack messages, reactions or replies** unless the user asks you
-  to in this session, and then follow `/keel:slack` (show the exact text and the
+  to in this session, and then follow `/keel-slack:slack` (show the exact text and the
   channel, wait for their yes).
 - **Command form.** `slack`, `keel-board`, `keel-start`, `keel-start-ticket`,
   `keel-time`, `git`, `gh`, `linear` and `claude-keel-restart` must be the first

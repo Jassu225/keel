@@ -16,8 +16,8 @@ import { createReadStream, mkdirSync, readFileSync, statSync, writeFileSync } fr
 import { tmpdir } from 'os';
 import { basename, join, dirname, resolve } from 'path';
 
-import { loadEnv, restoreCallerCwd } from './lib/env.js';
-import { guardSource } from './lib/source-guard.js';
+// keel's config loader and source guard, from the keel plugin's folder (lib/keel.ts)
+import { loadEnv, restoreCallerCwd, guardSource } from './lib/keel.js';
 
 loadEnv();
 restoreCallerCwd();

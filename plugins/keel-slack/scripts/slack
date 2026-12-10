@@ -1,0 +1,17 @@
+#!/bin/bash
+# The keel-slack plugin's `slack` command: runs slack-cli.ts.
+# Usage: slack <command> [options]
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Relative paths in arguments are resolved against the caller's directory
+# (restoreCallerCwd in keel's lib/env.ts), not scripts/.
+export KEEL_ORIGINAL_DIR="$PWD"
+# keel's shared helpers (config loader, source guard) come from the keel
+# plugin's own folder (lib/keel.ts); found once here, through keel-root.
+if [ -z "${KEEL_SCRIPTS:-}" ]; then
+  for kr in keel-root "$HOME/.local/bin/keel-root"; do
+    root="$("$kr" keel 2>/dev/null)" && [ -f "$root/scripts/lib/env.ts" ] && { export KEEL_SCRIPTS="$root/scripts"; break; }
+  done
+fi
+cd "$SCRIPT_DIR" || exit 1
+if [ -x node_modules/.bin/tsx ]; then exec node_modules/.bin/tsx slack-cli.ts "$@"; fi
+exec npx tsx slack-cli.ts "$@"

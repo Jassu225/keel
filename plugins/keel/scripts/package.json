@@ -5,18 +5,15 @@
   "type": "module",
   "scripts": {
     "start-project": "npx tsx keel-start-project.ts",
-    "slack": "npx tsx slack-cli.ts",
     "build": "tsc",
     "grain": "npx tsx grain-cli.ts",
     "test": "node --import tsx --test 'lib/**/*.spec.ts'"
   },
   "bin": {
     "keel-start-project": "./dist/keel-start-project.js",
-    "slack-cli": "./dist/slack-cli.js",
     "grain-cli": "./dist/grain-cli.js"
   },
   "dependencies": {
-    "@slack/web-api": "^7.8.0",
     "chalk": "^5.3.0",
     "commander": "^12.1.0",
     "dotenv": "^17.2.3",
