@@ -834,8 +834,26 @@ Each card carries quick links + live state:
   on #6848`, the thread's subject, and `Inbox ↗`. A thread with only new agent
   messages shows a quiet `✉ 1 new message` row, without the sash. See **Plannotator Inbox**.
 - **Glowing animated border** when a session is **active** — a session counts as
-  active if it wrote within the last **5 minutes** (recency, evaluated client-side
-  against a shared ticking clock, so it self-expires — not the daemon's snapshot).
+  active if it, or one of its subagents, wrote within the last **5 minutes**
+  (recency, evaluated client-side against a shared ticking clock, so it
+  self-expires — not the daemon's snapshot). Subagents write their own
+  transcripts (`<session>/subagents/*.jsonl`); the daemon checks them every 15 s
+  for running sessions and publishes the newest write as the session's
+  `subagentActivity` (at most once a minute).
+- **☰ details** — at the right of the status ribbon: opens the card's details in a
+  panel from the right (`web/components/CardDetails.tsx`), over everything, the
+  action panels included. It shows what the keel plugin's `/keel-project` pane
+  shows, read from the card's `state` (`web/lib/cardDetails.ts`): the phases with
+  their time engaged (`phases[].engaged_minutes`, `time_spent`, which the keel
+  time-log hook writes into state.yaml, so another device's card has them too),
+  Slack threads, pull requests with their review threads, the Linear ticket, its
+  project, related tickets, initiatives and labels, the worktree and workflow
+  folder. Then what only the board knows: the session running now (busy or idle,
+  and whether a subagent is the one at work) and the earlier ones, the Inbox
+  threads, reminders, backup and restore, and Remove (same confirm as the card's).
+  Linear and Slack parts follow the project's profile `sources`, as in the pane;
+  no Vercel previews yet. An action started in the panel closes it, so its stream
+  panel shows; Escape and ✕ close it too, and it closes when the card goes.
 - **`⟳ active <when>`** — when the session was last active (`lastActivity`, the
   last timestamped JSONL line); absolute time on hover.
 - **`☁ backup`** — back up this unit now (transcript + workflow). Turns indigo
@@ -844,7 +862,7 @@ Each card carries quick links + live state:
 - **`⤓ restore N`** — appears **automatically** whenever the bucket holds session
   files this machine no longer has, which is the pruned-at-30-days case the
   backup exists for. Restoring only fills in what is missing; a local transcript
-  is never overwritten. Each streams into its own bottom-right log panel.
+  is never overwritten. Each streams into its own log panel along the bottom.
 
 The full parsed `state.yaml` is replicated onto each work-unit (a `state` field),
 so any field can be surfaced on the board without new daemon plumbing.
@@ -1251,7 +1269,7 @@ index), so a badge the board shows is one the restore can act on.
 without waiting for the schedule (useful before shutting down, or before leaving
 a session for a month). Each card's `☁` backs up that one unit.
 
-Both stream their output into a bottom-right log panel, as the worktree Remove
+Both stream their output into a log panel along the bottom, as the worktree Remove
 action does — a backup spends real time in zstd and in the upload, and a button
 with no feedback is indistinguishable from a broken one (a no-op click looked
 exactly like a failure during development).
@@ -1259,7 +1277,9 @@ exactly like a failure during development).
 **Action streams** (`web/components/StreamPanel.tsx`). Every long-running action
 is a *stream* under a key it chooses — `backup:all`, `backup:<id>`,
 `restore:<id>`, `remove:<id>` (`web/lib/backupStreams.ts` holds the backup
-ones) — with its own panel, stacked bottom-right, so two actions at once each
+ones) — with its own panel, side by side along the bottom (the first at the
+right edge, each newer one to its left; when they don't fit, the row scrolls
+sideways and a new panel is scrolled into view), so two actions at once each
 keep their own output and outcome. The provider sits in the root layout
 (`web/app/providers.tsx`), so a stream outlives a page change: start a backup on
 the board, open the Activity Log, and it is still streaming there. A panel's ✕ only
@@ -1387,7 +1407,7 @@ and unpushed commits go with the branch if your command deletes it.
    substituted (also exposed as `$KEEL_WORKTREE` / `$KEEL_IDENTIFIER` / `$KEEL_TITLE`),
    and `{{path}}` is that card's worktree.
 4. **Streams output.** stdout/stderr stream live into that worktree's own
-   bottom-right panel (hide it, and See logs beside Remove brings it back); on
+   log panel along the bottom (hide it, and See logs beside Remove brings it back); on
    success the board refreshes and the card goes (or, with **show removed** on,
    dims), on failure the error stays in the panel.
 

@@ -9,6 +9,7 @@ import { useShared } from '@/lib/boardData';
 import { DeviceChip, agoText, deviceLabel, isDeviceStale, showDeviceChips } from '@/components/DeviceChip';
 import { hasOverdueReminder } from '@/lib/needsYou';
 import { uidOf } from '@/lib/projects';
+import { useCardDetails } from '@/components/CardDetails';
 
 // A session counts as "active" (glowing border) if it wrote within this window.
 // Derived client-side off a ticking clock (passed down from the board) so the
@@ -17,7 +18,7 @@ import { uidOf } from '@/lib/projects';
 const ACTIVE_WINDOW_MS = 5 * 60_000;
 
 /** Copy a worktree path to the clipboard with brief feedback. */
-function CopyPath({ path, on }: { path: string; /** Another device's name: the path is there, not here. */ on?: string }) {
+export function CopyPath({ path, on }: { path: string; /** Another device's name: the path is there, not here. */ on?: string }) {
   const [copied, setCopied] = useState(false);
   const onCopy = async (e: React.MouseEvent): Promise<void> => {
     e.stopPropagation();
@@ -41,7 +42,7 @@ function CopyPath({ path, on }: { path: string; /** Another device's name: the p
   );
 }
 
-function relTime(iso: string | null): string {
+export function relTime(iso: string | null): string {
   if (!iso) return '—';
   const ms = Date.now() - Date.parse(iso);
   const m = Math.floor(ms / 60000);
@@ -52,13 +53,13 @@ function relTime(iso: string | null): string {
   return `${Math.floor(h / 24)}d ago`;
 }
 
-function absTime(iso: string | null): string {
+export function absTime(iso: string | null): string {
   return iso ? new Date(iso).toLocaleString() : 'no activity recorded';
 }
 
 /** ⏰ control: set / list / clear per-card custom reminders. Writes go to the
  * board server (/api/reminders); the live subscription re-renders. */
-function ReminderControls({ unitId, projectId, reminders }: { unitId: string; projectId: string; reminders: ReminderDoc[] }) {
+export function ReminderControls({ unitId, projectId, reminders }: { unitId: string; projectId: string; reminders: ReminderDoc[] }) {
   const [open, setOpen] = useState(false);
   const [val, setVal] = useState('');
   const [note, setNote] = useState('');
@@ -188,7 +189,7 @@ const STATUS_NAME_TYPE: Record<string, string> = {
   cancelled: 'canceled',
   duplicate: 'canceled',
 };
-function statusColor(unit: WorkUnitDoc): string {
+export function statusColor(unit: WorkUnitDoc): string {
   if (unit.linearStatusColor) return unit.linearStatusColor;
   const type = unit.linearStatusType ?? STATUS_NAME_TYPE[(unit.linearStatus ?? '').trim().toLowerCase()];
   return (type && STATUS_TYPE_COLOR[type]) || '#64748b';
@@ -218,6 +219,7 @@ function StatusRibbon({
   elsewhere?: string;
 }) {
   const { refresh: refreshBackups } = useBackupStatus();
+  const details = useCardDetails();
   const [askedAt, setAskedAt] = useState<string | null | undefined>(undefined); // cardRefreshedAt when clicked
   const [timedOut, setTimedOut] = useState(false);
   const refreshing = askedAt !== undefined;
@@ -282,7 +284,7 @@ function StatusRibbon({
       style={{ backgroundColor: `${color}26`, borderColor: `${color}55` }}
     >
       <span
-        className="flex min-w-0 items-center gap-1.5 text-[11px] font-medium"
+        className="mr-auto flex min-w-0 items-center gap-1.5 text-[11px] font-medium"
         style={{ color }}
         title={
           elsewhere
@@ -312,12 +314,31 @@ function StatusRibbon({
           <span className={`inline-block ${refreshing ? 'animate-spin' : ''}`}>{failed ? '!' : '↻'}</span>
         </button>
       )}
+      {details && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            details.open(uidOf(unit));
+          }}
+          title="Details"
+          aria-label={`Details of ${unit.identifier}`}
+          aria-pressed={details.openUid === uidOf(unit)}
+          className={`shrink-0 rounded px-1 leading-4 ${
+            details.openUid === uidOf(unit) ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:bg-black/30 hover:text-slate-200'
+          }`}
+        >
+          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true" className="inline-block">
+            <path d="M3 4.5h10M3 8h10M3 11.5h10" />
+          </svg>
+        </button>
+      )}
     </div>
   );
 }
 
 /** A thread in the Inbox web app: `#thread=<root>&msg=<message>` (the url ends in "/"). */
-function threadLink(inbox: InboxAddress | undefined, t: InboxThreadRef): string | null {
+export function threadLink(inbox: InboxAddress | undefined, t: InboxThreadRef): string | null {
   if (!inbox?.url) return null;
   return `${inbox.url}#thread=${encodeURIComponent(t.threadId)}${
     t.linkMessageId ? `&msg=${encodeURIComponent(t.linkMessageId)}` : ''
@@ -376,7 +397,7 @@ function NeedsYouRibbon({
 }
 
 /** The card's Inbox threads: what waits on you in each, linked to the thread. */
-function InboxThreads({
+export function InboxThreads({
   unit,
   inbox,
   elsewhere,

@@ -1,4 +1,5 @@
 'use client';
+import { CardDetailsProvider } from '@/components/CardDetails';
 import { useMemo, useState } from 'react';
 import { BackupStatusProvider, useBackupStatus } from '@/lib/backupStatus';
 import { SeeLogs, useStreams } from '@/components/StreamPanel';
@@ -179,6 +180,7 @@ export function Board({ config }: { config: BoardConfig }) {
     // restore badge read the same single status poll. (The action streams live
     // above every page, in app/providers.tsx.)
     <BackupStatusProvider>
+    <CardDetailsProvider sessions={latestSessions} reminders={reminders} inbox={inboxAddress} onRemoved={onRefresh}>
     <div className="flex h-screen flex-col bg-slate-950 text-slate-100">
       <AppHeader
         toolbar={
@@ -326,6 +328,7 @@ export function Board({ config }: { config: BoardConfig }) {
         )}
       </main>
     </div>
+    </CardDetailsProvider>
     </BackupStatusProvider>
   );
 }

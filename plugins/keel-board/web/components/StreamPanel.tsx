@@ -3,7 +3,8 @@
 //
 // An action (back up, restore, remove a worktree) is a STREAM, kept under a key
 // the action chooses: `backup:all`, `backup:KAR-123`, `restore:KAR-123`,
-// `remove:KAR-123`. Each stream has its own panel, stacked bottom-right, so two
+// `remove:KAR-123`. Each stream has its own panel, side by side along the bottom
+// (the first at the right edge, newer ones to its left; the row scrolls), so two
 // actions at once each keep their own output and outcome instead of
 // overwriting one shared panel.
 //
@@ -105,7 +106,7 @@ export function StreamPanelProvider({ children }: { children: React.ReactNode })
     setByKey((prev) => {
       const next = fn(prev[key]);
       const copy = { ...prev };
-      delete copy[key]; // re-inserted last: a re-run moves to the bottom of the stack
+      delete copy[key]; // re-inserted last: a re-run moves to the newest place (the left end)
       if (next) copy[key] = next;
       return copy;
     });
@@ -297,13 +298,31 @@ export function SeeLogs({ streamKey, className = '' }: { streamKey: string; clas
   );
 }
 
-/** Every open stream's panel, stacked bottom-right, newest at the bottom. */
+/**
+ * Every open stream's panel, side by side along the bottom: the first opened at
+ * the right edge, each newer one to its left. When they don't fit, the row
+ * scrolls sideways, and a panel that opens is scrolled into view.
+ */
 function StreamPanels() {
   const { streams } = useStreams();
   const open = streams.filter((s) => s.isOpen);
+  const row = useRef<HTMLDivElement>(null);
+  const keys = open.map((s) => s.key).join('\n');
+  const seen = useRef('');
+  useEffect(() => {
+    const was = new Set(seen.current ? seen.current.split('\n') : []);
+    seen.current = keys;
+    const added = keys ? keys.split('\n').filter((k) => !was.has(k)) : [];
+    if (added.length === 0) return;
+    const el = row.current?.querySelector<HTMLElement>(`[data-stream="${CSS.escape(added[added.length - 1])}"]`);
+    el?.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
+  }, [keys]);
   if (open.length === 0) return null;
   return (
-    <div className="fixed bottom-4 right-4 z-50 flex max-h-[calc(100vh-2rem)] w-[28rem] max-w-[calc(100vw-2rem)] flex-col gap-2 overflow-y-auto">
+    <div
+      ref={row}
+      className="fixed bottom-4 right-4 z-50 flex max-w-[calc(100vw-2rem)] flex-row-reverse items-end gap-2 overflow-x-auto pb-1"
+    >
       {open.map((s) => (
         <StreamPanel key={s.key} stream={s} />
       ))}
@@ -314,12 +333,14 @@ function StreamPanels() {
 function StreamPanel({ stream }: { stream: Stream }) {
   const { hide, dismiss } = useStreams();
   const panel = stream.view;
-  const outputEnd = useRef<HTMLDivElement>(null);
+  const outputBox = useRef<HTMLPreElement>(null);
 
-  // keep the streaming output scrolled to the latest line
+  // Keep the streaming output on its latest line. Its own box only: scrollIntoView
+  // would also slide the panel row sideways on every line.
   const output = 'output' in panel ? panel.output : null;
   useEffect(() => {
-    if (output !== null) outputEnd.current?.scrollIntoView({ block: 'end' });
+    const el = outputBox.current;
+    if (output !== null && el) el.scrollTop = el.scrollHeight;
   }, [output]);
 
   const border =
@@ -332,7 +353,7 @@ function StreamPanel({ stream }: { stream: Stream }) {
           : 'border-slate-700';
 
   return (
-    <div className={`flex max-h-[40vh] shrink-0 flex-col rounded-lg border bg-slate-950 shadow-xl ${border}`}>
+    <div data-stream={stream.key} className={`flex max-h-[40vh] w-[28rem] max-w-[calc(100vw-2rem)] shrink-0 flex-col rounded-lg border bg-slate-950 shadow-xl ${border}`}>
       <div className="flex items-center justify-between border-b border-slate-800 px-3 py-2 text-xs">
         <span className="flex items-center gap-2 font-medium text-slate-200">
           {stream.isRunning && <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-indigo-400" />}
@@ -381,9 +402,8 @@ function StreamPanel({ stream }: { stream: Stream }) {
           )}
         </div>
       ) : (
-        <pre className="overflow-auto whitespace-pre-wrap break-words px-3 py-2 font-mono text-[11px] leading-relaxed text-slate-300">
+        <pre ref={outputBox} className="overflow-auto whitespace-pre-wrap break-words px-3 py-2 font-mono text-[11px] leading-relaxed text-slate-300">
           {panel.output || '…'}
-          <div ref={outputEnd} />
         </pre>
       )}
     </div>
