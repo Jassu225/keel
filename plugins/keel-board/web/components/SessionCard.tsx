@@ -17,8 +17,24 @@ import { useCardDetails } from '@/components/CardDetails';
 // (which never re-evaluates on a timer and can stay stuck on).
 const ACTIVE_WINDOW_MS = 5 * 60_000;
 
-/** Copy a worktree path to the clipboard with brief feedback. */
-export function CopyPath({ path, on }: { path: string; /** Another device's name: the path is there, not here. */ on?: string }) {
+/**
+ * Copy a path to the clipboard with brief feedback. On a card it reads "⧉ path"
+ * (the path itself isn't shown); where the path is shown beside it, as in the
+ * details panel, pass `label="⧉ copy"`.
+ */
+export function CopyPath({
+  path,
+  on,
+  label = '⧉ path',
+  what = 'worktree path',
+}: {
+  path: string;
+  /** Another device's name: the path is there, not here. */
+  on?: string;
+  label?: string;
+  /** What the path is, for the tooltip. */
+  what?: string;
+}) {
   const [copied, setCopied] = useState(false);
   const onCopy = async (e: React.MouseEvent): Promise<void> => {
     e.stopPropagation();
@@ -34,10 +50,10 @@ export function CopyPath({ path, on }: { path: string; /** Another device's name
     <button
       type="button"
       onClick={onCopy}
-      title={on ? `Copy the worktree path (path on ${on}):\n${path}` : `Copy worktree path:\n${path}`}
+      title={on ? `Copy the ${what} (path on ${on}):\n${path}` : `Copy the ${what}:\n${path}`}
       className="rounded-sm bg-slate-800 px-1.5 py-0.5 font-medium text-slate-400 hover:bg-slate-700 hover:text-slate-200"
     >
-      {copied ? 'copied' : '⧉ path'}
+      {copied ? 'copied' : label}
     </button>
   );
 }

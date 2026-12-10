@@ -423,7 +423,7 @@ function DetailsPanel({
               <span className="font-mono text-xs" title={unit.worktreeDir}>
                 {breakable(homeShort(unit.worktreeDir))}
               </span>{' '}
-              <CopyPath path={unit.worktreeDir} on={elsewhere} />
+              <CopyPath path={unit.worktreeDir} on={elsewhere} label="⧉ copy" />
             </Row>
           ) : (
             <Row label="Worktree">
@@ -432,7 +432,7 @@ function DetailsPanel({
           )}
           {workflowDir && (
             <Row label="Workflow">
-              <span className="font-mono text-xs">{breakable(workflowLabel(workflowDir))}</span> <CopyPath path={workflowDir} on={elsewhere} />
+              <span className="font-mono text-xs">{breakable(workflowLabel(workflowDir))}</span> <CopyPath path={workflowDir} on={elsewhere} label="⧉ copy" what="workflow folder path" />
             </Row>
           )}
           {branch && (
