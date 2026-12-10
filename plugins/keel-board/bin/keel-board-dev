@@ -152,7 +152,8 @@ case "$cmd" in
     jq -n --arg r "$FLOW_ROOT" --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{root: $r, since: $t}' >"$tmp" && mv "$tmp" "$MARK" \
       || { rm -f "$tmp"; die "could not write $MARK"; }
     say "dev mode on: daemon and board from $FLOW_ROOT (data: $DATA_DIR)"
-    KEEL_BOARD_NO_BROWSER=1 "$FLOW_ROOT/bin/keel-board" restart
+    # The clone wins even when it is older than the copy that built the daemon (scripts/newer-build.sh).
+    KEEL_BOARD_ALLOW_OLDER=1 KEEL_BOARD_NO_BROWSER=1 "$FLOW_ROOT/bin/keel-board" restart
     say ""
     show_status
     say "Back to the installed copy: keel-board-dev off"
@@ -173,7 +174,8 @@ case "$cmd" in
     "$stopper/bin/keel-board" stop || true
     rm -f "$MARK"
     say "dev mode off: starting the installed keel-board ($inst)…"
-    KEEL_BOARD_NO_BROWSER=1 "$inst/bin/keel-board" restart
+    # Back from the clone's build, which is usually newer: the installed copy builds over it.
+    KEEL_BOARD_ALLOW_OLDER=1 KEEL_BOARD_NO_BROWSER=1 "$inst/bin/keel-board" restart
     say ""
     show_status
     ;;

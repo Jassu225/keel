@@ -714,6 +714,17 @@ the plan):
 3. **Restart:** `launchctl kickstart -k` the daemon, then the board if it was
    running (no new browser tab).
 
+**The newest copy wins.** A Mac has one daemon and one board, but a keel-board copy
+per install record (the checkout's, each worktree's), and every session's
+SessionStart runs its own copy's `bootstrap.sh`. A copy older than the one the
+daemon was built from (`<dataDir>/daemon/build.json`; the board's
+`<dataDir>/web/.keel-board-build.json`) hands the run to that newer copy instead
+of building its own version over it (`scripts/newer-build.sh`), so a session that
+has not reloaded yet can no longer put the daemon back on an older version. The
+newer copy must still be in its folder, at that version; otherwise the older one
+builds as before. `keel-board-dev on|off` sets `KEEL_BOARD_ALLOW_OLDER=1`, so the
+clone, and on the way back the installed copy, always builds.
+
 `keel-board update --no-fetch` is steps 2 and 3 only: what `keel-setup update` runs
 once it has fetched a new keel-board (the two never call each other back).
 

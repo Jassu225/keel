@@ -136,6 +136,14 @@ fi
 case "$cmd" in
   open)
     WEB="$DATA_DIR/web"
+    # A newer copy built the board: hand the command to it rather than build this
+    # older one over it (scripts/newer-build.sh).
+    . "$PLUGIN_ROOT/scripts/newer-build.sh"
+    if NEWER_ROOT="$(kb_newer_root "$WEB/.keel-board-build.json" "$(jq -r '.version // empty' "$PLUGIN_ROOT/.claude-plugin/plugin.json" 2>/dev/null)")" \
+       && [ "$TRY" = 0 ]; then
+      echo "[keel-board] the board was built from a newer keel-board: handing over to $NEWER_ROOT" >&2
+      exec "$NEWER_ROOT/bin/keel-board" open
+    fi
     # Rebuild when missing OR when the bundled board source changed — otherwise
     # `open` would keep serving a stale build (the bug that shipped old UI). A build
     # that failed leaves .next without BUILD_ID and the sources already synced: rebuild.

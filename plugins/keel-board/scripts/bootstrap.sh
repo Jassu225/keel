@@ -333,6 +333,15 @@ fi
 # package.json) and the plugin folder it came from: <daemon>/build.json. A new
 # version or folder alone needs no rebuild, only the file and a restart.
 PLUGIN_VERSION="$(jq -r '.version // empty' "$PLUGIN_ROOT/.claude-plugin/plugin.json" 2>/dev/null || true)"
+# A newer copy built the daemon: this older one (a session not reloaded yet, a
+# worktree's older install) hands the run to it instead of building its own
+# version over it (scripts/newer-build.sh). Its bootstrap prints the session line.
+. "$PLUGIN_ROOT/scripts/newer-build.sh"
+if NEWER_ROOT="$(kb_newer_root "$DAEMON_DIR/build.json" "$PLUGIN_VERSION")" && [ "$TRY" = 0 ]; then
+  echo "[keel-board] the daemon runs keel-board $(jq -r '.version' "$DAEMON_DIR/build.json"), newer than this copy ($PLUGIN_VERSION): handing over to $NEWER_ROOT (/reload-plugins loads it here)" >&2
+  trap - EXIT
+  exec "$NEWER_ROOT/scripts/bootstrap.sh"
+fi
 BUILD_STALE=0
 if [ "$(jq -r '"\(.version // "")|\(.pluginRoot // "")"' "$DAEMON_DIR/build.json" 2>/dev/null || true)" != "$PLUGIN_VERSION|$PLUGIN_ROOT" ]; then
   BUILD_STALE=1

@@ -1,0 +1,119 @@
+// The newest copy wins the one daemon and board per Mac (scripts/newer-build.sh):
+// kb_newer_root, sourced into bash, against build.json files in a throwaway folder.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const FLOW = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const LIB = join(FLOW, 'scripts', 'newer-build.sh');
+const BOOTSTRAP = join(FLOW, 'scripts', 'bootstrap.sh');
+const KEEL_BOARD = join(FLOW, 'bin', 'keel-board');
+
+function copy(base: string, name: string, version: string): string {
+  const root = join(base, name);
+  mkdirSync(join(root, '.claude-plugin'), { recursive: true });
+  writeFileSync(join(root, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'keel-board', version }));
+  return root;
+}
+
+function newerRoot(build: string, version: string, env: Record<string, string> = {}): { status: number | null; out: string } {
+  const r = spawnSync('bash', ['-c', `. "${LIB}"; kb_newer_root "$1" "$2"`, 'x', build, version], {
+    encoding: 'utf8',
+    env: { PATH: process.env.PATH ?? '', ...env },
+  });
+  return { status: r.status, out: r.stdout };
+}
+
+test('kb_newer_root: an older copy is handed to the newer one that built; same, older, gone or overridden builds are not', () => {
+  const base = realpathSync(mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'keel-board-newer-')));
+  const v0214 = copy(base, '0.21.4', '0.21.4');
+  const build = join(base, 'build.json');
+  const built = (version: string, pluginRoot: string) => writeFileSync(build, JSON.stringify({ version, pluginRoot, builtAt: 'now' }));
+
+  built('0.21.4', v0214);
+  // An older copy (0.21.3, and 0.9.0: compared as versions, not as text) hands over.
+  assert.deepEqual(newerRoot(build, '0.21.3'), { status: 0, out: v0214 });
+  assert.deepEqual(newerRoot(build, '0.9.0'), { status: 0, out: v0214 });
+  // The same version, or a newer copy: this one builds.
+  assert.equal(newerRoot(build, '0.21.4').status, 1);
+  assert.equal(newerRoot(build, '0.21.10').status, 1);
+  // keel-board-dev off (going back to the installed copy) overrides.
+  assert.equal(newerRoot(build, '0.21.3', { KEEL_BOARD_ALLOW_OLDER: '1' }).status, 1);
+  // The newer folder is gone, or no longer that version (a clone that moved): this one builds.
+  built('0.21.5', join(base, 'gone'));
+  assert.equal(newerRoot(build, '0.21.3').status, 1);
+  built('0.21.5', v0214);
+  assert.equal(newerRoot(build, '0.21.3').status, 1);
+  // No build yet, or an unreadable one.
+  assert.equal(newerRoot(join(base, 'none.json'), '0.21.3').status, 1);
+  writeFileSync(build, 'not json');
+  assert.equal(newerRoot(build, '0.21.3').status, 1);
+});
+
+// The wiring: the real bootstrap.sh and `keel-board open`, in a throwaway HOME with
+// stand-ins for launchctl, lsof, npm and curl, against a fake newer copy that only logs.
+function wiring(newerVersion: string) {
+  const base = realpathSync(mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'keel-board-newer-wiring-')));
+  const home = join(base, 'home');
+  const stubs = join(base, 'stubs');
+  const log = join(base, 'log');
+  const data = join(home, 'data');
+  for (const d of [log, join(home, 'Library', 'LaunchAgents'), join(data, 'daemon'), join(data, 'web')]) mkdirSync(d, { recursive: true });
+  const exe = (file: string, body: string): void => {
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, `#!/bin/bash\n${body}\n`);
+    chmodSync(file, 0o755);
+  };
+  const L = (n: string) => `echo "$*" >> "${log}/${n}"`;
+  for (const c of ['launchctl', 'lsof', 'npm', 'curl', 'open', 'pkill', 'pgrep']) exe(join(stubs, c), `${L(c)}\nexit 1`);
+  // The newer copy: its version, and a bootstrap and CLI that only log.
+  const newer = copy(base, 'newer', newerVersion);
+  exe(join(newer, 'scripts', 'bootstrap.sh'), `${L('newer')}\necho bootstrap >> "${log}/newer"`);
+  exe(join(newer, 'bin', 'keel-board'), `echo "cli $*" >> "${log}/newer"`);
+  const build = JSON.stringify({ version: newerVersion, pluginRoot: newer, builtAt: 'then' });
+  writeFileSync(join(data, 'daemon', 'build.json'), build);
+  writeFileSync(join(data, 'web', '.keel-board-build.json'), build);
+  const logOf = (n: string): string[] => (existsSync(join(log, n)) ? readFileSync(join(log, n), 'utf8').split('\n').filter(Boolean) : []);
+  const run = (file: string, args: string[], more: Record<string, string> = {}) =>
+    spawnSync(file, args, {
+      encoding: 'utf8',
+      cwd: home,
+      timeout: 120_000,
+      env: {
+        PATH: `${stubs}:${process.env.PATH ?? ''}`,
+        HOME: home,
+        TMPDIR: process.env.TMPDIR ?? tmpdir(),
+        KEEL_BOARD_DATA: data,
+        KEEL_CONFIG_DIR: join(home, '.config', 'keel'),
+        KEEL_BOARD_NO_RESTART: '1',
+        KEEL_BOARD_NO_BROWSER: '1',
+        ...more,
+      },
+    });
+  return { data, build, logOf, run };
+}
+
+test('bootstrap.sh and keel-board open: an older copy hands over to the newer one that built, and builds nothing', () => {
+  const w = wiring('99.0.0');
+  const b = w.run(BOOTSTRAP, []);
+  assert.equal(b.status, 0, b.stderr);
+  assert.match(b.stderr, /handing over to/);
+  const o = w.run(KEEL_BOARD, ['open']);
+  assert.equal(o.status, 0, o.stderr);
+  assert.deepEqual(w.logOf('newer'), ['bootstrap', 'cli open']);
+  assert.deepEqual(w.logOf('npm'), [], 'no build');
+  assert.deepEqual(w.logOf('launchctl'), [], 'no launchd change');
+  assert.equal(readFileSync(join(w.data, 'daemon', 'build.json'), 'utf8'), w.build);
+  assert.equal(readFileSync(join(w.data, 'web', '.keel-board-build.json'), 'utf8'), w.build);
+});
+
+test('bootstrap.sh: with KEEL_BOARD_ALLOW_OLDER=1 (keel-board-dev) the older copy builds itself', () => {
+  const w = wiring('99.0.0');
+  const b = w.run(BOOTSTRAP, [], { KEEL_BOARD_ALLOW_OLDER: '1' });
+  assert.deepEqual(w.logOf('newer'), [], `not handed over: ${b.stderr}`);
+  assert.ok(w.logOf('npm').some((l) => l.includes('install')), `it builds: ${b.stderr}`);
+});
