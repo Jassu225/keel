@@ -4,10 +4,20 @@ import * as path from 'node:path';
 import { SCRIPTS_DIR } from './env.js';
 import type { SlackThread } from './workflow-types.js';
 
+/**
+ * The folder the user ran the script in (the keel wrappers cd into scripts/ and
+ * export it as KEEL_ORIGINAL_DIR): keel-root finds the plugin installed for that
+ * project, and the plugin's source guard judges that project, not keel's folder.
+ */
+function callerDir(): string {
+  const dir = process.env.KEEL_ORIGINAL_DIR;
+  return dir && existsSync(dir) ? dir : process.cwd();
+}
+
 /** The keel-slack plugin's `slack` wrapper, or null when keel-slack is not installed. */
 export function slackBin(keelRoot: string = path.join(SCRIPTS_DIR, 'keel-root')): string | null {
   try {
-    const root = execFileSync(keelRoot, ['keel-slack'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    const root = execFileSync(keelRoot, ['keel-slack'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], cwd: callerDir() }).trim();
     const bin = path.join(root, 'scripts', 'slack');
     return root && existsSync(bin) ? bin : null;
   } catch {
@@ -19,7 +29,7 @@ export function slackBin(keelRoot: string = path.join(SCRIPTS_DIR, 'keel-root'))
 function channelName(channelId: string, bin: string | null): string {
   if (!bin) return '';
   try {
-    const out = execFileSync(bin, ['channel', 'info', channelId, '--json'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 30_000 });
+    const out = execFileSync(bin, ['channel', 'info', channelId, '--json'], { cwd: callerDir(), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 30_000 });
     const name = (JSON.parse(out) as { name?: unknown }).name;
     return typeof name === 'string' && name ? `#${name}` : '';
   } catch {

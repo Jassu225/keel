@@ -430,7 +430,7 @@ profile_check() { # a checkout on the list
   local src root
   for src in linear slack grain; do
     jq -e --arg s "$src" '[.sources[]? | if type == "object" then .name else . end] | index($s) != null' "$dir/profile.json" >/dev/null 2>&1 || continue
-    if root="$(ks_root "keel-$src" 2>/dev/null)"; then check "plugin:keel-$src" info 1 "keel-$src at $root (the profile names $src)"
+    if root="$(ksr_live_root "keel-$src" 2>/dev/null)"; then check "plugin:keel-$src" info 1 "keel-$src at $root (the profile names $src)"
     else check "plugin:keel-$src" error 0 "the profile of $proj names $src, but keel-$src is not installed" "cd $proj && claude plugin install --scope local keel-$src@$MARKETPLACE"; fi
   done
   name="$(plugin_name "$dir")"
@@ -613,7 +613,7 @@ doctor() {
   local missing=() s cmd
   for s in "${SHIMS[@]}"; do
     cmd="${s#*:}"
-    ks_root "${s%%:*}" >/dev/null 2>&1 || continue # its plugin is not installed here
+    ksr_live_root "${s%%:*}" >/dev/null 2>&1 || continue # its plugin is not installed here
     [ -x "$LOCAL_BIN/$cmd" ] || have "$cmd" || missing+=("$cmd")
   done
   if [ ${#missing[@]} = 0 ]; then check path warn 1 "every Keel command is on PATH"
@@ -893,7 +893,7 @@ deps_cmd() {
   # The plugins with their own CLI (keel-linear), each through its own ensure-deps.sh.
   local p
   for p in "${CLI_PLUGINS[@]}"; do
-    r="$(ks_root "$p" 2>/dev/null)" || continue
+    r="$(ksr_live_root "$p" 2>/dev/null)" || continue
     if [ -d "$r/scripts/node_modules/tsx" ]; then say "ok   $p CLI dependencies already installed ($r)"
     elif ( cd "$r" && CLAUDE_PLUGIN_ROOT="$r" CLAUDE_PLUGIN_DATA="$(claude_plugins_dir)/data/$p-$MARKETPLACE" \
              "$r/scripts/ensure-deps.sh" </dev/null >/dev/null 2>&1 ) && [ -d "$r/scripts/node_modules/tsx" ]; then
@@ -1379,10 +1379,14 @@ write_shims() { # resolver (ks_root, or ksr_live_root: never spawns claude)
   mkdir -p "$LOCAL_BIN"
   for s in "${SHIMS[@]}"; do
     plug="${s%%:*}"; cmd="${s#*:}"
-    # A command whose plugin is not here (keel-linear not installed): no shim, and
-    # none left from the version that had it in keel (it would find nothing).
     if ! root="$("$1" "$plug" 2>/dev/null)" || [ ! -x "$root/bin/$cmd" ]; then
-      sed -n 2p "$LOCAL_BIN/$cmd" 2>/dev/null | grep -q '^# keel-shim' && rm -f "$LOCAL_BIN/$cmd"
+      # linear, slack and grain moved out of keel into their own plugins: where that
+      # plugin is not installed, the shim keel 2.7 wrote for them (n=keel) finds
+      # nothing, so it goes. Only that one: a missed lookup never removes a shim
+      # that names its plugin as it should.
+      case "$plug" in keel-linear|keel-slack|keel-grain)
+        grep -qx "n=keel c=$cmd" "$LOCAL_BIN/$cmd" 2>/dev/null && rm -f "$LOCAL_BIN/$cmd" ;;
+      esac
       continue
     fi
     write_shim "$plug" "$cmd"

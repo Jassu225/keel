@@ -7,10 +7,20 @@ import { existsSync } from 'node:fs';
 import * as path from 'node:path';
 import { SCRIPTS_DIR } from './env.js';
 
+/**
+ * The folder the user ran the script in (the keel wrappers cd into scripts/ and
+ * export it as KEEL_ORIGINAL_DIR): keel-root finds the plugin installed for that
+ * project, and the plugin's source guard judges that project, not keel's folder.
+ */
+function callerDir(): string {
+  const dir = process.env.KEEL_ORIGINAL_DIR;
+  return dir && existsSync(dir) ? dir : process.cwd();
+}
+
 /** The keel-linear plugin's `linear` wrapper, or null when keel-linear is not installed. */
 export function linearBin(keelRoot: string = path.join(SCRIPTS_DIR, 'keel-root')): string | null {
   try {
-    const root = execFileSync(keelRoot, ['keel-linear'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    const root = execFileSync(keelRoot, ['keel-linear'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], cwd: callerDir() }).trim();
     const bin = path.join(root, 'scripts', 'linear');
     return root && existsSync(bin) ? bin : null;
   } catch {
@@ -25,7 +35,7 @@ export function linearJson<T>(args: string[], bin: string | null = linearBin()):
   if (!bin) throw new Error(NO_LINEAR);
   let out: string;
   try {
-    out = execFileSync(bin, [...args, '--json'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 });
+    out = execFileSync(bin, [...args, '--json'], { cwd: callerDir(), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 });
   } catch (e) {
     const err = e as { stderr?: string; message: string };
     throw new Error(`linear ${args.join(' ')}: ${(err.stderr ?? '').trim() || err.message}`);
