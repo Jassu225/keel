@@ -19,11 +19,16 @@
   }
 }
 
-/* Tailwind 4 gives buttons the browser's default cursor; v3 gave them a pointer.
-   Keep the pointer on everything clickable (Tailwind's upgrade guide). */
+/* A pointer on everything clickable. Tailwind 4 gives buttons the browser's
+   default cursor (v3 gave them a pointer), and checkboxes, radios, the labels
+   around them and dropdowns never had one. */
 @layer base {
   button:not(:disabled),
-  [role='button']:not(:disabled) {
+  [role='button']:not(:disabled),
+  select:not(:disabled),
+  summary,
+  input:is([type='checkbox'], [type='radio']):not(:disabled),
+  label:has(> input:is([type='checkbox'], [type='radio']):not(:disabled)) {
     cursor: pointer;
   }
 }
