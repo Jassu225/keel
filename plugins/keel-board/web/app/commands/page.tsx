@@ -66,7 +66,7 @@ export default function CommandsPage() {
               <select
                 value={status}
                 onChange={(e) => setStatus(e.target.value as 'all' | 'problems')}
-                className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-slate-200"
+                className="rounded-sm border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-slate-200"
               >
                 <option value="all">all</option>
                 <option value="problems">failed, refused, expired</option>
@@ -134,17 +134,17 @@ export default function CommandsPage() {
                       {argOf(c) && <span className="ml-1.5 break-all font-mono text-xs text-slate-400">{argOf(c)}</span>}
                     </td>
                     <td className="whitespace-nowrap px-3 py-2">
-                      <span className={`rounded border px-1.5 py-0.5 text-[11px] ${STATUS_STYLE[c.status] ?? STATUS_STYLE.queued}`}>{c.status}</span>
+                      <span className={`rounded-sm border px-1.5 py-0.5 text-[11px] ${STATUS_STYLE[c.status] ?? STATUS_STYLE.queued}`}>{c.status}</span>
                       {took(c) && <span className="ml-1.5 text-[11px] text-slate-500">{took(c)}</span>}
                     </td>
                     <td className="px-3 py-2 text-xs text-slate-300">
-                      <div className="break-words">{c.message ?? (c.status === 'queued' ? 'waiting for that device' : '')}</div>
+                      <div className="wrap-break-word">{c.message ?? (c.status === 'queued' ? 'waiting for that device' : '')}</div>
                       {hasDetail && !expanded && <div className="mt-0.5 text-[11px] text-slate-500">details ▸</div>}
                       {expanded && (
                         <div className="mt-2 space-y-2">
                           {c.note && <div className="text-slate-400">why: {c.note}</div>}
                           {c.output && (
-                            <pre className="max-h-80 overflow-auto whitespace-pre-wrap rounded border border-slate-800 bg-slate-950 p-2 font-mono text-[11px] text-slate-400">
+                            <pre className="max-h-80 overflow-auto whitespace-pre-wrap rounded-sm border border-slate-800 bg-slate-950 p-2 font-mono text-[11px] text-slate-400">
                               {c.output}
                             </pre>
                           )}

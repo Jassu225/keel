@@ -56,7 +56,7 @@ interface Group {
 type DialogState = { kind: 'due'; uid: string } | { kind: 'edit'; uid: string } | { kind: 'add' } | { kind: 'archive'; uids: string[] } | null;
 
 const btnSmall =
-  'rounded-md border px-2.5 py-1 text-[12.5px] focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400';
+  'rounded-md border px-2.5 py-1 text-[12.5px] focus:outline-hidden focus-visible:ring-2 focus-visible:ring-indigo-400';
 
 /** The small Slack / Typed tag on a card. */
 function TagChip({ it }: { it: BriefingItemDoc }) {
@@ -140,7 +140,7 @@ function ItemRow({
     <div className="flex flex-wrap gap-x-5 gap-y-3">
       <div className="flex min-w-0 flex-[999_1_420px] flex-col gap-1.5">
         <div className="flex flex-wrap items-center gap-2 text-[12.5px] text-slate-400">
-          <span className={`rounded px-2 py-0.5 text-[11px] font-bold tracking-wide ${KIND_CLS[it.kind]}`}>
+          <span className={`rounded-sm px-2 py-0.5 text-[11px] font-bold tracking-wide ${KIND_CLS[it.kind]}`}>
             {KIND_LABEL[it.kind]}
           </span>
           <TagChip it={it} />
@@ -150,7 +150,7 @@ function ItemRow({
             {when(it.source?.sentAt ?? it.receivedAt, now)}
           </span>
           {tagsFor(it, nextUp).map((t) => (
-            <span key={t} className="rounded bg-slate-800 px-1.5 py-px text-xs text-slate-300">
+            <span key={t} className="rounded-sm bg-slate-800 px-1.5 py-px text-xs text-slate-300">
               {t}
             </span>
           ))}
@@ -160,7 +160,7 @@ function ItemRow({
               href={l.url}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1 rounded bg-slate-800 px-1.5 py-px text-xs text-indigo-300 hover:text-indigo-200"
+              className="inline-flex items-center gap-1 rounded-sm bg-slate-800 px-1.5 py-px text-xs text-indigo-300 hover:text-indigo-200"
             >
               {l.label}
               <ExternalIcon size={10} />
@@ -291,8 +291,8 @@ function NextUp({ g, now, setDialog }: { g: Group; now: number; setDialog: (d: D
   return (
     <section aria-label="Next up" className={`flex flex-col gap-2.5 rounded-[10px] border px-5 py-[18px] ${hotFrame}`}>
       <div className="flex flex-wrap items-center gap-2.5">
-        <span className={`font-mono text-[11px] uppercase tracking-[0.1em] ${accent}`}>Next up</span>
-        <span className={`rounded px-2 py-0.5 text-[11px] font-bold tracking-wide ${KIND_CLS[it.kind]}`}>
+        <span className={`font-mono text-[11px] uppercase tracking-widest ${accent}`}>Next up</span>
+        <span className={`rounded-sm px-2 py-0.5 text-[11px] font-bold tracking-wide ${KIND_CLS[it.kind]}`}>
           {KIND_LABEL[it.kind]}
         </span>
         <TagChip it={it} />
@@ -362,7 +362,7 @@ function FyiSection({ groups, now }: { groups: Group[]; now: number }) {
           type="button"
           onClick={() => setOpen((o) => !o)}
           aria-expanded={open}
-          className="inline-flex items-center gap-1.5 rounded text-[15px] font-bold text-slate-300 hover:text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+          className="inline-flex items-center gap-1.5 rounded-sm text-[15px] font-bold text-slate-300 hover:text-slate-100 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-indigo-400"
         >
           <ChevronIcon open={open} size={14} />
           {meta.title}
@@ -435,7 +435,7 @@ function ArchivedToday({ items, now }: { items: BriefingItemDoc[]; now: number }
           {items.map((it) => (
             <li key={it.uid} className="flex flex-wrap items-baseline gap-3 border-b border-slate-800 px-4 py-2.5 text-[13px] last:border-b-0">
               <span className="font-mono text-xs text-slate-500">{when(it.archivedAt, now)}</span>
-              <span className="rounded bg-slate-800 px-1.5 text-xs text-slate-300">
+              <span className="rounded-sm bg-slate-800 px-1.5 text-xs text-slate-300">
                 {it.resolution ? RESOLUTION_LABEL[it.resolution] : 'archived'}
               </span>
               <span className="min-w-0 flex-1 text-slate-300">{it.title}</span>
@@ -638,7 +638,7 @@ function MasterCard({ lastRun, now, briefingOn }: { lastRun?: BriefingRunDoc; no
                   ? 'Ask the master for a Slack pass now'
                   : 'No master is running: start one first'
             }
-            className="rounded-md border border-indigo-600 bg-indigo-600 px-3 py-1.5 font-semibold text-white hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-300 disabled:cursor-not-allowed disabled:border-slate-700 disabled:bg-slate-800 disabled:text-slate-500"
+            className="rounded-md border border-indigo-600 bg-indigo-600 px-3 py-1.5 font-semibold text-white hover:bg-indigo-500 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-indigo-300 disabled:cursor-not-allowed disabled:border-slate-700 disabled:bg-slate-800 disabled:text-slate-500"
           >
             Brief me now
           </button>
@@ -647,7 +647,7 @@ function MasterCard({ lastRun, now, briefingOn }: { lastRun?: BriefingRunDoc; no
           <button
             type="button"
             onClick={() => arm('restart', () => void request('restart'))}
-            className={`rounded-md border px-3 py-1.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
+            className={`rounded-md border px-3 py-1.5 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-indigo-400 ${
               armed === 'restart' ? 'border-amber-600 bg-amber-950 text-amber-200' : 'border-slate-700 text-slate-300 hover:bg-slate-800'
             }`}
           >
@@ -660,7 +660,7 @@ function MasterCard({ lastRun, now, briefingOn }: { lastRun?: BriefingRunDoc; no
             disabled={busy}
             onClick={() => void setStopped(false)}
             title="Start the master again: it restarts, and runs one Briefing if a scheduled run was missed while it was stopped"
-            className="rounded-md border border-emerald-700 px-3 py-1.5 text-emerald-300 hover:bg-emerald-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 disabled:opacity-60"
+            className="rounded-md border border-emerald-700 px-3 py-1.5 text-emerald-300 hover:bg-emerald-950 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-400 disabled:opacity-60"
           >
             Start
           </button>
@@ -671,7 +671,7 @@ function MasterCard({ lastRun, now, briefingOn }: { lastRun?: BriefingRunDoc; no
               disabled={starting || masterOffline}
               onClick={() => void request('start')}
               title={starting ? 'A master was just launched and is still loading' : 'Ask the daemon to launch the master in tmux'}
-              className="rounded-md border border-emerald-700 px-3 py-1.5 text-emerald-300 hover:bg-emerald-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 disabled:cursor-default disabled:opacity-60"
+              className="rounded-md border border-emerald-700 px-3 py-1.5 text-emerald-300 hover:bg-emerald-950 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-400 disabled:cursor-default disabled:opacity-60"
             >
               {starting ? 'Starting…' : 'Start'}
             </button>
@@ -680,7 +680,7 @@ function MasterCard({ lastRun, now, briefingOn }: { lastRun?: BriefingRunDoc; no
               disabled={busy}
               onClick={() => void setStopped(true)}
               title="Keep it stopped: no restarts and no scheduled runs until you start it"
-              className="rounded-md border border-slate-700 px-3 py-1.5 text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 disabled:opacity-60"
+              className="rounded-md border border-slate-700 px-3 py-1.5 text-slate-300 hover:bg-slate-800 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-indigo-400 disabled:opacity-60"
             >
               Stop
             </button>
@@ -691,7 +691,7 @@ function MasterCard({ lastRun, now, briefingOn }: { lastRun?: BriefingRunDoc; no
             disabled={busy}
             onClick={() => arm('stop', () => void setStopped(true))}
             title="Stop the master: it writes a handoff and ends; nothing restarts it and no scheduled run happens until you start it"
-            className={`rounded-md border px-3 py-1.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 disabled:opacity-60 ${
+            className={`rounded-md border px-3 py-1.5 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-indigo-400 disabled:opacity-60 ${
               armed === 'stop' ? 'border-amber-600 bg-amber-950 text-amber-200' : 'border-slate-700 text-slate-300 hover:bg-slate-800'
             }`}
           >
@@ -912,7 +912,7 @@ export function DeskPage() {
               type="button"
               onClick={() => setDialog({ kind: 'add' })}
               disabled={!projectId}
-              className="rounded-md border border-indigo-600 bg-indigo-600 px-3 py-1.5 text-[13px] font-semibold text-white hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-300 disabled:opacity-50"
+              className="rounded-md border border-indigo-600 bg-indigo-600 px-3 py-1.5 text-[13px] font-semibold text-white hover:bg-indigo-500 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-indigo-300 disabled:opacity-50"
             >
               + Add
             </button>

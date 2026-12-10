@@ -125,7 +125,7 @@ const plural = (n: number, w: string): string => `${n} ${w}${n === 1 ? '' : 's'}
 
 function StatusBadge({ status }: { status: RowStatus }) {
   const s = STATUS[status];
-  return <span className={`rounded border px-1.5 py-0.5 text-[11px] font-medium ${s.className}`}>{s.label}</span>;
+  return <span className={`rounded-sm border px-1.5 py-0.5 text-[11px] font-medium ${s.className}`}>{s.label}</span>;
 }
 
 function TypeChip({ type }: { type: ActivityType }) {
@@ -142,7 +142,7 @@ function ProjectCell({ id, info }: { id: string | null; info: ReadonlyMap<string
   return (
     <span className="inline-flex items-center gap-1.5">
       <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: colourOf(p ? { colour: p.colour } : null) }} aria-hidden="true" />
-      <span className="max-w-[12rem] truncate font-mono text-xs">{p?.name ?? id}</span>
+      <span className="max-w-48 truncate font-mono text-xs">{p?.name ?? id}</span>
     </span>
   );
 }
@@ -279,7 +279,7 @@ function Field({ label, children, note }: { label: string; children: ReactNode; 
 
 function ErrorBox({ text }: { text: string }) {
   return (
-    <pre className="whitespace-pre-wrap rounded border border-rose-900 bg-rose-950/40 px-3 py-2 text-xs text-rose-200">
+    <pre className="whitespace-pre-wrap rounded-sm border border-rose-900 bg-rose-950/40 px-3 py-2 text-xs text-rose-200">
       {text}
     </pre>
   );
@@ -337,7 +337,7 @@ function BackupDialog({ run, onClose }: { run: BackupRun; onClose: () => void })
       )}
 
       {units.map((u) => (
-        <section key={u.identifier} className="rounded border border-slate-800">
+        <section key={u.identifier} className="rounded-sm border border-slate-800">
           <h3 className="border-b border-slate-800 bg-slate-900 px-3 py-1.5 font-mono text-xs text-slate-200">{u.identifier}</h3>
           <ul className="divide-y divide-slate-900">
             {u.uploads.map((f) => (
@@ -404,7 +404,7 @@ function BriefingDialog({ row, status, onClose }: { row: BriefingRow; status: Ro
       {run.summary && (
         <section>
           <h3 className="mb-1 text-xs text-slate-500">The master&apos;s summary</h3>
-          <p className="whitespace-pre-wrap rounded border border-slate-800 bg-slate-900 px-3 py-2 text-[13px] text-slate-200">
+          <p className="whitespace-pre-wrap rounded-sm border border-slate-800 bg-slate-900 px-3 py-2 text-[13px] text-slate-200">
             {run.summary}
           </p>
         </section>
@@ -581,7 +581,7 @@ export function ActivityPage() {
         }
       />
 
-      <main className="mx-auto max-w-screen-2xl px-5 py-8">
+      <main className="mx-auto max-w-(--breakpoint-2xl) px-5 py-8">
         <p className="text-xs text-slate-400">
           Everything keel-board and the master session do in the background. <b className="text-slate-300">Backup</b>:
           transcript backups to GCS (the daemon&apos;s daily sweep, the board&apos;s backup buttons, worktree removals).{' '}
@@ -630,7 +630,7 @@ export function ActivityPage() {
                       if (e.key === 'Enter' || e.key === ' ') setOpenKey(row.key);
                     }}
                     tabIndex={0}
-                    className="cursor-pointer align-top hover:bg-slate-900/60 focus:bg-slate-900/60 focus:outline-none"
+                    className="cursor-pointer align-top hover:bg-slate-900/60 focus:bg-slate-900/60 focus:outline-hidden"
                   >
                     <td className="whitespace-nowrap px-4 py-2 text-slate-200">{fmtWhen(row.at)}</td>
                     <td className="whitespace-nowrap px-4 py-2">
@@ -655,7 +655,7 @@ export function ActivityPage() {
                       </span>
                     </td>
                     <td className="whitespace-nowrap px-4 py-2 text-slate-400">{durationOf(row)}</td>
-                    <td className="min-w-[18rem] max-w-[48rem] px-4 py-2 text-xs">
+                    <td className="min-w-[18rem] max-w-3xl px-4 py-2 text-xs">
                       <div className="line-clamp-2">
                         <Details row={row} />
                       </div>

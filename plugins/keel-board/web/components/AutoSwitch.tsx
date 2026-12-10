@@ -52,7 +52,7 @@ export function AutoSwitch({
     return (
       <span
         title={`Auto-mode is on${since ? ` since ${since}` : ''}${auto.by ? ` (set by ${auto.by})` : ''}. This card is finished: it cannot be switched here.`}
-        className="rounded bg-emerald-950 px-1.5 py-0.5 font-semibold text-emerald-300 opacity-70"
+        className="rounded-sm bg-emerald-950 px-1.5 py-0.5 font-semibold text-emerald-300 opacity-70"
       >
         ● AUTO
       </span>

@@ -55,7 +55,7 @@ function BackupNowButton({ projectId }: { projectId: string | null }) {
         'Back up now (this device, this project): transcript + workflow for every unit of this device whose sessions changed in the last 24h' +
         (lastSweepAt ? ` — last sweep ${new Date(lastSweepAt).toLocaleString()}` : ' — no sweep yet')
       }
-      className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-slate-400 hover:text-slate-200 disabled:opacity-50"
+      className="inline-flex items-center gap-1 rounded-sm px-2 py-0.5 text-slate-400 hover:text-slate-200 disabled:opacity-50"
     >
       <CloudIcon size={14} className={busy ? 'animate-pulse' : ''} />
       <span>{busy ? 'backing up…' : 'backup'}</span>
@@ -187,7 +187,7 @@ export function Board({ config }: { config: BoardConfig }) {
         <>
           <div className="grow" />
           <span
-            className="rounded bg-slate-800 px-2 py-0.5 font-mono text-[11px] text-slate-400"
+            className="rounded-sm bg-slate-800 px-2 py-0.5 font-mono text-[11px] text-slate-400"
             title="Active backing store (set by the daemon's db_provider)"
           >
             {config.dbProvider === 'firestore'
@@ -231,7 +231,7 @@ export function Board({ config }: { config: BoardConfig }) {
             disabled={refreshing}
             title="Refresh the board from the store"
             aria-label="Refresh the board"
-            className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-slate-400 hover:text-slate-200 disabled:opacity-50"
+            className="inline-flex items-center gap-1 rounded-sm px-2 py-0.5 text-slate-400 hover:text-slate-200 disabled:opacity-50"
           >
             <RefreshIcon size={14} className={refreshing ? 'animate-spin' : ''} />
             refresh
@@ -267,7 +267,7 @@ export function Board({ config }: { config: BoardConfig }) {
             <div className="max-w-md">
               <p>No project yet.</p>
               <p className="mt-1 text-xs">
-                Add one in the project&apos;s folder with <code className="rounded bg-slate-800 px-1">keel-project add</code>; the daemon then
+                Add one in the project&apos;s folder with <code className="rounded-sm bg-slate-800 px-1">keel-project add</code>; the daemon then
                 follows it and it shows up here.
               </p>
             </div>
@@ -290,7 +290,7 @@ export function Board({ config }: { config: BoardConfig }) {
             const laneColumns =
               t === 'ticket' ? columns.filter((c) => TICKET_PHASES.has(c.number)) : columns;
             return (
-              <section key={t ?? 'all'} className="flex h-full min-h-[20rem] shrink-0 flex-col">
+              <section key={t ?? 'all'} className="flex h-full min-h-80 shrink-0 flex-col">
                 {t && (
                   <h3 className="mb-2 shrink-0 text-xs font-semibold uppercase tracking-wide text-slate-500">
                     {t}s

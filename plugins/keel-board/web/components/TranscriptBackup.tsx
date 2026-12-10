@@ -1,6 +1,6 @@
 'use client';
-import { useEffect, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { ModalDialog } from '@/components/ui/ModalDialog';
+import { useState } from 'react';
 import { useBackupStatus, type UnitBackupStatus } from '@/lib/backupStatus';
 import { SeeLogs, useStreams } from '@/components/StreamPanel';
 import { backupKey, backupRunAliases, restoreKey } from '@/lib/backupStreams';
@@ -141,7 +141,7 @@ export function TranscriptBackup({
               : 'A pre-migration archive exists for this unit and nothing is on disk — ' +
                 `restore unpacks it. Existing local transcripts are never overwritten.${worktreeGone}`
           }
-          className="rounded bg-amber-950 px-1.5 py-0.5 font-medium text-amber-300 hover:bg-amber-900 disabled:opacity-50"
+          className="rounded-sm bg-amber-950 px-1.5 py-0.5 font-medium text-amber-300 hover:bg-amber-900 disabled:opacity-50"
         >
           ⤓ restore{status.missingCount > 0 ? ` ${status.missingCount}` : ''}
         </button>
@@ -164,9 +164,8 @@ interface RestoreChoice {
  * choice to offer: backups upload the union of the local and cloud logs, so the
  * cloud copy already holds every backed-up local event, and replacing the local
  * log could only drop the ones logged since — merging is always right. (The CLI
- * keeps --overwrite-time-log as an escape hatch.) Portalled to <body> so a card's
- * transform or overflow can't trap the overlay; every click stops propagation
- * because React still bubbles portal events up to the card underneath.
+ * keeps --overwrite-time-log as an escape hatch.) In the shared top-layer dialog
+ * (components/ui/ModalDialog.tsx): it works from a card and from the card details drawer alike.
  */
 function RestoreDialog({
   unitId,
@@ -181,13 +180,6 @@ function RestoreDialog({
 }) {
   const [workflow, setWorkflow] = useState(false);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') onCancel();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onCancel]);
 
   const sessions =
     status.missingCount > 0
@@ -197,30 +189,14 @@ function RestoreDialog({
     ? 'into the worktree’s workflow/ folder'
     : 'into the main checkout’s workflow/ folder (the worktree is gone)';
 
-  return createPortal(
-    <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/60 p-4 pt-24"
-      onClick={(e) => {
-        e.stopPropagation();
-        onCancel();
-      }}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="restore-dialog-title"
-        className="w-full max-w-lg rounded-lg border border-slate-700 bg-slate-900 p-5 text-left text-sm shadow-xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <h2 id="restore-dialog-title" className="mb-2 text-sm font-semibold text-slate-100">
-          Restore {unitId}?
-        </h2>
+  return (
+    <ModalDialog title={<>Restore {unitId}?</>} onCancel={onCancel}>
         <p className="mb-1 text-xs text-slate-300">
           Brings back {sessions}. Transcripts already on disk are never overwritten.
         </p>
         <p className="mb-4 break-all font-mono text-[10px] text-slate-500">{status.transcriptDir}</p>
         {!status.worktreeExists && (
-          <p className="mb-4 rounded bg-amber-950/50 px-2 py-1.5 text-[11px] text-amber-300">
+          <p className="mb-4 rounded-sm bg-amber-950/50 px-2 py-1.5 text-[11px] text-amber-300">
             The worktree is gone: recreate it at the same path before --resume will list these sessions.
           </p>
         )}
@@ -248,7 +224,7 @@ function RestoreDialog({
           <button
             type="button"
             onClick={onCancel}
-            className="rounded px-3 py-1.5 text-xs text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+            className="rounded-sm px-3 py-1.5 text-xs text-slate-400 hover:bg-slate-800 hover:text-slate-200"
           >
             Cancel
           </button>
@@ -256,13 +232,11 @@ function RestoreDialog({
             type="button"
             autoFocus
             onClick={() => onConfirm({ workflow })}
-            className="rounded bg-amber-900 px-3 py-1.5 text-xs font-medium text-amber-100 hover:bg-amber-800"
+            className="rounded-sm bg-amber-900 px-3 py-1.5 text-xs font-medium text-amber-100 hover:bg-amber-800"
           >
             Restore
           </button>
         </div>
-      </div>
-    </div>,
-    document.body,
+    </ModalDialog>
   );
 }

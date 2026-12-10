@@ -75,7 +75,7 @@ function DeviceVersion({ device: d, storeVersion }: { device: DeviceDoc; storeVe
       </span>
       {d.devBuild && (
         <span
-          className="rounded border border-slate-700 px-1 text-[10px] text-slate-400"
+          className="rounded-sm border border-slate-700 px-1 text-[10px] text-slate-400"
           title={`dev build${d.devReason ? `: ${d.devReason}` : ''} — it never raises the store's version and never updates itself`}
         >
           dev build
@@ -200,7 +200,7 @@ function DevicesSection() {
       </p>
 
       {!settings ? (
-        <div className="mt-4 rounded border border-amber-900 bg-amber-950/50 px-3 py-2 text-xs text-amber-200">
+        <div className="mt-4 rounded-sm border border-amber-900 bg-amber-950/50 px-3 py-2 text-xs text-amber-200">
           <div className="font-medium">This store is not set up for devices yet: run the device backfill</div>
           <p className="mt-1 text-amber-300/90">
             Run it once, on the device that has used keel-board so far, from <code>plugins/keel-board/src</code>: it
@@ -223,7 +223,7 @@ function DevicesSection() {
                 return (
                   <li
                     key={d.deviceId}
-                    className={`rounded border border-slate-800 bg-slate-950/40 p-3 ${forgotten ? 'opacity-60' : ''}`}
+                    className={`rounded-sm border border-slate-800 bg-slate-950/40 p-3 ${forgotten ? 'opacity-60' : ''}`}
                   >
                     <div className="flex flex-wrap items-center gap-2">
                       <DeviceChip deviceId={d.deviceId} always />
@@ -254,7 +254,7 @@ function DevicesSection() {
                         autoCapitalize="characters"
                         aria-invalid={!!labelErrors[d.deviceId]}
                         title="Label: 1–3 letters or digits, a letter first, unique among the devices (empty: one is assigned)"
-                        className={`w-16 rounded border bg-slate-800 px-2 py-1 text-center font-mono text-sm font-semibold text-slate-100 placeholder-slate-500 focus:outline-none disabled:opacity-50 ${
+                        className={`w-16 rounded border bg-slate-800 px-2 py-1 text-center font-mono text-sm font-semibold text-slate-100 placeholder-slate-500 focus:outline-hidden disabled:opacity-50 ${
                           labelErrors[d.deviceId]
                             ? 'border-red-600 focus:border-red-500'
                             : 'border-slate-700 focus:border-indigo-500'
@@ -276,7 +276,7 @@ function DevicesSection() {
                         }}
                         placeholder={d.defaultName || 'name'}
                         spellCheck={false}
-                        className="min-w-0 flex-1 rounded border border-slate-700 bg-slate-800 px-2 py-1 text-sm text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none disabled:opacity-50"
+                        className="min-w-0 flex-1 rounded-sm border border-slate-700 bg-slate-800 px-2 py-1 text-sm text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-hidden disabled:opacity-50"
                       />
                       {canForget && (
                         <button
@@ -284,7 +284,7 @@ function DevicesSection() {
                           onClick={() => void setForgotten(d, true)}
                           disabled={busyId === d.deviceId}
                           title="A stale device (a replaced Mac, a new device id): its cards become removed cards"
-                          className="rounded bg-slate-800 px-2 py-1 text-xs text-slate-300 hover:bg-red-950 hover:text-red-300 disabled:opacity-50"
+                          className="rounded-sm bg-slate-800 px-2 py-1 text-xs text-slate-300 hover:bg-red-950 hover:text-red-300 disabled:opacity-50"
                         >
                           Forget
                         </button>
@@ -295,7 +295,7 @@ function DevicesSection() {
                           onClick={() => void setForgotten(d, false)}
                           disabled={busyId === d.deviceId}
                           title="Take this device back: its cards show again wherever its worktrees are"
-                          className="rounded bg-slate-800 px-2 py-1 text-xs text-slate-300 hover:bg-slate-700 disabled:opacity-50"
+                          className="rounded-sm bg-slate-800 px-2 py-1 text-xs text-slate-300 hover:bg-slate-700 disabled:opacity-50"
                         >
                           Take back
                         </button>
@@ -327,7 +327,7 @@ function DevicesSection() {
             <button
               type="submit"
               disabled={saving || !dirty || !labelsOk}
-              className="rounded bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
+              className="rounded-sm bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
             >
               {saving ? 'Saving…' : saved ? 'Saved ✓' : 'Save devices'}
             </button>
@@ -453,9 +453,9 @@ function MastersSection({ projectId }: { projectId: string }) {
             const masterStale = !!current && isDeviceStale(current, now, MASTER_STALE_WARN_MS);
             const rowBusy = busy === p.uid;
             return (
-              <li key={p.uid} className="rounded border border-slate-800 bg-slate-950/40 p-3">
+              <li key={p.uid} className="rounded-sm border border-slate-800 bg-slate-950/40 p-3">
                 <div className="flex flex-wrap items-center gap-3">
-                  <span className="flex min-w-[8rem] items-center gap-2 text-sm font-medium text-slate-100">
+                  <span className="flex min-w-32 items-center gap-2 text-sm font-medium text-slate-100">
                     <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: colourOf(p) }} aria-hidden="true" />
                     {p.name}
                   </span>
@@ -467,7 +467,7 @@ function MastersSection({ projectId }: { projectId: string }) {
                     value={setting.deviceId ?? ''}
                     disabled={rowBusy}
                     onChange={(e) => void act(p.uid, () => setMasterDevice(p.uid, e.target.value || null))}
-                    className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-sm text-slate-100 focus:border-indigo-500 focus:outline-none disabled:opacity-50"
+                    className="rounded-sm border border-slate-700 bg-slate-800 px-2 py-1 text-sm text-slate-100 focus:border-indigo-500 focus:outline-hidden disabled:opacity-50"
                   >
                     <option value="">None</option>
                     {currentGone && setting.deviceId && (
@@ -896,7 +896,7 @@ export default function Settings() {
               type="button"
               onClick={() => void editEnv()}
               title="Open $CLAUDE_PLUGIN_DATA/.env in your default text editor (not read or sent over the network)"
-              className="rounded bg-slate-800 px-2 py-1 font-medium text-slate-200 hover:bg-slate-700"
+              className="rounded-sm bg-slate-800 px-2 py-1 font-medium text-slate-200 hover:bg-slate-700"
             >
               Edit .env
             </button>
@@ -936,7 +936,7 @@ export default function Settings() {
                   setNmSaved(false);
                 }}
                 placeholder="Jaswanth"
-                className="mt-1 w-full rounded border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-slate-100 focus:border-indigo-500 focus:outline-none"
+                className="mt-1 w-full rounded-sm border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-slate-100 focus:border-indigo-500 focus:outline-hidden"
               />
               <p className="mt-1 text-[11px] text-slate-500">
                 Comma-separated. A message that writes one of these anywhere counts as written to you.
@@ -956,7 +956,7 @@ export default function Settings() {
                   setNmSaved(false);
                 }}
                 placeholder="U012ABCDEF, U034GHIJKL"
-                className="mt-1 w-full rounded border border-slate-700 bg-slate-800 px-3 py-2 font-mono text-sm text-slate-100 focus:border-indigo-500 focus:outline-none"
+                className="mt-1 w-full rounded-sm border border-slate-700 bg-slate-800 px-3 py-2 font-mono text-sm text-slate-100 focus:border-indigo-500 focus:outline-hidden"
               />
               <p className="mt-1 text-[11px] text-slate-500">
                 Asks from these people get half the usual window (a DM is due in 2h, not 4h). Empty by default.
@@ -976,7 +976,7 @@ export default function Settings() {
             <button
               type="submit"
               disabled={nmSaving}
-              className="rounded bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
+              className="rounded-sm bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
             >
               {nmSaving ? 'Saving…' : nmSaved ? 'Saved ✓' : 'Save'}
             </button>
@@ -997,7 +997,7 @@ export default function Settings() {
                 id="settings-project"
                 value={projectId ?? ''}
                 onChange={(e) => select(e.target.value)}
-                className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-sm text-slate-100 focus:border-indigo-500 focus:outline-none"
+                className="rounded-sm border border-slate-700 bg-slate-800 px-2 py-1 text-sm text-slate-100 focus:border-indigo-500 focus:outline-hidden"
               >
                 {choices.map((c) => (
                   <option key={c.id} value={c.id}>
@@ -1044,12 +1044,12 @@ export default function Settings() {
               onChange={(e) => setRemoveCommand(e.target.value)}
               placeholder="remove_worktree -D {{path}}  (default)"
               spellCheck={false}
-              className="w-full rounded border border-slate-700 bg-slate-800 px-3 py-2 font-mono text-sm text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+              className="w-full rounded-sm border border-slate-700 bg-slate-800 px-3 py-2 font-mono text-sm text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-hidden"
             />
             <button
               type="submit"
               disabled={cmdSaving}
-              className="rounded bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
+              className="rounded-sm bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
             >
               {cmdSaving ? 'Saving…' : cmdSaved ? 'Saved ✓' : 'Save command'}
             </button>
@@ -1072,7 +1072,7 @@ export default function Settings() {
           </p>
 
           {gcsEnabled && missingPkgs.length > 0 && (
-            <div className="mt-4 rounded border border-amber-900 bg-amber-950/50 px-3 py-2 text-sm text-amber-200">
+            <div className="mt-4 rounded-sm border border-amber-900 bg-amber-950/50 px-3 py-2 text-sm text-amber-200">
               <div className="font-medium">Missing required package{missingPkgs.length > 1 ? 's' : ''}</div>
               <p className="mt-1 text-xs text-amber-300/90">
                 Archiving needs these installed. Run:
@@ -1091,7 +1091,7 @@ export default function Settings() {
                 type="checkbox"
                 checked={gcsEnabled}
                 onChange={(e) => toggleGcs(e.target.checked)}
-                className="h-4 w-4 rounded border-slate-600 bg-slate-800"
+                className="h-4 w-4 rounded-sm border-slate-600 bg-slate-800"
               />
               Enable GCS archive on worktree removal
             </label>
@@ -1105,7 +1105,7 @@ export default function Settings() {
                     readOnly
                     disabled
                     spellCheck={false}
-                    className="mt-1 w-full cursor-not-allowed rounded border border-slate-700 bg-slate-900 px-3 py-2 font-mono text-sm text-slate-400"
+                    className="mt-1 w-full cursor-not-allowed rounded-sm border border-slate-700 bg-slate-900 px-3 py-2 font-mono text-sm text-slate-400"
                   />
                   <p className="mt-1 text-[11px] text-slate-500">
                     Set via <code>GCS_BUCKET</code> in <code>.env</code> — it overrides this field.
@@ -1119,7 +1119,7 @@ export default function Settings() {
                   onChange={(e) => setGcsBucket(e.target.value)}
                   placeholder="my-ks-flow-archives"
                   spellCheck={false}
-                  className="mt-1 w-full rounded border border-slate-700 bg-slate-800 px-3 py-2 font-mono text-sm text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+                  className="mt-1 w-full rounded-sm border border-slate-700 bg-slate-800 px-3 py-2 font-mono text-sm text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-hidden"
                 />
               )}
             </div>
@@ -1131,7 +1131,7 @@ export default function Settings() {
                 onChange={(e) => setGcsPrefix(e.target.value)}
                 placeholder="keel-board"
                 spellCheck={false}
-                className="mt-1 w-full rounded border border-slate-700 bg-slate-800 px-3 py-2 font-mono text-sm text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+                className="mt-1 w-full rounded-sm border border-slate-700 bg-slate-800 px-3 py-2 font-mono text-sm text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-hidden"
               />
               <p className="mt-1 text-[11px] text-slate-500">
                 Objects land at{' '}
@@ -1143,7 +1143,7 @@ export default function Settings() {
             <button
               type="submit"
               disabled={gcsSaving}
-              className="rounded bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
+              className="rounded-sm bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
             >
               {gcsSaving ? 'Saving…' : gcsSaved ? 'Saved ✓' : 'Save archive settings'}
             </button>
@@ -1159,7 +1159,7 @@ export default function Settings() {
                   setBkEnabled(e.target.checked);
                   setBkSaved(false);
                 }}
-                className="h-4 w-4 rounded border-slate-600 bg-slate-800"
+                className="h-4 w-4 rounded-sm border-slate-600 bg-slate-800"
               />
               Daily transcript backup
             </label>
@@ -1179,13 +1179,13 @@ export default function Settings() {
                   setBkTime(e.target.value);
                   setBkSaved(false);
                 }}
-                className="mt-1 rounded border border-slate-700 bg-slate-800 px-3 py-1.5 font-mono text-sm text-slate-100 focus:border-indigo-500 focus:outline-none"
+                className="mt-1 rounded-sm border border-slate-700 bg-slate-800 px-3 py-1.5 font-mono text-sm text-slate-100 focus:border-indigo-500 focus:outline-hidden"
               />
             </div>
             <button
               type="submit"
               disabled={bkSaving}
-              className="rounded bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
+              className="rounded-sm bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
             >
               {bkSaving ? 'Saving…' : bkSaved ? 'Saved ✓' : 'Save backup settings'}
             </button>
@@ -1203,7 +1203,7 @@ export default function Settings() {
             turning it off silences <em>everything</em> of this project: stop-nudges and per-card reminders.
           </p>
 
-          <div className="mt-3 rounded border border-slate-800 bg-slate-950/40 px-3 py-2 text-xs text-slate-400">
+          <div className="mt-3 rounded-sm border border-slate-800 bg-slate-950/40 px-3 py-2 text-xs text-slate-400">
             Notifications auto-dismiss after a few seconds by default. To make them stay until you
             dismiss them, set the notifier to <span className="text-slate-300">Alerts</span>:
             System Settings → Notifications → <span className="text-slate-300">terminal-notifier</span> →
@@ -1211,14 +1211,14 @@ export default function Settings() {
             <button
               type="button"
               onClick={() => void fetch('/api/open-notification-settings', { method: 'POST' })}
-              className="ml-2 rounded bg-slate-700 px-2 py-1 text-[11px] font-medium text-slate-100 hover:bg-slate-600"
+              className="ml-2 rounded-sm bg-slate-700 px-2 py-1 text-[11px] font-medium text-slate-100 hover:bg-slate-600"
             >
               Open Notification Settings
             </button>
           </div>
 
           {remEnabled && remMissing.length > 0 && (
-            <div className="mt-4 rounded border border-amber-900 bg-amber-950/50 px-3 py-2 text-sm text-amber-200">
+            <div className="mt-4 rounded-sm border border-amber-900 bg-amber-950/50 px-3 py-2 text-sm text-amber-200">
               <div className="font-medium">terminal-notifier is required for notifications</div>
               <p className="mt-1 text-xs text-amber-300/90">
                 Without it, reminders (and waiting/permission alerts) are silent. Install it now:
@@ -1227,7 +1227,7 @@ export default function Settings() {
                 type="button"
                 onClick={installNotifier}
                 disabled={remInstalling}
-                className="mt-2 rounded bg-amber-600 px-3 py-1 text-xs font-medium text-white hover:bg-amber-500 disabled:opacity-50"
+                className="mt-2 rounded-sm bg-amber-600 px-3 py-1 text-xs font-medium text-white hover:bg-amber-500 disabled:opacity-50"
               >
                 {remInstalling ? 'Installing…' : 'Install terminal-notifier'}
               </button>
@@ -1246,7 +1246,7 @@ export default function Settings() {
                   if (e.target.checked) void checkReminderPreflight();
                   else setRemMissing([]);
                 }}
-                className="h-4 w-4 rounded border-slate-600 bg-slate-800"
+                className="h-4 w-4 rounded-sm border-slate-600 bg-slate-800"
               />
               Enable reminders
             </label>
@@ -1258,7 +1258,7 @@ export default function Settings() {
                   min={0}
                   value={remDebounce}
                   onChange={(e) => setRemDebounce(Math.max(0, Number(e.target.value) || 0))}
-                  className="mt-1 w-28 rounded border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-slate-100 focus:border-indigo-500 focus:outline-none"
+                  className="mt-1 w-28 rounded-sm border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-slate-100 focus:border-indigo-500 focus:outline-hidden"
                 />
                 <p className="mt-1 text-[11px] text-slate-500">
                   Quiet (incl. teammates) before the first notice.
@@ -1271,7 +1271,7 @@ export default function Settings() {
                   min={1}
                   value={remInterval}
                   onChange={(e) => setRemInterval(Math.max(1, Number(e.target.value) || 1))}
-                  className="mt-1 w-28 rounded border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-slate-100 focus:border-indigo-500 focus:outline-none"
+                  className="mt-1 w-28 rounded-sm border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-slate-100 focus:border-indigo-500 focus:outline-hidden"
                 />
               </div>
               <div>
@@ -1281,14 +1281,14 @@ export default function Settings() {
                   min={1}
                   value={remCap}
                   onChange={(e) => setRemCap(Math.max(1, Number(e.target.value) || 1))}
-                  className="mt-1 w-28 rounded border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-slate-100 focus:border-indigo-500 focus:outline-none"
+                  className="mt-1 w-28 rounded-sm border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-slate-100 focus:border-indigo-500 focus:outline-hidden"
                 />
               </div>
             </div>
             <button
               type="submit"
               disabled={remSaving}
-              className="rounded bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
+              className="rounded-sm bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
             >
               {remSaving ? 'Saving…' : remSaved ? 'Saved ✓' : 'Save reminder settings'}
             </button>
@@ -1320,7 +1320,7 @@ export default function Settings() {
                     setBrEnabled(e.target.checked);
                     setBrSaved(false);
                   }}
-                  className="h-4 w-4 rounded border-slate-600 bg-slate-800"
+                  className="h-4 w-4 rounded-sm border-slate-600 bg-slate-800"
                 />
                 Enable scheduled briefings
               </label>
@@ -1366,13 +1366,13 @@ export default function Settings() {
                   type="time"
                   value={brSlot}
                   onChange={(e) => setBrSlot(e.target.value)}
-                  className="rounded border border-slate-700 bg-slate-800 px-3 py-1.5 font-mono text-sm text-slate-100 focus:border-indigo-500 focus:outline-none"
+                  className="rounded-sm border border-slate-700 bg-slate-800 px-3 py-1.5 font-mono text-sm text-slate-100 focus:border-indigo-500 focus:outline-hidden"
                 />
                 <button
                   type="button"
                   onClick={addSlot}
                   disabled={brSchedule.includes(brSlot)}
-                  className="rounded bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
+                  className="rounded-sm bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
                 >
                   Add time
                 </button>
@@ -1387,7 +1387,7 @@ export default function Settings() {
             <button
               type="submit"
               disabled={brSaving}
-              className="rounded bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
+              className="rounded-sm bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
             >
               {brSaving ? 'Saving…' : brSaved ? 'Saved ✓' : 'Save briefing settings'}
             </button>

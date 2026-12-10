@@ -146,7 +146,7 @@ case "$cmd" in
       for d in app components lib; do
         diff -qr "$PLUGIN_ROOT/web/$d" "$WEB/$d" >/dev/null 2>&1 || NEED_BUILD=1
       done
-      for f in package.json proxy.ts tailwind.config.ts postcss.config.js next.config.js globals.css; do
+      for f in package.json proxy.ts postcss.config.js next.config.js globals.css; do
         [ "$f" = "globals.css" ] && continue  # lives under app/, already diffed
         diff -q "$PLUGIN_ROOT/web/$f" "$WEB/$f" >/dev/null 2>&1 || NEED_BUILD=1
       done
@@ -161,6 +161,8 @@ case "$cmd" in
       # would otherwise stay in the build (as /api/linear-refresh did), and another
       # copy's test/ would fail this build's type check.
       rm -rf "$WEB/app" "$WEB/components" "$WEB/lib" "$WEB/test"
+      # Tailwind 4 (keel-board 0.21.0) has no tailwind.config.ts: drop an older copy's, which rsync leaves.
+      rm -f "$WEB/tailwind.config.ts"
       rsync -a --exclude node_modules --exclude .next "$PLUGIN_ROOT/web/" "$WEB/"
       ( cd "$WEB" && npm install --no-audit --no-fund --cache "$DATA_DIR/.npm" && npm run build ) || BUILD_FAILED=1
     fi

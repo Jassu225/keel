@@ -109,7 +109,7 @@ export default function ErrorsPage() {
                   {e.count} failure{e.count === 1 ? '' : 's'} since {when(e.firstAt)}
                 </span>
               </div>
-              <p className="mt-1.5 break-words font-mono text-xs text-slate-300">{e.message}</p>
+              <p className="mt-1.5 wrap-break-word font-mono text-xs text-slate-300">{e.message}</p>
               <p className="mt-1 text-xs text-slate-500">
                 last {when(e.lastAt)}
                 {e.retryAt ? ` · tried again at ${when(e.retryAt)}` : ''}
@@ -132,7 +132,7 @@ export default function ErrorsPage() {
                       {e.count} failure{e.count === 1 ? '' : 's'} · {when(e.firstAt)} → fixed {when(e.resolvedAt)}
                     </span>
                   </div>
-                  <p className="mt-1 break-words font-mono text-xs text-slate-500">{e.message}</p>
+                  <p className="mt-1 wrap-break-word font-mono text-xs text-slate-500">{e.message}</p>
                 </li>
               ))}
             </ul>

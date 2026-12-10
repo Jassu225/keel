@@ -35,7 +35,7 @@ export function CopyPath({ path, on }: { path: string; /** Another device's name
       type="button"
       onClick={onCopy}
       title={on ? `Copy the worktree path (path on ${on}):\n${path}` : `Copy worktree path:\n${path}`}
-      className="rounded bg-slate-800 px-1.5 py-0.5 font-medium text-slate-400 hover:bg-slate-700 hover:text-slate-200"
+      className="rounded-sm bg-slate-800 px-1.5 py-0.5 font-medium text-slate-400 hover:bg-slate-700 hover:text-slate-200"
     >
       {copied ? 'copied' : '⧉ path'}
     </button>
@@ -106,7 +106,7 @@ export function ReminderControls({ unitId, projectId, reminders }: { unitId: str
           setOpen((o) => !o);
         }}
         title="Set a reminder"
-        className="rounded bg-slate-800 px-1.5 py-0.5 font-medium text-slate-400 hover:bg-slate-700 hover:text-slate-200"
+        className="rounded-sm bg-slate-800 px-1.5 py-0.5 font-medium text-slate-400 hover:bg-slate-700 hover:text-slate-200"
       >
         ⏰{mine.length ? ` ${mine.length}` : ''}
       </button>
@@ -114,25 +114,25 @@ export function ReminderControls({ unitId, projectId, reminders }: { unitId: str
         <form
           onSubmit={add}
           onClick={(e) => e.stopPropagation()}
-          className="mt-1 w-full space-y-1 rounded border border-slate-700 bg-slate-800 p-2"
+          className="mt-1 w-full space-y-1 rounded-sm border border-slate-700 bg-slate-800 p-2"
         >
           <input
             value={val}
             onChange={(e) => setVal(e.target.value)}
             placeholder="30m · 2h · 1d · or 2026-06-20T15:00"
             spellCheck={false}
-            className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-100 placeholder-slate-500"
+            className="w-full rounded-sm border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-100 placeholder-slate-500"
           />
           <input
             value={note}
             onChange={(e) => setNote(e.target.value)}
             placeholder="note (optional)"
-            className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-100 placeholder-slate-500"
+            className="w-full rounded-sm border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-100 placeholder-slate-500"
           />
           <button
             type="submit"
             disabled={busy}
-            className="rounded bg-indigo-600 px-2 py-0.5 text-[11px] font-medium text-white disabled:opacity-50"
+            className="rounded-sm bg-indigo-600 px-2 py-0.5 text-[11px] font-medium text-white disabled:opacity-50"
           >
             {busy ? 'setting…' : 'set reminder'}
           </button>
@@ -511,6 +511,8 @@ export function WorkUnitCard({
   /** After its worktree is removed: refresh the board so the card goes. */
   onRemoved?: () => void | Promise<void>;
 }) {
+  // The card whose details are open (components/CardDetails.tsx) is outlined.
+  const details = useCardDetails();
   // Whose card: one device owns it (its daemon alone writes it). A card from
   // before the device backfill has no deviceId and counts as this device's.
   const { board } = useShared();
@@ -572,11 +574,11 @@ export function WorkUnitCard({
 
   return (
     <div
-      className={`relative rounded-lg border bg-slate-900 p-3 shadow-sm transition ${
+      className={`relative rounded-lg border bg-slate-900 p-3 shadow-xs transition ${
         waiting ? 'border-amber-500 ring-2 ring-amber-500/30' : 'border-slate-800'
       } ${active > 0 ? 'session-glow' : overdue && !pauseRec ? 'overdue-glow' : ''} ${
         dimmed ? 'opacity-50' : ''
-      }`}
+      } ${details?.openUid === uidOf(unit) ? 'outline-2 outline-offset-1 outline-indigo-400' : ''}`}
     >
       <NeedsYouRibbon unit={unit} inbox={inbox} elsewhere={elsewhere} linked={inboxLinked} />
       <StatusRibbon unit={unit} ribbonSpace={needsYou} elsewhere={elsewhere} />
@@ -595,7 +597,7 @@ export function WorkUnitCard({
             </span>
           )}
           {unit.estimate != null && (
-            <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400">
+            <span className="rounded-sm bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400">
               {unit.estimate} pt
             </span>
           )}
@@ -614,7 +616,7 @@ export function WorkUnitCard({
               href={unit.linearUrl}
               target="_blank"
               rel="noreferrer"
-              className="rounded bg-slate-800 px-1.5 py-0.5 font-medium text-slate-300 hover:bg-slate-700"
+              className="rounded-sm bg-slate-800 px-1.5 py-0.5 font-medium text-slate-300 hover:bg-slate-700"
               title="Open the link of this unit"
             >
               Link ↗
@@ -624,7 +626,7 @@ export function WorkUnitCard({
               href={unit.linearUrl}
               target="_blank"
               rel="noreferrer"
-              className="rounded bg-indigo-950 px-1.5 py-0.5 font-medium text-indigo-300 hover:bg-indigo-900"
+              className="rounded-sm bg-indigo-950 px-1.5 py-0.5 font-medium text-indigo-300 hover:bg-indigo-900"
               title="Open in Linear"
             >
               Linear ↗
@@ -635,7 +637,7 @@ export function WorkUnitCard({
             href={unit.slackThreadUrl}
             target="_blank"
             rel="noreferrer"
-            className="rounded bg-fuchsia-950 px-1.5 py-0.5 font-medium text-fuchsia-300 hover:bg-fuchsia-900"
+            className="rounded-sm bg-fuchsia-950 px-1.5 py-0.5 font-medium text-fuchsia-300 hover:bg-fuchsia-900"
             title="Open the source Slack thread"
           >
             Slack ↗
@@ -646,7 +648,7 @@ export function WorkUnitCard({
             href={unit.pr.url}
             target="_blank"
             rel="noreferrer"
-            className="rounded bg-violet-950 px-1.5 py-0.5 font-medium text-violet-300 hover:bg-violet-900"
+            className="rounded-sm bg-violet-950 px-1.5 py-0.5 font-medium text-violet-300 hover:bg-violet-900"
           >
             PR{unit.pr.number ? ` #${unit.pr.number}` : ''}
           </a>
@@ -658,7 +660,7 @@ export function WorkUnitCard({
             rel="noreferrer"
             title={inboxTip}
             onClick={(e) => e.stopPropagation()}
-            className="rounded bg-orange-950 px-1.5 py-0.5 font-medium text-orange-200 hover:bg-orange-900"
+            className="rounded-sm bg-orange-950 px-1.5 py-0.5 font-medium text-orange-200 hover:bg-orange-900"
           >
             Inbox ↗
           </a>
@@ -671,12 +673,12 @@ export function WorkUnitCard({
               rel="noreferrer"
               title={`Open the thread: ${inboxTip}`}
               onClick={(e) => e.stopPropagation()}
-              className="rounded bg-amber-400 px-1.5 py-0.5 font-semibold text-amber-950 hover:bg-amber-300"
+              className="rounded-sm bg-amber-400 px-1.5 py-0.5 font-semibold text-amber-950 hover:bg-amber-300"
             >
               ⏳ waiting: Inbox ↗
             </a>
           ) : (
-            <span className="rounded bg-amber-400 px-1.5 py-0.5 font-semibold text-amber-950">
+            <span className="rounded-sm bg-amber-400 px-1.5 py-0.5 font-semibold text-amber-950">
               ⏳ waiting: {unit.waiting?.tool}
             </span>
           ))}
@@ -731,7 +733,7 @@ export function WorkUnitCard({
       {/* Which device owns the card: its own last row, as wide as the card, truncated only beyond that. */}
       {showDeviceChips(board.devices) && (
         <div className="mt-1.5 flex min-w-0">
-          <DeviceChip deviceId={ownerId} selfLabel="This device" shrink className="!max-w-full" />
+          <DeviceChip deviceId={ownerId} selfLabel="This device" shrink className="max-w-full!" />
         </div>
       )}
     </div>

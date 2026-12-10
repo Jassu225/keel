@@ -151,7 +151,7 @@ export function AddDialog({
           <button
             type="submit"
             disabled={saving || !ready}
-            className="rounded-md border border-indigo-600 bg-indigo-600 px-4 py-2 font-semibold text-white hover:bg-indigo-500 disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-300"
+            className="rounded-md border border-indigo-600 bg-indigo-600 px-4 py-2 font-semibold text-white hover:bg-indigo-500 disabled:opacity-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-indigo-300"
           >
             {saving ? 'Adding…' : 'Add'}
           </button>

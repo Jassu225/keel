@@ -29,7 +29,7 @@ function CopyButton({ text }: { text: string }) {
           /* clipboard blocked: the command stays selectable */
         }
       }}
-      className="shrink-0 rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-slate-200 hover:bg-slate-700"
+      className="shrink-0 rounded-sm border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-slate-200 hover:bg-slate-700"
     >
       {copied ? 'copied' : 'Copy'}
     </button>
@@ -112,12 +112,12 @@ function ProjectRow({
             disabled={!row}
             aria-label={`Name of ${tracked.id}`}
             title={row ? undefined : 'The daemon has not created this project’s shared row yet'}
-            className="min-w-0 flex-1 rounded border border-slate-700 bg-slate-800 px-2 py-1 text-sm text-slate-100 focus:border-indigo-500 focus:outline-none disabled:opacity-60"
+            className="min-w-0 flex-1 rounded-sm border border-slate-700 bg-slate-800 px-2 py-1 text-sm text-slate-100 focus:border-indigo-500 focus:outline-hidden disabled:opacity-60"
           />
           <button
             type="submit"
             disabled={!row || !dirty || saving || !name.trim()}
-            className="shrink-0 rounded bg-indigo-600 px-3 py-1 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-40"
+            className="shrink-0 rounded-sm bg-indigo-600 px-3 py-1 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-40"
           >
             {saving ? 'Saving…' : 'Save'}
           </button>
@@ -168,7 +168,7 @@ function ProjectRow({
       </form>
 
       {confirming ? (
-        <div className="mt-3 rounded border border-amber-900 bg-amber-950/40 px-3 py-2 text-xs text-amber-200">
+        <div className="mt-3 rounded-sm border border-amber-900 bg-amber-950/40 px-3 py-2 text-xs text-amber-200">
           <p>
             Stop showing <span className="font-semibold">{savedName}</span> on this Mac? This Mac&apos;s daemon stops following it
             (it runs <code className="text-amber-100">keel-project set {tracked.id} board off</code>). Its cards stay in the store, and it
@@ -179,7 +179,7 @@ function ProjectRow({
               type="button"
               onClick={() => setConfirming(false)}
               disabled={stopping}
-              className="rounded px-3 py-1 text-slate-300 hover:bg-slate-800"
+              className="rounded-sm px-3 py-1 text-slate-300 hover:bg-slate-800"
             >
               Cancel
             </button>
@@ -187,7 +187,7 @@ function ProjectRow({
               type="button"
               onClick={() => void stop()}
               disabled={stopping}
-              className="rounded bg-red-800 px-3 py-1 font-medium text-red-50 hover:bg-red-700 disabled:opacity-50"
+              className="rounded-sm bg-red-800 px-3 py-1 font-medium text-red-50 hover:bg-red-700 disabled:opacity-50"
             >
               {stopping ? 'Stopping…' : 'Stop showing on this Mac'}
             </button>
@@ -197,7 +197,7 @@ function ProjectRow({
         <button
           type="button"
           onClick={() => setConfirming(true)}
-          className="mt-3 rounded border border-slate-700 px-2.5 py-1 text-xs text-slate-300 hover:bg-slate-800"
+          className="mt-3 rounded-sm border border-slate-700 px-2.5 py-1 text-xs text-slate-300 hover:bg-slate-800"
         >
           Stop showing on this Mac
         </button>
@@ -256,7 +256,7 @@ export function ProjectsSettings() {
           To add a project, run this once in its folder, in a terminal (the board never adds one):
         </p>
         <div className="mt-2 flex items-center gap-2">
-          <code className="flex-1 rounded border border-slate-700 bg-slate-800 px-3 py-2 font-mono text-sm text-slate-100">{ADD_CMD}</code>
+          <code className="flex-1 rounded-sm border border-slate-700 bg-slate-800 px-3 py-2 font-mono text-sm text-slate-100">{ADD_CMD}</code>
           <CopyButton text={ADD_CMD} />
         </div>
       </div>

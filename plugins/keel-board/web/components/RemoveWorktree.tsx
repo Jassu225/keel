@@ -1,6 +1,6 @@
 'use client';
+import { ModalDialog } from '@/components/ui/ModalDialog';
 import { useEffect, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { SeeLogs, useStreams } from '@/components/StreamPanel';
 import { removeKey } from '@/lib/backupStreams';
 import { uidOf } from '@/lib/projects';
@@ -143,14 +143,14 @@ export function RemoveWorktree({
               <button
                 type="button"
                 onClick={() => dismiss(key)}
-                className="rounded bg-slate-800 px-3 py-1 text-[11px] font-medium text-slate-300 hover:bg-slate-700"
+                className="rounded-sm bg-slate-800 px-3 py-1 text-[11px] font-medium text-slate-300 hover:bg-slate-700"
               >
                 Cancel
               </button>
               <button
                 type="button"
                 onClick={() => void doRemove(true)}
-                className="rounded bg-red-700 px-3 py-1 text-[11px] font-medium text-white hover:bg-red-600"
+                className="rounded-sm bg-red-700 px-3 py-1 text-[11px] font-medium text-white hover:bg-red-600"
               >
                 Kill sessions &amp; remove
               </button>
@@ -184,7 +184,7 @@ export function RemoveWorktree({
         }}
         disabled={busy}
         title="Remove this git worktree"
-        className="rounded bg-red-950/60 px-2 py-0.5 text-[11px] font-medium text-red-300 hover:bg-red-900/70 disabled:opacity-50"
+        className="rounded-sm bg-red-950/60 px-2 py-0.5 text-[11px] font-medium text-red-300 hover:bg-red-900/70 disabled:opacity-50"
       >
         {stream?.isRunning ? 'removing…' : 'Remove'}
       </button>
@@ -203,9 +203,8 @@ export function RemoveWorktree({
 }
 
 /**
- * Confirm a worktree removal. Portalled to <body> so a card's transform or
- * overflow can't trap the overlay; every click stops propagation because React
- * still bubbles portal events up to the card underneath.
+ * Confirm a worktree removal, in the shared top-layer dialog (components/ui/ModalDialog.tsx):
+ * it works from a card and from the card details drawer alike.
  */
 function RemoveDialog({
   unit,
@@ -223,40 +222,17 @@ function RemoveDialog({
   onCancel: () => void;
   onConfirm: () => void;
 }) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') onCancel();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onCancel]);
 
   // What the board runs (variable references, not the values); empty: the default remove_worktree.
   const command = removeCommand === null ? null : substitutePlaceholders(removeCommand.trim() || DEFAULT_REMOVE_COMMAND);
 
-  return createPortal(
-    <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/60 p-4 pt-24"
-      onClick={(e) => {
-        e.stopPropagation();
-        onCancel();
-      }}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="remove-dialog-title"
-        className="w-full max-w-lg rounded-lg border border-slate-700 bg-slate-900 p-5 text-left text-sm shadow-xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <h2 id="remove-dialog-title" className="mb-2 text-sm font-semibold text-slate-100">
-          Remove the {unit.identifier} worktree?
-        </h2>
+  return (
+    <ModalDialog title={<>Remove the {unit.identifier} worktree?</>} onCancel={onCancel}>
         <p className="mb-1 text-xs text-slate-300">{unit.title}</p>
         <p className="mb-4 break-all font-mono text-[10px] text-slate-500">{unit.worktreeDir}</p>
 
         {!completed && (
-          <p className="mb-4 rounded bg-red-950/60 px-2 py-1.5 text-[11px] text-red-300">
+          <p className="mb-4 rounded-sm bg-red-950/60 px-2 py-1.5 text-[11px] text-red-300">
             This ticket is not finished
             {unit.linearStatus ? ` (Linear: ${unit.linearStatus})` : ''}. Push any commits you want to keep first:
             if your removal command deletes the branch, unpushed work on it is gone.
@@ -273,7 +249,7 @@ function RemoveDialog({
         <p className="mb-1 text-[11px] text-slate-500">
           {backupFirst ? '2. Then runs your removal command:' : 'Runs your removal command:'}
         </p>
-        <p className="mb-5 break-all rounded bg-slate-950 px-2 py-1.5 font-mono text-[10px] text-slate-400">
+        <p className="mb-5 break-all rounded-sm bg-slate-950 px-2 py-1.5 font-mono text-[10px] text-slate-400">
           {removeCommand === null ? 'loading…' : command ?? 'none set — configure one in Settings'}
         </p>
 
@@ -281,7 +257,7 @@ function RemoveDialog({
           <button
             type="button"
             onClick={onCancel}
-            className="rounded px-3 py-1.5 text-xs text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+            className="rounded-sm px-3 py-1.5 text-xs text-slate-400 hover:bg-slate-800 hover:text-slate-200"
           >
             Cancel
           </button>
@@ -289,13 +265,11 @@ function RemoveDialog({
             type="button"
             autoFocus
             onClick={onConfirm}
-            className="rounded bg-red-800 px-3 py-1.5 text-xs font-medium text-red-50 hover:bg-red-700"
+            className="rounded-sm bg-red-800 px-3 py-1.5 text-xs font-medium text-red-50 hover:bg-red-700"
           >
             Remove worktree
           </button>
         </div>
-      </div>
-    </div>,
-    document.body,
+    </ModalDialog>
   );
 }

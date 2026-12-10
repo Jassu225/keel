@@ -134,7 +134,7 @@ export default function ProcessesPage() {
         )}
 
         {daemonCount > 1 && (
-          <div className="mt-3 rounded border border-amber-900 bg-amber-950/50 px-3 py-2 text-sm text-amber-200">
+          <div className="mt-3 rounded-sm border border-amber-900 bg-amber-950/50 px-3 py-2 text-sm text-amber-200">
             ⚠ {daemonCount} keel-board daemons running — expected 1. Kill the older one(s); the
             newest (kept) is the live daemon.
           </div>
@@ -171,7 +171,7 @@ export default function ProcessesPage() {
                       {p.name}
                       {p.build?.dev && (
                         <span
-                          className="ml-2 rounded border border-amber-700 bg-amber-950/50 px-1 py-px text-[10px] uppercase tracking-wide text-amber-300"
+                          className="ml-2 rounded-sm border border-amber-700 bg-amber-950/50 px-1 py-px text-[10px] uppercase tracking-wide text-amber-300"
                           title={`Dev build: built from ${p.build.pluginRoot}, not an installed release`}
                         >
                           dev
@@ -189,7 +189,7 @@ export default function ProcessesPage() {
                           {p.versions.map((v) => (
                             <span
                               key={v.name}
-                              className="whitespace-nowrap rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[11px] text-slate-300"
+                              className="whitespace-nowrap rounded-sm border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[11px] text-slate-300"
                             >
                               <span className="text-slate-500">{v.name}</span> {v.version}
                             </span>
@@ -208,7 +208,7 @@ export default function ProcessesPage() {
                           type="button"
                           onClick={() => void kill(p.pid)}
                           disabled={killing === p.pid}
-                          className="rounded border border-rose-800 bg-rose-950/50 px-2 py-1 text-xs text-rose-300 hover:bg-rose-900/60 disabled:opacity-50"
+                          className="rounded-sm border border-rose-800 bg-rose-950/50 px-2 py-1 text-xs text-rose-300 hover:bg-rose-900/60 disabled:opacity-50"
                         >
                           {killing === p.pid ? 'killing…' : 'Kill'}
                         </button>

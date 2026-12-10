@@ -87,9 +87,9 @@ export function Modal({
 }
 
 export const inputCls =
-  'rounded-md border border-slate-700 bg-slate-950 px-2.5 py-2 text-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400';
+  'rounded-md border border-slate-700 bg-slate-950 px-2.5 py-2 text-slate-200 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-indigo-400';
 export const btnGhost =
-  'rounded-md border border-slate-700 px-3.5 py-1.5 text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400';
+  'rounded-md border border-slate-700 px-3.5 py-1.5 text-slate-300 hover:bg-slate-800 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-indigo-400';
 
 export async function post(url: string, body: unknown): Promise<string | null> {
   try {
@@ -113,7 +113,7 @@ function ItemSummary({ item, now }: { item: BriefingItemDoc; now: number }) {
   return (
     <div className={`flex flex-col gap-1.5 rounded-lg border px-3.5 py-3 ${frame}`}>
       <div className="flex flex-wrap items-center gap-2 text-[12.5px] text-slate-400">
-        <span className={`rounded px-2 py-0.5 text-[11px] font-bold tracking-wide ${KIND_CLS[item.kind]}`}>
+        <span className={`rounded-sm px-2 py-0.5 text-[11px] font-bold tracking-wide ${KIND_CLS[item.kind]}`}>
           {KIND_LABEL[item.kind]}
         </span>
         <span>
@@ -163,7 +163,7 @@ function DayPicker({
   const other = value && !days.some((d) => d.value === value) ? value : null;
   const otherDate = other ? new Date(`${other}T00:00`) : null;
   const btn = (selected: boolean): string =>
-    `flex flex-col items-center rounded-lg border px-3 py-1.5 text-[13px] focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
+    `flex flex-col items-center rounded-lg border px-3 py-1.5 text-[13px] focus:outline-hidden focus-visible:ring-2 focus-visible:ring-indigo-400 ${
       selected
         ? 'border-indigo-500 bg-indigo-950 text-indigo-100'
         : 'border-slate-700 bg-[#111a2e] text-slate-200 hover:border-indigo-500'
@@ -206,7 +206,7 @@ function DayPicker({
           onClick={openCalendar}
           aria-label="Pick another day"
           title="Pick another day"
-          className="relative flex items-center rounded-lg border border-slate-700 bg-[#111a2e] px-3 text-slate-200 hover:border-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+          className="relative flex items-center rounded-lg border border-slate-700 bg-[#111a2e] px-3 text-slate-200 hover:border-indigo-500 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-indigo-400"
         >
           <CalendarIcon size={18} />
           <input
@@ -339,7 +339,7 @@ export function DueDialog({
             type="button"
             onClick={() => pick(p.at)}
             title={`${shortDay(p.at)} ${hhmm(p.at)}`}
-            className="rounded-lg border border-slate-700 bg-[#111a2e] py-2.5 text-slate-200 hover:border-indigo-500 hover:bg-indigo-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+            className="rounded-lg border border-slate-700 bg-[#111a2e] py-2.5 text-slate-200 hover:border-indigo-500 hover:bg-indigo-950 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-indigo-400"
           >
             {p.label}
           </button>
@@ -400,7 +400,7 @@ export function DueDialog({
           <button
             type="submit"
             disabled={!chosen || same || saving}
-            className="rounded-md border border-indigo-600 bg-indigo-600 px-3.5 py-1.5 font-semibold text-white hover:bg-indigo-500 disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-300"
+            className="rounded-md border border-indigo-600 bg-indigo-600 px-3.5 py-1.5 font-semibold text-white hover:bg-indigo-500 disabled:opacity-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-indigo-300"
           >
             {saving ? 'Saving…' : chosen ? `Set due ${when(chosen.toISOString(), now)}` : 'Set due'}
           </button>
@@ -566,7 +566,7 @@ export function ArchiveDialog({
           <button
             type="submit"
             disabled={saving}
-            className="rounded-md border border-red-600 bg-red-600 px-4 py-2 font-semibold text-white hover:bg-red-500 disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-300"
+            className="rounded-md border border-red-600 bg-red-600 px-4 py-2 font-semibold text-white hover:bg-red-500 disabled:opacity-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-red-300"
           >
             {saving ? 'Archiving…' : many ? `Archive ${items.length}` : 'Archive'}
           </button>

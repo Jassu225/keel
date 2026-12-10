@@ -125,7 +125,7 @@ export function DeviceChip({
       : `${deviceColorClass(id)} ${stale ? 'opacity-50' : ''}`;
   return (
     <span
-      className={`inline-block max-w-[10rem] ${shrink ? 'min-w-0 shrink' : 'shrink-0'} truncate whitespace-nowrap rounded border px-1.5 py-0.5 text-[10px] font-medium ${look} ${className}`}
+      className={`inline-block max-w-40 ${shrink ? 'min-w-0 shrink' : 'shrink-0'} truncate whitespace-nowrap rounded-sm border px-1.5 py-0.5 text-[10px] font-medium ${look} ${className}`}
       title={title}
     >
       {prefix}

@@ -149,7 +149,7 @@ export function UpdateCheck() {
                 Could not check: {result.reason ?? 'the check failed'}
               </p>
               {result.raw && (
-                <pre className="mt-2 max-h-32 overflow-auto whitespace-pre-wrap break-words rounded bg-slate-950 p-2 font-mono text-[10.5px] text-slate-400">
+                <pre className="mt-2 max-h-32 overflow-auto whitespace-pre-wrap wrap-break-word rounded-sm bg-slate-950 p-2 font-mono text-[10.5px] text-slate-400">
                   {result.raw}
                 </pre>
               )}
@@ -181,7 +181,7 @@ export function UpdateCheck() {
               <button
                 type="button"
                 onClick={() => void updateNow()}
-                className="mt-2 rounded-md border border-indigo-600 bg-indigo-600 px-3 py-1.5 font-semibold text-white hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-300"
+                className="mt-2 rounded-md border border-indigo-600 bg-indigo-600 px-3 py-1.5 font-semibold text-white hover:bg-indigo-500 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-indigo-300"
               >
                 Update now
               </button>

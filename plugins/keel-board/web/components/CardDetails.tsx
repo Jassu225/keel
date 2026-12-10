@@ -8,12 +8,20 @@
 // backup). Its parts follow the same rule as the pane's: Linear and Slack only
 // for a project whose profile names them (`projects/<id>.sources`).
 //
-// It opens over everything, the action panels included. An action started in
-// it (back up, restore, remove) opens its stream panel, so the details close
-// then and the stream shows. The open card is kept by uid at the board: the
-// columns virtualize their cards, so a card's own state would not survive a
-// scroll. The details close when the card goes (after a removal) and on Escape.
+// It is UI SDK's Drawer (@ui-sdk/react; docs in node_modules/@ui-sdk/react/docs),
+// from the right, modal: a dim backdrop, the board behind inert and unscrolled,
+// focus kept inside and returned to the card's ☰ on close; Escape and a press on
+// the backdrop close it. Its header (ticket, title, links) stays put while the
+// sections scroll; dragging it is off, since its text is there to select and copy.
+// It opens over everything, the action panels included (they're inert behind it).
+// An action started in it (back up, restore, remove) opens its stream panel, so
+// the details close then and the stream shows; the confirms before those actions
+// are top-layer dialogs too (components/ui/ModalDialog.tsx), so they open above it.
+// The open card is kept by uid at the board: the columns virtualize their cards,
+// so a card's own state would not survive a scroll. The last card stays drawn
+// while the drawer slides out. The details close when the card goes (after a removal).
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { Drawer, DrawerBackdrop, DrawerClose, DrawerContent, DrawerTitle } from '@ui-sdk/react/drawer';
 import type { InboxAddress, ReminderDoc, SessionDoc, WorkUnitDoc } from '@/lib/types';
 import { useShared } from '@/lib/boardData';
 import { uidOf } from '@/lib/projects';
@@ -55,13 +63,44 @@ export function CardDetailsProvider({
   onRemoved?: () => void | Promise<void>;
 }) {
   const [openUid, setOpenUid] = useState<string | null>(null);
-  const api = useMemo<DetailsApi>(() => ({ openUid, open: setOpenUid, close: () => setOpenUid(null) }), [openUid]);
+  // The card drawn in the drawer: the open one, kept while the drawer slides out.
+  const [shownUid, setShownUid] = useState<string | null>(null);
+  const api = useMemo<DetailsApi>(
+    () => ({
+      openUid,
+      open: (uid: string) => {
+        setShownUid(uid);
+        setOpenUid(uid);
+      },
+      close: () => setOpenUid(null),
+    }),
+    [openUid],
+  );
   return (
     <Ctx.Provider value={api}>
       {children}
-      {openUid && (
-        <DetailsPanel uid={openUid} sessions={sessions} reminders={reminders} inbox={inbox} onRemoved={onRemoved} onClose={api.close} />
-      )}
+      <Drawer
+        side="right"
+        open={openUid !== null}
+        onOpenChange={(open) => {
+          if (!open) setOpenUid(null);
+        }}
+        onOpenChangeComplete={(open) => {
+          if (!open) setShownUid(null);
+        }}
+      >
+        <DrawerBackdrop className="bg-slate-950/60" />
+        <DrawerContent
+          initialFocus="content"
+          className="h-dvh w-140 max-w-full border-l border-slate-700 bg-slate-900 text-slate-200 shadow-[-24px_0_48px_rgba(0,0,0,0.45)] outline-hidden"
+        >
+          <div data-drawer-no-drag className="flex h-full flex-col">
+            {shownUid && (
+              <DetailsPanel uid={shownUid} sessions={sessions} reminders={reminders} inbox={inbox} onRemoved={onRemoved} onClose={api.close} />
+            )}
+          </div>
+        </DrawerContent>
+      </Drawer>
     </Ctx.Provider>
   );
 }
@@ -79,7 +118,7 @@ function Row({ label, children }: { label: React.ReactNode; children: React.Reac
   return (
     <div className="grid grid-cols-[8.5rem_minmax(0,1fr)] gap-3 text-[13px] leading-5">
       <span className="truncate text-slate-400">{label}</span>
-      <span className="min-w-0 break-words text-slate-200">{children}</span>
+      <span className="min-w-0 wrap-break-word text-slate-200">{children}</span>
     </div>
   );
 }
@@ -109,6 +148,21 @@ const PHASE_GLYPH: Record<string, { glyph: string; cls: string }> = {
   SKIPPED: { glyph: '–', cls: 'text-slate-500' },
 };
 
+/** A path in a home folder, shown from `~` (the copy button still copies the whole path). */
+function homeShort(path: string): string {
+  return path.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, '~');
+}
+
+/** A path or branch that wraps after a `/` or `-`, never inside a word. */
+function breakable(text: string): React.ReactNode {
+  return text.split(/(?<=[/-])/).map((part, i) => (
+    <span key={i}>
+      {i > 0 && <wbr />}
+      {part}
+    </span>
+  ));
+}
+
 function when(iso: string | null): string {
   if (!iso) return '…';
   const d = new Date(iso);
@@ -133,14 +187,7 @@ function DetailsPanel({
   const { board } = useShared();
   const unit = board.workUnits.find((u) => uidOf(u) === uid) ?? null;
 
-  // Escape closes; so does the card going away (removed).
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  // The card going away (removed) closes the details; Escape is the drawer's.
   useEffect(() => {
     if (!unit) onClose();
   }, [unit, onClose]);
@@ -202,65 +249,60 @@ function DetailsPanel({
   const color = statusColor(unit);
 
   return (
-    <aside
-      role="dialog"
-      aria-label={`${unit.identifier} details`}
-      className="fixed inset-y-0 right-0 z-[60] flex w-[35rem] max-w-full flex-col border-l border-slate-700 bg-slate-900 shadow-[-24px_0_48px_rgba(0,0,0,0.45)]"
-    >
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="space-y-2.5 px-6 pb-4 pt-5">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="rounded bg-indigo-950 px-2 py-0.5 font-mono text-xs font-semibold text-indigo-200">{unit.identifier}</span>
-            {usesLinear && unit.linearStatus && (
-              <span className="flex items-center gap-1.5 rounded bg-slate-800 px-2 py-0.5 text-[11px] font-medium" style={{ color }}>
-                <span className="inline-block h-2 w-2 rounded-full" style={{ backgroundColor: color }} />
-                {unit.linearStatus}
-              </span>
-            )}
-            {usesLinear && unit.linearSyncedAt && <span className="text-[11px] text-slate-400">read {relTime(unit.linearSyncedAt)}</span>}
-            <AutoSwitch unit={unit} isMine={isMine} ownerId={ownerId} ownerName={ownerName} canSwitch={!done && !!unit.worktreeDir} />
-            <DeviceChip deviceId={ownerId} selfLabel="This device" shrink />
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close details"
-              className="ml-auto rounded px-2 py-0.5 text-base text-slate-400 hover:bg-slate-800 hover:text-slate-100"
-            >
-              ✕
-            </button>
-          </div>
-          {currentPhase && (
-            <div className="flex items-center gap-2 text-[13px]">
-              <span className="font-semibold text-indigo-300">{currentPhase.label} phase</span>
-              <span className="rounded bg-sky-950 px-1.5 py-0.5 text-[11px] text-sky-200">{currentPhase.status.toLowerCase().replace(/_/g, ' ')}</span>
-            </div>
+    <>
+      <header className="shrink-0 space-y-2.5 border-b border-slate-800 px-6 pb-4 pt-5">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="rounded-sm bg-indigo-950 px-2 py-0.5 font-mono text-xs font-semibold text-indigo-200">{unit.identifier}</span>
+          {usesLinear && unit.linearStatus && (
+            <span className="flex items-center gap-1.5 rounded-sm bg-slate-800 px-2 py-0.5 text-[11px] font-medium" style={{ color }}>
+              <span className="inline-block h-2 w-2 rounded-full" style={{ backgroundColor: color }} />
+              {unit.linearStatus}
+            </span>
           )}
-          <h2 className="text-xl font-semibold leading-7 text-slate-100">{unit.title}</h2>
-          {meta.length > 0 && <p className="text-xs text-slate-400">{meta.join(' · ')}</p>}
-          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-            {unit.linearUrl && (unit.type === 'unit' || usesLinear) && (
-              <a href={unit.linearUrl} target="_blank" rel="noreferrer" className="rounded bg-indigo-950 px-1.5 py-0.5 font-medium text-indigo-300 hover:bg-indigo-900">
-                {unit.type === 'unit' ? 'Link ↗' : 'Linear ↗'}
-              </a>
-            )}
-            {usesSlack && unit.slackThreadUrl && (
-              <a href={unit.slackThreadUrl} target="_blank" rel="noreferrer" className="rounded bg-fuchsia-950 px-1.5 py-0.5 font-medium text-fuchsia-300 hover:bg-fuchsia-900">
-                Slack ↗
-              </a>
-            )}
-            {unit.pr && (
-              <a href={unit.pr.url} target="_blank" rel="noreferrer" className="rounded bg-violet-950 px-1.5 py-0.5 font-medium text-violet-300 hover:bg-violet-900">
-                PR{unit.pr.number ? ` #${unit.pr.number}` : ''} ↗
-              </a>
-            )}
-            {waitsOnYou > 0 && (
-              <span className="rounded bg-amber-400 px-1.5 py-0.5 font-semibold text-amber-950">
-                ✋ Inbox: {waitsOnYou} waiting on you ↓
-              </span>
-            )}
-            {(isMine || !unit.worktreeDir) && <TranscriptBackup unit={unit} restoreOnly={!unit.worktreeDir || !isMine} />}
-          </div>
+          {usesLinear && unit.linearSyncedAt && <span className="text-[11px] text-slate-400">read {relTime(unit.linearSyncedAt)}</span>}
+          <AutoSwitch unit={unit} isMine={isMine} ownerId={ownerId} ownerName={ownerName} canSwitch={!done && !!unit.worktreeDir} />
+          <DeviceChip deviceId={ownerId} selfLabel="This device" shrink />
+          <DrawerClose
+            aria-label="Close details"
+            className="ml-auto rounded-sm px-2 py-0.5 text-base text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+          >
+            ✕
+          </DrawerClose>
         </div>
+        {currentPhase && (
+          <div className="flex items-center gap-2 text-[13px]">
+            <span className="font-semibold text-indigo-300">{currentPhase.label} phase</span>
+            <span className="rounded-sm bg-sky-950 px-1.5 py-0.5 text-[11px] text-sky-200">{currentPhase.status.toLowerCase().replace(/_/g, ' ')}</span>
+          </div>
+        )}
+        <DrawerTitle className="text-xl font-semibold leading-7 text-slate-100">{unit.title}</DrawerTitle>
+        {meta.length > 0 && <p className="text-xs text-slate-400">{meta.join(' · ')}</p>}
+        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+          {unit.linearUrl && (unit.type === 'unit' || usesLinear) && (
+            <a href={unit.linearUrl} target="_blank" rel="noreferrer" className="rounded-sm bg-indigo-950 px-1.5 py-0.5 font-medium text-indigo-300 hover:bg-indigo-900">
+              {unit.type === 'unit' ? 'Link ↗' : 'Linear ↗'}
+            </a>
+          )}
+          {usesSlack && unit.slackThreadUrl && (
+            <a href={unit.slackThreadUrl} target="_blank" rel="noreferrer" className="rounded-sm bg-fuchsia-950 px-1.5 py-0.5 font-medium text-fuchsia-300 hover:bg-fuchsia-900">
+              Slack ↗
+            </a>
+          )}
+          {unit.pr && (
+            <a href={unit.pr.url} target="_blank" rel="noreferrer" className="rounded-sm bg-violet-950 px-1.5 py-0.5 font-medium text-violet-300 hover:bg-violet-900">
+              PR{unit.pr.number ? ` #${unit.pr.number}` : ''} ↗
+            </a>
+          )}
+          {waitsOnYou > 0 && (
+            <span className="rounded-sm bg-amber-400 px-1.5 py-0.5 font-semibold text-amber-950">
+              ✋ Inbox: {waitsOnYou} waiting on you ↓
+            </span>
+          )}
+          {(isMine || !unit.worktreeDir) && <TranscriptBackup unit={unit} restoreOnly={!unit.worktreeDir || !isMine} />}
+        </div>
+      </header>
+
+      <div className="min-h-0 flex-1 overflow-y-auto [&>section:first-child]:border-t-0">
 
         {d && d.phases.length > 0 && (
           <Section title="PHASES">
@@ -302,9 +344,14 @@ function DetailsPanel({
             )}
           </Row>
           <Row label="Earlier">
-            <span className="text-slate-400" title={absTime(unit.lastActivity)}>
-              {unit.sessionIds.length} session{unit.sessionIds.length === 1 ? '' : 's'} · last active {relTime(unit.lastActivity)}
-            </span>
+            {unit.sessionIds.length === 0 ? (
+              <span className="text-slate-400">None yet</span>
+            ) : (
+              <span className="text-slate-400" title={absTime(unit.lastActivity)}>
+                {unit.sessionIds.length} session{unit.sessionIds.length === 1 ? '' : 's'}
+                {unit.lastActivity ? ` · last active ${relTime(unit.lastActivity)}` : ''}
+              </span>
+            )}
           </Row>
         </Section>
 
@@ -364,14 +411,19 @@ function DetailsPanel({
         )}
 
         <Section title="REMINDERS">
-          {myReminders.length === 0 && <p className="text-[13px] text-slate-400">None set.</p>}
-          <ReminderControls unitId={unit.unitId} projectId={unit.projectId ?? ''} reminders={reminders} />
+          <div className="flex flex-wrap items-center gap-2 text-[13px]">
+            {myReminders.length === 0 && <span className="text-slate-400">None set</span>}
+            <ReminderControls unitId={unit.unitId} projectId={unit.projectId ?? ''} reminders={reminders} />
+          </div>
         </Section>
 
         <Section title="WORKSPACE">
           {unit.worktreeDir ? (
             <Row label="Worktree">
-              <span className="font-mono text-xs">{unit.worktreeDir}</span> <CopyPath path={unit.worktreeDir} on={elsewhere} />
+              <span className="font-mono text-xs" title={unit.worktreeDir}>
+                {breakable(homeShort(unit.worktreeDir))}
+              </span>{' '}
+              <CopyPath path={unit.worktreeDir} on={elsewhere} />
             </Row>
           ) : (
             <Row label="Worktree">
@@ -380,22 +432,22 @@ function DetailsPanel({
           )}
           {workflowDir && (
             <Row label="Workflow">
-              <span className="font-mono text-xs">{workflowLabel(workflowDir)}</span> <CopyPath path={workflowDir} on={elsewhere} />
+              <span className="font-mono text-xs">{breakable(workflowLabel(workflowDir))}</span> <CopyPath path={workflowDir} on={elsewhere} />
             </Row>
           )}
           {branch && (
             <Row label="Branch">
-              <span className="font-mono text-xs">{branch}</span>
+              <span className="font-mono text-xs">{breakable(branch)}</span>
             </Row>
           )}
         </Section>
       </div>
 
       {isMine && unit.worktreeDir && (
-        <div className="flex justify-end border-t border-slate-800 px-6 py-3 text-[11px]">
+        <footer className="flex shrink-0 justify-end border-t border-slate-800 px-6 py-3 text-[11px]">
           <RemoveWorktree unit={unit} completed={done} onRemoved={onRemoved} />
-        </div>
+        </footer>
       )}
-    </aside>
+    </>
   );
 }

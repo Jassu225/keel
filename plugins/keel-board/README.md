@@ -843,7 +843,11 @@ Each card carries quick links + live state:
   `subagentActivity` (at most once a minute).
 - **☰ details** — at the right of the status ribbon: opens the card's details in a
   panel from the right (`web/components/CardDetails.tsx`), over everything, the
-  action panels included. It shows what the keel plugin's `/keel-project` pane
+  action panels included. It is a modal drawer (UI SDK, below): the board dims
+  and can't be clicked or scrolled behind it, focus stays inside and goes back to
+  the ☰ when it closes (✕, Escape or a click on the dimmed board), the header
+  (ticket, title, links) stays put while the sections scroll, and the open card
+  is outlined. It shows what the keel plugin's `/keel-project` pane
   shows, read from the card's `state` (`web/lib/cardDetails.ts`): the phases with
   their time engaged (`phases[].engaged_minutes`, `time_spent`, which the keel
   time-log hook writes into state.yaml, so another device's card has them too),
@@ -1509,6 +1513,21 @@ cd plugins/keel-board/src && npm test         # daemon tests (node:test + tsx): 
 
 Tests are excluded from the daemon build (`tsconfig.json`).
 
+### Board UI: Tailwind 4 and UI SDK
+
+The board is Next.js 16, React 19 and Tailwind CSS 4 (CSS-first: `app/globals.css`
+imports `tailwindcss`; there is no `tailwind.config.ts`). Dialogs, drawers and
+other popups use [UI SDK](https://ui-sdk.dev/) (`@ui-sdk/react` and `@ui-sdk/core`,
+Vercel Labs, Apache-2.0), pinned to an exact beta version since its APIs may
+still change. Its docs ship in the package: read
+`web/node_modules/@ui-sdk/react/docs/llms.txt` and the component's page under
+`docs/components/` before using a part. Only its behaviour stylesheet is loaded
+(`@ui-sdk/core/layer.css`, first in `globals.css`); the look is our Tailwind
+classes. Its popups render in the browser's top layer, so a dialog opened from
+inside the details drawer must be a UI SDK one too
+(`web/components/ui/ModalDialog.tsx`, used by Remove's and Restore's confirms):
+a fixed overlay portalled to `<body>` would sit behind the drawer, on its inert page.
+
 ### Dev mode: test a change on the real board (`bin/keel-board-dev`)
 
 To see a change working before releasing it, run the daemon and board from your
@@ -1520,6 +1539,10 @@ clone on this Mac's real data folder and store, then go back to the installed co
 ~/git/keel/plugins/keel-board/bin/keel-board-dev status   # on or off, and which folder the daemon and board were built from
 ~/git/keel/plugins/keel-board/bin/keel-board-dev off      # stop the clone's, start the installed copy's again
 ```
+
+With the sandbox on, `keel-setup claude-settings --yes` excludes it (by its full
+path: one entry per keel-board clone in the Keel registry), so Claude can run it
+too; it needs launchctl and builds the board.
 
 `on` writes `<dataDir>/dev-mode.json` (`{ root, since }`). While it is there:
 

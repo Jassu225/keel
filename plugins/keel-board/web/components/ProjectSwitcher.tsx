@@ -71,7 +71,7 @@ export function ProjectSwitcher() {
         className="flex items-center gap-1.5 rounded-md border border-slate-700 px-2 py-0.5 font-mono text-xs text-slate-300 hover:bg-slate-800"
       >
         <Dot colour={colour} />
-        <span className="max-w-[12rem] truncate">{name}</span>
+        <span className="max-w-48 truncate">{name}</span>
         <span className="text-[9px] text-slate-500" aria-hidden="true">
           ▾
         </span>
@@ -81,7 +81,7 @@ export function ProjectSwitcher() {
         <ul
           role="listbox"
           aria-label="Projects"
-          className="absolute left-0 top-full z-30 mt-1 min-w-[14rem] max-w-[22rem] rounded-md border border-slate-700 bg-slate-900 py-1 shadow-xl"
+          className="absolute left-0 top-full z-30 mt-1 min-w-56 max-w-88 rounded-md border border-slate-700 bg-slate-900 py-1 shadow-xl"
         >
           {choices.map((c) => (
             <li key={c.id} role="option" aria-selected={c.id === id}>

@@ -290,7 +290,7 @@ export function SeeLogs({ streamKey, className = '' }: { streamKey: string; clas
         open(stream.key);
       }}
       title={stream.isRunning ? 'Still running — show its output' : 'Show the output of the last run'}
-      className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] font-medium hover:bg-slate-800 ${tone} ${className}`}
+      className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-sm px-1.5 py-0.5 text-[11px] font-medium hover:bg-slate-800 ${tone} ${className}`}
     >
       {stream.isRunning && <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-indigo-400" />}
       See logs
@@ -353,7 +353,7 @@ function StreamPanel({ stream }: { stream: Stream }) {
           : 'border-slate-700';
 
   return (
-    <div data-stream={stream.key} className={`flex max-h-[40vh] w-[28rem] max-w-[calc(100vw-2rem)] shrink-0 flex-col rounded-lg border bg-slate-950 shadow-xl ${border}`}>
+    <div data-stream={stream.key} className={`flex max-h-[40vh] w-md max-w-[calc(100vw-2rem)] shrink-0 flex-col rounded-lg border bg-slate-950 shadow-xl ${border}`}>
       <div className="flex items-center justify-between border-b border-slate-800 px-3 py-2 text-xs">
         <span className="flex items-center gap-2 font-medium text-slate-200">
           {stream.isRunning && <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-indigo-400" />}
@@ -402,7 +402,7 @@ function StreamPanel({ stream }: { stream: Stream }) {
           )}
         </div>
       ) : (
-        <pre ref={outputBox} className="overflow-auto whitespace-pre-wrap break-words px-3 py-2 font-mono text-[11px] leading-relaxed text-slate-300">
+        <pre ref={outputBox} className="overflow-auto whitespace-pre-wrap wrap-break-word px-3 py-2 font-mono text-[11px] leading-relaxed text-slate-300">
           {panel.output || '…'}
         </pre>
       )}

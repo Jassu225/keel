@@ -146,7 +146,7 @@ function DevBuildChip() {
   if (devMode) {
     return (
       <span
-        className="rounded border border-amber-700 bg-amber-950/60 px-1.5 py-0.5 text-[11px] font-semibold text-amber-200"
+        className="rounded-sm border border-amber-700 bg-amber-950/60 px-1.5 py-0.5 text-[11px] font-semibold text-amber-200"
         title={`Dev mode: the daemon and board run from ${devMode.root}${devMode.since ? ` (since ${devMode.since})` : ''}, on the real store. No update checks or self-updates; \`keel-board-dev off\` goes back to the installed copy.`}
       >
         DEV
@@ -156,7 +156,7 @@ function DevBuildChip() {
   if (!version?.dev) return null;
   return (
     <span
-      className="rounded border border-slate-700 px-1.5 py-0.5 text-[11px] text-slate-400"
+      className="rounded-sm border border-slate-700 px-1.5 py-0.5 text-[11px] text-slate-400"
       title={`keel-board ${version.version} is a dev build (${version.devReason ?? 'not a release'}): it never raises the store's version and never updates itself`}
     >
       dev build
@@ -170,7 +170,7 @@ export function TryChip() {
   if (!tryMode) return null;
   return (
     <span
-      className="rounded border border-amber-700 px-1.5 py-0.5 text-[11px] font-bold tracking-wide text-amber-300"
+      className="rounded-sm border border-amber-700 px-1.5 py-0.5 text-[11px] font-bold tracking-wide text-amber-300"
       title="Try mode: a separate test board; your normal keel-board is untouched"
     >
       TRY
@@ -308,7 +308,7 @@ export function AppHeader({ toolbar }: { toolbar?: ReactNode }) {
             </button>
           )}
           <StoreChip />
-          <DeviceChip deviceId={board.self} prefix="this device: " className="!max-w-[16rem] !px-2 !py-1 !text-xs" />
+          <DeviceChip deviceId={board.self} prefix="this device: " className="max-w-[16rem]! px-2! py-1! text-xs!" />
           <DevBuildChip />
           <MasterChip />
           {devMode ? null : <UpdateCheck />}
@@ -334,7 +334,7 @@ export function AppHeader({ toolbar }: { toolbar?: ReactNode }) {
       </header>
       <VersionBanner />
       {toolbar && (
-        <div className="flex flex-wrap items-center gap-3 border-b border-slate-800 bg-slate-950/95 px-6 py-1.5 text-xs backdrop-blur">
+        <div className="flex flex-wrap items-center gap-3 border-b border-slate-800 bg-slate-950/95 px-6 py-1.5 text-xs backdrop-blur-sm">
           {toolbar}
         </div>
       )}
