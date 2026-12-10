@@ -52,9 +52,10 @@ export function AutoSwitch({
     return (
       <span
         title={`Auto-mode is on${since ? ` since ${since}` : ''}${auto.by ? ` (set by ${auto.by})` : ''}. This card is finished: it cannot be switched here.`}
-        className="rounded-sm bg-emerald-950 px-1.5 py-0.5 font-semibold text-emerald-300 opacity-70"
+        className="inline-flex items-center gap-1 rounded-sm bg-emerald-950 px-1.5 py-0.5 text-[11px] font-medium text-emerald-300 opacity-70"
       >
-        ● AUTO
+        <Dot on />
+        Auto
       </span>
     );
   }
@@ -101,15 +102,27 @@ export function AutoSwitch({
       aria-checked={shownOn}
       onClick={toggle}
       title={title}
-      className={`rounded px-1.5 py-0.5 font-semibold ${pending ? 'opacity-60' : ''} ${
+      className={`inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-[11px] font-medium ${pending ? 'opacity-60' : ''} ${
         error
           ? 'bg-red-950 text-red-300 hover:bg-red-900'
           : shownOn
             ? 'bg-emerald-950 text-emerald-300 hover:bg-emerald-900'
-            : 'bg-slate-800 font-medium text-slate-500 hover:bg-slate-700 hover:text-slate-300'
+            : 'bg-slate-800 text-slate-400 hover:bg-slate-700 hover:text-slate-200'
       }`}
     >
-      {error ? 'AUTO ✕' : shownOn ? '● AUTO' : '○ auto'}
+      {error ? (
+        'Auto ✕'
+      ) : (
+        <>
+          <Dot on={!!shownOn} />
+          Auto
+        </>
+      )}
     </button>
   );
+}
+
+/** The switch's small state dot: filled when on, a ring when off. */
+function Dot({ on }: { on: boolean }) {
+  return <span aria-hidden className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${on ? 'bg-current' : 'border border-current'}`} />;
 }
