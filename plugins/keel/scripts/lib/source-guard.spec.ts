@@ -116,7 +116,7 @@ test('the CLIs refuse before they do anything, in a project that does not name t
   for (const [script, source, args] of [
     ['guard:slack', 'slack', ['message', 'send', 'C0123456789', 'hello']],
     ['guard:linear', 'linear', ['issue', 'get', 'ABC-1']],
-    ['grain-cli.ts', 'grain', ['recording', 'list']],
+    ['guard:grain', 'grain', ['recording', 'list']],
     ['keel-start-ticket.ts', 'linear', ['ABC-1', '--no-launch']],
   ] as const) {
     const refused = f.cli(script, f.mine, [...args])

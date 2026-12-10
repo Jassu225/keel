@@ -1,10 +1,10 @@
 # `grain` CLI — complete command reference
 
-Operator's reference for driving `plugins/keel/scripts/grain-cli.ts`. Every command, every flag, the exact JSON shape it emits, and how many API requests it costs. Invoke as `grain <command>` or `npx tsx plugins/keel/scripts/grain-cli.ts <command>`.
+Operator's reference for driving the `grain` CLI (keel-grain's `scripts/grain-cli.ts`). Every command, every flag, the exact JSON shape it emits, and how many API requests it costs. Invoke as `grain <command>`.
 
 ## Global behavior
 
-- **Auth:** `GRAIN_API_TOKEN` (or `GRAIN_TOKEN`) from `plugins/keel/scripts/.env`. No flag accepts a token.
+- **Auth:** `GRAIN_API_TOKEN` (or `GRAIN_TOKEN`) from Keel's config (Keychain, `keel-config secret grain.GRAIN_API_TOKEN`). No flag accepts a token.
 - **`-j/--json`** on every command. Human output is decorated and line-oriented; `-j` is stable and parseable. Parse only `-j`.
 - **Exit codes:** `0` success; `1` for every failure (missing token, validation error, HTTP error, network error). Errors go to **stderr**, data to **stdout** — so `cmd -j 2>/dev/null | jq` is safe.
 - **Rate limiting:** on `429` the CLI sleeps `Retry-After` seconds and retries, up to 3 attempts, logging each wait to stderr. Limit is 300 requests/minute.

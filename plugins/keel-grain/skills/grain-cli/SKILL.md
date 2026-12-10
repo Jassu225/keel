@@ -1,17 +1,17 @@
 ---
 name: grain-cli
-description: Work with Grain meeting recordings through the `grain` CLI (plugins/keel/scripts/grain-cli.ts). **If the request involves watching a recording — what was on screen, what a demo showed, what happened in a call — delegate to the `keel:grain-recording-watcher` agent instead of running the CLI inline.** Everything else, drive the CLI directly: — list and search calls, read transcripts and AI summaries/action items, download/export media and subtitles, watch what was on screen via claude-real-video, tag and share recordings, and manage webhooks. Trigger whenever Grain is mentioned at all, or on any of: list/find/search Grain recordings or calls (by date, day, title, team, meeting type, internal vs external); a named meeting, sync, standup, demo, onboarding, customer or sales call to look up; get a transcript, meeting notes, summary, action items, attendees, or highlights of a call; what was said or shown/screen-shared in a meeting; download, export, archive, or sync recordings to disk; watch, view, or analyze a call's video, slides, or keyframes; clip a time range of a call; upload a recording; tag, share, unshare, or rename a recording; set up or inspect a Grain webhook; or a grain.com link, share URL, or recording id.
+description: Work with Grain meeting recordings through the `grain` CLI (the keel-grain plugin's scripts/grain-cli.ts). **If the request involves watching a recording — what was on screen, what a demo showed, what happened in a call — delegate to the `keel-grain:grain-recording-watcher` agent instead of running the CLI inline.** Everything else, drive the CLI directly: — list and search calls, read transcripts and AI summaries/action items, download/export media and subtitles, watch what was on screen via claude-real-video, tag and share recordings, and manage webhooks. Trigger whenever Grain is mentioned at all, or on any of: list/find/search Grain recordings or calls (by date, day, title, team, meeting type, internal vs external); a named meeting, sync, standup, demo, onboarding, customer or sales call to look up; get a transcript, meeting notes, summary, action items, attendees, or highlights of a call; what was said or shown/screen-shared in a meeting; download, export, archive, or sync recordings to disk; watch, view, or analyze a call's video, slides, or keyframes; clip a time range of a call; upload a recording; tag, share, unshare, or rename a recording; set up or inspect a Grain webhook; or a grain.com link, share URL, or recording id.
 ---
 
 # The `grain` CLI
 
-`grain` is this plugin's CLI for Grain meeting recordings, at `plugins/keel/scripts/grain-cli.ts`. Invoke it as `grain <command>` (the `./init` script puts `plugins/keel/scripts/` on `PATH`), or `npx tsx plugins/keel/scripts/grain-cli.ts <command>` if `PATH` isn't set up.
+`grain` is this plugin's CLI for Grain meeting recordings, at `scripts/grain-cli.ts` in the keel-grain plugin. Invoke it as `grain <command>`: it is on `PATH` (the plugin's `bin/`, and the `~/.local/bin` shim `keel-setup apply` writes), sandbox-excluded, so make it the first word of its own Bash call.
 
 **References:** `references/cli-reference.md` for the exhaustive per-command flag list, JSON output shapes, request counts, and exit behavior. `references/crv-output.md` for what `recording watch` writes to disk, how its frames are selected, and how to read them — read it before interpreting a watch result. This file is the working guide.
 
 ## First: is this a watching request?
 
-**If the answer requires looking at the video — what was on screen, what a demo showed, what a diagram said, "watch this call and tell me X" — stop and delegate to the `keel:grain-recording-watcher` agent.** Do not start running commands. Watching means a 700+ line manifest and dozens of JPEG contact sheets; the agent absorbs that and returns an answer plus a written report, keeping the images out of the main conversation.
+**If the answer requires looking at the video — what was on screen, what a demo showed, what a diagram said, "watch this call and tell me X" — stop and delegate to the `keel-grain:grain-recording-watcher` agent.** Do not start running commands. Watching means a 700+ line manifest and dozens of JPEG contact sheets; the agent absorbs that and returns an answer plus a written report, keeping the images out of the main conversation.
 
 It runs headless and **cannot ask the user anything**, so settle the ambiguity first — which recording, whose conversation, a window or the whole call — then pass the recording id (or everything known about the call) plus the actual question. If it still can't proceed it returns `NEEDS INPUT` with options rather than guessing, because a wrong guess costs a large download and minutes of processing.
 
@@ -30,7 +30,7 @@ Drive the CLI inline for everything else — listing, searching, transcripts, su
 
 ## First run
 
-Secrets come from `plugins/keel/scripts/.env` — **no command accepts a token as an argument**, so nothing sensitive reaches shell history or `ps`:
+Secrets come from Keel's config (the macOS Keychain, through `keel-config`; namespace `grain`) — **no command accepts a token as an argument**, so nothing sensitive reaches shell history or `ps`:
 
 ```bash
 GRAIN_API_TOKEN=...                     # required
@@ -187,7 +187,7 @@ Enrich the sidecar JSON with the same include flags: `grain recording export <id
 
 ## `recording watch` — read a call's visuals
 
-> Reminder: this is the inline path. Unless the user asked you to work in this conversation, hand watching requests to `keel:grain-recording-watcher`.
+> Reminder: this is the inline path. Unless the user asked you to work in this conversation, hand watching requests to `keel-grain:grain-recording-watcher`.
 
 `watch` is `export` plus [claude-real-video](https://github.com/HUANGCHIHHUNGLeo/claude-real-video) (`crv`): it downloads the call, then turns it into scene-detected keyframes plus a transcript you can actually read. Use it when the answer is *on screen* — a demo, a shared deck, a whiteboard, a UI walkthrough — and the transcript alone won't do.
 
@@ -369,7 +369,7 @@ When two kept frames land in the same second, **both** get milliseconds (`t00-31
 
 **Check your citations before you send.** Every frame you cite must exist at the path you give, and its timestamp plus any window offset must equal the source time you quote. A report has already shipped with correct findings and unfollowable citations — wrong offset, missing directories — which is the failure mode that destroys trust in all of it.
 
-After answering a question from a recording, write the findings next to the analysis that produced them: `<analysis dir>/findings-<slug>.md` — `crv-out/` for a full watch, `crv-out_<from>_<to>/` for a window. Front matter with the recording id, the window (and which time base), frame counts, and the question; body split into what was **said**, what was **shown**, decisions, and what could not be determined. The next person asking about that call — including you next week — gets the answer without re-watching. The `keel:grain-recording-watcher` agent does this by default; do it too when driving the CLI directly.
+After answering a question from a recording, write the findings next to the analysis that produced them: `<analysis dir>/findings-<slug>.md` — `crv-out/` for a full watch, `crv-out_<from>_<to>/` for a window. Front matter with the recording id, the window (and which time base), frame counts, and the question; body split into what was **said**, what was **shown**, decisions, and what could not be determined. The next person asking about that call — including you next week — gets the answer without re-watching. The `keel-grain:grain-recording-watcher` agent does this by default; do it too when driving the CLI directly.
 
 ## Deliberate gaps — don't work around these
 

@@ -24,8 +24,8 @@ import { copyFileSync, existsSync, linkSync, mkdirSync, readFileSync, rmSync, st
 import { homedir } from 'os';
 import { basename, join } from 'path';
 
-import { loadEnv, restoreCallerCwd } from './lib/env.js';
-import { guardSource } from './lib/source-guard.js';
+// keel's config loader and source guard, from the keel plugin's folder (lib/keel.ts)
+import { loadEnv, restoreCallerCwd, guardSource } from './lib/keel.js';
 
 loadEnv();
 restoreCallerCwd();
@@ -174,7 +174,7 @@ function getToken(): string {
     console.error(
       chalk.yellow('Generate a Personal or Workspace access token at https://grain.com/app/settings/integrations?tab=api')
     );
-    console.error(chalk.yellow('Then add it to plugins/keel/scripts/.env as GRAIN_API_TOKEN=...'));
+    console.error(chalk.yellow('Then store it: keel-config secret grain.GRAIN_API_TOKEN'));
     process.exit(1);
   }
   return token;
@@ -2070,7 +2070,7 @@ function resolveClientId(flag?: string): string {
   const clientId = flag || process.env.GRAIN_OAUTH_CLIENT_ID;
   if (!clientId) {
     console.error(chalk.red('Error: no OAuth2 client id'));
-    console.error(chalk.yellow('Set GRAIN_OAUTH_CLIENT_ID in plugins/keel/scripts/.env, or pass --client-id'));
+    console.error(chalk.yellow('Set it with keel-config set grain.GRAIN_OAUTH_CLIENT_ID <id>, or pass --client-id'));
     process.exit(1);
   }
   return clientId;
@@ -2133,7 +2133,7 @@ program
   .name('grain-cli')
   .description(
     'CLI for the Grain public API v2 (recordings, transcripts, hooks, directory).\n' +
-      'Requires GRAIN_API_TOKEN in plugins/keel/scripts/.env.'
+      'Requires GRAIN_API_TOKEN (keel-config secret grain.GRAIN_API_TOKEN).'
   )
   .version('1.0.0');
 
@@ -2436,7 +2436,7 @@ oauthCmd
     if (!refreshToken) {
       console.error(chalk.red('Error: no refresh token'));
       console.error(
-        chalk.yellow('Set GRAIN_OAUTH_REFRESH_TOKEN in plugins/keel/scripts/.env, or pass --refresh-token')
+        chalk.yellow('Store it with keel-config secret grain.GRAIN_OAUTH_REFRESH_TOKEN, or pass --refresh-token')
       );
       process.exit(1);
     }

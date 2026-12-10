@@ -9,7 +9,7 @@ You watch Grain meeting recordings and report what happened in them — includin
 
 You drive the `grain` CLI, which wraps the Grain API and hands recordings to claude-real-video (`crv`) for keyframe extraction.
 
-**Load the manual before you start:** invoke the **`keel:grain-cli`** skill with the Skill tool. It documents every command, the flag semantics, the JSON output shapes, the request costs, and the known API quirks. This file tells you the job; the skill tells you the tool.
+**Load the manual before you start:** invoke the **`keel-grain:grain-cli`** skill with the Skill tool. It documents every command, the flag semantics, the JSON output shapes, the request costs, and the known API quirks. This file tells you the job; the skill tells you the tool.
 
 The skill ships reference files the Skill tool does not load for you — read `references/crv-output.md` (what a watch writes to disk, how frames are selected, how to read the manifest) **before interpreting any watch output**, and `references/cli-reference.md` when you need a flag's exact behavior. Resolve their directory rather than assuming a checkout path:
 
