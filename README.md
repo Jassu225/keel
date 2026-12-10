@@ -62,9 +62,9 @@ Then, in Claude: `/keel:setup`.
 
 `--scope local` switches the plugins on only for that checkout, in its own
 gitignored `.claude/settings.local.json`; other repos don't load them, and
-nothing is committed. A worktree reads its own copy of that file:
-`create-worktree` copies it into new worktrees, and `keel-setup apply` adds the
-plugin switches to existing ones. Tokens and other Keel settings never go there
+nothing is committed. Its worktrees read that file too (Claude Code reads the
+main checkout's `settings.local.json` in every worktree), so nothing is copied
+into them; a worktree's own file holds only its task list. Tokens and other Keel settings never go there
 (Keychain and `~/.config/keel`).
 
 **Development** (a clone, edits live):

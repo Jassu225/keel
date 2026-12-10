@@ -595,8 +595,7 @@ per project. Optional: off until `keel.KEEL_MEMORY_DIR` is set.
     repo's, and merges `MEMORY.md`.
   - Keeps the old folder as `memory.linked-<date>`.
   - Sets `"autoMemoryDirectory": "~/git/claude-memory/<project>"` in the
-    project's `.claude/settings.local.json`; `keel-setup` carries it into existing
-    worktrees, and `create-worktree` copies it into new ones.
+    project's `.claude/settings.local.json`, which its worktrees read too.
   - Writes the setting in the `~/` form, so it is the same on every Mac whatever
     the user name. `keel-setup memory status` lists what is and isn't linked.
 - **Sync, by the daemon** (`src/lib/memory-sync.ts`). No periodic fetch:

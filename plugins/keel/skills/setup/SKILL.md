@@ -54,7 +54,7 @@ why in one line, and wait for it before step 2.
   folder to PATH in the shell's startup file (zsh: `~/.zshrc`; bash:
   `~/.bash_profile` on macOS, else `~/.bashrc`), installs the CLI dependencies
   (`keel-setup deps`: in place in a clone, shared in Claude's plugin data dir for an
-  installed copy; run it yourself when the doctor lists them missing) and copies the plugin switches into existing worktrees. For a
+  installed copy; run it yourself when the doctor lists them missing). For a
   clone in `launcher` mode, first ask whether to load the clone as the
   keel directory marketplace (`keel-setup apply --dev --yes`), so plain
   `claude`, the desktop app and IDEs get the plugins; an installed machine
@@ -70,7 +70,7 @@ why in one line, and wait for it before step 2.
 - **The Keel status line**, optional: unless `statusline:project` is ok, ask
   whether they want it (session, context, branch, ticket, rate limits) in the
   KarmaSuite checkout; on yes `keel-setup statusline --yes`. It sets the
-  checkout's own `.claude/settings.local.json` and its worktrees, never
+  checkout's own `.claude/settings.local.json` (its worktrees read it too), never
   `~/.claude/settings.json`.
 - **Remote Control in the project**, optional: the `remote-control` check. With
   2+ devices on the keel-board board it is a `warn`: suggest it, since without it

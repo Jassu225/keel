@@ -10,9 +10,9 @@
 #       worktree if there is one, else `create-worktree` (the profile's folder,
 #       copies and setup, the worktree's own task list)
 #   anything else, a project on the list without that included: Claude's default — .claude/worktrees/<name> on a new branch
-#       worktree-<name> from the default branch — plus a copy of
-#       .claude/settings.local.json (a worktree session reads its own project
-#       config, not the main checkout's)
+#       worktree-<name> from the default branch (no copy of
+#       .claude/settings.local.json: a worktree session reads the main
+#       checkout's)
 set -uo pipefail
 SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 INPUT="$(cat)"
@@ -46,8 +46,5 @@ path="$MAIN/.claude/worktrees/$safe"
 if [ ! -d "$path" ]; then
   base="$(git -C "$MAIN" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || git -C "$MAIN" rev-parse --abbrev-ref HEAD)"
   git -C "$MAIN" worktree add "$path" -b "worktree-$safe" "$base" >&2 || exit 1
-  if [ -f "$MAIN/.claude/settings.local.json" ]; then
-    mkdir -p "$path/.claude" && cp "$MAIN/.claude/settings.local.json" "$path/.claude/settings.local.json"
-  fi
 fi
 echo "$path"

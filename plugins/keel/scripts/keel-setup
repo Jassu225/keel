@@ -17,8 +17,8 @@
 #                                  is enabled in the project, or with --keel-board), in
 #                                  ~/.claude/settings.json (backup: settings.json.bak-ks)
 #   keel-setup statusline [--yes]    optional: the Keel status line in the KarmaSuite
-#                                  checkout (its .claude/settings.local.json and
-#                                  its worktrees), runs ~/.local/bin/statusline
+#                                  checkout (its .claude/settings.local.json, which
+#                                  its worktrees read too), runs ~/.local/bin/statusline
 #   keel-setup remote-control [--yes|--remove]  optional, suggested once 2+ devices
 #                                  share the keel-board board: sets keel.KEEL_REMOTE_CONTROL=1,
 #                                  so claude-keel starts Claude with --rc and agents can
@@ -741,8 +741,7 @@ statusline_settings() {
     mkdir -p "$proj/.claude"; [ -f "$f" ] || echo '{}' >"$f"
     jq --argjson s "$want" '.statusLine = $s' "$f" >"$f.tmp.$$" && mv "$f.tmp.$$" "$f" && say "updated $f"
   fi
-  sync_worktree_plugins
-  say "Applies to new Claude sessions in the checkout."
+  say "Applies to new Claude sessions in the checkout and its worktrees (they read the checkout's file)."
 }
 
 # ── Remote Control in the project (optional; suggested from 2 devices) ─────
@@ -919,8 +918,8 @@ ip_entries() {
 }
 # A local install entry for a linked git worktree whose main checkout has its
 # own local entry. Claude Code writes such an entry when a session first starts
-# in the worktree (the plugins are switched on there: create-worktree copies
-# .claude/settings.local.json), at the version current then and without
+# in the worktree (the plugins are switched on there: a worktree reads the
+# main checkout's .claude/settings.local.json), at the version current then and without
 # `auto`, and the sessions there load it. Neither Claude's auto-update nor
 # `claude plugin update --scope local` (it takes the first local entry, the
 # checkout's, whatever the cwd) ever moves it, so keel-setup update brings it
@@ -1485,40 +1484,6 @@ add_path_line() {
   say "  Couldn't write $rc. Run:"; say "    ! echo '$line' >> $rc"
 }
 
-# ── per-project plugins in worktrees ────────────────────────────────────────
-# A --scope local install lives in the checkout's own .claude/settings.local.json,
-# and a session in a worktree reads the worktree's copy. New worktrees get it from
-# create-worktree; this copies the main checkout's `…@<marketplace>` enabledPlugins
-# entries into every existing worktree of the project (other keys untouched).
-sync_worktree_plugins() {
-  local proj src ep wt f n=0
-  proj="$(ksc_project_root 2>/dev/null)" || return 0
-  src="$proj/.claude/settings.local.json"
-  [ -f "$src" ] || return 0
-  # The Keel plugins only (a project's own plugins are its own to switch on).
-  ep="$(jq -c --arg m "@$MARKETPLACE" '(.enabledPlugins // {}) | with_entries(select(.key|endswith($m)))' "$src" 2>/dev/null)"
-  [ -n "$ep" ] || ep='{}'
-  # The Keel status line, when the checkout has it (keel-setup statusline), goes along.
-  local sl; sl="$(jq -c '.statusLine // empty' "$src" 2>/dev/null)"
-  [ -n "$sl" ] && ! is_ks_statusline "$(jq -r '.command // empty' <<<"$sl")" && sl=""
-  # The shared memory folder (keel-setup memory link), so a worktree's sessions use it too.
-  local am; am="$(jq -c '.autoMemoryDirectory // empty' "$src" 2>/dev/null)"
-  [ "$ep" != "{}" ] || [ -n "$sl" ] || [ -n "$am" ] || return 0
-  say "== plugins in the project's worktrees"
-  while read -r wt; do
-    [ -n "$wt" ] && [ "$wt" != "$proj" ] && [ -d "$wt" ] || continue
-    f="$wt/.claude/settings.local.json"
-    if [ ! -f "$f" ]; then mkdir -p "$wt/.claude" && echo '{}' >"$f"; fi
-    if jq -e --argjson ep "$ep" --argjson sl "${sl:-null}" --argjson am "${am:-null}" \
-      '((.enabledPlugins // {}) | contains($ep)) and ($sl == null or .statusLine == $sl) and ($am == null or .autoMemoryDirectory == $am)' "$f" >/dev/null 2>&1; then continue; fi
-    jq --argjson ep "$ep" --argjson sl "${sl:-null}" --argjson am "${am:-null}" \
-      '.enabledPlugins = ((.enabledPlugins // {}) + $ep) | (if $sl == null then . else .statusLine = $sl end) | (if $am == null then . else .autoMemoryDirectory = $am end)' "$f" >"$f.tmp" \
-      && mv "$f.tmp" "$f" && n=$((n + 1)) && say "  updated $wt"
-  done < <(git -C "$proj" worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p')
-  [ "$n" = 0 ] && say "  every worktree is up to date"
-  return 0
-}
-
 apply() {
   local dev=0 a
   for a in "$@"; do case "$a" in --dev) dev=1 ;; --yes) YES=1 ;; esac; done
@@ -1564,8 +1529,6 @@ apply() {
     ksp_project_root "$(ksc_project_root 2>/dev/null || echo /nonexistent)" >/dev/null 2>&1 && say "  on the project list (keel-project list)"
   else say "  could not be put on the project list: keel-setup doctor"; fi
 
-  sync_worktree_plugins
-
   if "$SCRIPT_DIR/keel-config" import-legacy --dry-run 2>/dev/null | grep -q '^would'; then
     say "== legacy config (plugins/keel/scripts/.env, plugins/keel/.config)"
     "$SCRIPT_DIR/keel-config" import-legacy --dry-run
@@ -1578,15 +1541,13 @@ apply() {
     local repo proj; repo="$(cd "$KEEL_ROOT_DIR/../.." && pwd)"
     proj="$(ksc_project_root 2>/dev/null || true)"
     # Per project, never user-wide: the plugins are switched on in the project's
-    # own (gitignored) .claude/settings.local.json; new worktrees get it from
-    # create-worktree, existing ones from sync_worktree_plugins.
+    # own (gitignored) .claude/settings.local.json, which its worktrees read too.
     local cmd="cd ${proj:-<your project checkout>} && claude plugin marketplace add $repo && claude plugin install --scope local keel@$MARKETPLACE && claude plugin install --scope local keel-board@$MARKETPLACE"
     if [ "$(load_mode)" = dev-marketplace ]; then say "  already loaded from the clone"
     elif [ -n "$proj" ] && ask "  Run: $cmd ?"; then
       ( cd "$proj" && claude plugin marketplace add "$repo" && claude plugin install --scope local "keel@$MARKETPLACE" \
           && claude plugin install --scope local "keel-board@$MARKETPLACE" ) \
-        && say "  done: claude in $proj now loads keel + keel-board from $repo (edits apply on /reload-plugins)" \
-        && sync_worktree_plugins
+        && say "  done: claude in $proj and its worktrees now loads keel + keel-board from $repo (edits apply on /reload-plugins)"
     else
       say "  Run:  ! $cmd"
     fi
@@ -1988,8 +1949,7 @@ memory_link() {
     names="${names:+$names, }$name"
   done
   memory_commit "$clone" "memory: link $names from $(hostname -s)" || return 1
-  sync_worktree_plugins
-  say "Applies to new Claude sessions in those projects."
+  say "Applies to new Claude sessions in those projects and their worktrees (they read the checkout's file)."
 }
 memory_unlinked() { # this Mac's per-project memory folders that still hold files
   local d n

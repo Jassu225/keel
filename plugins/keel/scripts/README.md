@@ -47,8 +47,8 @@ keel-config list
   after a yes (backup
   `settings.json.bak-ks`). **`keel-setup statusline`** — optional, suggested by
   `apply` and `/keel:setup`: sets `statusLine` to `~/.local/bin/statusline` in the
-  KarmaSuite checkout's `.claude/settings.local.json` (that checkout only) and
-  copies it to its worktrees; asks first, `--yes` from Claude's `!`.
+  KarmaSuite checkout's `.claude/settings.local.json` (that checkout only; its
+  worktrees read that file too); asks first, `--yes` from Claude's `!`.
   **`keel-setup remote-control [--yes|--remove]`** — optional; suggested (a doctor
   `warn`) once 2+ devices share the keel-board board: sets `keel.KEEL_REMOTE_CONTROL=1`
   (`--remove` unsets it), so `claude-keel` starts Claude with `--rc` and agents on

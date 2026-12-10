@@ -9,8 +9,12 @@ INVOKE_DIR="$(pwd)"
 #        ./create-worktree --print-path <worktree-name>   (where it would go; creates nothing)
 # Creates a new branch based on the specified branch (or current branch)
 #
-# What every project gets: the worktree, a copy of workflow/ and of
-# .claude/settings.local.json, and a task list of its own.
+# What every project gets: the worktree, a copy of workflow/, and a task list of
+# its own (the one key of the worktree's own .claude/settings.local.json). The
+# rest of the checkout's settings.local.json is not copied: Claude Code reads the
+# main checkout's file in every worktree (plugin switches, permissions, sandbox,
+# status line, memory folder) and saves a worktree session's answers there, so a
+# copy only went stale.
 # What is the project's own comes from its profile (profile.json of its profile
 # plugin, lib/project.sh), `worktree`:
 #   dir      where worktrees go, relative to the main checkout
@@ -291,15 +295,6 @@ while IFS= read -r item; do
         warn "${item} not found in main repo, skipping"
     fi
 done < <(profile_worktree copy)
-
-# Copy the main repo's .claude/settings.local.json into the worktree
-if [[ -f "${MAIN_REPO_DIR}/.claude/settings.local.json" ]]; then
-    mkdir -p "${WORKTREE_PATH}/.claude"
-    cp "${MAIN_REPO_DIR}/.claude/settings.local.json" "${WORKTREE_PATH}/.claude/settings.local.json"
-    success "Copied .claude/settings.local.json"
-else
-    info ".claude/settings.local.json not found in main repo, skipping"
-fi
 
 # A task list per worktree, set where every client reads it: the worktree's own
 # settings env (plain `claude`, the desktop app and IDEs; claude-keel used to

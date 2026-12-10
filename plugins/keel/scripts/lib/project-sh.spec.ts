@@ -787,9 +787,10 @@ test('create-worktree: every project gets a worktree; the folder, copies and set
   assert.ok(existsSync(join(wt, 'notes', 'n.md')))
   assert.ok(existsSync(join(wt, 'workflow', 'tester', 'tickets', 'kar-1', 'state.yaml')))
   assert.equal(readFileSync(join(wt, 'setup-ran'), 'utf8').trim(), wt)
+  // Only the worktree's own task list: the rest of the checkout's settings.local.json
+  // is not copied (a worktree session reads the checkout's file).
   const settings = JSON.parse(readFileSync(join(wt, '.claude', 'settings.local.json'), 'utf8'))
-  assert.deepEqual(settings.permissions, { allow: ['x'] })
-  assert.equal(settings.env.CLAUDE_CODE_TASK_LIST_ID, `${f.id(kar)}-me-kar-1-thing`, 'a new worktree: <project id>-<branch with / as ->')
+  assert.deepEqual(settings, { env: { CLAUDE_CODE_TASK_LIST_ID: `${f.id(kar)}-me-kar-1-thing` } }, 'a new worktree: <project id>-<branch with / as ->')
 
   // No profile: beside the checkout, in <folder>-worktree, with nothing of another project's run.
   workflow(mine, 'ABC-1')
@@ -829,8 +830,13 @@ test('worktree-create.sh: the KarmaSuite worktree only where the profile asks fo
     assert.equal(r.out, join(dir, '.claude', 'worktrees', 'ABC-7'))
     assert.ok(existsSync(r.out))
   }
-  // Any other name is Claude's default everywhere.
-  assert.equal(create(kar, 'scratch').out, join(kar, '.claude', 'worktrees', 'scratch'))
+  // Any other name is Claude's default everywhere, with no copy of the checkout's
+  // settings.local.json (a worktree session reads the checkout's).
+  mkdirSync(join(kar, '.claude'), { recursive: true })
+  writeFileSync(join(kar, '.claude', 'settings.local.json'), JSON.stringify({ permissions: { allow: ['x'] } }))
+  const scratch = create(kar, 'scratch').out
+  assert.equal(scratch, join(kar, '.claude', 'worktrees', 'scratch'))
+  assert.equal(existsSync(join(scratch, '.claude', 'settings.local.json')), false)
 })
 
 // ── 6. session start ────────────────────────────────────────────────────────
