@@ -520,6 +520,32 @@ test('update: nothing newer → current, no update calls, no restart', () => {
   assert.deepEqual(lines(join(f.home, 'shims-calls')), [])
 })
 
+test("update: the Keel plugins' records for folders that are gone are removed; --check only says so", () => {
+  const f = marketplaceFixture()
+  const ip = join(f.pd, 'installed_plugins.json')
+  const paths = (id: string) =>
+    (JSON.parse(readFileSync(ip, 'utf8')) as { plugins: Record<string, { projectPath?: string }[]> }).plugins[id].map((e) => e.projectPath)
+  // A folder whose parent is missing too (an unmounted disk, a moved tree) is not proof: it stays.
+  const unmounted = join(f.home, 'unmounted-disk', 'kar-3')
+  const data = JSON.parse(readFileSync(ip, 'utf8')) as { plugins: Record<string, Record<string, unknown>[]> }
+  data.plugins['keel@keel'].push({ ...data.plugins['keel@keel'][0], projectPath: unmounted })
+  writeFileSync(ip, JSON.stringify(data))
+  // --check: named in the log, nothing written.
+  const before = readFileSync(ip, 'utf8')
+  const c = runUpdate(f.home, f.bin, ['--check', '--json'])
+  assert.equal(c.status, 0, c.stderr)
+  assert.equal(readFileSync(ip, 'utf8'), before)
+  assert.match(readFileSync(join(f.home, '.config', 'keel', 'update.log'), 'utf8'), /keel: 1 record\(s\) for folders that are gone would be removed/)
+  // An update: the gone worktree's record goes; the live ones and a project's own bundle stay.
+  const r = runUpdate(f.home, f.bin, ['--json'])
+  assert.equal(r.status, 0, r.stderr)
+  assert.equal(r.out?.state, 'current', 'a removed record is not an update: no restart')
+  assert.deepEqual(paths('keel@keel'), [f.proj, f.wt1, unmounted])
+  assert.deepEqual(paths('keel-board@keel'), [f.proj, f.wt1])
+  assert.deepEqual(paths('ks-suite@karmasuite'), [f.proj])
+  assert.match(readFileSync(join(f.home, '.config', 'keel', 'update.log'), 'utf8'), new RegExp(`keel: removed 1 record\\(s\\) for folders that are gone \\(${f.wt2}\\)`))
+})
+
 test('update --no-restart: updates, refreshes the shims, leaves keel-board running', () => {
   const f = marketplaceFixture()
   writeFileSync(join(f.home, 'bump.json'), JSON.stringify({ 'keel-board': '0.3.0' }))

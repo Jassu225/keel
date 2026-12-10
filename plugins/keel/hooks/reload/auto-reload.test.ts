@@ -16,7 +16,7 @@ import {
   type AutoReloadDeps,
   type LoadedPluginInfo,
 } from './auto-reload'
-import { chooseInstalled, liveRoot, projectPathFromEnvFile, reloadOffer, targetOf, type RootContext, type RootFs } from './installed'
+import { chooseInstalled, liveRoot, mainCheckoutOf, projectPathFromEnvFile, reloadOffer, switchedOn, targetOf, type RootContext, type RootFs } from './installed'
 
 // The Keel plugins reload themselves after an update (a port of Plannotator's
 // auto reload). The failures these catch: a reload while a main turn runs or
@@ -389,6 +389,31 @@ describe('the live plugin folder', () => {
     // Unknown on either side: not compared.
     expect(reloadOffer(loaded, { keel: { root: '/a', version: '1.0.6' }, 'keel-board': { root: null, version: null } }, names)).toBeNull()
     expect(targetOf(loaded, names)).toBe('keel@1.0.6,keel-board@0.2.2')
+  })
+
+  test("a worktree's main checkout, from its .git file", async () => {
+    const files = { [`${HOME}/kar/wt/a/.git`]: `gitdir: ${HOME}/kar/main/.git/worktrees/a\n` }
+    expect(await mainCheckoutOf(memFs(files, []), `${HOME}/kar/wt/a`)).toBe(`${HOME}/kar/main`)
+    // A checkout's .git is a folder (unreadable as text): no main checkout.
+    expect(await mainCheckoutOf(memFs({}, []), `${HOME}/kar/main`)).toBeNull()
+  })
+
+  test("the per-project plugins this folder switches on: its own files, its checkout's, the user's", async () => {
+    const names = ['keel-browser', 'keel-linear', 'keel-slack', 'keel-grain']
+    const on = (...ids: string[]) => JSON.stringify({ enabledPlugins: Object.fromEntries(ids.map(id => [id, true])) })
+    const files = {
+      [`${HOME}/kar/wt/a/.git`]: `gitdir: ${HOME}/kar/main/.git/worktrees/a\n`,
+      // The checkout's local switches reach its worktree.
+      [`${HOME}/kar/main/.claude/settings.local.json`]: on('keel@keel', 'keel-linear@keel', 'keel-slack@keel'),
+      // The worktree's own file adds one; a false and another marketplace's id count for nothing.
+      [`${HOME}/kar/wt/a/.claude/settings.local.json`]: JSON.stringify({ enabledPlugins: { 'keel-browser@keel': true, 'keel-grain@keel': false, 'keel-grain@other': true } }),
+    }
+    expect(await switchedOn(names, ctx(files, []))).toEqual(['keel-browser', 'keel-linear', 'keel-slack'])
+    // Another project (no switches of its own) gets none of them...
+    expect(await switchedOn(names, ctx(files, [], `${HOME}/git/aw`))).toEqual([])
+    // ...unless the user's settings switch one on.
+    const user = { ...files, [`${HOME}/.claude/settings.json`]: on('keel-grain@keel') }
+    expect(await switchedOn(names, ctx(user, [], `${HOME}/git/aw`))).toEqual(['keel-grain'])
   })
 })
 

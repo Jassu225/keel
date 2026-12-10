@@ -964,6 +964,57 @@ align_worktree_entry() { # plugin worktree main
   fi
 }
 
+# The Keel plugins' local/project records whose folder is gone (a removed
+# worktree, a deleted checkout): nothing loads them, and nothing else ever
+# removes them. Gone means its parent folder is still there but it isn't: a
+# folder whose parent is missing too, or under /Volumes, may only be unmounted
+# or moved, so its record stays.
+# Prints "plugin<TAB>folder<TAB>version" per record.
+gone_records() {
+  local p
+  for p in "$@"; do
+    ip_entries "$p" | jq -r --arg p "$p" 'select((.scope == "local" or .scope == "project") and ((.projectPath // "") != ""))
+        | [$p, (.projectPath | rtrimstr("/")), (.version // "" | tostring)] | @tsv' 2>/dev/null
+  done | while IFS=$'\t' read -r p pp ver; do
+    case "$pp" in /Volumes/*) continue ;; esac
+    [ ! -d "$pp" ] && [ -d "$(dirname "$pp")" ] && printf '%s\t%s\t%s\n' "$p" "$pp" "$ver"
+    true
+  done
+}
+# Remove one plugin's records for these folders (stdin, one per line) from
+# installed_plugins.json: written to a temp file beside it and renamed into place.
+drop_records() { # plugin
+  local f tmp
+  f="$(claude_plugins_dir)/installed_plugins.json"
+  tmp="$f.keel-setup.$$"
+  if jq --arg id "$1@$(plugin_marketplace "$1")" --rawfile gone /dev/stdin '
+      ($gone | split("\n") | map(select(. != ""))) as $g
+      | .plugins[$id] |= (if type == "array"
+          then map(select(((.projectPath // "") | rtrimstr("/")) as $pp
+              | ((.scope == "local" or .scope == "project") and any($g[]; . == $pp)) | not))
+          else . end)' "$f" >"$tmp" 2>/dev/null && [ -s "$tmp" ]; then
+    mv -f "$tmp" "$f"
+  else
+    rm -f "$tmp"
+    return 1
+  fi
+}
+prune_gone_records() { # check(0|1)
+  local gone p n
+  gone="$(gone_records "${UPD_PLUGINS[@]}")"
+  [ -n "$gone" ] || return 0
+  for p in "${UPD_PLUGINS[@]}"; do
+    n="$(printf '%s\n' "$gone" | awk -F'\t' -v p="$p" '$1 == p' | wc -l | tr -d ' ')"
+    [ "$n" -gt 0 ] || continue
+    if [ "$1" = 1 ]; then ulog "$p: $n record(s) for folders that are gone would be removed"; continue; fi
+    if printf '%s\n' "$gone" | awk -F'\t' -v p="$p" '$1 == p { print $2 }' | drop_records "$p"; then
+      ulog "$p: removed $n record(s) for folders that are gone ($(printf '%s\n' "$gone" | awk -F'\t' -v p="$p" '$1 == p { print $2 }' | paste -sd ',' - | sed 's/,/, /g'))"
+    else
+      u_fail "$p: its records for folders that are gone could not be removed"
+    fi
+  done
+}
+
 # The version of one entry (scope + projectPath) now, re-read from the file.
 ip_entry_version() { # plugin scope projectPath
   ip_entries "$1" | jq -r --arg s "$2" --arg pp "$3" 'select(.scope == $s and (.projectPath // "") == $pp) | .version // empty' 2>/dev/null | head -1
@@ -1145,6 +1196,7 @@ update_marketplace() { # check(0|1)
       U_STATE=failed U_REASON="claude plugin marketplace update $mk failed (exit $rc)${out:+: $(u_tail "$out")}"; return
     fi
   done
+  prune_gone_records "$check"
   for p in "${UPD_PLUGINS[@]}"; do
     latest="$(marketplace_version "$p")"
     pfrom="" n=0 wts=""

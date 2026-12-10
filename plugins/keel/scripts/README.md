@@ -68,7 +68,11 @@ keel-config list
   ks-suite and ks-karmasuite) are not Keel's and are updated by hand. Installed:
   `claude plugin marketplace update keel`, then
   `claude plugin update` for each out-of-date install entry, run from its own
-  folder (the checkout and every worktree; a removed worktree is skipped). A
+  folder (the checkout and every worktree; a worktree's own record, which
+  `claude plugin update` can't reach, is brought level with its checkout's). A
+  Keel plugin's record whose folder is gone (a removed worktree, a deleted
+  checkout: its parent folder still there, never under `/Volumes`) is removed from `installed_plugins.json`
+  (`--check` only says so). A
   clone: `git pull --ff-only`, only on a clean `main`, else it refuses. Then the
   new copy rewrites the shims and, unless `--no-restart`, restarts keel-board
   (`keel-board update --no-fetch`) when it changed. `--check` only looks; `--json`

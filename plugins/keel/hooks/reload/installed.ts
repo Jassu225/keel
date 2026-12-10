@@ -208,6 +208,38 @@ export async function liveRoot(name: string, ctx: RootContext): Promise<string |
   return null
 }
 
+/**
+ * The repository's main checkout for a folder inside a linked git worktree
+ * (its `.git` file says `gitdir: <main>/.git/worktrees/<name>`), else null.
+ */
+export async function mainCheckoutOf(fs: RootFs, cwd: string): Promise<string | null> {
+  const text = await fs.read(join(cwd, '.git'))
+  const m = text?.match(/^gitdir:\s*(.+?)\/\.git\/worktrees\/[^/\s]+\s*$/m)
+  return m ? trimSlash(m[1]!) : null
+}
+
+/**
+ * Which of `names` some settings file of this session switches on
+ * (`enabledPlugins["<name>@keel"] === true`): the user's settings, and the
+ * project's `.claude/settings.json` and `settings.local.json` in the session's
+ * folder and, in a worktree, in its main checkout (a worktree reads the
+ * checkout's switches too). Generous on purpose: a plugin counted that a
+ * higher-precedence file turns off only costs a needless reload offer.
+ */
+export async function switchedOn(names: readonly string[], ctx: RootContext): Promise<string[]> {
+  const main = await mainCheckoutOf(ctx.fs, ctx.cwd)
+  const files = [join(ctx.claudeDir, 'settings.json')]
+  for (const dir of main && main !== trimSlash(ctx.cwd) ? [ctx.cwd, main] : [ctx.cwd]) {
+    files.push(join(dir, '.claude', 'settings.json'), join(dir, '.claude', 'settings.local.json'))
+  }
+  const on = new Set<string>()
+  for (const f of files) {
+    const s = await readJson<{ enabledPlugins?: Record<string, unknown> }>(ctx.fs, f)
+    for (const n of names) if (s?.enabledPlugins?.[`${n}@${KEEL_MARKETPLACE}`] === true) on.add(n)
+  }
+  return names.filter(n => on.has(n))
+}
+
 /** One plugin as loaded or as on disk: its folder and plugin.json version (null: not found / unreadable). */
 export type PluginAt = { root: string | null; version: string | null }
 /** Plugin name → where it is, in the order the plugins are named. */
