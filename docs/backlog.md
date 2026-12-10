@@ -76,6 +76,79 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
 
 ## ks
 
+- **Make Keel work in Cursor too: separate what is Claude Code's.** Keel is
+  built on Claude Code throughout. To run it in Cursor, split each part into a
+  core that knows no agent and an adapter per agent. First step: list what
+  Cursor offers today for each row (rules, commands, hooks, MCP, CLI agent,
+  transcripts) and decide per part: port, adapter, or Claude-only. What is
+  Claude Code's today:
+  - **Already portable:** the CLIs (`linear`, `slack`, `grain`, `keel-board`,
+    `keel-config`, `keel-project`, `keel-start*`), the keel-board store, board
+    and daemon jobs that don't read Claude's files, the agent-browser MCP
+    server, the workflow files (`state.yaml`, resources, handoffs) and project
+    profiles.
+  - **Packaging:** plugins and marketplaces (`.claude-plugin/`,
+    `installed_plugins.json`, `known_marketplaces.json`), `keel-root`'s
+    resolver and the `~/.local/bin` shims, `keel-setup` install/update/doctor,
+    `claude plugin` commands, `.claude/settings.local.json` (switches, sandbox
+    excludes, Keychain deny rules, `autoMemoryDirectory`, task list id).
+  - **Prompts:** slash commands (`/keel:*`), skills, agents (subagent types,
+    `SendMessage`), `rules/keel-rules.md` added by a SessionStart hook,
+    `CLAUDE.md`.
+  - **Hooks:** shell hooks (SessionStart, Stop, PreToolUse, WorktreeCreate,
+    `time-log.sh`, notify-stop) and the function-hook modules (keel's status
+    line and `/keel-project` pane, reload-plugins, phase/session guards;
+    keel-master's request submitter and heartbeat), which have no Cursor
+    counterpart.
+  - **Launchers:** `claude-keel`, `keel-claude`, `claude-keel-restart`,
+    `claude-keel-master` (`claude` flags: `--plugin-dir`, `--settings`,
+    `--rc`), tmux panes, peer names, Remote Control and cross-session messages
+    (auto-mode's channel to the master, `keel-board peers`).
+  - **keel-board's session data:** `~/.claude/projects/**/*.jsonl` ingest
+    (cards' sessions, waits, activity, subagent transcripts),
+    `~/.claude/sessions/<pid>.json` (live sessions), transcript backup and
+    restore, the master session itself.
+  - **Other:** usage limits from the status line (`rate_limits`; the throttle
+    entry above depends on it), Plannotator's Inbox (a Claude Code mod), auto
+    memory.
+- **Move the KarmaSuite leftovers out of the Keel plugins.** Keel should know
+  no project, but KarmaSuite still shows up in ~80 files under `plugins/`
+  (`git grep -il "karmasuite\|ks-docs\|ks-karmasuite\|karmie" -- plugins`).
+  The user moves them out; each goes to `ks-karmasuite` (or its profile) or
+  becomes a profile field. The biggest:
+  - **keel commands:** `implement-plan.md` (the "Update ks-docs" step),
+    `project-manager.md`, `create_plan.md`, `create_pr.md`,
+    `build-prototype.md`, `user-context-generator.md`, `research_codebase.md`,
+    `write-problem-statement.md`, `write-tad.md`, `prd-to-linear-tickets.md`,
+    `gh-cli.md`, and the `codebase-pattern-finder` agent.
+  - **keel scripts:** `keel-setup`, `scripts/README.md`, `remove_worktree`,
+    `keel-start-ticket.ts`, `keel-start-project.ts`, the state schemas, and
+    `KEEL_PROJECT_ROOT_PATH` (the "KarmaSuite checkout" that keel-board, the
+    master launchers and the plugin finder still follow instead of the project
+    list).
+  - **keel-master:** the `docs-review` skill and its reviewer (all about
+    ks-docs).
+  - **keel-board:** `src/lib/ksroot.ts`, `update.ts`, `daemon.ts`.
+  - **keel-browser:** `AGENT_BROWSER_RESTORE=karmasuite` and the `ks-browser`
+    namespace and Keychain item in `scripts/agent-browser-mcp`.
+
+  Leave the migration code (`migrate-from-ks*`, the `ks` → `keel` renames) and
+  test fixtures that only use the name as sample data.
+- **Streaming in the Slack CLI: listen to Slack events and react.** Today
+  `slack` only calls the Web API on demand. Add a long-running mode (e.g.
+  `slack listen`) that subscribes to events (messages in a channel or thread,
+  mentions, reactions, files shared) and either prints them as a stream (one
+  JSON line per event, for an agent or script to follow) or runs a handler per
+  event. Open:
+  - **Transport:** Socket Mode needs an app-level token (`xapp-`, scope
+    `connections:write`) and the app's event subscriptions switched on; a new
+    secret for `keel-config secret slack.…`. The Events API over HTTP needs a
+    public URL, so it doesn't fit a Mac.
+  - **Who runs it:** a session's own background process, or keel-board's
+    daemon (always on, could hand events to the master the way Briefing
+    requests go), and how a reaction reaches a session.
+  - **Sandbox:** a long-lived `slack` call must still be the bare first word
+    of its Bash call (the exclusion rule).
 - **Load ks-docs' `CLAUDE.md` for agents that work in ks-docs.** Docs writers
   skip it, even though the writer's prompt says to read it first. Claude Code
   loads a nested `CLAUDE.md` only under the session's working directory, and
