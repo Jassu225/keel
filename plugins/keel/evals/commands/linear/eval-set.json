@@ -57,7 +57,7 @@
   {
     "query": "Check the GitHub PR status",
     "should_trigger": false,
-    "note": "GitHub, not Linear — should trigger gh-cli"
+    "note": "GitHub, not Linear"
   },
   {
     "query": "Send a Slack message to the engineering channel",

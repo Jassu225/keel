@@ -142,7 +142,7 @@ KAR-{ticket_number}
    `link` creates or updates the stack on GitHub only. It does not push, rebase, open PRs or touch local `gh stack` tracking state. If the base PR is already in a stack, pass every PR in that stack from the bottom up, then the new one, or pass the stack number first (`gh stack link <stack#> <new-PR#>`) to append.
 4. If `link` fails (exit code `9` means stacked PRs are not enabled for the repo), report the error and leave the PR as a manual stack. Do not retry with other commands.
 
-See the Stacked Pull Requests section of `/keel:gh-cli` for the rest of the `gh stack` workflow.
+For the rest of the `gh stack` workflow, see `gh stack --help`.
 
 ### 10. Output Result
 

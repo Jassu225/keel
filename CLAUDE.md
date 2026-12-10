@@ -35,7 +35,7 @@ A monorepo for Claude Code plugins:
 │       ├── hooks/project/             # Project pane logic (/keel-project): ticket, phases, Slack threads, PRs, docs
 │       ├── types/index.d.ts           # The mod's $.state contract (named in plugin.json "types")
 │       ├── skills/                    # Skills (grain-cli, setup, config, start-ticket)
-│       ├── stash/skills/              # Coding standards reference (stashed)
+│       ├── stash/                     # Stashed, not loaded: coding-standards skills, gh-cli command
 │       ├── scripts/                   # CLI tools and scripts
 │       ├── rules/keel-rules.md        # Plugin-level rules
 │       ├── init / init-dev            # Setup scripts
@@ -130,7 +130,6 @@ npx tsx plugins/keel/scripts/keel-start-project.ts <linear-project-url> [output-
 | `/keel:create_plan` | Implementation planning (PLAN MODE — no code changes) |
 | `/keel:implement-plan` | Execute an approved implementation plan |
 | `/keel:create_pr` | Create PRs with Linear ticket references |
-| `/keel:gh-cli` | GitHub CLI — view PRs, comments, reviews, CI checks, stacked PRs (`gh stack`) |
 | `/keel:slack` | All Slack operations — messages, thread reading, channels, users, user groups, files, search, reactions, pins, status |
 | `/keel:start` | Start a unit of work from plain words or a backlog entry (`keel-start`) |
 | `/keel:auto` | Auto-mode for this ticket: `on`, `off` or `status` (the `auto` block in `state.yaml`) |

@@ -62,7 +62,7 @@
   {
     "query": "Check the GitHub PR comments",
     "should_trigger": false,
-    "note": "GitHub, not Slack \u2014 should trigger gh-cli"
+    "note": "GitHub, not Slack"
   },
   {
     "query": "Deploy to production",

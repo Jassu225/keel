@@ -37,22 +37,22 @@
   {
     "query": "View PR #123",
     "should_trigger": false,
-    "note": "Viewing a PR, not creating — should trigger gh-cli"
+    "note": "Viewing a PR, not creating"
   },
   {
     "query": "Check the CI status on PR 456",
     "should_trigger": false,
-    "note": "CI check, not PR creation — should trigger gh-cli"
+    "note": "CI check, not PR creation"
   },
   {
     "query": "Review the pull request comments",
     "should_trigger": false,
-    "note": "PR review, not creation — should trigger gh-cli"
+    "note": "PR review, not creation"
   },
   {
     "query": "Merge PR 789",
     "should_trigger": false,
-    "note": "PR merge, not creation — should trigger gh-cli"
+    "note": "PR merge, not creation"
   },
   {
     "query": "Create a Linear ticket for the bug",
@@ -82,7 +82,7 @@
   {
     "query": "Comment on PR 456 with feedback",
     "should_trigger": false,
-    "note": "PR commenting, not creation — should trigger gh-cli"
+    "note": "PR commenting, not creation"
   },
   {
     "query": "Create a PR with the conventional commit title format",
@@ -92,11 +92,11 @@
   {
     "query": "Add a reviewer to PR 789",
     "should_trigger": false,
-    "note": "PR management, not creation — should trigger gh-cli"
+    "note": "PR management, not creation"
   },
   {
     "query": "Close PR 123",
     "should_trigger": false,
-    "note": "PR closing, not creation — should trigger gh-cli"
+    "note": "PR closing, not creation"
   }
 ]

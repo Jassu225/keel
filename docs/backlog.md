@@ -119,8 +119,8 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
   - **keel commands:** `implement-plan.md` (the "Update ks-docs" step),
     `project-manager.md`, `create_plan.md`, `create_pr.md`,
     `build-prototype.md`, `user-context-generator.md`, `research_codebase.md`,
-    `write-problem-statement.md`, `write-tad.md`, `prd-to-linear-tickets.md`,
-    `gh-cli.md`, and the `codebase-pattern-finder` agent.
+    `write-problem-statement.md`, `write-tad.md`, `prd-to-linear-tickets.md`
+    and the `codebase-pattern-finder` agent.
   - **keel scripts:** `keel-setup`, `scripts/README.md`, `remove_worktree`,
     `keel-start-ticket.ts`, `keel-start-project.ts`, the state schemas, and
     `KEEL_PROJECT_ROOT_PATH` (the "KarmaSuite checkout" that keel-board, the
