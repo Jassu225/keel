@@ -17,7 +17,6 @@
  * Environment: LINEAR_API_KEY must be set (loaded from .env file)
  */
 
-import { Issue, User } from '@linear/sdk';
 import inquirer from 'inquirer';
 import * as yaml from 'yaml';
 import * as fs from 'fs';
@@ -25,7 +24,7 @@ import * as path from 'path';
 import chalk from 'chalk';
 
 import { loadEnv, SCRIPTS_DIR } from './lib/env.js';
-import { getLinearClient, getPriorityName } from './lib/linear-client.js';
+import { linearJson, priorityName, type LinearIssue, type LinearUser } from './lib/linear.js';
 import type { SlackThread } from './lib/workflow-types.js';
 import { autoBlock, mergeWithExistingState, withAutoBlock, type TicketWorkflowState } from './lib/ticket-state.js';
 import { parseSlackMessageUrl } from './lib/slack.js';
@@ -78,27 +77,19 @@ function parseIssueUrl(url: string): ParsedIssueUrl {
 // Data Fetching
 // ============================================================================
 
-async function fetchIssueData(identifier: string): Promise<Issue> {
+function fetchIssueData(identifier: string): LinearIssue {
   console.log(chalk.blue('Fetching issue information...'));
-
-  const client = getLinearClient();
-  const issue = await client.issue(identifier);
-
-  if (!issue) {
-    throw new Error(`Issue not found: ${identifier}`);
-  }
-
-  return issue;
+  // --full: with its attachments (the Slack thread below)
+  return linearJson<LinearIssue>(['issue', 'get', identifier, '--full']);
 }
 
 // ============================================================================
 // Slack Thread Resolution
 // ============================================================================
 
-async function extractSlackThreadFromIssue(issue: Issue): Promise<SlackThread | null> {
+async function extractSlackThreadFromIssue(issue: LinearIssue): Promise<SlackThread | null> {
   try {
-    const attachments = await issue.attachments();
-    for (const attachment of attachments.nodes) {
+    for (const attachment of issue.attachments ?? []) {
       // Slack attachments have a URL pointing to a Slack message
       if (attachment.url && /slack\.com\/archives\//.test(attachment.url)) {
         const thread = await parseSlackMessageUrl(attachment.url);
@@ -111,7 +102,7 @@ async function extractSlackThreadFromIssue(issue: Issue): Promise<SlackThread | 
   return null;
 }
 
-async function getProjectThread(issue: Issue): Promise<SlackThread | null> {
+async function getProjectThread(issue: LinearIssue): Promise<SlackThread | null> {
   // First, try to extract from the ticket's attachments
   console.log(chalk.blue('Checking ticket for Slack thread attachment...'));
   const thread = await extractSlackThreadFromIssue(issue);
@@ -141,14 +132,11 @@ async function getProjectThread(issue: Issue): Promise<SlackThread | null> {
 // ============================================================================
 
 async function generateTicketWorkflowState(
-  issue: Issue,
-  viewer: User,
+  issue: LinearIssue,
+  viewer: LinearUser,
   projectThread: SlackThread | null
 ): Promise<TicketWorkflowState> {
-  const state = await issue.state;
-  const project = await issue.project;
-  const assignee = await issue.assignee;
-  const labels = await issue.labels();
+  const { state, project, assignee, labels } = issue;
 
   return {
     worktree_dir: null,
@@ -159,19 +147,19 @@ async function generateTicketWorkflowState(
       url: issue.url,
       summary: issue.description || null,
       dates: {
-        created_at: issue.createdAt.toISOString(),
-        updated_at: issue.updatedAt.toISOString(),
+        created_at: new Date(issue.createdAt).toISOString(),
+        updated_at: new Date(issue.updatedAt).toISOString(),
         due_date: issue.dueDate || null
       },
       priority: {
         value: issue.priority ?? null,
-        name: getPriorityName(issue.priority)
+        name: priorityName(issue.priority)
       },
       status: state ? {
         id: state.id,
         name: state.name
       } : null,
-      labels: labels.nodes.map(l => ({ id: l.id, name: l.name })),
+      labels: labels.map(l => ({ id: l.id, name: l.name })),
       assignee: assignee ? {
         id: assignee.id,
         name: assignee.name
@@ -399,10 +387,9 @@ ${chalk.cyan('Example:')}
 
     const { identifier, slug } = parseIssueUrl(issueUrl);
 
-    // Initialize client and fetch current user
-    const client = getLinearClient();
+    // The current Linear user (through the keel-linear plugin's `linear` command)
     console.log(chalk.blue('Fetching current user...'));
-    const viewer = await client.viewer;
+    const viewer = linearJson<LinearUser>(['user', 'me']);
     const username = viewer.displayName || viewer.name;
     console.log(chalk.green(`✓ Logged in as: ${username}`));
 
@@ -413,7 +400,7 @@ ${chalk.cyan('Example:')}
     console.log(chalk.gray(`Output: ${outputPath}\n`));
 
     // Fetch issue
-    const issue = await fetchIssueData(identifier);
+    const issue = fetchIssueData(identifier);
     console.log(chalk.green(`✓ Found issue: ${issue.identifier} - ${issue.title}`));
 
     // One keel-board board for several devices: the ticket must not be live on

@@ -81,6 +81,10 @@ MARKETPLACE=keel
 EXCLUDED=(linear slack grain gh keel-config keel-time keel-start-ticket keel-start keel-project create-worktree
   tmux claude-keel claude-keel-start claude-start claude-keel-master claude-keel-restart)
 SELF_EXCLUDED=keel-setup
+# The Keel plugins (each found with keel-root; one not installed is skipped).
+KEEL_PLUGINS=(keel keel-board keel-master keel-browser keel-linear)
+# The ones with a CLI of their own (scripts/ensure-deps.sh installs its dependencies).
+CLI_PLUGINS=(keel-linear)
 FLOW_EXCLUDED=keel-board
 # Where Claude may turn the sandbox on (managed settings win; any of them on = on).
 MANAGED_SETTINGS="/Library/Application Support/ClaudeCode/managed-settings.json"
@@ -91,7 +95,7 @@ MANAGED_SETTINGS="/Library/Application Support/ClaudeCode/managed-settings.json"
 # prompt injection, not a wall: a wrapped call (sh -c, a script) gets past it.
 DENY=('Bash(security *)' 'Bash(/usr/bin/security *)')
 # Commands that get a ~/.local/bin shim (plugin:command).
-SHIMS=(keel:linear keel:slack keel:grain keel:keel-time keel:keel-config keel:keel-setup keel:keel-root keel:keel-project keel:keel-start keel:claude-keel
+SHIMS=(keel-linear:linear keel:slack keel:grain keel:keel-time keel:keel-config keel:keel-setup keel:keel-root keel:keel-project keel:keel-start keel:claude-keel
   keel:claude-keel-start keel:claude-start keel:claude-keel-master keel:claude-keel-restart keel:keel-master-view
   keel:remove_worktree keel:create-worktree keel:keel-start-ticket keel:keel-start-project
   keel:spec_metadata.sh keel:resolve-plugin-dir keel:statusline
@@ -422,6 +426,13 @@ profile_check() { # a checkout on the list
     return 0
   fi
   check profile info 1 "profile of $proj: $dir"
+  # A source the profile names that has its own Keel plugin needs that plugin (linear → keel-linear).
+  local src root
+  for src in linear; do
+    jq -e --arg s "$src" '[.sources[]? | if type == "object" then .name else . end] | index($s) != null' "$dir/profile.json" >/dev/null 2>&1 || continue
+    if root="$(ks_root "keel-$src" 2>/dev/null)"; then check "plugin:keel-$src" info 1 "keel-$src at $root (the profile names $src)"
+    else check "plugin:keel-$src" error 0 "the profile of $proj names $src, but keel-$src is not installed" "cd $proj && claude plugin install --scope local keel-$src@$MARKETPLACE"; fi
+  done
   name="$(plugin_name "$dir")"
   [ -n "$name" ] || return 0
   for f in "$SETTINGS" "$proj/.claude/settings.json" "$proj/.claude/settings.local.json"; do
@@ -581,7 +592,7 @@ doctor() {
   # the one Claude loads in the checkout (installed_root). They differ when this
   # folder's install (a worktree's) is behind the checkout's, or KEEL_ROOT_* points elsewhere.
   local rp lr ir drift=()
-  for rp in keel keel-board keel-master keel-browser; do
+  for rp in "${KEEL_PLUGINS[@]}"; do
     lr="$(ksr_live_root "$rp" 2>/dev/null || true)"; ir="$(installed_root "$rp")"
     [ -n "$lr" ] && [ -n "$ir" ] && [ "$lr" != "$ir" ] && [ "$(plugin_version "$lr")" != "$(plugin_version "$ir")" ] \
       && drift+=("$rp $(plugin_version "$lr") (Claude loads $(plugin_version "$ir"))")
@@ -592,7 +603,7 @@ doctor() {
   # Token files must not sit in a plugin folder: a marketplace install copies the
   # whole folder (gitignored files included) into ~/.claude/plugins/cache.
   local leaks=() lf
-  for p in keel keel-board keel-master keel-browser; do
+  for p in "${KEEL_PLUGINS[@]}"; do
     root="$(ks_root "$p" 2>/dev/null)" || continue
     while IFS= read -r lf; do leaks+=("$lf"); done < <(find "$root" -maxdepth 3 -name '.env*' ! -name '*.example' -not -path '*/node_modules/*' 2>/dev/null)
   done
@@ -600,7 +611,11 @@ doctor() {
   if [ ${#leaks[@]} = 0 ]; then check secrets:files error 1 "no token files in plugin folders or the plugin cache"
   else check secrets:files error 0 "token files in plugin folders or cache: ${leaks[*]}" "move the tokens to the Keychain (keel-config import-legacy --from <file>), then delete these files"; fi
   local missing=() s cmd
-  for s in "${SHIMS[@]}"; do cmd="${s#*:}"; [ -x "$LOCAL_BIN/$cmd" ] || have "$cmd" || missing+=("$cmd"); done
+  for s in "${SHIMS[@]}"; do
+    cmd="${s#*:}"
+    ks_root "${s%%:*}" >/dev/null 2>&1 || continue # its plugin is not installed here
+    [ -x "$LOCAL_BIN/$cmd" ] || have "$cmd" || missing+=("$cmd")
+  done
   if [ ${#missing[@]} = 0 ]; then check path warn 1 "every Keel command is on PATH"
   else check path warn 0 "not on PATH: ${missing[*]}" "keel-setup apply"; fi
   case ":$PATH:" in *":$LOCAL_BIN:"*) ;; *)
@@ -875,6 +890,16 @@ deps_cmd() {
     elif deps_install "$r"; then say "ok   keel CLI dependencies installed ($r)"
     else say "ERR  keel CLI dependencies not installed ($r): needs npm and the network; log: $(claude_plugins_dir)/data/keel-$MARKETPLACE/deps/install.log"; rc=1; fi
   done < <(deps_roots)
+  # The plugins with their own CLI (keel-linear), each through its own ensure-deps.sh.
+  local p
+  for p in "${CLI_PLUGINS[@]}"; do
+    r="$(ks_root "$p" 2>/dev/null)" || continue
+    if [ -d "$r/scripts/node_modules/tsx" ]; then say "ok   $p CLI dependencies already installed ($r)"
+    elif ( cd "$r" && CLAUDE_PLUGIN_ROOT="$r" CLAUDE_PLUGIN_DATA="$(claude_plugins_dir)/data/$p-$MARKETPLACE" \
+             "$r/scripts/ensure-deps.sh" </dev/null >/dev/null 2>&1 ) && [ -d "$r/scripts/node_modules/tsx" ]; then
+      say "ok   $p CLI dependencies installed ($r)"
+    else say "ERR  $p CLI dependencies not installed ($r): needs npm and the network"; rc=1; fi
+  done
   return $rc
 }
 # <plugin>'s marketplace: keel's own, unless the plugin is installed only from
@@ -984,7 +1009,7 @@ ver_behind() { [ -n "$2" ] && [ "$1" != "$2" ] && { ! [[ "$1" =~ ^[0-9] ]] || ve
 versions() {
   local json=0 a p reg inst cmdv clv latest rows=() dd vs
   for a in "$@"; do [ "$a" = --json ] && json=1; done
-  for p in keel keel-board keel-master keel-browser; do
+  for p in "${KEEL_PLUGINS[@]}"; do
     reg="$(ksr_live_root "$p" 2>/dev/null || true)" # what the shims run
     inst="$(installed_root "$p")"
     cmdv="$([ -n "$reg" ] && plugin_version "$reg")"
@@ -1056,7 +1081,7 @@ versions() {
 #    reason: string|null, log: <update.log>, by: manual|auto, restarted: bool}
 #   (projects: the installs, marketplace mode only; ok = at the newest now.)
 # Exit: 0 updated / current / available, 1 refused / failed, 2 usage, 3 busy.
-UPD_PLUGINS=(ks-suite keel keel-board keel-master keel-browser)
+UPD_PLUGINS=(ks-suite keel keel-board keel-master keel-browser keel-linear)
 U_JSON=0 U_LOG="" U_LOCK="" U_STATE="" U_MODE="" U_REASON="" U_PLUG="" U_PROJ="" U_CHANGED=0 U_FLOW_CHANGED=0 U_FAILS=""
 U_CLAUDE="${KEEL_CLAUDE_BIN:-claude}"
 
@@ -1354,8 +1379,13 @@ write_shims() { # resolver (ks_root, or ksr_live_root: never spawns claude)
   mkdir -p "$LOCAL_BIN"
   for s in "${SHIMS[@]}"; do
     plug="${s%%:*}"; cmd="${s#*:}"
-    root="$("$1" "$plug" 2>/dev/null)" || continue
-    [ -x "$root/bin/$cmd" ] && write_shim "$plug" "$cmd"
+    # A command whose plugin is not here (keel-linear not installed): no shim, and
+    # none left from the version that had it in keel (it would find nothing).
+    if ! root="$("$1" "$plug" 2>/dev/null)" || [ ! -x "$root/bin/$cmd" ]; then
+      sed -n 2p "$LOCAL_BIN/$cmd" 2>/dev/null | grep -q '^# keel-shim' && rm -f "$LOCAL_BIN/$cmd"
+      continue
+    fi
+    write_shim "$plug" "$cmd"
   done
   for cmd in "${RETIRED_SHIMS[@]}"; do
     sed -n 2p "$LOCAL_BIN/$cmd" 2>/dev/null | grep -q '^# keel-shim' && rm -f "$LOCAL_BIN/$cmd"
@@ -1368,7 +1398,7 @@ write_shims() { # resolver (ks_root, or ksr_live_root: never spawns claude)
 # that still exist.
 shims_refresh() {
   local p root reg tmp
-  for p in keel keel-board keel-master keel-browser; do
+  for p in "${KEEL_PLUGINS[@]}"; do
     root="$(ksr_live_root "$p" 2>/dev/null)" && ks_register_root "$p" "$root"
   done
   reg="$(ksr_registry)"
@@ -1446,7 +1476,7 @@ apply() {
   # The folder each plugin runs from now (lib/keel-root.sh: directory marketplace,
   # installed_plugins.json, ...). The registry keeps only clone (local) roots:
   # ks_register_root skips a plugin-cache folder and drops old marketplace entries.
-  for p in keel keel-board keel-master keel-browser; do
+  for p in "${KEEL_PLUGINS[@]}"; do
     root="$(ks_root "$p" 2>/dev/null)" || continue
     ks_register_root "$p" "$root"; say "  $p → $root ($(plugin_version "$root"))"
   done

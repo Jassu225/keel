@@ -6,7 +6,7 @@
 // ticket on the board in ONE call (`linear issue batch-get`, one GraphQL query
 // per team) and lays them over the state.yaml values.
 //
-// Goes through the keel plugin's `linear` CLI rather than the Linear API, as every
+// Goes through the keel-linear plugin's `linear` CLI rather than the Linear API, as every
 // Linear call in this repo does: it owns the API key (plugins/keel/scripts/.env).
 
 import { execFile } from 'node:child_process';
@@ -47,7 +47,7 @@ export async function fetchLinearFacts(identifiers: string[], opts: { cwd?: stri
   // Resolved through the login shell once (launchd's PATH lacks it); retried
   // after a miss so installing keel later needs no daemon restart.
   if (!linearBin) linearBin = resolveBinary('linear');
-  if (!linearBin) throw new Error('linear CLI not found (the keel plugin puts it on PATH)');
+  if (!linearBin) throw new Error('linear CLI not found (the keel-linear plugin puts it on PATH)');
 
   // The wrapper runs `npx tsx`: give it the daemon's own node on PATH.
   const env = { ...process.env, PATH: `${dirname(process.execPath)}:${process.env.PATH ?? '/usr/bin:/bin'}` };

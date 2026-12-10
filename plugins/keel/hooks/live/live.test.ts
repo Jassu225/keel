@@ -185,9 +185,11 @@ function checkout(
               ? '+0530'
               : e.argv[0] === 'node'
                 ? JSON.stringify(doc)
-                : argv.includes('linear-cli.ts issue get KAR-13147 --json')
-                  ? LINEAR_JSON
-                  : ''
+                : argv.endsWith('scripts/keel-root keel-linear')
+                  ? '/plugins/keel-linear'
+                  : argv === '/plugins/keel-linear/scripts/linear issue get KAR-13147 --json'
+                    ? LINEAR_JSON
+                    : ''
     return { value: { exitCode: stdout ? 0 : 1, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('fs.exists', () => ({ value: true }))

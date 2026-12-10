@@ -183,6 +183,16 @@ async function run($: EngineInterface, argv: string[]): Promise<string | null> {
   return result && result.exitCode === 0 ? result.stdout.trim() : null
 }
 
+/** The keel-linear plugin's `linear` wrapper, found once through keel-root; null when that plugin is not installed. */
+let linearCmd: string | null | undefined
+async function linearCommand($: EngineInterface): Promise<string | null> {
+  if (linearCmd === undefined) {
+    const root = await run($, [`${$.plugin.root}/scripts/keel-root`, 'keel-linear'])
+    linearCmd = root && (await $.fs.exists(`${root}/scripts/linear`)) ? `${root}/scripts/linear` : null
+  }
+  return linearCmd
+}
+
 /**
  * The state.yaml that owns this checkout, the lookup scripts/workflow-unit does.
  * workflow/ is gitignored, but create-worktree copies the main checkout's into
@@ -400,8 +410,10 @@ async function loadLinear($: EngineInterface): Promise<void> {
     await update($, linearAtom, () => null)
     return
   }
-  const scripts = `${$.plugin.root}/scripts`
-  const json = await run($, [`${scripts}/node_modules/.bin/tsx`, `${scripts}/linear-cli.ts`, 'issue', 'get', info.identifier, '--json'])
+  // The keel-linear plugin's `linear` command; without that plugin there is no live state (state.yaml's shows).
+  const linear = await linearCommand($)
+  if (!linear) return
+  const json = await run($, [linear, 'issue', 'get', info.identifier, '--json'])
   const status = linearStatus(json, Math.floor((await $.clock.now()) / 60000))
   // A failed fetch keeps the last good state; the pane falls back to state.yaml's when there is none.
   if (!status) return

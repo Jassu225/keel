@@ -132,87 +132,12 @@ that move.
 
 ## Scripts
 
-### Linear CLI
+### Linear CLI (keel-linear)
 
-Comprehensive CLI for all Linear operations.
-
-```bash
-# Show help
-npx tsx linear-cli.ts --help
-
-# List projects
-npx tsx linear-cli.ts project list
-npx tsx linear-cli.ts project list --json
-
-# Get project details
-npx tsx linear-cli.ts project get <project-id>
-npx tsx linear-cli.ts project from-url "https://linear.app/team/project/my-project-abc123"
-
-# List project updates
-npx tsx linear-cli.ts project updates <project-id-or-url>
-npx tsx linear-cli.ts project updates <project-id> --json
-
-# Create a project update
-npx tsx linear-cli.ts project update <project-id> --body "Completed sprint goals. All tests passing."
-npx tsx linear-cli.ts project update <project-id> --body "On track for delivery" --health onTrack
-npx tsx linear-cli.ts project update "https://linear.app/team/project/my-project" -b "Update text" -h atRisk
-
-# List/get issues
-npx tsx linear-cli.ts issue list --project <project-id>
-npx tsx linear-cli.ts issue get KAR-123 --json
-npx tsx linear-cli.ts issue get KAR-123 --full  # includes comments and attachments (relations always shown)
-npx tsx linear-cli.ts issue list --assignee me --cycle current --sort manual  # cycle in drag-and-drop order
-
-# Link issues (related | blocks | blocked-by | duplicate) and unlink them
-npx tsx linear-cli.ts issue relate KAR-123 KAR-124 --type blocks
-npx tsx linear-cli.ts issue unrelate KAR-123 KAR-124
-
-# Move into a cycle and set manual (drag-and-drop) order
-npx tsx linear-cli.ts issue update KAR-123 --cycle next --position last
-npx tsx linear-cli.ts issue update KAR-123 --after KAR-124
-npx tsx linear-cli.ts issue batch-get KAR-1 KAR-2 KAR-3 --json    # read many issues in one query per team (state name/type/color, priority, estimate, url)
-npx tsx linear-cli.ts issue bulk-update KAR-1 KAR-2 KAR-3 --cycle next  # one issueBatchUpdate request, ≤50 issues, no sortOrder sent
-npx tsx linear-cli.ts issue create --title "Follow-up" --team KAR --related KAR-123 \
-  --description-file desc.md   # file form keeps backticks off the command line ("-" = stdin)
-
-# List attachments/resources for an issue
-npx tsx linear-cli.ts issue attachments KAR-123
-npx tsx linear-cli.ts issue attachments KAR-123 --json
-
-# Teams, users, documents, etc.
-npx tsx linear-cli.ts team list
-npx tsx linear-cli.ts user me
-npx tsx linear-cli.ts document list --project <id>       # or --issue KAR-123
-npx tsx linear-cli.ts document create --title "TAD" --content-file tad.md --issue KAR-123   # or --project <id>
-npx tsx linear-cli.ts document update <id> --content-file tad.md
-npx tsx linear-cli.ts project edit <id> --content-file prd.md   # or --description-file
-
-# Document comments (separate from issue comments — see note below)
-npx tsx linear-cli.ts document comment list <document-id-or-slug>
-npx tsx linear-cli.ts document comment create <document-id-or-slug> "Body"
-npx tsx linear-cli.ts document comment create <document-id-or-slug> "Reply" --parent <comment-id>
-
-# Edit / delete a comment (issue or document — comment ids are global)
-npx tsx linear-cli.ts comment update <comment-id> "Full new body"
-npx tsx linear-cli.ts comment delete <comment-id>
-```
-
-**Document comments vs issue comments.** `comment list|create` take an *issue*; a
-document id there fails with `Issue not found`. Document comments live under
-`document comment ...` because the API hangs them off the document's
-`DocumentContent` (`CommentCreateInput.documentContentId`), not the document row.
-Replies nest under `replies[]` in `--json`, and inline comments carry the
-`quotedText` they are anchored to. `update|delete` are the exception: they take
-a comment id, which Linear keeps global, so `comment update` and
-`document comment update` hit the same `commentUpdate` mutation and either works
-on any comment.
-
-**A document has one parent.** It belongs to a project *or* an issue: passing
-both `--project` and `--issue` is refused, and `document update --issue` takes
-the document off its project (the CLI says so). `--issue` goes through the live
-API's `issueId` / `issue` filter, which the pinned `@linear/sdk` 29 types don't
-list. Use `--content-file` for markdown with backticks, as with
-`--description-file`.
+The `linear` command and `/keel-linear:linear` are in the keel-linear plugin
+(`plugins/keel-linear/README.md`). `keel-start-ticket` and `keel-start-project`
+read Linear through it (`lib/linear.ts`: `keel-root keel-linear`, then
+`linear … --json`); without keel-linear they stop and say to install it.
 
 **Relative paths are the caller's.** The `linear`, `slack` and `grain` wrappers
 `cd` into `scripts/` so `npx tsx` resolves, and export the caller's directory as

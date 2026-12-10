@@ -15,8 +15,8 @@ import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join as joinPath } from 'node:path';
 
-import { loadEnv, restoreCallerCwd } from './lib/env.js';
-import { guardSource } from './lib/source-guard.js';
+// keel's config loader and source guard, from the keel plugin's folder (lib/keel.ts)
+import { loadEnv, restoreCallerCwd, guardSource } from './lib/keel.js';
 import { getLinearClient } from './lib/linear-client.js';
 import { ISSUE_SORTS, issueSort, type IssueSort } from './lib/issue-sort.js';
 import {
@@ -708,7 +708,7 @@ async function getIssue(identifier: string, options: { json?: boolean; full?: bo
     description: issue.description,
     state: state ? { id: state.id, name: state.name, type: state.type, color: state.color } : null,
     assignee: assignee ? { id: assignee.id, name: assignee.name, email: assignee.email } : null,
-    project: project ? { id: project.id, name: project.name } : null,
+    project: project ? { id: project.id, name: project.name, url: project.url } : null,
     cycle: cycle ? { id: cycle.id, number: cycle.number, name: cycle.name || null, startsAt: cycle.startsAt, endsAt: cycle.endsAt } : null,
     labels: labels.nodes.map(l => ({ id: l.id, name: l.name })),
     priority: issue.priority,
@@ -719,6 +719,8 @@ async function getIssue(identifier: string, options: { json?: boolean; full?: bo
     relations,
     comments: comments ? comments.nodes.map(c => ({ id: c.id, body: c.body, createdAt: c.createdAt })) : undefined,
     attachments: attachments ? attachments.nodes.map(a => ({ id: a.id, title: a.title, subtitle: a.subtitle, url: a.url, sourceType: a.sourceType, metadata: a.metadata, createdAt: a.createdAt })) : undefined,
+    dueDate: issue.dueDate ?? null,
+    branchName: issue.branchName,
     createdAt: issue.createdAt,
     updatedAt: issue.updatedAt,
     completedAt: issue.completedAt,

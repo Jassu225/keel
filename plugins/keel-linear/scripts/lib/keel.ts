@@ -1,0 +1,42 @@
+// The keel plugin's shared helpers, loaded at run time from the keel plugin's
+// own folder: the config loader (lib/env.ts: Keychain and ~/.config/keel, the
+// key list) and the source guard (lib/source-guard.ts: refuses a project whose
+// profile does not name this source). One copy for every Keel plugin, so a fix
+// there reaches this CLI without a release here. Plugins never point at each
+// other's files by a relative path: the folder comes from KEEL_SCRIPTS (the
+// `linear` wrapper sets it) or from `keel-root keel`.
+import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+/** keel's scripts/ folder: KEEL_SCRIPTS, else `keel-root keel` (PATH, then ~/.local/bin). */
+export function keelScriptsDir(): string {
+  const set = process.env.KEEL_SCRIPTS?.trim();
+  if (set) return set;
+  for (const bin of ['keel-root', join(homedir(), '.local', 'bin', 'keel-root')]) {
+    try {
+      const root = execFileSync(bin, ['keel'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+      if (root && existsSync(join(root, 'scripts', 'lib', 'env.ts'))) return join(root, 'scripts');
+    } catch {
+      // not this one
+    }
+  }
+  console.error('keel-linear: the keel plugin was not found (keel-root keel). Install keel, then run keel-setup apply.');
+  process.exit(1);
+}
+
+interface KeelEnv {
+  loadEnv(): void;
+  restoreCallerCwd(): void;
+}
+interface KeelSourceGuard {
+  guardSource(source: string, argv?: string[]): void;
+}
+
+const dir = keelScriptsDir();
+const load = async <T>(file: string): Promise<T> => (await import(pathToFileURL(join(dir, 'lib', file)).href)) as T;
+
+export const { loadEnv, restoreCallerCwd } = await load<KeelEnv>('env.ts');
+export const { guardSource } = await load<KeelSourceGuard>('source-guard.ts');

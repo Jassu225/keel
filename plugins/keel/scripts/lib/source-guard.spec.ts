@@ -113,7 +113,6 @@ test('the CLIs refuse before they do anything, in a project that does not name t
   const f = fixture()
   for (const [script, source, args] of [
     ['slack-cli.ts', 'slack', ['message', 'send', 'C0123456789', 'hello']],
-    ['linear-cli.ts', 'linear', ['issue', 'get', 'ABC-1']],
     ['grain-cli.ts', 'grain', ['recording', 'list']],
     ['keel-start-ticket.ts', 'linear', ['ABC-1', '--no-launch']],
   ] as const) {
@@ -134,7 +133,6 @@ test('the CLIs run where the project names them, outside the list, and with the 
     assert.notEqual(r.status, 2, r.err)
   }
   passed(f.cli('slack-cli.ts', f.kar, ['channel', 'list']))
-  passed(f.cli('linear-cli.ts', f.kar, ['issue', 'get', 'ABC-1']))
   passed(f.cli('slack-cli.ts', f.loose, ['channel', 'list']))
   passed(f.cli('slack-cli.ts', f.base, ['channel', 'list']))
   // A deliberate one-off; the flag is taken out before the CLI reads its arguments.

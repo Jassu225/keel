@@ -13,7 +13,6 @@
  * Environment: LINEAR_API_KEY must be set (loaded from .env file)
  */
 
-import { Project, Issue, User } from '@linear/sdk';
 import inquirer from 'inquirer';
 import * as yaml from 'yaml';
 import * as fs from 'fs';
@@ -21,7 +20,7 @@ import * as path from 'path';
 import chalk from 'chalk';
 
 import { loadEnv, SCRIPTS_DIR } from './lib/env.js';
-import { getLinearClient, getPriorityName } from './lib/linear-client.js';
+import { linearJson, priorityName, type LinearIssueRow, type LinearProject, type LinearUser } from './lib/linear.js';
 import type { SlackThread, Phase, PrEntry } from './lib/workflow-types.js';
 import { parseSlackMessageUrl } from './lib/slack.js';
 import { createWorktreeAndLaunchClaude } from './lib/worktree.js';
@@ -125,43 +124,15 @@ function parseProjectUrl(url: string): ParsedProjectUrl {
 // Data Fetching
 // ============================================================================
 
-async function fetchProjectData(projectIdOrSlug: string): Promise<Project> {
+function fetchProjectData(projectIdOrSlug: string): LinearProject {
   console.log(chalk.blue('Fetching project information...'));
-
-  const client = getLinearClient();
-  let project: Project | undefined;
-
-  // First try direct ID lookup
-  try {
-    project = await client.project(projectIdOrSlug);
-  } catch {
-    // Try searching by slugId
-    const projects = await client.projects({
-      filter: { slugId: { contains: projectIdOrSlug } }
-    });
-
-    if (projects.nodes.length > 0) {
-      project = projects.nodes[0];
-    }
-  }
-
-  if (!project) {
-    throw new Error(`Project not found: ${projectIdOrSlug}`);
-  }
-
-  return project;
+  // By id, else by slug (the keel-linear plugin's `linear project get`)
+  return linearJson<LinearProject>(['project', 'get', projectIdOrSlug]);
 }
 
-async function fetchProjectIssues(projectId: string): Promise<Issue[]> {
+function fetchProjectIssues(projectId: string): LinearIssueRow[] {
   console.log(chalk.blue('Fetching project issues...'));
-
-  const client = getLinearClient();
-  const issues = await client.issues({
-    filter: { project: { id: { eq: projectId } } },
-    first: 100
-  });
-
-  return issues.nodes;
+  return linearJson<LinearIssueRow[]>(['issue', 'list', '--project', projectId, '--limit', '100']);
 }
 
 // ============================================================================
@@ -183,20 +154,15 @@ async function promptForProjectThread(): Promise<SlackThread | null> {
 // User Prompts
 // ============================================================================
 
-async function selectTickets(issues: Issue[]): Promise<TicketSelection> {
+async function selectTickets(issues: LinearIssueRow[]): Promise<TicketSelection> {
   // Prepare issue choices
-  const choices: IssueChoice[] = await Promise.all(
-    issues.map(async (issue) => {
-      const state = await issue.state;
-      return {
-        id: issue.id,
-        identifier: issue.identifier,
-        title: issue.title,
-        state: state?.name || 'Unknown',
-        display: `${issue.identifier}: ${issue.title} [${state?.name || 'Unknown'}]`
-      };
-    })
-  );
+  const choices: IssueChoice[] = issues.map((issue) => ({
+    id: issue.id,
+    identifier: issue.identifier,
+    title: issue.title,
+    state: issue.state || 'Unknown',
+    display: `${issue.identifier}: ${issue.title} [${issue.state || 'Unknown'}]`
+  }));
 
   // Sort by identifier for easier navigation
   choices.sort((a, b) => a.identifier.localeCompare(b.identifier));
@@ -285,14 +251,12 @@ async function selectTickets(issues: Issue[]): Promise<TicketSelection> {
 // ============================================================================
 
 async function generateWorkflowState(
-  project: Project,
-  viewer: User,
+  project: LinearProject,
+  viewer: LinearUser,
   ticketSelection: TicketSelection,
   projectThread: SlackThread | null
 ): Promise<WorkflowState> {
-  const lead = await project.lead;
-  const status = await project.status;
-  const initiatives = await project.initiatives();
+  const { lead, status, initiatives } = project;
 
   return {
     worktree_dir: null,
@@ -302,20 +266,20 @@ async function generateWorkflowState(
       url: project.url,
       summary: project.description || null,
       dates: {
-        created_at: project.createdAt.toISOString(),
-        updated_at: project.updatedAt.toISOString(),
+        created_at: new Date(project.createdAt).toISOString(),
+        updated_at: new Date(project.updatedAt).toISOString(),
         start_date: project.startDate || null
       },
       priority: {
         value: project.priority ?? null,
-        name: getPriorityName(project.priority)
+        name: priorityName(project.priority)
       },
       status: status ? {
         id: status.id,
         name: status.name
       } : null,
       labels: [], // Linear projects don't have labels in the same way as issues
-      initiatives: initiatives.nodes.map(i => ({ id: i.id, name: i.name })),
+      initiatives: initiatives.map(i => ({ id: i.id, name: i.name })),
       lead: lead ? {
         id: lead.id,
         name: lead.name
@@ -473,10 +437,9 @@ ${chalk.cyan('Example:')}
 
     const { id: projectId, slug: projectSlug } = parseProjectUrl(projectUrl);
 
-    // Initialize client and fetch current user
-    const client = getLinearClient();
+    // The current Linear user (through the keel-linear plugin's `linear` command)
     console.log(chalk.blue('Fetching current user...'));
-    const viewer = await client.viewer;
+    const viewer = linearJson<LinearUser>(['user', 'me']);
     const username = viewer.displayName || viewer.name;
     console.log(chalk.green(`✓ Logged in as: ${username}`));
 
@@ -487,11 +450,11 @@ ${chalk.cyan('Example:')}
     console.log(chalk.gray(`Output: ${outputPath}\n`));
 
     // Fetch project
-    const project = await fetchProjectData(projectId);
+    const project = fetchProjectData(projectId);
     console.log(chalk.green(`✓ Found project: ${project.name}`));
 
     // Fetch issues
-    const issues = await fetchProjectIssues(project.id);
+    const issues = fetchProjectIssues(project.id);
     console.log(chalk.green(`✓ Found ${issues.length} issues`));
 
     if (issues.length === 0) {
