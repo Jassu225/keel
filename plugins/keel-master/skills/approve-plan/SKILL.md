@@ -30,6 +30,31 @@ Bash call: no `cd`, `-C`, `env`, pipes, loops or `&&`.
   (read-only) with the plan's file and symbol claims, and read its verdict, not
   its trail.
 
+## 1b. More context, when a check needs it
+
+When the brief, the plan and the research leave a check open (a business rule,
+a decision made in a discussion, a known issue, what the user really asked
+for), look further before you answer. Read the project's profile once
+(`keel-project profile --json`; `{}` when it has none) and use what it names:
+
+- **The knowledge base** (`knowledge.path`): start at its index or grep its
+  content for the feature, page, terms and business rules the plan touches,
+  then read only the matching concepts. Their `## Known issues` are what the
+  "Grounded" check expects the plan to name. A concept without `verified` is a
+  lead to confirm in the code, not a fact.
+- **The ticket in full:** its comments, attachments and related issues, through
+  the tracker source the profile names, often hold decisions the brief leaves out.
+- **The discussions linked to the ticket** (the threads in the ticket's
+  attachments, or in the unit's `state.yaml` when the worktree is on this
+  Mac), when the profile names that source.
+- **Every other source** in `sources` whose `can` has `context`, as its `use`
+  says.
+
+Hand anything beyond a few lookups to a read-only subagent with the question
+the check needs answered, and read its verdict, not its trail. A source the
+profile doesn't name is not used; one you cannot reach is named in the answer
+as an input you could not check.
+
 ## 2. Check
 
 The plan is approved when none of these blocks it:

@@ -86,7 +86,7 @@
       "name": "keel-master",
       "source": "./plugins/keel-master",
       "description": "The keel-board master session: reads Slack into the Desk board on a schedule and wakes itself on requests from the keel-board daemon and board",
-      "version": "0.5.3",
+      "version": "0.5.4",
       "author": {
         "name": "Jaswanth Sai Sattenapalli"
       },
