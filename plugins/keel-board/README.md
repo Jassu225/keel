@@ -673,7 +673,8 @@ keel's `keel-setup update --check` (again right after an update, ten minutes lat
 when another update is running, never from a dev build or while an update
 runs). The answer is kept in `<dataDir>/release-check.json` and shown as
 `release` in `version-status.json`; when it says a newer keel, keel-board,
-keel-master, keel-browser or ks-suite is out, the daemon starts the same update.
+keel-master, keel-browser, keel-linear, keel-slack or keel-grain is out, the daemon starts the same update
+(a project's own plugins, such as KarmaSuite's ks-suite, are updated by hand).
 It also checks at once when an installed version changed since its last check
 (a `keel-setup update` run by hand).
 

@@ -442,7 +442,7 @@ profile_check() { # a checkout on the list
   done
   if [ "$en" = true ]; then check "profile:plugin" info 1 "$name is enabled in the project (its skills and hooks load)"
   else check "profile:plugin" warn 0 "$name is not enabled in $proj, so its skills and its hooks (its guards and checks) do not run there" \
-    "cd $proj && claude plugin update ks-suite@karmasuite   (then /reload-plugins; or: claude plugin install --scope local $name@karmasuite)"; fi
+    "cd $proj && claude plugin install --scope local $name@$(plugin_marketplace "$name")   (then /reload-plugins)"; fi
 }
 
 # The project list (~/.config/keel/projects.json, `keel-project`): the hooks of the
@@ -491,12 +491,12 @@ sandbox_enabled() {
   done
   return 1
 }
-# keel-board is enabled in the KarmaSuite project (or user-wide): its own entry or the bundle.
+# keel-board is enabled in the KarmaSuite project (or user-wide).
 flow_enabled() {
   local proj f v
   proj="$(ksc_project_root 2>/dev/null || true)"
   for f in "$SETTINGS" ${proj:+"$proj/.claude/settings.json" "$proj/.claude/settings.local.json"}; do
-    v="$(jq -r --arg m "$MARKETPLACE" '(.enabledPlugins["keel-board@"+$m] // .enabledPlugins["ks-suite@karmasuite"]) // empty' "$f" 2>/dev/null)"
+    v="$(jq -r --arg m "$MARKETPLACE" '.enabledPlugins["keel-board@"+$m] // empty' "$f" 2>/dev/null)"
     [ "$v" = true ] && return 0
   done
   return 1
@@ -540,7 +540,7 @@ doctor() {
     dev-marketplace) check load info 1 "plugins load from the clone (directory marketplace $MARKETPLACE)" ;;
     marketplace) check load info 1 "plugins installed from the $MARKETPLACE marketplace" ;;
     *) check load warn 0 "plugins load only through claude-keel (--plugin-dir); plain claude, the desktop app and IDEs get none" \
-         "keel-setup apply --dev   (clone)  or, in your KarmaSuite checkout:  claude plugin install --scope local ks-suite@karmasuite" ;;
+         "keel-setup apply --dev   (clone)  or, in your project's checkout:  claude plugin install --scope local keel@$MARKETPLACE" ;;
   esac
   local p root
   for p in keel:error keel-board:warn keel-browser:warn; do
@@ -903,7 +903,7 @@ deps_cmd() {
   return $rc
 }
 # <plugin>'s marketplace: keel's own, unless the plugin is installed only from
-# another one (KarmaSuite's bundle, ks-suite, comes from marketplace karmasuite).
+# another one.
 plugin_marketplace() {
   local m
   m="$(jq -r --arg n "$1@" --arg k "$1@$MARKETPLACE" '(.plugins // {}) | keys
@@ -1058,8 +1058,8 @@ versions() {
 # startedAt; stale when its pid is gone or after 2 h), logged to
 # ${KEEL_CONFIG_DIR}/update.log.
 #   installed (the folder the commands run is in the plugin cache):
-#     `claude plugin marketplace update keel` (and karmasuite, ks-suite's), then
-#     for ks-suite, keel, keel-board, keel-master and keel-browser, each
+#     `claude plugin marketplace update` of each Keel plugin's marketplace, then
+#     for every Keel plugin (UPD_PLUGINS; a project's own plugins are not Keel's), each
 #     installed_plugins.json entry behind its marketplace: `claude plugin update
 #     <p>@<marketplace> --scope
 #     <scope> --json`, run IN the entry's projectPath (`--scope local` resolves
@@ -1081,7 +1081,7 @@ versions() {
 #    reason: string|null, log: <update.log>, by: manual|auto, restarted: bool}
 #   (projects: the installs, marketplace mode only; ok = at the newest now.)
 # Exit: 0 updated / current / available, 1 refused / failed, 2 usage, 3 busy.
-UPD_PLUGINS=(ks-suite keel keel-board keel-master keel-browser keel-linear keel-slack keel-grain)
+UPD_PLUGINS=(keel keel-board keel-master keel-browser keel-linear keel-slack keel-grain)
 U_JSON=0 U_LOG="" U_LOCK="" U_STATE="" U_MODE="" U_REASON="" U_PLUG="" U_PROJ="" U_CHANGED=0 U_FLOW_CHANGED=0 U_FAILS=""
 U_CLAUDE="${KEEL_CLAUDE_BIN:-claude}"
 
@@ -1169,7 +1169,7 @@ update_marketplace() { # check(0|1)
       if ! ver_behind "$ver" "$latest"; then u_proj "$p" "$pp" "$scope" "$ver" "$ver" true; continue; fi
       any=1
       if [ "$check" = 1 ]; then ulog "$p: $ver → $latest available in $dir ($scope)"; u_proj "$p" "$pp" "$scope" "$ver" "$latest" false; continue; fi
-      # An earlier update (ks-suite brings its dependencies) may have done it already.
+      # An earlier update may have done it already.
       orig="$ver"; ver="$(ip_entry_version "$p" "$scope" "$pp")"
       if ! ver_behind "$ver" "$latest"; then
         u_proj "$p" "$pp" "$scope" "$orig" "$ver" true
@@ -1213,32 +1213,6 @@ update_marketplace() { # check(0|1)
     done <<<"$wts"
     [ "$n" -gt 0 ] && u_plug "$p" "$pfrom" "$latest"
   done
-  # Every other plugin's worktree records too (a project's own plugins, such as
-  # its profile plugin): brought level with the checkout's record, which the
-  # person updates with `claude plugin update --scope local` in the checkout
-  # (that command never reaches a worktree's record). Plain versions only.
-  local id pn w ver main cv
-  while IFS= read -r id; do
-    pn="${id%@*}"
-    case " ${UPD_PLUGINS[*]} " in *" $pn "*) continue ;; esac
-    while IFS=$'\037' read -r w ver; do
-      [ -n "$w" ] && [[ "$ver" =~ ^[0-9]+\.[0-9]+ ]] || continue
-      main="$(shadowing_checkout "$pn" "$w")" || continue
-      cv="$(ip_entry_version "$pn" local "$main")"
-      [[ "$cv" =~ ^[0-9]+\.[0-9]+ ]] && ver_behind "$ver" "$cv" || continue
-      any=1
-      u_plug "$pn" "$ver" "$cv"
-      if [ "$check" = 1 ]; then ulog "$pn: $ver → $cv available in $w (a worktree of $main)"; continue; fi
-      if align_worktree_entry "$pn" "$w" "$main"; then
-        ulog "$pn: $ver → $cv in $w (a worktree: its own record brought level with $main's)"
-        U_CHANGED=1
-      else
-        u_fail "$pn in $w: its record could not be brought level with $main's ($cv)"
-      fi
-    done < <(jq -r --arg id "$id" '.plugins[$id] // empty | if type == "array" then .[] else . end | objects
-        | select(.scope == "local") | [(.projectPath // "" | rtrimstr("/")), (.version // "" | tostring)] | join("\u001f")' \
-        "$(claude_plugins_dir)/installed_plugins.json" 2>/dev/null)
-  done < <(jq -r '.plugins // {} | keys[]' "$(claude_plugins_dir)/installed_plugins.json" 2>/dev/null)
   if [ -n "$U_FAILS" ]; then U_STATE=failed U_REASON="$U_FAILS"
   elif [ "$check" = 1 ]; then if [ "$any" = 1 ]; then U_STATE=available; else U_STATE=current; fi
   elif [ "$U_CHANGED" = 1 ]; then U_STATE=updated
@@ -1469,8 +1443,8 @@ sync_worktree_plugins() {
   proj="$(ksc_project_root 2>/dev/null)" || return 0
   src="$proj/.claude/settings.local.json"
   [ -f "$src" ] || return 0
-  # The keel plugins, and the KarmaSuite bundle and profile (marketplace karmasuite).
-  ep="$(jq -c --arg m "@$MARKETPLACE" '(.enabledPlugins // {}) | with_entries(select((.key|endswith($m)) or (.key|endswith("@karmasuite"))))' "$src" 2>/dev/null)"
+  # The Keel plugins only (a project's own plugins are its own to switch on).
+  ep="$(jq -c --arg m "@$MARKETPLACE" '(.enabledPlugins // {}) | with_entries(select(.key|endswith($m)))' "$src" 2>/dev/null)"
   [ -n "$ep" ] || ep='{}'
   # The Keel status line, when the checkout has it (keel-setup statusline), goes along.
   local sl; sl="$(jq -c '.statusLine // empty' "$src" 2>/dev/null)"
@@ -1554,10 +1528,11 @@ apply() {
     # Per project, never user-wide: the plugins are switched on in the project's
     # own (gitignored) .claude/settings.local.json; new worktrees get it from
     # create-worktree, existing ones from sync_worktree_plugins.
-    local cmd="cd ${proj:-<your KarmaSuite checkout>} && claude plugin marketplace add $repo && claude plugin install --scope local ks-suite@karmasuite"
+    local cmd="cd ${proj:-<your project checkout>} && claude plugin marketplace add $repo && claude plugin install --scope local keel@$MARKETPLACE && claude plugin install --scope local keel-board@$MARKETPLACE"
     if [ "$(load_mode)" = dev-marketplace ]; then say "  already loaded from the clone"
     elif [ -n "$proj" ] && ask "  Run: $cmd ?"; then
-      ( cd "$proj" && claude plugin marketplace add "$repo" && claude plugin install --scope local "ks-suite@karmasuite" ) \
+      ( cd "$proj" && claude plugin marketplace add "$repo" && claude plugin install --scope local "keel@$MARKETPLACE" \
+          && claude plugin install --scope local "keel-board@$MARKETPLACE" ) \
         && say "  done: claude in $proj now loads keel + keel-board from $repo (edits apply on /reload-plugins)" \
         && sync_worktree_plugins
     else

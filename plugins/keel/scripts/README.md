@@ -63,8 +63,10 @@ keel-config list
   keel-board's daemon and the store, with the fix for whatever is behind (usually
   `keel-setup update`).
   **`keel-setup update [--check] [--no-restart] [--json] [--auto]`** — brings every
-  Keel plugin on this machine (ks-suite, keel, keel-board, keel-master, keel-browser) to the
-  newest release. Installed: `claude plugin marketplace update karmasuite`, then
+  Keel plugin on this machine (keel, keel-board, keel-master, keel-browser, keel-linear,
+  keel-slack, keel-grain) to the newest release; a project's own plugins (KarmaSuite's
+  ks-suite and ks-karmasuite) are not Keel's and are updated by hand. Installed:
+  `claude plugin marketplace update keel`, then
   `claude plugin update` for each out-of-date install entry, run from its own
   folder (the checkout and every worktree; a removed worktree is skipped). A
   clone: `git pull --ff-only`, only on a clean `main`, else it refuses. Then the

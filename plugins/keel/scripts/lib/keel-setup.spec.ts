@@ -384,7 +384,7 @@ function marketplaceFixture() {
   mkdirSync(join(home, '.claude'), { recursive: true })
   writeFileSync(join(home, '.claude', 'settings.json'), '{}')
   const versions: Record<string, string> = { 'ks-suite': '1.0.0', keel: '1.0.6', 'keel-board': '0.2.2' }
-  // The bundle ks-suite is KarmaSuite's: it comes from marketplace karmasuite.
+  // The bundle ks-suite is KarmaSuite's (marketplace karmasuite): keel-setup update leaves it alone.
   const mkOf = (p: string) => (p === 'ks-suite' ? mkk : mk)
   const cacheOf = (p: string) => (p === 'ks-suite' ? join(pd, 'cache', 'karmasuite') : cache)
   for (const [p, v] of Object.entries(versions)) {
@@ -463,7 +463,6 @@ test('update (installed): marketplace refresh, then one claude call per out-of-d
   assert.equal(r.status, 0, r.stderr)
   assert.deepEqual(lines(join(f.home, 'claude-calls')), [
     `${f.proj}|plugin marketplace update keel`,
-    `${f.proj}|plugin marketplace update karmasuite`,
     `${f.proj}|plugin update keel@keel --scope local --json`,
     `${f.wt1}|plugin update keel@keel --scope local --json`,
     `${f.proj}|plugin update keel-board@keel --scope local --json`,
@@ -484,8 +483,8 @@ test('update (installed): marketplace refresh, then one claude call per out-of-d
     { path: f.proj, scope: 'local', from: '1.0.6', to: '1.0.7', ok: true },
     { path: f.wt1, scope: 'local', from: '1.0.6', to: '1.0.7', ok: true },
   ])
-  const suite = out.plugins.find((p) => p.plugin === 'ks-suite')
-  assert.deepEqual(suite?.projects, [{ path: f.proj, scope: 'local', from: '1.0.0', to: '1.0.0', ok: true }])
+  // A project's own bundle (ks-suite, marketplace karmasuite) is not Keel's: left alone.
+  assert.equal(out.plugins.find((p) => p.plugin === 'ks-suite'), undefined)
   assert.ok(!r.stdout.includes('plugin marketplace'), 'stdout holds only the JSON')
   // The NEW copies ran: keel 1.0.7's keel-setup shims, keel-board 0.3.0's update --no-fetch (no browser).
   assert.deepEqual(lines(join(f.home, 'shims-calls')), [`${join(f.cache, 'keel', '1.0.7')}|shims`])
@@ -501,7 +500,7 @@ test('update --check: only the marketplace refresh; reports what is available, i
   const before = readFileSync(join(f.pd, 'installed_plugins.json'), 'utf8')
   const r = runUpdate(f.home, f.bin, ['--check', '--json', '--auto'])
   assert.equal(r.status, 0, r.stderr)
-  assert.deepEqual(lines(join(f.home, 'claude-calls')), [`${f.proj}|plugin marketplace update keel`, `${f.proj}|plugin marketplace update karmasuite`])
+  assert.deepEqual(lines(join(f.home, 'claude-calls')), [`${f.proj}|plugin marketplace update keel`])
   assert.equal(readFileSync(join(f.pd, 'installed_plugins.json'), 'utf8'), before)
   assert.equal(r.out?.state, 'available')
   assert.equal(r.out?.by, 'auto')
@@ -516,7 +515,7 @@ test('update: nothing newer → current, no update calls, no restart', () => {
   const r = runUpdate(f.home, f.bin, ['--json'])
   assert.equal(r.status, 0, r.stderr)
   assert.equal(r.out?.state, 'current')
-  assert.deepEqual(lines(join(f.home, 'claude-calls')), [`${f.proj}|plugin marketplace update keel`, `${f.proj}|plugin marketplace update karmasuite`])
+  assert.deepEqual(lines(join(f.home, 'claude-calls')), [`${f.proj}|plugin marketplace update keel`])
   assert.deepEqual(lines(join(f.home, 'flow-calls')), [])
   assert.deepEqual(lines(join(f.home, 'shims-calls')), [])
 })

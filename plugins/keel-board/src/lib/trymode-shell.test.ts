@@ -443,7 +443,7 @@ function installs(f: ReturnType<typeof fixture>, plugins: Record<string, Entry[]
   writeFileSync(join(f.home, '.claude', 'plugins', 'installed_plugins.json'), JSON.stringify({ version: 2, plugins }));
 }
 
-test('keel-board-try start refuses (never only warns) a folder an installed keel / keel-board / ks-suite would load in', () => {
+test('keel-board-try start refuses (never only warns) a folder an installed keel / keel-board would load in', () => {
   const f = launcherFixture();
   mkdirSync(f.cfgTry, { recursive: true });
   f.registry();
@@ -473,7 +473,7 @@ test('keel-board-try start refuses (never only warns) a folder an installed keel
   const e = (scope: string, projectPath?: string): Entry[] => [{ scope, projectPath, installPath: '/x', version: '1.0.0' }];
   refused(f.repo, { 'keel@keel': e('user') }, /keel@keel is installed at user scope/);
   refused(f.repo, { 'keel-board@some-other-marketplace': e('user') }, /keel-board@some-other-marketplace is installed at user scope/);
-  refused(f.repo, { 'ks-suite@karmasuite': e('local', f.repo) }, /ks-suite@karmasuite is installed for .*personal \(scope local/);
+  refused(f.repo, { 'keel-board@keel': e('local', f.repo) }, /keel-board@keel is installed for .*personal \(scope local/);
   refused(f.repo, { 'keel@keel': e('project', f.repo) }, /scope project/);
   refused(f.repo, { 'keel@keel': e('local', f.home) }, /installed for .* \(scope local/); // a parent of the folder
   refused(nested, { 'keel-board@keel': e('local', parent) }, /keel-board@keel is installed for/);
@@ -484,10 +484,10 @@ test('keel-board-try start refuses (never only warns) a folder an installed keel
   // The folder's own switches.
   installs(f, {});
   mkdirSync(join(f.repo, '.claude'), { recursive: true });
-  writeFileSync(join(f.repo, '.claude', 'settings.local.json'), JSON.stringify({ enabledPlugins: { 'ks-suite@karmasuite': true } }));
+  writeFileSync(join(f.repo, '.claude', 'settings.local.json'), JSON.stringify({ enabledPlugins: { 'keel-board@keel': true } }));
   const r = f.run(TRY_BIN, ['start', f.repo], {});
   assert.notEqual(r.status, 0);
-  assert.match(r.stderr, /ks-suite@karmasuite is enabled in .*settings\.local\.json/);
+  assert.match(r.stderr, /keel-board@keel is enabled in .*settings\.local\.json/);
   assert.deepEqual(f.logOf('claude-args'), []);
   writeFileSync(join(f.repo, '.claude', 'settings.local.json'), JSON.stringify({ enabledPlugins: { 'keel@keel': false } }));
   writeFileSync(join(f.repo, '.claude', 'settings.json'), JSON.stringify({ enabledPlugins: { 'keel-board@keel': true } }));

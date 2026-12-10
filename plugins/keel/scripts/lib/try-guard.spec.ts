@@ -74,7 +74,7 @@ test('ktg_check: nothing installed, or only unrelated installs, passes', () => {
   assert.equal(r.stderr, '')
 })
 
-test('ktg_check: user scope, the folder, a parent, the main checkout, a worktree, any marketplace, keel / keel-board / ks-suite', () => {
+test('ktg_check: user scope, the folder, a parent, the main checkout, a worktree, any marketplace, keel / keel-board', () => {
   const f = fixture()
   const repo = f.repo('personal')
   const wt = join(f.home, 'personal-wt')
@@ -88,7 +88,7 @@ test('ktg_check: user scope, the folder, a parent, the main checkout, a worktree
     assert.match(r.stderr, /Try mode can only run where no Keel plugin/)
   }
   refused(repo, { 'keel@keel': e('user') }, /keel@keel is installed at user scope/)
-  refused(repo, { 'ks-suite@elsewhere': e('managed') }, /ks-suite@elsewhere is installed at managed scope/)
+  refused(repo, { 'keel@elsewhere': e('managed') }, /keel@elsewhere is installed at managed scope/)
   refused(repo, { 'keel-board@keel': e('local', repo) }, /keel-board@keel is installed for .*personal \(scope local/)
   refused(repo, { 'keel@keel': e('project', f.home) }, /scope project/)
   refused(wt, { 'keel@keel': e('local', repo) }, /installed for .*personal \(/)
@@ -105,8 +105,8 @@ test('ktg_check: the folder\'s own settings, and the user settings, name them as
   assert.match(f.check(repo).stderr, /keel@keel is enabled in .*settings\.local\.json/)
   writeFileSync(join(repo, '.claude', 'settings.local.json'), JSON.stringify({ enabledPlugins: { 'keel@keel': false, 'other@x': true } }))
   assert.equal(f.check(repo).status, 0, 'off, or another plugin')
-  writeFileSync(join(repo, '.claude', 'settings.json'), JSON.stringify({ enabledPlugins: { 'ks-suite@karmasuite': true } }))
-  assert.match(f.check(repo).stderr, /ks-suite@karmasuite is enabled in .*settings\.json/)
+  writeFileSync(join(repo, '.claude', 'settings.json'), JSON.stringify({ enabledPlugins: { 'keel-board@elsewhere': true } }))
+  assert.match(f.check(repo).stderr, /keel-board@elsewhere is enabled in .*settings\.json/)
   writeFileSync(join(repo, '.claude', 'settings.json'), '{}')
   writeFileSync(join(f.home, '.claude', 'settings.json'), JSON.stringify({ enabledPlugins: { 'keel-board@keel': true } }))
   assert.match(f.check(repo).stderr, /keel-board@keel is enabled in .*\.claude\/settings\.json/)
@@ -170,11 +170,11 @@ test('keel-claude with KEEL_TRY=1 runs the same refusal as keel-board-try for th
   const keel = f.plugin('keel')
   const flow = f.plugin('keel-board')
   const env = { KEEL_TRY: '1', KEEL_ROOT_KEEL: keel, KEEL_ROOT_KEEL_BOARD: flow }
-  f.installs({ 'ks-suite@karmasuite': e('local', repo) })
+  f.installs({ 'keel-board@keel': e('local', repo) })
   let r = f.claude(repo, [], env)
   assert.equal(r.status, 1)
   assert.match(r.stderr, /keel-claude \(try mode\): refusing to run try mode/)
-  assert.match(r.stderr, /ks-suite@karmasuite is installed for/)
+  assert.match(r.stderr, /keel-board@keel is installed for/)
   assert.equal(r.stdout, '')
   f.installs({ 'keel@keel': e('user') })
   r = f.claude(repo, [], env)

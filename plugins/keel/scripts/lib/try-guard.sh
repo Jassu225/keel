@@ -6,8 +6,8 @@
 #   ktg_try_env_args || exit 1; PFX="$(ktg_try_env_quoted)"   # see the end of this file
 #
 # Try mode (KEEL_TRY=1: stash/bin/keel-board-try, and keel-claude under it) loads THIS clone's
-# keel and keel-board with `--plugin-dir`. An installed `keel`, `keel-board` or `ks-suite`
-# (any marketplace) that would load in the same folder blocks that (the installed
+# keel and keel-board with `--plugin-dir`. An installed `keel` or `keel-board`
+# (any marketplace; a bundle that brings them installs them too) that would load in the same folder blocks that (the installed
 # copy wins), and its bootstrap then works on the LIVE keel-board job and data
 # folder. So try mode refuses such a folder; it never only warns.
 #
@@ -24,7 +24,7 @@
 # cannot be read or parsed, it cannot tell, so it refuses (a missing file is fine:
 # nothing is installed).
 
-KTG_NAMES='^(keel|keel-board|ks-suite)@'
+KTG_NAMES='^(keel|keel-board)@'
 
 # jq program: one \037-separated "key scope projectPath" line per install entry
 # of those plugins. Used by the findings and by the readability check.
@@ -117,7 +117,7 @@ ktg_check() {
   {
     printf '%s: refusing to run try mode in %s: a Keel plugin is installed there.\n' "${2:-try mode}" "$1"
     printf '%s\n' "$out" | sed 's/^/  /'
-    printf '  Try mode can only run where no Keel plugin (keel, keel-board, ks-suite) is installed: an installed copy loads instead of\n'
+    printf '  Try mode can only run where no Keel plugin (keel, keel-board) is installed: an installed copy loads instead of\n'
     printf '  this clone'\''s --plugin-dir ones and its bootstrap would take over your normal keel-board job. Use a folder with no Keel\n'
     printf '  install (a personal project), or uninstall it there: claude plugin uninstall <plugin>@<marketplace> (in that folder).\n'
   } >&2
