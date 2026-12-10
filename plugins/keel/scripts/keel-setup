@@ -1213,6 +1213,32 @@ update_marketplace() { # check(0|1)
     done <<<"$wts"
     [ "$n" -gt 0 ] && u_plug "$p" "$pfrom" "$latest"
   done
+  # Every other plugin's worktree records too (a project's own plugins, such as
+  # its profile plugin): brought level with the checkout's record, which the
+  # person updates with `claude plugin update --scope local` in the checkout
+  # (that command never reaches a worktree's record). Plain versions only.
+  local id pn w ver main cv
+  while IFS= read -r id; do
+    pn="${id%@*}"
+    case " ${UPD_PLUGINS[*]} " in *" $pn "*) continue ;; esac
+    while IFS=$'\037' read -r w ver; do
+      [ -n "$w" ] && [[ "$ver" =~ ^[0-9]+\.[0-9]+ ]] || continue
+      main="$(shadowing_checkout "$pn" "$w")" || continue
+      cv="$(ip_entry_version "$pn" local "$main")"
+      [[ "$cv" =~ ^[0-9]+\.[0-9]+ ]] && ver_behind "$ver" "$cv" || continue
+      any=1
+      u_plug "$pn" "$ver" "$cv"
+      if [ "$check" = 1 ]; then ulog "$pn: $ver → $cv available in $w (a worktree of $main)"; continue; fi
+      if align_worktree_entry "$pn" "$w" "$main"; then
+        ulog "$pn: $ver → $cv in $w (a worktree: its own record brought level with $main's)"
+        U_CHANGED=1
+      else
+        u_fail "$pn in $w: its record could not be brought level with $main's ($cv)"
+      fi
+    done < <(jq -r --arg id "$id" '.plugins[$id] // empty | if type == "array" then .[] else . end | objects
+        | select(.scope == "local") | [(.projectPath // "" | rtrimstr("/")), (.version // "" | tostring)] | join("\u001f")' \
+        "$(claude_plugins_dir)/installed_plugins.json" 2>/dev/null)
+  done < <(jq -r '.plugins // {} | keys[]' "$(claude_plugins_dir)/installed_plugins.json" 2>/dev/null)
   if [ -n "$U_FAILS" ]; then U_STATE=failed U_REASON="$U_FAILS"
   elif [ "$check" = 1 ]; then if [ "$any" = 1 ]; then U_STATE=available; else U_STATE=current; fi
   elif [ "$U_CHANGED" = 1 ]; then U_STATE=updated
