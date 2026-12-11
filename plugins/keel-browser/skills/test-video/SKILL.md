@@ -246,7 +246,7 @@ tokens or customer data (use the test data's names and amounts).
 - **Hovers and tooltips:** a tooltip (Radix and similar) stays open when the
   pointer jumps straight from one hover target to the next, shows in the next
   frame and can cover that target, so the hover fails ("covered by `<span>`").
-  Move the pointer to an empty area first, wait about 1 s, then hover.
+  Move the pointer to an empty area first, wait 1.5–2 s, then hover.
 - **Replacing text:** `ab_fill`. Select-all then `type` can insert before the
   old text instead of replacing it.
 - **Coordinates:** screenshots are in device pixels (2× on a Retina window);
@@ -259,6 +259,9 @@ tokens or customer data (use the test data's names and amounts).
 - **Grids:** AG Grid draws only the rows and columns in view. Scroll its
   viewport first (eval on `.ag-body-viewport` `scrollTop` or
   `.ag-body-horizontal-scroll-viewport` `scrollLeft`), then read or click.
+  `show()` on a cell can scroll the grid sideways and cut off the columns
+  beside it: when a note is about a whole row, set `scrollLeft` back to 0 on
+  `.ag-center-cols-viewport` after the `show()` calls, then write the note.
 - **Long waits** (a background job, a slow refresh): wait for the condition,
   not a fixed time. If eval waits for promises (step 3):
   `__ksVideo.until(() => document.querySelector(".ag-row") !== null, 180000)`,
