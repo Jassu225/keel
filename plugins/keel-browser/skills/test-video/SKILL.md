@@ -24,6 +24,17 @@ what you do, and what you expect to see. Each check is one chapter. Keep them
 on one origin (the app's URL): chapters are kept in the page's
 `localStorage`.
 
+**A check verifies behaviour:** it has an expected outcome that the change
+under test could make fail. Showing context (what each line maps to, which
+data exists) is not a check with a PASS banner: it's a step inside the check
+that needs it.
+
+**List the facts each verdict relies on, and where each is visible.** A
+relation between records ("5803 is two levels under 5600"), a setting, a
+mapping: for each, the app page that shows it (Settings → Chart of Accounts,
+searched to the row). The video must show that page, the fact framed with
+`show()`; saying it in a card, a note or the report is not enough.
+
 **Choose the data each check runs on.** A check proves only what its data
 exercises. For each check, decide which records it uses, and why. When the
 plan gives the check's data, use those records; when it gives only what the
@@ -39,6 +50,10 @@ data must show, pick records that show it. Otherwise:
   pick data that leads through them.
 - **Otherwise,** ordinary data that exercises the change; say that's what you
   chose.
+
+**Choose the page as well as the data:** record where the viewer sees both
+the condition (the inputs: a mapping, a setting) and the result. A page that
+shows only the outcome leaves the viewer taking the inputs on trust.
 
 Then check that data exists in the environment under test, read-only (look in
 the app, or use the project's read-only tools). Where it's missing, plan how
@@ -124,6 +139,14 @@ __ksVideo.hold(6000)
 Don't pass `--contact-sheet`: when its frame analysis falls behind,
 agent-browser drops the whole recording.
 
+**The address bar.** The recording captures only the page, never the
+browser's own address bar, so from `__ksVideo.start()` to `stop()` a slim
+dark bar of `title-card.js`'s own across the top shows the page's URL. It
+follows every load and in-app route change, steps aside for 2 s while the
+pointer is near the top (or while `show()` frames an element up there), and
+each new URL is a transcript line. Nothing to call; but it is in the video,
+so keep tokens and other secrets out of the URLs you open.
+
 Keep one recording under about 10 minutes. For a longer test, record in parts
 (`raw-1.webm`, `raw-2.webm`, …): each part starts with the batch above (its
 own `__ksVideo.start()`) and ends with step 5's first two steps, saving its
@@ -168,6 +191,11 @@ where you are and what you click or type, then what you observed.
 2. **Do the check.** Batch actions whose outcome you can predict (see
    Driving the app). Put a step note right before each action:
    `["eval", "__ksVideo.note(\"Expense Actuals: open the Fund filter, choose ENA.\")"]`.
+   A note can't be taken back: when the action after it fails, its caption
+   stays in the video with nothing happening. Retry the action before going
+   on; when it still can't be done, the next note says so. For an action you
+   aren't sure will work, check it can (the element is there and not
+   covered) before writing its note.
 3. **Verify from what is on screen**, then one Observed note. For each
    element you check, one `ab_eval` (it waits for the promise):
    `__ksVideo.show(".restrictions-panel")`. It scrolls the element to the
@@ -215,6 +243,10 @@ tokens or customer data (use the test data's names and amounts).
   real pointer events. Never
   `element.click()` in eval: apps often ignore it (an AG Grid cell won't open
   its drawer).
+- **Hovers and tooltips:** a tooltip (Radix and similar) stays open when the
+  pointer jumps straight from one hover target to the next, shows in the next
+  frame and can cover that target, so the hover fails ("covered by `<span>`").
+  Move the pointer to an empty area first, wait about 1 s, then hover.
 - **Replacing text:** `ab_fill`. Select-all then `type` can insert before the
   old text instead of replacing it.
 - **Coordinates:** screenshots are in device pixels (2× on a Retina window);

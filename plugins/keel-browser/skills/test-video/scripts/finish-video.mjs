@@ -127,6 +127,7 @@ function readLines(chaptersFile) {
     let label = '';
     if (e.kind === 'verdict') text = `${e.pass ? 'PASS' : 'FAIL'}${e.note ? `: ${e.note}` : ''}`;
     else if (e.kind === 'note') text = e.text || '';
+    else if (e.kind === 'url') text = e.url ? `URL: ${e.url}` : '';
     else {
       label = [e.step, e.title].filter(Boolean).join(' · ') || 'Chapter';
       text = e.subtitle ? `${label}: ${e.subtitle}` : label;

@@ -3,8 +3,8 @@
 // The MCP server loads this into every page (AGENT_BROWSER_INIT_SCRIPTS),
 // after every navigation too. It defines window.__ksVideo:
 //
-//   __ksVideo.start()                          mark the start of the recording; click marks and captions on
-//   __ksVideo.stop()                           click marks and captions off (call before stopping the recording)
+//   __ksVideo.start()                          mark the start of the recording; click marks, captions and address bar on
+//   __ksVideo.stop()                           click marks, captions and address bar off (call before stopping the recording)
 //   __ksVideo.card(title, subtitle, ms, step)  title card over the blurred page for ms (default 6000)
 //   __ksVideo.verdict(pass, note, ms)          PASS/FAIL banner at the top for ms (default 6000)
 //   __ksVideo.note(text)                       transcript line, shown as a caption while recording
@@ -40,7 +40,13 @@
 // They're drawn into the page, so they're in the recording itself and look
 // the same in every player. Captions still up survive a navigation.
 //
-// Cards, verdicts and notes all become lines of the video's VTT transcript.
+// Address bar, from start() to stop(): Chrome's screencast has no browser
+// chrome, so a slim dark bar across the top of the page shows its URL (as a
+// browser does: no https://, a lock, the host bright), following every load and
+// in-app route change, and stepping aside while the action is up by it. Each
+// new URL becomes a transcript line ("URL: …").
+//
+// Cards, verdicts, notes and URLs all become lines of the video's VTT transcript.
 // card() and verdict() return at once; follow them with `wait <ms>` so the
 // next action happens after they're gone. They are inert (no clicks, no
 // focus) and hidden from accessibility snapshots. A thin progress bar runs
@@ -183,6 +189,8 @@
   const trackAction = (y) => {
     actionY = y;
     placeCaptions();
+    // The address bar steps aside while the action is up by it.
+    if (highlightOn() && y != null && y < BAR_H + 24) barAway(BAR_AWAY_MS);
   };
   const listen = { capture: true, passive: true };
   addEventListener('pointermove', (e) => {
@@ -286,6 +294,98 @@
     drawCaptions();
   };
 
+  // --- Address bar -----------------------------------------------------------
+  // Chrome's screencast records only the page, never the browser's own address
+  // bar, so from start() to stop() a slim bar of our own across the top shows
+  // the page's URL: updated on every load and every in-app route change
+  // (pushState, replaceState, back/forward, hash). It steps aside for 2 s
+  // while the pointer is near the top, and while show() frames an element up
+  // there, so the app's own header stays usable and visible. Each new URL is
+  // also a transcript line ("URL: …").
+  const BAR_H = 30;
+  const BAR_AWAY_MS = 2000;
+  const BAR_CSS = `
+    :host { all: initial; }
+    .bar { position: fixed; left: 0; right: 0; top: 0; height: ${BAR_H}px; z-index: 2147483644; pointer-events: none;
+      display: flex; align-items: center; gap: 8px; padding: 0 14px; box-sizing: border-box;
+      background: rgba(32, 33, 36, 0.92); border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      font: 13px/1 ui-monospace, SFMono-Regular, Menlo, monospace; transition: opacity 150ms ease-out; }
+    .bar.away { opacity: 0; }
+    .lock { flex: none; display: flex; opacity: 0.7; }
+    .url { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: #9aa0a6; }
+    .host { color: #fff; }
+  `;
+  const LOCK = '<span class="lock"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#e8eaed" stroke-width="2.5" stroke-linecap="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></span>';
+  let barEl = null;
+  let barUrl = null;
+  let barAwayUntil = 0;
+  const placeBar = () => {
+    if (barEl) barEl.classList.toggle('away', Date.now() < barAwayUntil);
+  };
+  const barAway = (ms) => {
+    barAwayUntil = Math.max(barAwayUntil, Date.now() + ms);
+    placeBar();
+    setTimeout(placeBar, ms + 50);
+  };
+  // A new URL while recording: one transcript line, once per URL in a row.
+  const recordUrl = (href) => {
+    const s = load();
+    if (s.t0 == null || s.lastUrl === href) return;
+    s.lastUrl = href;
+    s.chapters.push({ kind: 'url', url: href, t: Date.now() });
+    save(s);
+  };
+  const drawBar = () => {
+    if (!highlightOn()) {
+      if (barEl) barEl.getRootNode().host.remove();
+      barEl = null;
+      barUrl = null;
+      return;
+    }
+    if (!barEl || !barEl.isConnected) {
+      const parent = document.body || document.documentElement;
+      if (!parent) return;
+      const host = document.createElement('div');
+      host.setAttribute('aria-hidden', 'true');
+      host.setAttribute('inert', '');
+      host.dataset.ksVideoAddress = '';
+      const root = host.attachShadow({ mode: 'open' });
+      root.innerHTML = `<style>${BAR_CSS}</style><div class="bar"></div>`;
+      barEl = root.querySelector('.bar');
+      parent.appendChild(host);
+      barUrl = null;
+    }
+    const href = location.href;
+    if (href !== barUrl) {
+      barUrl = href;
+      let u = null;
+      try {
+        u = new URL(href);
+      } catch {}
+      // As a browser shows it: no https://, the host bright, the rest dimmed.
+      barEl.innerHTML = u && /^https?:$/.test(u.protocol)
+        ? `${u.protocol === 'https:' ? LOCK : ''}<span class="url">${u.protocol === 'http:' ? 'http://' : ''}<span class="host">${esc(u.host)}</span>${esc(u.pathname + u.search + u.hash)}</span>`
+        : `<span class="url">${esc(href)}</span>`;
+      recordUrl(href);
+    }
+    placeBar();
+  };
+  for (const m of ['pushState', 'replaceState']) {
+    const orig = history[m];
+    if (typeof orig !== 'function') continue;
+    history[m] = function (...args) {
+      const r = orig.apply(this, args);
+      setTimeout(drawBar, 0);
+      return r;
+    };
+  }
+  addEventListener('popstate', () => drawBar());
+  addEventListener('hashchange', () => drawBar());
+  // A route change the hooks above missed, or start()/stop() from another tab.
+  setInterval(() => {
+    if (highlightOn() ? location.href !== barUrl || !barEl || !barEl.isConnected : barEl) drawBar();
+  }, 1000);
+
   // --- Show what an Observed note is based on --------------------------------
   // show(target) scrolls the element to the middle of the window, outlines it
   // for a moment and returns only the text a viewer can read in the frame: text
@@ -388,6 +488,7 @@
       setTimeout(() => {
         const r = el.getBoundingClientRect();
         trackAction(r.bottom);
+        if (r.top < BAR_H + 8) barAway(SHOW_MS + 1500);
         if (highlightOn()) outline(r);
         const { shown, hidden } = visibleText(el);
         const whole = hidden === 0 && readable(r, captionRect(), inset(clipOf(el), r));
@@ -402,9 +503,14 @@
     });
   };
 
-  // Captions still up are drawn again after a navigation, once there's a body.
-  if (document.readyState === 'loading') addEventListener('DOMContentLoaded', drawCaptions, { once: true });
-  else drawCaptions();
+  // Captions still up, and the address bar while recording, are drawn again
+  // after a navigation, once there's a body.
+  const drawAll = () => {
+    drawCaptions();
+    drawBar();
+  };
+  if (document.readyState === 'loading') addEventListener('DOMContentLoaded', drawAll, { once: true });
+  else drawAll();
 
   window.__ksVideo = {
     start() {
@@ -413,6 +519,8 @@
       try {
         localStorage.setItem(ON_KEY, '1');
       } catch {}
+      barUrl = null; // the first URL of this recording is a transcript line
+      drawBar();
       return s.t0;
     },
     stop() {
@@ -423,7 +531,8 @@
         sessionStorage.removeItem(CAPTIONS_KEY);
       } catch {}
       if (captionWrap) captionWrap.innerHTML = '';
-      return 'highlight and captions off';
+      drawBar();
+      return 'highlight, captions and address bar off';
     },
     card(title, subtitle = '', ms = CARD_MS, step = '') {
       overlay(
