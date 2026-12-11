@@ -1,6 +1,6 @@
 ---
 name: delegate
-description: Do work the user asks the master for - plan it, split it into sessions when it splits cleanly, start them on this Mac or another (a ticket with device-run start-ticket on any Mac, this one included; other work with keel-start --no-launch + claude-keel-start, or new-session), brief and follow them through the peer list and cards, and report through the Plannotator Inbox when one needs a decision, is stuck or finishes. Use when the user asks the master to start, do, pick up or hand out work - a ticket (KAR-123 or a link) or plain words, possibly naming a Mac or a project.
+description: Do work the user asks the master for - plan it, split it into sessions when it splits cleanly, start them on this Mac or another (work that has a ticket, whatever its status, with device-run start-ticket on any Mac, this one included; work with no ticket with keel-start --no-launch + claude-keel-start, or new-session), brief and follow them through the peer list and cards, and report through the Plannotator Inbox when one needs a decision, is stuck or finishes. Use when the user asks the master to start, do, pick up or hand out work - a ticket (KAR-123 or a link) or plain words, possibly naming a Mac or a project.
 argument-hint: <what to do, and where>
 ---
 
@@ -29,6 +29,13 @@ own Bash call: no `cd`, `-C`, `env`, pipes, loops or `&&`.
 - Say the plan in a few lines (parts, Macs), then go on. Don't wait for a reply.
 
 ## 2. Start each session
+
+**Which way:** work that has a ticket always goes the ticket way: you were
+given or linked one, or the request is about one (a follow-up, more cases, a
+PR fix). Its status (Done, released, closed) and the kind of work (no code,
+only screenshots or a reply) don't change that; reopening it is expected, and
+starting it again keeps its workflow (phases, PRs, threads, handoffs). Only
+work with no ticket, or a project with no tracker, goes the other way.
 
 **A ticket**
 
