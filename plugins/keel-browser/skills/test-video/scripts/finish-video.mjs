@@ -22,9 +22,15 @@
 // 4. Writes the WebVTT transcript beside the video (<out>.vtt), for reading
 //    and search (IINA and VLC load it as subtitles). It isn't embedded:
 //    title-card.js already draws each note as a caption into the recording.
-// 5. Prints the review video's length and each chapter's start time.
+// 5. Address bar: Chrome's screencast has no browser chrome, so a dark strip
+//    is added above the picture (it covers nothing) showing the page's URL
+//    at each moment, from the transcript's URL lines. The bar images are
+//    drawn by address-bar.swift (CoreText; Homebrew's ffmpeg has no text
+//    filter). Without swift (Xcode Command Line Tools) or URL lines, the
+//    video has no strip and a warning says why.
+// 6. Prints the review video's length and each chapter's start time.
 //
-// Needs ffmpeg 7.1+ and ffprobe on PATH (libx264).
+// Needs ffmpeg 7.1+ and ffprobe on PATH (libx264), and swift for the address bar.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -245,15 +251,18 @@ function cutPart(input, chaptersFile, n) {
     const start = toCut(s.at);
     return { start, end: Math.max(Math.min(toCut(s.at + s.read), length), start + 0.1), text: s.text };
   });
-  return { cut, length, rawLength: changed[changed.length - 1], chapters, cues };
+  const urls = lines.filter((l) => l.kind === 'url' && l.url).map((l) => ({ start: toCut(l.at), url: l.url }));
+  return { cut, length, rawLength: changed[changed.length - 1], chapters, cues, urls };
 }
 
 // --- Cut every part, then lay them end to end ------------------------------
 const parts = opts.inputs.map((input, n) => cutPart(input, opts.chapters[n], n + 1));
 const chapters = [];
 const cues = [];
+const urls = [];
 let offset = 0;
 parts.forEach((p, n) => {
+  urls.push(...p.urls.map((u) => ({ ...u, start: u.start + offset })));
   const partChapters = p.chapters.map((c) => ({ ...c, start: c.start + offset }));
   if (parts.length > 1 && (!partChapters.length || partChapters[0].start > offset + 0.5)) {
     partChapters.unshift({ start: offset, title: `Part ${n + 1}` });
@@ -284,9 +293,74 @@ if (cues.length) {
   fs.writeFileSync(vtt, blocks.join('\n'));
 }
 
-// --- Final mux: video + chapters (ffmetadata) + transcript (mov_text) ------
+// --- Address bar -------------------------------------------------------------
+// One bar image per URL (the transcript's URL lines), shown from the URL's
+// first frame until the next URL (the first from the start), laid end to end
+// as a stream of stills and overlaid on a strip added above the picture.
+const warnings = [];
+function addressBar() {
+  const segs = [];
+  for (const u of urls) {
+    const last = segs[segs.length - 1];
+    if (last && last.url === u.url) continue;
+    if (last && u.start - last.start < 0.001) segs.pop(); // same frame: the later URL wins
+    segs.push({ ...u });
+  }
+  if (!segs.length) {
+    if (opts.chapters.length) warnings.push('no URL lines in the chapters: no address bar');
+    return null;
+  }
+  segs[0].start = 0;
+  const probe = run('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width', '-of', 'json', video]);
+  const width = JSON.parse(probe.stdout).streams?.[0]?.width;
+  if (!width) return null;
+  const k = Math.min(3, Math.max(0.75, width / 1280)); // 1 = a 1280-wide recording
+  const height = 2 * Math.round(18 * k);
+  // As a browser shows it: a lock for https, no https://, the host bright.
+  const look = (href) => {
+    let u = null;
+    try {
+      u = new URL(href);
+    } catch {}
+    if (!u || !/^https?:$/.test(u.protocol)) return { lock: false, prefix: '', host: '', rest: href };
+    const http = u.protocol === 'http:';
+    return { lock: !http, prefix: http ? 'http://' : '', host: u.host, rest: u.pathname + u.search + u.hash };
+  };
+  // /usr/bin/swift is a stub on every Mac; without the Command Line Tools it
+  // opens Apple's install dialog, so ask xcode-select first (no dialog).
+  if (spawnSync('xcode-select', ['-p']).status !== 0) {
+    warnings.push('no address bar: the Xcode Command Line Tools (swift) are missing; install them with xcode-select --install');
+    return null;
+  }
+  const images = new Map();
+  for (const s of segs) if (!images.has(s.url)) images.set(s.url, path.join(tmp, `bar-${images.size}.png`));
+  const spec = path.join(tmp, 'bars.json');
+  fs.writeFileSync(spec, JSON.stringify({ width, height, scale: k, bars: [...images].map(([url, out]) => ({ out, ...look(url) })) }));
+  const script = path.join(path.dirname(new URL(import.meta.url).pathname), 'address-bar.swift');
+  const r = spawnSync('swift', ['-module-cache-path', path.join(tmp, 'swift-cache'), script, spec], { encoding: 'utf8' });
+  if (r.error || r.status !== 0) {
+    const why = r.error ? r.error.message : (r.stderr || '').split('\n').filter((l) => l && !/xcrun_db/.test(l)).slice(-3).join(' ');
+    warnings.push(`no address bar: swift failed (${why || `exit ${r.status}`})`);
+    return null;
+  }
+  // The concat demuxer's stills: each with its time on screen, the last
+  // listed twice so its duration counts.
+  const quote = (f) => `file '${f.replace(/'/g, "'\\''")}'`;
+  const list = [];
+  segs.forEach((s, i) => {
+    const end = i + 1 < segs.length ? segs[i + 1].start : reviewLength;
+    list.push(quote(images.get(s.url)), `duration ${Math.max(end - s.start, 0.04).toFixed(3)}`);
+  });
+  list.push(quote(images.get(segs[segs.length - 1].url)));
+  const listFile = path.join(tmp, 'bars.txt');
+  fs.writeFileSync(listFile, `${list.join('\n')}\n`);
+  return { height, listFile };
+}
+const bar = addressBar();
+
+// --- Final mux: video + chapters (ffmetadata) + address bar -----------------
 const args = ['-hide_banner', '-y', '-i', video];
-const maps = ['-map', '0:v'];
+const maps = [];
 let input = 1;
 if (chapters.length) {
   const meta = [';FFMETADATA1', `title=${metaEsc(path.parse(opts.out).name)}`];
@@ -303,7 +377,13 @@ if (chapters.length) {
 }
 // No subtitle track: the captions are already drawn into the picture, and
 // ffmpeg's MP4 writer turns any subtitle track on, which would show them twice.
-args.push(...maps, '-c:v', 'copy', '-movflags', '+faststart', opts.out);
+if (bar) {
+  args.push('-f', 'concat', '-safe', '0', '-i', bar.listFile);
+  args.push('-filter_complex', `[0:v]pad=iw:ih+${bar.height}:0:${bar.height}:color=0x202124[p];[p][${input}:v]overlay=0:0:eof_action=repeat,format=yuv420p[v]`);
+  maps.unshift('-map', '[v]');
+  maps.push('-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23');
+} else maps.unshift('-map', '0:v', '-c:v', 'copy');
+args.push(...maps, '-movflags', '+faststart', opts.out);
 run('ffmpeg', args);
 fs.rmSync(tmp, { recursive: true, force: true });
 
@@ -311,3 +391,4 @@ console.log(`review video: ${opts.out}`);
 if (vtt) console.log(`transcript: ${vtt}`);
 console.log(`length: ${fmt(reviewLength)} (raw ${fmt(rawLength)} in ${parts.length} part${parts.length > 1 ? 's' : ''}, stills ${opts.stillSpeedup}x faster outside reading time)`);
 for (const c of chapters) console.log(`  ${fmt(c.start)}  ${c.title}${c.verdict ? `  [${c.verdict}]` : ''}`);
+for (const w of warnings) console.error(`finish-video: warning: ${w}`);

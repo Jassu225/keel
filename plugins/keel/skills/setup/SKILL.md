@@ -47,7 +47,9 @@ why in one line, and wait for it before step 2.
   installer needs their password. `tool:crv` (claude-real-video, checked only
   when Grain is set up) is `keel-setup tools --yes crv`: pipx and ffmpeg from
   Homebrew, then pipx installs crv with whisper (torch, several hundred MB, so
-  say so when asking).
+  say so when asking). `tool:swift` (the Xcode Command Line Tools, for the
+  address bar in keel-browser's test videos) is Apple's install, not Homebrew's:
+  give the user `xcode-select --install`, which opens Apple's dialog.
 - **`keel-setup apply`**: no question needed. It creates `~/.config/keel/`, records
   a clone's plugin folders (installed ones are found live), writes command
   shims to `~/.local/bin` and adds that

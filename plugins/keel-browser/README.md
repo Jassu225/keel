@@ -76,6 +76,10 @@ enabled in that project (`keel-setup doctor` says which).
     lines at most, drawn by the page itself (this ffmpeg can't burn in
     subtitles). The video plays at real speed while each is read (15
     characters a second, 2–12 s);
+  - an address bar in a strip above the picture (the screencast has no
+    browser chrome): the page's URL at each moment, from the URL lines
+    `title-card.js` records, drawn by `scripts/address-bar.swift` (CoreText;
+    this ffmpeg has no text filter), so it covers nothing;
   - a WebVTT transcript of the cards, steps, observations and verdicts,
     beside the video for reading and search (not embedded, so nothing shows
     twice);
@@ -89,6 +93,9 @@ enabled in that project (`keel-setup doctor` says which).
 - Node 24+ (agent-browser's requirement).
 - `ffmpeg` and `ffprobe` on `PATH`, with `libvpx` and `libx264`
   (`brew install ffmpeg`). Used for recording and for `finish-video.mjs`.
+- `swift`, from the Xcode Command Line Tools (`xcode-select --install`; git
+  and Homebrew usually brought them already), for the address bar. Without
+  it the video is made without the strip, and `finish-video.mjs` warns.
 
 ## Output
 

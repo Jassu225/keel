@@ -140,12 +140,11 @@ Don't pass `--contact-sheet`: when its frame analysis falls behind,
 agent-browser drops the whole recording.
 
 **The address bar.** The recording captures only the page, never the
-browser's own address bar, so from `__ksVideo.start()` to `stop()` a slim
-dark bar of `title-card.js`'s own across the top shows the page's URL. It
-follows every load and in-app route change, steps aside for 2 s while the
-pointer is near the top (or while `show()` frames an element up there), and
-each new URL is a transcript line. Nothing to call; but it is in the video,
-so keep tokens and other secrets out of the URLs you open.
+browser's own address bar, so from `__ksVideo.start()` to `stop()` each URL
+the page shows (every load and in-app route change) is a transcript line, and
+`finish-video.mjs` draws it as an address bar in a strip above the picture,
+covering nothing. Nothing to call; but it is in the video, so keep tokens and
+other secrets out of the URLs you open.
 
 Keep one recording under about 10 minutes. For a longer test, record in parts
 (`raw-1.webm`, `raw-2.webm`, …): each part starts with the batch above (its
@@ -288,7 +287,8 @@ tokens or customer data (use the test data's names and amounts).
    (the captions are already in the picture), writes the transcript beside it as
    `<dir>/review.vtt`, and prints the video's length and each chapter's
    start time. `--still-speedup N` changes how much faster still stretches
-   play (default 8).
+   play (default 8). A `finish-video: warning:` line (no address bar, and
+   why) goes into your report.
 4. Write `<dir>/report.md`: one row per check with its title, the data it ran
    on (customer data described, not named), PASS, FAIL or NOT RUN, what you
    saw (or why it didn't run), and its start time in the review video. Then
