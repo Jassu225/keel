@@ -152,3 +152,125 @@ test('errors log: resolved entries older than 7 days are dropped', () => {
   recordError(dir, { key: 'job:b', title: 'B', message: 'y' }, new Date('2026-11-17T00:00:00Z'));
   assert.deepEqual(readErrors(dir).entries.map((e) => e.key), ['job:b']);
 });
+
+test('pause: listeners stop quietly, nothing attaches until resume, which attaches them all', () => {
+  let now = 0;
+  const failed: LiveStatus[] = [];
+  const m = new LiveMirror({ now: () => now, onFail: (s) => failed.push(s) });
+  const a = fakeSource<string>();
+  const b = fakeSource<string>();
+  const ha = m.add(a.spec('a'));
+  m.add(b.spec('b'), false);
+  m.ensure();
+  a.data!('x');
+  const oldError = a.error!;
+  m.pause();
+  assert.equal(m.isPaused(), true);
+  assert.equal(a.stops, 1);
+  assert.equal(ha.get(), 'x', 'the data stays readable');
+  assert.equal(ha.live(), false);
+  oldError(new Error('A backoff operation is already in progress.'));
+  assert.equal(failed.length, 0, 'a late error of the stopped listener is ignored');
+  // DarkWake ticks, minutes apart: nothing attaches.
+  for (let i = 0; i < 5; i++) {
+    now += 20 * 60_000;
+    m.ensure();
+  }
+  m.want('b', true);
+  assert.equal(a.attaches, 1);
+  assert.equal(b.attaches, 0, 'want(on) waits for resume');
+  m.resume();
+  assert.equal(m.isPaused(), false);
+  assert.equal(a.attaches, 2);
+  assert.equal(b.attaches, 1);
+  a.data!('y');
+  assert.equal(ha.live(), true);
+});
+
+test('a failed listener at pause is attached at resume, not at its old retry time', () => {
+  let now = 0;
+  const m = new LiveMirror({ now: () => now });
+  const a = fakeSource<string>();
+  m.add(a.spec('a'));
+  m.ensure();
+  a.error!(new Error('boom')); // retry at 15 s
+  m.pause();
+  now = 15_000;
+  m.ensure();
+  assert.equal(a.attaches, 1);
+  now = 10 * 60_000;
+  m.resume();
+  assert.equal(a.attaches, 2);
+});
+
+test('after resume, failures in the quiet window are retried at the next tick and not reported', () => {
+  let now = 0;
+  const failed: LiveStatus[] = [];
+  const m = new LiveMirror({ now: () => now, onFail: (s) => failed.push(s) });
+  const a = fakeSource<string>();
+  m.add(a.spec('a'));
+  m.ensure();
+  a.data!('x');
+  m.pause();
+  now = 3_600_000;
+  m.resume();
+  a.error!(new Error('network down'));
+  assert.equal(failed.length, 0);
+  now += 15_000;
+  m.ensure();
+  assert.equal(a.attaches, 3, 'retried at the next tick, no backoff');
+  a.error!(new Error('network down'));
+  now += 15_000;
+  m.ensure();
+  assert.equal(a.attaches, 4);
+  assert.equal(failed.length, 0);
+  // Past the window (ticks every 15 s): reported as before.
+  for (let i = 0; i < 8; i++) {
+    now += 15_000;
+    m.ensure();
+  }
+  a.error!(new Error('refused'));
+  assert.equal(failed.length, 1);
+  assert.equal(failed[0].failures, 1);
+});
+
+test('without pause: a gap since the last tick means the Mac slept, failures right after it are quiet', () => {
+  let now = 0;
+  const failed: LiveStatus[] = [];
+  const m = new LiveMirror({ now: () => now, onFail: (s) => failed.push(s) });
+  const a = fakeSource<string>();
+  const b = fakeSource<string>();
+  m.add(a.spec('a'));
+  m.add(b.spec('b'));
+  m.ensure();
+  a.data!('x');
+  b.data!('y');
+  // A DarkWake 20 min later: the SDK fails before the tick that sees the gap.
+  now = 20 * 60_000;
+  a.error!(new Error('A backoff operation is already in progress.'));
+  m.ensure();
+  b.error!(new Error('A backoff operation is already in progress.'));
+  assert.equal(failed.length, 0);
+  assert.equal(a.attaches, 2, 'a re-attached at that tick');
+  // Asleep again before the next tick; the full wake is another gap.
+  now += 30 * 60_000;
+  m.ensure();
+  assert.equal(b.attaches, 2);
+  a.data!('x2');
+  b.data!('y2');
+  assert.equal(failed.length, 0);
+});
+
+test('no gap: a failure is reported at once, as before', () => {
+  let now = 0;
+  const failed: LiveStatus[] = [];
+  const m = new LiveMirror({ now: () => now, onFail: (s) => failed.push(s) });
+  const a = fakeSource<string>();
+  m.add(a.spec('a'));
+  m.ensure();
+  now = 15_000;
+  m.ensure();
+  now = 20_000;
+  a.error!(new Error('refused'));
+  assert.equal(failed.length, 1);
+});

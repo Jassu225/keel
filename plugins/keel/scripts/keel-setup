@@ -534,11 +534,12 @@ doctor() {
     if have "$t"; then check "tool:$t" "$lvl" 1 "$t found"
     else check "tool:$t" "$lvl" 0 "$t is missing" "keel-setup tools --yes $(tool_formula "$t")"; fi
   done
-  # swift draws the address bar of keel-browser's test videos. /usr/bin/swift is
-  # a stub on every Mac, so ask whether the Command Line Tools are there (xcode-select
-  # -p shows no install dialog); the install is Apple's, not Homebrew's.
+  # swift draws the address bar of keel-browser's test videos and builds keel-board's
+  # sleep watcher. /usr/bin/swift is a stub on every Mac, so ask whether the Command
+  # Line Tools are there (xcode-select -p shows no install dialog); the install is
+  # Apple's, not Homebrew's.
   if xcode-select -p >/dev/null 2>&1; then check tool:swift info 1 "swift found (Command Line Tools)"
-  else check tool:swift info 0 "the Command Line Tools are missing: test videos get no address bar" "xcode-select --install"; fi
+  else check tool:swift info 0 "the Command Line Tools are missing: test videos get no address bar, and keel-board can't stop its listeners while the Mac sleeps" "xcode-select --install"; fi
 
   local mode; mode="$(load_mode)"
   case "$mode" in

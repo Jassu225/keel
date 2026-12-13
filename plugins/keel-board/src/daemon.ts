@@ -190,6 +190,7 @@ import { dedupCards } from './lib/card-dedup.js';
 import { dayStr, fileDay, pruneRotations, rotateFile } from './lib/rotate.js';
 import { scheduler, type Scheduler } from './lib/schedule.js';
 import { LiveMirror, type LiveSpec } from './lib/live-mirror.js';
+import { startPowerWatch, type PowerWatch } from './lib/power.js';
 import { liveSources } from './lib/live-sources.js';
 import { deadProblemKeys, openErrors, recordError, resolveError } from './lib/errors-log.js';
 import { DeviceCommandQueue, refusal, runCommand, type CommandContext, type Step, type StepResult } from './lib/device-commands.js';
@@ -857,6 +858,7 @@ function problemSolved(key: string, quiet = false): void {
   }
 }
 
+let power: PowerWatch | null = null;
 const mirror = new LiveMirror({
   onFail: (s) => {
     const at = s.retryAt ? new Date(s.retryAt).toLocaleTimeString() : '?';
@@ -3157,11 +3159,17 @@ function startWatchers(): void {
   // before the re-arm and use up the startup catch-up. The first tick is at
   // +TICK_MS, when every job runs once.
   // The daemon's one timer: listeners first (a stopped one is attached again),
-  // then every job that is due.
+  // then every job that is due. While the Mac sleeps (paused by lib/power.ts)
+  // it does nothing: a DarkWake runs this timer (for seconds, or on power for
+  // over an hour), often with the network down, and every job and listener
+  // would fail in it. Only a wake notice or the screens waking resumes it: how
+  // long the timer has run says nothing, a DarkWake can run it for hours.
   setInterval(() => {
+    const now = Date.now();
+    if (mirror.isPaused()) return;
     mirror.ensure();
     settingsFallbackTick();
-    clock?.tick(Date.now());
+    clock?.tick(now);
   }, TICK_MS);
 
   log('watching', dirs.length, `session dir(s) + events; one ${TICK_MS / 1000}s clock for the periodic jobs`);
@@ -4351,6 +4359,23 @@ async function main(): Promise<void> {
   // are resolved by the first success of each listener or job.
   for (const e of openErrors(DATA_DIR)) openProblems.add(e.key);
   mirror.ensure();
+  // Sleep and wake (lib/power.ts): the listeners stop before the Mac sleeps and
+  // come back on a full wake, so a DarkWake does not fail them all.
+  power = startPowerWatch(join(DATA_DIR, 'cache'), {
+    log,
+    onSleep: () => {
+      if (mirror.isPaused()) return;
+      log('power: the Mac is going to sleep: listeners stopped, jobs wait for the wake');
+      mirror.pause();
+    },
+    onWake: (how) => {
+      if (!mirror.isPaused()) return;
+      log(`power: ${how === 'wake' ? 'the Mac woke up' : 'the screens woke up (no wake notice)'}: listeners attached again, jobs run`);
+      mirror.resume();
+    },
+    // Started (again): it can't tell what it missed, so assume awake.
+    onReady: () => mirror.resume(),
+  });
   for (const key of [...openProblems]) {
     // A listener this run doesn't keep (none on PocketBase; masterRequests off this device) can't recover.
     if (key.startsWith('listener:') && !mirror.status().some((s) => `listener:${s.name}` === key && s.state !== 'off')) problemSolved(key);
@@ -4396,6 +4421,7 @@ async function main(): Promise<void> {
 }
 
 function shutdown(): void {
+  power?.stop();
   mirror.stopAll();
   checkpoints.flush();
   pbHandle?.stop();

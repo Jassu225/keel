@@ -12,6 +12,17 @@
 // costs nothing. Each failure and each recovery is reported (onFail / onRecover:
 // the errors log, lib/errors-log.ts, and a macOS notice).
 //
+// Sleep: in a DarkWake (Power Nap, a SleepService window of a few seconds) the
+// Mac runs timers with the network often down, and every listener used to fail
+// at once ("A backoff operation is already in progress."), each a notice. So
+// the daemon pauses the mirror when the Mac is about to sleep and resumes it on
+// a full wake (lib/power.ts): pause() detaches every listener quietly and
+// ensure() attaches nothing until resume(), which attaches them all again.
+// Without that signal, a gap of more than WAKE_GAP_MS since the last ensure()
+// means the Mac slept: failures in the WAKE_QUIET_MS after it (the network
+// coming back) are retried at the next tick and not reported. A failure that
+// arrives before the tick that sees the gap is judged the same way.
+//
 // The last data stays readable while a listener is down (`live` says whether it
 // is current). Where the store has no listeners (PocketBase, a local server),
 // nothing is added here and the jobs read the store directly.
@@ -61,6 +72,10 @@ export interface MirrorHooks {
 
 const BASE_MS = 15_000;
 const MAX_MS = 15 * 60_000;
+/** More than this since the last ensure() (a 15 s tick): the Mac slept in between. */
+export const WAKE_GAP_MS = 60_000;
+/** After a wake or resume(): failures are retried at the next tick, not reported. */
+export const WAKE_QUIET_MS = 2 * 60_000;
 
 /** Wait before attach #n+1 after `failures` failures in a row: 15 s doubling, at most 15 min. */
 export function backoffMs(failures: number): number {
@@ -87,6 +102,11 @@ interface Entry {
 export class LiveMirror {
   private entries = new Map<string, Entry>();
   private now: () => number;
+  private paused = false;
+  /** When the last ensure() ran (null before the first). */
+  private lastEnsureAt: number | null = null;
+  /** Failures before this are the network coming back after a sleep: quiet. */
+  private quietUntil = 0;
 
   constructor(private hooks: MirrorHooks = {}) {
     this.now = hooks.now ?? Date.now;
@@ -122,7 +142,7 @@ export class LiveMirror {
     if (!e || e.wanted === on) return;
     e.wanted = on;
     if (on) {
-      this.attach(e);
+      if (!this.paused) this.attach(e);
       return;
     }
     this.detach(e, true);
@@ -142,11 +162,48 @@ export class LiveMirror {
    */
   ensure(): void {
     const now = this.now();
+    this.noteGap(now);
+    this.lastEnsureAt = now;
+    if (this.paused) return;
     for (const e of this.entries.values()) {
       if (!e.wanted) continue;
       if (e.state === 'off') this.attach(e);
       else if (e.state === 'failed' && (e.retryAt ?? 0) <= now) this.attach(e);
     }
+  }
+
+  /**
+   * The Mac is about to sleep: stop every listener without reporting it, and
+   * attach nothing until resume(). The data stays readable.
+   */
+  pause(): void {
+    if (this.paused) return;
+    this.paused = true;
+    for (const e of this.entries.values()) {
+      if (e.state === 'failed') {
+        // Its retry waits for resume(); a late callback of the old listener is ignored.
+        this.detach(e, false);
+        e.gen++;
+        e.retryAt = null;
+      } else this.detach(e, true);
+    }
+  }
+
+  /** The Mac woke up: attach every wanted listener now, failed ones too, in a quiet window. */
+  resume(): void {
+    if (!this.paused) return;
+    this.paused = false;
+    const now = this.now();
+    this.quietUntil = now + WAKE_QUIET_MS;
+    for (const e of this.entries.values()) if (e.state === 'failed') e.retryAt = now;
+    this.lastEnsureAt = now;
+    for (const e of this.entries.values()) {
+      if (e.wanted && e.state !== 'live' && e.state !== 'connecting') this.attach(e);
+    }
+  }
+
+  isPaused(): boolean {
+    return this.paused;
   }
 
   status(): LiveStatus[] {
@@ -204,9 +261,25 @@ export class LiveMirror {
     }
   }
 
+  /** A long gap since the last ensure(): the Mac slept; open the quiet window. */
+  private noteGap(now: number): void {
+    if (!this.paused && this.lastEnsureAt !== null && now - this.lastEnsureAt > WAKE_GAP_MS) {
+      this.quietUntil = now + WAKE_QUIET_MS;
+    }
+  }
+
   private fail(e: Entry, err: Error): void {
+    const now = this.now();
+    this.noteGap(now);
     this.detach(e, false);
     e.gen++;
+    if (this.paused || now < this.quietUntil) {
+      // Asleep, or the network coming back: try again at the next tick, no report, no backoff.
+      e.state = 'failed';
+      e.error = err?.message ?? String(err);
+      e.retryAt = now;
+      return;
+    }
     e.state = 'failed';
     e.failures++;
     e.down = true;

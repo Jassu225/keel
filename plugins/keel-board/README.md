@@ -214,6 +214,23 @@ from those listeners:
 - `devices.json` holds the master chip on another device (each device's `masters`, one status per project). The daemon also mirrors `meta/settings.masters` into `board-settings.json` (`masters`), which the board reads to tell where a project's master runs.
 - `errors.json` drives the ⚠ icon.
 
+**Sleep.** In a DarkWake (Power Nap and maintenance wakes: seconds on battery,
+on power often over an hour) a Mac runs timers with the network often down, and every listener used to fail at
+once ("A backoff operation is already in progress."), each a notice. So the
+daemon stops its listeners when the Mac is about to sleep and attaches them all
+again on a full wake; while asleep its 15 s timer does nothing, so no job runs in
+a DarkWake either. The signal comes from a small Swift helper
+(`src/lib/power-watch.swift`, macOS's will-sleep, did-wake and screens-did-wake
+notices; neither wake notice comes in a DarkWake, and none is needed when a
+DarkWake goes back to sleep: the daemon just stays paused), compiled once per version into
+`<dataDir>/cache/power-watch-<hash>` with the Xcode Command Line Tools and run
+by the daemon (`src/lib/power.ts`). Failures in the 2 min after a wake (the
+network coming back) are retried at the next tick and not reported; without the
+helper (no Command Line Tools), a gap of over a minute between ticks counts as a
+wake the same way. The screens waking also resumes a paused daemon, in case the
+wake notice was missed; how long the timer has ticked never does, since a
+DarkWake on power can tick it for hours.
+
 The board's live data comes from its SSE stream's listeners. On PocketBase (a
 local server) the daemon reads the store directly, as before.
 
