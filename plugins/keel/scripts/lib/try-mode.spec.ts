@@ -28,8 +28,8 @@ function fixture() {
   git('init', '-q', '-b', 'main')
   git('commit', '-q', '--allow-empty', '-m', 'init')
   // An old (v2) shim, which the hook rewrites once outside try mode.
-  const shim = join(home, '.local', 'bin', 'keel-root')
-  writeFileSync(shim, '#!/bin/bash\n# keel-shim v2\nn=keel c=keel-root\nexit 0\n', { mode: 0o755 })
+  const shim = join(home, '.local', 'bin', 'keel')
+  writeFileSync(shim, '#!/bin/bash\n# keel-shim v2\nn=keel c=keel\nexit 0\n', { mode: 0o755 })
   const run = (more: Record<string, string>) =>
     spawnSync(join(SCRIPTS_DIR, 'ensure-setup.sh'), [], {
       cwd: repo,

@@ -4,12 +4,8 @@
   "description": "Keel CLI scripts for workflow management",
   "type": "module",
   "scripts": {
-    "start-project": "npx tsx keel-start-project.ts",
     "build": "tsc",
     "test": "node --import tsx --test 'lib/**/*.spec.ts'"
-  },
-  "bin": {
-    "keel-start-project": "./dist/keel-start-project.js"
   },
   "dependencies": {
     "chalk": "^5.3.0",

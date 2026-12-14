@@ -1,4 +1,0 @@
-#!/bin/bash
-# Old name (keel 2.14.0 made it internal; removed in the next release): runs scripts/workflow-unit.
-# Silent: it prints data scripts read.
-exec "$(cd "$(dirname "${BASH_SOURCE[0]}")/../scripts" && pwd)/workflow-unit" "$@"

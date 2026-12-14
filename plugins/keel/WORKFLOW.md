@@ -8,17 +8,14 @@ There are two workflow types, each with its own entry point:
 
 ### Project Workflow (full 10 phases)
 
-> **Deprecated:** `keel-start-project` prints a notice and will be removed. Start
-> new work with `keel start "<what to do>"` or `keel start <ticket>`. A
-> project's existing `state.yaml` still works in `/keel:project-manager`.
+> **Stashed (keel 2.15.0):** `keel-start-project`, which started one, was never
+> used and is in `stash/scripts/`. Start new work with `keel start "<what to do>"`
+> or `keel start <ticket>`. A project's existing `state.yaml` still works in
+> `/keel:project-manager`.
 
 For new features that need requirements, design, and implementation from scratch.
 
-```bash
-keel-start-project <linear-project-url>
-```
-
-This will:
+What `keel-start-project <linear-project-url>` did:
 1. Fetch the Linear project and its issues
 2. Prompt you to select PRD, Prototype, TAD, and Implementation Plan tickets
 3. Generate `state.yaml` at `workflow/{username}/{project-slug}/`

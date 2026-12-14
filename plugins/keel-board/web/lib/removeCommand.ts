@@ -52,10 +52,13 @@ export function substitutePlaceholders(command: string): string {
 export const DEFAULT_REMOVE_COMMAND = 'keel worktree remove -D {{path}}';
 
 /**
- * A saved command that starts with keel's old name (`keel worktree remove`, before keel
- * 2.14.0) runs as `keel worktree remove`: the old name leaves PATH. Only the first
- * word changes; anything else is the user's and stays as written.
+ * keel's old name for the removal command, `remove_worktree` (before keel 2.14.0), runs as
+ * `keel worktree remove`: the old name left PATH. Wherever it stands as a command (at the
+ * start, or after `&&`, `||`, `;`, `|`, `(` or a new line), so a saved
+ * `cd ~/proj && remove_worktree -D {{path}}` keeps working. Nothing else changes: the rest
+ * of the command is the user's and stays as written. The saved settings are this device's
+ * file, so the rewrite happens when the command is read, every time.
  */
 export function normalizeRemoveCommand(command: string): string {
-  return command.replace(/^(\s*)remove_worktree(?=\s|$)/, '$1keel worktree remove');
+  return command.replace(/(^|&&|\|\||[;|(\n])(\s*)remove_worktree(?=\s|$|[;&|)])/g, '$1$2keel worktree remove');
 }

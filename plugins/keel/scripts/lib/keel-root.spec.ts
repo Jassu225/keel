@@ -325,7 +325,7 @@ test('ensure-setup.sh rewrites v1 and v2 shims once (ksr_upgrade_shims)', () => 
         `[ -x "$r/bin/${cmd}" ] || r="/old"\nexec "$r/bin/${cmd}" "$@"\n`,
       { mode: 0o755 },
     )
-  old('keel', 'keel-root')
+  old('keel', 'keel')
   old('keel-board', 'keel-board')
   // A v2 shim (the command inherited its folder list as stdin): rewritten too.
   writeFileSync(join(bin, 'keel-config'), '#!/bin/bash\n# keel-shim v2\nn=keel c=keel-config\nwhile IFS= read -r r; do :; done < <(true)\n', { mode: 0o755 })
@@ -338,9 +338,9 @@ test('ensure-setup.sh rewrites v1 and v2 shims once (ksr_upgrade_shims)', () => 
     timeout: 60_000,
   })
   assert.equal(r.status, 0)
-  const ksRootShim = readFileSync(join(bin, 'keel-root'), 'utf8')
-  assert.match(ksRootShim, /^# keel-shim v3$/m)
-  assert.match(ksRootShim, /^n=keel c=keel-root$/m)
+  const keelShim = readFileSync(join(bin, 'keel'), 'utf8')
+  assert.match(keelShim, /^# keel-shim v3$/m)
+  assert.match(keelShim, /^n=keel c=keel$/m)
   assert.match(readFileSync(join(bin, 'keel-board'), 'utf8'), /^n=keel-board c=keel-board$/m)
   const v2 = readFileSync(join(bin, 'keel-config'), 'utf8')
   assert.match(v2, /^# keel-shim v3$/m)

@@ -233,7 +233,7 @@ test('removePendingRequests: drops one trigger’s files only', () => {
 
 test('per-project master dir and commands; the stop fallback with nothing to end', () => {
   assert.equal(masterDir('/data', 'karma-a1'), '/data/master/karma-a1');
-  assert.deepEqual(masterStartCmd('karma-a1'), ['claude-keel-master', '--project', 'karma-a1', '--detached']);
+  assert.deepEqual(masterStartCmd('karma-a1'), ['claude-keel-master', '--project', 'karma-a1']);
   assert.equal(endMasterSession(null, null), 'nothing to end');
 });
 

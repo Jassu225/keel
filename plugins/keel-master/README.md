@@ -67,8 +67,7 @@ folder it runs in.
   Ghostty, else Terminal.app) when none is open (`<master-dir>/viewer.pid`), so
   one window per project always shows its master. No window possible (no GUI
   session): it still runs in tmux and says so. `--dry-run` — print the project
-  and what it would start, start nothing. (`--detached` and `--no-viewer` are
-  accepted and ignored; `--pane <id>` is `keel master restart`'s.)
+  and what it would start, start nothing. (`--pane <id>` is `keel master restart`'s.)
 - `keel master restart [--project <id>] [--handoff <file>] [--force] [--dry-run]` —
   replace the running master in its pane. A graceful restart needs a handoff
   written since the master started (`--handoff` records it); `--force` skips

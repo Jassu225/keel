@@ -1,4 +1,0 @@
-#!/bin/bash
-# Old name (keel 2.14.0 renamed it; removed in the next release): runs scripts/keel-setup.
-[ -t 2 ] && echo "keel-setup is now: keel setup" >&2
-exec "$(cd "$(dirname "${BASH_SOURCE[0]}")/../scripts" && pwd)/keel-setup" "$@"

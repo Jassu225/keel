@@ -1,4 +1,0 @@
-#!/bin/bash
-# Old name (keel 2.14.0 folded it into keel start; removed in the next release): runs scripts/keel-start-ticket.
-[ -t 2 ] && echo "keel-start-ticket <ticket> is now: keel start <ticket>" >&2
-exec "$(cd "$(dirname "${BASH_SOURCE[0]}")/../scripts" && pwd)/keel-start-ticket" "$@"

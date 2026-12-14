@@ -141,8 +141,7 @@ that move.
 ### Linear CLI (keel-linear)
 
 The `linear` command and `/keel-linear:linear` are in the keel-linear plugin
-(`plugins/keel-linear/README.md`). `keel start` and `keel-start-project`
-read Linear through it (`lib/linear.ts`: `keel root keel-linear`, then
+(`plugins/keel-linear/README.md`). `keel start` reads Linear through it (`lib/linear.ts`: `keel root keel-linear`, then
 `linear … --json`); without keel-linear they stop and say to install it.
 
 **Relative paths are the caller's.** The `linear`, `slack` and `grain` wrappers (keel-linear, keel-slack, keel-grain)
@@ -154,8 +153,7 @@ keel's `lib/env.ts`, which keel-linear, keel-slack and keel-grain load from here
 ### Slack CLI (keel-slack)
 
 The `slack` command and `/keel-slack:slack` are in the keel-slack plugin
-(`plugins/keel-slack/README.md`). `keel start` and `keel-start-project`
-ask it for a Slack thread's channel name (`lib/slack.ts`); without it the name
+(`plugins/keel-slack/README.md`). `keel start` asks it for a Slack thread's channel name (`lib/slack.ts`); without it the name
 stays blank.
 
 ### Grain CLI (keel-grain)
@@ -163,25 +161,12 @@ stays blank.
 The `grain` command, the `grain-cli` skill and the `grain-recording-watcher`
 agent are in the keel-grain plugin (`plugins/keel-grain/README.md`).
 
-### Keel Start Project (deprecated)
+### Keel Start Project (stashed)
 
-**Deprecated:** it prints a notice and will be removed; use `keel start` or
-`keel start`. A Project Workflow `state.yaml` it wrote still works.
-
-Initialize a workflow state YAML from a Linear project.
-
-```bash
-npx tsx keel-start-project.ts <project-url> [output-path]
-
-# Example
-npx tsx keel-start-project.ts "https://linear.app/karmasuite/project/my-feature-abc123" ./state.yaml
-```
-
-This will:
-1. Fetch project information from Linear
-2. List all issues in the project
-3. Prompt you to select PRD, TAD, Prototype, and Implementation Plan tickets
-4. Generate a workflow state YAML file
+`keel-start-project`, which wrote a Project Workflow `state.yaml` from a Linear
+project, was never used and is stashed (`stash/scripts/`, keel 2.15.0). New work
+starts with `keel start`. A Project Workflow `state.yaml` still runs in
+`/keel:project-manager`.
 
 ### Quality checks
 
@@ -201,7 +186,7 @@ New sessions are the project master's job (keel-master's `delegate`; `rules/keel
 
 - **`keel session start [--rc] [--local-plugin <name>]… [claude args…]`** (`scripts/claude-keel`) starts Claude here, named as the checkout (its unit, `KAR-123`, else the folder name, with the device label in front once 2+ Macs share the keel-board board: `B:KAR-123`) unless `--name` is given. A first message is claude's own positional prompt.
   - Internal form, run by path by the restart (not a `keel` subcommand): `claude-keel --dir <dir> [--pane <tmux-pane>]` runs in that tmux pane (`respawn-pane -k`) if it still exists, else a new tmux window when tmux is running, else this terminal. In tmux, the pane drops to a login shell when Claude exits.
-- **`keel session start --dir <dir> [--rc] [claude args…]`** (`scripts/claude-keel-start`) opens `<dir>` in a **brand-new terminal window** running such a session (`claude-start`, the same with plain `claude`, is going away in keel 2.15). `lib/terminal.sh`:
+- **`keel session start --dir <dir> [--rc] [claude args…]`** (`scripts/claude-keel-start`) opens `<dir>` in a **brand-new terminal window** running such a session. `lib/terminal.sh`:
   - The window is Ghostty (a new instance that doesn't restore saved windows and quits when its window closes), else Terminal.app. `keel master start`'s viewer opens the same way.
   - With tmux installed, the session runs in a new tmux session named after it (`B:KAR-123` → `B-KAR-123`, `-2` when taken), so `keel session restart` can replace it there, and closing the window only detaches it (`tmux attach -t <name>`). Without tmux it runs straight in the window.
 - **`keel session restart [<ticket>] [--rc] [--local-plugin <name>]… [--dry-run]`** replaces a ticket's session. `--local-plugin` (repeatable) loads an on-demand plugin in the new session (`keel-master` is the one), as for `keel session start`. When the ticket's live `state.yaml` has `auto.on: true` (auto-mode, "Auto-mode state" below) it adds `--rc` by itself, once, and says so; `--dry-run` prints that too. The ticket defaults to this checkout's unit (`workflow-unit`).
@@ -221,7 +206,7 @@ Every project can have its own master: the long-lived session that does the work
   - **The project** is `--project <id>`, else `$KEEL_MASTER_PROJECT` (inside a master session), else the project of the folder it runs in (`keel project id`). Its root is the first of its `roots` that exists (`~/` expanded), its name the list's `name`. `<name>-master` is the tmux session, the Claude peer name and the Remote Control name (`karmasuite-master`, `agent-works-master`; `.`, `:` and blanks in a name become `-`, which tmux can't hold). `--dry-run` prints the project, the paths and the command and starts nothing.
   - Before Claude starts it writes `<keel-board data dir>/master/<project id>/session.json` (`{ v, sessionId, pid: null, tmuxPane, cwd, startedAt, handoff }`). The data dir comes from `plugins/keel-board/src/lib/datadir.mjs`; `handoff` carries over from the previous file. The plugin's mod fills in `pid`.
   - It exports `KEEL_MASTER_DIR` (that project folder; an inherited value is kept only when it is this project's), `KEEL_MASTER_HANDOFFS` (`$KEEL_MASTER_DIR/handoffs`: in keel-board's data dir, no longer in the project's `workflow/`), `KEEL_MASTER_PROJECT` (the id), `KEEL_MASTER_PROJECT_NAME` and `KEEL_MASTER_NAME` (`<tmux-safe name>-master`: the tmux session, peer and Remote Control name). Without `--project`, `$KEEL_MASTER_PROJECT` is used, else the folder name of `$KEEL_MASTER_DIR` — only when it is a project of this Mac's list (the old single master's folder, `<dataDir>/master`, is not) — else the project of the current folder.
-  - One way only (keel 2.14.0): always in the tmux session `<name>-master` (a new window there when the session exists, else that session created), and always shown in a terminal window. Run from a terminal outside tmux, that terminal attaches to it (it becomes the viewer). Otherwise (the keel-board daemon, an agent, a terminal inside tmux) it makes sure the project's **viewer** is open: `keel-master-view <master-dir> <session>`, a loop on `tmux attach -t <session>` that reattaches whenever the session is replaced (a killed master, a restart into a new session), opened in Ghostty, else Terminal.app, only when `<master-dir>/viewer.pid` names no live viewer. So one window per project always shows its master; close it to stop it, and the next start reopens it. No window can be opened (no GUI session): it still runs in tmux and says so ("no viewer"). `--detached` and `--no-viewer` are accepted and ignored (an older keel-board passes `--detached`). `--pane` (internal: the restart's) runs in that pane (`respawn-pane -k`), or as a new start when the pane is gone.
+  - One way only (keel 2.14.0): always in the tmux session `<name>-master` (a new window there when the session exists, else that session created), and always shown in a terminal window. Run from a terminal outside tmux, that terminal attaches to it (it becomes the viewer). Otherwise (the keel-board daemon, an agent, a terminal inside tmux) it makes sure the project's **viewer** is open: `keel-master-view <master-dir> <session>`, a loop on `tmux attach -t <session>` that reattaches whenever the session is replaced (a killed master, a restart into a new session), opened in Ghostty, else Terminal.app, only when `<master-dir>/viewer.pid` names no live viewer. So one window per project always shows its master; close it to stop it, and the next start reopens it. No window can be opened (no GUI session): it still runs in tmux and says so ("no viewer"). `--detached` and `--no-viewer` are accepted and ignored (keel-board before 0.27 passes `--detached`). `--pane` (internal: the restart's) runs in that pane (`respawn-pane -k`), or as a new start when the pane is gone.
   - It refuses when that project's master is running or starting: `session.json`'s pid is a running Claude process; or, with no pid yet, its session id is a live interactive session in `~/.claude/sessions/*.json`; or `session.json` is under 3 minutes old (still starting). Replace a live master with the restart below.
 - **`keel master restart [--project <id>] [--handoff <file>] [--force] [--stop] [--dry-run]`** replaces the project's master (`--project` as above; inside a master session it defaults to that master's own). It reads the pid and pane from `session.json` instead of asking keel-board about a ticket; with no pid recorded yet it finds the process by session id, as above. With none found and `session.json` under 3 minutes old it exits 1 ("master is still starting"), `--force` included, rather than start a second master.
   - Graceful (the default) needs a handoff written since the master started. `--handoff <file>` records it in `session.json.handoff`; otherwise the one already recorded must be that recent. `--force` skips the check (a stuck master, when the user asks).

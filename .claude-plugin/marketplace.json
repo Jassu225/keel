@@ -11,7 +11,7 @@
       "name": "keel",
       "source": "./plugins/keel",
       "description": "Keel: phased development workflows with Claude (slash commands, agents, launchers, rules and the status line)",
-      "version": "2.14.0",
+      "version": "2.15.0",
       "author": {
         "name": "Jaswanth Sai Sattenapalli"
       },
@@ -26,7 +26,7 @@
       "name": "keel-linear",
       "source": "./plugins/keel-linear",
       "description": "Linear for Keel: the linear CLI and /keel-linear:linear (issues, projects, comments, attachments, files). Keel starts Linear tickets through it",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "author": {
         "name": "Jaswanth Sai Sattenapalli"
       },
@@ -40,7 +40,7 @@
       "name": "keel-slack",
       "source": "./plugins/keel-slack",
       "description": "Slack for Keel: the slack CLI and /keel-slack:slack (messages, threads, channels, users, files, search, reactions, pins, status). The master's Briefing reads Slack through it",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "author": {
         "name": "Jaswanth Sai Sattenapalli"
       },
@@ -54,7 +54,7 @@
       "name": "keel-grain",
       "source": "./plugins/keel-grain",
       "description": "Grain for Keel: the grain CLI (calls, transcripts, AI summaries, exports, on-screen watching with claude-real-video), the grain-cli skill and the grain-recording-watcher agent",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "author": {
         "name": "Jaswanth Sai Sattenapalli"
       },
@@ -69,7 +69,7 @@
       "name": "keel-board",
       "source": "./plugins/keel-board",
       "description": "Per-project Kanban board over your Claude Code sessions, with macOS notifications when a session blocks waiting for you",
-      "version": "0.26.1",
+      "version": "0.27.0",
       "author": {
         "name": "Jaswanth Sai Sattenapalli"
       },
@@ -86,7 +86,7 @@
       "name": "keel-master",
       "source": "./plugins/keel-master",
       "description": "The keel-board master session: reads Slack into the Desk board on a schedule and wakes itself on requests from the keel-board daemon and board",
-      "version": "0.5.7",
+      "version": "0.5.8",
       "author": {
         "name": "Jaswanth Sai Sattenapalli"
       },

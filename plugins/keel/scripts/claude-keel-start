@@ -1,7 +1,7 @@
 #!/bin/bash
 # keel session start --dir — open a folder in a brand-new terminal window running a
 # keel session start session (named, Keel rules, Remote Control when configured or with
-# --rc). claude-start is the same for plain `claude`.
+# --rc).
 #
 #   keel session start --dir [<dir>] [--rc] [--local-plugin <name>]… [claude args…]
 #

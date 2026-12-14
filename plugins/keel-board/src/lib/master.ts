@@ -43,11 +43,10 @@ import { ksPluginRoot } from './ksroot.js';
 /** The launcher that starts a master (the scripts dir is found by it). */
 export const MASTER_START_SCRIPT = 'claude-keel-master';
 /**
- * No live master: start the project's (its tmux session, and a window showing it).
- * keel 2.14.0 ignores `--detached` (a master always runs that way); it is still
- * passed so a keel older than this keel-board starts it the same way.
+ * No live master: start the project's (its tmux session, and a window showing it:
+ * keel 2.14.0 and later start a master only that way, so no flag is needed).
  */
-export const masterStartCmd = (projectId: string): readonly string[] => [MASTER_START_SCRIPT, '--project', projectId, '--detached'];
+export const masterStartCmd = (projectId: string): readonly string[] => [MASTER_START_SCRIPT, '--project', projectId];
 
 /** A request older than this, with a stale heartbeat, means the master is stuck. */
 export const REQUEST_STUCK_MS = 15 * 60_000;
@@ -682,9 +681,9 @@ let scriptsDirCache: string | null = null;
  * The keel plugin's scripts/, where keel master start and keel session restart live.
  * KEEL_SCRIPTS_DIR overrides; else the keel plugin's folder (lib/ksroot.ts: the
  * registry, then `claude plugin list`; clone or installed); else walk up from
- * this file to a dir holding ks/scripts (running from the repo); else ask the
- * login shell (the commands on PATH). A miss is not cached: the next action
- * looks again.
+ * this file to a dir holding keel/scripts (running from the repo). Never PATH:
+ * the scripts' old names left it in keel 2.15. A miss is not cached: the next
+ * action looks again.
  */
 export function ksScriptsDir(): string | null {
   if (scriptsDirCache) return scriptsDirCache;
@@ -700,15 +699,6 @@ export function ksScriptsDir(): string | null {
     const up = dirname(dir);
     if (up === dir) break;
     dir = up;
-  }
-  try {
-    const found = execFileSync('/bin/zsh', ['-c', `${LOGIN_PRELUDE} command -v ${MASTER_START_SCRIPT}`], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-    }).trim();
-    if (found) scriptsDirCache = dirname(found);
-  } catch {
-    // not on the login shell's PATH either
   }
   return scriptsDirCache;
 }

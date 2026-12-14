@@ -4,14 +4,14 @@
 // profile does not name this source). One copy for every Keel plugin, so a fix
 // there reaches this CLI without a release here. Plugins never point at each
 // other's files by a relative path: the folder comes from KEEL_SCRIPTS (the
-// `linear` wrapper sets it) or from `keel root keel` (an older keel: `keel-root keel`).
+// `linear` wrapper sets it) or from `keel root keel`.
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-/** keel's scripts/ folder: KEEL_SCRIPTS, else `keel root keel`, else `keel-root keel` (each: PATH, then ~/.local/bin). */
+/** keel's scripts/ folder: KEEL_SCRIPTS, else `keel root keel` (PATH, then ~/.local/bin). */
 export function keelScriptsDir(): string {
   const set = process.env.KEEL_SCRIPTS?.trim();
   if (set) return set;
@@ -19,8 +19,6 @@ export function keelScriptsDir(): string {
   const tries: [string, string[]][] = [
     ['keel', ['root', 'keel']],
     [join(home, 'keel'), ['root', 'keel']],
-    ['keel-root', ['keel']],
-    [join(home, 'keel-root'), ['keel']],
   ];
   for (const [bin, args] of tries) {
     try {

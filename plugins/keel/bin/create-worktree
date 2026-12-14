@@ -1,4 +1,0 @@
-#!/bin/bash
-# Old name (keel 2.14.0 made it internal; removed in the next release): runs scripts/create-worktree.
-[ -t 2 ] && echo "create-worktree is internal now: keel start makes the worktree" >&2
-exec "$(cd "$(dirname "${BASH_SOURCE[0]}")/../scripts" && pwd)/create-worktree" "$@"

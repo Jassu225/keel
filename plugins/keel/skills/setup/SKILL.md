@@ -36,13 +36,6 @@ is on and runs `keel setup` inside it, so nothing below can write what it needs.
 Give `! keel setup claude-settings --self` (it excludes only `keel setup`), say
 why in one line, and wait for it before step 2.
 
-**A `sandbox` fix that starts with `keel-setup` (the old name) also comes first.**
-A Mac that updated to keel 2.14.0 on its own still has only the old names
-excluded, so the new `keel setup …` fixes below would run inside the sandbox.
-Ask once, run that `keel-setup claude-settings --yes` (it adds the new entries),
-then run `keel setup doctor --json` again (the first one ran in the sandbox) and
-go on from its answer.
-
 ## 2. Run, after asking where needed
 
 - **Project path**, when `config:KEEL_PROJECT_ROOT_PATH` failed: ask for the

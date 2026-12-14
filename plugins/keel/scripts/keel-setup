@@ -90,10 +90,9 @@ EXCLUDED=(gh tmux "keel setup" "keel config" "keel project" "keel start" "keel t
 SELF_EXCLUDED="keel setup"
 # plugin:command, excluded when the plugin is found here (ksr_live_root).
 PLUGIN_EXCLUDED=(keel-linear:linear keel-slack:slack keel-grain:grain keel-board:keel-board)
-# The names keel used before `keel <subcommand>` (keel 2.14.0). Their bin/ copies
-# only forward, for one release; their shims and sandbox entries go once
-# `keel setup` is excluded on this Mac (or the sandbox is off), so a Mac that
-# updated on its own is never left without a working command.
+# The names keel used before `keel <subcommand>` (renamed in keel 2.14.0, gone in
+# 2.15.0): a Keel shim left of any of them is removed, and their sandbox entries
+# are pruned (claude-settings --yes).
 OLD_KEEL_NAMES=(keel-setup keel-config keel-project keel-start keel-start-ticket keel-start-project keel-time
   keel-root keel-master-view claude-keel claude-keel-start claude-start claude-keel-master claude-keel-restart
   create-worktree remove_worktree workflow-unit resolve-plugin-dir spec_metadata.sh statusline)
@@ -563,7 +562,6 @@ sandbox_enabled() {
 # sandbox still holds keel setup (then the --self step, which you run, comes first).
 cs_fix() {
   if ! sandbox_enabled || is_excluded "$SELF_EXCLUDED"; then echo "keel setup claude-settings --yes   (Claude runs it once you agree)"
-  elif is_excluded keel-setup; then echo "keel-setup claude-settings --yes   (Claude runs it once you agree)"
   else echo "! keel setup claude-settings --self, then keel setup claude-settings --yes"; fi
 }
 is_excluded() { # cmd → both "cmd" and "cmd *" in the user settings
@@ -582,17 +580,12 @@ old_excluded() {
   jq -r --args '(.sandbox.excludedCommands // []) as $e | $ARGS.positional[] as $n | select(($e | index($n)) != null or ($e | index($n + " *")) != null) | $n' \
     "${OLD_KEEL_NAMES[@]}" <"$SETTINGS" 2>/dev/null
 }
-# Whether the old names may go on this Mac: the sandbox is off, or `keel setup`
-# is excluded (so Claude can run setup under the new name).
-old_names_may_go() { ! sandbox_enabled || is_excluded "$SELF_EXCLUDED"; }
 
 doctor() {
   local json=0; [ "${1:-}" = --json ] && json=1
   CHECKS=()
   # First, because nothing else in setup works from Claude without it.
-  # Excluded only under the old name (before keel 2.14.0): it still works, and the
-  # sandbox check below says how to add the new entries.
-  if sandbox_enabled && ! is_excluded "$SELF_EXCLUDED" && ! is_excluded keel-setup; then
+  if sandbox_enabled && ! is_excluded "$SELF_EXCLUDED"; then
     check sandbox:keel-setup error 0 "the sandbox is on and runs keel setup inside it, so setup can't write ~/.local/bin, your shell's startup file or Claude's settings; exclude keel setup first" "! keel setup claude-settings --self"
   fi
   if have node; then
@@ -709,9 +702,6 @@ doctor() {
       else check sandbox warn 1 "sandbox excludes every Keel command"; fi
     elif is_excluded "$SELF_EXCLUDED"; then
       check sandbox warn 0 "sandbox does not exclude: ${miss[*]}" "keel setup claude-settings --yes   (Claude runs it once you agree)"
-    elif is_excluded keel-setup; then
-      # Excluded under the old name (before keel 2.14.0): that one may add the new entries.
-      check sandbox warn 0 "sandbox does not exclude the new keel commands: ${miss[*]} (the old names keep working until it does)" "keel-setup claude-settings --yes   (the old name on purpose: the one excluded here; Claude runs it once you agree)"
     else check sandbox warn 0 "sandbox does not exclude: ${miss[*]}" "! keel setup claude-settings --self, then keel setup claude-settings --yes"; fi
   else
     check sandbox info 1 "sandbox off: no commands need excluding"
@@ -1674,17 +1664,12 @@ write_shims() { # resolver (ks_root, or ksr_live_root: never spawns claude)
   for cmd in "${RETIRED_SHIMS[@]}"; do
     sed -n 2p "$LOCAL_BIN/$cmd" 2>/dev/null | grep -q '^# keel-shim' && rm -f "$LOCAL_BIN/$cmd"
   done
-  # The old names (keel 2.14.0): their shims go only once `keel setup` can run
-  # here (see OLD_KEEL_NAMES), and the status line moves to the new command with them.
-  if old_names_may_go; then
-    for cmd in "${OLD_KEEL_NAMES[@]}"; do
-      # keel-root stays one release longer: other plugins (keel-linear, keel-slack,
-      # keel-grain from before keel 2.14.0) and project rules still call it by name.
-      [ "$cmd" = keel-root ] && continue
-      sed -n 2p "$LOCAL_BIN/$cmd" 2>/dev/null | grep -q '^# keel-shim' && rm -f "$LOCAL_BIN/$cmd"
-    done
-    migrate_statusline
-  fi
+  # The old names (gone in keel 2.15.0): their shims go, and the status line moves
+  # to `keel statusline`.
+  for cmd in "${OLD_KEEL_NAMES[@]}"; do
+    sed -n 2p "$LOCAL_BIN/$cmd" 2>/dev/null | grep -q '^# keel-shim' && rm -f "$LOCAL_BIN/$cmd"
+  done
+  migrate_statusline
   return 0
 }
 

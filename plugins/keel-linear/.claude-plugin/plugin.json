@@ -1,6 +1,6 @@
 {
   "name": "keel-linear",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Linear for Keel: the linear CLI and /keel-linear:linear (issues, projects, comments, attachments, files). Keel starts Linear tickets through it",
   "author": {
     "name": "Jaswanth Sai Sattenapalli"

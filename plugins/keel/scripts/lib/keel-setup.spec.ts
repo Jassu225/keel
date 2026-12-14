@@ -1280,11 +1280,10 @@ test('apply: installs CLI dependencies into the live copy too, quiet when all ar
   assert.doesNotMatch(`${q.stdout}${q.stderr}`, /== keel CLI dependencies/)
 })
 
-// keel 2.14.0: `keel <subcommand>`. A Mac that updated on its own keeps its old shims and
-// status line until `keel setup` is excluded there; then they go (keel-root stays one
-// release longer) and the status line moves to `keel statusline`. claude-settings --yes,
-// run under the old excluded name, adds the new entries and drops the old ones.
-test('keel 2.14.0 transition: old names stay until keel setup is excluded, then go; the status line moves', () => {
+// The names before `keel <subcommand>` are gone (keel 2.15.0): apply removes any shim
+// left of them and moves the status line to `keel statusline`; claude-settings --yes
+// prunes their sandbox entries.
+test('old keel names: their shims go, the status line moves, their sandbox entries are pruned', () => {
   const home = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'keel-setup-'))
   const bin = join(home, '.local', 'bin')
   mkdirSync(bin, { recursive: true })
@@ -1316,28 +1315,22 @@ test('keel 2.14.0 transition: old names stay until keel setup is excluded, then 
     return (JSON.parse(r.stdout) as { checks: { id: string; ok: boolean; message: string; fix: string | null }[] }).checks
   }
 
-  // Only the old names excluded: the keel shim is added, nothing old goes.
+  // apply: the keel shim is written, every old one goes (they have no bin/ copy any
+  // more), and the status line moves.
   apply()
   assert.ok(existsSync(join(bin, 'keel')), 'the keel shim is written')
-  for (const c of old) assert.ok(existsSync(join(bin, c)), `${c} stays while keel setup is not excluded`)
-  assert.equal(JSON.parse(readFileSync(local, 'utf8')).statusLine.command, '~/.local/bin/statusline')
-  const sb = doctor().find((c) => c.id === 'sandbox')
-  assert.equal(sb?.ok, false)
-  assert.match(sb?.fix ?? '', /^keel-setup claude-settings --yes/, 'the fix uses the name that is excluded')
-  assert.equal(doctor().find((c) => c.id === 'sandbox:keel-setup'), undefined)
+  for (const c of old) assert.ok(!existsSync(join(bin, c)), `${c} is removed`)
+  assert.equal(JSON.parse(readFileSync(local, 'utf8')).statusLine.command, '~/.local/bin/keel statusline')
 
-  // claude-settings --yes, under the old name: the new entries in, the old out.
+  // Only the old names excluded: setup runs in the sandbox, so --self comes first.
+  assert.match(doctor().find((c) => c.id === 'sandbox:keel-setup')?.fix ?? '', /^! keel setup claude-settings --self/)
+
+  // claude-settings --yes adds the new entries and prunes the old.
+  sandbox(['keel setup', 'keel setup *', 'keel-setup', 'keel-setup *', 'claude-keel-restart', 'claude-keel-restart *'])
   spawnSync(join(SCRIPTS_DIR, 'keel-setup'), ['claude-settings', '--yes'], { encoding: 'utf8', env, timeout: 60_000 })
   const ex = JSON.parse(readFileSync(settings, 'utf8')).sandbox.excludedCommands as string[]
   for (const e of ['keel setup', 'keel setup *', 'keel session restart *', 'keel master stop *']) assert.ok(ex.includes(e), e)
   for (const e of ['keel-setup', 'keel-setup *', 'claude-keel-restart *']) assert.ok(!ex.includes(e), `${e} is removed`)
   assert.ok(!ex.includes('keel root *'), 'keel root stays sandboxed')
-
-  // keel setup excluded: the old shims go (keel-root stays), the status line moves.
-  apply()
-  for (const c of ['keel-setup', 'claude-keel', 'claude-keel-restart', 'statusline']) assert.ok(!existsSync(join(bin, c)), `${c} is removed`)
-  assert.ok(existsSync(join(bin, 'keel-root')), 'keel-root stays one release longer')
-  assert.ok(existsSync(join(bin, 'keel')))
-  assert.equal(JSON.parse(readFileSync(local, 'utf8')).statusLine.command, '~/.local/bin/keel statusline')
   assert.equal(doctor().find((c) => c.id === 'sandbox')?.ok, true)
 })

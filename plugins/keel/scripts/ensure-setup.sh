@@ -49,7 +49,7 @@ if . "$SCRIPTS/lib/keel-root.sh" 2>/dev/null; then
   fi
   # One grep per session; the rewrite runs once (every shim gets the v2 marker).
   # Never in try mode: ~/.local/bin is the normal setup's.
-  if [ "$TRY" = 0 ] && [ -f "$HOME/.local/bin/keel-root" ] && ! grep -qF "$KSR_SHIM_MARK" "$HOME/.local/bin/keel-root" 2>/dev/null; then
+  if [ "$TRY" = 0 ] && [ -f "$HOME/.local/bin/keel" ] && ! grep -qF "$KSR_SHIM_MARK" "$HOME/.local/bin/keel" 2>/dev/null; then
     ksr_upgrade_shims "$HOME/.local/bin" >/dev/null 2>&1
   fi
 fi

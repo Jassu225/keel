@@ -1,4 +1,4 @@
-// Linear for keel's own scripts (keel start, keel-start-project), through
+// Linear for keel's own scripts (keel start, keel-start-ticket), through
 // the keel-linear plugin's `linear` command with --json. keel itself has no
 // Linear code: without keel-linear these stop and say to install it, and
 // everything that is not a Linear ticket (keel start, units) works as before.

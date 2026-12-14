@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { substitutePlaceholders } from '@/lib/removeCommand';
+import { normalizeRemoveCommand, substitutePlaceholders } from '@/lib/removeCommand';
 
 test('substitutePlaceholders: a bare placeholder becomes one quoted variable reference', () => {
   assert.equal(substitutePlaceholders('remove_worktree -D {{path}}'), 'remove_worktree -D "${KEEL_WORKTREE}"');
@@ -51,4 +51,15 @@ test('substitutePlaceholders: run through eval, a hostile title is only text', {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('normalizeRemoveCommand: the old remove_worktree, wherever it stands as a command, runs as keel worktree remove', () => {
+  assert.equal(normalizeRemoveCommand('remove_worktree -D {{path}}'), 'keel worktree remove -D {{path}}');
+  assert.equal(normalizeRemoveCommand('ks-home && remove_worktree -D {{path}}'), 'ks-home && keel worktree remove -D {{path}}');
+  assert.equal(normalizeRemoveCommand('cd ~/git/agent-works && remove_worktree -D {{path}}'), 'cd ~/git/agent-works && keel worktree remove -D {{path}}');
+  assert.equal(normalizeRemoveCommand('a; remove_worktree x || remove_worktree y'), 'a; keel worktree remove x || keel worktree remove y');
+  // not a command: an argument, or part of another name
+  assert.equal(normalizeRemoveCommand('echo remove_worktree'), 'echo remove_worktree');
+  assert.equal(normalizeRemoveCommand('my_remove_worktree -D {{path}}'), 'my_remove_worktree -D {{path}}');
+  assert.equal(normalizeRemoveCommand('keel worktree remove -D {{path}}'), 'keel worktree remove -D {{path}}');
 });

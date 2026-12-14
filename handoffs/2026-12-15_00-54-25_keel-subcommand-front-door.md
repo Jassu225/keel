@@ -1,7 +1,7 @@
 ---
 date: 2026-12-15
 topic: keel <subcommand> front door (keel 2.14.0)
-status: committed on main, NOT pushed
+status: 2.14.0 pushed (e7b6762); 2.15.0 committed
 plan: ~/.claude/plans/delightful-chasing-grove.md (v9, approved)
 ---
 
@@ -38,7 +38,7 @@ self-updates within the hour.
    especially before auto-mode runs on the other Mac.
 3. Next `keel setup apply` / update: old shims go (keel-root stays), the status line becomes `~/.local/bin/keel statusline`.
 
-## KS repo (~/git/ks): not done, nothing breaks meanwhile
+## KS repo (~/git/ks): DONE 2026-12-15 (9f16c32: ks-karmasuite 0.11.3, ks-suite 1.4.1, ks-master 0.1.2)
 
 - Rules `plugins/ks-karmasuite/rules/karmasuite.md:96,100` and `rules/sources/loom.md:3`, plus the `use` text at
   `profile.json:76`: `keel-root ks-karmasuite` → `keel root ks-karmasuite`.
@@ -46,13 +46,19 @@ self-updates within the hour.
 - README mentions (`keel-project add`, `keel-setup doctor|update`, `claude-keel-master`).
 - `profile.json:45` `"start": "keel-start-ticket"` can stay: `keel start` resolves a bare keel script name to its path.
 
-## Next release (keel 2.15): delete
+## keel 2.15.0 (2026-12-15): the cleanup, done
 
-- the `plugins/keel/bin/<old>` forwarders (keel-root last, after the KS rules move) and any old shims still on disk
-- `plugins/keel/skills/start/` and `skills/start-ticket/` (deprecated in 2.14.0)
-- keel-board `src/lib/master.ts`: the `command -v claude-keel-master` PATH fallback in `ksScriptsDir`, and the
-  `--detached` it still passes to `claude-keel-master` (accepted and ignored since 2.14.0)
-- the old-name branch in keel-setup (`is_excluded keel-setup`, `OLD_KEEL_NAMES` pruning) once both Macs show
-  `keel setup` excluded
-- keel-board `web/lib/removeCommand.ts` `normalizeRemoveCommand` (a stored `remove_worktree`)
-- keel-linear/slack/grain: the `keel-root` fallback in `scripts/<cli>` and `lib/keel.ts`
+Committed after both Macs were clear: Mac A by this session; Mac B by karmasuite-master, with the user's yes in its Inbox
+thread "Keel 2.15 cleanup on Mac B". On both, only `keel` and `keel-root` were left of keel's shims, the statusLine was
+`~/.local/bin/keel statusline`, the removal commands used `keel worktree remove`, `kst` = `keel start` and `ksp` was removed.
+
+- Deleted: the 20 old `bin/` forwarders (only `bin/keel` left), `scripts/claude-start`, `scripts/resolve-plugin-dir`,
+  and the `/keel:start` and `/keel:start-ticket` skills.
+- keel-setup: no transition guard any more. `apply` always removes any old shim (`keel-root` included) and moves an old
+  status line. `claude-settings --yes` still prunes the old sandbox entries. ensure-setup upgrades shims when it sees
+  `~/.local/bin/keel`.
+- keel-board 0.27.0: the master starts without `--detached`; the scripts folder is never looked up on PATH;
+  `normalizeRemoveCommand` rewrites `remove_worktree` wherever it stands as a command (after `&&`, `;` …), and stays.
+- keel-linear/slack/grain 0.1.2: keel is found only through `keel root keel`.
+- `keel-start-project` (never used) moved to `stash/scripts/` (not loaded). Still there on purpose: `claude-keel-master`
+  accepts `--detached` and ignores it.
