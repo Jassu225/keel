@@ -8,6 +8,10 @@ There are two workflow types, each with its own entry point:
 
 ### Project Workflow (full 10 phases)
 
+> **Deprecated:** `keel-start-project` prints a notice and will be removed. Start
+> new work with `keel-start "<what to do>"` or `keel-start-ticket <ticket>`. A
+> project's existing `state.yaml` still works in `/keel:project-manager`.
+
 For new features that need requirements, design, and implementation from scratch.
 
 ```bash

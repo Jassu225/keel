@@ -163,7 +163,10 @@ stays blank.
 The `grain` command, the `grain-cli` skill and the `grain-recording-watcher`
 agent are in the keel-grain plugin (`plugins/keel-grain/README.md`).
 
-### Keel Start Project
+### Keel Start Project (deprecated)
+
+**Deprecated:** it prints a notice and will be removed; use `keel-start` or
+`keel-start-ticket`. A Project Workflow `state.yaml` it wrote still works.
 
 Initialize a workflow state YAML from a Linear project.
 

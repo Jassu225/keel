@@ -119,7 +119,7 @@ plugins/keel/scripts/keel-project add|remove|list|show|id|root|is|profile
 # item of a source its profile describes (KarmaSuite: a Linear ticket). No questions asked
 plugins/keel/scripts/keel-start "<what to do>" | --backlog "<entry>" | <item> [--no-launch]
 
-# Initialize a project workflow from Linear
+# DEPRECATED (keel 2.13.1; prints a notice, to be removed): initialize a project workflow from Linear
 npx tsx plugins/keel/scripts/keel-start-project.ts <linear-project-url> [output-path]
 
 # KarmaSuite's quality checks are its plugin's own (plugins/ks-karmasuite/scripts/quality-*.sh, in the KS repo)
@@ -173,7 +173,7 @@ Skills live in `plugins/keel/skills/<name>/SKILL.md` (KarmaSuite's own, the firs
 
 ## Three Workflow Types
 
-**Project Workflow** (all 10 phases): Full feature development from concept to implementation. Started via `keel-start-project.ts` with a `project` key in state.yaml.
+**Project Workflow** (all 10 phases): Full feature development from concept to implementation. Started via `keel-start-project.ts` with a `project` key in state.yaml. **`keel-start-project` is deprecated** (keel 2.13.1: prints a notice, to be removed; new work starts with `keel-start` or `keel-start-ticket`); an existing `project:` state.yaml still runs all 10 phases.
 
 **Ticket Workflow** (phases 1, 2, 9, 10 only): Quick turnaround for specific Linear tickets. Started via `keel-start-ticket.ts` with a `ticket` key in state.yaml. Skips phases 3-8 since requirements are already defined.
 

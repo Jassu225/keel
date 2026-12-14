@@ -1,6 +1,13 @@
 #!/bin/bash
 # Keel Start Project wrapper
 # Usage: ./keel-start-project <project-url> [output-path]
+#
+# DEPRECATED (keel 2.13.1): start work with keel-start (plain words or a backlog
+# entry) or keel-start-ticket (a Linear ticket). It still runs, and a Project
+# Workflow state.yaml it wrote before still works in /keel:project-manager; it is
+# no longer maintained and will be removed.
+
+echo "keel-start-project is deprecated and will be removed: use keel-start \"<what to do>\" or keel-start-ticket <ticket>." >&2
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ORIGINAL_DIR="$(pwd)"
