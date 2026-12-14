@@ -1,11 +1,10 @@
 import * as fs from 'fs';
-import { homedir } from 'os';
 import * as path from 'path';
 import chalk from 'chalk';
 import { execSync, spawn, spawnSync } from 'child_process';
 import * as readline from 'readline';
 import { SCRIPTS_DIR } from './env.js';
-import { resolveProject, type ResolveOptions } from './project.js';
+import { flowDataDir, resolveProject, type ResolveOptions } from './project.js';
 
 /** Seconds the reuse notice stays on screen before launching on its own. */
 const REUSE_NOTICE_SECONDS = 10;
@@ -139,11 +138,8 @@ function confirm(question: string): Promise<boolean> {
   });
 }
 
-/** keel-board's data folder on this Mac: one per Mac; KEEL_BOARD_DATA overrides it (lib/project.sh ksp_flow_data_dir, keel-board's datadir.mjs). */
-export function flowDataDir(env: NodeJS.ProcessEnv = process.env): string {
-  // KEEL_TRY=1 (try mode): keel-board's own try folder, never the normal one.
-  return env.KEEL_BOARD_DATA || path.join(env.HOME || homedir(), '.claude', 'plugins', 'data', 'keel-board', env.KEEL_TRY === '1' ? 'try' : 'mac');
-}
+/** keel-board's data folder on this Mac (lib/project.ts, which needs it for the last good copy of the project list). */
+export { flowDataDir } from './project.js';
 
 /**
  * The project ids keel-board's daemon follows, from <data dir>/tracked.json

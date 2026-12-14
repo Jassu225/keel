@@ -29,7 +29,7 @@ import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
 import { loadConfig } from './lib/config.js';
-import { daemonGates, tryBackupAllowed, tryModeLogLine, tryStoreRefusal } from './lib/trymode.js';
+import { daemonGates, tryBackupAllowed, tryMode, tryModeLogLine, tryStoreRefusal } from './lib/trymode.js';
 import { createProvider } from './lib/db/index.js';
 import { startOutboxFlusher } from './lib/db/outbox-flusher.js';
 import type {
@@ -173,6 +173,7 @@ import {
 import { isInProject, listWorktrees, toplevel } from './lib/worktree.js';
 import {
   ANY_PROJECT,
+  defaultKsProjectRun,
   diffContexts,
   findKsProject,
   loadContextsAsync,
@@ -197,6 +198,8 @@ import { deadProblemKeys, openErrors, recordError, resolveError } from './lib/er
 import { DeviceCommandQueue, refusal, runCommand, type CommandContext, type Step, type StepResult } from './lib/device-commands.js';
 import { fetchLinearFacts, type LinearFacts } from './lib/linear-sync.js';
 import { MemorySync, type GitRun } from './lib/memory-sync.js';
+import { PluginJobRunner } from './lib/plugin-jobs-runner.js';
+import { ProfileSync } from './lib/profile-sync.js';
 import { expandHome } from './lib/ksconfig.js';
 import {
   attachInbox,
@@ -268,6 +271,12 @@ let contextsLoaded = false;
 let registryFailedAt = 0;
 const REGISTRY_RETRY_MS = 5 * 60_000;
 const REGISTRY_FILE = registryFile();
+/**
+ * Claude Code's list of installed plugins. A plugin installed or updated can make a
+ * project's profile references resolve (a refused import, a pulled profile's problems)
+ * or change its jobs, so its stamp counts as a change to the registry.
+ */
+const INSTALLED_PLUGINS_FILE = join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'plugins', 'installed_plugins.json');
 /**
  * Projects whose shared `projects/<id>` row is confirmed (found under this id,
  * or created here): only their cards and sessions are written (D2: nothing is
@@ -830,7 +839,8 @@ async function pocketbaseRowCounts(): Promise<Record<string, number>> {
 /** Problems open in errors.json (keys): a success touches the file only when one was open. */
 const openProblems = new Set<string>();
 /** A job's failures are noticed from the third in a row (one may be a blip); a listener's at once. */
-const noticeAfter = (key: string): number => (key.startsWith('job:') ? 3 : 1);
+// A plugin's job (`job:<plugin>/<name>:<project>`) reaches this file only at its third failure in a row (lib/plugin-jobs-runner.ts): notice at once.
+const noticeAfter = (key: string): number => (key.startsWith('job:') && !key.includes('/') ? 3 : 1);
 
 function problem(key: string, title: string, message: string, retryAt: number | null = null): void {
   try {
@@ -860,6 +870,10 @@ function problemSolved(key: string, quiet = false): void {
 }
 
 let power: PowerWatch | null = null;
+/** The plugins' jobs (lib/plugin-jobs-runner.ts); null in try mode. */
+let pluginJobs: PluginJobRunner | null = null;
+/** The profile and settings of each project, in step between projects.json and the store (lib/profile-sync.ts); null in try mode. */
+let profileSync: ProfileSync | null = null;
 const DAEMON_STARTED_AT = new Date().toISOString();
 /** Set in main() from the config. */
 let storeKind: 'firestore' | 'pocketbase' = 'firestore';
@@ -884,6 +898,7 @@ function saveDaemonStatus(): void {
       pausedSince: mirror.isPaused() ? pausedSince : null,
       power: power?.status() ?? null,
       listeners: mirror.status(),
+      ...(pluginJobs ? { jobs: pluginJobs.status() } : {}),
     });
   } catch (e) {
     log('status: daemon-status.json not written', (e as Error)?.message);
@@ -958,6 +973,7 @@ const live = LIVE
         tap(LIVE.devices, (list) => {
           saveDevicesCache(list);
           onDevicesMemory(list);
+          pluginJobs?.onDevices(list);
         }),
       ),
       foreignCards: mirror.add(
@@ -975,7 +991,8 @@ const live = LIVE
       // Taken only once meta/settings was read (before it the store is read-only here: markSettingsRead takes them then).
       deviceCommands: mirror.add(tap(LIVE.deviceCommands, (list) => (settingsRead ? void commandQueue.take(list) : undefined))),
       // Each project's shared row (D2): a followed project's is created or realigned from it.
-      projects: mirror.add(tap(LIVE.projects, () => {
+      projects: mirror.add(tap(LIVE.projects, (rows) => {
+        onProjectRows(rows);
         void ensureProjectRows().catch((e) => log('projects: rows not checked', (e as Error)?.message));
         void syncUnitPrefixes().catch((e) => log('projects: unit prefixes not checked', (e as Error)?.message));
       })),
@@ -1011,6 +1028,7 @@ function applySettings(settings: SettingsDoc): void {
   const first = sharedSettings === null;
   const before = sharedSettings?.masters ?? null;
   sharedSettings = settings;
+  onProjectSettings(settings);
   onReleasesAnnounced(settings);
   // First: a newer data format in the store turns this device's writes off
   // before anything else here writes; then project writes may start (M2).
@@ -1946,6 +1964,10 @@ function ingestEvents(): void {
     const kind = typeof ev.kind === 'string' ? ev.kind : null;
     // A card's Refresh (the board appends this): bring that card up to date now.
     // By its uid; a bare unitId (an older board) only when it names one card.
+    if (kind === 'RunJob') {
+      runJobEvent(ev);
+      continue;
+    }
     if (kind === 'RefreshCard') {
       const uid = refreshTarget(ev);
       if (uid) refreshCard(uid).catch((e) => log(`refresh ${uid} failed`, (e as Error)?.message));
@@ -2405,7 +2427,7 @@ function reloadContexts(force = false): Promise<void> {
 }
 
 async function reloadContextsOnce(force: boolean): Promise<void> {
-  const stamp = registryStamp(REGISTRY_FILE);
+  const stamp = `${registryStamp(REGISTRY_FILE)}|${registryStamp(INSTALLED_PLUGINS_FILE)}`;
   const retry = registryFailedAt > 0 && Date.now() - registryFailedAt >= REGISTRY_RETRY_MS;
   if (!force && !retry && stamp === registrySeen) return;
   registrySeen = stamp;
@@ -2427,6 +2449,8 @@ async function reloadContextsOnce(force: boolean): Promise<void> {
   for (const c of next) c.workflowUser = deriveWorkflowUser(c.roots[0].root);
   const d = diffContexts(contexts, next);
   contexts = next;
+  pluginJobs?.reload();
+  profileSync?.request('file'); // projects.json changed (or its projects did): its profiles and settings are looked at again
   // A prefix set with `keel-project prefix` changes no other part of a context: look at it before the early returns below.
   void syncUnitPrefixes().catch((e) => log('projects: unit prefixes not checked', (e as Error)?.message));
   cwdProject.clear();
@@ -2988,6 +3012,115 @@ function onDevicesMemory(list: DeviceDoc[]): void {
   }
 }
 
+// ── plugin jobs (lib/plugin-jobs.ts, docs/project-layers.md "Daemon jobs") ───
+// The jobs plugins declare in keel-plugin.json, for each followed project where
+// the plugin is switched on. Driven from the 15 s clock (`pluginJobs`), the
+// devices listener (the `peer` trigger), a full wake and the board's Run now.
+function startPluginJobs(): void {
+  if (!GATES.jobs) return;
+  pluginJobs = new PluginJobRunner({
+    dataDir: DATA_DIR,
+    log,
+    followed: () => contexts.map((c) => ({ id: c.id, name: c.name, root: c.roots[0].root })),
+    deviceId: SELF.deviceId,
+    device: (projectId) => {
+      const self = live?.devices.get()?.find((d) => d.deviceId === SELF.deviceId);
+      return { label: self?.label || self?.name || SELF.defaultName, isMaster: isMasterDevice(sharedSettings, projectId, SELF.deviceId) };
+    },
+    canPublish: deviceWritesOpen,
+    publishSignal: (key, value) => devicesStore.mergeDevice(SELF.deviceId, { jobSignals: { [key]: value } }),
+    problem: (key, title, message) => problem(key, title, message),
+    problemSolved: (key) => problemSolved(key),
+    changed: daemonStatusSoon,
+  });
+  // The first discovery now, so the open problems of these jobs are not closed as dead below.
+  pluginJobs.reload();
+  const n = pluginJobs.status().length;
+  if (n) log(`jobs: ${n} plugin job(s) found in the followed projects`);
+}
+
+// ── profile sync (lib/profile-sync.ts, docs/project-layers-contract.md section 7) ──
+// Each followed project's profile and settings between its projects.json entry and the store.
+// Triggers: the projects listener (when a profile or the row list changed), the settings listener
+// (when projectSettings changed), a change to projects.json (watched, and the registry stamp on the
+// 15 s clock), the start, a full wake. Every write to projects.json goes through `keel-project
+// sync-write`; the daemon only reads the file.
+let lastProfileRowsSig: string | null = null;
+let lastProjectSettingsSig: string | null = null;
+
+function onProjectRows(rows: ProjectDoc[]): void {
+  const sig = JSON.stringify(rows.map((r) => [r.uid, r.profile ?? null, r.profileUpdatedAt ?? null, r.profileUpdatedBy ?? null]));
+  if (sig === lastProfileRowsSig) return;
+  lastProfileRowsSig = sig;
+  profileSync?.request('projects');
+}
+
+function onProjectSettings(settings: SettingsDoc): void {
+  const sig = JSON.stringify(settings.projectSettings ?? null);
+  if (sig === lastProjectSettingsSig) return;
+  lastProjectSettingsSig = sig;
+  profileSync?.request('settings');
+}
+
+function startProfileSync(): void {
+  if (tryMode()) return; // try mode must never write the real projects.json
+  const deviceLabel = (id: string): string => {
+    const d = live?.devices.get()?.find((x) => x.deviceId === id);
+    return d?.label || d?.name || id.slice(0, 8);
+  };
+  profileSync = new ProfileSync({
+    dataDir: DATA_DIR,
+    registryFile: REGISTRY_FILE,
+    deviceId: SELF.deviceId,
+    store: devicesStore,
+    followed: () => contexts.map((c) => ({ id: c.id, name: c.name, root: c.roots[0].root })),
+    rows: async () => {
+      if (!contextsLoaded) return null; // which projects this Mac follows is not known yet: a pass would list them as not followed
+      if (live) return live.projects.live() ? (live.projects.get() ?? null) : null;
+      return devicesStore.getProjects(); // PocketBase: a local server, read on a trigger only
+    },
+    settings: () => (settingsRead ? sharedSettings : null),
+    mayWrite: mayWriteProject,
+    mayWriteSettings: deviceWritesOpen,
+    paused: () => mirror.isPaused(),
+    ks: defaultKsProjectRun(),
+    deviceLabel,
+    problem: (key, title, message) => problem(key, title, message),
+    problemSolved: (key) => problemSolved(key),
+    notice: (key, title, message) => {
+      try {
+        recordError(DATA_DIR, { key, title, message });
+        openProblems.add(key);
+      } catch (e) {
+        log('errors: errors.json not written', (e as Error)?.message);
+      }
+      notify(`keel-board-${key}`, title, message);
+    },
+    resolveNotice: (key) => {
+      if (!openProblems.has(key)) return;
+      openProblems.delete(key);
+      try {
+        resolveError(DATA_DIR, key);
+      } catch (e) {
+        log('errors: errors.json not written', (e as Error)?.message);
+      }
+    },
+    log,
+  });
+  profileSync.startWatch();
+  profileSync.request('start');
+}
+
+/** The board's Run now (an event in events.jsonl): a recent one only, so a press made while the daemon was down does not run later. */
+function runJobEvent(ev: Record<string, unknown>): void {
+  const job = typeof ev.job === 'string' ? ev.job : '';
+  const projectId = typeof ev.projectId === 'string' ? ev.projectId : '';
+  const at = typeof ev.ts === 'string' ? Date.parse(ev.ts) : NaN;
+  if (!job || !projectId || !(Date.now() - at < 2 * 60_000)) return;
+  const r = pluginJobs?.runNow(job, projectId);
+  if (!r?.ok) log(`jobs: Run now ${job} (${projectId}) refused: ${r?.error ?? 'plugin jobs are off'}`);
+}
+
 // ── watchers ────────────────────────────────────────────────────────────────
 function startWatchers(): void {
   const usePoll = process.env.KEEL_BOARD_POLL === '1';
@@ -3175,6 +3308,11 @@ function startWatchers(): void {
       // tick only looks at the clock unless one is due.
       memory: { every: TICK_MS, run: memoryTick },
 
+      // The plugins' jobs: the `every`, `watch`, `peer`, `start`, `wake` and manual
+      // triggers decided on this clock (lib/plugin-jobs-runner.ts); a run is a
+      // child process, so a tick only starts what is due.
+      pluginJobs: { every: TICK_MS, run: () => pluginJobs?.tick(Date.now()) },
+
       // The followed projects (D1): the keel registry file's mtime and size;
       // when they changed, the contexts are loaded again (keel-project list).
       // A file stat per tick, no store read.
@@ -3193,7 +3331,7 @@ function startWatchers(): void {
     (name) => problemSolved(`job:${name}`),
   );
   // A problem left open by an earlier version for a job or listener that is not registered now can never resolve: drop it (no notice).
-  for (const key of deadProblemKeys(openProblems, { jobs: [...clock.names(), 'project-reid', 'projects-list'], listeners: mirror.status().map((s) => s.name) })) {
+  for (const key of deadProblemKeys(openProblems, { jobs: [...clock.names(), ...(pluginJobs?.jobIds() ?? []), 'project-reid', 'projects-list'], listeners: mirror.status().map((s) => s.name) })) {
     log(`errors: ${key} belongs to something this version does not have any more: closed`);
     problemSolved(key, true);
   }
@@ -4419,6 +4557,8 @@ async function main(): Promise<void> {
       if (!mirror.isPaused()) return;
       log(`power: ${how === 'wake' ? 'the Mac woke up' : 'the screens woke up (no wake notice)'}: listeners attached again, jobs run`);
       mirror.resume();
+      pluginJobs?.onWake();
+      profileSync?.request('wake');
       saveDaemonStatus();
     },
     // Started (again): it can't tell what it missed, so assume awake.
@@ -4458,6 +4598,8 @@ async function main(): Promise<void> {
     process.exit(0);
   }
   startMemory();
+  startPluginJobs();
+  startProfileSync();
   startWatchers();
   if (!terminalNotifierAvailable()) {
     log('WARNING: terminal-notifier not found — notifications are disabled. Install: brew install terminal-notifier');
@@ -4474,6 +4616,8 @@ async function main(): Promise<void> {
 
 function shutdown(): void {
   power?.stop();
+  pluginJobs?.stop();
+  profileSync?.stop();
   mirror.stopAll();
   checkpoints.flush();
   pbHandle?.stop();

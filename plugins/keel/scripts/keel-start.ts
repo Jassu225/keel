@@ -37,6 +37,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 import { loadEnv, SCRIPTS_DIR } from './lib/env.js';
+import { resolveCommandRef } from './lib/plugin-refs.js';
 import { findProfile } from './lib/profile.js';
 import { nextStoreUnit, storeCardUnits } from './lib/flow-projects.js';
 import { planSetPrefix, readRegistry, resolveProject, writeRegistry } from './lib/project.js';
@@ -208,6 +209,14 @@ async function main(): Promise<void> {
       if (!matches) continue;
       console.log(chalk.gray(`${args.words} is an item of ${s.name ?? 'a source of this project'}: ${s.start}`));
       const extra = process.env.KEEL_NO_LAUNCH === '1' ? ['--no-launch'] : [];
+      if (profile?.kind === 'new') {
+        // A profile of the new shape: `start` is `<plugin>:<command>`, a command the
+        // plugin declares in its keel-plugin.json; run as that file, no shell.
+        const command = resolveCommandRef(s.start, root);
+        if (!command) fail(`the profile's source ${s.name ?? '?'} starts with ${s.start}, which does not resolve here (its plugin is not switched on in this project, or does not declare that command).`);
+        const res = spawnSync(command, [args.words, ...extra], { cwd: root, stdio: 'inherit', env: process.env });
+        process.exit(res.status ?? 1);
+      }
       const res = spawnSync('bash', ['-c', `${s.start} "$@"`, '--', args.words, ...extra], {
         cwd: root,
         stdio: 'inherit',

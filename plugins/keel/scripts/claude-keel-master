@@ -197,15 +197,33 @@ SESSION_ID="$(uuidgen | tr '[:upper:]' '[:lower:]')"
 # And its master-only rules (master.rules, files of the profile plugin): appended
 # to the master's system prompt after the Keel rules (keel-claude --append-rules).
 MASTER_ARGS=(--local-plugin keel-master)
+PROFILE_KIND="$(ksp_profile_kind "$PROJECT" 2>/dev/null || true)"
 while IFS= read -r _p; do
-  [ -n "$_p" ] && [ "$_p" != keel-master ] && MASTER_ARGS+=(--local-plugin "$_p")
+  [ -n "$_p" ] && [ "$_p" != keel-master ] || continue
+  # A profile of the new shape may come from the store (any device, the board): it loads a
+  # master-only plugin only when a plugin switched on in the project declares it in the
+  # "masterPlugins" of its keel-plugin.json. A legacy profile is the plugin's own file.
+  if [ "$PROFILE_KIND" = new ] && ! ksp_master_plugin_declared "$_p" "$PROJECT"; then
+    echo "claude-keel-master: master.plugins names $_p, which no plugin switched on in this project declares in its keel-plugin.json \"masterPlugins\"; not loaded" >&2
+    continue
+  fi
+  MASTER_ARGS+=(--local-plugin "$_p")
 done < <(ksp_profile_get '.master.plugins' "$PROJECT" 2>/dev/null | jq -r '.[]? | strings' 2>/dev/null)
-_PROFILE_DIR="$(ksp_profile_dir "$PROJECT" 2>/dev/null || true)"
-while IFS= read -r _r; do
-  [ -n "$_r" ] && [ -n "$_PROFILE_DIR" ] || continue
-  if [ -f "$_PROFILE_DIR/$_r" ]; then MASTER_ARGS+=(--append-rules "$_PROFILE_DIR/$_r")
-  else echo "claude-keel-master: master.rules names $_r, not found in $_PROFILE_DIR; not appended" >&2; fi
-done < <(ksp_profile_get '.master.rules' "$PROJECT" 2>/dev/null | jq -r '.[]? | strings' 2>/dev/null)
+if [ "$PROFILE_KIND" = new ]; then
+  # The new shape: each entry is a reference <plugin>:<path>.md (ksp_ref_file).
+  while IFS= read -r _r; do
+    [ -n "$_r" ] || continue
+    if _f="$(ksp_ref_file "$_r" "$PROJECT")"; then MASTER_ARGS+=(--append-rules "$_f")
+    else echo "claude-keel-master: master.rules names $_r, which does not resolve (its plugin is not switched on in this project, or the file is missing); not appended" >&2; fi
+  done < <(ksp_profile_get '.master.rules' "$PROJECT" 2>/dev/null | jq -r '.[]? | strings' 2>/dev/null)
+else
+  _PROFILE_DIR="$(ksp_profile_dir "$PROJECT" 2>/dev/null || true)"
+  while IFS= read -r _r; do
+    [ -n "$_r" ] && [ -n "$_PROFILE_DIR" ] || continue
+    if [ -f "$_PROFILE_DIR/$_r" ]; then MASTER_ARGS+=(--append-rules "$_PROFILE_DIR/$_r")
+    else echo "claude-keel-master: master.rules names $_r, not found in $_PROFILE_DIR; not appended" >&2; fi
+  done < <(ksp_profile_get '.master.rules' "$PROJECT" 2>/dev/null | jq -r '.[]? | strings' 2>/dev/null)
+fi
 ARGS=("$SCRIPT_DIR/keel-claude" "${MASTER_ARGS[@]}" --name "$NAME" --session-id "$SESSION_ID" --remote-control "$NAME" "$FIRST_MESSAGE")
 SH="${SHELL:-/bin/zsh}"
 INNER="export KEEL_MASTER_DIR=$(printf '%q' "$MASTER_DIR") KEEL_MASTER_HANDOFFS=$(printf '%q' "$HANDOFFS") KEEL_MASTER_PROJECT=$(printf '%q' "$PROJECT_ID") KEEL_MASTER_PROJECT_NAME=$(printf '%q' "$PROJECT_NAME") KEEL_MASTER_NAME=$(printf '%q' "$NAME"); cd $(printf '%q' "$PROJECT") && $(printf '%q ' "${ARGS[@]}"); exec $(printf '%q' "$SH") -l"

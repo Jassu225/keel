@@ -1,0 +1,99 @@
+// The plugins switched on in a project and their files (lib/pluginFolders.ts): the picker's choices, the read-only view, setup events.
+import { strict as assert } from 'node:assert';
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { enabledPluginKeys, listMarkdownFiles, promptChoices, readPromptFile, switchedOnPlugins, worktreeSetupEvents, type Locations } from '@/lib/pluginFolders';
+
+const tmp = (): string => mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'keel-board-plugins-'));
+const put = (file: string, text: string): void => {
+  mkdirSync(join(file, '..'), { recursive: true });
+  writeFileSync(file, text);
+};
+
+/** A project at <d>/proj with plugins `alpha@mk` (a directory marketplace) and `off@mk` (not switched on), Claude config at <d>/claude. */
+function setup() {
+  const d = tmp();
+  const loc: Locations = { home: d, claudeDir: join(d, 'claude'), configDir: join(d, 'keel') };
+  const root = join(d, 'proj');
+  const mk = join(d, 'mk');
+  put(join(root, '.claude', 'settings.local.json'), JSON.stringify({ enabledPlugins: { 'alpha@mk': true, 'off@mk': false } }));
+  put(join(loc.claudeDir, 'settings.json'), JSON.stringify({ enabledPlugins: { 'beta@mk': true } }));
+  put(join(loc.claudeDir, 'plugins', 'known_marketplaces.json'), JSON.stringify({ mk: { source: { source: 'directory', path: mk }, installLocation: mk } }));
+  put(join(mk, '.claude-plugin', 'marketplace.json'), JSON.stringify({ plugins: [{ name: 'alpha', source: './plugins/alpha' }, { name: 'beta', source: './plugins/beta' }] }));
+  for (const n of ['alpha', 'beta', 'off']) put(join(mk, 'plugins', n, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: n }));
+  const a = join(mk, 'plugins', 'alpha');
+  put(join(a, 'rules', 'main.md'), '# main rules\n');
+  put(join(a, 'rules', 'sources', 'linear.md'), 'linear');
+  put(join(a, 'README.md'), 'readme');
+  put(join(a, 'notes.txt'), 'not markdown');
+  put(join(a, 'node_modules', 'x', 'skip.md'), 'skip');
+  put(join(a, '.hidden', 'skip.md'), 'skip');
+  put(join(a, 'keel-plugin.json'), JSON.stringify({ events: { 'worktree-setup': { before: 'scripts/a.sh', after: 'scripts/b.sh' } } }));
+  put(join(mk, 'plugins', 'beta', 'docs', 'b.md'), 'beta doc');
+  put(join(mk, 'plugins', 'beta', 'keel-plugin.json'), JSON.stringify({ events: { 'worktree-setup': { after: 'x.sh' }, other: {} } }));
+  return { d, loc, root, a, mk };
+}
+
+test('enabledPluginKeys: any settings file, true only, sorted', () => {
+  const s = setup();
+  assert.deepEqual(enabledPluginKeys(s.root, s.loc), ['alpha@mk', 'beta@mk']);
+});
+
+test('switchedOnPlugins: names and folders; keel is always on', () => {
+  const s = setup();
+  const on = switchedOnPlugins(s.root, s.loc);
+  assert.deepEqual(on.map((p) => p.name), ['alpha', 'beta', 'keel']);
+  assert.equal(on.find((p) => p.name === 'alpha')?.folder, s.a);
+  assert.ok(!on.some((p) => p.name === 'off'));
+});
+
+test('listMarkdownFiles: .md only, no hidden, node_modules or symlinked folders', () => {
+  const s = setup();
+  symlinkSync(join(s.mk, 'plugins', 'beta'), join(s.a, 'linked'));
+  assert.deepEqual(listMarkdownFiles(s.a), ['README.md', 'rules/main.md', 'rules/sources/linear.md']);
+});
+
+test('promptChoices: each switched-on plugin that was found, with its files', () => {
+  const s = setup();
+  const c = promptChoices(s.root, s.loc);
+  assert.deepEqual(c.filter((p) => p.plugin !== 'keel'), [
+    { plugin: 'alpha', files: ['README.md', 'rules/main.md', 'rules/sources/linear.md'] },
+    { plugin: 'beta', files: ['docs/b.md'] },
+  ]);
+});
+
+test('readPromptFile: a file of a plugin switched on; everything else is refused', () => {
+  const s = setup();
+  const r = readPromptFile('alpha:rules/main.md', s.root, s.loc);
+  assert.deepEqual(r, { ok: true, text: '# main rules\n', truncated: false });
+  const refused = (ref: unknown, status: number): void => {
+    const x = readPromptFile(ref, s.root, s.loc);
+    assert.ok(!x.ok && x.status === status, `${String(ref)} -> ${JSON.stringify(x)}`);
+  };
+  refused('off:docs/x.md', 404); // not switched on
+  refused('nosuch:a.md', 404);
+  refused('alpha:rules/missing.md', 404);
+  refused('alpha:notes.txt', 400); // not .md
+  refused('alpha:../beta/docs/b.md', 400); // ..
+  refused('alpha:/etc/passwd.md', 400);
+  refused('nocolon', 400);
+  refused(undefined, 400);
+  // a symlink inside the plugin pointing out of it
+  put(join(s.d, 'outside.md'), 'secret');
+  symlinkSync(join(s.d, 'outside.md'), join(s.a, 'rules', 'leak.md'));
+  refused('alpha:rules/leak.md', 400);
+  // a large file is cut, not loaded
+  put(join(s.a, 'big.md'), 'x'.repeat(300 * 1024));
+  const big = readPromptFile('alpha:big.md', s.root, s.loc);
+  assert.ok(big.ok && big.truncated && big.text.length === 256 * 1024);
+});
+
+test('worktreeSetupEvents: each plugin’s before and after, name order; plugins without the event are left out', () => {
+  const s = setup();
+  assert.deepEqual(worktreeSetupEvents(s.root, s.loc), [
+    { plugin: 'alpha', before: 'scripts/a.sh', after: 'scripts/b.sh' },
+    { plugin: 'beta', after: 'x.sh' },
+  ]);
+});

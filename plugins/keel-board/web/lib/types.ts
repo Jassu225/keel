@@ -128,6 +128,8 @@ export interface ProjectSettingsDoc {
   gcsArchive?: Record<string, unknown>;
   reminders?: Record<string, unknown>;
   transcriptBackup?: Record<string, unknown>;
+  /** Values the plugins keep for the project (`plugins.<plugin>.<key…>`), read-only on the board. */
+  plugins?: Record<string, unknown>;
   /** Only `enabled` and `schedule`: names and halfTime stay in the top-level block. */
   briefing?: Record<string, unknown>;
   updatedAt?: string | null;
@@ -227,6 +229,10 @@ export interface ProjectDoc {
   nextUnit?: number;
   /** The profile's source names (`slack`, `linear`, …); the daemon writes them. A project "uses Slack" when this has 'slack'. */
   sources?: string[];
+  /** The profile in the new shape (src/lib/db/types.ts ProjectDoc.profile), with the store's time and the device that wrote it. Optional. */
+  profile?: Record<string, unknown>;
+  profileUpdatedAt?: string;
+  profileUpdatedBy?: string;
 }
 
 /** RETIRED (meta/project): legacy daemons still write it until the device backfill. */

@@ -40,6 +40,7 @@ import {
   type DocumentReference,
   type Query,
   type QueryDocumentSnapshot,
+  type Transaction,
   type WriteBatch,
 } from 'firebase-admin/firestore';
 import { readFileSync } from 'node:fs';
@@ -49,6 +50,8 @@ import { Outbox, type DocStore, type StoreOp } from '../outbox.js';
 import { docDeviceStore } from '../devicestore.js';
 import { storeWriteBlock, storeWriteWaits } from '../../versioning.js';
 import { applyMerge } from '../merge.js';
+import { planOp } from '../write-plan.js';
+import { readStamps, withServerTime } from '../server-time.js';
 import type {
   BackupRunDoc,
   BackupStore,
@@ -163,37 +166,37 @@ function setOp(ref: DocumentReference, doc: object): StoreOp {
   return { op: 'set', path: ref.path, data: plain(doc) as Record<string, unknown> };
 }
 
+/** A top-level field holding SERVER_TIME is stamped by Firestore when the write lands (lib/db/server-time.ts). */
+const stampedData = (d: Record<string, unknown> | undefined) => withServerTime(d, () => FieldValue.serverTimestamp());
+
+/** One op as writes on a batch or a transaction (lib/db/write-plan.ts). */
+function writeOp(fs: Firestore, target: WriteBatch | Transaction, o: StoreOp): void {
+  // A batch and a transaction take the same set/delete calls.
+  const b = target as unknown as { set(ref: DocumentReference, data: unknown, options?: unknown): unknown; delete(ref: DocumentReference): unknown };
+  const ref = fs.doc(o.path);
+  for (const w of planOp(o, stampedData(o.data) ?? {}, () => FieldValue.delete())) {
+    if (w.kind === 'delete') b.delete(ref);
+    else if (w.mergeFields) b.set(ref, w.data, { mergeFields: w.mergeFields.map((p) => new FieldPath(...p)) });
+    else if (w.merge) b.set(ref, w.data, { merge: true });
+    else b.set(ref, w.data);
+  }
+}
+
 /** The outbox's way into Firestore: one op directly, several in one batch. A
  * merge is `set(…, {merge: true})` (deep); its `replace` fields go in a second
  * write of the same batch, `mergeFields` naming each, so each is written whole
  * (FieldValue.delete() for one missing from `data`). */
 export function firestoreStore(fs: Firestore): DocStore {
-  const one = (b: WriteBatch, o: StoreOp): void => {
-    const ref = fs.doc(o.path);
-    const data = o.data ?? {};
-    if (o.op === 'delete') b.delete(ref);
-    else if (o.op === 'merge') {
-      const replace = o.replace ?? [];
-      if (!replace.length) {
-        b.set(ref, data, { merge: true });
-        return;
-      }
-      const deep: Record<string, unknown> = {};
-      for (const [k, v] of Object.entries(data)) if (!replace.includes(k)) deep[k] = v;
-      const whole: Record<string, unknown> = {};
-      for (const k of replace) whole[k] = data[k] !== undefined ? data[k] : FieldValue.delete();
-      if (Object.keys(deep).length) b.set(ref, deep, { merge: true });
-      b.set(ref, whole, { mergeFields: replace.map((k) => new FieldPath(k)) });
-    } else b.set(ref, data);
-  };
+  const stamped = stampedData;
+  const one = (b: WriteBatch, o: StoreOp): void => writeOp(fs, b, o);
   return {
     async apply(ops) {
       if (ops.length === 1 && !(ops[0].op === 'merge' && ops[0].replace?.length)) {
         const o = ops[0];
         const ref = fs.doc(o.path);
         if (o.op === 'delete') await ref.delete();
-        else if (o.op === 'merge') await ref.set(o.data ?? {}, { merge: true });
-        else await ref.set(o.data ?? {});
+        else if (o.op === 'merge') await ref.set(stamped(o.data) ?? {}, { merge: true });
+        else await ref.set(stamped(o.data) ?? {});
         return;
       }
       const b = fs.batch();
@@ -463,12 +466,13 @@ class FirestoreSource implements SessionSource {
 export function firestoreDocDb(fs: Firestore, ob: Pick<Outbox, 'write' | 'writeBlock'>): DocDb {
   // The direct writes (create, transact) honour the outbox's write gate too.
   const blocked = (): boolean => !!ob.writeBlock();
-  const rows = (docs: QueryDocumentSnapshot[]) =>
-    docs.map((d) => ({ id: d.id, data: d.data() as Record<string, unknown> }));
+  // Every read turns Firestore Timestamps (server-time fields) back into ISO strings.
+  const plainDoc = (d: { data(): unknown }): Record<string, unknown> => readStamps(d.data() as Record<string, unknown>);
+  const rows = (docs: QueryDocumentSnapshot[]) => docs.map((d) => ({ id: d.id, data: plainDoc(d) }));
   return {
     async get(path) {
       const snap = await timed(fs.doc(path).get());
-      return snap.exists ? (snap.data() as Record<string, unknown>) : null;
+      return snap.exists ? plainDoc(snap) : null;
     },
     async list(coll, fields) {
       const c = fs.collection(coll);
@@ -494,7 +498,7 @@ export function firestoreDocDb(fs: Firestore, ob: Pick<Outbox, 'write' | 'writeB
       return timed(
         fs.runTransaction(async (tx) => {
           const snap = await tx.get(ref);
-          const cur = snap.exists ? (snap.data() as Record<string, unknown>) : null;
+          const cur = snap.exists ? plainDoc(snap) : null;
           // The other docs of the collection, read inside the transaction (all reads before the write).
           const siblings = opts?.siblings
             ? rows((await tx.get(ref.parent)).docs.filter((d) => d.id !== ref.id))
@@ -502,12 +506,25 @@ export function firestoreDocDb(fs: Firestore, ob: Pick<Outbox, 'write' | 'writeB
           // Other docs read in the transaction (before its one write).
           const read = async (p: string): Promise<Record<string, unknown> | null> => {
             const s = await tx.get(fs.doc(p));
-            return s.exists ? (s.data() as Record<string, unknown>) : null;
+            return s.exists ? plainDoc(s) : null;
           };
           const patch = await fn(cur, siblings, read);
           if (!patch) return null;
           tx.set(ref, patch, { merge: true });
           return applyMerge(cur, { data: patch });
+        }),
+      );
+    },
+    async transactOps(path, fn) {
+      if (blocked()) return false;
+      const ref = fs.doc(path);
+      return timed(
+        fs.runTransaction(async (tx) => {
+          const snap = await tx.get(ref);
+          const ops = await fn(snap.exists ? plainDoc(snap) : null);
+          if (!ops || ops.length === 0) return false;
+          for (const o of ops) writeOp(fs, tx, o);
+          return true;
         }),
       );
     },
@@ -521,14 +538,14 @@ export function firestoreDocDb(fs: Firestore, ob: Pick<Outbox, 'write' | 'writeB
       const pick = (d: Record<string, unknown>) =>
         fields.length ? Object.fromEntries(fields.filter((f) => f in d).map((f) => [f, d[f]])) : d;
       return q.onSnapshot(
-        (snap) => onChange(snap.docs.map((d) => ({ id: d.id, data: pick(d.data() as Record<string, unknown>) }))),
+        (snap) => onChange(snap.docs.map((d) => ({ id: d.id, data: pick(plainDoc(d)) }))),
         listenerError(coll, onError),
       );
     },
     watchDoc(path, onChange, onError) {
       return fs
         .doc(path)
-        .onSnapshot((snap) => onChange(snap.exists ? (snap.data() as Record<string, unknown>) : null), listenerError(path, onError));
+        .onSnapshot((snap) => onChange(snap.exists ? plainDoc(snap) : null), listenerError(path, onError));
     },
   };
 }

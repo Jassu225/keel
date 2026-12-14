@@ -24,13 +24,19 @@
  *
  * Hooks read the same file with jq (lib/project.sh, ksp_profile_file); the two
  * lookups are kept equal by lib/project-sh.spec.ts.
+ *
+ * Two shapes (docs/project-layers-contract.md, section 1): a project whose
+ * entry has a `keelProfile` object uses that (kind `new`, this Mac's overrides
+ * on top; its prompt files and commands are references into plugins, lib/plugin-refs.ts);
+ * every other project uses the profile.json lookup above (kind `legacy`),
+ * unchanged. findProfile answers for both.
  */
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'fs';
 import { homedir } from 'os';
 import * as path from 'path';
 
 import { PLUGIN_DIR } from './env.js';
-import { expandStored, resolveProject, type ProjectEntry, type ResolveOptions } from './project.js';
+import { expandStored, resolveProject, type KeelProfile, type ProjectEntry, type ResolveOptions } from './project.js';
 
 export interface Profile {
   name?: string;
@@ -51,10 +57,17 @@ export interface Profile {
 }
 
 export interface FoundProfile {
-  /** The profile plugin's folder. */
-  dir: string;
-  file: string;
+  /**
+   * `new`: the entry's own `keelProfile` (docs/project-layers-contract.md), with
+   * this Mac's overrides applied; no folder or file. `legacy`: a plugin's
+   * profile.json, found as always.
+   */
+  kind: 'new' | 'legacy';
   profile: Profile;
+  /** The profile plugin's folder; legacy only. */
+  dir?: string;
+  /** Its profile.json; legacy only. */
+  file?: string;
 }
 
 export interface ProfileOptions {
@@ -122,12 +135,60 @@ function readProfile(file: string): Profile | null {
   }
 }
 
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
 /**
- * The profile of a project on the list: the one in the folder given by hand
+ * The profile of the new shape with this Mac's `overrides` on top: `worktree.dir`
+ * and `knowledge.path` (a non-empty string each). `plugins.*` overrides go to the
+ * settings, not here (effectiveSettings). Never changes `entry`.
+ */
+export function applyOverrides(profile: KeelProfile, overrides: unknown): KeelProfile {
+  const out = structuredClone(profile);
+  if (!isObject(overrides)) return out;
+  const dir = overrides['worktree.dir'];
+  if (typeof dir === 'string' && dir !== '') out.worktree = { ...(isObject(out.worktree) ? out.worktree : {}), dir };
+  const kb = overrides['knowledge.path'];
+  if (typeof kb === 'string' && kb !== '') out.knowledge = { ...(isObject(out.knowledge) ? out.knowledge : {}), path: kb };
+  return out;
+}
+
+/** The project's `settings` with this Mac's `plugins.<plugin>.<key…>` overrides on top; {} when it has none. Never changes `entry`. */
+export function effectiveSettings(entry: ProjectEntry): Record<string, unknown> {
+  const out = isObject(entry.settings) ? structuredClone(entry.settings) : {};
+  if (!isObject(entry.overrides)) return out;
+  for (const [key, value] of Object.entries(entry.overrides)) {
+    const parts = key.split('.');
+    if (parts[0] !== 'plugins' || parts.length < 3 || parts.some((p) => p === '' || p === '__proto__')) continue;
+    let at: Record<string, unknown> = out;
+    for (const part of parts.slice(0, -1)) {
+      if (!isObject(at[part])) at[part] = {};
+      at = at[part] as Record<string, unknown>;
+    }
+    at[parts[parts.length - 1]] = value;
+  }
+  return out;
+}
+
+/**
+ * The profile of a project on the list, and which shape it is (contract section 1):
+ *   - `new`: the entry's `keelProfile`, when it is an object, with the overrides
+ *     applied. It is the profile; nothing else is looked at.
+ *   - `legacy`: no `keelProfile`; today's lookup of a plugin's profile.json
+ *     (legacyProfile).
+ */
+export function findProfile(project: ProjectEntry, opts: ProfileOptions = {}): FoundProfile | null {
+  if (isObject(project.keelProfile)) {
+    return { kind: 'new', profile: applyOverrides(project.keelProfile, project.overrides) as Profile };
+  }
+  return legacyProfile(project, opts);
+}
+
+/**
+ * The profile.json of a project on the list: the one in the folder given by hand
  * (that one or none; never a folder inside the project), else the first that
  * names one of its remotes.
  */
-export function findProfile(project: ProjectEntry, opts: ProfileOptions = {}): FoundProfile | null {
+export function legacyProfile(project: ProjectEntry, opts: ProfileOptions = {}): FoundProfile | null {
   const roots = project.roots.map((r) => real(expandStored(r, opts.home))).filter((r): r is string => r !== null);
   const inside = (dir: string) => roots.some((root) => dir === root || dir.startsWith(root + '/'));
   if (project.profile) {
@@ -135,7 +196,7 @@ export function findProfile(project: ProjectEntry, opts: ProfileOptions = {}): F
     if (!dir || inside(dir)) return null;
     const file = path.join(dir, 'profile.json');
     const profile = readProfile(file);
-    return profile ? { dir, file, profile } : null;
+    return profile ? { kind: 'legacy', dir, file, profile } : null;
   }
   if (project.remotes.length === 0) return null;
   const have = new Set(project.remotes);
@@ -145,7 +206,7 @@ export function findProfile(project: ProjectEntry, opts: ProfileOptions = {}): F
     const file = path.join(dir, 'profile.json');
     const profile = readProfile(file);
     const remotes = (profile?.project?.remotes ?? []).filter((r): r is string => typeof r === 'string');
-    if (profile && remotes.some((r) => have.has(r.toLowerCase()))) return { dir, file, profile };
+    if (profile && remotes.some((r) => have.has(r.toLowerCase()))) return { kind: 'legacy', dir, file, profile };
   }
   return null;
 }

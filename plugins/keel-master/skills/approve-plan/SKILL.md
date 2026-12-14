@@ -48,7 +48,7 @@ for), look further before you answer. Read the project's profile once
   attachments, or in the unit's `state.yaml` when the worktree is on this
   Mac), when the profile names that source.
 - **Every other source** in `sources` whose `can` has `context`, as its `use`
-  says.
+  says, or, when the source has no `use`, as the project rules say.
 
 Hand anything beyond a few lookups to a read-only subagent with the question
 the check needs answered, and read its verdict, not its trail. A source the

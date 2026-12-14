@@ -1,0 +1,234 @@
+/**
+ * References from a project's profile into plugins (docs/project-layers-contract.md,
+ * section 3), and which plugins a project has switched on.
+ *
+ *   prompt file   `<plugin>:<relative path>`, e.g. `ks-karmasuite:rules/karmasuite.md`
+ *   command       `<plugin>:<name>`, a `commands.<name>` entry of the plugin's keel-plugin.json
+ *
+ * A reference names a plugin, never a path on this Mac, and a plugin only counts
+ * where it is switched on: any of `<root>/.claude/settings.local.json`,
+ * `<root>/.claude/settings.json` and `~/.claude/settings.json` sets
+ * `enabledPlugins["<name>@<marketplace>"]` to true. `keel` counts as switched on
+ * wherever keel's own code runs.
+ *
+ * Hooks do the same with jq (lib/project.sh: ksp_plugin_on, ksp_ref_file); the two
+ * are kept equal by lib/project-sh.spec.ts. A plugin's folder is found the way
+ * `keel-root` finds it (lib/keel-root.sh, ksr_live_root: never spawns `claude`).
+ */
+import { execFileSync } from 'child_process';
+import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from 'fs';
+import { homedir } from 'os';
+import * as path from 'path';
+
+import { SCRIPTS_DIR } from './env.js';
+
+export interface RefOptions {
+  home?: string;
+  env?: NodeJS.ProcessEnv;
+  /** The folder of plugin `name`, or null. Default: the live `keel-root` lookup, run from `root`. */
+  pluginRoot?: (name: string, root: string) => string | null;
+}
+
+const REF_RE = /^([A-Za-z0-9][A-Za-z0-9._-]*):(.+)$/;
+
+/** `<plugin>:<rest>` split in two; null when it is not that form. */
+export function parseRef(ref: unknown): { plugin: string; rest: string } | null {
+  if (typeof ref !== 'string') return null;
+  const m = REF_RE.exec(ref);
+  return m ? { plugin: m[1], rest: m[2] } : null;
+}
+
+function settingsFiles(root: string, opts: RefOptions): string[] {
+  const env = opts.env ?? process.env;
+  const home = opts.home ?? homedir();
+  return [
+    path.join(root, '.claude', 'settings.local.json'),
+    path.join(root, '.claude', 'settings.json'),
+    path.join(env.CLAUDE_CONFIG_DIR || path.join(home, '.claude'), 'settings.json'),
+  ];
+}
+
+/** The names of the plugins switched on for the project at `root`, `keel` always, sorted. */
+export function pluginsOn(root: string, opts: RefOptions = {}): string[] {
+  const on = new Set<string>(['keel']);
+  for (const file of settingsFiles(root, opts)) {
+    let data: unknown;
+    try {
+      data = JSON.parse(readFileSync(file, 'utf8'));
+    } catch {
+      continue; // missing or not JSON: switches nothing on
+    }
+    const enabled = (data as { enabledPlugins?: unknown } | null)?.enabledPlugins;
+    if (!enabled || typeof enabled !== 'object' || Array.isArray(enabled)) continue;
+    for (const [key, value] of Object.entries(enabled)) {
+      if (value === true) on.add(key.replace(/@.*$/, ''));
+    }
+  }
+  return [...on].sort();
+}
+
+/** Whether plugin `name` is switched on in the project at `root` (`keel` always is). */
+export function pluginOn(name: string, root: string, opts: RefOptions = {}): boolean {
+  return pluginsOn(root, opts).includes(name);
+}
+
+const KEEL_ROOT_SH = path.join(SCRIPTS_DIR, 'lib', 'keel-root.sh');
+
+function liveRoot(name: string, root: string, opts: RefOptions): string | null {
+  if (opts.pluginRoot) return opts.pluginRoot(name, root);
+  try {
+    const out = execFileSync('/bin/bash', ['-c', '. "$1" && ksr_live_root "$2"', 'keel-root', KEEL_ROOT_SH, name], {
+      cwd: existsSync(root) ? root : undefined,
+      env: opts.env ?? process.env,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 10_000,
+    }).trim();
+    return out || null;
+  } catch {
+    return null;
+  }
+}
+
+function real(p: string): string | null {
+  try {
+    return realpathSync(p);
+  } catch {
+    return null;
+  }
+}
+
+/** A path inside a plugin: relative, no `..`. */
+function plainRelative(p: string): boolean {
+  return p !== '' && !path.isAbsolute(p) && !p.split('/').includes('..');
+}
+
+/** The file `rel` of plugin `plugin` when it is a regular file whose real path is inside the plugin's real folder; else why not. */
+function fileInPlugin(plugin: string, rel: string, root: string, opts: RefOptions): { file: string } | { problem: string } {
+  if (!pluginOn(plugin, root, opts)) return { problem: `plugin ${plugin} is not switched on in this project` };
+  const folder = liveRoot(plugin, root, opts);
+  const realFolder = folder ? real(folder) : null;
+  if (!realFolder) return { problem: `plugin ${plugin} was not found on this Mac` };
+  const target = real(path.join(realFolder, rel));
+  if (!target || !statSync(target).isFile()) return { problem: `${rel} does not exist in plugin ${plugin}` };
+  if (!target.startsWith(realFolder + path.sep)) return { problem: `${rel} leads out of plugin ${plugin}` };
+  return { file: target };
+}
+
+/** The absolute path of a prompt-file reference, or why it does not resolve. */
+export function promptRefResult(ref: unknown, root: string, opts: RefOptions = {}): { file: string } | { problem: string } {
+  const parsed = parseRef(ref);
+  if (!parsed) return { problem: `"${String(ref)}" is not of the form <plugin>:<path>` };
+  const { plugin, rest } = parsed;
+  if (!plainRelative(rest) || !rest.endsWith('.md')) {
+    return { problem: `"${String(ref)}": the path must be relative, end in .md and have no ".."` };
+  }
+  return fileInPlugin(plugin, rest, root, opts);
+}
+
+/**
+ * A prompt-file reference (`<plugin>:<path>.md`) as the absolute real path of the
+ * file, or null. It resolves when the plugin is switched on in the project at
+ * `root` and found, the path is relative, ends in `.md` and has no `..`, the file
+ * exists and its real path is inside the plugin's real folder.
+ */
+export function resolvePromptRef(ref: unknown, root: string, opts: RefOptions = {}): string | null {
+  const r = promptRefResult(ref, root, opts);
+  return 'file' in r ? r.file : null;
+}
+
+/** The real folder of plugin `name` as `keel-root` finds it from the project at `root`; null when it is not found. Does not check that it is switched on. */
+export function pluginFolder(name: string, root: string, opts: RefOptions = {}): string | null {
+  const folder = liveRoot(name, root, opts);
+  return folder ? real(folder) : null;
+}
+
+/** The parsed keel-plugin.json of a plugin folder; null when there is none or it is not one JSON object. */
+export function readPluginManifest(folder: string): Record<string, unknown> | null {
+  try {
+    const data = JSON.parse(readFileSync(path.join(folder, 'keel-plugin.json'), 'utf8')) as unknown;
+    return data && typeof data === 'object' && !Array.isArray(data) ? (data as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The master-only plugins the plugins switched on in the project at `root` (`keel`
+ * included) declare: the union of the `"masterPlugins": [ ... ]` string lists of
+ * their keel-plugin.json files. A `master.plugins` entry of a profile of the new
+ * shape (it arrives from the store) is loaded in the project's master only when
+ * it is in here; lib/project.sh `ksp_master_plugin_declared` is the bash twin.
+ */
+export function declaredMasterPlugins(root: string, opts: RefOptions = {}): Set<string> {
+  const out = new Set<string>();
+  for (const plugin of pluginsOn(root, opts)) {
+    const folder = pluginFolder(plugin, root, opts);
+    const list = folder ? readPluginManifest(folder)?.masterPlugins : null;
+    if (!Array.isArray(list)) continue;
+    for (const name of list) if (typeof name === 'string' && name !== '') out.add(name);
+  }
+  return out;
+}
+
+/**
+ * The plugins switched on in the project at `root` (name order, `keel` included)
+ * whose keel-plugin.json declares `events.<event>` with a `before` or an `after`;
+ * each with its folder. Plugins that are not found on this Mac are left out.
+ */
+export function pluginsAnswering(event: string, root: string, opts: RefOptions = {}): { plugin: string; folder: string; before?: string; after?: string }[] {
+  const out: { plugin: string; folder: string; before?: string; after?: string }[] = [];
+  for (const plugin of pluginsOn(root, opts)) {
+    const folder = pluginFolder(plugin, root, opts);
+    const events = folder ? readPluginManifest(folder)?.events : null;
+    const e = events && typeof events === 'object' && !Array.isArray(events) ? (events as Record<string, unknown>)[event] : null;
+    if (!folder || !e || typeof e !== 'object' || Array.isArray(e)) continue;
+    const { before, after } = e as { before?: unknown; after?: unknown };
+    if (typeof before !== 'string' && typeof after !== 'string') continue;
+    out.push({ plugin, folder, ...(typeof before === 'string' ? { before } : {}), ...(typeof after === 'string' ? { after } : {}) });
+  }
+  return out;
+}
+
+/** The absolute path of a command reference, or why it does not resolve. */
+export function commandRefResult(ref: unknown, root: string, opts: RefOptions = {}): { file: string } | { problem: string } {
+  const parsed = parseRef(ref);
+  if (!parsed) return { problem: `"${String(ref)}" is not of the form <plugin>:<name>` };
+  const { plugin, rest: name } = parsed;
+  if (!pluginOn(plugin, root, opts)) return { problem: `plugin ${plugin} is not switched on in this project` };
+  const folder = liveRoot(plugin, root, opts);
+  const realFolder = folder ? real(folder) : null;
+  if (!realFolder) return { problem: `plugin ${plugin} was not found on this Mac` };
+  let rel: unknown;
+  try {
+    const manifest = JSON.parse(readFileSync(path.join(realFolder, 'keel-plugin.json'), 'utf8')) as { commands?: unknown };
+    const commands = manifest.commands;
+    if (commands && typeof commands === 'object' && !Array.isArray(commands) && Object.hasOwn(commands, name)) {
+      rel = (commands as Record<string, unknown>)[name];
+    }
+  } catch {
+    // no keel-plugin.json, or not JSON: declares nothing
+  }
+  if (typeof rel !== 'string') return { problem: `plugin ${plugin} does not declare the command ${name} in its keel-plugin.json` };
+  if (!plainRelative(rel)) return { problem: `${plugin}:${name} must name a relative path with no ".."` };
+  const found = fileInPlugin(plugin, rel, root, opts);
+  if ('problem' in found) return found;
+  try {
+    accessSync(found.file, constants.X_OK);
+  } catch {
+    return { problem: `${plugin}:${name} (${rel}) is not executable` };
+  }
+  return found;
+}
+
+/**
+ * A command reference (`<plugin>:<name>`) as the absolute path of the executable
+ * the plugin's keel-plugin.json declares as `commands.<name>`, or null. The
+ * plugin must be switched on in the project; the path is relative, has no `..`,
+ * is an executable file and its real path is inside the plugin's real folder. It
+ * is run with the arguments keel gives it and no others.
+ */
+export function resolveCommandRef(ref: unknown, root: string, opts: RefOptions = {}): string | null {
+  const r = commandRefResult(ref, root, opts);
+  return 'file' in r ? r.file : null;
+}

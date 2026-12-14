@@ -407,7 +407,69 @@ under `workflow/<user>/units/`, its worktree and its branch are lower case
   worktrees) and local branches plus one. Without the store (keel-board not set up,
   the board switch off, offline) it is that plus one.
 
-### Profiles (`profile.json`)
+### Profiles in `projects.json` (`keelProfile`)
+
+A project's profile now lives in its own entry of `~/.config/keel/projects.json`,
+as `keelProfile`. keel-board's daemon shares it with every Mac through the store,
+where the newest wins (`docs/project-layers.md`; exact shapes in
+`docs/project-layers-contract.md`; to write a plugin a profile can use:
+`docs/keel-plugins.md`). A project with no `keelProfile` still uses its
+plugin's `profile.json`, the **legacy** shape below, unchanged.
+
+```jsonc
+"keelProfile": {
+  "ticketPrefixes": ["EX"],
+  "worktree": { "dir": "../example-worktree", "ticket_names": true, "copy": [".env", "notes"] },
+  "rules": ["example-plugin:rules/example.md", "example-plugin:rules/sources/linear.md"],
+  "sources": [{ "name": "linear", "can": ["start", "context"], "recognises": "^EX-[0-9]+$", "start": "keel:start-ticket" }],
+  "master": { "plugins": ["example-master"], "rules": ["example-plugin:rules/master.md"] },
+  "review": { "loop": "greploop", "rerequest": "@reviewer-bot review" },
+  "knowledge": { "path": "~/docs/example-knowledge" }
+}
+```
+
+- **No command and no prompt text.**
+  - Prompt files are named `<plugin>:<path>`: a `.md` file inside a plugin
+    switched on in the project.
+  - The one command a profile names, a source's `start`, is
+    `<plugin>:<name>`, which must be declared in that plugin's
+    `keel-plugin.json` `commands`.
+- **No `use` field on a source.** A source's text for the agent is one more
+  rules file, loaded in every session with the others.
+- **No inline setup commands.** A plugin answers the worktree itself:
+  `keel-plugin.json` `events.worktree-setup.before` runs in the main checkout
+  before the worktree is made, and `.after` runs in the new worktree after the
+  copies. Each runs for every plugin switched on in the project, in name order,
+  with the project config on stdin and `KEEL_PLUGIN_ROOT` set.
+- **Edit it** on the board (Settings → Project settings), with
+  `keel-project profile set|unset|replace`, or by hand in the file. Every edit
+  is checked (`lib/profile-check.ts`, `keel-project profile check`).
+  `keel-project profile import` turns a legacy `profile.json` into
+  `keelProfile`. It refuses until every reference resolves.
+- **This Mac's own values:**
+  - `overrides` (`worktree.dir`, `knowledge.path`, `plugins.<plugin>.<key>`),
+    set with `keel-project override set|unset|list`;
+  - `roots`.
+
+  Neither leaves the Mac.
+- **`master.plugins` needs a declaration.** A keelProfile can arrive from the
+  store, so the master loads a `master.plugins` entry only when a plugin switched
+  on in the project lists it in its `keel-plugin.json` `"masterPlugins": [...]`;
+  `claude-keel-master` says on stderr which it left out, and the profile check
+  (`keel-project profile check`) reports it. A legacy `profile.json` is unchanged.
+- **Writes** take a lock (`projects.json.lock`, an owner token inside, up to 15 s
+  of waiting) and change only their own fields. Checking references happens
+  before the lock; if the entry changed meanwhile the write is refused as
+  stale (exit 3), as is a `sync-write` whose `expectKeelProfile` no longer holds.
+- **If the file is broken,** readers use keel-board's last good copy,
+  `projects.last-good.json`.
+- **Not synced yet** (a new Mac, keel-board on): the SessionStart line says so
+  and the doctor's `projects:sync` reports it. `create-worktree` stops only when
+  the daemon's `projects-sync.json` exists and lacks the project; with the file
+  missing altogether (a keel-board too old to write it, or not started) it warns
+  on stderr and makes the worktree.
+
+### Profiles (`profile.json`, legacy)
 
 What is one project's own lives in a **profile**, not in this plugin: one
 `profile.json` in a profile plugin (`plugins/ks-karmasuite` is KarmaSuite's).
@@ -445,6 +507,8 @@ Every field is optional; a script whose part is missing does nothing.
   outside the sandbox, so a `profile.json` inside the project's checkout or
   worktrees is never read, and `--set` refuses such a folder. Otherwise any
   cloned repository could run commands at the end of a turn.
+- **`worktree.dir`** may start with `~/` (create-worktree expands it for a legacy
+  profile too).
 - **Commands** (`worktree.before`, `worktree.setup`) run through `bash -c` with
   `KEEL_PROFILE_DIR` set to the profile's folder (so a profile can call its own
   scripts) and `KEEL_MAIN_DIR` set to the main checkout.

@@ -1,0 +1,6 @@
+{
+  "commands": {
+    "start-ticket": "scripts/keel-start-ticket",
+    "start": "scripts/keel-start"
+  }
+}

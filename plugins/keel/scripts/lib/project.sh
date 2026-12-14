@@ -26,10 +26,39 @@
 # everything that needs none (the time log, the session title, the workflow);
 # the scripts that run a project's own commands do nothing. Same lookup in
 # lib/profile.ts.
+#
+# That is the legacy shape. A project whose entry in the list has a `keelProfile`
+# object uses that instead (the new shape, docs/project-layers-contract.md):
+# ksp_profile_json / ksp_profile_kind answer for both, ksp_profile_get reads
+# through ksp_profile_json, and its prompt files are references `<plugin>:<path>`
+# resolved by ksp_ref_file. ksp_profile_file and ksp_profile_dir mean legacy only.
 
 _KSP_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 ksp_registry() { printf '%s/projects.json' "${KEEL_CONFIG_DIR:-$HOME/.config/keel}"; }
+
+# The file the readers parse: the list itself, or, while it is there but does not
+# parse, keel-board's last good copy of it (<data dir>/projects.last-good.json,
+# which its daemon writes every time the file parses; docs/project-layers-contract.md,
+# section 1), when there is one. Writers never use this: `keel-project` refuses to
+# write over a broken list (lib/project.ts). Same rule as readRegistryDetailed.
+ksp_registry_read() {
+  local file lg
+  file="$(ksp_registry)"
+  if [ ! -s "$file" ] || jq empty "$file" >/dev/null 2>&1; then printf '%s\n' "$file"; return 0; fi
+  lg="$(ksp_flow_data_dir)/projects.last-good.json"
+  if [ -s "$lg" ] && jq empty "$lg" >/dev/null 2>&1; then printf '%s\n' "$lg"; else printf '%s\n' "$file"; fi
+}
+
+# Whether the list is there but does not parse. Prints the line it stopped at when jq says (`jq empty`'s message).
+ksp_registry_broken() {
+  local file err
+  file="$(ksp_registry)"
+  [ -s "$file" ] || return 1
+  err="$(jq empty "$file" 2>&1 >/dev/null)" && return 1
+  printf '%s\n' "$(printf '%s' "$err" | head -1)"
+  return 0
+}
 
 # The main checkout the folder $1 (default: the current one) belongs to: itself,
 # or for a worktree the checkout it was made from. Exit 1 outside a repository
@@ -128,7 +157,7 @@ ksp_import_legacy() {
 # in, when that project is on the list; exit 1 otherwise, printing nothing.
 ksp_project_root() {
   local file root
-  file="$(ksp_registry)"
+  file="$(ksp_registry_read)"
   ksp_import_legacy || true
   [ -s "$file" ] || return 1
   root="$(ksp_main_root "${1:-$PWD}")" || return 1
@@ -139,7 +168,7 @@ ksp_project_root() {
 # Whether the list holds any project.
 ksp_any_project() {
   ksp_import_legacy || true
-  [ -n "$(_ksp_entries "$(ksp_registry)")" ]
+  [ -n "$(_ksp_entries "$(ksp_registry_read)")" ]
 }
 
 # ── profiles ────────────────────────────────────────────────────────────────
@@ -168,14 +197,22 @@ _ksp_profile_files() {
 # The profile.json of the project the folder $1 (default: the current one) is
 # in: the one in the folder a person gave the project, else the first one that
 # names one of the project's remotes. Exit 1 when the folder is not in a project
-# on the list, or the project has no profile.
+# on the list, or the project has no profile. The legacy shape only: a project
+# whose entry has a keelProfile is answered by ksp_profile_json / ksp_profile_kind,
+# and this still looks for a profile.json as it always did.
 ksp_profile_file() {
-  local file root entry remotes own files f
-  file="$(ksp_registry)"
+  local file root entry
+  file="$(ksp_registry_read)"
   ksp_import_legacy || true
   [ -s "$file" ] || return 1
   root="$(ksp_main_root "${1:-$PWD}")" || return 1
   entry="$(_ksp_entry "$root" "$file")" || return 1
+  _ksp_legacy_file "$root" "$entry"
+}
+
+# The legacy profile.json of the main checkout $1 whose list line (_ksp_entry) is $2.
+_ksp_legacy_file() {
+  local root="$1" entry="$2" remotes own files f
   own="$(printf '%s' "$entry" | cut -f4)"
   if [ -n "$own" ]; then
     # Given by hand: that one or none. Never a folder inside the project itself.
@@ -205,23 +242,247 @@ ksp_profile_file() {
 # filter> [dir]. Prints it (a string as it is, anything else as JSON); exit 1
 # when there is no profile or the profile does not say (null, false, "", []).
 ksp_profile_get() {
-  local f v
-  f="$(ksp_profile_file "${2:-$PWD}")" || return 1
-  v="$(jq -r "($1) // empty | if type == \"string\" then . else tojson end" "$f" 2>/dev/null)" || return 1
+  local j v
+  j="$(ksp_profile_json "${2:-$PWD}")" || return 1
+  v="$(printf '%s' "$j" | jq -r "($1) // empty | if type == \"string\" then . else tojson end" 2>/dev/null)" || return 1
   [ -n "$v" ] && [ "$v" != "[]" ] && [ "$v" != "{}" ] || return 1
   printf '%s\n' "$v"
 }
 
 # The folder of the profile plugin of the folder $1's project (profile.json's
-# own folder): where a profile's rules files and scripts are found.
+# own folder): where a legacy profile's rules files and scripts are found. A
+# profile of the new shape (keelProfile in the list) has no folder: exit 1.
 ksp_profile_dir() {
   local f
   f="$(ksp_profile_file "${1:-$PWD}")" || return 1
   printf '%s\n' "${f%/profile.json}"
 }
 
-# Whether the project the folder $1 is in has a profile at all.
-ksp_has_profile() { ksp_profile_file "${1:-$PWD}" >/dev/null; }
+# Whether the project the folder $1 is in has a profile at all, of either shape.
+ksp_has_profile() { ksp_profile_kind "${1:-$PWD}" >/dev/null; }
+
+# The effective profile of the project the folder $1 (default: the current one)
+# is in, as one line of JSON; exit 1 when the folder is not in a project on the
+# list or the project has none. Two shapes (docs/project-layers-contract.md):
+#   new     the entry's keelProfile, when it is an object, with this Mac's
+#           overrides worktree.dir and knowledge.path on top (plugins.* goes to the
+#           settings, not the profile). It is the profile: nothing else is looked at.
+#   legacy  no keelProfile: the profile.json of ksp_profile_file, as it is.
+# Same answer as findProfile in lib/profile.ts.
+ksp_profile_json() {
+  local file root entry id out f
+  file="$(ksp_registry_read)"
+  ksp_import_legacy || true
+  [ -s "$file" ] || return 1
+  root="$(ksp_main_root "${1:-$PWD}")" || return 1
+  entry="$(_ksp_entry "$root" "$file")" || return 1
+  id="$(printf '%s' "$entry" | cut -f2)"
+  out="$(jq -c --arg id "$id" '
+    .projects[$id] as $p
+    | ((($p.overrides? // null) | objects) // {}) as $o
+    | $p.keelProfile? | objects
+    | if ($o["worktree.dir"] | type) == "string" and $o["worktree.dir"] != "" then .worktree = ((.worktree | objects) // {}) + {dir: $o["worktree.dir"]} else . end
+    | if ($o["knowledge.path"] | type) == "string" and $o["knowledge.path"] != "" then .knowledge = ((.knowledge | objects) // {}) + {path: $o["knowledge.path"]} else . end
+  ' "$file" 2>/dev/null)"
+  if [ -n "$out" ]; then printf '%s\n' "$out"; return 0; fi
+  f="$(_ksp_legacy_file "$root" "$entry")" || return 1
+  jq -c . "$f" 2>/dev/null
+}
+
+# `new` or `legacy`: the shape of the profile of the folder $1's project; exit 1
+# (printing nothing) when it has none.
+ksp_profile_kind() {
+  local file root entry id
+  file="$(ksp_registry_read)"
+  ksp_import_legacy || true
+  [ -s "$file" ] || return 1
+  root="$(ksp_main_root "${1:-$PWD}")" || return 1
+  entry="$(_ksp_entry "$root" "$file")" || return 1
+  id="$(printf '%s' "$entry" | cut -f2)"
+  if jq -e --arg id "$id" '.projects[$id].keelProfile | type == "object"' "$file" >/dev/null 2>&1; then
+    echo new; return 0
+  fi
+  _ksp_legacy_file "$root" "$entry" >/dev/null || return 1
+  echo legacy
+}
+
+# ── plugins and references ──────────────────────────────────────────────────
+# A profile of the new shape names plugin files as `<plugin>:<path>` (lib/plugin-refs.ts
+# is the TypeScript twin; project-sh.spec.ts keeps them equal).
+
+# Whether plugin $1 is switched on in the project the folder $2 (default: the
+# current one) is in: any of <main checkout>/.claude/settings.local.json,
+# <main checkout>/.claude/settings.json and ~/.claude/settings.json sets
+# enabledPlugins["$1@<marketplace>"] to true. `keel` always is.
+ksp_plugin_on() {
+  local name="$1" root f
+  [ -n "$name" ] || return 1
+  [ "$name" = keel ] && return 0
+  root="$(ksp_main_root "${2:-$PWD}")" || return 1
+  for f in "$root/.claude/settings.local.json" "$root/.claude/settings.json" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"; do
+    [ -r "$f" ] || continue
+    if jq -e --arg n "$name" '[.enabledPlugins? | objects | to_entries[] | select((.key | sub("@.*$"; "")) == $n and .value == true)] | length > 0' "$f" >/dev/null 2>&1; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+# The real path of a file, symlinks followed (macOS bash 3.2, no realpath needed).
+# The folder part is entered with `cd -P`, so ".." after a symlinked folder is read
+# the way the kernel reads it and the printed path is physical (a plain `cd` would
+# resolve "link/.." back to the link's parent and make a file outside look inside).
+_ksp_real_file() {
+  local f="$1" t d n=0
+  while [ -L "$f" ] && [ "$n" -lt 40 ]; do
+    t="$(readlink "$f")"
+    case "$t" in (/*) f="$t" ;; (*) f="${f%/*}/$t" ;; esac
+    n=$((n + 1))
+  done
+  [ -f "$f" ] || return 1
+  d="${f%/*}"; [ "$d" = "$f" ] && d=.
+  d="$(cd -P "$d" 2>/dev/null && pwd -P)" || return 1
+  printf '%s/%s\n' "$d" "${f##*/}"
+}
+
+# The folder of plugin $1 as `keel-root` finds it, looked up from the folder $2
+# (the project's checkout, which picks the install entry of that project). Never
+# spawns `claude`. Exit 1 when it is not found.
+_ksp_plugin_folder() {
+  type ksr_live_root >/dev/null 2>&1 || . "$_KSP_LIB/keel-root.sh" || return 1
+  ( cd "${2:-$PWD}" 2>/dev/null; ksr_live_root "$1" )
+}
+
+# The absolute path of the prompt file `<plugin>:<relative path>` $1 for the
+# project the folder $2 is in; exit 1 (printing nothing) when it does not
+# resolve: the plugin is switched on in the project and found, the path is
+# relative, ends in .md and has no "..", the file exists, and its real path is
+# inside the plugin's real folder.
+ksp_ref_file() {
+  local ref="$1" plugin rel root folder real_folder target
+  case "$ref" in (*:*) ;; (*) return 1 ;; esac
+  plugin="${ref%%:*}"; rel="${ref#*:}"
+  case "$plugin" in (''|[!A-Za-z0-9]*|*[!A-Za-z0-9._-]*) return 1 ;; esac
+  case "$rel" in (''|/*) return 1 ;; (*.md) ;; (*) return 1 ;; esac
+  case "/$rel/" in (*/../*) return 1 ;; esac
+  root="$(ksp_main_root "${2:-$PWD}")" || return 1
+  ksp_plugin_on "$plugin" "$root" || return 1
+  folder="$(_ksp_plugin_folder "$plugin" "$root")" || return 1
+  real_folder="$(cd -P "$folder" 2>/dev/null && pwd -P)" || return 1
+  target="$(_ksp_real_file "$real_folder/$rel")" || return 1
+  case "$target" in ("$real_folder"/*) ;; (*) return 1 ;; esac
+  printf '%s\n' "$target"
+}
+
+# ── events and the merged config ──────────────────────────────────────────────
+# A plugin's keel-plugin.json `events` (docs/project-layers-contract.md, section 5):
+# create-worktree runs worktree-setup.before / .after of every plugin switched on in
+# a project whose profile has the new shape.
+
+# The names of the plugins switched on in the project the folder $1 (default: the
+# current one) is in, one per line, `keel` always, in code-unit order (the order
+# events run in; pluginsOn in lib/plugin-refs.ts is the twin).
+ksp_plugins_on() {
+  local root f
+  root="$(ksp_main_root "${1:-$PWD}")" || return 1
+  {
+    echo keel
+    for f in "$root/.claude/settings.local.json" "$root/.claude/settings.json" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"; do
+      [ -r "$f" ] || continue
+      jq -r '.enabledPlugins? | objects | to_entries[] | select(.value == true) | .key | sub("@.*$"; "")' "$f" 2>/dev/null
+    done
+  } | LC_ALL=C sort -u
+}
+
+# The script plugin $1 declares for `events.$2.$3` ($3: before or after), for the
+# project the folder $4 is in, as `<the plugin's real folder> TAB <the script's real
+# path>`. Exit 1, printing nothing: the plugin is not switched on or found, or
+# declares nothing for that event (also: the plugin is not switched on, or it has no
+# keel-plugin.json). Exit 2 with the reason on stderr: the plugin is switched on but
+# its folder is not found or cannot be entered, its keel-plugin.json does not
+# parse, or it declares a script that cannot be run (an absolute path or one with
+# "..", a file that is not there or whose real path leaves the plugin's folder,
+# not executable). Exit 1 means only "no such event declared".
+ksp_event_script() {
+  local plugin="$1" event="$2" phase="$3" root folder real_folder rel target
+  root="$(ksp_main_root "${4:-$PWD}")" || return 1
+  ksp_plugin_on "$plugin" "$root" || return 1
+  # A plugin switched on in the project's own settings must be found: stop (2).
+  # One switched on only user-wide (often an inline or built-in one) with no
+  # folder on this Mac declares nothing: warn and skip (1).
+  if ! folder="$(_ksp_plugin_folder "$plugin" "$root" 2>/dev/null)"; then
+    local sf
+    for sf in "$root/.claude/settings.local.json" "$root/.claude/settings.json"; do
+      [ -f "$sf" ] || continue
+      if jq -e --arg p "$plugin" \
+        '[(.enabledPlugins? // {}) | objects | to_entries[] | select(.value == true and (.key | split("@")[0]) == $p)] | length > 0' \
+        "$sf" >/dev/null 2>&1; then
+        echo "$plugin: is switched on in this project, but its folder was not found on this Mac" >&2; return 2
+      fi
+    done
+    echo "$plugin: is switched on user-wide, but its folder was not found on this Mac; its events are skipped" >&2; return 1
+  fi
+  real_folder="$(cd -P "$folder" 2>/dev/null && pwd -P)" || { echo "$plugin: its folder $folder cannot be entered" >&2; return 2; }
+  [ -f "$real_folder/keel-plugin.json" ] || return 1
+  jq -e 'type == "object"' "$real_folder/keel-plugin.json" >/dev/null 2>&1 || { echo "$plugin: keel-plugin.json is not one JSON object" >&2; return 2; }
+  rel="$(jq -r --arg e "$event" --arg p "$phase" '.events? | objects | .[$e]? | objects | .[$p]? | strings' "$real_folder/keel-plugin.json" 2>/dev/null)" || { echo "$plugin: keel-plugin.json cannot be read" >&2; return 2; }
+  [ -n "$rel" ] || return 1
+  case "$rel" in (/*) echo "$plugin: events.$event.$phase must be a relative path, not $rel" >&2; return 2 ;; esac
+  case "/$rel/" in (*/../*) echo "$plugin: events.$event.$phase ($rel) must not contain \"..\"" >&2; return 2 ;; esac
+  target="$(_ksp_real_file "$real_folder/$rel")" || { echo "$plugin: events.$event.$phase ($rel) does not exist" >&2; return 2; }
+  case "$target" in ("$real_folder"/*) ;; (*) echo "$plugin: events.$event.$phase ($rel) leads out of the plugin's folder" >&2; return 2 ;; esac
+  [ -x "$target" ] || { echo "$plugin: events.$event.$phase ($rel) is not executable" >&2; return 2; }
+  printf '%s\t%s\n' "$real_folder" "$target"
+}
+
+# Whether plugin $1 is a master-only plugin that a plugin switched on in the project
+# the folder $2 (default: the current one) is in declares: the name is in the
+# top-level "masterPlugins" list of that plugin's keel-plugin.json (docs/project-layers-contract.md,
+# section 5). A profile of the new shape may come from the store, so its master.plugins
+# loads a plugin only when this says yes (declaredMasterPlugins in lib/plugin-refs.ts
+# is the twin). Exit 1 otherwise, also for a plugin that is not found or whose
+# keel-plugin.json does not parse (it declares nothing).
+ksp_master_plugin_declared() {
+  local name="$1" root p folder real_folder
+  [ -n "$name" ] || return 1
+  root="$(ksp_main_root "${2:-$PWD}")" || return 1
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    folder="$(_ksp_plugin_folder "$p" "$root" 2>/dev/null)" || continue
+    real_folder="$(cd -P "$folder" 2>/dev/null && pwd -P)" || continue
+    [ -f "$real_folder/keel-plugin.json" ] || continue
+    if jq -e --arg n "$name" '.masterPlugins? | arrays | any(.[]?; . == $n)' "$real_folder/keel-plugin.json" >/dev/null 2>&1; then
+      return 0
+    fi
+  done < <(ksp_plugins_on "$root")
+  return 1
+}
+
+# The merged project config the events (and the daemon's jobs) get, as one line of
+# JSON, for the project the folder $1 is in: the effective profile, deep-merged
+# with the entry's `settings`, then this Mac's `plugins.<plugin>.<key…>` overrides,
+# and the project's `id`, `name` and `root` beside them. The same as the daemon's
+# `project.config` (keel-board mergedConfig), with those three added. Exit 1 when
+# the folder is not in a project on the list.
+ksp_project_config_json() {
+  local file root entry id prof
+  file="$(ksp_registry_read)"
+  [ -s "$file" ] || return 1
+  root="$(ksp_main_root "${1:-$PWD}")" || return 1
+  entry="$(_ksp_entry "$root" "$file")" || return 1
+  id="$(printf '%s' "$entry" | cut -f2)"
+  prof="$(ksp_profile_json "$root" 2>/dev/null)" || prof='{}'
+  jq -c --arg id "$id" --arg root "$root" --argjson prof "$prof" '
+    .projects[$id] as $p
+    | ((($p.settings? // null) | objects) // {}) as $s
+    | ((($p.overrides? // null) | objects) // {}) as $o
+    | ($prof * $s)
+    | reduce ($o | to_entries[] | select((.key | startswith("plugins.")) and (.value | type) == "string")
+        | select((.key | split(".")) as $k | ($k | length) >= 3 and all($k[]; . != ""))) as $e
+        (.; setpath(($e.key | split(".")); $e.value))
+    | . + {id: $id, name: ($p.name // $id), root: $root}
+  ' "$file" 2>/dev/null
+}
 
 # ── keel-board ─────────────────────────────────────────────────────────────────
 
@@ -231,7 +492,7 @@ ksp_has_profile() { ksp_profile_file "${1:-$PWD}" >/dev/null; }
 # `keel-project id` prints.
 ksp_project_id() {
   local file root entry
-  file="$(ksp_registry)"
+  file="$(ksp_registry_read)"
   ksp_import_legacy || true
   [ -s "$file" ] || return 1
   root="$(ksp_main_root "${1:-$PWD}")" || return 1
@@ -267,9 +528,47 @@ ksp_flow_follows() {
 # ksp_switch board|backup [dir]. Exit 0 when on, 1 when off or not a project.
 ksp_switch() {
   local file root entry id
-  file="$(ksp_registry)"
+  file="$(ksp_registry_read)"
   root="$(ksp_project_root "${2:-$PWD}")" || return 1
   entry="$(_ksp_entry "$root" "$file")" || return 1
   id="$(printf '%s' "$entry" | cut -f2)"
   jq -e --arg id "$id" --arg k "$1" '.projects[$id][$k] != false' "$file" >/dev/null 2>&1
+}
+
+# ── never silent (docs/project-layers-contract.md, section 8) ───────────────────
+
+KSP_SYNC_MESSAGE="Keel: this Mac hasn't synced project settings yet; run \`keel-board start\`."
+
+# keel-board's daemon writes <data dir>/projects-sync.json after every sync
+# (`{lastSyncAt, projects: {<id>: {hasProfile, problems}}}`).
+ksp_sync_file() { printf '%s/projects-sync.json\n' "$(ksp_flow_data_dir)"; }
+
+# Exit 0, printing KSP_SYNC_MESSAGE, when the project the folder $1 (default: the
+# current one) is in has keel-board switched on, has no effective profile (of either
+# shape), and keel-board's daemon has not yet synced this Mac's project list
+# (projects-sync.json is missing, unreadable, or does not list the project's id).
+# Exit 1, saying nothing, in every other case: a project that was synced and has
+# no profile may have none.
+ksp_sync_missing() {
+  local dir="${1:-$PWD}" root id f
+  root="$(ksp_project_root "$dir")" || return 1
+  ksp_plugin_on keel-board "$root" || return 1
+  ksp_profile_kind "$dir" >/dev/null 2>&1 && return 1
+  id="$(ksp_project_id "$dir")" || return 1
+  f="$(ksp_sync_file)"
+  if [ -s "$f" ] && jq -e --arg id "$id" '.projects? | objects | has($id)' "$f" >/dev/null 2>&1; then return 1; fi
+  printf '%s\n' "$KSP_SYNC_MESSAGE"
+}
+
+# Whether create-worktree must stop for ksp_sync_missing's reason: exit 0, printing the
+# message, only when projects-sync.json EXISTS and does not list the project (a new
+# daemon ran here and has not synced this project, so a worktree without its copies
+# and setup would be wrong). With the file missing altogether the running keel-board
+# may be too old to write it (or not started): the SessionStart line and the doctor
+# warn, and the worktree is made. Exit 1, saying nothing, otherwise.
+ksp_sync_stops() {
+  local m
+  m="$(ksp_sync_missing "${1:-$PWD}")" || return 1
+  [ -e "$(ksp_sync_file)" ] || return 1
+  printf '%s\n' "$m"
 }

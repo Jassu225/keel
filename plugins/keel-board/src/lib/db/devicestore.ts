@@ -10,6 +10,8 @@
 //   projects/{projectId}     ← one per project (name, colour, remotes); created once, never replaced here
 //   meta/project             ← retired; read and deleted by the backfill
 import type { StoreOp } from './outbox.js';
+import { sameJson } from '../json-equal.js';
+import { SERVER_TIME } from './server-time.js';
 import type {
   DeviceCommandDoc,
   DeviceDoc,
@@ -18,12 +20,14 @@ import type {
   MasterHandoffDoc,
   MasterRequestDoc,
   LegacyProjectDoc,
+  ProfileVersionDoc,
   ProjectDoc,
+  PushProfileResult,
   SettingsDoc,
   Unsubscribe,
   WorkUnitDoc,
 } from './types.js';
-import { ProjectRowMissingError, UnitPrefixTakenError } from './types.js';
+import { PROFILE_KEEP, ProjectRowMissingError, UnitPrefixTakenError } from './types.js';
 
 export const DEVICES = 'devices';
 export const SETTINGS_PATH = 'meta/settings';
@@ -33,6 +37,34 @@ export const MASTER_HANDOFFS = 'masterHandoffs';
 export const WORK_UNITS = 'workUnits';
 export const DEVICE_COMMANDS = 'deviceCommands';
 export const PROJECTS = 'projects';
+export const PROFILE_VERSIONS = 'profileVersions';
+
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const str = (v: unknown): string => (typeof v === 'string' ? v : '');
+
+/** An ISO stamp as ms (0 for none or not a time). */
+export function stampMs(v: unknown): number {
+  const ms = typeof v === 'string' ? Date.parse(v) : NaN;
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+/** A profile version's doc id: `<projectId>-<ms>`. */
+export const profileVersionId = (projectId: string, ms: number): string => `${projectId}-${ms}`;
+
+/** The ms a version's doc id ends in (0 when it has none). Project ids hold hyphens: the last one splits. */
+export function versionMs(id: string): number {
+  const n = Number(id.slice(id.lastIndexOf('-') + 1));
+  return Number.isFinite(n) ? n : 0;
+}
+
+/** The version docs of `projectId` to delete so the newest `keep` stay (newest = the later ms in the id). */
+export function versionsToPrune(docs: ReadonlyArray<{ id: string; data: Record<string, unknown> }>, projectId: string, keep: number): string[] {
+  return docs
+    .filter((d) => d.data.projectId === projectId)
+    .sort((a, b) => versionMs(b.id) - versionMs(a.id) || b.id.localeCompare(a.id))
+    .slice(Math.max(0, keep))
+    .map((d) => d.id);
+}
 
 /** Firestore refuses `undefined` fields; a JSON round-trip drops them. */
 function plain<T extends object>(doc: T): Record<string, unknown> {
@@ -68,6 +100,14 @@ export function raiseCounterPatch(counter: unknown, atLeast: number): { nextUnit
   return atLeast > c ? { nextUnit: atLeast } : null;
 }
 
+/** Delete the project's profile versions beyond the newest `keep`: the daemon's own copies, the one delete this store makes. */
+async function pruneVersions(db: DocDb, projectId: string, keep: number): Promise<void> {
+  const drop = versionsToPrune(await db.list(PROFILE_VERSIONS, ['projectId']), projectId, keep);
+  for (let i = 0; i < drop.length; i += 400) {
+    await db.write(drop.slice(i, i + 400).map((id): StoreOp => ({ op: 'delete', path: `${PROFILE_VERSIONS}/${id}` })));
+  }
+}
+
 export function docDeviceStore(db: DocDb): DeviceStore {
   return {
     async getDevices() {
@@ -85,8 +125,10 @@ export function docDeviceStore(db: DocDb): DeviceStore {
     async getSettings() {
       return (await db.get(SETTINGS_PATH)) as SettingsDoc | null;
     },
-    async mergeSettings(patch) {
-      await db.write([{ op: 'merge', path: SETTINGS_PATH, data: plain(patch) }]);
+    async mergeSettings(patch, opts) {
+      const op: StoreOp = { op: 'merge', path: SETTINGS_PATH, data: plain(patch) };
+      if (opts?.replace?.length) op.replace = [...opts.replace];
+      await db.write([op]);
     },
     async createSettings(doc) {
       return db.create(SETTINGS_PATH, plain(doc));
@@ -119,6 +161,95 @@ export function docDeviceStore(db: DocDb): DeviceStore {
     },
     async createProjectIfAbsent(doc) {
       return db.create(`${PROJECTS}/${doc.uid}`, plain(doc));
+    },
+    async pushProjectProfile({ id, profile, by, expectUpdatedAt, base, keep = PROFILE_KEEP }): Promise<PushProfileResult> {
+      const path = `${PROJECTS}/${id}`;
+      /** The writes that replace the row's profile and keep the one they replace (the version) with it. */
+      const opsFor = (cur: Record<string, unknown>): StoreOp[] => {
+        const ops: StoreOp[] = [];
+        if (isObject(cur.profile)) {
+          const at = str(cur.profileUpdatedAt);
+          const uid = profileVersionId(id, stampMs(at));
+          const v: ProfileVersionDoc = { uid, projectId: id, profile: cur.profile, updatedAt: at, updatedBy: str(cur.profileUpdatedBy) };
+          ops.push({ op: 'set', path: `${PROFILE_VERSIONS}/${uid}`, data: plain(v) });
+        }
+        // `profile` whole (a key the new one lacks must go), the time the store's own.
+        ops.push({ op: 'merge', path, data: plain({ profile, profileUpdatedAt: SERVER_TIME, profileUpdatedBy: by }), replace: ['profile'] });
+        return ops;
+      };
+      /** The write call only says it was sent (or queued): it is applied when the row shows it. */
+      const verified = async (): Promise<PushProfileResult> => {
+        try {
+          const after = await db.get(path);
+          if (after && sameJson(after.profile, profile) && after.profileUpdatedBy === by && stampMs(after.profileUpdatedAt) > stampMs(expectUpdatedAt)) {
+            return { status: 'ok', updatedAt: str(after.profileUpdatedAt) };
+          }
+        } catch {
+          // offline: queued
+        }
+        return { status: 'queued' };
+      };
+
+      // Online: the stamp check and the writes are ONE transaction, so another device's push between them can't be overwritten.
+      let seen: { row: Record<string, unknown> | null; verdict: 'missing' | 'stale' | 'go' } | undefined;
+      if (db.transactOps) {
+        try {
+          const wrote = await db.transactOps(path, (cur) => {
+            if (!cur) {
+              seen = { row: null, verdict: 'missing' };
+              return null;
+            }
+            if (stampMs(cur.profileUpdatedAt) !== stampMs(expectUpdatedAt)) {
+              seen = { row: cur, verdict: 'stale' };
+              return null;
+            }
+            seen = { row: cur, verdict: 'go' };
+            return opsFor(cur);
+          });
+          if (seen?.verdict === 'missing') throw new ProjectRowMissingError(id);
+          if (seen?.verdict === 'stale') return { status: 'stale', row: { ...(seen.row as unknown as ProjectDoc), uid: id } };
+          if (wrote) {
+            await pruneVersions(db, id, keep).catch(() => undefined);
+            return verified();
+          }
+          // not written and not decided: writes are off here; the outbox path below says what it does about that
+        } catch (e) {
+          if (e instanceof ProjectRowMissingError) throw e;
+          // The store could not be reached: the push is queued below (nothing was written).
+        }
+      }
+
+      // Offline (or a store without transactions): queued on the row the caller saw, applied when the outbox flushes. The
+      // version it keeps is of that row; whoever replaced it meanwhile keeps theirs when it pulls (lib/profile-sync.ts).
+      let cur: Record<string, unknown> | null = null;
+      let fresh = false;
+      if (seen?.row) {
+        cur = seen.row;
+        fresh = true;
+      } else {
+        try {
+          cur = await db.get(path);
+          fresh = true;
+        } catch {
+          cur = base ? (base as unknown as Record<string, unknown>) : null;
+        }
+      }
+      if (fresh && !cur) throw new ProjectRowMissingError(id);
+      if (!cur) throw new Error(`projects/${id} could not be read and the caller had no copy of it`);
+      if (fresh && stampMs(cur.profileUpdatedAt) !== stampMs(expectUpdatedAt)) return { status: 'stale', row: { ...(cur as unknown as ProjectDoc), uid: id } };
+      await db.write(opsFor(cur));
+      await pruneVersions(db, id, keep).catch(() => undefined);
+      return verified();
+    },
+    async saveProfileVersion(doc, keep = PROFILE_KEEP) {
+      await db.write([{ op: 'set', path: `${PROFILE_VERSIONS}/${doc.uid}`, data: plain(doc) }]);
+      await pruneVersions(db, doc.projectId, keep).catch(() => undefined);
+    },
+    async getProfileVersions(projectId) {
+      return (await db.list(PROFILE_VERSIONS))
+        .filter((d) => d.data.projectId === projectId)
+        .map((d) => ({ ...(d.data as unknown as ProfileVersionDoc), uid: d.id }))
+        .sort((a, b) => versionMs(b.uid) - versionMs(a.uid) || b.uid.localeCompare(a.uid));
     },
     // The unit-id prefix and counter (spec 8.10): transactions, so two Macs never
     // share a prefix or a number. A store without transactions can't hand them out.

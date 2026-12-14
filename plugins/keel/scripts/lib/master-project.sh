@@ -25,12 +25,12 @@ kmp_pick_id() {
     # master's folder is <dataDir>/master itself, whose name ("master") is no project.
     local dir_id
     dir_id="$(basename "${KEEL_MASTER_DIR%/}")"
-    if jq -e --arg id "$dir_id" '.projects[$id] != null' "$(ksp_registry)" >/dev/null 2>&1; then KMP_ID="$dir_id"; fi
+    if jq -e --arg id "$dir_id" '.projects[$id] != null' "$(ksp_registry_read)" >/dev/null 2>&1; then KMP_ID="$dir_id"; fi
   fi
   if [ -z "$KMP_ID" ]; then
     local cwd_root
     cwd_root="$(ksp_project_root "$PWD" 2>/dev/null || true)"
-    [ -z "$cwd_root" ] || KMP_ID="$(_ksp_entry "$cwd_root" "$(ksp_registry)" | cut -f2)"
+    [ -z "$cwd_root" ] || KMP_ID="$(_ksp_entry "$cwd_root" "$(ksp_registry_read)" | cut -f2)"
   fi
   [ -n "$KMP_ID" ] || {
     echo "${KMP_WHO:-keel}: no project: name one with --project <id>, or run it in a project's folder (ids: keel-project list)" >&2
@@ -44,7 +44,7 @@ kmp_pick_id() {
 # the `<name>-master` of the tmux session and the peer name is KMP_SAFE_NAME-master).
 kmp_resolve() {
   local id="$1" registry r
-  registry="$(ksp_registry)"
+  registry="$(ksp_registry_read)"
   KMP_NAME="$(jq -r --arg id "$id" '.projects[$id] | select(. != null) | (.name // $id)' "$registry" 2>/dev/null || true)"
   [ -n "$KMP_NAME" ] || {
     echo "${KMP_WHO:-keel}: project '$id' is not on this Mac's list ($registry; keel-project list)" >&2

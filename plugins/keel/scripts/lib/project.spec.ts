@@ -5,13 +5,16 @@
 // Every case uses real git in a throwaway folder.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
 import {
+  BrokenRegistryError,
   findByRemotes,
+  flowDataDir,
+  lastGoodPath,
   mainRoot,
   newProjectId,
   normalizeRemote,
@@ -22,9 +25,12 @@ import {
   planSet,
   planSetPrefix,
   readRegistry,
+  readRegistryDetailed,
   remotesOf,
   resolveProject,
   tildePath,
+  updateProject,
+  withRegistryLock,
   writeRegistry,
 } from './project.js'
 import { findLog, listLogs, moveProjectLogs, projectLogFile, renameSessionCache } from './time-log-files.js'
@@ -575,4 +581,232 @@ test('planSetPrefix: sets it by folder or by id; refuses a bad prefix, another p
   assert.throws(() => planSetPrefix(a, 'BEE', undefined, f.opts), new RegExp(`already used by project ${idB}`))
   assert.throws(() => planSetPrefix(a, 'ZZ', 'nope-123', f.opts), /No project nope-123/)
   assert.throws(() => planSetPrefix(f.home, 'ZZ', undefined, f.opts), /not a project on this Mac/)
+})
+
+// ── the write protocol and the broken-file fallback (docs/project-layers-contract.md, section 1) ──
+
+test('writeRegistry writes only what the caller changed since it read: two stale readers both keep their fields', () => {
+  const f = fixture()
+  const a = f.add(f.repo('a')).project.id
+  const b = f.add(f.repo('b')).project.id
+  const first = readRegistry(f.file)
+  const second = readRegistry(f.file)
+  // One reader sets a profile on a, the other a switch on b and a new project; both were read before either wrote.
+  first.projects[a].keelProfile = { ticketPrefixes: ['KAR'] }
+  first.projects[a].keelProfileUpdatedAt = '2026-12-14T09:00:00Z'
+  second.projects[b].board = false
+  second.projects.c = { id: 'c', name: 'c', roots: ['~/c'], remotes: [], board: true, backup: true, addedAt: 'x' }
+  writeRegistry(first, f.file)
+  writeRegistry(second, f.file)
+  const now = readRegistry(f.file)
+  assert.deepEqual(now.projects[a].keelProfile, { ticketPrefixes: ['KAR'] }, 'the first write survived the second')
+  assert.equal(now.projects[a].keelProfileUpdatedAt, '2026-12-14T09:00:00Z')
+  assert.equal(now.projects[b].board, false)
+  assert.ok(now.projects.c, 'the new project')
+  // The registry the second caller holds is what was written, so a third write from it changes nothing else.
+  assert.deepEqual(second, now)
+  second.projects[b].backup = false
+  writeRegistry(second, f.file)
+  assert.equal(readRegistry(f.file).projects[a].keelProfile?.ticketPrefixes?.[0], 'KAR')
+
+  // A field a caller removed goes; one it left alone is whatever the file has now.
+  const third = readRegistry(f.file)
+  const fourth = readRegistry(f.file)
+  delete third.projects[a].keelProfile
+  fourth.projects[a].unitPrefix = 'AA'
+  writeRegistry(third, f.file)
+  writeRegistry(fourth, f.file)
+  const end = readRegistry(f.file).projects[a]
+  assert.equal(end.keelProfile, undefined, 'removed by the first')
+  assert.equal(end.unitPrefix, 'AA', 'set by the second')
+
+  // A project one caller removed stays removed, and one another caller added is kept.
+  const gone = readRegistry(f.file)
+  const adds = readRegistry(f.file)
+  delete gone.projects[b]
+  adds.projects.d = { id: 'd', name: 'd', roots: ['~/d'], remotes: [], board: true, backup: true, addedAt: 'x' }
+  writeRegistry(gone, f.file)
+  writeRegistry(adds, f.file)
+  assert.deepEqual(Object.keys(readRegistry(f.file).projects).sort(), [a, 'c', 'd'].sort())
+
+  // A registry made from nothing is written whole (there is nothing it read).
+  writeRegistry({ v: 1, projects: {} }, f.file)
+  assert.deepEqual(readRegistry(f.file).projects, {})
+})
+
+test('updateProject: one entry read, changed and written under the lock; nothing else touched; an error writes nothing and lets go of the lock', () => {
+  const f = fixture()
+  const a = f.add(f.repo('a')).project.id
+  const b = f.add(f.repo('b')).project.id
+  const out = updateProject(a, (e) => {
+    e.settings = { board: true }
+  }, f.file)
+  assert.deepEqual(out.settings, { board: true })
+  assert.deepEqual(readRegistry(f.file).projects[a].settings, { board: true })
+  assert.equal(readRegistry(f.file).projects[b].settings, undefined)
+  assert.equal(updateProject(a, (e) => ({ ...e, name: 'renamed' }), f.file).name, 'renamed', 'a returned entry replaces it')
+  assert.throws(() => updateProject('nope-123', () => {}, f.file), /No project nope-123/)
+  const before = readFileSync(f.file, 'utf8')
+  assert.throws(
+    () =>
+      updateProject(a, (e) => {
+        e.name = 'half'
+        throw new Error('refused')
+      }, f.file),
+    /refused/,
+  )
+  assert.equal(readFileSync(f.file, 'utf8'), before)
+  assert.equal(existsSync(`${f.file}.lock`), false, 'released when the change threw')
+  assert.deepEqual(readdirSync(join(f.home, '.config', 'keel')), ['projects.json'], 'no temp file or lock left')
+})
+
+test('the lock: a fresh one is waited for and then refused, a stale one is broken, and it is released when the body throws', () => {
+  const f = fixture()
+  f.add(f.repo('a'))
+  const lock = `${f.file}.lock`
+  mkdirSync(lock)
+  const started = Date.now()
+  assert.throws(() => withRegistryLock(f.file, () => 'x', { waitMs: 150 }), /locked by another writer/)
+  assert.ok(Date.now() - started >= 140, 'it waited')
+  assert.ok(existsSync(lock), 'a lock that is not ours is left alone')
+  assert.throws(() => updateProject('x', () => {}, f.file, { waitMs: 50 }), /locked by another writer/, 'updateProject waits on it too')
+
+  // Older than 30 s: whoever held it died; it is broken and the write goes through.
+  const old = new Date(Date.now() - 31_000)
+  utimesSync(lock, old, old)
+  assert.equal(withRegistryLock(f.file, () => 'ran'), 'ran')
+  assert.equal(existsSync(lock), false)
+  assert.deepEqual(readdirSync(join(f.home, '.config', 'keel')), ['projects.json'], 'the broken lock left nothing behind')
+
+  assert.throws(() => withRegistryLock(f.file, () => { throw new Error('boom') }), /boom/)
+  assert.equal(existsSync(lock), false, 'released after a throw')
+})
+
+test('the lock carries an owner token and is released only when the token is still ours', () => {
+  const f = fixture()
+  f.add(f.repo('a'))
+  const lock = `${f.file}.lock`
+  withRegistryLock(f.file, () => {
+    const token = readFileSync(join(lock, 'owner'), 'utf8').trim()
+    assert.match(token, new RegExp(`^${process.pid}-[0-9a-f]{16}$`), 'pid and a random part')
+  })
+  assert.equal(existsSync(lock), false)
+
+  // Our lock was broken as stale and another writer made a fresh one: we must not remove it.
+  withRegistryLock(f.file, () => {
+    rmSync(lock, { recursive: true })
+    mkdirSync(lock)
+    writeFileSync(join(lock, 'owner'), 'other-writer-1234\n')
+  })
+  assert.equal(readFileSync(join(lock, 'owner'), 'utf8').trim(), 'other-writer-1234', "someone else's lock is left alone")
+  rmSync(lock, { recursive: true })
+
+  // Two tokens differ.
+  const seen: string[] = []
+  for (let i = 0; i < 2; i++) withRegistryLock(f.file, () => seen.push(readFileSync(join(lock, 'owner'), 'utf8').trim()))
+  assert.notEqual(seen[0], seen[1])
+})
+
+test('the lock: a stale lock with an owner is broken and leaves nothing behind; a fresh one is never broken', () => {
+  const f = fixture()
+  f.add(f.repo('a'))
+  const lock = `${f.file}.lock`
+  // A stale lock with an owner: broken, the write goes through, nothing is left over.
+  mkdirSync(lock)
+  writeFileSync(join(lock, 'owner'), 'dead-writer-1\n')
+  const old = new Date(Date.now() - 31_000)
+  utimesSync(lock, old, old)
+  assert.equal(withRegistryLock(f.file, () => 'ran'), 'ran')
+  assert.deepEqual(readdirSync(join(f.home, '.config', 'keel')), ['projects.json'])
+
+  // A lock that is fresh is never broken, whatever the wait: the writer gives up instead.
+  mkdirSync(lock)
+  writeFileSync(join(lock, 'owner'), 'live-writer-1\n')
+  assert.throws(() => withRegistryLock(f.file, () => 'x', { waitMs: 100, staleMs: 60_000 }), /locked by another writer/)
+  assert.equal(readFileSync(join(lock, 'owner'), 'utf8').trim(), 'live-writer-1')
+  rmSync(lock, { recursive: true })
+})
+
+test('writeRegistry: a project another writer removed is not brought back as a partial entry; the change is dropped and reported', () => {
+  const f = fixture()
+  const a = f.add(f.repo('a')).project.id
+  const b = f.add(f.repo('b')).project.id
+  const mine = readRegistry(f.file)
+  const remover = readRegistry(f.file)
+  mine.projects[a].unitPrefix = 'AA'
+  mine.projects[b].board = false
+  delete remover.projects[a]
+  assert.deepEqual(writeRegistry(remover, f.file), [])
+  assert.deepEqual(writeRegistry(mine, f.file), [a], 'the changed entry that is gone is reported')
+  const now = readRegistry(f.file)
+  assert.equal(now.projects[a], undefined, 'not resurrected')
+  assert.equal(now.projects[b].board, false, 'the rest of the change is written')
+  assert.deepEqual(Object.keys(mine.projects), [b], 'the caller holds what was written')
+
+  // One that was removed and that this caller did not change stays gone, with nothing reported.
+  const c = f.add(f.repo('c')).project.id
+  const reader = readRegistry(f.file)
+  const gone = readRegistry(f.file)
+  delete gone.projects[c]
+  reader.projects[b].backup = false
+  writeRegistry(gone, f.file)
+  assert.deepEqual(writeRegistry(reader, f.file), [])
+  assert.equal(readRegistry(f.file).projects[c], undefined)
+})
+
+test('a writer refuses a broken file, naming it and the line; the file is left as it is', () => {
+  const f = fixture()
+  const a = f.add(f.repo('a')).project.id
+  const reg = readRegistry(f.file)
+  writeFileSync(f.file, '{\n  "v": 1,\n  "projects": {\n    oops\n  }\n}\n')
+  const before = readFileSync(f.file, 'utf8')
+  for (const write of [() => writeRegistry(reg, f.file), () => updateProject(a, () => {}, f.file)]) {
+    try {
+      write()
+      assert.fail('should have refused')
+    } catch (e) {
+      assert.ok(e instanceof BrokenRegistryError)
+      assert.equal(e.file, f.file)
+      assert.equal(e.line, 4)
+      assert.match(e.message, new RegExp(`${f.file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} is not valid JSON \\(line 4, column \\d+\\)`))
+    }
+  }
+  assert.equal(readFileSync(f.file, 'utf8'), before)
+  assert.equal(existsSync(`${f.file}.lock`), false)
+})
+
+test('a broken file is read from the daemon\'s last good copy; a writer still refuses; no copy, or a bad one, throws', () => {
+  const f = fixture()
+  const a = f.add(f.repo('a')).project.id
+  const lastGood = join(f.home, 'data', 'projects.last-good.json')
+  mkdirSync(join(f.home, 'data'))
+  writeFileSync(lastGood, readFileSync(f.file, 'utf8'))
+  writeFileSync(f.file, '{ not json')
+
+  const read = readRegistryDetailed(f.file, { lastGood })
+  assert.equal(read.source, 'last-good')
+  assert.equal(read.lastGood, lastGood)
+  assert.match(read.problem ?? '', /not valid JSON/)
+  assert.ok(read.registry.projects[a])
+  assert.ok(readRegistry(f.file, { lastGood }).projects[a])
+  // What was read from the copy is never written back.
+  assert.throws(() => writeRegistry(read.registry, f.file), /not valid JSON/)
+  assert.equal(readFileSync(f.file, 'utf8'), '{ not json')
+
+  // No copy, a null copy, a copy that is no registry: the file's own problem.
+  assert.throws(() => readRegistry(f.file, { lastGood: null }), /not valid JSON/)
+  assert.throws(() => readRegistry(f.file, { lastGood: join(f.home, 'data', 'none.json') }), /not valid JSON/)
+  writeFileSync(lastGood, '{ also not json')
+  assert.throws(() => readRegistry(f.file, { lastGood }), /projects\.json is not valid JSON/)
+  // A file that parses is read as it is, copy or not; a missing one is empty.
+  writeFileSync(f.file, JSON.stringify({ v: 1, projects: {} }))
+  assert.equal(readRegistryDetailed(f.file, { lastGood }).source, 'file')
+  assert.equal(readRegistryDetailed(join(f.home, 'nope.json'), { lastGood }).source, 'missing')
+})
+
+test('the last good copy lives in keel-board\'s data folder, which is the per-Mac one unless KEEL_BOARD_DATA says', () => {
+  assert.equal(flowDataDir({ HOME: '/h' }), '/h/.claude/plugins/data/keel-board/mac')
+  assert.equal(lastGoodPath({ HOME: '/h' }), '/h/.claude/plugins/data/keel-board/mac/projects.last-good.json')
+  assert.equal(lastGoodPath({ HOME: '/h', KEEL_BOARD_DATA: '/d' }), '/d/projects.last-good.json')
+  assert.equal(lastGoodPath({ HOME: '/h', KEEL_TRY: '1' }), '/h/.claude/plugins/data/keel-board/try/projects.last-good.json')
 })

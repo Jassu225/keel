@@ -26,6 +26,21 @@ INVOKE_DIR="$(pwd)"
 #            fails stops the script (the worktree stays)
 # Commands run with KEEL_PROFILE_DIR (the profile plugin's folder) and
 # KEEL_MAIN_DIR (the main checkout) set. Without a profile there is nothing more.
+# A profile of the new shape (keelProfile in the project list, docs/project-layers-contract.md)
+# has only `dir` (also `~/…`, and this Mac's override), `ticket_names` and `copy`: no
+# `before` or `setup`, and no KEEL_PROFILE_DIR. Instead every plugin switched on in the
+# project (plugin-name order) may declare `events.worktree-setup` in its keel-plugin.json:
+# `before` runs in the main checkout before the worktree is made, `after` in the new
+# worktree after the copies and the task list. The first failure stops the script (the
+# worktree stays, as with a failing inline step). A script gets the merged project config
+# on stdin (ksp_project_config_json) and KEEL_PLUGIN_ROOT (the plugin's folder); its
+# path must resolve inside that folder and be executable. A legacy profile runs its
+# inline before/setup and never the events.
+# Where keel-board is switched on and has not synced the project's profile yet (no
+# profile, and <data dir>/projects-sync.json exists but has no entry for the project)
+# this stops before making anything: a worktree with no copies or setup would be wrong.
+# With projects-sync.json missing altogether (keel-board too old to write it, or not
+# started) it only warns on stderr and goes on (docs/project-layers-contract.md, section 8).
 
 # Colors for output
 RED='\033[0;31m'
@@ -61,12 +76,22 @@ MAIN_REPO_DIR="$(git -C "$INVOKE_DIR" rev-parse --show-toplevel 2>/dev/null)" ||
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/lib/keel-config.sh"
 . "$SCRIPT_DIR/lib/project.sh"
-PROFILE_FILE="$(ksp_profile_file "$MAIN_REPO_DIR" || true)"
+PROFILE_KIND="$(ksp_profile_kind "$MAIN_REPO_DIR" 2>/dev/null || true)"
+PROFILE_JSON="$(ksp_profile_json "$MAIN_REPO_DIR" 2>/dev/null || true)"
+# A profile.json (and its plugin's folder) exists only for the legacy shape; a
+# profile of the new shape (keelProfile in the project list) has none.
+PROFILE_FILE=""
+[[ "$PROFILE_KIND" != legacy ]] || PROFILE_FILE="$(ksp_profile_file "$MAIN_REPO_DIR" || true)"
 export KEEL_PROFILE_DIR="${PROFILE_FILE%/profile.json}" KEEL_MAIN_DIR="$MAIN_REPO_DIR"
 # One value of the profile's `worktree`: a string, or a list one item per line.
+# `before` and `setup` are the legacy shape's inline commands; a profile of the
+# new shape has none (a plugin's events do that).
 profile_worktree() {
-    [[ -n "$PROFILE_FILE" ]] || return 0
-    jq -r "(.worktree.$1) // empty | if type == \"array\" then .[] else . end | strings" "$PROFILE_FILE" 2>/dev/null || true
+    [[ -n "$PROFILE_JSON" ]] || return 0
+    if [[ "$PROFILE_KIND" == new ]]; then
+        case "$1" in before|setup) return 0 ;; esac
+    fi
+    printf '%s' "$PROFILE_JSON" | jq -r "(.worktree.$1) // empty | if type == \"array\" then .[] else . end | strings" 2>/dev/null || true
 }
 
 # Where worktrees go: the profile's `dir` (relative to the main checkout), else
@@ -74,6 +99,8 @@ profile_worktree() {
 WORKTREES_DIR_SETTING="$(profile_worktree dir)"
 WORKTREES_DIR_SETTING="${WORKTREES_DIR_SETTING:-../$(basename "$MAIN_REPO_DIR")-worktree}"
 case "$WORKTREES_DIR_SETTING" in
+    "~") WORKTREES_BASE_DIR="$HOME" ;;
+    "~/"*) WORKTREES_BASE_DIR="$HOME/${WORKTREES_DIR_SETTING#\~/}" ;;
     /*) WORKTREES_BASE_DIR="$WORKTREES_DIR_SETTING" ;;
     *) WORKTREES_BASE_DIR="$MAIN_REPO_DIR/$WORKTREES_DIR_SETTING" ;;
 esac
@@ -88,6 +115,55 @@ if [[ "${1:-}" == "--print-path" ]]; then
     echo "${WORKTREES_BASE_DIR}/$2"
     exit 0
 fi
+
+# Never silent: a Mac whose keel-board has synced projects but not this one makes no
+# worktree (projects-sync.json is there and lacks the project). With the file missing
+# altogether (a keel-board too old to write it, or not started) the worktree is made,
+# with this warning; the SessionStart line and the doctor say the same.
+if SYNC_MESSAGE="$(ksp_sync_stops "$MAIN_REPO_DIR" 2>/dev/null)"; then
+    error "$SYNC_MESSAGE"
+    exit 1
+elif SYNC_MESSAGE="$(ksp_sync_missing "$MAIN_REPO_DIR" 2>/dev/null)"; then
+    warn "$SYNC_MESSAGE (projects-sync.json is missing: keel-board here may be too old to write it; making the worktree anyway, which may lack the project's copies and setup)"
+fi
+
+# A profile of the new shape may have come from another Mac's store with references
+# this Mac can't resolve (a plugin too old or missing here): make no worktree that
+# would silently lack its rules or setup. `profile check` resolves every reference.
+if [[ "$PROFILE_KIND" == new ]]; then
+    if ! CHECK_OUT="$(cd "$MAIN_REPO_DIR" && "$SCRIPT_DIR/keel-project" profile check 2>&1)"; then
+        error "This project's profile can't be used on this Mac yet (update its plugins, then try again):"
+        printf '%s\n' "$CHECK_OUT" >&2
+        exit 1
+    fi
+fi
+
+# The worktree-setup event of every plugin switched on in the project (profiles of
+# the new shape only): `before` or `after`, run in the directory $2.
+CONFIG_JSON=""
+run_worktree_event() {
+    [[ "$PROFILE_KIND" == new ]] || return 0
+    local phase="$1" where="$2" plugin found folder script rc
+    [[ -n "$CONFIG_JSON" ]] || CONFIG_JSON="$(ksp_project_config_json "$MAIN_REPO_DIR" 2>/dev/null || true)"
+    [[ -n "$CONFIG_JSON" ]] || CONFIG_JSON='{}'
+    while IFS= read -r plugin; do
+        [[ -n "$plugin" ]] || continue
+        rc=0
+        found="$(ksp_event_script "$plugin" worktree-setup "$phase" "$MAIN_REPO_DIR")" || rc=$?
+        [[ "$rc" != 1 ]] || continue
+        if [[ "$rc" != 0 ]]; then
+            error "Plugin ${plugin}: its worktree-setup ${phase} step cannot be run (reason above); stopping, nothing is skipped silently"
+            exit 1
+        fi
+        folder="${found%%$'\t'*}"
+        script="${found#*$'\t'}"
+        info "worktree-setup ${phase} (${plugin}): ${script}"
+        if ! (cd "$where" && KEEL_PLUGIN_ROOT="$folder" "$script" <<<"$CONFIG_JSON" >&2); then
+            error "worktree-setup ${phase} of plugin ${plugin} failed"
+            exit 1
+        fi
+    done < <(ksp_plugins_on "$MAIN_REPO_DIR")
+}
 
 # Parse arguments - supports both:
 #   <worktree-name> [base-branch] [-b new-branch-name]
@@ -248,6 +324,8 @@ while IFS= read -r cmd; do
         exit 1
     fi
 done < <(profile_worktree before)
+# The plugins' worktree-setup `before` (profiles of the new shape).
+run_worktree_event before "$MAIN_REPO_DIR"
 
 # Create the worktrees base directory if it doesn't exist
 if [[ ! -d "$WORKTREES_BASE_DIR" ]]; then
@@ -327,6 +405,8 @@ while IFS= read -r cmd; do
         exit 1
     fi
 done < <(profile_worktree setup)
+# The plugins' worktree-setup `after`, in the new worktree (profiles of the new shape).
+run_worktree_event after "$WORKTREE_PATH"
 
 echo "" >&2
 success "Worktree setup complete!"

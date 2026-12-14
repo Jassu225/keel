@@ -473,6 +473,16 @@ emit_env() {
     [ -n "$v" ] || continue
     printf '    <key>CLAUDE_PLUGIN_OPTION_%s</key><string>%s</string>\n' "$k" "$v"
   done
+  # Dev mode, this copy being the dev one: the keel commands the daemon runs
+  # (keel-project and the rest) come from the same clone, as in try mode, so a
+  # change that spans keel and keel-board is tried whole.
+  if [ -f "$DATA_DIR/dev-mode.json" ] && [ -x "$PLUGIN_ROOT/../keel/scripts/keel-project" ]; then
+    local dev_root
+    dev_root="$(jq -r '.root // empty' "$DATA_DIR/dev-mode.json" 2>/dev/null || true)"
+    if [ -n "$dev_root" ] && [ "$(cd "$dev_root" 2>/dev/null && pwd -P)" = "$(cd "$PLUGIN_ROOT" && pwd -P)" ]; then
+      printf '    <key>KEEL_ROOT_KEEL</key><string>%s</string>\n' "${KEEL_ROOT_KEEL:-$(cd "$PLUGIN_ROOT/../keel" && pwd)}"
+    fi
+  fi
   # Only point firebase-admin at the emulator when firestore is the active
   # provider in emulator mode — pocketbase users never touch Firestore.
   if [ "$DBP" = "firestore" ] && [ "${CLAUDE_PLUGIN_OPTION_firestore_mode:-emulator}" = "emulator" ]; then

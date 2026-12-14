@@ -114,6 +114,11 @@ if [ "$TRY" = 0 ] && [ -f "$DEV_MARK" ]; then
   if [ -n "$DEV_ROOT" ] && [ -x "$DEV_ROOT/bin/keel-board" ]; then
     if [ "$(cd "$DEV_ROOT" && pwd -P)" = "$(cd "$PLUGIN_ROOT" && pwd -P)" ]; then
       DEV_ROOT="" # this is the dev copy itself
+      # Its board (and anything it starts) runs the keel commands from the same clone.
+      if [ -z "${KEEL_ROOT_KEEL:-}" ] && [ -x "$PLUGIN_ROOT/../keel/scripts/keel-project" ]; then
+        KEEL_ROOT_KEEL="$(cd "$PLUGIN_ROOT/../keel" && pwd)"
+        export KEEL_ROOT_KEEL
+      fi
     fi
   else
     [ -z "$DEV_ROOT" ] || echo "keel-board: dev mode names $DEV_ROOT, which has no bin/keel-board: ignoring it (keel-board-dev off clears it)" >&2

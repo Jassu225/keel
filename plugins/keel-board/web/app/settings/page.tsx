@@ -1,7 +1,9 @@
 'use client';
 // Settings — the projects this Mac follows (name, colour, stop showing one), the
 // worktree-removal command, the archive, reminders, devices, each project's
-// master (device, stop / start) and briefing.
+// master (device, stop / start), its profile and this Mac's overrides
+// (components/ProfileSettings.tsx) and briefing. Each setting carries the badge of
+// the layer it lives in: profile, store or device (components/LayerBadge.tsx).
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { AppHeader, masterLabel } from '@/components/AppHeader';
@@ -13,6 +15,8 @@ import {
   isDeviceStale,
 } from '@/components/DeviceChip';
 import { useShared } from '@/lib/boardData';
+import { LayerBadge } from '@/components/LayerBadge';
+import { ProfileSettings } from '@/components/ProfileSettings';
 import { ProjectsSettings } from '@/components/ProjectsSettings';
 import { setMasterDevice, setMasterStopped } from '@/lib/masterActions';
 import { followsProject, masterView } from '@/lib/masterView';
@@ -408,7 +412,7 @@ function MastersSection({ projectId }: { projectId: string }) {
   return (
     <section className="mt-6 rounded-lg border border-slate-800 bg-slate-900 p-5" aria-labelledby="masters-settings" id="masters">
       <h2 id="masters-settings" className="text-sm font-semibold text-slate-200">
-        Master
+        Master <LayerBadge layer="store" />
       </h2>
       <p className="mt-1 text-xs text-slate-400">
         The project&apos;s master: a long-running Claude session in its checkout that does
@@ -916,7 +920,7 @@ export default function Settings() {
 
         <section className="mt-6 rounded-lg border border-slate-800 bg-slate-900 p-5" aria-labelledby="names-settings">
           <h2 id="names-settings" className="text-sm font-semibold text-slate-200">
-            Briefing: you
+            Briefing: you <LayerBadge layer="store" />
           </h2>
           <p className="mt-1 text-xs text-slate-400">
             Who you are to every project&apos;s Briefing: the names people write you by, and whose asks get a shorter window.
@@ -987,7 +991,7 @@ export default function Settings() {
 
         <div className="mt-10 border-b border-slate-800 pb-2 first:mt-0">
           <h2 className="text-base font-semibold text-slate-100">{project ? `Project settings: ${project.name}` : 'Project settings'}</h2>
-          <p className="mt-0.5 text-xs text-slate-400">Only this project&apos;s; each project has its own. The worktree removal command is also per device.</p>
+          <p className="mt-0.5 text-xs text-slate-400">Only this project&apos;s; each project has its own. Each setting is badged by where it lives: profile (shared by every Mac), store (shared) or device (this Mac only).</p>
           {choices.length > 1 && (
             <div className="mt-2 flex items-center gap-2">
               <label htmlFor="settings-project" className="text-xs text-slate-400">
@@ -1013,6 +1017,8 @@ export default function Settings() {
           <>
             <MastersSection projectId={projectId} />
 
+            <ProfileSettings projectId={projectId} />
+
             {loadError && (
               <p role="alert" className="mt-4 text-xs text-red-400">
                 {loadError}
@@ -1022,7 +1028,7 @@ export default function Settings() {
 
         <section className="mt-6 rounded-lg border border-slate-800 bg-slate-900 p-5">
           <h2 className="text-sm font-semibold text-slate-200">
-            Worktree removal command <span className="font-normal text-slate-500">· this device</span>
+            Worktree removal command <LayerBadge layer="device" />
           </h2>
           <p className="mt-1 text-xs text-slate-400">
             Run when you click one of this project&apos;s cards&apos; <span className="text-slate-300">Remove</span> on this
@@ -1057,7 +1063,9 @@ export default function Settings() {
         </section>
 
         <section className="mt-6 rounded-lg border border-slate-800 bg-slate-900 p-5">
-          <h2 className="text-sm font-semibold text-slate-200">Archive to Google Cloud Storage</h2>
+          <h2 className="text-sm font-semibold text-slate-200">
+            Archive to Google Cloud Storage <LayerBadge layer="store" />
+          </h2>
           <p className="mt-1 text-xs text-slate-400">
             When enabled, removing a worktree first compresses its{' '}
             <span className="text-slate-300">transcript</span> and{' '}
@@ -1194,7 +1202,9 @@ export default function Settings() {
         </section>
 
         <section className="mt-6 rounded-lg border border-slate-800 bg-slate-900 p-5">
-          <h2 className="text-sm font-semibold text-slate-200">Reminders</h2>
+          <h2 className="text-sm font-semibold text-slate-200">
+            Reminders <LayerBadge layer="store" />
+          </h2>
           <p className="mt-1 text-xs text-slate-400">
             When a session stops (idle awaiting you), notify immediately then repeat every N minutes
             until it resumes, ends, or hits the cap. Pause a session's nudge from its card; set
@@ -1298,7 +1308,7 @@ export default function Settings() {
 
         <section className="mt-6 rounded-lg border border-slate-800 bg-slate-900 p-5" aria-labelledby="briefing-settings">
           <h2 id="briefing-settings" className="text-sm font-semibold text-slate-200">
-            Briefing
+            Briefing <LayerBadge layer="store" />
           </h2>
           <p className="mt-1 text-xs text-slate-400">
             Each project&apos;s master Claude session (see Masters) reads the project&apos;s sources (Slack today: DMs,

@@ -8,6 +8,7 @@
 // `memory.ts` is the daemon's dry-run writer, not this.
 import { applyMerge } from './merge.js';
 import type { StoreOp } from './outbox.js';
+import { withServerTime } from './server-time.js';
 import type { DocDb, Unsubscribe, WatchQuery } from './types.js';
 
 type Doc = Record<string, unknown>;
@@ -19,7 +20,12 @@ export class MemoryDocDb implements DocDb {
   private watchers: Array<{ coll: string; fields: string[]; query: WatchQuery; fn: (docs: Array<{ id: string; data: Doc }>) => void }> = [];
   private docWatchers: Array<{ path: string; fn: (data: Doc | null) => void }> = [];
 
-  constructor(seed: Record<string, Doc> = {}) {
+  /** What a SERVER_TIME marker becomes (lib/db/server-time.ts): this store's clock, strictly after its last stamp. */
+  private lastStamp = 0;
+  private clock: () => number;
+
+  constructor(seed: Record<string, Doc> = {}, opts: { now?: () => number } = {}) {
+    this.clock = opts.now ?? Date.now;
     for (const [p, d] of Object.entries(seed)) this.docs.set(p, structuredClone(d));
   }
 
@@ -43,9 +49,19 @@ export class MemoryDocDb implements DocDb {
     return out.sort((a, b) => a.id.localeCompare(b.id));
   }
 
+  /** The store's time now as an ISO string; never equal to an earlier one. */
+  serverTime(): string {
+    this.lastStamp = Math.max(this.clock(), this.lastStamp + 1);
+    return new Date(this.lastStamp).toISOString();
+  }
+
+  private stamped<T extends Doc | undefined>(data: T): T {
+    return withServerTime(data, () => this.serverTime());
+  }
+
   async create(path: string, data: Doc): Promise<boolean> {
     if (this.docs.has(path)) return false;
-    this.docs.set(path, structuredClone(data));
+    this.docs.set(path, structuredClone(this.stamped(data)));
     this.notify(path);
     return true;
   }
@@ -54,12 +70,30 @@ export class MemoryDocDb implements DocDb {
     if (ops.length === 0) return;
     if (ops.length > 500) throw new Error(`a batch holds at most 500 writes (got ${ops.length})`);
     this.batches.push(ops.map((o) => structuredClone(o)));
+    this.applyOps(ops);
+  }
+
+  private applyOps(ops: StoreOp[]): void {
     for (const o of ops) {
+      const data = this.stamped(o.data);
       if (o.op === 'delete') this.docs.delete(o.path);
-      else if (o.op === 'merge') this.docs.set(o.path, applyMerge(this.docs.get(o.path), { data: o.data, replace: o.replace }));
-      else this.docs.set(o.path, structuredClone(o.data ?? {}));
+      else if (o.op === 'merge') this.docs.set(o.path, applyMerge(this.docs.get(o.path), { data, replace: o.replace }));
+      else this.docs.set(o.path, structuredClone(data ?? {}));
       this.notify(o.path);
     }
+  }
+
+  async transactOps(path: string, fn: (current: Doc | null) => StoreOp[] | null | Promise<StoreOp[] | null>): Promise<boolean> {
+    const run = async (): Promise<boolean> => {
+      const ops = await fn(this.docs.has(path) ? structuredClone(this.docs.get(path)!) : null);
+      if (!ops || ops.length === 0) return false;
+      this.batches.push(ops.map((o) => structuredClone(o)));
+      this.applyOps(ops);
+      return true;
+    };
+    const out = this.txChain.then(run, run);
+    this.txChain = out.catch(() => undefined);
+    return out;
   }
 
   /** Transactions run one at a time (an async `fn` must not interleave with another). */

@@ -34,7 +34,9 @@ import type {
   MasterRequestDoc,
   SettingsDoc,
   LegacyProjectDoc,
+  ProfileVersionDoc,
   ProjectDoc,
+  PushProfileResult,
   ReminderDoc,
   SessionDoc,
   SessionSource,
@@ -42,8 +44,8 @@ import type {
   Unsubscribe,
   WorkUnitDoc,
 } from '../types.js';
-import { ProjectRowMissingError, UnitPrefixTakenError } from '../types.js';
-import { firstFreeNumber, nextNumber, raiseCounterPatch } from '../devicestore.js';
+import { PROFILE_KEEP, ProjectRowMissingError, UnitPrefixTakenError } from '../types.js';
+import { firstFreeNumber, nextNumber, profileVersionId, raiseCounterPatch, stampMs, versionMs } from '../devicestore.js';
 import { assertStillMine, PB_LOCK_OPTIONS, PB_REQUEST_TIMEOUT_MS, withFileLock, type HeldLock } from '../file-lock.js';
 
 // `projects` also holds the retired meta/project row (data = LegacyProjectDoc)
@@ -68,6 +70,7 @@ const MASTER_EVENTS = 'master_events';
 const DEVICES = 'devices';
 const META = 'meta';
 const MASTER_REQUESTS = 'master_requests';
+const PROFILE_VERSIONS = 'profile_versions';
 
 /** `projectKey={:k}`, or no filter for ANY_PROJECT (''): every project's rows. */
 function projectFilter(pb: PocketBase, projectId: string, more = '', params: Record<string, unknown> = {}): string {
@@ -662,9 +665,9 @@ class PocketbaseDevices implements DeviceStore {
     // A lock is left over only when its holder is dead (round 27); every write checks it is still ours first.
     return withFileLock(this.settingsLockFile(), fn, PB_LOCK_OPTIONS);
   }
-  async mergeSettings(patch: Partial<SettingsDoc>): Promise<void> {
+  async mergeSettings(patch: Partial<SettingsDoc>, opts?: { replace?: string[] }): Promise<void> {
     if (this.gate.drop()) return;
-    await this.underSettingsLock((held) => this.merge(META, 'settings', patch as Record<string, unknown>, undefined, held));
+    await this.underSettingsLock((held) => this.merge(META, 'settings', patch as Record<string, unknown>, opts?.replace, held));
   }
   /** Read-modify-write under the settings lock (PocketBase has no transaction). */
   async raiseVersion(patch: (current: SettingsDoc | null) => Partial<SettingsDoc> | null): Promise<SettingsDoc | null> {
@@ -759,6 +762,65 @@ class PocketbaseDevices implements DeviceStore {
     const cur = await this.row(PROJECTS, 'key', id);
     if (!cur || !isProjectData(cur.data)) throw new ProjectRowMissingError(id);
     return { id: cur.id, data: cur.data as Record<string, unknown> };
+  }
+  /**
+   * A project's profile (docs/project-layers-contract.md section 6). The doc lives in `data` like every
+   * field of the row, and `profile`, `profileUpdatedAt`, `profileUpdatedBy` are mirrored out into their
+   * own columns (pb_migrations/1700000008_profiles.js). `profileUpdatedAt` is this store's time: the
+   * PocketBase server is a local process of this one Mac, which is its only writer, so the Mac's clock
+   * IS the store's clock (the records' own `updated` field is not declared in these collections, and
+   * Firestore's cross-Mac skew cannot happen here); it is kept strictly after the row's last stamp.
+   * Under the same lock file as the unit counter: one read-modify-write at a time on this Mac.
+   */
+  async pushProjectProfile(a: {
+    id: string;
+    profile: Record<string, unknown>;
+    by: string;
+    expectUpdatedAt: string | null;
+    base?: ProjectDoc | null;
+    keep?: number;
+  }): Promise<PushProfileResult> {
+    const { id, profile, by, expectUpdatedAt, keep = PROFILE_KEEP } = a;
+    this.refuse(`projects/${id}`);
+    return withFileLock(this.lockFile(), async (held) => {
+      const cur = await this.projectRow(id);
+      const prev = cur.data as Record<string, unknown>;
+      if (stampMs(prev.profileUpdatedAt) !== stampMs(expectUpdatedAt)) return { status: 'stale', row: { ...(prev as unknown as ProjectDoc), uid: id } } as PushProfileResult;
+      const at = typeof prev.profileUpdatedAt === 'string' ? prev.profileUpdatedAt : '';
+      if (prev.profile && typeof prev.profile === 'object') {
+        const uid = profileVersionId(id, stampMs(at));
+        const v: ProfileVersionDoc = { uid, projectId: id, profile: prev.profile as Record<string, unknown>, updatedAt: at, updatedBy: typeof prev.profileUpdatedBy === 'string' ? prev.profileUpdatedBy : '' };
+        await this.putVersion(v);
+      }
+      const stamp = new Date(Math.max(Date.now(), stampMs(at) + 1)).toISOString();
+      const clean = JSON.parse(JSON.stringify({ profile, profileUpdatedAt: stamp, profileUpdatedBy: by })) as Record<string, unknown>;
+      const data = applyMerge(prev, { data: clean, replace: ['profile'] });
+      assertStillMine(held, `projects/${id}`);
+      await this.pb.collection(PROJECTS).update(cur.id, { data, profile: data.profile, profileUpdatedAt: stamp, profileUpdatedBy: by });
+      await this.pruneVersions(id, keep).catch(() => undefined);
+      return { status: 'ok', updatedAt: stamp } as PushProfileResult;
+    }, PB_LOCK_OPTIONS);
+  }
+  private async putVersion(doc: ProfileVersionDoc): Promise<void> {
+    if (await this.row(PROFILE_VERSIONS, 'uid', doc.uid)) return; // the same version again: already kept
+    await this.pb.collection(PROFILE_VERSIONS).create({ uid: doc.uid, projectKey: doc.projectId, updatedAt: doc.updatedAt, data: JSON.parse(JSON.stringify(doc)) });
+  }
+  private async versionRows(projectId: string): Promise<Array<{ id: string; uid: string; data: ProfileVersionDoc }>> {
+    const recs = await this.pb.collection(PROFILE_VERSIONS).getFullList({ filter: this.pb.filter('projectKey={:k}', { k: projectId }) });
+    return recs
+      .map((r) => ({ id: r.id, uid: String(r.uid), data: r.data as ProfileVersionDoc }))
+      .sort((x, y) => versionMs(y.uid) - versionMs(x.uid) || y.uid.localeCompare(x.uid));
+  }
+  private async pruneVersions(projectId: string, keep: number): Promise<void> {
+    for (const r of (await this.versionRows(projectId)).slice(Math.max(0, keep))) await this.pb.collection(PROFILE_VERSIONS).delete(r.id);
+  }
+  async saveProfileVersion(doc: ProfileVersionDoc, keep = PROFILE_KEEP): Promise<void> {
+    this.refuse(`${PROFILE_VERSIONS}/${doc.uid}`);
+    await this.putVersion(doc);
+    await this.pruneVersions(doc.projectId, keep).catch(() => undefined);
+  }
+  async getProfileVersions(projectId: string): Promise<ProfileVersionDoc[]> {
+    return (await this.versionRows(projectId)).map((r) => ({ ...r.data, uid: r.uid }));
   }
   async setUnitPrefix(id: string, prefix: string): Promise<void> {
     this.refuse(`projects/${id}`);

@@ -35,6 +35,7 @@ import { outboxEntries, outboxFiles, overlay } from '@/lib/outbox';
 import { adminFirestore, serverConfig } from '@/lib/serverdb';
 import { readScopeCache, writeScopeCache } from '@/lib/storeCache';
 import { openStream } from '@/lib/liveRegistry';
+import { pendingStamps, readStamps } from '@/lib/serverTime';
 
 export const dynamic = 'force-dynamic';
 
@@ -242,7 +243,7 @@ export async function GET(req: Request): Promise<Response> {
       const view = (s: Source, docs: Doc[]): Doc[] => {
         if (!s.coll || !s.idField) return docs;
         const field = s.idField;
-        const out = overlay(docs, outboxEntries(cfg.dataDir), s.coll, (d) => String(d[field] ?? ''), s.keep);
+        const out = overlay(docs, outboxEntries(cfg.dataDir), s.coll, (d) => String(d[field] ?? ''), s.keep).map((d) => pendingStamps(d));
         return s.order ? s.order(out) : out;
       };
       /** The whole list (overlaid with queued writes). */
@@ -338,7 +339,7 @@ export async function GET(req: Request): Promise<Response> {
         if (s.doc) {
           unsubs.push(
             fs.doc(s.doc).onSnapshot((snap) => {
-              current[s.key] = snap.exists ? [snap.data() as Doc] : [];
+              current[s.key] = snap.exists ? [readStamps(snap.data() as Doc)] : [];
               tracked?.data(s.key);
               emitFull(s);
               saveCache();
@@ -349,7 +350,7 @@ export async function GET(req: Request): Promise<Response> {
           let first = true;
           unsubs.push(
             s.query.onSnapshot((snap) => {
-              current[s.key] = snap.docs.map((d) => d.data() as Doc);
+              current[s.key] = snap.docs.map((d) => readStamps(d.data() as Doc));
               tracked?.data(s.key);
               saveCache();
               if (first) {
@@ -362,7 +363,7 @@ export async function GET(req: Request): Promise<Response> {
               const d = (dirty[s.key] ??= new Map());
               const field = s.idField;
               for (const c of snap.docChanges()) {
-                const doc = c.doc.data() as Doc;
+                const doc = readStamps(c.doc.data() as Doc);
                 const id = field ? String(doc[field] ?? c.doc.id) : c.doc.id;
                 d.set(id, c.type === 'removed' ? null : doc);
               }

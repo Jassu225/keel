@@ -5,7 +5,7 @@ import { AppHeader } from '@/components/AppHeader';
 import { RefreshIcon } from '@/components/icons';
 import { useShared } from '@/lib/boardData';
 import { agoText } from '@/components/DeviceChip';
-import type { DaemonStatus } from '@/lib/daemonFiles';
+import type { DaemonJob, DaemonStatus } from '@/lib/daemonFiles';
 import type { BoardStream } from '@/lib/liveRegistry';
 import type { InstalledPlugin } from '@/lib/installedPlugins';
 import type { ReleaseStatus, VersionStatus } from '@/lib/types';
@@ -72,6 +72,10 @@ const msIso = (ms: number | null): string | null => (ms ? new Date(ms).toISOStri
 const STATE_TONE: Record<string, string> = {
   live: 'border-emerald-800 bg-emerald-950/50 text-emerald-300',
   running: 'border-emerald-800 bg-emerald-950/50 text-emerald-300',
+  idle: 'border-slate-700 bg-slate-900 text-slate-300',
+  waiting: 'border-sky-800 bg-sky-950/50 text-sky-300',
+  refused: 'border-rose-800 bg-rose-950/50 text-rose-300',
+  'not-armed': 'border-amber-800 bg-amber-950/50 text-amber-300',
   connecting: 'border-sky-800 bg-sky-950/50 text-sky-300',
   building: 'border-sky-800 bg-sky-950/50 text-sky-300',
   paused: 'border-slate-700 bg-slate-900 text-slate-300',
@@ -126,6 +130,7 @@ export default function ProcessesPage() {
   const [now, setNow] = useState(() => Date.now());
   const [loading, setLoading] = useState(true);
   const [killing, setKilling] = useState<number | null>(null);
+  const [starting, setStarting] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
   const load = useCallback(async (): Promise<void> => {
@@ -165,6 +170,28 @@ export default function ProcessesPage() {
       }
       setKilling(null);
       await load();
+    },
+    [load],
+  );
+
+  const runJob = useCallback(
+    async (j: DaemonJob): Promise<void> => {
+      const key = `${j.id}|${j.projectId}`;
+      setStarting(key);
+      setErr(null);
+      try {
+        const r = await fetch('/api/jobs/run', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ job: j.id, projectId: j.projectId }),
+        });
+        const d: { ok?: boolean; error?: string } = await r.json();
+        if (!d.ok) setErr(`${j.id}: ${d.error ?? 'could not start'}`);
+      } catch {
+        setErr(`${j.id}: could not start`);
+      }
+      setTimeout(() => setStarting(null), 1500);
+      setTimeout(() => void load(), 1500);
     },
     [load],
   );
@@ -388,6 +415,78 @@ export default function ProcessesPage() {
                   )}
                 </span>
               </div>
+            </div>
+          )}
+        </Section>
+
+        <Section
+          title="Jobs"
+          note="The jobs plugins declare (keel-plugin.json) for each project this Mac follows. Whether one runs is its enabled setting in the plugin; this page only shows it."
+        >
+          {!st ? (
+            <p className="text-sm text-slate-500">No daemon status yet.</p>
+          ) : !st.jobs ? (
+            <p className="text-sm text-slate-500">This daemon is older than the job runner: it reports no jobs.</p>
+          ) : st.jobs.length === 0 ? (
+            <p className="text-sm text-slate-500">No plugin switched on in a followed project declares a job.</p>
+          ) : (
+            <div className="overflow-hidden rounded-lg border border-slate-800">
+              <table className="w-full text-left text-sm">
+                <thead className={TABLE_HEAD}>
+                  <tr>
+                    <th className={TH}>Job</th>
+                    <th className={TH}>Project</th>
+                    <th className={TH}>Enabled</th>
+                    <th className={TH}>State</th>
+                    <th className={TH}>Last run</th>
+                    <th className={TH}>Summary</th>
+                    <th className={TH} />
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800">
+                  {st.jobs.map((j) => {
+                    const key = `${j.id}|${j.projectId}`;
+                    const canRun = !daemon?.stale && j.enabled && (j.state === 'idle' || j.state === 'waiting');
+                    return (
+                      <tr key={key}>
+                        <td className="px-4 py-2 font-mono text-[13px] text-slate-200" title={`on: ${j.triggers.join(', ') || '—'}`}>
+                          {j.id}
+                        </td>
+                        <td className="px-4 py-2 text-slate-400">{j.projectName}</td>
+                        <td className="px-4 py-2 text-xs">
+                          {j.enabled ? <span className="text-emerald-300">on</span> : <span className="text-slate-500">off</span>}
+                        </td>
+                        <td className="px-4 py-2">
+                          {j.enabled || j.state === 'refused' ? <StateBadge state={j.state} title={j.note ?? undefined} /> : <span className="text-slate-600">—</span>}
+                          {j.failures > 0 && <span className="ml-2 text-xs text-rose-300">{j.failures} failed in a row</span>}
+                        </td>
+                        <td className="px-4 py-2 text-slate-400">{j.lastRun ? agoText(j.lastRun, now) : '—'}</td>
+                        <td className="max-w-xs px-4 py-2 text-xs text-slate-400">
+                          {j.lastError ? (
+                            <span className="text-rose-300" title={j.lastError}>
+                              {j.lastError.slice(0, 120)}
+                            </span>
+                          ) : (
+                            j.lastSummary ?? j.note ?? '—'
+                          )}
+                        </td>
+                        <td className="px-4 py-2 text-right">
+                          {canRun && (
+                            <button
+                              type="button"
+                              onClick={() => void runJob(j)}
+                              disabled={starting === key}
+                              className="rounded-sm border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-200 hover:bg-slate-800 disabled:opacity-50"
+                            >
+                              {starting === key ? 'asked…' : 'Run now'}
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
           )}
         </Section>

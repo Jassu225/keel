@@ -105,6 +105,24 @@ export interface DaemonListener {
   retryAt: number | null;
 }
 
+/** One plugin job in one project (src/lib/plugin-jobs-runner.ts JobStatus). */
+export interface DaemonJob {
+  id: string;
+  plugin: string;
+  name: string;
+  projectId: string;
+  projectName: string;
+  enabled: boolean;
+  state: 'idle' | 'running' | 'waiting' | 'refused' | 'not-armed' | 'off';
+  triggers: string[];
+  lastRun: string | null;
+  lastOk: string | null;
+  lastSummary: string | null;
+  lastError: string | null;
+  failures: number;
+  note: string | null;
+}
+
 /** daemon-status.json (src/lib/daemon-status.ts). */
 export interface DaemonStatus {
   updatedAt: string;
@@ -117,6 +135,8 @@ export interface DaemonStatus {
   pausedSince: string | null;
   power: { state: 'building' | 'running' | 'restarting' | 'off'; pid: number | null; note: string | null } | null;
   listeners: DaemonListener[];
+  /** The plugin jobs of the followed projects; absent from a daemon older than the job runner. */
+  jobs?: DaemonJob[];
 }
 
 /** The daemon rewrites daemon-status.json every 15 s: older than this, it isn't running. */

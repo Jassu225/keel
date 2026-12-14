@@ -137,3 +137,10 @@ mkdir plugins/<name>/commands plugins/<name>/agents
 # Dev: /reload-plugins picks it up (the clone is a directory marketplace)
 # Then: claude plugin install <name>@keel
 ```
+
+## Plugging into Keel
+
+Any plugin, in any marketplace, can extend Keel without changing it: a
+`keel-plugin.json` at its root gives keel worktree-setup scripts, commands a
+project's profile may name, master-only plugins, and background jobs that
+keel-board's daemon runs. The guide: [`docs/keel-plugins.md`](docs/keel-plugins.md).

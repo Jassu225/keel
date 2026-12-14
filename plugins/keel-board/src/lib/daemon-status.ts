@@ -6,6 +6,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { LiveStatus } from './live-mirror.js';
+import type { JobStatus } from './plugin-jobs-runner.js';
 import type { PowerWatchStatus } from './power.js';
 
 export const DAEMON_STATUS_FILE = 'daemon-status.json';
@@ -24,6 +25,8 @@ export interface DaemonStatusFile {
   power: PowerWatchStatus | null;
   /** One per collection the daemon follows (lib/live-mirror.ts); empty on PocketBase. */
   listeners: LiveStatus[];
+  /** The plugin jobs of the followed projects (lib/plugin-jobs-runner.ts); absent from an older daemon. */
+  jobs?: JobStatus[];
 }
 
 export function writeDaemonStatus(dataDir: string, status: DaemonStatusFile): void {

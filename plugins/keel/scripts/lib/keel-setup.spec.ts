@@ -3,7 +3,7 @@
 // reports missing config without touching anything (throwaway HOME).
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -738,6 +738,14 @@ function multiDoctor(opts: {
   noMac?: boolean
   /** Write tracked.json listing every project in `projects` (their ids are not known beforehand). */
   trackAll?: boolean
+  /** projects-sync.json: its body (a string is written as it is), made from the projects' ids. */
+  sync?: object | string | ((ids: string[]) => object | string)
+  /** How many hours old projects-sync.json is. */
+  syncAgeHours?: number
+  /** A fake `launchctl`: the daemon is loaded (true) or not (false). Without it the real one answers, which says nothing about this HOME. */
+  daemon?: boolean
+  /** Make the project list unreadable after it was written; `lastGood` first keeps keel-board's copy of it. */
+  broken?: { lastGood?: boolean }
 }) {
   const home = realpathSync(mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'keel-setup-')))
   mkdirSync(join(home, '.claude'), { recursive: true })
@@ -789,6 +797,20 @@ function multiDoctor(opts: {
   reg.legacyImported = '2026-11-28T10:00:00.000Z'
   mkdirSync(cfg, { recursive: true })
   writeFileSync(file, JSON.stringify(reg))
+  if (opts.sync !== undefined) {
+    const body = typeof opts.sync === 'function' ? opts.sync(ids) : opts.sync
+    const syncFile = join(data, 'projects-sync.json')
+    writeFileSync(syncFile, typeof body === 'string' ? body : JSON.stringify(body))
+    if (opts.syncAgeHours) {
+      const t = new Date(Date.now() - opts.syncAgeHours * 3600_000)
+      utimesSync(syncFile, t, t)
+    }
+  }
+  if (opts.daemon !== undefined) writeFileSync(join(bin, 'launchctl'), `#!/bin/sh\nexit ${opts.daemon ? 0 : 1}\n`, { mode: 0o755 })
+  if (opts.broken) {
+    if (opts.broken.lastGood) writeFileSync(join(data, 'projects.last-good.json'), readFileSync(file))
+    writeFileSync(file, '{\n  "v": 1,\n  oops\n}\n')
+  }
   const r = spawnSync(join(SCRIPTS_DIR, 'keel-setup'), ['doctor', '--json'], {
     encoding: 'utf8',
     env: {
@@ -905,6 +927,72 @@ test('keel-board:projects: not followed yet, followed → ok, and an empty list'
   assert.equal(ok?.level, 'info')
   // An empty list: nothing to follow.
   assert.equal(multiDoctor({ version: V2 }).check('keel-board:projects')?.ok, true)
+})
+
+// ── projects:sync (docs/project-layers-contract.md, section 8) ──────────────────
+
+const synced = (problems: string[] = []) => (ids: string[]) => ({
+  lastSyncAt: '2026-12-14T09:00:00Z',
+  projects: Object.fromEntries(ids.map((id) => [id, { hasProfile: true, problems }])),
+})
+
+test('projects:sync: synced and recent → ok; nothing synced yet → a warning; a project with problems → an error naming it', () => {
+  const ok = multiDoctor({ version: V2, projects: [['kept', true]], sync: synced(), daemon: true }).check('projects:sync')
+  assert.equal(ok?.ok, true)
+  assert.equal(ok?.level, 'info')
+  assert.match(ok?.message ?? '', /last sync 2026-12-14T09:00:00Z/)
+
+  const none = multiDoctor({ version: V2, projects: [['kept', true]], daemon: true }).check('projects:sync')
+  assert.equal(none?.ok, false)
+  assert.equal(none?.level, 'warn')
+  assert.match(none?.message ?? '', /has not synced this Mac's project settings yet/)
+  assert.equal(none?.fix, 'keel-board start')
+  assert.equal(multiDoctor({ version: V2, daemon: true }).check('projects:sync'), undefined, 'no project, nothing to sync: no line')
+
+  const bad = multiDoctor({
+    version: V2,
+    projects: [['kept', true], ['other', true]],
+    sync: (ids) => ({ lastSyncAt: 'x', projects: { [ids[0]]: { hasProfile: true, problems: [] }, [ids[1]]: { hasProfile: true, problems: ['rules[0]: plugin ks-x was not found on this Mac', 'worktree.copy[1]: no'] } } }),
+    daemon: true,
+  })
+  const c = bad.check('projects:sync')
+  assert.equal(c?.ok, false)
+  assert.equal(c?.level, 'error')
+  assert.ok(c?.message.includes(bad.ids[1]), 'the project with problems is named')
+  assert.ok(!c?.message.includes(bad.ids[0]))
+  assert.match(c?.message ?? '', /rules\[0\]: plugin ks-x was not found on this Mac; worktree\.copy\[1\]: no/)
+
+  const garbage = multiDoctor({ version: V2, projects: [['kept', true]], sync: 'not json', daemon: true }).check('projects:sync')
+  assert.equal(garbage?.level, 'warn')
+  assert.match(garbage?.message ?? '', /is not readable/)
+})
+
+test('projects:sync: a sync file over an hour old is a warning only while the daemon is not running', () => {
+  const stale = multiDoctor({ version: V2, projects: [['kept', true]], sync: synced(), syncAgeHours: 3, daemon: false }).check('projects:sync')
+  assert.equal(stale?.ok, false)
+  assert.equal(stale?.level, 'warn')
+  assert.match(stale?.message ?? '', /last synced over an hour ago and keel-board's daemon is not running/)
+  assert.equal(stale?.fix, 'keel-board start')
+  assert.equal(multiDoctor({ version: V2, projects: [['kept', true]], sync: synced(), syncAgeHours: 3, daemon: true }).check('projects:sync')?.ok, true, 'a running daemon: old is fine')
+  assert.equal(multiDoctor({ version: V2, projects: [['kept', true]], sync: synced(), syncAgeHours: 0.5, daemon: false }).check('projects:sync')?.ok, true, 'recent: fine without it')
+  // Problems are the louder finding, whatever the age.
+  assert.equal(multiDoctor({ version: V2, projects: [['kept', true]], sync: synced(['rules[0]: x']), syncAgeHours: 3, daemon: false }).check('projects:sync')?.level, 'error')
+})
+
+test('projects:sync: a project list that does not parse is an error, with the copy that is read meanwhile', () => {
+  const noCopy = multiDoctor({ version: V2, projects: [['kept', true]], sync: synced(), daemon: true, broken: {} })
+  const a = noCopy.check('projects:sync')
+  assert.equal(a?.level, 'error')
+  assert.equal(a?.ok, false)
+  assert.match(a?.message ?? '', /projects\.json is not valid JSON/)
+  assert.match(a?.message ?? '', /no last good copy/)
+  assert.match(noCopy.check('projects')?.message ?? '', /not readable, so the Keel hooks run nowhere/)
+
+  const withCopy = multiDoctor({ version: V2, projects: [['kept', true]], sync: synced(), daemon: true, broken: { lastGood: true } })
+  const b = withCopy.check('projects:sync')
+  assert.equal(b?.level, 'error')
+  assert.match(b?.message ?? '', /last good copy is read until it is fixed/)
+  assert.match(withCopy.check('projects')?.message ?? '', /read keel-board's last good copy meanwhile/)
 })
 
 // ── keel-setup memory link: one folder name per project ───────────────────────

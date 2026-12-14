@@ -18,9 +18,10 @@
  */
 import { execFileSync } from 'child_process';
 import { randomBytes } from 'crypto';
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'fs';
 import { homedir } from 'os';
 import * as path from 'path';
+import { isDeepStrictEqual } from 'util';
 
 import { PREFIX_RE } from './unit-prefix.js';
 
@@ -50,7 +51,41 @@ export interface ProjectEntry {
    * takes it from.
    */
   unitPrefix?: string;
+  /**
+   * The project's profile in the new shape (docs/project-layers-contract.md,
+   * sections 1 and 2): plain values and references, never a command or prompt
+   * text. Shared between Macs through the board's store. When it is an object it
+   * is the project's profile and `profile` (the folder of a profile plugin) is
+   * not read. A different key from `profile` on purpose: older code reads
+   * `profile` as a folder.
+   */
+  keelProfile?: KeelProfile;
+  /** The store's server time of the version of `keelProfile` in this file. Written by keel-board's daemon only. */
+  keelProfileUpdatedAt?: string;
+  /** The device that wrote that version. Written by keel-board's daemon only. */
+  keelProfileUpdatedBy?: string;
+  /** A copy of the store's `meta/settings.projectSettings[<id>]` (master, backup, Reminders, Briefing, `plugins.<plugin>.…`). */
+  settings?: Record<string, unknown>;
+  /**
+   * This Mac's own values, dotted keys: `worktree.dir`, `knowledge.path` (paths) and
+   * `plugins.<plugin>.<key…>` (a plugin's settings). Never leaves this Mac.
+   */
+  overrides?: Record<string, string>;
   addedAt: string;
+}
+
+/** The profile of the new shape (contract section 2). Any other key is a problem (lib/profile-check.ts). */
+export interface KeelProfile {
+  ticketPrefixes?: string[];
+  worktree?: { dir?: string; ticket_names?: boolean; copy?: string[] };
+  /** `<plugin>:<path>`: .md files loaded in every session of the project. */
+  rules?: string[];
+  /** `start`: `<plugin>:<command>`, a command the plugin declares in its keel-plugin.json. */
+  sources?: { name: string; can?: string[]; recognises?: string; start?: string }[];
+  /** `rules`: `<plugin>:<path>`, loaded in the master session only. */
+  master?: { plugins?: string[]; rules?: string[] };
+  review?: { loop?: string; rerequest?: string };
+  knowledge?: { path?: string };
 }
 
 export interface Registry {
@@ -179,24 +214,49 @@ export function registryPath(dir = configDir()): string {
   return path.join(dir, 'projects.json');
 }
 
+/** keel-board's data folder on this Mac: one per Mac; KEEL_BOARD_DATA overrides it (lib/project.sh ksp_flow_data_dir, keel-board's datadir.mjs). */
+export function flowDataDir(env: NodeJS.ProcessEnv = process.env): string {
+  // KEEL_TRY=1 (try mode): keel-board's own try folder, never the normal one.
+  return env.KEEL_BOARD_DATA || path.join(env.HOME || homedir(), '.claude', 'plugins', 'data', 'keel-board', env.KEEL_TRY === '1' ? 'try' : 'mac');
+}
+
 /**
- * The registry; empty when the file is missing. A file that is there but is not
- * a registry throws: silently treating it as empty would let the next `add`
- * write over it.
+ * The last copy of projects.json that parsed, kept by keel-board's daemon (it
+ * writes it every time the file parses; docs/project-layers-contract.md, section 1).
+ * Readers use it while the file itself is broken.
  */
-export function readRegistry(file = registryPath()): Registry {
-  let raw: string;
-  try {
-    raw = readFileSync(file, 'utf8');
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { v: 1, projects: {} };
-    throw e;
+export function lastGoodPath(env: NodeJS.ProcessEnv = process.env): string {
+  return path.join(flowDataDir(env), 'projects.last-good.json');
+}
+
+/** projects.json is there but is not JSON. Names the file and, when the parser says where, the line. */
+export class BrokenRegistryError extends Error {
+  constructor(
+    readonly file: string,
+    readonly line?: number,
+    readonly column?: number,
+  ) {
+    super(`${file} is not valid JSON${line ? ` (line ${line}, column ${column})` : ''}; fix or remove it`);
+    this.name = 'BrokenRegistryError';
   }
+}
+
+/** Where in `raw` the JSON parser stopped, as a 1-based line and column; undefined when it does not say. */
+function jsonErrorPlace(raw: string, e: unknown): { line: number; column: number } | undefined {
+  const m = /position (\d+)/.exec(e instanceof Error ? e.message : '');
+  if (!m) return undefined;
+  const pos = Math.min(Number(m[1]), raw.length);
+  const before = raw.slice(0, pos);
+  return { line: before.split('\n').length, column: pos - (before.lastIndexOf('\n') + 1) + 1 };
+}
+
+function parseRegistry(raw: string, file: string): Registry {
   let data: unknown;
   try {
     data = JSON.parse(raw);
-  } catch {
-    throw new Error(`${file} is not valid JSON; fix or remove it`);
+  } catch (e) {
+    const at = jsonErrorPlace(raw, e);
+    throw new BrokenRegistryError(file, at?.line, at?.column);
   }
   const reg = data as Partial<Registry>;
   if (!reg || reg.v !== 1 || typeof reg.projects !== 'object' || reg.projects === null) {
@@ -205,12 +265,296 @@ export function readRegistry(file = registryPath()): Registry {
   return reg as Registry;
 }
 
+export interface ReadRegistryOptions {
+  /**
+   * The copy to read while the file does not parse: a path, or null for none.
+   * Default: keel-board's projects.last-good.json, for the real registry file only
+   * (a registry at any other path has no daemon keeping a copy of it).
+   */
+  lastGood?: string | null;
+}
+
+export interface RegistryRead {
+  registry: Registry;
+  /** file: as it is; missing: no file (empty); last-good: the file is broken and the daemon's last good copy was read instead. */
+  source: 'file' | 'missing' | 'last-good';
+  /** Why the file was not used (source last-good). */
+  problem?: string;
+  /** The copy that was read (source last-good). */
+  lastGood?: string;
+}
+
+/** What each registry handed out was when it was read: writeRegistry merges only what its caller changed since. */
+const readAs = new WeakMap<Registry, Registry>();
+
+function remember(reg: Registry): Registry {
+  readAs.set(reg, structuredClone(reg));
+  return reg;
+}
+
+function lastGoodFor(file: string, opts: ReadRegistryOptions): string | null {
+  if (opts.lastGood !== undefined) return opts.lastGood;
+  return file === registryPath() ? lastGoodPath() : null;
+}
+
+/** The registry as it is on disk, strictly: missing is empty; a broken file throws (BrokenRegistryError); no copy is read in its place. */
+function readRegistryStrict(file: string): Registry {
+  let raw: string;
+  try {
+    raw = readFileSync(file, 'utf8');
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { v: 1, projects: {} };
+    throw e;
+  }
+  return parseRegistry(raw, file);
+}
+
+/**
+ * The registry, and where it came from. A file that is there but is not JSON is
+ * read from the daemon's last good copy when there is one (readers keep working);
+ * with none it throws. Writers never take that copy: writeRegistry and
+ * updateProject refuse a broken file.
+ */
+export function readRegistryDetailed(file = registryPath(), opts: ReadRegistryOptions = {}): RegistryRead {
+  let raw: string;
+  try {
+    raw = readFileSync(file, 'utf8');
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { registry: remember({ v: 1, projects: {} }), source: 'missing' };
+    throw e;
+  }
+  try {
+    return { registry: remember(parseRegistry(raw, file)), source: 'file' };
+  } catch (e) {
+    const copy = lastGoodFor(file, opts);
+    if (!(e instanceof BrokenRegistryError) || !copy) throw e;
+    try {
+      return { registry: remember(parseRegistry(readFileSync(copy, 'utf8'), copy)), source: 'last-good', problem: e.message, lastGood: copy };
+    } catch {
+      throw e; // no usable copy: the file's own problem
+    }
+  }
+}
+
+/**
+ * The registry; empty when the file is missing. A file that is there but is not
+ * a registry throws: silently treating it as empty would let the next `add`
+ * write over it. A file that does not parse is read from keel-board's last good
+ * copy when there is one (readRegistryDetailed says so).
+ */
+export function readRegistry(file = registryPath(), opts: ReadRegistryOptions = {}): Registry {
+  return readRegistryDetailed(file, opts).registry;
+}
+
+const LOCK_WAIT_MS = 15_000;
+const LOCK_STALE_MS = 30_000;
+/** The file inside the lock folder that says whose it is: `<pid>-<random>`. */
+const LOCK_OWNER = 'owner';
+
+function sleepMs(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+export interface LockOptions {
+  waitMs?: number;
+  staleMs?: number;
+}
+
+/** Whose lock folder `dir` is, or null (a lock from older code has no owner file; a writer that has just made it has not written it yet). */
+function lockOwner(dir: string): string | null {
+  try {
+    return readFileSync(path.join(dir, LOCK_OWNER), 'utf8').trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Breaks the lock `lock` that was seen stale, owned by `seen`. It is renamed to a
+ * name of its own (of several writers that find it stale, only one rename works),
+ * and only then looked at again: if what was renamed is not the stale lock that
+ * was seen (another writer broke it and made a fresh one between the look and the
+ * rename), it is put back, never deleted. A holder whose lock was broken does not
+ * remove a lock that is not its own (the owner token, checked on release), so the
+ * worst case is one writer losing its wait, never one deleting another's lock.
+ */
+function breakStaleLock(lock: string, seen: string | null, staleMs: number): void {
+  const gone = `${lock}.stale-${process.pid}-${randomBytes(4).toString('hex')}`;
+  try {
+    renameSync(lock, gone);
+  } catch {
+    return; // another writer broke it, or it was released
+  }
+  let age: number;
+  try {
+    age = Date.now() - statSync(gone).mtimeMs;
+  } catch {
+    return;
+  }
+  if (lockOwner(gone) === seen && age > staleMs) {
+    rmSync(gone, { recursive: true, force: true });
+    return;
+  }
+  // A fresh lock of another writer was taken by mistake: put it back.
+  try {
+    renameSync(gone, lock);
+  } catch {
+    // A new lock exists meanwhile (the rename of a folder onto a full one fails). Drop the copy; its holder's release
+    // finds a lock that is not its own and leaves it.
+    rmSync(gone, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Runs `body` holding the registry's lock (docs/project-layers-contract.md,
+ * section 1): `mkdir <file>.lock` with an owner token (`<pid>-<random>`) inside,
+ * waiting up to 15 s for another writer, breaking a lock older than 30 s (a
+ * writer that died). Released afterwards, also when `body` throws, and only when
+ * the token in it is still ours.
+ */
+export function withRegistryLock<T>(file: string, body: () => T, opts: LockOptions = {}): T {
+  const lock = `${file}.lock`;
+  const waitMs = opts.waitMs ?? LOCK_WAIT_MS;
+  const staleMs = opts.staleMs ?? LOCK_STALE_MS;
+  const token = `${process.pid}-${randomBytes(8).toString('hex')}`;
+  mkdirSync(path.dirname(file), { recursive: true });
+  const start = Date.now();
+  for (;;) {
+    try {
+      mkdirSync(lock);
+      try {
+        writeFileSync(path.join(lock, LOCK_OWNER), token + '\n');
+      } catch (e) {
+        rmSync(lock, { recursive: true, force: true });
+        throw e;
+      }
+      break;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+    }
+    let age = 0;
+    try {
+      age = Date.now() - statSync(lock).mtimeMs;
+    } catch {
+      continue; // released between the two calls: take it
+    }
+    if (age > staleMs) {
+      breakStaleLock(lock, lockOwner(lock), staleMs);
+      continue;
+    }
+    if (Date.now() - start >= waitMs) throw new Error(`${file} is locked by another writer (${lock}); try again in a moment`);
+    sleepMs(25);
+  }
+  try {
+    return body();
+  } finally {
+    // Only a lock that is still ours: a writer slower than the stale time may have had its lock broken and another made.
+    if (lockOwner(lock) === token) rmSync(lock, { recursive: true, force: true });
+  }
+}
+
+type Fields = Record<string, unknown>;
+
+/**
+ * Three-way merge of one object, field by field: a field `mine` set, changed or
+ * removed since `base` is mine; every other field is what `theirs` (the file
+ * now) has.
+ */
+function mergeFields(base: Fields, mine: Fields, theirs: Fields, skip: string[] = []): Fields {
+  const out: Fields = {};
+  for (const k of new Set([...Object.keys(theirs), ...Object.keys(mine)])) {
+    if (skip.includes(k)) continue;
+    const inMine = k in mine;
+    const changedByMe = inMine ? !(k in base && isDeepStrictEqual(mine[k], base[k])) : k in base;
+    if (changedByMe) {
+      if (inMine) out[k] = mine[k];
+    } else if (k in theirs) out[k] = theirs[k];
+  }
+  return out;
+}
+
+/** `mine` (what a caller changed since it read `base`) laid over `theirs` (the file now): only the fields it changed. */
+function mergeRegistry(base: Registry, mine: Registry, theirs: Registry, dropped: string[]): Registry {
+  const top = mergeFields(base as unknown as Fields, mine as unknown as Fields, theirs as unknown as Fields, ['projects']);
+  const projects: Record<string, ProjectEntry> = {};
+  for (const id of Object.keys(mine.projects)) {
+    const now = theirs.projects[id];
+    const was = base.projects[id];
+    if (!now && was) {
+      // Gone since I read it (another writer removed it). I changed nothing: it stays gone. I changed something: a partial
+      // entry made of only my fields would be worse than none, so the change is dropped and reported.
+      if (!isDeepStrictEqual(mine.projects[id], was)) dropped.push(id);
+      continue;
+    }
+    projects[id] = mergeFields((was ?? {}) as unknown as Fields, mine.projects[id] as unknown as Fields, (now ?? {}) as unknown as Fields) as unknown as ProjectEntry;
+  }
+  // Added by another writer since: kept. (One I removed is in `base`, not here.)
+  for (const [id, p] of Object.entries(theirs.projects)) {
+    if (!(id in mine.projects) && !(id in base.projects)) projects[id] = p;
+  }
+  return { ...(top as unknown as Registry), projects };
+}
+
 /** Written whole through a temp file and a rename, so a reader never sees half of it. */
-export function writeRegistry(reg: Registry, file = registryPath()): void {
+function writeRegistryFile(reg: Registry, file: string): void {
   mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
   writeFileSync(tmp, JSON.stringify(reg, null, 2) + '\n');
   renameSync(tmp, file);
+}
+
+/**
+ * Saves a registry (docs/project-layers-contract.md, section 1): under the lock,
+ * the file is read again and only the fields this caller changed since it read
+ * the registry are written over what is there now (so the daemon's write of a
+ * profile, or another `keel-project`, is not undone); a temp file and a rename.
+ * A registry built from nothing (not read from the file) is written whole.
+ * Refuses a file that is broken: the daemon's last good copy is for readers.
+ * `reg` is updated to what was written. Returns the ids of projects this caller
+ * changed that another writer removed meanwhile: their changes were dropped (a
+ * partial entry is never written back), and the caller says so.
+ */
+export function writeRegistry(reg: Registry, file = registryPath()): string[] {
+  const dropped: string[] = [];
+  withRegistryLock(file, () => {
+    const current = readRegistryStrict(file);
+    const base = readAs.get(reg);
+    const out = base && existsSync(file) ? mergeRegistry(base, reg, current, dropped) : reg;
+    writeRegistryFile(out, file);
+    if (out !== reg) {
+      for (const k of Object.keys(reg)) delete (reg as unknown as Fields)[k];
+      Object.assign(reg, out);
+    }
+    remember(reg);
+  });
+  return dropped;
+}
+
+/**
+ * Read-modify-write one project's entry under the lock: the file is read, `change`
+ * edits (or returns a replacement for) the entry, and it is written back with
+ * nothing else touched. Returns the written entry. Refuses a broken file and an
+ * unknown id. Throws what `change` throws, writing nothing.
+ */
+export function updateProject(
+  id: string,
+  change: (entry: ProjectEntry) => ProjectEntry | void,
+  file = registryPath(),
+  opts: LockOptions = {},
+): ProjectEntry {
+  return withRegistryLock(
+    file,
+    () => {
+      const reg = readRegistryStrict(file);
+      const entry = reg.projects[id];
+      if (!entry) throw new Error(`No project ${id} on this Mac.`);
+      const next = change(entry) ?? entry;
+      reg.projects[id] = next;
+      writeRegistryFile(reg, file);
+      return next;
+    },
+    opts,
+  );
 }
 
 /** `~/…` for a path in the home folder: the same text on every Mac, whatever the user name. */

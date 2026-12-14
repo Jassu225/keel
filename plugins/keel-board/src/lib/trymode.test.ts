@@ -33,8 +33,8 @@ test('tryMode is on only for KEEL_TRY=1', () => {
 });
 
 test('every daemon side effect is on outside try mode and off in it (one place)', () => {
-  assert.deepEqual(daemonGates(LIVE), { memory: true, master: true, update: true, backup: true });
-  assert.deepEqual(daemonGates(TRY), { memory: false, master: false, update: false, backup: false });
+  assert.deepEqual(daemonGates(LIVE), { memory: true, master: true, update: true, backup: true, jobs: true });
+  assert.deepEqual(daemonGates(TRY), { memory: false, master: false, update: false, backup: false, jobs: false });
 });
 
 test('the cloud sweep in try mode needs the try data folder\'s own settings to name a bucket', () => {

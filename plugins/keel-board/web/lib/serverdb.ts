@@ -20,6 +20,8 @@ import { pocketbaseUrl } from './pbEndpoint';
 import type { BriefingItemDoc, DeviceCommandDoc, DeviceDoc, MasterEventDoc, MasterRequestDoc, ProjectDoc, ReminderDoc, SettingsDoc } from './types';
 import { loadDataEnv } from '@/lib/envfile';
 import { defaultDataDir, isTry } from '@/lib/tryMode';
+import { readStamps } from './serverTime';
+import { newestVersions, type ProfileVersion } from './profileModel';
 
 const REMINDERS = 'reminders';
 const SLACK_NAMES = 'slack_names';
@@ -741,7 +743,7 @@ export async function getProjectDoc(id: string): Promise<ProjectDoc | null> {
   return fsRead<ProjectDoc | null>(
     async () => {
       const snap = await fs.doc(`${FS_PROJECTS}/${id}`).get();
-      return snap.exists ? ({ ...(snap.data() as ProjectDoc), uid: id }) : null;
+      return snap.exists ? ({ ...readStamps(snap.data() as unknown as Record<string, unknown>), uid: id } as unknown as ProjectDoc) : null;
     },
     () => (cachedBoard(cfg, 'projects')?.find((x) => x.uid === id) as unknown as ProjectDoc | undefined) ?? null,
   );
@@ -756,4 +758,33 @@ export async function mergeProjectDoc(id: string, patch: Partial<Pick<ProjectDoc
     return;
   }
   await fsWrite(cfg, [{ op: 'merge', path: `${FS_PROJECTS}/${id}`, data: plainData(patch) }]);
+}
+
+// ── profileVersions: the earlier profiles of a project (docs/project-layers-contract.md, section 6) ──
+// Firestore: the flat collection `profileVersions`, doc id `<projectId>-<ms>`; PocketBase:
+// `profile_versions` rows (uid, projectKey, updatedAt, data = the doc), as the daemon's own client
+// (src/lib/db/providers/pocketbase.ts). Read only: the daemon is the one that keeps them.
+const FS_PROFILE_VERSIONS = 'profileVersions';
+const PB_PROFILE_VERSIONS = 'profile_versions';
+
+/** A project's saved profile versions, newest first, at most `limit` (the daemon keeps ten). Throws when the store can't be read. */
+export async function listProfileVersions(projectId: string, limit = 10): Promise<ProfileVersion[]> {
+  const cfg = serverConfig();
+  let rows: unknown[];
+  if (cfg.dbProvider === 'pocketbase') {
+    const pb = pbClient(cfg);
+    const recs = await pb.collection(PB_PROFILE_VERSIONS).getFullList({ filter: pb.filter('projectKey={:k}', { k: projectId }) });
+    rows = recs.map((r) => ({ ...(r.data as Record<string, unknown>), uid: String(r.uid) }));
+  } else {
+    const fs = await adminFirestore(cfg);
+    // One equality filter only (no composite index); at most ten rows are kept per project, sorted here.
+    const snap = await withTimeout(fs.collection(FS_PROFILE_VERSIONS).where('projectId', '==', projectId).get());
+    rows = snap.docs.map((d) => ({ ...readStamps(d.data() as Record<string, unknown>), uid: d.id }));
+  }
+  return newestVersions(rows, limit);
+}
+
+/** One saved version of a project's profile; null when there is none by that uid for that project. */
+export async function getProfileVersion(projectId: string, uid: string): Promise<ProfileVersion | null> {
+  return (await listProfileVersions(projectId, 100)).find((v) => v.uid === uid) ?? null;
 }

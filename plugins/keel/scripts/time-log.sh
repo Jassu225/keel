@@ -53,7 +53,7 @@ lookup() {
     # Sourced here, not at the top: every other event only reads the cache.
     . "$scripts/lib/keel-config.sh" 2>/dev/null && . "$scripts/lib/project.sh" 2>/dev/null || return 1
     root=$(ksp_project_root "${cwd:-$PWD}") || return 1
-    pid=$(_ksp_entry "$root" "$(ksp_registry)" | cut -f2)
+    pid=$(_ksp_entry "$root" "$(ksp_registry_read)" | cut -f2)
     [ -n "$pid" ] || return 1
     unit_line=$(cd "${cwd:-.}" 2>/dev/null && "$scripts/workflow-unit" 2>/dev/null) || return 1
     state_file=$(cut -f1 <<<"$unit_line")

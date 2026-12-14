@@ -287,6 +287,46 @@ export function defaultKsProjectRunnerAsync(): KsProjectRunnerAsync {
   };
 }
 
+/** What `keel-project` did: its exit code (null: killed or never started), both outputs, and why it could not start. */
+export interface KsProjectResult {
+  code: number | null;
+  stdout: string;
+  stderr: string;
+  error?: string;
+}
+
+/** Runs `keel-project <args>` in `cwd` with `stdin` on its standard input; every outcome comes back, none is thrown. */
+export type KsProjectRun = (args: string[], cwd: string, stdin?: string) => Promise<KsProjectResult>;
+
+/**
+ * `keel-project` through the login shell like defaultKsProjectRunnerAsync, but with standard input and
+ * both outputs, and an exit code that is not 0 is an answer, not a failure (`profile check` exits 1
+ * with its problems on stdout, `profile import` refuses on stderr). 30 s at most.
+ */
+export function defaultKsProjectRun(timeoutMs = 30_000): KsProjectRun {
+  return (args, cwd, stdin) =>
+    new Promise((resolve) => {
+      const bin = findKsProject();
+      if (!bin) return resolve({ code: null, stdout: '', stderr: '', error: "the keel plugin's scripts/keel-project was not found" });
+      let out = '';
+      let err = '';
+      let child;
+      try {
+        child = spawn('/bin/zsh', ['-c', `${LOGIN_PRELUDE} exec "$0" "$@"`, bin, ...args], { cwd, stdio: ['pipe', 'pipe', 'pipe'], timeout: timeoutMs });
+      } catch (e) {
+        return resolve({ code: null, stdout: '', stderr: '', error: (e as Error)?.message ?? String(e) });
+      }
+      child.stdout?.setEncoding('utf8');
+      child.stderr?.setEncoding('utf8');
+      child.stdout?.on('data', (d: string) => (out += d));
+      child.stderr?.on('data', (d: string) => (err += d));
+      child.stdin?.on('error', () => undefined);
+      child.on('error', (e) => resolve({ code: null, stdout: out, stderr: err, error: e.message }));
+      child.on('close', (code) => resolve({ code, stdout: out, stderr: err }));
+      child.stdin?.end(stdin ?? '');
+    });
+}
+
 /** gitCommonDirOf without blocking (5 s at most). */
 export async function gitCommonDirOfAsync(root: string): Promise<string | null> {
   const out = (await capture('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], root, 5000))?.trim();

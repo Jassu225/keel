@@ -149,6 +149,12 @@ export interface DeviceDoc {
    */
   memoryHead?: string | null;
   memoryAt?: string | null;
+  /**
+   * Signals this device's plugin jobs published (lib/plugin-jobs-runner.ts), by
+   * `<plugin>/<job>/<project>`: another device's `peer` job runs when one changes.
+   * Merge-written one key at a time; optional, so older devices never see it.
+   */
+  jobSignals?: Record<string, string> | null;
   /** The data format this device's code writes (lib/versioning.ts SCHEMA_VERSION). */
   schemaVersion?: number;
   /** A clone not on main, or with uncommitted changes (lib/build-info.ts). */
@@ -330,7 +336,8 @@ export interface DeviceStore {
    */
   mergeDevice(deviceId: string, patch: Partial<DeviceDoc>, opts?: { replace?: Array<keyof DeviceDoc & string> }): Promise<void>;
   getSettings(): Promise<SettingsDoc | null>;
-  mergeSettings(patch: Partial<SettingsDoc>): Promise<void>;
+  /** Merge into meta/settings (deep). `replace`: a field written whole, named by a path for a nested one (`projectSettings.<id>.briefing`: lib/db/merge.ts `pathName`), so a key the new value lacks is removed. */
+  mergeSettings(patch: Partial<SettingsDoc>, opts?: { replace?: string[] }): Promise<void>;
   /** Create meta/settings unless it exists (atomic, not queued): false when it already did. */
   createSettings(doc: SettingsDoc): Promise<boolean>;
   getMasterRequests(): Promise<MasterRequestDoc[]>;
@@ -354,6 +361,28 @@ export interface DeviceStore {
   setUnitPrefix(id: string, prefix: string): Promise<void>;
   /** Merge `{sources}` into `projects/<id>` (the profile's source names, published by the daemon). Throws ProjectRowMissingError without a row. */
   setProjectSources(id: string, sources: string[]): Promise<void>;
+  /**
+   * Put `profile` on `projects/<id>` (merge-written: `profile` whole, `profileUpdatedAt` = the store's
+   * time, `profileUpdatedBy` = `by`; no other field changes) and keep what it replaces: the row's
+   * current profile goes to `profileVersions/<id>-<ms>` in the same write, then the project's
+   * versions beyond the newest `keep` (PROFILE_KEEP) are deleted. `expectUpdatedAt`: the stamp the
+   * caller based its decision on; when the row's differs now, nothing is written (`stale`).
+   * `base`: the row the caller read, used when the row can't be read just now (offline: the write
+   * is queued). Resolves `ok` with the stamp when the write is seen applied, `queued` when it is
+   * not (offline outbox: a later snapshot shows it). Throws ProjectRowMissingError without a row.
+   */
+  pushProjectProfile(args: {
+    id: string;
+    profile: Record<string, unknown>;
+    by: string;
+    expectUpdatedAt: string | null;
+    base?: ProjectDoc | null;
+    keep?: number;
+  }): Promise<PushProfileResult>;
+  /** Save a version (a hand edit that was replaced) and prune the project's versions beyond the newest `keep`. */
+  saveProfileVersion(doc: ProfileVersionDoc, keep?: number): Promise<void>;
+  /** A project's saved profile versions, newest first. */
+  getProfileVersions(projectId: string): Promise<ProfileVersionDoc[]>;
   /**
    * The next unit number of a project, in one transaction: n = max(row.nextUnit
    * ?? 1, atLeast), then past every n whose card `workUnits/<id>~<PREFIX>-<n>`
@@ -430,7 +459,45 @@ export interface ProjectDoc {
   nextUnit?: number;
   /** The names in the project's profile `sources` (`linear`, `slack`, `grain`, `vercel`), published by a daemon that follows the project. Absent or empty: the project uses none. */
   sources?: string[];
+  /**
+   * The project's profile in the new shape (keel's `KeelProfile`, docs/project-layers-contract.md
+   * section 2): every Mac's `projects.json` entry holds a copy (lib/profile-sync.ts). Written whole,
+   * never merged key by key. Optional: older code never reads or writes it.
+   */
+  profile?: Record<string, unknown>;
+  /** The STORE's time (Firestore's server time) of the version in `profile` (lib/db/server-time.ts). */
+  profileUpdatedAt?: string;
+  /** The device id that wrote `profile`. */
+  profileUpdatedBy?: string;
 }
+
+/**
+ * `profileVersions/{<projectId>-<ms>}`: an earlier profile of a project, kept by the daemon that
+ * replaced it (the newest PROFILE_KEEP per project). `<ms>` is `updatedAt`'s time, so saving the
+ * same version twice writes the same doc; a `replaced` one is a hand edit a newer profile from
+ * another device overwrote, keyed by the moment it was replaced. PocketBase: `profile_versions`.
+ */
+export interface ProfileVersionDoc {
+  /** = the doc id. */
+  uid: string;
+  projectId: string;
+  profile: Record<string, unknown>;
+  /** The store's time of this version (`replaced`: the moment it was replaced). */
+  updatedAt: string;
+  /** The device that wrote this version (`replaced`: the device whose edit it was). */
+  updatedBy: string;
+  /** An edit that was never sent: a newer profile arrived first. */
+  replaced?: boolean;
+}
+
+/** The newest versions of a project's profile that are kept. */
+export const PROFILE_KEEP = 10;
+
+/** What `pushProjectProfile` did: written and acknowledged, waiting in the offline outbox, or refused because the row changed meanwhile. */
+export type PushProfileResult =
+  | { status: 'ok'; updatedAt: string }
+  | { status: 'queued' }
+  | { status: 'stale'; row: ProjectDoc };
 
 /** `setUnitPrefix`: another project already has this prefix. */
 export class UnitPrefixTakenError extends Error {
@@ -988,6 +1055,14 @@ export interface DocDb {
     ) => Record<string, unknown> | null | Promise<Record<string, unknown> | null>,
     opts?: { siblings?: boolean },
   ): Promise<Record<string, unknown> | null>;
+  /**
+   * Read one doc and apply the ops `fn(current)` returns in the same transaction (any docs, `merge` with
+   * its `replace`, SERVER_TIME stamped, as `write` does): a check on the doc and the writes it allows
+   * can't be split by another device's write. Direct, never queued: it throws offline and resolves
+   * false (fn not called) while writes are off. Also false when `fn` returns no ops. `fn` runs again on
+   * contention (Firestore), so it must only decide.
+   */
+  transactOps?(path: string, fn: (current: Record<string, unknown> | null) => StoreOp[] | null | Promise<StoreOp[] | null>): Promise<boolean>;
   /** Live changes of one doc (null while it does not exist); `onError` as for watch. */
   watchDoc?(path: string, onChange: (data: Record<string, unknown> | null) => void, onError?: (e: Error) => void): Unsubscribe;
 }

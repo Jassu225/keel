@@ -34,17 +34,70 @@ export function deepMerge(base: Doc | undefined, patch: Doc): Doc {
   return out;
 }
 
+/** A `replace` name that is a path (`a.b.c`), as its segments; null for a top-level name. */
+export function replacePath(name: string): string[] | null {
+  return name.includes('.') ? name.split('.') : null;
+}
+
+/** The replace name for a path of keys, or null when a key holds a dot (it could not be told from the separator). */
+export function pathName(...keys: string[]): string | null {
+  return keys.every((k) => k !== '' && !k.includes('.')) ? keys.join('.') : null;
+}
+
+const valueAt = (data: Doc, path: string[]): unknown => {
+  let cur: unknown = data;
+  for (const k of path) {
+    if (!isMap(cur)) return undefined;
+    cur = cur[k];
+  }
+  return cur;
+};
+
+/** `data` without the value at `path` (a copy); maps left empty on the way are dropped too, since an empty map in a patch would replace. */
+export function withoutPath(data: Doc, path: string[]): Doc {
+  const [head, ...rest] = path;
+  if (!(head in data)) return data;
+  const out: Doc = { ...data };
+  if (rest.length === 0) delete out[head];
+  else if (isMap(out[head])) {
+    const inner = withoutPath(out[head] as Doc, rest);
+    if (Object.keys(inner).length === 0) delete out[head];
+    else out[head] = inner;
+  }
+  return out;
+}
+
+/** `doc` with `value` at `path` (maps made on the way), or the key removed when `value` is undefined. Changes `doc`. */
+function setAt(doc: Doc, path: string[], value: unknown): void {
+  const [head, ...rest] = path;
+  if (rest.length === 0) {
+    if (value === undefined) delete doc[head];
+    else doc[head] = copy(value);
+    return;
+  }
+  if (!isMap(doc[head])) {
+    if (value === undefined) return;
+    doc[head] = {};
+  }
+  setAt(doc[head] as Doc, rest, value);
+}
+
 /** The document after a merge write onto `base` (null/undefined: no doc yet). */
 export function applyMerge(base: Doc | null | undefined, patch: MergePatch): Doc {
   const data = patch.data ?? {};
   const replace = patch.replace ?? [];
+  const top = replace.filter((r) => !replacePath(r));
+  const paths = replace.map(replacePath).filter((p): p is string[] => !!p);
+  let deepData: Doc = data;
+  for (const p of paths) deepData = withoutPath(deepData, p);
   const deep: Doc = {};
-  for (const [k, v] of Object.entries(data)) if (!replace.includes(k)) deep[k] = v;
+  for (const [k, v] of Object.entries(deepData)) if (!top.includes(k)) deep[k] = v;
   const out = deepMerge(base ?? {}, deep);
-  for (const k of replace) {
+  for (const k of top) {
     if (data[k] !== undefined) out[k] = copy(data[k]);
     else delete out[k];
   }
+  for (const p of paths) setAt(out, p, valueAt(data, p));
   return out;
 }
 
@@ -72,6 +125,7 @@ function composeNested(a: Doc, b: Doc): Doc | null {
  * doc, applyMerge(doc, result) equals applyMerge(applyMerge(doc, first), second).
  */
 export function composeMerge(first: MergePatch, second: MergePatch): MergePatch | null {
+  if ([...(first.replace ?? []), ...(second.replace ?? [])].some((r) => replacePath(r))) return null; // a nested replace is kept as its own write
   const data: Doc = { ...(first.data ?? {}) };
   const replace = new Set(first.replace ?? []);
   const secondData = second.data ?? {};

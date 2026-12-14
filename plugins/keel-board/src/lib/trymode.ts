@@ -109,11 +109,13 @@ export interface DaemonGates {
   update: boolean;
   /** The daily cloud transcript sweep (also needs gcsArchive.enabled in the try data folder). */
   backup: boolean;
+  /** Plugin jobs (keel-plugin.json `jobs`): they run scripts against the real checkouts. */
+  jobs: boolean;
 }
 
 export function daemonGates(env: NodeJS.ProcessEnv = process.env): DaemonGates {
   const on = !tryMode(env);
-  return { memory: on, master: on, update: on, backup: on };
+  return { memory: on, master: on, update: on, backup: on, jobs: on };
 }
 
 /**
@@ -134,6 +136,7 @@ export function tryModeLogLine(env: NodeJS.ProcessEnv = process.env): string | n
     !g.master && 'master session (supervision, start, restart, requests)',
     !g.update && 'self-update, release check and release announce',
     !g.backup && 'daily cloud backup sweep (only with gcsArchive.enabled in this data folder)',
+    !g.jobs && 'plugin jobs',
   ].filter(Boolean);
   return (
     `TRY MODE (KEEL_TRY=1): label ${TRY_LABEL}, board port ${tryBoardPort(env)}, PocketBase port ${tryPocketbasePort(env)}, ` +

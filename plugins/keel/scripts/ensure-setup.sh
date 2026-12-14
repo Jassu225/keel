@@ -15,10 +15,14 @@
 #      the session was started by a Keel launcher (scripts/keel-claude), which
 #      passes that file as --append-system-prompt-file and exports
 #      KEEL_RULES_APPENDED=1; then the project's own rules, the files its profile
-#      names (profile.json `rules`, in its profile plugin)
+#      names (profile.json `rules`, in its profile plugin; or, for a profile in
+#      the project list (keelProfile), each `<plugin>:<path>` reference that resolves)
 #   5. one line when setup is incomplete: run /keel:setup. Said when no project
 #      is on the list, or when the Linear key is missing in a project whose
-#      profile names Linear as a source
+#      profile names Linear as a source. Also said (docs/project-layers-contract.md,
+#      section 8): the project list is not valid JSON (and whether keel-board's last
+#      good copy is read meanwhile), and, in a project with keel-board switched on and
+#      no profile, that this Mac has not synced project settings yet (`keel-board start`)
 # In a folder that is not a project on the list, steps 4 and 5 add nothing
 # (except the "no project yet" line).
 # TRY MODE (KEEL_TRY=1, set only by plugins/keel-board/stash/bin/keel-board-try): a test run of
@@ -78,7 +82,23 @@ if . "$SCRIPTS/lib/keel-config.sh" 2>/dev/null && . "$SCRIPTS/lib/project.sh" 2>
   if [ "$LISTED" = 1 ] && [ "${KEEL_RULES_APPENDED:-}" != 1 ] && [ -f "$ROOT/rules/keel-rules.md" ]; then
     CTX="$(cat "$ROOT/rules/keel-rules.md")"
   fi
-  if [ "$LISTED" = 1 ] && PROFILE_DIR="$(ksp_profile_dir "$CWD")"; then
+  PROFILE_KIND=""
+  [ "$LISTED" = 1 ] && PROFILE_KIND="$(ksp_profile_kind "$CWD" 2>/dev/null || true)"
+  if [ "$PROFILE_KIND" = new ]; then
+    # The new shape (keelProfile in the list): each rules entry is a reference
+    # <plugin>:<path>.md into a plugin switched on in the project. One that does
+    # not resolve on this Mac is skipped, with a note.
+    while IFS= read -r ref; do
+      [ -n "$ref" ] || continue
+      if rules_file="$(ksp_ref_file "$ref" "$CWD")"; then
+        CTX="${CTX:+$CTX
+
+}$(cat "$rules_file")"
+      else
+        echo "keel: the project's rules file $ref does not resolve here (its plugin is not switched on in this project, or the file is missing); not loaded." >&2
+      fi
+    done < <(ksp_profile_json "$CWD" 2>/dev/null | jq -r '(.rules // [])[] | strings' 2>/dev/null)
+  elif [ "$LISTED" = 1 ] && PROFILE_DIR="$(ksp_profile_dir "$CWD")"; then
     while IFS= read -r rules; do
       case "$rules" in ''|/*|*..*) continue ;; esac
       [ -f "$PROFILE_DIR/$rules" ] || continue
@@ -109,13 +129,36 @@ if . "$SCRIPTS/lib/keel-config.sh" 2>/dev/null && . "$SCRIPTS/lib/project.sh" 2>
       fi
     fi
   fi
-  if ! ksp_any_project; then
+  # Never silent (docs/project-layers-contract.md, section 8): a project list that
+  # does not parse is said, with which copy is read meanwhile.
+  BROKEN_NOTE=""
+  if BROKEN_WHY="$(ksp_registry_broken)"; then
+    if [ "$(ksp_registry_read)" != "$(ksp_registry)" ]; then
+      BROKEN_NOTE="Keel: the project list $(ksp_registry) is not valid JSON (${BROKEN_WHY}); keel-board's last good copy is in use until it is fixed (keel-project list shows it). Tell the user once."
+    else
+      BROKEN_NOTE="Keel: the project list $(ksp_registry) is not valid JSON (${BROKEN_WHY}) and there is no last good copy, so no folder is treated as a project until it is fixed. Tell the user once."
+    fi
+  fi
+  if [ -n "$BROKEN_NOTE" ] && ! ksp_any_project; then
+    CTX="$BROKEN_NOTE"
+  elif ! ksp_any_project; then
     CTX="Keel setup is incomplete on this machine (no project on the list yet). Tell the user once: run /keel:setup."
   elif [ "$LISTED" = 1 ] && [ "$(ksc_source LINEAR_API_KEY)" = unset ] \
     && ksp_profile_get '[.sources[]? | if type == "object" then .name else . end] | index("linear")' "$CWD" >/dev/null; then
     CTX="${CTX:+$CTX
 
 }Keel setup is incomplete on this machine (the Linear key is missing). Tell the user once: run /keel:setup."
+  fi
+  if [ -n "$BROKEN_NOTE" ] && ksp_any_project; then
+    CTX="${CTX:+$CTX
+
+}$BROKEN_NOTE"
+  fi
+  # keel-board is on in this project and this Mac has not synced its settings yet.
+  if [ "$LISTED" = 1 ] && SYNC_NOTE="$(ksp_sync_missing "$CWD" 2>/dev/null)"; then
+    CTX="${CTX:+$CTX
+
+}$SYNC_NOTE"
   fi
 fi
 [ -n "$CTX" ] || exit 0

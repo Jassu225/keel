@@ -647,6 +647,72 @@ per project. Optional: off until `keel.KEEL_MEMORY_DIR` is set.
   clone the repo and set `autoMemoryDirectory`; they don't push back unless it
   is set up to.
 
+### Project profiles, shared between devices (`src/lib/profile-sync.ts`)
+
+Each project's profile (`keelProfile`) and shared settings live in each Mac's
+`~/.config/keel/projects.json` (keel's `scripts/README.md`, "Profiles in
+`projects.json`"). Each daemon syncs them with the store's `projects/<id>.profile`
+and `meta/settings.projectSettings[<id>]`. The design is in
+`docs/project-layers.md`.
+
+- **Newest wins**, by the store's clock:
+  - Firestore stamps `profileUpdatedAt` with server time, so an offline edit is
+    stamped when it arrives.
+  - On PocketBase, one Mac's store, the Mac's clock is the store's clock.
+- **A Mac compares three copies**: the file, what it last synced
+  (`<dataDir>/projects.synced.json`) and the store.
+  - It pushes a local edit.
+  - It pulls a newer store copy.
+  - When both changed, the store wins: the local edit is saved and a notice
+    says so.
+- **Every push is checked first** (`keel-project profile check`). A profile
+  with problems isn't sent; its problems go on the Errors page.
+- **Versions:** the store keeps the newest 10 of each project's profile
+  (`profileVersions`), and the board's Settings offers Restore.
+- **Hand edits sync too.** The daemon watches `projects.json`, and every write
+  it makes goes through `keel-project sync-write`, under keel's file lock.
+- **Settings:** a hand edit to the file's `settings` merge-writes only the keys
+  that changed.
+- **The first sync** imports a legacy `profile.json` with
+  `keel-project profile import`, which waits until every reference resolves.
+- **Files it writes:**
+  - `<dataDir>/projects.last-good.json`: keel's fallback when the file is
+    broken.
+  - `<dataDir>/projects-sync.json`: written after each pass that read the
+    store. Until it lists a project, keel warns that the Mac hasn't synced
+    and `create-worktree` stops.
+- **Store changes are additive:** optional `projects` fields, plus the new
+  `profileVersions` collection (PocketBase migration `1700000008_profiles.js`).
+  Saved versions past the newest 10 are the one delete this adds.
+
+### Plugin jobs (`src/lib/plugin-jobs.ts`, `plugin-jobs-runner.ts`)
+
+Any plugin switched on in a project can give the daemon jobs, in a
+`keel-plugin.json` at its root. How to write one: `docs/keel-plugins.md`.
+
+- **A job runs only when its `enabled` is true.** There is no other switch.
+- **Its id is `<plugin>/<name>`.**
+  - The name is unique within its plugin; a duplicate is refused, with the
+    reason on the Errors page.
+  - If two marketplaces give a plugin of the same name, the first in sort
+    order wins.
+  - Locks belong to the plugin.
+- **Triggers:**
+  - `every`: on the 15 s clock.
+  - `watch`: paths, which may hold `{dotted.key}` placeholders from the
+    project config, with a quiet window.
+  - `peer`: another device's `devices/<id>.jobSignals` entry.
+  - `start` and `wake`: a full wake only.
+  - Run now: on the Processes page.
+- **The script gets one JSON object on stdin:** the job, the project and its
+  merged config, the device, a state folder, and the last run.
+  - It gets no store keys.
+  - The last line of its stdout may be `{"summary", "signal"}`.
+  - Its third failure in a row goes on the Errors page as
+    `job:<plugin>/<name>:<project>`.
+- **Where to see them:** the Processes page's Jobs section lists each job with
+  its last run, summary and failures. Try mode runs no plugin jobs.
+
 ### Versioning
 
 Devices may run different keel-board versions for a while. `meta/settings` holds
@@ -908,6 +974,23 @@ settings**, for the board's selected project (the project switcher, or the
 picker at the top of the part): its Master, its worktree removal command, its
 GCS archive and daily transcript backup, its Reminders and its Briefing on/off
 and schedule. Each project has its own.
+
+**Profile and this Mac**, under Master, shows the project's profile, its
+plugin values and this Mac's own values. Each row carries a badge:
+- **profile:** shared through the store, newest wins.
+- **store:** the shared settings.
+- **device:** this Mac only, shown only on its own board.
+
+Editing:
+- Every edit runs `keel-project profile|override set|unset` in the project's
+  root, with arguments and never a shell string. A refusal shows under the row.
+- Rules files are picked from the `.md` files of the plugins switched on in the
+  project, and each can be viewed read-only.
+- Each plugin's `events.worktree-setup` is listed read-only.
+- The header says who changed the profile last. **Restore** brings back one of
+  the newest 10 versions.
+- A project still on a legacy `profile.json` shows its fields read-only, with
+  the `keel-project profile import` hint.
 
 Where they live (data format 5, `src/lib/projectsettings.ts`): a project's
 settings are `meta/settings.projectSettings[<projectId>]` (`gcsArchive`,

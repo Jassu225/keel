@@ -4,7 +4,7 @@
 
 A unit of work is started with `keel-start` in the project (it must be on this Mac's list: `keel-project add`, run by the user): `keel-start "<what to do>"` for the user's own words, `keel-start --backlog "<entry>"` for an entry of the project's backlog file, or `keel-start <item>` for an item of a source the project's profile describes (for example a ticket id). It names the unit, writes its `state.yaml`, makes its worktree and starts a session there; with `--no-launch` it prints `KEEL_WORKTREE=` and `KEEL_PROMPT=` instead. It asks nothing on the terminal.
 
-Where a project's work and context come from is in its profile: `keel-project profile --json`, `sources`. Use a source the way its `use` text says. A project without a profile has two: its backlog file and what the user says.
+Where a project's work and context come from is in its profile: `keel-project profile --json`, `sources`. Use a source the way its `use` text says, or, when it has none, the way the project rules say. A project without a profile has two: its backlog file and what the user says.
 
 ## Sending Outside This Mac
 

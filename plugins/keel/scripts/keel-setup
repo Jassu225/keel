@@ -364,7 +364,7 @@ datadir_check() { # data-dir
 flow_projects_check() { # data-dir
   local dd="$1" tracked ids="" up=0 id name roots r disk first miss=() why
   tracked="$dd/tracked.json"
-  [ -s "$(ksp_registry)" ] || return 0
+  [ -s "$(ksp_registry_read)" ] || return 0
   [ -s "$tracked" ] && ids="$(jq -r '[.[]? | objects | .id // empty] | unique | .[]' "$tracked" 2>/dev/null)"
   launchctl print "gui/$(id -u)/com.keel.board" >/dev/null 2>&1 && up=1
   while IFS=$'\t' read -r id name roots; do
@@ -393,7 +393,47 @@ _flow_project_roots() { # the list's projects with the board on: id TAB name TAB
     def home: if . == "~" then $home elif startswith("~/") then $home + .[1:] else . end;
     select(.v == 1) | .projects | objects | to_entries[] | .value as $p | select($p.board != false)
     | [$p.id, ($p.name // $p.id), ([($p.roots // [])[] | strings | home] | join("\u001f"))] | @tsv
-  ' "$(ksp_registry)" 2>/dev/null
+  ' "$(ksp_registry_read)" 2>/dev/null
+}
+# Project settings synced between Macs (docs/project-layers-contract.md, section 8): keel-board's
+# daemon writes <data dir>/projects-sync.json after every sync ({lastSyncAt, projects:
+# {<id>: {hasProfile, problems}}}). Error: the project list does not parse, or a project
+# is listed with problems. Warn: nothing synced yet, or the file is over an hour old
+# while the daemon is not running.
+projects_sync_check() { # data-dir
+  local dd="$1" file f why probs now mtime
+  file="$(ksp_registry)"
+  if why="$(ksp_registry_broken)"; then
+    if [ "$(ksp_registry_read)" != "$file" ]; then
+      check projects:sync error 0 "the project list $file is not valid JSON ($why); keel-board's last good copy is read until it is fixed, and nothing is synced or written" "fix or remove $file"
+    else
+      check projects:sync error 0 "the project list $file is not valid JSON ($why) and keel-board has no last good copy of it" "fix or remove $file"
+    fi
+    return 0
+  fi
+  [ -n "$dd" ] || return 0
+  f="$dd/projects-sync.json"
+  if [ ! -s "$f" ]; then
+    [ -n "$(_ksp_entries "$(ksp_registry_read)")" ] || return 0
+    check projects:sync warn 0 "keel-board has not synced this Mac's project settings yet (no $f)" "keel-board start"
+    return 0
+  fi
+  if ! jq -e '.projects? | objects' "$f" >/dev/null 2>&1; then
+    check projects:sync warn 0 "$f is not readable" "keel-board restart   (the daemon writes it again)"
+    return 0
+  fi
+  probs="$(jq -r '[.projects | to_entries[] | select((.value.problems // []) | length > 0) | "\(.key): \(.value.problems | join("; "))"] | join(" | ")' "$f" 2>/dev/null)"
+  if [ -n "$probs" ]; then
+    check projects:sync error 0 "a project's settings have problems: $probs" "keel-project profile check (in that project), then fix the profile on the board or with keel-project profile set"
+    return 0
+  fi
+  now="$(date +%s)"
+  mtime="$(stat -f %m "$f" 2>/dev/null || echo "$now")"
+  if [ $((now - mtime)) -gt 3600 ] && ! launchctl print "gui/$(id -u)/com.keel.board" >/dev/null 2>&1; then
+    check projects:sync warn 0 "project settings were last synced over an hour ago and keel-board's daemon is not running" "keel-board start"
+    return 0
+  fi
+  check projects:sync info 1 "project settings are synced (last sync $(jq -r '.lastSyncAt // "unknown"' "$f" 2>/dev/null))"
 }
 errors_check() { # data-dir
   local dd="$1" f n list
@@ -413,6 +453,18 @@ errors_check() { # data-dir
 # and hooks reach Claude only once the plugin is enabled in the project.
 profile_check() { # a checkout on the list
   local proj="$1" dir name f v en=""
+  if [ "$(ksp_profile_kind "$proj" 2>/dev/null || true)" = new ]; then
+    # The new shape: the profile is the entry's keelProfile (no folder, no profile
+    # plugin to switch on: its prompt files are references into plugins).
+    check profile info 1 "profile of $proj: keelProfile in $(ksp_registry)"
+    local src root
+    for src in linear slack grain; do
+      ksp_profile_json "$proj" 2>/dev/null | jq -e --arg s "$src" '[.sources[]? | if type == "object" then .name else . end] | index($s) != null' >/dev/null 2>&1 || continue
+      if root="$(ksr_live_root "keel-$src" 2>/dev/null)"; then check "plugin:keel-$src" info 1 "keel-$src at $root (the profile names $src)"
+      else check "plugin:keel-$src" error 0 "the profile of $proj names $src, but keel-$src is not installed" "cd $proj && claude plugin install --scope local keel-$src@$MARKETPLACE"; fi
+    done
+    return 0
+  fi
   if ! dir="$(ksp_profile_dir "$proj" 2>/dev/null)"; then
     # A profile.json that does not parse must not look like "no profile".
     local broken
@@ -453,7 +505,11 @@ projects_check() { # the checkout named by KEEL_PROJECT_ROOT_PATH (or "")
   local proj="$1" file n fix
   file="$(ksp_registry)"
   if [ -s "$file" ] && ! jq -e '.v == 1 and (.projects | type == "object")' "$file" >/dev/null 2>&1; then
-    check projects error 0 "the project list $file is not readable, so the Keel hooks run nowhere" "fix or remove $file, then: keel-setup apply"
+    if [ "$(ksp_registry_read)" != "$file" ]; then
+      check projects error 0 "the project list $file is not readable; the hooks read keel-board's last good copy meanwhile, and nothing can write the list until it is fixed" "fix or remove $file, then: keel-setup apply"
+    else
+      check projects error 0 "the project list $file is not readable, so the Keel hooks run nowhere" "fix or remove $file, then: keel-setup apply"
+    fi
     return 0
   fi
   n="$(jq -r '.projects | length' "$file" 2>/dev/null || echo 0)"
@@ -680,6 +736,7 @@ doctor() {
     errors_check "$dd"
     datadir_check "$dd"
     flow_projects_check "$dd"
+    projects_sync_check "$dd"
   fi
   if have tmux && { [ -d /Applications/Ghostty.app ] || [ -d /System/Applications/Utilities/Terminal.app ]; }; then
     check master info 1 "master can run (tmux + a viewer app)"
@@ -1900,7 +1957,7 @@ memory_folder_user() { # clone main-checkout folder-name
     have="$(jq -r '.autoMemoryDirectory // empty | strings' "$r/.claude/settings.local.json" 2>/dev/null)"
     [ -n "$have" ] || continue
     [ "$(ksc_expand_home "$have")" = "$clone/$name" ] && { printf '%s' "$r"; return 0; }
-  done < <(_ksp_entries "$(ksp_registry)")
+  done < <(_ksp_entries "$(ksp_registry_read)")
   return 1
 }
 memory_link() {

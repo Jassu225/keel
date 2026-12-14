@@ -13,15 +13,17 @@
 // Every case uses real git in a throwaway folder, a throwaway HOME and config
 // folder, and an environment with nothing of this Mac's Keel setup in it.
 import assert from 'node:assert/strict'
-import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { execFile, execFileSync, spawnSync } from 'node:child_process'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import yaml from 'yaml'
 
 import { SCRIPTS_DIR } from './env.js'
+import { pluginOn, resolvePromptRef } from './plugin-refs.js'
 import { profileFor } from './profile.js'
+import { sourceRefusal } from './source-guard.js'
 import { planAdd, planSetProfile, readRegistry, resolveProject, writeRegistry, type Registry } from './project.js'
 
 function git(cwd: string, ...args: string[]) {
@@ -1104,6 +1106,10 @@ test('doctor: the configured checkout must be on the project list', () => {
   c = projects()
   assert.equal(c?.ok, false)
   assert.equal(c?.level, 'error')
+  // A writer never goes over a broken list (it must be fixed or removed first).
+  assert.throws(() => writeRegistry({ v: 1, projects: {} }, f.file), /not valid JSON/)
+  assert.equal(readFileSync(f.file, 'utf8'), '{ not json')
+  rmSync(f.file)
 
   // No checkout configured: the list is only counted.
   writeRegistry({ v: 1, projects: {} }, f.file)
@@ -1940,4 +1946,1110 @@ test('keel-start: a profile\'s ticketPrefixes keep the prefix off a ticket key',
   const r = start(f, repo, ['Add a dark mode toggle'])
   assert.equal(r.status, 1)
   assert.match(r.err, /"KAR" is taken \(it is a ticket key of this project \(KAR-123\)\)\. Ask the user for one .*then run: keel-project prefix <P>/)
+})
+
+// ── 12. a profile of the new shape: keelProfile in the list (docs/project-layers-contract.md) ──
+
+/** Gives the project of `dir` a keelProfile (and whatever else of the entry `more` holds). */
+function setProfile(f: ReturnType<typeof fixture>, dir: string, keelProfile: unknown, more: Record<string, unknown> = {}) {
+  const reg = readRegistry(f.file)
+  Object.assign(reg.projects[f.id(dir)], { keelProfile, ...more })
+  writeRegistry(reg, f.file)
+}
+
+/** A plugin folder keel-root finds through KEEL_ROOT_<NAME>; returns it and the env that names it. */
+function fakePlugin(f: ReturnType<typeof fixture>, name: string, files: Record<string, string | { body: string; mode: number }>) {
+  const dir = join(f.base, 'plugins', name)
+  mkdirSync(dir, { recursive: true })
+  for (const [rel, v] of Object.entries(files)) {
+    mkdirSync(join(dir, rel, '..'), { recursive: true })
+    writeFileSync(join(dir, rel), typeof v === 'string' ? v : v.body, typeof v === 'string' ? undefined : { mode: v.mode })
+  }
+  return { dir, env: { [`KEEL_ROOT_${name.toUpperCase().replace(/-/g, '_')}`]: dir } }
+}
+
+/** Switch plugins on in the checkout's settings.local.json. */
+function switchOn(checkout: string, ...names: string[]) {
+  mkdirSync(join(checkout, '.claude'), { recursive: true })
+  const enabledPlugins = Object.fromEntries(names.map((n) => [`${n}@mkt`, true]))
+  writeFileSync(join(checkout, '.claude', 'settings.local.json'), JSON.stringify({ enabledPlugins }))
+}
+
+test('new shape: ksp_profile_kind/json/get read the entry\'s keelProfile, with the overrides on top; the legacy helpers stay legacy', () => {
+  const f = fixture()
+  const kar = workflowRepo(f, 'kar')
+  git(kar, 'remote', 'add', 'origin', 'git@github.com:acme/kar.git')
+  const legacy = workflowRepo(f, 'legacy')
+  git(legacy, 'remote', 'add', 'origin', 'git@github.com:acme/legacy.git')
+  const none = workflowRepo(f, 'none')
+  f.add(kar)
+  f.add(legacy)
+  f.add(none)
+  f.imported()
+  // A legacy profile that names kar's remote exists too: the keelProfile wins, nothing of the file is read.
+  const legacyDir = f.profile('ks-kar', { name: 'Old', project: { remotes: ['github.com/acme/kar', 'github.com/acme/legacy'] }, rules: ['old.md'], worktree: { dir: '../old' } })
+  const profile = {
+    ticketPrefixes: ['KAR'],
+    worktree: { dir: '../kar-trees', ticket_names: true, copy: ['a'] },
+    sources: [{ name: 'tracker', can: ['context'] }, { name: 'chat' }],
+    knowledge: { path: '~/git/docs' },
+  }
+  setProfile(f, kar, profile, { overrides: { 'worktree.dir': '~/wt/kar', 'knowledge.path': '/kb', 'plugins.x.y': 'ignored here' } })
+  const karWt = f.worktree(kar, 'kar-wt')
+
+  for (const dir of [kar, karWt]) {
+    assert.equal(f.sh(`ksp_profile_kind "${dir}"`).out, 'new')
+    const json = JSON.parse(f.sh(`ksp_profile_json "${dir}"`).out)
+    assert.deepEqual(json, { ...profile, worktree: { ...profile.worktree, dir: '~/wt/kar' }, knowledge: { path: '/kb' } })
+    assert.equal(f.sh(`ksp_profile_get '.worktree.dir' "${dir}"`).out, '~/wt/kar')
+    assert.equal(f.sh(`ksp_profile_get '.worktree.ticket_names' "${dir}"`).out, 'true')
+    assert.equal(f.sh(`ksp_profile_get '[.sources[].name]' "${dir}"`).out, '["tracker","chat"]')
+    assert.equal(f.sh(`ksp_profile_get '.rules' "${dir}"`).status, 1, 'the legacy file is not read')
+    assert.equal(f.sh(`ksp_has_profile "${dir}"`).status, 0)
+    // legacy only: no profile.json for this project
+    assert.equal(f.sh(`ksp_profile_file "${dir}"`).out, join(legacyDir, 'profile.json'), 'ksp_profile_file still means the file lookup')
+  }
+  // the TypeScript twin answers the same
+  const found = profileFor(kar, f.profileOpts())!
+  assert.equal(found.kind, 'new')
+  assert.deepEqual(found.profile, JSON.parse(f.sh(`ksp_profile_json "${kar}"`).out))
+  assert.equal(found.file, undefined)
+
+  // a project without a keelProfile: legacy, exactly as before
+  assert.equal(f.sh(`ksp_profile_kind "${legacy}"`).out, 'legacy')
+  assert.deepEqual(JSON.parse(f.sh(`ksp_profile_json "${legacy}"`).out), JSON.parse(readFileSync(join(legacyDir, 'profile.json'), 'utf8')))
+  assert.equal(f.sh(`ksp_profile_get '.name' "${legacy}"`).out, 'Old')
+  const legacyFound = profileFor(legacy, f.profileOpts())!
+  assert.equal(legacyFound.kind, 'legacy')
+  assert.equal(legacyFound.file, join(legacyDir, 'profile.json'))
+  // no profile at all
+  assert.equal(f.sh(`ksp_profile_kind "${none}"`).status, 1)
+  assert.equal(f.sh(`ksp_profile_json "${none}"`).status, 1)
+  assert.equal(f.sh(`ksp_has_profile "${none}"`).status, 1)
+  assert.equal(profileFor(none, f.profileOpts()), null)
+
+  // a keelProfile that is not an object is not a profile: the lookup is the legacy one
+  setProfile(f, kar, 'nonsense', { overrides: {} })
+  assert.equal(f.sh(`ksp_profile_kind "${kar}"`).out, 'legacy')
+  assert.equal(profileFor(kar, f.profileOpts())?.kind, 'legacy')
+  // an empty object is a profile that says nothing
+  setProfile(f, kar, {})
+  assert.equal(f.sh(`ksp_profile_kind "${kar}"`).out, 'new')
+  assert.equal(f.sh(`ksp_profile_json "${kar}"`).out, '{}')
+  assert.equal(f.sh(`ksp_profile_get '.worktree.dir' "${kar}"`).status, 1)
+  // overrides on an empty profile build the object
+  setProfile(f, kar, {}, { overrides: { 'worktree.dir': '/x' } })
+  assert.equal(f.sh(`ksp_profile_get '.worktree.dir' "${kar}"`).out, '/x')
+  assert.deepEqual(profileFor(kar, f.profileOpts())!.profile, { worktree: { dir: '/x' } })
+})
+
+test('new shape: ksp_plugin_on and ksp_ref_file answer as the TypeScript references do', () => {
+  const f = fixture()
+  const kar = workflowRepo(f, 'kar')
+  f.add(kar)
+  f.imported()
+  const rp = fakePlugin(f, 'rp', { 'rules/a.md': '# A\n', 'rules/b.txt': 'x', 'top.md': 'top\n' })
+  const off = fakePlugin(f, 'off', { 'a.md': 'off\n' })
+  writeFileSync(join(f.base, 'outside.md'), 'secret')
+  symlinkSync(join(f.base, 'outside.md'), join(rp.dir, 'leak.md'))
+  symlinkSync(join(rp.dir, 'rules', 'a.md'), join(rp.dir, 'alias.md'))
+  const env = { ...rp.env, ...off.env }
+  switchOn(kar, 'rp', 'gone')
+  // user-level settings count too
+  mkdirSync(join(f.home, '.claude'), { recursive: true })
+  writeFileSync(join(f.home, '.claude', 'settings.json'), JSON.stringify({ enabledPlugins: { 'user-one@mkt': true, 'off@mkt': false } }))
+  const karWt = f.worktree(kar, 'kar-wt')
+
+  for (const [name, want] of [['rp', true], ['gone', true], ['user-one', true], ['off', false], ['keel', true], ['unknown', false]] as const) {
+    for (const dir of [kar, karWt]) assert.equal(f.sh(`ksp_plugin_on "${name}" "${dir}"`, { env }).status === 0, want, `ksp_plugin_on ${name} in ${dir}`)
+    assert.equal(pluginOn(name, kar, { home: f.home, env: {} }), want, `pluginOn ${name}`)
+  }
+
+  const refs = [
+    'rp:rules/a.md', 'rp:top.md', 'rp:alias.md', 'rp:leak.md', 'rp:rules/b.txt', 'rp:rules/missing.md', 'rp:rules', 'rp:../x.md', 'rp:rules/../top.md',
+    'rp:/etc/hosts.md', 'off:a.md', 'gone:a.md', 'nocolon', ':a.md', 'rp:',
+  ]
+  const opts = { home: f.home, env: { ...f.env(), ...env } }
+  for (const ref of refs) {
+    for (const dir of [kar, karWt]) {
+      const sh = f.sh(`ksp_ref_file "${ref}" "${dir}"`, { env })
+      assert.equal(sh.status === 0 ? sh.out : null, resolvePromptRef(ref, kar, opts), `${ref} from ${dir}`)
+    }
+  }
+  assert.equal(f.sh(`ksp_ref_file "rp:rules/a.md" "${kar}"`, { env }).out, join(rp.dir, 'rules', 'a.md'))
+  assert.equal(f.sh(`ksp_ref_file "rp:alias.md" "${kar}"`, { env }).out, join(rp.dir, 'rules', 'a.md'), 'the real path')
+  assert.equal(f.sh(`ksp_ref_file "rp:leak.md" "${kar}"`, { env }).status, 1)
+  // not a project: nothing
+  assert.equal(f.sh(`ksp_ref_file "rp:top.md" "${f.base}"`, { env }).status, 1)
+})
+
+test('new shape: keel-project profile --json prints kind, and dir and file only for a legacy profile', () => {
+  const f = fixture()
+  const kar = workflowRepo(f, 'kar')
+  git(kar, 'remote', 'add', 'origin', 'git@github.com:acme/kar.git')
+  const mine = workflowRepo(f, 'mine')
+  const none = workflowRepo(f, 'none')
+  f.add(kar)
+  f.add(mine)
+  f.add(none)
+  f.imported()
+  const dir = f.profile('ks-kar', { name: 'Kar', project: { remotes: ['github.com/acme/kar'] }, rules: ['r.md'] })
+
+  const legacy = JSON.parse(f.run('keel-project', ['profile', '--json'], { cwd: kar }).out)
+  assert.deepEqual(Object.keys(legacy).sort(), ['dir', 'file', 'kind', 'profile'])
+  assert.equal(legacy.kind, 'legacy')
+  assert.equal(legacy.dir, dir)
+  assert.equal(legacy.file, join(dir, 'profile.json'))
+  assert.deepEqual(legacy.profile.rules, ['r.md'])
+
+  setProfile(f, kar, { rules: ['p:r.md'], worktree: { dir: 'x' } }, { overrides: { 'worktree.dir': 'y' } })
+  const fresh = JSON.parse(f.run('keel-project', ['profile', '--json'], { cwd: kar }).out)
+  assert.deepEqual(fresh, { kind: 'new', profile: { rules: ['p:r.md'], worktree: { dir: 'y' } } })
+  const shown = f.run('keel-project', ['profile'], { cwd: kar })
+  assert.equal(shown.status, 0, shown.err)
+  assert.match(shown.out, /keelProfile of/)
+
+  assert.deepEqual(JSON.parse(f.run('keel-project', ['profile', '--json'], { cwd: none }).out || '{}'), {})
+})
+
+test('new shape: project-context lists the sources of a keelProfile', () => {
+  const f = fixture()
+  const kar = workflowRepo(f, 'kar')
+  f.add(kar)
+  f.imported()
+  setProfile(f, kar, { sources: [{ name: 'tracker', can: ['context'] }, { name: 'chat' }] })
+  const r = f.run('project-context', [kar])
+  assert.deepEqual(JSON.parse(r.out), { listed: true, id: f.id(kar), root: kar, sources: ['tracker', 'chat'] })
+})
+
+test('new shape, session start: each rules reference that resolves is loaded; one that does not is skipped with a note', () => {
+  const f = fixture()
+  const kar = workflowRepo(f, 'kar')
+  f.add(kar)
+  f.imported()
+  const rp = fakePlugin(f, 'rp', { 'rules/kar.md': '# Kar Rules\nAlways sum with MathUtils.\n', 'rules/two.md': 'Second rule file.\n' })
+  const off = fakePlugin(f, 'off', { 'rules/x.md': 'NOT SWITCHED ON\n' })
+  switchOn(kar, 'rp')
+  setProfile(f, kar, { rules: ['rp:rules/kar.md', 'off:rules/x.md', 'rp:rules/missing.md', 'rp:../outside.md', 'rp:rules/two.md'], sources: [{ name: 'linear' }] })
+  const env = { ...rp.env, ...off.env }
+  const r = f.run('ensure-setup.sh', [], { cwd: f.worktree(kar, 'kar-wt'), env, input: JSON.stringify({ hook_event_name: 'SessionStart', cwd: kar }) })
+  assert.equal(r.status, 0, r.err)
+  const ctx = JSON.parse(r.out).hookSpecificOutput.additionalContext as string
+  assert.match(ctx, /# Keel Plugin Rules/)
+  assert.match(ctx, /# Kar Rules\nAlways sum with MathUtils\./)
+  assert.match(ctx, /Second rule file\./)
+  assert.ok(ctx.indexOf('Kar Rules') < ctx.indexOf('Second rule file'), 'in the profile\'s order')
+  assert.doesNotMatch(ctx, /NOT SWITCHED ON/)
+  assert.match(r.err, /off:rules\/x\.md does not resolve/)
+  assert.match(r.err, /rp:rules\/missing\.md does not resolve/)
+  assert.match(r.err, /rp:\.\.\/outside\.md does not resolve/)
+  assert.match(ctx, /the Linear key is missing/, 'a source of a keelProfile counts for the Linear key check')
+  // The profile plugin note of the legacy shape does not apply: there is no profile plugin.
+  assert.doesNotMatch(ctx, /is not switched on in this folder/)
+})
+
+test('new shape: create-worktree takes dir (~/ and the override), copy and nothing of before or setup', () => {
+  const f = fixture()
+  const kar = workflowRepo(f, 'kar')
+  f.add(kar)
+  f.imported()
+  writeFileSync(join(kar, '.gitignore'), 'workflow/\nnotes/\nsmuggled\n.claude/\n')
+  git(kar, 'commit', '-q', '-am', 'ignores')
+  mkdirSync(join(kar, 'notes'))
+  writeFileSync(join(kar, 'notes', 'n.md'), 'n\n')
+  workflow(kar, 'KAR-1')
+  // before/setup (or a copy leading out) can never be in a checked profile; if a hand
+  // edit smuggles them in, create-worktree checks first and makes no worktree at all.
+  setProfile(f, kar, { worktree: { dir: '~/new-trees', copy: ['notes', '../escape'], before: ['touch smuggled'], setup: ['touch smuggled'] } })
+  const refused = f.run('create-worktree', ['kar-1'], { cwd: kar })
+  assert.equal(refused.status, 1)
+  assert.match(refused.err, /worktree\.before/)
+  assert.equal(existsSync(join(kar, 'smuggled')), false)
+  setProfile(f, kar, { worktree: { dir: '~/new-trees', copy: ['notes'] } })
+
+  const where = f.run('create-worktree', ['--print-path', 'kar-1'], { cwd: kar })
+  assert.equal(where.out, join(f.home, 'new-trees', 'kar-1'), '~/ is this Mac\'s home')
+  const reg = readRegistry(f.file)
+  reg.projects[f.id(kar)].overrides = { 'worktree.dir': join(f.base, 'override-trees') }
+  writeRegistry(reg, f.file)
+  assert.equal(f.run('create-worktree', ['--print-path', 'kar-1'], { cwd: kar }).out, join(f.base, 'override-trees', 'kar-1'), 'this Mac\'s override wins')
+
+  const made = f.run('create-worktree', ['kar-1'], { cwd: kar })
+  assert.equal(made.status, 0, made.err)
+  const wt = join(f.base, 'override-trees', 'kar-1')
+  assert.ok(existsSync(join(wt, 'notes', 'n.md')), 'copy')
+  assert.equal(existsSync(join(kar, 'smuggled')), false)
+  assert.equal(existsSync(join(wt, 'smuggled')), false)
+})
+
+test('new shape: worktree-create.sh reads ticket_names from the keelProfile', () => {
+  const f = fixture()
+  const kar = workflowRepo(f, 'kar')
+  f.add(kar)
+  f.imported()
+  const existing = f.worktree(kar, 'kar-7-some-ticket')
+  const create = (name: string) => f.run('worktree-create.sh', [], { cwd: kar, input: JSON.stringify({ name, cwd: kar }) })
+  assert.equal(create('KAR-7').out, join(kar, '.claude', 'worktrees', 'KAR-7'), 'a keelProfile without ticket_names: Claude\'s default')
+  setProfile(f, kar, { worktree: { ticket_names: true } })
+  assert.equal(create('KAR-7').out, existing)
+})
+
+test('new shape: keel-start runs a source\'s <plugin>:<command> as the plugin\'s declared file; nothing else', () => {
+  const f = fixture()
+  const kar = workflowRepo(f, 'kar')
+  f.add(kar)
+  f.imported()
+  const started = join(f.base, 'started')
+  const rp = fakePlugin(f, 'rp', {
+    'keel-plugin.json': JSON.stringify({ commands: { go: 'scripts/go', plain: 'scripts/plain' } }),
+    'scripts/go': { body: `#!/bin/bash\necho "STARTED $* in $PWD" > "${started}"\n`, mode: 0o755 },
+    'scripts/plain': { body: 'x', mode: 0o644 },
+  })
+  switchOn(kar, 'rp')
+  const recognises = '^[A-Z]+-[0-9]+$'
+  setProfile(f, kar, { sources: [{ name: 'tracker', recognises, start: 'rp:go' }] })
+  const r = start(f, f.worktree(kar, 'kar-wt'), ['KAR-12'], rp.env)
+  assert.equal(r.status, 0, r.err + r.out)
+  assert.equal(readFileSync(started, 'utf8').trim(), `STARTED KAR-12 --no-launch in ${kar}`)
+
+  // not executable, not declared, plugin not switched on: it stops, and starts nothing
+  rmSync(started)
+  for (const start_ of ['rp:plain', 'rp:undeclared', 'bare-command']) {
+    setProfile(f, kar, { sources: [{ name: 'tracker', recognises, start: start_ }] })
+    const bad = start(f, kar, ['KAR-12'], rp.env)
+    assert.equal(bad.status, 1, start_)
+    assert.match(bad.err, /does not resolve here/, start_)
+  }
+  setProfile(f, kar, { sources: [{ name: 'tracker', recognises, start: 'rp:go' }] })
+  writeFileSync(join(kar, '.claude', 'settings.local.json'), '{}')
+  assert.equal(start(f, kar, ['KAR-12'], rp.env).status, 1)
+  assert.equal(existsSync(started), false)
+})
+
+test('new shape: source guard and ticket prefixes read the keelProfile', () => {
+  const f = fixture()
+  const kar = workflowRepo(f, 'kar')
+  f.add(kar)
+  f.imported()
+  setProfile(f, kar, { ticketPrefixes: ['KAR'], sources: [{ name: 'linear' }] })
+  const opts = { file: f.file, home: f.home, env: f.env() }
+  assert.equal(sourceRefusal('linear', kar, opts), null)
+  assert.match(sourceRefusal('slack', kar, opts) ?? '', /does not use slack\. Its sources are: .*linear/)
+  // the repository is called kar, so the rule's prefix is KAR: taken by the profile's ticketPrefixes
+  const r = start(f, kar, ['Add a dark mode toggle'])
+  assert.equal(r.status, 1)
+  assert.match(r.err, /"KAR" is taken \(it is a ticket key of this project \(KAR-123\)\)/)
+})
+
+test('new shape: claude-keel-master appends master.rules references that resolve, and says about the rest', () => {
+  const f = fixture()
+  const kar = workflowRepo(f, 'kar')
+  f.add(kar)
+  f.imported()
+  const rp = fakePlugin(f, 'rp', { 'rules/master.md': '# Master rules\n' })
+  switchOn(kar, 'rp', 'keel', 'keel-board')
+  setProfile(f, kar, { master: { plugins: [], rules: ['rp:rules/master.md', 'rp:rules/gone.md'] } })
+  // keel and keel-board installed in the project, as the launcher requires
+  const plugins = join(f.home, '.claude', 'plugins')
+  mkdirSync(plugins, { recursive: true })
+  writeFileSync(
+    join(plugins, 'installed_plugins.json'),
+    JSON.stringify({ plugins: { 'keel@keel': [{ scope: 'local', projectPath: kar }], 'keel-board@keel': [{ scope: 'local', projectPath: kar }] } }),
+  )
+  const masterDir = join(f.base, 'data', 'master', f.id(kar))
+  const r = f.run('claude-keel-master', ['--project', f.id(kar), '--dry-run', '--no-viewer'], { cwd: kar, env: { ...rp.env, KEEL_MASTER_DIR: masterDir } })
+  assert.equal(r.status, 0, r.err + r.out)
+  assert.match(r.out, new RegExp(`--append-rules ${join(rp.dir, 'rules', 'master.md').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`))
+  assert.match(r.err, /master\.rules names rp:rules\/gone\.md, which does not resolve/)
+})
+
+// ── 11. project layers, the write side (docs/project-layers-contract.md: sections 1, 5, 8) ──
+
+/** keel-board's data folder for this fixture (named by KEEL_BOARD_DATA): the last good copy and projects-sync.json live there. */
+function boardData(f: ReturnType<typeof fixture>) {
+  const dir = join(f.base, 'bd')
+  mkdirSync(dir, { recursive: true })
+  return { dir, env: { KEEL_BOARD_DATA: dir } }
+}
+
+function putFile(dir: string, rel: string, body: string, mode = 0o644) {
+  mkdirSync(join(dir, rel, '..'), { recursive: true })
+  writeFileSync(join(dir, rel), body, { mode })
+  chmodSync(join(dir, rel), mode)
+}
+
+test('a broken projects.json: hooks read keel-board\'s last good copy, the session says so, and writers refuse', () => {
+  const f = fixture()
+  const kar = workflowRepo(f, 'kar')
+  f.add(kar)
+  f.imported()
+  setProfile(f, kar, { ticketPrefixes: ['KAR'] })
+  const id = f.id(kar)
+  const { dir, env } = boardData(f)
+  const good = readFileSync(f.file, 'utf8')
+  assert.equal(f.sh('ksp_registry_broken', { env }).status, 1, 'a list that parses is not broken')
+  assert.equal(f.sh('ksp_registry_read', { env }).out, f.file)
+
+  const bad = '{\n  "v": 1,\n  oops\n}\n'
+  writeFileSync(f.file, bad)
+  // No copy yet: the list cannot be read, so nothing is a project, and the session line says so.
+  assert.equal(f.sh(`ksp_project_root "${kar}"`, { env }).status, 1)
+  assert.equal(f.sh('ksp_registry_read', { env }).out, f.file)
+  const why = f.sh('ksp_registry_broken', { env })
+  assert.equal(why.status, 0)
+  assert.match(why.out, /parse error|line \d+/i, 'jq says where')
+  const noCopy = sessionStart(f, kar, env)
+  assert.match(noCopy, /project list .*projects\.json is not valid JSON/)
+  assert.match(noCopy, /no last good copy/)
+  assert.doesNotMatch(noCopy, /no project on the list yet/, 'not the misleading "run setup" line')
+
+  // With the daemon's copy: the same answers as before it broke, and the session line says which copy is read.
+  writeFileSync(join(dir, 'projects.last-good.json'), good)
+  assert.equal(f.sh('ksp_registry_read', { env }).out, join(dir, 'projects.last-good.json'))
+  assert.equal(f.sh(`ksp_project_root "${kar}"`, { env }).out, kar)
+  assert.equal(f.sh(`ksp_project_id "${kar}"`, { env }).out, id)
+  assert.equal(f.sh(`ksp_profile_kind "${kar}"`, { env }).out, 'new')
+  assert.equal(f.sh(`ksp_profile_get '.ticketPrefixes[0]' "${kar}"`, { env }).out, 'KAR')
+  assert.equal(JSON.parse(f.run('project-context', [kar], { env }).out).listed, true)
+  const withCopy = sessionStart(f, kar, env)
+  assert.match(withCopy, /not valid JSON/)
+  assert.match(withCopy, /last good copy is in use/)
+  assert.match(withCopy, /# Keel Plugin Rules/, 'the project still gets its rules')
+
+  // keel-project reads it too, with a note; every writer refuses, naming the file and the line, and nothing changes.
+  const list = f.run('keel-project', ['list', '--json'], { cwd: kar, env })
+  assert.equal(list.status, 0, list.err)
+  assert.match(list.err, /last good copy/)
+  assert.equal((JSON.parse(list.out) as unknown[]).length, 1)
+  for (const [args, cwd] of [
+    [['remove', id, '--yes'], kar],
+    [['set', id, 'board', 'off'], kar],
+    [['override', 'set', 'worktree.dir', '/x'], kar],
+    [['profile', 'set', 'ticketPrefixes', '["X"]'], kar],
+    [['sync-write'], kar],
+  ] as [string[], string][]) {
+    const w = f.run('keel-project', args, { cwd, env, input: JSON.stringify({ id, settings: {} }) })
+    assert.equal(w.status, 2, `${args.join(' ')}: ${w.out}`)
+    assert.match(w.err, /projects\.json is not valid JSON \(line 3, column \d+\)/, args.join(' '))
+  }
+  assert.equal(readFileSync(f.file, 'utf8'), bad, 'left as it was')
+  assert.equal(existsSync(`${f.file}.lock`), false)
+  // Fixed: the writers work again.
+  writeFileSync(f.file, good)
+  assert.equal(f.run('keel-project', ['override', 'set', 'worktree.dir', '/x'], { cwd: kar, env }).status, 0)
+})
+
+function legacyWorld(more: Record<string, unknown> = {}) {
+  const f = fixture()
+  const kar = workflowRepo(f, 'kar')
+  git(kar, 'remote', 'add', 'origin', 'git@github.com:acme/kar.git')
+  f.add(kar)
+  f.imported()
+  const dir = f.profile('ks-kar', {
+    name: 'Kar',
+    project: { remotes: ['github.com/acme/kar'] },
+    neon: { a: 1 },
+    ticketPrefixes: ['KAR'],
+    worktree: { dir: '../kar-trees', copy: ['.env'], before: ['true'], setup: ['true'] },
+    rules: ['rules/kar.md'],
+    sources: [{ name: 'linear', can: ['start'], recognises: '^KAR-[0-9]+$', start: 'keel-start-ticket', use: 'Use Linear.' }],
+    master: { rules: ['rules/master.md'] },
+    ...more,
+  })
+  putFile(dir, '.claude-plugin/plugin.json', JSON.stringify({ name: 'ks-kar' }))
+  putFile(dir, 'rules/kar.md', '# Kar\n')
+  putFile(dir, 'rules/master.md', '# Master\n')
+  putFile(dir, 'rules/sources/linear.md', '# Linear\n')
+  putFile(dir, 'keel-plugin.json', JSON.stringify({ events: { 'worktree-setup': { after: 'scripts/setup.sh' } } }))
+  putFile(dir, 'scripts/setup.sh', '#!/bin/bash\n', 0o755)
+  switchOn(kar, 'ks-kar')
+  const env = { KEEL_ROOT_KS_KAR: dir, KEEL_ROOT_KEEL: join(SCRIPTS_DIR, '..') }
+  return { f, kar, dir, env }
+}
+
+const IMPORTED = {
+  ticketPrefixes: ['KAR'],
+  worktree: { dir: '../kar-trees', copy: ['.env'] },
+  rules: ['ks-kar:rules/kar.md', 'ks-kar:rules/sources/linear.md'],
+  sources: [{ name: 'linear', can: ['start'], recognises: '^KAR-[0-9]+$', start: 'keel:start-ticket' }],
+  master: { rules: ['ks-kar:rules/master.md'] },
+}
+
+test('keel-project profile import: the legacy profile.json becomes the keelProfile, or is refused with every problem and nothing written', () => {
+  const { f, kar, dir, env } = legacyWorld()
+  const legacyText = readFileSync(join(dir, 'profile.json'), 'utf8')
+  assert.equal(f.sh(`ksp_profile_kind "${kar}"`, { env }).out, 'legacy')
+
+  const dry = f.run('keel-project', ['profile', 'import', '--dry-run'], { cwd: kar, env })
+  assert.equal(dry.status, 0, dry.err)
+  assert.deepEqual(JSON.parse(dry.out), IMPORTED)
+  assert.equal(readRegistry(f.file).projects[f.id(kar)].keelProfile, undefined, '--dry-run writes nothing')
+
+  const done = f.run('keel-project', ['profile', 'import'], { cwd: kar, env })
+  assert.equal(done.status, 0, done.err)
+  assert.match(done.out, /Imported .*profile\.json as the keelProfile of/)
+  assert.deepEqual(readRegistry(f.file).projects[f.id(kar)].keelProfile, IMPORTED)
+  assert.equal(readFileSync(join(dir, 'profile.json'), 'utf8'), legacyText, 'the plugin\'s own file is not changed')
+  assert.equal(f.sh(`ksp_profile_kind "${kar}"`, { env }).out, 'new')
+  assert.equal(JSON.parse(f.run('keel-project', ['profile', 'show', '--json'], { cwd: kar, env }).out).kind, 'new')
+  // and the result passes the checks the other commands run
+  assert.equal(f.run('keel-project', ['profile', 'check'], { cwd: kar, env }).status, 0)
+
+  const again = f.run('keel-project', ['profile', 'import'], { cwd: kar, env })
+  assert.equal(again.status, 1)
+  assert.match(again.err, /has a keelProfile already/)
+
+  // --from names the folder when the project has no legacy lookup of its own; --project works from anywhere.
+  const w = legacyWorld()
+  const sync = f.run('keel-project', ['profile', 'import', '--dry-run', '--from', dir, '--project', f.id(kar)], { cwd: f.base, env })
+  assert.equal(sync.status, 1, 'a project with a keelProfile already')
+  assert.deepEqual(JSON.parse(w.f.run('keel-project', ['profile', 'import', '--dry-run', '--from', w.dir, '--project', w.f.id(w.kar)], { cwd: w.f.base, env: w.env }).out), IMPORTED)
+})
+
+test('keel-project profile import: refuses a source `use` without its file, setup with no plugin to do it, a start no plugin declares, and a profile inside the project', () => {
+  const noFile = legacyWorld()
+  rmSync(join(noFile.dir, 'rules', 'sources', 'linear.md'))
+  const r1 = noFile.f.run('keel-project', ['profile', 'import'], { cwd: noFile.kar, env: noFile.env })
+  assert.equal(r1.status, 1)
+  assert.match(r1.err, /sources\[0\]: has a `use` text, but ks-kar:rules\/sources\/linear\.md does not exist/)
+  assert.match(r1.err, /ks-kar:rules\/sources\/linear\.md/)
+  assert.equal(readRegistry(noFile.f.file).projects[noFile.f.id(noFile.kar)].keelProfile, undefined, 'nothing written')
+  const dry = noFile.f.run('keel-project', ['profile', 'import', '--dry-run'], { cwd: noFile.kar, env: noFile.env })
+  assert.equal(dry.status, 1, '--dry-run also exits 1 on problems')
+  assert.ok(JSON.parse(dry.out), 'and still prints what it would write')
+
+  const noEvents = legacyWorld()
+  putFile(noEvents.dir, 'keel-plugin.json', JSON.stringify({}))
+  const r2 = noEvents.f.run('keel-project', ['profile', 'import'], { cwd: noEvents.kar, env: noEvents.env })
+  assert.equal(r2.status, 1)
+  assert.match(r2.err, /no plugin switched on in this project declares events\.worktree-setup/)
+
+  const noStart = legacyWorld({ sources: [{ name: 'linear', can: ['start'], start: 'some-tool', use: 'x' }] })
+  const r3 = noStart.f.run('keel-project', ['profile', 'import'], { cwd: noStart.kar, env: noStart.env })
+  assert.equal(r3.status, 1)
+  assert.match(r3.err, /sources\[0\]\.start: no plugin switched on in this project declares a command "some-tool"/)
+
+  const off = legacyWorld()
+  writeFileSync(join(off.kar, '.claude', 'settings.local.json'), JSON.stringify({ enabledPlugins: {} }))
+  const r4 = off.f.run('keel-project', ['profile', 'import'], { cwd: off.kar, env: off.env })
+  assert.equal(r4.status, 1)
+  assert.match(r4.err, /plugin ks-kar is not switched on in this project/)
+
+  // A profile folder inside the project is never read.
+  const inside = legacyWorld()
+  const copy = join(inside.kar, 'my-profile')
+  mkdirSync(copy)
+  writeFileSync(join(copy, 'profile.json'), readFileSync(join(inside.dir, 'profile.json'), 'utf8'))
+  const r5 = inside.f.run('keel-project', ['profile', 'import', '--from', copy], { cwd: inside.kar, env: inside.env })
+  assert.equal(r5.status, 1)
+  assert.match(r5.err, /inside the project itself/)
+})
+
+test('keel-project profile set, unset, check and show: refused when the result has a problem; a project on a profile.json is sent to import', () => {
+  const f = fixture()
+  const kar = workflowRepo(f, 'kar')
+  f.add(kar)
+  f.imported()
+  const rp = fakePlugin(f, 'rp', { 'rules/a.md': '# A\n' })
+  switchOn(kar, 'rp')
+  const env = rp.env
+  const id = f.id(kar)
+  const cli = (args: string[], cwd = kar) => f.run('keel-project', args, { cwd, env })
+  const profile = () => readRegistry(f.file).projects[id].keelProfile
+
+  assert.equal(cli(['profile', 'show']).status, 1, 'no profile yet')
+  assert.equal(cli(['profile', 'show', '--json']).out, '{}')
+  assert.equal(cli(['profile', 'check', '--json']).out, JSON.stringify({ ok: true, problems: [] }), 'nothing to check is not a problem')
+  const first = cli(['profile', 'set', 'ticketPrefixes', '["KAR"]'])
+  assert.equal(first.status, 0, first.err)
+  assert.deepEqual(profile(), { ticketPrefixes: ['KAR'] })
+  assert.equal(cli(['profile', 'set', 'worktree.dir', '../trees']).status, 0, 'text that is not JSON is a string')
+  assert.equal(cli(['profile', 'set', 'worktree.ticket_names', 'true']).status, 0)
+  assert.equal(cli(['profile', 'set', 'rules', '["rp:rules/a.md"]']).status, 0)
+  assert.deepEqual(profile(), { ticketPrefixes: ['KAR'], worktree: { dir: '../trees', ticket_names: true }, rules: ['rp:rules/a.md'] })
+
+  // Refused: a reference that does not resolve, an escaping copy, an unknown field, a bad shape. Every problem is listed; nothing changes.
+  const before = readFileSync(f.file, 'utf8')
+  const gone = cli(['profile', 'set', 'rules', '["rp:rules/a.md","rp:rules/none.md","off:x.md"]'])
+  assert.equal(gone.status, 1)
+  assert.match(gone.err, /rules\[1\]: .*does not exist in plugin rp/)
+  assert.match(gone.err, /rules\[2\]: plugin off is not switched on/)
+  for (const [path, value, why] of [
+    ['worktree.copy', '["../x"]', /worktree\.copy\[0\]/],
+    ['neon', '{"a":1}', /neon: not a field of a profile/],
+    ['worktree.before', '["x"]', /worktree\.before: not a field of a profile/],
+    ['sources', '[{"name":"s","use":"t"}]', /sources\[0\]\.use: not a field of a profile/],
+    ['ticketPrefixes', '7', /ticketPrefixes: must be a list of strings/],
+  ] as const) {
+    const r = cli(['profile', 'set', path, value])
+    assert.equal(r.status, 1, `${path}: ${r.err}`)
+    assert.match(r.err, why, path)
+  }
+  assert.equal(readFileSync(f.file, 'utf8'), before)
+
+  // unset: allowed when what is left is good, refused when it is not (here: one bad entry stays whatever else is unset)
+  assert.equal(cli(['profile', 'unset', 'worktree.ticket_names']).status, 0)
+  assert.equal(cli(['profile', 'unset', 'worktree.ticket_names']).out.includes('nothing to do'), true)
+  assert.equal(cli(['profile', 'unset', 'rules']).status, 0)
+  assert.equal(profile()?.rules, undefined)
+  assert.equal(cli(['profile', 'unset', 'ticketPrefixes.0']).status, 0, 'a list item')
+  assert.deepEqual(profile()?.ticketPrefixes, [])
+
+  // A profile that arrived with a problem (written by hand or by the store): check says so; edits that leave it are refused, edits that fix it are not.
+  setProfile(f, kar, { rules: ['rp:rules/none.md'], ticketPrefixes: ['KAR'] })
+  const check = cli(['profile', 'check'])
+  assert.equal(check.status, 1)
+  assert.match(check.out, /rules\[0\]: .*does not exist/)
+  assert.deepEqual(JSON.parse(cli(['profile', 'check', '--json']).out).problems.length, 1)
+  assert.equal(cli(['profile', 'set', 'ticketPrefixes', '["Z"]']).status, 1, 'the result still has a problem')
+  assert.equal(cli(['profile', 'unset', 'rules']).status, 0, 'this one fixes it')
+  assert.equal(cli(['profile', 'check']).status, 0)
+
+  // --project from anywhere; the shown profile has the overrides on top
+  assert.equal(cli(['override', 'set', 'worktree.dir', '/elsewhere']).status, 0)
+  const shown = JSON.parse(cli(['profile', 'show', '--json', '--project', id], f.base).out)
+  assert.equal(shown.kind, 'new')
+  assert.equal(shown.profile.worktree.dir, '/elsewhere')
+  assert.equal(cli(['profile', 'set', 'knowledge.path', '~/kb', '--project', 'nope-1'], f.base).status, 1)
+
+  // A project still on a profile.json is not switched to the new shape by one field.
+  const leg = legacyWorld()
+  const set = leg.f.run('keel-project', ['profile', 'set', 'review.loop', 'greploop'], { cwd: leg.kar, env: leg.env })
+  assert.notEqual(set.status, 0)
+  assert.match(set.err, /still uses a profile\.json.*keel-project profile import/)
+  assert.equal(readRegistry(leg.f.file).projects[leg.f.id(leg.kar)].keelProfile, undefined)
+})
+
+test('keel-project profile replace: the whole profile from stdin, checked like set; a project on a profile.json is sent to import; unset prunes what it empties', () => {
+  const f = fixture()
+  const kar = workflowRepo(f, 'kar')
+  f.add(kar)
+  f.imported()
+  const rp = fakePlugin(f, 'rp', { 'rules/a.md': '# A\n' })
+  switchOn(kar, 'rp')
+  const env = rp.env
+  const id = f.id(kar)
+  const replace = (body: string, args: string[] = [], cwd = kar) => f.run('keel-project', ['profile', 'replace', ...args], { cwd, env, input: body })
+  const profile = () => readRegistry(f.file).projects[id].keelProfile
+
+  setProfile(f, kar, { ticketPrefixes: ['OLD'], worktree: { dir: '../old' }, review: { loop: 'x' } })
+  const next = { ticketPrefixes: ['KAR'], rules: ['rp:rules/a.md'] }
+  const done = replace(JSON.stringify(next))
+  assert.equal(done.status, 0, done.err)
+  assert.deepEqual(profile(), next, 'the old keys are gone, not merged')
+  assert.equal(existsSync(`${f.file}.lock`), false)
+  assert.equal(replace('{}', ['--project', id], f.base).status, 0, '--project works from anywhere; an empty profile is a profile')
+  assert.deepEqual(profile(), {})
+
+  // Refused: every problem listed, nothing written.
+  replace(JSON.stringify(next))
+  const before = readFileSync(f.file, 'utf8')
+  const bad = replace(JSON.stringify({ rules: ['rp:rules/none.md', 'off:x.md'], neon: { a: 1 }, ticketPrefixes: 7 }))
+  assert.equal(bad.status, 1)
+  assert.match(bad.err, /rules\[0\]: .*does not exist in plugin rp/)
+  assert.match(bad.err, /rules\[1\]: plugin off is not switched on/)
+  assert.match(bad.err, /neon: not a field of a profile/)
+  assert.match(bad.err, /ticketPrefixes: must be a list of strings/)
+  for (const body of ['not json', '[]', '"x"', '']) {
+    const r = replace(body)
+    assert.equal(r.status, 2, body)
+    assert.match(r.err, /profile replace: /, body)
+  }
+  assert.equal(replace('{}', ['--project', 'nope-123'], f.base).status, 1)
+  assert.equal(readFileSync(f.file, 'utf8'), before)
+
+  // unset prunes the parent it leaves empty
+  assert.equal(f.run('keel-project', ['profile', 'replace'], { cwd: kar, env, input: '{"review":{"loop":"x"},"ticketPrefixes":["KAR"]}' }).status, 0)
+  assert.equal(f.run('keel-project', ['profile', 'unset', 'review.loop'], { cwd: kar, env }).status, 0)
+  assert.deepEqual(profile(), { ticketPrefixes: ['KAR'] })
+
+  // A project still on a profile.json is not switched to the new shape.
+  const leg = legacyWorld()
+  const r = leg.f.run('keel-project', ['profile', 'replace'], { cwd: leg.kar, env: leg.env, input: '{"review":{"loop":"greploop"}}' })
+  assert.equal(r.status, 2)
+  assert.match(r.err, /still uses a profile\.json.*keel-project profile import/)
+  assert.equal(readRegistry(leg.f.file).projects[leg.f.id(leg.kar)].keelProfile, undefined)
+})
+
+test('keel-project override: this Mac\'s keys only; set, list and unset; the hooks see them', () => {
+  const f = fixture()
+  const kar = workflowRepo(f, 'kar')
+  f.add(kar)
+  f.imported()
+  setProfile(f, kar, { worktree: { dir: '../trees' }, knowledge: { path: '~/kb' } })
+  const id = f.id(kar)
+  const cli = (args: string[]) => f.run('keel-project', args, { cwd: kar })
+  const overrides = () => readRegistry(f.file).projects[id].overrides
+
+  assert.match(cli(['override', 'list']).out, /No overrides/)
+  assert.equal(cli(['override', 'set', 'worktree.dir', '/wt']).status, 0)
+  assert.equal(cli(['override', 'set', 'plugins.ks-x.memory.dir', '~/mem']).status, 0)
+  assert.equal(cli(['override', 'set', 'knowledge.path', '/kb']).status, 0)
+  assert.deepEqual(overrides(), { 'worktree.dir': '/wt', 'plugins.ks-x.memory.dir': '~/mem', 'knowledge.path': '/kb' })
+  assert.deepEqual(JSON.parse(cli(['override', 'list', '--json']).out), overrides())
+  assert.match(cli(['override', 'list']).out, /worktree\.dir = \/wt {3}\(the profile says \.\.\/trees\)/)
+  assert.equal(f.sh(`ksp_profile_get '.worktree.dir' "${kar}"`).out, '/wt')
+  assert.equal(f.sh(`ksp_profile_get '.knowledge.path' "${kar}"`).out, '/kb')
+  assert.equal(JSON.parse(f.sh(`ksp_project_config_json "${kar}"`).out).plugins['ks-x'].memory.dir, '~/mem')
+
+  for (const bad of ['rules', 'worktree.copy', 'plugins.x', 'settings.board', 'plugins..k']) {
+    const r = cli(['override', 'set', bad, 'v'])
+    assert.equal(r.status, 1, bad)
+    assert.match(r.err, /is not a key of this Mac's overrides/)
+    assert.equal(cli(['override', 'unset', bad]).status, 1, `unset ${bad}`)
+  }
+  assert.equal(cli(['override', 'set', 'worktree.dir', '']).status, 1, 'no empty value')
+  assert.equal(cli(['override', 'unset', 'worktree.dir']).status, 0)
+  assert.equal(cli(['override', 'unset', 'worktree.dir']).status, 0, 'unsetting what is not set is fine')
+  assert.deepEqual(overrides(), { 'plugins.ks-x.memory.dir': '~/mem', 'knowledge.path': '/kb' })
+  cli(['override', 'unset', 'plugins.ks-x.memory.dir'])
+  cli(['override', 'unset', 'knowledge.path'])
+  assert.equal(overrides(), undefined, 'the last one takes the field with it')
+  assert.equal(f.sh(`ksp_profile_get '.worktree.dir' "${kar}"`).out, '../trees')
+})
+
+test('keel-project sync-write (internal): merges the named fields into one entry under the lock, never checks the profile, rejects what is not an object', async () => {
+  const f = fixture()
+  const kar = workflowRepo(f, 'kar')
+  const other = workflowRepo(f, 'other')
+  f.add(kar)
+  f.add(other)
+  f.imported()
+  const id = f.id(kar)
+  const otherId = f.id(other)
+  const before = readRegistry(f.file)
+  const send = (body: unknown) => f.run('keel-project', ['sync-write'], { cwd: f.base, input: typeof body === 'string' ? body : JSON.stringify(body) })
+
+  // A profile whose reference cannot resolve on this Mac is written as it is (it is the store's).
+  const profile = { rules: ['nowhere:rules/x.md'], worktree: { dir: '../t' } }
+  const ok = send({ id, keelProfile: profile, keelProfileUpdatedAt: '2026-12-14T09:12:03Z', keelProfileUpdatedBy: 'dev1', settings: { board: true, plugins: { p: { k: 1 } } } })
+  assert.equal(ok.status, 0, ok.err)
+  const written = JSON.parse(ok.out)
+  assert.deepEqual(written.keelProfile, profile)
+  const now = readRegistry(f.file)
+  assert.deepEqual(now.projects[id].keelProfile, profile)
+  assert.equal(now.projects[id].keelProfileUpdatedAt, '2026-12-14T09:12:03Z')
+  assert.equal(now.projects[id].keelProfileUpdatedBy, 'dev1')
+  assert.deepEqual(now.projects[id].settings, { board: true, plugins: { p: { k: 1 } } })
+  assert.deepEqual(now.projects[id].roots, before.projects[id].roots, 'this Mac\'s own fields are not touched')
+  assert.deepEqual(now.projects[otherId], before.projects[otherId], 'neither is another project')
+  assert.equal(existsSync(`${f.file}.lock`), false)
+
+  // Named fields replace; the rest stay.
+  const again = send({ id, settings: { board: false } })
+  assert.equal(again.status, 0, again.err)
+  const after = readRegistry(f.file).projects[id]
+  assert.deepEqual(after.settings, { board: false })
+  assert.deepEqual(after.keelProfile, profile, 'a field not named is not touched')
+
+  const snapshot = readFileSync(f.file, 'utf8')
+  for (const [body, why] of [
+    [{ id, keelProfile: [] }, /"keelProfile" must be a JSON object/],
+    [{ id, keelProfile: 'x' }, /"keelProfile" must be a JSON object/],
+    [{ id, settings: 5 }, /"settings" must be a JSON object/],
+    [{ id, keelProfileUpdatedAt: 1 }, /must be a string/],
+    [{ keelProfile: {} }, /"id" must be the project id/],
+    [{ id: 'nope-123', settings: {} }, /No project nope-123/],
+    ['not json', /not JSON/],
+  ] as [unknown, RegExp][]) {
+    const r = send(body)
+    assert.equal(r.status, 2, JSON.stringify(body))
+    assert.match(r.err, why)
+  }
+  assert.equal(readFileSync(f.file, 'utf8'), snapshot, 'a refused write changes nothing')
+
+  // Six writers at once, different fields: the lock keeps every one of them.
+  const run = (args: string[]) =>
+    new Promise<number | null>((resolve) => {
+      const p = execFile(join(SCRIPTS_DIR, 'keel-project'), args, { cwd: kar, env: f.env() }, () => undefined)
+      p.on('close', (code) => resolve(code))
+    })
+  const codes = await Promise.all([1, 2, 3, 4, 5, 6].map((n) => run(['override', 'set', `plugins.p.k${n}`, `v${n}`])))
+  assert.deepEqual(codes, [0, 0, 0, 0, 0, 0])
+  assert.deepEqual(
+    readRegistry(f.file).projects[id].overrides,
+    Object.fromEntries([1, 2, 3, 4, 5, 6].map((n) => [`plugins.p.k${n}`, `v${n}`])),
+  )
+  assert.equal(existsSync(`${f.file}.lock`), false)
+})
+
+/** Two plugins that log each worktree-setup event (who, which phase, where, whether the worktree existed) and the config on stdin. */
+function eventWorld(scripts: Record<string, Record<string, string | { body: string; mode: number }>> = {}) {
+  const f = fixture()
+  const kar = workflowRepo(f, 'kar')
+  f.add(kar)
+  f.imported()
+  const log = join(f.base, 'events.log')
+  const wtPath = join(f.base, 'trees', 'kar-1')
+  const script = (name: string, phase: string) =>
+    `#!/bin/bash\necho "HDR ${name} ${phase} $PWD $KEEL_PLUGIN_ROOT $(test -e "$KEEL_TEST_WT" && echo wt-exists || echo wt-missing)" >> "$KEEL_TEST_LOG"\ncat >> "$KEEL_TEST_LOG"\n`
+  const plugin = (name: string, manifest: object, extra: Record<string, string | { body: string; mode: number }> = {}) =>
+    fakePlugin(f, name, {
+      'keel-plugin.json': JSON.stringify(manifest),
+      'scripts/b.sh': { body: script(name, 'before'), mode: 0o755 },
+      'scripts/a.sh': { body: script(name, 'after'), mode: 0o755 },
+      ...extra,
+      ...(scripts[name] ?? {}),
+    })
+  const declares = { events: { 'worktree-setup': { before: 'scripts/b.sh', after: 'scripts/a.sh' } } }
+  const zz = plugin('zz-p', declares)
+  const aa = plugin('aa-p', declares)
+  const mm = plugin('mm-p', {}) // switched on, declares nothing
+  const off = plugin('off-p', declares) // declares, not switched on
+  switchOn(kar, 'zz-p', 'aa-p', 'mm-p')
+  setProfile(f, kar, { ticketPrefixes: ['KAR'], worktree: { dir: '../kar-trees', copy: ['notes'] } }, {
+    settings: { board: true, plugins: { 'aa-p': { x: { y: 'from-settings' } } } },
+    overrides: { 'worktree.dir': join(f.base, 'trees'), 'plugins.aa-p.x.z': 'from-override' },
+  })
+  const env = { ...zz.env, ...aa.env, ...mm.env, ...off.env, KEEL_TEST_LOG: log, KEEL_TEST_WT: wtPath }
+  const events = () => {
+    if (!existsSync(log)) return []
+    const lines = readFileSync(log, 'utf8').split('\n').filter(Boolean)
+    const out: { plugin: string; phase: string; cwd: string; root: string; wt: string; config: Record<string, any> }[] = []
+    for (let i = 0; i < lines.length; i += 2) {
+      const [, plugin, phase, cwd, root, wt] = lines[i].split(' ')
+      out.push({ plugin, phase, cwd, root, wt, config: JSON.parse(lines[i + 1]) })
+    }
+    return out
+  }
+  return { f, kar, env, events, wtPath, zz, aa, mm, off }
+}
+
+test('create-worktree, new shape: every switched-on plugin\'s worktree-setup runs, in name order, before and after, with the merged config on stdin', () => {
+  const w = eventWorld()
+  const made = w.f.run('create-worktree', ['kar-1'], { cwd: w.kar, env: w.env })
+  assert.equal(made.status, 0, made.err)
+  assert.equal(made.out.split('\n').pop(), `WORKTREE_PATH=${w.wtPath}`)
+  const ev = w.events()
+  assert.deepEqual(
+    ev.map((e) => `${e.plugin} ${e.phase}`),
+    ['aa-p before', 'zz-p before', 'aa-p after', 'zz-p after'],
+    'plugin-name order; mm-p declares nothing and off-p is not switched on',
+  )
+  // before: the main checkout, no worktree yet; after: the new worktree
+  assert.deepEqual(ev.slice(0, 2).map((e) => [e.cwd, e.wt]), [[w.kar, 'wt-missing'], [w.kar, 'wt-missing']])
+  assert.deepEqual(ev.slice(2).map((e) => [e.cwd, e.wt]), [[w.wtPath, 'wt-exists'], [w.wtPath, 'wt-exists']])
+  assert.deepEqual(ev.map((e) => e.root), [w.aa.dir, w.zz.dir, w.aa.dir, w.zz.dir], 'KEEL_PLUGIN_ROOT is the plugin\'s folder')
+  // the config: the effective profile (this Mac's worktree.dir on top), the settings, the plugin overrides, id/name/root
+  const cfg = ev[0].config
+  assert.deepEqual(cfg, {
+    ticketPrefixes: ['KAR'],
+    worktree: { dir: join(w.f.base, 'trees'), copy: ['notes'] },
+    board: true,
+    plugins: { 'aa-p': { x: { y: 'from-settings', z: 'from-override' } } },
+    id: w.f.id(w.kar),
+    name: 'kar',
+    root: w.kar,
+  })
+  for (const e of ev) assert.deepEqual(e.config, cfg, 'the same object for every script')
+  assert.ok(existsSync(join(w.wtPath, '.claude', 'settings.local.json')), 'the after event ran once the task list was in place')
+})
+
+test('create-worktree, new shape: a failing event stops it (before: no worktree; after: the worktree and its path stay); one that cannot be run is a failure, not a skip', () => {
+  // a failing before: nothing is made, the later plugin never runs
+  const b = eventWorld({ 'aa-p': { 'scripts/b.sh': { body: '#!/bin/bash\ncat >/dev/null\necho "HDR aa-p before-fails" >> "$KEEL_TEST_LOG"\nexit 3\n', mode: 0o755 } } })
+  const rb = b.f.run('create-worktree', ['kar-1'], { cwd: b.kar, env: b.env })
+  assert.equal(rb.status, 1)
+  assert.match(rb.err, /worktree-setup before of plugin aa-p failed/)
+  assert.equal(existsSync(b.wtPath), false, 'no worktree')
+  assert.doesNotMatch(readFileSync(join(b.f.base, 'events.log'), 'utf8'), /zz-p/)
+  assert.doesNotMatch(rb.out, /WORKTREE_PATH/)
+
+  // a failing after: the worktree exists, its path was printed, and the later plugin's after did not run
+  const a = eventWorld({ 'aa-p': { 'scripts/a.sh': { body: '#!/bin/bash\ncat >/dev/null\nexit 4\n', mode: 0o755 } } })
+  const ra = a.f.run('create-worktree', ['kar-1'], { cwd: a.kar, env: a.env })
+  assert.equal(ra.status, 1)
+  assert.match(ra.err, /worktree-setup after of plugin aa-p failed/)
+  assert.match(ra.out, new RegExp(`^WORKTREE_PATH=${a.wtPath}$`, 'm'))
+  assert.ok(existsSync(a.wtPath))
+  assert.deepEqual(a.events().map((e) => `${e.plugin} ${e.phase}`), ['aa-p before', 'zz-p before'])
+
+  // declared but not runnable: not executable, a path with "..", a symlink out of the plugin, a missing file
+  const cases: [string, Record<string, string | { body: string; mode: number }>, string, RegExp][] = [
+    ['not executable', { 'scripts/b.sh': { body: '#!/bin/bash\n', mode: 0o644 } }, 'before', /is not executable/],
+    ['a path with ..', {}, 'before', /must not contain "\.\."/],
+    ['a symlink out', {}, 'before', /leads out of the plugin's folder/],
+    ['a missing file', {}, 'before', /does not exist/],
+  ]
+  for (const [label, files, phase, why] of cases) {
+    const w = eventWorld({ 'aa-p': files })
+    const manifest = join(w.aa.dir, 'keel-plugin.json')
+    if (label === 'a path with ..') writeFileSync(manifest, JSON.stringify({ events: { 'worktree-setup': { before: '../escape.sh' } } }))
+    if (label === 'a symlink out') {
+      rmSync(join(w.aa.dir, 'scripts', 'b.sh'))
+      writeFileSync(join(w.f.base, 'outside.sh'), '#!/bin/bash\ntouch "$KEEL_TEST_LOG.outside"\n', { mode: 0o755 })
+      symlinkSync(join(w.f.base, 'outside.sh'), join(w.aa.dir, 'scripts', 'b.sh'))
+    }
+    if (label === 'a missing file') rmSync(join(w.aa.dir, 'scripts', 'b.sh'))
+    const r = w.f.run('create-worktree', ['kar-1'], { cwd: w.kar, env: w.env })
+    assert.equal(r.status, 1, `${label}: ${r.err}`)
+    assert.match(r.err, why, label)
+    assert.match(r.err, new RegExp(`its worktree-setup ${phase} step cannot be run`), label)
+    assert.equal(existsSync(w.wtPath), false, `${label}: no worktree`)
+    assert.equal(existsSync(`${join(w.f.base, 'events.log')}.outside`), false, `${label}: the outside script did not run`)
+  }
+})
+
+test('create-worktree, legacy profile: the inline before and setup run and the plugins\' events never do', () => {
+  const { f, kar, mine } = withProfile({ worktree: { dir: '../kar-trees', before: ['echo before > "$KEEL_MAIN_DIR/legacy-before"'], setup: ['echo setup > legacy-setup'] } })
+  writeFileSync(join(kar, '.gitignore'), 'workflow/\nlegacy-before\nlegacy-setup\n.claude/\n')
+  git(kar, 'commit', '-q', '-am', 'ignore')
+  const log = join(f.base, 'events.log')
+  const p = fakePlugin(f, 'aa-p', {
+    'keel-plugin.json': JSON.stringify({ events: { 'worktree-setup': { before: 'scripts/b.sh', after: 'scripts/a.sh' } } }),
+    'scripts/b.sh': { body: '#!/bin/bash\necho before >> "$KEEL_TEST_LOG"\n', mode: 0o755 },
+    'scripts/a.sh': { body: '#!/bin/bash\necho after >> "$KEEL_TEST_LOG"\n', mode: 0o755 },
+  })
+  switchOn(kar, 'aa-p')
+  switchOn(mine, 'aa-p')
+  assert.equal(f.sh(`ksp_profile_kind "${kar}"`).out, 'legacy')
+  const made = f.run('create-worktree', ['kar-9'], { cwd: kar, env: { ...p.env, KEEL_TEST_LOG: log } })
+  assert.equal(made.status, 0, made.err)
+  assert.equal(readFileSync(join(kar, 'legacy-before'), 'utf8').trim(), 'before')
+  assert.equal(readFileSync(join(f.base, 'kar-trees', 'kar-9', 'legacy-setup'), 'utf8').trim(), 'setup')
+  assert.equal(existsSync(log), false, 'no event ran')
+  // and a project with no profile at all runs none either
+  assert.equal(f.sh(`ksp_profile_kind "${mine}"`).status, 1)
+  const plain = f.run('create-worktree', ['mine-1'], { cwd: mine, env: { ...p.env, KEEL_TEST_LOG: log } })
+  assert.equal(plain.status, 0, plain.err)
+  assert.equal(existsSync(log), false)
+})
+
+test('events helpers: ksp_plugins_on lists them in name order; ksp_event_script says no (1) for nothing declared and refuses (2) one that cannot run', () => {
+  const w = eventWorld()
+  mkdirSync(join(w.f.home, '.claude'), { recursive: true })
+  writeFileSync(join(w.f.home, '.claude', 'settings.json'), JSON.stringify({ enabledPlugins: { 'user-p@mkt': true, 'aa-p@mkt': true, 'gone-p@mkt': false } }))
+  assert.equal(w.f.sh(`ksp_plugins_on "${w.kar}"`, { env: w.env }).out, ['aa-p', 'keel', 'mm-p', 'user-p', 'zz-p'].join('\n'))
+  const s = (plugin: string, phase: string) => w.f.sh(`ksp_event_script ${plugin} worktree-setup ${phase} "${w.kar}"`, { env: w.env })
+  assert.equal(s('aa-p', 'before').out, `${w.aa.dir}\t${join(w.aa.dir, 'scripts', 'b.sh')}`)
+  assert.equal(s('mm-p', 'before').status, 1, 'declares nothing')
+  assert.equal(s('keel', 'after').status, 1, 'keel declares no events')
+  assert.equal(s('off-p', 'before').status, 1, 'not switched on')
+  assert.equal(s('nobody', 'before').status, 1, 'not switched on')
+  assert.equal(s('aa-p', 'during').status, 1, 'no such phase')
+  // switched on but its folder is not found (user-p is in the user's settings, no folder): 1, a skip with a warning
+  const lost = s('user-p', 'before')
+  assert.equal(lost.status, 1)
+  assert.match(lost.err, /user-p: is switched on user-wide, but its folder was not found on this Mac; its events are skipped/)
+  // a keel-plugin.json that does not parse, or is not an object: 2
+  const manifest = join(w.aa.dir, 'keel-plugin.json')
+  const good = readFileSync(manifest, 'utf8')
+  for (const bad of ['{ not json', '[]', '"x"']) {
+    writeFileSync(manifest, bad)
+    const r = s('aa-p', 'before')
+    assert.equal(r.status, 2, bad)
+    assert.match(r.err, /aa-p: keel-plugin\.json is not one JSON object/, bad)
+  }
+  writeFileSync(manifest, good)
+  // a folder that cannot be entered: 2 (a file where the folder should be)
+  const file = join(w.f.base, 'plugins', 'a-file')
+  writeFileSync(file, 'x')
+  switchOn(w.kar, 'zz-p', 'aa-p', 'mm-p', 'a-file')
+  const notDir = w.f.sh(`ksp_event_script a-file worktree-setup before "${w.kar}"`, { env: { ...w.env, KEEL_ROOT_A_FILE: file } })
+  // switched on in the project's own settings, and a file where its folder should be: 2, a stop
+  assert.equal(notDir.status, 2)
+  assert.match(notDir.err, /a-file: /)
+  // switched on in the project's own settings, no folder anywhere: 2, a stop
+  switchOn(w.kar, 'zz-p', 'aa-p', 'mm-p', 'ghost-p')
+  const ghost = w.f.sh(`ksp_event_script ghost-p worktree-setup before "${w.kar}"`, { env: w.env })
+  assert.equal(ghost.status, 2)
+  assert.match(ghost.err, /ghost-p: is switched on in this project, but its folder was not found/)
+  switchOn(w.kar, 'zz-p', 'aa-p', 'mm-p')
+  chmodSync(join(w.aa.dir, 'scripts', 'a.sh'), 0o644)
+  assert.equal(s('aa-p', 'after').status, 2)
+  assert.match(s('aa-p', 'after').err, /not executable/)
+  // the same config the daemon's jobs get, with id/name/root added
+  const cfg = JSON.parse(w.f.sh(`ksp_project_config_json "${w.kar}"`, { env: w.env }).out)
+  assert.equal(cfg.plugins['aa-p'].x.z, 'from-override')
+  assert.equal(w.f.sh(`ksp_project_config_json "${w.f.base}"`, { env: w.env }).status, 1, 'not a project')
+})
+
+test('_ksp_real_file reads ".." after a symlinked folder the way the kernel does: the printed path is physical, so a file outside the plugin is refused', () => {
+  const f = fixture()
+  const kar = workflowRepo(f, 'kar')
+  f.add(kar)
+  f.imported()
+  const rp = fakePlugin(f, 'rp', { 'rules/a.md': 'a\n' })
+  switchOn(kar, 'rp')
+  // rules2 -> <base>/outside/a/b, whose link.md is "../c.md" (= <base>/outside/a/c.md, outside the plugin);
+  // a plain `cd` would read "rules2/.." as the plugin folder and call the file inside
+  const outside = join(f.base, 'outside')
+  mkdirSync(join(outside, 'a', 'b'), { recursive: true })
+  writeFileSync(join(outside, 'a', 'c.md'), 'secret\n')
+  symlinkSync('../c.md', join(outside, 'a', 'b', 'link.md'))
+  symlinkSync(join(outside, 'a', 'b'), join(rp.dir, 'rules2'))
+  const plain = f.sh(`_ksp_real_file "${join(rp.dir, 'rules2', 'link.md')}"`)
+  assert.equal(plain.status, 0, plain.err)
+  assert.equal(plain.out, join(outside, 'a', 'c.md'), 'physical')
+  const ref = f.sh(`ksp_ref_file "rp:rules2/link.md" "${kar}"`, { env: rp.env })
+  assert.equal(ref.status, 1, 'leads out of the plugin')
+  assert.equal(f.sh(`ksp_ref_file "rp:rules/a.md" "${kar}"`, { env: rp.env }).out, join(rp.dir, 'rules', 'a.md'), 'an ordinary file still resolves')
+})
+
+test('ksp_master_plugin_declared: only a plugin switched on in the project that lists the name in its keel-plugin.json masterPlugins declares it', () => {
+  const f = fixture()
+  const kar = workflowRepo(f, 'kar')
+  f.add(kar)
+  f.imported()
+  const dp = fakePlugin(f, 'dp', { 'keel-plugin.json': JSON.stringify({ masterPlugins: ['wanted', 7] }) })
+  const off = fakePlugin(f, 'offp', { 'keel-plugin.json': JSON.stringify({ masterPlugins: ['from-off'] }) })
+  const bad = fakePlugin(f, 'badp', { 'keel-plugin.json': '{ nope' })
+  switchOn(kar, 'dp', 'badp')
+  const env = { ...dp.env, ...off.env, ...bad.env }
+  const declared = (name: string) => f.sh(`ksp_master_plugin_declared "${name}" "${kar}"`, { env }).status
+  assert.equal(declared('wanted'), 0)
+  assert.equal(declared('stranger'), 1, 'declared by nobody')
+  assert.equal(declared('from-off'), 1, 'declared only by a plugin that is not switched on')
+  assert.equal(declared('7'), 1, 'only strings count')
+  assert.equal(declared(''), 1)
+  assert.equal(f.sh(`ksp_master_plugin_declared wanted "${f.base}"`, { env }).status, 1, 'not a project')
+})
+
+test('claude-keel-master: a keelProfile\'s master.plugins loads only what a plugin switched on declares in masterPlugins; a legacy profile is unchanged', () => {
+  const f = fixture()
+  const kar = workflowRepo(f, 'kar')
+  f.add(kar)
+  f.imported()
+  const dp = fakePlugin(f, 'dp', { 'keel-plugin.json': JSON.stringify({ masterPlugins: ['wanted'] }) })
+  switchOn(kar, 'dp', 'keel', 'keel-board')
+  setProfile(f, kar, { master: { plugins: ['wanted', 'stranger', 'keel-master'] } })
+  const plugins = join(f.home, '.claude', 'plugins')
+  mkdirSync(plugins, { recursive: true })
+  writeFileSync(
+    join(plugins, 'installed_plugins.json'),
+    JSON.stringify({ plugins: { 'keel@keel': [{ scope: 'local', projectPath: kar }], 'keel-board@keel': [{ scope: 'local', projectPath: kar }] } }),
+  )
+  const masterDir = join(f.base, 'data', 'master', f.id(kar))
+  const r = f.run('claude-keel-master', ['--project', f.id(kar), '--dry-run', '--no-viewer'], { cwd: kar, env: { ...dp.env, KEEL_MASTER_DIR: masterDir } })
+  assert.equal(r.status, 0, r.err + r.out)
+  assert.match(r.out, /--local-plugin wanted/)
+  assert.doesNotMatch(r.out, /--local-plugin stranger/)
+  assert.match(r.err, /master\.plugins names stranger, which no plugin switched on in this project declares/)
+  assert.doesNotMatch(r.err, /names wanted|names keel-master/)
+
+  // legacy: the plugin's own profile.json is trusted as it was (no masterPlugins needed)
+  const { f: lf, kar: lkar } = withProfile({ master: { plugins: ['legacy-wanted'] } })
+  switchOn(lkar, 'keel', 'keel-board')
+  const lplugins = join(lf.home, '.claude', 'plugins')
+  mkdirSync(lplugins, { recursive: true })
+  writeFileSync(
+    join(lplugins, 'installed_plugins.json'),
+    JSON.stringify({ plugins: { 'keel@keel': [{ scope: 'local', projectPath: lkar }], 'keel-board@keel': [{ scope: 'local', projectPath: lkar }] } }),
+  )
+  assert.equal(lf.sh(`ksp_profile_kind "${lkar}"`).out, 'legacy')
+  const lr = lf.run('claude-keel-master', ['--project', lf.id(lkar), '--dry-run', '--no-viewer'], { cwd: lkar, env: { KEEL_MASTER_DIR: join(lf.base, 'data', 'master', lf.id(lkar)) } })
+  assert.equal(lr.status, 0, lr.err + lr.out)
+  assert.match(lr.out, /--local-plugin legacy-wanted/)
+})
+
+test('keel-project sync-write expectKeelProfile: written only while the entry\'s keelProfile is still the one compared; else exit 3 "stale" and nothing is written', () => {
+  const f = fixture()
+  const kar = workflowRepo(f, 'kar')
+  f.add(kar)
+  f.imported()
+  const id = f.id(kar)
+  const send = (body: unknown) => f.run('keel-project', ['sync-write'], { cwd: f.base, input: JSON.stringify(body) })
+  const profile = { ticketPrefixes: ['KAR'] }
+  // the entry has none: expecting null ("absent") writes, expecting an object does not
+  const stale = send({ id, keelProfile: profile, expectKeelProfile: { ticketPrefixes: ['OLD'] } })
+  assert.equal(stale.status, 3, stale.err)
+  assert.match(stale.err, /stale/)
+  assert.equal(readRegistry(f.file).projects[id].keelProfile, undefined, 'nothing written')
+  const first = send({ id, keelProfile: profile, expectKeelProfile: null })
+  assert.equal(first.status, 0, first.err)
+  assert.deepEqual(readRegistry(f.file).projects[id].keelProfile, profile)
+  // it is there now: expecting null is stale, expecting a different object is stale, expecting the same one writes
+  const snapshot = readFileSync(f.file, 'utf8')
+  const next = { ticketPrefixes: ['KAR', 'KS'] }
+  assert.equal(send({ id, keelProfile: next, expectKeelProfile: null }).status, 3)
+  assert.equal(send({ id, keelProfile: next, expectKeelProfile: { ticketPrefixes: ['X'] } }).status, 3)
+  assert.equal(readFileSync(f.file, 'utf8'), snapshot, 'a stale write changes nothing')
+  const ok = send({ id, keelProfile: next, expectKeelProfile: { ticketPrefixes: ['KAR'] } })
+  assert.equal(ok.status, 0, ok.err)
+  assert.deepEqual(readRegistry(f.file).projects[id].keelProfile, next)
+  // without it nothing is compared (as before)
+  assert.equal(send({ id, keelProfile: profile }).status, 0)
+  // a bad value is refused as a bad argument
+  assert.equal(send({ id, expectKeelProfile: 'x' }).status, 2)
+  assert.equal(existsSync(`${f.file}.lock`), false)
+})
+
+test('keel-project profile set|unset|replace: the references are checked before the lock (the stale-entry guard is sync-write\'s expectKeelProfile test above); problems still refuse with exit 1', () => {
+  const f = fixture()
+  const kar = workflowRepo(f, 'kar')
+  f.add(kar)
+  f.imported()
+  setProfile(f, kar, { ticketPrefixes: ['KAR'] })
+  const id = f.id(kar)
+  const rp = fakePlugin(f, 'rp', { 'rules/a.md': 'a\n' })
+  switchOn(kar, 'rp')
+  const ok = f.run('keel-project', ['profile', 'set', 'rules', '["rp:rules/a.md"]'], { cwd: kar, env: rp.env })
+  assert.equal(ok.status, 0, ok.err)
+  assert.deepEqual(readRegistry(f.file).projects[id].keelProfile?.rules, ['rp:rules/a.md'])
+  // problems are still refused with exit 1 and nothing written
+  const refused = f.run('keel-project', ['profile', 'set', 'rules', '["rp:rules/gone.md"]'], { cwd: kar, env: rp.env })
+  assert.equal(refused.status, 1)
+  assert.deepEqual(readRegistry(f.file).projects[id].keelProfile?.rules, ['rp:rules/a.md'])
+  // unset and replace go through the same path
+  assert.equal(f.run('keel-project', ['profile', 'unset', 'rules'], { cwd: kar, env: rp.env }).status, 0)
+  assert.equal(readRegistry(f.file).projects[id].keelProfile?.rules, undefined)
+  const rep = f.run('keel-project', ['profile', 'replace'], { cwd: kar, env: rp.env, input: JSON.stringify({ ticketPrefixes: ['Z'] }) })
+  assert.equal(rep.status, 0, rep.err)
+  assert.deepEqual(readRegistry(f.file).projects[id].keelProfile, { ticketPrefixes: ['Z'] })
+})
+
+test('never silent: keel-board on, no profile and this Mac not synced → create-worktree stops and the session says so; synced, or a profile, or keel-board off → nothing', () => {
+  const f = fixture()
+  const kar = workflowRepo(f, 'kar')
+  f.add(kar)
+  f.imported()
+  const { dir, env } = boardData(f)
+  const message = "Keel: this Mac hasn't synced project settings yet; run `keel-board start`."
+  const id = f.id(kar)
+  const make = (name: string) => f.run('create-worktree', [name], { cwd: kar, env })
+
+  // keel-board is not switched on in the project: nothing to say
+  assert.equal(f.sh(`ksp_sync_missing "${kar}"`, { env }).status, 1)
+  assert.doesNotMatch(sessionStart(f, kar, env), /hasn't synced/)
+  assert.equal(make('plain-1').status, 0, 'runs as today')
+
+  switchOn(kar, 'keel-board')
+  // no projects-sync.json at all (a keel-board too old to write it, or not started): the session line says so and
+  // create-worktree only warns on stderr and goes on, so an older keel-board never blocks making a worktree
+  assert.equal(f.sh(`ksp_sync_missing "${kar}"`, { env }).out, message)
+  assert.equal(f.sh(`ksp_sync_stops "${kar}"`, { env }).status, 1, 'the file is missing: nothing stops')
+  assert.ok(sessionStart(f, kar, env).split('\n').includes(message), 'the line, as it is')
+  const warned = make('kar-1')
+  assert.equal(warned.status, 0, warned.err)
+  assert.ok(warned.err.includes(message), warned.err)
+  assert.match(warned.err, /projects-sync\.json is missing/)
+  assert.equal(existsSync(join(f.base, 'kar-worktree', 'kar-1')), true, 'the worktree was made')
+
+  // projects-sync.json exists (a newer daemon ran) and does not list the project: create-worktree stops with the same text before making anything
+  writeFileSync(join(dir, 'projects-sync.json'), JSON.stringify({ lastSyncAt: 'x', projects: { 'other-1': { hasProfile: true, problems: [] } } }))
+  assert.equal(f.sh(`ksp_sync_missing "${kar}"`, { env }).out, message)
+  assert.equal(f.sh(`ksp_sync_stops "${kar}"`, { env }).out, message)
+  const stopped = make('kar-5')
+  assert.equal(stopped.status, 1)
+  assert.ok(stopped.err.includes(message), stopped.err)
+  assert.equal(existsSync(join(f.base, 'kar-worktree', 'kar-5')), false)
+  assert.equal(f.run('create-worktree', ['--print-path', 'kar-5'], { cwd: kar, env }).status, 0, '--print-path makes nothing, so it is not stopped')
+  // a sync file that is not JSON is the same
+  writeFileSync(join(dir, 'projects-sync.json'), 'garbage')
+  assert.equal(f.sh(`ksp_sync_missing "${kar}"`, { env }).out, message)
+  assert.equal(make('kar-2').status, 1)
+
+  // synced, and the project has no profile: a project may have none
+  writeFileSync(join(dir, 'projects-sync.json'), JSON.stringify({ lastSyncAt: 'x', projects: { [id]: { hasProfile: false, problems: [] } } }))
+  assert.equal(f.sh(`ksp_sync_missing "${kar}"`, { env }).status, 1)
+  assert.doesNotMatch(sessionStart(f, kar, env), /hasn't synced/)
+  const third = make('kar-3')
+  assert.equal(third.status, 0, third.err)
+
+  // not synced but the profile is there (an entry written by hand, or another Mac's): nothing
+  rmSync(join(dir, 'projects-sync.json'))
+  setProfile(f, kar, { ticketPrefixes: ['KAR'] })
+  assert.equal(f.sh(`ksp_sync_missing "${kar}"`, { env }).status, 1)
+  assert.doesNotMatch(sessionStart(f, kar, env), /hasn't synced/)
+  assert.equal(make('kar-4').status, 0)
 })

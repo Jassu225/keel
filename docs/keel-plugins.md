@@ -1,0 +1,226 @@
+# Writing a plugin that plugs into Keel
+
+Any Claude Code plugin can extend Keel. It needs no change to Keel itself and
+can live in any marketplace. Put a `keel-plugin.json` at the plugin's root. Keel
+reads it in every project where the plugin is **switched on**: its
+`enabledPlugins` entry is `true` in the project's `.claude/settings.local.json`
+or `.claude/settings.json`, or in `~/.claude/settings.json`.
+
+A plugin can give Keel four things:
+
+| Key | What it does | Who runs it |
+|---|---|---|
+| `events` | scripts run at a Keel event (today: a new worktree) | keel (`create-worktree`) |
+| `commands` | scripts a project's profile may name (a source's `start`) | keel (`keel-start`) |
+| `masterPlugins` | master-only plugins a profile may load into the project's master session | keel (`claude-keel-master`) |
+| `jobs` | background jobs | keel-board's daemon |
+
+Its ordinary Claude parts (hooks, skills, commands, agents, MCP servers) stay as
+they are. Claude Code loads those, not Keel.
+
+Design and reasons: `docs/project-layers.md`. Exact shapes:
+`docs/project-layers-contract.md`.
+
+## A full example
+
+```text
+my-plugin/
+├── .claude-plugin/plugin.json
+├── keel-plugin.json
+├── rules/my-project.md          # a prompt file a profile can name
+└── scripts/
+    ├── worktree-before.sh
+    ├── worktree-after.sh
+    ├── start-item.sh
+    └── nightly-sync.sh
+```
+
+```jsonc
+// keel-plugin.json
+{
+  "events": {
+    "worktree-setup": {
+      "before": "scripts/worktree-before.sh",   // in the main checkout, before the worktree is made
+      "after":  "scripts/worktree-after.sh"     // in the new worktree, after the profile's copies
+    }
+  },
+  "commands": {
+    "start-item": "scripts/start-item.sh"       // a profile names it as "my-plugin:start-item"
+  },
+  "masterPlugins": ["my-master"],               // a profile's master.plugins may then load "my-master"
+  "jobs": [
+    {
+      "name": "nightly-sync",
+      "enabled": true,
+      "run": "scripts/nightly-sync.sh",
+      "on": { "every": "30m", "start": true, "wake": true },
+      "lock": "sync",
+      "timeout": "5m",
+      "retry": "2m"
+    }
+  ]
+}
+```
+
+## Rules for every script
+
+- **Paths** are relative to the plugin's folder, with no `..`. The real path must
+  stay inside the plugin (no symlink leading out), and the file must be
+  executable. A script that breaks these rules is refused, with the reason.
+- **Input** is one JSON object on stdin, never command-line arguments, which
+  have a length limit and show in `ps`. Read it with `jq`.
+- **`KEEL_PLUGIN_ROOT`** is set to the plugin's folder.
+- **No secrets are handed over.** A script that needs a token reads it itself
+  (`keel-config`). Jobs never get the store's keys.
+- **Any language** works: a script is any executable.
+
+## Events: `events.worktree-setup`
+
+Runs for every new worktree of a project whose profile is the new shape
+(`keelProfile` in `projects.json`).
+
+| Phase | Runs in | When |
+|---|---|---|
+| `before` | the main checkout | before `git worktree add` |
+| `after` | the new worktree | after the profile's `worktree.copy` files are copied in |
+
+How the scripts run:
+- **Several plugins:** each plugin's script runs in turn, in plugin-name order.
+- **Failure:** the first non-zero exit stops the worktree.
+- **Input:** stdin is the project config. That's the effective profile, merged
+  with the project's shared `settings`, then this Mac's `plugins.*` overrides,
+  plus `id`, `name` and `root`.
+- **Output:** stdout goes to stderr, because `create-worktree` keeps its own
+  stdout for the worktree path.
+
+A plugin that is switched on in the project's own settings but missing on this
+Mac stops the worktree. One switched on only user-wide is skipped, with a
+warning.
+
+## Commands: `commands`
+
+A profile can never hold a command line. It names an entry a plugin declares,
+as `<plugin>:<name>`. Today only a source's `start` does:
+
+```jsonc
+"sources": [{ "name": "jira", "can": ["start", "context"], "recognises": "^PRJ-[0-9]+$", "start": "my-plugin:start-item" }]
+```
+
+`keel-start PRJ-12` then runs `scripts/start-item.sh PRJ-12`, with no shell in
+between. Keel declares its own commands the same way (`keel:start-ticket`,
+`keel:start`).
+
+## Prompt files
+
+These need no declaring. A profile names any `.md` file inside a plugin that is
+switched on in the project, as `<plugin>:<path>`:
+
+- `rules: ["my-plugin:rules/my-project.md"]` is loaded in every session in the
+  project.
+- `master.rules: ["my-plugin:rules/master.md"]` is loaded in the master session
+  only.
+
+Put a source's instructions for the agent (which CLI or MCP server, and how) in
+one of these files. A source itself keeps only its `name` and what it `can` do.
+
+## Master-only plugins: `masterPlugins`
+
+A profile's `master.plugins` loads a plugin into the project's master session
+only, never anywhere else. The profile can come from the store, so keel loads a
+name only if a plugin switched on in the project lists it in `masterPlugins`.
+
+## Jobs: `jobs`
+
+The daemon runs them on each Mac, for each project the plugin is switched on in.
+
+| Field | Meaning |
+|---|---|
+| `name` | unique within the plugin. The job's id is `<plugin>/<name>`, so two plugins can both have a `sync` job. |
+| `enabled` | the only switch. A missing value counts as `false`. To change it, release the plugin. |
+| `run` | the script |
+| `on` | triggers (below); the job runs on any of them |
+| `lock` | jobs of this plugin with the same lock never run at once (locks don't cross plugins) |
+| `timeout` | default `5m`; the script's whole process group is killed after it |
+| `retry` | after a failure, ask again this much later |
+
+Durations are strings: `"30s"`, `"5m"`, `"2h"`.
+
+### Triggers
+
+| Trigger | Form | Fires when |
+|---|---|---|
+| `every` | `"30m"` | the time has passed. It runs on the daemon's 15 s clock, so it must be at least 15 s and a multiple of it. |
+| `watch` | `{ "paths": [...], "ignore": [...], "quiet": "2m" }` | files under the paths changed, then nothing changed for `quiet` (default `30s`) |
+| `peer` | `"other-job"` or `"other-plugin/job"` | that job on another Mac published a new signal. Runs are at least 60 s apart, and a job can't name itself. |
+| `start` | `true` | once per daemon start |
+| `wake` | `true` | the Mac fully woke from sleep |
+| Run now | (always) | someone pressed Run now on the board's Processes page (enabled jobs only) |
+
+A `watch` path may hold `{dotted.key}` placeholders, filled from the project
+config. For example, `{plugins.my-plugin.folder}` is filled from the project's
+settings. `~/`, `$HOME/` and `${HOME}/` work, and a relative path starts at the
+project's root.
+
+Nothing runs while the Mac sleeps.
+
+### What the script gets on stdin
+
+```json
+{
+  "job": "nightly-sync",
+  "plugin": "my-plugin",
+  "pluginRoot": "/…/my-plugin",
+  "trigger": "every",
+  "changedPaths": [],
+  "peerSignal": null,
+  "project": { "id": "…", "name": "…", "root": "/…", "config": { "…": "the merged project config" } },
+  "device": { "id": "…", "label": "A", "isMaster": false },
+  "stateDir": "<keel-board data>/jobs/my-plugin/nightly-sync/<project id>",
+  "lastOk": "2026-12-14T05:20:51Z",
+  "failures": 0
+}
+```
+
+`stateDir` is the job's own folder for anything it keeps between runs.
+
+### What the script gives back
+
+- **Exit code:** 0 is ok; anything else is a failure. The third failure in a
+  row goes on the board's Errors page as `job:<plugin>/<name>:<project>`, and a
+  success clears it.
+- **Last line of stdout (optional):** `{"summary": "…", "signal": "…"}`.
+  - The summary shows on the Processes page.
+  - A signal is published for this Mac, and wakes `peer` jobs on the other
+    Macs. Use it for "I changed something, come and get it", such as a commit
+    id after a push.
+- **On failure:** the end of stderr is the problem text.
+
+## Values a plugin reads
+
+- **Shared:** a plugin's own settings live in the project's shared settings,
+  under `settings.plugins.<plugin>`. They're the same on every Mac. Set them by
+  hand in `projects.json`; the daemon shares them.
+- **One Mac:** that Mac overrides a value with
+  `keel-project override set plugins.<plugin>.<key> <value>`, or on the board.
+- **Keel never reads them:** they reach your scripts in the project config.
+- **Values only:** never put a command or prompt text there. Commands are
+  `commands` entries; text is a prompt file.
+
+## Trying it
+
+1. Switch the plugin on in a project, and add it to the project's profile where
+   it's needed: a rules file, a source's `start`, `master.plugins`. Edit on the
+   board (Settings → Project settings), with `keel-project profile set`, or by
+   hand.
+2. `keel-project profile check` resolves every reference and lists what's wrong.
+3. Events: create a worktree (`keel-start "try it" --no-launch`) and watch its
+   output.
+4. Jobs: the Processes page lists them with their last run, summary and
+   failures; press Run now. The daemon log
+   (`<keel-board data>/daemon.log`) has the details.
+5. keel-board picks up a new or updated plugin on its own: a change to Claude
+   Code's installed plugins triggers a sync on the next 15 s tick.
+
+KarmaSuite's own plugin (`ks-karmasuite`, in its own repo) is a complete
+example: worktree setup, source rules files, `masterPlugins`, and two memory
+jobs.
