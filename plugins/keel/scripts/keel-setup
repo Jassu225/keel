@@ -1811,9 +1811,10 @@ store() {
 # With keel.KEEL_MEMORY_DIR set it lives in a private git repo instead, one folder
 # per project (named after the project's main checkout folder), which the
 # project names in autoMemoryDirectory (its .claude/settings.local.json, in the
-# ~/ form, so the same on every Mac whatever the user name). keel-board's daemon
-# syncs the clone (src/lib/memory-sync.ts): a push 2 min after the last change
-# to a project's MEMORY.md, a pull when another Mac pushed.
+# ~/ form, so the same on every Mac whatever the user name). The sync is the
+# project's own plugin's: two plugin jobs keel-board's daemon runs (a push after
+# a quiet window, a pull when another Mac pushed), its folder from the project's
+# settings.plugins.<plugin>.memory.dir (docs/keel-plugins.md).
 MEMORY_DEFAULT_DIR="$HOME/git/claude-memory"
 memory_dir() { # the clone (KEEL_MEMORY_DIR, home folder expanded by ksc_get); exit 1 when unset
   local d; d="$(ksc_get KEEL_MEMORY_DIR 2>/dev/null)" && [ -n "$d" ] || return 1
@@ -1895,7 +1896,7 @@ memory_init() {
   memory_seed "$dir" || return 1
   # Stored in the ~/ form: the same value on every machine.
   "$SCRIPT_DIR/keel-config" set keel.KEEL_MEMORY_DIR "$(tilde_path "$dir")" >/dev/null && say "keel.KEEL_MEMORY_DIR = $(tilde_path "$dir")"
-  say "Next: keel-setup memory link (moves this Mac's memories in, points the project at the repo); then keel-board restart, so keel-board syncs it."
+  say "Next: keel-setup memory link (moves this Mac's memories in, points the project at the repo); the sync is the project's plugin's jobs, with settings.plugins.<plugin>.memory.dir in projects.json set to this clone."
 }
 memory_merge_index() { # this Mac's index → the repo's: lines whose memory it doesn't list yet
   local line link

@@ -197,7 +197,6 @@ import { liveSources } from './lib/live-sources.js';
 import { deadProblemKeys, openErrors, recordError, resolveError } from './lib/errors-log.js';
 import { DeviceCommandQueue, refusal, runCommand, type CommandContext, type Step, type StepResult } from './lib/device-commands.js';
 import { fetchLinearFacts, type LinearFacts } from './lib/linear-sync.js';
-import { MemorySync, type GitRun } from './lib/memory-sync.js';
 import { PluginJobRunner } from './lib/plugin-jobs-runner.js';
 import { ProfileSync } from './lib/profile-sync.js';
 import { expandHome } from './lib/ksconfig.js';
@@ -972,7 +971,6 @@ const live = LIVE
       devices: mirror.add(
         tap(LIVE.devices, (list) => {
           saveDevicesCache(list);
-          onDevicesMemory(list);
           pluginJobs?.onDevices(list);
         }),
       ),
@@ -1431,7 +1429,6 @@ const JOB_TITLES: Record<string, string> = {
   masterRequests: 'Master requests',
   masterHandoffs: 'Master handoffs (store sync)',
   devices: 'Device heartbeat',
-  memory: 'Shared memory sync',
   projects: 'Followed projects (registry check)',
   projectSources: 'Project sources (profile)',
   'projects-list': 'Followed projects (keel-project list)',
@@ -2916,101 +2913,9 @@ function scanStateYaml(root: string, ctx: ProjectContext): void {
   }
 }
 
-// ── shared memory (lib/memory-sync.ts) ──────────────────────────────────────
-// keel.KEEL_MEMORY_DIR: the clone of the person's private memory repo, which every
-// Mac's Claude Code reads through autoMemoryDirectory (keel-setup memory). Unset
-// or not a clone: off (no watcher, the job does nothing, no field written).
-// Try mode: always off, even when the Keel config store names a clone (GATES.memory).
-const MEMORY_DIR = GATES.memory ? expandHome(process.env.KEEL_MEMORY_DIR ?? '') : '';
-/** git through the login shell, so the person's SSH agent / Keychain / gh credentials work under launchd. */
-const loginGit: GitRun = (args, cwd) =>
-  new Promise((resolve) => {
-    let out = '';
-    let child;
-    try {
-      child = spawn('/bin/zsh', ['-c', `${LOGIN_PRELUDE} exec git "$@"`, 'git', ...args], {
-        cwd,
-        stdio: ['ignore', 'pipe', 'pipe'],
-        env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
-      });
-    } catch (e) {
-      resolve({ code: 127, out: (e as Error).message });
-      return;
-    }
-    const timer = setTimeout(() => child.kill('SIGTERM'), 120_000);
-    timer.unref();
-    child.stdout.on('data', (b: Buffer) => (out += b.toString('utf8')));
-    child.stderr.on('data', (b: Buffer) => (out += b.toString('utf8')));
-    child.on('error', (e) => {
-      clearTimeout(timer);
-      resolve({ code: 127, out: e.message });
-    });
-    child.on('close', (code) => {
-      clearTimeout(timer);
-      resolve({ code: code ?? 1, out: out.trim() });
-    });
-  });
-let memory: MemorySync | null = null;
-let memoryWatcher: FSWatcher | null = null;
-/** HEAD after the last sync, and the one last written to devices/{self}. */
-let memoryHead: string | null = null;
-let memoryHeadPublished: string | null = null;
-/** Each other device's memoryHead already looked at. */
-const memoryHeadsSeen = new Map<string, string>();
-
-function startMemory(): void {
-  if (!MEMORY_DIR) return;
-  if (!existsSync(join(MEMORY_DIR, '.git'))) {
-    log(`memory: ${MEMORY_DIR} is not a git clone, shared memory off (keel-setup memory init)`);
-    return;
-  }
-  memory = new MemorySync(MEMORY_DIR, loginGit, { home: homedir(), label: SELF.defaultName });
-  watchMemory();
-  log(`memory: sharing ${MEMORY_DIR} (a sync 2 min after the last change in it, and when another device pushes)`);
-}
-
-function watchMemory(): void {
-  try {
-    // One FSEvents stream for the whole clone; every file counts but `.git/` and `.DS_Store` (MemorySync.changed).
-    memoryWatcher = watch(MEMORY_DIR, { recursive: true }, (_event, file) => {
-      if (file && memory) memory.changed(String(file), Date.now());
-    });
-    memoryWatcher.on('error', (e) => {
-      log('memory: watcher stopped', e.message);
-      memoryWatcher?.close();
-      memoryWatcher = null; // memoryTick attaches it again
-    });
-  } catch (e) {
-    log('memory: watcher not started', (e as Error).message);
-    memoryWatcher = null;
-  }
-}
-
-async function memoryTick(): Promise<void> {
-  if (!memory) return;
-  if (!memoryWatcher && existsSync(MEMORY_DIR)) watchMemory();
-  const out = await memory.tick(Date.now());
-  if (out) {
-    memoryHead = out.head;
-    if (out.committed || out.changed) log(`memory: synced, ${out.committed} file(s) of this Mac's, head ${out.head.slice(0, 8)}`);
-  }
-  if (deviceWritesOpen() && memoryHead && memoryHead !== memoryHeadPublished) {
-    await devicesStore.mergeDevice(SELF.deviceId, { memoryHead, memoryAt: new Date().toISOString() });
-    memoryHeadPublished = memoryHead;
-  }
-}
-
-/** Another device pushed (its memoryHead): a sync on the next tick unless this clone has it. */
-function onDevicesMemory(list: DeviceDoc[]): void {
-  if (!memory) return;
-  for (const d of list) {
-    if (d.deviceId === SELF.deviceId || d.forgotten || !d.memoryHead) continue;
-    if (memoryHeadsSeen.get(d.deviceId) === d.memoryHead) continue;
-    memoryHeadsSeen.set(d.deviceId, d.memoryHead);
-    if (d.memoryHead === memoryHead) continue;
-    memory.seen(d.memoryHead).catch((e) => log('memory: head check failed', (e as Error)?.message));
-  }
-}
+// Shared memory moved out of keel-board (keel-board 0.25.0): it is two jobs of the
+// project's own plugin now (ks-karmasuite's memory-push / memory-pull, run by the
+// plugin job runner below). devices/<id>.memoryHead stays in the store, unused.
 
 // ── plugin jobs (lib/plugin-jobs.ts, docs/project-layers.md "Daemon jobs") ───
 // The jobs plugins declare in keel-plugin.json, for each followed project where
@@ -3302,11 +3207,6 @@ function startWatchers(): void {
 
       // This device's record (devices/{id}) and the device-mode check.
       devices: { every: DEVICE_HEARTBEAT_MS, run: deviceHeartbeat },
-
-      // Shared memory (keel.KEEL_MEMORY_DIR, lib/memory-sync.ts): a sync once an
-      // index change has been quiet for 2 min, or another device pushed. Each
-      // tick only looks at the clock unless one is due.
-      memory: { every: TICK_MS, run: memoryTick },
 
       // The plugins' jobs: the `every`, `watch`, `peer`, `start`, `wake` and manual
       // triggers decided on this clock (lib/plugin-jobs-runner.ts); a run is a
@@ -4597,7 +4497,6 @@ async function main(): Promise<void> {
     if (writer.close) await writer.close();
     process.exit(0);
   }
-  startMemory();
   startPluginJobs();
   startProfileSync();
   startWatchers();

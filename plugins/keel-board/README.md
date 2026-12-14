@@ -615,22 +615,19 @@ per project. Optional: off until `keel.KEEL_MEMORY_DIR` is set.
     project's `.claude/settings.local.json`, which its worktrees read too.
   - Writes the setting in the `~/` form, so it is the same on every Mac whatever
     the user name. `keel-setup memory status` lists what is and isn't linked.
-- **Sync, by the daemon** (`src/lib/memory-sync.ts`). No periodic fetch:
-  - **Push:** a watcher on the whole clone reacts to any file in it (a memory, a
-    project's `MEMORY.md`, the README), never to git's own `.git/` or Finder's
-    `.DS_Store`. Each change (re)starts a 2-min quiet window. Once it passes, the 15 s clock's `memory` job commits everything,
-    pulls (rebase) and pushes, and publishes the new HEAD as
-    `devices/{id}.memoryHead`. A burst of saves (a memory file, then the index,
-    often several) is one commit.
-  - **Pull:** another device's `memoryHead` that this clone lacks, seen by the
-    devices listener the daemon already holds, makes the next tick pull.
-  - **When it starts:** the daemon syncs once at start, for changes made while
-    it was down.
-  - **When it waits:** a push from outside keel-board arrives at the next sync. The
-    sync's own pull and commit touch files too; the window they start finds a
-    clean tree and stops at `git status`, with no network.
+- **Sync: no longer keel-board's** (removed in 0.25.0). The project's own plugin
+  syncs it with two plugin jobs that this daemon runs (see "Plugin jobs" below);
+  KarmaSuite's are `ks-karmasuite`'s `memory-push` and `memory-pull`.
+  - **Push:** a `watch` job on the clone, with a 2-minute quiet window. It
+    commits, pulls (rebase), pushes, and publishes the new HEAD as its signal.
+  - **Pull:** a `peer` job that runs when another Mac's push signal is new.
+  - **Folder:** the folder comes from the project's shared settings,
+    `settings.plugins.<plugin>.memory.dir` in `projects.json`, not from
+    `keel.KEEL_MEMORY_DIR`. That variable now only tells `keel-setup memory`
+    where the clone is.
+  - **Old field:** `devices/{id}.memoryHead` stays in the store, unused.
 - **Home paths:** every Mac reads the same files, and the home folder differs per
-  Mac. Before each commit the sync rewrites `/Users/<name>/…` to `~/…` in the
+  Mac. Before each commit the push job rewrites `/Users/<name>/…` to `~/…` in the
   changed memories; `memory link` does it for the ones it moves in, and the Keel
   rules ask agents to write `~/…` in the first place.
 - **Conflicts:** memories are one fact per file, and `MEMORY.md` merges with
