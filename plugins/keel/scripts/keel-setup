@@ -31,7 +31,9 @@
 #                                  on this machine to the newest release: installed, each
 #                                  out-of-date install (the checkout and every worktree)
 #                                  through `claude plugin update`; a clone on a clean
-#                                  main, `git pull --ff-only`. Then the shims, and
+#                                  main, `git pull --ff-only`. Then each plugin that builds
+#                                  on Keel and says "autoUpdate": true (keel-plugin.json),
+#                                  unless its `requires` holds it back. Then the shims, and
 #                                  keel-board restarts when it changed (not with --no-restart).
 #                                  --check only looks. Exit 0 updated / current /
 #                                  available, 1 refused or failed, 2 usage, 3 another
@@ -1061,14 +1063,14 @@ drop_records() { # plugin
     return 1
   fi
 }
-prune_gone_records() { # check(0|1)
-  local gone p n
-  gone="$(gone_records "${UPD_PLUGINS[@]}")"
+prune_gone_records() { # check(0|1) plugin…
+  local gone p n check="$1"; shift
+  gone="$(gone_records "$@")"
   [ -n "$gone" ] || return 0
-  for p in "${UPD_PLUGINS[@]}"; do
+  for p in "$@"; do
     n="$(printf '%s\n' "$gone" | awk -F'\t' -v p="$p" '$1 == p' | wc -l | tr -d ' ')"
     [ "$n" -gt 0 ] || continue
-    if [ "$1" = 1 ]; then ulog "$p: $n record(s) for folders that are gone would be removed"; continue; fi
+    if [ "$check" = 1 ]; then ulog "$p: $n record(s) for folders that are gone would be removed"; continue; fi
     if printf '%s\n' "$gone" | awk -F'\t' -v p="$p" '$1 == p { print $2 }' | drop_records "$p"; then
       ulog "$p: removed $n record(s) for folders that are gone ($(printf '%s\n' "$gone" | awk -F'\t' -v p="$p" '$1 == p { print $2 }' | paste -sd ',' - | sed 's/,/, /g'))"
     else
@@ -1110,10 +1112,19 @@ marketplace_dir() { jq -r --arg m "${1:-$MARKETPLACE}" '.[$m].installLocation //
 # its marketplace.json lists.
 marketplace_version() {
   local d src v=""; d="$(marketplace_dir "$(plugin_marketplace "$1")")"; [ -n "$d" ] || return 0
-  src="$(jq -r --arg n "$1" '.plugins[]? | select(.name == $n) | .source | strings' "$d/.claude-plugin/marketplace.json" 2>/dev/null | head -1)"
-  case "$src" in ./*|../*) v="$(plugin_version "$d/${src#./}")" ;; esac
+  src="$(marketplace_source_dir "$1")"
+  [ -n "$src" ] && v="$(plugin_version "$src")"
   [ -n "$v" ] || v="$(jq -r --arg n "$1" '.plugins[]? | select(.name == $n) | .version // empty' "$d/.claude-plugin/marketplace.json" 2>/dev/null | head -1)"
   printf '%s' "$v"
+}
+# plugin → the folder its marketplace offers it from (a relative source in the
+# marketplace's own checkout, as of its last refresh), or nothing: what an
+# update would install, read before installing it.
+marketplace_source_dir() {
+  local d src; d="$(marketplace_dir "$(plugin_marketplace "$1")")"; [ -n "$d" ] || return 0
+  src="$(jq -r --arg n "$1" '.plugins[]? | select(.name == $n) | .source | strings' "$d/.claude-plugin/marketplace.json" 2>/dev/null | head -1)"
+  case "$src" in ./*|../*) [ -d "$d/${src#./}" ] && printf '%s' "$d/${src#./}" ;; esac
+  return 0
 }
 ver_lt() { [ -n "$1" ] && [ -n "$2" ] && [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -1)" = "$1" ]; }
 # <installed> needs <latest>: older, or not a version at all.
@@ -1185,6 +1196,9 @@ versions() {
 #   a clone (a directory marketplace, KEEL_ROOT_*, --plugin-dir): only on branch
 #     main with no uncommitted changes to tracked files (else refused), then
 #     `git pull --ff-only`.
+#   then, either way, the plugins that build on Keel and opted in (update_dependents:
+#     "autoUpdate": true in their keel-plugin.json, held back by its `requires`),
+#     through their own marketplaces, the same way as an installed Keel plugin;
 #   then the NEW copy's `keel-setup shims`, and (not with --no-restart) when
 #     keel-board changed, `keel-board update --no-fetch` (rebuild, restart; no browser).
 # --check fetches (the marketplace refresh / `git fetch`) and installs nothing.
@@ -1192,10 +1206,13 @@ versions() {
 #   {state: updated|current|available|refused|failed|busy, mode: marketplace|clone|null,
 #    plugins: [{plugin, from, to, projects: [{path, scope, from, to, ok}]}],
 #    reason: string|null, log: <update.log>, by: manual|auto, restarted: bool}
-#   (projects: the installs, marketplace mode only; ok = at the newest now.)
+#   (projects: the installs, marketplace mode only; ok = at the newest now. A plugin
+#   that builds on Keel has `dependent: true`; one held back by its `requires` has
+#   from == to, `held` (why) and `offered` (the version it would get).)
 # Exit: 0 updated / current / available, 1 refused / failed, 2 usage, 3 busy.
 UPD_PLUGINS=(keel keel-board keel-master keel-browser keel-linear keel-slack keel-grain)
 U_JSON=0 U_LOG="" U_LOCK="" U_STATE="" U_MODE="" U_REASON="" U_PLUG="" U_PROJ="" U_CHANGED=0 U_FLOW_CHANGED=0 U_FAILS=""
+U_ANY=0 U_REFRESHED=" " U_REFRESH_ERR="" U_DEP_CHANGED=0
 U_CLAUDE="${KEEL_CLAUDE_BIN:-claude}"
 
 ulog() { # a line for the person (stderr with --json) and update.log
@@ -1232,17 +1249,31 @@ update_lock() {
 }
 update_unlock() { [ "$(cat "$U_LOCK/pid" 2>/dev/null)" = "$$" ] && rm -rf "$U_LOCK"; return 0; }
 
-u_plug() { # plugin from to
-  U_PLUG="$U_PLUG$(jq -nc --arg p "$1" --arg f "$2" --arg t "$3" '{plugin:$p, from:(if $f == "" then null else $f end), to:(if $t == "" then null else $t end)}')"$'\n'
+u_plug() { # plugin from to [extra JSON object, merged in]
+  local x='{}'; [ -n "${4:-}" ] && x="$4"
+  U_PLUG="$U_PLUG$(jq -nc --arg p "$1" --arg f "$2" --arg t "$3" --argjson x "$x" '{plugin:$p, from:(if $f == "" then null else $f end), to:(if $t == "" then null else $t end)} + $x')"$'\n'
 }
 u_proj() { # plugin path scope from to ok(true|false)
   U_PROJ="$U_PROJ$(jq -nc --arg p "$1" --arg d "$2" --arg s "$3" --arg f "$4" --arg t "$5" --argjson ok "$6" \
     '{plugin:$p, path:(if $d == "" then null else $d end), scope:$s, from:(if $f == "" then null else $f end), to:(if $t == "" then null else $t end), ok:$ok}')"$'\n'
 }
 
-update_marketplace() { # check(0|1)
-  local check="$1" proj out rc p latest scope pp ver orig nv dir pfrom n any=0 main wts w cv
+# `claude plugin marketplace update <mk>`, once per run (U_REFRESHED). 1: it failed (U_REFRESH_ERR says why).
+refresh_marketplace() { # marketplace
+  local mk="$1" proj out rc
+  case "$U_REFRESHED" in (*" $mk "*) return 0 ;; esac
   proj="$(ksc_project_root 2>/dev/null || true)"
+  ulog "refreshing the $mk marketplace"
+  out="$(cd "${proj:-$HOME}" 2>/dev/null; "$U_CLAUDE" plugin marketplace update "$mk" </dev/null 2>&1)"; rc=$?
+  ulog_out "$out"
+  if [ "$rc" != 0 ]; then
+    U_REFRESH_ERR="claude plugin marketplace update $mk failed (exit $rc)${out:+: $(u_tail "$out")}"; return 1
+  fi
+  U_REFRESHED="$U_REFRESHED$mk "
+}
+
+update_marketplace() { # check(0|1)
+  local check="$1" p
   if ! command -v "$U_CLAUDE" >/dev/null 2>&1; then
     U_STATE=refused U_REASON="claude is not on PATH"; return
   fi
@@ -1251,17 +1282,22 @@ update_marketplace() { # check(0|1)
   for p in "${UPD_PLUGINS[@]}"; do mk="$(plugin_marketplace "$p")"; [[ "$mks" == *" $mk "* ]] || mks="$mks$mk "; done
   for mk in $mks; do
     [ "$mk" = "$MARKETPLACE" ] || [ -n "$(marketplace_dir "$mk")" ] || continue
-    ulog "refreshing the $mk marketplace"
-    out="$(cd "${proj:-$HOME}" 2>/dev/null; "$U_CLAUDE" plugin marketplace update "$mk" </dev/null 2>&1)"; rc=$?
-    ulog_out "$out"
-    if [ "$rc" != 0 ]; then
-      U_STATE=failed U_REASON="claude plugin marketplace update $mk failed (exit $rc)${out:+: $(u_tail "$out")}"; return
-    fi
+    refresh_marketplace "$mk" || { U_STATE=failed U_REASON="$U_REFRESH_ERR"; return; }
   done
-  prune_gone_records "$check"
-  for p in "${UPD_PLUGINS[@]}"; do
+  prune_gone_records "$check" "${UPD_PLUGINS[@]}"
+  for p in "${UPD_PLUGINS[@]}"; do update_plugin_entries "$check" "$p"; done
+  if [ -n "$U_FAILS" ]; then U_STATE=failed U_REASON="$U_FAILS"
+  elif [ "$check" = 1 ]; then if [ "$U_ANY" = 1 ]; then U_STATE=available; else U_STATE=current; fi
+  elif [ "$U_CHANGED" = 1 ]; then U_STATE=updated
+  else U_STATE=current; fi
+}
+
+# Every installed_plugins.json entry of one plugin brought to its marketplace's
+# version (see update above); records it in U_PLUG / U_PROJ, sets U_ANY when one
+# was behind, U_CHANGED when one moved, U_FAILS for each that failed.
+update_plugin_entries() { # check(0|1) plugin [extra JSON for its U_PLUG line]
+  local check="$1" p="$2" extra="${3:-}" out rc latest scope pp ver orig nv dir pfrom="" n=0 main wts="" w cv
     latest="$(marketplace_version "$p")"
-    pfrom="" n=0 wts=""
     while IFS=$'\037' read -r scope pp ver; do
       case "$scope" in
         managed) ulog "$p: a managed install, not updated here"; continue ;;
@@ -1281,7 +1317,7 @@ update_marketplace() { # check(0|1)
       n=$((n + 1))
       if [ -z "$pfrom" ] || ver_lt "$ver" "$pfrom"; then pfrom="$ver"; fi
       if ! ver_behind "$ver" "$latest"; then u_proj "$p" "$pp" "$scope" "$ver" "$ver" true; continue; fi
-      any=1
+      U_ANY=1
       if [ "$check" = 1 ]; then ulog "$p: $ver → $latest available in $dir ($scope)"; u_proj "$p" "$pp" "$scope" "$ver" "$latest" false; continue; fi
       # An earlier update may have done it already.
       orig="$ver"; ver="$(ip_entry_version "$p" "$scope" "$pp")"
@@ -1313,7 +1349,7 @@ update_marketplace() { # check(0|1)
       n=$((n + 1))
       if [ -z "$pfrom" ] || ver_lt "$ver" "$pfrom"; then pfrom="$ver"; fi
       if ! ver_behind "$ver" "$cv"; then u_proj "$p" "$w" local "$ver" "$ver" true; continue; fi
-      any=1
+      U_ANY=1
       if [ "$check" = 1 ]; then ulog "$p: $ver → $cv available in $w (a worktree of $main)"; u_proj "$p" "$w" local "$ver" "$cv" false; continue; fi
       if align_worktree_entry "$p" "$w" "$main"; then
         ulog "$p: $ver → $cv in $w (a worktree: its own record brought level with $main's)"
@@ -1325,12 +1361,120 @@ update_marketplace() { # check(0|1)
         ulog "$p in $w: the update failed (see the log)"
       fi
     done <<<"$wts"
-    [ "$n" -gt 0 ] && u_plug "$p" "$pfrom" "$latest"
+    [ "$n" -gt 0 ] && u_plug "$p" "$pfrom" "$latest" "$extra"
+  return 0
+}
+
+# ── plugins that build on Keel ──────────────────────────────────────────────
+# A plugin that is not Keel's but builds on it (a project's own plugin, such as
+# a project profile plugin with daemon jobs) is updated by `keel-setup update` too, after
+# the Keel plugins, when its author opted in and this Mac uses it:
+#   - it is switched on in a project on the list (ksp_plugins_on);
+#   - it is installed (an installed_plugins.json record), from a marketplace that
+#     is not a directory (one read in place has nothing to update);
+#   - an installed copy's keel-plugin.json has "autoUpdate": true (so the
+#     release that first opts in is installed by hand).
+# Its marketplace is refreshed and its records go through update_plugin_entries.
+# `requires` ({"<plugin>": ">=x.y.z"}) in the keel-plugin.json of the copy its
+# marketplace offers holds it back while a plugin it names is older (or
+# missing) even after this run: one line says why, and its JSON entry has
+# from == to, `held` (why) and `offered` (the version held back), so a check
+# does not call it available. Its entries carry `dependent: true`.
+
+# The plugins that count, one name per line.
+dependent_plugins() {
+  local file r p seen=" "
+  file="$(ksp_registry_read)"
+  [ -s "$file" ] || return 0
+  while IFS=$'\t' read -r r _; do
+    [ -n "$r" ] && [ -d "$r" ] || continue
+    while IFS= read -r p; do
+      [ -n "$p" ] || continue
+      case " ${UPD_PLUGINS[*]} $seen" in (*" $p "*) continue ;; esac
+      seen="$seen$p "
+      [ -n "$(ip_entries "$p")" ] || continue
+      dep_opted_in "$p" && printf '%s\n' "$p"
+    done < <(ksp_plugins_on "$r" 2>/dev/null)
+  done < <(_ksp_entries "$file")
+  return 0
+}
+# An installed copy of <plugin> says "autoUpdate": true.
+dep_opted_in() {
+  local ip
+  while IFS= read -r ip; do
+    [ -n "$ip" ] && jq -e '.autoUpdate == true' "$ip/keel-plugin.json" >/dev/null 2>&1 && return 0
+  done < <(ip_entries "$1" | jq -r '.installPath // empty' 2>/dev/null)
+  return 1
+}
+# The version <plugin> has once this run is done (a check: would have): what
+# this run reported for it, else the copy installed now.
+version_after_run() {
+  local v r
+  v="$(printf '%s' "$U_PLUG" | jq -rs --arg p "$1" '[.[] | select(.plugin == $p) | .to // empty] | first // empty' 2>/dev/null)"
+  if [ -z "$v" ]; then r="$(installed_root "$1")"; [ -n "$r" ] && v="$(plugin_version "$r")"; fi
+  printf '%s' "$v"
+}
+# Why <plugin>'s offered copy is held back (its `requires`), or nothing.
+dep_held_why() {
+  local src n spec min have
+  src="$(marketplace_source_dir "$1")"
+  [ -n "$src" ] && [ -f "$src/keel-plugin.json" ] || return 0
+  while IFS=$'\t' read -r n spec; do
+    [ -n "$n" ] || continue
+    if [ "$n" = '!' ]; then printf '"requires" in its keel-plugin.json is not an object'; return 0; fi
+    min="$(printf '%s' "$spec" | sed -nE 's/^>=[[:space:]]*([0-9]+\.[0-9]+\.[0-9]+)$/\1/p')"
+    if [ -z "$min" ]; then printf 'it requires %s "%s", and only ">=x.y.z" is understood' "$n" "$spec"; return 0; fi
+    have="$(version_after_run "$n")"
+    if [ -z "$have" ]; then printf 'it requires %s %s, which is not installed here' "$n" "$spec"; return 0; fi
+    if ver_lt "$have" "$min"; then printf 'it requires %s %s, and this Mac has %s' "$n" "$spec" "$have"; return 0; fi
+  done < <(jq -r '.requires | if . == null then empty elif type == "object" then to_entries[] | [.key, (.value | tostring)] | @tsv else "!" end' "$src/keel-plugin.json" 2>/dev/null)
+  return 0
+}
+
+update_dependents() { # check(0|1)
+  local check="$1" deps p mk latest from why changed0="$U_CHANGED"
+  deps="$(dependent_plugins)"
+  [ -n "$deps" ] || return 0
+  if ! command -v "$U_CLAUDE" >/dev/null 2>&1; then
+    ulog "the plugins that build on Keel ($(printf '%s' "$deps" | paste -sd ',' - | sed 's/,/, /g')) are not updated: claude is not on PATH"; return 0
+  fi
+  U_CHANGED=0
+  for p in $deps; do
+    mk="$(plugin_marketplace "$p")"
+    if [ "$(jq -r --arg m "$mk" '.[$m].source.source // empty' "$(claude_plugins_dir)/known_marketplaces.json" 2>/dev/null)" = directory ]; then
+      ulog "$p: the $mk marketplace is a folder read in place; nothing to update"; continue
+    fi
+    if [ -z "$(marketplace_dir "$mk")" ]; then ulog "$p: the $mk marketplace is not known here; skipped"; continue; fi
+    refresh_marketplace "$mk" || { u_fail "$p: $U_REFRESH_ERR"; continue; }
+    prune_gone_records "$check" "$p"
+    latest="$(marketplace_version "$p")"
+    from="$(ip_entries "$p" | jq -r '.version // empty | tostring' 2>/dev/null | sort -V | head -1)"
+    why=""
+    ver_behind "$from" "$latest" && why="$(dep_held_why "$p")"
+    if [ -n "$why" ]; then
+      ulog "$p: $latest held back: $why"
+      u_plug "$p" "$from" "$from" "$(jq -nc --arg w "$why" --arg o "$latest" '{dependent:true, held:$w, offered:$o}')"
+      continue
+    fi
+    update_plugin_entries "$check" "$p" '{"dependent":true}'
   done
-  if [ -n "$U_FAILS" ]; then U_STATE=failed U_REASON="$U_FAILS"
-  elif [ "$check" = 1 ]; then if [ "$any" = 1 ]; then U_STATE=available; else U_STATE=current; fi
-  elif [ "$U_CHANGED" = 1 ]; then U_STATE=updated
-  else U_STATE=current; fi
+  U_DEP_CHANGED="$U_CHANGED" U_CHANGED="$changed0"
+  if [ "$check" = 1 ]; then
+    if [ "$U_ANY" = 1 ] && [ "$U_STATE" = current ]; then U_STATE=available; fi
+    # A check that found something stays "available" (the update still runs); the failure is its reason.
+    if [ -n "$U_FAILS" ]; then
+      if [ "$U_STATE" = available ]; then U_REASON="$U_FAILS"; else U_STATE=failed U_REASON="$U_FAILS"; fi
+    fi
+  else
+    if [ "$U_DEP_CHANGED" = 1 ] && [ "$U_STATE" = current ]; then U_STATE=updated; fi
+    # A Keel update that went through stays "updated" (keel-board must still be
+    # rebuilt and restarted); the failure is its reason, and the next check finds
+    # the plugin still behind. With nothing of Keel's changed, it is a failure.
+    if [ -n "$U_FAILS" ]; then
+      if [ "$changed0" = 1 ]; then U_REASON="$U_FAILS"; else U_STATE=failed U_REASON="$U_FAILS"; fi
+    fi
+  fi
+  return 0
 }
 
 update_clone() { # root check(0|1)
@@ -1411,6 +1555,8 @@ update_cmd() {
     "$(ksr_cache_dir)"*|"$HOME/.claude/plugins/cache/"*) U_MODE=marketplace; update_marketplace "$check" ;;
     *) U_MODE=clone; update_clone "$root" "$check" ;;
   esac
+  # Then the plugins that build on Keel, never past a Keel update that failed or was refused.
+  case "$U_STATE" in (updated|current|available) update_dependents "$check" ;; esac
 
   if [ "$check" = 0 ] && [ "$U_CHANGED" = 1 ]; then
     # The shims as the NEW copy writes them (its keel-setup, not this one).
@@ -1470,8 +1616,8 @@ update_report() { # by restarted
   local line
   line="$(jq -r '
     ([.plugins[] | select(.from != .to) | "\(.plugin) \(.from // "?") → \(.to // "?")"] | join(", ")) as $c
-    | if .state == "updated" then "updated: \($c)" + (if .restarted then "; keel-board restarted" else "" end)
-      elif .state == "available" then "a new release: \($c) (install: keel-setup update)"
+    | if .state == "updated" then "updated: \($c)" + (if .restarted then "; keel-board restarted" else "" end) + (if .reason then "; not done: \(.reason)" else "" end)
+      elif .state == "available" then "a new release: \($c) (install: keel-setup update)" + (if .reason then "; failed: \(.reason)" else "" end)
       elif .state == "current" then "every Keel plugin is the newest release"
       else "\(.state): \(.reason // "")" end' <<<"$all")"
   ulog "done: $line"

@@ -157,6 +157,28 @@ test('runUpdate: keel-setup current → still rebuild and restart (as the old cl
   assert.ok(h.logs.some((l) => l.includes('keel-setup update current: nothing new')));
 });
 
+test('runUpdate: only a plugin that builds on Keel moved, keel-board unchanged → ok, no rebuild or restart', () => {
+  const stdout = json({
+    plugins: [
+      { plugin: 'keel-board', from: '0.2.2', to: '0.2.2' },
+      { plugin: 'ks-karmasuite', from: '0.11.1', to: '0.11.2', dependent: true },
+    ],
+  });
+  const h = harness(delegatingPlan(), () => ({ code: 0, out: stdout, stdout }), pluginDir('0.2.2'));
+  const out = h.out();
+  assert.equal(out.state, 'ok');
+  assert.deepEqual(h.order, ['keel-setup']);
+  assert.ok(h.logs.some((l) => l.includes('no rebuild or restart')));
+  // A Keel plugin moved too, or the installed keel-board is not the one running: the usual rebuild.
+  const both = json({ plugins: [{ plugin: 'keel', from: '1.0.6', to: '1.1.0' }, { plugin: 'ks-karmasuite', from: '0.11.1', to: '0.11.2', dependent: true }] });
+  const h2 = harness(delegatingPlan(), () => ({ code: 0, out: both, stdout: both }), pluginDir('0.2.2'));
+  h2.out();
+  assert.deepEqual(h2.order, ['keel-setup', 'bootstrap', 'daemon', 'board']);
+  const h3 = harness(delegatingPlan(), () => ({ code: 0, out: stdout, stdout }), pluginDir('0.3.0'));
+  h3.out();
+  assert.deepEqual(h3.order, ['keel-setup', 'bootstrap', 'daemon', 'board']);
+});
+
 test('runUpdate: keel-setup exit 2 (an older keel) → the old claude steps, then rebuild and restart', () => {
   const h = harness(delegatingPlan(), () => ({ code: 2, out: 'keel-setup: unknown command: update\n', stdout: '' }));
   const out = h.out();

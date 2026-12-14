@@ -41,6 +41,7 @@ import {
   noteChange,
   parseJobOutput,
   parseRegistryLayers,
+  pluginVersionFor,
   problemKey,
   realJobFs,
   relativeChange,
@@ -194,6 +195,8 @@ export interface RunnerDeps {
   watch?: typeof fsWatch;
   /** projects.json's text (and the last good copy), for the layers; null: none. */
   readRegistry?: () => string | null;
+  /** A plugin's version for `requires` (keel-board: the code this daemon runs); undefined: the copy the project loads. */
+  pluginVersion?: (plugin: string, projectRoot: string) => string | null | undefined;
   env?: NodeJS.ProcessEnv;
 }
 
@@ -291,7 +294,10 @@ export class PluginJobRunner {
       const input: ProjectInput = { id: p.id, name: p.name, root: p.root, layers: layers?.get(p.id) };
       let d: Discovery;
       try {
-        d = discoverProject(input, loc, fs);
+        d = discoverProject(input, loc, fs, (n, r) => {
+          const v = this.deps.pluginVersion?.(n, r);
+          return v === undefined ? pluginVersionFor(n, r, loc, fs) : v;
+        });
       } catch (e) {
         this.deps.log(`jobs: ${p.id} not discovered`, (e as Error)?.message);
         continue;

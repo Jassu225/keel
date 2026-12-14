@@ -2937,6 +2937,8 @@ function startPluginJobs(): void {
     problem: (key, title, message) => problem(key, title, message),
     problemSolved: (key) => problemSolved(key),
     changed: daemonStatusSoon,
+    // `requires` keel-board: the code this daemon runs (an install fetched but not yet restarted does not count).
+    pluginVersion: (name) => (name === 'keel-board' ? BUILD.version : undefined),
   });
   // The first discovery now, so the open problems of these jobs are not closed as dead below.
   pluginJobs.reload();

@@ -20,6 +20,7 @@ import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { expandHome } from './ksconfig.js';
 import { chooseInstalled, fromRegistry, realFs, type RootFs } from './ksroot.js';
+import { compareSemver } from './versioning.js';
 
 /** The daemon's clock: `every` is a multiple of it. */
 export const TICK_MS = 15_000;
@@ -299,6 +300,38 @@ export function findPluginFolder(key: string, projectRoot: string, loc: Location
   return fromRegistry(name, join(loc.configDir, 'plugins.json'));
 }
 
+/** The version of plugin `name` as a project at `projectRoot` loads it (the key it is switched on under, else `<name>@keel`); null when not found. */
+export function pluginVersionFor(name: string, projectRoot: string, loc: Locations, fs: RootFs = realFs): string | null {
+  const key = enabledPluginKeys(projectRoot, loc, fs).find((k) => k.slice(0, k.indexOf('@')) === name) ?? `${name}@keel`;
+  const folder = findPluginFolder(key, projectRoot, loc, fs);
+  const v = folder ? asRecord(readJson(fs, join(folder, '.claude-plugin', 'plugin.json')))?.version : null;
+  return typeof v === 'string' && v ? v : null;
+}
+
+// ── requires ────────────────────────────────────────────────────────────────
+
+/**
+ * What a keel-plugin.json `requires` (`{ "<plugin>": ">=x.y.z" }`) holds back on
+ * this Mac, or null when nothing does. `keel-setup update` reads the same field
+ * before installing a release (it holds the release back); this is the guard for
+ * a copy installed some other way: its jobs wait until the plugins it names are
+ * new enough. Anything else than an object of `>=x.y.z` holds it back too.
+ */
+export function unmetRequires(requires: unknown, versionOf: (plugin: string) => string | null): string | null {
+  if (requires === undefined || requires === null) return null;
+  const r = asRecord(requires);
+  if (!r) return '`requires` in keel-plugin.json is not an object';
+  for (const [name, spec] of Object.entries(r)) {
+    const text = typeof spec === 'string' ? spec.trim() : '';
+    const m = /^>=\s*(\d+\.\d+\.\d+)$/.exec(text);
+    if (!m) return `it requires ${name} ${JSON.stringify(spec)}, and only ">=x.y.z" is understood`;
+    const have = versionOf(name);
+    if (!have) return `it requires ${name} ${text}, which is not found on this Mac`;
+    if (compareSemver(have, m[1]) < 0) return `it requires ${name} ${text}, and this Mac runs ${have}`;
+  }
+  return null;
+}
+
 // ── the project's merged config and placeholders ────────────────────────────
 
 /** What the registry entry carries of the layers (docs: `keelProfile`, `settings`, `overrides`). */
@@ -432,8 +465,16 @@ export interface ProjectInput {
   layers?: EntryLayers;
 }
 
-/** Jobs of every plugin switched on in the project. */
-export function discoverProject(project: ProjectInput, loc: Locations, fs: JobFs = realJobFs): Discovery {
+/**
+ * Jobs of every plugin switched on in the project. `versionOf` gives a plugin's
+ * version for `requires` (default: the copy the project loads, pluginVersionFor).
+ */
+export function discoverProject(
+  project: ProjectInput,
+  loc: Locations,
+  fs: JobFs = realJobFs,
+  versionOf: (plugin: string, projectRoot: string) => string | null = (n, r) => pluginVersionFor(n, r, loc, fs),
+): Discovery {
   const jobs: ProjectJob[] = [];
   const problems: JobProblem[] = [];
   const cfg = mergedConfig(project.layers);
@@ -464,9 +505,17 @@ export function discoverProject(project: ProjectInput, loc: Locations, fs: JobFs
       jobs.push({ id, plugin, name: p.name, projectId: project.id, enabled: false, spec: null, watchPaths: [], problem: p.message, problemKind: 'refused' });
       problems.push({ key: refusedKey(id, project.id), title: `Job ${id} (${project.name}) refused`, message: p.message });
     }
+    // The plugins this one needs are too old here: its jobs wait (not armed) until they are updated.
+    const held = parsed.specs.length ? unmetRequires(decl.requires, (n) => versionOf(n, project.root)) : null;
     for (const spec of parsed.specs) {
       const job: ProjectJob = { id: spec.id, plugin, name: spec.name, projectId: project.id, enabled: spec.enabled, spec, watchPaths: [], problem: null, problemKind: null };
       jobs.push(job);
+      if (held && spec.enabled) {
+        job.problem = `held back: ${held} (keel-setup update)`;
+        job.problemKind = 'not-armed';
+        problems.push({ key: refusedKey(spec.id, project.id), title: `Job ${spec.id} (${project.name}) held back`, message: job.problem });
+        continue;
+      }
       if (!spec.enabled || !spec.watch) continue;
       const paths: string[] = [];
       for (const tpl of spec.watch.paths) {

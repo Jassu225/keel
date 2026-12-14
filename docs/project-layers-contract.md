@@ -143,6 +143,8 @@ Who uses it:
 
 ```jsonc
 {
+  "autoUpdate": true,
+  "requires": { "keel-board": ">=0.26.0" },
   "events": {
     "worktree-setup": { "before": "scripts/a.sh", "after": "scripts/b.sh" }
   },
@@ -175,6 +177,24 @@ shape can arrive from the store, from any device or the board, so its
   that holds the file is trusted as it was.
 - Bash: `ksp_master_plugin_declared <name> [dir]`; TypeScript:
   `declaredMasterPlugins(root)` in `lib/plugin-refs.ts`.
+
+**`autoUpdate`** (boolean, default false) and **`requires`** (object, plugin
+name → `">=x.y.z"`) are about the plugin's own updates (`docs/keel-plugins.md`,
+"Updates"):
+- `keel-setup update` (`update_dependents`) updates, after the Keel plugins,
+  every plugin that is not Keel's, is switched on in a listed project, has an
+  `installed_plugins.json` record (not from a directory marketplace) and whose
+  installed copy has `"autoUpdate": true`. It refreshes the plugin's marketplace
+  and updates each record as for a Keel plugin (worktree records levelled).
+- `requires` is read from the copy the marketplace offers. Unmet (older,
+  missing, or not `>=x.y.z`), counting the Keel versions this run brings: held
+  back. The `--json` entry then has `from == to`, `held` (why) and `offered`;
+  every such entry has `dependent: true`. A held entry is not "available".
+- keel-board's daemon (`discoverProject`, `unmetRequires`): unmet `requires`
+  makes each enabled job of the plugin not armed (`held back: …`), on the
+  Errors page under the job's refused key. `keel-board` is compared with the
+  daemon's running version, any other plugin with the copy the project loads.
+- `meta/settings.releases` (the cross-Mac announce) stays Keel's plugins only.
 
 **Events that cannot run are failures.** `ksp_event_script` returns 1 only for
 "no such event declared": not switched on, no `keel-plugin.json`, no entry, or

@@ -590,6 +590,154 @@ test('update: another run holds the lock → busy, exit 3, nothing runs; a stale
   assert.match(readFileSync(join(f.home, '.config', 'keel', 'update.log'), 'utf8'), /stale update lock \(pid 999999/)
 })
 
+// A plugin that builds on Keel (marketplace karmasuite): installed in the
+// checkout, switched on there, the checkout on the project list. `keelPlugin`
+// is its installed copy's keel-plugin.json, `offered` the one its marketplace
+// offers (what `requires` is read from).
+function withDependent(
+  f: ReturnType<typeof marketplaceFixture>,
+  opts: { keelPlugin?: object; offered?: object; switchedOn?: boolean } = {},
+) {
+  const p = 'ks-karmasuite'
+  const mk = join(f.pd, 'marketplaces', 'karmasuite')
+  const installed = pluginDir(join(f.pd, 'cache', 'karmasuite', p, '0.11.1'), p, '0.11.1')
+  writeFileSync(join(installed, 'keel-plugin.json'), JSON.stringify(opts.keelPlugin ?? { autoUpdate: true }))
+  const offered = pluginDir(join(mk, 'plugins', p), p, '0.11.1')
+  writeFileSync(join(offered, 'keel-plugin.json'), JSON.stringify(opts.offered ?? { autoUpdate: true }))
+  const listing = JSON.parse(readFileSync(join(mk, '.claude-plugin', 'marketplace.json'), 'utf8')) as { plugins: object[] }
+  listing.plugins.push({ name: p, source: `./plugins/${p}`, version: '0.11.1' })
+  writeFileSync(join(mk, '.claude-plugin', 'marketplace.json'), JSON.stringify(listing))
+  const ip = join(f.pd, 'installed_plugins.json')
+  const data = JSON.parse(readFileSync(ip, 'utf8')) as { plugins: Record<string, object[]> }
+  data.plugins[`${p}@karmasuite`] = [{ scope: 'local', projectPath: f.proj, installPath: installed, version: '0.11.1' }]
+  writeFileSync(ip, JSON.stringify(data))
+  execFileSync('git', ['init', '-q', f.proj])
+  mkdirSync(join(f.proj, '.claude'), { recursive: true })
+  if (opts.switchedOn !== false) {
+    writeFileSync(join(f.proj, '.claude', 'settings.local.json'), JSON.stringify({ enabledPlugins: { [`${p}@karmasuite`]: true, 'keel@keel': true } }))
+  }
+  mkdirSync(join(f.home, '.config', 'keel'), { recursive: true })
+  writeFileSync(
+    join(f.home, '.config', 'keel', 'projects.json'),
+    JSON.stringify({ v: 1, legacyImported: '2026-12-01T00:00:00.000Z', projects: { ks: { id: 'ks', name: 'karmasuite', roots: [f.proj] } } }),
+  )
+  return { ip }
+}
+const dep = (out: UpdateOut | null) => out?.plugins.find((p) => p.plugin === 'ks-karmasuite') as (UpdateOut['plugins'][number] & { dependent?: boolean; held?: string; offered?: string }) | undefined
+
+test('update --check: a plugin that builds on Keel and opted in is checked through its own marketplace', () => {
+  const f = marketplaceFixture()
+  withDependent(f)
+  writeFileSync(join(f.home, 'bump.json'), JSON.stringify({ 'ks-karmasuite': '0.11.2' }))
+  const before = readFileSync(join(f.pd, 'installed_plugins.json'), 'utf8')
+  const r = runUpdate(f.home, f.bin, ['--check', '--json'])
+  assert.equal(r.status, 0, r.stderr)
+  assert.equal(r.out?.state, 'available', 'only the dependent is newer: still available')
+  assert.deepEqual(lines(join(f.home, 'claude-calls')), [`${f.proj}|plugin marketplace update keel`, `${f.proj}|plugin marketplace update karmasuite`])
+  assert.equal(readFileSync(join(f.pd, 'installed_plugins.json'), 'utf8'), before)
+  assert.deepEqual({ from: dep(r.out)?.from, to: dep(r.out)?.to, dependent: dep(r.out)?.dependent }, { from: '0.11.1', to: '0.11.2', dependent: true })
+})
+
+test('update: a plugin that builds on Keel is updated after the Keel plugins; keel-board is not restarted for it', () => {
+  const f = marketplaceFixture()
+  const { ip } = withDependent(f)
+  writeFileSync(join(f.home, 'bump.json'), JSON.stringify({ keel: '1.0.7', 'ks-karmasuite': '0.11.2' }))
+  const r = runUpdate(f.home, f.bin, ['--json'])
+  assert.equal(r.status, 0, r.stderr)
+  assert.equal(r.out?.state, 'updated')
+  const calls = lines(join(f.home, 'claude-calls'))
+  assert.deepEqual(calls.slice(-2), [`${f.proj}|plugin marketplace update karmasuite`, `${f.proj}|plugin update ks-karmasuite@karmasuite --scope local --json`])
+  assert.ok(calls.indexOf(`${f.proj}|plugin update keel@keel --scope local --json`) < calls.length - 2, 'keel first')
+  const rec = (JSON.parse(readFileSync(ip, 'utf8')) as { plugins: Record<string, { version: string }[]> }).plugins['ks-karmasuite@karmasuite']
+  assert.equal(rec[0].version, '0.11.2')
+  assert.deepEqual(lines(join(f.home, 'flow-calls')), [], 'keel-board did not change')
+
+  // Only the dependent newer: updated, and still no keel-board restart.
+  const g = marketplaceFixture()
+  withDependent(g)
+  writeFileSync(join(g.home, 'bump.json'), JSON.stringify({ 'ks-karmasuite': '0.11.2' }))
+  const only = runUpdate(g.home, g.bin, ['--json'])
+  assert.equal(only.status, 0, only.stderr)
+  assert.equal(only.out?.state, 'updated')
+  assert.deepEqual(lines(join(g.home, 'flow-calls')), [])
+  assert.deepEqual(lines(join(g.home, 'shims-calls')), [], 'no Keel plugin changed: no shims')
+})
+
+test("update: `requires` holds a dependent back until the Keel plugin it names is new enough, even in the same run", () => {
+  const offered = { autoUpdate: true, requires: { 'keel-board': '>=0.3.0' } }
+  // keel-board stays 0.2.2: held back, and a check does not call it available.
+  const f = marketplaceFixture()
+  withDependent(f, { offered })
+  writeFileSync(join(f.home, 'bump.json'), JSON.stringify({ 'ks-karmasuite': '0.11.2' }))
+  const c = runUpdate(f.home, f.bin, ['--check', '--json'])
+  assert.equal(c.status, 0, c.stderr)
+  assert.equal(c.out?.state, 'current')
+  assert.deepEqual(
+    { from: dep(c.out)?.from, to: dep(c.out)?.to, offered: dep(c.out)?.offered },
+    { from: '0.11.1', to: '0.11.1', offered: '0.11.2' },
+  )
+  assert.match(dep(c.out)?.held ?? '', /requires keel-board >=0\.3\.0, and this Mac has 0\.2\.2/)
+  const u = runUpdate(f.home, f.bin, ['--json'])
+  assert.equal(u.out?.state, 'current')
+  assert.ok(!lines(join(f.home, 'claude-calls')).some((l) => l.includes('plugin update ks-karmasuite')), 'not installed')
+  assert.match(readFileSync(join(f.home, '.config', 'keel', 'update.log'), 'utf8'), /ks-karmasuite: 0\.11\.2 held back: it requires keel-board/)
+
+  // keel-board 0.3.0 comes in the same run: both go.
+  const g = marketplaceFixture()
+  withDependent(g, { offered })
+  writeFileSync(join(g.home, 'bump.json'), JSON.stringify({ 'keel-board': '0.3.0', 'ks-karmasuite': '0.11.2' }))
+  const gc = runUpdate(g.home, g.bin, ['--check', '--json'])
+  assert.equal(dep(gc.out)?.to, '0.11.2', 'a check counts the keel-board it would install')
+  const gu = runUpdate(g.home, g.bin, ['--no-restart', '--json'])
+  assert.equal(gu.out?.state, 'updated')
+  assert.deepEqual({ from: dep(gu.out)?.from, to: dep(gu.out)?.to, held: dep(gu.out)?.held }, { from: '0.11.1', to: '0.11.2', held: undefined })
+
+  // A `requires` it can't read holds it back too.
+  const h = marketplaceFixture()
+  withDependent(h, { offered: { autoUpdate: true, requires: { 'keel-board': '^0.3.0' } } })
+  writeFileSync(join(h.home, 'bump.json'), JSON.stringify({ 'ks-karmasuite': '0.11.2' }))
+  const hc = runUpdate(h.home, h.bin, ['--check', '--json'])
+  assert.match(dep(hc.out)?.held ?? '', /only ">=x\.y\.z" is understood/)
+})
+
+test("update: a dependent's failure never undoes a Keel update that went through; alone, it fails the run", () => {
+  const f = marketplaceFixture()
+  withDependent(f)
+  writeFileSync(join(f.home, 'bump.json'), JSON.stringify({ 'keel-board': '0.3.0', 'ks-karmasuite': '0.11.2' }))
+  writeFileSync(join(f.home, 'fail-ks-karmasuite'), '')
+  const r = runUpdate(f.home, f.bin, ['--json'])
+  assert.equal(r.status, 0, r.stderr)
+  assert.equal(r.out?.state, 'updated')
+  assert.match(r.out?.reason ?? '', /ks-karmasuite in .*: claude plugin update failed \(exit 1\): boom: ks-karmasuite/)
+  assert.equal(lines(join(f.home, 'shims-calls')).length, 1, 'shims refreshed')
+  assert.equal(lines(join(f.home, 'flow-calls')).length, 1, 'keel-board still rebuilt and restarted')
+  assert.equal(r.out?.restarted, true)
+
+  const g = marketplaceFixture()
+  withDependent(g)
+  writeFileSync(join(g.home, 'bump.json'), JSON.stringify({ 'ks-karmasuite': '0.11.2' }))
+  writeFileSync(join(g.home, 'fail-ks-karmasuite'), '')
+  const alone = runUpdate(g.home, g.bin, ['--json'])
+  assert.equal(alone.status, 1)
+  assert.equal(alone.out?.state, 'failed')
+  // The next check still finds it behind.
+  const c = runUpdate(g.home, g.bin, ['--check', '--json'])
+  assert.equal(c.out?.state, 'available')
+})
+
+test('update: a dependent that did not opt in, or is not switched on in a listed project, is left alone', () => {
+  for (const opts of [{ keelPlugin: {} }, { keelPlugin: { autoUpdate: false } }, { switchedOn: false }]) {
+    const f = marketplaceFixture()
+    withDependent(f, opts)
+    writeFileSync(join(f.home, 'bump.json'), JSON.stringify({ 'ks-karmasuite': '0.11.2' }))
+    const r = runUpdate(f.home, f.bin, ['--check', '--json'])
+    assert.equal(r.status, 0, r.stderr)
+    assert.equal(r.out?.state, 'current', JSON.stringify(opts))
+    assert.equal(dep(r.out), undefined)
+    assert.deepEqual(lines(join(f.home, 'claude-calls')), [`${f.proj}|plugin marketplace update keel`], 'its marketplace is not refreshed')
+  }
+})
+
 test('update: unknown option → usage, exit 2', () => {
   const f = marketplaceFixture()
   const r = runUpdate(f.home, f.bin, ['--bogus'])

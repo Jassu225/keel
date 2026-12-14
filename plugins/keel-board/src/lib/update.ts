@@ -158,9 +158,16 @@ export interface RunResult {
 export interface KsSetupResult {
   state: 'updated' | 'current' | 'available' | 'refused' | 'failed' | 'busy' | string;
   mode?: string | null;
-  plugins?: { plugin?: string; from?: string | null; to?: string | null }[];
+  /** `dependent`: a plugin that builds on Keel (keel-setup update_dependents); `held`: held back by its `requires`. */
+  plugins?: { plugin?: string; from?: string | null; to?: string | null; dependent?: boolean; held?: string | null }[];
   reason?: string | null;
   log?: string | null;
+}
+
+/** Only plugins that build on Keel moved in this run (at least one did), none of Keel's own. */
+export function onlyDependentsMoved(r: KsSetupResult | null): boolean {
+  const moved = (r?.plugins ?? []).filter((p) => p.plugin && p.from !== p.to);
+  return moved.length > 0 && moved.every((p) => p.dependent === true);
 }
 
 /** The last stdout line that parses as keel-setup's JSON object, or null. */
@@ -241,6 +248,7 @@ export function runUpdate(d: UpdateDeps): UpdateOutcome {
     return null;
   };
 
+  let fetched: KsSetupResult | null = null;
   for (const s of plan.steps) {
     if (!s.ksSetup) {
       const bad = runAll([s]);
@@ -272,11 +280,18 @@ export function runUpdate(d: UpdateDeps): UpdateOutcome {
       if (r.code !== 0) return finish(failedStep(s, r));
       return finish({ state: 'failed', reason: `${s.label} gave no result (exit 0)${r.out.trim() ? `: ${tail(r.out)}` : ''}` });
     }
-    d.log(`update: keel-setup update ${j.state}: ${changedPlugins(j)}${j.log ? ` (log ${j.log})` : ''}`);
+    d.log(`update: keel-setup update ${j.state}: ${changedPlugins(j)}${j.log ? ` (log ${j.log})` : ''}${j.reason ? `; not done: ${j.reason}` : ''}`);
+    fetched = j;
   }
   const root = d.newRoot(plan);
   if (!root) return finish({ state: 'failed', reason: "the updated plugin folder wasn't found" });
   const to = pluginVersion(root);
+  // Only a plugin that builds on Keel moved, and this keel-board's code is the
+  // one running: nothing to rebuild. Its jobs are found again within a minute.
+  if (onlyDependentsMoved(fetched) && to && to === d.fromVersion) {
+    d.log('update: only plugins that build on Keel changed: no rebuild or restart');
+    return finish({ state: 'ok', to });
+  }
   d.log(`update: new code in ${root} (${to ?? 'version unknown'})`);
 
   const b = d.bootstrap(root);

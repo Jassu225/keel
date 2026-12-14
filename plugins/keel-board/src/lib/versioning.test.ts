@@ -25,6 +25,7 @@ import {
   decideRelease,
   decideVersion,
   mayAutoUpdate,
+  newInRelease,
   updateTarget,
   readReleaseCheck,
   RELEASE_BUSY_RETRY_MS,
@@ -397,6 +398,20 @@ test('releaseCheckFrom: keel-setup --check JSON → the record; busy keeps the l
   const dir = tmp();
   writeReleaseCheck(dir, busy);
   assert.deepEqual(readReleaseCheck(dir), busy);
+});
+
+test('release check: a plugin that builds on Keel counts as new in the release; one held back by `requires` does not', () => {
+  const json = {
+    state: 'available',
+    plugins: [
+      { plugin: 'keel', from: '2.12.1', to: '2.12.1', projects: [] },
+      { plugin: 'ks-karmasuite', from: '0.11.1', to: '0.11.2', dependent: true, projects: [] },
+      { plugin: 'other-dep', from: '1.0.0', to: '1.0.0', dependent: true, held: 'it requires keel-board >=9.0.0', offered: '1.1.0', projects: [] },
+    ],
+    reason: null,
+  };
+  const c = releaseCheckFrom({ code: 0, json, out: '' }, null, AT);
+  assert.deepEqual(newInRelease(c).map((p) => `${p.plugin} ${p.latest}`), ['ks-karmasuite 0.11.2']);
 });
 
 test('currentRelease: none for a dev build, before any answer, or once an update succeeded after it', () => {

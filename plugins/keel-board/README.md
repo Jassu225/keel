@@ -688,6 +688,14 @@ Any plugin switched on in a project can give the daemon jobs, in a
 `keel-plugin.json` at its root. How to write one: `docs/keel-plugins.md`.
 
 - **A job runs only when its `enabled` is true.** There is no other switch.
+- **`requires` holds it back.** When the plugin's `keel-plugin.json` names
+  `"requires": { "<plugin>": ">=x.y.z" }` and a named plugin is older here
+  (keel-board: this daemon's running code), each enabled job is not armed,
+  with the reason on the Errors page, until that plugin is updated.
+- **A plugin with `"autoUpdate": true` is updated with Keel.** The release
+  check (`keel-setup update --check`) reports its new releases too, so this
+  daemon's self-update installs them; no restart is needed for its jobs (they
+  are discovered again every minute).
 - **Its id is `<plugin>/<name>`.**
   - The name is unique within its plugin; a duplicate is refused, with the
     reason on the Errors page.

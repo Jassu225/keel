@@ -23,8 +23,10 @@ import {
   parseJobOutput,
   parseJobs,
   parseRegistryLayers,
+  pluginVersionFor,
   problemKey,
   refusedKey,
+  unmetRequires,
   signalKey,
   stderrTail,
   take,
@@ -293,6 +295,39 @@ test('discoverProject: a disabled job with an unfilled placeholder is not an err
   assert.deepEqual(d.problems, []);
   assert.equal(d.jobs[0].enabled, false);
   assert.equal(d.jobs[0].problem, null);
+});
+
+test('unmetRequires: >=x.y.z per plugin; older, missing or unreadable holds back; none is fine', () => {
+  const v = (m: Record<string, string>) => (n: string) => m[n] ?? null;
+  assert.equal(unmetRequires(undefined, v({})), null);
+  assert.equal(unmetRequires({ 'keel-board': '>=0.25.0' }, v({ 'keel-board': '0.25.0' })), null);
+  assert.equal(unmetRequires({ 'keel-board': '>= 0.25.0', keel: '>=2.12.0' }, v({ 'keel-board': '0.26.1', keel: '2.13.0' })), null);
+  assert.match(unmetRequires({ 'keel-board': '>=0.25.0' }, v({ 'keel-board': '0.24.9' }))!, /requires keel-board >=0\.25\.0, and this Mac runs 0\.24\.9/);
+  assert.match(unmetRequires({ keel: '>=2.0.0' }, v({}))!, /not found on this Mac/);
+  for (const bad of [{ keel: '^2.0.0' }, { keel: 2 }, { keel: '>=2.0' }]) assert.match(unmetRequires(bad, v({ keel: '9.9.9' }))!, /only ">=x\.y\.z"/);
+  assert.match(unmetRequires(['keel'], v({}))!, /not an object/);
+});
+
+test('discoverProject: unmet `requires` holds every enabled job back (not armed, on the Errors page); met, they arm', () => {
+  const w = world({ p1: { jobs: [JOB, { ...JOB, name: 'off', enabled: false }], scripts: ['scripts/push.sh'] } });
+  json(join(w.mkDir, 'plugins', 'p1', 'keel-plugin.json'), { requires: { 'keel-board': '>=0.25.0' }, jobs: [JOB, { ...JOB, name: 'off', enabled: false }] });
+  on(w.project, ['p1@mk']);
+  const old = discoverProject({ id: 'proj-1', name: 'proj', root: w.project }, w.loc, undefined, (n) => (n === 'keel-board' ? '0.24.0' : null));
+  const push = old.jobs.find((j) => j.name === 'push')!;
+  assert.equal(push.problemKind, 'not-armed');
+  assert.match(push.problem!, /held back: it requires keel-board >=0\.25\.0, and this Mac runs 0\.24\.0/);
+  assert.deepEqual(old.problems.map((p) => [p.key, p.title]), [[refusedKey('p1/push', 'proj-1'), 'Job p1/push (proj) held back']]);
+  assert.equal(old.jobs.find((j) => j.name === 'off')!.problem, null, 'a disabled job is just off');
+  const now = discoverProject({ id: 'proj-1', name: 'proj', root: w.project }, w.loc, undefined, () => '0.25.0');
+  assert.deepEqual(now.problems, []);
+  assert.equal(now.jobs.find((j) => j.name === 'push')!.problem, null);
+});
+
+test('pluginVersionFor: the copy the project loads, under the key it is switched on with, else <name>@keel', () => {
+  const w = world({ p1: {} });
+  on(w.project, ['p1@mk']);
+  assert.equal(pluginVersionFor('p1', w.project, w.loc), '1.0.0');
+  assert.equal(pluginVersionFor('nope', w.project, w.loc), null);
 });
 
 // ── triggers ────────────────────────────────────────────────────────────────

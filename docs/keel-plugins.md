@@ -15,6 +15,13 @@ A plugin can give Keel four things:
 | `masterPlugins` | master-only plugins a profile may load into the project's master session | keel (`claude-keel-master`) |
 | `jobs` | background jobs | keel-board's daemon |
 
+And two keys about its own updates:
+
+| Key | What it does | Who reads it |
+|---|---|---|
+| `autoUpdate` | `true`: `keel-setup update` (and keel-board's hourly self-update) updates this plugin too, after the Keel plugins | keel (`keel-setup update`) |
+| `requires` | `{ "<plugin>": ">=x.y.z" }`: the versions of other plugins (usually Keel's) this release needs | keel (`keel-setup update`), keel-board's daemon |
+
 Its ordinary Claude parts (hooks, skills, commands, agents, MCP servers) stay as
 they are. Claude Code loads those, not Keel.
 
@@ -38,6 +45,8 @@ my-plugin/
 ```jsonc
 // keel-plugin.json
 {
+  "autoUpdate": true,                           // keel-setup update keeps it at its newest release
+  "requires": { "keel-board": ">=0.26.0" },      // ...but never ahead of the keel-board it needs
   "events": {
     "worktree-setup": {
       "before": "scripts/worktree-before.sh",   // in the main checkout, before the worktree is made
@@ -122,6 +131,37 @@ switched on in the project, as `<plugin>:<path>`:
 
 Put a source's instructions for the agent (which CLI or MCP server, and how) in
 one of these files. A source itself keeps only its `name` and what it `can` do.
+
+## Updates: `autoUpdate` and `requires`
+
+Claude Code updates a plugin only when someone runs `claude plugin update` (or
+its marketplace auto-update catches it). Keel's own plugins are kept current
+by `keel-setup update`, which keel-board's daemon runs by itself when a release
+is out. A plugin that sets `"autoUpdate": true` rides along:
+
+- **Who counts.** A plugin that is switched on in a project on the list
+  (`keel-project list`), has an install record (`claude plugin install`), and
+  whose **installed** copy says `"autoUpdate": true`. So the release that first
+  sets it is installed by hand, once, on each Mac. A plugin from a directory
+  marketplace is read in place and has nothing to update.
+- **When.** Every `keel-setup update`, after the Keel plugins, and only when
+  their update went through. `keel-setup update --check` reports a newer release
+  too, so each Mac's keel-board daemon finds it within the hour and runs the
+  update. Its marketplace is refreshed, and every install record (the
+  checkout's and each worktree's) is updated like a Keel plugin's. keel-board is
+  not restarted for it: the daemon picks up a plugin's new jobs within a minute.
+- **`requires`.** Read from the copy the marketplace **offers**, before it is
+  installed. Each entry is `">=x.y.z"` (nothing else is understood). When a
+  named plugin is older than that, or missing, even counting what this same run
+  installs, the release is **held back**: one log line says why, and the check
+  does not call it available. Name the Keel plugin your jobs or scripts depend
+  on, so a Mac never runs your new jobs on a keel-board that can't run them.
+- **The daemon checks it too.** A copy installed some other way (by hand, by
+  Claude's auto-update) whose `requires` is not met runs no jobs: each enabled
+  job is **held back**, shown as not armed on the Processes page and on the
+  Errors page, until the named plugin is updated. For `keel-board` the version
+  that counts is the daemon's running code.
+- Off: leave `autoUpdate` out or set it `false`. There is no per-Mac switch.
 
 ## Master-only plugins: `masterPlugins`
 
