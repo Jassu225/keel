@@ -4380,6 +4380,11 @@ async function main(): Promise<void> {
   const tryLine = tryModeLogLine();
   if (tryLine) log(tryLine);
   log(`db_provider=${cfg.dbProvider} firestore_mode=${cfg.firestoreMode}`);
+  // Problems left open by the last run, before anything can succeed: the first
+  // success of each job or listener resolves its own. (Read later, the first
+  // project load below could not close a projects-list problem left by an update,
+  // and later loads skip while projects.json is unchanged, so it stayed open.)
+  for (const e of openErrors(DATA_DIR)) openProblems.add(e.key);
   // The followed projects (none is fine: no cards, everything else runs).
   await reloadContexts(true);
   // A decision under a project not followed now (realigned or dropped while the daemon was down) is made again.
@@ -4440,9 +4445,8 @@ async function main(): Promise<void> {
         'the two fight over the cards: on the copy, keel config unset keel.KEEL_DEVICE_ID and restart keel-board.',
     );
   }
-  // The store's listeners (lib/live-mirror.ts); problems left open by the last run
-  // are resolved by the first success of each listener or job.
-  for (const e of openErrors(DATA_DIR)) openProblems.add(e.key);
+  // The store's listeners (lib/live-mirror.ts); a problem left open by the last run
+  // (read at the start of main) is resolved by the first success of each.
   mirror.ensure();
   // Sleep and wake (lib/power.ts): the listeners stop before the Mac sleeps and
   // come back on a full wake, so a DarkWake does not fail them all.
