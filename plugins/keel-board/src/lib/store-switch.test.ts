@@ -200,7 +200,7 @@ test('a run onto an empty database copies, creates the settings, then keel-setup
   });
   assert.ok(r.said.some((l) => /reminders +add 1, already there 0/.test(l)));
   assert.ok(r.said.some((l) => /keel-board keeps running during the copy/.test(l)));
-  assert.match(r.said.at(-1) ?? '', /keel-setup store pocketbase, then keel-board restart/);
+  assert.match(r.said.at(-1) ?? '', /keel setup store pocketbase, then keel-board restart/);
 });
 
 test('a run onto a database that has its settings leaves them and every row it has, adds the rest, removes nothing', async () => {
@@ -268,7 +268,7 @@ const refusals: Array<[string, Partial<SwitchDeps>, RegExp, number, Parameters<t
   ['this Mac is already on Firestore', { store: 'firestore' }, /already on Firestore/, 1],
   ['PocketBase does not answer', { pocketbaseProblem: async () => 'connection refused' }, /PocketBase does not answer.*keel-board start/, 1],
   ['the key file cannot be read', { keyProblem: () => 'ENOENT' }, /cannot be read \(ENOENT\)/, 1],
-  ['keel-setup is not found', { ksSetup: null }, /keel-setup was not found/, 1],
+  ['keel-setup is not found', { ksSetup: null }, /keel setup was not found/, 1],
   [
     'Firestore does not answer',
     {},
@@ -383,7 +383,7 @@ test('keel-setup failing leaves no restart; the copy stays and running again com
   const source = { reminders: [row('r1', { updatedAt: '2026-11-30T09:00:00Z' })], backupRuns: [row('run1')] };
   const first = rig({ source, ksSetupCode: 3 });
   assert.equal(await storeSwitch(ARGS, first.deps), 1);
-  assert.match(first.said.join('\n'), /keel-setup store failed \(exit 3\).*still on PocketBase/);
+  assert.match(first.said.join('\n'), /keel setup store failed \(exit 3\).*still on PocketBase/);
   assert.equal(first.calls.includes('restart'), false);
   assert.ok(await first.db.get('reminders/r1'), 'the copy is harmless and stays');
 

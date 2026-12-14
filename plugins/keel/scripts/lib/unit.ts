@@ -1,6 +1,6 @@
 /**
  * A unit of work that does not come from a tracker: a backlog entry or the
- * user's own words (docs/multi-project-design.md, section 2b). `keel-start` makes
+ * user's own words (docs/multi-project-design.md, section 2b). `keel start` makes
  * one: it names the unit, writes its state.yaml and makes its worktree.
  *
  * A unit's state.yaml has a top-level `unit:` block where a Linear ticket's has
@@ -259,7 +259,7 @@ export function formatUnitYaml(state: UnitState, schemaFile: string): string {
     else if (line.startsWith('unit:')) out.push('', '# The unit of work, and where it came from');
     else if (line.startsWith('prs:')) out.push('', '# Pull requests');
     else if (line.startsWith('phases:')) out.push('', '# Phases tracking');
-    else if (line.startsWith('time_spent:')) out.push('', '# Time spent (written by keel-time --write)');
+    else if (line.startsWith('time_spent:')) out.push('', '# Time spent (written by keel time --write)');
     out.push(line);
   }
   return out.join('\n');

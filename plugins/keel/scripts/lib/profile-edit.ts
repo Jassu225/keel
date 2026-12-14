@@ -1,5 +1,5 @@
 /**
- * What `keel-project profile import|set|unset`, `override` and `sync-write` do to
+ * What `keel project profile import|set|unset`, `override` and `sync-write` do to
  * a project's entry (docs/project-layers-contract.md, sections 1, 2 and 4), kept
  * apart from the command line so the specs can run them directly.
  *
@@ -7,7 +7,7 @@
  *   setAt / unsetAt        edit a profile by a dotted path (unsetAt prunes objects it leaves empty)
  *   parseReplace           the whole profile `profile replace` reads on stdin
  *   checkOverrideKey       the keys of `overrides`
- *   parseSyncWrite         the JSON keel-board's daemon hands `keel-project sync-write`
+ *   parseSyncWrite         the JSON keel-board's daemon hands `keel project sync-write`
  */
 import { existsSync, readFileSync } from 'fs';
 import * as path from 'path';
@@ -225,7 +225,7 @@ export function checkOverrideKey(key: string): string | null {
 }
 
 /**
- * The whole profile `keel-project profile replace` reads on stdin: one JSON object (an empty one is a profile with
+ * The whole profile `keel project profile replace` reads on stdin: one JSON object (an empty one is a profile with
  * nothing in it). Its fields are not looked at here; the command runs the checks on it.
  */
 export function parseReplace(text: string): KeelProfile {
@@ -255,7 +255,7 @@ export interface SyncWrite {
 }
 
 /**
- * The JSON keel-board's daemon gives `keel-project sync-write`: `{id, keelProfile?,
+ * The JSON keel-board's daemon gives `keel project sync-write`: `{id, keelProfile?,
  * keelProfileUpdatedAt?, keelProfileUpdatedBy?, settings?, expectKeelProfile?}`. The
  * profile and the settings must be objects, the other two strings; fields it does
  * not name are not touched. `expectKeelProfile` (an object, or JSON null for

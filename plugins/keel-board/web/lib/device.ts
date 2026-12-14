@@ -2,7 +2,7 @@
 // src/): keep the two identical apart from this header. The board reads the
 // stored id (keel.KEEL_DEVICE_ID) and <dataDir>/device.json (the daemon writes it).
 //
-// The id is generated once per machine and then stored: keel-config's
+// The id is generated once per machine and then stored: keel config's
 // `keel.KEEL_DEVICE_ID`, in ${KEEL_CONFIG_DIR:-~/.config/keel}/keel.env (one file for the
 // whole machine, every project's data dir). Lookup:
 //   1. KEEL_DEVICE_ID in the real environment (tests, several daemons on one Mac);
@@ -27,7 +27,7 @@
 // A stored id that differs from this machine's hardware id means the config
 // was copied from another Mac (Migration Assistant, synced dotfiles) or the
 // logic board was replaced: the stored id is kept, and the daemon and
-// `keel-setup doctor` warn (two Macs with one id would fight over the cards).
+// `keel setup doctor` warn (two Macs with one id would fight over the cards).
 import { execFileSync } from 'node:child_process';
 import { createHmac } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
@@ -36,7 +36,7 @@ import { join } from 'node:path';
 
 export const DEVICE_HMAC_KEY = 'ks-flow-device';
 export const DEVICE_FILE = 'device.json';
-/** The keel-config key (namespace `keel`) and env variable holding the id. */
+/** The keel config key (namespace `keel`) and env variable holding the id. */
 export const DEVICE_ID_KEY = 'KEEL_DEVICE_ID';
 
 export interface DeviceIdentity {

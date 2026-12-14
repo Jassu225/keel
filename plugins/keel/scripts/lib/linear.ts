@@ -1,7 +1,7 @@
-// Linear for keel's own scripts (keel-start-ticket, keel-start-project), through
+// Linear for keel's own scripts (keel start, keel-start-project), through
 // the keel-linear plugin's `linear` command with --json. keel itself has no
 // Linear code: without keel-linear these stop and say to install it, and
-// everything that is not a Linear ticket (keel-start, units) works as before.
+// everything that is not a Linear ticket (keel start, units) works as before.
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import * as path from 'node:path';
@@ -9,7 +9,7 @@ import { SCRIPTS_DIR } from './env.js';
 
 /**
  * The folder the user ran the script in (the keel wrappers cd into scripts/ and
- * export it as KEEL_ORIGINAL_DIR): keel-root finds the plugin installed for that
+ * export it as KEEL_ORIGINAL_DIR): keel root finds the plugin installed for that
  * project, and the plugin's source guard judges that project, not keel's folder.
  */
 function callerDir(): string {
@@ -20,7 +20,8 @@ function callerDir(): string {
 /** The keel-linear plugin's `linear` wrapper, or null when keel-linear is not installed. */
 export function linearBin(keelRoot: string = path.join(SCRIPTS_DIR, 'keel-root')): string | null {
   try {
-    const root = execFileSync(keelRoot, ['keel-linear'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], cwd: callerDir() }).trim();
+    // --live: never `claude plugin list`, so a missing keel-linear costs nothing.
+    const root = execFileSync(keelRoot, ['keel-linear', '--live'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], cwd: callerDir(), timeout: 10_000 }).trim();
     const bin = path.join(root, 'scripts', 'linear');
     return root && existsSync(bin) ? bin : null;
   } catch {

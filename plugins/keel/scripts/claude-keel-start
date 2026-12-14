@@ -1,20 +1,20 @@
 #!/bin/bash
-# claude-keel-start — open a folder in a brand-new terminal window running a
-# claude-keel session (named, Keel rules, Remote Control when configured or with
+# keel session start --dir — open a folder in a brand-new terminal window running a
+# keel session start session (named, Keel rules, Remote Control when configured or with
 # --rc). claude-start is the same for plain `claude`.
 #
-#   claude-keel-start [<dir>] [--rc] [--local-plugin <name>]… [claude args…]
+#   keel session start --dir [<dir>] [--rc] [--local-plugin <name>]… [claude args…]
 #
-# <dir> defaults to this folder. The rest goes to claude-keel (a first message is
-# claude's positional prompt: claude-keel-start ~/wt/KAR-123 "Let's work on …").
+# <dir> defaults to this folder. The rest goes to keel session start (a first message is
+# claude's positional prompt: keel session start --dir ~/wt/KAR-123 "Let's work on …").
 # The window: Ghostty, else Terminal.app; with tmux installed the session runs
 # in a new tmux session named after it (`B:KAR-123` → `B-KAR-123`), so
-# claude-keel-restart can replace it there and closing the window only detaches
+# keel session restart can replace it there and closing the window only detaches
 # it (lib/terminal.sh). For a new tmux window or a given pane instead:
-# claude-keel --dir.
+# keel session start --dir.
 #
 # Runs `open` / `osascript` and tmux, so a sandboxed agent needs it in the
-# sandbox's excludedCommands (keel-setup claude-settings).
+# sandbox's excludedCommands (keel setup claude-settings).
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/lib/keel-config.sh"
@@ -39,4 +39,4 @@ done
 
 ks_start_window "$ABS" "$NAME" "$SCRIPT_DIR/claude-keel" "$@" \
   | sed 's/^/claude-keel-start: /' \
-  || { echo "claude-keel-start: could not open a terminal window (no Ghostty or Terminal.app reachable)" >&2; exit 1; }
+  || { echo "keel session start --dir: could not open a terminal window (no Ghostty or Terminal.app reachable)" >&2; exit 1; }

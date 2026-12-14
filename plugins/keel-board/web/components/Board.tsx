@@ -267,7 +267,7 @@ export function Board({ config }: { config: BoardConfig }) {
             <div className="max-w-md">
               <p>No project yet.</p>
               <p className="mt-1 text-xs">
-                Add one in the project&apos;s folder with <code className="rounded-sm bg-slate-800 px-1">keel-project add</code>; the daemon then
+                Add one in the project&apos;s folder with <code className="rounded-sm bg-slate-800 px-1">keel project add</code>; the daemon then
                 follows it and it shows up here.
               </p>
             </div>

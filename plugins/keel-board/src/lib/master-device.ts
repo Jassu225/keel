@@ -51,7 +51,7 @@ export function masterStopChange(
   return { patch: { masters: { [projectId]: { ...cur, stopped, stoppedAt: stopped ? now.toISOString() : null } } } };
 }
 
-/** The projects whose master the settings put on this device but which this Mac does not follow (no entry in `keel-project list` here): nothing runs for them. */
+/** The projects whose master the settings put on this device but which this Mac does not follow (no entry in `keel project list` here): nothing runs for them. */
 export function unfollowedMasters(settings: Pick<SettingsDoc, 'masters'> | null | undefined, self: string, followed: ReadonlySet<string>): string[] {
   return mastersOnDevice(settings, self).filter((id) => !followed.has(id));
 }

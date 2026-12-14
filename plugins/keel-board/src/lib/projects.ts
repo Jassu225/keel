@@ -2,9 +2,9 @@
 // sections 2 and 5). Three parts:
 //   - card ids: `<projectId>~<unit>` (D3);
 //   - ProjectContext: what the daemon needs of each followed project, built from
-//     the keel plugin's registry through `keel-project list --json` (never by
+//     the keel plugin's registry through `keel project list --json` (never by
 //     parsing ~/.config/keel/projects.json here: D1). contextsFromList is pure;
-//     loadContexts runs keel-project (the daemon calls it at start and whenever
+//     loadContexts runs keel project (the daemon calls it at start and whenever
 //     the registry file changes: registryStamp);
 //   - <dataDir>/tracked.json: `{ "<commonDir>": {id, name, root, backup} }`,
 //     the file the hooks and `bin/keel-board` read to tell which project a folder
@@ -18,7 +18,7 @@ import { ksPluginRoot } from './ksroot.js';
 
 // ── project ids and card ids ────────────────────────────────────────────────
 
-/** A project id as `keel-project` makes them (plugins/keel/scripts/lib/project.ts ID_RE). */
+/** A project id as `keel project` makes them (plugins/keel/scripts/lib/project.ts ID_RE). */
 export const PROJECT_ID_RE = /^[a-z0-9][a-z0-9-]{1,63}$/;
 
 /** "Any project": a store call about the person (Briefing, notes, master events), or a read of every project's rows. Firestore ignores the argument; PocketBase leaves out its projectKey filter. */
@@ -90,7 +90,7 @@ export interface ProjectContext {
   linear: boolean;
   /** Its normalised git remotes (host/owner/repo), from the registry: how the store's `projects` row is matched across Macs (D2). */
   remotes: string[];
-  /** The prefix of its unit ids (`keel-project prefix`), from the registry; copied into a new `projects` row. */
+  /** The prefix of its unit ids (`keel project prefix`), from the registry; copied into a new `projects` row. */
   unitPrefix?: string;
 }
 
@@ -98,7 +98,7 @@ const asRecord = (v: unknown): Record<string, unknown> | null =>
   typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
 
 /**
- * A profile's sources hold a `linear` one. `profile` is what `keel-project
+ * A profile's sources hold a `linear` one. `profile` is what `keel project
  * profile --json` printed (`{dir, file, profile}`, or `{}` for none), or the
  * profile itself; a source is named by `name` (profile.json) or `kind`.
  */
@@ -115,11 +115,11 @@ export function hasLinearSource(profile: unknown): boolean {
 }
 
 /**
- * The projects to follow, from `keel-project list --json` (an array of registry
+ * The projects to follow, from `keel project list --json` (an array of registry
  * entries: id, name, roots in `~/` form, remotes, board, backup). Kept: board
  * not switched off, and a root that exists here and is a git repository
  * (`gitCommonDir` names its common dir; null drops that root). `profiles` is
- * `keel-project profile --json` per project id. Pure: nothing here reads a file
+ * `keel project profile --json` per project id. Pure: nothing here reads a file
  * or runs a command.
  */
 export function contextsFromList(
@@ -160,7 +160,7 @@ export function contextsFromList(
   return out;
 }
 
-/** Runs `keel-project <args>` with `cwd`; its stdout, or null when it failed. */
+/** Runs `keel project <args>` with `cwd`; its stdout, or null when it failed. */
 export type KsProjectRunner = (args: string[], cwd: string) => string | null;
 
 const LOGIN_PRELUDE =
@@ -177,7 +177,7 @@ export function findKsProject(): string | null {
   return bin && existsSync(bin) ? bin : null;
 }
 
-/** The real runner: keel-project through the login shell's PATH (launchd's has no node). */
+/** The real runner: keel project through the login shell's PATH (launchd's has no node). */
 export function defaultKsProjectRunner(): KsProjectRunner {
   return (args, cwd) => {
     const bin = findKsProject();
@@ -218,9 +218,9 @@ export interface LoadDeps {
 }
 
 /**
- * The followed projects now: `keel-project list --json`, then `keel-project profile
+ * The followed projects now: `keel project list --json`, then `keel project profile
  * --json` with a root as the cwd, for each project the list keeps. Throws when
- * the list can't be read (keel-project missing, or its output is not JSON): the
+ * the list can't be read (keel project missing, or its output is not JSON): the
  * caller keeps its last contexts. A profile that can't be read counts as none.
  */
 export function loadContexts(deps: LoadDeps = {}): ProjectContext[] {
@@ -229,12 +229,12 @@ export function loadContexts(deps: LoadDeps = {}): ProjectContext[] {
   const gitCommonDir = deps.gitCommonDir ?? gitCommonDirOf;
   const home = deps.home ?? homedir();
   const text = run(['list', '--json'], home);
-  if (text == null) throw new Error('keel-project list --json failed (is the keel plugin installed?)');
+  if (text == null) throw new Error('keel project list --json failed (is the keel plugin installed?)');
   let list: unknown;
   try {
     list = JSON.parse(text);
   } catch {
-    throw new Error('keel-project list --json did not print JSON');
+    throw new Error('keel project list --json did not print JSON');
   }
   // Without profiles first, to learn which projects are kept and where their roots are.
   const kept = contextsFromList(list, {}, exists, gitCommonDir, home);
@@ -275,10 +275,10 @@ function capture(cmd: string, args: string[], cwd: string, timeoutMs: number): P
   });
 }
 
-/** Runs `keel-project <args>` with `cwd`; its stdout, or null when it failed. */
+/** Runs `keel project <args>` with `cwd`; its stdout, or null when it failed. */
 export type KsProjectRunnerAsync = (args: string[], cwd: string) => Promise<string | null>;
 
-/** defaultKsProjectRunner without blocking: keel-project through the login shell, 20 s at most. */
+/** defaultKsProjectRunner without blocking: keel project through the login shell, 20 s at most. */
 export function defaultKsProjectRunnerAsync(): KsProjectRunnerAsync {
   return async (args, cwd) => {
     const bin = findKsProject();
@@ -287,7 +287,7 @@ export function defaultKsProjectRunnerAsync(): KsProjectRunnerAsync {
   };
 }
 
-/** What `keel-project` did: its exit code (null: killed or never started), both outputs, and why it could not start. */
+/** What `keel project` did: its exit code (null: killed or never started), both outputs, and why it could not start. */
 export interface KsProjectResult {
   code: number | null;
   stdout: string;
@@ -295,11 +295,11 @@ export interface KsProjectResult {
   error?: string;
 }
 
-/** Runs `keel-project <args>` in `cwd` with `stdin` on its standard input; every outcome comes back, none is thrown. */
+/** Runs `keel project <args>` in `cwd` with `stdin` on its standard input; every outcome comes back, none is thrown. */
 export type KsProjectRun = (args: string[], cwd: string, stdin?: string) => Promise<KsProjectResult>;
 
 /**
- * `keel-project` through the login shell like defaultKsProjectRunnerAsync, but with standard input and
+ * `keel project` through the login shell like defaultKsProjectRunnerAsync, but with standard input and
  * both outputs, and an exit code that is not 0 is an answer, not a failure (`profile check` exits 1
  * with its problems on stdout, `profile import` refuses on stderr). 30 s at most.
  */
@@ -352,12 +352,12 @@ export async function loadContextsAsync(deps: LoadDepsAsync = {}): Promise<Proje
   const gitCommonDirAsync = deps.gitCommonDir ?? gitCommonDirOfAsync;
   const home = deps.home ?? homedir();
   const text = await run(['list', '--json'], home);
-  if (text == null) throw new Error('keel-project list --json failed (is the keel plugin installed?)');
+  if (text == null) throw new Error('keel project list --json failed (is the keel plugin installed?)');
   let list: unknown;
   try {
     list = JSON.parse(text);
   } catch {
-    throw new Error('keel-project list --json did not print JSON');
+    throw new Error('keel project list --json did not print JSON');
   }
   // Every root that could be kept, its common dir looked up once (contextsFromList is synchronous).
   const roots = new Set<string>();
@@ -412,7 +412,7 @@ export function mayWriteProjectRows(s: { followed: boolean; settingsRead: boolea
  *   set      the row has none and the registry does: put it on the row (the
  *            transaction refuses another project's prefix);
  *   differs  both have one and they differ: leave the row alone (a person
- *            changes it with `keel-project prefix`);
+ *            changes it with `keel project prefix`);
  *   none     nothing to do (equal, or this Mac has none).
  */
 export function unitPrefixAction(registryPrefix: string | undefined, rowPrefix: string | undefined): 'set' | 'differs' | 'none' {
@@ -452,7 +452,7 @@ export function writeTracked(dataDir: string, contexts: readonly ProjectContext[
   renameSync(tmp, path);
 }
 
-/** The first followed project's root on this Mac (tracked.json, registry order), or null: where the CLIs run keel-setup from. */
+/** The first followed project's root on this Mac (tracked.json, registry order), or null: where the CLIs run keel setup from. */
 export function firstTrackedRoot(dataDir: string): string | null {
   for (const e of Object.values(readTracked(dataDir))) if (existsSync(e.root)) return e.root;
   return null;
@@ -581,7 +581,7 @@ export function normalizeRemote(url: string): string | null {
   return `${host}/${rest}`.toLowerCase();
 }
 
-/** The one row `keel-project add` joins: the oldest store row sharing a remote (`keel-board projects find`), or null. */
+/** The one row `keel project add` joins: the oldest store row sharing a remote (`keel-board projects find`), or null. */
 export function findProjectByRemotes<T extends { remotes?: string[]; createdAt?: string }>(rows: readonly T[], remotes: readonly string[]): T | null {
   return [...rowsSharingRemote(rows, remotes)].sort((a, b) => String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? '')))[0] ?? null;
 }
@@ -648,7 +648,7 @@ export function projectForCli(opts: {
   return {
     error:
       local.length === 0
-        ? 'this Mac follows no project (keel-project add, in the project folder); or name one with --project <id or name>'
+        ? 'this Mac follows no project (keel project add, in the project folder); or name one with --project <id or name>'
         : `this folder is in none of the projects this Mac follows (${local.map((p) => p.name).join(', ')}): run it in the project's folder, or name one with --project <id or name>`,
   };
 }

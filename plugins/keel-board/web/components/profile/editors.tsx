@@ -2,7 +2,7 @@
 // The inline editors of Settings → "Profile and this Mac": a text, a yes/no, a list (one per
 // line), a list of prompt files picked from the plugins switched on in the project, and the
 // profile's sources. Each holds a draft and hands the finished value to `onSave`; the page runs
-// the edit (`keel-project`) and passes back what a refusal said as `failure`, shown under the editor.
+// the edit (`keel project`) and passes back what a refusal said as `failure`, shown under the editor.
 import { useState } from 'react';
 import { formToSource, linesToList, parseRef, sourceToForm, type Failure, type SourceForm } from '@/lib/profileModel';
 
@@ -144,7 +144,7 @@ export type PromptChoices = { plugin: string; files: string[] }[];
  * A list of prompt files (`<plugin>:<path>`), picked from the `.md` files of the plugins switched on in
  * the project: add one from the picker, move or remove the chosen ones. The order is the order they are
  * loaded in. A chosen file the picker doesn't offer (its plugin is off here, the file is gone) is marked,
- * and `keel-project` refuses the save while it doesn't resolve.
+ * and `keel project` refuses the save while it doesn't resolve.
  */
 export function RefsEditor({
   initial,

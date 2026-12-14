@@ -118,7 +118,7 @@ async function legacyProjectOf(provider: ReturnType<typeof createProvider>): Pro
     try {
       followed = loadContexts().map((c) => ({ id: c.id, name: c.name, roots: c.roots.map((r) => r.root) }));
     } catch {
-      // keel-project not readable: the rows decide
+      // keel project not readable: the rows decide
     }
     return effectiveMasterProject({
       masterProjectId: settings?.masterProjectId,

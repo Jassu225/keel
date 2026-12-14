@@ -55,7 +55,7 @@ test('a missing session, phase, unit or session id never refuses', () => {
 
 test('the reason names the phase, the one that needs its own session, and both ways out', () => {
   expect(sessionRuleReason(unit, 'research', 'plan')).toBe(
-    'This session ran Phase 2; Phase 9 needs its own session. Outside auto-mode: ask the user to switch (claude-keel-restart). In auto-mode: restart per keel-rules.',
+    'This session ran Phase 2; Phase 9 needs its own session. Outside auto-mode: ask the user to switch (keel session restart). In auto-mode: restart per keel-rules.',
   )
   expect(conflictReason({ ran: 9, needs: 10 })).toContain('This session ran Phase 9; Phase 10 needs its own session.')
   expect(sessionRuleReason(unit, 'fresh', 'plan')).toBe(null)

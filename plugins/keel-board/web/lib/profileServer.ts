@@ -1,6 +1,6 @@
-// lib/profileServer.ts — SERVER-only: what the board's /api/profile routes do with `keel-project`
+// lib/profileServer.ts — SERVER-only: what the board's /api/profile routes do with `keel project`
 // (Settings → "Profile and this Mac"). The board never writes projects.json itself: every read of
-// the entry and every edit is a `keel-project` run in the project's folder, which holds the file
+// the entry and every edit is a `keel project` run in the project's folder, which holds the file
 // lock, runs the profile's checks and refuses a bad edit (docs/project-layers-contract.md, section 1).
 //
 //   loadProfileView   `show --json` (the entry: raw keelProfile, overrides, roots, the time and
@@ -13,6 +13,7 @@
 // The commands run through the login shell (the board's own PATH has no ~/.local/bin) with the
 // arguments as the shell's own argument list (`exec "$@"`) and any data on its stdin: nothing the page
 // sends is ever part of a command line that is parsed.
+import { liveRoot, rootContext } from './ksroot';
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
@@ -35,15 +36,18 @@ const PRELUDE =
   '{ [ -f "$HOME/.zprofile" ] && source "$HOME/.zprofile"; [ -f "$HOME/.zshrc" ] && source "$HOME/.zshrc"; } >/dev/null 2>&1; ' +
   'export PATH="$HOME/.local/bin:$PATH"; ';
 
-/** Runs `keel-project <args>`, with `input` (when given) on its stdin. The routes pass `spawnRunner(root)`; the tests pass a fake. */
+/** Runs `keel project <args>`, with `input` (when given) on its stdin. The routes pass `spawnRunner(root)`; the tests pass a fake. */
 export type Runner = (args: string[], input?: string) => Promise<KeelProjectResult>;
 
-/** A runner that spawns `keel-project` in `cwd` through the login shell. */
+/** A runner that spawns `keel project` in `cwd` through the login shell. */
 export function spawnRunner(cwd: string, timeoutMs = 30_000): Runner {
   return (args, input) =>
     new Promise((resolve) => {
-      // `$0` is a dummy name; "$@" is `keel-project` and its arguments, passed on whole.
-      const child = spawn(SHELL, ['-c', `${PRELUDE}exec "$@"`, 'keel', 'keel-project', ...args], { cwd, env: process.env, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
+      // keel-project by path (its file name is the same in every keel version; no shim needed). `$0` is a
+      // dummy name; "$@" is the script and its arguments, passed on whole.
+      const keel = liveRoot('keel', rootContext());
+      if (!keel) return resolve({ code: 1, stdout: '', stderr: 'keel project: the keel plugin was not found on this Mac\n' });
+      const child = spawn(SHELL, ['-c', `${PRELUDE}exec "$@"`, 'keel', `${keel}/scripts/keel-project`, ...args], { cwd, env: process.env, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
       let stdout = '';
       let stderr = '';
       let settled = false;
@@ -94,7 +98,7 @@ export interface ProfileView {
   /** The store's time and the device of the profile in the file (written by the daemon). */
   updatedAt: string | null;
   updatedBy: string | null;
-  /** The profile's problems on this Mac (`keel-project profile check`). */
+  /** The profile's problems on this Mac (`keel project profile check`). */
   problems: string[];
 }
 
@@ -117,7 +121,7 @@ export function legacyPluginName(dir: string): string {
   return basename(dir);
 }
 
-/** The page's view of a project on this Mac, or why `keel-project` could not give it. */
+/** The page's view of a project on this Mac, or why `keel project` could not give it. */
 export async function loadProfileView(run: Runner, projectId: string): Promise<{ ok: true; view: ProfileView } | { ok: false; error: string }> {
   const [show, profile, check] = await Promise.all([
     run(['show', '--json']),
@@ -126,7 +130,7 @@ export async function loadProfileView(run: Runner, projectId: string): Promise<{
   ]);
   if (show.code !== 0) return { ok: false, error: parseFailure(show.code, show.stderr).message };
   const entry = parseJson(show.stdout);
-  if (!isObject(entry) || entry.id !== projectId) return { ok: false, error: `keel-project does not list ${projectId} for its folder on this Mac` };
+  if (!isObject(entry) || entry.id !== projectId) return { ok: false, error: `keel project does not list ${projectId} for its folder on this Mac` };
 
   const shape = profile.code === 0 ? parseJson(profile.stdout) : null;
   const kindRaw = isObject(shape) ? shape.kind : undefined;
@@ -182,7 +186,7 @@ export async function applyEdit(run: Runner, projectId: string, req: EditRequest
 export type RestoreOutcome = { ok: true } | ({ ok: false } & Failure);
 
 /**
- * Put `target` (a saved version) back as the project's keelProfile: one `keel-project profile replace`, the whole
+ * Put `target` (a saved version) back as the project's keelProfile: one `keel project profile replace`, the whole
  * profile as JSON on its stdin. It is checked and written as a whole under the file lock, so a version that is
  * refused (a reference that doesn't resolve on this Mac, a project still on a profile.json) changes nothing.
  */

@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { SeeLogs, useStreams } from '@/components/StreamPanel';
 import { removeKey } from '@/lib/backupStreams';
 import { uidOf } from '@/lib/projects';
-import { DEFAULT_REMOVE_COMMAND, substitutePlaceholders } from '@/lib/removeCommand';
+import { DEFAULT_REMOVE_COMMAND, normalizeRemoveCommand, substitutePlaceholders } from '@/lib/removeCommand';
 import type { WorkUnitDoc } from '@/lib/types';
 
 interface BusyProc {
@@ -24,7 +24,7 @@ interface BusyProc {
  * removal command (Settings) via /api/run-command, streaming its output into the
  * bottom-right panel. Used by the completed-worktrees table and by board cards,
  * where the ticket is still open — the dialog says so, since the usual removal
- * command (`remove_worktree -D`) also deletes the branch.
+ * command (`keel worktree remove -D`) also deletes the branch.
  */
 export function RemoveWorktree({
   unit,
@@ -223,8 +223,8 @@ function RemoveDialog({
   onConfirm: () => void;
 }) {
 
-  // What the board runs (variable references, not the values); empty: the default remove_worktree.
-  const command = removeCommand === null ? null : substitutePlaceholders(removeCommand.trim() || DEFAULT_REMOVE_COMMAND);
+  // What the board runs (variable references, not the values); empty: the default keel worktree remove.
+  const command = removeCommand === null ? null : substitutePlaceholders(normalizeRemoveCommand(removeCommand.trim() || DEFAULT_REMOVE_COMMAND));
 
   return (
     <ModalDialog title={<>Remove the {unit.identifier} worktree?</>} onCancel={onCancel}>

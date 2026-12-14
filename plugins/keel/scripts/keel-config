@@ -1,15 +1,15 @@
 #!/bin/bash
-# keel-config — read and change the Keel plugins' config.
+# keel config — read and change the Keel plugins' config.
 #
-#   keel-config list [<ns>] [--json]     every key: namespace, secret?, where it comes from
+#   keel config list [<ns>] [--json]     every key: namespace, secret?, where it comes from
 #                                      (env | keychain | config | legacy | unset); plain
 #                                      values are shown, secrets only as set/unset
-#   keel-config get <ns>.<KEY>           a plain value (secrets are never printed)
-#   keel-config set <ns>.<KEY> <value>   a plain value, into ~/.config/keel/<ns>.env
-#   keel-config secret <ns>.<KEY>        a secret, typed with hidden input (or piped on
+#   keel config get <ns>.<KEY>           a plain value (secrets are never printed)
+#   keel config set <ns>.<KEY> <value>   a plain value, into ~/.config/keel/<ns>.env
+#   keel config secret <ns>.<KEY>        a secret, typed with hidden input (or piped on
 #                                      stdin), into the Keychain (service keel.<ns>)
-#   keel-config unset <ns>.<KEY>         remove from the store (not from legacy files)
-#   keel-config import-legacy [--dry-run] [--force] [--from <file> | --keel-board-env <file>]
+#   keel config unset <ns>.<KEY>         remove from the store (not from legacy files)
+#   keel config import-legacy [--dry-run] [--force] [--from <file> | --keel-board-env <file>]
 #                                      copy known keys from scripts/.env, the plugin's
 #                                      .config (and keel-board's data .env) into the store;
 #                                      prints key names only, keeps the old files
@@ -19,14 +19,14 @@
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/keel-config.sh"
 
-die() { echo "keel-config: $*" >&2; exit 1; }
+die() { echo "keel config: $*" >&2; exit 1; }
 
 # "<ns>.<KEY>" → checks it against the key list, sets NS and KEY.
 parse_ref() {
   [[ "${1:-}" == *.* ]] || die "expected <namespace>.<KEY>, e.g. linear.LINEAR_API_KEY"
   NS="${1%%.*}"; KEY="${1#*.}"
   local meta; meta="$(ksc_meta "$KEY")"
-  [ -n "$meta" ] || die "unknown key $KEY (see: keel-config list)"
+  [ -n "$meta" ] || die "unknown key $KEY (see: keel config list)"
   [ "${meta%% *}" = "$NS" ] || die "$KEY belongs to namespace ${meta%% *}, not $NS"
 }
 
@@ -89,22 +89,22 @@ cmd_list() {
 
 cmd_get() {
   parse_ref "${1:-}"
-  ksc_is_secret "$KEY" && die "$NS.$KEY is a secret: values are never printed (keel-config list shows whether it is set)"
+  ksc_is_secret "$KEY" && die "$NS.$KEY is a secret: values are never printed (keel config list shows whether it is set)"
   ksc_get "$KEY" || die "$NS.$KEY is not set"
   echo
 }
 
 cmd_set() {
   parse_ref "${1:-}"
-  ksc_is_secret "$KEY" && die "$NS.$KEY is a secret: use  keel-config secret $NS.$KEY  (hidden input)"
-  [ $# -ge 2 ] || die "usage: keel-config set $NS.$KEY <value>"
+  ksc_is_secret "$KEY" && die "$NS.$KEY is a secret: use  keel config secret $NS.$KEY  (hidden input)"
+  [ $# -ge 2 ] || die "usage: keel config set $NS.$KEY <value>"
   write_plain "$NS" "$KEY" "$2"
   echo "set $NS.$KEY in $(conf_file "$NS")"
 }
 
 cmd_secret() {
   parse_ref "${1:-}"
-  ksc_is_secret "$KEY" || die "$NS.$KEY is not a secret: use  keel-config set $NS.$KEY <value>"
+  ksc_is_secret "$KEY" || die "$NS.$KEY is not a secret: use  keel config set $NS.$KEY <value>"
   local v="" tty=0
   if [ -t 0 ]; then
     tty=1
@@ -114,7 +114,7 @@ cmd_secret() {
   fi
   if [ -z "$v" ]; then
     [ "$tty" = 1 ] && die "empty value: nothing saved"
-    die "no value: its input is not a terminal, so there was nothing to ask on and nothing was piped in. Run it in a terminal, or pipe the value: pbpaste | tr -d '[:space:]' | keel-config secret $NS.$KEY"
+    die "no value: its input is not a terminal, so there was nothing to ask on and nothing was piped in. Run it in a terminal, or pipe the value: pbpaste | tr -d '[:space:]' | keel config secret $NS.$KEY"
   fi
   write_secret "$NS" "$KEY" "$v"
   echo "saved $NS.$KEY in the Keychain (service keel.$NS)"
@@ -182,5 +182,5 @@ case "$sub" in
   unset) cmd_unset "$@" ;;
   import-legacy) cmd_import_legacy "$@" ;;
   -h|--help|help) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//' ;;
-  *) die "unknown command $sub (try: keel-config help)" ;;
+  *) die "unknown command $sub (try: keel config help)" ;;
 esac

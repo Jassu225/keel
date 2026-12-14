@@ -1,5 +1,5 @@
 // POST /api/update/check — the toolbar's "Check for updates": runs
-// `keel-setup update --check --json` on this Mac (it refreshes the marketplaces
+// `keel setup update --check --json` on this Mac (it refreshes the marketplaces
 // and compares; it installs nothing) and answers
 //   { ok, upToDate, plugins: [{ name, installed, latest }], raw, reason? }
 // (lib/updateCheck.ts). `ok: false` = the check itself failed (another update is
@@ -11,6 +11,7 @@
 import { NextResponse } from 'next/server';
 import { boardDataDir } from '@/lib/boardConfig';
 import { DEV_MODE_UPDATE_REFUSED, readDevMode } from '@/lib/devMode';
+import { liveRoot, rootContext } from '@/lib/ksroot';
 import { runShell } from '@/lib/shellrun';
 import { parseUpdateCheck, type UpdateCheckResult } from '@/lib/updateCheck';
 
@@ -22,7 +23,11 @@ let last: { at: number; result: UpdateCheckResult } | null = null;
 let inflight: Promise<UpdateCheckResult> | null = null;
 
 async function check(): Promise<UpdateCheckResult> {
-  const r = await runShell('keel-setup update --check --json', TIMEOUT_MS);
+  // By path, as the daemon's update does (src/lib/update.ts): the script's file name is
+  // the same in every keel version, and no shim on PATH is needed.
+  const root = liveRoot('keel', rootContext());
+  if (!root) return parseUpdateCheck('', 'the keel plugin was not found on this Mac', 1);
+  const r = await runShell(`'${root.replace(/'/g, `'\\''`)}/scripts/keel-setup' update --check --json`, TIMEOUT_MS);
   return parseUpdateCheck(r.stdout, r.stderr, r.code);
 }
 

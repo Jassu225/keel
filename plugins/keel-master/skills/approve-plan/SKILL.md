@@ -35,7 +35,7 @@ Bash call: no `cd`, `-C`, `env`, pipes, loops or `&&`.
 When the brief, the plan and the research leave a check open (a business rule,
 a decision made in a discussion, a known issue, what the user really asked
 for), look further before you answer. Read the project's profile once
-(`keel-project profile --json`; `{}` when it has none) and use what it names:
+(`keel project profile --json`; `{}` when it has none) and use what it names:
 
 - **The knowledge base** (`knowledge.path`): start at its index or grep its
   content for the feature, page, terms and business rules the plan touches,

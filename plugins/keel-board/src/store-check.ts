@@ -3,7 +3,7 @@
 // which provider the daemon resolves, whether it answers (one read of
 // meta/settings, 8 s cap), whether the store is set up for devices (that
 // read's answer, and this device's id), how many devices share it (not
-// forgotten; keel-setup suggests Remote Control from 2), and, with Firestore, how
+// forgotten; keel setup suggests Remote Control from 2), and, with Firestore, how
 // many writes wait in the offline outbox.
 //   node dist/store-check.js [--json]
 import { join } from 'node:path';

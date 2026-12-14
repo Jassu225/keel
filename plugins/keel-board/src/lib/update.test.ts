@@ -154,7 +154,7 @@ test('runUpdate: keel-setup current → still rebuild and restart (as the old cl
   const h = harness(delegatingPlan(), () => ({ code: 0, out: stdout, stdout }));
   assert.equal(h.out().state, 'ok');
   assert.deepEqual(h.order, ['keel-setup', 'bootstrap', 'daemon', 'board']);
-  assert.ok(h.logs.some((l) => l.includes('keel-setup update current: nothing new')));
+  assert.ok(h.logs.some((l) => l.includes('keel setup update current: nothing new')));
 });
 
 test('runUpdate: only a plugin that builds on Keel moved, keel-board unchanged → ok, no rebuild or restart', () => {
@@ -217,20 +217,20 @@ test('runUpdate: keel-setup refused / failed → that state with its reason and 
   const r = harness(delegatingPlan(), () => ({ code: 1, out: refused, stdout: refused }));
   const ro = r.out();
   assert.equal(ro.state, 'refused');
-  assert.equal(ro.reason, 'keel-setup update refused: the clone has no upstream (log /cfg/update.log)');
+  assert.equal(ro.reason, 'keel setup update refused: the clone has no upstream (log /cfg/update.log)');
   assert.deepEqual(r.order, ['keel-setup']);
   assert.equal(r.states.at(-1)?.state, 'refused');
 
   const failed = json({ state: 'failed', reason: 'claude plugin update keel@keel failed in /p' });
   const f = harness(delegatingPlan(), () => ({ code: 1, out: failed, stdout: failed }));
   assert.equal(f.out().state, 'failed');
-  assert.equal(f.states.at(-1)?.reason, 'keel-setup update failed: claude plugin update keel@keel failed in /p (log /cfg/update.log)');
+  assert.equal(f.states.at(-1)?.reason, 'keel setup update failed: claude plugin update keel@keel failed in /p (log /cfg/update.log)');
 
   // No JSON at all: the exit code and output tail.
   const n = harness(delegatingPlan(), () => ({ code: 1, out: 'bash: jq: command not found\n', stdout: '' }));
   const no = n.out();
   assert.equal(no.state, 'failed');
-  assert.match(no.reason ?? '', /^keel-setup update failed \(exit 1\): bash: jq: command not found/);
+  assert.match(no.reason ?? '', /^keel setup update failed \(exit 1\): bash: jq: command not found/);
 });
 
 test('--no-fetch: an empty plan goes straight to rebuild and restart', () => {

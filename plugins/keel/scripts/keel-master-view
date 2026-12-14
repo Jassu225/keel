@@ -2,7 +2,7 @@
 # keel-master-view — the one terminal that shows a project's master: attach to
 # its tmux session (`<project name>-master`), and whenever that session ends (the
 # master was killed, or restarted into a new session) wait for the next one and
-# attach again. claude-keel-master opens it (Ghostty, else Terminal.app) when no
+# attach again. keel master start opens it (Ghostty, else Terminal.app) when no
 # viewer of that project is running; close its window to stop it, and the next
 # master start opens a new one.
 #

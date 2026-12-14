@@ -1,7 +1,7 @@
 // POST /api/profile/restore { projectId, uid } — put a saved version back as the project's profile.
 //
 // The version is read from the store here (the request names only its uid, never a profile), then
-// put back with one `keel-project profile replace --project <id>`, the whole profile on its stdin
+// put back with one `keel project profile replace --project <id>`, the whole profile on its stdin
 // (lib/profileServer.ts applyRestore): checked and written as a whole, or refused with nothing
 // changed. 200 { ok }, or 422 / 500 { ok: false, kind, message, problems }.
 // The daemon sends the result to the store like any hand edit (it is a new version, so a restore is

@@ -29,7 +29,7 @@ Create a **minimal** handoff document that captures ONLY:
 - Description: brief kebab-case summary (e.g., `phase-3-complete`, `drilldown-bug-fix`)
 
 ### 2. Gather Context
-Run `spec_metadata.sh` to get git commit, branch, and repository info.
+Run `keel spec-metadata` to get git commit, branch, and repository info.
 
 ### 3. Write Handoff
 

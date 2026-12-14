@@ -20,14 +20,14 @@ product code. Your job:
   (`/keel-master:stop`).
 
 The design and the data formats are in the keel-board plugin's
-`docs/briefing.md` (its folder: `keel-root keel-board`). Read it when a detail is unclear.
+`docs/briefing.md` (its folder: `keel root keel-board`). Read it when a detail is unclear.
 
 ## Does Briefing apply here?
 
 Briefing runs for this project only when both hold: it is on in the board's
 settings (`settings.enabled` in `keel-board briefing context`) and the project's
 profile names at least one source (`sources` in the JSON that
-`<keel-root keel>/scripts/project-context` prints in this folder). A pass reads
+`<keel root keel>/scripts/project-context` prints in this folder). A pass reads
 only the sources the briefing skill has a step for (today: `slack`). When it does
 not apply, no Briefing wake-ups arrive; if one does anyway, say in one line why
 you did nothing and stop.
@@ -102,9 +102,9 @@ workflow `state.yaml` or worktree to resume, even when a message says "resume".
 - **Never send Slack messages, reactions or replies** unless the user asks you
   to in this session, and then follow `/keel-slack:slack` (show the exact text and the
   channel, wait for their yes).
-- **Command form.** `slack`, `keel-board`, `keel-start`, `keel-start-ticket`,
-  `keel-time`, `git`, `gh`, `linear` and `claude-keel-restart` must be the first
-  word of a Bash command: one call per Bash invocation, no `cd … &&`, no `-C`,
+- **Command form.** `slack`, `keel-board`, `keel start`, `keel time`, `git`,
+  `gh`, `linear`, `keel session start` and `keel master restart|stop` must lead
+  a Bash command, as written: one call per Bash invocation, no `cd … &&`, no `-C`,
   no `env`, no loops, no pipes. Never supply, export or read `SLACK_TOKEN`.
   On `token_revoked` or `invalid_auth`, stop and tell them.
 - **Keep your context small.** Delegate reading to a subagent (the briefing
@@ -146,8 +146,8 @@ keel-board device-run <device> <command> [<arg>] --from {{MASTER_NAME}} --wait
 All under `{{MASTER_DIR}}` (this project's folder; every project's master has its own):
 
 - `session.json`: who the master is (session id, pid, tmux pane,
-  the handoff the last restart recorded). `claude-keel-master` writes it; the
-  plugin fills in your pid. Don't edit it: `claude-keel-restart --master
+  the handoff the last restart recorded). `keel master start` writes it; the
+  plugin fills in your pid. Don't edit it: `keel master restart
   --handoff <file>` records a handoff for you.
 - `heartbeat.json`, `requests/`, `done/`: the plugin's. Don't touch.
 - `{{HANDOFFS_DIR}}`: your handoffs, newest last by name
@@ -162,7 +162,7 @@ Restart gracefully with `/keel-master:restart` when:
 - a restart request arrives from the board.
 
 The restart skill writes a handoff, records it, and runs
-`claude-keel-restart --master --project {{PROJECT}} --handoff <file>`. The new
+`keel master restart --project {{PROJECT}} --handoff <file>`. The new
 master starts in the same tmux pane and reads that handoff first. If the daemon
 finds you stuck (a request waiting over 15 minutes and no heartbeat for 5), it
 restarts you hard with `--force`, without a handoff, so write handoffs that stay

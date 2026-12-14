@@ -1,6 +1,6 @@
 // lib/profileRoute.ts — SERVER-only: the shared first step of the /api/profile routes: which
 // project, and its main checkout on this Mac (the first of its folders that exists, from
-// tracked.json). Every `keel-project` run and every plugin lookup happens in that folder.
+// tracked.json). Every `keel project` run and every plugin lookup happens in that folder.
 import { boardDataDir } from './boardConfig';
 import { isProjectId } from './projects';
 import { projectRoot, readTrackedProjects } from './trackedFile';

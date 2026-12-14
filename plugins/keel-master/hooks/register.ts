@@ -16,7 +16,7 @@ import {
   type MasterRequest,
 } from './master'
 
-// The keel-master wake-up mod. Loaded only by `claude-keel-master`, which exports
+// The keel-master wake-up mod. Loaded only by `keel master start` (scripts/claude-keel-master), which exports
 // KEEL_MASTER_DIR (= <keel-board data dir>/master/<project id>: one master per
 // project), KEEL_MASTER_HANDOFFS, KEEL_MASTER_PROJECT, KEEL_MASTER_PROJECT_NAME and KEEL_MASTER_NAME;
 // without KEEL_MASTER_DIR every hook passes straight through.

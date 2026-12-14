@@ -17,7 +17,7 @@
 //                                            (`total`), old-layout bucket objects left
 //                                            (`bucketLeft`), objects kept in both
 //                                            places (`conflicts`) and old rows kept beside
-//                                            a copy that changed too (`rowConflicts`): keel-setup doctor's
+//                                            a copy that changed too (`rowConflicts`): keel setup doctor's
 //                                            keel-board:schema line
 //
 // Typed by a person in a terminal on one Mac; it has no --yes. Writes go
@@ -124,7 +124,7 @@ function ask(question: string): Promise<string> {
 
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && !!x) : []);
 
-/** This Mac's registry (`keel-project list --json`), every entry; [] when keel-project is not found. */
+/** This Mac's registry (`keel project list --json`), every entry; [] when keel project is not found. */
 function registry(): RegistryProject[] {
   const text = defaultKsProjectRunner()(['list', '--json'], homedir());
   if (!text) return [];
@@ -151,7 +151,7 @@ function followed(reg: RegistryProject[]): RegistryProject[] {
 async function buildStore(): Promise<{ store: MoveStore; gcpProject: string | null } | { problem: string }> {
   const cfg = loadConfig();
   if (cfg.dbProvider === 'firestore') {
-    if (!cfg.gcpProjectId && cfg.firestoreMode === 'cloud') return { problem: 'Firestore is the store but no project id is set (keel-setup store firestore)' };
+    if (!cfg.gcpProjectId && cfg.firestoreMode === 'cloud') return { problem: 'Firestore is the store but no project id is set (keel setup store firestore)' };
     const where = cfg.firestoreMode === 'emulator' ? `Firestore emulator (${cfg.gcpProjectId || 'ks-flow-emulator'})` : `Firestore project ${cfg.gcpProjectId}`;
     // directFirestoreDocDb: no outbox, no write gate. It starts firebase-admin's
     // `keel-board` app; the rows' writes use that app's Firestore itself, each batch

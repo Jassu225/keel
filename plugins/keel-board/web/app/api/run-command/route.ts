@@ -20,14 +20,14 @@
 // The placeholder values reach the command only as env vars (KEEL_WORKTREE /
 // KEEL_IDENTIFIER / KEEL_TITLE): a ticket title is not trusted text. KEEL_BOARD_BACKED_UP=1
 // is set when step 1 archived the worktree, so a command that backs up on its
-// own (remove_worktree) skips a second upload.
+// own (keel worktree remove) skips a second upload.
 import { spawn, type SpawnOptions } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { NextResponse } from 'next/server';
 import { readOnlyResponse } from '@/lib/readonly';
 import { isProjectId } from '@/lib/projects';
-import { DEFAULT_REMOVE_COMMAND, substitutePlaceholders } from '@/lib/removeCommand';
+import { DEFAULT_REMOVE_COMMAND, normalizeRemoveCommand, substitutePlaceholders } from '@/lib/removeCommand';
 import { projectBlock, removeCommandFor } from '@/lib/projectSettings';
 import { projectRoot } from '@/lib/trackedFile';
 import { defaultDataDir } from '@/lib/tryMode';
@@ -111,9 +111,9 @@ export async function POST(req: Request): Promise<Response> {
   // command for it, and its own archive switch.
   const settings = readJson<Record<string, unknown>>(join(dataDir(), 'board-settings.json'), {});
   const pid = isProjectId(projectId) ? projectId : null;
-  // Unset → the keel plugin's remove_worktree (on PATH through the Keel shims),
+  // Unset → the keel plugin's `keel worktree remove` (on PATH through the Keel shim),
   // run from the project root below; no personal alias needed.
-  const removeCommand = removeCommandFor(settings, pid) || DEFAULT_REMOVE_COMMAND;
+  const removeCommand = normalizeRemoveCommand(removeCommandFor(settings, pid) || DEFAULT_REMOVE_COMMAND);
   const archiveEnabled = projectBlock(settings, pid, 'gcsArchive')?.enabled === true;
 
   const identifier = (body.identifier ?? '').trim();
@@ -190,7 +190,7 @@ export async function POST(req: Request): Promise<Response> {
               KEEL_WORKTREE: worktree,
               KEEL_IDENTIFIER: identifier,
               KEEL_TITLE: title,
-              // Tells remove_worktree its own cloud backup already ran here.
+              // Tells keel worktree remove its own cloud backup already ran here.
               ...(archiveEnabled ? { KEEL_BOARD_BACKED_UP: '1' } : {}),
             },
           },

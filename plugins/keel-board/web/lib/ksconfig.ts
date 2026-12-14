@@ -1,7 +1,7 @@
 // lib/ksconfig.ts — the shared Keel config store, as keel-board reads it.
 //
 // Tokens and machine settings live once for every Keel plugin (see the keel
-// plugin's `keel-config`): secrets in the macOS Keychain (service keel.<namespace>,
+// plugin's `keel config`): secrets in the macOS Keychain (service keel.<namespace>,
 // account <KEY>), plain values in ${KEEL_CONFIG_DIR:-~/.config/keel}/<ns>.env.
 // keel-board's per-project <dataDir>/.env still wins (store settings, overrides),
 // and the real environment beats both. Only the keys keel-board consumes are

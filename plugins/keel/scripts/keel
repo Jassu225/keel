@@ -1,0 +1,91 @@
+#!/bin/bash
+# keel — the one command of the keel plugin: `keel <subcommand> …`.
+#
+# It only hands each subcommand to the script that does the work, in this
+# folder, by path: no plugin lookup, no node start. The scripts keep their own
+# names (keel-board, the hooks and the other scripts run them by path); only the
+# names a person or agent types are these. keel-board's own command stays
+# `keel-board`.
+#
+# Sandbox: Claude Code matches `sandbox.excludedCommands` on the words, so each
+# subcommand that needs to run outside the sandbox has its own entry
+# (`keel setup *`, `keel session start *` …; keel-setup claude-settings writes
+# them); `keel root`, `keel statusline`, `keel worktree remove`,
+# `keel spec-metadata` and `keel help` stay sandboxed.
+set -u
+SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+usage() {
+  cat <<'EOF'
+usage: keel <command> [args…]
+
+  keel setup …              set up, check (doctor), update and repair the Keel plugins
+  keel config …             read or change the configuration and tokens
+  keel project …            the projects Keel works in on this Mac
+  keel start …              start new work: "<words>", --backlog "<entry>", or a ticket (KAR-123) [--auto]
+  keel time …               time spent on a unit (no argument: this checkout's)
+  keel root <plugin>        a plugin's folder on this Mac
+  keel statusline           the status line command (Claude's statusLine setting)
+  keel spec-metadata        date, git commit, branch and repository, for documents
+
+  keel session start […]    Claude in this terminal; --dir <dir>: in a new terminal window
+  keel session restart […]  replace a ticket's session with a fresh one (same tmux pane)
+
+  keel master start […]     start the project's master (tmux + a terminal window)
+  keel master restart […]   replace the master with a fresh one
+  keel master stop […]      hand off and end the master
+
+  keel worktree remove …    back up and remove a worktree
+
+  keel help                 this list
+EOF
+}
+
+run() { local f="$1"; shift; exec "$SCRIPTS/$f" "$@"; }
+
+[ $# -gt 0 ] || { usage; exit 0; }
+cmd="$1"; shift
+case "$cmd" in
+  (setup) run keel-setup "$@" ;;
+  (config) run keel-config "$@" ;;
+  (project) run keel-project "$@" ;;
+  (start) run keel-start "$@" ;;
+  (time) run keel-time "$@" ;;
+  (root) run keel-root "$@" ;;
+  (statusline) run statusline "$@" ;;
+  (spec-metadata) run spec_metadata.sh "$@" ;;
+  (session)
+    sub="${1:-}"; [ $# -gt 0 ] && shift
+    case "$sub" in
+      (start)
+        # --dir <dir> → a new terminal window (claude-keel-start <dir> …); else here.
+        dir="" rest=()
+        while [ $# -gt 0 ]; do
+          case "$1" in
+            (--dir) [ -n "${2-}" ] || { echo "keel session start: --dir needs a folder" >&2; exit 2; }; dir="$2"; shift 2 ;;
+            (--dir=*) dir="${1#--dir=}"; shift ;;
+            (*) rest+=("$1"); shift ;;
+          esac
+        done
+        if [ -n "$dir" ]; then run claude-keel-start "$dir" ${rest[@]+"${rest[@]}"}; fi
+        run claude-keel ${rest[@]+"${rest[@]}"} ;;
+      (restart) run claude-keel-restart "$@" ;;
+      (*) echo "usage: keel session start|restart …" >&2; exit 2 ;;
+    esac ;;
+  (master)
+    sub="${1:-}"; [ $# -gt 0 ] && shift
+    case "$sub" in
+      (start) run claude-keel-master "$@" ;;
+      (restart) run claude-keel-restart --master "$@" ;;
+      (stop) run claude-keel-restart --master --stop "$@" ;;
+      (*) echo "usage: keel master start|restart|stop …" >&2; exit 2 ;;
+    esac ;;
+  (worktree)
+    sub="${1:-}"; [ $# -gt 0 ] && shift
+    case "$sub" in
+      (remove) run remove_worktree "$@" ;;
+      (*) echo "usage: keel worktree remove …" >&2; exit 2 ;;
+    esac ;;
+  (help | -h | --help) usage ;;
+  (*) echo "keel: unknown command: $cmd" >&2; usage >&2; exit 2 ;;
+esac

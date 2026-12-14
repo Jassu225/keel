@@ -21,7 +21,7 @@ import { recordObserved, ruleKindOf, sessionRuleReason } from './auto/session-ru
 import type { Progress } from './statusline/workflow'
 
 // The keel statusline is split in two. scripts/statusline draws the static half
-// (session name, context, branch) in the statusline's own area; in claude-keel
+// (session name, context, branch) in the statusline's own area; in keel session start
 // sessions (KEEL_MOD_STATUSLINE) it stops there. This module draws the
 // interactive half in the prompt's hint line, one row under the engine's own
 // line (kept, so its live pills stay): the checkout's keel workflow ticket and
@@ -183,11 +183,12 @@ async function run($: EngineInterface, argv: string[]): Promise<string | null> {
   return result && result.exitCode === 0 ? result.stdout.trim() : null
 }
 
-/** The keel-linear plugin's `linear` wrapper, found once through keel-root; null when that plugin is not installed. */
+/** The keel-linear plugin's `linear` wrapper, found once through keel root; null when that plugin is not installed. */
 let linearCmd: string | null | undefined
 async function linearCommand($: EngineInterface): Promise<string | null> {
   if (linearCmd === undefined) {
-    const root = await run($, [`${$.plugin.root}/scripts/keel-root`, 'keel-linear'])
+    // --live: never `claude plugin list`, so a missing keel-linear costs nothing.
+    const root = await run($, [`${$.plugin.root}/scripts/keel-root`, 'keel-linear', '--live'])
     linearCmd = root && (await $.fs.exists(`${root}/scripts/linear`)) ? `${root}/scripts/linear` : null
   }
   return linearCmd
@@ -1218,7 +1219,7 @@ export const register: Register = on => {
               )}
             </Box>
           )}
-          {/* The Linear issue's state: live while the pane is open, else as keel-start-ticket recorded it. */}
+          {/* The Linear issue's state: live while the pane is open, else as keel start recorded it. */}
           {!usesLinear ? null : live ? (
             <Box flexDirection="row">
               {pill(els, 'linear-status', live.name, { bg: live.color, fg: textOn(live.color) })}

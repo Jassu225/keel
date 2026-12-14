@@ -1,6 +1,6 @@
 ---
 name: start
-description: The project master session's first turn - read the newest master handoff, finish anything it left half done, then report in two lines and stop. claude-keel-master sends /keel-master:start as the first message of every new master. Not for ticket or project workflows.
+description: The project master session's first turn - read the newest master handoff, finish anything it left half done, then report in two lines and stop. keel master start sends /keel-master:start as the first message of every new master. Not for ticket or project workflows.
 ---
 
 # Start as the project's master

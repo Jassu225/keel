@@ -9,7 +9,7 @@ const facts = { autoOn: true, percent: 55, sessionId: 's1', nudgedSession: null 
 test('the threshold is 50% and the note says so', () => {
   expect(THRESHOLD_PERCENT).toBe(50)
   expect(NUDGE_NOTE).toContain('Context is past 50% (auto-mode)')
-  expect(NUDGE_NOTE).toContain('claude-keel-restart')
+  expect(NUDGE_NOTE).toContain('keel session restart')
 })
 
 test('due when the fill reaches the threshold, not below it', () => {
@@ -47,7 +47,7 @@ test('the note: restart at the nearest stop, before ending a turn, even while wa
   expect(noteFor({ ...facts, nudgedSession: null }, true)).toBe(NUDGE_NOTE)
   const again = noteFor({ ...facts, percent: 63.4, nudgedSession: 's1', nudgedPercent: 52 }, false)
   expect(again).toContain('Context is at 63% (auto-mode) and this session has not restarted since the note')
-  expect(again).toContain('claude-keel-restart')
+  expect(again).toContain('keel session restart')
   const atStop = noteFor({ ...facts, percent: 57, nudgedSession: 's1' }, true)
   expect(atStop).toBe(stopNote(57))
   expect(atStop).toContain('You ended your turn with context at 57% (auto-mode) without restarting')

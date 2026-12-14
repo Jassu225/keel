@@ -5,7 +5,7 @@ description: Work with Grain meeting recordings through the `grain` CLI (the kee
 
 # The `grain` CLI
 
-`grain` is this plugin's CLI for Grain meeting recordings, at `scripts/grain-cli.ts` in the keel-grain plugin. Invoke it as `grain <command>`: it is on `PATH` (the plugin's `bin/`, and the `~/.local/bin` shim `keel-setup apply` writes), sandbox-excluded, so make it the first word of its own Bash call.
+`grain` is this plugin's CLI for Grain meeting recordings, at `scripts/grain-cli.ts` in the keel-grain plugin. Invoke it as `grain <command>`: it is on `PATH` (the plugin's `bin/`, and the `~/.local/bin` shim `keel setup apply` writes), sandbox-excluded, so make it the first word of its own Bash call.
 
 **References:** `references/cli-reference.md` for the exhaustive per-command flag list, JSON output shapes, request counts, and exit behavior. `references/crv-output.md` for what `recording watch` writes to disk, how its frames are selected, and how to read them — read it before interpreting a watch result. This file is the working guide.
 
@@ -30,7 +30,7 @@ Drive the CLI inline for everything else — listing, searching, transcripts, su
 
 ## First run
 
-Secrets come from Keel's config (the macOS Keychain, through `keel-config`; namespace `grain`) — **no command accepts a token as an argument**, so nothing sensitive reaches shell history or `ps`:
+Secrets come from Keel's config (the macOS Keychain, through `keel config`; namespace `grain`) — **no command accepts a token as an argument**, so nothing sensitive reaches shell history or `ps`:
 
 ```bash
 GRAIN_API_TOKEN=...                     # required
@@ -199,7 +199,7 @@ grain recording watch <id> --skip-export                    # reuse an existing 
 grain recording watch <id-a> <id-b> -j                      # batch, machine-readable paths
 ```
 
-Requires `crv` and `ffmpeg` on `PATH` (`keel-setup tools --yes crv` installs both; `keel-setup doctor` checks crv once Grain is set up). Without crv the command fails with that install line; it never silently degrades.
+Requires `crv` and `ffmpeg` on `PATH` (`keel setup tools --yes crv` installs both; `keel setup doctor` checks crv once Grain is set up). Without crv the command fails with that install line; it never silently degrades.
 
 Output lands in `<recording folder>/crv-out/`:
 

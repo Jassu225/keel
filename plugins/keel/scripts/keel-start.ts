@@ -1,9 +1,9 @@
 /**
- * keel-start: start a unit of work in the project this folder is in.
+ * keel start: start a unit of work in the project this folder is in.
  *
- *   keel-start <what to do, in your own words>
- *   keel-start --backlog <entry title | #n>     an entry of the project's backlog file
- *   keel-start <item of one of the project's sources>   e.g. a ticket id, when the
+ *   keel start <what to do, in your own words>
+ *   keel start --backlog <entry title | #n>     an entry of the project's backlog file
+ *   keel start <item of one of the project's sources>   e.g. a ticket id, when the
  *                                             project's profile describes that source
  *   options: --name <title>  --id <unit id>  --no-launch  --list-backlog
  *
@@ -15,7 +15,7 @@
  * folders and branches, local and remote; never one whose card exists). When the
  * store's row has a prefix other than this Mac's list's, the store's wins and the
  * list takes it. A project without a prefix gets the rule's one when
- * nothing clashes; when it clashes this stops and says to run `keel-project prefix`
+ * nothing clashes; when it clashes this stops and says to run `keel project prefix`
  * once in a terminal (it never asks).
  *
  * Five steps, none of which names a product: find the project, name the unit,
@@ -27,7 +27,7 @@
  * Where the item comes from:
  *   - a source the project's profile describes (profile.json `sources`) that
  *     recognises the argument and has its own `start` command: that command is
- *     run with the argument (KarmaSuite: a Linear ticket goes to keel-start-ticket);
+ *     run with the argument (KarmaSuite: a Linear ticket goes to keel start);
  *   - the backlog file, when --backlog is given or the words are an entry's title;
  *   - otherwise the words themselves.
  */
@@ -60,20 +60,21 @@ import { claimTicketDevice, createWorktreeAndLaunchClaude, findExistingWorktree 
 
 loadEnv();
 
-const USAGE = `keel-start: start a unit of work in this folder's project
+const USAGE = `keel start: start a unit of work in this folder's project
 
-  keel-start <what to do, in your own words>
-  keel-start --backlog <entry title | #n>   an entry of the project's backlog (docs/backlog.md)
-  keel-start <item>                         an item of a source the project's profile describes
+  keel start <what to do, in your own words>
+  keel start --backlog <entry title | #n>   an entry of the project's backlog (docs/backlog.md)
+  keel start <item>                         an item of a source the project's profile describes (a ticket: KAR-123)
 
   --name <title>    the unit's title (default: the first sentence of your words)
   --id <unit id>    the unit's id (default: <PREFIX>-<next number>); shown upper case, its folder, worktree and branch are lower case
+  --auto            an item of a source only: start it in auto-mode (passed to the source's start)
   --no-launch       prepare everything, print KEEL_WORKTREE= and KEEL_PROMPT=, do not start Claude
   --list-backlog    print the backlog's entries and stop
 `;
 
 function fail(message: string, code = 1): never {
-  console.error(chalk.red(`keel-start: ${message}`));
+  console.error(chalk.red(`keel start: ${message}`));
   process.exit(code);
 }
 
@@ -83,6 +84,32 @@ function git(cwd: string, ...args: string[]): string | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * A legacy profile's `start` (shell text, e.g. `keel start`): a first word
+ * that names one of keel's own scripts runs that script by its path (keel's old
+ * command names leave PATH in keel 2.14.0); any other first word must be on PATH,
+ * or the start stops here, saying its plugin is not installed on this Mac.
+ */
+function legacyStartCommand(text: string): string {
+  const m = /^(\s*)(\S+)([\s\S]*)$/.exec(text);
+  if (!m) return text;
+  const [, lead, word, rest] = m;
+  // Only a plain command name: shell syntax (`(cd …`, `"$X/…"`, `for …`) is left to bash.
+  if (!/^[A-Za-z0-9_.-]+$/.test(word)) return text;
+  {
+    const own = path.join(SCRIPTS_DIR, word);
+    try {
+      fs.accessSync(own, fs.constants.X_OK);
+      if (fs.statSync(own).isFile()) return `${lead}'${own.replace(/'/g, `'\\''`)}'${rest}`;
+    } catch {
+      // not one of keel's scripts
+    }
+  }
+  const found = spawnSync('bash', ['-c', 'command -v -- "$1"', '--', word], { stdio: 'ignore' });
+  if (found.status !== 0) fail(`the profile's start runs ${word}, which is not found on this Mac: the plugin that has it is not installed here.`);
+  return text;
 }
 
 /** The refusal text to the letter (the agent that called us relays it), without the usual prefix. */
@@ -104,10 +131,11 @@ interface Args {
   name?: string;
   id?: string;
   listBacklog: boolean;
+  auto: boolean;
 }
 
 function parseArgs(argv: string[]): Args {
-  const out: Args = { words: '', listBacklog: false };
+  const out: Args = { words: '', listBacklog: false, auto: false };
   const words: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -118,6 +146,7 @@ function parseArgs(argv: string[]): Args {
     };
     if (a === '--no-launch') process.env.KEEL_NO_LAUNCH = '1';
     else if (a === '--list-backlog') out.listBacklog = true;
+    else if (a === '--auto') out.auto = true;
     else if (a === '--backlog') out.backlog = value();
     else if (a === '--name') out.name = value();
     else if (a === '--id') out.id = value();
@@ -133,8 +162,8 @@ function parseArgs(argv: string[]): Args {
   // in its own window.
   if (!out.listBacklog && process.env.KEEL_NO_LAUNCH !== '1' && (!process.stdin.isTTY || !process.stdout.isTTY)) {
     fail(
-      'no terminal here to run the session in. From an agent or a script: run the same keel-start with --no-launch, ' +
-        'then claude-keel --dir <its KEEL_WORKTREE> "<its KEEL_PROMPT>" (a new tmux window). keel-start with a launch is for your own terminal.',
+      'no terminal here to run the session in. From an agent or a script: run the same keel start with --no-launch, ' +
+        'then keel session start --dir <its KEEL_WORKTREE> "<its KEEL_PROMPT>" (a new terminal window). keel start with a launch is for your own terminal.',
       2,
     );
   }
@@ -171,7 +200,7 @@ function ignoreLocally(root: string, commonDir: string): void {
   fs.mkdirSync(path.dirname(exclude), { recursive: true });
   const had = fs.existsSync(exclude) ? fs.readFileSync(exclude, 'utf8') : '';
   const lines = wanted.map((w) => w.pattern).join('\n');
-  fs.writeFileSync(exclude, `${had}${had && !had.endsWith('\n') ? '\n' : ''}# written by the keel workflow (keel-start)\n${lines}\n`);
+  fs.writeFileSync(exclude, `${had}${had && !had.endsWith('\n') ? '\n' : ''}# written by the keel workflow (keel start)\n${lines}\n`);
   console.log(chalk.gray(`  ${wanted.map((w) => w.pattern).join(' and ')} now ignored in this repository only (${path.relative(root, exclude)}).`));
 }
 
@@ -181,7 +210,7 @@ async function main(): Promise<void> {
 
   // 1. The project.
   const here = resolveProject(cwd);
-  if (!here) fail('this folder is not in a project on this Mac. Add it first, in its folder:  keel-project add');
+  if (!here) fail('this folder is not in a project on this Mac. Add it first, in its folder:  keel project add');
   const root = here.root;
   const profile = findProfile(here.project);
   const sources = describedSources(profile?.profile);
@@ -208,7 +237,7 @@ async function main(): Promise<void> {
       }
       if (!matches) continue;
       console.log(chalk.gray(`${args.words} is an item of ${s.name ?? 'a source of this project'}: ${s.start}`));
-      const extra = process.env.KEEL_NO_LAUNCH === '1' ? ['--no-launch'] : [];
+      const extra = [...(process.env.KEEL_NO_LAUNCH === '1' ? ['--no-launch'] : []), ...(args.auto ? ['--auto'] : [])];
       if (profile?.kind === 'new') {
         // A profile of the new shape: `start` is `<plugin>:<command>`, a command the
         // plugin declares in its keel-plugin.json; run as that file, no shell.
@@ -217,7 +246,7 @@ async function main(): Promise<void> {
         const res = spawnSync(command, [args.words, ...extra], { cwd: root, stdio: 'inherit', env: process.env });
         process.exit(res.status ?? 1);
       }
-      const res = spawnSync('bash', ['-c', `${s.start} "$@"`, '--', args.words, ...extra], {
+      const res = spawnSync('bash', ['-c', `${legacyStartCommand(s.start)} "$@"`, '--', args.words, ...extra], {
         cwd: root,
         stdio: 'inherit',
         env: { ...process.env, KEEL_PROFILE_DIR: profile?.dir ?? '' },
@@ -225,6 +254,7 @@ async function main(): Promise<void> {
       process.exit(res.status ?? 1);
     }
   }
+  if (args.auto) fail('--auto goes with an item of a source (a ticket); turn auto-mode on for this unit in its session with /keel:auto on.', 2);
 
   let source: UnitSource;
   let title: string;
@@ -254,7 +284,7 @@ async function main(): Promise<void> {
   /**
    * The state of a unit started before. Phases advance in the unit's own
    * session, so while its worktree is on disk the worktree's state.yaml is the
-   * live one and the main checkout's copy is stale (the rule keel-start-ticket
+   * live one and the main checkout's copy is stale (the rule keel start
    * follows too). `file` is where it was read.
    */
   const startedBefore = (id: string) => {
@@ -282,7 +312,7 @@ async function main(): Promise<void> {
         console.log(chalk.gray(`  ${line}`));
       } catch (e) {
         // A sandboxed shell cannot write the list: the store (or the same rule) gives the same prefix next time.
-        console.log(chalk.yellow(`  Could not keep the unit prefix ${p} in this Mac's list (${e instanceof Error ? e.message : String(e)}); run: keel-project prefix ${p}`));
+        console.log(chalk.yellow(`  Could not keep the unit prefix ${p} in this Mac's list (${e instanceof Error ? e.message : String(e)}); run: keel project prefix ${p}`));
       }
     };
     // The store's prefix wins over this Mac's list (changed on another Mac, L11).
@@ -297,8 +327,8 @@ async function main(): Promise<void> {
       if (dec.kind === 'conflict') {
         failExact(
           dec.computed
-            ? `This project has no unit prefix yet, and "${dec.computed}" is taken (${dec.reason}). Ask the user for one (1 to 4 letters or digits, starting with a letter), then run: keel-project prefix <P>`
-            : `This project has no unit prefix yet, and ${dec.reason}. Ask the user for one (1 to 4 letters or digits, starting with a letter), then run: keel-project prefix <P>`,
+            ? `This project has no unit prefix yet, and "${dec.computed}" is taken (${dec.reason}). Ask the user for one (1 to 4 letters or digits, starting with a letter), then run: keel project prefix <P>`
+            : `This project has no unit prefix yet, and ${dec.reason}. Ask the user for one (1 to 4 letters or digits, starting with a letter), then run: keel project prefix <P>`,
         );
       }
       prefix = dec.prefix;
@@ -307,10 +337,10 @@ async function main(): Promise<void> {
           const kept = saveToStore(here.project, prefix);
           if (kept.note) console.log(chalk.gray(`  ${kept.note}`));
         } catch (e) {
-          failExact(`This project has no unit prefix yet, and "${prefix}" is taken (${(e as Error).message}). Ask the user for one (1 to 4 letters or digits, starting with a letter), then run: keel-project prefix <P>`);
+          failExact(`This project has no unit prefix yet, and "${prefix}" is taken (${(e as Error).message}). Ask the user for one (1 to 4 letters or digits, starting with a letter), then run: keel project prefix <P>`);
         }
       }
-      if (dec.kind !== 'have') keep(prefix, `This project's unit ids are ${prefix}-1, ${prefix}-2, … (change it: keel-project prefix <P>).`);
+      if (dec.kind !== 'have') keep(prefix, `This project's unit ids are ${prefix}-1, ${prefix}-2, … (change it: keel project prefix <P>).`);
     }
     // This Mac's unit folders (main checkout and worktrees), its branches and the
     // remote ones it knows (another Mac's units pushed), compared ignoring case.

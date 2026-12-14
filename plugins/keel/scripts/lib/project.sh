@@ -7,19 +7,19 @@
 #   dir="$(ksp_profile_get '.worktree.dir' "$cwd")" || exit 0   # the profile has none
 #
 # The list is ${KEEL_CONFIG_DIR:-~/.config/keel}/projects.json, written by
-# `keel-project` (lib/project.ts, the one place that changes it). This file only
-# reads it, with jq and one git call, because `keel-project is` costs a node start
+# `keel project` (lib/project.ts, the one place that changes it). This file only
+# reads it, with jq and one git call, because `keel project is` costs a node start
 # (about 0.1 s) and hooks run on every prompt and at the end of every turn.
 # lib/project-sh.spec.ts runs both over the same folders, so they cannot drift.
 #
-# A folder is a project only after `keel-project add` was run in it. The one
+# A folder is a project only after `keel project add` was run in it. The one
 # exception is the checkout named by KEEL_PROJECT_ROOT_PATH, which is added once
 # by itself (ksp_import_legacy): it was named by hand before the list existed.
 #
 # A project's PROFILE is one profile.json in a profile plugin (plugins/ks-<name>
 # in this repo): what the keel plugin has to read of that project (its worktree
 # folder, copies and setup; its rules; its sources; its knowledge base). A project on the list uses the profile
-# folder a person gave it (`keel-project profile --set <folder>`), else the profile
+# folder a person gave it (`keel project profile --set <folder>`), else the profile
 # that names one of its remotes. A profile is NEVER read from the project's own
 # repository: its commands are run by hooks, so a cloned repository could
 # otherwise run anything at the end of a turn. With no profile the project still gets
@@ -40,7 +40,7 @@ ksp_registry() { printf '%s/projects.json' "${KEEL_CONFIG_DIR:-$HOME/.config/kee
 # The file the readers parse: the list itself, or, while it is there but does not
 # parse, keel-board's last good copy of it (<data dir>/projects.last-good.json,
 # which its daemon writes every time the file parses; docs/project-layers-contract.md,
-# section 1), when there is one. Writers never use this: `keel-project` refuses to
+# section 1), when there is one. Writers never use this: `keel project` refuses to
 # write over a broken list (lib/project.ts). Same rule as readRegistryDetailed.
 ksp_registry_read() {
   local file lg
@@ -118,18 +118,18 @@ _ksp_listed() { _ksp_entry "$1" "$2" >/dev/null; }
 # The checkout named by KEEL_PROJECT_ROOT_PATH becomes the first project, once per
 # Mac. "Once" is the legacyImported mark in the list, not whether the file is
 # there, so a project added by hand first does not keep it out, and removing it
-# later (`keel-project remove`) is not undone. Quiet; exit 0 when there is nothing
+# later (`keel project remove`) is not undone. Quiet; exit 0 when there is nothing
 # to do or it was done, 1 when it could not be done.
 #
 # The import starts node, and this runs from hooks. So an attempt that cannot
 # succeed is not repeated by every hook: an unreadable list is left alone, and a
 # failed attempt leaves <config dir>/projects.import-failed (why it failed; the
 # doctor shows it), after which only `ksp_import_legacy force` tries again
-# (session start and keel-setup).
+# (session start and keel setup).
 ksp_import_legacy() {
   local file legacy dir stamp err
   # Try mode (KEEL_TRY=1, plugins/keel-board/stash/bin/keel-board-try): a project comes onto the
-  # list only by `keel-project add`; the legacy checkout is never imported.
+  # list only by `keel project add`; the legacy checkout is never imported.
   [ "${KEEL_TRY:-}" = 1 ] && return 0
   file="$(ksp_registry)"
   if [ -s "$file" ]; then
@@ -345,7 +345,7 @@ _ksp_real_file() {
   printf '%s/%s\n' "$d" "${f##*/}"
 }
 
-# The folder of plugin $1 as `keel-root` finds it, looked up from the folder $2
+# The folder of plugin $1 as `keel root` finds it, looked up from the folder $2
 # (the project's checkout, which picks the install entry of that project). Never
 # spawns `claude`. Exit 1 when it is not found.
 _ksp_plugin_folder() {
@@ -489,7 +489,7 @@ ksp_project_config_json() {
 # The id of the project the folder $1 (default: the current one) is in, when
 # that project is on the list; exit 1 otherwise, printing nothing. Same lookup as
 # ksp_project_root (jq and one git call, no node), and the same registry id
-# `keel-project id` prints.
+# `keel project id` prints.
 ksp_project_id() {
   local file root entry
   file="$(ksp_registry_read)"
@@ -515,7 +515,7 @@ ksp_flow_data_dir() {
 # whose board switch is on and whose root is on disk). Ask this before handing
 # keel-board a folder (a backup, a restore, a card). The project's backup switch is
 # a separate question: ksp_switch backup. Same rule as flowServes in
-# lib/worktree.ts. jq and one git call; no node, no keel-project.
+# lib/worktree.ts. jq and one git call; no node, no keel project.
 ksp_flow_follows() {
   local id tracked
   id="$(ksp_project_id "${1:-$PWD}")" || return 1
@@ -524,7 +524,7 @@ ksp_flow_follows() {
   jq -e --arg id "$id" '[.[]? | objects | select(.id == $id)] | length > 0' "$tracked" >/dev/null 2>&1 || return 1
 }
 
-# A switch of the project the folder $2 is in, as `keel-project add` recorded it:
+# A switch of the project the folder $2 is in, as `keel project add` recorded it:
 # ksp_switch board|backup [dir]. Exit 0 when on, 1 when off or not a project.
 ksp_switch() {
   local file root entry id

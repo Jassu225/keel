@@ -8,7 +8,7 @@ allowed-tools: Bash(linear:*), Read
 
 Use the `linear` CLI (already in `$PATH`) to interact with Linear. All commands support `--json` / `-j` for machine-readable output.
 
-> **Run it bare and alone.** The `linear` CLI needs network access to `api.linear.app`, its token from the Keychain (`linear.LINEAR_API_KEY`, through `keel-config`), and `tsx`, which opens a Unix IPC pipe in `/tmp`: the sandbox blocks all three. `linear` is sandbox-excluded, so make it the first word of its own Bash call (no `cd … &&`, `env …`, pipes or loops), and never supply the token yourself.
+> **Run it bare and alone.** The `linear` CLI needs network access to `api.linear.app`, its token from the Keychain (`linear.LINEAR_API_KEY`, through `keel config`), and `tsx`, which opens a Unix IPC pipe in `/tmp`: the sandbox blocks all three. `linear` is sandbox-excluded, so make it the first word of its own Bash call (no `cd … &&`, `env …`, pipes or loops), and never supply the token yourself.
 
 ## Quick Reference
 

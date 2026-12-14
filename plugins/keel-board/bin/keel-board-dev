@@ -129,7 +129,7 @@ case "$cmd" in
     [ -n "$inst" ] || die "no installed keel-board under $CACHE: nothing for 'off' to go back to, so dev mode is not turned on"
     if ! grep -q 'dev-mode.json' "$inst/bin/keel-board" 2>/dev/null; then
       say "WARNING: the installed keel-board ($inst) predates dev mode: a new Claude session"
-      say "         may rebuild it over the dev copy. Update it first (keel-setup update), or"
+      say "         may rebuild it over the dev copy. Update it first (keel setup update), or"
       say "         check with 'keel-board-dev status' before trusting a test."
     fi
     # A clone ahead on the data format writes the new shape into the shared store,

@@ -14,7 +14,7 @@ Run `keel-board auto $ARGUMENTS` (its own Bash command, first word `keel-board`;
 - `off` sets `on: false`.
 - `status` prints `on` or `off` (absent is off), with `since` and `by`.
 
-Don't edit `state.yaml` for this by hand. Auto-mode changes no permission settings. The flag survives restarts and `keel-start-ticket`, and the board card shows **AUTO**.
+Don't edit `state.yaml` for this by hand. Auto-mode changes no permission settings. The flag survives restarts and `keel start`, and the board card shows **AUTO**.
 
 ## What changes while it is on
 

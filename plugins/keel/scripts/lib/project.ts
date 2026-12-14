@@ -2,7 +2,7 @@
  * Projects: which folders on this Mac the Keel plugins work in, and which project
  * each one is.
  *
- * A folder is a project only after `keel-project add` was run in it, once per Mac
+ * A folder is a project only after `keel project add` was run in it, once per Mac
  * (docs/multi-project-design.md, section 1a). Nothing registers by itself.
  *
  * Identity and location are kept apart:
@@ -46,7 +46,7 @@ export interface ProjectEntry {
   /**
    * The prefix of this project's unit ids (`AGW` → `AGW-1`, `AGW-2`, …; lib/unit-prefix.ts):
    * 1–4 letters or digits, upper case, starting with a letter; unique across
-   * projects. Set by `keel-project add`/`prefix` or the first `keel-start`; also
+   * projects. Set by `keel project add`/`prefix` or the first `keel start`; also
    * on the board's `projects/<id>` row, which every Mac joining the project
    * takes it from.
    */
@@ -507,7 +507,7 @@ function writeRegistryFile(reg: Registry, file: string): void {
  * Saves a registry (docs/project-layers-contract.md, section 1): under the lock,
  * the file is read again and only the fields this caller changed since it read
  * the registry are written over what is there now (so the daemon's write of a
- * profile, or another `keel-project`, is not undone); a temp file and a rename.
+ * profile, or another `keel project`, is not undone); a temp file and a rename.
  * A registry built from nothing (not read from the file) is written whole.
  * Refuses a file that is broken: the daemon's last good copy is for readers.
  * `reg` is updated to what was written. Returns the ids of projects this caller
@@ -729,7 +729,7 @@ export interface ImportResult {
  * plugins on its own, so without this its hooks would stop without a word.
  *
  * Once per Mac: the registry is marked, so the folder does not come back after
- * `keel-project remove`, and a project added by hand first does not keep it out.
+ * `keel project remove`, and a project added by hand first does not keep it out.
  * The caller saves `registry` unless the outcome is `done`.
  */
 export function planImportLegacy(folder: string, opts: AddOptions = {}): ImportResult {
@@ -795,7 +795,7 @@ export function planSetProfile(cwd: string, folder: string | null, opts: Resolve
   const reg = readRegistry(opts.file);
   const at = mainRoot(cwd, opts.git);
   const project = at ? findByRoot(reg, at.root, home) : null;
-  if (!at || !project) throw new Error('This folder is not a project on this Mac. Add it first: keel-project add');
+  if (!at || !project) throw new Error('This folder is not a project on this Mac. Add it first: keel project add');
   if (folder === null) {
     delete project.profile;
     return { project, registry: reg };
@@ -837,7 +837,7 @@ function sameRemotes(a: string[], b: string[]): boolean {
 }
 
 /**
- * `keel-project reid <old> <new>` (docs/ks-flow-multi-project-spec.md D2): this
+ * `keel project reid <old> <new>` (docs/ks-flow-multi-project-spec.md D2): this
  * Mac's project `old` takes the id `new`, the one the board's store already has
  * for the same repository. The daemon runs it before its first write for the
  * project.
@@ -895,7 +895,7 @@ export function planReid(oldId: string, newId: string, opts: ResolveOptions = {}
   return { outcome: 'renamed', project: renamed, registry: reg };
 }
 
-/** `keel-project set <id> board|backup on|off`: one switch of a project. The caller saves `registry`. */
+/** `keel project set <id> board|backup on|off`: one switch of a project. The caller saves `registry`. */
 export function planSet(id: string, key: string, value: string, opts: ResolveOptions = {}): { project: ProjectEntry; registry: Registry } {
   if (key !== 'board' && key !== 'backup') throw new Error(`"${key}" is not a switch: board or backup.`);
   if (value !== 'on' && value !== 'off') throw new Error(`"${value}" is not on or off.`);
@@ -907,7 +907,7 @@ export function planSet(id: string, key: string, value: string, opts: ResolveOpt
 }
 
 /**
- * `keel-project prefix <P> [--project <id>]`: the project `id` (else the one
+ * `keel project prefix <P> [--project <id>]`: the project `id` (else the one
  * `cwd` is in) gets the unit prefix `prefix`. Refuses a prefix that is not
  * 1–4 letters or digits starting with a letter, and one another project on this
  * Mac has (the board's store is checked by the caller). The caller saves `registry`.
@@ -927,7 +927,7 @@ export function planSetPrefix(
     const at = mainRoot(cwd, opts.git);
     project = at ? findByRoot(reg, at.root, home) : null;
   }
-  if (!project) throw new Error(id !== undefined ? `No project ${id} on this Mac.` : 'This folder is not a project on this Mac. Add it first: keel-project add');
+  if (!project) throw new Error(id !== undefined ? `No project ${id} on this Mac.` : 'This folder is not a project on this Mac. Add it first: keel project add');
   const other = Object.values(reg.projects).find((p) => p.id !== project!.id && p.unitPrefix?.toUpperCase() === prefix);
   if (other) throw new Error(`The prefix ${prefix} is already used by project ${other.id} (${other.name}) on this Mac.`);
   const changed = project.unitPrefix !== prefix;

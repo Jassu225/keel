@@ -1,6 +1,6 @@
 #!/bin/bash
-# keel-time wrapper: active time spent on a keel workflow unit
-# Usage: keel-time [KAR-123] [--all] [--idle <minutes>] [--json]
+# keel time wrapper: active time spent on a keel workflow unit
+# Usage: keel time [KAR-123] [--all] [--idle <minutes>] [--json]
 #
 # Stays in the caller's directory: with no identifier it reports the unit the
 # current checkout belongs to.

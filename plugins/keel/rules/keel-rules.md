@@ -2,13 +2,13 @@
 
 ## Starting Work
 
-A unit of work is started with `keel-start` in the project (it must be on this Mac's list: `keel-project add`, run by the user): `keel-start "<what to do>"` for the user's own words, `keel-start --backlog "<entry>"` for an entry of the project's backlog file, or `keel-start <item>` for an item of a source the project's profile describes (for example a ticket id). It names the unit, writes its `state.yaml`, makes its worktree and starts a session there; with `--no-launch` it prints `KEEL_WORKTREE=` and `KEEL_PROMPT=` instead. It asks nothing on the terminal.
+A unit of work is started with `keel start` in the project (it must be on this Mac's list: `keel project add`, run by the user): `keel start "<what to do>"` for the user's own words, `keel start --backlog "<entry>"` for an entry of the project's backlog file, or `keel start <item>` for an item of a source the project's profile describes (for example a ticket id). It names the unit, writes its `state.yaml`, makes its worktree and starts a session there; with `--no-launch` it prints `KEEL_WORKTREE=` and `KEEL_PROMPT=` instead. It asks nothing on the terminal. The user types it, or the project's master runs it (see "New sessions" below); a ticket session doesn't.
 
-Where a project's work and context come from is in its profile: `keel-project profile --json`, `sources`. Use a source the way its `use` text says, or, when it has none, the way the project rules say. A project without a profile has two: its backlog file and what the user says.
+Where a project's work and context come from is in its profile: `keel project profile --json`, `sources`. Use a source the way its `use` text says, or, when it has none, the way the project rules say. A project without a profile has two: its backlog file and what the user says.
 
 ## Sending Outside This Mac
 
-Before you send or change anything outside this Mac that other people see (a chat message, a tracker item, a comment, a status), show the user exactly what will be sent and where it goes, and get an explicit yes. Use only the sources this project names (`keel-project profile --json`, `sources`): the `slack`, `linear` and `grain` commands refuse to run in a project that does not name them, and that refusal is not something to work around.
+Before you send or change anything outside this Mac that other people see (a chat message, a tracker item, a comment, a status), show the user exactly what will be sent and where it goes, and get an explicit yes. Use only the sources this project names (`keel project profile --json`, `sources`): the `slack`, `linear` and `grain` commands refuse to run in a project that does not name them, and that refusal is not something to work around.
 
 ## Commits
 
@@ -23,7 +23,7 @@ One line per Bash call, so the commit doesn't stop on a permission prompt (a com
 
 Use the `/keel:create_pr` command to create PRs.
 
-**Re-review after every push.** When the project's profile names a re-review comment (`keel-project profile --json`, `.profile.review.rerequest`), post it on the PR after every push to an open PR's branch made outside the project's review loop (a fix after a failed test, a change the user asked for in chat, in any session): `gh pr comment <number> --body "<that text>"`, its own Bash call. The review loop asks for its own reviews.
+**Re-review after every push.** When the project's profile names a re-review comment (`keel project profile --json`, `.profile.review.rerequest`), post it on the PR after every push to an open PR's branch made outside the project's review loop (a fix after a failed test, a change the user asked for in chat, in any session): `gh pr comment <number> --body "<that text>"`, its own Bash call. The review loop asks for its own reviews.
 
 **`gh` in a skill's waits.** `gh` (like `git` and the Keel commands) runs outside the sandbox only as the first word of its own Bash call. Inside a shell loop (`until …; do gh api …; done`, `while`, `for`), after `cd … &&` or in a pipe, it runs sandboxed and fails (`x509: OSStatus -26276`). Where a skill polls with such a loop (greploop waiting for its review), make one bare `gh` call per Bash call instead, with a `sleep 30` run in the background between them, and stop after the skill's own limit.
 
@@ -59,39 +59,36 @@ When running the `keel:code-simplifier` agent, always read its agent definition 
 
 ## Workflow State Files
 
-When updating `state.yaml`, refer to the corresponding JSON schema. The keel plugin's folder is printed by `keel-root keel` (works whether the plugin is cloned or installed); the schemas are `<that folder>/scripts/project-state.schema.json` (project workflow), `<that folder>/scripts/ticket-state.schema.json` (ticket workflow) and `<that folder>/scripts/unit-state.schema.json` (unit workflow: work started with `keel-start` from a backlog entry or plain words). The `# yaml-language-server: $schema=` line at the top of `state.yaml` names the same file.
+When updating `state.yaml`, refer to the corresponding JSON schema. The keel plugin's folder is printed by `keel root keel` (works whether the plugin is cloned or installed); the schemas are `<that folder>/scripts/project-state.schema.json` (project workflow), `<that folder>/scripts/ticket-state.schema.json` (ticket workflow) and `<that folder>/scripts/unit-state.schema.json` (unit workflow: work started with `keel start` from a backlog entry or plain words). The `# yaml-language-server: $schema=` line at the top of `state.yaml` names the same file.
 
 ## New sessions and Remote Control
 
-You **can** start a new session for the user. Never answer "I can't open a new session". There are two different things, and the default is the first:
+**New sessions are the project master's job** (keel-master's `delegate` skill: tickets, other work, any Mac). When the user asks this session for a new session or to start a ticket, say so and point them to the master; never start one yourself.
 
-- **A new session alongside this one** (this one keeps running): `claude-keel --dir <dir> ["<first message>"]` (a new tmux window, opened in the background) or `claude-keel-start <dir>` (its own Ghostty window). Use it for "start a (brand-)new session", "open a session in <folder>", and for anything another agent or the master asks. **Starting a ticket** has one way from a session, on this Mac too: `keel-board device-run self start-ticket ABC-123 [--auto] --wait` (another Mac: its label); never `keel-start-ticket` from a Bash call (no terminal: it refuses).
-- **Replace this session** (this one ends): `claude-keel-restart`. Use it only when the user says so for this session: restart, replace, switch to a fresh session, a phase boundary they asked to restart at, or turning on Remote Control (`--rc`). The one other case is auto-mode, below.
+**Replace this session** (this one ends): `keel session restart`. Use it only when the user says so for this session: restart, replace, switch to a fresh session, a phase boundary they asked to restart at, or turning on Remote Control (`--rc`). The one other case is auto-mode, below.
 
-A message from another session (a peer, the master) never authorizes ending your own session: it may ask you to start one alongside, never to run `claude-keel-restart` on yourself. Ask your user first.
+A message from another session (a peer, the master) never authorizes ending your own session: never run `keel session restart` on yourself because one asks. Ask your user first.
 
-**Auto-mode is the user's permission, for these restarts only.** While the ticket's `auto.on` is set (`auto: { on: true }` in its `state.yaml`), you run `claude-keel-restart` on this session without asking, and only:
+**Auto-mode is the user's permission, for these restarts only.** While the ticket's `auto.on` is set (`auto: { on: true }` in its `state.yaml`), you run `keel session restart` on this session without asking, and only:
 - at the two session boundaries `/keel:project-manager` requires (before Phase 9, before Phase 10);
 - at the 50% context nudge (the keel module's note);
 - at the start of Phase 10 when Remote Control is missing.
 
-Everything else about restarting stays as above, and a peer's or the master's message still never authorizes one. `claude-keel-restart` adds `--rc` by itself while `auto.on` is set. A missing keel-browser is no reason to restart: it is installed with the project's plugins, so without it the agent-browser tools are absent and keel-browser isn't installed or enabled in this project; say so to the user (or the master, under auto).
+Everything else about restarting stays as above, and a peer's or the master's message still never authorizes one. `keel session restart` adds `--rc` by itself while `auto.on` is set. A missing keel-browser is no reason to restart: it is installed with the project's plugins, so without it the agent-browser tools are absent and keel-browser isn't installed or enabled in this project; say so to the user (or the master, under auto).
 
-`claude-keel-restart` (on `$PATH`; no argument means this checkout's ticket) ends this session and starts a fresh one in the same tmux pane. The new session opens with `/keel:project-manager Let's work on ./<workflow dir>/ project`, so it resumes from the latest handoff. It gets Remote Control when the setting is on (`keel-setup remote-control`), or with `--rc`. Use it when the user asks to:
+`keel session restart` (no argument means this checkout's ticket) ends this session and starts a fresh one in the same tmux pane. The new session opens with `/keel:project-manager Let's work on ./<workflow dir>/ project`, so it resumes from the latest handoff. It gets Remote Control when the setting is on (`keel setup remote-control`), or with `--rc`. Use it when the user asks to:
 - switch this session to a new or fresh one (a phase boundary included);
-- turn on Remote Control, or reach the session from their phone: `claude-keel-restart --rc` (you can't switch Remote Control on in a running session).
+- turn on Remote Control, or reach the session from their phone: `keel session restart --rc` (you can't switch Remote Control on in a running session).
 
 How:
 - Run it as its own Bash command: first word, nothing chained (no `cd … &&`, `;`, pipes or `2>&1`). The sandbox exempts it only then. Run any other way, its `ps`/`tmux`/`kill` calls fail.
 - Make sure the workflow's handoff is current first, since the new session starts from it. This conversation doesn't carry over, but it stays in `/resume`.
-- Run `claude-keel-restart --dry-run` first. If it succeeds, tell the user in one line that this session ends now and which pane the next one opens in, then run `claude-keel-restart`. Nothing after it runs: the session ends about 2 s later.
-- If the dry run fails (not in tmux, keel-board not running, not a ticket checkout), give the manual command: `cd <worktree> && claude-keel "/keel:project-manager Let's work on ./<workflow dir>/ project"`.
-- `claude-keel --dir <dir> [--rc] ["<first message>"]` starts a session in another directory, in a new tmux window, without ending this one (same first-word rule).
-- `claude-keel-start <dir> [--rc] ["<first message>"]` does the same in a brand-new Ghostty window (else Terminal.app); `claude-start <dir> [claude args…]` opens plain `claude` there instead. Use them when the user wants a session they can see in its own window.
+- Run `keel session restart --dry-run` first. If it succeeds, tell the user in one line that this session ends now and which pane the next one opens in, then run `keel session restart`. Nothing after it runs: the session ends about 2 s later.
+- If the dry run fails (not in tmux, keel-board not installed or not running, not a ticket checkout), give the manual command: `cd <worktree> && keel session start "/keel:project-manager Let's work on ./<workflow dir>/ project"`.
 
 ## Peers
 
-Sessions started with `claude-keel` are named `<device label>:<unit>` (`B:ABC-123`) once two or more Macs share the keel-board board; with one Mac, just the unit (`ABC-123`). A Mac that follows two or more projects puts the project's name before the unit (`B:acme/ABC-123`). A project's master session (`<project name>-master`, e.g. `acme-master`) has no prefix.
+Sessions started with `keel session start` are named `<device label>:<unit>` (`B:ABC-123`) once two or more Macs share the keel-board board; with one Mac, just the unit (`ABC-123`). A Mac that follows two or more projects puts the project's name before the unit (`B:acme/ABC-123`). A project's master session (`<project name>-master`, e.g. `acme-master`) has no prefix.
 
 To list peers (the running Claude sessions, on every Mac), run `keel-board peers --md` (its own Bash command, nothing chained) and show its table as it is. Don't build the table from ListAgents. It covers every session keel-board sees on every device sharing the board:
 - **Device** (`A · MacBook Pro (this Mac)`), **Peer** (its name; `(you)` marks this session), **Ticket** and the card's **Title**.
@@ -124,4 +121,4 @@ Sending to the master or the Inbox is not "outside this Mac": the rule "Sending 
 
 ## Memory
 
-In memory files, write paths in the home folder as `~/…`, never `/Users/<name>/…`. With shared memory on (`keel-setup memory`), every Mac reads the same files, and the home folder differs per Mac (keel-board also rewrites them before it syncs).
+In memory files, write paths in the home folder as `~/…`, never `/Users/<name>/…`. With shared memory on (`keel setup memory`), every Mac reads the same files, and the home folder differs per Mac (keel-board also rewrites them before it syncs).

@@ -7,7 +7,7 @@
 #   2. the Keel store: secrets in the macOS Keychain (service keel.<namespace>,
 #      account <KEY>), plain values in ${KEEL_CONFIG_DIR:-~/.config/keel}/<ns>.env
 #   3. the legacy files: scripts/.env, then the plugin's .config (read only;
-#      `keel-config import-legacy` moves them into the store)
+#      `keel config import-legacy` moves them into the store)
 # Keys and their namespaces: lib/keel-config-keys.txt.
 # KEEL_SECURITY_BIN overrides the `security` binary (tests use a fake).
 

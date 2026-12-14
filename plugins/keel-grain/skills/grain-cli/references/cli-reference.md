@@ -4,7 +4,7 @@ Operator's reference for driving the `grain` CLI (keel-grain's `scripts/grain-cl
 
 ## Global behavior
 
-- **Auth:** `GRAIN_API_TOKEN` (or `GRAIN_TOKEN`) from Keel's config (Keychain, `keel-config secret grain.GRAIN_API_TOKEN`). No flag accepts a token.
+- **Auth:** `GRAIN_API_TOKEN` (or `GRAIN_TOKEN`) from Keel's config (Keychain, `keel config secret grain.GRAIN_API_TOKEN`). No flag accepts a token.
 - **`-j/--json`** on every command. Human output is decorated and line-oriented; `-j` is stable and parseable. Parse only `-j`.
 - **Exit codes:** `0` success; `1` for every failure (missing token, validation error, HTTP error, network error). Errors go to **stderr**, data to **stdout** — so `cmd -j 2>/dev/null | jq` is safe.
 - **Rate limiting:** on `429` the CLI sleeps `Retry-After` seconds and retries, up to 3 attempts, logging each wait to stderr. Limit is 300 requests/minute.
@@ -153,7 +153,7 @@ Runs `export` (media forced on), then invokes [claude-real-video](https://github
 | `--skip-export` | off | Reuse an already-exported folder; fails if no media is there |
 | `--force` | off | Re-download and overwrite export files |
 
-**Preconditions:** `crv` **0.10.1 or newer** and `ffmpeg`/`ffprobe` on `PATH`. Missing or older `crv` exits 1 with `keel-setup tools --yes crv`; a missing `ffmpeg` surfaces as a crv failure. crv's exit status is propagated.
+**Preconditions:** `crv` **0.10.1 or newer** and `ffmpeg`/`ffprobe` on `PATH`. Missing or older `crv` exits 1 with `keel setup tools --yes crv`; a missing `ffmpeg` surfaces as a crv failure. crv's exit status is propagated.
 
 The version gate has two halves. `--frame-width`/`--from` (0.10.0) are sniffed out of `crv --help`. 0.10.1 added no flag — it fixed behaviour `watch` now depends on — so the version is read from the installed distribution: the resolved launcher's shebang names its interpreter, and that interpreter is asked for `importlib.metadata.version('claude-real-video')`. Below 0.10.1 exits 1 with an upgrade hint. A launcher that is not a Python console script prints a warning naming both symptoms and continues.
 

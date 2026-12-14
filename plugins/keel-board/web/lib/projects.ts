@@ -10,7 +10,7 @@ import type { DeviceCommandDoc, MasterSetting, ProjectDoc, ReminderDoc, SessionD
 
 // ── ids, uids, colours (twins of src/lib/projects.ts) ───────────────────────
 
-/** A project id as `keel-project` makes them. */
+/** A project id as `keel project` makes them. */
 export const PROJECT_ID_RE = /^[a-z0-9][a-z0-9-]{1,63}$/;
 export const isProjectId = (id: unknown): id is string => typeof id === 'string' && PROJECT_ID_RE.test(id);
 
@@ -46,12 +46,12 @@ export const colourOf = (p: Pick<ProjectDoc, 'colour'> | null | undefined): stri
 /**
  * What Settings → Projects says of a project's unit ids: its prefix and the
  * first two ids, or that it has none and the command that sets one (never an
- * action of the board: `keel-project prefix` is run by a person).
+ * action of the board: `keel project prefix` is run by a person).
  */
 export function unitIdsLine(p: Pick<ProjectDoc, 'unitPrefix'> | null | undefined): { text: string; command: string | null } {
   const prefix = p?.unitPrefix;
   if (prefix) return { text: `Unit ids: ${prefix}-1, ${prefix}-2, …`, command: null };
-  return { text: 'no unit prefix yet:', command: 'keel-project prefix <up to 4 letters or digits>' };
+  return { text: 'no unit prefix yet:', command: 'keel project prefix <up to 4 letters or digits>' };
 }
 
 // ── tracked.json (the daemon writes it; src/lib/projects.ts readTracked) ────

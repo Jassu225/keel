@@ -1,22 +1,22 @@
 // lib/update.ts — `keel-board update` (src/update.ts is the entry): get the new
 // code, rebuild, restart the daemon and the board (README "Versioning").
 //
-//   1. New code: keel's `keel-setup update --no-restart --json [--auto]` fetches it
+//   1. New code: keel's `keel setup update --no-restart --json [--auto]` fetches it
 //      for every Keel plugin (marketplace: every project entry, worktrees too; a
 //      clone: `git pull --ff-only`). keel-board still refuses first, with the same
 //      reasons as before (a safety check, not a setting):
 //      - installed (the plugin folder is under ~/.claude/plugins/cache/<marketplace>/):
 //        the KarmaSuite checkout (the project path) must be known;
 //      - a clone: only on `main` with no uncommitted changes to tracked files.
-//      keel-setup's exit 2 (an older keel without `update`) → the old steps, run here:
+//      keel setup's exit 2 (an older keel without `update`) → the old steps, run here:
 //      installed: `claude plugin marketplace update <marketplace>`, then
 //      `claude plugin update keel-board@<marketplace> --scope local` and the same for
-//      keel, in the KarmaSuite checkout; a clone: `git pull --ff-only`. No keel-setup
-//      found → the old steps too. Exit 3 (another update holds keel-setup's lock) →
+//      keel, in the KarmaSuite checkout; a clone: `git pull --ff-only`. No keel setup
+//      found → the old steps too. Exit 3 (another update holds keel setup's lock) →
 //      "busy": nothing more is done; the state says so (not a failure).
-//      --no-fetch: no step 1 (keel-setup runs `keel-board update --no-fetch` itself
+//      --no-fetch: no step 1 (keel setup runs `keel-board update --no-fetch` itself
 //      after it fetched; it never runs keel-board otherwise, and keel-board never asks
-//      keel-setup to restart, so neither calls the other back).
+//      keel setup to restart, so neither calls the other back).
 //   2. Rebuild: the new plugin folder's scripts/bootstrap.sh (the daemon copy).
 //   3. Restart: `launchctl kickstart -k` the daemon, then the board if it runs.
 // The daemon starts it detached (its own session), so the restart can't kill it.
@@ -35,14 +35,14 @@ export interface Step {
   cwd: string;
   /** Run through the login shell (the user's PATH: where `claude` is). */
   login?: boolean;
-  /** `keel-setup update`: exit 2 → the plan's fallback, exit 3 → busy, JSON on stdout. */
+  /** `keel setup update`: exit 2 → the plan's fallback, exit 3 → busy, JSON on stdout. */
   ksSetup?: boolean;
 }
 
-/** Steps 1 of the plan: `steps` run in order; `fallback` replaces a keel-setup step that exits 2. */
+/** Steps 1 of the plan: `steps` run in order; `fallback` replaces a keel setup step that exits 2. */
 interface Fetch {
   steps: Step[];
-  /** The old steps, for an older keel whose keel-setup has no `update` (exit 2). */
+  /** The old steps, for an older keel whose keel setup has no `update` (exit 2). */
   fallback?: Step[];
 }
 
@@ -51,10 +51,10 @@ export type UpdatePlan =
   | ({ ok: true; mode: 'marketplace'; marketplace: string } & Fetch)
   | { ok: false; reason: string };
 
-/** The keel-setup step: fetch every Keel plugin, never restart keel-board (this run does). */
+/** The keel setup step: fetch every Keel plugin, never restart keel-board (this run does). */
 export function ksSetupStep(ksSetup: string, cwd: string, auto: boolean): Step {
   return {
-    label: 'keel-setup update',
+    label: 'keel setup update',
     cmd: ksSetup,
     args: ['update', '--no-restart', '--json', ...(auto ? ['--auto'] : [])],
     cwd,
@@ -63,7 +63,7 @@ export function ksSetupStep(ksSetup: string, cwd: string, auto: boolean): Step {
   };
 }
 
-/** Step 1 from the old steps: keel-setup in front of them when it is known, else the old steps alone. */
+/** Step 1 from the old steps: keel setup in front of them when it is known, else the old steps alone. */
 function fetchSteps(old: Step[], ksSetup: string | null | undefined, cwd: string, auto: boolean): Fetch {
   return ksSetup ? { steps: [ksSetupStep(ksSetup, cwd, auto)], fallback: old } : { steps: old };
 }
@@ -83,9 +83,9 @@ export function planUpdate(opts: {
   home?: string;
   /** keel's scripts/keel-setup (null/absent: not found → the old steps). */
   ksSetup?: string | null;
-  /** Pass --auto to keel-setup (the daemon started this run). */
+  /** Pass --auto to keel setup (the daemon started this run). */
   auto?: boolean;
-  /** No fetch: rebuild and restart only (keel-setup already fetched). */
+  /** No fetch: rebuild and restart only (keel setup already fetched). */
   noFetch?: boolean;
 }): UpdatePlan {
   const root = opts.pluginRoot;
@@ -150,15 +150,15 @@ export interface RunResult {
   code: number;
   /** stdout and stderr together (for the reason). */
   out: string;
-  /** stdout alone (keel-setup's JSON line); absent: use `out`. */
+  /** stdout alone (keel setup's JSON line); absent: use `out`. */
   stdout?: string;
 }
 
-/** What keel-board reads of `keel-setup update --json`'s one stdout line. */
+/** What keel-board reads of `keel setup update --json`'s one stdout line. */
 export interface KsSetupResult {
   state: 'updated' | 'current' | 'available' | 'refused' | 'failed' | 'busy' | string;
   mode?: string | null;
-  /** `dependent`: a plugin that builds on Keel (keel-setup update_dependents); `held`: held back by its `requires`. */
+  /** `dependent`: a plugin that builds on Keel (keel setup update_dependents); `held`: held back by its `requires`. */
   plugins?: { plugin?: string; from?: string | null; to?: string | null; dependent?: boolean; held?: string | null }[];
   reason?: string | null;
   log?: string | null;
@@ -170,7 +170,7 @@ export function onlyDependentsMoved(r: KsSetupResult | null): boolean {
   return moved.length > 0 && moved.every((p) => p.dependent === true);
 }
 
-/** The last stdout line that parses as keel-setup's JSON object, or null. */
+/** The last stdout line that parses as keel setup's JSON object, or null. */
 export function parseKsSetup(stdout: string): KsSetupResult | null {
   const lines = stdout.split('\n').map((l) => l.trim()).filter((l) => l.startsWith('{'));
   for (let i = lines.length - 1; i >= 0; i--) {
@@ -258,7 +258,7 @@ export function runUpdate(d: UpdateDeps): UpdateOutcome {
     d.log(`update: ${s.label}: ${s.cmd} ${s.args.join(' ')}`);
     const r = d.run(s);
     if (r.code === 2) {
-      d.log('update: this keel-setup has no `update` (an older keel): the old steps');
+      d.log('update: this keel setup has no `update` (an older keel): the old steps');
       const bad = runAll(plan.fallback ?? []);
       if (bad) return finish(bad);
       continue;
@@ -275,12 +275,12 @@ export function runUpdate(d: UpdateDeps): UpdateOutcome {
     if (r.code !== 0 || !j || j.state === 'refused' || j.state === 'failed') {
       if (j?.reason) {
         const log = j.log ? ` (log ${j.log})` : '';
-        return finish({ state: j.state === 'refused' ? 'refused' : 'failed', reason: `keel-setup update ${j.state}: ${j.reason}${log}` });
+        return finish({ state: j.state === 'refused' ? 'refused' : 'failed', reason: `keel setup update ${j.state}: ${j.reason}${log}` });
       }
       if (r.code !== 0) return finish(failedStep(s, r));
       return finish({ state: 'failed', reason: `${s.label} gave no result (exit 0)${r.out.trim() ? `: ${tail(r.out)}` : ''}` });
     }
-    d.log(`update: keel-setup update ${j.state}: ${changedPlugins(j)}${j.log ? ` (log ${j.log})` : ''}${j.reason ? `; not done: ${j.reason}` : ''}`);
+    d.log(`update: keel setup update ${j.state}: ${changedPlugins(j)}${j.log ? ` (log ${j.log})` : ''}${j.reason ? `; not done: ${j.reason}` : ''}`);
     fetched = j;
   }
   const root = d.newRoot(plan);

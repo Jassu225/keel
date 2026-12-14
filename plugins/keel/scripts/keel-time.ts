@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * keel-time — active time spent on a keel workflow unit (ticket or project).
+ * keel time — active time spent on a keel workflow unit (ticket or project).
  *
  * Reads the log time-log.sh writes (~/.claude/keel-time/<project id>/<identifier>.jsonl;
  * a log from before projects sits at ~/.claude/keel-time/<identifier>.jsonl until
@@ -8,12 +8,12 @@
  * See lib/time-tracking.ts for what counts, lib/time-log-files.ts for where the
  * files are.
  *
- *   keel-time                 the unit this checkout belongs to
- *   keel-time KAR-123         a unit by identifier: in this folder's project, else
+ *   keel time                 the unit this checkout belongs to
+ *   keel time KAR-123         a unit by identifier: in this folder's project, else
  *                           the only project that has a log for it (several: it says so)
- *   keel-time --all           every logged unit of every project, most recent first
- *   keel-time --idle 15       a different idle cut-off, in minutes
- *   keel-time --write         also write the figures into this checkout's
+ *   keel time --all           every logged unit of every project, most recent first
+ *   keel time --idle 15       a different idle cut-off, in minutes
+ *   keel time --write         also write the figures into this checkout's
  *                           state.yaml (phases[].engaged_minutes, time_spent);
  *                           the time-log.sh hook runs this on Stop and SessionEnd
  */
@@ -32,7 +32,7 @@ import type { TimeSummary } from './lib/time-tracking.js';
 
 const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url));
 
-// `keel-time --all | head`: a reader that stops early is not an error.
+// `keel time --all | head`: a reader that stops early is not an error.
 process.stdout.on('error', (e: NodeJS.ErrnoException) => {
   if (e.code === 'EPIPE') process.exit(0);
   throw e;
@@ -182,12 +182,12 @@ const program = new Command()
     const here = currentUnit();
     const id = identifier ?? here?.id;
     if (!id) {
-      console.error(chalk.red('Not in a keel workflow checkout; name the unit: keel-time KAR-123'));
+      console.error(chalk.red('Not in a keel workflow checkout; name the unit: keel time KAR-123'));
       process.exit(1);
     }
     const found = findLog(LOG_DIR, id, currentProjectId());
     if (found.kind === 'ambiguous') {
-      console.error(chalk.yellow(`${id} has a log in more than one project: ${found.entries.map(e => e.projectId ?? 'from before projects').join(', ')}. Run keel-time in that project's folder.`));
+      console.error(chalk.yellow(`${id} has a log in more than one project: ${found.entries.map(e => e.projectId ?? 'from before projects').join(', ')}. Run keel time in that project's folder.`));
       process.exit(1);
     }
     // Counted up to now: a session still going shows its running turn.

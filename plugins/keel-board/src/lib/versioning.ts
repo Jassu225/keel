@@ -14,12 +14,12 @@
 // main, or with uncommitted changes) never does.
 //
 // <dataDir>/version-status.json is this device's view, written by its daemon:
-// the board (read-only flag, banner), the SessionStart hook, `keel-setup doctor`
+// the board (read-only flag, banner), the SessionStart hook, `keel setup doctor`
 // and every store writer in this device's processes (the write gate) read it.
 //
 // The store only says another device runs something newer. A new Keel release
 // is found by the daemon itself: at most hourly (decideRelease) it runs keel's
-// `keel-setup update --check --json`, keeps the answer in
+// `keel setup update --check --json`, keeps the answer in
 // <dataDir>/release-check.json, and when it says "available" starts the same
 // `keel-board update` it starts for a store that is ahead.
 import { readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
@@ -77,12 +77,12 @@ export const VERSION_STATUS_FILE = 'version-status.json';
 export const UPDATE_STATE_FILE = 'update-state.json';
 /** Auto-update tries at most this often. */
 export const UPDATE_RETRY_MS = 60 * 60_000;
-/** After "busy" (another update held keel-setup's lock), the next try waits this long. */
+/** After "busy" (another update held keel setup's lock), the next try waits this long. */
 export const UPDATE_BUSY_RETRY_MS = 10 * 60_000;
 export const RELEASE_CHECK_FILE = 'release-check.json';
 /** The release check runs at most this often. */
 export const RELEASE_CHECK_MS = 60 * 60_000;
-/** After a check that found keel-setup busy, the next one waits this long. */
+/** After a check that found keel setup busy, the next one waits this long. */
 export const RELEASE_BUSY_RETRY_MS = 10 * 60_000;
 
 // ── semver ──────────────────────────────────────────────────────────────────
@@ -203,7 +203,7 @@ export function standing(store: StoreVersion | null, code: CodeVersion): Standin
 // ── the update's own record (written by `keel-board update`) ───────────────────
 
 export interface UpdateState {
-  /** busy: another update held keel-setup's lock, nothing was done (retried after UPDATE_BUSY_RETRY_MS). */
+  /** busy: another update held keel setup's lock, nothing was done (retried after UPDATE_BUSY_RETRY_MS). */
   state: 'running' | 'ok' | 'failed' | 'refused' | 'busy';
   startedAt: string;
   endedAt?: string | null;
@@ -267,7 +267,7 @@ export function mayAutoUpdate(
   return !Number.isFinite(t) || now - t >= UPDATE_RETRY_MS;
 }
 
-// ── the release check (`keel-setup update --check --json`, run by the daemon) ─
+// ── the release check (`keel setup update --check --json`, run by the daemon) ─
 
 /** One Keel plugin as the check saw it: the oldest installed copy and the newest release. */
 export interface ReleasePlugin {
@@ -276,7 +276,7 @@ export interface ReleasePlugin {
   latest: string | null;
 }
 
-/** VersionStatus.release: the last check's answer (`keel-setup doctor`'s keel-board:release line reads it). */
+/** VersionStatus.release: the last check's answer (`keel setup doctor`'s keel-board:release line reads it). */
 export interface ReleaseStatus {
   checkedAt: string;
   state: 'available' | 'current' | 'failed' | 'refused';
@@ -285,14 +285,14 @@ export interface ReleaseStatus {
   reason: string | null;
 }
 
-/** <dataDir>/release-check.json: the last answer, plus when keel-setup was last found busy. */
+/** <dataDir>/release-check.json: the last answer, plus when keel setup was last found busy. */
 export interface ReleaseCheck {
   /** null: no answer yet (only "busy" so far). */
   checkedAt: string | null;
   state: ReleaseStatus['state'] | 'busy';
   plugins: ReleasePlugin[];
   reason: string | null;
-  /** The last try found another update holding keel-setup's lock (the answer above is kept). */
+  /** The last try found another update holding keel setup's lock (the answer above is kept). */
   busyAt?: string | null;
 }
 
@@ -310,7 +310,7 @@ const updateRunning = (u: UpdateState | null, alive: (pid: number) => boolean): 
 /**
  * The check's answer no longer holds (re-checked at once): an update finished
  * after it, or a plugin's installed version now differs from the one it
- * recorded (a `keel-setup update` run by hand, or by another keel-board, leaves no
+ * recorded (a `keel setup update` run by hand, or by another keel-board, leaves no
  * update record here).
  */
 function checkOutdated(c: ReleaseCheck, update: UpdateState | null, installed: Record<string, string | null> = {}): boolean {
@@ -328,7 +328,7 @@ function checkOutdated(c: ReleaseCheck, update: UpdateState | null, installed: R
  * Run the release check now? Never from a dev build (it never updates
  * itself), never while an update runs; at most hourly, but at once after an
  * update succeeded (the last answer is out of date), and ten minutes after
- * keel-setup was found busy.
+ * keel setup was found busy.
  */
 export function decideRelease(
   prev: ReleaseCheck | null,
@@ -353,7 +353,7 @@ export function decideRelease(
   return now - at >= RELEASE_CHECK_MS;
 }
 
-/** What `keel-setup update --check --json` printed (its JSON line, parsed), as the record to keep. */
+/** What `keel setup update --check --json` printed (its JSON line, parsed), as the record to keep. */
 export function releaseCheckFrom(
   r: { code: number; json: { state?: string; plugins?: { plugin?: string; from?: string | null; to?: string | null }[]; reason?: string | null } | null; out: string },
   prev: ReleaseCheck | null,
@@ -371,8 +371,8 @@ export function releaseCheckFrom(
   const tail = r.out.trim().split('\n').slice(-2).join(' | ').slice(-300);
   const reason =
     r.code === 2
-      ? 'this keel has no `keel-setup update --check` (an older keel)'
-      : `keel-setup update --check gave no result (exit ${r.code})${tail ? `: ${tail}` : ''}`;
+      ? 'this keel has no `keel setup update --check` (an older keel)'
+      : `keel setup update --check gave no result (exit ${r.code})${tail ? `: ${tail}` : ''}`;
   return { checkedAt: now, state: r.code === 2 ? 'refused' : 'failed', plugins, reason };
 }
 
@@ -415,7 +415,7 @@ export interface VersionStatus {
   /** Why it is read-only (null/absent when it is not). */
   readOnlyWhy?: ReadOnlyWhy | null;
   update: UpdateState | null;
-  /** The daemon's last release check (`keel-setup update --check`); null: none, out of date, or a dev build. */
+  /** The daemon's last release check (`keel setup update --check`); null: none, out of date, or a dev build. */
   release: ReleaseStatus | null;
   /** The notice last sent for this state (so a restart doesn't repeat it). */
   notified?: string | null;
@@ -547,7 +547,7 @@ export function behindMessage(
   // An update does not help (this code is new enough): only the move does.
   if (s.needsProjectMove && !s.schemaBehind && !s.versionBehind) return NEEDS_PROJECT_MOVE_MESSAGE;
   const failed = s.update && (s.update.state === 'failed' || s.update.state === 'refused') ? (s.update.reason ?? 'see update.log') : null;
-  // Another update holds keel-setup's lock: this device is being updated.
+  // Another update holds keel setup's lock: this device is being updated.
   const updating = willUpdate || (!s.dev && s.update?.state === 'busy');
   const fresh = s.release?.state === 'available' ? newInRelease(s.release) : [];
   if (!s.versionBehind && !s.schemaBehind) {
@@ -556,7 +556,7 @@ export function behindMessage(
       const what = `a new Keel release on ${s.deviceName} (${fresh.map((p) => `${p.plugin} ${p.latest}`).join(', ')})`;
       if (updating) return `${what}: updating`;
       const why = failed ?? (s.update?.state === 'ok' ? 'the last update did not bring it up to date' : 'update by hand');
-      return `${what}: run \`keel-setup update\` (${why})`;
+      return `${what}: run \`keel setup update\` (${why})`;
     }
     if (failed) return `keel-board on ${s.deviceName} could not update: run \`keel-board update\` (${failed})`;
     return null;

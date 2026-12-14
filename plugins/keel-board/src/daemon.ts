@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // daemon.ts — the keel-board ingester. Always-on (launchd), one per Mac, following
-// every project this Mac added with `keel-project add` (board switch on, root on
+// every project this Mac added with `keel project add` (board switch on, root on
 // disk): its "contexts" (lib/projects.ts; docs/ks-flow-multi-project-spec.md
 // section 5). With none it still runs devices, Briefing, the master,
 // reminders and notes; it just has no cards.
@@ -350,7 +350,7 @@ const DAEMON_VERSION = BUILD.version;
 
 /**
  * This device's version status (<dataDir>/version-status.json): what the board,
- * the SessionStart hook, `keel-setup doctor` and every store writer of this device
+ * the SessionStart hook, `keel setup doctor` and every store writer of this device
  * read. It starts from the last file (still read-only while this is the same,
  * behind code) and is redone on every meta/settings read and every minute.
  */
@@ -463,14 +463,14 @@ function versionTick(settings: SettingsDoc | null, read: boolean = settingsRead)
     log(`version: ${d.notice}`);
     notify('keel-board-version', 'keel-board update', d.notice);
   }
-  // Not while the release check holds keel-setup's lock (the update would find it
+  // Not while the release check holds keel setup's lock (the update would find it
   // busy); the next tick, right after the check, starts it.
   if (d.launchUpdate && !releaseChecking && GATES.update) launchUpdate();
 }
 
 // ── the release check (lib/versioning.ts decideRelease) ─────────────────────
 // The store's version only moves when another device runs something newer;
-// a new Keel release is found here: at most hourly, keel's `keel-setup update --check
+// a new Keel release is found here: at most hourly, keel's `keel setup update --check
 // --json` (through the login shell, for claude on PATH; in the KarmaSuite
 // checkout, where its installs are resolved), its answer kept in
 // <dataDir>/release-check.json. "available" → versionTick starts `keel-board
@@ -536,7 +536,7 @@ async function maybeAnnounceRelease(): Promise<void> {
   if (next) log(`version: announced the pushed release in the store: ${Object.entries(next.releases ?? {}).map(([p, v]) => `${p} ${v}`).join(', ')}`);
 }
 
-/** The first followed project's checkout, when it exists (the cwd keel-setup and the resolver see); else null (home). */
+/** The first followed project's checkout, when it exists (the cwd keel setup and the resolver see); else null (home). */
 function checkoutDir(): string | null {
   for (const c of contexts) for (const r of c.roots) if (existsSync(r.root)) return r.root;
   return null;
@@ -1431,8 +1431,8 @@ const JOB_TITLES: Record<string, string> = {
   devices: 'Device heartbeat',
   projects: 'Followed projects (registry check)',
   projectSources: 'Project sources (profile)',
-  'projects-list': 'Followed projects (keel-project list)',
-  'project-reid': 'Project id realign (keel-project reid)',
+  'projects-list': 'Followed projects (keel project list)',
+  'project-reid': 'Project id realign (keel project reid)',
 };
 const REMINDER_TICK_MS = 30_000; // 2 ticks
 const LINEAR_SYNC_MS = 180_000; // 12 ticks
@@ -2398,9 +2398,9 @@ let reloadAgain = false;
 
 /**
  * (Re)load the followed projects when the registry file changed (`force`:
- * always). When `keel-project list` can't be read, the last contexts stay, the
+ * always). When `keel project list` can't be read, the last contexts stay, the
  * problem goes to the Errors page (`job:projects-list`), and it is tried again
- * in 5 minutes or when the file changes. `keel-project` runs without blocking
+ * in 5 minutes or when the file changes. `keel project` runs without blocking
  * (lib/projects.ts loadContextsAsync), and never twice at once: a forced
  * reload asked for while one runs runs once more after it.
  */
@@ -2435,7 +2435,7 @@ async function reloadContextsOnce(force: boolean): Promise<void> {
     // The last contexts stay (none at start: no cards, everything else runs); tried again in 5 min or on a change.
     registryFailedAt = Date.now();
     log('projects: the followed projects could not be read, keeping the last ones:', (e as Error)?.message);
-    problem('job:projects-list', 'Followed projects (keel-project list)', (e as Error)?.message ?? String(e));
+    problem('job:projects-list', 'Followed projects (keel project list)', (e as Error)?.message ?? String(e));
     if (!contextsLoaded) writeTrackedQuiet();
     return;
   }
@@ -2448,13 +2448,13 @@ async function reloadContextsOnce(force: boolean): Promise<void> {
   contexts = next;
   pluginJobs?.reload();
   profileSync?.request('file'); // projects.json changed (or its projects did): its profiles and settings are looked at again
-  // A prefix set with `keel-project prefix` changes no other part of a context: look at it before the early returns below.
+  // A prefix set with `keel project prefix` changes no other part of a context: look at it before the early returns below.
   void syncUnitPrefixes().catch((e) => log('projects: unit prefixes not checked', (e as Error)?.message));
   cwdProject.clear();
   refreshWorktrees();
   writeTrackedQuiet();
   const describe = (c: ProjectContext): string => `${c.name} (${c.id}${c.linear ? ', Linear' : ''}${c.backup ? '' : ', no backup'})`;
-  if (firstLoad) log(`projects: following ${contexts.length ? contexts.map(describe).join(', ') : 'none (keel-project add, in a project folder)'}`);
+  if (firstLoad) log(`projects: following ${contexts.length ? contexts.map(describe).join(', ') : 'none (keel project add, in a project folder)'}`);
   // At startup the backfill that follows reads everything; nothing more to do here.
   if (!clock) {
     syncInboxReader();
@@ -2575,7 +2575,7 @@ function confirmProject(id: string): void {
   scheduleProjectRecompute();
 }
 
-/** `keel-project <args>` in `cwd` through the login shell; its error's last lines when it fails. */
+/** `keel project <args>` in `cwd` through the login shell; its error's last lines when it fails. */
 function runKsProject(args: string[], cwd: string): { ok: true } | { ok: false; error: string } {
   const bin = findKsProject();
   if (!bin) return { ok: false, error: "the keel plugin's scripts/keel-project was not found" };
@@ -2590,7 +2590,7 @@ let ensuringRows = false;
  * D2, for each followed project whose row is not confirmed yet, with the store
  * on the data format with projects and writable: its `projects/<id>` row is
  * there → confirmed; else a row sharing a git remote under another id → this
- * Mac takes the store's id (`keel-project reid <local> <store's>`, the keel
+ * Mac takes the store's id (`keel project reid <local> <store's>`, the keel
  * plugin's; it failing is a problem `job:project-reid:<local>` and the project
  * stays unwritten); else the row is created (name, the first free colour,
  * remotes). Rows come from the `projects` listener (Firestore) or one read
@@ -2622,11 +2622,11 @@ async function ensureProjectRows(): Promise<void> {
         const key = `job:project-reid:${c.id}`;
         const out = runKsProject(['reid', c.id, match.uid], c.roots[0].root);
         if (out.ok) {
-          log(`projects: ${c.name}: this Mac's id ${c.id} is now the store's ${match.uid} (keel-project reid)`);
+          log(`projects: ${c.name}: this Mac's id ${c.id} is now the store's ${match.uid} (keel project reid)`);
           problemSolved(key);
           realigned = true;
         } else {
-          problem(key, `Project id realign (${c.name})`, `keel-project reid ${c.id} ${match.uid} failed: ${out.error}. The project is not written to the store until it works`);
+          problem(key, `Project id realign (${c.name})`, `keel project reid ${c.id} ${match.uid} failed: ${out.error}. The project is not written to the store until it works`);
         }
         continue;
       }
@@ -2637,7 +2637,7 @@ async function ensureProjectRows(): Promise<void> {
         remotes: c.remotes,
         createdAt: nowIso(),
         createdBy: SELF.deviceId,
-        // The unit-id prefix this Mac's registry holds (keel-project prefix), if any.
+        // The unit-id prefix this Mac's registry holds (keel project prefix), if any.
         ...(c.unitPrefix ? { unitPrefix: c.unitPrefix } : {}),
       };
       const created = await devicesStore.createProjectIfAbsent(doc);
@@ -2694,7 +2694,7 @@ const prefixLogged = new Set<string>();
  * The unit ids' shared facts on each project's `projects/<id>` row
  * (lib/unit-prefix-sync.ts): a prefix that reached only this Mac's registry is
  * put on the row; a row whose prefix differs (changed on another Mac) wins and
- * this Mac's registry takes it (`keel-project prefix <P> --from-store`, the keel
+ * this Mac's registry takes it (`keel project prefix <P> --from-store`, the keel
  * plugin's: the registry is its file); the row's counter is raised to 1 + the
  * highest `<PREFIX>-<n>` seen among the project's cards and unit folders. Runs
  * on every `projects` snapshot, after the rows are confirmed, when the registry
@@ -2950,7 +2950,7 @@ function startPluginJobs(): void {
 // Each followed project's profile and settings between its projects.json entry and the store.
 // Triggers: the projects listener (when a profile or the row list changed), the settings listener
 // (when projectSettings changed), a change to projects.json (watched, and the registry stamp on the
-// 15 s clock), the start, a full wake. Every write to projects.json goes through `keel-project
+// 15 s clock), the start, a full wake. Every write to projects.json goes through `keel project
 // sync-write`; the daemon only reads the file.
 let lastProfileRowsSig: string | null = null;
 let lastProjectSettingsSig: string | null = null;
@@ -3216,7 +3216,7 @@ function startWatchers(): void {
       pluginJobs: { every: TICK_MS, run: () => pluginJobs?.tick(Date.now()) },
 
       // The followed projects (D1): the keel registry file's mtime and size;
-      // when they changed, the contexts are loaded again (keel-project list).
+      // when they changed, the contexts are loaded again (keel project list).
       // A file stat per tick, no store read.
       projects: { every: TICK_MS, run: () => reloadContexts() },
 
@@ -3702,10 +3702,10 @@ function masterSuperviseTick(): void {
  * later; turned off → a start like the board's "Start master" press, plus one
  * `catchup` Briefing run when scheduled runs were missed while stopped. Then,
  * unless stopped, always (Briefing on or off): the board's "Start master" press
- * (start-request.json) launches `claude-keel-master --project <id> --detached`
+ * (start-request.json) launches `keel master start --project <id> --detached`
  * unless a master runs or is starting; no live process for session.json → the
  * same; a request pending > 15 min with a heartbeat older than 5 min →
- * `claude-keel-restart --master --project <id> --force`. At most one of either
+ * `keel master restart --project <id> --force`. At most one of either
  * per 10 min.
  */
 function superviseMaster(projectId: string): void {
@@ -4006,7 +4006,7 @@ function reportUnfollowedMasters(): void {
   for (const id of missing) {
     if (unfollowedReported.has(id)) continue;
     unfollowedReported.add(id);
-    log(`master ${id}: assigned to this device, but this Mac doesn't follow the project (keel-project list) — no master runs for it`);
+    log(`master ${id}: assigned to this device, but this Mac doesn't follow the project (keel project list) — no master runs for it`);
     const name = (live ? live.projects.get() ?? [] : pbProjectRows).find((r) => r.uid === id)?.name ?? id;
     problem(`master-unfollowed:${id}`, `Master for ${name}`, `master assigned here but this Mac doesn't follow ${name}`);
   }
@@ -4431,13 +4431,13 @@ async function main(): Promise<void> {
   log(`device ${SELF.deviceId} (${SELF.defaultName}), ${idFrom}`);
   if (deviceIdError) log('devices: WARNING the device id was not stored', deviceIdError);
   if (DEVICE_ID.source === 'hostname') {
-    log('devices: WARNING no hardware id on this machine — the device id comes from the host name and is not stored (keel-config set keel.KEEL_DEVICE_ID <id> to pin one)');
+    log('devices: WARNING no hardware id on this machine — the device id comes from the host name and is not stored (keel config set keel.KEEL_DEVICE_ID <id> to pin one)');
   }
   if (DEVICE_ID.source === 'config' && DEVICE_ID.hardwareId &&DEVICE_ID.hardwareId !== SELF.deviceId) {
     log(
       `devices: WARNING the device id ${SELF.deviceId} is not this Mac's own (${DEVICE_ID.hardwareId}): ` +
         'the config was copied from another Mac, or the logic board was replaced. If another Mac uses this id, ' +
-        'the two fight over the cards: on the copy, keel-config unset keel.KEEL_DEVICE_ID and restart keel-board.',
+        'the two fight over the cards: on the copy, keel config unset keel.KEEL_DEVICE_ID and restart keel-board.',
     );
   }
   // The store's listeners (lib/live-mirror.ts); problems left open by the last run

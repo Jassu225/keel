@@ -6,22 +6,22 @@ through claude-real-video). Install it in a project whose profile names
 `grain`, or wherever you work with Grain calls.
 
 - **Needs keel.** Its config loader (the `grain.*` keys: token in the Keychain,
-  `keel-config`) and the source guard (refuses in a listed project whose profile
+  `keel config`) and the source guard (refuses in a listed project whose profile
   does not name `grain`; `--outside-profile` for a one-off) are loaded from the
   keel plugin's folder when the command runs (`scripts/lib/keel.ts`, found with
-  `keel-root keel`), never copied. `keel-setup tools` installs crv; the doctor
+  `keel root keel`), never copied. `keel setup tools` installs crv; the doctor
   checks its version.
-- **On PATH** as `grain` (`bin/grain` for Claude's Bash tool; `keel-setup apply`
+- **On PATH** as `grain` (`bin/grain` for Claude's Bash tool; `keel setup apply`
   writes the `~/.local/bin` shim). It must be sandbox-excluded and the first word
   of its own Bash call.
 - **Dependencies:** `scripts/ensure-deps.sh` (SessionStart) installs them: a clone
-  in place, an installed copy into the plugin's data folder; `keel-setup deps`
+  in place, an installed copy into the plugin's data folder; `keel setup deps`
   does the same.
 
 ## The `grain` command
 
 
-CLI for the [Grain public API v2](https://developers.grain.com/) — meeting recordings, transcripts, AI summaries, webhooks. Needs `GRAIN_API_TOKEN` (`keel-config secret grain.GRAIN_API_TOKEN`) (Personal or Workspace token from <https://grain.com/app/settings/integrations?tab=api>).
+CLI for the [Grain public API v2](https://developers.grain.com/) — meeting recordings, transcripts, AI summaries, webhooks. Needs `GRAIN_API_TOKEN` (`keel config secret grain.GRAIN_API_TOKEN`) (Personal or Workspace token from <https://grain.com/app/settings/integrations?tab=api>).
 
 ```bash
 # Verify the token (Grain has no whoami endpoint — this probes POST /v2/users)

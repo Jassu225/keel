@@ -4,7 +4,7 @@
  * `keel-board projects list`), the project's ticket keys (its profile's
  * `ticketPrefixes`, the folders of its workflow), and saving one (the store
  * first, which refuses a prefix another project has, then the registry).
- * Shared by `keel-project add`/`prefix` and `keel-start`; the pure rules are in
+ * Shared by `keel project add`/`prefix` and `keel start`; the pure rules are in
  * lib/unit-prefix.ts.
  */
 import { createInterface } from 'readline';
@@ -143,12 +143,12 @@ export async function askPrefix(
   }
 }
 
-// ── keel-start: the store's prefix and the next number (review round 25 M1, L11) ──
+// ── keel start: the store's prefix and the next number (review round 25 M1, L11) ──
 
 /**
  * The store's prefix for the project when it differs from this Mac's list's (or
  * the list has none): the store wins, since another Mac may have changed it
- * (`keel-project prefix` there), and the list takes it. Null when the store has
+ * (`keel project prefix` there), and the list takes it. Null when the store has
  * none for the project, could not be read, or agrees.
  */
 export function storePrefixWins(registryPrefix: string | undefined, rows: StoreProjectRow[] | null, projectId: string): string | null {

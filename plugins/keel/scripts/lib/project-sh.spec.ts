@@ -1082,7 +1082,7 @@ test('doctor: the configured checkout must be on the project list', () => {
   // Not imported yet (the doctor only reads): apply brings it over.
   let c = projects()
   assert.equal(c?.ok, false)
-  assert.equal(c?.fix, 'keel-setup apply')
+  assert.equal(c?.fix, 'keel setup apply')
   assert.equal(existsSync(f.file), false, 'the doctor wrote nothing')
 
   f.add(kar)
@@ -1100,7 +1100,7 @@ test('doctor: the configured checkout must be on the project list', () => {
   writeRegistry({ ...readRegistry(f.file), projects: {} }, f.file)
   c = projects()
   assert.equal(c?.ok, false)
-  assert.match(c?.fix ?? '', /keel-project add$/)
+  assert.match(c?.fix ?? '', /keel project add$/)
 
   writeFileSync(f.file, '{ not json')
   c = projects()
@@ -1541,7 +1541,7 @@ test('keel-project add: no row in the store, no keel-board, or an unreachable st
   const flow = stubFlow(down, '', 2)
   const r = down.run('keel-project', ['add', '--yes'], { cwd: b, env: flow.env })
   assert.equal(r.status, 0, r.err + r.out)
-  assert.match(r.out, /The board's store could not be asked; the daemon realigns the id later \(keel-project reid\)/)
+  assert.match(r.out, /The board's store could not be asked; the daemon realigns the id later \(keel project reid\)/)
   assert.match(Object.keys(readRegistry(down.file).projects)[0], /^b-[a-z2-7]{6}$/)
 
   // No remote: nothing to ask by, so keel-board is not called.
@@ -1687,7 +1687,7 @@ test('keel-project add: on a clash with no terminal the project is added without
   const r = a.run('keel-project', ['add', '--yes'], { cwd: a.repo('agent-works'), env: stubFlow(a, '{}').env })
   assert.equal(r.status, 0, r.err + r.out)
   assert.equal(prefixOf(a, Object.keys(readRegistry(a.file).projects).find((i) => i !== other)), undefined)
-  assert.match(r.out, new RegExp(`No unit prefix yet: "AGW" is taken \\(project other \\(${other}\\) uses it\\)\\. Set one: keel-project prefix <up to 4 letters or digits>`))
+  assert.match(r.out, new RegExp(`No unit prefix yet: "AGW" is taken \\(project other \\(${other}\\) uses it\\)\\. Set one: keel project prefix <up to 4 letters or digits>`))
 
   // The board's store has another project with it.
   const b = fixture()
@@ -1735,7 +1735,7 @@ test('keel-project add --prefix: given, checked, and kept; a clash or a bad one 
   // Already a project: --prefix is for `keel-project prefix`, and says so.
   const again = f.run('keel-project', ['add', '--yes', '--prefix', 'ZZ'], { cwd: repo })
   assert.equal(again.status, 2)
-  assert.match(again.err, /already a project .*keel-project prefix ZZ/)
+  assert.match(again.err, /already a project .*keel project prefix ZZ/)
   assert.equal(prefixOf(f), 'WS')
 })
 
@@ -1912,7 +1912,7 @@ test('keel-start: a prefix that clashes stops with the exact words, makes nothin
   assert.equal(r.status, 1)
   assert.equal(
     r.err,
-    `This project has no unit prefix yet, and "MIN" is taken (project other (${other}) uses it). Ask the user for one (1 to 4 letters or digits, starting with a letter), then run: keel-project prefix <P>`,
+    `This project has no unit prefix yet, and "MIN" is taken (project other (${other}) uses it). Ask the user for one (1 to 4 letters or digits, starting with a letter), then run: keel project prefix <P>`,
   )
   assert.equal(existsSync(join(mine, 'workflow')), false)
   assert.equal(existsSync(join(f.base, 'mine-worktree')), false)
@@ -1945,7 +1945,7 @@ test('keel-start: a profile\'s ticketPrefixes keep the prefix off a ticket key',
   f.imported()
   const r = start(f, repo, ['Add a dark mode toggle'])
   assert.equal(r.status, 1)
-  assert.match(r.err, /"KAR" is taken \(it is a ticket key of this project \(KAR-123\)\)\. Ask the user for one .*then run: keel-project prefix <P>/)
+  assert.match(r.err, /"KAR" is taken \(it is a ticket key of this project \(KAR-123\)\)\. Ask the user for one .*then run: keel project prefix <P>/)
 })
 
 // ── 12. a profile of the new shape: keelProfile in the list (docs/project-layers-contract.md) ──
@@ -2516,7 +2516,7 @@ test('keel-project profile set, unset, check and show: refused when the result h
   const leg = legacyWorld()
   const set = leg.f.run('keel-project', ['profile', 'set', 'review.loop', 'greploop'], { cwd: leg.kar, env: leg.env })
   assert.notEqual(set.status, 0)
-  assert.match(set.err, /still uses a profile\.json.*keel-project profile import/)
+  assert.match(set.err, /still uses a profile\.json.*keel project profile import/)
   assert.equal(readRegistry(leg.f.file).projects[leg.f.id(leg.kar)].keelProfile, undefined)
 })
 
@@ -2567,7 +2567,7 @@ test('keel-project profile replace: the whole profile from stdin, checked like s
   const leg = legacyWorld()
   const r = leg.f.run('keel-project', ['profile', 'replace'], { cwd: leg.kar, env: leg.env, input: '{"review":{"loop":"greploop"}}' })
   assert.equal(r.status, 2)
-  assert.match(r.err, /still uses a profile\.json.*keel-project profile import/)
+  assert.match(r.err, /still uses a profile\.json.*keel project profile import/)
   assert.equal(readRegistry(leg.f.file).projects[leg.f.id(leg.kar)].keelProfile, undefined)
 })
 

@@ -12,7 +12,7 @@
 # Launch Services' or the tmux server's, never the caller's.
 #
 # `open` and `osascript` are blocked in the Bash sandbox: a script using this
-# must be in the sandbox's excludedCommands (keel-setup claude-settings).
+# must be in the sandbox's excludedCommands (keel setup claude-settings).
 
 _KS_TERM_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$_KS_TERM_DIR/try-guard.sh"
@@ -44,7 +44,7 @@ ks_open_terminal() {
 # ks_start_window <dir> <title> <cmd> [args…]: run the command in <dir> in a new
 # terminal window. With tmux, inside a new tmux session named after <title>
 # (`:` and `.` become `-`, which tmux names can't hold; -2, -3… when taken), so
-# claude-keel-restart can replace it in its pane. The session has
+# keel session restart can replace it in its pane. The session has
 # destroy-unattached on: closing the window (its only client) ends it, Claude
 # included, like any terminal window; nothing keeps running out of sight (the
 # conversation stays in /resume). The pane drops to a login shell when the

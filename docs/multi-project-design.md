@@ -113,7 +113,7 @@ the shared store, and its transcripts to the backup bucket.
   file read.
 
 `KS_PROJECT_ROOT_PATH` is removed. Every reader of it (about 20 call sites in
-`ks-setup`, the quality gate, `remove_worktree`, the launchers, ks-flow's
+`ks-setup`, the quality gate, `keel worktree remove`, the launchers, ks-flow's
 bootstrap and daemon) asks "which project is this folder in?" instead.
 
 ### 2. Project profile: everything KarmaSuite-specific moves out of the core
@@ -554,7 +554,7 @@ finder with its shims, and the machine-level parts of `ks-setup` keep reading
    | Reader | Today | After |
    |---|---|---|
    | Time log, session title | wherever the plugin loads | only in a project on the list |
-   | `remove_worktree` | refuses unless run in the configured project's folder | runs in the main checkout of any project on the list |
+   | `keel worktree remove` | refuses unless run in the configured project's folder | runs in the main checkout of any project on the list |
    | Session name (device label) | data folder of the configured project | data folder of the current folder's project |
    | Session start: the "run setup" line | when no project is configured | when the list is empty and nothing can be imported |
 
@@ -617,7 +617,7 @@ after piece 3.
 **Found by the independent check of that piece, and fixed:**
 
 - **Cloud backup of another project.** Outside its project ks-flow falls back
-  to "the only project I know", so `remove_worktree` in another listed project
+  to "the only project I know", so `keel worktree remove` in another listed project
   would have uploaded that project's sessions to KarmaSuite's bucket. Now the
   backup, the restore offer and the card's device check run only for the
   checkout ks-flow tracks, with the project's own switch on.

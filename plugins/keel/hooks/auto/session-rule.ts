@@ -126,7 +126,7 @@ export function sessionConflict(
 export function conflictReason({ ran, needs }: { ran: number; needs: number }): string {
   return (
     `This session ran Phase ${ran}; Phase ${needs} needs its own session. ` +
-    'Outside auto-mode: ask the user to switch (claude-keel-restart). In auto-mode: restart per keel-rules.'
+    'Outside auto-mode: ask the user to switch (keel session restart). In auto-mode: restart per keel-rules.'
   )
 }
 

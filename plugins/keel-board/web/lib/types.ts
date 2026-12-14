@@ -161,7 +161,7 @@ export interface SettingsDoc {
 
 /** `keel-board update`'s record (<dataDir>/update-state.json). */
 export interface UpdateState {
-  /** busy: another update held keel-setup's lock, nothing was done (the daemon retries). */
+  /** busy: another update held keel setup's lock, nothing was done (the daemon retries). */
   state: 'running' | 'ok' | 'failed' | 'refused' | 'busy';
   startedAt: string;
   endedAt?: string | null;
@@ -172,7 +172,7 @@ export interface UpdateState {
   by?: 'auto' | 'manual';
 }
 
-/** The daemon's release check (src/lib/versioning.ts ReleaseStatus; `keel-setup update --check`). */
+/** The daemon's release check (src/lib/versioning.ts ReleaseStatus; `keel setup update --check`). */
 export interface ReleaseStatus {
   checkedAt: string;
   state: 'available' | 'current' | 'failed' | 'refused';
@@ -224,7 +224,7 @@ export interface ProjectDoc {
   remotes: string[];
   createdAt: string;
   createdBy: string;
-  /** Prefix of the project's unit ids (AGW → AGW-1, AGW-2, …); set by `keel-project prefix`. */
+  /** Prefix of the project's unit ids (AGW → AGW-1, AGW-2, …); set by `keel project prefix`. */
   unitPrefix?: string;
   nextUnit?: number;
   /** The profile's source names (`slack`, `linear`, …); the daemon writes them. A project "uses Slack" when this has 'slack'. */
@@ -510,7 +510,7 @@ export interface MasterEventDoc {
   detail?: string;
 }
 
-/** `<dataDir>/master/session.json` (written by claude-keel-master + its mod). */
+/** `<dataDir>/master/session.json` (written by keel master start + its mod). */
 export interface MasterSessionFile {
   v: 1;
   sessionId: string;

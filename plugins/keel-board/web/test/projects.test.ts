@@ -230,6 +230,6 @@ test('phase model from the selected project’s cards only', () => {
 
 test('unitIdsLine: the prefix and the first ids, or how to set one', () => {
   assert.deepEqual(unitIdsLine({ unitPrefix: 'AGW' }), { text: 'Unit ids: AGW-1, AGW-2, …', command: null });
-  assert.deepEqual(unitIdsLine({}), { text: 'no unit prefix yet:', command: 'keel-project prefix <up to 4 letters or digits>' });
-  assert.equal(unitIdsLine(null).command, 'keel-project prefix <up to 4 letters or digits>');
+  assert.deepEqual(unitIdsLine({}), { text: 'no unit prefix yet:', command: 'keel project prefix <up to 4 letters or digits>' });
+  assert.equal(unitIdsLine(null).command, 'keel project prefix <up to 4 letters or digits>');
 });

@@ -26,7 +26,7 @@ import { keyPath, storeInEnv, storeSwitch, type Collection, type Row, type Switc
 import { tryMode } from './lib/trymode.js';
 
 // The children get the environment this process started with: loading the data
-// folder's .env below would hand them the old store lines, which keel-setup is
+// folder's .env below would hand them the old store lines, which keel setup is
 // about to rewrite.
 const startEnv: NodeJS.ProcessEnv = { ...process.env };
 

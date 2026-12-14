@@ -1,31 +1,31 @@
 /**
- * keel-project: the projects the Keel plugins work in on this Mac.
+ * keel project: the projects the Keel plugins work in on this Mac.
  *
- *   keel-project add [--name <name>] [--id <id>] [--prefix <P>] [--no-board] [--no-backup] [--yes]
- *   keel-project remove [<id>] [--yes]
- *   keel-project reid <old> <new>   this Mac's project <old> takes the id <new> (run by keel-board's daemon)
- *   keel-project set <id> board|backup on|off   one switch of a project (the board's "Stop showing on this Mac")
- *   keel-project prefix <P> [--project <id>] [--from-store]   the prefix of this project's unit ids (AGW-1, AGW-2, …);
+ *   keel project add [--name <name>] [--id <id>] [--prefix <P>] [--no-board] [--no-backup] [--yes]
+ *   keel project remove [<id>] [--yes]
+ *   keel project reid <old> <new>   this Mac's project <old> takes the id <new> (run by keel-board's daemon)
+ *   keel project set <id> board|backup on|off   one switch of a project (the board's "Stop showing on this Mac")
+ *   keel project prefix <P> [--project <id>] [--from-store]   the prefix of this project's unit ids (AGW-1, AGW-2, …);
  *                                             --from-store: the store has it already, only this Mac's list takes it
- *   keel-project list [--json]
- *   keel-project show [--json]      the project this folder is in
- *   keel-project id | root          one value, for scripts
- *   keel-project profile [--json]   the project's profile (lib/profile.ts), if it has one
- *   keel-project profile --set <folder> | --unset [--yes]   give it one by hand, or take it away
- *   keel-project profile show [--json]            the effective profile and its kind (new or legacy)
- *   keel-project profile check [--json]           the entry's keelProfile against the checks, references resolved; exit 1 on problems
- *   keel-project profile import [--from <plugin folder>] [--dry-run]   the legacy profile.json as a keelProfile
- *   keel-project profile set <dotted.path> <json value> | unset <dotted.path>   edit the keelProfile (refused when it brings a problem)
- *   keel-project profile replace [--project <id>]   the whole keelProfile from the JSON object on stdin (refused when it brings a problem)
- *   keel-project override set <key> <value> | unset <key> | list [--json]   this Mac's own values:
+ *   keel project list [--json]
+ *   keel project show [--json]      the project this folder is in
+ *   keel project id | root          one value, for scripts
+ *   keel project profile [--json]   the project's profile (lib/profile.ts), if it has one
+ *   keel project profile --set <folder> | --unset [--yes]   give it one by hand, or take it away
+ *   keel project profile show [--json]            the effective profile and its kind (new or legacy)
+ *   keel project profile check [--json]           the entry's keelProfile against the checks, references resolved; exit 1 on problems
+ *   keel project profile import [--from <plugin folder>] [--dry-run]   the legacy profile.json as a keelProfile
+ *   keel project profile set <dotted.path> <json value> | unset <dotted.path>   edit the keelProfile (refused when it brings a problem)
+ *   keel project profile replace [--project <id>]   the whole keelProfile from the JSON object on stdin (refused when it brings a problem)
+ *   keel project override set <key> <value> | unset <key> | list [--json]   this Mac's own values:
  *                                             worktree.dir, knowledge.path, plugins.<plugin>.<key…>
- *   keel-project sync-write         INTERNAL (keel-board's daemon): JSON on stdin {id, keelProfile?,
+ *   keel project sync-write         INTERNAL (keel-board's daemon): JSON on stdin {id, keelProfile?,
  *                                             keelProfileUpdatedAt?, keelProfileUpdatedBy?, settings?,
  *                                             expectKeelProfile?} merged into that entry; prints the entry.
  *                                             Does not check the profile. expectKeelProfile (object or null =
  *                                             "absent"): written only while the entry's keelProfile is still
  *                                             that; else nothing is written, exit 3 "stale".
- *   keel-project is                 exit 0 inside a project, 1 outside (no output)
+ *   keel project is                 exit 0 inside a project, 1 outside (no output)
  *   (profile and override commands take --project <id> instead of the current folder's project.)
  *
  * Every write takes the list's lock and writes only what it changes (lib/project.ts,
@@ -40,7 +40,7 @@
  * `add` also settles the project's unit prefix (lib/unit-prefix.ts): the rule's
  * choice when nothing clashes with another project or a ticket key, else it asks
  * (at a terminal; `--prefix` gives it; with no terminal the project is added
- * without one and `keel-project prefix` sets it later).
+ * without one and `keel project prefix` sets it later).
  * See lib/project.ts and docs/multi-project-design.md (sections 1 and 1a), and
  * docs/ks-flow-multi-project-spec.md (8.10).
  */
@@ -81,7 +81,7 @@ import {
 const cwd = process.env.KEEL_ORIGINAL_DIR || process.cwd();
 
 function fail(message: string, code = 2): never {
-  console.error(`keel-project: ${message}`);
+  console.error(`keel project: ${message}`);
   process.exit(code);
 }
 
@@ -104,7 +104,7 @@ class StaleError extends Error {
 
 /**
  * Writes `next` as the keelProfile of project `id` under the lock, only when the entry's keelProfile is still `seen`: what
- * the caller checked (references resolved, which spawns `keel-root` and so is never done under the lock). A project removed
+ * the caller checked (references resolved, which spawns `keel root` and so is never done under the lock). A project removed
  * meanwhile, or one whose profile another writer changed, is stale (exit 3).
  */
 function writeChecked(id: string, seen: unknown, next: KeelProfile): void {
@@ -120,11 +120,11 @@ function run(body: () => void | Promise<void>): Promise<void> {
     .then(body)
     .catch((e: unknown) => {
       if (e instanceof ProblemsError) {
-        console.error(`keel-project: ${e.message}`);
+        console.error(`keel project: ${e.message}`);
         process.exit(1);
       }
       if (e instanceof StaleError) {
-        console.error(`keel-project: ${e.message}`);
+        console.error(`keel project: ${e.message}`);
         process.exit(3);
       }
       const code = (e as NodeJS.ErrnoException).code;
@@ -139,7 +139,7 @@ function run(body: () => void | Promise<void>): Promise<void> {
 function noteBrokenList(): void {
   try {
     const r = readRegistryDetailed();
-    if (r.source === 'last-good') console.error(`keel-project: ${r.problem}; reading keel-board's last good copy (${r.lastGood}) until it is fixed.`);
+    if (r.source === 'last-good') console.error(`keel project: ${r.problem}; reading keel-board's last good copy (${r.lastGood}) until it is fixed.`);
   } catch {
     // the command itself reports it
   }
@@ -177,7 +177,7 @@ function describe(p: ProjectEntry): string {
     `  remotes  ${p.remotes.length ? p.remotes.join(', ') : 'none: other Macs join with --id ' + p.id}`,
     `  board    ${p.board ? 'on' : 'off'}`,
     `  backup   ${p.backup ? 'on' : 'off'}`,
-    p.unitPrefix ? `  prefix   ${p.unitPrefix}  (unit ids ${p.unitPrefix}-1, ${p.unitPrefix}-2, …)` : '  prefix   none yet (keel-start makes one, or: keel-project prefix <up to 4 letters or digits>)',
+    p.unitPrefix ? `  prefix   ${p.unitPrefix}  (unit ids ${p.unitPrefix}-1, ${p.unitPrefix}-2, …)` : '  prefix   none yet (keel start makes one, or: keel project prefix <up to 4 letters or digits>)',
     ...(p.profile ? [`  profile  ${p.profile}`] : []),
     ...(p.keelProfile ? [`  profile  keelProfile in the list${p.keelProfileUpdatedAt ? ` (updated ${p.keelProfileUpdatedAt})` : ''}`] : []),
     ...(p.overrides && Object.keys(p.overrides).length ? [`  overrides ${Object.keys(p.overrides).join(', ')}`] : []),
@@ -215,7 +215,7 @@ program
           storeNote = `The board's store has this project already ("${found.name || found.id}"): joining it with its id ${found.id}.`;
         } else if (found.kind === 'unavailable') {
           storeNote =
-            "The board's store could not be asked; the daemon realigns the id later (keel-project reid). " +
+            "The board's store could not be asked; the daemon realigns the id later (keel project reid). " +
             `(${found.reason})`;
         }
       }
@@ -246,12 +246,12 @@ program
               project.unitPrefix = chosen;
               prefixToStore = chosen;
             } else {
-              prefixNote = `${prefixNote ? prefixNote + '\n' : ''}No unit prefix yet: ${taken}. Set one: keel-project prefix <up to 4 letters or digits>`;
+              prefixNote = `${prefixNote ? prefixNote + '\n' : ''}No unit prefix yet: ${taken}. Set one: keel project prefix <up to 4 letters or digits>`;
             }
           }
         }
       } else if (o.prefix !== undefined && outcome === 'already') {
-        fail(`this folder is already a project (${project.id}); to change its prefix: keel-project prefix ${o.prefix}`);
+        fail(`this folder is already a project (${project.id}); to change its prefix: keel project prefix ${o.prefix}`);
       }
       if (outcome === 'already') {
         save(result.registry);
@@ -297,14 +297,14 @@ program
         try {
           kept = saveToStore(project, prefixToStore);
         } catch (e) {
-          fail(`${(e as Error).message}. Nothing was added; choose another: keel-project add --prefix <up to 4 letters or digits>`);
+          fail(`${(e as Error).message}. Nothing was added; choose another: keel project add --prefix <up to 4 letters or digits>`);
         }
         if (kept.note && !o.json) console.log(kept.note);
       }
       save(result.registry);
       if (o.json) console.log(JSON.stringify(project, null, 2));
       else {
-        console.log(`Added. Undo with: keel-project remove${outcome === 'joined' ? '' : ' ' + project.id}`);
+        console.log(`Added. Undo with: keel project remove${outcome === 'joined' ? '' : ' ' + project.id}`);
       }
     }),
   );
@@ -377,7 +377,7 @@ program
         const cached = renameSessionCache(timeLogDir(), oldId, newId);
         if (cached > 0) logs += ` ${cached} running session(s) now log under ${newId}.`;
       } catch (e) {
-        console.error(`keel-project: the project is renamed, but its time logs could not be moved: ${e instanceof Error ? e.message : String(e)}`);
+        console.error(`keel project: the project is renamed, but its time logs could not be moved: ${e instanceof Error ? e.message : String(e)}`);
       }
       if (result.outcome === 'renamed') console.log(`Project ${oldId} is now ${newId}.${logs}`);
       else if (result.outcome === 'merged') console.log(`Project ${oldId} was folded into ${newId} (same remotes): roots merged.${logs}`);
@@ -419,7 +419,7 @@ program
       noteBrokenList();
       const projects = Object.values(readRegistry().projects);
       if (o.json) return console.log(JSON.stringify(projects, null, 2));
-      if (projects.length === 0) return console.log('No projects on this Mac. Add one: run `keel-project add` in its folder.');
+      if (projects.length === 0) return console.log('No projects on this Mac. Add one: run `keel project add` in its folder.');
       console.log(projects.map(describe).join('\n\n'));
     }),
   );
@@ -434,7 +434,7 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 function target(id?: string): { project: ProjectEntry; root: string } {
   if (id === undefined) {
     const r = here();
-    if (!r) fail('this folder is not a project on this Mac. Add it: keel-project add (or name one: --project <id>)', 1);
+    if (!r) fail('this folder is not a project on this Mac. Add it: keel project add (or name one: --project <id>)', 1);
     return { project: r.project, root: r.root };
   }
   const project = readRegistry().projects[id];
@@ -461,7 +461,7 @@ program
   .action((o: { json?: boolean }) =>
     run(() => {
       const r = here();
-      if (!r) fail('this folder is not a project on this Mac. Add it: keel-project add', 1);
+      if (!r) fail('this folder is not a project on this Mac. Add it: keel project add', 1);
       if (o.json) return console.log(JSON.stringify({ ...r.project, root: r.root, commonDir: r.commonDir }, null, 2));
       console.log(describe(r.project));
     }),
@@ -491,7 +491,7 @@ const profileCmd = program
         return;
       }
       const r = here();
-      if (!r) fail('this folder is not a project on this Mac. Add it: keel-project add', 1);
+      if (!r) fail('this folder is not a project on this Mac. Add it: keel project add', 1);
       const found = findProfile(r.project);
       if (o.json) {
         // legacy: {kind, dir, file, profile} (the readers of before read dir, file and profile); new: {kind, profile}
@@ -503,11 +503,11 @@ const profileCmd = program
         return console.log(JSON.stringify(out, null, 2));
       }
       if (!found) {
-        for (const problem of brokenProfiles(r.project)) console.error(`keel-project: ${problem}`);
+        for (const problem of brokenProfiles(r.project)) console.error(`keel project: ${problem}`);
         console.log(`Project ${r.project.id} has no profile: nothing of its own to run.`);
         console.log('A profile is a profile.json in a profile plugin that names one of its remotes:');
         console.log(`  ${r.project.remotes.length ? r.project.remotes.join(', ') : '(this project has no remote)'}`);
-        console.log('or one in a folder of your own, outside the project:  keel-project profile --set <folder>');
+        console.log('or one in a folder of your own, outside the project:  keel project profile --set <folder>');
         process.exit(1);
       }
       console.log(`${found.kind === 'new' ? `${registryPath()} (keelProfile of ${r.project.id})` : found.file}\n`);
@@ -593,7 +593,7 @@ profileCmd
       if (o.dryRun) {
         console.log(JSON.stringify(result.profile, null, 2));
         if (result.problems.length > 0) {
-          console.error(`keel-project: ${file} cannot be imported yet:\n${result.problems.map((p) => `  - ${p}`).join('\n')}`);
+          console.error(`keel project: ${file} cannot be imported yet:\n${result.problems.map((p) => `  - ${p}`).join('\n')}`);
           process.exit(1);
         }
         return;
@@ -615,12 +615,12 @@ profileCmd
     run(() => {
       const { project, root } = target(o.project);
       const parsed = parseValue(value);
-      // Checked before the lock is taken (resolving a reference starts `keel-root`); the write then fails as stale if the entry changed meanwhile.
+      // Checked before the lock is taken (resolving a reference starts `keel root`); the write then fails as stale if the entry changed meanwhile.
       const seen = structuredClone(project.keelProfile);
       if (seen !== undefined && !isObject(seen)) throw new Error(`the keelProfile of ${project.id} is not an object; fix it by hand in ${registryPath()}.`);
       // A project still on a profile.json would silently switch shape (and lose its rules and setup): import first.
       if (seen === undefined && legacyProfile(project)) {
-        throw new Error(`project ${project.id} still uses a profile.json; a first field would switch it to the new shape and drop what that file holds. Run: keel-project profile import`);
+        throw new Error(`project ${project.id} still uses a profile.json; a first field would switch it to the new shape and drop what that file holds. Run: keel project profile import`);
       }
       const after = setAt((seen ?? {}) as KeelProfile, dotted, parsed);
       const problems = checkAt(after, root);
@@ -661,7 +661,7 @@ profileCmd
       const next = parseReplace(readFileSync(0, 'utf8'));
       const seen = structuredClone(project.keelProfile);
       if (seen === undefined && legacyProfile(project)) {
-        throw new Error(`project ${project.id} still uses a profile.json; replacing would switch it to the new shape and drop what that file holds. Run: keel-project profile import`);
+        throw new Error(`project ${project.id} still uses a profile.json; replacing would switch it to the new shape and drop what that file holds. Run: keel project profile import`);
       }
       // Checked before the lock (see `profile set`).
       const problems = checkAt(next, root);
@@ -681,7 +681,7 @@ overrideCmd
     run(() => {
       const bad = checkOverrideKey(key);
       if (bad) fail(bad, 1);
-      if (value === '') fail('an override needs a value; to remove one: keel-project override unset <key>', 1);
+      if (value === '') fail('an override needs a value; to remove one: keel project override unset <key>', 1);
       const { project } = target(o.project);
       updateProject(project.id, (e) => {
         e.overrides = { ...(isObject(e.overrides) ? e.overrides : {}), [key]: value };

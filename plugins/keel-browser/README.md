@@ -5,7 +5,7 @@ the project's checkout, `claude plugin install --scope local keel-browser@keel`
 (or through the project's bundle, which lists it, such as `ks-suite` for
 KarmaSuite). It is then present in every session there, with no launcher. If the
 agent-browser tools are missing from a session, the plugin isn't installed or
-enabled in that project (`keel-setup doctor` says which).
+enabled in that project (`keel setup doctor` says which).
 
 ## What's in it
 
@@ -102,7 +102,7 @@ enabled in that project (`keel-setup doctor` says which).
 The `test-video` skill writes to `<checkout>/.keel-test-runs/<ticket number>/`
 (a timestamp when there's no ticket), which is in the karmasuite checkout's
 `.git/info/exclude`. In a ticket's worktree it is deleted with the worktree
-(`remove_worktree`, the board's Remove): copy a video you want to keep, or
+(`keel worktree remove`, the board's Remove): copy a video you want to keep, or
 upload it, before removing. `finish-video.mjs` runs in the sandboxed shell, which
 can't write outside the checkout, so a request for another location gets a
 `cp` command at the end.

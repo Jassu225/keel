@@ -3,17 +3,17 @@
 // colour dot, name, folder, and whether backup is on (text). Name and colour
 // are the shared `projects/<id>` row, so they are editable here (every device
 // sees the change); the colour is one of the eight project colours. "Stop
-// showing on this Mac" turns the project's board switch off (`keel-project set
+// showing on this Mac" turns the project's board switch off (`keel project set
 // <id> board off`, after a confirm); its cards stay in the store. Adding a
-// project is the `keel-project add` command in a terminal: shown here to copy.
+// project is the `keel project add` command in a terminal: shown here to copy.
 // Each row also says what the project's unit ids look like (AGW-1, AGW-2, …),
-// read-only: `keel-project prefix` sets the prefix.
+// read-only: `keel project prefix` sets the prefix.
 import { useCallback, useEffect, useState } from 'react';
 import { useShared } from '@/lib/boardData';
 import { PROJECT_COLOURS, colourOf, unitIdsLine, type TrackedProject } from '@/lib/projects';
 import type { ProjectDoc } from '@/lib/types';
 
-const ADD_CMD = 'keel-project add';
+const ADD_CMD = 'keel project add';
 
 function CopyButton({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
@@ -171,8 +171,8 @@ function ProjectRow({
         <div className="mt-3 rounded-sm border border-amber-900 bg-amber-950/40 px-3 py-2 text-xs text-amber-200">
           <p>
             Stop showing <span className="font-semibold">{savedName}</span> on this Mac? This Mac&apos;s daemon stops following it
-            (it runs <code className="text-amber-100">keel-project set {tracked.id} board off</code>). Its cards stay in the store, and it
-            comes back when you turn the board switch on again (<code className="text-amber-100">keel-project set {tracked.id} board on</code>).
+            (it runs <code className="text-amber-100">keel project set {tracked.id} board off</code>). Its cards stay in the store, and it
+            comes back when you turn the board switch on again (<code className="text-amber-100">keel project set {tracked.id} board on</code>).
           </p>
           <div className="mt-2 flex gap-2">
             <button

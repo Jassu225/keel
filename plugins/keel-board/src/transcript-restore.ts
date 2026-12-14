@@ -25,7 +25,7 @@
 // `--workflow` also unpacks workflow.tar.zst into the unit's workflow folder —
 // the live worktree's, else the main checkout's — filling in missing files only
 // unless `--overwrite`. `--workflow-only` restores just that folder (no
-// sessions, no time log) and `--workflow-dir` names where it goes: keel-start-ticket
+// sessions, no time log) and `--workflow-dir` names where it goes: keel start
 // restores the folder before it writes state.yaml, and the sessions only once
 // the worktree they belong to exists. The time log is written to
 // <KEEL_TIME_DIR>/<projectId>/<unit>.jsonl.

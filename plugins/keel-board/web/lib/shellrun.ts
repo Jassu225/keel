@@ -1,7 +1,7 @@
 // lib/shellrun.ts — SERVER-only: run a Keel command the way a terminal would.
 //
 // The board server's own PATH has no ~/.local/bin (where the Keel shims are:
-// keel-setup, keel-board) and none of the login shell's additions, so a command
+// keel setup, keel-board) and none of the login shell's additions, so a command
 // goes through `zsh -c` after sourcing ~/.zprofile and ~/.zshrc, as
 // /api/run-command does (a login shell would also work, but a non-login one
 // keeps the output clean of prompts and motd).

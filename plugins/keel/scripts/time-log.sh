@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # Hook: append one line to the keel workflow unit's time log for every event that
-# marks Claude starting, finishing or waiting, so `keel-time` can work out the
+# marks Claude starting, finishing or waiting, so `keel time` can work out the
 # active time spent on each ticket.
 #
 #   ~/.claude/keel-time/<project id>/<identifier>.jsonl
@@ -10,7 +10,7 @@
 #
 # Wired in hooks.json to SessionStart, UserPromptSubmit, PostToolUse,
 # Notification, SubagentStart, SubagentStop, Stop and SessionEnd. Only events
-# are recorded; turning them into time (idle cut-off, overlaps) is keel-time's
+# are recorded; turning them into time (idle cut-off, overlaps) is keel time's
 # job, so the rules can change and recount the past.
 #
 # The identifier is the one keel-board keys its backups on (the unit's
@@ -22,11 +22,11 @@
 # file does not exist yet; it is never moved over one. A session outside any keel
 # workflow is not logged,
 # and neither is one in a folder that is not a project on this Mac's list
-# (`keel-project add`; lib/project.sh). The per-session cache (.sessions/<session>:
+# (`keel project add`; lib/project.sh). The per-session cache (.sessions/<session>:
 # unit, state.yaml, project id) is dropped and the unit looked up again when its
-# project id is not on the list any more; `keel-project reid` also rewrites it.
+# project id is not on the list any more; `keel project reid` also rewrites it.
 #
-# On Stop and SessionEnd it also runs `keel-time --write` in the background,
+# On Stop and SessionEnd it also runs `keel time --write` in the background,
 # which keeps the unit's state.yaml figures current.
 #
 # Never fails the event: every path exits 0.
@@ -82,7 +82,7 @@ if [ -z "$pid" ]; then
     pid=$(ksp_project_id "${cwd:-$PWD}") || exit 0
     printf '%s\t%s\t%s\n' "$id" "$state_file" "$pid" >"$cache/$session"
 fi
-# A cached project id the list no longer has (`keel-project reid` renamed it, or
+# A cached project id the list no longer has (`keel project reid` renamed it, or
 # the project was removed): look the unit up again, as at a prompt, instead of
 # writing a folder for the old id. A list that cannot be read changes nothing.
 reg="${KEEL_CONFIG_DIR:-$HOME/.config/keel}/projects.json"
@@ -132,7 +132,7 @@ jq -c --arg phase "$phase" '{
 
 # A turn or session just ended: bring the unit's state.yaml figures up to date
 # (phases[].engaged_minutes, time_spent). In the background, so the event never
-# waits on node; keel-time writes only when a figure changed.
+# waits on node; keel time writes only when a figure changed.
 case "$event" in
     Stop | SessionEnd) (cd "${cwd:-.}" 2>/dev/null && "$scripts/keel-time" --write >/dev/null 2>&1 &) ;;
 esac

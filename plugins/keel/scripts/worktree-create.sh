@@ -26,7 +26,7 @@ MAIN="$(git -C "$CWD" rev-parse --show-toplevel 2>/dev/null)" || { echo "worktre
 . "$SCRIPTS/lib/keel-config.sh"
 . "$SCRIPTS/lib/project.sh"
 if [[ "$NAME" =~ ^[A-Za-z]+-[0-9]+ ]] && [ "$(ksp_profile_get '.worktree.ticket_names' "$MAIN" || true)" = true ]; then
-  # The worktree keel-start-ticket made for this ticket, if any (folder name starts
+  # The worktree keel start made for this ticket, if any (folder name starts
   # with the lower-cased ticket id). The case patterns open with "(": inside
   # $( ), macOS's bash 3.2 takes a bare ")" as the end of the substitution.
   prefix="$(printf '%s' "${BASH_REMATCH[0]}" | tr '[:upper:]' '[:lower:]')"

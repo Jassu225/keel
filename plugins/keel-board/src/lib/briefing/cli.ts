@@ -45,7 +45,7 @@ export class NotFoundError extends Error {}
 /** The current project, or a refusal: add, context and find work on one project's items. */
 function projectOf(env: BriefingEnv): string {
   if (!env.project)
-    throw new InputError('not in a project on this Mac\'s list (keel-project list): run this from a project checkout or worktree');
+    throw new InputError('not in a project on this Mac\'s list (keel project list): run this from a project checkout or worktree');
   return env.project;
 }
 

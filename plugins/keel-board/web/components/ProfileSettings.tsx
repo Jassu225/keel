@@ -3,15 +3,15 @@
 //
 // One project's setup, a row per setting, each with the layer it lives in:
 //   profile  keelProfile: ticket prefixes, worktree, rules, sources, master, review, knowledge.
-//            Shared by every Mac, the newest edit wins. Edited with `keel-project profile set|unset`.
+//            Shared by every Mac, the newest edit wins. Edited with `keel project profile set|unset`.
 //   store    the shared settings (the other sections of this page carry the badge too); here
 //            `settings.plugins` read-only, since the plugins own those values.
 //   device   this Mac's folders and overrides (`worktree.dir`, `knowledge.path`, `plugins.*`), shown
-//            only here, on this Mac's own board. Edited with `keel-project override set|unset`.
+//            only here, on this Mac's own board. Edited with `keel project override set|unset`.
 // An override that wins over the profile (or the store) says so on its row: "Worktree folder:
 // ~/wt/x · device (overrides profile: ../x-worktree)".
 //
-// Every edit is a `keel-project` run in the project's folder (POST /api/profile): the board never
+// Every edit is a `keel project` run in the project's folder (POST /api/profile): the board never
 // writes projects.json. A refused edit (it would fail the profile's checks) shows its problems under
 // the row. The daemon sends the edit to the store and brings other Macs' in; "Profile updated by B,
 // 2m ago" reads the store's stamp. Earlier versions (the newest ten) can be restored.
@@ -78,7 +78,7 @@ interface Ctx {
   /** keelProfile as stored (a legacy profile.json's content when it is legacy; the store's copy for a project this Mac doesn't follow). */
   profile: Json | null;
   overrides: Record<string, string>;
-  /** This Mac follows the project: it has folders, device values and `keel-project` to edit with. */
+  /** This Mac follows the project: it has folders, device values and `keel project` to edit with. */
   local: boolean;
   /** Profile rows can be edited (this Mac follows the project and it is not on the legacy shape). */
   editable: boolean;
@@ -539,7 +539,7 @@ export function ProfileSettings({ projectId }: { projectId: string }) {
       <p className="mt-1 text-xs text-slate-400">
         This project&apos;s setup. <LayerBadge layer="profile" /> is shared by every Mac (the newest edit wins), <LayerBadge layer="store" /> is a shared setting
         kept in the store, and <LayerBadge layer="device" /> is this Mac&apos;s own and never leaves it. Edits are made with{' '}
-        <code className="text-slate-300">keel-project</code>, the same as in a terminal.
+        <code className="text-slate-300">keel project</code>, the same as in a terminal.
       </p>
 
       {loadError && (
@@ -565,7 +565,7 @@ export function ProfileSettings({ projectId }: { projectId: string }) {
 
           {legacy && local?.legacy && (
             <p className="mt-2 rounded-sm border border-amber-800 bg-amber-950/40 px-3 py-2 text-xs text-amber-200" role="note">
-              Uses <code>{local.legacy.plugin}/profile.json</code>; run <code>keel-project profile import</code> to move it here. Until then the fields below are
+              Uses <code>{local.legacy.plugin}/profile.json</code>; run <code>keel project profile import</code> to move it here. Until then the fields below are
               read-only.
             </p>
           )}

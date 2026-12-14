@@ -83,13 +83,13 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
   transcripts) and decide per part: port, adapter, or Claude-only. What is
   Claude Code's today:
   - **Already portable:** the CLIs (`linear`, `slack`, `grain`, `keel-board`,
-    `keel-config`, `keel-project`, `keel-start*`), the keel-board store, board
+    `keel config`, `keel project`, `keel start*`), the keel-board store, board
     and daemon jobs that don't read Claude's files, the agent-browser MCP
     server, the workflow files (`state.yaml`, resources, handoffs) and project
     profiles.
   - **Packaging:** plugins and marketplaces (`.claude-plugin/`,
-    `installed_plugins.json`, `known_marketplaces.json`), `keel-root`'s
-    resolver and the `~/.local/bin` shims, `keel-setup` install/update/doctor,
+    `installed_plugins.json`, `known_marketplaces.json`), `keel root`'s
+    resolver and the `~/.local/bin` shims, `keel setup` install/update/doctor,
     `claude plugin` commands, `.claude/settings.local.json` (switches, sandbox
     excludes, Keychain deny rules, `autoMemoryDirectory`, task list id).
   - **Prompts:** slash commands (`/keel:*`), skills, agents (subagent types,
@@ -100,8 +100,8 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
     line and `/keel-project` pane, reload-plugins, phase/session guards;
     keel-master's request submitter and heartbeat), which have no Cursor
     counterpart.
-  - **Launchers:** `claude-keel`, `keel-claude`, `claude-keel-restart`,
-    `claude-keel-master` (`claude` flags: `--plugin-dir`, `--settings`,
+  - **Launchers:** `keel session start`, `keel-claude`, `keel session restart`,
+    `keel master start` (`claude` flags: `--plugin-dir`, `--settings`,
     `--rc`), tmux panes, peer names, Remote Control and cross-session messages
     (auto-mode's channel to the master, `keel-board peers`).
   - **keel-board's session data:** `~/.claude/projects/**/*.jsonl` ingest
@@ -121,7 +121,7 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
     `build-prototype.md`, `user-context-generator.md`, `research_codebase.md`,
     `write-problem-statement.md`, `write-tad.md`, `prd-to-linear-tickets.md`
     and the `codebase-pattern-finder` agent.
-  - **keel scripts:** `keel-setup`, `scripts/README.md`, `remove_worktree`,
+  - **keel scripts:** `keel setup`, `scripts/README.md`, `keel worktree remove`,
     `keel-start-ticket.ts`, `keel-start-project.ts`, the state schemas, and
     `KEEL_PROJECT_ROOT_PATH` (the "KarmaSuite checkout" that keel-board, the
     master launchers and the plugin finder still follow instead of the project
@@ -142,7 +142,7 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
   event. Open:
   - **Transport:** Socket Mode needs an app-level token (`xapp-`, scope
     `connections:write`) and the app's event subscriptions switched on; a new
-    secret for `keel-config secret slack.…`. The Events API over HTTP needs a
+    secret for `keel config secret slack.…`. The Events API over HTTP needs a
     public URL, so it doesn't fit a Mac.
   - **Who runs it:** a session's own background process, or keel-board's
     daemon (always on, could hand events to the master the way Briefing
@@ -158,10 +158,10 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
     under `~/git/ks-docs` (tracked per agent id), add the rulebook to its
     context. It acts like the native nested load, reaches subagents and plain
     `claude` sessions, and costs nothing in sessions that never touch ks-docs.
-  - **`claude-keel` launcher:** `--add-dir ~/git/ks-docs` with
+  - **`keel session start` launcher:** `--add-dir ~/git/ks-docs` with
     `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1`. Built-in, but it loads
     the rulebook into every karmasuite session at start, and only in
-    `claude-keel` sessions.
+    `keel session start` sessions.
 
 - **Try `linear issue batch-update --state` on real tickets.** The single-ticket
   fix that keeps an issue's place in the manual order is verified (KAR-13002);

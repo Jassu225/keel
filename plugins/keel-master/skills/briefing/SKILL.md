@@ -21,7 +21,7 @@ pipes or loops; never supply `SLACK_TOKEN`.
 ## 0. Which sources (you)
 
 The project's sources are the `sources` of its profile. Read them from keel's
-`project-context` (`keel-root keel` prints the plugin folder, a Bash call of its
+`project-context` (`keel root keel` prints the plugin folder, a Bash call of its
 own; then run `<that folder>/scripts/project-context` in this folder). It prints
 one line of JSON: `{"listed":true,"id":…,"sources":["slack",…]}`.
 

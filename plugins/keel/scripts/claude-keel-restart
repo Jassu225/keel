@@ -1,13 +1,13 @@
 #!/bin/bash
-# claude-keel-restart — replace a ticket's Claude session with a fresh one, which
-# carries on from the latest handoff. Remote Control as for any claude-keel
+# keel session restart — replace a ticket's Claude session with a fresh one, which
+# carries on from the latest handoff. Remote Control as for any keel session start
 # session (keel.KEEL_REMOTE_CONTROL); --rc turns it on for the new one regardless.
 #
-#   claude-keel-restart [<ticket>] [--rc] [--local-plugin <name>]… [--dry-run]
-#   claude-keel-restart --master [--project <id>] [--handoff <file>] [--force] [--stop] [--dry-run]
+#   keel session restart [<ticket>] [--rc] [--local-plugin <name>]… [--dry-run]
+#   keel master restart [--project <id>] [--handoff <file>] [--force] [--stop] [--dry-run]
 #
 # --local-plugin <name> (repeatable) loads an on-demand plugin in the new session, as
-# for claude-keel. When the ticket's live state.yaml has `auto.on: true` (auto-mode,
+# for keel session start. When the ticket's live state.yaml has `auto.on: true` (auto-mode,
 # `/keel:auto`), the restart adds --rc by itself: an auto session needs Remote Control
 # (the master answers over it).
 #
@@ -23,14 +23,14 @@
 # background shells: a dev server, a watcher; also MCP servers that outlive it;
 # listed before the kill, signalled after it, SIGKILL
 # after 5 s; tmux and agent-browser are left alone; --dry-run lists them), then
-# runs `claude-keel --dir <worktree> --pane <pane>` with the project-manager prompt,
+# runs `keel session start --dir <worktree> --pane <pane>` with the project-manager prompt,
 # which reads the latest handoff and carries on. A master restart or stop does
 # the same. Log:
 # ~/Library/Logs/claude-keel-restart.log.
 #
 # --master replaces a project's master session (plugins/keel-master) instead: its
 # pid and tmux pane come from <keel-board data dir>/master/<project id>/session.json,
-# and the new one is started with `claude-keel-master --project <id> --pane <pane>`
+# and the new one is started with `keel master start --project <id> --pane <pane>`
 # (a new tmux window when the pane is gone). The project is --project, else
 # $KEEL_MASTER_PROJECT (inside a master session), else the one the folder is in.
 # A graceful restart needs a handoff written since the master started:
@@ -64,16 +64,13 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 SELF="$SCRIPT_DIR/$(basename "$0")"
 . "$SCRIPT_DIR/lib/keel-root.sh"
 . "$SCRIPT_DIR/lib/try-guard.sh"
-# The keel-board CLI: its plugin folder (clone or installed), else whatever is on PATH.
-KEEL_BOARD="$(ks_root keel-board 2>/dev/null)/bin/keel-board"
-[ -x "$KEEL_BOARD" ] || KEEL_BOARD="$(command -v keel-board || echo keel-board)"
 LOG="$HOME/Library/Logs/claude-keel-restart.log"
 
 squash() { tr -s ' ' <<<"$1" | sed 's/^ //; s/ $//'; }
 
 # The live pid of the Claude process running session $1: its
 # ~/.claude/sessions/<pid>.json (kind interactive, that sessionId) whose pid
-# still runs `claude`. Empty when none. (Same lookup in claude-keel-master.)
+# still runs `claude`. Empty when none. (Same lookup in keel master start.)
 pid_for_session() {
   local sid="$1" f pid
   [ -n "$sid" ] || return 0
@@ -174,7 +171,7 @@ show_left_behind() {
   fi
 }
 
-# ── stage 2, inside the tmux server: claude-keel-restart --apply … ──────────
+# ── stage 2, inside the tmux server: keel session restart --apply … ──────────
 if [ "${1-}" = "--apply" ]; then
   PID="$2" DIR="$3" PROMPT="$4" PANE="$5" RC="${6-}"
   # The rest are on-demand plugins for the new session (--local-plugin each).
@@ -199,14 +196,14 @@ if [ "${1-}" = "--apply" ]; then
   exec "$SCRIPT_DIR/claude-keel" --dir "$DIR" ${PANE:+--pane "$PANE"} ${RC:+--rc} ${LP[@]+"${LP[@]}"} "$PROMPT"
 fi
 
-# ── stage 2 for the master: claude-keel-restart --apply-master <pid|-> <pane|-> <session id|-> <project id> <restart|stop> <tmux session> ──
+# ── stage 2 for the master: keel session restart --apply-master <pid|-> <pane|-> <session id|-> <project id> <restart|stop> <tmux session> ──
 if [ "${1-}" = "--apply-master" ]; then
   PID="${2--}" PANE="${3--}" OLD_SID="${4--}" PROJECT_ID="${5-}" WHAT="${6-restart}" TMUX_SESSION="${7-}"
   [ "$PID" != "-" ] || PID=""
   [ "$PANE" != "-" ] || PANE=""
   [ "$OLD_SID" != "-" ] || OLD_SID=""
   # The session being replaced may still be in its first 3 minutes with no pid
-  # in session.json (found by session id): tell claude-keel-master it is this one.
+  # in session.json (found by session id): tell keel master start it is this one.
   export KEEL_MASTER_REPLACING="$OLD_SID"
   echo "$(date '+%F %T') $WHAT master ${PROJECT_ID:-?}: pid ${PID:--} (pane ${PANE:--})"
   sleep 2
@@ -236,13 +233,13 @@ if [ "${1-}" = "--apply-master" ]; then
   if [ -n "$PANE" ]; then
     exec "$SCRIPT_DIR/claude-keel-master" ${PROJECT_ID:+--project "$PROJECT_ID"} --pane "$PANE"
   else
-    exec "$SCRIPT_DIR/claude-keel-master" ${PROJECT_ID:+--project "$PROJECT_ID"} --detached
+    exec "$SCRIPT_DIR/claude-keel-master" ${PROJECT_ID:+--project "$PROJECT_ID"} </dev/null
   fi
 fi
 
 # ── stage 1: work out what to replace ───────────────────────────────────────
 TICKET="" DRY="" MASTER="" FORCE="" HANDOFF="" RC="" PROJECT_ARG="" STOP="" LOCAL_PLUGINS=()
-RC_USAGE="usage: claude-keel-restart [<ticket>] [--rc] [--local-plugin <name>]… [--dry-run] | --master [--project <id>] [--handoff <file>] [--force] [--stop] [--dry-run]"
+RC_USAGE="usage: keel session restart [<ticket>] [--rc] [--local-plugin <name>]… [--dry-run] | --master [--project <id>] [--handoff <file>] [--force] [--stop] [--dry-run]"
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY=1 ;;
@@ -259,15 +256,15 @@ while [ $# -gt 0 ]; do
   shift
 done
 if [ -z "$MASTER" ] && { [ -n "$FORCE" ] || [ -n "$HANDOFF" ] || [ -n "$STOP" ] || [ -n "$PROJECT_ARG" ]; }; then
-  echo "claude-keel-restart: --force, --handoff, --stop and --project go with --master" >&2
+  echo "keel session restart: --force, --handoff, --stop and --project go with --master" >&2
   exit 2
 fi
 if [ -n "$MASTER" ] && [ -n "$RC" ]; then
-  echo "claude-keel-restart: the master always has Remote Control; --rc goes with a ticket" >&2
+  echo "keel session restart: the master always has Remote Control; --rc goes with a ticket" >&2
   exit 2
 fi
 if [ -n "$MASTER" ] && [ ${#LOCAL_PLUGINS[@]} -gt 0 ]; then
-  echo "claude-keel-restart: --local-plugin goes with a ticket" >&2
+  echo "keel session restart: --local-plugin goes with a ticket" >&2
   exit 2
 fi
 
@@ -277,16 +274,16 @@ if [ -n "$MASTER" ]; then
   . "$SCRIPT_DIR/lib/keel-config.sh"
   . "$SCRIPT_DIR/lib/project.sh"
   . "$SCRIPT_DIR/lib/master-project.sh"
-  KMP_WHO=claude-keel-restart
+  KMP_WHO="keel master restart"
   kmp_pick_id "$PROJECT_ARG" || exit 1
   PROJECT_ID="$KMP_ID"
   kmp_resolve "$PROJECT_ID" || exit 1
   TMUX_SESSION="$KMP_SAFE_NAME-master"
   MASTER_DIR="$(kmp_master_dir "$PROJECT_ID")" || exit 1
-  # The new master uses the same dir (claude-keel-master honours KEEL_MASTER_DIR).
+  # The new master uses the same dir (keel master start honours KEEL_MASTER_DIR).
   export KEEL_MASTER_DIR="$MASTER_DIR"
   SESSION_FILE="$MASTER_DIR/session.json"
-  [ -f "$SESSION_FILE" ] || { echo "claude-keel-restart: no master session for $KMP_NAME ($SESSION_FILE); start one with claude-keel-master --project $PROJECT_ID" >&2; exit 1; }
+  [ -f "$SESSION_FILE" ] || { echo "keel session restart: no master session for $KMP_NAME ($SESSION_FILE); start one with keel master start --project $PROJECT_ID" >&2; exit 1; }
   PID="$(jq -r '.pid // empty' "$SESSION_FILE")"
   RECORDED_PID="$PID"
   SID="$(jq -r '.sessionId // empty' "$SESSION_FILE")"
@@ -295,7 +292,7 @@ if [ -n "$MASTER" ]; then
 
   # Is the pid still a Claude process? (ps is blocked in the sandbox.)
   if ! ps -p 1 >/dev/null 2>&1; then
-    echo "claude-keel-restart: can't run ps here — sandboxed. Run claude-keel-restart as the first word of the command, nothing chained." >&2
+    echo "keel session restart: can't run ps here — sandboxed. Run keel session restart as the first word of the command, nothing chained." >&2
     exit 1
   fi
   if [ -n "$PID" ] && [[ "$(ps -p "$PID" -o command= 2>/dev/null || true)" != *claude* ]]; then
@@ -332,7 +329,7 @@ if [ -n "$MASTER" ]; then
   if [ -z "$PID" ] && [ -z "$RECORDED_PID" ] && [ -n "$STARTED_AT" ] && [ "$(age_of "$STARTED_AT")" -lt 180 ]; then
     # session.json is under 3 minutes old with no pid and no process found yet:
     # Claude is still coming up. Starting another now would run two masters.
-    echo "claude-keel-restart: master is still starting (session $SID, started $STARTED_AT); try again in a few minutes" >&2
+    echo "keel session restart: master is still starting (session $SID, started $STARTED_AT); try again in a few minutes" >&2
     exit 1
   fi
   if [ -n "$PANE" ] && ! tmux display-message -p -t "$PANE" '#{pane_id}' >/dev/null 2>&1; then PANE=""; fi
@@ -340,7 +337,7 @@ if [ -n "$MASTER" ]; then
   # A graceful restart leaves a handoff behind; record the one named.
   if [ -n "$HANDOFF" ]; then
     case "$HANDOFF" in /*) ;; *) HANDOFF="$(pwd)/$HANDOFF" ;; esac
-    [ -f "$HANDOFF" ] || { echo "claude-keel-restart: no such handoff file: $HANDOFF" >&2; exit 1; }
+    [ -f "$HANDOFF" ] || { echo "keel session restart: no such handoff file: $HANDOFF" >&2; exit 1; }
   fi
   RECORDED="${HANDOFF:-$(jq -r '.handoff // empty' "$SESSION_FILE")}"
   if [ -z "$FORCE" ] && [ -n "$PID" ]; then
@@ -351,7 +348,7 @@ if [ -n "$MASTER" ]; then
       [ "$(stat -f %m "$RECORDED")" -ge "$START_EPOCH" ] && FRESH=1
     fi
     [ -n "$FRESH" ] || {
-      echo "claude-keel-restart: no handoff written since this master started ($STARTED_AT)." >&2
+      echo "keel session restart: no handoff written since this master started ($STARTED_AT)." >&2
       echo "Write one into the master handoffs folder and pass --handoff <file>, or use --force." >&2
       exit 1
     }
@@ -387,10 +384,10 @@ if [ -n "$MASTER" ]; then
     fi
     # Nothing to kill: start the new master straight away.
     if [ -n "$PANE" ]; then exec "$SCRIPT_DIR/claude-keel-master" --project "$PROJECT_ID" --pane "$PANE"; fi
-    exec "$SCRIPT_DIR/claude-keel-master" --project "$PROJECT_ID" --detached
+    exec "$SCRIPT_DIR/claude-keel-master" --project "$PROJECT_ID" </dev/null
   fi
   if ! tmux has-session 2>/dev/null; then
-    echo "claude-keel-restart: the master isn't in tmux and no tmux server is running to run the restart in" >&2
+    echo "keel session restart: the master isn't in tmux and no tmux server is running to run the restart in" >&2
     exit 1
   fi
   mkdir -p "$(dirname "$LOG")"
@@ -408,20 +405,28 @@ fi
 if [ -z "$TICKET" ]; then
   TICKET="$("$SCRIPT_DIR/workflow-unit" 2>/dev/null | cut -f3 || true)"
   [ -n "$TICKET" ] && [ "$TICKET" != "-" ] || {
-    echo "claude-keel-restart: not in a ticket checkout; name the ticket" >&2
+    echo "keel session restart: not in a ticket checkout; name the ticket" >&2
     exit 2
   }
 fi
 
+# The keel-board CLI from its plugin folder on this Mac (never a lookup that starts
+# claude, never a bare name on PATH): without keel-board there is no session record.
+KEEL_BOARD_ROOT="$(ksr_live_root keel-board 2>/dev/null || true)"
+KEEL_BOARD="${KEEL_BOARD_ROOT:+$KEEL_BOARD_ROOT/bin/keel-board}"
+[ -n "$KEEL_BOARD" ] && [ -x "$KEEL_BOARD" ] || {
+  echo "keel session restart: keel-board is not installed on this Mac, and it is what knows $TICKET's session; start a fresh one by hand: cd <its worktree> && keel session start \"/keel:project-manager Let's work on ./<workflow dir>/ project\"" >&2
+  exit 1
+}
 INFO="$("$KEEL_BOARD" session "$TICKET" --json)" || [ -n "${INFO:-}" ] || exit 1
 DIR="$(jq -r '.worktreeDir // empty' <<<"$INFO")"
 WF="$(jq -r '.workflowDir' <<<"$INFO")"
-[ -n "$DIR" ] || { echo "claude-keel-restart: $TICKET has no live worktree" >&2; exit 1; }
+[ -n "$DIR" ] || { echo "keel session restart: $TICKET has no live worktree" >&2; exit 1; }
 
 # The calling session if it is one of the ticket's, else the newest one.
 TARGET="$(jq -c --arg me "${CLAUDE_PID:-}" '
   (.liveSessions | map(select((.pid | tostring) == $me)) | first) // .activeSession' <<<"$INFO")"
-[ "$TARGET" != "null" ] || { echo "claude-keel-restart: no live Claude session for $TICKET" >&2; exit 1; }
+[ "$TARGET" != "null" ] || { echo "keel session restart: no live Claude session for $TICKET" >&2; exit 1; }
 PID="$(jq -r .pid <<<"$TARGET")"
 PANE="$(jq -r '.tmuxPane // empty' <<<"$TARGET")"
 LIVE_COUNT="$(jq '.liveSessions | length' <<<"$INFO")"
@@ -432,15 +437,15 @@ LIVE_COUNT="$(jq '.liveSessions | length' <<<"$INFO")"
 STARTED="$(TZ=UTC ps -p "$PID" -o lstart= 2>/dev/null || true)"
 COMMAND="$(ps -p "$PID" -o command= 2>/dev/null || true)"
 if [ -z "$STARTED" ] && ! ps -p 1 >/dev/null 2>&1; then
-  echo "claude-keel-restart: can't run ps here — sandboxed. Run claude-keel-restart as the first word of the command, nothing chained." >&2
+  echo "keel session restart: can't run ps here — sandboxed. Run keel session restart as the first word of the command, nothing chained." >&2
   exit 1
 fi
 if [ "$(squash "$STARTED")" != "$(jq -r .procStart <<<"$TARGET")" ] || [[ "$COMMAND" != *claude* ]]; then
-  echo "claude-keel-restart: pid $PID is no longer $TICKET's session (keel-board catches up within 15 s)" >&2
+  echo "keel session restart: pid $PID is no longer $TICKET's session (keel-board catches up within 15 s)" >&2
   exit 1
 fi
 if [ -z "$PANE" ] && ! tmux has-session 2>/dev/null; then
-  echo "claude-keel-restart: the session isn't in tmux and no tmux server is running to reopen it in" >&2
+  echo "keel session restart: the session isn't in tmux and no tmux server is running to reopen it in" >&2
   exit 1
 fi
 
@@ -472,7 +477,7 @@ show_left_behind "$PID" || true
 mkdir -p "$(dirname "$LOG")"
 # The tmux server's PATH is launchd's bare one (no Homebrew tmux, no node), so
 # stage 2 carries this shell's; in try mode also the try variables (nothing else
-# of this environment reaches stage 2, and claude-keel --dir hands them on to the
+# of this environment reaches stage 2, and keel session start --dir hands them on to the
 # new session's window or pane).
 ktg_try_env_args || exit 1
 tmux run-shell -b "PATH=$(printf '%q' "$PATH") $(ktg_try_env_quoted)$(printf '%q ' "$SELF" --apply "$PID" "$DIR" "$PROMPT" "$PANE" "$RC" ${LOCAL_PLUGINS[@]+"${LOCAL_PLUGINS[@]}"}) >>$(printf '%q' "$LOG") 2>&1"

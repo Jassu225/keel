@@ -3,7 +3,7 @@
 // the supervisor that starts or hard-restarts the master, and the stop.
 //
 // Every project can have its own master, so every project has its own dir,
-// <dataDir>/master/<projectId>/ (the same dir claude-keel-master and the
+// <dataDir>/master/<projectId>/ (the same dir keel master start and the
 // keel-master mod use, KEEL_MASTER_DIR). Its files:
 //   session.json        { v: 1, sessionId, pid, tmuxPane, cwd, startedAt, handoff } — the launcher writes it, the mod fills pid
 //   heartbeat.json      { sessionId, at, busy } — the mod, every 30 s
@@ -42,7 +42,11 @@ import { ksPluginRoot } from './ksroot.js';
 // Kept here, in one place: part D owns these scripts and their flags.
 /** The launcher that starts a master (the scripts dir is found by it). */
 export const MASTER_START_SCRIPT = 'claude-keel-master';
-/** No live master: start the project's in a new tmux window (or a new tmux session). */
+/**
+ * No live master: start the project's (its tmux session, and a window showing it).
+ * keel 2.14.0 ignores `--detached` (a master always runs that way); it is still
+ * passed so a keel older than this keel-board starts it the same way.
+ */
 export const masterStartCmd = (projectId: string): readonly string[] => [MASTER_START_SCRIPT, '--project', projectId, '--detached'];
 
 /** A request older than this, with a stale heartbeat, means the master is stuck. */
@@ -627,7 +631,7 @@ const realEnd: EndDeps = {
 /**
  * End a master session that did not stop: its tmux pane — only when the pane
  * sits in the project's own master tmux session `tmuxSession` (never a terminal
- * the master was run from by hand, as claude-keel-restart --stop checks) — then
+ * the master was run from by hand, as keel session restart --stop checks) — then
  * its process (SIGTERM). Returns what was done, for the log.
  */
 export function endMasterSession(session: MasterSession | null, pid: number | null, tmuxSession: string | null = null, deps: EndDeps = realEnd): string {
@@ -658,7 +662,7 @@ export function endMasterSession(session: MasterSession | null, pid: number | nu
 
 // ── processes ──────────────────────────────────────────────────────────────
 
-/** Whether `pid` is a running Claude process (the same test claude-keel-master
+/** Whether `pid` is a running Claude process (the same test keel master start
  * uses: `ps` shows a command containing "claude"). */
 export function pidIsClaude(pid: number): boolean {
   try {
@@ -675,7 +679,7 @@ export function pidIsClaude(pid: number): boolean {
 let scriptsDirCache: string | null = null;
 
 /**
- * The keel plugin's scripts/, where claude-keel-master and claude-keel-restart live.
+ * The keel plugin's scripts/, where keel master start and keel session restart live.
  * KEEL_SCRIPTS_DIR overrides; else the keel plugin's folder (lib/ksroot.ts: the
  * registry, then `claude plugin list`; clone or installed); else walk up from
  * this file to a dir holding ks/scripts (running from the repo); else ask the

@@ -6,7 +6,7 @@
  *   project.remotes   the addresses of the project it is for (host/owner/repo)
  *   worktree          dir, ticket_names, before[], copy[], setup[]
  *   rules             files of the profile plugin added to a session's context
- *   sources           where its work comes from (keel-start, the workflow commands)
+ *   sources           where its work comes from (keel start, the workflow commands)
  *   knowledge         path of its knowledge base
  *   ticketPrefixes    the keys of its tracker's tickets (`KAR`), so no unit prefix takes one
  *   review.loop       the name of the review-loop skill the agent runs after its PR (`greploop`)
@@ -15,7 +15,7 @@
  *   master.rules      files of the profile plugin appended to the master's system prompt, after the Keel rules
  *
  * A project on the list uses the profile folder a person gave it
- * (`keel-project profile --set <folder>`), else the first profile that names one
+ * (`keel project profile --set <folder>`), else the first profile that names one
  * of its remotes. A project without one still works: only the scripts that run
  * a project's own commands do nothing for it.
  *
@@ -43,15 +43,15 @@ export interface Profile {
   project?: { remotes?: string[] };
   worktree?: { dir?: string; ticket_names?: boolean; before?: string[]; copy?: string[]; setup?: string[] };
   rules?: string[];
-  /** Where the project's work comes from, beside the backlog and the user's words (keel-start, the workflow commands). */
+  /** Where the project's work comes from, beside the backlog and the user's words (keel start, the workflow commands). */
   sources?: unknown[];
   /** The project's knowledge base, for the workflow commands. */
   knowledge?: { path?: string };
   /** The keys of the project's tracker tickets (`["KAR"]`): a unit prefix never takes one (lib/unit-prefix.ts). */
   ticketPrefixes?: string[];
-  /** What the agent does with a PR once it is open. The commands read it with `keel-project profile --json` (`.profile.review.loop`). */
+  /** What the agent does with a PR once it is open. The commands read it with `keel project profile --json` (`.profile.review.loop`). */
   review?: { loop?: string; rerequest?: string };
-  /** The project's master session: `plugins`, loaded by claude-keel-master after keel-master (--plugin-dir from their marketplace's copy, never installed); `rules`, files of the profile plugin appended to the master's system prompt after the Keel rules. */
+  /** The project's master session: `plugins`, loaded by keel master start after keel-master (--plugin-dir from their marketplace's copy, never installed); `rules`, files of the profile plugin appended to the master's system prompt after the Keel rules. */
   master?: { plugins?: string[]; rules?: string[] };
   [key: string]: unknown;
 }

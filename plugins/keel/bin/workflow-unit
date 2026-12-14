@@ -1,3 +1,4 @@
 #!/bin/bash
-# The keel plugin's bin/ is on PATH for Claude's Bash tool; this runs scripts/workflow-unit.
+# Old name (keel 2.14.0 made it internal; removed in the next release): runs scripts/workflow-unit.
+# Silent: it prints data scripts read.
 exec "$(cd "$(dirname "${BASH_SOURCE[0]}")/../scripts" && pwd)/workflow-unit" "$@"

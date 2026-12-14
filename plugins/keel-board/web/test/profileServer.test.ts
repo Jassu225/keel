@@ -130,14 +130,17 @@ test('applyRestore: one profile replace with the whole version on stdin; a refus
 
 test('spawnRunner: arguments reach keel-project whole through the login shell, never as part of a command line', async () => {
   const home = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'keel-board-home-'));
-  const bin = join(home, '.local', 'bin');
+  // A stub keel plugin (KEEL_ROOT_KEEL: the resolver's first source) whose keel-project prints each
+  // argument on its own line, and its folder.
+  const bin = join(home, 'keel', 'scripts');
   mkdirSync(bin, { recursive: true });
   const proof = join(home, 'PROOF');
-  // A stub keel-project: prints each argument on its own line, and its folder.
   writeFileSync(join(bin, 'keel-project'), '#!/bin/sh\nfor a in "$@"; do printf "%s\\n" "$a"; done\npwd\n');
   chmodSync(join(bin, 'keel-project'), 0o755);
   const prev = process.env.HOME;
+  const prevRoot = process.env.KEEL_ROOT_KEEL;
   process.env.HOME = home;
+  process.env.KEEL_ROOT_KEEL = join(home, 'keel');
   try {
     const cwd = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'keel-board-cwd-'));
     const nasty = `"; touch ${proof}; echo "  $(touch ${proof}) \`touch ${proof}\``;
@@ -167,5 +170,7 @@ test('spawnRunner: arguments reach keel-project whole through the login shell, n
   } finally {
     if (prev === undefined) delete process.env.HOME;
     else process.env.HOME = prev;
+    if (prevRoot === undefined) delete process.env.KEEL_ROOT_KEEL;
+    else process.env.KEEL_ROOT_KEEL = prevRoot;
   }
 });

@@ -262,8 +262,8 @@ not a setting: the master reads it each pass (`slack user me --json`).
 
 ## The master
 
-- **Plugin `plugins/keel-master/`**, loaded only by `claude-keel-master`
-  (`claude-keel --local-plugin keel-master …`): skills `briefing`, `restart`,
+- **Plugin `plugins/keel-master/`**, loaded only by `keel master start`
+  (`keel session start --local-plugin keel-master …`): skills `briefing`, `restart`,
   `stop`, `delegate`, `start` (`/keel-master:…`; `log-in` and `log-off` are stashed in
   `stash/skills/` since 0.3.0), the wake-up mod `hooks/register.ts`, the master
   instructions it sends as hidden `prompt.submit` context.
@@ -278,14 +278,14 @@ not a setting: the master reads it each pass (`slack user me --json`).
   the store and are no longer read, apart from the fill-in and a masterRequests
   doc that names no project. A device runs a project's master only if it follows
   the project (its checkout is where the master starts).
-- **Runs in** that project's checkout (`keel-project root <id>`), in its own
+- **Runs in** that project's checkout (`keel project root <id>`), in its own
   tmux session `<project name>-master`, Remote Control on.
 - **Files**: everything of one master is in its own dir,
   `<dataDir>/master/<projectId>/` (`KEEL_MASTER_DIR`, the "masterDir" below).
   Files straight in `<dataDir>/master/` are an older release's and are no longer
   read or written. `<dataDir>` = the keel-board data dir (`src/lib/datadir.mjs`).
 - **Identity**: `<masterDir>/session.json` — `{ v: 1, sessionId, pid,
-  tmuxPane, cwd, startedAt, handoff: string | null }`. `claude-keel-master` writes
+  tmuxPane, cwd, startedAt, handoff: string | null }`. `keel master start` writes
   it at launch (it picks the session id and passes `--session-id`); the mod
   fills `pid` once loaded. The daemon and board find the master only through
   this file.
@@ -304,12 +304,12 @@ not a setting: the master reads it each pass (`slack user me --json`).
     ~70%): the master writes a handoff with
     `/keel:create_handoff` into `$KEEL_MASTER_HANDOFFS` (`<masterDir>/handoffs/`),
     records it in `session.json.handoff`, then runs
-    `claude-keel-restart --master --project <id>`.
+    `keel master restart --project <id>`.
   - Hard (daemon: a request pending > 15 min and heartbeat older than 5 min):
-    `claude-keel-restart --master --project <id> --force` — no handoff; the new
+    `keel master restart --project <id> --force` — no handoff; the new
     session resumes from the latest one there is.
   - Start (no live master process): the daemon runs
-    `claude-keel-master --project <id> --detached` (a new window in the project's
+    `keel master start --project <id> --detached` (a new window in the project's
     tmux session, or that session created).
   - Every new master's first message: `/keel-master:start` (its own skill — "Let's resume working on this project" made a master in the karmasuite checkout resume a ticket workflow instead);
     it reads the newest file in the master handoffs folder first.
@@ -337,7 +337,7 @@ not a setting: the master reads it each pass (`slack user me --json`).
 - **Stop** (`masters[id].stopped`): the board writes the flag first, so nothing
   restarts the master. Then the master device's daemon writes a `stop` request
   (the mod submits `/keel-master:stop`, which writes a handoff and runs
-  `claude-keel-restart --master --project <id> --stop --handoff <file>`: it ends
+  `keel master restart --project <id> --stop --handoff <file>`: it ends
   the session and starts none). The request is written for a master that is
   still starting too (the mod takes it once loaded). The daemon ends a session
   that did not stop, counting from when the request was **taken** (gone from
@@ -463,8 +463,8 @@ and a **master** chip (live/busy/stale/starting/down, from heartbeat + session.j
 ## Decisions made while building
 
 - `briefing.enabled` defaults to **false**: no Briefing run is scheduled until it is turned on in Settings. A project's master itself no longer depends on it: it runs once someone presses Start (every master starts stopped), and once gone it is marked stopped and stays down until Start.
-- The launcher loads the plugin with `claude-keel --local-plugin keel-master` (the repo folder, no install). The master instructions ride as hidden `prompt.submit` context on the conversation's first prompt and on every wake-up. They were a `prompt.compose` section at first, but Claude Code's built-in guard `cc-plugin-sec-default` (Team/Enterprise accounts) skips that event for user-tier plugins, so they never arrived. The mod logs every wake-up it submits to `master/mod.log` with whether it entered or was dropped (and why).
-- A fourth skill, `/keel-master:restart <reason>`, holds the graceful restart (handoff into `$KEEL_MASTER_HANDOFFS`, then `claude-keel-restart --master --handoff <file>`). The board's restart request and the mod's context check (past 70%, once, when idle) all use it.
+- The launcher loads the plugin with `keel session start --local-plugin keel-master` (the repo folder, no install). The master instructions ride as hidden `prompt.submit` context on the conversation's first prompt and on every wake-up. They were a `prompt.compose` section at first, but Claude Code's built-in guard `cc-plugin-sec-default` (Team/Enterprise accounts) skips that event for user-tier plugins, so they never arrived. The mod logs every wake-up it submits to `master/mod.log` with whether it entered or was dropped (and why).
+- A fourth skill, `/keel-master:restart <reason>`, holds the graceful restart (handoff into `$KEEL_MASTER_HANDOFFS`, then `keel master restart --handoff <file>`). The board's restart request and the mod's context check (past 70%, once, when idle) all use it.
 - The launcher exports `KEEL_MASTER_DIR=<dataDir>/master/<projectId>`, `KEEL_MASTER_HANDOFFS=$KEEL_MASTER_DIR/handoffs`, `KEEL_MASTER_PROJECT` and `KEEL_MASTER_PROJECT_NAME`; without `KEEL_MASTER_DIR` the mod does nothing. Only the master `session.json` names may write `session.json` and the heartbeat.
 - Request file names are `<new Date().toISOString()>-<trigger>.json`, written as a dot-file and renamed; a request is dropped when one with the same trigger is pending.
 - `<masterDir>/daemon-state.json` `{v, slotAt, lastActionAt, lastAction, wasStopped, stopRequestedAt, missedWhileStopped}` is the daemon's own (slots handled, the 10-minute action gap, the stop it acted on, when it asked the master to stop, and whether a scheduled run was missed while stopped). Others may read it, never write it.
@@ -474,13 +474,13 @@ and a **master** chip (live/busy/stale/starting/down, from heartbeat + session.j
 - **`notices.json` replaces `item.notified`.** The daemon used to record each notice on the item (re-read, then upsert the whole doc), which raced the board: an archive or due change landing in between was reverted. Now it keeps `<masterDir>/notices.json` `{v: 1, items: {<uid>: {hot?, overdue?, lastNag?}}}` (atomic write before the notice is sent; uids no longer open are pruned) and never writes an item. A due change needs no clearing: the daemon counts a notice only if sent after the latest `dueHistory` entry, so moving a due time (CLI or board) re-arms every notice. The CLI still refuses a `notified` field in its input.
 - **Writers re-read before writing.** The CLI's `add` (update) and `evidence`, and the board's archive, re-read the item right before the write and skip one archived meanwhile (`{skipped: 'archived'}`); the due route reads right before its write. A write landing in the milliseconds between that read and the write can still be lost: PocketBase REST has no transaction.
 - **`archivedAt` is mirrored** on `briefing_items` (`''` while open; index (projectKey, archivedAt)). The board loads `status = 'open' || archivedAt >= now − 60 days` (Firestore: two queries), so an item archived today that fell due long ago still shows, and the Daily log reaches back 60 days.
-- **Finding the master's process.** `session.json` has `pid: null` until the mod fills it, so `claude-keel-master`, `claude-keel-restart --master` and the board look the process up by session id in `~/.claude/sessions/*.json` (`kind: interactive`, a live pid running `claude`), as the daemon does through its live sessions. With no process found and `session.json` under 3 minutes old the master is **starting**: `claude-keel-master` refuses to start another, `claude-keel-restart --master` exits 1 (with `--force` too: it restarts only a process it found), and the board shows `starting`. The restart's own relaunch passes `KEEL_MASTER_REPLACING=<old session id>` so `claude-keel-master` may replace the session it just stopped. The board counts the heartbeat only when its `sessionId` is session.json's.
+- **Finding the master's process.** `session.json` has `pid: null` until the mod fills it, so `keel master start`, `keel master restart` and the board look the process up by session id in `~/.claude/sessions/*.json` (`kind: interactive`, a live pid running `claude`), as the daemon does through its live sessions. With no process found and `session.json` under 3 minutes old the master is **starting**: `keel master start` refuses to start another, `keel master restart` exits 1 (with `--force` too: it restarts only a process it found), and the board shows `starting`. The restart's own relaunch passes `KEEL_MASTER_REPLACING=<old session id>` so `keel master start` may replace the session it just stopped. The board counts the heartbeat only when its `sessionId` is session.json's.
 - The daemon also counts a master with `pid: null` as starting (not down) while `heartbeat.json` is under 2 minutes old and its `sessionId` matches session.json's, past the 3-minute `startedAt` grace too.
-- The daemon runs `claude-keel-master` / `claude-keel-restart` detached with their output appended to `<masterDir>/launch.log` (no pipes back to the daemon, so a daemon exit can't SIGPIPE them), through `zsh -c` with the login profile (tmux and claude on PATH under launchd) and the script + args as argv. Only those two get `KEEL_MASTER_DIR=<dataDir>/master/<projectId>` in their env; `claude-keel-master` uses it when set (else resolves the data dir), and `claude-keel-restart --master` passes its own on to the relaunch.
+- The daemon runs `keel master start` / `keel session restart` detached with their output appended to `<masterDir>/launch.log` (no pipes back to the daemon, so a daemon exit can't SIGPIPE them), through `zsh -c` with the login profile (tmux and claude on PATH under launchd) and the script + args as argv. Only those two get `KEEL_MASTER_DIR=<dataDir>/master/<projectId>` in their env; `keel master start` uses it when set (else resolves the data dir), and `keel master restart` passes its own on to the relaunch.
 - **`master_events` is history, not state.** The daemon decides from its files (session.json, heartbeat, requests/, daemon-state.json), never from `master_events`; the Activity Log only reads it. A start/restart event is written as the command launches and completed (`result`) after that first write settled, so the update finds the record instead of creating a second one. A daemon that restarts before the command exits leaves it without a result (the board shows *No result* after 15 min). The daemon records a schedule request only when it writes or drops one, not a failed file write (that tick retries every minute).
 - **The Activity Log's backup rows still come from `/api/backup-runs`** (the CLI judges running vs interrupted by the run's pid); the shared provider subscribes to `backup_runs` only as a change signal for that re-read. `useBriefing` keeps the newest 100 briefing runs (was 30) so the log reaches back further.
 
-- **Start master** (board, shown while no master runs, in place of Restart): the board writes `<masterDir>/start-request.json` `{v:1, at, by}`; the daemon watches the master folders and takes it within a second (its 60 s tick catches one it missed), briefing on or off, and runs `claude-keel-master --project <id> --detached` unless a master runs or is starting (no 10-minute gap: a person asked). Recorded in `master_events` (`kind: 'start'`, `by: 'board'`). Restart with no running master is refused (409), and a master drops any `restart` request made before its `startedAt`, so a fresh master never restarts itself on an old click.
+- **Start master** (board, shown while no master runs, in place of Restart): the board writes `<masterDir>/start-request.json` `{v:1, at, by}`; the daemon watches the master folders and takes it within a second (its 60 s tick catches one it missed), briefing on or off, and runs `keel master start --project <id> --detached` unless a master runs or is starting (no 10-minute gap: a person asked). Recorded in `master_events` (`kind: 'start'`, `by: 'board'`). Restart with no running master is refused (409), and a master drops any `restart` request made before its `startedAt`, so a fresh master never restarts itself on an old click.
 
 
 ## Decisions of 2026-12-01 (Desk)

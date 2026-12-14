@@ -164,7 +164,7 @@ ks_register_root() {
 # baked-in root, no sibling, never `claude`), so a plugin update needs no
 # rewrite. Atomic (a running shim is never overwritten in place). The folder
 # list comes in on fd 3, closed for the command, so the command keeps the
-# caller's stdin (a terminal for `keel-config secret`'s hidden prompt, or a
+# caller's stdin (a terminal for `keel config secret`'s hidden prompt, or a
 # pipe); v2 read it on stdin, which the command then inherited.
 KSR_SHIM_MARK='# keel-shim v3'
 ksr_write_shim() { # plugin cmd [dir]
@@ -174,7 +174,7 @@ ksr_write_shim() { # plugin cmd [dir]
   mkdir -p "$dir" || return 1
   {
     printf '#!/bin/bash\n%s\n' "$KSR_SHIM_MARK"
-    printf '# Written by keel-setup: runs the %s plugin'"'"'s bin/%s from the folder Claude\n' "$plug" "$cmd"
+    printf '# Written by keel setup: runs the %s plugin'"'"'s bin/%s from the folder Claude\n' "$plug" "$cmd"
     printf '# loads it from now (KEEL_ROOT_*, directory marketplace, installed_plugins.json,\n'
     printf '# local registry entry), looked up on every run. See lib/keel-root.sh.\n'
     printf 'n=%q c=%q\n' "$plug" "$cmd"

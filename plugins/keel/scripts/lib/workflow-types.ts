@@ -32,7 +32,7 @@ export interface Phase {
   status: PhaseStatus;
   started_at: string | null;
   ended_at: string | null;
-  /** Engaged minutes in this phase, all iterations together; written by `keel-time --write`. */
+  /** Engaged minutes in this phase, all iterations together; written by `keel time --write`. */
   engaged_minutes?: number;
   /** The Claude session id that started the phase (written when the agent starts or resumes it; a resume overwrites it); absent = unknown, which never refuses anything. */
   session?: string;
@@ -63,7 +63,7 @@ export interface AutoState {
   lifted_ask?: string[];
 }
 
-/** `time_spent:` in state.yaml: totals from the keel time log, written by `keel-time --write`. */
+/** `time_spent:` in state.yaml: totals from the keel time log, written by `keel time --write`. */
 export interface TimeSpent {
   engaged_minutes: number;
   idle_cutoff_minutes?: number;

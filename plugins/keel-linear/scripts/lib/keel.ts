@@ -4,26 +4,33 @@
 // profile does not name this source). One copy for every Keel plugin, so a fix
 // there reaches this CLI without a release here. Plugins never point at each
 // other's files by a relative path: the folder comes from KEEL_SCRIPTS (the
-// `linear` wrapper sets it) or from `keel-root keel`.
+// `linear` wrapper sets it) or from `keel root keel` (an older keel: `keel-root keel`).
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-/** keel's scripts/ folder: KEEL_SCRIPTS, else `keel-root keel` (PATH, then ~/.local/bin). */
+/** keel's scripts/ folder: KEEL_SCRIPTS, else `keel root keel`, else `keel-root keel` (each: PATH, then ~/.local/bin). */
 export function keelScriptsDir(): string {
   const set = process.env.KEEL_SCRIPTS?.trim();
   if (set) return set;
-  for (const bin of ['keel-root', join(homedir(), '.local', 'bin', 'keel-root')]) {
+  const home = join(homedir(), '.local', 'bin');
+  const tries: [string, string[]][] = [
+    ['keel', ['root', 'keel']],
+    [join(home, 'keel'), ['root', 'keel']],
+    ['keel-root', ['keel']],
+    [join(home, 'keel-root'), ['keel']],
+  ];
+  for (const [bin, args] of tries) {
     try {
-      const root = execFileSync(bin, ['keel'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+      const root = execFileSync(bin, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
       if (root && existsSync(join(root, 'scripts', 'lib', 'env.ts'))) return join(root, 'scripts');
     } catch {
       // not this one
     }
   }
-  console.error('keel-linear: the keel plugin was not found (keel-root keel). Install keel, then run keel-setup apply.');
+  console.error('keel-linear: the keel plugin was not found (keel root keel). Install keel, then run keel setup apply.');
   process.exit(1);
 }
 

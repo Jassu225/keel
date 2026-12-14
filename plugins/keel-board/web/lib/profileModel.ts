@@ -3,9 +3,9 @@
 // browser, the routes (lib/profileServer.ts) and the tests all use it.
 //
 // What the page shows is three layers of one project's setup:
-//   profile  keelProfile (shared, newest wins)       edited with `keel-project profile set|unset`
+//   profile  keelProfile (shared, newest wins)       edited with `keel project profile set|unset`
 //   store    the shared settings (projectSettings)    edited where they already are on the page
-//   device   this Mac's overrides and folders         edited with `keel-project override set|unset`
+//   device   this Mac's overrides and folders         edited with `keel project override set|unset`
 // Everything here is about telling them apart and building the edits; the commands
 // themselves are run by the server (the board never writes projects.json).
 
@@ -19,7 +19,7 @@ export const isObject = (v: unknown): v is Json => typeof v === 'object' && v !=
 const UNSAFE = new Set(['__proto__', 'constructor', 'prototype']);
 const SEGMENT_RE = /^[A-Za-z0-9_-]+$/;
 
-/** A dotted profile path as `keel-project profile set|unset` takes it (worktree.dir, sources.0.start). */
+/** A dotted profile path as `keel project profile set|unset` takes it (worktree.dir, sources.0.start). */
 export function isProfilePath(path: unknown): path is string {
   if (typeof path !== 'string' || !path || path.length > 200) return false;
   return path.split('.').every((p) => SEGMENT_RE.test(p) && !UNSAFE.has(p));
@@ -109,7 +109,7 @@ export function showScalar(v: unknown): string {
   return JSON.stringify(v);
 }
 
-// ── answers of keel-project ─────────────────────────────────────────────────
+// ── answers of keel project ─────────────────────────────────────────────────
 
 export interface Failure {
   /** refused: an edit that fails the profile's checks (exit 1); error: anything else (exit 2, a start failure). */
@@ -119,7 +119,7 @@ export interface Failure {
   problems: string[];
 }
 
-/** What a failed `keel-project` run says: its first line (without the `keel-project: ` prefix) and the `  - problem` lines under it. */
+/** What a failed `keel project` run says: its first line (without the `keel project: ` prefix) and the `  - problem` lines under it. */
 export function parseFailure(code: number | null, stderr: string): Failure {
   const lines = stderr.split('\n').map((l) => l.replace(/\s+$/, ''));
   const problems = lines.flatMap((l) => {
@@ -127,7 +127,7 @@ export function parseFailure(code: number | null, stderr: string): Failure {
     return m ? [m[1]] : [];
   });
   const head = lines.find((l) => l.trim() && !/^\s+- /.test(l)) ?? '';
-  const message = head.replace(/^keel-project:\s*/, '').trim() || (code === null ? 'keel-project did not finish' : `keel-project failed (exit ${code})`);
+  const message = head.replace(/^keel[- ]project:\s*/, '').trim() || (code === null ? 'keel project did not finish' : `keel project failed (exit ${code})`);
   // Exit 1 with problems listed is a refused edit; exit 1 without any (no such project, not a project) is an error.
   return { kind: code === 1 && problems.length > 0 ? 'refused' : 'error', message, problems };
 }
@@ -166,7 +166,7 @@ export function parseEdit(body: unknown): EditRequest | { error: string } {
 }
 
 /**
- * The argv of `keel-project` for an edit (after the command name). The project goes in with
+ * The argv of `keel project` for an edit (after the command name). The project goes in with
  * `--project`, then `--` so a value that starts with a dash is a value, not an option. A profile
  * value is sent as JSON, always (a string "123" stays a string: `profile set` would read a bare 123 as a number).
  */
@@ -201,7 +201,7 @@ export function sameJson(a: unknown, b: unknown): boolean {
 }
 
 /**
- * The edits that turn `current` into `target`, one per top-level key. `keel-project profile set` takes a
+ * The edits that turn `current` into `target`, one per top-level key. `keel project profile set` takes a
  * dotted path (it has no root), so a restore is: unset the keys the version lacks, then set the keys that
  * differ. Keys that already match are left alone. The checks run on every step against the whole profile
  * at that moment, which is why the unsets come first (a step never meets a key that is about to go).

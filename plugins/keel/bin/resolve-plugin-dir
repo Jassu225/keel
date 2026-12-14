@@ -1,3 +1,4 @@
 #!/bin/bash
-# The keel plugin's bin/ is on PATH for Claude's Bash tool; this runs scripts/resolve-plugin-dir.
+# Removed in keel 2.14.0 (this copy goes in the next release): runs scripts/resolve-plugin-dir.
+[ -t 2 ] && echo "resolve-plugin-dir is going away: keel root <plugin>" >&2
 exec "$(cd "$(dirname "${BASH_SOURCE[0]}")/../scripts" && pwd)/resolve-plugin-dir" "$@"

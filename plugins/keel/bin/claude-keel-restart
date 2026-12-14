@@ -1,3 +1,4 @@
 #!/bin/bash
-# The keel plugin's bin/ is on PATH for Claude's Bash tool; this runs scripts/claude-keel-restart.
+# Old name (keel 2.14.0 renamed it; removed in the next release): runs scripts/claude-keel-restart.
+[ -t 2 ] && echo "claude-keel-restart is now: keel session restart (--master: keel master restart; --master --stop: keel master stop)" >&2
 exec "$(cd "$(dirname "${BASH_SOURCE[0]}")/../scripts" && pwd)/claude-keel-restart" "$@"

@@ -302,7 +302,7 @@ export interface DeviceCommandDoc {
    * The command's arguments (lib/device-commands.ts checks them before running).
    * No free text on purpose: whoever can write the store must not be able to
    * hand a Claude session its first message. A session starts with the fixed
-   * project-manager prompt keel-start-ticket prints, or none. The two booleans
+   * project-manager prompt keel start prints, or none. The two booleans
    * are checked flags, not text: `auto` (start-ticket: start in auto-mode) and
    * `on` (the `auto` command: turn auto-mode on or off for `unit`).
    */
@@ -441,7 +441,7 @@ export interface DeviceStore {
   watchMasterRequests?(onChange: (requests: MasterRequestDoc[]) => void, onError?: (e: Error) => void): Unsubscribe;
 }
 
-/** A project's shared row, `projects/{id}` (id = the `keel-project` registry id, e.g. `karmasuite-k3f9x2`). */
+/** A project's shared row, `projects/{id}` (id = the `keel project` registry id, e.g. `karmasuite-k3f9x2`). */
 export interface ProjectDoc {
   /** = doc id; the project's registry id. */
   uid: string;
@@ -453,7 +453,7 @@ export interface ProjectDoc {
   createdAt: string;
   /** The device id that created the row. */
   createdBy: string;
-  /** The prefix of this project's unit ids (`AGW` → `AGW-1`, `AGW-2`, …): 1–4 letters or digits, unique across projects. Set by `keel-project`; the daemon only copies it into a new row. */
+  /** The prefix of this project's unit ids (`AGW` → `AGW-1`, `AGW-2`, …): 1–4 letters or digits, unique across projects. Set by `keel project`; the daemon only copies it into a new row. */
   unitPrefix?: string;
   /** The next unit number to hand out (`keel-board projects next-unit`; only ever raised, in a transaction). */
   nextUnit?: number;

@@ -1,7 +1,7 @@
 #!/bin/bash
-# keel-start wrapper: start a unit of work in this folder's project
-# Usage: keel-start <words | item> | --backlog <entry> [--name <title>] [--id <id>] [--no-launch]
-#        (keel-start --help)
+# keel start wrapper: start a unit of work in this folder's project
+# Usage: keel start <words | item> | --backlog <entry> [--name <title>] [--id <id>] [--no-launch]
+#        (keel start --help)
 #
 # Stays in the caller's directory: the project is worked out from it.
 

@@ -1,6 +1,6 @@
 #!/bin/bash
-# keel-project wrapper: the projects the Keel plugins work in on this Mac
-# Usage: keel-project add|remove|list|show|id|root|is   (keel-project --help)
+# keel project wrapper: the projects the Keel plugins work in on this Mac
+# Usage: keel project add|remove|list|show|id|root|is   (keel project --help)
 #
 # Stays in the caller's directory: the project is worked out from it.
 

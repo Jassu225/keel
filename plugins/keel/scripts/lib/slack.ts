@@ -6,7 +6,7 @@ import type { SlackThread } from './workflow-types.js';
 
 /**
  * The folder the user ran the script in (the keel wrappers cd into scripts/ and
- * export it as KEEL_ORIGINAL_DIR): keel-root finds the plugin installed for that
+ * export it as KEEL_ORIGINAL_DIR): keel root finds the plugin installed for that
  * project, and the plugin's source guard judges that project, not keel's folder.
  */
 function callerDir(): string {
@@ -17,7 +17,8 @@ function callerDir(): string {
 /** The keel-slack plugin's `slack` wrapper, or null when keel-slack is not installed. */
 export function slackBin(keelRoot: string = path.join(SCRIPTS_DIR, 'keel-root')): string | null {
   try {
-    const root = execFileSync(keelRoot, ['keel-slack'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], cwd: callerDir() }).trim();
+    // --live: never `claude plugin list`, so a missing keel-slack costs nothing.
+    const root = execFileSync(keelRoot, ['keel-slack', '--live'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], cwd: callerDir(), timeout: 10_000 }).trim();
     const bin = path.join(root, 'scripts', 'slack');
     return root && existsSync(bin) ? bin : null;
   } catch {

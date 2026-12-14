@@ -1,5 +1,5 @@
 /**
- * The state.yaml `keel-start-ticket` writes for a Linear ticket: its shape, how a
+ * The state.yaml `keel start` writes for a Linear ticket: its shape, how a
  * reopened ticket's old state is carried onto fresh Linear data, and the
  * auto-mode block (`--auto`; `/keel:auto` and keel-board write the same shape).
  */
@@ -78,7 +78,7 @@ export function mergeWithExistingState(
     },
     prs: existing.prs ?? [],
     phases: existing.phases?.length ? existing.phases : fresh.phases,
-    // Time already spent survives a restart; `keel-time --write` keeps it current.
+    // Time already spent survives a restart; `keel time --write` keeps it current.
     ...(existing.time_spent ? { time_spent: existing.time_spent } : {}),
     // Auto-mode survives a restart: it is the user's switch, not Linear's data.
     ...(existing.auto ? { auto: existing.auto } : {})
@@ -94,7 +94,7 @@ export function withAutoBlock(state: TicketWorkflowState, auto: AutoState | null
   return { worktree_dir, auto, ...rest };
 }
 
-/** The block `--auto` writes: on, now, by $KEEL_AUTO_BY (a peer's name, from device-run) or keel-start-ticket. */
+/** The block `--auto` writes: on, now, by $KEEL_AUTO_BY (a peer's name, from device-run) or keel-start-ticket (a stored value: keel-board reads it). */
 export function autoBlock(env: NodeJS.ProcessEnv = process.env, now: Date = new Date()): AutoState {
   return { on: true, since: now.toISOString(), by: env.KEEL_AUTO_BY?.trim() || 'keel-start-ticket' };
 }

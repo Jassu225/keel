@@ -83,7 +83,7 @@ export const MAX_SKIP = 1000;
 
 /**
  * From `n` up, the first number whose card `<PREFIX>-<n>` does not exist
- * (`exists` gets the unit id, upper case, as keel-start names it). Without a
+ * (`exists` gets the unit id, upper case, as keel start names it). Without a
  * prefix nothing can be checked: `n` itself.
  */
 export async function firstFreeNumber(n: number, prefix: unknown, exists: (unit: string) => Promise<boolean>): Promise<number> {

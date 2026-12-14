@@ -3,7 +3,7 @@
  * section 4), run on every edit whichever way it was made.
  *
  * `checkProfile` returns the problems, each one line that names the field;
- * empty means good. Who acts on them: `keel-project` refuses a write that has
+ * empty means good. Who acts on them: `keel project` refuses a write that has
  * problems, the board's daemon refuses to push a hand edit that has problems,
  * and a profile that arrives from the store is written even when its references
  * do not resolve on this Mac (the problem is reported, not refused).

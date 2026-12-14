@@ -175,7 +175,7 @@ export function parseStateYaml(path: string): ParsedWorkUnit | null {
 
 /**
  * The worktree a state.yaml lives in, for one that says `worktree_dir: null`
- * (a start that stopped before recording it: keel-start-ticket's setup failed
+ * (a start that stopped before recording it: keel start's setup failed
  * after the worktree was made): the worktree holding the file, only when that
  * worktree is the unit's own, its folder named after it (`kar-13509` or
  * `kar-13509-…`, as create-worktree names it). Every worktree carries a copy of

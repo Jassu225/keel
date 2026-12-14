@@ -1,6 +1,6 @@
 ---
 name: delegate
-description: Do work the user asks the master for - plan it, split it into sessions when it splits cleanly, start them on this Mac or another (work that has a ticket, whatever its status, with device-run start-ticket on any Mac, this one included; work with no ticket with keel-start --no-launch + claude-keel-start, or new-session), brief and follow them through the peer list and cards, and report through the Plannotator Inbox when one needs a decision, is stuck or finishes. Use when the user asks the master to start, do, pick up or hand out work - a ticket (KAR-123 or a link) or plain words, possibly naming a Mac or a project.
+description: Do work the user asks the master for - plan it, split it into sessions when it splits cleanly, start them on this Mac or another (work that has a ticket, whatever its status, with device-run start-ticket on any Mac, this one included; work with no ticket with keel start --no-launch + keel session start --dir, or new-session), brief and follow them through the peer list and cards, and report through the Plannotator Inbox when one needs a decision, is stuck or finishes. Use when the user asks the master to start, do, pick up or hand out work - a ticket (KAR-123 or a link) or plain words, possibly naming a Mac or a project.
 argument-hint: <what to do, and where>
 ---
 
@@ -46,7 +46,7 @@ work with no ticket, or a project with no tracker, goes the other way.
   ```
 
   That device's daemon prepares the worktree and workflow and opens the session
-  in its own window. Never run `keel-start-ticket` yourself: from a Bash call it
+  in its own window. Never run `keel start KAR-123` yourself: from a Bash call it
   has no terminal and refuses. The command refuses a ticket whose card is still
   on another Mac: start it there, or ask the user whether it moves.
 - **Auto-mode:** when the user asks for the ticket to run on its own (auto, no
@@ -56,14 +56,13 @@ work with no ticket, or a project with no tracker, goes the other way.
 
 **Other work (words)**
 
-- This Mac, in this project: `keel-start "<the task in the user's words>" --no-launch`
+- This Mac, in this project: `keel start "<the task in the user's words>" --no-launch`
   (or `--backlog "<entry>" --no-launch` for an entry of the project's backlog) names
   the unit and prepares its worktree and workflow, and prints `KEEL_WORKTREE=` and
-  `KEEL_PROMPT=`. Then open the session there with `claude-keel-start <KEEL_WORKTREE>
+  `KEEL_PROMPT=`. Then open the session there with `keel session start --dir <KEEL_WORKTREE>
   "<KEEL_PROMPT>"` (its own Bash call): its own tmux session and its own window, like
-  a ticket's. Never `claude-keel --dir` here: that opens it as a background window
-  inside your own tmux session, where the user can't find it. Without `--no-launch`
-  `keel-start` refuses: a Bash call has no terminal to run a session in.
+  a ticket's. Without `--no-launch`
+  `keel start` refuses: a Bash call has no terminal to run a session in.
 - Another Mac: commands carry no free text, so in two steps.
 
   ```
@@ -73,7 +72,7 @@ work with no ticket, or a project with no tracker, goes the other way.
   Then find the new session with `keel-board peers --md` (the newest peer on that
   Mac, in that folder) and send the task to it as a message (below).
 - Another project on this Mac: `keel-board device-run self new-session <that
-  project's checkout>` (`keel-project show <id>` for its folder), then message it.
+  project's checkout>` (`keel project show <id>` for its folder), then message it.
 
 `--wait` prints the outcome; on `refused`, `expired` or `failed` read the message,
 fix the argument once, and report it if it still fails.

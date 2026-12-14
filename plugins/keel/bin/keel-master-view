@@ -1,3 +1,4 @@
 #!/bin/bash
-# The keel plugin's bin/ is on PATH for Claude's Bash tool; this runs scripts/keel-master-view.
+# Old name (keel 2.14.0 made it internal; removed in the next release): runs scripts/keel-master-view.
+[ -t 2 ] && echo "keel-master-view is internal now: keel master start opens the master's window" >&2
 exec "$(cd "$(dirname "${BASH_SOURCE[0]}")/../scripts" && pwd)/keel-master-view" "$@"

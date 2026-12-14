@@ -7,7 +7,7 @@ argument-hint: [project-directory-path]
 
 You are tasked with conducting comprehensive research across the codebase to answer user questions by spawning parallel sub-agents and synthesizing their findings.
 
-> **Unit workflow:** when `state.yaml` has a top-level `unit:` block (work started with `keel-start`, not from a Linear ticket), read "Unit Workflow" in `/keel:project-manager` first. Its rules replace this command's Linear, Slack and `~/git/ks-docs` steps.
+> **Unit workflow:** when `state.yaml` has a top-level `unit:` block (work started with `keel start`, not from a Linear ticket), read "Unit Workflow" in `/keel:project-manager` first. Its rules replace this command's Linear, Slack and `~/git/ks-docs` steps.
 
 > **Auto-mode:** read `auto.on` from the workflow's `state.yaml` once at the start. When it is set, nobody waits on the user: skip the research-plan check (Initial Setup, steps 4 and 5) and go straight to the steps below; skip the follow-up question at the end of Step 7; a question you cannot answer from the code goes to the project's master as `question` (keel-rules.md, "Auto-mode: asking the master"). The phase-skip proposal after this phase is `/keel:project-manager`'s.
 
@@ -91,7 +91,7 @@ When this command is invoked with a project directory path:
 
 ### Step 4: Gather metadata
 
-- Run the `spec_metadata.sh` script (in `$PATH`) to generate all relevant metadata (git commit, branch, repo info)
+- Run the `keel spec-metadata` script (in `$PATH`) to generate all relevant metadata (git commit, branch, repo info)
 
 ### Step 5: Update or create the research document
 

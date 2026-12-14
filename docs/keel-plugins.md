@@ -11,16 +11,16 @@ A plugin can give Keel four things:
 | Key | What it does | Who runs it |
 |---|---|---|
 | `events` | scripts run at a Keel event (today: a new worktree) | keel (`create-worktree`) |
-| `commands` | scripts a project's profile may name (a source's `start`) | keel (`keel-start`) |
-| `masterPlugins` | master-only plugins a profile may load into the project's master session | keel (`claude-keel-master`) |
+| `commands` | scripts a project's profile may name (a source's `start`) | keel (`keel start`) |
+| `masterPlugins` | master-only plugins a profile may load into the project's master session | keel (`keel master start`) |
 | `jobs` | background jobs | keel-board's daemon |
 
 And two keys about its own updates:
 
 | Key | What it does | Who reads it |
 |---|---|---|
-| `autoUpdate` | `true`: `keel-setup update` (and keel-board's hourly self-update) updates this plugin too, after the Keel plugins | keel (`keel-setup update`) |
-| `requires` | `{ "<plugin>": ">=x.y.z" }`: the versions of other plugins (usually Keel's) this release needs | keel (`keel-setup update`), keel-board's daemon |
+| `autoUpdate` | `true`: `keel setup update` (and keel-board's hourly self-update) updates this plugin too, after the Keel plugins | keel (`keel setup update`) |
+| `requires` | `{ "<plugin>": ">=x.y.z" }`: the versions of other plugins (usually Keel's) this release needs | keel (`keel setup update`), keel-board's daemon |
 
 Its ordinary Claude parts (hooks, skills, commands, agents, MCP servers) stay as
 they are. Claude Code loads those, not Keel.
@@ -45,7 +45,7 @@ my-plugin/
 ```jsonc
 // keel-plugin.json
 {
-  "autoUpdate": true,                           // keel-setup update keeps it at its newest release
+  "autoUpdate": true,                           // keel setup update keeps it at its newest release
   "requires": { "keel-board": ">=0.26.0" },      // ...but never ahead of the keel-board it needs
   "events": {
     "worktree-setup": {
@@ -80,7 +80,7 @@ my-plugin/
   have a length limit and show in `ps`. Read it with `jq`.
 - **`KEEL_PLUGIN_ROOT`** is set to the plugin's folder.
 - **No secrets are handed over.** A script that needs a token reads it itself
-  (`keel-config`). Jobs never get the store's keys.
+  (`keel config`). Jobs never get the store's keys.
 - **Any language** works: a script is any executable.
 
 ## Events: `events.worktree-setup`
@@ -115,7 +115,7 @@ as `<plugin>:<name>`. Today only a source's `start` does:
 "sources": [{ "name": "jira", "can": ["start", "context"], "recognises": "^PRJ-[0-9]+$", "start": "my-plugin:start-item" }]
 ```
 
-`keel-start PRJ-12` then runs `scripts/start-item.sh PRJ-12`, with no shell in
+`keel start PRJ-12` then runs `scripts/start-item.sh PRJ-12`, with no shell in
 between. Keel declares its own commands the same way (`keel:start-ticket`,
 `keel:start`).
 
@@ -136,16 +136,16 @@ one of these files. A source itself keeps only its `name` and what it `can` do.
 
 Claude Code updates a plugin only when someone runs `claude plugin update` (or
 its marketplace auto-update catches it). Keel's own plugins are kept current
-by `keel-setup update`, which keel-board's daemon runs by itself when a release
+by `keel setup update`, which keel-board's daemon runs by itself when a release
 is out. A plugin that sets `"autoUpdate": true` rides along:
 
 - **Who counts.** A plugin that is switched on in a project on the list
-  (`keel-project list`), has an install record (`claude plugin install`), and
+  (`keel project list`), has an install record (`claude plugin install`), and
   whose **installed** copy says `"autoUpdate": true`. So the release that first
   sets it is installed by hand, once, on each Mac. A plugin from a directory
   marketplace is read in place and has nothing to update.
-- **When.** Every `keel-setup update`, after the Keel plugins, and only when
-  their update went through. `keel-setup update --check` reports a newer release
+- **When.** Every `keel setup update`, after the Keel plugins, and only when
+  their update went through. `keel setup update --check` reports a newer release
   too, so each Mac's keel-board daemon finds it within the hour and runs the
   update. Its marketplace is refreshed, and every install record (the
   checkout's and each worktree's) is updated like a Keel plugin's. keel-board is
@@ -241,7 +241,7 @@ Nothing runs while the Mac sleeps.
   under `settings.plugins.<plugin>`. They're the same on every Mac. Set them by
   hand in `projects.json`; the daemon shares them.
 - **One Mac:** that Mac overrides a value with
-  `keel-project override set plugins.<plugin>.<key> <value>`, or on the board.
+  `keel project override set plugins.<plugin>.<key> <value>`, or on the board.
 - **Keel never reads them:** they reach your scripts in the project config.
 - **Values only:** never put a command or prompt text there. Commands are
   `commands` entries; text is a prompt file.
@@ -250,10 +250,10 @@ Nothing runs while the Mac sleeps.
 
 1. Switch the plugin on in a project, and add it to the project's profile where
    it's needed: a rules file, a source's `start`, `master.plugins`. Edit on the
-   board (Settings → Project settings), with `keel-project profile set`, or by
+   board (Settings → Project settings), with `keel project profile set`, or by
    hand.
-2. `keel-project profile check` resolves every reference and lists what's wrong.
-3. Events: create a worktree (`keel-start "try it" --no-launch`) and watch its
+2. `keel project profile check` resolves every reference and lists what's wrong.
+3. Events: create a worktree (`keel start "try it" --no-launch`) and watch its
    output.
 4. Jobs: the Processes page lists them with their last run, summary and
    failures; press Run now. The daemon log

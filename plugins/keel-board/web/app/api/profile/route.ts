@@ -1,12 +1,12 @@
 // /api/profile — Settings → "Profile and this Mac": one project's setup on this Mac.
 //
 // GET  ?project=<id> → { local: true, kind, profile, legacy, overrides, settings, roots, updatedAt,
-//        updatedBy, problems, events, plugins } read through `keel-project` (the entry, the shape
+//        updatedBy, problems, events, plugins } read through `keel project` (the entry, the shape
 //        of the profile, its checks) and the plugins switched on in the project's folder
 //        (`events.worktree-setup` of each, read-only). `{ local: false, reason }` for a project
 //        this Mac does not follow: there are no device values and nothing to edit here.
 // POST { projectId, action: 'set' | 'unset' | 'override-set' | 'override-unset', path | key, value }
-//      → runs `keel-project profile set|unset` / `override set|unset --project <id>` in the project's
+//      → runs `keel project profile set|unset` / `override set|unset --project <id>` in the project's
 //        folder (arguments as an argument list, never a command line). 200 { ok }, 422 { ok: false,
 //        kind: 'refused', message, problems } when the edit would fail the profile's checks (nothing
 //        written), 500 for anything else. The board never writes projects.json; the daemon pushes

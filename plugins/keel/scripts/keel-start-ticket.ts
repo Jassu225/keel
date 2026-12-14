@@ -301,7 +301,7 @@ function formatYaml(state: TicketWorkflowState): string {
       formattedLines.push(line);
     } else if (line.startsWith('time_spent:')) {
       formattedLines.push('');
-      formattedLines.push('# Time spent (written by keel-time --write)');
+      formattedLines.push('# Time spent (written by keel time --write)');
       formattedLines.push(line);
     } else {
       formattedLines.push(line);
@@ -336,13 +336,13 @@ async function main() {
 ${chalk.bold('Keel Start Ticket')} - Initialize a Keel workflow from a single Linear ticket
 
 ${chalk.cyan('Usage:')}
-  keel-start-ticket <issue-url | KAR-123> [output-path] [--no-launch] [--auto]
+  keel start <issue-url | KAR-123> [output-path] [--no-launch] [--auto]
 
 ${chalk.cyan('Arguments:')}
   issue-url      Linear issue URL (e.g., https://linear.app/karmasuite/issue/KAR-123/fix-bug), or just its identifier (KAR-123)
   output-path    Optional output file path (default: ./workflow/{username}/tickets/{identifier}/state.yaml)
   --auto         Auto-mode on: writes auto: { on, since, by } into state.yaml (by: $KEEL_AUTO_BY, else
-                 keel-start-ticket) and starts the session with Remote Control
+                 keel start) and starts the session with Remote Control
 
 ${chalk.cyan('Environment:')}
   LINEAR_API_KEY  Required. Get from https://linear.app/settings/api
@@ -373,9 +373,9 @@ ${chalk.cyan('Example:')}
   if (process.env.KEEL_NO_LAUNCH !== '1' && (!process.stdin.isTTY || !process.stdout.isTTY)) {
     const ticket = issueUrl.match(/[A-Za-z]+-\d+/)?.[0] ?? issueUrl;
     console.error(
-      `keel-start-ticket: no terminal here to run the session in. From an agent or a script, start the ticket with:\n` +
+      `keel start: no terminal here to run the session in. From an agent or a script, start the ticket with:\n` +
         `  keel-board device-run self start-ticket ${ticket}${auto ? ' --auto' : ''} --wait\n` +
-        `(another Mac: its label instead of self). keel-start-ticket with a launch is for your own terminal; --no-launch only prepares.`,
+        `(another Mac: its label instead of self). keel start with a launch is for your own terminal; --no-launch only prepares.`,
     );
     process.exit(2);
   }

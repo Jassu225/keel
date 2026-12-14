@@ -1048,7 +1048,7 @@ export default function Settings() {
               type="text"
               value={removeCommand}
               onChange={(e) => setRemoveCommand(e.target.value)}
-              placeholder="remove_worktree -D {{path}}  (default)"
+              placeholder="keel worktree remove -D {{path}}  (default)"
               spellCheck={false}
               className="w-full rounded-sm border border-slate-700 bg-slate-800 px-3 py-2 font-mono text-sm text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-hidden"
             />

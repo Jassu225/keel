@@ -1,8 +1,8 @@
 // POST /api/projects/stop { id } — "Stop showing on this Mac" (Settings → Projects):
 // turns the project's board switch off in the keel registry,
-// `keel-project set <id> board off`, so this Mac's daemon stops following it. Its
+// `keel project set <id> board off`, so this Mac's daemon stops following it. Its
 // cards and its shared row stay in the store and come back when the switch is
-// turned on again (`keel-project set <id> board on`).
+// turned on again (`keel project set <id> board on`).
 //
 // Run through the login shell like the worktree-removal command (the Keel
 // commands are on PATH from the user's profile, not in the board's own
@@ -11,6 +11,7 @@
 import { execFile } from 'node:child_process';
 import { NextResponse } from 'next/server';
 import { boardDataDir } from '@/lib/boardConfig';
+import { liveRoot, rootContext } from '@/lib/ksroot';
 import { isProjectId } from '@/lib/projects';
 import { projectRoot, readTrackedProjects } from '@/lib/trackedFile';
 
@@ -34,11 +35,14 @@ export async function POST(req: Request): Promise<NextResponse> {
   if (!readTrackedProjects(dataDir).some((t) => t.id === id)) {
     return NextResponse.json({ error: `this Mac does not follow ${id}` }, { status: 404 });
   }
+  // keel-project by path (its file name is the same in every keel version; no shim needed).
+  const keel = liveRoot('keel', rootContext());
+  if (!keel) return NextResponse.json({ error: 'the keel plugin was not found on this Mac' }, { status: 500 });
   const out = await new Promise<{ code: number; output: string }>((resolve) => {
     execFile(
       '/bin/zsh',
-      ['-c', `${PRELUDE}keel-project set "$KEEL_PROJECT_ID" board off`],
-      { cwd: projectRoot(dataDir, id), env: { ...process.env, KEEL_PROJECT_ID: id }, timeout: 30_000, maxBuffer: 1024 * 1024 },
+      ['-c', `${PRELUDE}"$KEEL_PROJECT_SCRIPT" set "$KEEL_PROJECT_ID" board off`],
+      { cwd: projectRoot(dataDir, id), env: { ...process.env, KEEL_PROJECT_ID: id, KEEL_PROJECT_SCRIPT: `${keel}/scripts/keel-project` }, timeout: 30_000, maxBuffer: 1024 * 1024 },
       (err, stdout, stderr) => {
         const output = `${stdout}${stderr}`.trim();
         if (!err) return resolve({ code: 0, output });
@@ -48,7 +52,7 @@ export async function POST(req: Request): Promise<NextResponse> {
     );
   });
   if (out.code !== 0) {
-    return NextResponse.json({ error: `keel-project set ${id} board off failed: ${out.output}` }, { status: 500 });
+    return NextResponse.json({ error: `keel project set ${id} board off failed: ${out.output}` }, { status: 500 });
   }
   return NextResponse.json({ ok: true, output: out.output });
 }

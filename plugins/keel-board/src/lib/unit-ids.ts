@@ -2,8 +2,8 @@
 // side of the unit ids `<PREFIX>-<n>` (docs/ks-flow-multi-project-spec.md 8.10).
 // Pure over a DeviceStore so the exit codes are tested without a process.
 //
-// `units <id>`: the unit ids of the project's cards (keel-start's fallback).
-// Exit codes (the keel plugin's keel-project and keel-start rely on them):
+// `units <id>`: the unit ids of the project's cards (keel start's fallback).
+// Exit codes (the keel plugin's keel project and keel start rely on them):
 //   0 answered / written
 //   1 refused (stderr says `keel-board: refused: <why>`): a prefix that is not 1-4 letters or digits starting with a
 //     letter, or one another project has
@@ -81,7 +81,7 @@ export async function unitIdsCommand(
     return { code: 0, out: opts.json ? JSON.stringify({ number }) : String(number) };
   }
 
-  // The unit ids of the project's cards, every device's (keel-start's fallback reads
+  // The unit ids of the project's cards, every device's (keel start's fallback reads
   // them when the store can't hand out a number but can still be read).
   if (sub === 'units') {
     const [id] = pos;

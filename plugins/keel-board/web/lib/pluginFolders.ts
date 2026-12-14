@@ -5,7 +5,7 @@
 // The discovery is the web twin of src/lib/plugin-jobs.ts (enabledPluginKeys, findPluginFolder:
 // the daemon's job runner uses the same rules; web can't import src/), so the page and the daemon
 // agree on which plugins are on and where they are. `keel` counts as on in every project, as in
-// keel's own pluginsOn (scripts/lib/plugin-refs.ts). `keel-project` stays the judge of a
+// keel's own pluginsOn (scripts/lib/plugin-refs.ts). `keel project` stays the judge of a
 // reference when an edit is made: this only offers choices and shows files, read-only.
 import { closeSync, existsSync, openSync, readdirSync, readSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';

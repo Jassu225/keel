@@ -1,5 +1,5 @@
 // lib/errors-log.ts — this device's keel-board problems, for the board's Errors
-// page (/errors), its toolbar icon and `keel-setup doctor`.
+// page (/errors), its toolbar icon and `keel setup doctor`.
 //
 // <dataDir>/errors.json, written only by the daemon. One entry per problem key
 // (`listener:reminders`, `job:linear`): opened on the first failure, counted on

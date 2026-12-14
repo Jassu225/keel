@@ -4,7 +4,7 @@
 #   1. the per-Mac data folder (~/.claude/plugins/data/keel-board/mac, KEEL_BOARD_DATA
 #      overrides; docs/ks-flow-multi-project-spec.md D5), renaming the old
 #      per-repo folder into it once. No project is chosen here: the daemon
-#      follows every project added with `keel-project add` (no project.conf).
+#      follows every project added with `keel project add` (no project.conf).
 #   2. node_modules diff-install + build into <data folder>/daemon
 #   3. render + (re)load the launchd agent so the daemon runs 24/7
 # TRY MODE (KEEL_TRY=1, set only by stash/bin/keel-board-try): a second, separate keel-board
@@ -50,7 +50,7 @@ for t in node jq git; do
 done
 # Record this plugin's folder in the Keel registry, for a clone only (as the keel
 # plugin's ks_register_root): an installed copy lives in a versioned cache folder
-# that an update leaves behind, so it is never recorded — keel-root and
+# that an update leaves behind, so it is never recorded — keel root and
 # lib/ksroot.ts derive it from Claude Code's installed_plugins.json each time.
 # `mode: marketplace` entries (written before that) are dropped. Best effort.
 KEEL_REG="${KEEL_CONFIG_DIR:-$HOME/.config/keel}/plugins.json"
@@ -225,7 +225,7 @@ if [ "$TRY" = 0 ] && [ -z "${KEEL_BOARD_DATA:-}" ]; then
   if [ "${#STALE[@]}" -gt 0 ]; then
     STALE_LIST="${STALE[*]}"
     if [ "$(cat "$DATA_DIR/.stale-folders-logged" 2>/dev/null || true)" != "$STALE_LIST" ]; then
-      echo "[keel-board] per-repo data folder(s) found next to $DATA_DIR, left as they are: $STALE_LIST (an older session may have recreated them; keel-setup doctor names them)" >&2
+      echo "[keel-board] per-repo data folder(s) found next to $DATA_DIR, left as they are: $STALE_LIST (an older session may have recreated them; keel setup doctor names them)" >&2
       printf '%s' "$STALE_LIST" >"$DATA_DIR/.stale-folders-logged" 2>/dev/null || true
     fi
   fi
@@ -239,7 +239,7 @@ version_line() {
   [ -f "$f" ] || return 0
   msg="$(jq -r '
     def failed: ((.update.state // "") as $s | $s == "failed" or $s == "refused");
-    # The daemon'"'"'s hourly release check (`keel-setup update --check`): what is newer.
+    # The daemon'"'"'s hourly release check (`keel setup update --check`): what is newer.
     def newrel: [.release.plugins[]? | select(.latest != null and .installed != .latest)];
     if (.needsProjectMove // false) then
       "keel-board: your data needs the one-time project move: run `keel-board migrate-projects` in a terminal on one Mac; until then this device'"'"'s board is read-only"
@@ -253,8 +253,8 @@ version_line() {
          else ": it is updating itself (keel-board update)" end)
     elif ((.release.state // "") == "available") and (newrel | length > 0) then
       "a new Keel release for this device (" + ([newrel[] | "\(.plugin) \(.latest)"] | join(", ")) + ")"
-      + (if failed then ": run `keel-setup update` (\(.update.reason // "see update.log"))"
-         else ": it is updating itself (keel-setup update)" end)
+      + (if failed then ": run `keel setup update` (\(.update.reason // "see update.log"))"
+         else ": it is updating itself (keel setup update)" end)
     elif failed then "keel-board on this device could not update: run `keel-board update` (\(.update.reason // "see update.log"))"
     else empty end' "$f" 2>/dev/null)" || return 0
   [ -n "$msg" ] && jq -nc --arg m "$msg" '{systemMessage: $m}'
@@ -420,7 +420,7 @@ fi
 if [ "$DBP" = "firestore" ]; then
   FS_CRED="${CLAUDE_PLUGIN_OPTION_firestore_credentials:-$(envval FIRESTORE_CREDENTIALS)}"
   if [ -n "$FS_CRED" ] && [ ! -r "$(expand_home "$FS_CRED")" ]; then
-    echo "[keel-board] Firestore key $FS_CRED is not readable — the daemon can't reach the store (keel-setup store firestore ...)" >&2
+    echo "[keel-board] Firestore key $FS_CRED is not readable — the daemon can't reach the store (keel setup store firestore ...)" >&2
   fi
 fi
 
@@ -474,7 +474,7 @@ emit_env() {
     printf '    <key>CLAUDE_PLUGIN_OPTION_%s</key><string>%s</string>\n' "$k" "$v"
   done
   # Dev mode, this copy being the dev one: the keel commands the daemon runs
-  # (keel-project and the rest) come from the same clone, as in try mode, so a
+  # (keel project and the rest) come from the same clone, as in try mode, so a
   # change that spans keel and keel-board is tried whole.
   if [ -f "$DATA_DIR/dev-mode.json" ] && [ -x "$PLUGIN_ROOT/../keel/scripts/keel-project" ]; then
     local dev_root

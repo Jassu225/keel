@@ -15,10 +15,10 @@ Decided so far:
 - **The store is only the way the Macs share it.** The newest profile wins,
   timed by the store's clock.
 - **Every setting can be edited three ways**, and they are equal: board
-  Settings, `keel-project`, or by hand in the file. On the board each is
+  Settings, `keel project`, or by hand in the file. On the board each is
   labelled **profile**, **store** or **device**.
 - **Keel works without keel-board.** Without it, nothing syncs; the file is
-  edited by hand or with `keel-project`.
+  edited by hand or with `keel project`.
 - **One person's Macs.** Several people sharing one store is out of scope, as it
   is for keel-board today.
 
@@ -55,9 +55,9 @@ they are, so older code keeps reading it; the rest are new.
 
 | Part | Board label | Written by | Shared |
 |---|---|---|---|
-| `keelProfile` (and `name`, `remotes`, `unitPrefix`) | **profile** | board, `keel-project`, hand; the daemon brings in other Macs' edits | yes, newest wins |
-| `settings` | **store** | board, `keel-project`, hand; the daemon brings in other Macs' edits | yes, as keel-board's settings are today |
-| `roots`, `overrides` | **device**, shown only on that Mac's board | board, `keel-project`, hand | no |
+| `keelProfile` (and `name`, `remotes`, `unitPrefix`) | **profile** | board, `keel project`, hand; the daemon brings in other Macs' edits | yes, newest wins |
+| `settings` | **store** | board, `keel project`, hand; the daemon brings in other Macs' edits | yes, as keel-board's settings are today |
+| `roots`, `overrides` | **device**, shown only on that Mac's board | board, `keel project`, hand | no |
 
 The board shows each setting with its label and which part won, for example:
 *Worktree folder: `~/wt/karmasuite` · device (overrides profile:
@@ -65,7 +65,7 @@ The board shows each setting with its label and which part won, for example:
 the project's plugins, and each opens its file read-only. The worktree section
 also lists each plugin's `events.worktree-setup`, read-only.
 
-A folder is a project once `keel-project add` (or the board's Add project) has
+A folder is a project once `keel project add` (or the board's Add project) has
 listed it on this Mac, as today.
 
 ## What the profile holds
@@ -156,7 +156,7 @@ The store keeps one copy of each shared part:
 
 ### Newest wins
 
-1. An edit to the profile on any Mac (board, `keel-project` or by hand) is sent
+1. An edit to the profile on any Mac (board, `keel project` or by hand) is sent
    to the store whole, as one write.
 2. The store stamps it with **its own clock** (Firestore's server time), not the
    Mac's. Two Macs' clocks can disagree, and a wrong clock would always win or
@@ -195,7 +195,7 @@ bites, the same scheme works with one timestamp per top-level field (`worktree`,
    the SessionStart line says the file is broken.
 4. **Edited while the daemon was down:** at its next start it compares the file
    with its copy, so the edit still goes out.
-5. **One Mac, two writers at once** (the board and `keel-project`): a file lock,
+5. **One Mac, two writers at once** (the board and `keel project`): a file lock,
    then write a temp file and rename it over the old one.
 
 ### Never silent
@@ -318,7 +318,7 @@ would show in `ps`.
 
 `project.config` is the merged config: the profile and settings, then this
 Mac's overrides. No tokens or store keys are passed: a script that needs a token
-reads it itself with `keel-config`.
+reads it itself with `keel config`.
 
 ### What the script gives back
 
@@ -339,7 +339,7 @@ reads it itself with `keel-config`.
 | `keel.KEEL_MEMORY_DIR` (a keel setting) | `settings.plugins.ks-karmasuite.memory.dir`; this Mac may override it |
 | the daemon's own file watcher | `memory-push`'s `watch` trigger |
 | `devices/<id>.memoryHead` and the daemon's check of it | `memory-push`'s signal and `memory-pull`'s `peer` trigger |
-| `keel-setup memory init/link`, doctor `memory*` checks (keel) | later, one at a time, to ks-karmasuite |
+| `keel setup memory init/link`, doctor `memory*` checks (keel) | later, one at a time, to ks-karmasuite |
 
 ### The declaration
 
@@ -406,7 +406,7 @@ optional fields, and `projects.json` keeps its old fields as they are.
    - `lib/project.sh` and `lib/profile.ts` read the profile from the entry, and
      fall back to the plugin's `profile.json` while the entry has none.
    - The checks.
-   - `keel-project` edits for every field.
+   - `keel project` edits for every field.
    - The SessionStart and doctor warnings.
    - `create-worktree` runs each switched-on plugin's `events.worktree-setup`.
 2. **keel-board: sync.**
@@ -434,7 +434,7 @@ optional fields, and `projects.json` keeps its old fields as they are.
 6. **Later:**
    - Rename the memory repo to `cloud-karmasuite-memory`. Only the setting and
      each Mac's `autoMemoryDirectory` change.
-   - Move `keel-setup memory` and the doctor's memory checks to ks-karmasuite.
+   - Move `keel setup memory` and the doctor's memory checks to ks-karmasuite.
    - Update CLAUDE.md and the keel README's "Profiles" section. CLAUDE.md's
      "commands and prompt text never come from the store" stays true: the
      profile holds neither.

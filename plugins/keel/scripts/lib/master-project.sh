@@ -1,5 +1,5 @@
 # lib/master-project.sh — which project a master session belongs to (sourced by
-# claude-keel-master and claude-keel-restart --master). Source it after
+# keel master start and keel master restart). Source it after
 # lib/keel-config.sh and lib/project.sh:
 #
 #   . "$SCRIPT_DIR/lib/keel-config.sh"
@@ -33,7 +33,7 @@ kmp_pick_id() {
     [ -z "$cwd_root" ] || KMP_ID="$(_ksp_entry "$cwd_root" "$(ksp_registry_read)" | cut -f2)"
   fi
   [ -n "$KMP_ID" ] || {
-    echo "${KMP_WHO:-keel}: no project: name one with --project <id>, or run it in a project's folder (ids: keel-project list)" >&2
+    echo "${KMP_WHO:-keel}: no project: name one with --project <id>, or run it in a project's folder (ids: keel project list)" >&2
     return 1
   }
 }
@@ -47,7 +47,7 @@ kmp_resolve() {
   registry="$(ksp_registry_read)"
   KMP_NAME="$(jq -r --arg id "$id" '.projects[$id] | select(. != null) | (.name // $id)' "$registry" 2>/dev/null || true)"
   [ -n "$KMP_NAME" ] || {
-    echo "${KMP_WHO:-keel}: project '$id' is not on this Mac's list ($registry; keel-project list)" >&2
+    echo "${KMP_WHO:-keel}: project '$id' is not on this Mac's list ($registry; keel project list)" >&2
     return 1
   }
   KMP_ROOT=""
@@ -65,7 +65,7 @@ kmp_resolve() {
 
 # The project's folder under keel-board's data dir (<dataDir>/master/<id>), on
 # stdout. $KEEL_MASTER_DIR wins when it is this project's folder (the daemon and
-# claude-keel-restart set it); anything else, such as another project's folder
+# keel session restart set it); anything else, such as another project's folder
 # inherited from a master session, is ignored. Needs KMP_ROOT (kmp_resolve) and
 # lib/keel-root.sh.
 kmp_master_dir() {
@@ -74,7 +74,7 @@ kmp_master_dir() {
     printf '%s\n' "${dir%/}"
     return 0
   fi
-  flow="$(ks_root keel-board)" || { echo "${KMP_WHO:-keel}: the keel-board plugin was not found (keel-root keel-board)" >&2; return 1; }
+  flow="$(ksr_live_root keel-board)" || { echo "${KMP_WHO:-keel}: the keel-board plugin is not installed on this Mac (keel root keel-board)" >&2; return 1; }
   data="$(node "$flow/src/lib/datadir.mjs" --cwd "$KMP_ROOT")"
   [ -n "$data" ] || { echo "${KMP_WHO:-keel}: could not resolve the keel-board data dir" >&2; return 1; }
   printf '%s/master/%s\n' "$data" "$id"

@@ -21,7 +21,7 @@
 //     <dataDir>/tracked.json), else the only project this Mac follows.
 //   keel-board projects find --remote <r> [--remote <r>…] [--json]
 //                                       the store's projects/<id> row that shares
-//                                       a git remote with these (keel-project add
+//                                       a git remote with these (keel project add
 //                                       joins its id); --json: the row, or {}
 //   keel-board devices [--json] [--live]   every device on the board (this device
 //                                       first, then by label), from the daemon's

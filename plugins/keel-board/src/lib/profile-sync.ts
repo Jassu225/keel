@@ -4,7 +4,7 @@
 //
 // Three copies per followed project are compared:
 //   F  this Mac's entry in projects.json: `keelProfile` and `settings` (read here, NEVER written
-//      here: every write goes through `keel-project sync-write`, so keel's lock and merge apply);
+//      here: every write goes through `keel project sync-write`, so keel's lock and merge apply);
 //   S  <dataDir>/projects.synced.json: what was last synced (the common ancestor);
 //   T  the store: `projects/<id>.profile` with `profileUpdatedAt` (the STORE's clock,
 //      lib/db/server-time.ts) and `meta/settings.projectSettings[<id>]`.
@@ -15,7 +15,7 @@
 //                                       (an acknowledged push, a crash between a file write and S, two
 //                                       Macs that imported the same profile: never a conflict)
 //   pushed and queued offline, F same   wait for the snapshot that shows it (an hour at most)
-//   no F, no T                          a legacy profile.json found → `keel-project profile import`
+//   no F, no T                          a legacy profile.json found → `keel project profile import`
 //                                       (refused until every reference resolves: the Errors page, tried
 //                                       again on the next trigger); else nothing (a project may have none)
 //   F, no T                             push F
@@ -28,12 +28,12 @@
 // A profile that arrives from the store is checked for its SHAPE first (lib/profile-shape.ts: contract section 2, no
 // reference resolved): one that fails is not written, the Errors page says why (`profile-pull:<id>`), and the next
 // pass looks at it again. Every write of the file says which profile it was decided against (`expectKeelProfile`
-// on `keel-project sync-write`: the file's `keelProfile` now must equal it, else keel-project writes nothing and
+// on `keel project sync-write`: the file's `keelProfile` now must equal it, else keel project writes nothing and
 // exits 3): a hand edit that lands between the read and the write is never overwritten, the pass decides again on
 // the next trigger. Whenever a pull replaces a profile in the file, that profile is first kept as a profileVersions
 // row (`replaced` only when it was an unsynced edit; the notice too). The store's push is one transaction
 // (stamp check + write + the version of what it replaces).
-// A push is checked first (`keel-project profile check --json`: a profile with problems is never
+// A push is checked first (`keel project profile check --json`: a profile with problems is never
 // sent, the problems go to the Errors page and projects-sync.json); the store keeps what it replaces
 // (profileVersions, the newest 10); the stamp it gets is written back to the file on the ack.
 // A profile that arrives from the store is written even when its references do not resolve here:
@@ -67,9 +67,9 @@ export const SYNC_STATUS_FILE = 'projects-sync.json';
 export const PENDING_MS = 60 * 60_000;
 /** A hand edit to projects.json is picked up this long after the last change to the file. */
 export const FILE_DEBOUNCE_MS = 1000;
-/** `keel-project profile import` is tried again at most this often by the passes that are not start or wake. */
+/** `keel project profile import` is tried again at most this often by the passes that are not start or wake. */
 export const IMPORT_RETRY_MS = 60_000;
-/** `keel-project sync-write` exit code: the entry's keelProfile is not the one `expectKeelProfile` named; nothing written. */
+/** `keel project sync-write` exit code: the entry's keelProfile is not the one `expectKeelProfile` named; nothing written. */
 export const STALE_EXIT = 3;
 
 const isObj = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -222,7 +222,7 @@ export interface ProfileSyncDeps {
   mayWriteSettings(): boolean;
   /** The Mac is going to sleep or sleeping: nothing runs. */
   paused(): boolean;
-  /** keel-project with stdin and both outputs. */
+  /** keel project with stdin and both outputs. */
   ks: KsProjectRun;
   /** A device's name for a notice. */
   deviceLabel(deviceId: string): string;
@@ -422,16 +422,16 @@ export class ProfileSync {
     this.deps.problemSolved(key);
   }
 
-  // ── keel-project ──
+  // ── keel project ──
 
   private async ks(args: string[], cwd: string, stdin?: string) {
     return this.deps.ks(args, cwd, stdin);
   }
 
   /**
-   * `keel-project sync-write`: merges these fields into the project's entry under keel's lock.
+   * `keel project sync-write`: merges these fields into the project's entry under keel's lock.
    * `against`: the `keelProfile` this write was decided on (undefined: none): when the file's differs by
-   * now, keel-project writes nothing and exits 3, and this returns false (decide again next pass).
+   * now, keel project writes nothing and exits 3, and this returns false (decide again next pass).
    */
   private async syncWrite(id: string, root: string, fields: Json, against?: { profile: Json | undefined }): Promise<boolean> {
     const body: Json = { id, ...fields };
@@ -441,7 +441,7 @@ export class ProfileSync {
       this.deps.log(`profiles: ${id}: projects.json changed while it was being decided on; nothing written, decided again on the next pass`);
       return false;
     }
-    if (r.code !== 0) throw new Error(`keel-project sync-write failed: ${(r.error || r.stderr || r.stdout || `exit ${r.code}`).trim().split('\n').slice(-2).join(' ')}`);
+    if (r.code !== 0) throw new Error(`keel project sync-write failed: ${(r.error || r.stderr || r.stdout || `exit ${r.code}`).trim().split('\n').slice(-2).join(' ')}`);
     return true;
   }
 
@@ -456,9 +456,9 @@ export class ProfileSync {
       this.checks.set(id, { sig, problems });
       return problems;
     } catch {
-      // not run (keel-project missing, crashed): never counts as good, and is asked again next time
+      // not run (keel project missing, crashed): never counts as good, and is asked again next time
       this.checks.delete(id);
-      return [`the profile could not be checked: ${(r.error || r.stderr || r.stdout || `keel-project exit ${r.code}`).trim().split('\n').slice(-1)[0]}`];
+      return [`the profile could not be checked: ${(r.error || r.stderr || r.stdout || `keel project exit ${r.code}`).trim().split('\n').slice(-1)[0]}`];
     }
   }
 
@@ -475,7 +475,7 @@ export class ProfileSync {
     return legacy;
   }
 
-  /** Lines of a refusal: the problems keel-project listed, else its last line. */
+  /** Lines of a refusal: the problems keel project listed, else its last line. */
   private refusal(text: string): string {
     const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
     const listed = lines.filter((l) => l.startsWith('- ')).map((l) => l.slice(2));
@@ -673,7 +673,7 @@ export class ProfileSync {
         const r = await this.ks(['profile', 'import', '--project', id], root);
         if (r.code !== 0) {
           const why = this.refusal(r.error || r.stderr || r.stdout);
-          this.raise(`profile-import:${id}`, `Profile import (${name})`, `keel-project profile import is refused: ${why}`);
+          this.raise(`profile-import:${id}`, `Profile import (${name})`, `keel project profile import is refused: ${why}`);
           problems.push(`profile import refused: ${why}`);
           actions.push('import-refused');
           break;

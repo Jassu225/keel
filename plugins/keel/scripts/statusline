@@ -38,7 +38,7 @@ if git rev-parse --git-dir > /dev/null 2>&1; then
 fi
 
 # Linear ticket (or project) of the keel workflow this checkout belongs to. In
-# claude-keel sessions (KEEL_MOD_STATUSLINE) the keel plugin draws it, so skip the lookup.
+# keel session start sessions (KEEL_MOD_STATUSLINE) the keel plugin draws it, so skip the lookup.
 linear_label=""
 linear_url=""
 # Only in a project on this Mac's list (lib/project.sh): elsewhere the workflow shows nothing.
@@ -170,7 +170,7 @@ if [ -n "$git_branch" ]; then
     printf ' | \033[38;5;36m\356\234\245 %s\033[0m' "$git_branch"
 fi
 
-# claude-keel sessions split the statusline: this script draws the static half
+# keel session start sessions split the statusline: this script draws the static half
 # (above), and the keel plugin (hooks/register.tsx) draws the interactive half,
 # the ticket and phase pills and the rate limits, under the prompt.
 if [ -n "$KEEL_MOD_STATUSLINE" ]; then

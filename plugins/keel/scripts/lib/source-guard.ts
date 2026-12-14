@@ -48,7 +48,7 @@ export function sourceRefusal(source: string, cwd: string, opts: ResolveOptions 
   return (
     `this project (${here.project.id}) does not use ${source}. Its sources are: ${own}.\n` +
     `If you mean to use ${source} here anyway, once: add ${OUTSIDE_PROFILE_FLAG}. ` +
-    `To make it one of the project's sources, name it in the project's profile (keel-project profile).`
+    `To make it one of the project's sources, name it in the project's profile (keel project profile).`
   );
 }
 

@@ -51,7 +51,7 @@ export function projectBlock(s: Json, projectId: string | null | undefined, key:
   return out;
 }
 
-/** This device's worktree removal command for a project ('' = the default remove_worktree). */
+/** This device's worktree removal command for a project ('' = the default keel worktree remove). */
 export function removeCommandFor(file: Json, projectId: string | null | undefined): string {
   const per = isObject(file.removeCommands) && projectId ? file.removeCommands[projectId] : undefined;
   if (typeof per === 'string') return per.trim();

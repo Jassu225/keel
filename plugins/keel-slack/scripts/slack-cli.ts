@@ -5,7 +5,7 @@
  *
  * Usage: npx tsx slack-cli.ts <command> [options]
  *
- * Environment: SLACK_TOKEN, loaded by lib/env.ts (the Keychain via keel-config,
+ * Environment: SLACK_TOKEN, loaded by lib/env.ts (the Keychain via keel config,
  * or the legacy .env); never passed in by the caller.
  */
 

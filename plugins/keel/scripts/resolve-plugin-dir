@@ -1,6 +1,6 @@
 #!/bin/bash
-# Usage: resolve-plugin-dir <plugin-name>
-# Prints the folder of the named plugin: a Keel plugin through keel-root (clone or
+# Usage: keel root <plugin-name>
+# Prints the folder of the named plugin: a Keel plugin through keel root (clone or
 # installed, directory marketplaces read in place), any other plugin through
 # `claude plugin list --json` (readFromFolder, else installPath; matched by
 # <name>@<marketplace>, which the old installed_plugins.json lookup by bare
@@ -9,7 +9,7 @@ PLUGIN_NAME="$1"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 if [ -z "$PLUGIN_NAME" ]; then
-  echo "Usage: resolve-plugin-dir <plugin-name>" >&2
+  echo "Usage: keel root <plugin-name>" >&2
   exit 1
 fi
 

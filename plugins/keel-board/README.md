@@ -55,7 +55,7 @@ Each card's header is a **status ribbon** in the colour Linear uses for that sta
 
 Event-driven work stays off the clock: the chokidar watchers, the session-upsert (1s) and device-recompute (0.7s) debounces, and PocketBase's respawn. At start-up, backfill scans `state.yaml` and a reminder pass runs after the stop-nudges are re-armed; the clock's first tick follows 15s later.
 
-**Live sessions (pid per card).** Claude Code writes `~/.claude/sessions/<pid>.json` (pid, session id, cwd, process start time, tmux pane) when a session starts and deletes it on a clean exit. The daemon reads that folder on each add/unlink and on the `liveSessions` tick, which catches a crash's leftover file. A file counts only while its pid is alive **and** `ps lstart` matches its recorded start time, since macOS reuses pids. Each live interactive process whose `cwd` is inside a card's worktree goes on that card as `liveSessions[]` (newest first). The newest one is also stored as `activeSession`: `{ pid, sessionId, cwd, procStart, startedAt, tmuxPane, name }`. Only fields that never change for the process are kept, so busy/idle flips don't rewrite the card. `keel-board session <unit> --json` reads them back. The keel plugin's `claude-keel-restart` uses it to find the session to replace.
+**Live sessions (pid per card).** Claude Code writes `~/.claude/sessions/<pid>.json` (pid, session id, cwd, process start time, tmux pane) when a session starts and deletes it on a clean exit. The daemon reads that folder on each add/unlink and on the `liveSessions` tick, which catches a crash's leftover file. A file counts only while its pid is alive **and** `ps lstart` matches its recorded start time, since macOS reuses pids. Each live interactive process whose `cwd` is inside a card's worktree goes on that card as `liveSessions[]` (newest first). The newest one is also stored as `activeSession`: `{ pid, sessionId, cwd, procStart, startedAt, tmuxPane, name }`. Only fields that never change for the process are kept, so busy/idle flips don't rewrite the card. `keel-board session <unit> --json` reads them back. The keel plugin's `keel session restart` uses it to find the session to replace.
 
 ### Work-unit sourcing & I/O
 
@@ -71,22 +71,22 @@ Both gates are in-memory, so a daemon restart does one cold pass, then steady-st
 
 keel-board depends on the keel plugin (`"dependencies": ["keel"]`) and is set up with
 it: in the KarmaSuite checkout, `claude plugin install --scope local ks-suite@karmasuite` then `/keel:setup` (installed), or
-`plugins/keel/init-dev` (a clone). `./init` here hands over to `keel-setup apply`.
+`plugins/keel/init-dev` (a clone). `./init` here hands over to `keel setup apply`.
 
-Prerequisites (`keel-setup doctor` checks them): `node` ≥ 18.17, `npm`, `git`,
+Prerequisites (`keel setup doctor` checks them): `node` ≥ 18.17, `npm`, `git`,
 `jq`; `terminal-notifier` (notifications), `zstd` (backups), `tmux` and Ghostty
 or Terminal.app (the master); the KarmaSuite checkout as `KEEL_PROJECT_ROOT_PATH`;
-the Slack and Linear tokens in the Keychain (`keel-config secret …`).
+the Slack and Linear tokens in the Keychain (`keel config secret …`).
 
 The daemon, the store and the board are self-bootstrapping — no build step.
 On a session start `bootstrap.sh` builds the daemon into the data dir,
 registers the always-on launchd agent, and, for a clone, records the plugin's
 folder in `~/.config/keel/plugins.json` (an installed copy is found live from
-Claude Code's own plugin files, as `keel-root` does). It tracks `project_path`, else
+Claude Code's own plugin files, as `keel root` does). It tracks `project_path`, else
 `KEEL_PROJECT_ROOT_PATH`, else the one project already set up. PocketBase is only
-downloaded and started when it is the store. `keel-setup store` picks the store
+downloaded and started when it is the store. `keel setup store` picks the store
 (`pocketbase`, or `firestore --project <id> --credentials <key.json>`).
-The board's Remove runs `remove_worktree -D {{path}}` from the project root
+The board's Remove runs `keel worktree remove -D {{path}}` from the project root
 unless Settings names another command.
 
 ### Brand-new setup
@@ -108,21 +108,21 @@ For a new person on a new Mac, from nothing. Each step is safe to re-run.
 
    Nothing is enabled user-wide: the switch lives in the checkout's gitignored
    `.claude/settings.local.json`.
-3. **`/keel:setup`** in a Claude session in that checkout. It runs `keel-setup
-   doctor` and `keel-setup apply` (config folder, `~/.local/bin` shims and the
+3. **`/keel:setup`** in a Claude session in that checkout. It runs `keel setup
+   doctor` and `keel setup apply` (config folder, `~/.local/bin` shims and the
    PATH line, the project path) and hands you the steps it won't run itself.
 4. **Tokens**, typed by you with hidden input, never in chat (`!` runs a
    command from the Claude prompt; in a terminal, leave it out):
 
    ```bash
-   ! keel-config secret linear.LINEAR_API_KEY
-   ! keel-config secret slack.SLACK_TOKEN          # Desk (Briefing)
-   ! keel-config secret grain.GRAIN_API_TOKEN      # optional
+   ! keel config secret linear.LINEAR_API_KEY
+   ! keel config secret slack.SLACK_TOKEN          # Desk (Briefing)
+   ! keel config secret grain.GRAIN_API_TOKEN      # optional
    ```
 
    With the sandbox on, `/keel:setup` first asks you to run
-   `! keel-setup claude-settings --self` (only `keel-setup` leaves the sandbox), then,
-   once you agree, runs `keel-setup claude-settings --yes` itself: the other Keel
+   `! keel setup claude-settings --self` (only `keel setup` leaves the sandbox), then,
+   once you agree, runs `keel setup claude-settings --yes` itself: the other Keel
    commands' sandbox entries (`keel-board`'s too, as it is enabled), the Keychain
    deny rules and the statusline env.
 5. **Store.** PocketBase (local, this Mac only) needs nothing. For the shared
@@ -132,11 +132,11 @@ For a new person on a new Mac, from nothing. Each step is safe to re-run.
    committed to git. Keep it outside every repo, then:
 
    ```bash
-   ! keel-setup store firestore --project ks-flow --credentials <path to key.json>
+   ! keel setup store firestore --project ks-flow --credentials <path to key.json>
    ```
 6. **Cloud backup** (optional): the GCS credentials go in the data dir's
    `.env` (Settings → **Edit .env**; see [GCS archive on removal](#gcs-archive-on-removal)).
-7. **Start.** `keel-board start`, then `keel-board open`. `keel-setup doctor` and
+7. **Start.** `keel-board start`, then `keel-board open`. `keel setup doctor` and
    `keel-board status` should be clean.
 8. **Another device already uses this store?** Then this one is an extra
    device: see [Several devices](#several-devices), "Adding a device".
@@ -145,7 +145,7 @@ For a new person on a new Mac, from nothing. Each step is safe to re-run.
 `plugins/keel/init-dev` in place of steps 2–3. It loads the clone as the
 `keel` directory marketplace in your KarmaSuite checkout (plugins read in
 place; edits apply on `/reload-plugins`), installs the CLI dependencies, and
-runs `keel-setup apply` and `keel-setup claude-settings`. Steps 4–8 are the same.
+runs `keel setup apply` and `keel setup claude-settings`. Steps 4–8 are the same.
 
 ### Configuration (`/plugin configure`; all optional)
 
@@ -246,7 +246,7 @@ When something fails:
   failure in a row) and once when it works again.
 - **Header:** a ⚠ icon links to the page; it turns red, with the count, while
   any problem is open.
-- **Doctor:** `keel-setup doctor` reports them as `keel-board:errors`.
+- **Doctor:** `keel setup doctor` reports them as `keel-board:errors`.
 
 **The live security rules deny everything** (`firestore.rules`: `allow read,
 write: if false` on every document). No browser or app can read or write the
@@ -306,14 +306,14 @@ absolute one; `~/…` is stored as typed.
    left as it is: this Mac joins that board. A database from before devices
    needs the one-time backfill first; the command says so and stops.
 5. **It switches** this Mac to Firestore (the four `.env` lines above, written
-   by `keel-setup store firestore`) and restarts keel-board. The daemon's startup
+   by `keel setup store firestore`) and restarts keel-board. The daemon's startup
    backfill writes the cards and sessions.
 
 If it stops before step 5, the Mac is still on PocketBase as it was: run it
 again. keel-board keeps running during the copy, so a note changed in those
 seconds stays in PocketBase.
 
-**Rollback:** `keel-setup store pocketbase`, then `keel-board restart`. PocketBase
+**Rollback:** `keel setup store pocketbase`, then `keel-board restart`. PocketBase
 still holds the data as of the switch (keep `pocketbase/pb_data`); what was
 written after the switch stays in Firestore. No command copies data from
 Firestore back to PocketBase.
@@ -355,7 +355,7 @@ local, so a PocketBase board is one device.
 ### What a device is
 
 - **Its id** is generated once, on the daemon's first start, and stored in
-  `~/.config/keel/keel.env` as `KEEL_DEVICE_ID` (keel-config `keel.KEEL_DEVICE_ID`, one
+  `~/.config/keel/keel.env` as `KEEL_DEVICE_ID` (keel config `keel.KEEL_DEVICE_ID`, one
   value for the whole machine). Every later start, the board, the CLIs and the
   one-off scripts read it back instead of generating it again.
 - **Generated** as `HMAC-SHA256(key "ks-flow-device", the machine's hardware
@@ -371,19 +371,19 @@ local, so a PocketBase board is one device.
 - **Never copy it to another Mac.** A config copied with Migration Assistant,
   synced dotfiles or a copy of `~/.config/keel` brings the first Mac's id along,
   and two Macs with one id overwrite each other's cards. The daemon's log and
-  `keel-setup doctor` (`keel-board:device-id`) warn when the stored id is not this
-  Mac's own. On the copy: `keel-config unset keel.KEEL_DEVICE_ID`, then
+  `keel setup doctor` (`keel-board:device-id`) warn when the stored id is not this
+  Mac's own. On the copy: `keel config unset keel.KEEL_DEVICE_ID`, then
   `keel-board restart`.
 - **`KEEL_DEVICE_ID`** in the environment (or the data dir's `.env`) overrides
   the stored id, for test daemons side by side. To keep an old id on new
-  hardware, `keel-config set keel.KEEL_DEVICE_ID <id>` before the first start.
+  hardware, `keel config set keel.KEEL_DEVICE_ID <id>` before the first start.
 - The daemon also writes `<dataDir>/device.json` for the CLIs and the board:
   `{ deviceId, defaultName, label, name, deviceCount }` (`label`: its label
   below, or null; `name`: your name for it, or null; `deviceCount`: devices
   not forgotten). It is rewritten on the heartbeat whenever the label, the name
   or the count changes; a file from before 0.4.0 reads as `label: null,
   name: null, deviceCount: 1`. `keel-board device-id --json` prints the id, where
-  it came from and whether it matches the hardware; `keel-setup doctor` shows it
+  it came from and whether it matches the hardware; `keel setup doctor` shows it
   (`keel-board:device`).
 - **A daemon that ran under a wrong id** (the 0.2.0 dev build under launchd):
   stop it, wait 3 minutes, then move that id's docs to this device and delete
@@ -454,7 +454,7 @@ two or more devices that aren't forgotten; the chip's colour comes from a
 board. Each daemon
 reads Linear only for its own tickets, and backs up only its own cards.
 
-**Moving a ticket between devices.** `keel-start-ticket` checks the card's owner
+**Moving a ticket between devices.** `keel start` checks the card's owner
 first (`keel-board card-owner`):
 
 - On another device that still has its worktree or a live session, it refuses:
@@ -478,7 +478,7 @@ seen in the last 5 minutes, or a device that runs a master. **Take back** undoes
 `forgotten: true`; nothing is deleted. Its
 cards stay tagged to it and are shown as removed cards (behind **show removed**,
 in Done), with Restore and archiving like any removed card, never vanishing
-silently. Its chip shows the name in grey, struck through. `keel-start-ticket` can then
+silently. Its chip shows the name in grey, struck through. `keel start` can then
 move any of its tickets to the device you're on.
 
 ### One master per project
@@ -538,7 +538,7 @@ has been using the board, before keel-board starts on any other device**.
    nothing:
 
    ```bash
-   cd "$(keel-root keel-board)/src"
+   cd "$(keel root keel-board)/src"
    npm ci                                          # its dependencies, once
    npx tsx ../scripts/one-off/backfill-devices.ts --dry-run
    ```
@@ -546,7 +546,7 @@ has been using the board, before keel-board starts on any other device**.
    The script finds the configured data dir itself, as `keel-board` does
    (`KEEL_BOARD_DATA`, else the configured project's); `--data-dir <dir>`
    overrides it. The command the daemon logs while the backfill is due (and
-   the one `keel-setup doctor` prints) can be pasted as-is: it has the data dir
+   the one `keel setup doctor` prints) can be pasted as-is: it has the data dir
    filled in. Inside Claude's sandbox, use `node --import tsx` in place of
    `npx tsx`.
 4. The same command without `--dry-run`. It:
@@ -560,7 +560,7 @@ has been using the board, before keel-board starts on any other device**.
    - copies `meta/project` into `devices/<this id>`, then deletes it.
 5. `keel-board start`: the daemon and the board **together** (`start` starts the board too), so a
    new board never talks to an old daemon or the other way round.
-6. `keel-setup doctor`: `keel-board:device` says the store is set up for devices.
+6. `keel setup doctor`: `keel-board:device` says the store is set up for devices.
 
 Until the backfill has run, a new daemon keeps the one-device behaviour, writes
 no device data, and logs that the backfill is due. Upgrade the existing device
@@ -571,29 +571,29 @@ first; add the others after.
 On the new device:
 
 1. [Brand-new setup](#brand-new-setup) steps 1–4: tools, plugins, `/keel:setup`,
-   and **its own tokens** (`! keel-config secret …`): the Keychain doesn't travel.
+   and **its own tokens** (`! keel config secret …`): the Keychain doesn't travel.
 2. **Its own copy of the Firestore key file**, copied over by you (never
    through chat or git), then
-   `! keel-setup store firestore --project ks-flow --credentials <key.json>`.
+   `! keel setup store firestore --project ks-flow --credentials <key.json>`.
 3. **Its own GCS credentials** in its `.env`, if cloud backup is on. The switch
    and the bucket are shared and already set.
 4. **Check no device id came along**, if `~/.config/keel` was copied (Migration
-   Assistant, synced dotfiles): `keel-config get keel.KEEL_DEVICE_ID` must print
-   nothing before the first start. If it prints an id, `keel-config unset
+   Assistant, synced dotfiles): `keel config get keel.KEEL_DEVICE_ID` must print
+   nothing before the first start. If it prints an id, `keel config unset
    keel.KEEL_DEVICE_ID`. The daemon then generates this Mac's own on its first start.
 5. `keel-board start`, then `keel-board open`. Within a minute the device appears in
    Settings → Devices on every board.
 6. **Name it** in Settings → Devices.
 7. **Remote Control in the project**, on every device: `/keel:setup` suggests it
-   from the second device and, once you agree, runs `keel-setup remote-control --yes`. Claude sessions in the
+   from the second device and, once you agree, runs `keel setup remote-control --yes`. Claude sessions in the
    KarmaSuite checkout then start with Remote Control, so agents on different
    Macs see each other in `/peers` and can message each other.
 7. **Masters:** leave each project's master where it is, or pick this device for
    one in Settings → Masters (it needs `tmux`, a terminal and, for Briefing, the Slack token).
-8. `keel-setup doctor` shows `this device: <name> (<id>); store set up for
+8. `keel setup doctor` shows `this device: <name> (<id>); store set up for
    devices`.
-9. **Shared memory**, if the other Macs use it: `keel-setup memory init <repo URL>`
-   and `keel-setup memory link` (below).
+9. **Shared memory**, if the other Macs use it: `keel setup memory init <repo URL>`
+   and `keel setup memory link` (below).
 
 ### Shared memory
 
@@ -604,8 +604,8 @@ can move a project's memory anywhere, so with several Macs it can live in one
 per project. Optional: off until `keel.KEEL_MEMORY_DIR` is set.
 
 - **Set up** (`/keel:setup` suggests it from the second device): create an empty
-  private repo once, then on each Mac `keel-setup memory init <repo URL>` (clones
-  it, seeds an empty one, sets `keel.KEEL_MEMORY_DIR`) and `keel-setup memory link
+  private repo once, then on each Mac `keel setup memory init <repo URL>` (clones
+  it, seeds an empty one, sets `keel.KEEL_MEMORY_DIR`) and `keel setup memory link
   [<project folder>…]` (default: the KarmaSuite checkout).
 - **Linking a project:**
   - Moves this Mac's memories into `<clone>/<project>/`, never overwriting the
@@ -614,7 +614,7 @@ per project. Optional: off until `keel.KEEL_MEMORY_DIR` is set.
   - Sets `"autoMemoryDirectory": "~/git/claude-memory/<project>"` in the
     project's `.claude/settings.local.json`, which its worktrees read too.
   - Writes the setting in the `~/` form, so it is the same on every Mac whatever
-    the user name. `keel-setup memory status` lists what is and isn't linked.
+    the user name. `keel setup memory status` lists what is and isn't linked.
 - **Sync: no longer keel-board's** (removed in 0.25.0). The project's own plugin
   syncs it with two plugin jobs that this daemon runs (see "Plugin jobs" below);
   KarmaSuite's are `ks-karmasuite`'s `memory-push` and `memory-pull`.
@@ -623,7 +623,7 @@ per project. Optional: off until `keel.KEEL_MEMORY_DIR` is set.
   - **Pull:** a `peer` job that runs when another Mac's push signal is new.
   - **Folder:** the folder comes from the project's shared settings,
     `settings.plugins.<plugin>.memory.dir` in `projects.json`, not from
-    `keel.KEEL_MEMORY_DIR`. That variable now only tells `keel-setup memory`
+    `keel.KEEL_MEMORY_DIR`. That variable now only tells `keel setup memory`
     where the clone is.
   - **Old field:** `devices/{id}.memoryHead` stays in the store, unused.
 - **Home paths:** every Mac reads the same files, and the home folder differs per
@@ -637,7 +637,7 @@ per project. Optional: off until `keel.KEEL_MEMORY_DIR` is set.
   3rd failure: resolve it in the clone (`git pull --rebase`).
 - **git runs through the login shell**, as the message board's commands do, so
   your SSH agent, Keychain or `gh` credentials work under launchd.
-- **Sandbox:** `keel-setup claude-settings` adds the clone to
+- **Sandbox:** `keel setup claude-settings` adds the clone to
   `sandbox.filesystem.allowWrite`, so an agent can delete a stale memory there.
 - **Cloud sessions** (claude.ai/code, routines) start on a fresh machine and
   keep nothing. To give them the memory, the environment's setup script can
@@ -662,16 +662,16 @@ and `meta/settings.projectSettings[<id>]`. The design is in
   - It pulls a newer store copy.
   - When both changed, the store wins: the local edit is saved and a notice
     says so.
-- **Every push is checked first** (`keel-project profile check`). A profile
+- **Every push is checked first** (`keel project profile check`). A profile
   with problems isn't sent; its problems go on the Errors page.
 - **Versions:** the store keeps the newest 10 of each project's profile
   (`profileVersions`), and the board's Settings offers Restore.
 - **Hand edits sync too.** The daemon watches `projects.json`, and every write
-  it makes goes through `keel-project sync-write`, under keel's file lock.
+  it makes goes through `keel project sync-write`, under keel's file lock.
 - **Settings:** a hand edit to the file's `settings` merge-writes only the keys
   that changed.
 - **The first sync** imports a legacy `profile.json` with
-  `keel-project profile import`, which waits until every reference resolves.
+  `keel project profile import`, which waits until every reference resolves.
 - **Files it writes:**
   - `<dataDir>/projects.last-good.json`: keel's fallback when the file is
     broken.
@@ -693,7 +693,7 @@ Any plugin switched on in a project can give the daemon jobs, in a
   (keel-board: this daemon's running code), each enabled job is not armed,
   with the reason on the Errors page, until that plugin is updated.
 - **A plugin with `"autoUpdate": true` is updated with Keel.** The release
-  check (`keel-setup update --check`) reports its new releases too, so this
+  check (`keel setup update --check`) reports its new releases too, so this
   daemon's self-update installs them; no restart is needed for its jobs (they
   are discovered again every minute).
 - **Its id is `<plugin>/<name>`.**
@@ -756,14 +756,14 @@ shows **dev build** next to the device chip (**DEV** in dev mode), and Settings 
 
 **New release.** The store only says another device runs something newer, so
 the daemon also looks for a new Keel release itself: at most once an hour it runs
-keel's `keel-setup update --check` (again right after an update, ten minutes later
+keel's `keel setup update --check` (again right after an update, ten minutes later
 when another update is running, never from a dev build or while an update
 runs). The answer is kept in `<dataDir>/release-check.json` and shown as
 `release` in `version-status.json`; when it says a newer keel, keel-board,
 keel-master, keel-browser, keel-linear, keel-slack or keel-grain is out, the daemon starts the same update
 (a project's own plugins, such as KarmaSuite's ks-suite, are updated by hand).
 It also checks at once when an installed version changed since its last check
-(a `keel-setup update` run by hand).
+(a `keel setup update` run by hand).
 
 **Release announcements** (`src/lib/release-announce.ts`). A push reaches the
 other devices in a minute or two instead of at their hourly check:
@@ -788,11 +788,11 @@ update runs; otherwise it says how to start one. A dev
 build never updates itself. `keel-board update` (also by hand; `--dry-run` prints
 the plan):
 
-1. **New code**, fetched by keel's `keel-setup update` (see the keel scripts README):
+1. **New code**, fetched by keel's `keel setup update` (see the keel scripts README):
    installed, it updates every Keel plugin in the KarmaSuite checkout and each of
    its worktrees; a clone, `git pull --ff-only`, only on `main` with no
    uncommitted changes; otherwise it refuses and says why (a safety check, not a
-   setting). An older keel without `keel-setup update` gets the old steps
+   setting). An older keel without `keel setup update` gets the old steps
    (`claude plugin update` for keel-board and keel in the checkout). Another update
    already running is **busy**: nothing is done, the state says `busy` (not a
    failure), and the daemon tries again ten minutes later.
@@ -812,7 +812,7 @@ newer copy must still be in its folder, at that version; otherwise the older one
 builds as before. `keel-board-dev on|off` sets `KEEL_BOARD_ALLOW_OLDER=1`, so the
 clone, and on the way back the installed copy, always builds.
 
-`keel-board update --no-fetch` is steps 2 and 3 only: what `keel-setup update` runs
+`keel-board update --no-fetch` is steps 2 and 3 only: what `keel setup update` runs
 once it has fetched a new keel-board (the two never call each other back).
 
 **Notices**, as soon as a device is behind, a new release is out or an update
@@ -825,7 +825,7 @@ fails:
   against `meta/settings.version`, and whether it is a dev build), red on the
   device's own board while it is read-only;
 - one line from the keel-board SessionStart hook on that device;
-- `keel-setup doctor`'s `keel-board:version` check (an error when behind on the data
+- `keel setup doctor`'s `keel-board:version` check (an error when behind on the data
   format, a warning when behind on the release or after a failed update) and
   its `keel-board:release` line (the last release check).
 
@@ -839,8 +839,8 @@ Settings → Devices shows each device's version, amber when it is behind.
 | `keel-board open` | Build and open the board UI in the browser. |
 | `keel-board close` | Stop the board UI server. |
 | `keel-board stop` | Stop everything — board UI, daemon, and PocketBase. |
-| `keel-board restart` | `stop`, then `start`: the daemon and the board come back and re-read their config. Run it after a `keel-config` change (the daemon reads config once, at start; `start` alone keeps a running daemon). |
-| `keel-board update [--dry-run] [--no-fetch]` | Update this device's keel-board to the newest release (the fetch is keel's `keel-setup update`: every Keel plugin, in the KarmaSuite checkout and its worktrees; a clone: `git pull --ff-only` on a clean `main` only), rebuild, restart the daemon and the board. `--no-fetch`: rebuild and restart only. The daemon runs it on its own when the store holds a newer version or its hourly check finds a new release. See [Versioning](#versioning). |
+| `keel-board restart` | `stop`, then `start`: the daemon and the board come back and re-read their config. Run it after a `keel config` change (the daemon reads config once, at start; `start` alone keeps a running daemon). |
+| `keel-board update [--dry-run] [--no-fetch]` | Update this device's keel-board to the newest release (the fetch is keel's `keel setup update`: every Keel plugin, in the KarmaSuite checkout and its worktrees; a clone: `git pull --ff-only` on a clean `main` only), rebuild, restart the daemon and the board. `--no-fetch`: rebuild and restart only. The daemon runs it on its own when the store holds a newer version or its hourly check finds a new release. See [Versioning](#versioning). |
 | `keel-board status` | Status of all services: daemon, store (PocketBase, or Firestore with its offline outbox count), board UI. |
 | `keel-board store-switch --go --project <id> --credentials <key.json>` | Move this Mac from PocketBase onto the shared Firestore database: copy what the daemon can't rebuild (it only adds rows the database does not have; nothing replaced or deleted), switch `.env`, restart. Asks once; needs a terminal. See "Moving from PocketBase". |
 | `keel-board daemon` | Run the ingester in the foreground (debug). |
@@ -851,9 +851,9 @@ Settings → Devices shows each device's version, amber when it is behind.
 | `keel-board devices [--json] [--live]` | Every device on the board: this device first (marked `*`), then by label. Read from the daemon's cache `<dataDir>/devices.json` (instant, offline; a line says how old it is), from the store with `--live` or when the cache is missing. Plain: a table of label, name, id, last seen and flags (`this device`, `master`, `stale`, `forgotten`). `--json`: `{ source: cache\|store, updatedAt, self: <deviceId>, devices: [{ label, name, deviceId, lastSeenAt, self, master, forgotten, stale, sessions }] }` (`name`: yours, else its default name; `stale`: not seen for 5 min, against now; `updatedAt`: the cache's last store read, or now). Exit 2 when the store can't answer (10 s). See [Several devices](#several-devices). |
 | `keel-board master-address [--project <id\|name>] [--json]` | Where to message a project's master, from the peers data: the row named `<project name>-master` (the legacy `keel-master` only when its row names this project, or names none and this Mac follows only this project or the store's old master project is it), as `{ project, master: { peer, device, address, state, fresh } \| null, self: { peer, address }, why }` with `--json` (also printed on exit 1). Exit 1 and one line of why when it has no Remote Control address or its device is not current (`last seen …`). `self` is the asking session (`$CLAUDE_PID`); its `address` is its Remote Control id (`bridge:session_…`) only, null without Remote Control (its name would still reach it on this Mac). |
 | `keel-board peers [--md\|--json]` | Every running Claude session on every device (each device's `sessions`), grouped by device, this one first: device (`A · name`), peer name (`(you)` = the asking session, by `$CLAUDE_PID`), ticket, the card's title, state (`working`, `idle`, `waiting on you`, or `last seen …` for a device quiet for 5 min), address (`bridge:<Remote Control id>`; on this device the name works too; none = not reachable), tmux pane, started. A device with no session still gets a row. Reads the store; the daemon's cache when the store can't answer (10 s; a line says how old). `--md`: a Markdown table (what agents show; the Keel rules' "Peers"); `--json`: `{ source, updatedAt, self, rows: [{ device, session, state, address, you }] }`. |
-| `keel-board card-owner <unit> [--json]` | Which device a card is on: owner id and name, whether it is this one, whether the owner still has its worktree or a live session, and what `keel-start-ticket` would do (`none`, `refuse`, `move`). Exit 2 when the store can't answer. |
-| `keel-board card-move <unit> [--json]` | Move a card to this device, only once its owner no longer has its worktree or a live session; else refuse (exit 1). The only way a card changes device; `keel-start-ticket` runs it. |
-| `keel-board backup-enabled` | Exit 0 when cloud (GCS) backup is switched on in Settings, else 1. Checked by `remove_worktree` and `keel-start-ticket`. |
+| `keel-board card-owner <unit> [--json]` | Which device a card is on: owner id and name, whether it is this one, whether the owner still has its worktree or a live session, and what `keel start` would do (`none`, `refuse`, `move`). Exit 2 when the store can't answer. |
+| `keel-board card-move <unit> [--json]` | Move a card to this device, only once its owner no longer has its worktree or a live session; else refuse (exit 1). The only way a card changes device; `keel start` runs it. |
+| `keel-board backup-enabled` | Exit 0 when cloud (GCS) backup is switched on in Settings, else 1. Checked by `keel worktree remove` and `keel start`. |
 | `keel-board restore --unit <id> [--overwrite] [--workflow] [--workflow-only] [--workflow-dir <path>] [--overwrite-time-log] [--dry-run] [--json]` | Restore a unit's backed-up transcripts into `~/.claude/projects/<encoded>`, and merge its time log. Local files win unless `--overwrite`. Reads per-file objects, falling back to a legacy `transcript.tar.zst`. `--workflow` also unpacks the workflow folder; `--workflow-only` unpacks just that (no sessions, no time log); `--workflow-dir` says where it goes instead of working it out; `--overwrite-time-log` replaces the local time log instead of merging. |
 | `keel-board briefing <context\|find\|add\|evidence\|run\|daily> …` | The master session's read/write path for the [Desk](#desk-desk): read what's known, look up items by thread, add or update items, attach evidence, record runs, (daily-log writing stays, unused). It has no archive or delete: only the board archives. See `docs/briefing.md` ("CLI"). |
 | `keel-board archive <worktree> [id]` | Familiar alias — forwards to `backup --worktree … --force`. |
@@ -864,7 +864,7 @@ Settings → Devices shows each device's version, amber when it is behind.
 
 `keel-board open` builds and serves the Next.js board (dark theme). Every page shares one header: keel-board with the board's version (the keel-board it was built from; amber when the daemon runs another, until `keel-board open` rebuilds it) and the project, tabs **Board · Desk · Activity Log · Commands**, and on the right the **bell** (Desk items hot or overdue on every project, red when above zero), the **Inbox** button (opens the Plannotator Inbox; badge = open questions plus new messages), the selected project's **master** chip (live, busy, no heartbeat, starting, down, stopped, not started, no master; "on <name>" when it runs on another device, "device offline" once that device is stale), **Check for updates** (below), a **this device: <name>** chip, and links to Processes and Settings. The **Processes** page lists this Mac's keel-board daemon(s), board and PocketBase with what each runs: keel-board's version (the daemon's own, the board's build), Next.js, Node and PocketBase. A daemon or board built from a clone rather than an installed release (`<data>/daemon/build.json`, `<data>/web/.keel-board-build.json`: the folder it was built from) has a **dev** label, its folder in the tooltip, so a board and a daemon built from different copies show it. Header actions (back up all, kill, Processes) act on this device only, and their tooltips say so. A page's own controls sit in a row under it.
 
-**Check for updates** (the header button) asks `POST /api/update/check` (a POST, not a GET: it runs a command, and only a write is held to the board's own origin by `web/proxy.ts`), which runs `keel-setup update --check --json` on this Mac (it refreshes the marketplaces and installs nothing) and answers `{ ok, upToDate, plugins: [{ name, installed, latest }], raw }`. A small popover says "every Keel plugin is the newest release", or which plugins have a new release; `ok: false` means the check itself failed (another update running, offline), with the reason and the command's output. With a release out, **Update now** posts `/api/update/run`, which streams `keel-board update` into a bottom-right log panel, like a backup's (**See logs** is not needed: the panel stays until hidden). The update restarts the board at its end, so the stream stops: the panel then says "Board restarting…" and the page polls `/api/version` (every 500 ms) until the board answers as another process (`instance`: pid and start time, or another build) or comes back after being down, then reloads. The update gets the board's environment without `NODE_ENV`, `PORT`, `KEEL_BOARD_PLUGIN_ROOT` and Next's and npm's own variables (`NODE_ENV=production` would make npm skip the dev dependencies the rebuild needs). The command runs detached with its output in `<dataDir>/update-run.log`, so the restart does not kill it halfway; one runs at a time, and the read-only mode does not block it (an update is what ends it).
+**Check for updates** (the header button) asks `POST /api/update/check` (a POST, not a GET: it runs a command, and only a write is held to the board's own origin by `web/proxy.ts`), which runs `keel setup update --check --json` on this Mac (it refreshes the marketplaces and installs nothing) and answers `{ ok, upToDate, plugins: [{ name, installed, latest }], raw }`. A small popover says "every Keel plugin is the newest release", or which plugins have a new release; `ok: false` means the check itself failed (another update running, offline), with the reason and the command's output. With a release out, **Update now** posts `/api/update/run`, which streams `keel-board update` into a bottom-right log panel, like a backup's (**See logs** is not needed: the panel stays until hidden). The update restarts the board at its end, so the stream stops: the panel then says "Board restarting…" and the page polls `/api/version` (every 500 ms) until the board answers as another process (`instance`: pid and start time, or another build) or comes back after being down, then reloads. The update gets the board's environment without `NODE_ENV`, `PORT`, `KEEL_BOARD_PLUGIN_ROOT` and Next's and npm's own variables (`NODE_ENV=production` would make npm skip the dev dependencies the rebuild needs). The command runs detached with its output in `<dataDir>/update-run.log`, so the restart does not kill it halfway; one runs at a time, and the read-only mode does not block it (an update is what ends it).
 
 **This Mac only.** The board has no login, and its actions run commands, kill processes and remove worktrees, so it answers only this Mac's own pages, in three layers:
 
@@ -987,7 +987,7 @@ plugin values and this Mac's own values. Each row carries a badge:
 - **device:** this Mac only, shown only on its own board.
 
 Editing:
-- Every edit runs `keel-project profile|override set|unset` in the project's
+- Every edit runs `keel project profile|override set|unset` in the project's
   root, with arguments and never a shell string. A refusal shows under the row.
 - Rules files are picked from the `.md` files of the plugins switched on in the
   project, and each can be viewed read-only.
@@ -995,7 +995,7 @@ Editing:
 - The header says who changed the profile last. **Restore** brings back one of
   the newest 10 versions.
 - A project still on a legacy `profile.json` shows its fields read-only, with
-  the `keel-project profile import` hint.
+  the `keel project profile import` hint.
 
 Where they live (data format 5, `src/lib/projectsettings.ts`): a project's
 settings are `meta/settings.projectSettings[<projectId>]` (`gcsArchive`,
@@ -1036,7 +1036,7 @@ single `removeCommand`), never in the store, since it runs through a shell.
   this device (see [Removing a worktree](#removing-a-worktree)). Per project and
   per device (worktrees need not be in the same place on every device), stored in
   `board-settings.json` `removeCommands` (separate from `project.conf`, so
-  bootstrap never clobbers it); empty: `remove_worktree -D {{path}}`.
+  bootstrap never clobbers it); empty: `keel worktree remove -D {{path}}`.
 - **Archive to Google Cloud Storage** — opt-in (off by default). When enabled,
   Remove first archives the worktree before deleting it (see below). Toggling it
   on runs a **package preflight** (`/api/archive-preflight`) and, if `zstd` (or
@@ -1115,14 +1115,14 @@ command:
 | Command | What it does on that Mac |
 |---|---|
 | `ping` | answers with its keel-board version |
-| `start-ticket <KAR-123\|URL>` | `keel-start-ticket --no-launch` in the checkout, then `claude-keel-start` in the worktree it printed, with the project-manager prompt it printed |
-| `new-session <dir>` | `claude-keel-start <dir>`, with no first message. `<dir>` must be the checkout or one of its live worktrees |
-| `restart-session <KAR-123>` | `claude-keel-restart <KAR-123>` |
+| `start-ticket <KAR-123\|URL>` | `keel start --no-launch` in the checkout, then `keel session start --dir` in the worktree it printed, with the project-manager prompt it printed |
+| `new-session <dir>` | `keel session start --dir <dir>`, with no first message. `<dir>` must be the checkout or one of its live worktrees |
+| `restart-session <KAR-123>` | `keel session restart <KAR-123>` |
 | `backup [<unit>]` | the backup sweep now, as "Back up now" (one unit with an argument) |
 | `auto <unit> on\|off` | auto-mode for a ticket or unit: the daemon writes `auto: { on, since, by: <from> }` into the unit's live state.yaml (the worktree copy) itself |
 
 `start-ticket <KAR-123> --auto` (`args.auto: true`, a strict boolean, refused on any
-other command) starts the ticket in auto-mode: `keel-start-ticket --auto` runs with
+other command) starts the ticket in auto-mode: `keel start --auto` runs with
 `KEEL_AUTO_BY` set to the command's `from`, and the session opens with Remote Control.
 `auto` takes `unit` and a strict boolean `on`. An older daemon refuses
 both (unknown argument or command) instead of starting a ticket without auto-mode.
@@ -1153,7 +1153,7 @@ both (unknown argument or command) instead of starting a ticket without auto-mod
 **Commands carry no free text.** Anyone who holds the Firestore service-account
 key can write the store, and so can post commands. So a command can never give
 a Claude session its first message: a new session starts with the
-project-manager prompt that `keel-start-ticket` derives, or with none. Any other
+project-manager prompt that `keel start` derives, or with none. Any other
 argument refuses the command. Keep the key file out of shared folders and
 backups.
 
@@ -1299,7 +1299,7 @@ gs://<bucket>/<prefix>/<identifier>/time-log.jsonl.zst
 
 `time-log.jsonl.zst` is the unit's time log: the keel plugin's
 `~/.claude/keel-time/<identifier>.jsonl`, the events its `time-log.sh` hook
-records, which `keel-time` turns into time spent (see the keel scripts README). It
+records, which `keel time` turns into time spent (see the keel scripts README). It
 goes up whenever it changed, on its own: every turn grows it, and it does not
 wait for a session file to trigger the unit.
 
@@ -1391,8 +1391,8 @@ The time log is always merged (see above).
 
 Outside the board, the same switch drives two terminal tools in the keel plugin:
 `keel-board backup-enabled` exits 0 when `gcsArchive.enabled` is on, and then
-`remove_worktree` backs a worktree up before removing it (skipped when the
-board's Remove already did — it sets `KEEL_BOARD_BACKED_UP=1`), and `keel-start-ticket`
+`keel worktree remove` backs a worktree up before removing it (skipped when the
+board's Remove already did — it sets `KEEL_BOARD_BACKED_UP=1`), and `keel start`
 offers to restore a reopened ticket's missing sessions and workflow files: the
 workflow folder before it writes `state.yaml` (`--workflow-only --workflow-dir`),
 so the backed-up one is refreshed rather than shadowed, and the sessions and time
@@ -1575,7 +1575,7 @@ Agents can ask in the [Plannotator Inbox](https://docs.plannotator.ai/open-sourc
 - **Waiting.** A card with something waiting gets `waiting: { tool: 'Inbox', since }` (the oldest waiting question), unless it already waits on something older.
 - **Notice.** When a question or action item newly waits, one notice per card: title the ticket, subtitle *Claude asked you in the Inbox* (*Stopped on you — …* when the agent stopped), body the question (`+N more`). What was already open when the daemon starts is not announced. Same switches as the rest: the reminders master switch and the card's Pause.
 - **Links.** `<url>#thread=<root id>&msg=<message id>` (the first waiting message), where `url` comes from `inbox.json` read every tick, since the Inbox's port changes when it restarts. The daemon reads `url`, `port` and `serverSession` only, never the token. `GET /api/inbox/health` decides `inboxRunning`; when the Inbox is closed the links say so (`plannotator inbox` starts it).
-- **Another Mac's card.** Each Inbox listens only on its own Mac, so another device's card had no Inbox link. With Plannotator's linked machines, two Inboxes are linked once over Tailscale (`plannotator inbox link`; `keel-setup doctor` guides it), and each window shows both Macs' threads; a `#thread=<id>` link to the other Mac's thread opens there too.
+- **Another Mac's card.** Each Inbox listens only on its own Mac, so another device's card had no Inbox link. With Plannotator's linked machines, two Inboxes are linked once over Tailscale (`plannotator inbox link`; `keel setup doctor` guides it), and each window shows both Macs' threads; a `#thread=<id>` link to the other Mac's thread opens there too.
   - **What each daemon publishes:** its Inbox's id and the ids linked with it, as `devices/{id}.inboxId` and `inboxLinks`. It reads them from `inbox/machines.json`: the ids only, never a link's token.
   - **After a reboot: `keel-board inbox-check`.** A stopgap until Plannotator fixes this. Tailscale keeps its `serve` mappings across a reboot, and the restarted Inbox then refuses to publish over its own leftover mapping, or to reuse its link door's: "Another tailscale serve mapping already uses port …". `keel-board inbox-check` checks, in order:
   1. Plannotator is installed.
@@ -1634,14 +1634,14 @@ The master's Slack pass, below, is the Briefing part of Desk.
 
 ### Briefing (the Slack pass)
 
-A master Claude session (the `keel-master` plugin, started by `claude-keel-master`) reads Slack every six hours and puts what needs you on the board with a due time. The full design and the contract between the parts is `docs/briefing.md`. **Off by default**: turn it on under `/settings` → **Briefing**; it then runs for each project whose profile names at least one source (each run reads only the sources it has a step for: Slack today). Settings → Briefing is one set (times, names) for the whole board.
+A master Claude session (the `keel-master` plugin, started by `keel master start`) reads Slack every six hours and puts what needs you on the board with a due time. The full design and the contract between the parts is `docs/briefing.md`. **Off by default**: turn it on under `/settings` → **Briefing**; it then runs for each project whose profile names at least one source (each run reads only the sources it has a step for: Slack today). Settings → Briefing is one set (times, names) for the whole board.
 
 - **What it reads:** your DMs (group DMs too), your @mentions, your name written anywhere (Settings → Briefing → names), and your own messages (to spot promises and replies). No channel is read in full.
 - **Items:** an *ask* (someone wants something from you), a *promise* (you said you'd do something), or *FYI* (a mention or DM that asks nothing). Each stores the exact message link and, for a thread reply, the thread's first message link. Items from one thread show as one card.
 - **Due times:** a deadline in the message as is; a promise as said ("by EOD" 19:00, "tomorrow" 12:00 the next working day); DM +4h; mention +24h; FYI +24h. Something arriving on a weekend starts its clock Monday 09:00, and a due time landing on a weekend moves to Monday at the same time (never a deadline from the message or one you set). Senders on the half-time list get half the time. Change any due time on the card; every change is kept, and pushing one later counts as "pushed N×".
 - **Escalation:** calm (under 50% of the time used), warm (50–80%), hot (80–100%, one notice), overdue (full red, one notice, then a reminder at each scheduled run). FYI never passes warm. Several notices owed at once become one summary. The reminders switch mutes them, and pausing a card mutes items linked to its ticket. The daemon keeps what it sent in its own `<dataDir>/master/notices.json` and never writes an item, so it can't undo an archive or a due change.
 - **Only you archive.** Nothing closes on its own, a reply doesn't close an ask, and the master can only attach "looks done" evidence. Archive asks Done / Not mine / Won't do and an optional note.
-- **The page:** (Desk) Next up, then Overdue, Hot, Quick replies, Due today, Later, and Worth knowing (folded); nearest due first in each, except Overdue, which shows the most recently due first (Next up is its top card). The sidebar has the selected project's **master card** (on every project, not only one), the session roll call and today's counts. The card shows the project's master (status, where it runs, session, start, and where Briefing applies the last and next run) with **Brief me now** (only where Briefing applies to the project: Briefing on and at least one profile source; disabled while no master runs), **Restart master**, a **Stop / Start** switch (**Stop** asks to confirm and writes `stopped: true`; **Start** while stopped writes `stopped: false`, and while the master is down asks the daemon to launch it right away, Briefing on or off) and Open in Claude. A project with no master shows "No master — pick a device in Settings → Masters". One viewer window per project, opened by `claude-keel-master --project <id>` when none is open, always shows it and reattaches after every restart.
+- **The page:** (Desk) Next up, then Overdue, Hot, Quick replies, Due today, Later, and Worth knowing (folded); nearest due first in each, except Overdue, which shows the most recently due first (Next up is its top card). The sidebar has the selected project's **master card** (on every project, not only one), the session roll call and today's counts. The card shows the project's master (status, where it runs, session, start, and where Briefing applies the last and next run) with **Brief me now** (only where Briefing applies to the project: Briefing on and at least one profile source; disabled while no master runs), **Restart master**, a **Stop / Start** switch (**Stop** asks to confirm and writes `stopped: true`; **Start** while stopped writes `stopped: false`, and while the master is down asks the daemon to launch it right away, Briefing on or off) and Open in Claude. A project with no master shows "No master — pick a device in Settings → Masters". One viewer window per project, opened by `keel master start --project <id>` when none is open, always shows it and reattaches after every restart.
 - **The master:** one per project, on the device chosen in Settings → **Masters** (see [One master per project](#one-master-per-project)); only that device's daemon runs the project's Briefing schedule (where Briefing applies: on, and the project names a source) and starts it on Start (never on its own; a master gone is marked stopped). It is woken by request files in that project's `<dataDir>/master/<projectId>/requests/` (daemon at each slot, the board's buttons); its mod submits them as turns when it's idle. A board on another device sends Brief me / Restart as a `masterRequests` doc that the master device's daemon turns into a request file (requests older than 15 min are dropped), and reads the master's status from `devices/<master>.masters[projectId]`. While the master device is asleep or offline, Brief me is disabled ("master device <name> is offline"). The daemon starts it when it's down (unless it is stopped) and hard-restarts it when a request sits unanswered for 15 min with no heartbeat for 5 (the launch commands' output goes to `<dataDir>/master/<projectId>/launch.log`). A master counts as running while its process lives (found by pid, or by session id before the pid is recorded) or, for its first 3 minutes, while it is still starting: nothing starts a second one beside it. It restarts itself with a handoff (`/keel-master:restart`) past 70% context. **Master handoffs move with the master:** every device's daemon uploads the `*.md` files of each followed project's `<dataDir>/master/<projectId>/handoffs/` to the store (`masterHandoffs/<projectId>__<file>`; files over 512 KB and ones modified in the last 30 s are skipped; the newest 10 per project are kept, older docs deleted), and the project's master device's daemon writes the stored ones it lacks into its own folder (same name and mtime; a local file is never overwritten or deleted), when it becomes the master device and on each listener change. Firestore only (`src/lib/master-handoffs.ts`, no schema version change). Each start, restart and request is kept in the store (`master_events`) and listed in the [Activity Log](#activity-log-activity) with the briefing runs (and older log-in and log-off runs). The Desk's master card shows the selected project's own last run. See `plugins/keel-master/README.md`.
 
 ## Development
@@ -1681,7 +1681,7 @@ clone on this Mac's real data folder and store, then go back to the installed co
 ~/git/keel/plugins/keel-board/bin/keel-board-dev off      # stop the clone's, start the installed copy's again
 ```
 
-With the sandbox on, `keel-setup claude-settings --yes` excludes it (by its full
+With the sandbox on, `keel setup claude-settings --yes` excludes it (by its full
 path: one entry per keel-board clone in the Keel registry), so Claude can run it
 too; it needs launchctl and builds the board.
 
@@ -1690,7 +1690,7 @@ too; it needs launchctl and builds the board.
 - **The installed copy leaves the board alone.** Every session's SessionStart
   (`scripts/bootstrap.sh`) builds and reloads nothing, and the installed
   `keel-board start|restart|open|install-daemon` hand over to the clone; its
-  `update` is skipped (exit 0, so `keel-setup update` doesn't call it a failure).
+  `update` is skipped (exit 0, so `keel setup update` doesn't call it a failure).
   Other commands (status, backup, device-run, …) run as usual, on the dev build
   in `<dataDir>/daemon`. A marker whose folder is gone is ignored.
 - **The daemon is a dev build** (`src/lib/build-info.ts`, even on a clean `main`):

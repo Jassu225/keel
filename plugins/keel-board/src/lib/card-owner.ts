@@ -1,5 +1,5 @@
 // lib/card-owner.ts — which device a card is on, and moving it to this one
-// (`keel-board card-owner` / `keel-board card-move`, run by keel-start-ticket).
+// (`keel-board card-owner` / `keel-board card-move`, run by keel start).
 //
 // A card moves only when its owner no longer works it: the owner (not
 // forgotten) neither lists the card's worktree among its current worktrees nor
@@ -80,7 +80,7 @@ export type StartDecision =
   | { action: 'refuse'; message: string }
   | { action: 'move'; message: string };
 
-/** What keel-start-ticket does with the card. */
+/** What keel start does with the card. */
 export function startDecision(info: CardOwnerInfo): StartDecision {
   if (!info.exists) return { action: 'none', message: `${info.unitId} has no card yet` };
   if (!info.deviceId) return { action: 'none', message: `${info.unitId} has no owner yet: this device takes it on its first write` };

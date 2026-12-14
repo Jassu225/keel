@@ -1,6 +1,6 @@
 ---
 name: stop
-description: Stop this project's master session - when the user asks you to stop, keep the master stopped (keel-board master stop) and end the turn; when the board's stop request arrives (argument "requested from the board"), close any Briefing run, write a handoff into the master handoffs folder, and end this session without starting a new one (claude-keel-restart --master --stop). Arguments - why (requested from the board, or what the user asked).
+description: Stop this project's master session - when the user asks you to stop, keep the master stopped (keel-board master stop) and end the turn; when the board's stop request arrives (argument "requested from the board"), close any Briefing run, write a handoff into the master handoffs folder, and end this session without starting a new one (keel master stop). Arguments - why (requested from the board, or what the user asked).
 argument-hint: <reason>
 ---
 
@@ -25,7 +25,7 @@ user starts this project's master again. Reason: `$ARGUMENTS`.
   Do nothing else: the master device's daemon then sends the stop request, which
   arrives as `/keel-master:stop requested from the board`, and that turn does steps
   1-3 below. If the command refuses (the project has no master entry), say why and stop
-  there; do not end the session yourself. Never run `claude-keel-restart --stop`
+  there; do not end the session yourself. Never run `keel session restart --stop`
   on the user's word alone: without the switch the daemon would start a new master
   at once.
 - **The board's stop request** (`$ARGUMENTS` says "requested from the board"): the
@@ -62,7 +62,7 @@ Write it into the master handoffs folder (`$KEEL_MASTER_HANDOFFS`, run
 ## 3. Stop
 
 ```bash
-claude-keel-restart --master --stop --handoff <absolute path of the handoff>
+keel master stop --handoff <absolute path of the handoff>
 ```
 
 The project is this master's own (`$KEEL_MASTER_PROJECT`). It records the handoff

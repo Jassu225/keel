@@ -4,7 +4,7 @@
  * time-log.sh writes `<dir>/<project id>/<unit>.jsonl`, where <dir> is
  * KEEL_TIME_DIR, else ~/.claude/keel-time. A log from before projects sits at
  * `<dir>/<unit>.jsonl` until time-log.sh moves it into its project's folder the
- * first time it writes for that unit, so readers (`keel-time`) look in the
+ * first time it writes for that unit, so readers (`keel time`) look in the
  * project's folder first and then at the old name. Pure file lookups, no
  * registry: callers pass the project id.
  */
@@ -105,7 +105,7 @@ export interface MoveResult {
 }
 
 /**
- * `keel-project reid`: the project's logs follow its new id. The old folder is
+ * `keel project reid`: the project's logs follow its new id. The old folder is
  * renamed when the new one does not exist; otherwise its files are moved one by
  * one, never over a file already there (those stay in the old folder, which is
  * removed only once empty).
@@ -141,7 +141,7 @@ export function moveProjectLogs(dir: string, oldId: string, newId: string): Move
 }
 
 /**
- * `keel-project reid`: time-log.sh's per-session cache (`<dir>/.sessions/<session>`,
+ * `keel project reid`: time-log.sh's per-session cache (`<dir>/.sessions/<session>`,
  * one line: unit, state.yaml path, project id, TAB-separated) names the project
  * by its id. A line whose project is `oldId` gets `newId`, so a session already
  * running keeps writing under the new folder. Other lines and files are left

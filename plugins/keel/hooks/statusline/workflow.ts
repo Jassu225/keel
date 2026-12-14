@@ -8,7 +8,7 @@ const SEQUENCE: Record<WorkflowUnit['kind'], number[]> = {
   project: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
 }
 
-/** Phases that start in a fresh `claude-keel` session (see /keel:project-manager). */
+/** Phases that start in a fresh `keel session start` session (see /keel:project-manager). */
 const FRESH_SESSION_PHASES: Record<number, true> = { 2: true, 9: true, 10: true }
 
 /** Short labels, by the phase names state.yaml uses (both naming generations). */
@@ -85,7 +85,7 @@ export function parseState(text: string): ParsedState | null {
       inIterations = false
       iteration = null
       if (block === 'ticket' || block === 'project') kind = block
-      // A unit from any other source (`unit:`, written by keel-start) runs the
+      // A unit from any other source (`unit:`, written by keel start) runs the
       // ticket's phases and has the same three fields; its url may be empty.
       else if (block === 'unit') kind = 'ticket'
       continue
@@ -153,7 +153,7 @@ export type Progress = {
   active: PhaseCell | null
   /** The first phase not yet completed or skipped, when nothing is active. */
   next: PhaseCell | null
-  /** True when `next` starts in a fresh session (claude-keel relaunch). */
+  /** True when `next` starts in a fresh session (keel session start relaunch). */
   isSessionBoundary: boolean
 }
 

@@ -4,7 +4,7 @@
 // its `deviceId`; every key below is that uid (the card's doc id). A
 // daemon NEVER writes a card another device owns: no takeover, ever. A ticket
 // is worked in one session on one device; the only way a card changes device
-// is `keel-board card-move` (run by keel-start-ticket once the owner has no live
+// is `keel-board card-move` (run by keel start once the owner has no live
 // worktree for it). A card with no owner yet is written, stamped with this
 // device. Skipping a card is logged once per card.
 //

@@ -86,7 +86,7 @@ function issueUrl(unitUrl: string, identifier: string): string {
 export function projectInfo(doc: unknown, ctx: InfoContext): ProjectInfo | null {
   const root = obj(doc)
   if (!root) return null
-  // `unit:` (keel-start: a unit from a backlog entry or plain words) is shown as a
+  // `unit:` (keel start: a unit from a backlog entry or plain words) is shown as a
   // ticket: the same phases and fields, with no Linear link or status.
   const block = obj(root.ticket) ? 'ticket' : obj(root.project) ? 'project' : obj(root.unit) ? 'unit' : null
   if (!block) return null

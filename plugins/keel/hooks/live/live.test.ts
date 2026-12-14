@@ -185,7 +185,7 @@ function checkout(
               ? '+0530'
               : e.argv[0] === 'node'
                 ? JSON.stringify(doc)
-                : argv.endsWith('scripts/keel-root keel-linear')
+                : argv.endsWith('scripts/keel-root keel-linear --live')
                   ? '/plugins/keel-linear'
                   : argv === '/plugins/keel-linear/scripts/linear issue get KAR-13147 --json'
                     ? LINEAR_JSON

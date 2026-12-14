@@ -1,7 +1,7 @@
 #!/bin/bash
 # claude-start — open a folder in a brand-new terminal window running plain
 # `claude` (no Keel launcher: no session name, no Keel rules beyond what the folder's
-# own settings load). claude-keel-start is the same for a claude-keel session.
+# own settings load). keel session start --dir is the same for a keel session start session.
 #
 #   claude-start [<dir>] [claude args…]
 #
@@ -12,7 +12,7 @@
 # detaches it (lib/terminal.sh).
 #
 # Runs `open` / `osascript` and tmux, so a sandboxed agent needs it in the
-# sandbox's excludedCommands (keel-setup claude-settings).
+# sandbox's excludedCommands (keel setup claude-settings).
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/lib/terminal.sh"

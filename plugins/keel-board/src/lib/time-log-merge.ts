@@ -1,6 +1,6 @@
 // Union of two copies of a unit's time log (~/.claude/keel-time/<id>.jsonl).
 //
-// The log is append-only JSONL, and keel-time sorts events by `ts` when it reads
+// The log is append-only JSONL, and keel time sorts events by `ts` when it reads
 // them, so order on disk carries no meaning. Nothing deduplicates, though: an
 // event present in both copies must appear once or it counts twice. Lines are
 // compared verbatim, which is exact here — the cloud copy is a byte snapshot of

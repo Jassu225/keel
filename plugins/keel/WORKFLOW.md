@@ -9,7 +9,7 @@ There are two workflow types, each with its own entry point:
 ### Project Workflow (full 10 phases)
 
 > **Deprecated:** `keel-start-project` prints a notice and will be removed. Start
-> new work with `keel-start "<what to do>"` or `keel-start-ticket <ticket>`. A
+> new work with `keel start "<what to do>"` or `keel start <ticket>`. A
 > project's existing `state.yaml` still works in `/keel:project-manager`.
 
 For new features that need requirements, design, and implementation from scratch.
@@ -30,7 +30,7 @@ This will:
 For specific Linear tickets where requirements are already defined.
 
 ```bash
-keel-start-ticket <linear-issue-url>
+keel start <linear-issue-url>
 ```
 
 This will:
@@ -136,7 +136,7 @@ Start a new session for each phase. Use handoff documents to transfer context be
 
 | Phases | Launch Command |
 |--------|---------------|
-| all (1–10) | `claude-keel` |
+| all (1–10) | `keel session start` |
 
 Every phase launches the same way. Serena comes from your normal MCP
 registration, so the semantic phases (2, 9, 10) get it like any other — no

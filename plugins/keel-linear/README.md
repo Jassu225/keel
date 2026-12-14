@@ -2,21 +2,21 @@
 
 Linear for Keel: the `linear` command and `/keel-linear:linear`. Install it in
 a project whose profile names `linear` as a source (KarmaSuite's `ks-suite`
-bundle brings it); keel's `keel-start-ticket` and `keel-start-project` read
+bundle brings it); keel's `keel start` and `keel-start-project` read
 Linear through it, and the keel status line's Linear pill and keel-board's
 Linear ribbon run `linear issue get` / `linear issue batch-get`. Without it,
 everything in keel that is not a Linear ticket works as before.
 
 - **Needs keel.** Its config loader (the `linear.LINEAR_API_KEY` token from the
-  Keychain, `keel-config`) and the source guard (refuses in a listed project
+  Keychain, `keel config`) and the source guard (refuses in a listed project
   whose profile does not name `linear`; `--outside-profile` for a one-off) are
   loaded from the keel plugin's folder when the command runs (`scripts/lib/keel.ts`,
-  found with `keel-root keel`), never copied.
-- **On PATH** as `linear` (`bin/linear` for Claude's Bash tool; `keel-setup apply`
+  found with `keel root keel`), never copied.
+- **On PATH** as `linear` (`bin/linear` for Claude's Bash tool; `keel setup apply`
   writes the `~/.local/bin` shim). It must be sandbox-excluded and the first word
-  of its own Bash call (`keel-setup claude-settings`).
+  of its own Bash call (`keel setup claude-settings`).
 - **Dependencies:** `scripts/ensure-deps.sh` (SessionStart) installs them: a clone
-  in place, an installed copy into the plugin's data folder; `keel-setup deps`
+  in place, an installed copy into the plugin's data folder; `keel setup deps`
   does the same.
 
 ## The `linear` command

@@ -32,7 +32,7 @@ export interface KsKey {
   secret: boolean;
 }
 
-/** The key list shared with lib/keel-config.sh and the keel-config CLI. */
+/** The key list shared with lib/keel-config.sh and the keel config CLI. */
 export function readKeys(file = path.join(SCRIPTS_DIR, 'lib', 'keel-config-keys.txt')): KsKey[] {
   const out: KsKey[] = [];
   for (const line of readFileSync(file, 'utf8').split('\n')) {
@@ -114,7 +114,7 @@ export function expandHome(v: string, home = homedir()): string {
 /**
  * Load the config every CLI needs, in the shared lookup order:
  *   1. the real environment
- *   2. the Keel store: Keychain secrets and ~/.config/keel/<ns>.env (see keel-config)
+ *   2. the Keel store: Keychain secrets and ~/.config/keel/<ns>.env (see keel config)
  *   3. the legacy files scripts/.env and the plugin's .config (read only)
  */
 export function loadEnv(): void {

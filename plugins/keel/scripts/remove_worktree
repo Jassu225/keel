@@ -32,7 +32,7 @@ error() {
     echo -e "${RED}[ERROR]${NC} $1" >&2
 }
 
-# The project this folder is in must be on this Mac's list (`keel-project add`;
+# The project this folder is in must be on this Mac's list (`keel project add`;
 # lib/project.sh), and this must be its main checkout: the workflow is copied
 # back here and the worktree is removed from here.
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -42,7 +42,7 @@ KEEL_PROJECT_ROOT="$(ksp_project_root "$INVOKE_DIR" || true)"
 
 if [[ -z "$KEEL_PROJECT_ROOT" ]]; then
     echo -e "${RED}[ERROR]${NC} This folder is not in a project on this Mac's list." >&2
-    echo "Run it from the project's main checkout. To add a project: keel-project add" >&2
+    echo "Run it from the project's main checkout. To add a project: keel project add" >&2
     exit 1
 fi
 
@@ -226,7 +226,7 @@ cd "$KEEL_PROJECT_ROOT"
 # board runs before its Remove. The board sets KEEL_BOARD_BACKED_UP=1 once it has
 # done so, which skips a second upload. A failed backup aborts the removal.
 # Only for a project keel-board follows (its id is in keel-board's tracked.json) with
-# its backup switched on (`keel-project add`): keel-board files the worktree's
+# its backup switched on (`keel project add`): keel-board files the worktree's
 # sessions under that project's folder in the bucket.
 if ! ksp_flow_follows "$KEEL_PROJECT_ROOT" || ! ksp_switch backup "$KEEL_PROJECT_ROOT"; then
     info "This project is not backed up to the cloud — skipping the backup"

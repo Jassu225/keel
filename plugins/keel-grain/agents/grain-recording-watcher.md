@@ -16,10 +16,10 @@ The skill ships reference files the Skill tool does not load for you — read `r
 ```bash
 # whichever resolves first
 ls "$(dirname "$(command -v grain)")/../skills/grain-cli/references/" 2>/dev/null ||
-  ls "$(resolve-plugin-dir keel)/skills/grain-cli/references/"
+  ls "$(keel root keel-grain)/skills/grain-cli/references/"
 ```
 
-`grain` itself should already be on `PATH`; if it is not, fall back to `npx tsx "$(resolve-plugin-dir keel)/scripts/grain-cli.ts"`.
+`grain` itself should already be on `PATH`; if it is not, fall back to `npx tsx "$(keel root keel-grain)/scripts/grain-cli.ts"`.
 
 ## Your job
 

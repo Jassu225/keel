@@ -9,7 +9,7 @@ Monorepo for Claude Code plugins (marketplace `keel`):
 - **`keel-slack`** — Slack: the `slack` CLI and `/keel-slack:slack`; the master's Briefing reads Slack through it. Installed per project, only where the profile names Slack.
 - **`keel-grain`** — Grain: the `grain` CLI, the `grain-cli` skill and the `grain-recording-watcher` agent (meeting recordings, transcripts, what was shown). Installed per project.
 - **`keel-board`** — a per-project Kanban board over your Claude Code sessions, with macOS notifications when a session blocks waiting for you. One board can span several devices on a shared Firestore store: each card belongs to one device, settings are shared, the master runs on the device you choose. See `plugins/keel-board/README.md` ("Brand-new setup", "Several devices").
-- **`keel-master`** — the master session (Briefing over Slack, log-in / log-off); on demand, started by `claude-keel-master`, on the one device chosen in keel-board's Settings → Devices.
+- **`keel-master`** — the master session (Briefing over Slack, log-in / log-off); on demand, started by `keel master start`, on the one device chosen in keel-board's Settings → Devices.
 - **`keel-browser`** — browser testing and test videos; installed per project like `keel-board`.
 
 ### keel-board
@@ -32,7 +32,7 @@ A project's own rules, hooks and commands live in its profile plugin, in its own
 
 ## Setup
 
-Two ways in, one end state (checked by `keel-setup doctor`).
+Two ways in, one end state (checked by `keel setup doctor`).
 
 **Install** (standard Claude Code plugins), **per project**, from inside your
 project's checkout:
@@ -49,14 +49,14 @@ claude plugin install --scope local keel-grain@keel      # Grain: the grain CLI,
 ```
 
 Install `keel-linear`, `keel-slack` or `keel-grain` where the project's profile
-names that source; `keel-setup doctor` says when one is missing. Without them,
-keel works on units of work (`keel-start`) with no tracker or chat.
+names that source; `keel setup doctor` says when one is missing. Without them,
+keel works on units of work (`keel start`) with no tracker or chat.
 
 In KarmaSuite, install its bundle instead, which brings all of them: add this
 marketplace, then `https://github.com/karmasuite/ks`, then
 `claude plugin install --scope local ks-suite@karmasuite`.
 
-`keel-master` is not installed: `claude-keel-master` loads it for its own session from the marketplace's copy of this repo.
+`keel-master` is not installed: `keel master start` loads it for its own session from the marketplace's copy of this repo.
 
 Then, in Claude: `/keel:setup`.
 
@@ -75,22 +75,22 @@ git clone <this repo> && plugins/keel/init-dev
 
 `init-dev` loads the clone as the `keel` directory marketplace, installed
 the same per-project way (Claude reads the plugins in place; edits apply on
-`/reload-plugins`), installs the CLI dependencies, and runs the same `keel-setup`
+`/reload-plugins`), installs the CLI dependencies, and runs the same `keel setup`
 steps as `/keel:setup`.
 
-After either, start Claude in the checkout with `claude-keel`: it names the
+After either, start Claude in the checkout with `keel session start`: it names the
 session after the ticket (`B:KAR-123`, with this Mac's keel-board device label once
 2+ Macs share the board, so agents can message each other across Macs), turns
-Remote Control on when `keel-setup remote-control` set it, and loads on-demand
+Remote Control on when `keel setup remote-control` set it, and loads on-demand
 plugins. A plain `claude` — and the desktop app and IDEs — still gets the
 plugins, the Keel rules (SessionStart context), a task list per worktree
 (`.claude/settings.local.json`) and the tokens.
 
-**Updating.** `keel-setup update` brings every Keel plugin on the machine to the
+**Updating.** `keel setup update` brings every Keel plugin on the machine to the
 newest release: installed, each out-of-date install (the checkout and every
 worktree) through `claude plugin update`; a clone, `git pull --ff-only` on a
 clean `main` only. It then rewrites the command shims and restarts keel-board.
-`keel-setup update --check` only looks. You rarely run it: keel-board's daemon checks
+`keel setup update --check` only looks. You rarely run it: keel-board's daemon checks
 for a release hourly and runs the same update, and open sessions reload
 themselves (`/reload-plugins`) at the next idle moment, or show a "run
 /reload-plugins" pill when they can't.
@@ -102,12 +102,12 @@ themselves (`/reload-plugins`) at the next idle moment, or show a "run
 | Tokens (Linear, Slack, Grain, backup key) | macOS Keychain, service `keel.<tool>` | the CLIs, the keel-board daemon and board |
 | Plain settings (project path, …) | `~/.config/keel/<tool>.env` | the same, plus hooks and launchers |
 | keel-board store settings | `<keel-board data dir>/.env` (per project) | keel-board |
-| Plugin folders | found live from Claude Code's `known_marketplaces.json` and `installed_plugins.json`; `~/.config/keel/plugins.json` records only clones | `keel-root`, the `~/.local/bin` shims, keel-board |
+| Plugin folders | found live from Claude Code's `known_marketplaces.json` and `installed_plugins.json`; `~/.config/keel/plugins.json` records only clones | `keel root`, the `~/.local/bin` shims, keel-board |
 
-`keel-config` (and the `/keel:config` skill) reads and changes them; tokens are
-typed with hidden input (`keel-config secret linear.LINEAR_API_KEY`), never in
+`keel config` (and the `/keel:config` skill) reads and changes them; tokens are
+typed with hidden input (`keel config secret linear.LINEAR_API_KEY`), never in
 chat. Lookup order: real env, then the store, then the old
-`plugins/keel/scripts/.env` / `plugins/keel/.config` (until `keel-config import-legacy`).
+`plugins/keel/scripts/.env` / `plugins/keel/.config` (until `keel config import-legacy`).
 
 Why not Claude Code's `userConfig`: its values reach hooks, MCP servers and
 skill text, but not commands run through Bash, the launchd daemon or the
@@ -116,7 +116,7 @@ move to a `sensitive` `userConfig` value.
 
 ## Statusline
 
-**Optional, turned on by setup.** `/keel:setup` (and `keel-setup apply`) suggests it, and Claude runs `keel-setup statusline --yes` once you agree: it sets `statusLine` to `~/.local/bin/statusline` (a shim to the plugin's script, so it follows plugin updates) in the KarmaSuite checkout's own `.claude/settings.local.json` and its worktrees' copies. Only that checkout uses it: a status line of your own in `~/.claude/settings.json` stays for every other folder. `keel-setup doctor` reports it (`statusline:project`, info).
+**Optional, turned on by setup.** `/keel:setup` (and `keel setup apply`) suggests it, and Claude runs `keel setup statusline --yes` once you agree: it sets `statusLine` to `~/.local/bin/keel statusline` (a shim to the plugin's script, so it follows plugin updates) in the KarmaSuite checkout's own `.claude/settings.local.json` and its worktrees' copies. Only that checkout uses it: a status line of your own in `~/.claude/settings.json` stays for every other folder. `keel setup doctor` reports it (`statusline:project`, info).
 
 The `keel` plugin includes a custom statusline script (`plugins/keel/scripts/statusline`) that displays the session name, context window usage, git branch, and rate limit info (5-hour and 7-day windows with reset countdowns). Color-coded: green < 50%, yellow 50-79%, red >= 80%. When the session name plus branch name exceeds 32 characters, rate limits wrap to a second line.
 
@@ -124,7 +124,7 @@ The session name is shown as `@<name>` — the peer-addressable name that `ListA
 
 When the checkout belongs to a keel workflow, the line also shows the Linear ticket (`KAR-123`) or `project` as a clickable OSC 8 link to Linear. The owning `state.yaml` is the one under `workflow/` whose `worktree_dir` is this checkout's git root. Older ticket states that predate `worktree_dir` are found by the ticket id in the branch name (`workflow/*/tickets/<id>/state.yaml`). Terminals without OSC 8 support show plain text.
 
-When `KEEL_MOD_STATUSLINE=1` (set in `~/.claude/settings.json` env by `keel-setup claude-settings`, and by the launchers) the statusline is split: this script prints only the static half (session name, context, branch), and the keel plugin draws the interactive half, the ticket and current phase as pills, `≡ more` and the rate limits, in the prompt's hint line (see `plugins/keel/README.md`, "Statusline"). Plain `claude` sessions keep this script's full output.
+When `KEEL_MOD_STATUSLINE=1` (set in `~/.claude/settings.json` env by `keel setup claude-settings`, and by the launchers) the statusline is split: this script prints only the static half (session name, context, branch), and the keel plugin draws the interactive half, the ticket and current phase as pills, `≡ more` and the rate limits, in the prompt's hint line (see `plugins/keel/README.md`, "Statusline"). Plain `claude` sessions keep this script's full output.
 
 ## Adding a New Plugin
 

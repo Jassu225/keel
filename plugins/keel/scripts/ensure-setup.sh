@@ -1,7 +1,7 @@
 #!/bin/bash
 # ensure-setup.sh — the keel plugin's SessionStart hook (startup, resume, clear,
 # compact). Makes any session — a plain `claude`, the desktop app, an IDE — get
-# what only the claude-keel launcher used to give it:
+# what only the keel session start launcher used to give it:
 #   1. records this plugin's folder in ~/.config/keel/plugins.json when it is a
 #      clone (never a plugin-cache folder; see lib/keel-root.sh), and rewrites
 #      ~/.local/bin shims from before v2, which fell back to a versioned folder
@@ -30,7 +30,7 @@
 # is written outside the try folders: step 1 records the clone only in that
 # folder's plugins.json (and not at all without KEEL_CONFIG_DIR) and never
 # rewrites the ~/.local/bin shims, and step 3 never imports the legacy checkout
-# (a project comes onto the list only by `keel-project add`, which the launcher
+# (a project comes onto the list only by `keel project add`, which the launcher
 # runs). Step 2 installs the CLI dependencies into the clone itself, as always.
 # Never fails the session: every step is best effort.
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
@@ -134,7 +134,7 @@ if . "$SCRIPTS/lib/keel-config.sh" 2>/dev/null && . "$SCRIPTS/lib/project.sh" 2>
   BROKEN_NOTE=""
   if BROKEN_WHY="$(ksp_registry_broken)"; then
     if [ "$(ksp_registry_read)" != "$(ksp_registry)" ]; then
-      BROKEN_NOTE="Keel: the project list $(ksp_registry) is not valid JSON (${BROKEN_WHY}); keel-board's last good copy is in use until it is fixed (keel-project list shows it). Tell the user once."
+      BROKEN_NOTE="Keel: the project list $(ksp_registry) is not valid JSON (${BROKEN_WHY}); keel-board's last good copy is in use until it is fixed (keel project list shows it). Tell the user once."
     else
       BROKEN_NOTE="Keel: the project list $(ksp_registry) is not valid JSON (${BROKEN_WHY}) and there is no last good copy, so no folder is treated as a project until it is fixed. Tell the user once."
     fi

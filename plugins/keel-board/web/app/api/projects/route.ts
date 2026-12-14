@@ -6,7 +6,7 @@
 // POST { uid, name?, colour? } → change the shared row `projects/<uid>` (every
 //        device sees it). `colour` is one of the eight project colours; the row
 //        must exist (the daemon creates it for each project it follows). Adding
-//        a project is `keel-project add` in a terminal, never the board; removing
+//        a project is `keel project add` in a terminal, never the board; removing
 //        one from this Mac is POST /api/projects/stop.
 import { NextResponse } from 'next/server';
 import { boardDataDir } from '@/lib/boardConfig';

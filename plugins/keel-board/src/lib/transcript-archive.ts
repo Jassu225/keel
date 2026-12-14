@@ -1184,7 +1184,7 @@ export interface RestoreOpts {
    * with `workflow` restores only the workflow folder. */
   sessions?: boolean;
   /** Where the workflow folder goes, overriding workflowDestination(). For a
-   * caller that knows it, e.g. keel-start-ticket before it writes state.yaml. */
+   * caller that knows it, e.g. keel start before it writes state.yaml. */
   workflowDir?: string;
   /** The main checkout — where the workflow folder goes when the worktree is gone. */
   projectPath?: string | null;
@@ -1374,7 +1374,7 @@ export function applyCloudTimeLog(opts: {
  * Missing locally (a new machine, a cleared ~/.claude/keel-time): the cloud copy is
  * written as is. Present locally: by default the cloud events the local log
  * lacks are APPENDED — not a rewrite, because the hook may be appending to this
- * file right now and a rewrite would drop whatever it wrote in between; keel-time
+ * file right now and a rewrite would drop whatever it wrote in between; keel time
  * sorts by `ts`, so order on disk does not matter. 'overwrite' replaces the
  * local log with the cloud copy, discarding local-only events. Either way the
  * result is at the new per-project path (applyCloudTimeLog).

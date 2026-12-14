@@ -17,7 +17,7 @@
 // several (docs/ks-flow-multi-project-spec.md D13). And no free text: anyone
 // who can write the store (the service-account key) must not be able to give a
 // Claude session its first message, so a new session starts with the fixed
-// project-manager prompt keel-start-ticket prints, or with none. Any other
+// project-manager prompt keel start prints, or with none. Any other
 // argument refuses the command.
 import { realpathSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
@@ -34,9 +34,9 @@ export const OUTPUT_MAX = 8000;
 
 export const COMMANDS: Record<DeviceCommandName, string> = {
   ping: 'Check that the device answers: its keel-board version.',
-  'start-ticket': 'Start a ticket: prepare its worktree (keel-start-ticket) and open a claude-keel session there in a new window (with --auto: in auto-mode, with Remote Control).',
-  'new-session': "Open a new claude-keel session in a folder (a followed project's checkout or one of its worktrees), in a new window, with no first message.",
-  'restart-session': "Replace a ticket's running session with a fresh one (claude-keel-restart), in the same tmux pane.",
+  'start-ticket': 'Start a ticket: prepare its worktree (keel start) and open a Claude session there in a new window (keel session start --dir) (with --auto: in auto-mode, with Remote Control).',
+  'new-session': "Open a new Claude session in a folder (keel session start --dir) (a followed project's checkout or one of its worktrees), in a new window, with no first message.",
+  'restart-session': "Replace a ticket's running session with a fresh one (keel session restart), in the same tmux pane.",
   backup: "Back up the device's sessions now (one ticket's with a unit), as the daily sweep does.",
   auto: "Turn auto-mode on or off for a ticket or unit: the daemon writes `auto` into the unit's live state.yaml itself.",
 };
@@ -54,7 +54,7 @@ const ARGS = new Set(['ticket', 'dir', 'unit', 'project', 'auto', 'on']);
 const TAKES_PROJECT = new Set<DeviceCommandName>(['start-ticket', 'new-session', 'restart-session', 'backup', 'auto']);
 
 /**
- * Who asked, as the `auto` block's `by` and keel-start-ticket's KEEL_AUTO_BY take it: the
+ * Who asked, as the `auto` block's `by` and keel start's KEEL_AUTO_BY take it: the
  * command's `from.by` cut down to plain characters (it lands in a state.yaml and is an
  * environment value, never a shell string), never starting with a dash; `device-run` when nothing is left.
  */
@@ -71,8 +71,8 @@ const OPENS_SESSION = new Set<DeviceCommandName>(['start-ticket', 'new-session',
 /**
  * Try mode (KEEL_TRY=1) carried into a session a command opens in a new window or
  * pane (docs/ks-flow-multi-project-spec.md 8.14 M3): the same list as
- * plugins/keel/scripts/lib/try-guard.sh (`ktg_try_env_args`), which claude-keel,
- * claude-keel-start and claude-keel-restart put into the command they build, because
+ * plugins/keel/scripts/lib/try-guard.sh (`ktg_try_env_args`), which keel session start,
+ * keel session start --dir and keel session restart put into the command they build, because
  * a tmux window or a Launch Services window never gets this process's
  * environment. `null` outside try mode; `{error}` when this process lacks a
  * variable it would have to carry (the command is then refused, never run
@@ -132,13 +132,13 @@ export interface CommandContext {
 export function pickProject(project: unknown, ctx: CommandContext): CommandProject | { error: string } {
   const all = ctx.projects();
   if (project != null) {
-    if (!isProjectId(project)) return { error: 'project must be a project id (keel-project list)' };
+    if (!isProjectId(project)) return { error: 'project must be a project id (keel project list)' };
     const p = all.find((x) => x.id === project);
     return p ?? { error: `this device does not follow project ${project}${all.length ? ` (it follows: ${all.map((x) => x.id).join(', ')})` : ''}` };
   }
   if (all.length === 1) return all[0];
   return {
-    error: all.length === 0 ? 'this device follows no project (keel-project add)' : 'this Mac follows several projects: name one with --project',
+    error: all.length === 0 ? 'this device follows no project (keel project add)' : 'this Mac follows several projects: name one with --project',
   };
 }
 
@@ -160,7 +160,7 @@ export function refusal(doc: Pick<DeviceCommandDoc, 'command' | 'args'>, ctx: Co
   if (a.auto !== undefined && doc.command !== 'start-ticket') return `${doc.command} takes no auto flag (only start-ticket does)`;
   if (a.auto !== undefined && typeof a.auto !== 'boolean') return 'auto must be true or false';
   if (a.on !== undefined && doc.command !== 'auto') return `${doc.command} takes no on flag (only auto does)`;
-  if (a.project != null && !isProjectId(a.project)) return 'project must be a project id (keel-project list)';
+  if (a.project != null && !isProjectId(a.project)) return 'project must be a project id (keel project list)';
   // Try mode: a session opened in a new window must carry the try variables, or it runs against the live setup.
   if (OPENS_SESSION.has(doc.command)) {
     const carry = tryCarry(env);
@@ -223,7 +223,7 @@ export interface Outcome {
   exitCode: number | null;
 }
 
-/** The value of a `KEY=value` line keel-start-ticket --no-launch prints, or null. */
+/** The value of a `KEY=value` line keel start --no-launch prints, or null. */
 export function printed(output: string, key: string): string | null {
   const line = output.split('\n').reverse().find((l) => l.startsWith(`${key}=`));
   return line ? line.slice(key.length + 1).trim() || null : null;
@@ -278,7 +278,7 @@ export async function runCommand(
       return { status: 'ok', message: `keel-board ${about.version} on ${about.device} answers`, output: '', exitCode: 0 };
     case 'start-ticket': {
       const ticket = a.ticket!.trim();
-      // --auto: the ticket starts in auto-mode (KEEL_AUTO_BY: who asked) and its session opens with Remote Control, as keel-start-ticket --auto would launch it.
+      // --auto: the ticket starts in auto-mode (KEEL_AUTO_BY: who asked) and its session opens with Remote Control, as keel start --auto would launch it.
       const auto = a.auto === true;
       const prep = await exec({
         kind: 'keel',
@@ -292,16 +292,16 @@ export async function runCommand(
       if (!worktree || !prompt) {
         return {
           status: 'failed',
-          message: `keel-start-ticket ${ticket} did not get as far as the worktree (exit ${prep.code ?? 'signal'}): ${lastLine(prep.output) || 'no output'}`,
+          message: `keel start ${ticket} did not get as far as the worktree (exit ${prep.code ?? 'signal'}): ${lastLine(prep.output) || 'no output'}`,
           output: tail(prep.output),
           exitCode: prep.code,
         };
       }
       const open = await exec({ kind: 'keel', name: 'claude-keel-start', args: [worktree, ...(auto ? ['--rc'] : []), prompt], ...tryEnv });
-      const both = `${prep.output}\n── claude-keel-start\n${open.output}`;
+      const both = `${prep.output}\n── keel session start --dir\n${open.output}`;
       return open.code === 0
-        ? { status: 'ok', message: `${ticket}: a new session${auto ? ' (auto-mode)' : ''} in its worktree ${worktree}, in a new window${prep.code ? ` (keel-start-ticket exited ${prep.code}: ${lastLine(prep.output)})` : ''}`, output: tail(both), exitCode: 0 }
-        : { status: 'failed', message: `the worktree is ready (${worktree}), but claude-keel-start exited ${open.code ?? 'by a signal'}: ${lastLine(open.output) || 'no output'}`, output: tail(both), exitCode: open.code };
+        ? { status: 'ok', message: `${ticket}: a new session${auto ? ' (auto-mode)' : ''} in its worktree ${worktree}, in a new window${prep.code ? ` (keel start exited ${prep.code}: ${lastLine(prep.output)})` : ''}`, output: tail(both), exitCode: 0 }
+        : { status: 'failed', message: `the worktree is ready (${worktree}), but keel session start --dir exited ${open.code ?? 'by a signal'}: ${lastLine(open.output) || 'no output'}`, output: tail(both), exitCode: open.code };
     }
     case 'new-session':
       return one({ kind: 'keel', name: 'claude-keel-start', args: [a.dir!], ...tryEnv }, () => `a new session in ${a.dir}, in a new window`);

@@ -5,10 +5,10 @@
 //     the project's row did not exist yet) is put on the row.
 //   - A row whose prefix differs from the registry's (changed on another Mac),
 //     or a registry with none: the store wins, the registry takes the row's
-//     (`adopt`: the keel plugin's `keel-project prefix <P> --project <id> --from-store`).
+//     (`adopt`: the keel plugin's `keel project prefix <P> --project <id> --from-store`).
 //   - The row's counter `nextUnit` is raised (only upward) to 1 + the highest
 //     `<PREFIX>-<n>` among the project's cards and unit folders, so a number
-//     handed out offline (or given with `keel-start --id`) is never handed out again.
+//     handed out offline (or given with `keel start --id`) is never handed out again.
 import { ProjectRowMissingError, UnitPrefixTakenError, type DeviceStore, type ProjectDoc } from './db/types.js';
 import { unitPrefixAction, type ProjectContext } from './projects.js';
 
@@ -23,7 +23,7 @@ export interface PrefixSyncDeps {
   logged: Set<string>;
   /**
    * Put the store's prefix into this Mac's registry (the registry is the keel
-   * plugin's: the daemon runs its `keel-project prefix --from-store`). Absent:
+   * plugin's: the daemon runs its `keel project prefix --from-store`). Absent:
    * the row is left as it is and the difference logged once.
    */
   adopt?(context: ProjectContext, prefix: string): { ok: true } | { ok: false; error: string };
@@ -46,7 +46,7 @@ export function highestUnitNumber(prefix: string, names: Iterable<string>): numb
  * For each context with a row it may write:
  *   registry prefix, row none → `setUnitPrefix` (the transaction that refuses
  *     another project's prefix): refused → logged once and the error
- *     `job:unit-prefix:<id>` naming `keel-project prefix`;
+ *     `job:unit-prefix:<id>` naming `keel project prefix`;
  *   row prefix differs from the registry's, or the registry has none → the
  *     store wins: `adopt` (a failure is that error too);
  *   then the counter (raiseNextUnit) from the row's prefix.
@@ -67,7 +67,7 @@ export async function syncUnitPrefixRows(contexts: readonly ProjectContext[], ro
     } else if (action === 'differs') {
       const theirs = row.unitPrefix as string;
       if (!d.adopt) {
-        once(`differs:${c.unitPrefix ?? '-'}:${theirs}`, `projects: ${c.name}: this Mac's unit prefix ${c.unitPrefix ?? '(none)'} differs from the store's ${theirs}; the row is left as it is (keel-project prefix ${theirs} follows it)`);
+        once(`differs:${c.unitPrefix ?? '-'}:${theirs}`, `projects: ${c.name}: this Mac's unit prefix ${c.unitPrefix ?? '(none)'} differs from the store's ${theirs}; the row is left as it is (keel project prefix ${theirs} follows it)`);
       } else {
         const out = d.adopt(c, theirs);
         if (out.ok) {
@@ -75,7 +75,7 @@ export async function syncUnitPrefixRows(contexts: readonly ProjectContext[], ro
           d.problemSolved(key, true);
         } else {
           once(`adopt:${theirs}:${out.error}`, `projects: ${c.name}: the store's unit prefix ${theirs} not taken into this Mac's list (${out.error})`);
-          d.problem(key, `Unit prefix (${c.name})`, `The store's unit prefix for ${c.name} is ${theirs}, this Mac's list has ${c.unitPrefix ?? 'none'}, and it could not be changed: ${out.error}. Run: keel-project prefix ${theirs} --project ${c.id} --from-store`);
+          d.problem(key, `Unit prefix (${c.name})`, `The store's unit prefix for ${c.name} is ${theirs}, this Mac's list has ${c.unitPrefix ?? 'none'}, and it could not be changed: ${out.error}. Run: keel project prefix ${theirs} --project ${c.id} --from-store`);
         }
       }
     } else {
@@ -87,7 +87,7 @@ export async function syncUnitPrefixRows(contexts: readonly ProjectContext[], ro
         if (e instanceof ProjectRowMissingError) continue;
         if (e instanceof UnitPrefixTakenError) {
           once(`taken:${c.unitPrefix}`, `projects: ${c.name}: unit prefix ${c.unitPrefix} refused by the store (${e.message})`);
-          d.problem(key, `Unit prefix (${c.name})`, `The store refused the unit prefix ${c.unitPrefix}: ${e.message}. Choose another with: keel-project prefix <up to 4 letters or digits>`);
+          d.problem(key, `Unit prefix (${c.name})`, `The store refused the unit prefix ${c.unitPrefix}: ${e.message}. Choose another with: keel project prefix <up to 4 letters or digits>`);
         } else once(`failed:${c.unitPrefix}`, `projects: ${c.name}: unit prefix ${c.unitPrefix} not put on the store yet (${(e as Error)?.message}); tried again on the next change`);
         continue;
       }

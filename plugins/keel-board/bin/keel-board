@@ -5,7 +5,7 @@
 #   keel-board open              build and open the board UI in the browser
 #   keel-board close             stop the board UI server
 #   keel-board stop              stop everything — board UI, daemon, and PocketBase (if running)
-#   keel-board restart           stop, then start: daemon and board re-read their config (after a keel-config change)
+#   keel-board restart           stop, then start: daemon and board re-read their config (after a keel config change)
 #   keel-board status            print daemon, store (PocketBase or Firestore + offline outbox) and board status
 #   keel-board store-switch --go --project <gcp id> --credentials <key.json>
 #                             move this Mac from PocketBase onto the shared Firestore database: copy, switch, restart (asks first; needs a terminal)
@@ -13,7 +13,7 @@
 #                             the one-time move of the store and bucket into the per-project format (report; --go asks once, then moves; needs a terminal;
 #                             --take-over finishes a move another Mac claimed and left, once it has not been seen for 10 min)
 #   keel-board daemon            run the ingester in the foreground (debug)
-#   keel-board set-project PATH  retired: projects are added with `keel-project add` (in the project's folder)
+#   keel-board set-project PATH  retired: projects are added with `keel project add` (in the project's folder)
 #   keel-board archive PATH      archive one worktree's transcript+workflow to GCS (its project's folder; --project <id|name> names it)
 #   keel-board backup [--project <id|name>] [--unit U]   back up transcripts (per project; the cwd's project, else the only one)
 #   keel-board restore --unit U [--project <id|name>]    restore a unit's transcripts from the cloud
@@ -104,7 +104,7 @@ cmd="${1:-status}"
 # installed one, which the `keel-board` shim and every session's SessionStart
 # reach) then never rebuilds or restarts them: start, restart, open and
 # install-daemon are handed to the dev copy, and update is skipped (exit 0: a
-# skip, not a failure, for `keel-setup update`). Everything else (status, backup,
+# skip, not a failure, for `keel setup update`). Everything else (status, backup,
 # device-run, …) runs as usual: it uses the daemon build in <data>/daemon, the
 # dev one. A marker whose folder is gone is ignored. Never in try mode.
 DEV_MARK="$DATA_DIR/dev-mode.json"
@@ -233,7 +233,7 @@ case "$cmd" in
     # Start (or refresh) the daemon — bootstrap installs/builds on first run,
     # downloads PocketBase, and loads the always-on launchd agent that spawns it —
     # then the board (no browser tab). No project to pick: the daemon follows
-    # every project added on this Mac (keel-project add).
+    # every project added on this Mac (keel project add).
     echo "starting daemon (data folder: $DATA_DIR)…"
     "$PLUGIN_ROOT/scripts/bootstrap.sh"
     sleep 1
@@ -272,7 +272,7 @@ case "$cmd" in
     if [ -f "$DATA_DIR/tracked.json" ] && [ "$(jq 'length' "$DATA_DIR/tracked.json" 2>/dev/null || echo 0)" != 0 ]; then
       jq -r 'to_entries[] | "  \(.value.name) (\(.value.id)): \(.value.root)\(if .value.backup then "" else ", no backup" end)"' "$DATA_DIR/tracked.json"
     else
-      echo "  (none — run 'keel-project add' in a project's folder; the daemon picks it up within 15 s)"
+      echo "  (none — run 'keel project add' in a project's folder; the daemon picks it up within 15 s)"
     fi
 
     echo "daemon (launchd):"
@@ -333,7 +333,7 @@ case "$cmd" in
     ;;
 
   backup-enabled)
-    # The one switch other tools (remove_worktree, keel-start-ticket) check before
+    # The one switch other tools (keel worktree remove, keel start) check before
     # backing up to or restoring from the cloud: gcsArchive.enabled in this
     # Mac's board-settings.json — the same flag the daemon and board read. With
     # --project <id|name>, that project's own gcsArchive (projectSettings[<id>],
@@ -369,7 +369,7 @@ case "$cmd" in
   session)
     # Which Claude Code process is working a unit's worktree now: pid, session
     # id, tmux pane — the daemon matches ~/.claude/sessions/<pid>.json to cards
-    # by cwd. claude-keel-restart reads it to find the session to replace.
+    # by cwd. keel session restart reads it to find the session to replace.
     shift
     exec node "$DAEMON_DIR/dist/session-info.js" "$@"
     ;;
@@ -403,12 +403,12 @@ case "$cmd" in
     # Claude session on every device (peers: the store, else that cache);
     # which device a card is on (--json: owner, whether it still has the
     # worktree or a live session), and moving it to this device once its owner
-    # no longer works it. keel-start-ticket runs card-owner and card-move.
+    # no longer works it. keel start runs card-owner and card-move.
     # device-run / commands: the message board (src/lib/device-commands.ts):
     # ask a device's daemon to run one command from a fixed list, and list
     # the commands posted. projects find: the store's project sharing a remote
-    # (keel-project add joins its id); projects list | set-prefix | next-unit:
-    # the unit ids <PREFIX>-<n> (keel-project prefix, keel-start; exit 2 = the
+    # (keel project add joins its id); projects list | set-prefix | next-unit:
+    # the unit ids <PREFIX>-<n> (keel project prefix, keel start; exit 2 = the
     # store can't answer, 1 = refused). master stop|start: the Stop / Start
     # switch of Settings → Masters for a project's master, from a terminal or
     # the master's own session. master-address: the project's master row of the
@@ -426,11 +426,11 @@ case "$cmd" in
 
   update)
     # Bring this device's keel-board up to the newest release (README "Versioning"):
-    # keel's `keel-setup update --no-restart` fetches every Keel plugin (an older keel
+    # keel's `keel setup update --no-restart` fetches every Keel plugin (an older keel
     # without it: `claude plugin update` in the KarmaSuite checkout, or a clone's
     # `git pull --ff-only`; a clone only on main and clean), then rebuild and
     # restart the daemon and the board. --no-fetch: rebuild and restart only
-    # (keel-setup update runs that after it fetched). The daemon also starts it on
+    # (keel setup update runs that after it fetched). The daemon also starts it on
     # its own, at most once an hour, when the store holds a newer version.
     shift
     [ -f "$DAEMON_DIR/dist/update.js" ] || { echo "keel-board: the daemon isn't built yet (keel-board start)" >&2; exit 1; }
@@ -511,7 +511,7 @@ case "$cmd" in
 
   restart)
     # stop, then start: the daemon and the board come back with fresh config
-    # (keel-config values are read once at startup, and `start` alone keeps a
+    # (keel config values are read once at startup, and `start` alone keeps a
     # running daemon unless its plist or build changed). No browser tab.
     "$0" stop
     exec "$0" start
@@ -519,7 +519,7 @@ case "$cmd" in
 
   set-project)
     # Retired: keel-board follows every project of the keel registry (D1).
-    echo "Projects are added with: keel-project add (in the project's folder)" >&2
+    echo "Projects are added with: keel project add (in the project's folder)" >&2
     exit 1
     ;;
 

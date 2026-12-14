@@ -1,3 +1,4 @@
 #!/bin/bash
-# The keel plugin's bin/ is on PATH for Claude's Bash tool; this runs scripts/spec_metadata.sh.
+# Old name (keel 2.14.0 renamed it; removed in the next release): runs scripts/spec_metadata.sh.
+[ -t 2 ] && echo "spec_metadata.sh is now: keel spec-metadata" >&2
 exec "$(cd "$(dirname "${BASH_SOURCE[0]}")/../scripts" && pwd)/spec_metadata.sh" "$@"

@@ -13,7 +13,7 @@
  *
  * Hooks do the same with jq (lib/project.sh: ksp_plugin_on, ksp_ref_file); the two
  * are kept equal by lib/project-sh.spec.ts. A plugin's folder is found the way
- * `keel-root` finds it (lib/keel-root.sh, ksr_live_root: never spawns `claude`).
+ * `keel root` finds it (lib/keel-root.sh, ksr_live_root: never spawns `claude`).
  */
 import { execFileSync } from 'child_process';
 import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from 'fs';
@@ -25,7 +25,7 @@ import { SCRIPTS_DIR } from './env.js';
 export interface RefOptions {
   home?: string;
   env?: NodeJS.ProcessEnv;
-  /** The folder of plugin `name`, or null. Default: the live `keel-root` lookup, run from `root`. */
+  /** The folder of plugin `name`, or null. Default: the live `keel root` lookup, run from `root`. */
   pluginRoot?: (name: string, root: string) => string | null;
 }
 
@@ -90,6 +90,15 @@ function liveRoot(name: string, root: string, opts: RefOptions): string | null {
   }
 }
 
+/**
+ * Plugin `name`'s folder on this Mac (`ksr_live_root`: directory marketplaces and
+ * Claude Code's own install records, never `claude plugin list`, so a plugin that
+ * is not here costs nothing), looked up from `cwd`; null when it is not found.
+ */
+export function livePluginRoot(name: string, cwd: string = process.cwd()): string | null {
+  return liveRoot(name, cwd, {});
+}
+
 function real(p: string): string | null {
   try {
     return realpathSync(p);
@@ -137,7 +146,7 @@ export function resolvePromptRef(ref: unknown, root: string, opts: RefOptions = 
   return 'file' in r ? r.file : null;
 }
 
-/** The real folder of plugin `name` as `keel-root` finds it from the project at `root`; null when it is not found. Does not check that it is switched on. */
+/** The real folder of plugin `name` as `keel root` finds it from the project at `root`; null when it is not found. Does not check that it is switched on. */
 export function pluginFolder(name: string, root: string, opts: RefOptions = {}): string | null {
   const folder = liveRoot(name, root, opts);
   return folder ? real(folder) : null;

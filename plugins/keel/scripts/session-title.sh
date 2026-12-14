@@ -6,13 +6,13 @@
 # The name is also the peer name ListAgents prints and SendMessage takes, so it
 # is kept short and space-free; the statusline's ticket pill carries the ticket.
 # Outside a workflow checkout, and in a folder that is not a project on this
-# Mac's list (`keel-project add`; lib/project.sh), it prints nothing and the name
+# Mac's list (`keel project add`; lib/project.sh), it prints nothing and the name
 # is left alone.
 #
 # `sessionTitle` only reaches the transcript. The live peer registry
 # (~/.claude/sessions/<pid>.json) takes its name at startup, before this hook
 # runs, so a new session keeps its derived <cwd>-<xx> name until resumed.
-# claude-keel therefore also names the session at launch:
+# keel session start therefore also names the session at launch:
 # `claude --name "$(session-title.sh --print)"`; --print writes the bare title.
 
 [ "$1" = "--print" ] || cat > /dev/null # the hook's stdin is not needed

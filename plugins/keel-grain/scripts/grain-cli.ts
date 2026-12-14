@@ -174,7 +174,7 @@ function getToken(): string {
     console.error(
       chalk.yellow('Generate a Personal or Workspace access token at https://grain.com/app/settings/integrations?tab=api')
     );
-    console.error(chalk.yellow('Then store it: keel-config secret grain.GRAIN_API_TOKEN'));
+    console.error(chalk.yellow('Then store it: keel config secret grain.GRAIN_API_TOKEN'));
     process.exit(1);
   }
   return token;
@@ -1478,7 +1478,7 @@ function requireCrv(binary: string): void {
   const probe = spawnSync(binary, ['--help'], { encoding: 'utf8' });
   if (probe.error) {
     console.error(chalk.red(`Cannot run \`${binary}\` — claude-real-video is not installed or not on PATH`));
-    console.error(chalk.yellow('Install it with:  keel-setup tools --yes crv   (pipx, plus ffmpeg)'));
+    console.error(chalk.yellow('Install it with:  keel setup tools --yes crv   (pipx, plus ffmpeg)'));
     process.exit(1);
   }
 
@@ -1488,7 +1488,7 @@ function requireCrv(binary: string): void {
   const help = `${probe.stdout || ''}${probe.stderr || ''}`;
   if (!help.includes('--frame-width')) {
     console.error(chalk.red(`\`${binary}\` is older than 0.10.0 — it has no --frame-width or --from`));
-    console.error(chalk.yellow('Upgrade it with:  keel-setup tools --yes crv'));
+    console.error(chalk.yellow('Upgrade it with:  keel setup tools --yes crv'));
     process.exit(1);
   }
 
@@ -1503,7 +1503,7 @@ function requireCrv(binary: string): void {
     console.error(
       chalk.yellow(
         `In ${version}, --to destroys every frame timestamp and the transcript ignores the window.\n` +
-          'Upgrade it with:  keel-setup tools --yes crv'
+          'Upgrade it with:  keel setup tools --yes crv'
       )
     );
     process.exit(1);
@@ -1513,7 +1513,7 @@ function requireCrv(binary: string): void {
       chalk.yellow(
         `Cannot read the \`${binary}\` version, so ${MIN_CRV} cannot be confirmed — continuing.\n` +
           `If frames come back without timestamps, or a windowed transcript covers the whole call,\n` +
-          `the install is older than ${MIN_CRV}: keel-setup tools --yes crv`
+          `the install is older than ${MIN_CRV}: keel setup tools --yes crv`
       )
     );
   }
@@ -2070,7 +2070,7 @@ function resolveClientId(flag?: string): string {
   const clientId = flag || process.env.GRAIN_OAUTH_CLIENT_ID;
   if (!clientId) {
     console.error(chalk.red('Error: no OAuth2 client id'));
-    console.error(chalk.yellow('Set it with keel-config set grain.GRAIN_OAUTH_CLIENT_ID <id>, or pass --client-id'));
+    console.error(chalk.yellow('Set it with keel config set grain.GRAIN_OAUTH_CLIENT_ID <id>, or pass --client-id'));
     process.exit(1);
   }
   return clientId;
@@ -2133,7 +2133,7 @@ program
   .name('grain-cli')
   .description(
     'CLI for the Grain public API v2 (recordings, transcripts, hooks, directory).\n' +
-      'Requires GRAIN_API_TOKEN (keel-config secret grain.GRAIN_API_TOKEN).'
+      'Requires GRAIN_API_TOKEN (keel config secret grain.GRAIN_API_TOKEN).'
   )
   .version('1.0.0');
 
@@ -2436,7 +2436,7 @@ oauthCmd
     if (!refreshToken) {
       console.error(chalk.red('Error: no refresh token'));
       console.error(
-        chalk.yellow('Store it with keel-config secret grain.GRAIN_OAUTH_REFRESH_TOKEN, or pass --refresh-token')
+        chalk.yellow('Store it with keel config secret grain.GRAIN_OAUTH_REFRESH_TOKEN, or pass --refresh-token')
       );
       process.exit(1);
     }

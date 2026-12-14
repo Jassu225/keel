@@ -5,7 +5,7 @@
 #
 #   <state.yaml path>  <ticket|project|unit>  <identifier or ->  <url or ->  <name>
 #
-# `unit` is a unit of work that did not come from Linear (keel-start: a backlog
+# `unit` is a unit of work that did not come from Linear (keel start: a backlog
 # entry or plain words); it may have no url.
 #
 # Prints nothing (exit 1) outside a workflow checkout. Used by the statusline and

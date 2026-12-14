@@ -28,7 +28,7 @@ export const STEP_PERCENT = 10
 /** How long the session must stay idle before a note is submitted as a turn. */
 export const IDLE_MS = 30_000
 
-const RESTART = '`claude-keel-restart`, allowed under auto'
+const RESTART = '`keel session restart`, allowed under auto'
 
 const NO_MATTER =
   'Do it even when the next step waits on the user (a release, an answer, a review): never end a turn past the ' +

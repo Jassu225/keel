@@ -45,7 +45,7 @@ test('another project\'s prefix: refused, logged once, an error that names keel-
   assert.equal((await s.db.get('projects/a-aaaaaa'))?.unitPrefix, undefined);
   assert.equal(s.out.logs.filter((l) => /refused by the store/.test(l)).length, 1, 'logged once');
   assert.equal(s.out.problems.length, 2, 'the error is kept up to date every time');
-  assert.match(s.out.problems[0], /^job:unit-prefix:a-aaaaaa \| .* \| .*keel-project prefix <up to 4 letters or digits>/);
+  assert.match(s.out.problems[0], /^job:unit-prefix:a-aaaaaa \| .* \| .*keel project prefix <up to 4 letters or digits>/);
   await s.run([ctx('a-aaaaaa', 'XYZ')]);
   assert.equal((await s.db.get('projects/a-aaaaaa'))?.unitPrefix, 'XYZ');
   assert.ok(s.out.solved.includes('job:unit-prefix:a-aaaaaa'));
@@ -101,7 +101,7 @@ test('L11: a row whose prefix differs, or a registry with none: the registry tak
   assert.equal((await s.db.get('projects/a-aaaaaa'))?.unitPrefix, 'BEE', 'the row is never changed to this Mac\'s');
   assert.match(s.out.logs.join('\n'), /unit prefix BEE taken from the store \(was AGW on this Mac\)/);
   await syncUnitPrefixRows([ctx('a-aaaaaa', 'AGW')], await s.store.getProjects(), deps(false));
-  assert.match(s.out.problems[0], /^job:unit-prefix:a-aaaaaa \| .* \| .*keel-project prefix BEE --project a-aaaaaa --from-store/);
+  assert.match(s.out.problems[0], /^job:unit-prefix:a-aaaaaa \| .* \| .*keel project prefix BEE --project a-aaaaaa --from-store/);
   await syncUnitPrefixRows([ctx('a-aaaaaa', 'BEE')], await s.store.getProjects(), deps(true));
   assert.equal(adopted.length, 3, 'agreeing: nothing to adopt');
 });

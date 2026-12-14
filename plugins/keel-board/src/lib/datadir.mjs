@@ -6,7 +6,7 @@
 // bootstrap.sh can call it before the daemon is ever compiled.
 //
 // One data folder per Mac (docs/ks-flow-multi-project-spec.md D5): one daemon
-// follows every project this Mac has added (`keel-project add`), so nothing is
+// follows every project this Mac has added (`keel project add`), so nothing is
 // derived from a project any more. bootstrap.sh renames the old per-repo
 // folder (~/.claude/plugins/data/keel-board/<encoded common dir>) to it once.
 //
@@ -106,7 +106,7 @@ export function resolveDataDir(_opts = {}) {
 
 // --- CLI: `node datadir.mjs [--cwd <path> | --project <path>]` -------------
 // Prints the data dir. Both flags are still accepted (old callers: the keel
-// plugin's peer-name.sh, claude-keel-master, claude-keel-restart, the board's
+// plugin's peer-name.sh, keel master start, keel session restart, the board's
 // /api/project) and print the same per-Mac folder.
 const isMain = (() => {
   try {

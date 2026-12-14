@@ -1,6 +1,6 @@
 ---
 name: restart
-description: Gracefully restart this project's master session - write a handoff into the master handoffs folder, record it, and replace this session with a fresh master in the same tmux pane (claude-keel-restart --master). Use when context is past ~70% or when a restart is requested from the board. Arguments - why (context N%, requested from the board).
+description: Gracefully restart this project's master session - write a handoff into the master handoffs folder, record it, and replace this session with a fresh master in the same tmux pane (keel master restart). Use when context is past ~70% or when a restart is requested from the board. Arguments - why (context N%, requested from the board).
 argument-hint: <reason>
 ---
 
@@ -39,7 +39,7 @@ Write it into the master handoffs folder (`$KEEL_MASTER_HANDOFFS`, run
 ## 3. Restart
 
 ```bash
-claude-keel-restart --master --handoff <absolute path of the handoff>
+keel master restart --handoff <absolute path of the handoff>
 ```
 
 The project is this master's own (`$KEEL_MASTER_PROJECT`); nothing else to name.

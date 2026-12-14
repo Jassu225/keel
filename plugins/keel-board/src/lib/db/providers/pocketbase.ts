@@ -755,7 +755,7 @@ class PocketbaseDevices implements DeviceStore {
   /**
    * Read-modify-write on the project's row: PocketBase has no transaction here.
    * It is one Mac's own store, so the unit counter is serialized on this Mac
-   * with a lock file in the data folder (review round 25 L12): two `keel-start`
+   * with a lock file in the data folder (review round 25 L12): two `keel start`
    * runs in the same instant get two numbers.
    */
   private async projectRow(id: string): Promise<{ id: string; data: Record<string, unknown> }> {

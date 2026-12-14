@@ -284,7 +284,7 @@ thousand bucket objects).
 
 - `flowServes(cwd, what)`: the comparison with `KS_PROJECT_ROOT_PATH` goes; it
   is "the folder is a listed project, its switch is on, and ks-flow is set up
-  on this Mac". `ksp_flow_tracks` goes; `remove_worktree` keeps `ksp_switch
+  on this Mac". `ksp_flow_tracks` goes; `keel worktree remove` keeps `ksp_switch
   backup`.
 - `ks_device_label` reads the per-Mac data folder; the fallback goes.
 - `ks-project add`: when ks-flow is set up, it asks ks-flow for a project in
@@ -505,7 +505,7 @@ plugin validate plugins/ks`.
 
 - `flowServes` and the new `ksp_flow_follows` / `ksp_project_id` /
   `ksp_flow_data_dir`: listed project, switch on, id in `tracked.json`.
-  `ksp_flow_tracks` gone; `remove_worktree` converted.
+  `ksp_flow_tracks` gone; `keel worktree remove` converted.
 - `peer-name.sh`: label from the per-Mac folder only; `[label:]project/unit`
   with 2+ projects in `tracked.json` (the name made peer-name safe).
 - `ks-project add` asks `ks-flow projects find` and joins a found id (and its

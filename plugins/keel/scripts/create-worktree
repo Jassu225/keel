@@ -93,6 +93,17 @@ profile_worktree() {
     fi
     printf '%s' "$PROFILE_JSON" | jq -r "(.worktree.$1) // empty | if type == \"array\" then .[] else . end | strings" 2>/dev/null || true
 }
+# A legacy command whose first word is a plain command name that is not on this
+# Mac (its plugin is not installed here): say so and stop, rather than a shell
+# error. Shell syntax (`(cd …`, `"$X/…"`, `for …`) is left to bash.
+legacy_cmd_runnable() {
+    local word="${1#"${1%%[![:space:]]*}"}"
+    word="${word%%[[:space:]]*}"
+    [[ "$word" =~ ^[A-Za-z0-9_.-]+$ ]] || return 0
+    command -v -- "$word" >/dev/null 2>&1 && return 0
+    error "The profile's step runs ${word}, which is not found on this Mac: the plugin that has it is not installed here (${1})"
+    return 1
+}
 
 # Where worktrees go: the profile's `dir` (relative to the main checkout), else
 # a folder beside the main checkout named after it.
@@ -243,7 +254,7 @@ if [[ -d "$WORKTREE_PATH" ]]; then
     error "Worktree already exists at: ${WORKTREE_PATH}"
     echo "" >&2
     echo "To remove an existing worktree, run:" >&2
-    echo "  remove_worktree -D ${WORKTREE_PATH}" >&2
+    echo "  keel worktree remove -D ${WORKTREE_PATH}" >&2
     exit 1
 fi
 
@@ -266,7 +277,7 @@ if ! git -C "$MAIN_REPO_DIR" rev-parse --verify "$BASE_BRANCH" > /dev/null 2>&1;
 fi
 
 # The branch is already there: its worktree was removed and the branch kept
-# (`remove_worktree` without -D), so the work on it may exist nowhere else (a
+# (`keel worktree remove` without -D), so the work on it may exist nowhere else (a
 # repository with no remote, or commits that were not pushed). The worktree is
 # made on that branch, as it stands. Refused only when another worktree has it
 # checked out, or the name is taken by something that is not a branch.
@@ -288,7 +299,7 @@ elif git -C "$MAIN_REPO_DIR" rev-parse --verify "$NEW_BRANCH_NAME" > /dev/null 2
     exit 1
 fi
 
-# Recreating a ticket's worktree (it was removed with `remove_worktree -D`):
+# Recreating a ticket's worktree (it was removed with `keel worktree remove -D`):
 # when no base branch was given and the branch is still on origin, start from it
 # so the pushed work comes back, instead of a fresh branch off main.
 # ls-remote (not a local origin/<branch> ref) because that ref goes stale once
@@ -319,6 +330,7 @@ echo "" >&2
 while IFS= read -r cmd; do
     [[ -n "$cmd" ]] || continue
     info "Before: ${cmd}"
+    legacy_cmd_runnable "$cmd" || exit 1
     if ! (cd "$MAIN_REPO_DIR" && bash -c "$cmd"); then
         error "A step before creating the worktree failed: ${cmd}"
         exit 1
@@ -350,7 +362,7 @@ fi
 success "Git worktree created with branch '${NEW_BRANCH_NAME}'"
 # The path now, not only on the last line: a later step that fails (pnpm
 # missing, a package build) still leaves a worktree, and its caller
-# (keel-start-ticket) must record it. The last line repeats it on success.
+# (keel start) must record it. The last line repeats it on success.
 echo "WORKTREE_PATH=${WORKTREE_PATH}"
 
 # Copy workflow/ folder if it exists (every unit's state.yaml; gitignored)
@@ -375,7 +387,7 @@ while IFS= read -r item; do
 done < <(profile_worktree copy)
 
 # A task list per worktree, set where every client reads it: the worktree's own
-# settings env (plain `claude`, the desktop app and IDEs; claude-keel used to
+# settings env (plain `claude`, the desktop app and IDEs; keel session start used to
 # export it at launch). Named <project id>-<branch> (the branch with / as -), so
 # two projects' branches of one name never share a list; outside a listed
 # project, the branch alone, as before. Only here, for a NEW worktree: an
@@ -400,6 +412,7 @@ fi
 while IFS= read -r cmd; do
     [[ -n "$cmd" ]] || continue
     info "Setup: ${cmd}"
+    legacy_cmd_runnable "$cmd" || exit 1
     if ! (cd "$WORKTREE_PATH" && bash -c "$cmd"); then
         error "Worktree setup step failed: ${cmd}"
         exit 1
@@ -413,7 +426,7 @@ success "Worktree setup complete!"
 echo "" >&2
 info "Worktree location: ${WORKTREE_PATH}"
 info "To remove this worktree later:"
-echo "  remove_worktree -D ${WORKTREE_PATH}" >&2
+echo "  keel worktree remove -D ${WORKTREE_PATH}" >&2
 echo "" >&2
 
 # Output the worktree path for the caller to use (stdout only)

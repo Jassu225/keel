@@ -1,18 +1,18 @@
 #!/usr/bin/env node
 // update.ts — `keel-board update`: bring this device's keel-board up to the newest
 // release (lib/update.ts has the steps and the clone's safety checks). The new
-// code is fetched by keel's `keel-setup update` (every Keel plugin, every worktree);
+// code is fetched by keel's `keel setup update` (every Keel plugin, every worktree);
 // an older keel without it → the old claude / git steps, run here.
 //
 //   keel-board update             update now (by hand)
 //   keel-board update --dry-run   print what it would do, change nothing
-//   keel-board update --no-fetch  rebuild and restart only (keel-setup update runs this after it fetched)
+//   keel-board update --no-fetch  rebuild and restart only (keel setup update runs this after it fetched)
 //   (--auto: started by the daemon when the store holds a newer version)
 //
 // It logs to stdout (the daemon points that at <dataDir>/update.log), writes
 // <dataDir>/update-state.json, and exits 0 when updated, 1 when refused or
 // failed. One run at a time: a second one exits while the first one's pid lives;
-// another update holding keel-setup's lock → "another update is running", exit 0,
+// another update holding keel setup's lock → "another update is running", exit 0,
 // state "busy" (not a failure: the daemon retries later).
 //
 // The daemon copy is rebuilt while this runs (from the new plugin folder): it
@@ -61,7 +61,7 @@ const daemonDir = join(dirname(fileURLToPath(import.meta.url)), '..');
 const build = readBuildFile(daemonDir);
 const pluginRoot = build?.pluginRoot || ksPluginRoot('keel-board');
 const fromVersion = build?.version || (pluginRoot ? pluginVersion(pluginRoot) : null) || 'unknown';
-// The first followed project's checkout (tracked.json), where keel-setup resolves the installs; else none (home).
+// The first followed project's checkout (tracked.json), where keel setup resolves the installs; else none (home).
 const projectPath = firstTrackedRoot(DATA_DIR);
 
 /** The resolver's context as seen from the first followed project's checkout (its installed entries win). */
@@ -74,7 +74,7 @@ function checkoutContext(): RootContext {
   };
 }
 
-/** keel's scripts/keel-setup, or null (keel not found, or no keel-setup there). */
+/** keel's scripts/keel-setup, or null (keel not found, or no keel setup there). */
 function findKsSetup(): string | null {
   const keel = liveRoot('keel', checkoutContext()) ?? ksPluginRoot('keel');
   const bin = keel ? join(keel, 'scripts', 'keel-setup') : null;
@@ -91,7 +91,7 @@ function alive(pid: number): boolean {
 }
 
 function run(s: Step): RunResult {
-  // keel-setup updates every plugin in every worktree: give it longer.
+  // keel setup updates every plugin in every worktree: give it longer.
   const timeout = (s.ksSetup ? 30 : 10) * 60_000;
   const r = s.login
     ? spawnSync('/bin/zsh', ['-c', `${LOGIN_PRELUDE} exec "$0" "$@"`, s.cmd, ...s.args], { cwd: s.cwd, encoding: 'utf8', timeout })

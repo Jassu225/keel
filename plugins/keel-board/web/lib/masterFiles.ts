@@ -192,7 +192,7 @@ export function masterStatus(projectId: string, now = Date.now()): MasterStatus 
 
 /**
  * "Start master": leave `<masterDir>/start-request.json` for the daemon, which
- * watches for it and launches claude-keel-master --project <id> --detached
+ * watches for it and launches keel master start --project <id> --detached
  * within a second (its 60 s tick is the fallback), briefing on or off
  * (src/daemon.ts masterSuperviseTick). The board doesn't launch it
  * itself: the daemon owns that, with its own checks. Refused when the master is

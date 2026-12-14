@@ -13,7 +13,7 @@ import { isValidId } from './project.js';
 export type StoreProject =
   | { kind: 'row'; id: string; name: string; unitPrefix?: string }
   | { kind: 'none' }
-  /** keel-board is not set up on this Mac (`keel-root keel-board` finds nothing), or there is no remote to ask by. */
+  /** keel-board is not set up on this Mac (`keel root keel-board` finds nothing), or there is no remote to ask by. */
   | { kind: 'no-flow' }
   | { kind: 'unavailable'; reason: string };
 
@@ -127,7 +127,7 @@ export function nextStoreUnit(id: string, atLeast: number, runner: Runner = run,
   return { kind: 'unavailable', reason: 'unreadable answer' };
 }
 
-/** The unit ids of the project's cards in the store, every device's (`keel-board projects units`): keel-start's fallback when no number could be handed out. */
+/** The unit ids of the project's cards in the store, every device's (`keel-board projects units`): keel start's fallback when no number could be handed out. */
 export function storeCardUnits(id: string, runner: Runner = run, ksRoot: string = path.join(SCRIPTS_DIR, 'keel-root')): FlowCall<string[]> {
   const r = callFlow(['projects', 'units', id, '--json'], runner, ksRoot);
   if (r.kind !== 'ok') return r;

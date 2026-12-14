@@ -1,24 +1,26 @@
 #!/bin/bash
-# claude-keel-master — start a project's master session (plugins/keel-master,
+# keel master start — start a project's master session (plugins/keel-master,
 # contract plugins/keel-board/docs/briefing.md and docs/master-per-project-plan.md).
 # Every project can have its own master: one session per project, on the device
 # the project's master is assigned to.
 #
-#   claude-keel-master [--project <id>] [--detached] [--pane <tmux-pane>] [--no-viewer] [--dry-run]
+#   keel master start [--project <id>] [--dry-run]       (this script; `keel master start`)
+#   keel master start … --pane <tmux-pane>               (internal: keel master restart)
 #
 #   --project   the project (its id in ~/.config/keel/projects.json). Without it:
 #               $KEEL_MASTER_PROJECT (inside a master session), else the project of
-#               the folder this runs in (the one `keel-project id` prints)
-#   (none)      run in this terminal (its tmux pane, if any, is recorded)
-#   --detached  start without attaching, always in the tmux session
-#               `<project name>-master`: a new window there when that session
-#               exists, else a new detached session of that name
-#               (`tmux attach -t <project name>-master` to watch)
-#   --pane      run in that tmux pane, replacing what runs there
-#               (claude-keel-restart --master); a pane that is gone falls back
-#               to --detached
-#   --no-viewer don't open the viewer window (also KEEL_MASTER_NO_VIEWER=1)
+#               the folder this runs in (the one `keel project id` prints)
+#   --pane      run in that tmux pane, replacing what runs there (keel master
+#               restart); a pane that is gone falls back to a new start
 #   --dry-run   print the project and what it would start and write, start nothing
+#   --detached, --no-viewer: accepted and ignored (an older keel-board passes
+#               --detached; the master always runs as below now)
+#
+# One way only: the master always runs in its own tmux session `<project
+# name>-master` (a new window there when that session exists, else the session
+# made), and a terminal window always shows it. Run from a terminal outside tmux,
+# that terminal becomes the window; otherwise (the board's daemon, an agent, a
+# terminal inside tmux) the viewer opens in a new window unless one is open.
 #
 # The project's root is the first of its `roots` that exists as a folder; its
 # name is the list's `name`. The tmux session, Claude's --name (the peer name) and
@@ -26,14 +28,14 @@
 # agent-works-master; characters tmux can't hold in a session name — `.`, `:` and
 # blanks — become `-`).
 #
-# The viewer: after starting in a new tmux window or session, it makes sure one
-# terminal shows this project's master — keel-master-view (a loop on `tmux attach
-# -t <name>-master` that reattaches whenever the session is replaced), opened in
-# Ghostty, else Terminal.app, only when <dataDir>/master/<project id>/viewer.pid
-# names no live viewer. One viewer per project at most: an open one just
-# reattaches by itself.
+# The viewer: keel-master-view (a loop on `tmux attach -t <name>-master` that
+# reattaches whenever the session is replaced), opened in Ghostty, else
+# Terminal.app, only when <dataDir>/master/<project id>/viewer.pid names no live
+# viewer. One viewer per project at most: an open one just reattaches by itself.
+# No window can be opened (no GUI session): the master still runs in tmux and
+# this says so; it is not a failure.
 #
-# It runs `claude-keel --local-plugin keel-master` in the project's main checkout
+# It runs `keel session start --local-plugin keel-master` in the project's main checkout
 # with Remote Control on, a fresh session id (--session-id) and the first message
 # /keel-master:start. Before Claude starts it writes
 # <dataDir>/master/<project id>/session.json ({ v, sessionId, pid: null, tmuxPane,
@@ -52,7 +54,7 @@
 # Refuses when session.json's pid is still a live Claude process — or, with no
 # pid yet, when its session id is a live one in ~/.claude/sessions/*.json, or
 # session.json is under 3 minutes old (a master still starting): replace a
-# running master with `claude-keel-restart --master --project <id>`.
+# running master with `keel master restart --project <id>`.
 #
 # Runs tmux and ps, so a sandboxed agent needs it in the sandbox's
 # excludedCommands; the keel-board daemon runs it unsandboxed.
@@ -69,16 +71,16 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 FIRST_MESSAGE="/keel-master:start"
 
 usage() {
-  echo "usage: claude-keel-master [--project <id>] [--detached] [--pane <tmux-pane>] [--no-viewer] [--dry-run]" >&2
+  echo "usage: keel master start [--project <id>] [--dry-run]" >&2
   exit 2
 }
 
-PROJECT_ID="" DETACHED="" PANE="" DRY="" NO_VIEWER="${KEEL_MASTER_NO_VIEWER:-}"
+PROJECT_ID="" PANE="" DRY=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --project) PROJECT_ID="${2-}"; [ -n "$PROJECT_ID" ] || usage; shift 2 ;;
-    --detached) DETACHED=1; shift ;;
-    --no-viewer) NO_VIEWER=1; shift ;;
+    --detached | --no-viewer) shift ;; # older callers; the master always runs as above
+
     --pane) PANE="${2-}"; [ -n "$PANE" ] || usage; shift 2 ;;
     --dry-run) DRY=1; shift ;;
     *) usage ;;
@@ -93,7 +95,7 @@ done
 # The project: --project, else the master session's own ($KEEL_MASTER_PROJECT),
 # else the one this folder is in; its name and first existing root come from the
 # list (lib/master-project.sh).
-KMP_WHO=claude-keel-master
+KMP_WHO="keel master start"
 kmp_pick_id "$PROJECT_ID" || exit 1
 PROJECT_ID="$KMP_ID"
 kmp_resolve "$PROJECT_ID" || exit 1
@@ -128,21 +130,21 @@ for _p in keel keel-board; do
   [ "$_on" = true ] && continue
   # Switch it on where it is switched off (that file wins), else where it was installed.
   _en_scope="${_where:-$_scope}"
-  [ -n "${DRY:-}" ] && { echo "claude-keel-master (dry run): would switch on $_p@keel ($_en_scope scope) in $PROJECT"; continue; }
-  echo "claude-keel-master: $_p is installed in $PROJECT but switched off; switching it on ($_en_scope scope)"
+  [ -n "${DRY:-}" ] && { echo "keel master start (dry run): would switch on $_p@keel ($_en_scope scope) in $PROJECT"; continue; }
+  echo "keel master start: $_p is installed in $PROJECT but switched off; switching it on ($_en_scope scope)"
   (cd "$PROJECT" && claude plugin enable --scope "$_en_scope" "$_p@keel") || {
-    echo "claude-keel-master: could not switch on $_p@keel in $PROJECT" >&2; exit 1; }
+    echo "keel master start: could not switch on $_p@keel in $PROJECT" >&2; exit 1; }
   [ "$(_plugin_on)" = true ] || {
-    echo "claude-keel-master: $_p@keel is still switched off in $PROJECT after enabling it ($_en_scope scope); switch it on there: claude plugin enable $_p@keel" >&2; exit 1; }
+    echo "keel master start: $_p@keel is still switched off in $PROJECT after enabling it ($_en_scope scope); switch it on there: claude plugin enable $_p@keel" >&2; exit 1; }
 done
 if [ ${#_missing[@]} -gt 0 ]; then
-  echo "claude-keel-master: ${_missing[*]} not installed in $PROJECT, so it can't run a master; install there first:" >&2
+  echo "keel master start: ${_missing[*]} not installed in $PROJECT, so it can't run a master; install there first:" >&2
   for _p in "${_missing[@]}"; do echo "  (in $PROJECT) claude plugin install --scope local $_p@keel" >&2; done
   exit 1
 fi
 
 # This project's folder under keel-board's data dir (KEEL_MASTER_DIR when it is
-# this project's: the keel-board daemon and claude-keel-restart set it).
+# this project's: the keel-board daemon and keel session restart set it).
 . "$SCRIPT_DIR/lib/keel-root.sh"
 MASTER_DIR="$(kmp_master_dir "$PROJECT_ID")" || exit 1
 SESSION_FILE="$MASTER_DIR/session.json"
@@ -150,7 +152,7 @@ HANDOFFS="$MASTER_DIR/handoffs"
 
 # The live pid of the Claude process running session $1: its
 # ~/.claude/sessions/<pid>.json (kind interactive, that sessionId) whose pid
-# still runs `claude`. Empty when none. (Same lookup in claude-keel-restart.)
+# still runs `claude`. Empty when none. (Same lookup in keel session restart.)
 pid_for_session() {
   local sid="$1" f pid
   [ -n "$sid" ] || return 0
@@ -176,16 +178,16 @@ elif [ -z "$OLD_PID" ]; then
   LIVE_PID="$(pid_for_session "$OLD_SID")"
 fi
 if [ -n "$LIVE_PID" ]; then
-  echo "claude-keel-master: a master is already running (pid $LIVE_PID); use claude-keel-restart --master --project $PROJECT_ID to replace it" >&2
+  echo "keel master start: a master is already running (pid $LIVE_PID); use keel master restart --project $PROJECT_ID to replace it" >&2
   exit 1
 fi
 # No pid and no process yet, but session.json under 3 minutes old: a master is
-# still starting. claude-keel-restart --master sets KEEL_MASTER_REPLACING to the
+# still starting. keel master restart sets KEEL_MASTER_REPLACING to the
 # session it has just stopped, which is the one exception.
 if [ -z "$OLD_PID" ] && [ -n "$OLD_STARTED" ] && [ "${KEEL_MASTER_REPLACING:-}" != "$OLD_SID" ]; then
   STARTED_EPOCH="$(date -j -u -f '%Y-%m-%dT%H:%M:%S' "${OLD_STARTED%%.*}" +%s 2>/dev/null || echo 0)"
   if [ $(($(date +%s) - STARTED_EPOCH)) -lt 180 ]; then
-    echo "claude-keel-master: a master is still starting (session $OLD_SID, started $OLD_STARTED); try again in a few minutes" >&2
+    echo "keel master start: a master is still starting (session $OLD_SID, started $OLD_STARTED); try again in a few minutes" >&2
     exit 1
   fi
 fi
@@ -204,7 +206,7 @@ while IFS= read -r _p; do
   # master-only plugin only when a plugin switched on in the project declares it in the
   # "masterPlugins" of its keel-plugin.json. A legacy profile is the plugin's own file.
   if [ "$PROFILE_KIND" = new ] && ! ksp_master_plugin_declared "$_p" "$PROJECT"; then
-    echo "claude-keel-master: master.plugins names $_p, which no plugin switched on in this project declares in its keel-plugin.json \"masterPlugins\"; not loaded" >&2
+    echo "keel master start: master.plugins names $_p, which no plugin switched on in this project declares in its keel-plugin.json \"masterPlugins\"; not loaded" >&2
     continue
   fi
   MASTER_ARGS+=(--local-plugin "$_p")
@@ -214,31 +216,33 @@ if [ "$PROFILE_KIND" = new ]; then
   while IFS= read -r _r; do
     [ -n "$_r" ] || continue
     if _f="$(ksp_ref_file "$_r" "$PROJECT")"; then MASTER_ARGS+=(--append-rules "$_f")
-    else echo "claude-keel-master: master.rules names $_r, which does not resolve (its plugin is not switched on in this project, or the file is missing); not appended" >&2; fi
+    else echo "keel master start: master.rules names $_r, which does not resolve (its plugin is not switched on in this project, or the file is missing); not appended" >&2; fi
   done < <(ksp_profile_get '.master.rules' "$PROJECT" 2>/dev/null | jq -r '.[]? | strings' 2>/dev/null)
 else
   _PROFILE_DIR="$(ksp_profile_dir "$PROJECT" 2>/dev/null || true)"
   while IFS= read -r _r; do
     [ -n "$_r" ] && [ -n "$_PROFILE_DIR" ] || continue
     if [ -f "$_PROFILE_DIR/$_r" ]; then MASTER_ARGS+=(--append-rules "$_PROFILE_DIR/$_r")
-    else echo "claude-keel-master: master.rules names $_r, not found in $_PROFILE_DIR; not appended" >&2; fi
+    else echo "keel master start: master.rules names $_r, not found in $_PROFILE_DIR; not appended" >&2; fi
   done < <(ksp_profile_get '.master.rules' "$PROJECT" 2>/dev/null | jq -r '.[]? | strings' 2>/dev/null)
 fi
 ARGS=("$SCRIPT_DIR/keel-claude" "${MASTER_ARGS[@]}" --name "$NAME" --session-id "$SESSION_ID" --remote-control "$NAME" "$FIRST_MESSAGE")
 SH="${SHELL:-/bin/zsh}"
 INNER="export KEEL_MASTER_DIR=$(printf '%q' "$MASTER_DIR") KEEL_MASTER_HANDOFFS=$(printf '%q' "$HANDOFFS") KEEL_MASTER_PROJECT=$(printf '%q' "$PROJECT_ID") KEEL_MASTER_PROJECT_NAME=$(printf '%q' "$PROJECT_NAME") KEEL_MASTER_NAME=$(printf '%q' "$NAME"); cd $(printf '%q' "$PROJECT") && $(printf '%q ' "${ARGS[@]}"); exec $(printf '%q' "$SH") -l"
 
-# Where it runs: the --pane pane if it still exists; when --detached (or the pane
-# is gone), always the tmux session named $NAME — a new window in it when it
-# exists, else that session created — never whatever session tmux calls current
-# (from launchd that is one the person may not be looking at); else this terminal.
-# `=` makes tmux match the session name exactly, not as a prefix.
-MODE="here"
+# Where it runs: the --pane pane if it still exists; else always the tmux session
+# named $NAME — a new window in it when it exists, else that session created —
+# never whatever session tmux calls current (from launchd that is one the person
+# may not be looking at). `=` makes tmux match the session name exactly, not as a
+# prefix.
 if [ -n "$PANE" ] && tmux display-message -p -t "$PANE" '#{pane_id}' >/dev/null 2>&1; then
   MODE="pane"
-elif [ -n "$PANE" ] || [ -n "$DETACHED" ]; then
-  if tmux has-session -t "=$NAME" 2>/dev/null; then MODE="window"; else MODE="session"; fi
-fi
+elif tmux has-session -t "=$NAME" 2>/dev/null; then MODE="window"
+else MODE="session"; fi
+# Which terminal shows it: this one, when it is a terminal outside tmux (it
+# becomes the viewer); else a new window (ensure_viewer).
+SHOW="window"
+if [ "$MODE" != pane ] && [ -t 0 ] && [ -t 1 ] && [ -z "${TMUX:-}" ]; then SHOW="here"; fi
 
 write_session() { # $1 = tmux pane or ""
   mkdir -p "$MASTER_DIR" "$HANDOFFS"
@@ -250,27 +254,33 @@ write_session() { # $1 = tmux pane or ""
   mv "$tmp" "$SESSION_FILE"
 }
 
-# Open the viewer (keel-master-view) unless one is running. Never fails the start.
+VIEWER="$SCRIPT_DIR/keel-master-view"
+# The pid of the open viewer of this project, or nothing.
+open_viewer() {
+  local other; other="$(cat "$MASTER_DIR/viewer.pid" 2>/dev/null || true)"
+  [ -n "$other" ] && ps -p "$other" -o command= 2>/dev/null | grep -q keel-master-view && echo "$other"
+  return 0
+}
+# Open the viewer (keel-master-view) in a new window unless one is running. Never
+# fails the start: without a window the master still runs in tmux.
 ensure_viewer() {
-  [ -n "$NO_VIEWER" ] && return 0
-  local pidfile="$MASTER_DIR/viewer.pid" viewer="$SCRIPT_DIR/keel-master-view" other
-  other="$(cat "$pidfile" 2>/dev/null || true)"
-  if [ -n "$other" ] && ps -p "$other" -o command= 2>/dev/null | grep -q keel-master-view; then
-    echo "claude-keel-master: viewer already open (pid $other); it reattaches by itself"
+  local other; other="$(open_viewer)"
+  if [ -n "$other" ]; then
+    echo "keel master: its window is already open (viewer pid $other); it reattaches by itself"
     return 0
   fi
   # A new terminal window (lib/terminal.sh: Ghostty, else Terminal.app).
   local app
-  if app="$(ks_open_terminal "$viewer" "$MASTER_DIR" "$NAME")"; then
-    echo "claude-keel-master: opened the viewer in $app"
+  if app="$(ks_open_terminal "$VIEWER" "$MASTER_DIR" "$NAME")"; then
+    echo "keel master: opened its window in $app"
   else
-    echo "claude-keel-master: could not open a terminal for the viewer (run: $viewer $MASTER_DIR $NAME)" >&2
+    echo "keel master: no viewer: could not open a terminal window (no GUI session?); $NAME runs in tmux all the same (tmux attach -t $NAME)" >&2
   fi
   return 0
 }
 
 if [ -n "$DRY" ]; then
-  echo "claude-keel-master (dry run): would start $NAME ($MODE${PANE:+ $PANE}) in $PROJECT"
+  echo "keel master start (dry run): would start $NAME (tmux $MODE${PANE:+ $PANE}; shown: $SHOW) in $PROJECT"
   echo "  project:     $PROJECT_NAME ($PROJECT_ID)"
   echo "  session id:  $SESSION_ID"
   echo "  session.json: $SESSION_FILE (handoff: ${PREV_HANDOFF:-none})"
@@ -283,7 +293,9 @@ case "$MODE" in
   pane)
     write_session "$PANE"
     tmux respawn-pane -k -t "$PANE" -c "$PROJECT" "$SH" -lc "$INNER"
-    echo "claude-keel-master: started $NAME in tmux pane $PANE (session $SESSION_ID)"
+    echo "keel master: started $NAME in tmux pane $PANE (session $SESSION_ID)"
+    # Its window stays attached to the session; open one if none is.
+    ensure_viewer
     ;;
   window | session)
     # Make the pane first so session.json names it before Claude starts.
@@ -294,14 +306,13 @@ case "$MODE" in
     fi
     write_session "$NEW_PANE"
     tmux respawn-pane -k -t "$NEW_PANE" -c "$PROJECT" "$SH" -lc "$INNER"
-    echo "claude-keel-master: started $NAME in tmux session $NAME (new $MODE), pane $NEW_PANE (session $SESSION_ID); watch it with: tmux attach -t $NAME"
+    echo "keel master: started $NAME in tmux session $NAME (new $MODE), pane $NEW_PANE (session $SESSION_ID)"
+    if [ "$SHOW" = here ]; then
+      # This terminal is the window: the viewer itself when none is open, else a
+      # second client of the same session.
+      if [ -z "$(open_viewer)" ]; then exec "$VIEWER" "$MASTER_DIR" "$NAME"; fi
+      exec tmux attach-session -t "=$NAME"
+    fi
     ensure_viewer
-    ;;
-  here)
-    [ -t 0 ] && [ -t 1 ] || { echo "claude-keel-master: no terminal here; use --detached" >&2; exit 1; }
-    write_session "${TMUX_PANE:-}"
-    export KEEL_MASTER_DIR="$MASTER_DIR" KEEL_MASTER_HANDOFFS="$HANDOFFS" KEEL_MASTER_PROJECT="$PROJECT_ID" KEEL_MASTER_PROJECT_NAME="$PROJECT_NAME" KEEL_MASTER_NAME="$NAME"
-    cd "$PROJECT"
-    exec "${ARGS[@]}"
     ;;
 esac

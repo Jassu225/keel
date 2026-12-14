@@ -41,7 +41,7 @@ test('doctor --json: mode, error count and well-formed checks', () => {
   }
   const linear = out.checks.find((c) => c.id === 'config:LINEAR_API_KEY')
   assert.equal(linear?.ok, false)
-  assert.match(linear?.fix ?? '', /keel-config secret linear\.LINEAR_API_KEY/)
+  assert.match(linear?.fix ?? '', /keel config secret linear\.LINEAR_API_KEY/)
   // The sandbox is off in these settings: nothing needs excluding.
   const sandbox = out.checks.find((c) => c.id === 'sandbox')
   assert.equal(sandbox?.ok, true)
@@ -62,7 +62,7 @@ test('doctor --json: sandbox on → keel-setup first, then the Keel commands', (
   const self = out.checks.find((c) => c.id === 'sandbox:keel-setup')
   assert.equal(self?.ok, false)
   assert.equal(self?.level, 'error')
-  assert.equal(self?.fix, '! keel-setup claude-settings --self')
+  assert.equal(self?.fix, '! keel setup claude-settings --self')
   const sandbox = out.checks.find((c) => c.id === 'sandbox')
   assert.equal(sandbox?.ok, false)
   assert.equal(sandbox?.level, 'warn')
@@ -90,7 +90,7 @@ test('doctor: a Keychain entry with an EMPTY value counts as unset', () => {
   const out = JSON.parse(r.stdout) as { checks: { id: string; ok: boolean; fix: string | null }[] }
   const linear = out.checks.find((c) => c.id === 'config:LINEAR_API_KEY')
   assert.equal(linear?.ok, false)
-  assert.match(linear?.fix ?? '', /keel-config secret linear\.LINEAR_API_KEY/)
+  assert.match(linear?.fix ?? '', /keel config secret linear\.LINEAR_API_KEY/)
 })
 
 test('claude-settings --yes adds the Keychain deny rules; doctor then passes secrets:deny', () => {
@@ -290,7 +290,7 @@ test('keel-board:release: absent → no line; available → a warning naming the
   assert.equal(avail?.level, 'warn')
   assert.equal(avail?.ok, false)
   assert.equal(avail?.message, 'a new Keel release: keel 1.0.6 → 1.0.7 (checked 2026-11-16 10:00)')
-  assert.match(avail?.fix ?? '', /^keel-setup update/)
+  assert.match(avail?.fix ?? '', /^keel setup update/)
   const cur = deviceDoctor('pocketbase', null, {
     ...VERSION_BASE,
     release: { checkedAt: '2026-11-16T10:00:00Z', state: 'current', plugins: [], reason: null },
@@ -491,7 +491,7 @@ test('update (installed): marketplace refresh, then one claude call per out-of-d
   assert.deepEqual(lines(join(f.home, 'flow-calls')), [`${join(f.cache, 'keel-board', '0.3.0')}|${f.proj}|update --no-fetch|NB=1`])
   assert.equal(out.restarted, true)
   assert.ok(!existsSync(join(f.home, '.config', 'keel', 'update.lock')), 'the lock is released')
-  assert.match(readFileSync(out.log, 'utf8'), /\[keel-setup update\] done: updated: keel 1\.0\.6 → 1\.0\.7, keel-board 0\.2\.2 → 0\.3\.0/)
+  assert.match(readFileSync(out.log, 'utf8'), /\[keel setup update\] done: updated: keel 1\.0\.6 → 1\.0\.7, keel-board 0\.2\.2 → 0\.3\.0/)
 })
 
 test('update --check: only the marketplace refresh; reports what is available, installs nothing', () => {
@@ -1278,4 +1278,66 @@ test('apply: installs CLI dependencies into the live copy too, quiet when all ar
   mkdirSync(join(live, 'scripts', 'node_modules', 'tsx'), { recursive: true })
   const q = spawnSync(join(SCRIPTS_DIR, 'keel-setup'), ['apply'], { encoding: 'utf8', env, timeout: 120_000, input: '' })
   assert.doesNotMatch(`${q.stdout}${q.stderr}`, /== keel CLI dependencies/)
+})
+
+// keel 2.14.0: `keel <subcommand>`. A Mac that updated on its own keeps its old shims and
+// status line until `keel setup` is excluded there; then they go (keel-root stays one
+// release longer) and the status line moves to `keel statusline`. claude-settings --yes,
+// run under the old excluded name, adds the new entries and drops the old ones.
+test('keel 2.14.0 transition: old names stay until keel setup is excluded, then go; the status line moves', () => {
+  const home = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'keel-setup-'))
+  const bin = join(home, '.local', 'bin')
+  mkdirSync(bin, { recursive: true })
+  mkdirSync(join(home, '.claude'), { recursive: true })
+  const proj = join(home, 'proj')
+  mkdirSync(join(proj, '.claude'), { recursive: true })
+  const settings = join(home, '.claude', 'settings.json')
+  const sandbox = (excluded: string[]) =>
+    writeFileSync(settings, JSON.stringify({ sandbox: { enabled: true, excludedCommands: excluded } }))
+  sandbox(['keel-setup', 'keel-setup *', 'claude-keel-restart', 'claude-keel-restart *'])
+  const old = ['keel-setup', 'claude-keel', 'claude-keel-restart', 'statusline', 'keel-root']
+  for (const c of old) writeFileSync(join(bin, c), `#!/bin/bash\n# keel-shim v3\nn=keel c=${c}\nexit 0\n`, { mode: 0o755 })
+  const local = join(proj, '.claude', 'settings.local.json')
+  writeFileSync(local, JSON.stringify({ statusLine: { type: 'command', command: '~/.local/bin/statusline' } }))
+  const env = {
+    PATH: `${bin}:${process.env.PATH ?? ''}`,
+    HOME: home,
+    TMPDIR: process.env.TMPDIR ?? tmpdir(),
+    SHELL: '/bin/zsh',
+    KEEL_ROOT_KEEL: join(SCRIPTS_DIR, '..'),
+    KEEL_SECURITY_BIN: '/usr/bin/false',
+    KSC_LEGACY_FILES: '',
+    KEEL_CLAUDE_BIN: '/usr/bin/false',
+    KEEL_PROJECT_ROOT_PATH: proj,
+  }
+  const apply = () => spawnSync(join(SCRIPTS_DIR, 'keel-setup'), ['apply', '--yes'], { encoding: 'utf8', env, timeout: 120_000, input: '' })
+  const doctor = () => {
+    const r = spawnSync(join(SCRIPTS_DIR, 'keel-setup'), ['doctor', '--json'], { encoding: 'utf8', env, timeout: 60_000 })
+    return (JSON.parse(r.stdout) as { checks: { id: string; ok: boolean; message: string; fix: string | null }[] }).checks
+  }
+
+  // Only the old names excluded: the keel shim is added, nothing old goes.
+  apply()
+  assert.ok(existsSync(join(bin, 'keel')), 'the keel shim is written')
+  for (const c of old) assert.ok(existsSync(join(bin, c)), `${c} stays while keel setup is not excluded`)
+  assert.equal(JSON.parse(readFileSync(local, 'utf8')).statusLine.command, '~/.local/bin/statusline')
+  const sb = doctor().find((c) => c.id === 'sandbox')
+  assert.equal(sb?.ok, false)
+  assert.match(sb?.fix ?? '', /^keel-setup claude-settings --yes/, 'the fix uses the name that is excluded')
+  assert.equal(doctor().find((c) => c.id === 'sandbox:keel-setup'), undefined)
+
+  // claude-settings --yes, under the old name: the new entries in, the old out.
+  spawnSync(join(SCRIPTS_DIR, 'keel-setup'), ['claude-settings', '--yes'], { encoding: 'utf8', env, timeout: 60_000 })
+  const ex = JSON.parse(readFileSync(settings, 'utf8')).sandbox.excludedCommands as string[]
+  for (const e of ['keel setup', 'keel setup *', 'keel session restart *', 'keel master stop *']) assert.ok(ex.includes(e), e)
+  for (const e of ['keel-setup', 'keel-setup *', 'claude-keel-restart *']) assert.ok(!ex.includes(e), `${e} is removed`)
+  assert.ok(!ex.includes('keel root *'), 'keel root stays sandboxed')
+
+  // keel setup excluded: the old shims go (keel-root stays), the status line moves.
+  apply()
+  for (const c of ['keel-setup', 'claude-keel', 'claude-keel-restart', 'statusline']) assert.ok(!existsSync(join(bin, c)), `${c} is removed`)
+  assert.ok(existsSync(join(bin, 'keel-root')), 'keel-root stays one release longer')
+  assert.ok(existsSync(join(bin, 'keel')))
+  assert.equal(JSON.parse(readFileSync(local, 'utf8')).statusLine.command, '~/.local/bin/keel statusline')
+  assert.equal(doctor().find((c) => c.id === 'sandbox')?.ok, true)
 })

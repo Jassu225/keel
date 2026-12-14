@@ -3,7 +3,7 @@
 // person in a terminal; it asks once before it writes and has no --yes.
 //
 //   1. check    this Mac is on PocketBase and it answers; the key file reads;
-//               keel-setup is found; Firestore answers; its data format is not
+//               keel setup is found; Firestore answers; its data format is not
 //               newer than this build's; it is not a database from before devices
 //   2. count    what PocketBase holds that the daemon cannot rebuild, against the
 //               database by id: rows to add, rows already there (a preview); one y/N
@@ -12,7 +12,7 @@
 //               outbox), and read back
 //   4. settings a database with no meta/settings gets one from this Mac's, with
 //               this Mac as the master; one that has it is left alone
-//   5. switch   keel-setup writes the store lines into the data folder's .env
+//   5. switch   keel setup writes the store lines into the data folder's .env
 //   6. restart  keel-board restart
 //
 // Nothing is deleted or replaced in either store and .env is written after the
@@ -147,7 +147,7 @@ export interface SwitchDeps {
   /** This Mac's PocketBase meta/settings.schemaVersion, or null when it has none. */
   sourceSchemaVersion: () => Promise<number | null>;
   target: Target;
-  /** Run keel-setup with these arguments; its exit code. */
+  /** Run keel setup with these arguments; its exit code. */
   runKsSetup: (bin: string, args: string[]) => number;
   /** The store this Mac's data folder .env names now, read from the file (not from this process's environment). */
   storeAfterSwitch: () => string;
@@ -208,7 +208,7 @@ export async function storeSwitch(args: SwitchArgs, d: SwitchDeps): Promise<numb
     return 1;
   }
   if (!d.ksSetup) {
-    say('keel-setup was not found: install the keel plugin and run /keel:setup first.');
+    say('keel setup was not found: install the keel plugin and run /keel:setup first.');
     return 1;
   }
   let settings: SettingsDoc | null;
@@ -352,13 +352,13 @@ export async function storeSwitch(args: SwitchArgs, d: SwitchDeps): Promise<numb
   // ── 5. switch ─────────────────────────────────────────────────────────────
   const code = d.runKsSetup(d.ksSetup, ['store', 'firestore', '--project', project, '--credentials', credentials]);
   if (code !== 0) {
-    say(`keel-setup store failed (exit ${code}). The rows copied are harmless; this Mac is still on PocketBase. Fix that, then run the command again.`);
+    say(`keel setup store failed (exit ${code}). The rows copied are harmless; this Mac is still on PocketBase. Fix that, then run the command again.`);
     return 1;
   }
 
-  // keel-setup can exit 0 with the .env write failed (an unwritable data folder): look at the file.
+  // keel setup can exit 0 with the .env write failed (an unwritable data folder): look at the file.
   if (d.storeAfterSwitch() !== 'firestore') {
-    say('keel-setup finished but the store lines were not written to this Mac\'s .env: this Mac is still on PocketBase. Check that the keel-board data folder is writable, then run the command again.');
+    say('keel setup finished but the store lines were not written to this Mac\'s .env: this Mac is still on PocketBase. Check that the keel-board data folder is writable, then run the command again.');
     return 1;
   }
 
@@ -371,6 +371,6 @@ export async function storeSwitch(args: SwitchArgs, d: SwitchDeps): Promise<numb
     return 1;
   }
   say('keel-board was restarted and now uses Firestore.');
-  say("To go back: keel-setup store pocketbase, then keel-board restart. This Mac's PocketBase store is still on disk as it was at the move; what you write from now on stays in Firestore.");
+  say("To go back: keel setup store pocketbase, then keel-board restart. This Mac's PocketBase store is still on disk as it was at the move; what you write from now on stays in Firestore.");
   return 0;
 }

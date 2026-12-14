@@ -6,10 +6,12 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # (restoreCallerCwd in keel's lib/env.ts), not scripts/.
 export KEEL_ORIGINAL_DIR="$PWD"
 # keel's shared helpers (config loader, source guard) come from the keel
-# plugin's own folder (lib/keel.ts); found once here, through keel-root.
+# plugin's own folder (lib/keel.ts); found once here, through `keel root`
+# (keel 2.14.0; an older keel: keel-root).
 if [ -z "${KEEL_SCRIPTS:-}" ]; then
-  for kr in keel-root "$HOME/.local/bin/keel-root"; do
-    root="$("$kr" keel 2>/dev/null)" && [ -f "$root/scripts/lib/env.ts" ] && { export KEEL_SCRIPTS="$root/scripts"; break; }
+  for kr in keel "$HOME/.local/bin/keel" keel-root "$HOME/.local/bin/keel-root"; do
+    case "$kr" in (*keel-root) sub="" ;; (*) sub=root ;; esac
+    root="$("$kr" ${sub:+"$sub"} keel 2>/dev/null)" && [ -f "$root/scripts/lib/env.ts" ] && { export KEEL_SCRIPTS="$root/scripts"; break; }
   done
 fi
 cd "$SCRIPT_DIR" || exit 1

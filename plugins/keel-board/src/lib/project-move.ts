@@ -245,7 +245,7 @@ export interface BucketOps {
   remove(name: string, opts?: { ifGenerationMatch?: string }): Promise<void>;
 }
 
-/** A project as the registry (`keel-project list --json`) or tracked.json knows it. */
+/** A project as the registry (`keel project list --json`) or tracked.json knows it. */
 export interface RegistryProject {
   id: string;
   name: string;
@@ -517,7 +517,7 @@ export function chooseProject(
     return { project: all.get(hit.id)!, why: '--project' };
   }
   if (followed.length === 1) return { project: followed[0], why: 'the only project this Mac follows' };
-  if (followed.length === 0) return { error: 'this Mac follows no project: add it with keel-project add (in its folder), or name it with --project <id or name>' };
+  if (followed.length === 0) return { error: 'this Mac follows no project: add it with keel project add (in its folder), or name it with --project <id or name>' };
   return { error: `this Mac follows ${followed.length} projects (${followed.map((p) => `${p.name} (${p.id})`).join(', ')}): name the one the existing data belongs to with --project <id or name>` };
 }
 
@@ -688,7 +688,7 @@ export interface V1Count {
   bucketError?: string;
 }
 
-/** How many project rows are still in the old format (no project), and bucket objects left: what `keel-setup doctor`'s keel-board:schema line shows. */
+/** How many project rows are still in the old format (no project), and bucket objects left: what `keel setup doctor`'s keel-board:schema line shows. */
 export async function countV1(store: MoveStore, bucket: BucketOps | null = null): Promise<V1Count> {
   // The move's project, else the store's only project; with neither, rows are not compared with their copies
   // and objects are counted but not compared.

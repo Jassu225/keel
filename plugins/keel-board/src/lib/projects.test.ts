@@ -186,7 +186,7 @@ test('loadContexts: a profile that fails or is not JSON counts as none; a list t
     run: (args) => (args[0] === 'list' ? JSON.stringify([entry()]) : 'Project karmasuite has no profile: nothing of its own to run.'),
   });
   assert.equal(out[0].linear, false);
-  assert.throws(() => loadContexts({ run: () => null }), /keel-project list --json failed/);
+  assert.throws(() => loadContexts({ run: () => null }), /keel project list --json failed/);
   assert.throws(() => loadContexts({ run: () => 'not json' }), /did not print JSON/);
 });
 
@@ -215,7 +215,7 @@ test('loadContextsAsync: the same contexts and calls as loadContexts, without bl
     [['profile', '--json'], root],
   ]);
   assert.deepEqual(gitAsked, [root], 'each root once; none for a project with its board off');
-  await assert.rejects(loadContextsAsync({ run: async () => null }), /keel-project list --json failed/);
+  await assert.rejects(loadContextsAsync({ run: async () => null }), /keel project list --json failed/);
   await assert.rejects(loadContextsAsync({ run: async () => 'not json' }), /did not print JSON/);
 });
 

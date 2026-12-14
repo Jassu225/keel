@@ -44,7 +44,7 @@ ks_peer_project() {
   printf '%s\n' "$name" | sed -e 's/[^A-Za-z0-9._-][^A-Za-z0-9._-]*/-/g' -e 's/^-*//' -e 's/-*$//'
 }
 
-# The name a claude-keel session started in folder $1 gets (keel-claude names it
+# The name a keel session start session started in folder $1 gets (keel-claude names it
 # there): its peer name, else the folder's name. For window titles.
 ks_peer_name_in() {
   local name

@@ -1,7 +1,7 @@
 #!/bin/bash
-# keel-claude — start `claude` for KarmaSuite: behind claude-keel (the command to
-# type) and the other Keel launchers (claude-keel-restart, claude-keel-master,
-# keel-start-ticket). Not on PATH: they run it by its path.
+# keel-claude — start `claude` for KarmaSuite: behind keel session start (the command to
+# type) and the other Keel launchers (keel session restart, keel master start,
+# keel start). Not on PATH: they run it by its path.
 #
 #   keel-claude [--local-plugin <name>]… [--plugin <name>]… [--append-rules <file>]… [claude args…]
 #
@@ -34,7 +34,7 @@
 # --name from the checkout's workflow unit unless the caller names or resumes
 # the session (prefixed with this Mac's keel-board device label once 2+ devices
 # share the board: B:KAR-123; lib/peer-name.sh), and --rc when the config key
-# keel.KEEL_REMOTE_CONTROL is 1 (`keel-setup remote-control`) unless the caller
+# keel.KEEL_REMOTE_CONTROL is 1 (`keel setup remote-control`) unless the caller
 # already passes --rc / --remote-control.
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PLUGIN_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -92,7 +92,7 @@ if [ -z "${CLAUDE_CODE_TASK_LIST_ID:-}" ]; then
 fi
 # The statusline is split: scripts/statusline draws the static half and the keel
 # mod (hooks/register.tsx) the interactive half; this tells the script to stop
-# after its half. (keel-setup claude-settings also sets it in settings env.)
+# after its half. (keel setup claude-settings also sets it in settings env.)
 export KEEL_MOD_STATUSLINE=1
 
 ARGS=()
@@ -145,7 +145,7 @@ if [ -n "$TRY" ] || enabled keel; then
   fi
 else
   # Legacy clone launch. The old scripts/.env (tokens included) is exported as
-  # before, so nothing breaks before `keel-config import-legacy`.
+  # before, so nothing breaks before `keel config import-legacy`.
   if [ -f "$SCRIPT_DIR/.env" ]; then set -a; . "$SCRIPT_DIR/.env"; set +a; fi
   ksc_export_plain
   ARGS+=(--plugin-dir "$PLUGIN_DIR")
@@ -204,7 +204,7 @@ if [ -z "$NAMED" ]; then
   SESSION_NAME="$(ks_peer_name "$("$SCRIPT_DIR/session-title.sh" --print 2>/dev/null)")"
   [ -n "$SESSION_NAME" ] && ARGS+=(--name "$SESSION_NAME")
 fi
-# Remote Control by config (keel-setup remote-control). First in the line: --rc
+# Remote Control by config (keel setup remote-control). First in the line: --rc
 # takes an optional name, and an option after it keeps it from taking the
 # prompt. ARGS can be empty (no rules, no name, outside a project on the
 # list): an empty --settings is then the option after it.

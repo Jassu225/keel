@@ -82,7 +82,7 @@ export function versionNotices(input: {
   // This device, from its own daemon.
   if (local) {
     const fail = failedReason(local);
-    // "updating" only while an update runs (or waits on another holding keel-setup's
+    // "updating" only while an update runs (or waits on another holding keel setup's
     // lock); otherwise the daemon starts one on its next tick, or the hourly limit
     // holds it: say how to do it now.
     const inProgress = local.update?.state === 'running' || local.update?.state === 'busy';
@@ -112,12 +112,12 @@ export function versionNotices(input: {
       // The daemon's release check found one (it starts the update itself).
       const what = newInRelease(local.release).map((p) => `${p.plugin} ${p.latest}`).join(', ');
       const doing = local.dev
-        ? `run keel-setup update (dev build: ${local.devReason ?? 'not a release'})`
+        ? `run keel setup update (dev build: ${local.devReason ?? 'not a release'})`
         : fail
-          ? `run keel-setup update (${fail})`
+          ? `run keel setup update (${fail})`
           : inProgress
             ? 'updating'
-            : 'an update starts by itself shortly, or run keel-setup update';
+            : 'an update starts by itself shortly, or run keel setup update';
       out.push({ key: 'self-release', tone: 'amber', text: `A new Keel release for this device (${what}): ${doing}.` });
     } else if (fail) {
       out.push({ key: 'self-update', tone: 'amber', text: `keel-board update failed on this device: ${fail}. Run keel-board update.` });

@@ -11,11 +11,11 @@ These fields stay exactly as today: `id`, `name`, `roots`, `remotes`, `board`,
 
 | Field | Type | Written by |
 |---|---|---|
-| `keelProfile` | `KeelProfile` object (section 2) | `keel-project`, by hand, the daemon (from the store) |
+| `keelProfile` | `KeelProfile` object (section 2) | `keel project`, by hand, the daemon (from the store) |
 | `keelProfileUpdatedAt` | ISO string: the store's server time of the version in the file | the daemon only |
 | `keelProfileUpdatedBy` | device id | the daemon only |
 | `settings` | object: a copy of the store's `meta/settings.projectSettings[<id>]` | the daemon (from the store); by hand (pushed back) |
-| `overrides` | `Record<string, string>`, dotted keys: `worktree.dir`, `knowledge.path`, `plugins.<plugin>.<key…>` | `keel-project`, by hand |
+| `overrides` | `Record<string, string>`, dotted keys: `worktree.dir`, `knowledge.path`, `plugins.<plugin>.<key…>` | `keel project`, by hand |
 
 `profile` (the string) and `keelProfile` (the object) are different keys on
 purpose: older code reads `profile` as a folder.
@@ -33,7 +33,7 @@ text, `start`).
 
 **Writing the file.** All writes go through keel's code:
 - `writeRegistry` in `lib/project.ts`;
-- `keel-project` for the daemon, so no second implementation exists.
+- `keel project` for the daemon, so no second implementation exists.
 
 Each write:
 1. Takes a lock: `mkdir <file>.lock`, with an owner token (`<pid>-<random>`) in
@@ -44,12 +44,12 @@ Each write:
 2. Reads the file again.
 3. Merges only the fields it changes. An entry another writer removed meanwhile
    is not brought back as a partial entry: this writer's change to it is dropped
-   and reported (`keel-project` exits 3, "stale").
+   and reported (`keel project` exits 3, "stale").
 4. Writes a temp file and renames it over the old one.
 5. Removes the lock, only when the token in it is still its own.
 
-Anything slow (resolving references, which starts `keel-root`) is done before
-the lock is taken. `keel-project profile set|unset|replace` check the profile
+Anything slow (resolving references, which starts `keel root`) is done before
+the lock is taken. `keel project profile set|unset|replace` check the profile
 first, then take the lock and read the entry again: if its `keelProfile` is no
 longer the one that was checked, nothing is written and the exit is 3 ("stale").
 
@@ -84,7 +84,7 @@ Any other key is a problem (section 4), including the following:
 **Prompt file:** `<plugin>:<relative path>`, e.g.
 `ks-karmasuite:rules/karmasuite.md`. It resolves when:
 - the plugin is switched on in the project;
-- its folder is found (`keel-root <plugin>`);
+- its folder is found (`keel root <plugin>`);
 - the path is relative, ends in `.md` and has no `..`;
 - the file exists;
 - its real path is inside the plugin's real folder.
@@ -134,7 +134,7 @@ It returns problems, each one line naming the field. Empty means good.
 - `worktree.dir`, `knowledge.path`: strings (`~/` allowed).
 
 Who uses it:
-- `keel-project` refuses a write that has problems.
+- `keel project` refuses a write that has problems.
 - The daemon refuses to push a hand edit that has problems.
 - A profile arriving from the store is written even if its references don't
   resolve on this Mac. That's reported as a problem, not refused.
@@ -168,7 +168,7 @@ profile runs its inline `before`/`setup` exactly as today, never both.
 allows a project's master to load besides `keel-master`. A profile of the new
 shape can arrive from the store, from any device or the board, so its
 `master.plugins` is not trusted by itself:
-- `claude-keel-master` loads a `master.plugins` entry only when a plugin
+- `keel master start` loads a `master.plugins` entry only when a plugin
   **switched on in the project** lists it in its `masterPlugins`. A refused name
   gets a note on stderr and is not loaded. (`keel-master` itself needs no entry.)
 - `checkProfile` with `resolveRefs` reports an entry no switched-on plugin
@@ -181,7 +181,7 @@ shape can arrive from the store, from any device or the board, so its
 **`autoUpdate`** (boolean, default false) and **`requires`** (object, plugin
 name → `">=x.y.z"`) are about the plugin's own updates (`docs/keel-plugins.md`,
 "Updates"):
-- `keel-setup update` (`update_dependents`) updates, after the Keel plugins,
+- `keel setup update` (`update_dependents`) updates, after the Keel plugins,
   every plugin that is not Keel's, is switched on in a listed project, has an
   `installed_plugins.json` record (not from a directory marketplace) and whose
   installed copy has `"autoUpdate": true`. It refreshes the plugin's marketplace
@@ -247,7 +247,7 @@ For each project on this Mac's list, three things are compared:
 | F == S, T newer than S | Write T into the file and into S. |
 | F != S, T not newer than S | Check F. If it's good, push it, with server time. On ack, write `keelProfileUpdatedAt`/`By` into the file and update S. If it's bad, don't push; report the problem. |
 | F != S, T newer than S | T wins. Save F as a `profileVersions` row with `replaced: true`, write T into the file and S, and raise a notice. The board offers Restore. |
-| T empty, F empty, legacy `profile.json` found | Import with `keel-project profile import`. It refuses until every reference resolves, and the reason goes on the Errors page. |
+| T empty, F empty, legacy `profile.json` found | Import with `keel project profile import`. It refuses until every reference resolves, and the reason goes on the Errors page. |
 | T empty, F set | Push F. |
 
 Before every push, the current T goes into `profileVersions`.
@@ -262,10 +262,10 @@ Before every push, the current T goes into `profileVersions`.
 sees F == S and does nothing.
 
 **A stale write is refused.** The daemon writes the file through
-`keel-project sync-write` (JSON on stdin: `{id, keelProfile?, keelProfileUpdatedAt?,
+`keel project sync-write` (JSON on stdin: `{id, keelProfile?, keelProfileUpdatedAt?,
 keelProfileUpdatedBy?, settings?}`). It may add `expectKeelProfile`: the
 `keelProfile` value it compared (F), or JSON `null` meaning "the entry had none".
-Under the lock `keel-project` compares the entry's current `keelProfile` with it
+Under the lock `keel project` compares the entry's current `keelProfile` with it
 (deep equality, absent = null); if they differ it writes nothing and exits **3**
 with "stale". The daemon then re-reads the file and decides again. Without
 `expectKeelProfile` nothing is compared. A value that is neither an object nor

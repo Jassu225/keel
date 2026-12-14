@@ -8,7 +8,7 @@ allowed-tools: Write, Read, Bash, AskUserQuestion
 
 You are helping the user create a comprehensive context document for a feature or problem they want to work on.
 
-> **Unit workflow:** when `state.yaml` has a top-level `unit:` block (work started with `keel-start`, not from a Linear ticket), read "Unit Workflow" in `/keel:project-manager` first. Its rules replace this command's Linear, Slack and `~/git/ks-docs` steps.
+> **Unit workflow:** when `state.yaml` has a top-level `unit:` block (work started with `keel start`, not from a Linear ticket), read "Unit Workflow" in `/keel:project-manager` first. Its rules replace this command's Linear, Slack and `~/git/ks-docs` steps.
 
 > **Auto-mode:** this phase always stays with the user, even when the ticket's auto-mode is on: run every step as written, with the user. Auto-mode takes over after this phase (`/keel:project-manager`, "Auto-mode"), so make the document complete enough that later phases need no one: no loose ends in the assumptions.
 

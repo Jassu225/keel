@@ -1,7 +1,7 @@
 // lib/profile-shape.ts — the SHAPE checks of a profile (docs/project-layers-contract.md sections 2 and 4), with no
 // reference resolved. A profile that arrives from the store is written to this Mac's projects.json only when it
 // passes: a resolvable reference is this Mac's business (reported, not refused), but a profile that is not of the
-// shape would be written into a file every keel script reads. `keel-project profile check` always resolves
+// shape would be written into a file every keel script reads. `keel project profile check` always resolves
 // references and has no shape-only mode, so the rules are kept here, the same as keel's
 // plugins/keel/scripts/lib/profile-check.ts with `resolveRefs: false` (one line per problem, naming the field).
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);

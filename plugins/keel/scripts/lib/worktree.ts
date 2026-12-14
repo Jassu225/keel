@@ -1,9 +1,10 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import chalk from 'chalk';
-import { execSync, spawn, spawnSync } from 'child_process';
+import { execSync, spawn, spawnSync, type SpawnSyncReturns } from 'child_process';
 import * as readline from 'readline';
 import { SCRIPTS_DIR } from './env.js';
+import { livePluginRoot } from './plugin-refs.js';
 import { flowDataDir, resolveProject, type ResolveOptions } from './project.js';
 
 /** Seconds the reuse notice stays on screen before launching on its own. */
@@ -21,8 +22,8 @@ export function tildeify(absolutePath: string): string {
  * Update the worktree_dir field in a state.yaml file.
  *
  * A state.yaml written before the field existed has no line to replace; add it
- * above the top-level `ticket:` / `project:` key (where keel-start-ticket writes
- * it). Leaving it out made `remove_worktree` refuse the worktree and keel-board
+ * above the top-level `ticket:` / `project:` key (where keel start writes
+ * it). Leaving it out made `keel worktree remove` refuse the worktree and keel-board
  * unable to tell which unit the worktree belongs to.
  */
 export function updateWorktreeDir(outputPath: string, worktreePath: string): void {
@@ -185,13 +186,24 @@ export function flowServes(
   return flowTrackedIds(opts.dataDir).has(here.project.id);
 }
 
-const keelBoard = (args: string[], cwd: string, inherit = false) =>
-  spawnSync('keel-board', args, {
+/** keel-board's CLI in its plugin folder on this Mac, or null when keel-board is not installed here. */
+function keelBoardBin(cwd: string): string | null {
+  const root = livePluginRoot('keel-board', cwd);
+  const bin = root ? path.join(root, 'bin', 'keel-board') : null;
+  return bin && fs.existsSync(bin) ? bin : null;
+}
+
+/** Runs keel-board only when it is installed; otherwise an `error` result, which every caller treats as "move on". */
+const keelBoard = (args: string[], cwd: string, inherit = false): SpawnSyncReturns<string> => {
+  const bin = keelBoardBin(cwd);
+  if (!bin) return { pid: 0, output: [], stdout: '', stderr: '', status: null, signal: null, error: new Error('keel-board is not installed on this Mac') };
+  return spawnSync(bin, args, {
     cwd,
     encoding: 'utf-8',
     stdio: inherit ? 'inherit' : ['ignore', 'pipe', 'pipe'],
     timeout: inherit ? undefined : 120_000,
   });
+};
 
 /**
  * One keel-board board for several devices: a ticket is worked on one device.
@@ -240,7 +252,7 @@ export function claimTicketDevice(unitId: string): void {
  * backup-enabled`: gcsArchive.enabled in the board settings). One question
  * covers both, but they are restored at different times:
  *
- * - The workflow folder NOW, into `workflowDir`, before keel-start-ticket reads or
+ * - The workflow folder NOW, into `workflowDir`, before keel start reads or
  *   writes state.yaml. Restore only fills in missing files, so a state.yaml
  *   written first would shadow the backed-up one -- its phases, PRs and
  *   time_spent -- and the next backup would upload the fresh one over it.
@@ -313,7 +325,7 @@ function restoreCloudSessions(unitId: string, worktreePath: string): void {
 /**
  * Extra launcher arguments and environment for a session started under
  * auto-mode. Remote Control goes in as KEEL_REMOTE_CONTROL=1, which
- * keel-claude reads before its setting (what `claude-keel --rc` sets too): a
+ * keel-claude reads before its setting (what `keel session start --rc` sets too): a
  * bare `--rc` in front of the first-message prompt would take the prompt as its name.
  */
 export function autoLaunch(auto: boolean): { args: string[]; env: Record<string, string> } {
@@ -434,9 +446,9 @@ export async function createWorktreeAndLaunchClaude(
     const worktreePath = worktreePathMatch[1].trim();
     if (setupFailed) {
       console.error(chalk.yellow(`\n⚠ The worktree was created, but its setup did not finish (see the error above).`));
-      console.error(chalk.yellow(`  Finish it by hand in "${worktreePath}": the setup commands of the project's profile (keel-project profile).`));
+      console.error(chalk.yellow(`  Finish it by hand in "${worktreePath}": the setup commands of the project's profile (keel project profile).`));
       // For the /keel:start-ticket skill (--no-launch): tell the user.
-      console.log(`KEEL_WARNING=worktree setup did not finish; in "${worktreePath}", run the setup commands of the project's profile (keel-project profile)`);
+      console.log(`KEEL_WARNING=worktree setup did not finish; in "${worktreePath}", run the setup commands of the project's profile (keel project profile)`);
     }
 
     // Update state file with worktree directory (original repo copy)
