@@ -34,6 +34,7 @@ import type { DocumentData, Firestore, Query } from 'firebase-admin/firestore';
 import { outboxEntries, outboxFiles, overlay } from '@/lib/outbox';
 import { adminFirestore, serverConfig } from '@/lib/serverdb';
 import { readScopeCache, writeScopeCache } from '@/lib/storeCache';
+import { openStream } from '@/lib/liveRegistry';
 
 export const dynamic = 'force-dynamic';
 
@@ -178,9 +179,12 @@ export async function GET(req: Request): Promise<Response> {
   let offlineTimer: ReturnType<typeof setTimeout> | undefined;
   const flushTimers: Record<string, ReturnType<typeof setTimeout>> = {};
   let closed = false;
+  /** This stream's entry on the Processes page (lib/liveRegistry.ts). */
+  let tracked: ReturnType<typeof openStream> | undefined;
 
   const stop = (): void => {
     closed = true;
+    tracked?.close();
     timers.forEach((t) => clearInterval(t));
     for (const t of Object.values(flushTimers)) clearTimeout(t);
     if (offlineTimer) clearTimeout(offlineTimer);
@@ -214,6 +218,7 @@ export async function GET(req: Request): Promise<Response> {
       const list = scopes.flatMap((sc) =>
         sources(fs, sc).map((s) => ({ ...s, key: `${sc}.${s.key}` })),
       );
+      tracked = openStream(scopes, list.map((s) => s.key));
       /** The cache stays one file per scope, with the scope's own keys. */
       const writeCaches = (): void => {
         for (const sc of scopes) {
@@ -324,6 +329,7 @@ export async function GET(req: Request): Promise<Response> {
       };
       const fail = (key: string) => (e: Error) => {
         console.error(`[keel-board] live ${key} listener stopped: ${e.message}`);
+        tracked?.fail(key, e.message);
         liveReady = false;
         send('fail', { key, error: e.message });
         close();
@@ -333,6 +339,7 @@ export async function GET(req: Request): Promise<Response> {
           unsubs.push(
             fs.doc(s.doc).onSnapshot((snap) => {
               current[s.key] = snap.exists ? [snap.data() as Doc] : [];
+              tracked?.data(s.key);
               emitFull(s);
               saveCache();
               arrived(s.key);
@@ -343,6 +350,7 @@ export async function GET(req: Request): Promise<Response> {
           unsubs.push(
             s.query.onSnapshot((snap) => {
               current[s.key] = snap.docs.map((d) => d.data() as Doc);
+              tracked?.data(s.key);
               saveCache();
               if (first) {
                 // The first live result replaces the cached one wholesale.

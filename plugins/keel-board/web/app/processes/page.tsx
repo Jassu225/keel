@@ -4,6 +4,11 @@ import { useCallback, useEffect, useState } from 'react';
 import { AppHeader } from '@/components/AppHeader';
 import { RefreshIcon } from '@/components/icons';
 import { useShared } from '@/lib/boardData';
+import { agoText } from '@/components/DeviceChip';
+import type { DaemonStatus } from '@/lib/daemonFiles';
+import type { BoardStream } from '@/lib/liveRegistry';
+import type { InstalledPlugin } from '@/lib/installedPlugins';
+import type { ReleaseStatus, VersionStatus } from '@/lib/types';
 
 interface ProcInfo {
   name: string;
@@ -15,7 +20,90 @@ interface ProcInfo {
   versions?: { name: string; version: string }[];
   /** Where it was built from; `dev`: not an installed copy (a clone). */
   build?: { dev: boolean; pluginRoot: string };
+  /** A Claude session's name and state; a child process's parent. */
+  detail?: string;
+  /** Started by the daemon or the board (that parent's pid). */
+  parentPid?: number;
 }
+
+interface Plugins {
+  version: string;
+  mode: VersionStatus['mode'];
+  dev: boolean;
+  devReason: string | null;
+  update: VersionStatus['update'];
+  release: ReleaseStatus | null;
+}
+
+interface ProcessesResponse {
+  processes?: ProcInfo[];
+  daemonCount?: number;
+  daemon?: { status: DaemonStatus; stale: boolean } | null;
+  boardStreams?: BoardStream[];
+  plugins?: Plugins | null;
+  installed?: InstalledPlugin[];
+  error?: string;
+}
+
+const HOME_RE = /^\/Users\/[^/]+/;
+/** Where an install applies: its project folder (~/…) or its scope. */
+const whereOf = (i: InstalledPlugin['installs'][number]): string =>
+  i.projectPath ? `${i.scope}: ${i.projectPath.replace(HOME_RE, '~')}` : i.scope;
+
+/** Each version installed, with where (hover). */
+function Versions({ p }: { p: InstalledPlugin }) {
+  const by = new Map<string, string[]>();
+  for (const i of p.installs) by.set(i.version, [...(by.get(i.version) ?? []), whereOf(i)]);
+  if (by.size === 0) return <span className="text-slate-600">—</span>;
+  return (
+    <span className="flex flex-wrap gap-x-2">
+      {[...by.entries()].map(([v, where]) => (
+        <span key={v} title={where.join('\n')} className={by.size > 1 ? 'text-amber-300' : ''}>
+          {v}
+          {by.size > 1 && <span className="font-sans text-[11px] text-slate-500"> ({where.length})</span>}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+const msIso = (ms: number | null): string | null => (ms ? new Date(ms).toISOString() : null);
+
+const STATE_TONE: Record<string, string> = {
+  live: 'border-emerald-800 bg-emerald-950/50 text-emerald-300',
+  running: 'border-emerald-800 bg-emerald-950/50 text-emerald-300',
+  connecting: 'border-sky-800 bg-sky-950/50 text-sky-300',
+  building: 'border-sky-800 bg-sky-950/50 text-sky-300',
+  paused: 'border-slate-700 bg-slate-900 text-slate-300',
+  off: 'border-slate-700 bg-slate-900 text-slate-400',
+  restarting: 'border-amber-800 bg-amber-950/50 text-amber-300',
+  failed: 'border-rose-800 bg-rose-950/50 text-rose-300',
+  stale: 'border-amber-800 bg-amber-950/50 text-amber-300',
+};
+
+function StateBadge({ state, title }: { state: string; title?: string }) {
+  return (
+    <span
+      title={title}
+      className={`whitespace-nowrap rounded-sm border px-1.5 py-px text-[11px] ${STATE_TONE[state] ?? STATE_TONE.off}`}
+    >
+      {state}
+    </span>
+  );
+}
+
+function Section({ title, note, children }: { title: string; note?: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <section className="mt-8">
+      <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-400">{title}</h2>
+      {note && <p className="mt-1 text-xs text-slate-500">{note}</p>}
+      <div className="mt-2">{children}</div>
+    </section>
+  );
+}
+
+const TH = 'px-4 py-2 font-medium';
+const TABLE_HEAD = 'bg-slate-900 text-xs uppercase tracking-wide text-slate-400';
 
 function fmtStarted(p: ProcInfo): string {
   if (!p.startedAt) return p.startedAtRaw;
@@ -27,10 +115,15 @@ function fmtStarted(p: ProcInfo): string {
 }
 
 export default function ProcessesPage() {
-  const { ksVersion, boardVersion, version } = useShared();
+  const { boardVersion, version } = useShared();
   const daemonVersion = version?.version ?? null;
   const [procs, setProcs] = useState<ProcInfo[]>([]);
   const [daemonCount, setDaemonCount] = useState(0);
+  const [daemon, setDaemon] = useState<ProcessesResponse['daemon']>(null);
+  const [streams, setStreams] = useState<BoardStream[]>([]);
+  const [plugins, setPlugins] = useState<Plugins | null>(null);
+  const [installed, setInstalled] = useState<InstalledPlugin[]>([]);
+  const [now, setNow] = useState(() => Date.now());
   const [loading, setLoading] = useState(true);
   const [killing, setKilling] = useState<number | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -39,10 +132,15 @@ export default function ProcessesPage() {
     setLoading(true);
     try {
       const r = await fetch('/api/processes', { cache: 'no-store' });
-      const d: { processes?: ProcInfo[]; daemonCount?: number; error?: string } = await r.json();
+      const d: ProcessesResponse = await r.json();
       setProcs(Array.isArray(d.processes) ? d.processes : []);
       setDaemonCount(d.daemonCount ?? 0);
+      setDaemon(d.daemon ?? null);
+      setStreams(Array.isArray(d.boardStreams) ? d.boardStreams : []);
+      setPlugins(d.plugins ?? null);
+      setInstalled(Array.isArray(d.installed) ? d.installed : []);
       setErr(d.error ?? null);
+      setNow(Date.now());
     } catch {
       setErr('Could not read processes.');
     }
@@ -74,6 +172,22 @@ export default function ProcessesPage() {
   // With duplicates, keep the most-recently-started daemon and offer to kill the
   // older ones (a stray manual daemon is invariably the older PID).
   const daemons = procs.filter((p) => p.name === 'keel-board daemon');
+  const st = daemon?.status ?? null;
+  const release = plugins?.release ?? null;
+  const update = plugins?.update ?? null;
+  // Keel's plugins: what is installed from the keel marketplace, and what the release check names (keel-master is never installed).
+  const keelNames = [
+    ...new Set([
+      ...installed.filter((p) => p.marketplace === 'keel').map((p) => p.plugin),
+      ...(release?.plugins ?? []).map((p) => p.plugin),
+    ]),
+  ].sort((x, y) => (x === 'keel' ? -1 : y === 'keel' ? 1 : x.localeCompare(y)));
+  const keelRows = keelNames.map((plugin) => ({
+    plugin,
+    inst: installed.find((p) => p.marketplace === 'keel' && p.plugin === plugin),
+    latest: release?.plugins.find((p) => p.plugin === plugin)?.latest ?? null,
+  }));
+  const others = installed.filter((p) => p.marketplace !== 'keel');
   const keeperPid =
     daemons.length > 1
       ? daemons.reduce((newest, p) => {
@@ -109,42 +223,269 @@ export default function ProcessesPage() {
         }
       />
 
-      <main className="mx-auto max-w-4xl px-5 py-8">
+      <main className="mx-auto max-w-5xl px-5 py-8">
         <p className="text-xs text-slate-400">
-          keel-board-related processes running on this machine. If more than one{' '}
-          <span className="text-slate-300">keel-board daemon</span> appears, a stray instance is
-          running (notifications fire twice) — use the <span className="text-slate-300">Kill</span>{' '}
-          button on the older one.
+          What Keel runs on this Mac: the Keel plugins&apos; versions, the keel-board daemon and its
+          store listeners, the board&apos;s own listeners, and every process (keel-board&apos;s, what
+          the daemon or the board started, and the Claude sessions). Refreshed every 5 s.
         </p>
-
-        {(ksVersion || boardVersion || daemonVersion) && (
-          <p className="mt-3 font-mono text-xs text-slate-400" title="The Keel plugins on this Mac: keel (commands, launchers, rules, status line) and keel-board (this board and its daemon)">
-            <span className="text-slate-500">plugins on this Mac:</span>{' '}
-            {ksVersion && <span className="text-slate-300">keel {ksVersion}</span>}
-            {ksVersion && (boardVersion || daemonVersion) && <span className="text-slate-600"> · </span>}
-            {(boardVersion || daemonVersion) && (
-              <span className="text-slate-300">
-                keel-board {daemonVersion ?? boardVersion}
-                {boardVersion && daemonVersion && boardVersion !== daemonVersion && (
-                  <span className="text-amber-400"> (board {boardVersion})</span>
-                )}
-              </span>
-            )}
-          </p>
-        )}
-
-        {daemonCount > 1 && (
-          <div className="mt-3 rounded-sm border border-amber-900 bg-amber-950/50 px-3 py-2 text-sm text-amber-200">
-            ⚠ {daemonCount} keel-board daemons running — expected 1. Kill the older one(s); the
-            newest (kept) is the live daemon.
-          </div>
-        )}
 
         {err && <p className="mt-3 text-sm text-rose-400">{err}</p>}
 
-        <div className="mt-4 overflow-hidden rounded-lg border border-slate-800">
+        <Section
+          title="Plugins"
+          note={
+            release ? (
+              <>
+                Installed and newest, from the daemon&apos;s release check {agoText(release.checkedAt, now)}
+                {release.state === 'failed' || release.state === 'refused' ? ` (${release.state}${release.reason ? `: ${release.reason}` : ''})` : ''}.
+              </>
+            ) : plugins?.dev ? (
+              <>A dev build checks for no release ({plugins.devReason ?? 'not a release'}): newest versions unknown.</>
+            ) : (
+              <>No release check yet: newest versions unknown.</>
+            )
+          }
+        >
+          <div className="overflow-hidden rounded-lg border border-slate-800">
+            <table className="w-full text-left text-sm">
+              <thead className={TABLE_HEAD}>
+                <tr>
+                  <th className={TH}>Plugin</th>
+                  <th className={TH}>Installed</th>
+                  <th className={TH}>Newest</th>
+                  <th className={TH} />
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800 font-mono text-[13px]">
+                {keelRows.map(({ plugin, inst, latest }) => {
+                  const versions = new Set(inst?.installs.map((i) => i.version) ?? []);
+                  const behind = !!latest && versions.size > 0 && [...versions].some((v) => v !== latest);
+                  return (
+                    <tr key={plugin}>
+                      <td className="px-4 py-2 text-slate-200">{plugin}</td>
+                      <td className="px-4 py-2 text-slate-300">
+                        {inst ? <Versions p={inst} /> : <span className="font-sans text-xs text-slate-500">not installed</span>}
+                      </td>
+                      <td className="px-4 py-2 text-slate-400">{latest ?? '—'}</td>
+                      <td className="px-4 py-2 font-sans text-xs">
+                        {behind ? (
+                          <span className="text-amber-300">update available</span>
+                        ) : versions.size > 1 ? (
+                          <span className="text-amber-300">versions differ by folder</span>
+                        ) : latest && inst ? (
+                          <span className="text-slate-500">current</span>
+                        ) : null}
+                      </td>
+                    </tr>
+                  );
+                })}
+                <tr>
+                  <td className="px-4 py-2 text-slate-200">
+                    keel-board <span className="font-sans text-xs text-slate-500">running</span>
+                  </td>
+                  <td className="px-4 py-2 text-slate-300" colSpan={3}>
+                    daemon {daemonVersion ?? '—'} · board {boardVersion ?? '—'}
+                    {boardVersion && daemonVersion && boardVersion !== daemonVersion && (
+                      <span className="font-sans text-xs text-amber-400"> (board and daemon differ: keel-board restart)</span>
+                    )}
+                    <span className="font-sans text-xs text-slate-500">
+                      {' '}
+                      · {plugins?.dev ? `dev build: ${plugins.devReason ?? 'a clone'}` : plugins?.mode === 'marketplace' ? 'installed copy' : plugins?.mode ?? ''}
+                    </span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          {update && (
+            <p className="mt-2 text-xs text-slate-500">
+              Last update: {update.from ?? '?'} → {update.to ?? '?'},{' '}
+              <span className={update.state === 'failed' ? 'text-rose-400' : update.state === 'ok' ? 'text-slate-400' : 'text-sky-300'}>{update.state}</span>
+              {update.endedAt ? ` ${agoText(update.endedAt, now)}` : update.startedAt ? ` (started ${agoText(update.startedAt, now)})` : ''}
+              {update.reason ? ` — ${update.reason}` : ''}
+            </p>
+          )}
+          {others.length > 0 && (
+            <details className="mt-3">
+              <summary className="cursor-pointer text-xs text-slate-400 hover:text-slate-200">
+                Other plugins installed in Claude Code ({others.length})
+              </summary>
+              <div className="mt-2 overflow-hidden rounded-lg border border-slate-800">
+                <table className="w-full text-left text-sm">
+                  <thead className={TABLE_HEAD}>
+                    <tr>
+                      <th className={TH}>Plugin</th>
+                      <th className={TH}>Marketplace</th>
+                      <th className={TH}>Installed</th>
+                      <th className={TH}>Where</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800">
+                    {others.map((p) => (
+                      <tr key={`${p.plugin}@${p.marketplace}`}>
+                        <td className="px-4 py-1.5 text-slate-200">{p.plugin}</td>
+                        <td className="px-4 py-1.5 text-slate-400">{p.marketplace}</td>
+                        <td className="px-4 py-1.5 font-mono text-[13px] text-slate-300">
+                          <Versions p={p} />
+                        </td>
+                        <td className="px-4 py-1.5 text-xs text-slate-500">{[...new Set(p.installs.map(whereOf))].join(', ')}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </details>
+          )}
+        </Section>
+
+        <Section title="Daemon">
+          {!daemon ? (
+            <p className="text-sm text-slate-500">
+              No daemon status yet (daemon-status.json): the daemon is not running, or is older than keel-board 0.23.0.
+            </p>
+          ) : (
+            <div className="rounded-lg border border-slate-800 px-4 py-3 text-sm text-slate-300">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                <span>
+                  {daemon.stale ? (
+                    <StateBadge state="stale" title={`Last written ${agoText(st!.updatedAt, now)} by pid ${st!.pid}`} />
+                  ) : st!.paused ? (
+                    <StateBadge state="paused" />
+                  ) : (
+                    <StateBadge state="running" />
+                  )}
+                </span>
+                {daemon.stale ? (
+                  <span className="text-amber-300">
+                    Not current: last written {agoText(st!.updatedAt, now)} by pid {st!.pid}, which is not running. What follows is from then.
+                  </span>
+                ) : st!.paused ? (
+                  <span>
+                    The Mac is asleep{st!.pausedSince ? ` since ${new Date(st!.pausedSince).toLocaleTimeString()}` : ''}: listeners stopped, jobs wait for the wake.
+                  </span>
+                ) : (
+                  <span>Awake: listeners attached, jobs run.</span>
+                )}
+              </div>
+              <div className="mt-2 flex flex-wrap gap-x-6 gap-y-1 text-xs text-slate-400">
+                <span>
+                  pid <span className="font-mono text-slate-300">{st!.pid}</span>, started {agoText(st!.startedAt, now)}
+                </span>
+                <span>
+                  store <span className="text-slate-300">{st!.store === 'firestore' ? 'Firestore' : 'PocketBase'}</span>
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  sleep watcher{' '}
+                  {st!.power ? (
+                    <>
+                      <StateBadge state={st!.power.state} />
+                      {st!.power.pid && <span className="font-mono text-slate-300">pid {st!.power.pid}</span>}
+                      {st!.power.note && <span className="text-slate-500">{st!.power.note}</span>}
+                    </>
+                  ) : (
+                    <span className="text-slate-500">none</span>
+                  )}
+                </span>
+              </div>
+            </div>
+          )}
+        </Section>
+
+        <Section
+          title="Listeners"
+          note="Each collection the daemon follows (one snapshot listener each), then the board's own, one set per open board tab."
+        >
+          {st && st.store === 'pocketbase' ? (
+            <p className="text-sm text-slate-500">PocketBase: the daemon reads the store directly, no listeners.</p>
+          ) : st && st.listeners.length > 0 ? (
+            <div className="overflow-hidden rounded-lg border border-slate-800">
+              <table className="w-full text-left text-sm">
+                <thead className={TABLE_HEAD}>
+                  <tr>
+                    <th className={TH}>Daemon listener</th>
+                    <th className={TH}>State</th>
+                    <th className={TH}>Last data</th>
+                    <th className={TH}>Problem</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800">
+                  {st.listeners.map((l) => {
+                    const state = st.paused && l.state === 'off' ? 'paused' : l.state;
+                    return (
+                      <tr key={l.name}>
+                        <td className="px-4 py-2 text-slate-200" title={l.name}>
+                          {l.label}
+                        </td>
+                        <td className="px-4 py-2">
+                          <StateBadge state={state} />
+                        </td>
+                        <td className="px-4 py-2 text-slate-400">{agoText(msIso(l.dataAt), now)}</td>
+                        <td className="px-4 py-2 text-xs text-slate-400">
+                          {l.error ? (
+                            <span className="text-rose-300">
+                              {l.error}
+                              {l.failures > 1 ? ` (${l.failures} in a row)` : ''}
+                              {l.retryAt ? `; again at ${new Date(l.retryAt).toLocaleTimeString()}` : ''}
+                            </span>
+                          ) : (
+                            '—'
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="text-sm text-slate-500">No daemon listeners reported.</p>
+          )}
+
+          {streams.length === 0 ? (
+            <p className="mt-3 text-sm text-slate-500">The board has no live stream open (no board tab is reading the store).</p>
+          ) : (
+            <div className="mt-3 space-y-2">
+              {streams.map((s) => (
+                <div key={s.id} className="rounded-lg border border-slate-800 px-4 py-2">
+                  <div className="text-xs text-slate-400">
+                    Board stream #{s.id} · {s.scopes.join(', ')} · opened {agoText(msIso(s.openedAt), now)}
+                  </div>
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {s.listeners.map((l) => (
+                      <span
+                        key={l.key}
+                        title={l.error ?? (l.dataAt ? `last data ${agoText(msIso(l.dataAt), now)}` : 'no data yet')}
+                        className={`rounded-sm border px-1.5 py-px font-mono text-[11px] ${STATE_TONE[l.state]}`}
+                      >
+                        {l.key}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </Section>
+
+        <Section
+          title="Processes"
+          note={
+            <>
+              More than one <span className="text-slate-300">keel-board daemon</span> means a stray instance (notices fire
+              twice): use <span className="text-slate-300">Kill</span> on the older one.
+            </>
+          }
+        >
+          {daemonCount > 1 && (
+            <div className="mb-3 rounded-sm border border-amber-900 bg-amber-950/50 px-3 py-2 text-sm text-amber-200">
+              ⚠ {daemonCount} keel-board daemons running — expected 1. Kill the older one(s); the
+              newest (kept) is the live daemon.
+            </div>
+          )}
+        <div className="overflow-hidden rounded-lg border border-slate-800">
           <table className="w-full text-left text-sm">
-            <thead className="bg-slate-900 text-xs uppercase tracking-wide text-slate-400">
+            <thead className={TABLE_HEAD}>
               <tr>
                 <th className="px-4 py-2 font-medium">Process</th>
                 <th className="px-4 py-2 font-medium">Version</th>
@@ -158,7 +499,7 @@ export default function ProcessesPage() {
               {procs.length === 0 && !loading && (
                 <tr>
                   <td colSpan={6} className="px-4 py-6 text-center text-slate-500">
-                    No keel-board processes found.
+                    No Keel processes found.
                   </td>
                 </tr>
               )}
@@ -167,7 +508,8 @@ export default function ProcessesPage() {
                 const killable = dup && p.pid !== keeperPid;
                 return (
                   <tr key={p.pid} className={killable ? 'bg-amber-950/30' : ''}>
-                    <td className="px-4 py-2 text-slate-200" title={p.command}>
+                    <td className={`py-2 pr-4 text-slate-200 ${p.parentPid ? 'pl-9' : 'pl-4'}`} title={p.command}>
+                      {p.parentPid && <span className="mr-1 text-slate-600">↳</span>}
                       {p.name}
                       {p.build?.dev && (
                         <span
@@ -182,6 +524,7 @@ export default function ProcessesPage() {
                           kept
                         </span>
                       )}
+                      {p.detail && <div className="mt-0.5 truncate text-xs text-slate-500">{p.detail}</div>}
                     </td>
                     <td className="px-4 py-2">
                       {p.versions && p.versions.length > 0 ? (
@@ -220,6 +563,7 @@ export default function ProcessesPage() {
             </tbody>
           </table>
         </div>
+        </Section>
       </main>
     </div>
   );

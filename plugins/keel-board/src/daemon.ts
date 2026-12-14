@@ -191,6 +191,7 @@ import { dayStr, fileDay, pruneRotations, rotateFile } from './lib/rotate.js';
 import { scheduler, type Scheduler } from './lib/schedule.js';
 import { LiveMirror, type LiveSpec } from './lib/live-mirror.js';
 import { startPowerWatch, type PowerWatch } from './lib/power.js';
+import { writeDaemonStatus } from './lib/daemon-status.js';
 import { liveSources } from './lib/live-sources.js';
 import { deadProblemKeys, openErrors, recordError, resolveError } from './lib/errors-log.js';
 import { DeviceCommandQueue, refusal, runCommand, type CommandContext, type Step, type StepResult } from './lib/device-commands.js';
@@ -859,14 +860,56 @@ function problemSolved(key: string, quiet = false): void {
 }
 
 let power: PowerWatch | null = null;
+const DAEMON_STARTED_AT = new Date().toISOString();
+/** Set in main() from the config. */
+let storeKind: 'firestore' | 'pocketbase' = 'firestore';
+let pausedSince: string | null = null;
+let daemonStatusTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** <dataDir>/daemon-status.json for the Processes page (lib/daemon-status.ts). */
+function saveDaemonStatus(): void {
+  if (daemonStatusTimer) {
+    clearTimeout(daemonStatusTimer);
+    daemonStatusTimer = null;
+  }
+  try {
+    writeDaemonStatus(DATA_DIR, {
+      updatedAt: new Date().toISOString(),
+      pid: process.pid,
+      startedAt: DAEMON_STARTED_AT,
+      version: CODE.version,
+      dev: CODE.dev,
+      store: storeKind,
+      paused: mirror.isPaused(),
+      pausedSince: mirror.isPaused() ? pausedSince : null,
+      power: power?.status() ?? null,
+      listeners: mirror.status(),
+    });
+  } catch (e) {
+    log('status: daemon-status.json not written', (e as Error)?.message);
+  }
+}
+
+/** A listener changed state: write the file within a second (several changes, one write). */
+function daemonStatusSoon(): void {
+  daemonStatusTimer ??= setTimeout(saveDaemonStatus, 1000);
+}
+
 const mirror = new LiveMirror({
   onFail: (s) => {
     const at = s.retryAt ? new Date(s.retryAt).toLocaleTimeString() : '?';
     log(`live: ${s.label} listener stopped (${s.error}); attached again at ${at}`);
     problem(`listener:${s.name}`, `${s.label} listener`, s.error ?? 'stopped', s.retryAt);
+    daemonStatusSoon();
   },
-  onRecover: (s) => problemSolved(`listener:${s.name}`),
-  onLive: (s) => problemSolved(`listener:${s.name}`),
+  onRecover: (s) => {
+    problemSolved(`listener:${s.name}`);
+    daemonStatusSoon();
+  },
+  onLive: (s) => {
+    problemSolved(`listener:${s.name}`);
+    daemonStatusSoon();
+  },
 });
 
 /** Pass every snapshot on to `fn` as well (the listeners whose changes act at once). */
@@ -3166,6 +3209,7 @@ function startWatchers(): void {
   // long the timer has run says nothing, a DarkWake can run it for hours.
   setInterval(() => {
     const now = Date.now();
+    saveDaemonStatus();
     if (mirror.isPaused()) return;
     mirror.ensure();
     settingsFallbackTick();
@@ -4303,6 +4347,7 @@ async function main(): Promise<void> {
   // PocketBase is a local server we own — start it (and its migrations) and
   // wait for health BEFORE any write. Dry-run uses the in-memory provider, so
   // skip it there.
+  storeKind = cfg.dbProvider === 'pocketbase' ? 'pocketbase' : 'firestore';
   if (cfg.dbProvider === 'pocketbase' && process.env.KEEL_BOARD_DRYRUN !== '1') {
     pbHandle = await startPocketbase(cfg.pocketbasePort, log);
   }
@@ -4367,15 +4412,22 @@ async function main(): Promise<void> {
       if (mirror.isPaused()) return;
       log('power: the Mac is going to sleep: listeners stopped, jobs wait for the wake');
       mirror.pause();
+      pausedSince = new Date().toISOString();
+      saveDaemonStatus();
     },
     onWake: (how) => {
       if (!mirror.isPaused()) return;
       log(`power: ${how === 'wake' ? 'the Mac woke up' : 'the screens woke up (no wake notice)'}: listeners attached again, jobs run`);
       mirror.resume();
+      saveDaemonStatus();
     },
     // Started (again): it can't tell what it missed, so assume awake.
-    onReady: () => mirror.resume(),
+    onReady: () => {
+      mirror.resume();
+      saveDaemonStatus();
+    },
   });
+  saveDaemonStatus();
   for (const key of [...openProblems]) {
     // A listener this run doesn't keep (none on PocketBase; masterRequests off this device) can't recover.
     if (key.startsWith('listener:') && !mirror.status().some((s) => `listener:${s.name}` === key && s.state !== 'off')) problemSolved(key);

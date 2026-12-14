@@ -970,7 +970,32 @@ single `removeCommand`), never in the store, since it runs through a shell.
 
 ### Processes (`/processes`)
 
-Lists the keel-board processes running on the machine — **process name, PID, start
+What Keel runs on this Mac, in four parts, refreshed every 5 s:
+
+- **Plugins**: every Keel plugin's installed versions (Claude Code's
+  `installed_plugins.json`: each version and the folders it is installed for,
+  amber when folders differ) and newest, from the daemon's last release check
+  (`version-status.json`; a dev build makes none, so the newest stay unknown),
+  the running daemon's and board's keel-board version and copy (installed or a
+  clone), the last update, and, folded, every other plugin Claude Code has
+  installed.
+- **Daemon**: running or paused for the Mac's sleep (since when), its pid and
+  store, and the sleep watcher (`power-watch`: running, building, restarting or
+  off, and why). It comes from `<dataDir>/daemon-status.json`
+  (`src/lib/daemon-status.ts`), which the daemon rewrites on every tick and at
+  once when a listener stops or recovers or the Mac sleeps or wakes; a file over
+  a minute old, or one whose pid is not a running daemon, shows as stale.
+- **Listeners**: each collection the daemon follows (live, connecting, paused,
+  failed with its error and next try), then the board's own Firestore
+  listeners, one set per open board tab (`web/lib/liveRegistry.ts`, filled by
+  `/api/store/live`).
+- **Processes**: the keel-board processes below, plus the sleep watcher, a
+  `keel-board update` in progress, whatever the daemon or the board started and
+  is still running (a job's `git` or `linear` call, a backup), each under its
+  parent, and the Claude sessions the daemon published for this device
+  (`devices.json`), with their name and state.
+
+The process table lists the keel-board processes running on the machine — **process name, PID, start
 time, and listening port** — so a stray/duplicate instance is visible at a
 glance (e.g. an old manually-started `node dist/daemon.js` left running alongside
 the launchd-managed one, which makes every notification fire twice). Built from

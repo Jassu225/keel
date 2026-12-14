@@ -1,8 +1,18 @@
-// /api/processes — list the keel-board-related processes currently running, so a
-// stray/duplicate daemon (e.g. an old manual `node dist/daemon.js` left running
-// alongside the launchd one) is visible at a glance.
+// /api/processes — what Keel runs on this Mac, for the Processes page: every
+// keel-board process (daemon, board, PocketBase, the daemon's sleep helper, an
+// update in progress, and whatever the daemon or the board started and is still
+// running), the Claude sessions the daemon published for this device, the
+// daemon's and the board's store listeners, and every Keel plugin's version.
+// A stray/duplicate daemon (an old manual `node dist/daemon.js` left running
+// alongside the launchd one) shows at a glance.
 //
-// GET  → { processes: Array<{ name, pid, startedAt, startedAtRaw, port, command, versions }> }
+// GET  → { processes: Array<{ name, pid, startedAt, startedAtRaw, port, command, versions, detail?, parentPid? }>,
+//          daemonCount, daemon: { status, stale } | null, boardStreams, plugins }
+//        daemon: <dataDir>/daemon-status.json (listeners, sleep pause, sleep helper);
+//        stale when older than a minute or its pid is not a running daemon.
+//        boardStreams: the board's own listeners, one set per open browser stream.
+//        plugins: <dataDir>/version-status.json (the daemon's last release check, update state);
+//        installed: every plugin Claude Code installed (installed_plugins.json), with each version and where.
 //        versions: what each process runs, e.g. [{name:'keel-board', version:'0.3.1'},
 //        {name:'Node', version:'24.21.0'}] — the daemon's keel-board version from the
 //        version-status.json it writes, the board's from the version `keel-board open`
@@ -20,6 +30,9 @@ import { homedir } from 'node:os';
 import { join, sep } from 'node:path';
 import { NextResponse } from 'next/server';
 import { readVersionStatus } from '@/lib/readonly';
+import { DAEMON_STATUS_FRESH_MS, readDaemonStatusFile, selfSessions } from '@/lib/daemonFiles';
+import { boardStreams } from '@/lib/liveRegistry';
+import { installedPlugins } from '@/lib/installedPlugins';
 import { boardDataDir } from '@/lib/boardConfig';
 import { belongsHere, tryBoardPort } from '@/lib/tryMode';
 
@@ -46,7 +59,14 @@ interface ProcInfo {
   versions: Version[];
   /** Daemon: its <dataDir>/daemon/build.json (bootstrap); board: the .keel-board-build.json `keel-board open` wrote. Absent when not recorded. */
   build?: Build;
+  /** A Claude session's name and state; a child process's parent. */
+  detail?: string;
+  /** For a process the daemon or the board started: that parent's pid. */
+  parentPid?: number;
 }
+
+const DAEMON = 'keel-board daemon';
+const BOARD = 'board (web)';
 
 /** The plugin folder a build file names, as a Build (twin of src/lib/build-info.ts isMarketplaceCopy: an installed copy lives under ~/.claude/plugins/cache/). */
 function buildFrom(path: string): Build | undefined {
@@ -160,10 +180,27 @@ function listeningPorts(): Map<number, number> {
 
 function classify(command: string, port: number | null, boardPort: number): string | null {
   if (/dist\/daemon\.js\b/.test(command) || /\bdaemon\.(js|ts)\b/.test(command))
-    return 'keel-board daemon';
+    return DAEMON;
   if (/\bpocketbase\b/i.test(command)) return 'PocketBase';
-  if (port === boardPort && /\b(next|node)\b/.test(command)) return 'board (web)';
+  if (port === boardPort && /\b(next|node)\b/.test(command)) return BOARD;
+  // The daemon's sleep helper (src/lib/power.ts), built into <dataDir>/cache.
+  if (/\/cache\/power-watch-[0-9a-f]{12}\b/.test(command)) return 'sleep watcher';
+  // `keel-board update` (src/update.ts), started by the daemon or by hand.
+  if (/\/dist\/update\.js\b|\bbin\/keel-board update\b/.test(command)) return 'keel-board update';
   return null;
+}
+
+/** A child process's name: what it runs, without its path. */
+function childName(command: string): string {
+  const words = command.split(/\s+/);
+  const base = (w: string): string => w.split('/').pop() ?? w;
+  const first = base(words[0] ?? '');
+  // An interpreter or shell: name what it runs.
+  if (/^(node|zsh|bash|sh|tsx|npx)$/.test(first)) {
+    const script = words.slice(1).find((w) => !w.startsWith('-'));
+    if (script) return `${first} ${base(script)}`;
+  }
+  return first;
 }
 
 // Scan `ps`/`lsof` and return the classified keel-board processes. Throws if `ps`
@@ -174,44 +211,85 @@ function collectProcesses(): ProcInfo[] {
   const here = boardDataDir();
   const ports = listeningPorts();
 
-  const out = execFileSync('/bin/ps', ['-ax', '-o', 'pid=,lstart=,command='], {
+  const out = execFileSync('/bin/ps', ['-ax', '-o', 'pid=,ppid=,lstart=,command='], {
     encoding: 'utf8',
     timeout: 4000,
     maxBuffer: 8 * 1024 * 1024,
   });
 
-  const processes: ProcInfo[] = [];
+  type Row = { pid: number; ppid: number; startedAtRaw: string; command: string };
+  const rows: Row[] = [];
   for (const line of out.split('\n')) {
     const t = line.trim();
     if (!t) continue;
     const parts = t.split(/\s+/);
-    if (parts.length < 7) continue;
+    if (parts.length < 8) continue;
     const pid = Number(parts[0]);
     if (!pid) continue;
-    const startedAtRaw = parts.slice(1, 6).join(' '); // DOW MON DD HH:MM:SS YYYY
-    const command = parts.slice(6).join(' ');
+    const command = parts.slice(7).join(' ');
     if (/[/ ]ps -ax|lsof -nP/.test(command)) continue; // skip our own probes
-    const port = ports.get(pid) ?? null;
-    const name = classify(command, port, boardPort);
-    if (!name) continue;
-    if (name !== 'board (web)' && !belongsHere(command, here)) continue;
-    let startedAt: string | null = null;
-    try {
-      const d = new Date(startedAtRaw);
-      if (!Number.isNaN(d.getTime())) startedAt = d.toISOString();
-    } catch {
-      /* leave null */
-    }
-    const build = buildOf(name);
-    processes.push({ name, pid, startedAt, startedAtRaw, port, command, versions: versionsOf(name, pid, command), ...(build ? { build } : {}) });
+    rows.push({ pid, ppid: Number(parts[1]), startedAtRaw: parts.slice(2, 7).join(' '), command }); // lstart: DOW MON DD HH:MM:SS YYYY
   }
 
-  // daemons first (so duplicates are obvious), then by name, then pid.
-  processes.sort((a, b) => {
-    const da = a.name === 'keel-board daemon' ? 0 : 1;
-    const db = b.name === 'keel-board daemon' ? 0 : 1;
-    return da - db || a.name.localeCompare(b.name) || a.pid - b.pid;
-  });
+  const startedOf = (raw: string): string | null => {
+    const d = new Date(raw);
+    return Number.isNaN(d.getTime()) ? null : d.toISOString();
+  };
+  const processes: ProcInfo[] = [];
+  const listed = new Set<number>();
+  const push = (r: Row, name: string, extra: Partial<ProcInfo> = {}): void => {
+    const port = ports.get(r.pid) ?? null;
+    const build = buildOf(name);
+    processes.push({
+      name,
+      pid: r.pid,
+      startedAt: startedOf(r.startedAtRaw),
+      startedAtRaw: r.startedAtRaw,
+      port,
+      command: r.command,
+      versions: versionsOf(name, r.pid, r.command),
+      ...(build ? { build } : {}),
+      ...extra,
+    });
+    listed.add(r.pid);
+  };
+
+  // 1. keel-board's own processes.
+  for (const r of rows) {
+    const name = classify(r.command, ports.get(r.pid) ?? null, boardPort);
+    if (!name) continue;
+    if (name !== BOARD && !belongsHere(r.command, here)) continue;
+    push(r, name);
+  }
+
+  // 2. Whatever the daemon or the board started and is still running (a job's
+  //    git or linear call, a backup, a board action), each under its parent.
+  const children = new Map<number, Row[]>();
+  for (const r of rows) children.set(r.ppid, [...(children.get(r.ppid) ?? []), r]);
+  const roots = processes.filter((p) => p.name === DAEMON || p.name === BOARD);
+  for (const root of roots) {
+    const walk = (pid: number): void => {
+      for (const c of children.get(pid) ?? []) {
+        if (!listed.has(c.pid)) push(c, childName(c.command), { parentPid: pid, detail: `started by the ${root.name === DAEMON ? 'daemon' : 'board'}` });
+        walk(c.pid);
+      }
+    };
+    walk(root.pid);
+  }
+
+  // 3. The Claude sessions the daemon published for this device, still running.
+  const byPid = new Map(rows.map((r) => [r.pid, r]));
+  for (const s of selfSessions()) {
+    const r = byPid.get(s.pid);
+    if (!r || listed.has(r.pid)) continue;
+    const what = [s.name, s.status].filter(Boolean).join(' · ');
+    push(r, 'Claude session', what ? { detail: what } : {});
+  }
+
+  // daemons first (so duplicates are obvious), then keel-board's, then children under their parent, then sessions.
+  const rank = (p: ProcInfo): number =>
+    p.name === DAEMON ? 0 : p.parentPid ? 2 : p.name === 'Claude session' ? 3 : 1;
+  processes.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name) || a.pid - b.pid);
   return processes;
 }
 
@@ -222,8 +300,21 @@ export async function GET(): Promise<NextResponse> {
   } catch {
     return NextResponse.json({ processes: [], daemonCount: 0, error: 'ps failed' });
   }
-  const daemonCount = processes.filter((p) => p.name === 'keel-board daemon').length;
-  return NextResponse.json({ processes, daemonCount });
+  const daemonCount = processes.filter((p) => p.name === DAEMON).length;
+  const status = readDaemonStatusFile();
+  const daemon = status
+    ? {
+        status,
+        stale:
+          Date.now() - Date.parse(status.updatedAt) > DAEMON_STATUS_FRESH_MS ||
+          !processes.some((p) => p.name === DAEMON && p.pid === status.pid),
+      }
+    : null;
+  const v = readVersionStatus();
+  const plugins = v
+    ? { version: v.version, mode: v.mode, dev: v.dev, devReason: v.devReason, update: v.update, release: v.release ?? null }
+    : null;
+  return NextResponse.json({ processes, daemonCount, daemon, boardStreams: boardStreams(), plugins, installed: installedPlugins() });
 }
 
 export async function POST(req: Request): Promise<NextResponse> {
@@ -247,7 +338,7 @@ export async function POST(req: Request): Promise<NextResponse> {
     return NextResponse.json({ ok: false, error: 'ps failed' }, { status: 500 });
   }
   const target = processes.find((p) => p.pid === pid);
-  if (!target || target.name !== 'keel-board daemon') {
+  if (!target || target.name !== DAEMON) {
     return NextResponse.json(
       { ok: false, error: 'pid is not a running keel-board daemon' },
       { status: 409 },

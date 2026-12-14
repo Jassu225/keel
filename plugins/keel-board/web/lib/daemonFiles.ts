@@ -4,6 +4,7 @@
 //   backup-status.json  each unit's backup status, the newest backup runs, the last sweep (src/lib/backup-status.ts)
 //   errors.json         this device's keel-board problems (src/lib/errors-log.ts)
 //   devices.json        every device, with the master statuses it published (one per project) (src/lib/device-list.ts)
+//   daemon-status.json  the daemon's listeners, sleep pause and sleep helper (src/lib/daemon-status.ts)
 // The shapes are the daemon's; only the fields the board reads are typed here.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -75,4 +76,54 @@ export interface CachedDevice {
 export function cachedDevice(deviceId: string): CachedDevice | null {
   const j = readJson<{ devices?: CachedDevice[] }>('devices.json');
   return (Array.isArray(j?.devices) ? j!.devices : []).find((d) => d?.deviceId === deviceId) ?? null;
+}
+
+/** One Claude session this device published (devices.json `sessions`). */
+export interface CachedSession {
+  pid: number;
+  name: string | null;
+  status: string | null;
+  folder: string | null;
+  unitId: string | null;
+  sessionId: string | null;
+}
+
+/** This device's own Claude sessions, as its daemon last published them. */
+export function selfSessions(): CachedSession[] {
+  const j = readJson<{ devices?: { self?: boolean; sessions?: CachedSession[] }[] }>('devices.json');
+  const self = (Array.isArray(j?.devices) ? j!.devices : []).find((d) => d?.self);
+  return (Array.isArray(self?.sessions) ? self!.sessions : []).filter((s) => !!s && Number.isInteger(s.pid));
+}
+
+export interface DaemonListener {
+  name: string;
+  label: string;
+  state: 'off' | 'connecting' | 'live' | 'failed';
+  error: string | null;
+  failures: number;
+  dataAt: number | null;
+  retryAt: number | null;
+}
+
+/** daemon-status.json (src/lib/daemon-status.ts). */
+export interface DaemonStatus {
+  updatedAt: string;
+  pid: number;
+  startedAt: string;
+  version: string;
+  dev: boolean;
+  store: 'firestore' | 'pocketbase';
+  paused: boolean;
+  pausedSince: string | null;
+  power: { state: 'building' | 'running' | 'restarting' | 'off'; pid: number | null; note: string | null } | null;
+  listeners: DaemonListener[];
+}
+
+/** The daemon rewrites daemon-status.json every 15 s: older than this, it isn't running. */
+export const DAEMON_STATUS_FRESH_MS = 60_000;
+
+/** daemon-status.json, or null (an older daemon writes none). */
+export function readDaemonStatusFile(): DaemonStatus | null {
+  const j = readJson<DaemonStatus>('daemon-status.json');
+  return j && typeof j.updatedAt === 'string' && Array.isArray(j.listeners) ? j : null;
 }

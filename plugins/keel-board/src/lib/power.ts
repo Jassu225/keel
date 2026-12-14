@@ -22,8 +22,18 @@ export interface PowerHooks {
   onReady?(): void;
 }
 
+/** The helper, for the Processes page (lib/daemon-status.ts). */
+export interface PowerWatchStatus {
+  /** building: compiling it; running; restarting: it exited, started again soon; off: no helper (see note). */
+  state: 'building' | 'running' | 'restarting' | 'off';
+  pid: number | null;
+  /** Why it is off, or what it is restarting from. */
+  note: string | null;
+}
+
 export interface PowerWatch {
   stop(): void;
+  status(): PowerWatchStatus;
 }
 
 /** The helper's source: beside this file in the source tree, or in lib/ beside dist/ in the daemon's copy. */
@@ -36,10 +46,11 @@ function sourcePath(): string | null {
 }
 
 /** Compile the helper unless this version of it is already built. Resolves to its path, or null. */
-async function build(cacheDir: string, log: PowerHooks['log']): Promise<string | null> {
+async function build(cacheDir: string, log: PowerHooks['log'], why: (note: string) => void): Promise<string | null> {
   const src = sourcePath();
   if (!src) {
     log('power: power-watch.swift not found: no sleep notices (a wake is still noticed from the clock)');
+    why('power-watch.swift not found');
     return null;
   }
   const hash = createHash('sha256').update(readFileSync(src)).digest('hex').slice(0, 12);
@@ -48,6 +59,7 @@ async function build(cacheDir: string, log: PowerHooks['log']): Promise<string |
   // /usr/bin/swiftc is a stub on every Mac; without the tools it opens Apple's install dialog.
   if (spawnSync('xcode-select', ['-p']).status !== 0) {
     log('power: no Xcode Command Line Tools (xcode-select --install): no sleep notices (a wake is still noticed from the clock)');
+    why('no Xcode Command Line Tools (xcode-select --install)');
     return null;
   }
   mkdirSync(cacheDir, { recursive: true });
@@ -60,8 +72,10 @@ async function build(cacheDir: string, log: PowerHooks['log']): Promise<string |
       (err, _out, stderr) => {
         if (err) {
           rmSync(tmp, { force: true });
-          const why = String(stderr || err.message).split('\n').filter((l) => l && !/xcrun_db/.test(l)).slice(-2).join(' ');
-          log('power: power-watch not built (no sleep notices; a wake is still noticed from the clock):', why);
+          const note = (s: string): void => why(s.slice(0, 300));
+          const msg = String(stderr || err.message).split('\n').filter((l) => l && !/xcrun_db/.test(l)).slice(-2).join(' ');
+          log('power: power-watch not built (no sleep notices; a wake is still noticed from the clock):', msg);
+          note(`not built: ${msg}`);
           resolve(null);
           return;
         }
@@ -83,12 +97,14 @@ export function startPowerWatch(cacheDir: string, hooks: PowerHooks): PowerWatch
   let child: ChildProcess | null = null;
   let restartMs = 30_000;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let state: PowerWatchStatus = { state: 'building', pid: null, note: null };
 
   const run = (bin: string): void => {
     if (stopped) return;
     const startedAt = Date.now();
     const c = spawn(bin, [], { stdio: ['pipe', 'pipe', 'ignore'] });
     child = c;
+    state = { state: 'running', pid: c.pid ?? null, note: null };
     createInterface({ input: c.stdout! }).on('line', (line) => {
       const l = line.trim();
       if (l === 'ready') hooks.onReady?.();
@@ -101,12 +117,15 @@ export function startPowerWatch(cacheDir: string, hooks: PowerHooks): PowerWatch
       if (stopped) return;
       if (Date.now() - startedAt > 10 * 60_000) restartMs = 30_000; // it ran a while: not a crash loop
       hooks.log(`power: power-watch exited (${signal ?? code}); started again in ${restartMs / 1000} s`);
+      state = { state: 'restarting', pid: null, note: `exited (${signal ?? code}); started again in ${restartMs / 1000} s` };
       timer = setTimeout(() => run(bin), restartMs);
       restartMs = Math.min(restartMs * 2, 10 * 60_000);
     });
   };
 
-  void build(cacheDir, hooks.log).then((bin) => {
+  void build(cacheDir, hooks.log, (note) => {
+    state = { state: 'off', pid: null, note };
+  }).then((bin) => {
     if (bin) run(bin);
   });
 
@@ -117,5 +136,6 @@ export function startPowerWatch(cacheDir: string, hooks: PowerHooks): PowerWatch
       child?.stdin?.end();
       child?.kill();
     },
+    status: () => state,
   };
 }
