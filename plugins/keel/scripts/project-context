@@ -7,8 +7,10 @@
 #   {"listed":false}
 #
 # `sources` are the names in the project's profile (either shape: the entry's
-# keelProfile, or a plugin's profile.json; `sources`); a
-# project without a profile has none. The status line and the pane show nothing
+# keelProfile, or a plugin's profile.json; `sources`) that the project can use:
+# linear, slack and grain only while their plugin (keel-linear, keel-slack,
+# keel-grain) is installed and switched on in the project. A project without a
+# profile has none. The status line and the pane show nothing
 # outside a listed project, and only the parts a project's sources call for
 # (the Linear status and links with `linear`, Slack threads with `slack`,
 # Vercel previews with `vercel`).
@@ -20,5 +22,17 @@ ID="$(_ksp_entry "$ROOT" "$(ksp_registry_read)" | cut -f2)"
 SOURCES='[]'
 if PROFILE="$(ksp_profile_json "$ROOT")"; then
   SOURCES="$(printf '%s' "$PROFILE" | jq -c '[(.sources // [])[] | if type == "object" then .name else . end | strings]' 2>/dev/null || echo '[]')"
+  # A source with a Keel plugin of its own (linear, slack, grain: keel-<name>)
+  # counts only while that plugin is installed (found) and switched on in the
+  # project; one without (vercel) counts as the profile names it.
+  KEEP=''
+  for S in $(printf '%s' "$SOURCES" | jq -r '.[]' 2>/dev/null); do
+    case "$S" in
+      (linear|slack|grain)
+        ksp_plugin_on "keel-$S" "$ROOT" && _ksp_plugin_folder "keel-$S" "$ROOT" >/dev/null 2>&1 || continue ;;
+    esac
+    KEEP="$KEEP$S"$'\n'
+  done
+  SOURCES="$(printf '%s' "$KEEP" | jq -Rnc '[inputs | select(. != "")]' 2>/dev/null || echo '[]')"
 fi
 jq -nc --arg id "$ID" --arg root "$ROOT" --argjson sources "${SOURCES:-[]}" '{listed: true, id: $id, root: $root, sources: $sources}'

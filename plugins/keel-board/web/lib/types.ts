@@ -382,8 +382,11 @@ export type BriefingStage = 'calm' | 'warm' | 'hot' | 'overdue';
 export type DueRule = 'message' | 'promise' | 'dm' | 'mention' | 'fyi' | 'manual';
 export type Resolution = 'done' | 'not-mine' | 'wont-do';
 
-/** Where the item came from in Slack. */
+/** Where the item came from: a Slack message, or (`kind: 'grain'`) an action
+ * item of a Grain call (src/lib/db/types.ts says how a Grain item fills the fields). */
 export interface SlackRef {
+  /** Absent: Slack. */
+  kind?: 'slack' | 'grain';
   channel: string;
   channelName: string | null;
   ts: string;
@@ -410,7 +413,7 @@ export interface BriefingItemDoc {
   kind: BriefingKind;
   title: string;
   why: string;
-  /** Where it came from in Slack; absent on a typed item (key `typed:<uuid>`, createdBy 'you', dueRule 'manual'). */
+  /** Where it came from (Slack, or a Grain call: `source.kind`); absent on a typed item (key `typed:<uuid>`, createdBy 'you', dueRule 'manual'). */
   source?: SlackRef;
   /** The project the item belongs to. An item without one (from before Desk) shows nowhere. */
   projectId: string;

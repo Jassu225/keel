@@ -7,7 +7,7 @@
 //   add <file.json | ->                      upsert one item or an array (stamped with the current folder's project)
 //   evidence <uid> --text <t> [--url <u>]    append one "looks done" hint
 //   run start --trigger <t> [--slot HH:MM]
-//   run finish <runUid> --cursor <iso> --added <n> --updated <n> [--summary <s>] [--failed <error>]
+//   run finish <runUid> --cursor <iso> | --keep-cursor --added <n> --updated <n> [--summary <s>] [--failed <error>]
 //   daily set <YYYY-MM-DD> --part log-in|log-off <file.json | ->
 //   daily get [<YYYY-MM-DD>]
 //
@@ -48,7 +48,9 @@ const USAGE = `usage: keel-board briefing <command>
   add <file.json | ->
   evidence <uid> --text <t> [--url <u>]
   run start --trigger schedule|button|catchup|log-in|log-off|manual [--slot HH:MM]
-  run finish <runUid> --cursor <iso> --added <n> --updated <n> [--summary <s>] [--failed <error>]
+  run finish <runUid> --cursor <iso> | --keep-cursor --added <n> --updated <n> [--summary <s>] [--failed <error>]
+                                           (--keep-cursor: a pass over an older window, e.g. one source from a
+                                           given date; it succeeds without moving where the next pass starts)
   daily set <YYYY-MM-DD> --part log-in|log-off <file.json | ->
   daily get [<YYYY-MM-DD>]
 Add --json to any command for JSON output (context and find always print JSON).`;
@@ -58,7 +60,7 @@ function fail(code: number, msg: string): never {
   process.exit(code);
 }
 
-/** Positionals and `--flag value` pairs; `--json` and `--help` are bare. A lone
+/** Positionals and `--flag value` pairs; `--json`, `--keep-cursor` and `--help` are bare. A lone
  * `-` is a positional (stdin). */
 function parseArgs(argv: string[]): { pos: string[]; flags: Map<string, string>; json: boolean } {
   const pos: string[] = [];
@@ -67,6 +69,7 @@ function parseArgs(argv: string[]): { pos: string[]; flags: Map<string, string>;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--json') json = true;
+    else if (a === '--keep-cursor') flags.set('keep-cursor', '');
     else if (a === '--help' || a === '-h') flags.set('help', '');
     else if (a.startsWith('--')) {
       const eq = a.indexOf('=');
@@ -144,13 +147,15 @@ async function main(): Promise<void> {
   const provider = createProvider(loadConfig());
   // The collections are flat (no project key in the store); an item carries its
   // `projectId`, and add / context / find work on the current folder's project.
-  const here = currentProject(process.cwd())?.id ?? null;
+  const current = currentProject(process.cwd());
+  const here = current?.id ?? null;
   const env: BriefingEnv = {
     store: provider.briefing(),
     projectId: ANY_PROJECT,
     project: here,
     // The current folder's project's Briefing settings (lib/projectsettings.ts).
     settings: briefingSettings(here),
+    profileSources: current?.sources ?? [],
     now: () => new Date(),
   };
   // Only the commands that read runs need the legacy rule (an old run has no projectId).
@@ -211,9 +216,10 @@ async function main(): Promise<void> {
         return;
       }
       if (sub === 'finish') {
-        if (!runUid) throw new InputError('run finish <runUid> --cursor <iso> --added <n> --updated <n>');
+        if (!runUid) throw new InputError('run finish <runUid> --cursor <iso> | --keep-cursor --added <n> --updated <n>');
         const run = await runFinish(env, runUid, {
           cursor: flags.get('cursor'),
+          keepCursor: flags.has('keep-cursor'),
           added: count(flags, 'added'),
           updated: count(flags, 'updated'),
           summary: flags.get('summary'),

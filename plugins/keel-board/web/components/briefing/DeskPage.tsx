@@ -1,5 +1,5 @@
 'use client';
-// /desk — what needs the person, per project: what the master found in Slack
+// /desk — what needs the person, per project: what the master found in Slack or Grain
 // and what the person typed (or pasted from Slack), one card per groupKey, in
 // SECTION_ORDER, escalating live (docs/briefing.md, "Screens"). Only the person
 // archives; see Dialogs.tsx. Each card says Slack or Typed (lib/desk.ts tagOf).
@@ -15,7 +15,7 @@ import {
 } from '@/lib/briefing-escalation';
 import { useShared } from '@/lib/boardData';
 import { briefingRunsOfProject } from '@/lib/activity';
-import { briefingApplies, isTyped, itemsOfProject, masterBriefingApplies, tagOf } from '@/lib/desk';
+import { briefingApplies, isTyped, itemsOfProject, masterBriefingApplies, parseReadFrom, tagOf } from '@/lib/desk';
 import { setMasterStopped } from '@/lib/masterActions';
 import { cardsOfProject, sessionsOfProject } from '@/lib/projects';
 import { projectBlock } from '@/lib/projectSettings';
@@ -193,7 +193,7 @@ function ItemRow({
               rel="noreferrer"
               className={`${btnSmall} inline-flex items-center gap-1 border-slate-700 text-slate-300 no-underline hover:bg-slate-800`}
             >
-              Slack
+              {tagOf(it)}
               <ExternalIcon size={11} />
             </a>
           )}
@@ -238,7 +238,7 @@ function GroupCard({
       {many && (
         <div className="flex flex-wrap items-center gap-2 text-[12.5px] text-slate-400">
           <span className="font-mono text-[11px] uppercase tracking-widest text-slate-500">
-            Thread · {g.items.length} items
+            {head.source?.kind === 'grain' ? 'Call' : 'Thread'} · {g.items.length} items
           </span>
           <span>{head.source?.channelName ?? ''}</span>
           {head.source?.threadUrl && (
@@ -248,7 +248,7 @@ function GroupCard({
               rel="noreferrer"
               className="inline-flex items-center gap-1 text-indigo-300 hover:text-indigo-200"
             >
-              open thread <ExternalIcon size={11} />
+              {head.source?.kind === 'grain' ? 'open call' : 'open thread'} <ExternalIcon size={11} />
             </a>
           )}
           <span className="grow" />
@@ -316,7 +316,7 @@ function NextUp({ g, now, setDialog }: { g: Group; now: number; setDialog: (d: D
             rel="noreferrer"
             className="inline-flex items-center gap-1.5 rounded-md bg-slate-200 px-3.5 py-1.5 font-semibold text-slate-900 no-underline hover:bg-white"
           >
-            Open in Slack <ExternalIcon size={13} />
+            Open in {tagOf(it)} <ExternalIcon size={13} />
           </a>
         )}
         {isTyped(it) && (
@@ -834,9 +834,9 @@ export function DeskPage() {
   // The project's Settings → Briefing (its own block in the shared settings, else this Mac's file through the master status).
   const ownBriefing = board.settings ? projectBlock(board.settings as unknown as Record<string, unknown>, projectId, 'briefing') : undefined;
   const enabled = ownBriefing ? ownBriefing.enabled === true : master?.briefing.enabled === true;
-  // Pasting Slack links needs the project's profile to use Slack; the master's Briefing (Brief me, runs) needs any source.
+  // Pasting Slack links needs the project's profile to use Slack; the master's Briefing (Brief me, runs) needs a source to read.
   const slackOk = briefingApplies(enabled, project);
-  const briefingRuns = masterBriefingApplies(enabled, project);
+  const briefingRuns = masterBriefingApplies(enabled, project, parseReadFrom(ownBriefing?.sources));
   // The master card shows for every project; the Slack pass (Brief me, runs) only where Briefing applies and a master exists.
   const showMaster = !!projectId;
   const showBriefing = briefingRuns && !!masterView.deviceId;

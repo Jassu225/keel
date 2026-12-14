@@ -27,7 +27,7 @@
 import { randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { masterBriefingApplies } from '@/lib/desk';
-import { briefingEnabled, deskProjectOf } from '@/lib/deskProject';
+import { briefingOf, deskProjectOf } from '@/lib/deskProject';
 import {
   masterStatus,
   masterTarget,
@@ -94,9 +94,10 @@ export async function POST(req: Request): Promise<NextResponse> {
   const project = await deskProjectOf(body.projectId);
   if ('error' in project) return NextResponse.json({ error: project.error }, { status: 400 });
   const projectId = project.projectId;
-  if (body.trigger === 'button' && !masterBriefingApplies(await briefingEnabled(project.projectId), project.row)) {
+  const b = body.trigger === 'button' ? await briefingOf(project.projectId) : null;
+  if (b && !masterBriefingApplies(b.enabled, project.row, b.readFrom)) {
     return NextResponse.json(
-      { error: 'Briefing does not apply to this project: turn it on in Settings → Briefing and give the project a source.' },
+      { error: 'Briefing does not apply to this project: turn it on in Settings → Briefing and check a source under "Read from" that the project uses.' },
       { status: 409 },
     );
   }

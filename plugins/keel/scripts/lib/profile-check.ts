@@ -8,7 +8,7 @@
  * and a profile that arrives from the store is written even when its references
  * do not resolve on this Mac (the problem is reported, not refused).
  */
-import { commandRefResult, declaredMasterPlugins, parseRef, promptRefResult, type RefOptions } from './plugin-refs.js';
+import { commandRefResult, declaredMasterPlugins, parseRef, pluginFolder, pluginOn, promptRefResult, SOURCE_PLUGINS, type RefOptions } from './plugin-refs.js';
 
 export interface CheckContext {
   /** The project's main checkout: where "switched on in the project" is read. */
@@ -28,6 +28,15 @@ const MOVED: Record<string, string> = {
 };
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** Why the project at `root` can't use source `name` (its plugin not installed, or not switched on); null when it can or the source has no plugin. */
+export function sourcePluginProblem(name: string, root: string, refs: RefOptions = {}): string | null {
+  const plugin = SOURCE_PLUGINS[name];
+  if (!plugin) return null;
+  if (!pluginFolder(plugin, root, refs)) return `${name} needs the ${plugin} plugin, which is not installed for this project (claude plugin install --scope local ${plugin}@keel in the checkout)`;
+  if (!pluginOn(plugin, root, refs)) return `${name} needs the ${plugin} plugin switched on in this project (enabledPlugins in its .claude/settings.local.json)`;
+  return null;
+}
 
 /** Problems for keys of `obj` that are not in `allowed`. */
 function unknownKeys(obj: Record<string, unknown>, allowed: string[], at: string, out: string[]): void {
@@ -127,6 +136,11 @@ export function checkProfile(profile: unknown, ctx: CheckContext, refs: RefOptio
             const r = commandRefResult(s.start, ctx.root, refs);
             if ('problem' in r) out.push(`${at}.start: ${r.problem}`);
           }
+        }
+        // A source with a Keel plugin of its own is valid only while that plugin is installed and switched on here.
+        if (ctx.resolveRefs && ctx.root !== undefined && typeof s.name === 'string') {
+          const problem = sourcePluginProblem(s.name, ctx.root, refs);
+          if (problem) out.push(`${at}: ${problem}`);
         }
       });
     }

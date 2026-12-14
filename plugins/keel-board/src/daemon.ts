@@ -50,6 +50,7 @@ import type {
 import { syncUnitPrefixRows } from './lib/unit-prefix-sync.js';
 import { defaultProjectContextRunnerAsync, parseProjectContext, sourcesToPublish } from './lib/project-sources.js';
 import { backupSettings, briefingSettings, reminderSettings } from './lib/boardsettings.js';
+import { briefingReads } from './lib/briefing/sources.js';
 import { composeNotices, owedNotices, recordNotices } from './lib/briefing/notices.js';
 import {
   beatState,
@@ -3580,14 +3581,17 @@ function projectSourcesOf(projectId: string): string[] | null {
 }
 
 /**
- * Briefing applies to a project when it is on (Settings → Briefing) and the
- * project's profile names at least one source. Null: on, but the project's
- * sources are not known yet (the schedule waits rather than skip a slot).
+ * Briefing applies to a project when it is on (Settings → Briefing) and it has
+ * something to read: a source checked under "Read from" (Slack when never
+ * saved) that the project's profile names too (lib/briefing/sources.ts). Null:
+ * on, but the project's sources are not known yet (the schedule waits rather
+ * than skip a slot).
  */
 function briefingApplies(projectId: string): boolean | null {
-  if (!briefingSettings(projectId).enabled) return false;
+  const b = briefingSettings(projectId);
+  if (!b.enabled) return false;
   const sources = projectSourcesOf(projectId);
-  return sources ? sources.length > 0 : null;
+  return sources ? briefingReads(b.sources, sources).length > 0 : null;
 }
 
 /**

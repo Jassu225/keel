@@ -1,7 +1,7 @@
 // lib/projectsettings.ts — each project's own settings (schema 5).
 //
 // meta/settings.projectSettings[<projectId>] holds a project's gcsArchive,
-// reminders, transcriptBackup and briefing (`enabled` and `schedule` only), with
+// reminders, transcriptBackup and briefing (`enabled`, `schedule` and `sources` only), with
 // `updatedAt`, the time that project's settings were last saved. The top-level
 // blocks stay as they were: the fallback for a project without an entry, and the
 // home of Briefing's `names` and `halfTime`, one set for the whole board.
@@ -20,7 +20,7 @@ type Json = Record<string, unknown>;
 export const PROJECT_BLOCKS = ['gcsArchive', 'reminders', 'transcriptBackup', 'briefing'] as const;
 export type ProjectBlock = (typeof PROJECT_BLOCKS)[number];
 /** Briefing keys kept per project; the rest of the block (names, halfTime) is global. */
-export const PROJECT_BRIEFING_KEYS = ['enabled', 'schedule'] as const;
+export const PROJECT_BRIEFING_KEYS = ['enabled', 'schedule', 'sources'] as const;
 
 function isObject(v: unknown): v is Json {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -38,7 +38,7 @@ export function projectEntry(s: Json, projectId: string | null | undefined): Jso
 /**
  * One block for a project, from board-settings.json or meta/settings: the
  * project's own, else the top-level one. For `briefing`, the project's
- * `enabled` and `schedule` over the top-level block (which keeps names and
+ * `enabled`, `schedule` and `sources` over the top-level block (which keeps names and
  * halfTime). No project id: the top-level block, as before projects had settings.
  */
 export function projectBlock(s: Json, projectId: string | null | undefined, key: ProjectBlock): Json | undefined {

@@ -1,7 +1,7 @@
 // lib/desk.ts — the Desk page's rules, pure and dependency-free (the browser,
 // the /api/desk routes and the tests all use it). Desk is the Briefing page
-// turned per project: every entry is a Briefing item, from Slack (it has a
-// `source`) or typed by the person (it has none).
+// turned per project: every entry is a Briefing item, from Slack or a Grain
+// call (it has a `source`) or typed by the person (it has none).
 import { dueFor } from './briefing-escalation';
 import type { BriefingItemDoc, ProjectDoc, SlackRef } from './types';
 
@@ -12,10 +12,11 @@ export function itemsOfProject<T extends { projectId?: string | null }>(items: r
   return projectId ? items.filter((i) => !!i.projectId && i.projectId === projectId) : [];
 }
 
-export type ItemTag = 'Slack' | 'Typed';
+export type ItemTag = 'Slack' | 'Grain' | 'Typed';
 
-/** The card's tag comes from the data: a `source` is Slack, none is Typed. */
-export const tagOf = (item: Pick<BriefingItemDoc, 'source'>): ItemTag => (item.source ? 'Slack' : 'Typed');
+/** The card's tag comes from the data: a `source` is Slack, or Grain by its `kind`; none is Typed. */
+export const tagOf = (item: Pick<BriefingItemDoc, 'source'>): ItemTag =>
+  !item.source ? 'Typed' : item.source.kind === 'grain' ? 'Grain' : 'Slack';
 
 export const isTyped = (item: Pick<BriefingItemDoc, 'source'>): boolean => !item.source;
 
@@ -26,14 +27,39 @@ export const usesSlack = (project: Pick<ProjectDoc, 'sources'> | null | undefine
 export const briefingApplies = (enabled: boolean, project: Pick<ProjectDoc, 'sources'> | null | undefined): boolean =>
   enabled && usesSlack(project);
 
+// ── what Briefing reads (twin of src/lib/briefing/sources.ts) ───────────────
+
+/** The sources the briefing skill can read, in the order it reads them. */
+export const BRIEFING_SOURCES = ['slack', 'grain'] as const;
+export type BriefingSource = (typeof BRIEFING_SOURCES)[number];
+
+/** "Read from" when a project never saved it. */
+export const DEFAULT_READ_FROM: BriefingSource[] = ['slack'];
+
+/** A saved "Read from" list, cleaned: known sources only, each once, in reading order. Not a list: null (never saved). */
+export function parseReadFrom(v: unknown): BriefingSource[] | null {
+  if (!Array.isArray(v)) return null;
+  return BRIEFING_SOURCES.filter((s) => v.includes(s));
+}
+
+/** What a run reads: "Read from" (or the default) that the project's profile also names. */
+export function briefingReads(readFrom: readonly string[] | null | undefined, profileSources: readonly string[] | null | undefined): BriefingSource[] {
+  const want = readFrom ?? DEFAULT_READ_FROM;
+  const named = profileSources ?? [];
+  return BRIEFING_SOURCES.filter((s) => want.includes(s) && named.includes(s));
+}
+
 /**
- * Briefing runs for a project's master when Settings → Briefing is on AND the
- * project's profile names at least one source (`projects/<id>.sources`, a
- * non-empty array). Each run reads only the sources it has a step for (Slack
- * today). Wider than briefingApplies, which is about Slack links on Desk.
+ * Briefing runs for a project's master when Settings → Briefing is on AND it
+ * has something to read: a source checked under "Read from" (Slack when never
+ * saved) that the project's profile names too (`projects/<id>.sources`).
+ * Wider than briefingApplies, which is about Slack links on Desk.
  */
-export const masterBriefingApplies = (enabled: boolean, project: Pick<ProjectDoc, 'sources'> | null | undefined): boolean =>
-  enabled && Array.isArray(project?.sources) && project!.sources!.length > 0;
+export const masterBriefingApplies = (
+  enabled: boolean,
+  project: Pick<ProjectDoc, 'sources'> | null | undefined,
+  readFrom?: readonly string[] | null,
+): boolean => enabled && briefingReads(readFrom, project?.sources).length > 0;
 
 // ── ids (twin of src/lib/briefing/keys.ts) ──────────────────────────────────
 

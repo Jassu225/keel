@@ -25,10 +25,11 @@ The design and the data formats are in the keel-board plugin's
 ## Does Briefing apply here?
 
 Briefing runs for this project only when both hold: it is on in the board's
-settings (`settings.enabled` in `keel-board briefing context`) and the project's
-profile names at least one source (`sources` in the JSON that
-`<keel root keel>/scripts/project-context` prints in this folder). A pass reads
-only the sources the briefing skill has a step for (today: `slack`). When it does
+settings (Settings → Briefing) and it has something to read: `settings.sources`
+in `keel-board briefing context` is not empty. Those are the sources checked
+under Settings → Briefing → Read from (Slack when never saved) that the project
+can use (its plugin, keel-slack or keel-grain, installed and switched on in the
+project), and the briefing skill has a step for each (`slack`, `grain`). When it does
 not apply, no Briefing wake-ups arrive; if one does anyway, say in one line why
 you did nothing and stop.
 

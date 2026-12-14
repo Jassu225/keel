@@ -5,6 +5,16 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
 
 ## ks-flow
 
+- **Each Mac's installed plugins drift apart, and the project's sources with
+  them.** Since keel 2.16 a project's `linear`, `slack` and `grain` sources
+  count only while their plugin is installed and switched on in the project
+  (`scripts/project-context`). That is read per Mac, but every daemon writes
+  its own answer to the shared `projects/<id>.sources`. Two Macs that differ
+  (keel-grain on one only, say) rewrite the row back and forth, and the board
+  and Briefing on one Mac go by what the other Mac has. Noted with the user on
+  2026-12-15, to be addressed later: decide whether sources are per device
+  (`devices/<id>` per project) or whose answer wins (the master device's), and
+  whether the doctor or the board should say when the Macs differ.
 - **Master throttles sessions when the 7-day plan usage runs ahead of pace.**
   Several ticket sessions at once can use up the account's 7-day Claude limit
   before it resets, and nothing warns the master or slows them down. Decided

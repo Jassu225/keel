@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import { checkProfile } from './profile-check.js'
+import { checkProfile, sourcePluginProblem } from './profile-check.js'
 
 const ok = { resolveRefs: false }
 
@@ -153,4 +153,25 @@ test('resolveRefs: master.plugins entries must be declared in the "masterPlugins
   )
   assert.match(problems[0], /"stranger" is not declared in the "masterPlugins"/)
   assert.deepEqual(checkProfile({ master: { plugins: [] } }, { root, resolveRefs: true }, refs), [])
+})
+
+test('resolveRefs: linear, slack and grain are valid sources only while their Keel plugin is installed and switched on in the project', () => {
+  const base = realpathSync(mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'keel-profile-check-src-')))
+  const root = join(base, 'project')
+  mkdirSync(join(root, '.claude'), { recursive: true })
+  const folders: Record<string, string> = {}
+  for (const n of ['keel-linear', 'keel-slack']) {
+    folders[n] = join(base, 'plugins', n)
+    mkdirSync(folders[n], { recursive: true })
+  }
+  // keel-linear installed and on; keel-slack installed but off; keel-grain not installed (on in settings).
+  writeFileSync(join(root, '.claude', 'settings.local.json'), JSON.stringify({ enabledPlugins: { 'keel-linear@keel': true, 'keel-grain@keel': true } }))
+  const refs = { home: join(base, 'home'), env: {} as NodeJS.ProcessEnv, pluginRoot: (n: string) => folders[n] ?? null }
+  const profile = { sources: [{ name: 'linear' }, { name: 'slack' }, { name: 'grain' }, { name: 'vercel' }] }
+  assert.deepEqual(checkProfile(profile, { root, resolveRefs: false }, refs), [], 'not looked up without resolveRefs')
+  const problems = checkProfile(profile, { root, resolveRefs: true }, refs)
+  assert.deepEqual(problems.map((p) => p.split(':')[0]), ['sources[1]', 'sources[2]'], 'linear passes; vercel has no Keel plugin')
+  assert.match(problems[0], /slack needs the keel-slack plugin switched on in this project/)
+  assert.match(problems[1], /grain needs the keel-grain plugin, which is not installed/)
+  assert.equal(sourcePluginProblem('vercel', root, refs), null)
 })

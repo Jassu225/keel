@@ -8,6 +8,7 @@ import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { dataDir } from './config.js';
 import { projectBlock } from './projectsettings.js';
+import { parseReadFrom, type BriefingSource } from './briefing/sources.js';
 
 // board-settings.json, parsed once per change (mtime-gated). Each getter takes
 // the project whose settings it wants (lib/projectsettings.ts: its own entry,
@@ -65,7 +66,7 @@ export function reminderSettings(projectId?: string | null): ReminderSettings {
   };
 }
 
-// ── briefing (the master session's Slack passes) ─────────────────────────────
+// ── briefing (the master session's passes over its sources) ─────────────────────────────
 export interface BriefingSettings {
   /** Master switch: the daemon writes scheduled requests only when on. */
   enabled: boolean;
@@ -75,6 +76,8 @@ export interface BriefingSettings {
   names: string[];
   /** Slack user ids whose asks get half the usual window. */
   halfTime: string[];
+  /** Settings → Briefing → "Read from" (per project; lib/briefing/sources.ts); null: never saved. */
+  sources: BriefingSource[] | null;
 }
 
 const BRIEFING_DEFAULTS: BriefingSettings = {
@@ -82,6 +85,7 @@ const BRIEFING_DEFAULTS: BriefingSettings = {
   schedule: ['00:00', '06:00', '12:00', '18:00'],
   names: ['Jaswanth'],
   halfTime: [],
+  sources: null,
 };
 
 /** The `briefing` settings of a project (its enabled and schedule; names and
@@ -99,6 +103,7 @@ export function briefingSettings(projectId?: string | null): BriefingSettings {
     schedule: [...new Set(strings(b.schedule, BRIEFING_DEFAULTS.schedule, slot))].sort(),
     names: strings(b.names, BRIEFING_DEFAULTS.names, (x) => x.trim() !== ''),
     halfTime: strings(b.halfTime, BRIEFING_DEFAULTS.halfTime),
+    sources: parseReadFrom(b.sources),
   };
 }
 

@@ -11,12 +11,15 @@
  *   - in a folder that is not in a project on this Mac's list: allowed, as
  *     before (the CLIs stay general tools; keel-board's daemon is unaffected);
  *   - in a project on the list: allowed only when its profile names the source
- *     (profile.json `sources`); a project without a profile names none;
+ *     (profile.json `sources`); a project without a profile names none; and
+ *     linear, slack and grain only while their plugin (keel-linear, keel-slack,
+ *     keel-grain) is switched on in the project;
  *   - `--outside-profile` lets one command through, for a deliberate one-off.
  *
  * It guards against accidents, not against intent: anyone who can type the
  * flag can get past it.
  */
+import { pluginOn, SOURCE_PLUGINS } from './plugin-refs.js';
 import { findProfile } from './profile.js';
 import { resolveProject, type ResolveOptions } from './project.js';
 import type { ProfileOptions } from './profile.js';
@@ -42,8 +45,17 @@ export function sourceRefusal(source: string, cwd: string, opts: ResolveOptions 
     return null; // an unreadable list is the doctor's to report, not a reason to block a tool
   }
   if (!here) return null;
-  const names = sourceNames(findProfile(here.project, opts)?.profile.sources);
+  const named = sourceNames(findProfile(here.project, opts)?.profile.sources);
+  // A source with a Keel plugin of its own counts only while that plugin is switched on in the project (scripts/project-context).
+  const root = here.root;
+  const names = named.filter((n) => !SOURCE_PLUGINS[n] || pluginOn(SOURCE_PLUGINS[n], root, { home: opts.home, env: opts.env }));
   if (names.includes(source)) return null;
+  if (named.includes(source)) {
+    return (
+      `this project (${here.project.id}) names ${source} in its profile, but the ${SOURCE_PLUGINS[source]} plugin is not switched on there, so ${source} is not one of its sources.\n` +
+      `Switch ${SOURCE_PLUGINS[source]} on in the project (keel setup doctor says how), or add ${OUTSIDE_PROFILE_FLAG} for a deliberate one-off.`
+    );
+  }
   const own = ['its backlog file', 'what you say', ...names].join(', ');
   return (
     `this project (${here.project.id}) does not use ${source}. Its sources are: ${own}.\n` +

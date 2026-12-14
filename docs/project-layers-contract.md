@@ -129,6 +129,13 @@ It returns problems, each one line naming the field. Empty means good.
   `resolveRefs`, each must also resolve.
 - `sources[].start`: the `<plugin>:<name>` form. When `resolveRefs`, it must be
   declared.
+- `sources[].name` `linear`, `slack` or `grain`: when `resolveRefs`, its Keel
+  plugin (`keel-linear`, `keel-slack`, `keel-grain`) must be installed (found by
+  `keel root`) and switched on in the project (`sourcePluginProblem`). Read
+  side: `scripts/project-context`, the source guard and so everything that asks
+  them (status line, pane, keel-board's `projects/<id>.sources`, Briefing) leave
+  such a source out while its plugin is not on; `keel setup doctor` names it
+  (`plugin:keel-<name>`).
 - `master.plugins`: strings. When `resolveRefs`, each (but `keel-master`) must be
   in the `masterPlugins` of a plugin switched on in the project (section 5).
 - `worktree.dir`, `knowledge.path`: strings (`~/` allowed).

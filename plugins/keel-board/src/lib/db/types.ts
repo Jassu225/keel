@@ -821,9 +821,16 @@ export type BriefingStage = 'calm' | 'warm' | 'hot' | 'overdue';
 export type DueRule = 'message' | 'promise' | 'dm' | 'mention' | 'fyi' | 'manual';
 export type Resolution = 'done' | 'not-mine' | 'wont-do';
 
-/** Where the item came from in Slack. Both links are always stored so items
- * can be grouped and found by either. */
+/** Where the item came from: a Slack message, or (`kind: 'grain'`) an action
+ * item of a Grain call. Both links are always stored so items can be grouped
+ * and found by either. A Grain item fills the same fields, so a board from
+ * before `kind` shows it (as Slack): `channel` is the recording id,
+ * `channelName` the call's title, `ts` the action item's offset into the call
+ * in ms, `threadTs` null, `messageUrl` the call at that moment, `threadUrl`
+ * the call, `sentAt` the call's end. */
 export interface SlackRef {
+  /** Absent: Slack (every item from before Grain). */
+  kind?: 'slack' | 'grain';
   channel: string; // C…/D…/G… id
   channelName: string | null; // "#ai", "DM", "group DM"
   ts: string; // this message's ts
@@ -845,14 +852,14 @@ export interface DueChange {
 
 export interface BriefingItemDoc {
   uid: string; // itemUid(key) — doc id
-  key: string; // `slack:<channel>:<ts>` — one item per Slack message; `typed:<uuid>` for a typed item
-  groupKey: string; // `slack:<channel>:<threadTs ?? ts>` — one card per thread
+  key: string; // `slack:<channel>:<ts>` — one item per Slack message; `grain:<recording>:<offset ms>` per action item of a call; `typed:<uuid>` for a typed item
+  groupKey: string; // `slack:<channel>:<threadTs ?? ts>` — one card per thread; `grain:<recording>` — one card per call
   /** The project the item belongs to (a `projects` row id). New items always set it; an old doc may lack it and is then shown nowhere until `scripts/one-off/notes-to-desk.ts` tags it. */
   projectId: string;
   kind: BriefingKind;
   title: string; // one line, what is asked or promised
   why: string; // one line: why it is on the list / why this due time
-  /** Where it came from in Slack. Absent on a typed item (key `typed:<uuid>`, createdBy 'you', dueRule 'manual'). */
+  /** Where it came from (Slack, or a Grain call: `source.kind`). Absent on a typed item (key `typed:<uuid>`, createdBy 'you', dueRule 'manual'). */
   source?: SlackRef;
   receivedAt: string; // ISO (= source.sentAt)
   clockStart: string; // ISO: receivedAt, or the next Monday 09:00 when received on a weekend

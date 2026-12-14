@@ -23,6 +23,7 @@ import type {
 import { clockStartFor, dueFor } from './escalation.js';
 import { deviceMap, isLiveCard } from '../liveunits.js';
 import { groupKeyOf, inThread, itemUid, keyOf } from './keys.js';
+import { briefingReads, type BriefingSource } from './sources.js';
 import { runsOfProject } from '../master-device.js';
 
 export interface BriefingEnv {
@@ -34,6 +35,8 @@ export interface BriefingEnv {
   /** The project the one master before projects had their own belonged to: a run with no projectId counts as its (master-device.ts runProject). Null: untagged runs count for no project. */
   legacyProject?: string | null;
   settings: BriefingSettings;
+  /** The profile `sources` of the folder's project (keel's project-context); what a run reads is cut to these. */
+  profileSources?: string[];
   now: () => Date;
 }
 
@@ -148,7 +151,8 @@ export interface BriefingContext {
   /** Where the next pass starts reading Slack: the newest successful run's cursor. */
   cursor: string | null;
   lastRun: BriefingRunDoc | null;
-  settings: Pick<BriefingSettings, 'names' | 'halfTime' | 'schedule'>;
+  /** `sources`: what this run reads, in order: "Read from" (Slack when never saved) that the profile names too. */
+  settings: Pick<BriefingSettings, 'names' | 'halfTime' | 'schedule'> & { sources: BriefingSource[] };
   open: BriefingItemDoc[];
   knownKeys: string[];
   archivedRecent: BriefingItemDoc[];
@@ -172,7 +176,12 @@ export async function context(env: BriefingEnv, board: BoardSummary): Promise<Br
     now: now.toISOString(),
     cursor: lastCursor(runs),
     lastRun: runs[0] ?? null,
-    settings: { names: env.settings.names, halfTime: env.settings.halfTime, schedule: env.settings.schedule },
+    settings: {
+      names: env.settings.names,
+      halfTime: env.settings.halfTime,
+      schedule: env.settings.schedule,
+      sources: briefingReads(env.settings.sources, env.profileSources),
+    },
     open: items.filter((i) => i.status === 'open').sort(byDue),
     // Every item of the store, any project (untagged too): a message that is already an item is never added again.
     knownKeys: all.map((i) => i.key).sort(),
@@ -246,8 +255,11 @@ function parseSource(v: unknown, at: string): SlackRef {
   if (!isObj(v)) throw new InputError(`${at}.source: expected an object`);
   const from = v.from;
   if (!isObj(from)) throw new InputError(`${at}.source.from: expected { id, name }`);
-  const threadTs = strOrNull(v.threadTs, `${at}.source.threadTs`);
+  if (v.kind !== undefined && v.kind !== 'slack' && v.kind !== 'grain') throw new InputError(`${at}.source.kind: slack or grain (or leave it out: slack)`);
+  const grain = v.kind === 'grain';
+  const threadTs = grain ? null : strOrNull(v.threadTs, `${at}.source.threadTs`);
   return {
+    ...(grain ? { kind: 'grain' as const } : {}),
     channel: str(v.channel, `${at}.source.channel`),
     channelName: strOrNull(v.channelName, `${at}.source.channelName`),
     ts: str(v.ts, `${at}.source.ts`),
@@ -533,12 +545,14 @@ export async function runStart(
 export async function runFinish(
   env: BriefingEnv,
   uid: string,
-  r: { cursor?: string; added: number; updated: number; summary?: string; failed?: string },
+  r: { cursor?: string; keepCursor?: boolean; added: number; updated: number; summary?: string; failed?: string },
 ): Promise<BriefingRunDoc> {
   const run = await env.store.getBriefingRun(env.projectId, uid);
   if (!run) throw new NotFoundError(`no briefing run ${uid}`);
   if (run.status !== 'running') throw new NotFoundError(`run ${uid} already finished (${run.status})`);
-  if (r.cursor === undefined && r.failed === undefined) throw new InputError('--cursor is required (unless --failed)');
+  if (r.keepCursor && r.cursor !== undefined) throw new InputError('--cursor and --keep-cursor: give one');
+  // --keep-cursor: an ok run with no cursor, which lastCursor passes over.
+  if (r.cursor === undefined && r.failed === undefined && !r.keepCursor) throw new InputError('--cursor is required (unless --failed or --keep-cursor)');
   for (const [k, n] of [['added', r.added], ['updated', r.updated]] as const)
     if (!Number.isInteger(n) || n < 0) throw new InputError(`--${k}: a whole number ≥ 0`);
   const done: BriefingRunDoc = {

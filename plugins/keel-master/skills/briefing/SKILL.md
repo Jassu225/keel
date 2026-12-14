@@ -1,7 +1,7 @@
 ---
 name: briefing
-description: Run one Briefing pass for this project — read the project's sources since the last cursor (Slack today: DMs and group DMs, @mentions, the user's name written anywhere, and their own messages for promises), and put everything that needs the user on the keel-board board as items with due times. The project master's job on every scheduled slot, after it was stopped and missed some (catchup), and the Desk page's "Brief me now". Arguments - <trigger> [slot], trigger one of schedule, catchup, button, log-in, log-off, manual.
-argument-hint: <schedule|catchup|button|log-in|log-off|manual> [HH:MM]
+description: Run one Briefing pass for this project — read the sources checked under the board's Settings → Briefing → Read from since the last cursor (Slack - DMs and group DMs, @mentions, the user's name written anywhere, their own messages for promises; Grain - the action items of their calls), and put everything that needs the user on the keel-board board as items with due times. The project master's job on every scheduled slot, after it was stopped and missed some (catchup), and the Desk page's "Brief me now". Arguments - <trigger> [slot] [--since <date>] [--only <source>], trigger one of schedule, catchup, button, log-in, log-off, manual.
+argument-hint: <schedule|catchup|button|log-in|log-off|manual> [HH:MM] [--since YYYY-MM-DD] [--only slack|grain]
 ---
 
 # Briefing pass
@@ -9,35 +9,43 @@ argument-hint: <schedule|catchup|button|log-in|log-off|manual> [HH:MM]
 One pass reads the project's sources from the last cursor up to now and leaves
 the board holding one item per message that needs the user: what is asked of them
 (`ask`), what they said they would do (`promise`), and what they should know
-(`fyi`), each with a due time. You (the master) open and close the run; **a
-subagent does the reading**, so the source text never fills your context.
+(`fyi`), each with a due time. You (the master) open and close the run; **one
+subagent per source does the reading**, so the source text never fills your
+context.
 
 Rules that apply throughout (the master instructions have the rest): the only
 write path is `keel-board briefing …`; there is no archive and you never ask for
-one; a due time the user set (`dueSetByYou`) is never changed; `slack` and
-`keel-board` are the first word of each Bash command, one call per command, no
-pipes or loops; never supply `SLACK_TOKEN`.
+one; a due time the user set (`dueSetByYou`) is never changed; `slack`, `grain`
+and `keel-board` are the first word of each Bash command, one call per command,
+no pipes or loops; never supply `SLACK_TOKEN` or Grain's token.
 
 ## 0. Which sources (you)
 
-The project's sources are the `sources` of its profile. Read them from keel's
-`project-context` (`keel root keel` prints the plugin folder, a Bash call of its
-own; then run `<that folder>/scripts/project-context` in this folder). It prints
-one line of JSON: `{"listed":true,"id":…,"sources":["slack",…]}`.
+Run `keel-board briefing context --json` and read `settings.sources`: the
+sources this run reads, in order (`slack`, `grain`). The board works them out:
+the ones checked under Settings → Briefing → Read from (Slack when never saved)
+that the project can use (keel's `project-context` lists them: its plugin is
+installed and switched on in the project).
 
-This skill has a reading step for **Slack** only (below). Read only the sources
-you have a step for:
-
-- `slack` in `sources`: go on with the steps below.
-- No source you have a step for (none at all, or only ones this skill does not
-  read): do not open a run. Say in one line that Briefing has nothing to read for
-  this project, and stop.
+- `settings.sources` is missing (an older keel-board): read Slack only, and only
+  if keel's `project-context` lists `slack` (`keel root keel` prints the plugin
+  folder, a Bash call of its own; then run `<that folder>/scripts/project-context`
+  in this folder; it prints one line of JSON with `sources`).
+- `--only <source>` in the arguments: read only that one, and only if it is in
+  the list.
+- Nothing to read: do not open a run. Say in one line that Briefing has nothing
+  to read for this project, and stop.
 
 ## 1. Open the run (you)
 
 Arguments: `$ARGUMENTS` — the first word is the trigger (`schedule`, `catchup`,
 `button`, `log-in`, `log-off`, `manual`; anything else or nothing: `manual`), the
-second a slot `HH:MM` (scheduled runs only).
+second a slot `HH:MM` (scheduled runs only). Two options, for a pass over an
+older window the user asks for (a source just turned on, a missed call):
+`--since <YYYY-MM-DD>` reads from that local date's start, and `--only <source>`
+reads one source. Either one makes the run a **back-fill**: it closes with
+`--keep-cursor`, so the next scheduled pass still starts where the last one
+ended.
 
 `catchup` is a scheduled pass the board asks for when the master was started
 again after being stopped and a scheduled run was missed in between: it reads
@@ -50,20 +58,25 @@ keel-board briefing run start --trigger <trigger> [--slot <HH:MM>] --json
 
 Note `uid` (the run id), `startedAt` and `previousCursor`. The window to read:
 
-- **from** = `previousCursor`, or `startedAt` minus 24 hours when there is none
-  (the first run).
+- **from** = `--since` (that local date's midnight, as ISO) when given; else
+  `previousCursor`, or `startedAt` minus 24 hours when there is none (the first
+  run).
 - **to** = `startedAt`. The cursor moves only this far, so a message that
   arrives while you read is read next time.
 
-## 2. Delegate the reading (subagent)
+## 2. Delegate the reading (subagents)
 
-Start **one** `general-purpose` subagent with the Agent tool. Give it the brief
-in "The reader's brief" below with `<RUN>`, `<FROM>` and `<TO>` filled in, and
-wait for its report. Do not read Slack yourself, and do not start a second
-reader for the same run.
+For each source to read, start **one** `general-purpose` subagent with the Agent
+tool, all in the same message so they run side by side. Give each the brief in
+"The reader's brief" below: the common part, then that source's part ("Reading
+Slack" or "Reading Grain"), with `<SOURCE>`, `<RUN>`, `<FROM>` and `<TO>` filled
+in. Wait for every report. Do not read a source yourself, and never start a
+second reader for the same source in one run.
 
-If the subagent fails, or its report says it could not finish (Slack errors,
-the store unreachable), go to step 3 with `--failed`.
+If any reader fails, or its report says it could not finish (Slack or Grain
+errors, the store unreachable), go to step 3 with `--failed`: the next pass reads
+the whole window again, which is safe (`add` only updates an item it already
+has).
 
 ## 3. Close the run (you)
 
@@ -71,9 +84,12 @@ the store unreachable), go to step 3 with `--failed`.
 keel-board briefing run finish <RUN> --cursor <TO> --added <created> --updated <updated> --summary "<one line>"
 ```
 
-`--added` = items created, `--updated` = items updated (the reader's counts).
-On a failure leave the cursor where it was, so the next pass reads the window
-again:
+A back-fill (`--since` or `--only`) closes with `--keep-cursor` in place of
+`--cursor <TO>`.
+
+`--added` = items created, `--updated` = items updated (the readers' counts,
+added up). On a failure leave the cursor where it was, so the next pass reads
+the window again:
 
 ```bash
 keel-board briefing run finish <RUN> --added <n> --updated <n> --failed "<what went wrong, one line>"
@@ -81,7 +97,7 @@ keel-board briefing run finish <RUN> --added <n> --updated <n> --failed "<what w
 
 ## 4. Report
 
-For `log-in` and `log-off` triggers, return only the counts and the reader's
+For `log-in` and `log-off` triggers, return only the counts and the readers'
 "most urgent" lines: the calling skill reports. Otherwise tell the user, in at
 most six lines:
 
@@ -96,18 +112,22 @@ Then stop. Do not offer to do the items, and never archive.
 
 ## The reader's brief
 
-Paste this to the subagent, with the placeholders filled in.
+Paste each reader the common part, then its source's part, with the
+placeholders filled in.
 
-> You read Slack for the user's Briefing and write what needs them to the keel-board
-> board. Run `<RUN>`, window from `<FROM>` to `<TO>` (ISO; include a message
-> when FROM ≤ its time < TO).
+### Common part
+
+> You read `<SOURCE>` for the user's Briefing and write what needs them to the
+> keel-board board. Run `<RUN>`, window from `<FROM>` to `<TO>` (ISO; include a
+> message when FROM ≤ its time < TO, unless your source's part says otherwise).
 >
-> **Command rules (the sandbox enforces them):** `slack` and `keel-board` must be
-> the first word of every Bash command. One call per Bash invocation: no `cd …
-> &&`, no `env`, no pipes, no loops, no `$(…)`. Never supply, export or read
-> `SLACK_TOKEN`; on `token_revoked` / `invalid_auth` stop and report it. Never
-> send, react to or edit anything in Slack. There is no archive command; never
-> look for one.
+> **Command rules (the sandbox enforces them):** `<SOURCE>` (`slack` or `grain`)
+> and `keel-board` must be the first word of every Bash command. One call per
+> Bash invocation: no `cd … &&`, no `env`, no pipes, no loops, no `$(…)`. Never
+> supply, export or read a token (`SLACK_TOKEN`, Grain's); on an auth error
+> (`token_revoked`, `invalid_auth`, a 401) stop and report it. Never send, react
+> to, tag, share or edit anything in the source. There is no archive command;
+> never look for one.
 >
 > **A. What you know already.** Run `keel-board briefing context`. Keep:
 > `settings.names` (names to look for: the user's name and any nicknames), `settings.halfTime`
@@ -115,9 +135,111 @@ Paste this to the subagent, with the placeholders filled in.
 > `knownKeys` (every item's key, archived ones too), `open` (open items: their
 > `uid`, `key`, `groupKey`, `source.messageUrl`, `dueSetByYou`), and
 > `board.units` (`identifier`, `title`, `pr`) for linking items to tickets.
-> Then `slack user me --json` for their Slack user id and handle.
 >
-> **B. Read Slack in the window.** Collect every message below, deduplicated by
+> **B, C.** Read the source in the window and build each candidate's `source`:
+> your source's part, after I. A long answer that the Bash tool saves to a file
+> is read with the Read tool, never with a pipe or a second tool.
+>
+> **D. Classify each message** (for Grain: each action item; your source's
+> part says how) — one item per message, never merged:
+>
+> - **ask**: someone asks them to do, answer, review, decide or send something,
+>   and they have not already done it (no reply or reaction from them after it).
+> - **promise**: their own message committing to something ("I'll…", "will do",
+>   "let me check", "on it", "I'll send it tomorrow"). The source is their message;
+>   the title is what they promised, to whom.
+> - **fyi**: addressed to them or about them, needs no action, but they should know
+>   (a decision made, a heads-up, "<name>'s change broke X" with no ask).
+> - **skip**: chit-chat, thanks, bots and automated notices, things already
+>   answered, their own messages that promise nothing.
+>
+> `title`: one line, what is asked or promised ("Review Priya's PR #812 —
+> grant export"). `why`: one line, why it is on the list and why that due time
+> ("DM from Priya, +4 h"; "She needs it before the 3 pm demo"). `quick: true`
+> for an ask that takes under ~5 minutes (a yes/no, a link, an approval).
+> `unit`: the KAR-… id when the message or thread names a ticket or a board
+> unit's PR, else leave it out. `links`: PRs, tickets, docs in the message,
+> `{ label, url }`.
+>
+> **E. Due time** — set `dueRule`, and `dueAt` only where the rule needs it:
+>
+> | Case | dueRule | What you set |
+> |---|---|---|
+> | The message names a deadline ("by Friday 3 pm", "before the demo at 14:00") | `message` | `dueAt` = that time (ISO, local zone), `dueReason` = the words |
+> | Their promise: "today", "EOD", "tonight" | `promise` | `promise: "eod"` (19:00 that working day) |
+> | Their promise: "tomorrow" | `promise` | `promise: "tomorrow"` (next working day 12:00) |
+> | Their promise with a time ("by 4 pm", "Monday morning") | `promise` | `promise: "<ISO time>"` |
+> | Their promise with no time | `promise` | `promise: "none"` (+24 h) |
+> | An ask in a DM or group DM | `dm` | nothing (+4 h) |
+> | An ask by @mention or by name in a channel | `mention` | nothing (+24 h) |
+> | fyi | `fyi` | nothing (+24 h, never past "warm") |
+>
+> Leave `dueAt` and `clockStart` out except for `message` (the CLI derives the
+> rest, moves weekend clocks to Monday 09:00, and halves the window for
+> senders on the half-time list).
+>
+> **F. Group and avoid repeats.** The key of a message is
+> `slack:<channel>:<ts>`; of a Grain action item `grain:<recording id>:<ts>`.
+>
+> - Key in `knownKeys` and the item is open: include it again only if
+>   something changed (a better title, new links, evidence, now quick, now
+>   linked to a unit). If it has `dueSetByYou: true`, leave `dueAt` and
+>   `promise` out — their time stands. Key of an archived item: the
+>   CLI skips it; don't bother.
+> - New key: check its thread with
+>   `keel-board briefing find --thread <threadUrl, or messageUrl for a root>`
+>   (a Grain call: `keel-board briefing find --group grain:<recording id>`).
+>   An open item in the same thread: add yours as a **new** item (it joins the
+>   same card through its `groupKey`); never fold it into the old one. Every
+>   item there archived: add it — the CLI sets `linkedTo` to the newest
+>   archived one.
+>
+> **G. Evidence.** When what you read suggests an open item is done (they
+> replied with what was asked, the PR merged, they delivered a promise), add a
+> hint — never more than that:
+> `keel-board briefing evidence <uid> --text "<what you saw, one line>" --url <messageUrl>`.
+> Evidence never closes anything; only the user archives.
+>
+> **H. Write.** Put all items in one JSON array (use the Write tool; `echo
+> $TMPDIR` gives a writable folder) at `<TMPDIR>/keel-master/<RUN>/<SOURCE>-items.json`
+> (one file per source: another reader may be writing beside you).
+> Each item:
+>
+> ```json
+> {
+>   "kind": "ask",
+>   "title": "Review Priya's PR #812 — grant export",
+>   "why": "DM from Priya, needs it before the 3 pm demo",
+>   "source": {
+>     "channel": "D0123ABC", "channelName": "DM", "ts": "1793390000.123456", "threadTs": null,
+>     "messageUrl": "https://acme.slack.com/archives/D0123ABC/p1793390000123456",
+>     "threadUrl": null,
+>     "from": { "id": "U0PRIYA", "name": "Priya" },
+>     "text": "can you review #812 before the demo at 3?", "sentAt": "2026-10-31T09:13:20.000Z"
+>   },
+>   "dueRule": "message", "dueAt": "2026-10-31T15:00:00+05:30", "dueReason": "before the demo at 3",
+>   "quick": false, "unit": "KAR-123",
+>   "links": [{ "label": "PR #812", "url": "https://github.com/acme/app/pull/812" }],
+>   "runId": "<RUN>", "createdBy": "master"
+> }
+> ```
+>
+> Leave out `uid`, `groupKey`, `status`, `dueHistory`, `pushedCount`,
+> `notified` and timestamps (the CLI refuses them). Then:
+> `keel-board briefing add <TMPDIR>/keel-master/<RUN>/<SOURCE>-items.json --json`. Each result
+> says `created`, `updated`, `unchanged` or `skipped: archived`. An input error
+> names the item and field: fix the file and run `add` again (it is an upsert,
+> so a rerun is safe).
+>
+> **I. Report back** — only this, no message text:
+> `created N, updated N, unchanged N, skipped N, evidence N`; one summary line
+> ("3 asks from Priya and Ravi, 1 promise to Sam, 2 FYIs"); up to five most
+> urgent items as `title — from — dueAt`; and any error you could not fix.
+
+### Reading Slack
+
+> **B. Read Slack in the window.** First `slack user me --json` for their Slack
+> user id and handle. Then collect every message below, deduplicated by
 > channel + ts. `after:` in a search is a whole day and exclusive: use the day
 > before FROM's local date, then drop hits outside the window yourself.
 >
@@ -166,96 +288,51 @@ Paste this to the subagent, with the placeholders filled in.
 > answered, what was asked, whether a promise was kept), read it:
 > `slack message thread <channel> <threadTs or ts> --json`. Reactions count as
 > answers: their ✅ / 👍 on an ask means they answered it.
+
+### Reading Grain
+
+> **B. Read Grain in the window.** Grain writes a call's AI action items some
+> time after the call ends, so look back a day: list the calls from
+> `<FROM>` minus 24 hours to `<TO>`:
+> `grain recording list --after <FROM minus 24 h, ISO> --before <TO> -i ai_action_items,participants --all -j`.
+> The answer is long (every call in the workspace): when the Bash tool saves it
+> to a file instead of showing it, read that file with the Read tool, in parts,
+> rather than running the command again or piping it anywhere.
+> Keep a call when it ended before `<TO>` and the user was on it: a participant
+> or recorder whose name matches one of `settings.names` (first names count:
+> "Jaswanth" matches "Jaswanth Sattenapalli"). A call already read in an
+> earlier window is read again; its items' keys keep them from repeating (F).
+> Skip a call with no action items yet; the next pass sees it again while it is
+> inside the look-back.
 >
-> **D. Classify each message** — one item per message, never merged:
+> **C. Build each candidate's source.** One candidate per action item of a kept
+> call whose `status` is not done:
 >
-> - **ask**: someone asks them to do, answer, review, decide or send something,
->   and they have not already done it (no reply or reaction from them after it).
-> - **promise**: their own message committing to something ("I'll…", "will do",
->   "let me check", "on it", "I'll send it tomorrow"). The source is their message;
->   the title is what they promised, to whom.
-> - **fyi**: addressed to them or about them, needs no action, but they should know
->   (a decision made, a heads-up, "<name>'s change broke X" with no ask).
-> - **skip**: chit-chat, thanks, bots and automated notices, things already
->   answered, their own messages that promise nothing.
+> - `kind`: `"grain"`.
+> - `channel`: the recording `id`. `channelName`: the call's `title`.
+> - `ts`: the action item's `timestamp` (milliseconds into the call), as a
+>   string. It is the item's identity: never number the items yourself.
+>   `threadTs`: `null`.
+> - `messageUrl` and `threadUrl`: the call's `url`.
+> - `from`: who it came from — `{ id, name }` of the other attendee, or for more
+>   than one, the recording `id` and up to three names joined by ", ".
+> - `text`: the action item's `text`. `sentAt`: the call's `end_datetime`.
 >
-> `title`: one line, what is asked or promised ("Review Priya's PR #812 —
-> grant export"). `why`: one line, why it is on the list and why that due time
-> ("DM from Priya, +4 h"; "She needs it before the 3 pm demo"). `quick: true`
-> for an ask that takes under ~5 minutes (a yes/no, a link, an approval).
-> `unit`: the KAR-… id when the message or thread names a ticket or a board
-> unit's PR, else leave it out. `links`: PRs, tickets, docs in the message,
-> `{ label, url }`.
+> **D for Grain.**
 >
-> **E. Due time** — set `dueRule`, and `dueAt` only where the rule needs it:
+> - **promise**: an action item whose `assignee.name` matches one of
+>   `settings.names` (they took it on in the call). Title: what to do, and for
+>   whom ("Prepare Monday audit samples for Jon").
+> - **fyi**: an action item for someone else that is due to them or about their
+>   work ("update Jaswanth", "send Jaswanth the numbers"): they should know it is
+>   coming.
+> - **skip**: everything else, unassigned items included (unless the text names
+>   them).
 >
-> | Case | dueRule | What you set |
-> |---|---|---|
-> | The message names a deadline ("by Friday 3 pm", "before the demo at 14:00") | `message` | `dueAt` = that time (ISO, local zone), `dueReason` = the words |
-> | Their promise: "today", "EOD", "tonight" | `promise` | `promise: "eod"` (19:00 that working day) |
-> | Their promise: "tomorrow" | `promise` | `promise: "tomorrow"` (next working day 12:00) |
-> | Their promise with a time ("by 4 pm", "Monday morning") | `promise` | `promise: "<ISO time>"` |
-> | Their promise with no time | `promise` | `promise: "none"` (+24 h) |
-> | An ask in a DM or group DM | `dm` | nothing (+4 h) |
-> | An ask by @mention or by name in a channel | `mention` | nothing (+24 h) |
-> | fyi | `fyi` | nothing (+24 h, never past "warm") |
+> **E for Grain.** A promise whose text names a time ("Monday", "by Friday",
+> "before the demo"): `dueRule: "promise"`, `promise: "<ISO time>"` (that day
+> 12:00 local when only a day is named). With no time: `promise: "none"`. An
+> fyi: `dueRule: "fyi"`. The clock starts at the call's end (`sentAt`), so an
+> item from a call days ago may already be overdue: that is right, keep it.
 >
-> Leave `dueAt` and `clockStart` out except for `message` (the CLI derives the
-> rest, moves weekend clocks to Monday 09:00, and halves the window for
-> senders on the half-time list).
->
-> **F. Group and avoid repeats.** The key of a message is
-> `slack:<channel>:<ts>`.
->
-> - Key in `knownKeys` and the item is open: include it again only if
->   something changed (a better title, new links, evidence, now quick, now
->   linked to a unit). If it has `dueSetByYou: true`, leave `dueAt` and
->   `promise` out — their time stands. Key of an archived item: the
->   CLI skips it; don't bother.
-> - New key: check its thread with
->   `keel-board briefing find --thread <threadUrl, or messageUrl for a root>`.
->   An open item in the same thread: add yours as a **new** item (it joins the
->   same card through its `groupKey`); never fold it into the old one. Every
->   item there archived: add it — the CLI sets `linkedTo` to the newest
->   archived one.
->
-> **G. Evidence.** When what you read suggests an open item is done (they
-> replied with what was asked, the PR merged, they delivered a promise), add a
-> hint — never more than that:
-> `keel-board briefing evidence <uid> --text "<what you saw, one line>" --url <messageUrl>`.
-> Evidence never closes anything; only the user archives.
->
-> **H. Write.** Put all items in one JSON array (use the Write tool; `echo
-> $TMPDIR` gives a writable folder) at `<TMPDIR>/keel-master/<RUN>/items.json`.
-> Each item:
->
-> ```json
-> {
->   "kind": "ask",
->   "title": "Review Priya's PR #812 — grant export",
->   "why": "DM from Priya, needs it before the 3 pm demo",
->   "source": {
->     "channel": "D0123ABC", "channelName": "DM", "ts": "1793390000.123456", "threadTs": null,
->     "messageUrl": "https://acme.slack.com/archives/D0123ABC/p1793390000123456",
->     "threadUrl": null,
->     "from": { "id": "U0PRIYA", "name": "Priya" },
->     "text": "can you review #812 before the demo at 3?", "sentAt": "2026-10-31T09:13:20.000Z"
->   },
->   "dueRule": "message", "dueAt": "2026-10-31T15:00:00+05:30", "dueReason": "before the demo at 3",
->   "quick": false, "unit": "KAR-123",
->   "links": [{ "label": "PR #812", "url": "https://github.com/acme/app/pull/812" }],
->   "runId": "<RUN>", "createdBy": "master"
-> }
-> ```
->
-> Leave out `uid`, `groupKey`, `status`, `dueHistory`, `pushedCount`,
-> `notified` and timestamps (the CLI refuses them). Then:
-> `keel-board briefing add <TMPDIR>/keel-master/<RUN>/items.json --json`. Each result
-> says `created`, `updated`, `unchanged` or `skipped: archived`. An input error
-> names the item and field: fix the file and run `add` again (it is an upsert,
-> so a rerun is safe).
->
-> **I. Report back** — only this, no message text:
-> `created N, updated N, unchanged N, skipped N, evidence N`; one summary line
-> ("3 asks from Priya and Ravi, 1 promise to Sam, 2 FYIs"); up to five most
-> urgent items as `title — from — dueAt`; and any error you could not fix.
+> **G for Grain:** no evidence; Grain does not say when an item is done.

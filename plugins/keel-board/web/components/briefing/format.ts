@@ -59,7 +59,7 @@ export function dueText(item: Pick<BriefingItemDoc, 'dueAt' | 'kind'>, now: numb
 export function sourceLabel(item: BriefingItemDoc): string {
   const s = item.source;
   if (!s) return 'You';
-  const where = s?.channelName || 'Slack';
+  const where = s?.channelName || (s?.kind === 'grain' ? 'Grain call' : 'Slack');
   if (item.kind === 'promise') return `${where}${s?.threadTs ? ' thread' : ''}`;
   return s?.from?.name ? `${where} · ${s.from.name}` : where;
 }

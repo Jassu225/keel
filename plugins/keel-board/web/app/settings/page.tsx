@@ -21,6 +21,7 @@ import { ProjectsSettings } from '@/components/ProjectsSettings';
 import { setMasterDevice, setMasterStopped } from '@/lib/masterActions';
 import { followsProject, masterView } from '@/lib/masterView';
 import { colourOf, effectiveMasterProject, masterSettingOf } from '@/lib/projects';
+import { BRIEFING_SOURCES, DEFAULT_READ_FROM, parseReadFrom } from '@/lib/desk';
 import { useSelectedProject } from '@/lib/selectedProject';
 import { projectBlock } from '@/lib/projectSettings';
 import { LABEL_MAX, isValidLabel, labelFormatError, normalizeLabel } from '@/lib/device-label';
@@ -33,6 +34,8 @@ interface BriefingSettingsForm {
   schedule: string[];
   names: string[];
   halfTime: string[];
+  /** "Read from"; null: never saved (Slack). */
+  sources?: string[] | null;
 }
 
 type DevicesChange =
@@ -607,6 +610,7 @@ export default function Settings() {
   // project's; names and half-time senders are global.
   const [brEnabled, setBrEnabled] = useState(false);
   const [brSchedule, setBrSchedule] = useState<string[]>(['00:00', '06:00', '12:00', '18:00']);
+  const [brSources, setBrSources] = useState<string[]>(DEFAULT_READ_FROM);
   const [brSlot, setBrSlot] = useState('09:00');
   const [brNames, setBrNames] = useState('Jaswanth');
   const [brHalfTime, setBrHalfTime] = useState('');
@@ -654,7 +658,7 @@ export default function Settings() {
     setBrSaved(false);
     setBrError(null);
     try {
-      const r = await post({ briefing: { enabled: brEnabled, schedule: brSchedule } });
+      const r = await post({ briefing: { enabled: brEnabled, schedule: brSchedule, sources: brSources } });
       if (!r.ok) throw new Error();
       const d: { briefing?: BriefingSettingsForm; warning?: string } = await r.json();
       // A switch meanwhile: the answer is the other project's, not the one shown.
@@ -710,10 +714,11 @@ export default function Settings() {
     setBkSaving(false);
   };
 
-  /** The project's part of Briefing (on/off, schedule); names are global and loaded on their own. */
+  /** The project's part of Briefing (on/off, schedule, Read from); names are global and loaded on their own. */
   const applyProjectBriefing = (b: Partial<BriefingSettingsForm>): void => {
     setBrEnabled(b.enabled === true);
     if (Array.isArray(b.schedule)) setBrSchedule(b.schedule);
+    setBrSources(parseReadFrom(b.sources) ?? DEFAULT_READ_FROM);
   };
 
   // Global: Briefing's names and half-time senders (GET with no project).
@@ -1311,13 +1316,14 @@ export default function Settings() {
             Briefing <LayerBadge layer="store" />
           </h2>
           <p className="mt-1 text-xs text-slate-400">
-            Each project&apos;s master Claude session (see Masters) reads the project&apos;s sources (Slack today: DMs,
-            @mentions, your name, your own promises) and puts what needs you on the{' '}
+            Each project&apos;s master Claude session (see Masters) reads the sources checked under Read from (Slack:
+            DMs, @mentions, your name, your own promises; Grain: the action items of your calls) and puts what needs
+            you on the{' '}
             <Link href="/desk" className="text-indigo-400 hover:text-indigo-300">
               Desk
             </Link>{' '}
-            page with a due time. Briefing runs for this project when it is on here and the project names at least
-            one source. Your names and half-time senders are global (above). Only you archive items there.
+            page with a due time. Briefing runs for this project when it is on here and a source it can read is
+            checked. Your names and half-time senders are global (above). Only you archive items there.
           </p>
 
           <form onSubmit={saveBriefing} className="mt-4 space-y-4">
@@ -1335,11 +1341,47 @@ export default function Settings() {
                 Enable scheduled briefings
               </label>
               <p className="mt-1 pl-6 text-[11px] text-slate-500">
-                When on, the daemon asks this project&apos;s master for a Slack pass at each time below (when the
-                project has a source). The master is started and stopped under Master. Off: nothing is
+                When on, the daemon asks this project&apos;s master for a pass at each time below (when a source it
+                can read is checked). The master is started and stopped under Master. Off: nothing is
                 scheduled, and “Brief me now” is not offered on the Desk (masters still run, for the work you ask of them).
               </p>
             </div>
+
+            <fieldset className="border-t border-slate-800 pt-3">
+              <legend className="text-xs text-slate-400">Read from</legend>
+              <div className="mt-2 flex flex-wrap gap-x-6 gap-y-2">
+                {BRIEFING_SOURCES.map((src) => {
+                  // The slack and grain commands refuse a source the project's profile does not name.
+                  const named = !!project?.sources?.includes(src);
+                  const label = src === 'slack' ? 'Slack' : 'Grain';
+                  return (
+                    <label
+                      key={src}
+                      className={`flex items-center gap-2 text-sm ${named ? 'text-slate-200' : 'text-slate-500'}`}
+                      title={named ? undefined : `This project's profile does not name ${label} as a source, so Briefing can't read it here.`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={named && brSources.includes(src)}
+                        disabled={!named}
+                        onChange={(e) => {
+                          setBrSources((cur) => BRIEFING_SOURCES.filter((x) => (x === src ? e.target.checked : cur.includes(x))));
+                          setBrSaved(false);
+                        }}
+                        className="h-4 w-4 rounded-sm border-slate-600 bg-slate-800"
+                      />
+                      {label}
+                      {!named && <span className="text-[11px] text-slate-500">(not in the project&apos;s profile)</span>}
+                    </label>
+                  );
+                })}
+              </div>
+              <p className="mt-1 text-[11px] text-slate-500">
+                Slack: DMs, @mentions, your name, your own promises. Grain: action items of the calls you were on that
+                are yours, one card per call. A source the project&apos;s profile doesn&apos;t name is greyed out: Briefing
+                can&apos;t read it here.
+              </p>
+            </fieldset>
 
             <fieldset className="border-t border-slate-800 pt-3">
               <legend className="text-xs text-slate-400">Schedule (local time)</legend>

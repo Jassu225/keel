@@ -25,11 +25,13 @@ mod sees no difference (keel-board README, "Several devices").
   `<project name>-master` (the project's name in `~/.config/keel/projects.json`),
   for example `karmasuite-master` and `agent-works-master`. `keel-board peers`
   lists it under that name, without a device prefix.
-- **Briefing applies** to a project when it is on in the board's settings and the
-  project's profile names at least one source. A pass reads only the sources the
-  `briefing` skill has a step for, which today is Slack (the `slack` command of
-  the keel-slack plugin, installed in the project). A master of a project
-  without sources still exists, for `delegate`.
+- **Briefing applies** to a project when it is on in the board's settings and a
+  source is checked under Settings → Briefing → Read from that the project can
+  use: Slack (the `slack` command of keel-slack) or Grain (the `grain` command of
+  keel-grain), its plugin installed and switched on in the project. Never saved,
+  Read from is Slack. A pass reads each with its own subagent; `--since <date>`
+  and `--only <source>` make a back-fill that leaves the cursor alone. A master
+  of a project without sources still exists, for `delegate`.
 - **Work only on request.** A master starts sessions only when the user asks it
   for work (`delegate`), and never restarts or replaces a session the user did not
   ask about.

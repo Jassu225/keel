@@ -45,15 +45,30 @@ read-only until it updates. Collection and table names did not change. It is 4
 since 0.15.0: a master belongs to a project (`meta/settings.masters`, see "The
 master"), and an older device that does not know it goes read-only too.
 
-Each daemon also writes its followed projects' profile `sources` into
-`projects/<id>.sources` (through keel's `project-context`; rewritten only when
-they change, refreshed every 5 minutes). The board reads `slack` from there.
-Briefing (the master's Slack pass, Brief me, a Slack link in `+ Add`) works for a
-project only when Settings → Briefing is on **and** its profile names `slack`.
-**Briefing applies to a project** when Briefing is on and `projects/<id>.sources`
-is a non-empty array (each run reads only the sources it has a step for, Slack
-today); a project with no sources can still have a master, which then does not
-run Briefing.
+Each daemon also writes its followed projects' `sources` into
+`projects/<id>.sources` (through keel's `project-context`: the profile's sources
+the project can use, linear, slack and grain only while their plugin is installed
+and switched on in the project; rewritten only when they change, refreshed every
+5 minutes). The board reads `slack` from there: a Slack link in `+ Add` works for
+a project only when Settings → Briefing is on **and** it has `slack`.
+
+**What a run reads** is per project: Settings → Briefing → **Read from**
+(`projectSettings[<id>].briefing.sources`, `slack` and `grain` checkboxes;
+never saved: Slack) cut to the project's `sources` (`briefingReads`,
+`src/lib/briefing/sources.ts`, twin in `web/lib/desk.ts`). `briefing context`
+prints the result as `settings.sources`; the master reads each with its own
+subagent. **Briefing applies to a project** when Briefing is on and that list is
+not empty (Brief me, scheduled runs); a project with nothing to read can still
+have a master, which then does not run Briefing. Read from is a new key in the
+project's settings: an older device's save of the project's entry leaves it in
+the store (Firestore merges nested maps), and an older device reads only
+`enabled` and `schedule`.
+
+**Grain items** (`source.kind: 'grain'`): one per action item of a call the user
+was on, key `grain:<recording id>:<offset ms>`, group `grain:<recording id>` (one
+card per call). The source fills the Slack fields (see `SlackRef`), so a board
+from before `kind` shows them, tagged Slack, until it updates; no data format
+change.
 
 Firestore: `projects/<id>/briefingItems`, `briefingRuns`, `dailyLogs`, `masterEvents`.
 
@@ -63,9 +78,13 @@ export type BriefingStage = 'calm' | 'warm' | 'hot' | 'overdue';
 export type DueRule = 'message' | 'promise' | 'dm' | 'mention' | 'fyi' | 'manual';
 export type Resolution = 'done' | 'not-mine' | 'wont-do';
 
-/** Where the item came from in Slack. Both links are always stored so items
- * can be grouped and found by either. */
+/** Where the item came from: a Slack message, or (`kind: 'grain'`) an action
+ * item of a Grain call. Both links are always stored so items can be grouped
+ * and found by either. A Grain item: `channel` = recording id, `channelName` =
+ * the call's title, `ts` = the action item's offset into the call (ms),
+ * `threadTs` null, `messageUrl` and `threadUrl` = the call, `sentAt` = its end. */
 export interface SlackRef {
+  kind?: 'slack' | 'grain';   // absent: Slack
   channel: string;            // C…/D…/G… id
   channelName: string | null; // "#ai", "DM", "group DM"
   ts: string;                 // this message's ts
@@ -88,8 +107,8 @@ export interface DueChange {
 export interface BriefingItemDoc {
   uid: string;
   projectId: string;          // the project the item belongs to (Desk shows each project's own)
-  key: string;                // `slack:<channel>:<ts>` — one item per Slack message; `typed:<uuid>` for a typed item
-  groupKey: string;           // `slack:<channel>:<threadTs ?? ts>` — every item in one thread shares it → one card; a typed item is its own group
+  key: string;                // `slack:<channel>:<ts>` — one item per Slack message; `grain:<recording>:<offset ms>` per action item of a call; `typed:<uuid>` for a typed item
+  groupKey: string;           // `slack:<channel>:<threadTs ?? ts>` — every item in one thread shares it → one card; `grain:<recording>` — one card per call; a typed item is its own group
   kind: BriefingKind;
   title: string;              // one line, what is asked or promised
   why: string;                // one line: why it is on the list / why this due time
@@ -244,12 +263,12 @@ listed project; `context` and `find` read only that project's items;
 
 | Command | Does |
 |---|---|
-| `context [--json]` | `{ now, cursor, lastRun, settings: {names, halfTime, schedule}, open: BriefingItemDoc[], knownKeys: string[] (every item's key, archived too), archivedRecent: BriefingItemDoc[] (last 14 days), board: { units: [{identifier, title, phase, linearStatus, waiting, inbox, pr, worktreeDir, liveSessions}], inboxOpen } }` |
+| `context [--json]` | `{ now, cursor, lastRun, settings: {names, halfTime, schedule, sources}, open: BriefingItemDoc[], knownKeys: string[] (every item's key, archived too), archivedRecent: BriefingItemDoc[] (last 14 days), board: { units: [{identifier, title, phase, linearStatus, waiting, inbox, pr, worktreeDir, liveSessions}], inboxOpen } }` |
 | `find --group <groupKey> \| --thread <threadUrl\|messageUrl\|ts> \| --key <key>` | matching items, open and archived |
 | `add <file.json \| ->` | upsert one item or an array. Input omits `uid`, `groupKey`, `dueHistory`, `pushedCount`, `notified` (refused; not part of an item), `status`, timestamps — the CLI derives them (`groupKey` from `source`, `clockStart`/`dueAt` from `dueFor` when `dueAt` is absent). On an existing key: updates `title`, `why`, `links`, `evidence`, `quick`, `unit`; changes `dueAt` only when `dueSetByYou` is false (recorded in `dueHistory`, `by: 'master'`); never touches an archived item (prints `{skipped: 'archived'}`). |
 | `evidence <uid> --text <t> [--url <u>]` | append one evidence line |
 | `run start --trigger <t> [--slot 06:00]` | creates a running `BriefingRunDoc` stamped with the folder's project (refused outside a listed project), prints it (uid, previous cursor). The cursor — here and in `context` — comes only from that project's runs (the collection is flat; an untagged run counts as the old master project's) |
-| `run finish <runUid> --cursor <iso> --added <n> --updated <n> [--summary <s>] [--failed <error>]` | completes the run, moves the cursor |
+| `run finish <runUid> --cursor <iso> \| --keep-cursor --added <n> --updated <n> [--summary <s>] [--failed <error>]` | completes the run, moves the cursor; `--keep-cursor` (a back-fill: an older window, or one source) completes it ok and leaves the cursor where it was |
 | `daily set <YYYY-MM-DD> --part log-in\|log-off <file.json>` | writes that part of the daily log (+ `sessions`, `logInAt`/`logOffAt`). Unused since 0.14.0 (log-in and log-off are stashed); kept so a stashed skill still works if it returns |
 | `daily get [<YYYY-MM-DD>]` | one daily log (same) |
 

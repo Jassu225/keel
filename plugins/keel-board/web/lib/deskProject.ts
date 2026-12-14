@@ -5,6 +5,7 @@
 // this Mac follows (tracked.json) or one the store has a row for. Desk items
 // always have a project: there is no "none".
 import { projectBlock, projectEntry } from '@/lib/projectSettings';
+import { parseReadFrom, type BriefingSource } from '@/lib/desk';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { boardDataDir } from './boardConfig';
@@ -28,6 +29,11 @@ export async function deskProjectOf(raw: unknown): Promise<{ projectId: string; 
 
 /** A project's Briefing `enabled` (its own settings, lib/projectSettings.ts): the store's entry when it is at least as new as the file's, else the file's. */
 export async function briefingEnabled(projectId: string): Promise<boolean> {
+  return (await briefingOf(projectId)).enabled;
+}
+
+/** A project's Briefing switch and "Read from" (null: never saved), from the same copy as briefingEnabled. */
+export async function briefingOf(projectId: string): Promise<{ enabled: boolean; readFrom: BriefingSource[] | null }> {
   let file: Record<string, unknown> = {};
   try {
     const s = JSON.parse(readFileSync(join(boardDataDir(), 'board-settings.json'), 'utf8'));
@@ -46,5 +52,5 @@ export async function briefingEnabled(projectId: string): Promise<boolean> {
     }
   }
   const block = projectBlock(src, projectId, 'briefing');
-  return !!block && block.enabled === true;
+  return { enabled: !!block && block.enabled === true, readFrom: parseReadFrom(block?.sources) };
 }

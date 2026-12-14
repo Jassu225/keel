@@ -459,6 +459,24 @@ errors_check() { # data-dir
   fi
 }
 
+# A source the profile names that has its own Keel plugin (linear → keel-linear,
+# slack → keel-slack, grain → keel-grain) is valid only while that plugin is
+# installed and switched on in the project; otherwise scripts/project-context
+# leaves it out, and the status line, the pane, the board and Briefing do too.
+source_plugins_check() { # checkout, profile JSON
+  local proj="$1" profile="$2" src root
+  for src in linear slack grain; do
+    printf '%s' "$profile" | jq -e --arg s "$src" '[.sources[]? | if type == "object" then .name else . end] | index($s) != null' >/dev/null 2>&1 || continue
+    if ! root="$(cd "$proj" 2>/dev/null && ksr_live_root "keel-$src" 2>/dev/null)"; then
+      check "plugin:keel-$src" error 0 "the profile of $proj names $src, but keel-$src is not installed, so the project has no $src source" "cd $proj && claude plugin install --scope local keel-$src@$MARKETPLACE (or take $src out of the profile's sources)"
+    elif ! ksp_plugin_on "keel-$src" "$proj"; then
+      check "plugin:keel-$src" error 0 "the profile of $proj names $src, but keel-$src is not switched on there, so the project has no $src source" "switch it on in $proj/.claude/settings.local.json (enabledPlugins \"keel-$src@$MARKETPLACE\": true), or take $src out of the profile's sources"
+    else
+      check "plugin:keel-$src" info 1 "keel-$src at $root, switched on (the profile names $src)"
+    fi
+  done
+}
+
 # A project's profile (lib/project.sh): the profile.json its own commands and
 # rules come from. When that profile is a plugin of the marketplace, its skills
 # and hooks reach Claude only once the plugin is enabled in the project.
@@ -468,12 +486,7 @@ profile_check() { # a checkout on the list
     # The new shape: the profile is the entry's keelProfile (no folder, no profile
     # plugin to switch on: its prompt files are references into plugins).
     check profile info 1 "profile of $proj: keelProfile in $(ksp_registry)"
-    local src root
-    for src in linear slack grain; do
-      ksp_profile_json "$proj" 2>/dev/null | jq -e --arg s "$src" '[.sources[]? | if type == "object" then .name else . end] | index($s) != null' >/dev/null 2>&1 || continue
-      if root="$(ksr_live_root "keel-$src" 2>/dev/null)"; then check "plugin:keel-$src" info 1 "keel-$src at $root (the profile names $src)"
-      else check "plugin:keel-$src" error 0 "the profile of $proj names $src, but keel-$src is not installed" "cd $proj && claude plugin install --scope local keel-$src@$MARKETPLACE"; fi
-    done
+    source_plugins_check "$proj" "$(ksp_profile_json "$proj" 2>/dev/null)"
     return 0
   fi
   if ! dir="$(ksp_profile_dir "$proj" 2>/dev/null)"; then
@@ -489,13 +502,7 @@ profile_check() { # a checkout on the list
     return 0
   fi
   check profile info 1 "profile of $proj: $dir"
-  # A source the profile names that has its own Keel plugin needs that plugin (linear → keel-linear, slack → keel-slack, grain → keel-grain).
-  local src root
-  for src in linear slack grain; do
-    jq -e --arg s "$src" '[.sources[]? | if type == "object" then .name else . end] | index($s) != null' "$dir/profile.json" >/dev/null 2>&1 || continue
-    if root="$(ksr_live_root "keel-$src" 2>/dev/null)"; then check "plugin:keel-$src" info 1 "keel-$src at $root (the profile names $src)"
-    else check "plugin:keel-$src" error 0 "the profile of $proj names $src, but keel-$src is not installed" "cd $proj && claude plugin install --scope local keel-$src@$MARKETPLACE"; fi
-  done
+  source_plugins_check "$proj" "$(cat "$dir/profile.json" 2>/dev/null)"
   name="$(plugin_name "$dir")"
   [ -n "$name" ] || return 0
   for f in "$SETTINGS" "$proj/.claude/settings.json" "$proj/.claude/settings.local.json"; do

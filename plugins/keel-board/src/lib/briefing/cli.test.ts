@@ -32,6 +32,7 @@ const SETTINGS: BriefingSettings = {
   schedule: ['00:00', '06:00', '12:00', '18:00'],
   names: ['Jaswanth'],
   halfTime: ['UBOSS'],
+  sources: null,
 };
 
 function env(now = MON): BriefingEnv & { store: MemoryBriefing; clock: { now: Date } } {
@@ -388,7 +389,73 @@ test('context: open by due, every key, archived in the last 14 days', async () =
   assert.deepEqual(ctx.open.map((i) => i.uid), [b.uid, a.uid]);
   assert.deepEqual(ctx.knownKeys, [a.key, b.key, c.key].sort());
   assert.deepEqual(ctx.archivedRecent, []);
-  assert.deepEqual(ctx.settings, { names: SETTINGS.names, halfTime: SETTINGS.halfTime, schedule: SETTINGS.schedule });
+  // No profile sources given: nothing to read.
+  assert.deepEqual(ctx.settings, { names: SETTINGS.names, halfTime: SETTINGS.halfTime, schedule: SETTINGS.schedule, sources: [] });
+});
+
+test('context: settings.sources is "Read from" (Slack when never saved) cut to the profile\'s sources', async () => {
+  const e = env();
+  const ctx = async (sources: BriefingSettings['sources'], profileSources: string[]) =>
+    (await context({ ...e, settings: { ...SETTINGS, sources }, profileSources }, { units: [], inboxOpen: 0 })).settings.sources;
+  assert.deepEqual(await ctx(null, ['slack', 'grain', 'linear']), ['slack']);
+  assert.deepEqual(await ctx(['grain', 'slack'], ['grain', 'linear', 'slack']), ['slack', 'grain']);
+  assert.deepEqual(await ctx(['grain'], ['slack']), []);
+  assert.deepEqual(await ctx([], ['slack', 'grain']), []);
+});
+
+/** An action item of a Grain call, as the Grain reader fills a source. */
+function grainSrc(offsetMs: number, rec = 'rec-1'): SlackRef {
+  const call = `https://grain.com/share/recording/${rec}/tok`;
+  return {
+    kind: 'grain',
+    channel: rec,
+    channelName: 'Instant meeting',
+    ts: String(offsetMs),
+    threadTs: null,
+    messageUrl: `${call}?t=${Math.floor(offsetMs / 1000)}`,
+    threadUrl: call,
+    from: { id: 'contact:jon', name: 'Jonathan Allen' },
+    text: 'Prepare Monday audit samples',
+    sentAt: MON.toISOString(),
+  };
+}
+
+test('Grain items: one per action item, one card per call, found by the call link or recording id', async () => {
+  const e = env();
+  const a = grainSrc(239051);
+  const b = grainSrc(2233261);
+  assert.equal(keyOf(a), 'grain:rec-1:239051');
+  assert.equal(groupKeyOf(a), 'grain:rec-1');
+  assert.equal(groupKeyOf(b), 'grain:rec-1');
+  const [ra, rb] = await add(e, [
+    parseInput(raw(a, { kind: 'promise', dueRule: 'promise', promise: 'none' })),
+    parseInput(raw(b, { kind: 'promise', dueRule: 'promise', promise: 'none' })),
+  ]);
+  const both = [ra.uid, rb.uid].sort();
+  const uids = (items: BriefingItemDoc[]) => items.map((i) => i.uid).sort();
+  assert.deepEqual(uids(await find(e, { group: 'grain:rec-1' })), both);
+  assert.deepEqual(uids(await find(e, { thread: a.threadUrl! })), both);
+  assert.deepEqual(uids(await find(e, { thread: 'rec-1' })), both);
+  assert.deepEqual(uids(await find(e, { thread: a.messageUrl })), [ra.uid]);
+  const item = (await e.store.getBriefingItem(P, ra.uid))!;
+  assert.equal(item.source?.kind, 'grain');
+  assert.equal(item.source?.threadTs, null);
+  // A Slack source stays without a kind (older boards read it as before).
+  assert.equal(parseInput(raw(src('1.000001'))).source.kind, undefined);
+  assert.throws(() => parseInput(raw({ ...a, kind: 'zoom' } as unknown as SlackRef)), InputError);
+});
+
+test('runFinish --keep-cursor: an ok run that leaves the cursor where it was', async () => {
+  const e = env();
+  const first = await runStart(e, 'schedule', '06:00');
+  await runFinish(e, first.uid, { cursor: '2026-10-26T06:00:00.000Z', added: 0, updated: 0 });
+  const back = await runStart(e, 'manual', null);
+  const done = await runFinish(e, back.uid, { keepCursor: true, added: 1, updated: 0, summary: 'grain from 11 Dec' });
+  assert.equal(done.status, 'ok');
+  assert.equal(done.slackCursor, null);
+  assert.equal((await context(e, { units: [], inboxOpen: 0 })).cursor, '2026-10-26T06:00:00.000Z');
+  const third = await runStart(e, 'manual', null);
+  await assert.rejects(runFinish(e, third.uid, { cursor: '2026-10-26T07:00:00.000Z', keepCursor: true, added: 0, updated: 0 }), InputError);
 });
 
 test('boardSummary: live worktrees and live sessions, inbox counts', () => {

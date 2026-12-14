@@ -67,6 +67,9 @@ export function pluginsOn(root: string, opts: RefOptions = {}): string[] {
   return [...on].sort();
 }
 
+/** The sources that have a Keel plugin of their own: one counts for a project only while its plugin is installed and switched on there (scripts/project-context keeps the same list). */
+export const SOURCE_PLUGINS: Readonly<Record<string, string>> = { linear: 'keel-linear', slack: 'keel-slack', grain: 'keel-grain' };
+
 /** Whether plugin `name` is switched on in the project at `root` (`keel` always is). */
 export function pluginOn(name: string, root: string, opts: RefOptions = {}): boolean {
   return pluginsOn(root, opts).includes(name);

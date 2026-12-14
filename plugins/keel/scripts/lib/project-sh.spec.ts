@@ -451,9 +451,16 @@ test('project-context: what the status line and the pane ask, without a node sta
     project: { remotes: ['github.com/acme/kar'] },
     sources: ['linear', { name: 'slack', use: 'chat', can: ['context'] }, { backlog: 'docs/b.md' }],
   })
-  const context = (cwd: string) => JSON.parse(f.run('project-context', [], { cwd }).out)
+  // linear, slack and grain count only while their plugin is installed (found) and switched on.
+  const linear = fakePlugin(f, 'keel-linear', { 'README.md': 'x\n' })
+  const slack = fakePlugin(f, 'keel-slack', { 'README.md': 'x\n' })
+  switchOn(kar, 'keel-linear')
+  const env = { ...linear.env, ...slack.env }
+  const context = (cwd: string) => JSON.parse(f.run('project-context', [], { cwd, env }).out)
+  assert.deepEqual(context(kar), { listed: true, id: karId, root: kar, sources: ['linear'] }, 'keel-slack found but not switched on')
+  assert.deepEqual(context(wt), { listed: true, id: karId, root: kar, sources: ['linear'] })
+  switchOn(kar, 'keel-linear', 'keel-slack')
   assert.deepEqual(context(kar), { listed: true, id: karId, root: kar, sources: ['linear', 'slack'] })
-  assert.deepEqual(context(wt), { listed: true, id: karId, root: kar, sources: ['linear', 'slack'] })
   assert.deepEqual(context(mine), { listed: true, id: mineId, root: mine, sources: [] }, 'on the list, no profile: no sources')
   assert.deepEqual(context(unlisted), { listed: false })
   assert.deepEqual(context(f.base), { listed: false })
@@ -2231,6 +2238,7 @@ test('new shape: source guard and ticket prefixes read the keelProfile', () => {
   const kar = workflowRepo(f, 'kar')
   f.add(kar)
   f.imported()
+  switchOn(kar, 'keel-linear')
   setProfile(f, kar, { ticketPrefixes: ['KAR'], sources: [{ name: 'linear' }] })
   const opts = { file: f.file, home: f.home, env: f.env() }
   assert.equal(sourceRefusal('linear', kar, opts), null)
@@ -2362,8 +2370,10 @@ function legacyWorld(more: Record<string, unknown> = {}) {
   putFile(dir, 'rules/sources/linear.md', '# Linear\n')
   putFile(dir, 'keel-plugin.json', JSON.stringify({ events: { 'worktree-setup': { after: 'scripts/setup.sh' } } }))
   putFile(dir, 'scripts/setup.sh', '#!/bin/bash\n', 0o755)
-  switchOn(kar, 'ks-kar')
-  const env = { KEEL_ROOT_KS_KAR: dir, KEEL_ROOT_KEEL: join(SCRIPTS_DIR, '..') }
+  // linear is a valid source only while keel-linear is installed and switched on.
+  const linear = fakePlugin(f, 'keel-linear', { 'README.md': 'x\n' })
+  switchOn(kar, 'ks-kar', 'keel-linear')
+  const env = { KEEL_ROOT_KS_KAR: dir, KEEL_ROOT_KEEL: join(SCRIPTS_DIR, '..'), ...linear.env }
   return { f, kar, dir, env }
 }
 

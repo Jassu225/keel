@@ -50,6 +50,8 @@ test('desk: the tag is Slack with a source and Typed without one', () => {
   const typed = buildTypedItem({ projectId: 'a-111', text: 'x', uuid: 'u1', now: NOW });
   assert.equal(tagOf(slackItem()), 'Slack');
   assert.equal(tagOf(typed), 'Typed');
+  assert.equal(tagOf(slackItem({ source: { ...slackItem().source!, kind: 'grain' } })), 'Grain');
+  assert.equal(tagOf(slackItem({ source: { ...slackItem().source!, kind: 'slack' } })), 'Slack');
   assert.equal(isTyped(typed), true);
   assert.equal(isTyped(slackItem()), false);
 });
@@ -207,9 +209,13 @@ test('applyDue: a due on a typed fyi makes it an ask that escalates; a Slack ite
   assert.equal(slack.kind, 'fyi');
 });
 
-test('masterBriefingApplies: Briefing on AND the project names at least one source (any, not only Slack)', () => {
+test('masterBriefingApplies: Briefing on AND a source checked under Read from (Slack when never saved) that the profile names', () => {
   assert.equal(masterBriefingApplies(true, { sources: ['slack'] }), true);
-  assert.equal(masterBriefingApplies(true, { sources: ['linear'] }), true);
+  assert.equal(masterBriefingApplies(true, { sources: ['linear'] }), false); // no step reads linear
+  assert.equal(masterBriefingApplies(true, { sources: ['grain'] }), false); // Read from never saved: Slack only
+  assert.equal(masterBriefingApplies(true, { sources: ['grain'] }, ['grain']), true);
+  assert.equal(masterBriefingApplies(true, { sources: ['slack'] }, ['grain']), false);
+  assert.equal(masterBriefingApplies(true, { sources: ['slack', 'grain'] }, []), false);
   assert.equal(masterBriefingApplies(false, { sources: ['slack'] }), false);
   assert.equal(masterBriefingApplies(true, { sources: [] }), false);
   assert.equal(masterBriefingApplies(true, {}), false);

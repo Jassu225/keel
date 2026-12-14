@@ -35,6 +35,7 @@ import { getSettingsDoc, mergeSettingsDoc, serverConfig, SHARED_SETTINGS_BLOCKS,
 import type { SettingsDoc } from '@/lib/types';
 import { defaultDataDir } from '@/lib/tryMode';
 import { isProjectId } from '@/lib/projects';
+import { parseReadFrom, type BriefingSource } from '@/lib/desk';
 import { deskProjectOf } from '@/lib/deskProject';
 import { PROJECT_BRIEFING_KEYS, projectBlock, removeCommandFor } from '@/lib/projectSettings';
 
@@ -77,6 +78,8 @@ interface Briefing {
   schedule: string[];
   names: string[];
   halfTime: string[];
+  /** "Read from" (per project; lib/desk.ts briefingReads); null: never saved (Slack). */
+  sources: BriefingSource[] | null;
 }
 interface TranscriptBackup {
   enabled: boolean;
@@ -102,6 +105,7 @@ const DEFAULT_BRIEFING: Briefing = {
   schedule: ['00:00', '06:00', '12:00', '18:00'],
   names: ['Jaswanth'],
   halfTime: [],
+  sources: null,
 };
 const SLOT = /^([01]\d|2[0-3]):[0-5]\d$/;
 
@@ -118,8 +122,12 @@ function parseBriefing(b: Record<string, unknown>, base: Briefing): Briefing {
     schedule: strings(b.schedule, base.schedule, (x) => SLOT.test(x)).sort(),
     names: strings(b.names, base.names, (x) => x !== ''),
     halfTime: strings(b.halfTime, base.halfTime, (x) => x !== ''),
+    sources: 'sources' in b ? parseReadFrom(b.sources) : base.sources,
   };
 }
+
+/** A project's own Briefing keys, as stored in its entry ("Read from" only once saved). */
+const projectBriefing = (p: Briefing): Raw => ({ enabled: p.enabled, schedule: p.schedule, ...(p.sources ? { sources: p.sources } : {}) });
 
 /** The whole file as stored, so a save keeps blocks this route does not edit
  * (e.g. transcriptBackup, read by the daemon's backupSettings()). */
@@ -313,7 +321,7 @@ export async function POST(req: Request): Promise<NextResponse> {
       gcsArchive: { ...current.gcsArchive },
       reminders: { ...current.reminders },
       transcriptBackup: { ...current.transcriptBackup },
-      briefing: { enabled: current.briefing.enabled, schedule: current.briefing.schedule },
+      briefing: projectBriefing(current.briefing),
     };
     if (isObj(body.gcsArchive)) {
       const g = body.gcsArchive;
@@ -326,8 +334,7 @@ export async function POST(req: Request): Promise<NextResponse> {
     if (isObj(body.reminders)) entry.reminders = parseReminders({ ...current.reminders, ...(body.reminders as Raw) });
     if (isObj(body.transcriptBackup)) entry.transcriptBackup = parseBackup({ ...current.transcriptBackup, ...(body.transcriptBackup as Raw) });
     if (briefingProject) {
-      const p = parseBriefing(body.briefing as Raw, current.briefing);
-      entry.briefing = { enabled: p.enabled, schedule: p.schedule };
+      entry.briefing = projectBriefing(parseBriefing(body.briefing as Raw, current.briefing));
     }
     entry.updatedAt = now;
     content.projectSettings = { ...(isObj(raw.projectSettings) ? raw.projectSettings : {}), [projectId]: entry };
