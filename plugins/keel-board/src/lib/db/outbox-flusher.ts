@@ -38,13 +38,17 @@ export async function flushTick(
   return r;
 }
 
-export function startOutboxFlusher(outbox: Outbox, log: (...a: unknown[]) => void): () => void {
+/** `onApplied`: the store paths each flush wrote (the daemon gives Desk items written offline their references then). */
+export function startOutboxFlusher(outbox: Outbox, log: (...a: unknown[]) => void, onApplied?: (paths: string[]) => void): () => void {
   const st: FlusherState = { backoffMs: 0, nextAt: 0 };
   let busy = false;
   const timer = setInterval(() => {
     if (busy) return;
     busy = true;
     flushTick(outbox, st, Date.now(), log)
+      .then((r) => {
+        if (r?.appliedPaths?.length) onApplied?.(r.appliedPaths);
+      })
       .catch((e) => log('outbox flush failed', (e as Error)?.message))
       .finally(() => {
         busy = false;

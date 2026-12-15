@@ -61,6 +61,37 @@ export const masterBriefingApplies = (
   readFrom?: readonly string[] | null,
 ): boolean => enabled && briefingReads(readFrom, project?.sources).length > 0;
 
+// ── Desk references (twin of src/lib/briefing/refs.ts) ──────────────────────
+
+const DESK_REF = /^([A-Za-z0-9]{1,4})-[Dd](\d+)(?:\.(\d+))?$/;
+
+/** A Desk reference: a card (`KS-D7`, item null) or an item (`KS-D7.2`); null for anything else. */
+export function parseDeskRef(text: string): { prefix: string; card: number; item: number | null } | null {
+  const m = DESK_REF.exec(text.trim());
+  if (!m) return null;
+  const card = Number(m[2]);
+  const item = m[3] === undefined ? null : Number(m[3]);
+  if (card < 1 || (item !== null && item < 1)) return null;
+  return { prefix: m[1].toUpperCase(), card, item };
+}
+
+/**
+ * A new item's references when the board writes it: its card's (an item of the
+ * card, `members`, has one), else a new card from `newCard`; the index one past
+ * the card's highest. Null when no card number can be had now.
+ */
+export async function refsForNewItem(
+  members: readonly BriefingItemDoc[],
+  newCard: () => Promise<string | null>,
+): Promise<{ ref: string; groupRef: string } | null> {
+  let groupRef: string | null = members.find((m) => m.groupRef && parseDeskRef(m.groupRef)?.item === null)?.groupRef ?? null;
+  if (!groupRef) groupRef = await newCard().catch(() => null);
+  if (!groupRef) return null;
+  let top = 0;
+  for (const m of members) if (m.groupRef === groupRef) top = Math.max(top, (m.ref ? parseDeskRef(m.ref)?.item : null) ?? 0);
+  return { ref: `${groupRef}.${top + 1}`, groupRef };
+}
+
 // ── ids (twin of src/lib/briefing/keys.ts) ──────────────────────────────────
 
 /** `key` with every character outside [A-Za-z0-9_-] replaced by `_`. */

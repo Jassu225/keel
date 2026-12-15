@@ -72,6 +72,31 @@ function TagChip({ it }: { it: BriefingItemDoc }) {
   );
 }
 
+/** A Desk reference (KS-D7, KS-D7.2): click to copy it, to paste into any chat (`keel-board desk show <ref>` reads it). */
+function RefChip({ text }: { text?: string }) {
+  const [copied, setCopied] = useState(false);
+  if (!text) return null;
+  const copy = async (): Promise<void> => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1200);
+    } catch {
+      // clipboard blocked: the reference stays selectable
+    }
+  };
+  return (
+    <button
+      type="button"
+      onClick={copy}
+      title={`Copy ${text}: paste it into any chat; an agent reads it with keel-board desk show ${text}`}
+      className="rounded border border-slate-700 px-1.5 py-px font-mono text-[11px] text-slate-300 select-all hover:border-indigo-700 hover:text-indigo-200"
+    >
+      {copied ? 'copied ✓' : text}
+    </button>
+  );
+}
+
 // ── data shaping ──────────────────────────────────────────────────────────────
 function buildGroups(items: BriefingItemDoc[], now: number): Group[] {
   const d = new Date(now);
@@ -120,6 +145,7 @@ function tagsFor(it: BriefingItemDoc, nextUp: boolean): string[] {
 
 function ItemRow({
   it,
+  refText,
   stage,
   now,
   nextUp,
@@ -128,6 +154,8 @@ function ItemRow({
   onArchive,
 }: {
   it: BriefingItemDoc;
+  /** The reference shown: the item's on a card of several, else the card's. */
+  refText?: string;
   stage: BriefingStage;
   now: number;
   nextUp: boolean;
@@ -144,6 +172,7 @@ function ItemRow({
             {KIND_LABEL[it.kind]}
           </span>
           <TagChip it={it} />
+          <RefChip text={refText ?? it.ref} />
           {it.source && <span>{sourceLabel(it)}</span>}
           {it.source && <span className="text-slate-500">·</span>}
           <span title={it.source?.sentAt ? new Date(it.source.sentAt).toLocaleString() : undefined}>
@@ -240,6 +269,7 @@ function GroupCard({
           <span className="font-mono text-[11px] uppercase tracking-widest text-slate-500">
             {head.source?.kind === 'grain' ? 'Call' : 'Thread'} · {g.items.length} items
           </span>
+          <RefChip text={head.groupRef} />
           <span>{head.source?.channelName ?? ''}</span>
           {head.source?.threadUrl && (
             <a
@@ -265,6 +295,7 @@ function GroupCard({
         <div key={it.uid} className={i > 0 ? 'border-t border-slate-800/80 pt-3' : ''}>
           <ItemRow
             it={it}
+            refText={many ? it.ref : (it.groupRef ?? it.ref)}
             stage={g.stages[i]}
             now={now}
             nextUp={nextUp && i === 0}
@@ -296,6 +327,7 @@ function NextUp({ g, now, setDialog }: { g: Group; now: number; setDialog: (d: D
           {KIND_LABEL[it.kind]}
         </span>
         <TagChip it={it} />
+        <RefChip text={g.items.length > 1 ? it.ref : (it.groupRef ?? it.ref)} />
         <span className={`text-[13px] ${accent}`}>
           {it.source ? `${sourceLabel(it)} · ` : ''}
           {when(it.source?.sentAt ?? it.receivedAt, now)}
@@ -383,6 +415,7 @@ function FyiSection({ groups, now }: { groups: Group[]; now: number }) {
                 <TagChip it={it} />
                 {it.source && <span className="truncate">{sourceLabel(it)}</span>}
               </span>
+              <RefChip text={it.ref} />
               <span className="min-w-0 flex-[999_1_360px] text-slate-300">
                 {it.source?.messageUrl ? (
                   <a href={it.source.messageUrl} target="_blank" rel="noreferrer" className="text-slate-300 hover:text-white">
@@ -438,6 +471,7 @@ function ArchivedToday({ items, now }: { items: BriefingItemDoc[]; now: number }
               <span className="rounded-sm bg-slate-800 px-1.5 text-xs text-slate-300">
                 {it.resolution ? RESOLUTION_LABEL[it.resolution] : 'archived'}
               </span>
+              <RefChip text={it.ref} />
               <span className="min-w-0 flex-1 text-slate-300">{it.title}</span>
               {it.archiveNote && <span className="text-slate-500">“{it.archiveNote}”</span>}
             </li>

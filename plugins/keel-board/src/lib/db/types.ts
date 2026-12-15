@@ -362,6 +362,12 @@ export interface DeviceStore {
   /** Merge `{sources}` into `projects/<id>` (the profile's source names, published by the daemon). Throws ProjectRowMissingError without a row. */
   setProjectSources(id: string, sources: string[]): Promise<void>;
   /**
+   * The next Desk card number of a project, in one transaction: n = max(row.nextDesk
+   * ?? 1, atLeast); `nextDesk` is written as n + 1 and n is returned. Throws
+   * ProjectRowMissingError without a row.
+   */
+  nextDeskNumber(id: string, atLeast: number): Promise<number>;
+  /**
    * Put `profile` on `projects/<id>` (merge-written: `profile` whole, `profileUpdatedAt` = the store's
    * time, `profileUpdatedBy` = `by`; no other field changes) and keep what it replaces: the row's
    * current profile goes to `profileVersions/<id>-<ms>` in the same write, then the project's
@@ -457,6 +463,8 @@ export interface ProjectDoc {
   unitPrefix?: string;
   /** The next unit number to hand out (`keel-board projects next-unit`; only ever raised, in a transaction). */
   nextUnit?: number;
+  /** The next Desk card number to hand out (`<unitPrefix>-D<n>`; only ever raised, in a transaction; lib/briefing/refs.ts). */
+  nextDesk?: number;
   /** The names in the project's profile `sources` (`linear`, `slack`, `grain`, `vercel`), published by a daemon that follows the project. Absent or empty: the project uses none. */
   sources?: string[];
   /**
@@ -859,6 +867,9 @@ export interface BriefingItemDoc {
   kind: BriefingKind;
   title: string; // one line, what is asked or promised
   why: string; // one line: why it is on the list / why this due time
+  /** The item's Desk reference, `<project prefix>-D<card>.<n>` (KS-D7.2), and its card's, `<prefix>-D<card>` (KS-D7): given once by the project's master device's daemon (lib/briefing/refs.ts), never changed. Absent until then, and on items archived before references existed. */
+  ref?: string;
+  groupRef?: string;
   /** Where it came from (Slack, or a Grain call: `source.kind`). Absent on a typed item (key `typed:<uuid>`, createdBy 'you', dueRule 'manual'). */
   source?: SlackRef;
   receivedAt: string; // ISO (= source.sentAt)
@@ -960,6 +971,13 @@ export interface BriefingStore {
   getBriefingItems(projectId: string, filter?: BriefingItemFilter): Promise<BriefingItemDoc[]>;
   getBriefingItem(projectId: string, uid: string): Promise<BriefingItemDoc | null>;
   upsertBriefingItem(projectId: string, doc: BriefingItemDoc): Promise<void>;
+  /**
+   * Give an item its Desk references, in one transaction: written (only those two
+   * fields) when the item exists and has none yet, so two Macs never number one
+   * item; false when it already had one (or is gone). The one item write that is
+   * not whole-doc, so it never undoes an archive or a due change.
+   */
+  claimBriefingItemRefs(projectId: string, uid: string, refs: { ref: string; groupRef: string }): Promise<boolean>;
   /** Newest first. */
   getBriefingRuns(projectId: string): Promise<BriefingRunDoc[]>;
   getBriefingRun(projectId: string, uid: string): Promise<BriefingRunDoc | null>;

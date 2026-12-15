@@ -308,6 +308,19 @@ class FirestoreBriefing implements BriefingStore {
     await this.ob.write([setOp(briefingItemsCol(this.fs, projectId).doc(doc.uid), doc)]);
   }
 
+  async claimBriefingItemRefs(projectId: string, uid: string, refs: { ref: string; groupRef: string }): Promise<boolean> {
+    // A transaction, never queued: it runs only online (after the outbox flushed, or at start).
+    const doc = briefingItemsCol(this.fs, projectId).doc(uid);
+    return timed(
+      this.fs.runTransaction(async (tx) => {
+        const snap = await tx.get(doc);
+        if (!snap.exists || (snap.data() as BriefingItemDoc).ref) return false;
+        tx.update(doc, { ref: refs.ref, groupRef: refs.groupRef });
+        return true;
+      }),
+    );
+  }
+
   async getBriefingRuns(projectId: string): Promise<BriefingRunDoc[]> {
     const snap = await timed(briefingRunsCol(this.fs, projectId).orderBy('startedAt', 'desc').get());
     return snap.docs.map((d) => d.data() as BriefingRunDoc);

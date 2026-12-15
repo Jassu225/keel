@@ -278,3 +278,12 @@ test("the board's outbox twin (web/lib/outbox.ts) stamps the same data format", 
   assert.equal(Number(m![1]), SCHEMA_VERSION);
   assert.match(web, /schemaVersion: SCHEMA_VERSION/);
 });
+
+test('flush reports the documents it wrote (appliedPaths)', async () => {
+  const { ob, store } = setup();
+  store.mode = 'offline';
+  await ob.write([set('briefingItems/a', { uid: 'a' }), set('sessions/s', { id: 's' })]);
+  store.mode = 'ok';
+  const r = await ob.flush();
+  assert.deepEqual([...(r.appliedPaths ?? [])].sort(), ['briefingItems/a', 'sessions/s']);
+});

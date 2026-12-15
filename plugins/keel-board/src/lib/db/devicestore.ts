@@ -282,6 +282,17 @@ export function docDeviceStore(db: DocDb): DeviceStore {
       if (!out) throw new Error('store writes are off');
       return n;
     },
+    async nextDeskNumber(id, atLeast) {
+      if (!db.transact) throw new Error('this store has no transactions');
+      let n = 0;
+      const out = await db.transact(`${PROJECTS}/${id}`, async (cur) => {
+        if (!cur) throw new ProjectRowMissingError(id);
+        n = nextNumber(cur.nextDesk, atLeast);
+        return { nextDesk: n + 1 };
+      });
+      if (!out) throw new Error('store writes are off');
+      return n;
+    },
     async raiseNextUnit(id, atLeast) {
       if (!db.transact) throw new Error('this store has no transactions');
       let wrote = false;

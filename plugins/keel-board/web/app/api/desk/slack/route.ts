@@ -15,6 +15,7 @@
 import { NextResponse } from 'next/server';
 import { addEvidence, briefingApplies, buildSlackItem, decideSlack, itemUid, slackKey, parseSlackLink, resolveDueAt, slackGroupKey } from '@/lib/desk';
 import { briefingEnabled, deskProjectOf } from '@/lib/deskProject';
+import { withDeskRefs } from '@/lib/deskRefs';
 import { BriefingItemExistsError, createBriefingItem, getBriefingItem, getBriefingItemsByGroup, putBriefingItem, queuedWriteRefusal } from '@/lib/serverdb';
 import { fetchMessage, fetchName, slackToken } from '@/lib/slackApi';
 
@@ -80,14 +81,18 @@ export async function POST(req: Request): Promise<NextResponse> {
       msg.user ? fetchName(token, msg.user) : Promise.resolve(null),
       fetchName(token, link.channel),
     ]);
-    const item = buildSlackItem({
-      projectId: project.projectId,
-      link,
-      url,
-      msg: { ts: msg.ts ?? link.ts, text, userId: msg.user ?? '', userName, channelName },
-      dueAt: due,
-      now,
-    });
+    // Its Desk reference (KS-D7.2) is given as it is written.
+    const item = await withDeskRefs(
+      buildSlackItem({
+        projectId: project.projectId,
+        link,
+        url,
+        msg: { ts: msg.ts ?? link.ts, text, userId: msg.user ?? '', userName, channelName },
+        dueAt: due,
+        now,
+      }),
+      project.row,
+    );
     await createBriefingItem(item);
     return NextResponse.json({ ok: true, item, added: 'created' });
   } catch (e) {

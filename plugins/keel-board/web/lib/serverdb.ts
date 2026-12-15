@@ -749,6 +749,34 @@ export async function getProjectDoc(id: string): Promise<ProjectDoc | null> {
   );
 }
 
+/**
+ * The project's next Desk card number (`projects/<id>.nextDesk`, one transaction),
+ * so an item made on the board has its reference when it is written. Null when it
+ * can't be had now (PocketBase, offline, held, writes queued, no row): the master
+ * device's deskRefs job gives the reference then (src/lib/briefing/refs.ts).
+ */
+export async function nextDeskNumber(id: string): Promise<number | null> {
+  const cfg = serverConfig();
+  if (cfg.dbProvider === 'pocketbase') return null;
+  if (settingsUnread(cfg.dataDir) || readOnlyReason(cfg.dataDir) || outboxEntries(cfg.dataDir).length > 0) return null;
+  try {
+    const fs = await adminFirestore(cfg);
+    const ref = fs.doc(`${FS_PROJECTS}/${id}`);
+    return await withTimeout(
+      fs.runTransaction(async (tx) => {
+        const snap = await tx.get(ref);
+        if (!snap.exists) return null;
+        const c = (snap.data() as { nextDesk?: unknown }).nextDesk;
+        const n = typeof c === 'number' && Number.isFinite(c) ? Math.max(Math.floor(c), 1) : 1;
+        tx.update(ref, { nextDesk: n + 1 });
+        return n;
+      }),
+    );
+  } catch {
+    return null;
+  }
+}
+
 /** Merge a project's name and/or colour into its shared row (the row must exist: the daemon creates it). */
 export async function mergeProjectDoc(id: string, patch: Partial<Pick<ProjectDoc, 'name' | 'colour'>>): Promise<void> {
   const cfg = serverConfig();

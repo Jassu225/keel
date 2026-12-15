@@ -145,6 +145,12 @@ export class MemoryBriefing implements BriefingStore {
   async upsertBriefingItem(_p: string, doc: BriefingItemDoc): Promise<void> {
     this.items.set(doc.uid, structuredClone(doc));
   }
+  async claimBriefingItemRefs(_p: string, uid: string, refs: { ref: string; groupRef: string }): Promise<boolean> {
+    const d = this.items.get(uid);
+    if (!d || d.ref) return false;
+    this.items.set(uid, { ...d, ref: refs.ref, groupRef: refs.groupRef });
+    return true;
+  }
   async getBriefingRuns(): Promise<BriefingRunDoc[]> {
     return [...this.runs.values()]
       .sort((a, b) => b.startedAt.localeCompare(a.startedAt))

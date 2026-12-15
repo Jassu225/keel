@@ -5,6 +5,15 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
 
 ## ks-flow
 
+- **Two writers adding to the same Desk card at the same moment can clash on its
+  references.** A card's number comes from a transaction on
+  `projects/<id>.nextDesk`, but an item's place on the card (`KS-D7.<n>`) is one
+  past the highest the writer read. So two items written to one card at once (the
+  master's pass and a link pasted on the board, say) can get the same `.n`, or a
+  brand-new card can take two numbers. Nothing checks references for uniqueness.
+  Noted 2026-12-15 (keel-board 0.29); fix with a per-card counter in a
+  transaction, or a check in the `deskRefs` job that renumbers a clash once.
+
 - **Each Mac's installed plugins drift apart, and the project's sources with
   them.** Since keel 2.16 a project's `linear`, `slack` and `grain` sources
   count only while their plugin is installed and switched on in the project

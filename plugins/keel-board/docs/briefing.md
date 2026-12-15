@@ -64,6 +64,31 @@ project's settings: an older device's save of the project's entry leaves it in
 the store (Firestore merges nested maps), and an older device reads only
 `enabled` and `schedule`.
 
+**References** (keel-board 0.29): every Desk card has one, `<unit prefix>-D<n>`
+(`KS-D7`), and every item one, `<card>.<i>` (`KS-D7.2`), stored on the item as
+`groupRef` and `ref`. They are given **as the item is written**, on any Mac:
+`briefing add` and the board's `+ Add` and pasted Slack link
+(`web/lib/deskRefs.ts`) read the card's items by `groupKey` (archived ones too):
+the item joins the card's number when one has it, else the card takes
+`projects/<id>.nextDesk` (a transaction); its index is one past the card's
+highest (`refsForNewItem`, `src/lib/briefing/refs.ts`, twin in `web/lib/desk.ts`).
+Only when no number can be had then (offline, writes queued, PocketBase from the
+board, no unit prefix) is the item written without one. Then the daemon of the Mac
+that wrote it fills it in as its outbox flushes those writes to the store (the
+flush reports the paths it wrote), and once per daemon start each Mac fills in the
+open items still without one (job `deskRefsAtStart`, which then does nothing; it
+also numbers the open items from before 0.29, so an old card may get a higher
+number than one made meanwhile). No timer. `src/lib/briefing/refs-job.ts`: each
+item is claimed in a transaction (`claimBriefingItemRefs`: written only when the
+item has none, those two fields only, the one item write that is not whole-doc),
+so two Macs never number one item; what this Mac gave is remembered in
+`<dataDir>/master/<projectId>/desk-refs.json`, so an item whose reference a racing
+whole-doc write dropped gets the same one back at the next start. Given once, never changed; items archived before 0.29
+have none. `keel-board desk show <ref> [--json]` prints a card or an item from
+any folder (`src/lib/briefing/show.ts`); the Keel rules tell agents to run it for
+a pasted reference. The Desk shows each as a copy chip: the card's on a card of
+several items, else the item's card.
+
 **Grain items** (`source.kind: 'grain'`): one per action item of a call the user
 was on, key `grain:<recording id>:<offset ms>`, group `grain:<recording id>` (one
 card per call). The source fills the Slack fields (see `SlackRef`), so a board

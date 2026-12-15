@@ -413,6 +413,9 @@ export interface BriefingItemDoc {
   kind: BriefingKind;
   title: string;
   why: string;
+  /** Desk references: the item's (`KS-D7.2`) and its card's (`KS-D7`); absent until the master device's daemon gives them (src/lib/briefing/refs.ts). */
+  ref?: string;
+  groupRef?: string;
   /** Where it came from (Slack, or a Grain call: `source.kind`); absent on a typed item (key `typed:<uuid>`, createdBy 'you', dueRule 'manual'). */
   source?: SlackRef;
   /** The project the item belongs to. An item without one (from before Desk) shows nowhere. */

@@ -12,6 +12,7 @@ import { randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { applyTypedText, buildTypedItem, isTyped, resolveDueAt } from '@/lib/desk';
 import { deskProjectOf } from '@/lib/deskProject';
+import { withDeskRefs } from '@/lib/deskRefs';
 import { createBriefingItem, getBriefingItems, putBriefingItem, queuedWriteRefusal } from '@/lib/serverdb';
 
 export const dynamic = 'force-dynamic';
@@ -35,7 +36,8 @@ export async function POST(req: Request): Promise<NextResponse> {
   if (due === null) {
     return NextResponse.json({ error: 'a valid dueAt (ISO) or relative ("30m" / "2h" / "1d") is required' }, { status: 400 });
   }
-  const item = buildTypedItem({ projectId: project.projectId, text, dueAt: due, uuid: randomUUID(), now });
+  // Its Desk reference (KS-D7) is given as it is written.
+  const item = await withDeskRefs(buildTypedItem({ projectId: project.projectId, text, dueAt: due, uuid: randomUUID(), now }), project.row);
   try {
     await createBriefingItem(item);
   } catch (e) {

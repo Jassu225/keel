@@ -103,6 +103,8 @@ export interface FlushResult {
   offline: boolean;
   /** Waiting for a timed-out write to settle (see SETTLE_MS). */
   settling: boolean;
+  /** The documents this flush wrote (store paths), for work that waits on them (Desk references). */
+  appliedPaths?: string[];
 }
 
 export const WRITE_TIMEOUT_MS = 8_000;
@@ -363,7 +365,7 @@ export class Outbox {
   }
 
   private async flushOnce(): Promise<FlushResult> {
-    const res: FlushResult = { applied: 0, failed: 0, remaining: 0, offline: false, settling: false };
+    const res: FlushResult = { applied: 0, failed: 0, remaining: 0, offline: false, settling: false, appliedPaths: [] };
     const files = this.files();
     if (files.length === 0) return res;
     // Behind on the data format: hold the queue (it is from before; the updated
@@ -440,6 +442,7 @@ export class Outbox {
         await this.applyOps(chunk.flatMap((g) => g.ops), this.timeoutMs * 2);
         this.remove(chunk.flatMap((g) => g.files));
         res.applied += chunk.length;
+        for (const g of chunk) res.appliedPaths!.push(...new Set(g.ops.map((o) => o.path)));
         continue;
       } catch (e) {
         if (isNetworkError(e)) {
@@ -453,6 +456,7 @@ export class Outbox {
           await this.applyOps(g.ops, this.timeoutMs);
           this.remove(g.files);
           res.applied++;
+          res.appliedPaths!.push(...new Set(g.ops.map((o) => o.path)));
         } catch (e) {
           if (isNetworkError(e)) {
             res.offline = true;

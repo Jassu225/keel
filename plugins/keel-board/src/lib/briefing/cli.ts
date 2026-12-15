@@ -24,6 +24,7 @@ import { clockStartFor, dueFor } from './escalation.js';
 import { deviceMap, isLiveCard } from '../liveunits.js';
 import { groupKeyOf, inThread, itemUid, keyOf } from './keys.js';
 import { briefingReads, type BriefingSource } from './sources.js';
+import { refsForNewItem } from './refs.js';
 import { runsOfProject } from '../master-device.js';
 
 export interface BriefingEnv {
@@ -37,6 +38,8 @@ export interface BriefingEnv {
   settings: BriefingSettings;
   /** The profile `sources` of the folder's project (keel's project-context); what a run reads is cut to these. */
   profileSources?: string[];
+  /** A new Desk card reference for the folder's project (`KS-D7`, from its counter), or null when none can be had now (lib/briefing/refs.ts). */
+  newCard?: () => Promise<string | null>;
   now: () => Date;
 }
 
@@ -247,7 +250,7 @@ export interface BriefingItemInput {
 }
 
 export type AddResult =
-  | { uid: string; key: string; action: 'created' | 'updated' | 'unchanged'; dueAt: string; dueChanged?: true; dueKept?: true }
+  | { uid: string; key: string; action: 'created' | 'updated' | 'unchanged'; dueAt: string; dueChanged?: true; dueKept?: true; ref?: string }
   | { uid: string; key: string; skipped: 'archived' }
   | { uid: string; key: string; skipped: 'other-project'; reason: string };
 
@@ -381,9 +384,11 @@ async function addOne(env: BriefingEnv, input: BriefingItemInput): Promise<AddRe
 
   if (!existing) {
     const groupKey = groupKeyOf(input.source);
+    const group = await env.store.getBriefingItems(env.projectId, { groupKey });
+    // Its Desk references, given as it is written (the master device's deskRefs job only fills in what this could not).
+    const refs = await refsForNewItem(group.filter((i) => i.projectId === projectId), env.newCard);
     let linkedTo = input.linkedTo;
     if (linkedTo === undefined) {
-      const group = await env.store.getBriefingItems(env.projectId, { groupKey });
       const archived = group.filter((i) => i.status === 'archived');
       linkedTo =
         group.length && archived.length === group.length
@@ -424,9 +429,10 @@ async function addOne(env: BriefingEnv, input: BriefingItemInput): Promise<AddRe
       runId: input.runId ?? null,
       createdAt: now,
       updatedAt: now,
+      ...(refs ?? {}),
     };
     await env.store.upsertBriefingItem(env.projectId, doc);
-    return { uid, key, action: 'created', dueAt };
+    return { uid, key, action: 'created', dueAt, ...(refs ? { ref: refs.ref } : {}) };
   }
 
   if (existing.projectId && existing.projectId !== projectId) {

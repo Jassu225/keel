@@ -570,3 +570,26 @@ test('evidence works on a typed item (no source)', async () => {
   assert.equal((await find(e, { key: 'typed:abc' })).length, 1, 'find by key reaches a typed item');
   assert.equal((await find(e, { thread: 'https://x/archives/C123/p1761472800000100' })).length, 0, 'a typed item has no thread');
 });
+
+test('add: a new item gets its Desk references as it is written; a card keeps its number; none when no number can be had', async () => {
+  const e = env();
+  let n = 6;
+  const withCard = { ...e, newCard: async () => `KS-D${++n}` };
+  const a = grainSrc(100);
+  const b = grainSrc(200);
+  const other = grainSrc(300, 'rec-2');
+  const [ra, rb, ro] = await add(withCard, [
+    parseInput(raw(a, { kind: 'promise', dueRule: 'promise', promise: 'none' })),
+    parseInput(raw(b, { kind: 'promise', dueRule: 'promise', promise: 'none' })),
+    parseInput(raw(other, { kind: 'promise', dueRule: 'promise', promise: 'none' })),
+  ]);
+  assert.equal('ref' in ra && ra.ref, 'KS-D7.1');
+  assert.equal('ref' in rb && rb.ref, 'KS-D7.2', 'the same call: the same card');
+  assert.equal('ref' in ro && ro.ref, 'KS-D8.1');
+  const doc = (await e.store.getBriefingItem(P, ra.uid))!;
+  assert.equal(doc.groupRef, 'KS-D7');
+  // No number now (offline, no prefix): written without one, for the master device's job to fill in.
+  const [rn] = await add({ ...e, newCard: async () => null }, [parseInput(raw(grainSrc(400, 'rec-3'), { kind: 'promise', dueRule: 'promise', promise: 'none' }))]);
+  assert.equal('ref' in rn ? rn.ref : undefined, undefined);
+  assert.equal((await e.store.getBriefingItem(P, rn.uid))!.ref, undefined);
+});

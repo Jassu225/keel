@@ -20,8 +20,10 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   statSync,
   watch,
+  writeFileSync,
   type FSWatcher,
 } from 'node:fs';
 import { homedir } from 'node:os';
@@ -33,6 +35,7 @@ import { daemonGates, tryBackupAllowed, tryMode, tryModeLogLine, tryStoreRefusal
 import { createProvider } from './lib/db/index.js';
 import { startOutboxFlusher } from './lib/db/outbox-flusher.js';
 import type {
+  BriefingItemDoc,
   DeviceDoc,
   DeviceMasterStatus,
   LiveSession,
@@ -51,6 +54,8 @@ import { syncUnitPrefixRows } from './lib/unit-prefix-sync.js';
 import { defaultProjectContextRunnerAsync, parseProjectContext, sourcesToPublish } from './lib/project-sources.js';
 import { backupSettings, briefingSettings, reminderSettings } from './lib/boardsettings.js';
 import { briefingReads } from './lib/briefing/sources.js';
+import type { RememberedRefs } from './lib/briefing/refs.js';
+import { fillDeskRefs, type FillDeps } from './lib/briefing/refs-job.js';
 import { composeNotices, owedNotices, recordNotices } from './lib/briefing/notices.js';
 import {
   beatState,
@@ -1424,6 +1429,7 @@ const JOB_TITLES: Record<string, string> = {
   linear: 'Linear refresh',
   inbox: 'Plannotator Inbox read',
   briefingNotices: 'Briefing notices',
+  deskRefsAtStart: 'Desk references (once at start)',
   briefingSchedule: 'Briefing schedule',
   master: 'Master supervisor',
   masterStatus: 'Master status',
@@ -3194,6 +3200,9 @@ function startWatchers(): void {
       // scheduled requests, and each master's supervisor. Nothing card-specific,
       // so a card's Refresh leaves them out.
       briefingNotices: { every: BRIEFING_TICK_MS, run: briefingNoticeTick },
+      // Desk references (KS-D7, KS-D7.2) the items' writers could not give: once per
+      // start (it does nothing after); queued writes are handled as the outbox flushes.
+      deskRefsAtStart: { every: TICK_MS, run: deskRefsAtStartTick },
       // All three, for each project whose master is on this device (meta/settings.masters).
       briefingSchedule: { every: BRIEFING_TICK_MS, run: briefingScheduleTick },
       master: { every: BRIEFING_TICK_MS, run: masterSuperviseTick },
@@ -3634,6 +3643,95 @@ async function briefingNoticeTick(): Promise<void> {
     for (const n of composeNotices(owed, now)) notify(n.group, n.subtitle, n.message, n.title);
     if (owed.length) log(`briefing ${projectId}: ${owed.map((o) => `${o.kind} ${o.uid}`).join(', ')}`);
   }
+}
+
+/**
+ * Desk references that could not be given as an item was written (offline,
+ * writes queued, PocketBase from the board, no unit prefix then), and the
+ * items from before references existed (lib/briefing/refs-job.ts). No timer:
+ * - `deskRefsAtStart` runs once per daemon start, on any Mac that follows the
+ *   project: the open items without one (the listener's copy, no extra read);
+ * - after each outbox flush, the briefing items it wrote (deskRefsAfterFlush).
+ * Each item is claimed in a store transaction (claimBriefingItemRefs), so two
+ * Macs never number one item; the card's items are read by groupKey only for
+ * an item that needs one.
+ */
+let deskRefsBusy: Promise<unknown> = Promise.resolve();
+let deskRefsStarted = false;
+const deskRefsNoPrefix = new Set<string>();
+const deskRefsWritten = new Set<string>();
+
+/** One fill-in pass over `items` (open items without a reference), project by project; serialised. False when a followed project could not be written yet (try again). */
+function deskRefsFill(items: readonly BriefingItemDoc[]): Promise<boolean> {
+  const run = deskRefsBusy.then(async () => {
+    const all = [...new Set(items.filter((i) => !i.ref && i.projectId).map((i) => i.projectId))].filter((id) => !!followedId(id));
+    const projects = all.filter((id) => mayWriteProject(id));
+    for (const projectId of projects) {
+      const rows = live ? live.projects.get() ?? [] : pbProjectRows;
+      const prefix = rows.find((r) => r.uid === projectId)?.unitPrefix;
+      if (!prefix) {
+        if (!deskRefsNoPrefix.has(projectId)) log(`desk refs ${projectId}: the project has no unit prefix yet; its items get references once it has one`);
+        deskRefsNoPrefix.add(projectId);
+        continue;
+      }
+      await fillDeskRefs(projectId, prefix, items, deskRefsDeps(projectId));
+    }
+    return projects.length === all.length;
+  });
+  deskRefsBusy = run.then(
+    () => {},
+    () => {},
+  );
+  return run;
+}
+
+/** The `deskRefsAtStart` job: once per start, when the store is writable and the open items are known; then it does nothing. */
+async function deskRefsAtStartTick(): Promise<void> {
+  if (deskRefsStarted || !settingsRead || versionStatus.readOnly) return;
+  const items = live ? live.openItems.get() : await briefingStore.getBriefingItems(ANY_PROJECT, { status: 'open' });
+  if (!items) return;
+  if (await deskRefsFill(items)) deskRefsStarted = true;
+}
+
+/** After an outbox flush: the briefing items it wrote that still have no reference (written offline). */
+function deskRefsAfterFlush(paths: string[]): void {
+  const uids = [...new Set(paths.map((p) => /(?:^|\/)briefingItems\/([^/]+)$/.exec(p)?.[1]).filter((u): u is string => !!u))];
+  if (!uids.length) return;
+  void (async () => {
+    const items = (await Promise.all(uids.map((u) => briefingStore.getBriefingItem(ANY_PROJECT, u).catch(() => null)))).filter(
+      (i): i is BriefingItemDoc => !!i && i.status === 'open' && !i.ref,
+    );
+    if (items.length) await deskRefsFill(items);
+  })().catch((e) => log('desk refs after the outbox flush failed', (e as Error)?.message));
+}
+
+function deskRefsDeps(projectId: string): FillDeps {
+  const file = join(masterDirOf(projectId), 'desk-refs.json');
+  return {
+    store: briefingStore,
+    storeProject: ANY_PROJECT,
+    nextDesk: (atLeast) => devicesStore.nextDeskNumber(projectId, atLeast),
+    remembered: readRememberedRefs(file),
+    saveRemembered: (r) => writeRememberedRefs(file, r),
+    written: deskRefsWritten,
+    log: (m) => log(`desk refs ${projectId}: ${m}`),
+  };
+}
+
+function readRememberedRefs(file: string): RememberedRefs {
+  try {
+    const v = JSON.parse(readFileSync(file, 'utf8')) as unknown;
+    return v && typeof v === 'object' && !Array.isArray(v) ? (v as RememberedRefs) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeRememberedRefs(file: string, refs: RememberedRefs): void {
+  mkdirSync(dirname(file), { recursive: true });
+  const tmp = `${file}.tmp`;
+  writeFileSync(tmp, JSON.stringify(refs, null, 2));
+  renameSync(tmp, file);
 }
 
 /**
@@ -4410,7 +4508,7 @@ async function main(): Promise<void> {
   // The flush compares each entry's data format with the store's: unknown
   // until meta/settings is read (nothing flushed), none there counts as 0.
   outbox?.setStoreSchema(() => (settingsRead ? (sharedSettings?.schemaVersion ?? 0) : null));
-  if (outbox && process.env.KEEL_BOARD_BACKFILL_ONLY !== '1') startOutboxFlusher(outbox, log);
+  if (outbox && process.env.KEEL_BOARD_BACKFILL_ONLY !== '1') startOutboxFlusher(outbox, log, deskRefsAfterFlush);
   eventsOffset = checkpoints.get(EVENTS_PATH)?.byteOffset ?? 0; // resume, don't replay
   ingestEvents(); // catch up overlay offset
   // A leftover events.jsonl from a previous day (daemon was down across midnight)

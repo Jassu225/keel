@@ -535,6 +535,15 @@ class PocketbaseBriefing implements BriefingStore {
     });
   }
 
+  async claimBriefingItemRefs(projectId: string, uid: string, refs: { ref: string; groupRef: string }): Promise<boolean> {
+    if (this.gate.drop()) return false;
+    // One Mac (PocketBase): read-modify-write of the whole row is safe here.
+    const cur = await this.getBriefingItem(projectId, uid);
+    if (!cur || cur.ref) return false;
+    await this.upsertBriefingItem(projectId, { ...cur, ref: refs.ref, groupRef: refs.groupRef });
+    return true;
+  }
+
   async getBriefingRuns(projectId: string): Promise<BriefingRunDoc[]> {
     const recs = await this.pb.collection(BRIEFING_RUNS).getFullList({
       filter: projectFilter(this.pb, projectId),
@@ -845,6 +854,16 @@ class PocketbaseDevices implements DeviceStore {
       const n = await firstFreeNumber(nextNumber(cur.data.nextUnit, atLeast), cur.data.unitPrefix, async (unit) => !!(await this.row(WORK_UNITS, 'key', `${id}~${unit}`)));
       assertStillMine(held, `projects/${id}`);
       await this.pb.collection(PROJECTS).update(cur.id, { data: { ...cur.data, nextUnit: n + 1 } });
+      return n;
+    }, PB_LOCK_OPTIONS);
+  }
+  async nextDeskNumber(id: string, atLeast: number): Promise<number> {
+    this.refuse(`projects/${id}`);
+    return withFileLock(this.lockFile(), async (held) => {
+      const cur = await this.projectRow(id);
+      const n = nextNumber(cur.data.nextDesk, atLeast);
+      assertStillMine(held, `projects/${id}`);
+      await this.pb.collection(PROJECTS).update(cur.id, { data: { ...cur.data, nextDesk: n + 1 } });
       return n;
     }, PB_LOCK_OPTIONS);
   }

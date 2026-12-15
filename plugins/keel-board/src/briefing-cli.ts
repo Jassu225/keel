@@ -39,11 +39,14 @@ import { loadConfig } from './lib/config.js';
 import { ANY_PROJECT } from './lib/projects.js';
 import { createProvider } from './lib/db/index.js';
 import { currentProject } from './lib/project-sources.js';
+import { DeskRefError, formatDeskRef, itemsOfRef, projectOfRef } from './lib/briefing/show.js';
+import { cardRef } from './lib/briefing/refs.js';
 import { effectiveMasterProject } from './lib/master-device.js';
 import { loadContexts } from './lib/projects.js';
 
 const USAGE = `usage: keel-board briefing <command>
   context [--json]
+  show <reference> [--json]               a Desk card (KS-D7) or item (KS-D7.2), from any folder
   find --group <groupKey> | --thread <threadUrl|messageUrl|ts> | --key <key>
   add <file.json | ->
   evidence <uid> --text <t> [--url <u>]
@@ -156,6 +159,14 @@ async function main(): Promise<void> {
     // The current folder's project's Briefing settings (lib/projectsettings.ts).
     settings: briefingSettings(here),
     profileSources: current?.sources ?? [],
+    // Desk references at creation: the card number from projects/<id>.nextDesk (a transaction).
+    newCard: async () => {
+      if (!here) return null;
+      const devices = provider.devices();
+      const prefix = (await devices.getProjects()).find((r) => r.uid === here)?.unitPrefix;
+      if (!prefix) return null;
+      return cardRef(prefix, await devices.nextDeskNumber(here, 1));
+    },
     now: () => new Date(),
   };
   // Only the commands that read runs need the legacy rule (an old run has no projectId).
@@ -170,6 +181,25 @@ async function main(): Promise<void> {
         source.getWorkUnits(ANY_PROJECT),
       ]);
       out(await context(env, boardSummary(devices, units, project)));
+      return;
+    }
+
+    case 'show': {
+      // A Desk reference (KS-D7, KS-D7.2), from any folder: the prefix names the project.
+      const ref = rest[0];
+      if (!ref) throw new InputError('show <reference>: a Desk card (KS-D7) or item (KS-D7.2)');
+      let target: ReturnType<typeof projectOfRef>;
+      try {
+        target = projectOfRef(ref, await provider.devices().getProjects());
+      } catch (e) {
+        if (e instanceof DeskRefError) throw new InputError(e.message);
+        throw e;
+      }
+      const items = itemsOfRef(await env.store.getBriefingItems(ANY_PROJECT), target.project.uid, target.groupRef, target.itemRef);
+      if (!items.length)
+        throw new NotFoundError(`no Desk ${target.itemRef ? 'item' : 'card'} ${target.itemRef ?? target.groupRef} in ${target.project.name ?? target.project.uid} (not given yet, or archived before Desk references existed)`);
+      if (json) out({ ref: target.itemRef ?? target.groupRef, project: { id: target.project.uid, name: target.project.name }, items });
+      else console.log(formatDeskRef(target.itemRef ?? target.groupRef, target.project, items, new Date()));
       return;
     }
 

@@ -35,6 +35,7 @@
 #                             the store's project row sharing a git remote ({} when none)
 #   keel-board master stop|start [--project <id|name>]
 #                                keep a project's master stopped (no restarts, no scheduled runs), or start it again
+#   keel-board desk show REF     a Desk card (KS-D7) or item (KS-D7.2): what an agent runs for a pasted reference
 #   keel-board briefing CMD      the master's Briefing CLI: context, find, add, evidence, run, daily
 #   keel-board update            update keel-board to the newest release, rebuild, restart daemon + board (--dry-run; --no-fetch: rebuild + restart only)
 set -euo pipefail
@@ -416,6 +417,15 @@ case "$cmd" in
     exec node "$DAEMON_DIR/dist/device-cli.js" "$@"
     ;;
 
+  desk)
+    # Desk references (docs/briefing.md "References"): `keel-board desk show KS-D7.2`
+    # prints a Desk card or item from any folder (read-only).
+    shift
+    [ "${1:-}" = show ] || { echo "usage: keel-board desk show <reference> [--json]   (a card, KS-D7, or an item, KS-D7.2)" >&2; exit 2; }
+    shift
+    exec node "$DAEMON_DIR/dist/briefing-cli.js" show "$@"
+    ;;
+
   briefing)
     # The Briefing's read/write path for the master session (docs/briefing.md):
     # context, find, add, evidence, run start|finish, daily set|get. No archive
@@ -524,7 +534,7 @@ case "$cmd" in
     ;;
 
   *)
-    echo "usage: keel-board {start|open|close|stop|restart|status|daemon|set-project <path>|archive <worktree>|backup-enabled|session [<unit>] [--json]|device-id [--json]|devices [--json] [--live]|peers [--md|--json]|master-address [--project <id|name>] [--json]|auto on|off|status [--unit <id>] [--json]|device-run <device> <command> [<arg>] [--wait] [--auto]|commands [--json]|master stop|start [--project <id|name>]|inbox-check [--dry-run]|card-owner <unit> [--project <id|name>] [--json]|card-move <unit> [--project <id|name>] [--json]|projects find --remote <r> [--json]|briefing <command>|backfill-archive [--dry-run] [--force]|backup [--unit <id>] [--dry-run]|restore --unit <id>|migrate-archives [--dry-run]|store-switch --go --project <id> --credentials <key.json>|update [--dry-run] [--no-fetch]}" >&2
+    echo "usage: keel-board {start|open|close|stop|restart|status|daemon|set-project <path>|archive <worktree>|backup-enabled|session [<unit>] [--json]|device-id [--json]|devices [--json] [--live]|peers [--md|--json]|master-address [--project <id|name>] [--json]|auto on|off|status [--unit <id>] [--json]|device-run <device> <command> [<arg>] [--wait] [--auto]|commands [--json]|master stop|start [--project <id|name>]|inbox-check [--dry-run]|card-owner <unit> [--project <id|name>] [--json]|card-move <unit> [--project <id|name>] [--json]|projects find --remote <r> [--json]|desk show <reference> [--json]|briefing <command>|backfill-archive [--dry-run] [--force]|backup [--unit <id>] [--dry-run]|restore --unit <id>|migrate-archives [--dry-run]|store-switch --go --project <id> --credentials <key.json>|update [--dry-run] [--no-fetch]}" >&2
     exit 1
     ;;
 esac
