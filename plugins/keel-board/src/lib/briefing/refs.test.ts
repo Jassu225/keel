@@ -163,3 +163,46 @@ test('claimBriefingItemRefs: one Mac wins; the other sees it was given and forge
   assert.deepEqual(remembered, {});
   assert.equal((await store.getBriefingItem('any', 'x'))!.ref, 'KS-D1.1');
 });
+
+test('fillDeskRefs with claimNewDeskCard: a card number is used only when the claim wins; the card\'s other items join it', async () => {
+  const { MemoryBriefing } = await import('../db/providers/memory.js');
+  const { fillDeskRefs } = await import('./refs-job.js');
+  const store = new MemoryBriefing();
+  let counter = 1;
+  const claimNewDeskCard = async (_p: string, uid: string, card: { prefix: string; atLeast: number }) => {
+    const d = store.items.get(uid);
+    if (!d || d.ref) return null; // the transaction: nothing taken
+    const n = Math.max(counter, card.atLeast);
+    counter = n + 1;
+    const refs = { ref: `${card.prefix}-D${n}.1`, groupRef: `${card.prefix}-D${n}` };
+    store.items.set(uid, { ...d, ...refs });
+    return refs;
+  };
+  await store.upsertBriefingItem('any', item('a1', '2026-12-01T00:00:00Z', { groupKey: 'ga' }));
+  await store.upsertBriefingItem('any', item('a2', '2026-12-01T00:01:00Z', { groupKey: 'ga' }));
+  await store.upsertBriefingItem('any', item('b1', '2026-12-02T00:00:00Z', { groupKey: 'gb' }));
+  // Another Mac numbered b1 already; this Mac's copy is behind.
+  store.items.set('b1', { ...store.items.get('b1')!, ref: 'KS-D9.1', groupRef: 'KS-D9' });
+  const stale = [item('a1', '2026-12-01T00:00:00Z', { groupKey: 'ga' }), item('a2', '2026-12-01T00:01:00Z', { groupKey: 'ga' }), item('b1', '2026-12-02T00:00:00Z', { groupKey: 'gb' })];
+  const deps = {
+    store: {
+      // gb's read is behind too (the other Mac wrote between this read and the claim).
+      getBriefingItems: async (p: string, f?: { groupKey?: string }) =>
+        f?.groupKey === 'gb' ? [item('b1', '2026-12-02T00:00:00Z', { groupKey: 'gb' })] : store.getBriefingItems(p, f),
+      claimBriefingItemRefs: store.claimBriefingItemRefs.bind(store),
+      claimNewDeskCard,
+    },
+    storeProject: 'any',
+    nextDesk: async () => {
+      throw new Error('not used');
+    },
+    remembered: {},
+    saveRemembered: () => {},
+    written: new Set<string>(),
+  };
+  assert.equal(await fillDeskRefs('kar', 'KS', stale, deps), 2);
+  assert.equal(store.items.get('a1')!.ref, 'KS-D1.1');
+  assert.equal(store.items.get('a2')!.ref, 'KS-D1.2');
+  assert.equal(store.items.get('b1')!.ref, 'KS-D9.1');
+  assert.equal(counter, 2, 'b1 used no number');
+});

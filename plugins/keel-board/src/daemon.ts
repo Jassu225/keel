@@ -3710,6 +3710,7 @@ function deskRefsDeps(projectId: string): FillDeps {
   return {
     store: briefingStore,
     storeProject: ANY_PROJECT,
+    counterProject: projectId,
     nextDesk: (atLeast) => devicesStore.nextDeskNumber(projectId, atLeast),
     remembered: readRememberedRefs(file),
     saveRemembered: (r) => writeRememberedRefs(file, r),

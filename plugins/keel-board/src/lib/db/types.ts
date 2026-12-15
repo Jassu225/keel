@@ -978,6 +978,14 @@ export interface BriefingStore {
    * not whole-doc, so it never undoes an archive or a due change.
    */
   claimBriefingItemRefs(projectId: string, uid: string, refs: { ref: string; groupRef: string }): Promise<boolean>;
+  /**
+   * Start a Desk card with this item (`<prefix>-D<n>.1`), taking n from
+   * `projects/<counterProject>.nextDesk` (never below `atLeast`) in the same
+   * transaction that claims the item, so no number is used up when another Mac
+   * gave the item its reference first (then null). Absent: the caller takes the
+   * number and claims in two steps (one Mac: PocketBase, tests).
+   */
+  claimNewDeskCard?(projectId: string, uid: string, card: { counterProject: string; prefix: string; atLeast: number }): Promise<{ ref: string; groupRef: string } | null>;
   /** Newest first. */
   getBriefingRuns(projectId: string): Promise<BriefingRunDoc[]>;
   getBriefingRun(projectId: string, uid: string): Promise<BriefingRunDoc | null>;

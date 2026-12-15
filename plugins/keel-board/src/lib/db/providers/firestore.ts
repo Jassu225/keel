@@ -47,7 +47,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { dataDir, type Config } from '../../config.js';
 import { Outbox, type DocStore, type StoreOp } from '../outbox.js';
-import { docDeviceStore } from '../devicestore.js';
+import { docDeviceStore, nextNumber, PROJECTS } from '../devicestore.js';
 import { storeWriteBlock, storeWriteWaits } from '../../versioning.js';
 import { applyMerge } from '../merge.js';
 import { planOp } from '../write-plan.js';
@@ -317,6 +317,28 @@ class FirestoreBriefing implements BriefingStore {
         if (!snap.exists || (snap.data() as BriefingItemDoc).ref) return false;
         tx.update(doc, { ref: refs.ref, groupRef: refs.groupRef });
         return true;
+      }),
+    );
+  }
+
+  async claimNewDeskCard(
+    projectId: string,
+    uid: string,
+    card: { counterProject: string; prefix: string; atLeast: number },
+  ): Promise<{ ref: string; groupRef: string } | null> {
+    const doc = briefingItemsCol(this.fs, projectId).doc(uid);
+    const row = this.fs.collection(PROJECTS).doc(card.counterProject);
+    return timed(
+      this.fs.runTransaction(async (tx) => {
+        const [snap, proj] = await Promise.all([tx.get(doc), tx.get(row)]);
+        if (!snap.exists || (snap.data() as BriefingItemDoc).ref) return null;
+        if (!proj.exists) throw new Error(`no project row ${card.counterProject}`);
+        const n = nextNumber((proj.data() as { nextDesk?: unknown }).nextDesk, card.atLeast);
+        const groupRef = `${card.prefix.toUpperCase()}-D${n}`;
+        const refs = { ref: `${groupRef}.1`, groupRef };
+        tx.update(row, { nextDesk: n + 1 });
+        tx.update(doc, refs);
+        return refs;
       }),
     );
   }
