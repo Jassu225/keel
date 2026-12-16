@@ -1,12 +1,16 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://karmasuite.com/schemas/ticket-state.schema.json",
-  "title": "KarmaSuite Ticket Workflow State",
-  "description": "Schema for KarmaSuite single ticket workflow state files",
+  "$id": "https://karmasuite.com/schemas/v2/ticket-state.schema.json",
+  "title": "Keel ticket workflow state, version 2",
+  "description": "state.yaml of a ticket, version 2: phases 1 context, 2 research, 3 plan, 4 implementation. What changed between versions: WORKFLOW-VERSIONS.md in the keel plugin",
   "type": "object",
-  "required": ["ticket", "phases"],
+  "required": ["version", "ticket", "phases"],
   "additionalProperties": false,
   "properties": {
+    "version": {
+      "const": 2,
+      "description": "The workflow version this file was started in; never changed afterwards. A file without it is version 1"
+    },
     "worktree_dir": {
       "type": "string",
       "description": "Absolute path to the git worktree directory, with ~ for home (e.g., '~/karmasuite/karmasuite-worktree/my-feature')"
@@ -280,16 +284,17 @@
         "number": {
           "type": "integer",
           "minimum": 0,
-          "description": "Phase number (0 = initialization, then sequential)"
+          "maximum": 4,
+          "description": "0 initialization, 1 context, 2 research, 3 plan, 4 implementation"
         },
         "name": {
           "type": "string",
-          "description": "Phase name (e.g., 'ticket-initialization', 'research', 'implementation')"
+          "description": "Phase name (ticket-initialization, context-creation, codebase-research, implementation-plan-creation, implementation). The same names as in version 1: look a phase up by its name"
         },
         "status": {
           "type": "string",
-          "enum": ["NOT_STARTED", "IN_PROGRESS", "COMPLETED", "SKIPPED"],
-          "description": "Current phase status"
+          "enum": ["NOT_STARTED", "IN_PROGRESS", "COMPLETED", "SKIPPED", "REVISITING", "INVALIDATED"],
+          "description": "Current phase status. REVISITING: an earlier phase being redone; INVALIDATED: a later phase to re-evaluate after such a revisit"
         },
         "started_at": {
           "type": ["string", "null"],
@@ -308,20 +313,47 @@
         },
         "session": {
           "type": "string",
-          "description": "The Claude session id ($CLAUDE_CODE_SESSION_ID) that started this phase. Written by the agent when it starts or resumes the phase (on a resume, the latest session overwrites it); absent = unknown, and an unknown session never refuses anything. /keel:create_plan refuses in the session that ran Phase 1 or 2, /keel:implement-plan in the one that ran Phase 9"
+          "description": "The Claude session id ($CLAUDE_CODE_SESSION_ID) that started this phase. Written by the agent when it starts or resumes the phase (on a resume, the latest session overwrites it); absent = unknown, and an unknown session never refuses anything. /keel:create_plan refuses in the session that ran Phase 1 or 2, /keel:implement-plan in the one that ran Phase 3"
         },
         "skipped_by": {
           "type": "string",
           "description": "Who skipped this phase (status SKIPPED): the project's master, or you. Written by the agent when the master (or the user) skips it"
         },
+        "revisits": {
+          "type": "array",
+          "description": "Each time the phase was redone because a later phase showed a problem in it",
+          "items": {
+            "type": "object",
+            "required": ["reason", "started_at"],
+            "additionalProperties": false,
+            "properties": {
+              "reason": { "type": "string", "description": "Why the phase was redone" },
+              "started_at": { "type": ["string", "null"], "format": "date-time", "description": "When the revisit was started (ISO 8601)" },
+              "ended_at": { "type": ["string", "null"], "format": "date-time", "description": "When the revisit was completed (ISO 8601), null while in progress" }
+            }
+          }
+        },
         "iterations": {
           "type": "array",
-          "description": "Iteration history for phases that can cycle (phases 9 and 10). Used instead of top-level started_at/ended_at; the current iteration number is the array length",
+          "description": "Iteration history for phases that can cycle (phases 3 and 4). Used instead of top-level started_at/ended_at; the current iteration number is the array length",
           "items": {
             "type": "object",
             "required": ["started_at", "ended_at"],
             "additionalProperties": false,
             "properties": {
+              "docs": {
+                "type": "object",
+                "description": "Phase 4: the outcome of the knowledge-base step (/keel:implement-plan, \"Update ks-docs\")",
+                "required": ["status"],
+                "additionalProperties": false,
+                "properties": {
+                  "status": { "type": "string", "enum": ["awaiting-release", "updated", "none-needed", "skipped", "unavailable"] },
+                  "files": { "type": "array", "items": { "type": "string" }, "description": "Changed files, relative to the knowledge base's content/" },
+                  "note": { "type": "string", "description": "One line: what was written, or why not" },
+                  "commit": { "type": "string", "description": "The pushed commit in the knowledge base" },
+                  "at": { "type": ["string", "null"], "format": "date-time", "description": "When the outcome was recorded (ISO 8601)" }
+                }
+              },
               "session": {
                 "type": "string",
                 "description": "The Claude session id that started this iteration; absent = unknown"

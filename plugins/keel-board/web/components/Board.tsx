@@ -6,7 +6,7 @@ import { SeeLogs, useStreams } from '@/components/StreamPanel';
 import { BACKUP_ALL, backupRunAliases } from '@/lib/backupStreams';
 import { useShared } from '@/lib/boardData';
 import { isDone, laneOf } from '@/lib/units';
-import { derivePhaseModel } from '@/lib/phasemodel';
+import { derivePhaseModel, headingNumber } from '@/lib/phasemodel';
 import { liveCardTest } from '@/lib/liveunits';
 import { cardsOfProject, remindersOfProject, sessionsOfProject, uidOf } from '@/lib/projects';
 import { useSelectedProject } from '@/lib/selectedProject';
@@ -300,7 +300,7 @@ export function Board({ config }: { config: BoardConfig }) {
                   {laneColumns.map((c) => (
                     <Column
                       key={c.number}
-                      number={c.number}
+                      number={headingNumber(c.number, laneColumns)}
                       name={c.name}
                       units={(byPhase.get(c.number) ?? []).filter((u) => laneSet.has(uidOf(u)))}
                       sessions={latestSessions}

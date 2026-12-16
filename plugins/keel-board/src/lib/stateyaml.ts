@@ -22,7 +22,22 @@ function asStatus(v: unknown): PhaseStatus {
   return typeof v === 'string' && PHASE_STATUSES.has(v) ? (v as PhaseStatus) : 'NOT_STARTED';
 }
 
-function mapPhases(raw: unknown): PhaseEntry[] {
+/**
+ * The number a phase is stored and shown under. Version 2 of the workflow
+ * (`version: 2`; keel's WORKFLOW-VERSIONS.md) numbers the plan 3 and the
+ * implementation 4; the store keeps version 1's 9 and 10 for both, so every
+ * ticket shares the same columns and a board from before version 2 on another
+ * Mac reads the card right. Told by the name, the same in both versions, whatever
+ * number the file gives it; by the number only for another name in a version 2 file.
+ */
+function storedNumber(number: number, name: string, version: number): number {
+  if (name === 'implementation-plan-creation') return 9;
+  if (name === 'implementation') return 10;
+  if (version >= 2 && (number === 3 || number === 4)) return number + 6;
+  return number;
+}
+
+function mapPhases(raw: unknown, version: number): PhaseEntry[] {
   if (!Array.isArray(raw)) return [];
   const out: PhaseEntry[] = [];
   for (const p of raw) {
@@ -38,14 +53,25 @@ function mapPhases(raw: unknown): PhaseEntry[] {
           };
         })
       : undefined;
-    out.push({
-      number: o.number,
+    const entry: PhaseEntry = {
+      number: storedNumber(o.number, o.name, version),
       name: o.name,
       status: asStatus(o.status),
       startedAt: (o.started_at as string) ?? null,
       endedAt: (o.ended_at as string) ?? null,
       ...(iterations ? { iterations } : {}),
-    });
+    };
+    // The plan (or the implementation) written twice, under both versions'
+    // numbers: one phase, with the later entry's status (the earlier one's when
+    // the later has none) and both's iterations.
+    const at = entry.number >= 9 ? out.findIndex((e) => e.number === entry.number) : -1;
+    if (at < 0) {
+      out.push(entry);
+      continue;
+    }
+    const both = [...(out[at].iterations ?? []), ...(entry.iterations ?? [])];
+    const status = entry.status === 'NOT_STARTED' ? out[at].status : entry.status;
+    out[at] = { ...entry, status, ...(both.length ? { iterations: both } : {}) };
   }
   return out.sort((a, b) => a.number - b.number);
 }
@@ -165,7 +191,7 @@ export function parseStateYaml(path: string): ParsedWorkUnit | null {
       estimate: typeof entity.estimate === 'number' ? entity.estimate : null,
       worktreeDir,
       stateYamlPath: path,
-      phases: mapPhases(doc.phases),
+      phases: mapPhases(doc.phases, Number(doc.version) || 1),
       pr: prFromDoc(doc),
       slack: doc.slack ?? null,
       state: doc, // the entire parsed state.yaml, verbatim

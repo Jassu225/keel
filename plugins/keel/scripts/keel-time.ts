@@ -23,12 +23,14 @@ import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Command } from 'commander';
 import chalk from 'chalk';
+import { parse } from 'yaml';
 
 import { resolveProject } from './lib/project.js';
 import { phaseSpans, withTimeSpent } from './lib/state-time.js';
 import { findLog, listLogs, timeLogDir, type LogEntry } from './lib/time-log-files.js';
 import { DEFAULT_IDLE_MS, formatDuration, parseLog, summarize, withPhaseSpans } from './lib/time-tracking.js';
 import type { TimeSummary } from './lib/time-tracking.js';
+import { workflowVersion } from './lib/workflow-types.js';
 
 const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url));
 
@@ -52,6 +54,9 @@ const PHASE_LABELS: Record<string, string> = {
   '10': 'Implement',
   '-': 'No phase',
 };
+
+/** Version 2 numbers the plan 3 and the implementation 4 (WORKFLOW-VERSIONS.md). */
+const PHASE_LABELS_V2: Record<string, string> = { '1': 'Context', '2': 'Research', '3': 'Plan', '4': 'Implement', '-': 'No phase' };
 
 /** The id of the project this folder is in, or null (not in one, or the list cannot be read). */
 function currentProjectId(): string | null {
@@ -102,7 +107,17 @@ function when(ms: number | null): string {
   return `${d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} ${d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: false })}`;
 }
 
-function printUnit(identifier: string, s: TimeSummary): void {
+/** The phase names for a unit's numbers, by the version of its state.yaml (none at hand: told by the log's own phases). */
+function phaseLabels(s: TimeSummary, stateFile?: string): Record<string, string> {
+  if (stateFile && existsSync(stateFile)) {
+    return workflowVersion(parse(readFileSync(stateFile, 'utf8'))) >= 2 ? PHASE_LABELS_V2 : PHASE_LABELS;
+  }
+  // Version 1 tickets have no phases 3-8, so a log that has 3 or 4 is version 2's.
+  return s.byPhase['3'] || s.byPhase['4'] ? PHASE_LABELS_V2 : PHASE_LABELS;
+}
+
+function printUnit(identifier: string, s: TimeSummary, stateFile?: string): void {
+  const labels = phaseLabels(s, stateFile);
   const pad = (text: string, n: number): string => text.padEnd(n);
   console.log(chalk.bold(`\n${identifier}`));
   console.log(`  ${pad('Engaged', 10)}${chalk.bold(formatDuration(s.engagedMs))}  ${chalk.dim(`(gaps over ${s.idleMs / 60_000}m count as away)`)}`);
@@ -113,7 +128,7 @@ function printUnit(identifier: string, s: TimeSummary): void {
   if (phases.length > 0) {
     console.log(chalk.bold('\n  By phase'));
     for (const [phase, f] of phases) {
-      const label = `${phase === '-' ? '' : `${phase} `}${PHASE_LABELS[phase] ?? `Phase ${phase}`}`;
+      const label = `${phase === '-' ? '' : `${phase} `}${labels[phase] ?? `Phase ${phase}`}`;
       console.log(`  ${pad(label, 16)}${pad(formatDuration(f.engagedMs), 9)}${chalk.dim(`agent ${formatDuration(f.agentMs)}`)}`);
     }
   }
@@ -130,7 +145,7 @@ function printUnit(identifier: string, s: TimeSummary): void {
 const program = new Command()
   .name('keel-time')
   .description('Active time spent on a keel workflow unit, from the hooks time log')
-  .argument('[identifier]', 'unit identifier (KAR-123, or a project workflow folder); default: this checkout\'s unit')
+  .argument('[identifier]', 'unit identifier (KAR-123, or a unit\'s id); default: this checkout\'s unit')
   .option('--idle <minutes>', 'gaps longer than this count as time away', String(DEFAULT_IDLE_MS / 60_000))
   .option('--all', 'every logged unit, most recent first')
   .option('--json', 'machine-readable output')
@@ -198,7 +213,7 @@ const program = new Command()
       process.exit(1);
     }
     if (opts.json) console.log(JSON.stringify({ identifier: id, ...summary }, null, 2));
-    else printUnit(id, summary);
+    else printUnit(id, summary, here?.id === id ? here.stateFile : undefined);
   });
 
 program.parse();

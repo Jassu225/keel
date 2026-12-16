@@ -329,7 +329,7 @@ function formatYaml(state: WorkflowState): string {
   const formattedLines: string[] = [];
 
   // Add schema reference for editor validation (using $HOME for portability)
-  formattedLines.push(`# yaml-language-server: $schema=${path.join(SCRIPTS_DIR, 'project-state.schema.json')}`);
+  formattedLines.push(`# yaml-language-server: $schema=${path.join(SCRIPTS_DIR, 'schemas/v1/project-state.schema.json')}`);
   formattedLines.push('');
   formattedLines.push('# Linear Project Information');
 

@@ -8,58 +8,49 @@ allowed-tools: Read, Write, Edit, Glob, Grep, Bash, Agent, Task, TaskCreate, Tas
 
 You are the **orchestrator**. You delegate deep analysis and heavy reading to subagents, then coordinate execution using implementation subagents. You MUST verify files touched by multiple subagents or cross-cutting concerns (shared interfaces, type changes that ripple across modules) after subagents report completion. You MAY spot-check individual task outputs that don't overlap with other tasks.
 
+> **Workflow version:** phase numbers here are version 2's. A `state.yaml` without `version:` is version 1, where the plan is Phase 9 and the implementation Phase 10: find phases by `name`, keep that file's numbers, and never convert it (`WORKFLOW-VERSIONS.md` in the keel plugin, `keel root keel`).
+
 > **Unit workflow:** when `state.yaml` has a top-level `unit:` block (work started with `keel start`, not from a Linear ticket), read "Unit Workflow" in `/keel:project-manager` first. Its rules replace this command's Linear, Slack and `~/git/ks-docs` steps.
 
 **Before anything else, two checks:**
-1. **Session:** this session must not be the one that ran Phase 9. Compare `echo $CLAUDE_CODE_SESSION_ID` (its own Bash command) with Phase 9's `session` and with each of its iterations' `session` in `state.yaml`; if one equals it, Phase 10 may not start here, unless Phase 9 is `SKIPPED`. A missing `session` never refuses. (The keel mod refuses this command in that session; this is the same rule for a session without it.) When refused: stop, and tell the user Phase 10 needs a fresh session (`/keel:project-manager`, "The plan and the implementation each get their own session"); in auto-mode, restart per keel-rules.md instead.
-2. **Auto-mode:** `auto.on` in `state.yaml`. `on` means the [Auto-mode](#auto-mode) branch below applies (ticket and unit workflows; on a project workflow treat it as off).
+1. **Session:** this session must not be the one that ran the plan phase (Phase 3). Compare `echo $CLAUDE_CODE_SESSION_ID` (its own Bash command) with that phase's `session` and with each of its iterations' `session` in `state.yaml`; if one equals it, the implementation phase (Phase 4) may not start here, unless the plan phase is `SKIPPED`. A missing `session` never refuses. (The keel mod refuses this command in that session; this is the same rule for a session without it.) When refused: stop, and tell the user the implementation needs a fresh session (`/keel:project-manager`, "The plan and the implementation each get their own session"); in auto-mode, restart per keel-rules.md instead.
+2. **Auto-mode:** `auto.on` in `state.yaml`. `on` means the [Auto-mode](#auto-mode) branch below applies.
 
 ## Auto-mode
 
 While auto-mode is on, nobody waits on the user. Questions go to the project's master (keel-rules.md, "Auto-mode: asking the master" defines the channel; it is not repeated here). The differences from the rest of this command:
 - **No `AskUserQuestion`.** The analysis subagent's clarifying questions and anything a subagent cannot settle go to the master as `question`; do not stop at a mismatch to ask the user.
 - **No pauses.** The per-phase summary is a progress note, not a question: when automated verification passes, commit, tick the checkboxes and go on to the next phase.
-- **Browser and Remote Control first.** Phase 10 needs keel-browser (the agent-browser MCP tools are among your tools) and Remote Control (your own `self.address` in `keel-board master-address --json` is not null). If Remote Control is missing, write the handoff and restart first: `keel session restart --dry-run`, then `keel session restart` (auto permits it; it adds `--rc` by itself). If the agent-browser tools are missing, keel-browser isn't installed or enabled in this project: restarting doesn't fix that, so tell the master (or the user) instead and go on. Do this before Phase 10 is recorded as started.
-- **Phase 9 skipped:** there is no plan file. Before the analysis, write a short `{project-directory-path}/resources/implementation-plan-{NN}.md` with an Overview and the **P0 requirements** (each with its test, as `/keel:create_plan` describes) taken from the ticket brief, the user context and the research. The master already accepted the skip, so it is not sent for approval.
+- **Browser and Remote Control first.** The implementation phase needs keel-browser (the agent-browser MCP tools are among your tools) and Remote Control (your own `self.address` in `keel-board master-address --json` is not null). If Remote Control is missing, write the handoff and restart first: `keel session restart --dry-run`, then `keel session restart` (auto permits it; it adds `--rc` by itself). If the agent-browser tools are missing, keel-browser isn't installed or enabled in this project: restarting doesn't fix that, so tell the master (or the user) instead and go on. Do this before the implementation phase is recorded as started.
+- **Plan phase skipped:** there is no plan file. Before the analysis, write a short `{project-directory-path}/resources/implementation-plan-{NN}.md` with an Overview and the **P0 requirements** (each with its test, as `/keel:create_plan` describes) taken from the ticket brief, the user context and the research. The master already accepted the skip, so it is not sent for approval; a `(no video)` mark on one of these P0s needs the master's yes (a `question` with the P0 and why nothing shows on screen).
 - **The finish** replaces Post-Implementation, below.
 
 ## Input & Output
 
 **Input:** A project directory path provided via arguments: `$ARGUMENTS`
-- State file: `{project-directory-path}/state.yaml` (for project info, **workflow type**, and **iteration number**)
-- Implementation plan: `{project-directory-path}/resources/implementation-plan-{NN}.md` (latest numbered plan — iteration number = length of Phase 9's `iterations` array in state.yaml, default 1)
+- State file: `{project-directory-path}/state.yaml` (for the ticket or unit, and the **iteration number**)
+- Implementation plan: `{project-directory-path}/resources/implementation-plan-{NN}.md` (latest numbered plan — iteration number = length of the plan phase's `iterations` array in state.yaml, default 1)
 - Research file: `{project-directory-path}/resources/codebase-research.md`
-
-**Additional inputs depend on workflow type** (detected from `state.yaml` root key):
-
-**Project workflow** (`project` key in state.yaml — all 10 phases):
-- User context: `{project-directory-path}/resources/user-context.md`
-- User stories: `{project-directory-path}/resources/user-stories.md`
-- TAD: `{project-directory-path}/resources/tad.md`
-- Linear tickets: `{project-directory-path}/resources/linear-tickets.md`
-
-**Ticket workflow** (`ticket` key in state.yaml — phases 1, 2, 9, 10 only):
 - Linear ticket details: fetched via `linear issue get {ticket.identifier}` (the ticket identifier comes from `state.yaml`)
 - User context: `{project-directory-path}/resources/user-context.md`
-- Note: `user-stories.md`, `tad.md`, `prd.md`, `prototype.md`, and `linear-tickets.md` do NOT exist in ticket workflows — phases 3-8 are skipped
 
 **Output:**
 - Implemented code changes in the KarmaSuite codebase
 - Updated plan (`implementation-plan-{NN}.md`) with completed checkboxes
-- Knowledge-base updates in `~/git/ks-docs/content/` once the change is released (offered to the user for review, then committed and pushed before Phase 10 closes), recorded as `docs` on Phase 10's iteration in `state.yaml`. See [Update ks-docs](#update-ks-docs)
+- Knowledge-base updates in `~/git/ks-docs/content/` once the change is released (offered to the user for review, then committed and pushed before the implementation phase closes), recorded as `docs` on that phase's iteration in `state.yaml`. See [Update ks-docs](#update-ks-docs)
 
 Example invocation:
 ```
-/keel:implement-plan workflow/jaswanth/budget-category-reordering
+/keel:implement-plan workflow/jaswanth/tickets/kar-123
 ```
 
-**CRITICAL**: If the project directory path is not provided, ask the user: "I need a project directory path to proceed. Please provide the path (e.g., 'workflow/jaswanth/budget-category-reordering')."
+**CRITICAL**: If the project directory path is not provided, ask the user: "I need a project directory path to proceed. Please provide the path (e.g., 'workflow/jaswanth/tickets/kar-123')."
 
 ## Getting Started
 
 When given a project directory path:
 
-1. **Read state.yaml** to get project info (name, Linear URL, ticket ID for commits), **detect workflow type** (check if root key is `project` or `ticket`), and **determine iteration number** (length of Phase 9's `iterations` array, default 1). The plan file is `{project-directory-path}/resources/implementation-plan-{NN}.md` (zero-padded iteration number).
+1. **Read state.yaml** to get the ticket or unit (name, Linear URL, ticket ID for commits) and **determine iteration number** (length of the plan phase's `iterations` array, default 1). A `project` root key is the retired 10-phase workflow: stop, and point the user to `keel start`. The plan file is `{project-directory-path}/resources/implementation-plan-{NN}.md` (zero-padded iteration number).
 2. **Spawn the analysis subagent** — delegate ALL plan reading and analysis:
 
 ```
@@ -74,22 +65,11 @@ PROJECT DIRECTORY: {project-directory-path}
 ## Step 1: Read Everything
 
 Read ALL of these documents completely (no limit/offset):
-1. {project-directory-path}/resources/implementation-plan-{NN}.md (the current iteration's plan — NN = length of Phase 9's iterations array in state.yaml, default 01)
+1. {project-directory-path}/resources/implementation-plan-{NN}.md (the current iteration's plan — NN = length of the iterations array of the phase named implementation-plan-creation in state.yaml, default 01)
 2. {project-directory-path}/resources/codebase-research.md (READ THIS BEFORE exploring codebase — it has enum names, column mappings, helper functions, existing patterns)
 
-**Additional reads depend on workflow type** (detected from state.yaml root key):
-
-**Project workflow** (state.yaml has `project` key):
-3. {project-directory-path}/resources/tad.md
-4. {project-directory-path}/resources/user-stories.md
-5. {project-directory-path}/resources/linear-tickets.md
-
-**Ticket workflow** (state.yaml has `ticket` key):
-3. Fetch Linear ticket details via: linear issue get {ticket.identifier} (identifier from state.yaml)
+3. When state.yaml has a `ticket:` block: fetch Linear ticket details via: linear issue get {ticket.identifier}. When it has a `unit:` block instead: its description and source there; no Linear call
 4. {project-directory-path}/resources/user-context.md (if exists)
-- Do NOT read tad.md, user-stories.md, prd.md, prototype.md, or linear-tickets.md — they do not exist in ticket workflows
-
-Then for both workflow types:
 5. Every file mentioned in the implementation plan
 
 Only use Grep/Glob to explore the codebase if the documents above don't have what you need.
@@ -249,21 +229,13 @@ Automated verification:
 - [ ] Typecheck: [PASS/FAIL, or "the project has none"]
 - [ ] Tests: [PASS/FAIL]
 
-Please verify the implementation. Once verified, I'll commit, create a PR (project workflows), and proceed to Phase [N+1].
+Please verify the implementation. Once verified, I'll commit and proceed to Phase [N+1].
 ```
 
 3. **Wait for user confirmation** — do NOT proceed until the user approves (auto-mode: do not wait)
 4. **Commit** all changes for this phase with the appropriate message format
 5. **Update plan checkboxes** for the completed phase using the Edit tool
-6. **Create a PR for this phase (project workflows only)**:
-   - Create a branch for this phase if not already on one: `{project-slug}/phase-{N}` (e.g., `budget-category-reordering/phase-1`)
-   - Push the branch and create a PR against the **project branch** (`{project-slug}`, e.g., `budget-category-reordering`) using `/keel:create_pr`
-   - `/keel:create_pr` records the new PR in the workflow's `state.yaml` under the top-level `prs[]` array — verify the entry was added
-   - The PR title should include the phase number and a summary of what was done (e.g., "Phase 1: Add sort_order column to budget categories")
-   - Wait for user to confirm the PR looks good before proceeding
-   - After PR is approved/merged, switch to the project branch and pull the latest changes before starting the next phase
-   - **Ticket workflows skip this step** — they create a single PR in Post-Implementation
-7. **Proceed to next phase** — repeat from Step 2a
+6. **Proceed to next phase** — repeat from Step 2a
 
 ## Resuming Work
 
@@ -342,24 +314,6 @@ If any of the following occur, flag to the user for review:
 
 After ALL phases are complete and committed:
 
-### Project Workflows
-
-Each phase already has its own PR against the project branch. After the final phase PR is merged:
-
-1. **Create a final PR** from the project branch (`{project-slug}`) to `main` using `/keel:create_pr`
-   - This PR represents the complete feature — all phases consolidated
-   - `/keel:create_pr` records the PR in the workflow's `state.yaml` under `prs[]` — verify the entry was added
-2. **Run automated code review** by spawning a sub-agent:
-   ```
-   Agent(subagent_type: "general-purpose", prompt: "Run /code-review to review all changes in the current PR. Report back with any issues found.")
-   ```
-   Address any high-confidence issues before finalizing.
-3. **Wait for the release**: see [Wait for the release](#wait-for-the-release) below. The PR to release is the final one, to `main`.
-4. **Update ks-docs** once the user says it's released: see [Update ks-docs](#update-ks-docs) below.
-5. **Congratulate the user**: "Project implementation complete! All phases have been successfully executed."
-
-### Ticket Workflows
-
 **Auto-mode:** follow [The finish (auto-mode)](#the-finish-auto-mode) below instead of these steps.
 
 1. **Create a PR** using `/keel:create_pr`
@@ -371,7 +325,7 @@ Each phase already has its own PR against the project branch. After the final ph
    Address any high-confidence issues before finalizing.
 3. **Wait for the release**: see [Wait for the release](#wait-for-the-release) below.
 4. **Update ks-docs** once the user says it's released: see [Update ks-docs](#update-ks-docs) below.
-5. **Congratulate the user**: "Ticket implementation complete! All phases have been successfully executed."
+5. **Congratulate the user**: "Implementation complete! All phases have been successfully executed."
 
 ### The finish (auto-mode)
 
@@ -379,8 +333,8 @@ In this order, with no pause between the steps:
 
 1. **The PR:** `/keel:create_pr`. Under auto it records the PR and sends no Slack review request.
 2. **The review loop,** if the project names one: `keel project profile --json` has `.profile.review.loop` (a skill name). Run that skill by name through the Skill tool on this PR and let it finish; it runs without asking anyone (an earlier "run the review loop?" still unanswered is no reason to wait). Commits follow keel-rules.md "Commits" (one line per call). Every push outside the loop (the P0 fixes below included) asks for a re-review as keel-rules.md "Pull Requests" says (`.profile.review.rerequest`). With no `review.loop`, run `/code-review` once on the PR as in the steps above and address its high-confidence issues.
-3. **The P0 tests:** one review video for the whole change, made with keel-browser's `test-video` skill (`keel-browser:test-video`). Record each P0 requirement of the plan as its own part (`raw-N.webm` + `chapters-N.json`, N in the plan's P0 order; one title card per check, so a P0 may have several chapters), following its steps and checking its expected result, then join every part with one `finish-video.mjs` run (the skill's step 5, parts form) into `review.mp4` + `review.vtt`, and write `report.md` beside them. Output goes where that skill puts it (`.keel-test-runs/<ticket number>/`). A P0 that fails is a finding: when the cause is in this change, fix it, push (then the re-review comment, as above), record that P0's part again (replacing only its `raw-N.webm` and `chapters-N.json`) and join all the parts again; whatever is still failing is reported as failed, and a P0 whose data couldn't be prepared (the master gave no answer) as NOT RUN with the reason. The parts are intermediates, never presented as videos to watch.
-4. **The Inbox report:** one message in the Plannotator Inbox (`plannotator_inbox`; the `plannotator` skill says how), in this ticket's thread: the PR link, the review loop's outcome, the path to the one review video (and its transcript), per P0 its PASS, FAIL or NOT RUN with its chapter's start time in that video (or why it didn't run), and the test data created. Never stop before the final video is ready.
+3. **The P0 tests:** one review video for the whole change, made with keel-browser's `test-video` skill (`keel-browser:test-video`). A P0 marked `(no video)` in the plan is run but not recorded: no part, title card or chapter; its PASS or FAIL and its evidence (the query or command, and what it returned) go in `report.md`. Only the mark skips the recording: when an unmarked P0 turns out to have nothing on screen, ask the master (`question`) whether it may be marked, and add the mark to the plan on a yes. When every P0 is marked, there is no video, and `report.md` goes in the same folder. Record each other P0 requirement of the plan as its own part (`raw-N.webm` + `chapters-N.json`, N in the plan's P0 order; one title card per check, so a P0 may have several chapters), following its steps and checking its expected result, then join every part with one `finish-video.mjs` run (the skill's step 5, parts form) into `review.mp4` + `review.vtt`, and write `report.md` beside them. Output goes where that skill puts it (`.keel-test-runs/<ticket number>/`). A P0 that fails is a finding: when the cause is in this change, fix it, push (then the re-review comment, as above), record that P0's part again (replacing only its `raw-N.webm` and `chapters-N.json`) and join all the parts again; whatever is still failing is reported as failed, and a P0 whose data couldn't be prepared (the master gave no answer) as NOT RUN with the reason. The parts are intermediates, never presented as videos to watch.
+4. **The Inbox report:** one message in the Plannotator Inbox (`plannotator_inbox`; the `plannotator` skill says how), in this ticket's thread: the PR link, the review loop's outcome, the path to the one review video (and its transcript), per P0 its PASS, FAIL or NOT RUN with its chapter's start time in that video (for a `(no video)` one, its evidence in a line; or why it didn't run), and the test data created. Never stop before the final video is ready, unless every P0 is `(no video)`.
 
 Then stop. Never merge, release or deploy, and never send the Slack review request. Record `docs: { status: "awaiting-release" }` as in [Wait for the release](#wait-for-the-release), step 2; the user's word that it is released later starts [Update ks-docs](#update-ks-docs). Skip the congratulation.
 
@@ -389,19 +343,19 @@ Then stop. Never merge, release or deploy, and never send the Slack review reque
 The user merges and deploys; never merge or deploy yourself. ks-docs describes the product as it is live, so it is written only after the release.
 
 1. Tell the user the PR is ready, with its link, and that once they've merged and deployed it they tell you it's released (here, or in a later session through `/keel:project-manager`), and you'll update ks-docs then.
-2. Record `docs: { status: "awaiting-release" }` on Phase 10's current iteration in `state.yaml` (see step 4 of [Update ks-docs](#update-ks-docs)). Phase 10 stays `IN_PROGRESS` until the docs step is done.
+2. Record `docs: { status: "awaiting-release" }` on the implementation phase's current iteration in `state.yaml` (see step 4 of [Update ks-docs](#update-ks-docs)). That phase stays `IN_PROGRESS` until the docs step is done.
 3. If the user asks for changes before releasing, make them (commit, push, re-run the code review on what changed; the profile's re-review comment after the push) and wait again.
 
 ### Update ks-docs
 
-KarmaSuite's shared knowledge base is `~/git/ks-docs`, a bundle in the Open Knowledge Format (knowledge in `content/`, the rules for agents in its `CLAUDE.md`). Phase 2 reads it; this step writes back what the work taught, so the next ticket starts from it. It runs once per Phase 10 iteration, only after the user says the change is released (merged and deployed), so the docs describe what is live.
+KarmaSuite's shared knowledge base is `~/git/ks-docs`, a bundle in the Open Knowledge Format (knowledge in `content/`, the rules for agents in its `CLAUDE.md`). Phase 2 reads it; this step writes back what the work taught, so the next ticket starts from it. It runs once per Phase 4 iteration, only after the user says the change is released (merged and deployed), so the docs describe what is live.
 
 0. **Check it's released.** The user's word is the trigger: a merged PR alone may not be deployed yet. Confirm each PR of this iteration is merged (`gh pr view <number> --json state,mergedAt`, `state` = `MERGED`). If one isn't, tell the user and wait; don't write anything. Then `git fetch origin`: the released code is `origin/main`.
 1. **Check it's there and clear.**
    - If `~/git/ks-docs/content/index.md` doesn't exist, skip the step and record `status: "unavailable"` (step 4).
    - Run `git status --porcelain -- content` in `~/git/ks-docs` (only `content/` counts: the user's own edits to the tooling don't block). If it prints anything (modified, staged or untracked files), earlier changes are still waiting for the user's review, and ks-docs' `CLAUDE.md` ("Before writing: no unreviewed changes") forbids new writes. Don't spawn the writer. List those files for the user and ask whether to commit and push them as they are (step 3's rules) or wait for their review. If they wait, record `status: "skipped"` with `note: "ks-docs has unreviewed changes"` and re-run this step once the files are committed.
    - Pull the latest: `git -C ~/git/ks-docs pull --ff-only origin main`, as its own Bash command, so the writer works on top of what other devices and people pushed (and step 3's push isn't rejected). It runs inside the sandbox (`-C` skips the `git` exclusion), which works through the checkout's write grant for `~/git/ks-docs`. If it fails (offline, not on `main`, can't fast-forward, or `Operation not permitted`: that grant is missing, see step 3), don't spawn the writer: show the user the error and `! git -C ~/git/ks-docs pull --ff-only origin main` to run themselves, then go on once they have, or once they say to use the local copy.
-2. **Spawn the docs writer.** Fill in the paths, the PR numbers and URLs from `state.yaml` `prs[]` (for a project, the final PR to `main`):
+2. **Spawn the docs writer.** Fill in the paths, the PR numbers and URLs from `state.yaml` `prs[]`:
 
 ```
 Agent(
@@ -432,17 +386,17 @@ Either a list of every file you created, updated or deprecated under content/ (p
 )
 ```
 
-3. **Offer the review, then commit and push before Phase 10 closes.** Show the report and offer the user a review of the changes in `~/git/ks-docs` (`git status` and `git diff`); they may mark the concepts they checked `verified: { by: human:<name>, at: ... }`, and can run `/keel-master:docs-review` in the master session for a strict second opinion. Then, with the user's go-ahead, commit and push them yourself, also when the user does not review now: a concept without `verified` already tells every reader it is unchecked.
+3. **Offer the review, then commit and push before the implementation phase closes.** Show the report and offer the user a review of the changes in `~/git/ks-docs` (`git status` and `git diff`); they may mark the concepts they checked `verified: { by: human:<name>, at: ... }`, and can run `/keel-master:docs-review` in the master session for a strict second opinion. Then, with the user's go-ahead, commit and push them yourself, also when the user does not review now: a concept without `verified` already tells every reader it is unchecked.
    - Stage only the `content/` files this step created or changed, by path (never `git add .` or `-A`), so the user's own edits to the tooling stay out.
    - Commit message: `docs: (KAR-XXXX) <what was added or updated>`, ending with the session's attribution lines.
    - Push with `git -C ~/git/ks-docs push origin main`, as its own Bash command.
    - Never set `verified` yourself, and never commit while the user has said to hold the changes: then leave them uncommitted and say so in the `docs` note.
    - If the writer reports a write was refused (`Operation not permitted`), the checkout's `.claude/settings.local.json` lacks the sandbox grant (`"sandbox": { "filesystem": { "allowWrite": ["~/git/ks-docs"] } }`). Tell the user; don't work around it. Record `status: "skipped"` with that reason.
    - The user may also say to skip the step: record `status: "skipped"`.
-4. **Record it in state.yaml**, on Phase 10's current (last) iteration entry:
+4. **Record it in state.yaml**, on the implementation phase's current (last) iteration entry:
 
 ```yaml
-- number: 10
+- number: 4                  # 10 in a version 1 file
   name: "implementation"
   iterations:
     - started_at: "2026-01-28T10:30:00Z"

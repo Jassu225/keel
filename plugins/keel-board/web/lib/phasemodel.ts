@@ -57,3 +57,14 @@ export function derivePhaseModel(units: PhaseModelUnit[]): PhaseRef[] {
     .map(([number, name]) => ({ number, name }))
     .sort((a, b) => a.number - b.number);
 }
+
+/**
+ * The number a column's heading shows. Cards keep the plan as 9 and the
+ * implementation as 10 (src/lib/stateyaml.ts storedNumber), while the workflow
+ * has called them 3 and 4 since version 2. With phases 3-8 of the retired
+ * project workflow on screen, the stored numbers stay, or two columns would be 3.
+ */
+export function headingNumber(number: number, shown: ReadonlyArray<Pick<PhaseRef, 'number'>>): number {
+  if (shown.some((c) => c.number >= 3 && c.number <= 8)) return number;
+  return number === 9 ? 3 : number === 10 ? 4 : number;
+}

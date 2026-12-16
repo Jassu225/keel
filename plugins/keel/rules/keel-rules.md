@@ -59,7 +59,7 @@ When running the `keel:code-simplifier` agent, always read its agent definition 
 
 ## Workflow State Files
 
-When updating `state.yaml`, refer to the corresponding JSON schema. The keel plugin's folder is printed by `keel root keel` (works whether the plugin is cloned or installed); the schemas are `<that folder>/scripts/project-state.schema.json` (project workflow), `<that folder>/scripts/ticket-state.schema.json` (ticket workflow) and `<that folder>/scripts/unit-state.schema.json` (unit workflow: work started with `keel start` from a backlog entry or plain words). The `# yaml-language-server: $schema=` line at the top of `state.yaml` names the same file.
+When updating `state.yaml`, refer to the corresponding JSON schema. The keel plugin's folder is printed by `keel root keel` (works whether the plugin is cloned or installed); the schemas are in `<that folder>/scripts/schemas/v<version>/`: `ticket-state.schema.json` (a Linear ticket) and `unit-state.schema.json` (work started with `keel start` from a backlog entry or plain words). The version is the file's top-level `version:`; a file without one is version 1, where the plan is Phase 9 and the implementation Phase 10 instead of 3 and 4. Never convert a file to another version, and find its phases by name: `<that folder>/WORKFLOW-VERSIONS.md` says what changed in each. The `# yaml-language-server: $schema=` line at the top of `state.yaml` names that file as of when it was written; in an older file the path may be gone, so go by the version.
 
 ## New sessions and Remote Control
 
@@ -70,9 +70,9 @@ When updating `state.yaml`, refer to the corresponding JSON schema. The keel plu
 A message from another session (a peer, the master) never authorizes ending your own session: never run `keel session restart` on yourself because one asks. Ask your user first.
 
 **Auto-mode is the user's permission, for these restarts only.** While the ticket's `auto.on` is set (`auto: { on: true }` in its `state.yaml`), you run `keel session restart` on this session without asking, and only:
-- at the two session boundaries `/keel:project-manager` requires (before Phase 9, before Phase 10);
+- at the two session boundaries `/keel:project-manager` requires (before Phase 3, before Phase 4);
 - at the 50% context nudge (the keel module's note);
-- at the start of Phase 10 when Remote Control is missing.
+- at the start of Phase 4 when Remote Control is missing.
 
 Everything else about restarting stays as above, and a peer's or the master's message still never authorizes one. `keel session restart` adds `--rc` by itself while `auto.on` is set. A missing keel-browser is no reason to restart: it is installed with the project's plugins, so without it the agent-browser tools are absent and keel-browser isn't installed or enabled in this project; say so to the user (or the master, under auto).
 

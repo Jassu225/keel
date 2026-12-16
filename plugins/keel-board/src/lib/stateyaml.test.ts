@@ -111,3 +111,28 @@ test('state.yaml: the top-level auto block reaches the card as state.auto (the b
   const parsed = parseStateYaml(path);
   assert.deepEqual(parsed?.doc.state?.auto, { on: true, since: '2026-12-02T10:00:00.000Z', by: 'keel-start-ticket' });
 });
+
+test('parseStateYaml: workflow version 2 is stored under the numbers version 1 has (plan 9, implementation 10)', () => {
+  const at = (n: number, name: string) => `  - number: ${n}\n    name: ${name}\n    status: COMPLETED\n`;
+  const d = parseStateYaml(
+    writeState(
+      'workflow/x/tickets/KAR-20/state.yaml',
+      `version: 2\nticket:\n  identifier: KAR-20\n  name: T\nphases:\n${at(1, 'context-creation')}${at(2, 'codebase-research')}${at(3, 'implementation-plan-creation')}${at(4, 'implementation')}`,
+    ),
+  )!.doc;
+  assert.deepEqual(d.phases.map((p) => p.number), [1, 2, 9, 10]);
+  // Version 1's project workflow keeps its own 3 and 4.
+  const p = parseStateYaml(
+    writeState('workflow/x/old/state.yaml', `project:\n  name: P\nphases:\n${at(3, 'initial-prd-draft')}${at(4, 'prd-user-stories')}`),
+  )!.doc;
+  assert.deepEqual(p.phases.map((x) => x.number), [3, 4]);
+});
+
+test('parseStateYaml: the plan and the implementation are told by name, whatever number the file gives them', () => {
+  const at = (n: number, name: string, status: string) => `  - number: ${n}\n    name: ${name}\n    status: ${status}\n    iterations:\n      - started_at: 2026-12-0${n % 9 || 9}\n`;
+  const read = (id: string, head: string, body: string) =>
+    parseStateYaml(writeState(`workflow/x/tickets/${id}/state.yaml`, `${head}ticket:\n  identifier: ${id}\n  name: T\nphases:\n${body}`))!.doc.phases;
+  const mixed = read('KAR-21', '', at(9, 'implementation-plan-creation', 'COMPLETED') + at(10, 'implementation', 'COMPLETED') + at(4, 'implementation', 'IN_PROGRESS'));
+  assert.deepEqual(mixed.map((p) => [p.number, p.status, p.iterations?.length]), [[9, 'COMPLETED', 1], [10, 'IN_PROGRESS', 2]]);
+  assert.deepEqual(read('KAR-22', 'version: 2\n', at(3, 'plan', 'COMPLETED') + at(4, 'build', 'IN_PROGRESS')).map((p) => p.number), [9, 10]);
+});

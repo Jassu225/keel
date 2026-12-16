@@ -1,6 +1,6 @@
 # Keel Plugin
 
-Claude Code plugin for Keel: phased development workflows. Orchestrates a 10-phase software project lifecycle using slash commands and specialized agents. Linear, Slack and Grain are separate plugins (`keel-linear`, `keel-slack`, `keel-grain`), installed only where a project uses them.
+Claude Code plugin for Keel: phased development workflows. Takes a ticket or a unit of work through context, research, plan and implementation, using slash commands and specialized agents. Linear, Slack and Grain are separate plugins (`keel-linear`, `keel-slack`, `keel-grain`), installed only where a project uses them.
 
 ## Development Setup
 

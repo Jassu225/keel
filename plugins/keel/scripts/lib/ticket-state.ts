@@ -3,9 +3,11 @@
  * reopened ticket's old state is carried onto fresh Linear data, and the
  * auto-mode block (`--auto`; `/keel:auto` and keel-board write the same shape).
  */
-import type { AutoState, Phase, PrEntry, SlackThread, TimeSpent } from './workflow-types.js';
+import { workflowVersion, type AutoState, type Phase, type PrEntry, type SlackThread, type TimeSpent } from './workflow-types.js';
 
 export interface TicketWorkflowState {
+  /** The workflow version the ticket was started in (lib/workflow-types.ts); absent = 1. */
+  version?: number;
   worktree_dir: string | null;
   /** Auto-mode; kept by a restart, set by --auto (and by /keel:auto and keel-board). */
   auto?: AutoState;
@@ -67,8 +69,12 @@ export function mergeWithExistingState(
   fresh: TicketWorkflowState,
   existing: TicketWorkflowState
 ): TicketWorkflowState {
+  // A ticket finishes in the version it was started in: its phases keep their numbers.
+  const { version: _fresh, ...rest } = fresh;
+  const version = workflowVersion(existing);
   return {
-    ...fresh,
+    ...(version > 1 ? { version } : {}),
+    ...rest,
     worktree_dir: existing.worktree_dir ?? fresh.worktree_dir,
     slack: {
       // `fresh.slack.project_thread` is already the existing thread when there
@@ -90,8 +96,8 @@ export function mergeWithExistingState(
  */
 export function withAutoBlock(state: TicketWorkflowState, auto: AutoState | null): TicketWorkflowState {
   if (!auto) return state;
-  const { worktree_dir, auto: _old, ...rest } = state;
-  return { worktree_dir, auto, ...rest };
+  const { version, worktree_dir, auto: _old, ...rest } = state;
+  return { ...(version === undefined ? {} : { version }), worktree_dir, auto, ...rest };
 }
 
 /** The block `--auto` writes: on, now, by $KEEL_AUTO_BY (a peer's name, from device-run) or keel-start-ticket (a stored value: keel-board reads it). */

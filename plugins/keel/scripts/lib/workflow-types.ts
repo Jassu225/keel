@@ -24,7 +24,40 @@ export interface PrEntry {
   review_thread: SlackThread | null;
 }
 
-export type PhaseStatus = 'NOT_STARTED' | 'IN_PROGRESS' | 'COMPLETED' | 'SKIPPED';
+export type PhaseStatus = 'NOT_STARTED' | 'IN_PROGRESS' | 'COMPLETED' | 'SKIPPED' | 'REVISITING' | 'INVALIDATED';
+
+/**
+ * The workflow version new state.yaml files are started in (top-level `version:`;
+ * a file without it is version 1). WORKFLOW-VERSIONS.md says what each one is.
+ *   1: phases 1, 2, 9 (plan), 10 (implementation)
+ *   2: phases 1, 2, 3 (plan), 4 (implementation)
+ */
+export const WORKFLOW_VERSION = 2;
+
+/** The plan's and the implementation's phase names: the same in every version, unlike their numbers. */
+const PLAN = 'implementation-plan-creation';
+const IMPLEMENT = 'implementation';
+
+/**
+ * The version of a parsed state.yaml. A file that lost its `version:` (an older
+ * keel refreshed the ticket) is still known by its plan and implementation, when
+ * they have only version 2's numbers: one entry at 9 or 10 makes it version 1,
+ * whatever number a newer entry was given. The mod reads it the same way
+ * (hooks/statusline/workflow.ts).
+ */
+export function workflowVersion(state: { version?: unknown; phases?: unknown } | null | undefined): number {
+  const stated = Number(state?.version);
+  if (stated) return stated;
+  const phases = Array.isArray(state?.phases) ? (state.phases as ({ number?: unknown; name?: unknown } | null)[]) : [];
+  const has = (plan: number, implement: number): boolean =>
+    phases.some(p => (p?.name === PLAN && p.number === plan) || (p?.name === IMPLEMENT && p.number === implement));
+  return has(3, 4) && !has(9, 10) ? 2 : 1;
+}
+
+/** Where the schema of that version is, under the scripts folder. */
+export function schemaFile(kind: 'ticket' | 'unit', version: number): string {
+  return `schemas/v${version}/${kind}-state.schema.json`;
+}
 
 export interface Phase {
   number: number;
@@ -38,17 +71,19 @@ export interface Phase {
   session?: string;
   /** Who skipped the phase (status SKIPPED): the project's master, or the user. */
   skipped_by?: string;
-  /** Phases 9 and 10: one entry per run; the current iteration number is the array length. */
+  /** Each time the phase was redone because a later phase showed a problem in it. */
+  revisits?: { reason: string; started_at: string | null; ended_at?: string | null }[];
+  /** The plan and the implementation: one entry per run; the current iteration number is the array length. */
   iterations?: PhaseIteration[];
 }
 
-/** One run of an iterating phase (9 or 10). */
+/** One run of an iterating phase (the plan or the implementation). */
 export interface PhaseIteration {
   started_at: string | null;
   ended_at: string | null;
   /** The Claude session id that started this iteration; absent = unknown. */
   session?: string;
-  /** Phase 10: the ks-docs substep's outcome (see /keel:project-manager). */
+  /** The implementation: the ks-docs substep's outcome (see /keel:project-manager). */
   docs?: Record<string, unknown>;
 }
 

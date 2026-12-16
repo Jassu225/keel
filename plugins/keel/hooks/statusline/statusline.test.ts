@@ -75,6 +75,7 @@ test('parses a ticket state.yaml, ignoring look-alike keys in the summary', () =
       { number: 2, name: 'codebase-research', status: 'COMPLETED', session: null, iterations: [] },
       { number: 9, name: 'implementation-plan-creation', status: 'IN_PROGRESS', session: null, iterations: [{ session: null }] },
     ],
+    version: 1,
     auto: { on: false, since: '', by: '' },
   })
 })
@@ -338,4 +339,39 @@ phases:
   ])
   // It runs the ticket's phases: 1, 2, 9, 10.
   expect(progress(unit!).cells.map(c => c.number)).toEqual([1, 2, 9, 10])
+})
+
+test('workflow version 2: the plan is 3 and the implementation 4, with the same labels and session boundaries', () => {
+  const v2 = (body: string, head = 'version: 2\n'): string => `${head}worktree_dir: "~/wt"\nticket:\n  identifier: "KAR-1"\n  name: "T"\n  url: "u"\nphases:\n${body}`
+  const at = (n: number, name: string, status: string): string => `  - number: ${n}\n    name: "${name}"\n    status: "${status}"\n`
+  const done12 = at(1, 'context-creation', 'COMPLETED') + at(2, 'codebase-research', 'COMPLETED')
+  const planning = parseState(v2(done12))!
+  expect(planning.version).toBe(2)
+  expect(progress(planning).cells.map(c => [c.number, c.label])).toEqual([[1, 'Context'], [2, 'Research'], [3, 'Plan'], [4, 'Implement']])
+  expect(progress(planning).next?.number).toBe(3)
+  expect(progress(planning).isSessionBoundary).toBe(true)
+  const building = parseState(v2(done12 + at(3, 'implementation-plan-creation', 'COMPLETED') + at(4, 'implementation', 'IN_PROGRESS'), ''))!
+  // Without the key (dropped by an older keel) the phases tell.
+  expect(building.version).toBe(2)
+  expect(progress(building).active?.label).toBe('Implement')
+})
+
+test('a plan or implementation entry under the other version\'s number does not turn a ticket over', () => {
+  const file = (head: string, body: string): string => `${head}ticket:\n  identifier: "KAR-1"\n  name: "T"\n  url: "u"\nphases:\n${body}`
+  const at = (n: number, name: string, status: string, session: string): string =>
+    `  - number: ${n}\n    name: "${name}"\n    status: "${status}"\n    iterations:\n      - started_at: null\n        session: "${session}"\n`
+  const PLAN = 'implementation-plan-creation'
+  // Version 1, with the second implementation run added as 4.
+  const v1 = parseState(file('', at(9, PLAN, 'COMPLETED', 'P') + at(10, 'implementation', 'COMPLETED', 'I') + at(4, 'implementation', 'IN_PROGRESS', 'J')))!
+  expect(v1.version).toBe(1)
+  expect(v1.phases.map(p => p.number)).toEqual([9, 10])
+  expect(v1.phases[1]?.iterations.map(i => i.session)).toEqual(['I', 'J'])
+  expect(progress(v1).active?.number).toBe(10)
+  // The added entry has no status: the phase keeps the one it had.
+  const bare = parseState(file('', at(10, 'implementation', 'IN_PROGRESS', 'I') + '  - number: 4\n    name: "implementation"\n'))!
+  expect(bare.phases.map(p => [p.number, p.status])).toEqual([[10, 'IN_PROGRESS']])
+  // Version 2, with the plan written as 9.
+  const v2 = parseState(file('version: 2\n', at(9, PLAN, 'COMPLETED', 'P')))!
+  expect(v2.phases.map(p => p.number)).toEqual([3])
+  expect(progress(v2).cells.find(c => c.number === 3)?.status).toBe('COMPLETED')
 })

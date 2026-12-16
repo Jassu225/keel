@@ -121,6 +121,8 @@ test('a unit\'s state.yaml is read like a ticket\'s by every reader', () => {
 
   // YAML: what was written comes back.
   const doc = yaml.parse(text)
+  assert.equal(doc.version, 2, 'a new unit is started in the newest workflow version')
+  assert.match(text, /^version: 2$/m)
   assert.deepEqual(doc.unit.source, { kind: 'backlog', ref: 'docs/backlog.md: Fix the login page', url: null })
   assert.equal(doc.unit.description, 'Fix the "login" page: it breaks on Safari.\nSecond line.')
   assert.equal(doc.unit.whoami.username, 'ada')

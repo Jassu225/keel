@@ -4,7 +4,7 @@ Why Keel: a keel is a ship's backbone. It runs the length of the hull and keeps 
 
 Monorepo for Claude Code plugins (marketplace `keel`):
 
-- **`keel`** — phased development workflows: a 10-phase project lifecycle orchestrated with slash commands and agents.
+- **`keel`** — phased development workflows: a ticket or a unit of work goes through context, research, plan and implementation, with slash commands and agents.
 - **`keel-linear`** — Linear: the `linear` CLI and `/keel-linear:linear`; keel starts Linear tickets through it. Installed per project, only where the profile names Linear.
 - **`keel-slack`** — Slack: the `slack` CLI and `/keel-slack:slack`; the master's Briefing reads Slack through it. Installed per project, only where the profile names Slack.
 - **`keel-grain`** — Grain: the `grain` CLI, the `grain-cli` skill and the `grain-recording-watcher` agent (meeting recordings, transcripts, what was shown). Installed per project.

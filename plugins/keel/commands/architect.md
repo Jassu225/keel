@@ -24,8 +24,8 @@ If arguments are missing, ask:
 
 Examples:
 ```
-/keel:architect plan workflow/jaswanth/budget-category-reordering
-/keel:architect code workflow/jaswanth/budget-category-reordering
+/keel:architect plan workflow/jaswanth/tickets/kar-123
+/keel:architect code workflow/jaswanth/tickets/kar-123
 /keel:architect code
 ```
 
@@ -73,7 +73,7 @@ Flag each unconsumed change site with a clear assessment:
 
 ### What You Do
 
-1. **Read all context** — state.yaml, the implementation plan, codebase research, and workflow-type-specific documents (same inputs as `/keel:create_plan`)
+1. **Read all context** — state.yaml, the implementation plan, codebase research, the user context and the ticket (same inputs as `/keel:create_plan`)
 2. **Spawn pattern research** — Use `keel:codebase-pattern-finder` to find existing patterns for every major change proposed in the plan
 3. **Cross-reference plan with codebase reality** — Verify that file paths, function names, and assumptions in the plan are accurate
 4. **Consumer impact analysis** — For every function, type, component, or API being modified in the plan, use `keel:codebase-locator` and `Grep` to find all consumers. Assess whether the plan accounts for updating each consumer or justifies why they don't need changes.

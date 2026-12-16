@@ -1,31 +1,31 @@
 [
   {
-    "query": "Start the project workflow for workflow/jaswanth/budget-category-reordering",
+    "query": "Start the workflow for workflow/jaswanth/tickets/kar-123",
     "should_trigger": true,
-    "note": "Direct project workflow start"
+    "note": "Direct workflow start"
   },
   {
-    "query": "What phase are we on for the budget reordering project?",
+    "query": "What phase are we on for KAR-456?",
     "should_trigger": true,
     "note": "Phase status inquiry"
   },
   {
-    "query": "/keel:project-manager workflow/jaswanth/egl-optimization",
+    "query": "/keel:project-manager workflow/jaswanth/units/kel-12",
     "should_trigger": true,
     "note": "Explicit command invocation"
   },
   {
-    "query": "Manage the full project lifecycle for this feature",
+    "query": "Take this ticket through all its phases",
     "should_trigger": true,
     "note": "Full lifecycle management request"
   },
   {
-    "query": "Let's start a new project from the Linear project URL",
+    "query": "Let's work on ./workflow/jaswanth/tickets/kar-789/ project",
     "should_trigger": true,
-    "note": "New project initiation"
+    "note": "The first message of a new ticket session"
   },
   {
-    "query": "Resume the project workflow — we left off at Phase 5",
+    "query": "Resume the ticket workflow — we left off at Phase 3",
     "should_trigger": true,
     "note": "Workflow resume request"
   },
@@ -35,12 +35,12 @@
     "note": "Phase progression request"
   },
   {
-    "query": "Skip Phase 4 and go to Phase 5",
+    "query": "Skip Phase 2 and go to Phase 3",
     "should_trigger": true,
     "note": "Phase skip request"
   },
   {
-    "query": "I need to go back to Phase 3 — the PRD needs rework",
+    "query": "I need to go back to Phase 2 — the research missed a page",
     "should_trigger": true,
     "note": "Phase revisit request"
   },
@@ -60,9 +60,9 @@
     "note": "Specific phase command — should trigger research_codebase"
   },
   {
-    "query": "Build a prototype from the PRD",
+    "query": "Implement the approved plan for KAR-456",
     "should_trigger": false,
-    "note": "Specific phase command — should trigger build-prototype"
+    "note": "Specific phase command — should trigger implement-plan"
   },
   {
     "query": "Create a PR for branch feature/KAR-456",
@@ -82,7 +82,7 @@
   {
     "query": "Start the ticket workflow for KAR-789",
     "should_trigger": true,
-    "note": "Ticket workflow (abbreviated project management)"
+    "note": "Ticket workflow start"
   },
   {
     "query": "Orchestrate the end-to-end workflow for this feature",

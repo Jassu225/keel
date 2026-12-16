@@ -5,8 +5,8 @@ approved ("Yes, build it"), 2026-12-02. The build contract is at the end.
 
 ## A. The plan always gets its own session (every ticket, auto or not)
 
-1. **Phase 9 never runs in the session that ran Phase 1 or Phase 2.**
-2. **Phase 10 never runs in the session that ran Phase 9.**
+1. **Phase 3 never runs in the session that ran Phase 1 or Phase 2.**
+2. **Phase 4 never runs in the session that ran Phase 3.**
 3. Today `project-manager.md:63-64` only *offers* the switch ("Want me to
    switch this session over to it now?"). From now on the switch is required:
    - **Outside auto-mode:** the agent stops and asks you to switch: yes runs
@@ -16,8 +16,8 @@ approved ("Yes, build it"), 2026-12-02. The build contract is at the end.
    - Each phase records the Claude session that started it
      (`phases[].session`).
    - `/keel:create_plan` refuses in the session recorded for Phase 1 or 2.
-   - `/keel:implement-plan` refuses in Phase 9's session.
-   - When the master skips Phase 9 (C4), Phase 10 has no forced switch.
+   - `/keel:implement-plan` refuses in Phase 3's session.
+   - When the master skips Phase 3 (C4), Phase 4 has no forced switch.
 
 ## B. Turning auto-mode on (three ways)
 
@@ -43,7 +43,7 @@ approved ("Yes, build it"), 2026-12-02. The build contract is at the end.
    - no `AskUserQuestion`, no plan mode, no "Mark as COMPLETED?" (it answers
      yes);
    - no research-plan check;
-   - no Phase 10 pauses between steps.
+   - no Phase 4 pauses between steps.
 3. **Restarts:** auto on counts as your permission for its restarts:
    - at the phase boundaries in A;
    - at the 50% context nudge (D).
@@ -225,7 +225,7 @@ Every part builds against this. A change to it goes here first.
   on or off: `you` (`/keel:auto`), `keel-start-ticket`, `board`, or a peer name
   (`device-run`). Absent = off.
 - `phases[].session`: string, the Claude session id that **started** the phase.
-  On iterating phases (9, 10) each `iterations[]` entry also gets `session` (the
+  On iterating phases (3, 4; 9, 10 in version 1) each `iterations[]` entry also gets `session` (the
   session that started that iteration). Absent = unknown, and an unknown session
   never refuses anything (phases from before this build).
 - **Which copy:** the worktree's `state.yaml` when the worktree exists, else the
@@ -239,7 +239,7 @@ Every part builds against this. A change to it goes here first.
 
 - **Phases and sessions:** the agent edits `state.yaml` against the schema, as
   it already does for phase status. Starting a phase: `IN_PROGRESS`,
-  `started_at`, `session: <$CLAUDE_CODE_SESSION_ID>` (on 9/10: a new
+  `started_at`, `session: <$CLAUDE_CODE_SESSION_ID>` (on 3/4: a new
   `iterations[]` entry with its `session`). Resuming a phase already
   `IN_PROGRESS` (after a restart): no new iteration; overwrite `session` (and
   the last iteration's) with the current id, since the latest session to work a
@@ -251,10 +251,10 @@ Every part builds against this. A change to it goes here first.
   (`yaml` Document API) into the card's live `state.yaml` (worktree copy).
 - **The session check is the keel mod's** (it already parses `state.yaml`,
   sessions included):
-  - `plan` (Phase 9: `/keel:create_plan`) is refused when this session's id
+  - `plan` (Phase 3: `/keel:create_plan`) is refused when this session's id
     equals Phase 1's or Phase 2's `session`;
-  - `implement` (Phase 10: `/keel:implement-plan`) is refused when it equals
-    Phase 9's `session` or any of its iterations', unless Phase 9 is `SKIPPED`;
+  - `implement` (Phase 4: `/keel:implement-plan`) is refused when it equals
+    Phase 3's `session` or any of its iterations', unless Phase 3 is `SKIPPED`;
   - a missing `session` never refuses.
   - The commands' prose still says the rule, so a session without the mod
     knows it too.
@@ -270,8 +270,8 @@ Every part builds against this. A change to it goes here first.
   the first message would take it as the Remote Control name). A ticket started
   through `device-run … --auto` runs `--no-launch --auto`, then
   `claude-keel-start <worktree> --rc --local-plugin keel-browser <prompt>`.
-- Phase 10 under auto needs keel-browser loaded and Remote Control on. If either
-  is missing when Phase 10 starts (auto turned on mid-session, or Phase 9
+- Phase 4 under auto needs keel-browser loaded and Remote Control on. If either
+  is missing when Phase 4 starts (auto turned on mid-session, or Phase 3
   skipped), the agent restarts first (auto permits it).
 
 ### keel-board
@@ -359,7 +359,7 @@ demand, and `claude-keel-test` is gone. The auto launches no longer pass
 `--local-plugin keel-browser`: `claude-keel-restart` under auto adds only `--rc`,
 `keel-start-ticket --auto` launches with Remote Control only, and a
 `device-run … start-ticket --auto` runs `claude-keel-start <worktree> --rc <prompt>`.
-Phase 10 under auto restarts only for Remote Control; when the agent-browser
+Phase 4 under auto restarts only for Remote Control; when the agent-browser
 tools are missing, keel-browser isn't installed or enabled in the project, and
 the agent tells the master or the user instead of restarting. The text above
 describes the earlier on-demand design.

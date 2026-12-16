@@ -1,5 +1,5 @@
 ---
-description: Create detailed implementation plans from PRDs for KarmaSuite features through interactive research
+description: Create detailed implementation plans for KarmaSuite tickets and units of work through interactive research
 argument-hint: [project-directory-path]
 allowed-tools: Read, Write, Edit, Glob, Grep, Task, AskUserQuestion, ExitPlanMode, SendMessage, Bash(linear:*), Bash(keel-board:*)
 plan-mode: true
@@ -8,10 +8,12 @@ plan-mode: true
 # Implementation Plan Creator
 
 **Before anything else, two checks:**
-1. **Session:** this session must not be the one that ran Phase 1 or Phase 2. Compare `echo $CLAUDE_CODE_SESSION_ID` (its own Bash command) with Phase 1's and Phase 2's `session` in `state.yaml`; if one equals it, you may not plan here. A missing `session` never refuses. (The keel mod refuses this command in that session; this is the same rule for a session without it.) When refused: stop, and tell the user Phase 9 needs a fresh session (`/keel:project-manager`, "The plan and the implementation each get their own session"); in auto-mode, restart per keel-rules.md instead.
+1. **Session:** this session must not be the one that ran Phase 1 or Phase 2. Compare `echo $CLAUDE_CODE_SESSION_ID` (its own Bash command) with Phase 1's and Phase 2's `session` in `state.yaml`; if one equals it, you may not plan here. A missing `session` never refuses. (The keel mod refuses this command in that session; this is the same rule for a session without it.) When refused: stop, and tell the user Phase 3 needs a fresh session (`/keel:project-manager`, "The plan and the implementation each get their own session"); in auto-mode, restart per keel-rules.md instead.
 2. **Auto-mode:** `auto.on` in `state.yaml`. `on` means the [Auto-mode](#auto-mode) branch below; otherwise the rest of this command is as written.
 
 **Outside auto-mode this command runs in PLAN MODE.** You MUST call `EnterPlanMode` right after those checks, before reading files or researching. Focus on research, analysis, and planning. When the plan is finalized and the user is satisfied, use `ExitPlanMode` to formally approve the plan.
+
+> **Workflow version:** phase numbers here are version 2's. A `state.yaml` without `version:` is version 1, where the plan is Phase 9 and the implementation Phase 10: find phases by `name`, keep that file's numbers, and never convert it (`WORKFLOW-VERSIONS.md` in the keel plugin, `keel root keel`).
 
 > **Unit workflow:** when `state.yaml` has a top-level `unit:` block (work started with `keel start`, not from a Linear ticket), read "Unit Workflow" in `/keel:project-manager` first. Its rules replace this command's Linear, Slack and `~/git/ks-docs` steps.
 
@@ -20,7 +22,7 @@ You are tasked with creating detailed implementation plans for KarmaSuite featur
 ## Auto-mode
 
 While `auto.on` is set in `state.yaml`, nobody waits on the user, and the plan is approved by the project's master (keel-rules.md, "Auto-mode: asking the master" defines the channel; it is not repeated here). The differences:
-- **No `EnterPlanMode`, no `ExitPlanMode`.** The Phase 9 boundary in "Plan Mode Rules" below still holds: research and write the plan, change no source.
+- **No `EnterPlanMode`, no `ExitPlanMode`.** The Phase 3 boundary in "Plan Mode Rules" below still holds: research and write the plan, change no source.
 - **No `AskUserQuestion`, no "Does this phasing make sense?" rounds.** Decide Steps 2 and 3 yourself from the research. A question research cannot answer goes to the master as `question`.
 - **Write the plan straight to `{project-directory-path}/resources/implementation-plan-{NN}.md`** (Step 4), not to Claude Code's plan file.
 - **Send it to the master** as `[auto <unit id>] plan` (Step 5), end the turn, and revise on `changes` until the reply is `approve`.
@@ -28,29 +30,16 @@ While `auto.on` is set in `state.yaml`, nobody waits on the user, and the plan i
 ## Input & Output
 
 **Input:** A project directory path provided via arguments: `$ARGUMENTS`
-- State file: `{project-directory-path}/state.yaml` (for project ID/URL and **workflow type**)
+- State file: `{project-directory-path}/state.yaml` (for the ticket or unit, and the iteration number)
 - Research file: `{project-directory-path}/resources/codebase-research.md`
-
-**Additional inputs depend on workflow type** (detected from `state.yaml` root key):
-
-**Project workflow** (`project` key in state.yaml — all 10 phases):
-- User context: `{project-directory-path}/resources/user-context.md`
-- Problem statement (optional): `{project-directory-path}/resources/prd.md`
-- User stories: `{project-directory-path}/resources/user-stories.md`
-- Prototype summary: `{project-directory-path}/resources/prototype.md`
-- TAD document: `{project-directory-path}/resources/tad.md`
-- Linear tickets: `{project-directory-path}/resources/linear-tickets.md`
-
-**Ticket workflow** (`ticket` key in state.yaml — phases 1, 2, 9, 10 only):
 - Linear ticket details: fetched via `linear issue get {ticket.identifier}` (the ticket identifier comes from `state.yaml`)
 - User context: `{project-directory-path}/resources/user-context.md`
-- Note: `user-stories.md`, `prototype.md`, `tad.md`, `prd.md`, and `linear-tickets.md` do NOT exist in ticket workflows — phases 3-8 are skipped
 
 **Output:** Implementation plan at `{project-directory-path}/resources/implementation-plan-{NN}.md` (zero-padded iteration number, e.g., `implementation-plan-01.md`)
 
 Example invocation:
 ```
-/keel:create_plan workflow/jaswanth/budget-category-reordering
+/keel:create_plan workflow/jaswanth/tickets/kar-123
 ```
 
 ## Initial Response
@@ -59,14 +48,12 @@ When this command is invoked:
 
 1. **Check if project directory was provided**:
    - If provided as a parameter, immediately read `state.yaml` and begin the research process
-   - If NOT provided, ask: "I need a project directory path to proceed. Please provide the path (e.g., 'workflow/jaswanth/budget-category-reordering')."
+   - If NOT provided, ask: "I need a project directory path to proceed. Please provide the path (e.g., 'workflow/jaswanth/tickets/kar-123')."
 
-2. **Read state.yaml and detect workflow type**:
+2. **Read state.yaml**:
    - Read `{project-directory-path}/state.yaml`
-   - **Detect workflow type**: Check if the root key is `project` or `ticket`
-     - `ticket` key → **Ticket Workflow** (phases 3-8 were skipped)
-     - `project` key → **Project Workflow** (all phases available)
-   - **Determine iteration number**: Count the entries in Phase 9's `iterations` array in state.yaml. If no array exists, this is iteration 1. The output file will be `implementation-plan-{NN}.md` (zero-padded).
+   - A `project` root key is the retired 10-phase workflow: stop, and point the user to `keel start`
+   - **Determine iteration number**: Count the entries in Phase 3's `iterations` array in state.yaml. If no array exists, this is iteration 1. The output file will be `implementation-plan-{NN}.md` (zero-padded).
 
 3. **Check for previous plan iterations**:
    - Look for existing plan files: `{project-directory-path}/resources/implementation-plan-*.md`
@@ -75,49 +62,24 @@ When this command is invoked:
      - Note which sections were completed (checked boxes) vs incomplete
      - The new plan should reference what was already done and focus on what's new or changed
 
-4. **Read input files based on workflow type**:
-
-   **For project workflows — read all project files:**
-   - Read `{project-directory-path}/resources/user-context.md`
-   - Read `{project-directory-path}/resources/prd.md` (if exists)
-   - Read `{project-directory-path}/resources/user-stories.md`
-   - Read `{project-directory-path}/resources/prototype.md`
-   - Read `{project-directory-path}/resources/tad.md`
-   - Read `{project-directory-path}/resources/linear-tickets.md`
-   - Read `{project-directory-path}/resources/codebase-research.md`
-
-   **For ticket workflows — fetch ticket details from Linear:**
+4. **Read the input files:**
    - Run `linear issue get {ticket.identifier}` to fetch full ticket details (description, comments, labels, assignee, priority)
    - Read `{project-directory-path}/resources/user-context.md` (if exists)
    - Read `{project-directory-path}/resources/codebase-research.md`
-   - Do NOT attempt to read `user-stories.md`, `prototype.md`, `tad.md`, `prd.md`, or `linear-tickets.md` — these files do not exist in ticket workflows
 
 ## Process Steps
 
 ### Step 1: Context Gathering & Initial Analysis
 
-1. **Read all context files immediately and FULLY** (based on workflow type detected in step 2):
-
-   **For project workflows:**
-   - State file to get project info (ID, name, URL)
-   - User context for original customer problem, workflow, solution, and assumptions
-   - PRD for problem context (if exists)
-   - User stories for detailed requirements
-   - Prototype summary for implementation decisions already made
-   - TAD for technical architecture decisions
-   - Linear tickets for work breakdown and priorities (if exists)
-   - Research documents for codebase patterns and insights
-
-   **For ticket workflows:**
+1. **Read all context files immediately and FULLY**:
    - State file to get ticket info (identifier, name, URL)
    - Linear ticket details via `linear issue get {ticket.identifier}` (description, comments, labels, priority)
    - User context: `{project-directory-path}/resources/user-context.md` (if exists)
    - Research documents for codebase patterns and insights
-   - Do NOT attempt to read `user-stories.md`, `prototype.md`, `tad.md`, `prd.md`, or `linear-tickets.md`
 
-   **Knowledge base (both workflow types):** grep `~/git/ks-docs/content/` for the feature, page, terms and business rules this work touches (or start at `content/index.md`), and read the matching concepts. Use them for the business context of the plan: who uses the feature, which rules and numbers it must respect, what integrations sync. The plan must not rely on broken behavior: name each bullet in those concepts' `## Known issues` sections in "Current State Analysis" and say whether the plan works around it, fixes it, or leaves it alone. A concept without a `verified` key is a lead to confirm in the code, not a fact. Give research agents the relevant concept paths as leads.
+   **Knowledge base:** grep `~/git/ks-docs/content/` for the feature, page, terms and business rules this work touches (or start at `content/index.md`), and read the matching concepts. Use them for the business context of the plan: who uses the feature, which rules and numbers it must respect, what integrations sync. The plan must not rely on broken behavior: name each bullet in those concepts' `## Known issues` sections in "Current State Analysis" and say whether the plan works around it, fixes it, or leaves it alone. A concept without a `verified` key is a lead to confirm in the code, not a fact. Give research agents the relevant concept paths as leads.
 
-   **For iteration 2+ (both workflow types):**
+   **For iteration 2+:**
    - Previous plan file(s): `{project-directory-path}/resources/implementation-plan-*.md`
    - Read the latest previous plan fully to understand what was already planned and implemented
    - Note completed items (checked boxes) — these represent work already done
@@ -147,15 +109,14 @@ When this command is invoked:
    - This ensures you have complete understanding before proceeding
 
 4. **Analyze and verify understanding**:
-   - **Project workflows**: Cross-reference user stories and TAD decisions with actual code
-   - **Ticket workflows**: Cross-reference the Linear ticket description and acceptance criteria with actual code
+   - Cross-reference the Linear ticket description and acceptance criteria with actual code
    - Identify any discrepancies or misunderstandings
    - Note assumptions that need verification
    - Determine true scope based on codebase reality
 
 5. **Present informed understanding and focused questions** (auto-mode: send each question you cannot answer from the code to the master as `question`; skip the presentation and go to Step 2):
    ```
-   Based on the [PRD, TAD / Linear ticket details] and my research of the codebase, I understand we need to [accurate summary].
+   Based on the [Linear ticket details] and my research of the codebase, I understand we need to [accurate summary].
 
    I've found that:
    - [Current implementation detail with file:line reference]
@@ -255,28 +216,10 @@ After structure approval:
 
 ## References
 
-**For project workflows:**
-- **Project**: {project name from state.yaml}
-- **Linear URL**: {project URL from state.yaml}
-- **User Context**: `{project-directory-path}/resources/user-context.md`
-- **User Stories**: `{project-directory-path}/resources/user-stories.md`
-- **TAD**: `{project-directory-path}/resources/tad.md`
-- **Research**: `{project-directory-path}/resources/codebase-research.md`
-
-**For ticket workflows:**
 - **Ticket**: {ticket.identifier} — {ticket name from state.yaml}
 - **Linear URL**: {ticket URL from state.yaml}
 - **User Context**: `{project-directory-path}/resources/user-context.md`
 - **Research**: `{project-directory-path}/resources/codebase-research.md`
-
-## Prototype Code Assessment
-
-**For project workflows only** (skip for ticket workflows):
-
-The prototype from Phase 5 is committed in the working tree. For each area the prototype touched, state one of:
-- **Keep as-is** — production-ready, no changes needed
-- **Refactor** — right approach, needs cleanup (specify what)
-- **Rewrite** — prototype took shortcuts, implement differently (specify why)
 
 ## Current State Analysis
 
@@ -293,7 +236,7 @@ The prototype from Phase 5 is committed in the working tree. For each area the p
 
 ## P0 requirements
 
-[The requirements this change must meet, each with the test that shows it. This list replaces the manual-verification steps for these cases: a case listed here is not repeated under Manual Verification or Manual Testing Steps. Outside auto-mode it is the checklist the user verifies by hand; in auto-mode each test is run in a browser at the end and recorded on video. So write every test as steps someone can follow with nothing else: where to start (URL, who is signed in, which data), what to do, what they should see. For each test, say what its data must show: the condition the change depends on (plus a case without it, when the point is that others are unaffected), or the part of the app it must reach. Name the records only when they are already known (the ticket names them, or the research found them), describing customer records rather than naming them; otherwise leave the choice to the test run, which picks and, where needed, creates the data (never in production).]
+[The requirements this change must meet, each with the test that shows it. This list replaces the manual-verification steps for these cases: a case listed here is not repeated under Manual Verification or Manual Testing Steps. Outside auto-mode it is the checklist the user verifies by hand; in auto-mode each test is run in a browser at the end and recorded on video. The exception: when nothing a test checks can be seen in the app (a database comparison, a command's output), end the P0's heading with `(no video)`; its steps are then the query or command, and it is run but not recorded. So write every test as steps someone can follow with nothing else: where to start (URL, who is signed in, which data), what to do, what they should see. For each test, say what its data must show: the condition the change depends on (plus a case without it, when the point is that others are unaffected), or the part of the app it must reach. Name the records only when they are already known (the ticket names them, or the research found them), describing customer records rather than naming them; otherwise leave the choice to the test run, which picks and, where needed, creates the data (never in production).]
 
 ### P0-1: [The requirement, one sentence]
 - **Data:** [What the data must show; the records too, only when already known; else "chosen at test time"]
@@ -443,7 +386,7 @@ refactor(prisma): (KAR-1236) alphabetize Organization model attributes
 
 ### Step 5: Finalize the Plan
 
-**Auto-mode:** the plan file is already in `{project-directory-path}/resources/`. Send it to the master as `[auto <unit id>] plan` (path and full content), end the turn, and wait. On `changes`, revise the file for each reason and send it again; on `approve`, the plan is final and ready for Phase 10. No `ExitPlanMode`, no copy step.
+**Auto-mode:** the plan file is already in `{project-directory-path}/resources/`. Send it to the master as `[auto <unit id>] plan` (path and full content), end the turn, and wait. On `changes`, revise the file for each reason and send it again; on `approve`, the plan is final and ready for Phase 4. No `ExitPlanMode`, no copy step.
 
 **Otherwise,** when the plan is complete:
 1. Use `ExitPlanMode` to formally finalize the plan
@@ -452,7 +395,7 @@ refactor(prisma): (KAR-1236) alphabetize Organization model attributes
    - Source: The plan file path shown in system messages (e.g., `~/.claude/plans/xxx.md`)
    - Destination: `{project-directory-path}/resources/implementation-plan-{NN}.md` (zero-padded iteration number)
    - Use the Read tool to read the plan file, then Write tool to save it to the project directory
-4. The plan is now ready for the implementation phase (Phase 10)
+4. The plan is now ready for the implementation phase (Phase 4)
 
 ## Important Guidelines
 
@@ -463,9 +406,9 @@ refactor(prisma): (KAR-1236) alphabetize Organization model attributes
    - **FORBIDDEN**: Editing source code, config files, schema files, test files, or any file that is not the implementation plan itself
    - **FORBIDDEN**: Running database migrations, installing dependencies, or making any changes to the codebase
    - **FORBIDDEN**: Creating to-do tasks (TaskCreate) or starting implementation of any kind
-   - **FORBIDDEN**: Updating Linear ticket statuses to "In Progress" — that happens in Phase 10
+   - **FORBIDDEN**: Updating Linear ticket statuses to "In Progress" — that happens in Phase 4
    - **PERMITTED**: Reading files, running research agents, writing the implementation plan document, discussing with the user
-   - If you find yourself about to edit a non-plan file, STOP IMMEDIATELY. You are violating the Phase 9 boundary. All implementation happens in Phase 10.
+   - If you find yourself about to edit a non-plan file, STOP IMMEDIATELY. You are violating the plan phase's boundary. All implementation happens in the implementation phase (Phase 4), in its own session.
 
 2. **Be Skeptical**:
    - Question vague requirements
@@ -500,12 +443,6 @@ refactor(prisma): (KAR-1236) alphabetize Organization model attributes
 
 7. **Follow the project's conventions**: its own rules, which its plugin added to this session's context at its start (a project without such a plugin has none)
 
-8. **Feature Flag First (project workflows only)**:
-   - Project workflows land code via per-phase PRs, so all new functionality must be gated behind a feature flag
-   - **Phase 1 of the implementation plan must include feature flag setup** — create the flag and gate the entry points before any functional code is added
-   - The feature flag strategy should come from the TAD (`tad.md`). If the TAD doesn't specify one, research existing feature flag patterns in the codebase and include the strategy in the plan.
-   - The final phase should include enabling the flag or documenting the flag name for manual enablement after review
-
 ## Success Criteria Guidelines
 
 **Always separate into two categories:**
@@ -527,12 +464,5 @@ refactor(prisma): (KAR-1236) alphabetize Organization model attributes
 - state.yaml not found or missing required fields
 - resources/codebase-research.md not found or empty
 - Unable to identify implementation approach from available information
-
-**Project workflow only** — also flag if:
-- resources/user-stories.md not found
-- resources/tad.md not found
-- resources/prototype.md not found
-
-**Ticket workflow only** — also flag if:
-- `linear issue get {ticket.identifier}` fails or returns no data
-- ticket.identifier missing from state.yaml
+- A ticket (`ticket:` in state.yaml) only: `linear issue get {ticket.identifier}` fails or returns no data
+- A ticket only: ticket.identifier missing from state.yaml

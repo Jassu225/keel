@@ -87,7 +87,7 @@
   {
     "query": "Create Linear tickets from the PRD",
     "should_trigger": false,
-    "note": "Ticket creation, not planning — should trigger prd-to-linear-tickets"
+    "note": "Ticket creation, not planning"
   },
   {
     "query": "What's the status of the project?",

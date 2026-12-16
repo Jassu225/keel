@@ -21,7 +21,7 @@ import { existsSync, readdirSync, readFileSync } from 'fs';
 import * as path from 'path';
 import yaml from 'yaml';
 
-import type { Phase } from './workflow-types.js';
+import { WORKFLOW_VERSION, type Phase } from './workflow-types.js';
 
 export interface BacklogEntry {
   /** The bold lead sentence, without its closing full stop. */
@@ -197,6 +197,8 @@ export interface UnitSource {
 }
 
 export interface UnitState {
+  /** The workflow version the unit was started in (lib/workflow-types.ts); absent = 1. */
+  version?: number;
   worktree_dir: string | null;
   unit: {
     identifier: string;
@@ -220,6 +222,7 @@ export function freshUnitState(
 ): UnitState {
   const at = now.toISOString();
   return {
+    version: WORKFLOW_VERSION,
     worktree_dir: null,
     unit: {
       identifier: unit.identifier,
@@ -247,7 +250,7 @@ export function readUnitState(file: string): UnitState | null {
 }
 
 /**
- * state.yaml for a unit. `worktree_dir` comes first at column 0 and the `unit:`
+ * state.yaml for a unit. `version` and `worktree_dir` come first at column 0 and the `unit:`
  * fields at two spaces: the readers that scan lines instead of parsing YAML
  * (scripts/workflow-unit, hooks/statusline/workflow.ts) rely on that layout.
  */
@@ -255,7 +258,8 @@ export function formatUnitYaml(state: UnitState, schemaFile: string): string {
   const body = yaml.stringify(state, { lineWidth: 0, defaultKeyType: 'PLAIN', defaultStringType: 'QUOTE_DOUBLE' });
   const out = [`# yaml-language-server: $schema=${schemaFile}`, ''];
   for (const line of body.split('\n')) {
-    if (line.startsWith('worktree_dir:')) out.push('# Git worktree directory (updated after worktree creation)');
+    if (line.startsWith('version:')) out.push('# Workflow version (WORKFLOW-VERSIONS.md in the keel plugin)');
+    else if (line.startsWith('worktree_dir:')) out.push('# Git worktree directory (updated after worktree creation)');
     else if (line.startsWith('unit:')) out.push('', '# The unit of work, and where it came from');
     else if (line.startsWith('prs:')) out.push('', '# Pull requests');
     else if (line.startsWith('phases:')) out.push('', '# Phases tracking');

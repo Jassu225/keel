@@ -25,7 +25,7 @@ import chalk from 'chalk';
 
 import { loadEnv, SCRIPTS_DIR } from './lib/env.js';
 import { linearJson, priorityName, type LinearIssue, type LinearUser } from './lib/linear.js';
-import type { SlackThread } from './lib/workflow-types.js';
+import { schemaFile, workflowVersion, WORKFLOW_VERSION, type SlackThread } from './lib/workflow-types.js';
 import { autoBlock, mergeWithExistingState, withAutoBlock, type TicketWorkflowState } from './lib/ticket-state.js';
 import { parseSlackMessageUrl } from './lib/slack.js';
 import { claimTicketDevice, createWorktreeAndLaunchClaude, findExistingWorktree, offerCloudRestore } from './lib/worktree.js';
@@ -139,6 +139,7 @@ async function generateTicketWorkflowState(
   const { state, project, assignee, labels } = issue;
 
   return {
+    version: WORKFLOW_VERSION,
     worktree_dir: null,
     ticket: {
       id: issue.id,
@@ -239,7 +240,7 @@ function formatYaml(state: TicketWorkflowState): string {
   const formattedLines: string[] = [];
 
   // Add schema reference for editor validation
-  formattedLines.push(`# yaml-language-server: $schema=${path.join(SCRIPTS_DIR, 'ticket-state.schema.json')}`);
+  formattedLines.push(`# yaml-language-server: $schema=${path.join(SCRIPTS_DIR, schemaFile('ticket', workflowVersion(state)))}`);
   formattedLines.push('');
   formattedLines.push('# Linear Ticket Information');
 
@@ -247,7 +248,10 @@ function formatYaml(state: TicketWorkflowState): string {
     const line = lines[i];
 
     // Add comments before specific sections
-    if (line.startsWith('worktree_dir:')) {
+    if (line.startsWith('version:')) {
+      formattedLines.push('# Workflow version (WORKFLOW-VERSIONS.md in the keel plugin)');
+      formattedLines.push(line);
+    } else if (line.startsWith('worktree_dir:')) {
       formattedLines.push('# Git worktree directory (updated after worktree creation)');
       formattedLines.push(line);
     } else if (line.startsWith('ticket:')) {

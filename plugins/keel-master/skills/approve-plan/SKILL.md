@@ -67,7 +67,9 @@ The plan is approved when none of these blocks it:
 - **P0 requirements:** present; each is one requirement with a test that someone
   can follow in a browser with nothing else (where to start, who is signed in,
   what to do, what they should see); together they cover the brief's acceptance
-  criteria. A P0 that cannot be run, or a brief criterion with no P0, blocks.
+  criteria. A P0 marked `(no video)` is tested by a query or command instead of
+  in a browser; that is fine only when nothing shows on screen. A P0 that cannot
+  be run, or a brief criterion with no P0, blocks.
 - **Complete:** no open questions; phases small enough to verify one by one;
   automated checks named; migrations and rollbacks considered where the change
   has any.

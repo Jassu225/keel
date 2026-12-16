@@ -95,6 +95,25 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
 
 ## ks
 
+- **Test videos: find and create the missing data before testing, so no case
+  is skipped.** Test runs sometimes skip a case because its data isn't there,
+  when that data could have been created. keel-browser's `test-video` skill
+  already says to check the data (step 1) and to create what's missing (step 2),
+  but that isn't enough in practice. Asked for by the user on 2026-12-15:
+  1. **A short research step before testing.** For every case: what data,
+     settings and access it needs, whether the test environment has them, and,
+     when not, how to make them (which page, seed or fixture tool, and what has
+     to exist first).
+  2. **Make the changes it finds,** for all the cases, and read them back,
+     before the first recording starts.
+  3. **Skipping is the last resort.** NOT RUN only for data that can't be
+     created, with what was tried and why it failed.
+
+  Keep today's limits: never in production, no more data than the cases need,
+  everything created listed in `report.md`. To settle first: look at recent runs
+  with NOT RUN cases to see why each was skipped, and whether the research
+  belongs in the skill or earlier, in the plan's P0 **Data** lines.
+
 - **Make Keel work in Cursor too: separate what is Claude Code's.** Keel is
   built on Claude Code throughout. To run it in Cursor, split each part into a
   core that knows no agent and an adapter per agent. First step: list what
@@ -137,11 +156,10 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
   becomes a profile field. The biggest:
   - **keel commands:** `implement-plan.md` (the "Update ks-docs" step),
     `project-manager.md`, `create_plan.md`, `create_pr.md`,
-    `build-prototype.md`, `user-context-generator.md`, `research_codebase.md`,
-    `write-problem-statement.md`, `write-tad.md`, `prd-to-linear-tickets.md`
+    `user-context-generator.md`, `research_codebase.md`
     and the `codebase-pattern-finder` agent.
   - **keel scripts:** `keel setup`, `scripts/README.md`, `keel worktree remove`,
-    `keel-start-ticket.ts`, `keel-start-project.ts`, the state schemas, and
+    `keel-start-ticket.ts`, the state schemas, and
     `KEEL_PROJECT_ROOT_PATH` (the "KarmaSuite checkout" that keel-board, the
     master launchers and the plugin finder still follow instead of the project
     list).

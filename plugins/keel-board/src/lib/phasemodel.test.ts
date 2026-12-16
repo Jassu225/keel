@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { PhaseEntry, WorkUnitDoc } from './db/types.js';
 import { derivePhaseModel } from './phasemodel.js';
-import { derivePhaseModel as boardDerivePhaseModel } from '../../web/lib/phasemodel.ts';
+import { derivePhaseModel as boardDerivePhaseModel, headingNumber } from '../../web/lib/phasemodel.ts';
 
 const unit = (type: 'ticket' | 'project' | 'unit', phases: Array<[number, string]>): WorkUnitDoc =>
   ({
@@ -46,4 +46,11 @@ test('derivePhaseModel: a unit card seeds the ticket phases, like a ticket', () 
   assert.deepEqual(boardDerivePhaseModel([unit('unit', [])]), asUnit);
   // Next to a project, the union of both.
   assert.deepEqual(derivePhaseModel([unit('unit', []), unit('project', [])]).map((c) => c.number), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+});
+
+test("column headings show version 2's numbers (3, 4), except beside the old project workflow's own 3-8", () => {
+  const ticket = [0, 1, 2, 9, 10].map((number) => ({ number }));
+  assert.deepEqual(ticket.map((c) => headingNumber(c.number, ticket)), [0, 1, 2, 3, 4]);
+  const all = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((number) => ({ number }));
+  assert.deepEqual(all.map((c) => headingNumber(c.number, all)), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
 });

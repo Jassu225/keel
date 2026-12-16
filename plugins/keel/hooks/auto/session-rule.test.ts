@@ -55,9 +55,9 @@ test('a missing session, phase, unit or session id never refuses', () => {
 
 test('the reason names the phase, the one that needs its own session, and both ways out', () => {
   expect(sessionRuleReason(unit, 'research', 'plan')).toBe(
-    'This session ran Phase 2; Phase 9 needs its own session. Outside auto-mode: ask the user to switch (keel session restart). In auto-mode: restart per keel-rules.',
+    'This session ran Phase 2 (research); Phase 9 (the plan) needs its own session. Outside auto-mode: ask the user to switch (keel session restart). In auto-mode: restart per keel-rules.',
   )
-  expect(conflictReason({ ran: 9, needs: 10 })).toContain('This session ran Phase 9; Phase 10 needs its own session.')
+  expect(conflictReason({ ran: 9, needs: 10 })).toContain('This session ran Phase 9 (the plan); Phase 10 (the implementation) needs its own session.')
   expect(sessionRuleReason(unit, 'fresh', 'plan')).toBe(null)
 })
 
@@ -121,13 +121,13 @@ test('the Skill tool: denied in the session that ran the earlier phase, allowed 
   await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
 
   const denied = await $.tool.call({ tool: 'Skill', skill: 'keel:create_plan' })
-  expect(denied.deny).toContain('This session ran Phase 2; Phase 9 needs its own session.')
+  expect(denied.deny).toContain('This session ran Phase 2 (research); Phase 9 (the plan) needs its own session.')
   // Another skill, and the other command in a session that did not run Phase 9, pass.
   expect((await $.tool.call({ tool: 'Skill', skill: 'keel:research_codebase' })).deny).toBeUndefined()
   expect((await $.tool.call({ tool: 'Skill', skill: 'keel:implement-plan' })).deny).toBeUndefined()
 
   id = 'plan'
-  expect((await $.tool.call({ tool: 'Skill', skill: 'keel:implement-plan' })).deny).toContain('Phase 10 needs its own session')
+  expect((await $.tool.call({ tool: 'Skill', skill: 'keel:implement-plan' })).deny).toContain('Phase 10 (the implementation) needs its own session')
   id = 'brand-new'
   expect((await $.tool.call({ tool: 'Skill', skill: 'keel:implement-plan' })).deny).toBeUndefined()
   expect((await $.tool.call({ tool: 'Skill', skill: 'keel:create_plan' })).deny).toBeUndefined()
@@ -147,7 +147,7 @@ test('a typed command is dropped with the reason; other prompts and commands ent
 
   const typed = (name: string) => $.prompt.submit({ text: `/${name}`, command: { name, args: '' } } as never)
   const dropped = await typed('keel:create_plan')
-  expect(dropped.drop).toContain('This session ran Phase 1; Phase 9 needs its own session.')
+  expect(dropped.drop).toContain('This session ran Phase 1 (context); Phase 9 (the plan) needs its own session.')
   expect((await typed('keel:research_codebase')).drop).toBeUndefined()
   expect((await $.prompt.submit({ text: 'create_plan please' } as never)).drop).toBeUndefined()
 })
@@ -239,7 +239,7 @@ test('no session field: a session that saw Phase 2 go IN_PROGRESS to COMPLETED m
   expect((await $.tool.call({ tool: 'Skill', skill: 'keel:create_plan' })).deny).toBeUndefined()
   w.move({ 1: 'COMPLETED', 2: 'COMPLETED', 9: 'NOT_STARTED' })
   // The re-read right before deciding folds the change in first (no tick needed).
-  expect((await $.tool.call({ tool: 'Skill', skill: 'keel:create_plan' })).deny).toContain('This session ran Phase 2; Phase 9 needs its own session.')
+  expect((await $.tool.call({ tool: 'Skill', skill: 'keel:create_plan' })).deny).toContain('This session ran Phase 2 (research); Phase 9 (the plan) needs its own session.')
 })
 
 test('no session field: the tick folds a change in even if it moves back before the command', async ($, on) => {
@@ -254,7 +254,7 @@ test('no session field: a session that saw Phase 9 complete may not implement; a
   const w = await watched($, on, { 1: 'COMPLETED', 2: 'COMPLETED', 9: 'IN_PROGRESS', 10: 'NOT_STARTED' })
   expect((await $.tool.call({ tool: 'Skill', skill: 'keel:implement-plan' })).deny).toBeUndefined()
   w.move({ 1: 'COMPLETED', 2: 'COMPLETED', 9: 'COMPLETED', 10: 'NOT_STARTED' })
-  expect((await $.tool.call({ tool: 'Skill', skill: 'keel:implement-plan' })).deny).toContain('This session ran Phase 9; Phase 10 needs its own session.')
+  expect((await $.tool.call({ tool: 'Skill', skill: 'keel:implement-plan' })).deny).toContain('This session ran Phase 9 (the plan); Phase 10 (the implementation) needs its own session.')
   w.move({ 1: 'COMPLETED', 2: 'COMPLETED', 9: 'SKIPPED', 10: 'NOT_STARTED' })
   expect((await $.tool.call({ tool: 'Skill', skill: 'keel:implement-plan' })).deny).toBeUndefined()
 })
@@ -271,7 +271,7 @@ test('what a session ran outlives a reload: it is in the state atom, not the mod
   checkout(on, () => 'me', () => bare({ 1: 'COMPLETED', 2: 'COMPLETED', 9: 'NOT_STARTED' }))
   on('state.get', ($$, e, next) => (e.key === 'sessionPhases' ? { value: { value: stored, version: 1 } } : next(e)))
   await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
-  expect((await $.tool.call({ tool: 'Skill', skill: 'keel:create_plan' })).deny).toContain('This session ran Phase 2')
+  expect((await $.tool.call({ tool: 'Skill', skill: 'keel:create_plan' })).deny).toContain('This session ran Phase 2 (research)')
 })
 
 // ---- The atom keeps only the newest few sessions ----
@@ -316,4 +316,14 @@ test('a change in the current session is recorded and kept when the atom is full
   all = recordObserved(all, 'me', after, 9000)!
   expect(all.me?.ran).toEqual([2])
   expect(Object.keys(all)).toHaveLength(KEEP_SESSIONS)
+})
+
+test('workflow version 2: the same rule on phases 3 and 4', () => {
+  const v2 = { version: 2, phases: [phase(1, 'ctx'), phase(2, 'research'), phase(3, 'plan', 'COMPLETED', ['plan', 'plan-2'])] }
+  expect(sessionConflict(v2, 'research', 'plan')).toEqual({ ran: 2, needs: 3 })
+  expect(sessionConflict(v2, 'plan-2', 'implement')).toEqual({ ran: 3, needs: 4 })
+  expect(sessionConflict(v2, 'x', 'implement', { ran: [3] })).toEqual({ ran: 3, needs: 4 })
+  expect(sessionConflict({ ...v2, phases: [phase(3, 'plan', 'SKIPPED')] }, 'plan', 'implement')).toBe(null)
+  const before = observePhases(undefined, { version: 2, identifier: 'x', phases: [phase(3, null, 'IN_PROGRESS', [null])] })
+  expect(observePhases(before, { version: 2, identifier: 'x', phases: [phase(3, null, 'IN_PROGRESS', [null, null])] }).ran).toEqual([3])
 })

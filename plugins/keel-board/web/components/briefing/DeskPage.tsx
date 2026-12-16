@@ -13,6 +13,7 @@ import {
   stageOf,
   type BoardSection,
 } from '@/lib/briefing-escalation';
+import { headingNumber } from '@/lib/phasemodel';
 import { useShared } from '@/lib/boardData';
 import { briefingRunsOfProject } from '@/lib/activity';
 import { briefingApplies, isTyped, itemsOfProject, masterBriefingApplies, parseReadFrom, tagOf } from '@/lib/desk';
@@ -783,7 +784,7 @@ function rollCall(
   for (const u of units) {
     const onDisk = isLive(u);
     if (!onDisk) continue;
-    const phase = u.currentPhase ? `Phase ${u.currentPhase.number}` : '';
+    const phase = u.currentPhase ? `Phase ${headingNumber(u.currentPhase.number, u.phases ?? [])}` : '';
     if (isDone(u)) {
       // Done tickets whose worktree is still on disk: "Done" in the phase slot
       // says it's finished, so the pill shows idle time like any other row.

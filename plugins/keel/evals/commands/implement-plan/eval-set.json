@@ -72,7 +72,7 @@
   {
     "query": "Build the prototype for the budget feature",
     "should_trigger": false,
-    "note": "Prototype, not implementation — should trigger build-prototype"
+    "note": "Prototype, not implementation"
   },
   {
     "query": "Write user stories for the feature",

@@ -165,8 +165,10 @@ agent are in the keel-grain plugin (`plugins/keel-grain/README.md`).
 
 `keel-start-project`, which wrote a Project Workflow `state.yaml` from a Linear
 project, was never used and is stashed (`stash/scripts/`, keel 2.15.0). New work
-starts with `keel start`. A Project Workflow `state.yaml` still runs in
-`/keel:project-manager`.
+starts with `keel start`. The Project Workflow itself is retired (keel 2.18.0):
+its commands are in `stash/commands/`, its schema is
+`schemas/v1/project-state.schema.json`, and
+`/keel:project-manager` stops on a `project:` file.
 
 ### Quality checks
 
@@ -237,8 +239,8 @@ KAR-13030
   Agent     49m
 
   By phase
-  9 Plan          14m      agent 8m
-  10 Implement    41m      agent 41m
+  3 Plan          14m      agent 8m
+  4 Implement     41m      agent 41m
   No phase        3m       agent 1m
 ```
 
@@ -257,7 +259,7 @@ What counts (`lib/time-tracking.ts`, tested in `lib/time-tracking.spec.ts`: `nod
 
 ```yaml
 phases:
-  - number: 9
+  - number: 3              # 9 in a version 1 file
     ...
     engaged_minutes: 14      # this phase, all iterations
 time_spent:
@@ -288,7 +290,7 @@ state: the agent edits `state.yaml` against the schemas, as it does for phase st
 - **`auto.lifted_ask`** is retired (keel 2.5.0): auto-mode no longer changes permission
   settings. An older file may still have it; keel-board drops it at the next change.
 - **`phases[].session`** is the Claude session id (`$CLAUDE_CODE_SESSION_ID`) that
-  started the phase; on phases 9 and 10 each `iterations[]` entry has its own.
+  started the phase; on the plan and the implementation each `iterations[]` entry has its own.
   Resuming a phase already in progress overwrites it (and the last iteration's) with
   the current id: the latest session to work a phase is the one the session check
   must see. `skipped_by` says who skipped a SKIPPED phase. An absent `session` is
@@ -600,7 +602,7 @@ nothing on the terminal, so another session can call it.
 - **The unit's id** is the title's slug (`add-a-dark-mode-toggle`, `-2` when
   taken): its workflow folder, worktree and branch name, and its session name.
 - **Its state** is `workflow/<user>/units/<id>/state.yaml` with a top-level
-  `unit:` block where a ticket's has `ticket:` (`unit-state.schema.json`).
+  `unit:` block where a ticket's has `ticket:` (`schemas/v2/unit-state.schema.json`).
   `identifier`, `name` and `url` carry the same names, so the status line, the
   pane, the session title and the time log read it as they read a ticket. A
   ticket's file is not changed. `<user>` is the workflow folder already there,
@@ -615,7 +617,7 @@ nothing on the terminal, so another session can call it.
   (`.git/info/exclude`) when the repository does not ignore them, so a
   worktree stays clean and `keel worktree remove` works. The repository's own files
   are not touched.
-- **In the session** `/keel:project-manager` runs the ticket phases (1, 2, 9, 10)
+- **In the session** `/keel:project-manager` runs the ticket phases (1, 2, 3, 4)
   with its "Unit Workflow" rules: context from the request and the project's
   sources, no Linear or Slack step unless a source offers it, the knowledge base
   only when the profile names one.
@@ -624,39 +626,21 @@ Logic in `lib/unit.ts`, tested in `lib/unit.spec.ts` and `lib/project-sh.spec.ts
 
 ## Output Format
 
-The generated `state.yaml` follows this structure:
+A new ticket's `state.yaml`, shortened (the full shape: `schemas/v2/ticket-state.schema.json`):
 
 ```yaml
-# Linear Project Information
-project:
-  id: "uuid"
-  name: "Project Name"
+version: 2
+worktree_dir: "~/karmasuite/karmasuite-worktree/KAR-123"
+ticket:
+  identifier: "KAR-123"
+  name: "Ticket title"
   url: "https://linear.app/..."
-  summary: "Project description"
-  dates:
-    created_at: "2026-01-01T00:00:00.000Z"
-    updated_at: "2026-01-01T00:00:00.000Z"
-    start_date: "2026-01-01"
-  priority:
-    value: 2
-    name: "High"
-  status:
-    id: "uuid"
-    name: "Planned"
-  labels: []
-  initiatives:
-    - id: "uuid"
-      name: "Initiative Name"
-  lead:
-    id: "uuid"
-    name: "Lead Name"
-  prd_ticket_id: "KAR-123"
-  prototype_ticket_id: "KAR-124"
-  tad_ticket_id: "KAR-125"
-  implementation_plan_ticket_id: "KAR-126"
-
-# Phase tracking
-phase:
-  current_phase: 0
-  current_phase_state: "COMPLETED"
+slack:
+  project_thread: null
+  release_thread: null
+prs: []
+phases:
+  - number: 0
+    name: "ticket-initialization"
+    status: "COMPLETED"
 ```

@@ -1,9 +1,9 @@
-// The plan-session rule: planning (Phase 9) and implementing (Phase 10) each get a session of
-// their own. The pure decision; register.tsx holds the hooks that ask it.
+// The plan-session rule: the plan (Phase 3) and the implementation (Phase 4) each get a session of
+// their own (9 and 10 in a version 1 state.yaml: phaseNumbers). The pure decision; register.tsx holds the hooks that ask it.
 //
 //   plan       /keel:create_plan    refused in the session that ran Phase 1 or Phase 2
-//   implement  /keel:implement-plan refused in the session that ran Phase 9 (or one of its
-//                                   iterations), unless Phase 9 was skipped
+//   implement  /keel:implement-plan refused in the session that ran the plan (or one of its
+//                                   iterations), unless it was skipped
 //
 // A phase with no `session` recorded (older units), no unit, or no session id never refuses on the
 // record alone. The record is not all it goes on: the mod also watches state.yaml while the session
@@ -11,6 +11,10 @@
 // skipped the `session` bookkeeping is still caught.
 
 import type { WorkflowUnit } from '../../types'
+import { phaseNumbers } from '../statusline/workflow'
+
+/** What the rule reads of a unit; without a version it is version 1. */
+type RuleUnit = Pick<WorkflowUnit, 'phases'> & Partial<Pick<WorkflowUnit, 'version'>>
 
 export type SessionRuleKind = 'plan' | 'implement'
 
@@ -22,11 +26,9 @@ export type ObservedSession = {
   last: Record<string, { status: string; iterations: number }>
   /** When this entry was last written (`$.clock.now()`), for keeping only the newest sessions. */
   seen: number
-  /** Phase numbers whose status moved into IN_PROGRESS or COMPLETED, or that gained an iteration (9, 10), in this session. */
+  /** Phase numbers whose status moved into IN_PROGRESS or COMPLETED, or that gained an iteration (the plan, the implementation), in this session. */
   ran: number[]
 }
-
-const ITERATING = [9, 10]
 
 /**
  * Folds one read of the unit into what the session was seen to run. The first read of a session is its
@@ -36,20 +38,21 @@ const ITERATING = [9, 10]
  */
 export function observePhases(
   before: ObservedSession | undefined,
-  unit: Pick<WorkflowUnit, 'phases'> & Partial<Pick<WorkflowUnit, 'identifier' | 'name'>>,
+  unit: RuleUnit & Partial<Pick<WorkflowUnit, 'identifier' | 'name'>>,
   now = 0,
 ): ObservedSession {
   const key = unit.identifier ?? unit.name ?? ''
   const prev = before && before.unit === key && before.last && Array.isArray(before.ran) ? before : undefined
   const last: ObservedSession['last'] = {}
   const ran = new Set(prev?.ran ?? [])
+  const iterating = Object.values(phaseNumbers(unit.version))
   for (const p of unit.phases) {
     const now = { status: p.status as string, iterations: p.iterations.length }
     last[String(p.number)] = now
     if (!prev) continue
     const was = prev.last[String(p.number)] ?? { status: 'NOT_STARTED', iterations: 0 }
     const moved = was.status !== now.status && (now.status === 'IN_PROGRESS' || now.status === 'COMPLETED')
-    const iterated = ITERATING.includes(p.number) && now.iterations > was.iterations
+    const iterated = iterating.includes(p.number) && now.iterations > was.iterations
     if (moved || iterated) ran.add(p.number)
   }
   // A phase that left the file keeps its last reading: it is not news when it returns.
@@ -104,35 +107,39 @@ export function recordObserved(
  * A phase counts as run when state.yaml records this session for it, or the mod saw it move in this session (`observed`).
  */
 export function sessionConflict(
-  unit: Pick<WorkflowUnit, 'phases'> | null | undefined,
+  unit: RuleUnit | null | undefined,
   sessionId: string | null | undefined,
   kind: SessionRuleKind,
   observed?: Pick<ObservedSession, 'ran'> | null,
 ): { ran: number; needs: number } | null {
   if (!unit || !sessionId) return null
   const phase = (n: number) => unit.phases.find(p => p.number === n)
+  const { plan, implement } = phaseNumbers(unit.version)
   const seen = (n: number) => observed?.ran.includes(n) === true
   if (kind === 'plan') {
-    for (const n of [1, 2]) if (phase(n)?.session === sessionId || seen(n)) return { ran: n, needs: 9 }
+    for (const n of [1, 2]) if (phase(n)?.session === sessionId || seen(n)) return { ran: n, needs: plan }
     return null
   }
-  const nine = phase(9)
-  if (!nine || nine.status === 'SKIPPED') return null
-  if (nine.session === sessionId || nine.iterations.some(i => i.session === sessionId) || seen(9)) return { ran: 9, needs: 10 }
+  const planned = phase(plan)
+  if (!planned || planned.status === 'SKIPPED') return null
+  if (planned.session === sessionId || planned.iterations.some(i => i.session === sessionId) || seen(plan)) return { ran: plan, needs: implement }
   return null
 }
+
+/** What a phase the rule names is, in either version: a plan has phases 1, 2, 3 of its own, so a bare number misleads. */
+const RULE_PHASES: Record<number, string> = { 1: 'context', 2: 'research', 3: 'the plan', 4: 'the implementation', 9: 'the plan', 10: 'the implementation' }
 
 /** The one line the model (and, for a typed command, the user) reads. */
 export function conflictReason({ ran, needs }: { ran: number; needs: number }): string {
   return (
-    `This session ran Phase ${ran}; Phase ${needs} needs its own session. ` +
+    `This session ran Phase ${ran} (${RULE_PHASES[ran]}); Phase ${needs} (${RULE_PHASES[needs]}) needs its own session. ` +
     'Outside auto-mode: ask the user to switch (keel session restart). In auto-mode: restart per keel-rules.'
   )
 }
 
 /** The refusal for `kind` in this session, or null when it may run. */
 export function sessionRuleReason(
-  unit: Pick<WorkflowUnit, 'phases'> | null | undefined,
+  unit: RuleUnit | null | undefined,
   sessionId: string | null | undefined,
   kind: SessionRuleKind,
   observed?: Pick<ObservedSession, 'ran'> | null,

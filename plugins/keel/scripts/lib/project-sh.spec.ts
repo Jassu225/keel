@@ -1885,7 +1885,7 @@ test('keel-start: the board switch off asks no store for a number; --id override
   // A unit from before prefixes.
   const old = join(mine, 'workflow', 'ada-lovelace', 'units', 'fix-the-login-page')
   mkdirSync(old, { recursive: true })
-  writeFileSync(join(old, 'state.yaml'), readFileSync(join(SCRIPTS_DIR, 'unit-state.schema.json'), 'utf8').slice(0, 0) + 'unit:\n  identifier: "fix-the-login-page"\n  name: "Fix the login page"\n  source:\n    kind: prompt\nphases: []\n')
+  writeFileSync(join(old, 'state.yaml'), 'unit:\n  identifier: "fix-the-login-page"\n  name: "Fix the login page"\n  source:\n    kind: prompt\nphases: []\n')
   const flow = stubFlow(f, '{}', 0, { number: 77 })
   const r = start(f, mine, ['Something new'], flow.env)
   assert.equal(r.status, 0, r.err + r.out)
@@ -1907,6 +1907,7 @@ test('keel-start: the board switch off asks no store for a number; --id override
   // A first unit, as a ticket's: identifier AGW-1, folder, worktree and branch agw-1.
   const first = yaml.parse(readFileSync(join(mine, 'workflow', 'ada-lovelace', 'units', 'agw-1', 'state.yaml'), 'utf8'))
   assert.equal(first.unit.identifier, 'AGW-1')
+  assert.equal(first.version, 2, 'started in the newest workflow version')
   assert.deepEqual(readdirSync(join(mine, 'workflow', 'ada-lovelace', 'units')).sort(), ['agw-1', 'fix-the-login-page', 'release-2-0'])
   assert.equal(flow.calls().filter((c) => c.startsWith('projects next-unit')).length, 0)
   assert.ok(id)

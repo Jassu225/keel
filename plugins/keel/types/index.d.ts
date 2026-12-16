@@ -12,7 +12,7 @@ export type WorkflowPhase = {
   status: PhaseStatus
   /** The Claude session id that started the phase; null when state.yaml has none (older phases). */
   session: string | null
-  /** The iterating phases' (9, 10) iterations, each with the session that started it; empty for the rest. */
+  /** The plan's and the implementation's iterations, each with the session that started it; empty for the rest. */
   iterations: { session: string | null }[]
 }
 
@@ -33,6 +33,8 @@ export type WorkflowUnit = {
   name: string
   url: string
   phases: WorkflowPhase[]
+  /** The workflow version (WORKFLOW-VERSIONS.md): 1 numbers the plan 9 and the implementation 10, 2 numbers them 3 and 4. */
+  version: number
   /** Auto-mode for the unit (state.yaml `auto:`); `on: false` when the file has none. */
   auto: AutoMode
 }

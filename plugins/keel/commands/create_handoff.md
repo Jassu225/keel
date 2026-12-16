@@ -15,9 +15,6 @@ Create a **minimal** handoff document that captures ONLY:
 - `state.yaml` — project metadata, phase status, ticket IDs
 - `resources/implementation-plan-*.md` — task status, technical approach (latest numbered plan)
 - `resources/codebase-research.md` — codebase findings, patterns, architecture
-- `resources/tad.md` — technical decisions
-- `resources/user-stories.md` / `resources/prd.md` — requirements
-- `resources/linear-tickets.md` — ticket details
 
 **If information exists in a project file, reference the file instead of copying content.**
 
@@ -56,7 +53,6 @@ task: [brief task description]
 
 - `resources/implementation-plan-{NN}.md`: [what differs and why]
 - `resources/codebase-research.md`: [what's incorrect or incomplete]
-- `resources/tad.md`: [assumptions that proved wrong]
 
 ## Debugging Trail
 [Only include if non-obvious problem-solving occurred — otherwise omit entire section]
@@ -88,7 +84,7 @@ task: [brief task description]
 ### ❌ EXCLUDE (stored in project files)
 - Project ID, slug, Linear URL → `state.yaml`
 - Phase progress / status → `state.yaml`
-- Ticket summaries → `resources/linear-tickets.md`
+- Ticket details → `state.yaml` and the ticket itself
 - Implementation plan status → `resources/implementation-plan-*.md`
 - Technical findings → `resources/codebase-research.md`
 - "Important context files" lists → self-evident from project structure
@@ -107,7 +103,7 @@ This just lists project files that already exist.
 
 **DON'T write:**
 ```markdown
-## 10-Phase Workflow Progress
+## Workflow Progress
 1. ✅ Context Creation (COMPLETED)
 2. ✅ Workflow State Setup (COMPLETED)
 ...
@@ -121,7 +117,7 @@ This duplicates `state.yaml`.
 | KAR-11009 | EGL Issue Groups Query | Done |
 ...
 ```
-This duplicates `resources/linear-tickets.md`.
+This duplicates the tickets themselves.
 
 ## Keep It Concise
 

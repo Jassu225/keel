@@ -56,6 +56,7 @@ import {
 } from './lib/unit.js';
 import { askStore, decidePrefix, pickUnitNumber, remoteBranchNames, saveToStore, storePrefixWins } from './lib/unit-prefix-io.js';
 import { highestNumber } from './lib/unit-prefix.js';
+import { schemaFile, WORKFLOW_VERSION } from './lib/workflow-types.js';
 import { claimTicketDevice, createWorktreeAndLaunchClaude, findExistingWorktree } from './lib/worktree.js';
 
 loadEnv();
@@ -391,7 +392,7 @@ async function main(): Promise<void> {
   fs.mkdirSync(path.dirname(outputPath), { recursive: true });
   if (!existing) {
     const state = freshUnitState({ identifier: id, name: title, description, source, username });
-    fs.writeFileSync(outputPath, formatUnitYaml(state, path.join(SCRIPTS_DIR, 'unit-state.schema.json')), 'utf8');
+    fs.writeFileSync(outputPath, formatUnitYaml(state, path.join(SCRIPTS_DIR, schemaFile('unit', WORKFLOW_VERSION))), 'utf8');
   } else if (existing.file !== outputPath) {
     fs.copyFileSync(existing.file, outputPath);
   }

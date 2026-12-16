@@ -2,10 +2,14 @@
 // keel-start-ticket's merge with an existing state, the auto block of --auto, and
 // what an auto-mode session is launched with.
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { parse, stringify } from 'yaml'
 
+import { SCRIPTS_DIR } from './env.js'
 import { autoBlock, mergeWithExistingState, withAutoBlock, type TicketWorkflowState } from './ticket-state.js'
+import { schemaFile, workflowVersion, WORKFLOW_VERSION } from './workflow-types.js'
 import { autoLaunch } from './worktree.js'
 
 const base = (over: Partial<TicketWorkflowState> = {}): TicketWorkflowState => ({
@@ -56,4 +60,38 @@ test('--auto writes on, now, and $KEEL_AUTO_BY or keel-start-ticket', () => {
 test('an auto session launches with Remote Control; others as before', () => {
   assert.deepEqual(autoLaunch(true), { args: [], env: { KEEL_REMOTE_CONTROL: '1' } })
   assert.deepEqual(autoLaunch(false), { args: [], env: {} })
+})
+
+test('a restart keeps the workflow version: a version 1 ticket never becomes version 2', () => {
+  const at = (number: number, name: string) => ({ number, name, status: 'COMPLETED' as const, started_at: null, ended_at: null })
+  const fresh = base({ version: WORKFLOW_VERSION })
+  assert.equal('version' in mergeWithExistingState(fresh, base({ phases: [at(9, 'implementation-plan-creation')] })), false)
+  assert.equal('version' in mergeWithExistingState(fresh, base()), false, 'started in version 1, no phase run yet')
+  assert.equal(mergeWithExistingState(fresh, base({ version: 2 })).version, 2)
+  // An older keel refreshed the ticket and dropped the key: told by the phases, and written back.
+  assert.equal(mergeWithExistingState(fresh, base({ phases: [at(3, 'implementation-plan-creation')] })).version, 2)
+  // The key stays first in the file, above worktree_dir, with auto set too.
+  assert.deepEqual(Object.keys(withAutoBlock(base({ version: 2 }), autoBlock())).slice(0, 3), ['version', 'worktree_dir', 'auto'])
+})
+
+test('workflowVersion: the stated version, else the numbers of the plan and the implementation, else 1', () => {
+  assert.equal(workflowVersion({ version: 2, phases: [] }), 2)
+  assert.equal(workflowVersion({ phases: [{ number: 4, name: 'implementation' }] }), 2)
+  assert.equal(workflowVersion({ phases: [{ number: 10, name: 'implementation' }] }), 1)
+  assert.equal(workflowVersion({ phases: [{ number: 3, name: 'initial-prd-draft' }] }), 1, "version 1's project workflow")
+  assert.equal(workflowVersion({ phases: [{ number: 9, name: 'implementation-plan-creation' }, { number: 4, name: 'implementation' }] }), 1, 'one 9 or 10 is enough for version 1')
+  assert.equal(workflowVersion({ version: '2' }), 2, 'a quoted version')
+  assert.equal(workflowVersion(null), 1)
+})
+
+test('every version has its schemas; version 2 requires version and stops at phase 4', () => {
+  const read = (kind: 'ticket' | 'unit', v: number) => JSON.parse(readFileSync(join(SCRIPTS_DIR, schemaFile(kind, v)), 'utf8'))
+  for (const kind of ['ticket', 'unit'] as const) {
+    assert.ok(!read(kind, 1).required.includes('version'))
+    assert.ok(read(kind, WORKFLOW_VERSION).required.includes('version'))
+    assert.equal(read(kind, WORKFLOW_VERSION).properties.version.const, WORKFLOW_VERSION)
+  }
+  const phase = read('ticket', 2).$defs.phase.properties
+  assert.equal(phase.number.maximum, 4)
+  for (const v of [1, 2]) assert.ok(read('ticket', v).$defs.phase.properties.revisits && read('ticket', v).$defs.phase.properties.iterations.items.properties.docs)
 })
