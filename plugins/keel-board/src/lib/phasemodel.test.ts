@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { PhaseEntry, WorkUnitDoc } from './db/types.js';
 import { derivePhaseModel } from './phasemodel.js';
-import { derivePhaseModel as boardDerivePhaseModel, headingNumber } from '../../web/lib/phasemodel.ts';
+import { derivePhaseModel as boardDerivePhaseModel, headingNumber, workflowVersion } from '../../web/lib/phasemodel.ts';
 
 const unit = (type: 'ticket' | 'project' | 'unit', phases: Array<[number, string]>): WorkUnitDoc =>
   ({
@@ -53,4 +53,13 @@ test("column headings show version 2's numbers (3, 4), except beside the old pro
   assert.deepEqual(ticket.map((c) => headingNumber(c.number, ticket)), [0, 1, 2, 3, 4]);
   const all = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((number) => ({ number }));
   assert.deepEqual(all.map((c) => headingNumber(c.number, all)), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+});
+
+test('a card shows the workflow version its state.yaml is in', () => {
+  const at = (number: number, name: string) => ({ number, name });
+  assert.equal(workflowVersion(null), null);
+  assert.equal(workflowVersion({ version: 2, phases: [] }), 2);
+  assert.equal(workflowVersion({ phases: [at(1, 'context-creation')] }), 1);
+  assert.equal(workflowVersion({ phases: [at(3, 'implementation-plan-creation')] }), 2);
+  assert.equal(workflowVersion({ phases: [at(9, 'implementation-plan-creation'), at(4, 'implementation')] }), 1);
 });

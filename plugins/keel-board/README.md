@@ -940,6 +940,9 @@ Each card carries quick links + live state:
   transcripts (`<session>/subagents/*.jsonl`); the daemon checks them every 15 s
   for running sessions and publishes the newest write as the session's
   `subagentActivity` (at most once a minute).
+- **V1 / V2** — at the right of the card's header, and of its details: the workflow
+  version the ticket or unit is in (keel's `WORKFLOW-VERSIONS.md`), read from the
+  `state.yaml` the card carries.
 - **☰ details** — at the right of the status ribbon: opens the card's details in a
   panel from the right (`web/components/CardDetails.tsx`), over everything, the
   action panels included. It is a modal drawer (UI SDK, below): the board dims

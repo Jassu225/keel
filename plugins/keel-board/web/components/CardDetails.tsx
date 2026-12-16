@@ -30,6 +30,7 @@ import { AutoSwitch } from '@/components/AutoSwitch';
 import { RemoveWorktree } from '@/components/RemoveWorktree';
 import { TranscriptBackup } from '@/components/TranscriptBackup';
 import { DeviceChip, deviceLabel, isDeviceStale } from '@/components/DeviceChip';
+import { VersionLabel } from '@/components/VersionLabel';
 import { useStreams } from '@/components/StreamPanel';
 import { CopyPath, InboxThreads, ReminderControls, absTime, relTime, statusColor } from '@/components/SessionCard';
 import { isDone } from '@/lib/units';
@@ -262,9 +263,12 @@ function DetailsPanel({
           {usesLinear && unit.linearSyncedAt && <span className="text-[11px] text-slate-400">read {relTime(unit.linearSyncedAt)}</span>}
           <AutoSwitch unit={unit} isMine={isMine} ownerId={ownerId} ownerName={ownerName} canSwitch={!done && !!unit.worktreeDir} />
           <DeviceChip deviceId={ownerId} selfLabel="This device" shrink />
+          <span className="ml-auto flex">
+            <VersionLabel unit={unit} />
+          </span>
           <DrawerClose
             aria-label="Close details"
-            className="ml-auto rounded-sm px-2 py-0.5 text-base text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+            className="rounded-sm px-2 py-0.5 text-base text-slate-400 hover:bg-slate-800 hover:text-slate-100"
           >
             ✕
           </DrawerClose>

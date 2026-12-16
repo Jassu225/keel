@@ -68,3 +68,20 @@ export function headingNumber(number: number, shown: ReadonlyArray<Pick<PhaseRef
   if (shown.some((c) => c.number >= 3 && c.number <= 8)) return number;
   return number === 9 ? 3 : number === 10 ? 4 : number;
 }
+
+/**
+ * The workflow version a card's ticket or unit is in (keel's
+ * WORKFLOW-VERSIONS.md), from the state.yaml the card carries; null without one.
+ * No `version:` is version 1, unless the plan and the implementation are there
+ * only under version 2's numbers (an older keel dropped the key): the same rule
+ * as workflowVersion in keel's scripts/lib/workflow-types.ts.
+ */
+export function workflowVersion(state: Record<string, unknown> | null | undefined): number | null {
+  if (!state) return null;
+  const stated = Number(state.version);
+  if (stated) return stated;
+  const phases = Array.isArray(state.phases) ? (state.phases as ({ number?: unknown; name?: unknown } | null)[]) : [];
+  const has = (plan: number, implement: number): boolean =>
+    phases.some((p) => (p?.name === 'implementation-plan-creation' && p.number === plan) || (p?.name === 'implementation' && p.number === implement));
+  return has(3, 4) && !has(9, 10) ? 2 : 1;
+}

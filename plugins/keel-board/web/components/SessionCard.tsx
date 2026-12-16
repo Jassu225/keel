@@ -10,6 +10,7 @@ import { DeviceChip, agoText, deviceLabel, isDeviceStale, showDeviceChips } from
 import { hasOverdueReminder } from '@/lib/needsYou';
 import { uidOf } from '@/lib/projects';
 import { useCardDetails } from '@/components/CardDetails';
+import { VersionLabel } from '@/components/VersionLabel';
 
 // A session counts as "active" (glowing border) if it wrote within this window.
 // Derived client-side off a ticking clock (passed down from the board) so the
@@ -617,6 +618,7 @@ export function WorkUnitCard({
               {unit.estimate} pt
             </span>
           )}
+          <VersionLabel unit={unit} />
         </div>
       </div>
 
