@@ -69,7 +69,6 @@ import {
   masterRoot,
   masterStarting,
   masterStartCmd,
-  masterTmuxSession,
   pendingRequests,
   pidIsClaude,
   readDaemonState,
@@ -3858,7 +3857,7 @@ function superviseMaster(projectId: string): void {
     );
   }
   if (sd.kill) {
-    const did = endMasterSession(session, pid, masterTmuxSession(ctxById(projectId)?.name ?? projectId));
+    const did = endMasterSession(session, pid);
     log(`master ${projectId}: ${sd.why} (${did})`);
     void recordEvent(
       masterEvent({ kind: 'request', trigger: 'stop', reason: 'Stop master: no stop within 3 min', by: 'daemon', result: 'ok', detail: did }),
@@ -4413,7 +4412,7 @@ const commandContext: CommandContext = {
 /** A command's longest run (a ticket's worktree with its dependencies can take minutes). */
 const COMMAND_TIMEOUT_MS = 15 * 60_000;
 
-/** Run one step through the login shell (the user's PATH: tmux, claude, the Keel commands), output captured. */
+/** Run one step through the login shell (the user's PATH: claude, the Keel commands), output captured. */
 function execCommandStep(step: Step): Promise<StepResult> {
   return new Promise((resolve) => {
     let script: string;

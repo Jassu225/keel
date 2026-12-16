@@ -213,4 +213,11 @@ if [ -z "$RC" ] && [ "$(ksc_get KEEL_REMOTE_CONTROL 2>/dev/null)" = 1 ]; then
   ARGS=(--rc "${ARGS[@]}")
 fi
 
+# Not another session's child, whatever terminal this was typed in.
+unset CLAUDE_PID CLAUDE_CODE_SESSION_ID
+# When this session ends, however it does (a restart, /exit, its window closed, a
+# crash), what its shells left running is stopped (session-procs.mjs). exec keeps
+# this pid, so the watcher can be told it now.
+node "$SCRIPT_DIR/session-procs.mjs" watch-start "$$" >/dev/null 2>&1 || true
+
 exec claude "${ARGS[@]}" "${PASSTHROUGH[@]}"

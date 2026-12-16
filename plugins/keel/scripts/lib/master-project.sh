@@ -9,7 +9,7 @@
 #   kmp_resolve "$KMP_ID" || exit 1                  # sets KMP_NAME, KMP_ROOT, KMP_SAFE_NAME
 #
 # Every project can have its own master (docs/master-per-project-plan.md): its
-# folder is <keel-board data dir>/master/<project id>, its tmux session, peer
+# folder is <keel-board data dir>/master/<project id>, its peer
 # name and Remote Control name `<project name>-master`, and it runs in the
 # project's first existing root from ~/.config/keel/projects.json.
 
@@ -40,8 +40,8 @@ kmp_pick_id() {
 
 # The project $1 from the list: KMP_NAME (its name, else the id), KMP_ROOT (its
 # first root that exists as a folder, ~ expanded) and KMP_SAFE_NAME (the name
-# with everything tmux can't hold in a session name — `.`, `:`, blanks — as `-`;
-# the `<name>-master` of the tmux session and the peer name is KMP_SAFE_NAME-master).
+# with every character but A-Z a-z 0-9 _ - as `-`; the peer name is
+# KMP_SAFE_NAME-master).
 kmp_resolve() {
   local id="$1" registry r
   registry="$(ksp_registry_read)"

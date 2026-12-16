@@ -170,12 +170,12 @@ export function plan(
   return { take, drop }
 }
 
-/** The tmux-safe form of a project name: every byte but A-Z a-z 0-9 `_` `-` becomes `-` (the launcher's `tr -c 'A-Za-z0-9_-' '-'`). */
+/** The safe form of a project name: every byte but A-Z a-z 0-9 `_` `-` becomes `-` (the launcher's `tr -c 'A-Za-z0-9_-' '-'`). */
 export function safeName(name: string): string {
   return Array.from(new TextEncoder().encode(name), b => (/[A-Za-z0-9_-]/.test(String.fromCharCode(b)) ? String.fromCharCode(b) : '-')).join('')
 }
 
-/** The system-prompt section: the instructions file with this launch's paths and project filled in. `masterName` (KEEL_MASTER_NAME, `<safe name>-master`: the tmux, peer and Remote Control name) falls back to the safe form of the project name for a master the launcher started before it exported it. */
+/** The system-prompt section: the instructions file with this launch's paths and project filled in. `masterName` (KEEL_MASTER_NAME, `<safe name>-master`: the peer and Remote Control name) falls back to the safe form of the project name for a master the launcher started before it exported it. */
 export function instructionsSection(
   template: string,
   vars: { masterDir: string; handoffsDir: string; cwd: string; project?: string; projectName?: string; masterName?: string },

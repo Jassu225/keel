@@ -60,7 +60,7 @@ work with no ticket, or a project with no tracker, goes the other way.
   (or `--backlog "<entry>" --no-launch` for an entry of the project's backlog) names
   the unit and prepares its worktree and workflow, and prints `KEEL_WORKTREE=` and
   `KEEL_PROMPT=`. Then open the session there with `keel session start --dir <KEEL_WORKTREE>
-  "<KEEL_PROMPT>"` (its own Bash call): its own tmux session and its own window, like
+  "<KEEL_PROMPT>"` (its own Bash call): it opens in its own window, like
   a ticket's. Without `--no-launch`
   `keel start` refuses: a Bash call has no terminal to run a session in.
 - Another Mac: commands carry no free text, so in two steps.

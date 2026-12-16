@@ -147,10 +147,10 @@ declare module 'claude-code' {
       /** Set when the Keel plugins should be reloaded by hand: a pill in the prompt hint row. */
       reloadNotice: ReloadNotice | null
       /**
-       * The session the auto-mode context nudge (hooks/auto) already gave its note to, by
-       * session id: the note goes once per session, and this outlives /reload-plugins.
+       * The sessions (ids, the last 20) the auto-mode context nudge (hooks/auto) already gave its
+       * note in: it goes once per session, and this outlives /reload-plugins. `sessionId`: before keel 2.19.
        */
-      autoNudge: { sessionId: string } | null
+      autoNudge: { sessionIds: string[]; sessionId?: string } | null
       /**
        * What the mod saw of each session (by session id) in state.yaml, for the plan-session rule
        * (hooks/auto/session-rule.ts): every phase's status and iteration count at the last read, and

@@ -125,11 +125,10 @@ ktg_check() {
 }
 
 # ── carrying try mode into a session opened elsewhere (spec 8.14 M3) ────────
-# A new tmux window gets the tmux server's environment, a new Ghostty / Terminal
-# window Launch Services' (and `tmux run-shell` the server's): none is the
-# caller's, so a session opened there lost KEEL_TRY and ran the clone's keel-claude
+# A new Ghostty / Terminal window does not get the caller's KEEL_* variables
+# (lib/terminal.sh takes them out), so a session opened there lost KEEL_TRY and ran the clone's keel-claude
 # against the live ~/.config/keel. Every command that opens a session in a new
-# window or pane therefore puts this prefix in the command it builds, once
+# window therefore puts this prefix in the command it builds, once
 # defined here. Not in try mode (KEEL_TRY unset or not 1): empty, nothing added.
 #
 #   ktg_try_env_args || exit 1     fills KTG_TRY_ENV (env K=V …; empty outside try
@@ -142,7 +141,7 @@ ktg_check() {
 # The list is also in keel-board's src/lib/device-commands.ts (TRY_ENV).
 #
 # A window also drops what stash/bin/keel-board-try's try_env unsets (the normal setup's
-# store and cloud, which the tmux server or Launch Services may carry): the
+# store and cloud, which Launch Services may carry): the
 # `env -u NAME` words come first, so a new window's environment matches
 # keel-board-try's exactly. Keep KTG_TRY_UNSET the same list as try_env's `unset`.
 KTG_TRY_REQUIRED="KEEL_BOARD_DATA KEEL_CONFIG_DIR KEEL_ROOT_KEEL KEEL_ROOT_KEEL_BOARD"

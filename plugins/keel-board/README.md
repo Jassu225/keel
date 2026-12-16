@@ -74,7 +74,7 @@ it: in the KarmaSuite checkout, `claude plugin install --scope local ks-suite@ka
 `plugins/keel/init-dev` (a clone). `./init` here hands over to `keel setup apply`.
 
 Prerequisites (`keel setup doctor` checks them): `node` ≥ 18.17, `npm`, `git`,
-`jq`; `terminal-notifier` (notifications), `zstd` (backups), `tmux` and Ghostty
+`jq`; `terminal-notifier` (notifications), `zstd` (backups) and Ghostty
 or Terminal.app (the master); the KarmaSuite checkout as `KEEL_PROJECT_ROOT_PATH`;
 the Slack and Linear tokens in the Keychain (`keel config secret …`).
 
@@ -93,7 +93,7 @@ unless Settings names another command.
 
 For a new person on a new Mac, from nothing. Each step is safe to re-run.
 
-1. **Tools.** `brew install node jq tmux terminal-notifier zstd` (and `git`,
+1. **Tools.** `brew install node jq terminal-notifier zstd` (and `git`,
    Claude Code). Clone the KarmaSuite repo; it is `KEEL_PROJECT_ROOT_PATH` below.
 2. **Plugins, per project.** In the KarmaSuite checkout:
 
@@ -502,8 +502,7 @@ says "on <name>".
   runs counted as missed) until you press Start (one catch-up run).
 - On a switch, the old device's daemon stops supervising within a minute; the
   new one waits for Start. The old master session is **left running**
-  (only its supervision stops); close it yourself (its tmux session
-  `<project name>-master`) once the new one is up.
+  (only its supervision stops); close its window yourself once the new one is up.
 - While the master device is asleep or offline, Brief me is disabled ("master
   device <name> is offline"). After an hour, Settings → Masters asks you to pick
   another device for it. A master never moves on its own.
@@ -512,7 +511,8 @@ says "on <name>".
   the master device's daemon then asks the master to write a handoff and end. A
   stopped master is started again with **Start** (Desk's master card or Settings →
   Masters); if scheduled runs were missed meanwhile, it does one Briefing run.
-- The master device needs `tmux`, Ghostty or Terminal.app, and (where Briefing
+- The master device needs Ghostty or Terminal.app (the master runs in a window,
+  and closing it ends the master), and (where Briefing
   applies) the Slack token. `keel-master` itself is never installed: its launcher
   loads it.
 - A store from before data format 4 has one master (`masterDeviceId` and
@@ -589,7 +589,7 @@ On the new device:
    KarmaSuite checkout then start with Remote Control, so agents on different
    Macs see each other in `/peers` and can message each other.
 7. **Masters:** leave each project's master where it is, or pick this device for
-   one in Settings → Masters (it needs `tmux`, a terminal and, for Briefing, the Slack token).
+   one in Settings → Masters (it needs a terminal app and, for Briefing, the Slack token).
 8. `keel setup doctor` shows `this device: <name> (<id>); store set up for
    devices`.
 9. **Shared memory**, if the other Macs use it: `keel setup memory init <repo URL>`
@@ -846,7 +846,7 @@ Settings → Devices shows each device's version, amber when it is behind.
 | `keel-board daemon` | Run the ingester in the foreground (debug). |
 | `keel-board set-project <path>` | Re-point the tracked project (rewrites `project.conf`, re-backfills). |
 | `keel-board backup [target] [options]` | **The one uploader.** Targets: nothing = every live worktree; `--unit <id>`; `--worktree <path> [--identifier <id>]` (one worktree, live or about to be deleted); `--completed` (units whose worktree is gone). Options: `--since-hours <n>`, `--force`, `--dry-run`, `--json`, `--reindex` (upload nothing; rebuild the store's backup index from the bucket), `--runs` (upload nothing; print the run history), `--trigger <daily\|manual\|unit\|removal\|completed>` (recorded with the run; inferred from the target when left out). |
-| `keel-board session [<unit>] [--json]` | The Claude Code process live in a unit's worktree, as the daemon recorded it: `{ unitId, worktreeDir, workflowDir, activeSession, liveSessions, deviceId, device, local }`. A card on another device prints `on <name>` (`--json`: the record with `local: false`) and exits 1, since its pid and tmux pane are that device's. Exit 1 for an unknown unit or one with no live session; exit 2 when the store is unreachable or the running daemon predates live-session tracking. No unit lists every unit with a live session. The record can be up to one tick (15s) old, so check the pid before signalling it. |
+| `keel-board session [<unit>] [--json]` | The Claude Code process live in a unit's worktree, as the daemon recorded it: `{ unitId, worktreeDir, workflowDir, activeSession, liveSessions, deviceId, device, local }`. A card on another device prints `on <name>` (`--json`: the record with `local: false`) and exits 1, since its pid is that device's. Exit 1 for an unknown unit or one with no live session; exit 2 when the store is unreachable or the running daemon predates live-session tracking. No unit lists every unit with a live session. The record can be up to one tick (15s) old, so check the pid before signalling it. |
 | `keel-board device-id [--json]` | This device's id on the shared board (`KEEL_DEVICE_ID`, else the stored `keel.KEEL_DEVICE_ID`, else the daemon's `device.json`, else generated). `--json`: `{ deviceId, defaultName, source, hardwareMatches }`. See [Several devices](#several-devices). |
 | `keel-board devices [--json] [--live]` | Every device on the board: this device first (marked `*`), then by label. Read from the daemon's cache `<dataDir>/devices.json` (instant, offline; a line says how old it is), from the store with `--live` or when the cache is missing. Plain: a table of label, name, id, last seen and flags (`this device`, `master`, `stale`, `forgotten`). `--json`: `{ source: cache\|store, updatedAt, self: <deviceId>, devices: [{ label, name, deviceId, lastSeenAt, self, master, forgotten, stale, sessions }] }` (`name`: yours, else its default name; `stale`: not seen for 5 min, against now; `updatedAt`: the cache's last store read, or now). Exit 2 when the store can't answer (10 s). See [Several devices](#several-devices). |
 | `keel-board master-address [--project <id\|name>] [--json]` | Where to message a project's master, from the peers data: the row named `<project name>-master` (the legacy `keel-master` only when its row names this project, or names none and this Mac follows only this project or the store's old master project is it), as `{ project, master: { peer, device, address, state, fresh } \| null, self: { peer, address }, why }` with `--json` (also printed on exit 1). Exit 1 and one line of why when it has no Remote Control address or its device is not current (`last seen …`). `self` is the asking session (`$CLAUDE_PID`); its `address` is its Remote Control id (`bridge:session_…`) only, null without Remote Control (its name would still reach it on this Mac). |
@@ -1136,7 +1136,7 @@ both (unknown argument or command) instead of starting a ticket without auto-mod
 - **Taking it:** each daemon follows its own commands (`to == self`) with one
   listener. It checks each queued command, then takes it in a transaction
   (`queued` → `running`), so the command runs once.
-- **Running it:** through the login shell, so the user's PATH, tmux and the Keel
+- **Running it:** through the login shell, so the user's PATH and the Keel
   commands are there, with arguments passed as argv.
 - **The outcome** is written back onto the same doc: `ok` or `failed`, a
   one-line message, the exit code and the end of the output (at most 8000
@@ -1566,7 +1566,7 @@ and unpushed commits go with the branch if your command deletes it.
 
 ## Plannotator Inbox
 
-Agents can ask in the [Plannotator Inbox](https://docs.plannotator.ai/open-source/inbox) instead of the terminal, so a session waiting there looks idle in its tmux pane. The daemon reads the Inbox's files and puts each card's open threads on the card (the **NEEDS YOU** sash and thread rows, under **Cards**), makes the card wait on you, and sends a notice. Read-only: the daemon never writes to the Inbox or calls it, except the health check.
+Agents can ask in the [Plannotator Inbox](https://docs.plannotator.ai/open-source/inbox) instead of the terminal, so a session waiting there looks idle in its window. The daemon reads the Inbox's files and puts each card's open threads on the card (the **NEEDS YOU** sash and thread rows, under **Cards**), makes the card wait on you, and sends a notice. Read-only: the daemon never writes to the Inbox or calls it, except the health check.
 
 - **Where.** `$PLANNOTATOR_DATA_DIR`, else `~/.plannotator`, else `$XDG_DATA_HOME/plannotator` (the Inbox's own order), then `inbox/projects/<key>/`. Only the project whose `root` is this board's repository is read. `src/lib/inbox.ts` holds the reader, with tests in `src/lib/inbox.test.ts` (`npm test` in `src/`).
 - **Format.** `project.json`, `messages.jsonl` and `questions.jsonl` (questions **and** action items) are append-only logs of `{v, seq, at, kind, id, record}` lines, each a full snapshot: per `kind:id` the highest `seq` wins. The format is the Inbox's own, not a published one (plannotator 0.28.x, `packages/shared/inbox/store.ts`); it only adds fields. A line with `v` other than 1 is skipped and logged once, any line that doesn't parse is skipped, and annotations and Board cards are not read.

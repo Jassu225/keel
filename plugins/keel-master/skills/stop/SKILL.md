@@ -41,6 +41,8 @@ user starts this project's master again. Reason: `$ARGUMENTS`.
 - Sessions you started and are following: list each (peer name, ticket or unit,
   what it does, what you are waiting for) in the handoff. Leave them running;
   never stop or restart them.
+- Last, stop what your own shells left running: `keel session restart --stop-shells`
+  (its own Bash call; it ends no session). Note in the handoff what should run again.
 
 ## 2. Write the handoff
 
@@ -66,7 +68,7 @@ keel master stop --handoff <absolute path of the handoff>
 ```
 
 The project is this master's own (`$KEEL_MASTER_PROJECT`). It records the handoff
-in `session.json`, then ends this session in about two seconds and closes its tmux
+in `session.json`, then ends this session in about two seconds, which closes its
 window; it starts nothing. Say one line ("Stopped: handoff <file>") and stop; do
 nothing after the command.
 

@@ -212,8 +212,10 @@ case "$cmd" in
     # The whole background subshell is redirected, not just npm: otherwise the
     # subshell holds our caller's stdout pipe open as long as the board runs,
     # and `keel-board update` (spawnSync on `open`) waited for its 20-min timeout.
+    # Without CLAUDE_PID: started from a Claude session, the board is not that session's
+    # to stop when it ends (the keel plugin's session-procs.mjs).
     if [ -z "$RUNNING" ]; then
-      ( cd "$WEB" && KEEL_BOARD_PLUGIN_ROOT="$PLUGIN_ROOT" CLAUDE_PLUGIN_DATA="$DATA_DIR" PORT="$BOARD_PORT" exec npm run start ) \
+      ( cd "$WEB" && KEEL_BOARD_PLUGIN_ROOT="$PLUGIN_ROOT" CLAUDE_PLUGIN_DATA="$DATA_DIR" PORT="$BOARD_PORT" exec env -u CLAUDE_PID npm run start ) \
         >"$DATA_DIR/board.log" 2>&1 </dev/null &
     fi
     # Wait until the server actually answers before opening the browser, so it

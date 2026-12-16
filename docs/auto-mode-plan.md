@@ -352,6 +352,10 @@ Every part builds against this. A change to it goes here first.
   own messages never carry it (2.6.0 did so on every message; the owner did not
   want that). A compaction drops the fill below the threshold and ends it all.
 
+- **One nudge per session** (2026-12-16, keel 2.19.0, the owner's choice). The stop note and
+  the repeat every 10 points are gone: the note comes once, and says so. A session
+  that ignores it, as KAR-13450's did, is no longer reminded.
+
 ## Update, 2026-12-02: keel-browser is installed normally
 
 keel-browser is installed per project like keel-board, no longer loaded on

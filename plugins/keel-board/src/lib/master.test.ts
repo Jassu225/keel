@@ -17,12 +17,10 @@ import {
   masterDir,
   masterStarting,
   masterStartCmd,
-  masterTmuxSession,
   pendingRequests,
   readDaemonState,
   readNotices,
   removePendingRequests,
-  safeMasterName,
   schedulePrompt,
   stateOnTakeover,
   STOP_GRACE_MS,
@@ -237,16 +235,9 @@ test('per-project master dir and commands; the stop fallback with nothing to end
   assert.equal(endMasterSession(null, null), 'nothing to end');
 });
 
-test('safeMasterName and masterTmuxSession: the launcher\'s tr -c rule, per byte', () => {
-  assert.equal(masterTmuxSession('agent-works'), 'agent-works-master');
-  assert.equal(masterTmuxSession('my.proj: one'), 'my-proj--one-master');
-  assert.equal(safeMasterName('Ka_1-x'), 'Ka_1-x');
-  assert.equal(safeMasterName('é'), '--', 'a two-byte character is two dashes, as tr does');
-});
-
 // ── the stop: starting, taken, busy (docs/master-per-project-plan.md, review fixes) ──
 
-const START_SESSION: MasterSession = { v: 1, sessionId: 's1', pid: null, tmuxPane: '%3', cwd: '/r', startedAt: new Date(STOP_BASE.now - MIN).toISOString(), handoff: null };
+const START_SESSION: MasterSession = { v: 1, sessionId: 's1', pid: null, tmuxPane: null, cwd: '/r', startedAt: new Date(STOP_BASE.now - MIN).toISOString(), handoff: null };
 
 test('masterStarting: a young session.json with no pid, a beating mod, or a start command in flight', () => {
   const now = STOP_BASE.now;
@@ -346,23 +337,13 @@ test('stateOnTakeover: nothing of an earlier stint carries over; wasStopped foll
   assert.deepEqual([d.writeStop, d.kill, d.start], [false, false, false]);
 });
 
-test('endMasterSession: the tmux pane only when it is in the project\'s own master session; the pid is always signalled', () => {
-  const session = { ...START_SESSION, pid: 4242, tmuxPane: '%7' };
-  const calls: string[] = [];
-  const deps = (paneSession: string | null) => ({
-    paneSession: () => paneSession,
-    killPane: (p: string) => void calls.push(`pane ${p}`),
-    kill: (pid: number) => void calls.push(`pid ${pid}`),
-  });
-  assert.equal(endMasterSession(session, null, 'karma-master', deps('karma-master')), 'killed tmux pane %7, SIGTERM to 4242');
-  assert.deepEqual(calls.splice(0), ['pane %7', 'pid 4242']);
-  // A terminal the master was run from by hand (another tmux session): left, only the process is ended.
-  assert.equal(endMasterSession(session, null, 'karma-master', deps('main')), 'tmux pane %7 left (not in karma-master), SIGTERM to 4242');
-  assert.deepEqual(calls.splice(0), ['pid 4242']);
-  // The pane's session can't be told, or no session name is known: left.
-  assert.match(endMasterSession(session, 99, 'karma-master', deps(null)), /left.*SIGTERM to 99/);
-  assert.match(endMasterSession(session, null, null, deps('karma-master')), /left/);
-  assert.deepEqual(calls.splice(0), ['pid 99', 'pid 4242']);
+test('endMasterSession: the process is signalled, the live pid before the recorded one', () => {
+  const session = { ...START_SESSION, pid: 4242 };
+  const pids: number[] = [];
+  const deps = { kill: (pid: number) => void pids.push(pid) };
+  assert.equal(endMasterSession(session, null, deps), 'SIGTERM to 4242');
+  assert.equal(endMasterSession(session, 99, deps), 'SIGTERM to 99');
+  assert.deepEqual(pids, [4242, 99]);
 });
 
 test('writeRequest: one pending request per trigger; files read back', () => {

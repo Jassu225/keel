@@ -49,11 +49,12 @@ When invoked:
 
 **The plan and the implementation each get their own session (every ticket, auto or not).** Phase 3 never runs in the session that ran Phase 1 or Phase 2, and Phase 4 never runs in the session that ran Phase 3 (unless Phase 3 was SKIPPED). Each phase records the session that started it (`session`, below); the keel mod refuses `/keel:create_plan` and `/keel:implement-plan` in a wrong session, and both commands state the same check for a session without it. So **before starting Phase 3 or Phase 4**, write the previous phase's handoff, apply that check (this session's `echo $CLAUDE_CODE_SESSION_ID` against the recorded `session`s), and when it refuses, switch:
 - **Outside auto-mode:** stop and say "{next phase} runs in a fresh session. Switch this session over to it now?" On yes:
-  1. Run `keel session restart --dry-run`, on its own and with nothing chained. It shows which session (pid, tmux pane) gets replaced.
-  2. If that succeeds, say in one line that this session ends now and the next one starts in the same pane, then run `keel session restart` the same way. The new session opens with `/keel:project-manager Let's work on ./{project-directory-path}/ project`.
+  1. Run `keel session restart --dry-run`, on its own and with nothing chained. It shows which session gets replaced.
+  2. If that succeeds, run `keel session restart --stop-shells` (it stops what this session's shells left running and prints each) and add what it printed to the handoff under "Was running", with why each ran. Nothing printed: leave the handoff as it is.
+  3. Say in one line that this session ends now and the next one opens in a new window, then run `keel session restart` the same way. The new session opens with `/keel:project-manager Let's work on ./{project-directory-path}/ project`.
 
-  On no, the phase does not start here: give the manual command, `cd {cwd} && keel session start "/keel:project-manager Let's work on ./{project-directory-path}/ project"`, and stop. If the dry run fails (not in tmux, or keel-board not running), give the same manual command and stop.
-- **In auto-mode:** switch on your own, the same two steps, without asking (keel-rules.md, "New sessions and Remote Control": auto is the permission). If the dry run fails, send the user a note in the Plannotator Inbox with the manual command and stop.
+  On no, the phase does not start here: give the manual command, `cd {cwd} && keel session start "/keel:project-manager Let's work on ./{project-directory-path}/ project"`, and stop. If the dry run fails (keel-board not running), give the same manual command and stop.
+- **In auto-mode:** switch on your own, the same three steps, without asking (keel-rules.md, "New sessions and Remote Control": auto is the permission). If the dry run fails, send the user a note in the Plannotator Inbox with the manual command and stop.
 
 After Phase 1, Phase 2 may also start in a fresh session. That one stays an offer: outside auto-mode, ask "Want me to switch this session over to it now?" and follow the same steps on yes; in auto-mode, carry on in this session. Rules: keel-rules.md, "New sessions and Remote Control".
 

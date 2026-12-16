@@ -67,6 +67,9 @@ task: [brief task description]
 
 - `path/to/file.ts:45-67` - [brief description]
 
+## Was Running
+[Only when this session is about to be replaced and had shells running: what `keel session restart --stop-shells` stopped (command, folder, port), and why each ran. The next session starts again only what it needs. Otherwise omit]
+
 ## Resume Point
 [Exact next action to take]
 ```

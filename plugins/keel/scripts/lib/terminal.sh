@@ -1,21 +1,48 @@
 # lib/terminal.sh — open a command in a brand-new terminal window (sourced).
 #
-#   ks_open_terminal <cmd> [args…]   → 0 and the app's name on stdout, else 1
+#   ks_open_terminal <cmd> [args…]              → 0 and the app's name on stdout, else 1
+#   ks_start_window <dir> <title> <cmd> [args…] → the same for a session, in <dir>
 #
-# Ghostty (/Applications or ~/Applications), else Terminal.app. Ghostty: a new
-# instance (-n) that neither restores nor saves window state (a config with
+# Every session Keel starts runs in a window, never in the background. Ghostty
+# (/Applications or ~/Applications), else Terminal.app. Ghostty: a new instance
+# (-n) that neither restores nor saves window state (a config with
 # window-save-state = always would add blank windows beside it) and quits when
 # its window closes. Terminal.app: `do script` with the command quoted.
+# KS_WINDOW_BG=1 gives the focus back to the app that had it (a restart: the person
+# may be typing somewhere else). Ghostty makes its window only once it is the active
+# app, so `open -g` would leave it without one: it comes to the front for a moment.
 #
-# In try mode (KEEL_TRY=1) ks_start_window puts the try variables into the command
-# it builds (lib/try-guard.sh, ktg_try_env_*): a new window's environment is
-# Launch Services' or the tmux server's, never the caller's.
+# `open` hands the caller's environment to the app. A window opened from a Claude
+# session (the master starting a ticket, a restart) must not carry that session's
+# variables: KEEL_MASTER_DIR would make a ticket act as the master, and CLAUDE_PID
+# would mark it as the old session's. So CLAUDE*, KEEL_* and TMUX* are taken out
+# (CLAUDE_CONFIG_DIR stays); what the new session needs is in its command, such as
+# the try variables (lib/try-guard.sh, ktg_try_env_*).
 #
 # `open` and `osascript` are blocked in the Bash sandbox: a script using this
 # must be in the sandbox's excludedCommands (keel setup claude-settings).
 
 _KS_TERM_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$_KS_TERM_DIR/try-guard.sh"
+
+# The pid of the app in front, or nothing.
+ks_front_pid() { lsappinfo info -only pid "$(lsappinfo front 2>/dev/null)" 2>/dev/null | sed -n 's/.*=\([0-9][0-9]*\).*/\1/p'; }
+# Once another app has come to the front (up to 5 s), put app $1 back there. Best effort.
+ks_give_focus_back() {
+  local was="$1" now i
+  [ -n "$was" ] || return 0
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    sleep 0.25
+    now="$(ks_front_pid)"
+    if [ -n "$now" ] && [ "$now" != "$was" ]; then
+      sleep 0.5 # its window is made as it becomes active
+      osascript -l JavaScript -e 'ObjC.import("AppKit")' \
+        -e "\$.NSRunningApplication.runningApplicationWithProcessIdentifier($was).activateWithOptions(2)" >/dev/null 2>&1 || true
+      return 0
+    fi
+  done
+  return 0
+}
 
 ks_open_terminal() {
   local app="" a
@@ -26,8 +53,14 @@ ks_open_terminal() {
   IFS=$' \t\n'
 
   if [ -n "$app" ]; then
-    open -na "$app" --args --window-save-state=never --quit-after-last-window-closed=true -e "$@" >/dev/null 2>&1 \
-      && { echo Ghostty; return 0; }
+    local v clean=()
+    for v in $(compgen -e); do
+      case "$v" in CLAUDE_CONFIG_DIR) ;; CLAUDE* | KEEL_* | TMUX*) clean+=(-u "$v") ;; esac
+    done
+    local front=""
+    [ -z "${KS_WINDOW_BG:-}" ] || front="$(ks_front_pid)"
+    env ${clean[@]+"${clean[@]}"} open -na "$app" --args --window-save-state=never --quit-after-last-window-closed=true -e "$@" >/dev/null 2>&1 \
+      && { ks_give_focus_back "$front"; echo Ghostty; return 0; }
     return 1
   fi
   local cmd
@@ -35,38 +68,22 @@ ks_open_terminal() {
   # An AppleScript string: backslashes (printf %q's escapes) and quotes escaped.
   cmd="${cmd//\\/\\\\}"
   cmd="${cmd//\"/\\\"}"
-  osascript -e 'tell application "Terminal" to activate' \
-    -e "tell application \"Terminal\" to do script \"$cmd\"" >/dev/null 2>&1 \
+  local front=(-e 'tell application "Terminal" to activate')
+  [ -z "${KS_WINDOW_BG:-}" ] || front=()
+  osascript ${front[@]+"${front[@]}"} \
+    -e "tell application \"Terminal\" to do script \"exec $cmd\"" >/dev/null 2>&1 \
     && { echo Terminal; return 0; }
   return 1
 }
 
-# ks_start_window <dir> <title> <cmd> [args…]: run the command in <dir> in a new
-# terminal window. With tmux, inside a new tmux session named after <title>
-# (`:` and `.` become `-`, which tmux names can't hold; -2, -3… when taken), so
-# keel session restart can replace it in its pane. The session has
-# destroy-unattached on: closing the window (its only client) ends it, Claude
-# included, like any terminal window; nothing keeps running out of sight (the
-# conversation stays in /resume). The pane drops to a login shell when the
-# command exits. Prints where it opened; 1 on failure.
+# The window runs the command through a login shell (the user's PATH) and
+# keel-window, and closes when the command ends. Prints where it opened; 1 on failure.
 ks_start_window() {
   local dir="$1" title="$2"; shift 2
-  local sh="${SHELL:-/bin/zsh}" inner tmux sess base n=2 app pfx
+  local sh="${SHELL:-/bin/zsh}" inner app
   # In try mode the new window must stay in it (refuse when it cannot).
   ktg_try_env_args || return 1
-  pfx="$(ktg_try_env_quoted)"
-  inner="cd $(printf '%q' "$dir") && ${pfx}$(printf '%q ' "$@"); exec $(printf '%q' "$sh") -l"
-  tmux="$(command -v tmux || true)"
-  if [ -n "$tmux" ]; then
-    base="$(tr ':.' '--' <<<"$title")"; sess="$base"
-    while "$tmux" has-session -t "=$sess" 2>/dev/null; do sess="$base-$n"; n=$((n + 1)); done
-    # A lone ";" argument separates tmux commands: the option is set on the
-    # new session in the same call, before anyone could detach.
-    app="$(ks_open_terminal "$tmux" new-session -s "$sess" -c "$dir" "$sh" -lc "$inner" \
-      ";" set-option -t "$sess" destroy-unattached on)" || return 1
-    echo "started $title in a new $app window (tmux session $sess; closing the window ends it)"
-  else
-    app="$(ks_open_terminal "$sh" -lc "$inner")" || return 1
-    echo "started $title in a new $app window"
-  fi
+  inner="exec $(printf '%q ' "$_KS_TERM_DIR/../keel-window" "$dir")$(ktg_try_env_quoted)$(printf '%q ' "$@")"
+  app="$(ks_open_terminal "$sh" -lc "$inner")" || return 1
+  echo "started $title in a new $app window"
 }

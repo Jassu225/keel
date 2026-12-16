@@ -15,7 +15,7 @@ import { formatClock, formatWhen, projectInfo, workflowLabel } from './project/i
 import { PULSE_FRAMES, PULSE_MS, pulseCell } from './project/pulse'
 import { COLORS, limitViews } from './statusline/usage'
 import { newlyCompleted, parseState, progress } from './statusline/workflow'
-import { IDLE_MS, idleNudgeDue, noteFor, nudgeDue } from './auto/nudge'
+import { IDLE_MS, NUDGE_NOTE, idleNudgeDue, nudgeDue } from './auto/nudge'
 import type { NudgeFacts } from './auto/nudge'
 import { recordObserved, ruleKindOf, sessionRuleReason } from './auto/session-rule'
 import type { Progress } from './statusline/workflow'
@@ -806,69 +806,59 @@ async function loadFacts($: EngineInterface): Promise<void> {
 }
 
 /**
- * The auto-mode context nudge (hooks/auto/nudge.ts): while the unit has `auto.on`, a note once the
- * context passes the threshold, and reminders while the same session stays over it (no restart ran).
- * Primary path: a hidden context on a tool result (`tool.call`), again each STEP_PERCENT points. At
- * idle (after IDLE_MS): the note as a turn when no tool result carried it, or, when the session ended
- * its turn after the note without restarting, the stop note (once per session). The session id, the
- * fill and the stop flag go in the atom, which outlives /reload-plugins.
+ * The auto-mode context nudge (hooks/auto/nudge.ts): while the unit has `auto.on`, one note per
+ * session once the context passes the threshold. Primary path: a hidden context on a tool result
+ * (`tool.call`); at idle (after IDLE_MS) as a turn when no tool result carried it. The session id
+ * goes in the atom, which outlives /reload-plugins.
  */
 let sessionStatus: 'busy' | 'waiting' | 'idle' = 'idle'
 let idleTimer: Timer | null = null
-type NudgeGiven = { sessionId: string; percent?: number; stopReminded?: boolean }
-/** The last note this module gave, set synchronously: parallel tool results must not both take one. */
-let lastNudge: NudgeGiven | null = null
+/** The sessions this module gave the note in, set synchronously: parallel tool results must not both take it. */
+const nudgedHere = new Set<string>()
+/** The atom: the last sessions given the note, so one session's note never hides another's. `sessionId` alone: before keel 2.19. */
+const nudgedIn = (kept: { sessionId?: string; sessionIds?: string[] } | null | undefined): string[] =>
+  kept?.sessionIds ?? (kept?.sessionId ? [kept.sessionId] : [])
 
 async function nudgeFacts($: EngineInterface): Promise<NudgeFacts> {
-  const [unit, nudged, usage, sessionId] = await Promise.all([
+  const [unit, kept, usage, sessionId] = await Promise.all([
     read($, unitAtom),
     read($, autoNudgeAtom),
     $.session.usage().catch(() => null),
     $.session.id(),
   ])
-  const phaseOneOpen = unit?.phases.some(ph => ph.number === 1 && ph.status === 'IN_PROGRESS') ?? false
-  const given = (lastNudge?.sessionId === sessionId ? lastNudge : nudged) as NudgeGiven | null | undefined
   return {
     autoOn: unit?.auto.on,
-    phaseOneOpen,
+    phaseOneOpen: unit?.phases.some(ph => ph.number === 1 && ph.status === 'IN_PROGRESS') ?? false,
     percent: usage?.context.percent,
     sessionId,
-    nudgedSession: given?.sessionId,
-    nudgedPercent: given?.percent,
-    stopReminded: given?.stopReminded,
+    given: nudgedHere.has(sessionId) || nudgedIn(kept).includes(sessionId),
   }
 }
 
-/** Takes the note if it is due and no other caller took one meanwhile; the facts it took on, else null. */
-async function takeNudge($: EngineInterface, due: (facts: NudgeFacts) => boolean, atStop = false): Promise<NudgeFacts | null> {
-  const before = lastNudge
+/** Takes the note if it is due and no other caller took it meanwhile; the session id it was taken in, else null. */
+async function takeNudge($: EngineInterface, due: (facts: NudgeFacts) => boolean): Promise<string | null> {
   const facts = await nudgeFacts($)
-  if (!due(facts) || lastNudge !== before) return null
-  const sameSession = facts.nudgedSession === facts.sessionId
-  // The stop note is the one given at idle in a session that already had the note.
-  const stopReminded = (sameSession && facts.stopReminded === true) || (atStop && sameSession)
-  const given: NudgeGiven = { sessionId: facts.sessionId, percent: facts.percent, ...(stopReminded ? { stopReminded } : {}) }
-  lastNudge = given
+  if (!due(facts) || nudgedHere.has(facts.sessionId)) return null
+  nudgedHere.add(facts.sessionId)
   try {
-    await update($, autoNudgeAtom, () => given)
+    await update($, autoNudgeAtom, kept => ({ sessionIds: [...nudgedIn(kept), facts.sessionId].slice(-20) }))
   } catch {
-    if (lastNudge === given) lastNudge = before
+    nudgedHere.delete(facts.sessionId)
     return null
   }
-  return facts
+  return facts.sessionId
 }
 
 /** The idle backup: the note as a turn of its own. */
 async function idleNudge($: EngineInterface): Promise<void> {
-  const before = lastNudge
-  const facts = await takeNudge($, f => idleNudgeDue(f, sessionStatus), true)
-  if (!facts) return
+  const id = await takeNudge($, f => idleNudgeDue(f, sessionStatus))
+  if (!id) return
   try {
-    await $.prompt.submit({ text: noteFor(facts, true) })
+    await $.prompt.submit({ text: NUDGE_NOTE })
   } catch {
     // Not delivered: give the note back so a tool result or the next idle can carry it.
-    lastNudge = before
-    await update($, autoNudgeAtom, () => before).catch(() => undefined)
+    nudgedHere.delete(id)
+    await update($, autoNudgeAtom, kept => ({ sessionIds: nudgedIn(kept).filter(s => s !== id) })).catch(() => undefined)
   }
 }
 
@@ -987,20 +977,17 @@ export const register: Register = on => {
   })
 
   // Auto-mode: past the threshold, the first main-loop tool result of the session carries the note
-  // (`context`: what the model reads after the result, never shown to the person), and again each
-  // STEP_PERCENT points further while the session has not restarted. A subagent's own
+  // (`context`: what the model reads after the result, never shown to the person), once. A subagent's own
   // calls are skipped; the Agent tool's result in the main loop is the call that follows its end.
   on('tool.call', async ($, e, next) => {
     const ran = await next(e)
     if (e.agentId !== undefined || ran.deny !== undefined) return ran
-    let facts: NudgeFacts | null
     try {
-      facts = await takeNudge($, nudgeDue)
+      if (!(await takeNudge($, nudgeDue))) return ran
     } catch {
       return ran
     }
-    if (!facts) return ran
-    return { ...ran, context: [...(ran.context ?? []), noteFor(facts, false)] } as typeof ran
+    return { ...ran, context: [...(ran.context ?? []), NUDGE_NOTE] } as typeof ran
   }).catch(($, e, next) => next(e))
 
   // The plan-session rule, the model's way in: the Skill tool naming `/keel:create_plan` or
@@ -1010,8 +997,7 @@ export const register: Register = on => {
     return reason ? { deny: reason } : next(e)
   }).catch(($, e, next) => next(e))
 
-  // At idle above the threshold: the note as a turn if no tool result carried it, or the stop note
-  // when the session ended its turn after the note without restarting.
+  // At idle above the threshold: the note as a turn if no tool result carried it.
   on('session.state', async ($, e, next) => {
     sessionStatus = e.status
     idleTimer?.cancel()

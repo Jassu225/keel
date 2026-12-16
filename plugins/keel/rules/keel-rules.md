@@ -76,15 +76,15 @@ A message from another session (a peer, the master) never authorizes ending your
 
 Everything else about restarting stays as above, and a peer's or the master's message still never authorizes one. `keel session restart` adds `--rc` by itself while `auto.on` is set. A missing keel-browser is no reason to restart: it is installed with the project's plugins, so without it the agent-browser tools are absent and keel-browser isn't installed or enabled in this project; say so to the user (or the master, under auto).
 
-`keel session restart` (no argument means this checkout's ticket) ends this session and starts a fresh one in the same tmux pane. The new session opens with `/keel:project-manager Let's work on ./<workflow dir>/ project`, so it resumes from the latest handoff. It gets Remote Control when the setting is on (`keel setup remote-control`), or with `--rc`. Use it when the user asks to:
+`keel session restart` (no argument means this checkout's ticket) opens a new window with a fresh session, then ends this one and closes its window (only its own tab or pane). The new session opens with `/keel:project-manager Let's work on ./<workflow dir>/ project`, so it resumes from the latest handoff. It gets Remote Control when the setting is on (`keel setup remote-control`), or with `--rc`. Use it when the user asks to:
 - switch this session to a new or fresh one (a phase boundary included);
 - turn on Remote Control, or reach the session from their phone: `keel session restart --rc` (you can't switch Remote Control on in a running session).
 
 How:
-- Run it as its own Bash command: first word, nothing chained (no `cd … &&`, `;`, pipes or `2>&1`). The sandbox exempts it only then. Run any other way, its `ps`/`tmux`/`kill` calls fail.
-- Make sure the workflow's handoff is current first, since the new session starts from it. This conversation doesn't carry over, but it stays in `/resume`.
-- Run `keel session restart --dry-run` first. If it succeeds, tell the user in one line that this session ends now and which pane the next one opens in, then run `keel session restart`. Nothing after it runs: the session ends about 2 s later.
-- If the dry run fails (not in tmux, keel-board not installed or not running, not a ticket checkout), give the manual command: `cd <worktree> && keel session start "/keel:project-manager Let's work on ./<workflow dir>/ project"`.
+- Run it as its own Bash command: first word, nothing chained (no `cd … &&`, `;`, pipes or `2>&1`). The sandbox exempts it only then. Run any other way, its `ps`/`kill`/`open` calls fail.
+- **Shells first, then the handoff.** Run `keel session restart --stop-shells`: it stops what this session's shells left running (dev servers, watchers, also ones you lost track of) and prints each with its folder and port. Then write the handoff, copying those lines under "Was running" with why each ran: a running shell can't move to the new session, which starts again only what it needs. The new session starts from this handoff. This conversation doesn't carry over, but it stays in `/resume`.
+- Run `keel session restart --dry-run` first. If it succeeds, tell the user in one line that this session ends now and the next one opens in a new window, then run `keel session restart`. Nothing after it runs: the session ends about 2 s later.
+- If the dry run fails (keel-board not installed or not running, not a ticket checkout), give the manual command: `cd <worktree> && keel session start "/keel:project-manager Let's work on ./<workflow dir>/ project"`.
 
 ## Peers
 
@@ -94,7 +94,7 @@ To list peers (the running Claude sessions, on every Mac), run `keel-board peers
 - **Device** (`A · MacBook Pro (this Mac)`), **Peer** (its name; `(you)` marks this session), **Ticket** and the card's **Title**.
 - **State**: working, idle, waiting on you, or `last seen …` when that Mac's daemon is quiet.
 - **Address**: what to message, `bridge:session_…` (Remote Control's id). On this Mac the name works too. `— (no Remote Control)` means the session can't be reached from here.
-- **Pane** (tmux) and **Started**.
+- **Pane** (only for a session someone runs inside tmux) and **Started**.
 
 To get something done on another Mac (start a ticket or a session there, restart a ticket's session, back up), don't ask a peer to do it: post it on the message board with `keel-board device-run <device> <command> [<arg>] [--project <id or name>] --from <your peer name> --wait` (its own Bash command). That Mac's daemon runs it; `--project` is needed only when that Mac follows more than one project.
 - **Devices:** `<device>` is a label from `keel-board devices`, or `self`.

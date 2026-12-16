@@ -42,10 +42,7 @@ import { ksPluginRoot } from './ksroot.js';
 // Kept here, in one place: part D owns these scripts and their flags.
 /** The launcher that starts a master (the scripts dir is found by it). */
 export const MASTER_START_SCRIPT = 'claude-keel-master';
-/**
- * No live master: start the project's (its tmux session, and a window showing it:
- * keel 2.14.0 and later start a master only that way, so no flag is needed).
- */
+/** No live master: start the project's, in a new terminal window. */
 export const masterStartCmd = (projectId: string): readonly string[] => [MASTER_START_SCRIPT, '--project', projectId];
 
 /** A request older than this, with a stale heartbeat, means the master is stuck. */
@@ -590,63 +587,20 @@ export function stateOnTakeover(prev: DaemonState, stopped: boolean): DaemonStat
   return { ...prev, wasStopped: stopped, stopRequestedAt: null, stopTakenAt: null, missedWhileStopped: false };
 }
 
-/** The tmux session name chars: tmux can't hold `.`, `:` or blanks, so the launcher (lib/master-project.sh kmp_resolve, `tr -c 'A-Za-z0-9_-' '-'`) turns every other byte into `-`. */
-export function safeMasterName(name: string): string {
-  return Array.from(Buffer.from(name, 'utf8'), (b) => (/[A-Za-z0-9_-]/.test(String.fromCharCode(b)) ? String.fromCharCode(b) : '-')).join('');
-}
-
-/** The project's master tmux session, peer name and Remote Control name: `<safe project name>-master`. */
-export function masterTmuxSession(projectName: string): string {
-  return `${safeMasterName(projectName)}-master`;
-}
-
 /** What endMasterSession runs; replaced in tests. */
 export interface EndDeps {
-  /** The tmux session name of a pane (null when it cannot be told). */
-  paneSession(pane: string): string | null;
-  killPane(pane: string): void;
   kill(pid: number): void;
 }
 
-const tmuxEnv = (): NodeJS.ProcessEnv => ({ ...process.env, PATH: `/opt/homebrew/bin:/usr/local/bin:${process.env.PATH ?? ''}` });
-
 const realEnd: EndDeps = {
-  // tmux lives in Homebrew, which launchd's PATH lacks (as the launcher adds).
-  paneSession(pane) {
-    try {
-      return execFileSync('tmux', ['display-message', '-p', '-t', pane, '#{session_name}'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], env: tmuxEnv() }).trim() || null;
-    } catch {
-      return null;
-    }
-  },
-  killPane(pane) {
-    execFileSync('tmux', ['kill-pane', '-t', pane], { stdio: 'ignore', env: tmuxEnv() });
-  },
   kill(pid) {
     process.kill(pid, 'SIGTERM');
   },
 };
 
-/**
- * End a master session that did not stop: its tmux pane — only when the pane
- * sits in the project's own master tmux session `tmuxSession` (never a terminal
- * the master was run from by hand, as keel session restart --stop checks) — then
- * its process (SIGTERM). Returns what was done, for the log.
- */
-export function endMasterSession(session: MasterSession | null, pid: number | null, tmuxSession: string | null = null, deps: EndDeps = realEnd): string {
+/** End a master session that did not stop: its process (SIGTERM); its window closes with it. Returns what was done, for the log. */
+export function endMasterSession(session: MasterSession | null, pid: number | null, deps: EndDeps = realEnd): string {
   const done: string[] = [];
-  if (session?.tmuxPane) {
-    const pane = session.tmuxPane;
-    const inSession = tmuxSession ? deps.paneSession(pane) : null;
-    if (tmuxSession && inSession === tmuxSession) {
-      try {
-        deps.killPane(pane);
-        done.push(`killed tmux pane ${pane}`);
-      } catch {
-        done.push(`tmux pane ${pane} not killed`);
-      }
-    } else done.push(`tmux pane ${pane} left (not in ${tmuxSession ?? 'the master tmux session'})`);
-  }
   const target = pid ?? session?.pid ?? null;
   if (target) {
     try {
@@ -703,7 +657,7 @@ export function ksScriptsDir(): string | null {
   return scriptsDirCache;
 }
 
-// The user's shell setup, for PATH (tmux, jq, claude live in Homebrew and
+// The user's shell setup, for PATH (jq, node, claude live in Homebrew and
 // ~/.local, which launchd's PATH lacks) — the same prelude lib/notify uses.
 const LOGIN_PRELUDE =
   '{ [ -f "$HOME/.zprofile" ] && source "$HOME/.zprofile"; ' +
@@ -757,7 +711,7 @@ export function runMasterCommand(
     return;
   }
   // The daemon's own node first: the scripts run `node …/datadir.mjs`.
-  // The login shell (zsh -c sourcing the profile) is what puts tmux/claude on
+  // The login shell (zsh -c sourcing the profile) is what puts claude on
   // PATH under launchd. The shell string is fixed: the script and its args go
   // in as argv ($0 "$@"), never interpolated into it.
   const prelude = `${LOGIN_PRELUDE} export PATH="$KEEL_BOARD_NODE_DIR:$PATH";`;

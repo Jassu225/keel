@@ -1,0 +1,22 @@
+#!/bin/bash
+# keel-window — what runs in a terminal window Keel opens (lib/terminal.sh,
+# ks_start_window): the command, and nothing after it, so the window closes when
+# Claude ends.
+#
+#   keel-window <dir> <cmd> [args…]
+#
+# A command that fails by itself within 15 s of starting (claude not found, a refused
+# launch) keeps the window open until Return, so its message can be read.
+# Ghostty closes the window when this exits. Terminal.app, by default, keeps it
+# ("[Process completed]"; its profile's "When the shell exits" setting).
+DIR="$1"; shift
+cd "$DIR" || { echo "keel: no such folder: $DIR"; read -r -p "Press Return to close. " _; exit 1; }
+SECONDS=0
+"$@"
+CODE=$?
+# 128 and up: ended by a signal (a restart, the window being closed), never held.
+if [ "$CODE" -ne 0 ] && [ "$CODE" -lt 128 ] && [ "$SECONDS" -lt 15 ]; then
+  echo
+  read -r -p "keel: this ended right after it started (exit $CODE). Press Return to close. " _
+fi
+exit "$CODE"

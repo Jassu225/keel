@@ -1,10 +1,10 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
-import { IDLE_MS, NUDGE_NOTE, STEP_PERCENT, THRESHOLD_PERCENT, idleNudgeDue, noteFor, nudgeDue, stopNote } from './nudge'
+import { IDLE_MS, NUDGE_NOTE, THRESHOLD_PERCENT, idleNudgeDue, nudgeDue } from './nudge'
 import { parseState } from '../statusline/workflow'
 
-const facts = { autoOn: true, percent: 55, sessionId: 's1', nudgedSession: null } as const
+const facts = { autoOn: true, percent: 55, sessionId: 's1', given: false } as const
 
 test('the threshold is 50% and the note says so', () => {
   expect(THRESHOLD_PERCENT).toBe(50)
@@ -28,30 +28,16 @@ test('never during Phase 1: it stays with the user', () => {
   expect(nudgeDue({ ...facts, phaseOneOpen: false })).toBe(true)
 })
 
-test('a session already nudged is reminded on a tool result only 10 points further on; a new one at once', () => {
-  expect(STEP_PERCENT).toBe(10)
-  expect(nudgeDue({ ...facts, nudgedSession: 's1', nudgedPercent: 52 })).toBe(false)
-  expect(nudgeDue({ ...facts, percent: 61, nudgedSession: 's1', nudgedPercent: 52 })).toBe(false)
-  expect(nudgeDue({ ...facts, percent: 62, nudgedSession: 's1', nudgedPercent: 52 })).toBe(true)
-  // an atom from before the fill was kept: taken as given at the threshold
-  expect(nudgeDue({ ...facts, percent: 59, nudgedSession: 's1' })).toBe(false)
-  expect(nudgeDue({ ...facts, percent: 60, nudgedSession: 's1' })).toBe(true)
-  expect(nudgeDue({ ...facts, nudgedSession: 'older-session', nudgedPercent: 90 })).toBe(true)
+test('once per session, however far the context grows; a new session gets its own', () => {
+  expect(nudgeDue({ ...facts, given: true })).toBe(false)
+  expect(nudgeDue({ ...facts, percent: 95, given: true })).toBe(false)
 })
 
 test('the note: restart at the nearest stop, before ending a turn, even while waiting on the user', () => {
   expect(NUDGE_NOTE).toContain('At the nearest stopping point, and at the latest before you end your turn')
   expect(NUDGE_NOTE).toContain('even when the next step waits on the user')
   expect(NUDGE_NOTE).toContain('never end a turn past the limit without restarting')
-  expect(noteFor({ ...facts, nudgedSession: null }, false)).toBe(NUDGE_NOTE)
-  expect(noteFor({ ...facts, nudgedSession: null }, true)).toBe(NUDGE_NOTE)
-  const again = noteFor({ ...facts, percent: 63.4, nudgedSession: 's1', nudgedPercent: 52 }, false)
-  expect(again).toContain('Context is at 63% (auto-mode) and this session has not restarted since the note')
-  expect(again).toContain('keel session restart')
-  const atStop = noteFor({ ...facts, percent: 57, nudgedSession: 's1' }, true)
-  expect(atStop).toBe(stopNote(57))
-  expect(atStop).toContain('You ended your turn with context at 57% (auto-mode) without restarting')
-  expect(atStop).toContain('whatever you are waiting for')
+  expect(NUDGE_NOTE).toContain('keel session restart --stop-shells')
 })
 
 test('auto off, or no unit: never', () => {
@@ -63,10 +49,8 @@ test('the idle backup asks the same, and only while idle', () => {
   expect(idleNudgeDue(facts, 'idle')).toBe(true)
   expect(idleNudgeDue(facts, 'busy')).toBe(false)
   expect(idleNudgeDue(facts, 'waiting')).toBe(false)
-  // given, then a stop without a restart: the stop note, once
-  expect(idleNudgeDue({ ...facts, nudgedSession: 's1', nudgedPercent: 55 }, 'idle')).toBe(true)
-  expect(idleNudgeDue({ ...facts, nudgedSession: 's1', nudgedPercent: 55, stopReminded: true }, 'idle')).toBe(false)
-  expect(idleNudgeDue({ ...facts, nudgedSession: 's1', percent: 30 }, 'idle')).toBe(false)
+  // already given in this session: nothing more, restarted or not
+  expect(idleNudgeDue({ ...facts, given: true, percent: 90 }, 'idle')).toBe(false)
   expect(idleNudgeDue({ ...facts, autoOn: false }, 'idle')).toBe(false)
   expect(idleNudgeDue({ ...facts, percent: 10 }, 'idle')).toBe(false)
 })
@@ -170,7 +154,7 @@ function session(on: On, opts: { auto: boolean; percent: () => number | undefine
   return { prompts, contexts }
 }
 
-test('auto on: the first tool result past the threshold carries the note; a reminder 10 points on', async ($, on) => {
+test('auto on: the first tool result past the threshold carries the note, and no later one does', async ($, on) => {
   mock.clock(on)
   let percent: number | undefined = 25
   const { prompts } = session(on, { auto: true, percent: () => percent })
@@ -180,13 +164,7 @@ test('auto on: the first tool result past the threshold carries the note; a remi
   percent = 51
   expect((await $.tool.call({ tool: 'Bash', command: 'ls' })).context).toEqual([NUDGE_NOTE])
   expect((await $.tool.call({ tool: 'Bash', command: 'ls' })).context).toBeUndefined()
-  percent = 60
-  expect((await $.tool.call({ tool: 'Bash', command: 'ls' })).context).toBeUndefined()
-  percent = 61
-  const again = (await $.tool.call({ tool: 'Bash', command: 'ls' })).context
-  expect(again?.length).toBe(1)
-  expect(again?.[0]).toContain('Context is at 61% (auto-mode) and this session has not restarted')
-  expect((await $.tool.call({ tool: 'Bash', command: 'ls' })).context).toBeUndefined()
+  for (percent of [60, 61, 75, 95]) expect((await $.tool.call({ tool: 'Bash', command: 'ls' })).context).toBeUndefined()
   expect(prompts).toEqual([])
 })
 
@@ -220,9 +198,12 @@ test('a new session id (a /clear) is nudged again', async ($, on) => {
   expect((await $.tool.call({ tool: 'Bash', command: 'ls' })).context).toBeUndefined()
   id = 's2'
   expect((await $.tool.call({ tool: 'Bash', command: 'ls' })).context).toEqual([NUDGE_NOTE])
+  // back in the first session (/resume): it had its note
+  id = 's1'
+  expect((await $.tool.call({ tool: 'Bash', command: 'ls' })).context).toBeUndefined()
 })
 
-test('idle above the threshold without the note: it is submitted as a turn; a second stop gets the stop note; then nothing', async ($, on) => {
+test('idle above the threshold without the note: it is submitted as a turn, once', async ($, on) => {
   const clock = mock.clock(on)
   const { prompts } = session(on, { auto: true, percent: () => 55 })
   await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
@@ -234,19 +215,15 @@ test('idle above the threshold without the note: it is submitted as a turn; a se
   await clock.advance(2000)
   expect(prompts).toEqual([NUDGE_NOTE])
 
-  // It ended its turn again without restarting: the stop note, once.
+  // It ended its turn again without restarting: nothing more.
   await $.session.state({ status: 'busy' })
   await $.session.state({ status: 'idle' })
   await clock.advance(IDLE_MS + 1000)
-  expect(prompts).toEqual([NUDGE_NOTE, stopNote(55)])
-  await $.session.state({ status: 'busy' })
-  await $.session.state({ status: 'idle' })
-  await clock.advance(IDLE_MS + 1000)
-  expect(prompts).toEqual([NUDGE_NOTE, stopNote(55)])
+  expect(prompts).toEqual([NUDGE_NOTE])
   expect((await $.tool.call({ tool: 'Bash', command: 'ls' })).context).toBeUndefined()
 })
 
-test('a tool result carried the note, the turn ended without a restart: the stop note at idle; going busy cancels the wait', async ($, on) => {
+test('a tool result carried the note, the turn ended without a restart: nothing at idle; going busy cancels the wait', async ($, on) => {
   const clock = mock.clock(on)
   const { prompts } = session(on, { auto: true, percent: () => 55 })
   await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
@@ -259,7 +236,7 @@ test('a tool result carried the note, the turn ended without a restart: the stop
   expect((await $.tool.call({ tool: 'Bash', command: 'ls' })).context).toEqual([NUDGE_NOTE])
   await $.session.state({ status: 'idle' })
   await clock.advance(IDLE_MS + 1000)
-  expect(prompts).toEqual([stopNote(55)])
+  expect(prompts).toEqual([])
 })
 
 test('the messages the person sends never carry the note', async ($, on) => {

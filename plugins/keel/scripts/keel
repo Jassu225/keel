@@ -29,9 +29,9 @@ usage: keel <command> [args…]
   keel spec-metadata        date, git commit, branch and repository, for documents
 
   keel session start […]    Claude in this terminal; --dir <dir>: in a new terminal window
-  keel session restart […]  replace a ticket's session with a fresh one (same tmux pane)
+  keel session restart […]  replace a ticket's session with a fresh one, in a new window
 
-  keel master start […]     start the project's master (tmux + a terminal window)
+  keel master start […]     start the project's master, in a terminal window
   keel master restart […]   replace the master with a fresh one
   keel master stop […]      hand off and end the master
 

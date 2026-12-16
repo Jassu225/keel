@@ -43,7 +43,7 @@
 #                                  commands run and the one Claude loads; an installed copy
 #                                  shares one install in Claude's plugin data dir
 #   keel setup tools [--yes] [name...]   install the missing tools setup checks (node,
-#                                  git, jq, tmux, terminal-notifier, zstd, ffmpeg, gh)
+#                                  git, jq, terminal-notifier, zstd, ffmpeg, gh)
 #                                  with Homebrew; only those, after a yes. `crv`, named
 #                                  only: claude-real-video for grain recording watch
 #                                  (pipx and ffmpeg from Homebrew, then pipx install)
@@ -75,7 +75,7 @@ KEEL_ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 SETTINGS="$HOME/.claude/settings.json"
 LOCAL_BIN="$HOME/.local/bin"
 MARKETPLACE=keel
-# Commands the sandbox must not run (they need the Keychain, tmux, git worktrees,
+# Commands the sandbox must not run (they need the Keychain, ps, a new window, git worktrees,
 # the network or files outside the project); each also as "<cmd> *".
 # `keel setup` comes first and alone (`claude-settings --self`, which you run): once
 # it is excluded, Claude can run the rest of setup, including the other entries
@@ -85,7 +85,7 @@ MARKETPLACE=keel
 # (keel root, keel statusline, keel worktree remove, keel spec-metadata, keel help).
 # A plugin's command (linear, slack, grain, keel-board) only when that plugin is
 # on this Mac (PLUGIN_EXCLUDED).
-EXCLUDED=(gh tmux "keel setup" "keel config" "keel project" "keel start" "keel time"
+EXCLUDED=(gh "keel setup" "keel config" "keel project" "keel start" "keel time"
   "keel session start" "keel session restart" "keel master start" "keel master restart" "keel master stop")
 SELF_EXCLUDED="keel setup"
 # plugin:command, excluded when the plugin is found here (ksr_live_root).
@@ -601,7 +601,7 @@ doctor() {
     then check tool:node error 1 "node $v"; else check tool:node error 0 "node $v is older than 18.17" "keel setup tools --yes node"; fi
   else check tool:node error 0 "node is missing" "keel setup tools --yes node"; fi
   local t lvl
-  for t in npm:error git:error jq:error tmux:warn terminal-notifier:warn zstd:warn ffmpeg:info gh:info; do
+  for t in npm:error git:error jq:error terminal-notifier:warn zstd:warn ffmpeg:info gh:info; do
     lvl="${t#*:}"; t="${t%%:*}"
     if have "$t"; then check "tool:$t" "$lvl" 1 "$t found"
     else check "tool:$t" "$lvl" 0 "$t is missing" "keel setup tools --yes $(tool_formula "$t")"; fi
@@ -757,9 +757,9 @@ doctor() {
     flow_projects_check "$dd"
     projects_sync_check "$dd"
   fi
-  if have tmux && { [ -d /Applications/Ghostty.app ] || [ -d /System/Applications/Utilities/Terminal.app ]; }; then
-    check master info 1 "master can run (tmux + a viewer app)"
-  else check master info 0 "the master needs tmux and Ghostty or Terminal.app" "keel setup tools --yes tmux"; fi
+  if [ -d /Applications/Ghostty.app ] || [ -d "$HOME/Applications/Ghostty.app" ] || [ -d /System/Applications/Utilities/Terminal.app ]; then
+    check master info 1 "sessions and the master can open a window"
+  else check master warn 0 "no Ghostty or Terminal.app: Keel can't open a session in a window" "install Ghostty (https://ghostty.org)"; fi
   plannotator_check
   machines_check "${dd:-}"
   memory_check "${dd:-}"
@@ -1876,7 +1876,7 @@ claude_settings() {
 # ── tools (Homebrew) ────────────────────────────────────────────────────────
 # The tools the doctor checks, installed with Homebrew after a yes. keel setup is
 # sandbox-excluded, so Claude can run this; it installs only these formulas.
-TOOL_NAMES=(node npm git jq tmux terminal-notifier zstd ffmpeg gh)
+TOOL_NAMES=(node npm git jq terminal-notifier zstd ffmpeg gh)
 tool_formula() { case "$1" in npm) echo node ;; *) echo "$1" ;; esac; }
 tools_install() {
   local a want=() t f missing=()

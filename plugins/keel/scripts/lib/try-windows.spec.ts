@@ -1,10 +1,11 @@
 // Run: node --import tsx --test lib/try-windows.spec.ts
-// Try mode in a session opened in a NEW window or pane (docs/ks-flow-multi-project-spec.md
+// Sessions opened in a new window (keel session start --dir, keel session restart,
+// keel master start|restart), try mode carried into them (docs/ks-flow-multi-project-spec.md
 // 8.14 M3), and the guard's fail-closed cases (L3). Real scripts, a throwaway HOME,
-// stand-ins for tmux, open, osascript and claude on PATH: the stand-ins log their
-// arguments and, for a window's command, run it the way the tmux server / Launch
-// Services would, in an EMPTY environment (env -i), so what reaches `claude` is
-// exactly what the built command carried.
+// stand-ins for open, osascript, ps and claude on PATH: the stand-ins log their
+// arguments and run a window's command in an EMPTY environment (env -i), so what
+// reaches `claude` is exactly what the built command carried. A tmux stand-in fails
+// the test run that calls it: Keel must never need tmux.
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
@@ -34,28 +35,16 @@ function git(cwd: string, ...args: string[]) {
 }
 
 const STUB_TMUX = `#!/bin/bash
-# Logs its arguments; a window's command runs in an empty environment, as in the tmux server.
 n=$(ls "$STUB_DIR" | wc -l | tr -d ' ')
 printf '%s\\0' tmux "$@" > "$STUB_DIR/call-$n-tmux"
-case "$1" in
-  has-session) for a in "$@"; do [ "$a" = -t ] && exit 1; done; exit 0 ;;
-  display-message) [ -n "\${STUB_PANE_OK:-}" ] && exit 0; exit 1 ;;
-  new-window) echo main:3 ;;
-esac
-case "$1" in
-  new-window | new-session | respawn-pane)
-    args=("$@")
-    for ((i = 1; i < \${#args[@]}; i++)); do
-      if [ "\${args[i]}" = -lc ]; then
-        env -i PATH="$PATH" HOME="$HOME" TMPDIR="$TMPDIR" STUB_DIR="$STUB_DIR" STUB_OUT="$STUB_OUT" "\${args[i-1]}" -lc "\${args[i+1]}" </dev/null >/dev/null 2>&1
-      fi
-    done ;;
-esac
-exit 0
+exit 1
 `
 const STUB_OPEN = `#!/bin/bash
 n=$(ls "$STUB_DIR" | wc -l | tr -d ' ')
 printf '%s\\0' open "$@" > "$STUB_DIR/call-$n-open"
+env | grep -E '^(CLAUDE|KEEL_|TMUX)' | cut -d= -f1 | sort > "$STUB_DIR/../open-env"
+[ -z "\${STUB_NO_WINDOW:-}" ] || exit 1
+: > "$STUB_DIR/../in-window" # from here on pid 4242 has been ended by the window
 while [ $# -gt 0 ] && [ "$1" != -e ]; do shift; done
 shift
 env -i PATH="$PATH" HOME="$HOME" TMPDIR="$TMPDIR" STUB_DIR="$STUB_DIR" STUB_OUT="$STUB_OUT" "$@" </dev/null >/dev/null 2>&1
@@ -69,8 +58,9 @@ exit 0
 // ps is blocked in the Bash sandbox: a stand-in that says pid 4242 is a claude process started at a fixed time.
 const STUB_PS = `#!/bin/bash
 case "$*" in
+  *-A*) echo '1 0 Mon Dec  1 10:00:00 2026 /sbin/launchd' ;; # the whole table: 4242 is gone, so nothing real is signalled
   *lstart=*) echo 'Mon Dec  1 10:00:00 2026' ;;
-  *command=*) echo '/usr/local/bin/claude --rc' ;;
+  *4242*command=*) [ ! -f "$STUB_DIR/../in-window" ] && echo '/usr/local/bin/claude --rc' ;;
 esac
 exit 0
 `
@@ -85,10 +75,12 @@ function fixture() {
   const stubDir = join(base, 'calls')
   const out = join(base, 'claude-out')
   for (const d of [join(home, '.claude', 'plugins'), join(home, '.config', 'keel'), bin, stubDir]) mkdirSync(d, { recursive: true })
-  for (const [name, body] of [['tmux', STUB_TMUX], ['open', STUB_OPEN], ['osascript', STUB_OSASCRIPT], ['claude', STUB_CLAUDE], ['ps', STUB_PS]]) {
+  for (const [name, body] of [['tmux', STUB_TMUX], ['open', STUB_OPEN], ['osascript', STUB_OSASCRIPT], ['claude', STUB_CLAUDE], ['ps', STUB_PS], ['lsappinfo', '#!/bin/bash\nexit 1\n']]) {
     writeFileSync(join(bin, name), body)
     chmodSync(join(bin, name), 0o755)
   }
+  // A login shell puts the system folders first again (path_helper): the stand-ins go back in front.
+  writeFileSync(join(home, '.bash_profile'), `export PATH="${bin}:$PATH"\n`)
   const repo = join(home, 'personal')
   mkdirSync(repo, { recursive: true })
   git(repo, 'init', '-q', '-b', 'main')
@@ -179,56 +171,24 @@ function assertCarried(f: ReturnType<typeof fixture>) {
   assert.match(c.args, /--plugin-dir/, 'keel-claude ran in try mode: both clone plugins loaded')
 }
 
-test('claude-keel --dir (tmux new window) under KEEL_TRY=1: the window command carries the quoted try variables to claude', () => {
-  const f = fixture()
-  const r = f.run('claude-keel', ['--dir', f.repo, 'hello'], f.tryEnv)
-  assert.equal(r.status, 0, r.stderr + r.stdout)
-  const nw = f.calls().find((c) => c[1] === 'new-window')
-  assert.ok(nw, 'tmux new-window was called')
-  const inner = nw[nw.indexOf('-lc') + 1]
-  assert.match(inner, /&& env (-u \w+ )+KEEL_TRY=1 /, 'the prefix is in the command itself')
-  for (const k of TRY_KEYS) assert.ok(inner.includes(`${k}=`), `${k} is in the command`)
-  assert.match(inner, /KEEL_PROJECT_ROOT_PATH= KEEL_MEMORY_DIR= /, 'the two empties')
-  assert.ok(!inner.includes(f.tryEnv.KEEL_BOARD_DATA), 'a value with spaces and quotes is never in the command raw')
-  assertCarried(f) // the odd dir names (spaces, ' and ") arrived intact
-})
+const GHOSTTY = (f: ReturnType<typeof fixture>) => {
+  mkdirSync(join(f.home, 'Applications', 'Ghostty.app'), { recursive: true })
+  return { KEEL_GHOSTTY_DIRS: join(f.home, 'Applications') }
+}
+/** The command line of the window the open stand-in was asked for (after `-lc`). */
+function windowCommand(f: ReturnType<typeof fixture>): string {
+  const c = f.calls().find((c) => c[0] === 'open')
+  assert.ok(c, 'a window was opened')
+  return c[c.indexOf('-lc') + 1]
+}
 
-test('claude-keel --dir --pane under KEEL_TRY=1: respawn-pane carries them too', () => {
-  const f = fixture()
-  const r = f.run('claude-keel', ['--dir', f.repo, '--pane', '%7'], { ...f.tryEnv, STUB_PANE_OK: '1' })
-  assert.equal(r.status, 0, r.stderr + r.stdout)
-  assert.ok(f.calls().some((c) => c[1] === 'respawn-pane'))
-  assertCarried(f)
-})
-
-test('claude-keel --dir without KEEL_TRY: nothing extra in the window command', () => {
-  const f = fixture()
-  const r = f.run('claude-keel', ['--dir', f.repo, '--rc', 'hello'])
-  assert.equal(r.status, 0, r.stderr + r.stdout)
-  const nw = f.calls().find((c) => c[1] === 'new-window')!
-  const inner = nw[nw.indexOf('-lc') + 1]
-  assert.ok(!/KEEL_TRY|KEEL_BOARD_DATA|KEEL_CONFIG_DIR|KEEL_PROJECT_ROOT_PATH|CLAUDE_PLUGIN_OPTION/.test(inner), inner)
-  assert.match(inner, /&& env KEEL_REMOTE_CONTROL=1 /, 'only the --rc env, as before')
-})
-
-test('claude-keel --dir under KEEL_TRY=1 refuses when a try variable is missing, and opens nothing', () => {
-  const f = fixture()
-  const { KEEL_ROOT_KEEL_BOARD: _drop, ...partial } = f.tryEnv
-  const r = f.run('claude-keel', ['--dir', f.repo], partial)
-  assert.equal(r.status, 1)
-  assert.match(r.stderr, /lacks KEEL_ROOT_KEEL_BOARD/)
-  assert.equal(f.calls().length, 0)
-})
-
-test('claude-keel-start under KEEL_TRY=1 (Ghostty): the tmux session command carries the try variables', () => {
+test('claude-keel-start under KEEL_TRY=1 (Ghostty): the window command carries the try variables', () => {
   const f = fixture()
   mkdirSync(join(f.home, 'Applications', 'Ghostty.app'), { recursive: true })
   const r = f.run('claude-keel-start', [f.repo, 'hello'], { ...f.tryEnv, KEEL_GHOSTTY_DIRS: join(f.home, 'Applications') })
   assert.equal(r.status, 0, r.stderr + r.stdout)
-  const ns = f.calls().find((c) => c[1] === 'new-session')
-  assert.ok(ns, 'tmux new-session')
-  const inner = ns[ns.indexOf('-lc') + 1]
-  assert.match(inner, /&& env (-u \w+ )+KEEL_TRY=1 /)
+  const inner = windowCommand(f)
+  assert.match(inner, / env (-u \w+ )+KEEL_TRY=1 /)
   assert.ok(!inner.includes(f.tryEnv.KEEL_CONFIG_DIR))
   assertCarried(f)
 })
@@ -238,8 +198,7 @@ test('claude-keel-start without KEEL_TRY (Ghostty): nothing extra', () => {
   mkdirSync(join(f.home, 'Applications', 'Ghostty.app'), { recursive: true })
   const r = f.run('claude-keel-start', [f.repo, 'hello'], { KEEL_GHOSTTY_DIRS: join(f.home, 'Applications') })
   assert.equal(r.status, 0, r.stderr + r.stdout)
-  const ns = f.calls().find((c) => c[1] === 'new-session')!
-  const inner = ns[ns.indexOf('-lc') + 1]
+  const inner = windowCommand(f)
   assert.ok(!/KEEL_TRY|KEEL_BOARD_DATA|KEEL_CONFIG_DIR|KEEL_PROJECT_ROOT_PATH|CLAUDE_PLUGIN_OPTION|\benv /.test(inner), inner)
 })
 
@@ -254,7 +213,7 @@ test('claude-keel-start under KEEL_TRY=1 (Terminal.app): the do script text, une
   const m = /do script "(.*)"$/.exec(line)
   assert.ok(m, line)
   const script = m[1].replace(/\\(["\\])/g, '$1') // AppleScript's string escapes
-  assert.match(script, /new-session/)
+  assert.match(script, /keel-window/)
   assert.match(script, /KEEL_TRY=1/)
   // Run it as Terminal's shell would, in an empty environment.
   const run = spawnSync('/bin/bash', ['-c', script], { env: { PATH: f.env().PATH, HOME: f.home, TMPDIR: f.env().TMPDIR, STUB_DIR: f.env().STUB_DIR, STUB_OUT: f.out }, encoding: 'utf8' })
@@ -262,61 +221,135 @@ test('claude-keel-start under KEEL_TRY=1 (Terminal.app): the do script text, une
   assertCarried(f)
 })
 
-/** A ticket whose worktree keel-board says has a live claude session (pid 4242, tmux pane %9). */
+/** A ticket whose worktree keel-board says has a live claude session (pid 4242). */
 function restartFixture(stateYaml?: string) {
   const f = fixture()
   const wt = join(f.home, 'personal-wt')
   mkdirSync(join(wt, 'workflow'), { recursive: true })
   if (stateYaml !== undefined) writeFileSync(join(wt, 'workflow', 'state.yaml'), stateYaml)
   mkdirSync(join(f.tryEnv.KEEL_ROOT_KEEL_BOARD, 'bin'), { recursive: true })
-  const live = { pid: 4242, procStart: 'Mon Dec 1 10:00:00 2026', tmuxPane: '%9' }
+  const live = { pid: 4242, procStart: 'Mon Dec 1 10:00:00 2026' }
   const info = { worktreeDir: wt, workflowDir: join(wt, 'workflow'), liveSessions: [live], activeSession: live }
   writeFileSync(join(f.tryEnv.KEEL_ROOT_KEEL_BOARD, 'bin', 'keel-board'), `#!/bin/bash\ncat <<'EOF'\n${JSON.stringify(info)}\nEOF\n`)
   chmodSync(join(f.tryEnv.KEEL_ROOT_KEEL_BOARD, 'bin', 'keel-board'), 0o755)
   return f
 }
 
-test('claude-keel-restart under KEEL_TRY=1: the run-shell command carries the try variables', () => {
+const FLOW_ENV = (f: ReturnType<typeof fixture>) => ({ KEEL_ROOT_KEEL_BOARD: f.tryEnv.KEEL_ROOT_KEEL_BOARD, KEEL_ROOT_KEEL: f.tryEnv.KEEL_ROOT_KEEL, KEEL_SESSION_PROCS_DIR: join(f.base, 'procs'), ...GHOSTTY(f) })
+/** The window's words after `--apply`: pid, dir, prompt, rc, then the plugins. */
+function applyWords(f: ReturnType<typeof fixture>): string[] {
+  const words = spawnSync('/bin/bash', ['-c', `set -- ${windowCommand(f)}; printf '%s\\n' "$@"`], { encoding: 'utf8' }).stdout.split('\n')
+  return words.slice(words.indexOf('--apply') + 1, -1)
+}
+
+test('claude-keel-restart opens a new window that ends the old session and becomes the new one; no tmux', () => {
   const f = restartFixture()
-  const r = f.run('claude-keel-restart', ['KAR-12'], f.tryEnv)
+  const r = f.run('claude-keel-restart', ['KAR-12'], FLOW_ENV(f))
   assert.equal(r.status, 0, r.stderr + r.stdout)
-  const rs = f.calls().find((c) => c[1] === 'run-shell')
-  assert.ok(rs, 'tmux run-shell')
-  const cmd = rs[rs.length - 1]
-  assert.match(cmd, / env (-u \w+ )+KEEL_TRY=1 /)
-  for (const k of TRY_KEYS) assert.ok(cmd.includes(`${k}=`), `${k} in the run-shell command`)
-  assert.ok(!cmd.includes(f.tryEnv.KEEL_BOARD_DATA), 'quoted, not raw')
-  // The words the server's shell would see: a value with spaces and quotes survives the quoting.
-  const words = spawnSync('/bin/bash', ['-c', `set -- ${cmd.replace(/^PATH=\S+ /, '').replace(/ >>.*$/, '')}; printf '%s\\n' "$@"`], { encoding: 'utf8' }).stdout.split('\n')
-  assert.ok(words.includes(`KEEL_BOARD_DATA=${f.tryEnv.KEEL_BOARD_DATA}`))
-  assert.ok(words.includes(`KEEL_CONFIG_DIR=${f.tryEnv.KEEL_CONFIG_DIR}`))
-  assert.ok(words.includes('--apply'), 'then the apply stage, which hands them on to claude-keel --dir')
+  const call = f.calls().find((c) => c[0] === 'open')!
+  assert.equal(call[1], '-na', 'never -g: Ghostty makes no window until it is the active app')
+  const [pid, dir, prompt] = applyWords(f)
+  assert.deepEqual([pid, dir], ['4242', join(f.home, 'personal-wt')])
+  assert.equal(prompt, "/keel:project-manager Let's work on ./workflow/ project")
+  assert.ok(!/KEEL_TRY|KEEL_BOARD_DATA|KEEL_CONFIG_DIR|CLAUDE_PLUGIN_OPTION/.test(windowCommand(f)))
+  assert.match(f.claude()!.args, /\[\/keel:project-manager Let's work on \.\/workflow\/ project\]/, 'the window ended in claude, with the prompt')
+  assert.ok(!f.calls().some((c) => c[0] === 'tmux'))
 })
 
-test('claude-keel-restart without KEEL_TRY: nothing extra in the run-shell command', () => {
+test('claude-keel-restart: when no window can be opened it fails and leaves the old session alone', () => {
   const f = restartFixture()
-  const r = f.run('claude-keel-restart', ['KAR-12'], { KEEL_ROOT_KEEL_BOARD: f.tryEnv.KEEL_ROOT_KEEL_BOARD, KEEL_ROOT_KEEL: f.tryEnv.KEEL_ROOT_KEEL })
+  const r = f.run('claude-keel-restart', ['KAR-12'], { ...FLOW_ENV(f), STUB_NO_WINDOW: '1' })
+  assert.equal(r.status, 1)
+  assert.match(r.stderr, /could not open a terminal window.*left as it is/)
+  assert.equal(f.claude(), null)
+})
+
+test('claude-keel-restart under KEEL_TRY=1: the window command carries the try variables, and they reach claude', () => {
+  const f = restartFixture()
+  const r = f.run('claude-keel-restart', ['KAR-12'], { ...f.tryEnv, ...GHOSTTY(f) })
   assert.equal(r.status, 0, r.stderr + r.stdout)
-  const cmd = f.calls().find((c) => c[1] === 'run-shell')!.at(-1)!
-  assert.ok(!/KEEL_TRY|KEEL_BOARD_DATA|KEEL_CONFIG_DIR|CLAUDE_PLUGIN_OPTION|\benv /.test(cmd), cmd)
+  assert.match(windowCommand(f), / env (-u \w+ )+KEEL_TRY=1 /)
+  assertCarried(f)
+})
+
+/** A project on the list whose master runs as pid 4242, with keel and keel-board installed there. */
+function masterFixture() {
+  const f = fixture()
+  const id = 'personal-a1b2c3'
+  const dir = join(f.base, 'data', 'master', id)
+  mkdirSync(dir, { recursive: true })
+  mkdirSync(join(f.repo, '.claude'), { recursive: true })
+  writeFileSync(join(f.repo, '.claude', 'settings.local.json'), JSON.stringify({ enabledPlugins: { 'keel@keel': true, 'keel-board@keel': true } }))
+  const entry = [{ scope: 'local', projectPath: f.repo }]
+  writeFileSync(join(f.home, '.claude', 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins: { 'keel@keel': entry, 'keel-board@keel': entry } }))
+  writeFileSync(join(f.home, '.config', 'keel', 'projects.json'), JSON.stringify({ version: 1, projects: { [id]: { name: 'personal', roots: [f.repo] } } }))
+  const file = join(dir, 'session.json')
+  const old = { v: 1, sessionId: 'old', pid: 4242, tmuxPane: '%3', cwd: f.repo, startedAt: '2026-12-01T10:00:00.000Z', handoff: '/h.md' }
+  writeFileSync(file, JSON.stringify(old))
+  const env = { ...FLOW_ENV(f), KEEL_MASTER_DIR: dir }
+  return { f, id, env, old, session: () => JSON.parse(readFileSync(file, 'utf8')) }
+}
+
+test('keel master restart: a new window ends the old master and becomes the new one; the handoff carries over', () => {
+  const { f, id, env, session } = masterFixture()
+  const r = f.run('claude-keel-restart', ['--master', '--project', id, '--force'], env)
+  assert.equal(r.status, 0, r.stderr + r.stdout)
+  const c = f.claude()
+  assert.ok(c, 'claude started in the window')
+  assert.match(c.args, /\[--name\] \[personal-master\].*\[--remote-control\] \[personal-master\] \[\/keel-master:start\]/)
+  assert.equal(c.env.KEEL_MASTER_PROJECT, id)
+  const now = session()
+  assert.notEqual(now.sessionId, 'old')
+  assert.deepEqual([now.pid, now.tmuxPane, now.handoff], [null, null, '/h.md'])
+  assert.equal(f.calls().filter((x) => x[0] === 'open').length, 1, 'one window, not a second one from inside it')
+  assert.ok(!f.calls().some((x) => x[0] === 'tmux'))
+})
+
+test('keel master start and restart: no window, nothing changes', () => {
+  const { f, id, env, old, session } = masterFixture()
+  const r = f.run('claude-keel-restart', ['--master', '--project', id, '--force'], { ...env, STUB_NO_WINDOW: '1' })
+  assert.equal(r.status, 1)
+  assert.match(r.stderr, /the running master is left as it is/)
+  assert.deepEqual(session(), old)
+  // a start: the old master is gone (its window closed), and the record it left is put back
+  writeFileSync(join(f.base, 'in-window'), '')
+  const s = f.run('claude-keel-master', ['--project', id, '--detached'], { ...env, STUB_NO_WINDOW: '1' })
+  assert.equal(s.status, 1)
+  assert.match(s.stderr, /personal-master is not started/)
+  assert.deepEqual(session(), old)
+})
+
+test('keel master stop: ends the master from outside its session and starts nothing', async () => {
+  const { f, id, env, session } = masterFixture()
+  const r = f.run('claude-keel-restart', ['--master', '--stop', '--project', id, '--force'], env)
+  assert.equal(r.status, 0, r.stderr + r.stdout)
+  assert.match(r.stdout, /Stop scheduled/)
+  const log = join(f.home, 'Library', 'Logs', 'claude-keel-restart.log')
+  for (let i = 0; i < 80 && !(existsSync(log) && /stopped/.test(readFileSync(log, 'utf8'))); i++) await new Promise((r) => setTimeout(r, 100))
+  assert.match(readFileSync(log, 'utf8'), new RegExp(`master ${id} stopped`))
+  assert.equal(f.claude(), null)
+  assert.equal(session().sessionId, 'old')
+  assert.ok(!f.calls().some((x) => x[0] === 'open'))
+})
+
+test("a window opened from a session does not get that session's variables", () => {
+  const f = fixture()
+  const r = f.run('claude-keel-start', [f.repo], {
+    ...GHOSTTY(f), CLAUDE_PID: '77', CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: 'old', KEEL_MASTER_DIR: '/m', KEEL_RULES_APPENDED: '1', TMUX: 'x', CLAUDE_CONFIG_DIR: join(f.home, '.claude'),
+  })
+  assert.equal(r.status, 0, r.stderr + r.stdout)
+  assert.equal(readFileSync(join(f.base, 'open-env'), 'utf8').trim(), 'CLAUDE_CONFIG_DIR')
 })
 
 // ── auto-mode: --local-plugin, and what a restart adds by itself ─────────────────
 
-const FLOW_ENV = (f: ReturnType<typeof fixture>) => ({ KEEL_ROOT_KEEL_BOARD: f.tryEnv.KEEL_ROOT_KEEL_BOARD, KEEL_ROOT_KEEL: f.tryEnv.KEEL_ROOT_KEEL })
-/** The words the tmux server's shell sees after `--apply`: pid, dir, prompt, pane, rc, then the plugins. */
-function applyWords(f: ReturnType<typeof fixture>): string[] {
-  const cmd = f.calls().find((c) => c[1] === 'run-shell')!.at(-1)!
-  const words = spawnSync('/bin/bash', ['-c', `set -- ${cmd.replace(/^PATH=\S+ /, '').replace(/ >>.*$/, '')}; printf '%s\\n' "$@"`], { encoding: 'utf8' }).stdout.split('\n')
-  return words.slice(words.indexOf('--apply') + 1, -1)
-}
 const AUTO_ON = 'worktree_dir: "~/x"\nauto:\n  on: true\n  since: "2026-12-02T10:00:00.000Z"\n  by: "you"\nphases: []\n'
 
 test('claude-keel-restart --local-plugin: the plugins reach the apply stage; no auto, no Remote Control added', () => {
   const f = restartFixture('worktree_dir: "~/x"\nphases: []\n')
   const r = f.run('claude-keel-restart', ['KAR-12', '--local-plugin', 'plugin-a', '--local-plugin', 'other'], FLOW_ENV(f))
   assert.equal(r.status, 0, r.stderr + r.stdout)
-  const [, , , , rc, ...plugins] = applyWords(f)
+  const [, , , rc, ...plugins] = applyWords(f)
   assert.equal(rc, '')
   assert.deepEqual(plugins, ['plugin-a', 'other'])
   assert.doesNotMatch(r.stdout, /Auto-mode/)
@@ -328,7 +361,7 @@ test('claude-keel-restart on a ticket with auto.on: adds --rc by itself, once, a
   assert.equal(r.status, 0, r.stderr + r.stdout)
   assert.match(r.stdout, /Auto-mode is on for KAR-12/)
   assert.match(r.stdout, /Remote Control on/)
-  const [, , , , rc, ...plugins] = applyWords(f)
+  const [, , , rc, ...plugins] = applyWords(f)
   assert.equal(rc, '1')
   assert.deepEqual(plugins, [])
   assert.doesNotMatch(r.stdout, /keel-browser/)
@@ -337,7 +370,7 @@ test('claude-keel-restart on a ticket with auto.on: adds --rc by itself, once, a
   const g = restartFixture(AUTO_ON)
   const r2 = g.run('claude-keel-restart', ['KAR-12', '--rc', '--local-plugin', 'other'], FLOW_ENV(g))
   assert.equal(r2.status, 0, r2.stderr + r2.stdout)
-  const [, , , , rc2, ...plugins2] = applyWords(g)
+  const [, , , rc2, ...plugins2] = applyWords(g)
   assert.equal(rc2, '1')
   assert.deepEqual(plugins2, ['other'])
 })
@@ -346,7 +379,7 @@ test('claude-keel-restart with auto off or absent adds nothing; --dry-run says w
   const off = restartFixture('auto:\n  on: false\n  since: "2026-12-02T10:00:00.000Z"\n  by: "you"\nphases:\n  - number: 1\n    on: true\n')
   const r = off.run('claude-keel-restart', ['KAR-12'], FLOW_ENV(off))
   assert.equal(r.status, 0, r.stderr + r.stdout)
-  assert.deepEqual(applyWords(off).slice(4), [''])
+  assert.deepEqual(applyWords(off).slice(3), [''])
   assert.doesNotMatch(r.stdout, /Auto-mode/)
 
   const on = restartFixture(AUTO_ON)
@@ -355,7 +388,7 @@ test('claude-keel-restart with auto off or absent adds nothing; --dry-run says w
   assert.match(dry.stdout, /Remote Control on/)
   assert.doesNotMatch(dry.stdout, /Plugins loaded for it/)
   assert.match(dry.stdout, /dry run/)
-  assert.ok(!on.calls().some((c) => c[1] === 'run-shell'))
+  assert.ok(!on.calls().some((c) => c[0] === 'open'))
 })
 
 test('claude-keel-restart --master refuses --local-plugin', () => {
@@ -364,26 +397,27 @@ test('claude-keel-restart --master refuses --local-plugin', () => {
   assert.equal(r.status, 2)
 })
 
-test('claude-keel-restart --apply hands the plugins and Remote Control to claude-keel --dir', () => {
+test('claude-keel-restart --apply hands the plugins and Remote Control to claude-keel', () => {
   const f = fixture()
   // A copy of the script beside a stand-in claude-keel that prints its arguments.
   const dir = join(f.base, 'scripts')
   mkdirSync(dir, { recursive: true })
   writeFileSync(join(dir, 'claude-keel-restart'), readFileSync(join(SCRIPTS_DIR, 'claude-keel-restart'), 'utf8'))
   chmodSync(join(dir, 'claude-keel-restart'), 0o755)
-  symlinkSync(join(SCRIPTS_DIR, 'lib'), join(dir, 'lib'))
-  writeFileSync(join(dir, 'claude-keel'), `#!/bin/bash\nprintf '[%s]' "$@" > "${f.out}"\n`)
+  for (const n of ['lib', 'session-procs.mjs']) symlinkSync(join(SCRIPTS_DIR, n), join(dir, n))
+  const wt = join(f.base, 'some dir')
+  mkdirSync(wt)
+  writeFileSync(join(dir, 'claude-keel'), `#!/bin/bash\nprintf '[%s]' "$PWD" "$@" > "${f.out}"\n`)
   chmodSync(join(dir, 'claude-keel'), 0o755)
   const run = (args: string[]) => spawnSync(join(dir, 'claude-keel-restart'), ['--apply', ...args], { cwd: f.repo, env: f.env(FLOW_ENV(f)), encoding: 'utf8', timeout: 60_000 })
 
-  const r = run(['999999', '/some/dir', 'the prompt', '%9', '1', 'plugin-a', 'other'])
+  const r = run(['999999', wt, 'the prompt', '1', 'plugin-a', 'other'])
   assert.equal(r.status, 0, r.stderr)
-  assert.equal(readFileSync(f.out, 'utf8'), '[--dir][/some/dir][--pane][%9][--rc][--local-plugin][plugin-a][--local-plugin][other][the prompt]')
+  assert.equal(readFileSync(f.out, 'utf8'), `[${wt}][--rc][--local-plugin][plugin-a][--local-plugin][other][the prompt]`)
 
-  // as before when there are none (a six-argument call from an older script)
-  const plain = run(['999999', '/some/dir', 'the prompt', '', ''])
+  const plain = run(['999999', wt, 'the prompt', ''])
   assert.equal(plain.status, 0, plain.stderr)
-  assert.equal(readFileSync(f.out, 'utf8'), '[--dir][/some/dir][the prompt]')
+  assert.equal(readFileSync(f.out, 'utf8'), `[${wt}][the prompt]`)
 })
 
 test('claude-keel-restart under KEEL_TRY=1 refuses when a try variable is missing (nothing scheduled)', () => {
@@ -392,7 +426,7 @@ test('claude-keel-restart under KEEL_TRY=1 refuses when a try variable is missin
   const r = f.run('claude-keel-restart', ['KAR-12'], partial)
   assert.equal(r.status, 1, r.stderr + r.stdout)
   assert.match(r.stderr, /lacks KEEL_CONFIG_DIR/)
-  assert.ok(!f.calls().some((c) => c[1] === 'run-shell'))
+  assert.ok(!f.calls().some((c) => c[0] === 'open'))
 })
 
 // ── round 27: a new window matches keel-board-try's environment exactly ──────────

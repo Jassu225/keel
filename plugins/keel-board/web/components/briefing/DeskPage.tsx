@@ -705,7 +705,7 @@ function MasterCard({ lastRun, now, briefingOn }: { lastRun?: BriefingRunDoc; no
               type="button"
               disabled={starting || masterOffline}
               onClick={() => void request('start')}
-              title={starting ? 'A master was just launched and is still loading' : 'Ask the daemon to launch the master in tmux'}
+              title={starting ? 'A master was just launched and is still loading' : 'Ask the daemon to launch the master in a new window'}
               className="rounded-md border border-emerald-700 px-3 py-1.5 text-emerald-300 hover:bg-emerald-950 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-400 disabled:cursor-default disabled:opacity-60"
             >
               {starting ? 'Starting…' : 'Start'}
