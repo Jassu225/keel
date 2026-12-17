@@ -25,17 +25,21 @@ task: tmux removed from Keel; sessions in windows; a session's leftover shells s
 ## Tried For Real (Mac A, no tmux server running)
 - agent-works' master: start, restart, stop. A window typed in, and an old tmux window: closed. A real auto-mode agent in a throwaway project (nudge lowered to 3%): one nudge, shells stopped, handoff, its own restart.
 
+## After the Push
+- Pushed as `04efd8f`. Mac A: keel 2.19.0, keel-board 0.32.0, keel-master 0.7.0, doctor clean. Mac B: its daemon answers as keel-board 0.32.0; keel and keel-master there not checked.
+- tmux looks cleared on Mac B too: none of its sessions has a tmux pane any more. So there may be no old tmux window left to see closing on a first restart.
+
 ## Known Issues
 - **Not tried:** a real ticket, Mac B, the nudge at the real 50%, and the hook-job exclusion on a live hook job (documented variables and a unit test only).
 - Ghostty makes its window only once it is the active app, so a restart's window comes to the front for about a second before the focus goes back.
 - Terminal.app (only used without Ghostty) keeps finished windows open unless its profile's "When the shell exits" says otherwise. Closing them from a script did not work and was dropped. Unknown whether Mac B has Ghostty.
 
 ## Uncommitted Changes
-- None, once this commit is in.
+- This file's update after the push (it goes in with the next commit).
 
 ## Resume Point
-1. `keel setup version` on both Macs: keel 2.19.0, keel-board 0.32.0, keel-master 0.7.0.
-2. Watch the first real restart on Mac B (KAR-13739 or the master): new window, old tmux window and the master's viewer closed, "Was Running" in the handoff, one nudge. Log: `~/Library/Logs/claude-keel-restart.log`.
+1. On Mac B, `keel setup version`: keel 2.19.0 and keel-master 0.7.0 (keel-board is confirmed).
+2. Watch the first real restart on Mac B (KAR-13739 or the master): new window, the old one closed, "Was Running" in the handoff, one nudge. Log: `~/Library/Logs/claude-keel-restart.log`.
 3. Mac B's Ghostty may also have `command = …/tmux` in `~/.config/ghostty/config`: the user removes it there after the update.
 4. Windows and Cursor support is the long-term aim. Cursor is now Grok Build (docs.grok.com; native Windows app, hooks through PowerShell; says it loads Claude Code plugins, hooks and CLAUDE.md). `docs/backlog.md`'s Cursor entry doesn't say so yet; offered to the user, not answered. Its cheap first step: run `grok` in a Keel project and see what loads. New scripts in Node/TypeScript, not bash.
 5. From before, still open: the `test-video` data entry (top of `## ks` in `docs/backlog.md`).
