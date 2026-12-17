@@ -153,8 +153,10 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
   with NOT RUN cases to see why each was skipped, and whether the research
   belongs in the skill or earlier, in the plan's P0 **Data** lines.
 
-- **Make Keel work in Cursor too: separate what is Claude Code's.** Keel is
-  built on Claude Code throughout. To run it in Cursor, split each part into a
+- **Make Keel work in Cursor and Gemini CLI too: separate what is Claude Code's.**
+  Codex comes first: `codex-support.md` has what was found, the agreed shape (one
+  plugin, a folder per app) and the order. Check that shape against these two
+  before fixing it. Keel is built on Claude Code throughout. To run it in Cursor, split each part into a
   core that knows no agent and an adapter per agent. First step: list what
   Cursor offers today for each row (rules, commands, hooks, MCP, CLI agent,
   transcripts) and decide per part: port, adapter, or Claude-only. What is
