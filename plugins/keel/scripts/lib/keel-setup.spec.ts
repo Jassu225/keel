@@ -494,6 +494,27 @@ test('update (installed): marketplace refresh, then one claude call per out-of-d
   assert.match(readFileSync(out.log, 'utf8'), /\[keel setup update\] done: updated: keel 1\.0\.6 → 1\.0\.7, keel-board 0\.2\.2 → 0\.3\.0/)
 })
 
+test('update with nothing new installs the dependencies an update cut off half way left out; --check and a complete copy do not', () => {
+  const f = marketplaceFixture()
+  const keel = join(f.cache, 'keel', '1.0.6')
+  // This copy's own keel-setup, with a deps step that links them, as the real one does.
+  const stub = (extra: string) =>
+    exe(
+      join(keel, 'scripts', 'keel-setup'),
+      `#!/bin/bash\nprintf '%s\\n' "$*" >> "${f.home}/deps-calls"\ncase "$1" in\n  deps) deps_cmd() { :; }; ${extra} ;;\nesac\n`,
+    )
+  stub(`mkdir -p "${keel}/scripts/node_modules/tsx"`)
+  assert.equal(runUpdate(f.home, f.bin, ['--check', '--json']).status, 0)
+  assert.deepEqual(lines(join(f.home, 'deps-calls')), [], '--check only looks')
+  const r = runUpdate(f.home, f.bin, ['--json'])
+  assert.equal(r.status, 0, r.stderr)
+  assert.equal(r.out?.state, 'current')
+  assert.ok(existsSync(join(keel, 'scripts', 'node_modules', 'tsx')))
+  assert.match(readFileSync(r.out!.log, 'utf8'), /CLI dependencies missing \(keel\): installing them/)
+  runUpdate(f.home, f.bin, ['--json'])
+  assert.deepEqual(lines(join(f.home, 'deps-calls')), ['deps'], 'once: nothing is missing the second time')
+})
+
 test('update --check: only the marketplace refresh; reports what is available, installs nothing', () => {
   const f = marketplaceFixture()
   writeFileSync(join(f.home, 'bump.json'), JSON.stringify({ keel: '1.0.7' }))

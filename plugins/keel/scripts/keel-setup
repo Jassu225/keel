@@ -1574,6 +1574,26 @@ update_clone() { # root check(0|1)
   ulog "pulled ${head0:0:7}..${head1:0:7}"
 }
 
+# The CLI dependencies of <keel root> and of the plugins with their own CLI, as
+# the project loads them: installed when any copy lacks them, else nothing, quietly.
+update_deps() { # keel-root project
+  local new="$1" proj="$2" p r out missing=()
+  while IFS=' ' read -r p r; do
+    [ -n "$r" ] && [ -d "$r/scripts" ] && [ ! -d "$r/scripts/node_modules/tsx" ] && missing+=("$p")
+  done < <(printf 'keel %s\n' "$new"
+    for p in "${CLI_PLUGINS[@]}"; do printf '%s %s\n' "$p" "$(cd "${proj:-$PWD}" 2>/dev/null; ksr_live_root "$p" 2>/dev/null)"; done)
+  [ ${#missing[@]} -gt 0 ] || return 0
+  ulog "CLI dependencies missing (${missing[*]}): installing them"
+  # The new copy's own `keel setup deps` when it has one (a change to this
+  # step then applies on the update that ships it), else this copy's.
+  if [ -n "$new" ] && grep -q '^  deps) deps_cmd' "$new/scripts/keel-setup" 2>/dev/null; then
+    out="$(cd "${proj:-$PWD}" 2>/dev/null; "$new/scripts/keel-setup" deps </dev/null 2>&1)"; ulog_out "$out"
+  elif [ -n "$new" ]; then deps_install "$new"; fi
+  if [ -z "$new" ] || [ -d "$new/scripts/node_modules/tsx" ]; then ulog "keel CLI dependencies are there${new:+ ($new)}"
+  else ulog "keel CLI dependencies not installed for $new: run keel setup deps (a new Claude session also installs them)"; fi
+  return 0
+}
+
 update_cmd() {
   local check=0 restart=1 by=manual a restarted=false
   for a in "$@"; do
@@ -1617,15 +1637,7 @@ update_cmd() {
     # node_modules, and the SessionStart hook (ensure-setup.sh) that links
     # them runs only when a session starts, so the Keel commands that need them
     # failed until then. Same step, same data dir as the hook would use.
-    if [ -n "$new" ] && [ ! -d "$new/scripts/node_modules/tsx" ]; then
-      # The new copy's own `keel setup deps` when it has one (a change to this
-      # step then applies on the update that ships it), else this copy's.
-      if grep -q '^  deps) deps_cmd' "$new/scripts/keel-setup" 2>/dev/null; then
-        out="$(cd "${proj:-$PWD}" 2>/dev/null; "$new/scripts/keel-setup" deps </dev/null 2>&1)"; ulog_out "$out"
-      else deps_install "$new"; fi
-      if [ -d "$new/scripts/node_modules/tsx" ]; then ulog "keel CLI dependencies installed for $new"
-      else ulog "keel CLI dependencies not installed for $new: run keel setup deps (a new Claude session also installs them)"; fi
-    fi
+    update_deps "$new" "$proj"
     # Once per Mac: the KEEL_PROJECT_ROOT_PATH checkout comes onto the project
     # list (after the dependencies: the import runs keel project). The hooks do
     # the same when they first run, so a failure here only delays it.
@@ -1643,6 +1655,11 @@ update_cmd() {
         fi
       fi
     fi
+  fi
+  # Nothing new, but an earlier update may have been cut off between the new copy
+  # and its dependencies (every Keel command that needs them then fails).
+  if [ "$check" = 0 ] && [ "$U_CHANGED" != 1 ] && [ "$U_STATE" = current ]; then
+    update_deps "$(cd "${proj:-$PWD}" 2>/dev/null; ksr_live_root keel 2>/dev/null)" "$proj"
   fi
   update_report "$by" "$restarted"
   case "$U_STATE" in updated|current|available) return 0 ;; *) return 1 ;; esac

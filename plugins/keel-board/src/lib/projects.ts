@@ -445,6 +445,25 @@ export function trackedFrom(contexts: readonly ProjectContext[]): Tracked {
   return out;
 }
 
+/**
+ * How long after a failed read of `keel project list` it is tried again: 5
+ * minutes while the last good contexts serve, 30 seconds while there are none
+ * (no read worked since the start), because nothing is followed until one does.
+ */
+export function registryRetryMs(everLoaded: boolean): number {
+  return everLoaded ? 5 * 60_000 : 30_000;
+}
+
+/**
+ * tracked.json after a failed first read: the one from the last run stays (the
+ * hooks and `keel-board update` go by it; an empty one had update refuse as "the
+ * checkout is unknown", while updating was the repair). Written, empty, only
+ * when there is none.
+ */
+export function keepTracked(dataDir: string): void {
+  if (!existsSync(join(dataDir, TRACKED_FILE))) writeTracked(dataDir, []);
+}
+
 /** Write <dataDir>/tracked.json atomically (tmp + rename). */
 export function writeTracked(dataDir: string, contexts: readonly ProjectContext[]): void {
   const path = join(dataDir, TRACKED_FILE);

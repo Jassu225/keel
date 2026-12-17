@@ -181,10 +181,12 @@ import {
   defaultKsProjectRun,
   diffContexts,
   findKsProject,
+  keepTracked,
   loadContextsAsync,
   mayWriteProjectRows,
   pickColour,
   registryFile,
+  registryRetryMs,
   registryStamp,
   rowsSharingRemote,
   safeCardUid,
@@ -272,9 +274,8 @@ let contexts: ProjectContext[] = [];
 let registrySeen: string | null = null;
 /** The contexts have been loaded once (the first load logs the list and needs no follow-up). */
 let contextsLoaded = false;
-/** When the last load failed (0: it did not): retried after REGISTRY_RETRY_MS even with no change to the file. */
+/** When the last load failed (0: it did not): retried after registryRetryMs() even with no change to the file. */
 let registryFailedAt = 0;
-const REGISTRY_RETRY_MS = 5 * 60_000;
 const REGISTRY_FILE = registryFile();
 /**
  * Claude Code's list of installed plugins. A plugin installed or updated can make a
@@ -2407,7 +2408,7 @@ let reloadAgain = false;
  * (Re)load the followed projects when the registry file changed (`force`:
  * always). When `keel project list` can't be read, the last contexts stay, the
  * problem goes to the Errors page (`job:projects-list`), and it is tried again
- * in 5 minutes or when the file changes. `keel project` runs without blocking
+ * in 5 minutes (30 s while none was ever read) or when the file changes. `keel project` runs without blocking
  * (lib/projects.ts loadContextsAsync), and never twice at once: a forced
  * reload asked for while one runs runs once more after it.
  */
@@ -2432,18 +2433,24 @@ function reloadContexts(force = false): Promise<void> {
 
 async function reloadContextsOnce(force: boolean): Promise<void> {
   const stamp = `${registryStamp(REGISTRY_FILE)}|${registryStamp(INSTALLED_PLUGINS_FILE)}`;
-  const retry = registryFailedAt > 0 && Date.now() - registryFailedAt >= REGISTRY_RETRY_MS;
+  const retry = registryFailedAt > 0 && Date.now() - registryFailedAt >= registryRetryMs(contextsLoaded);
   if (!force && !retry && stamp === registrySeen) return;
   registrySeen = stamp;
   let next: ProjectContext[];
   try {
     next = await loadContextsAsync();
   } catch (e) {
-    // The last contexts stay (none at start: no cards, everything else runs); tried again in 5 min or on a change.
+    // The last contexts stay (none at start: no cards, everything else runs); tried again in registryRetryMs or on a change.
+    if (!registryFailedAt || contextsLoaded) log('projects: the followed projects could not be read, keeping the last ones (tried again on its own):', (e as Error)?.message);
     registryFailedAt = Date.now();
-    log('projects: the followed projects could not be read, keeping the last ones:', (e as Error)?.message);
     problem('job:projects-list', 'Followed projects (keel project list)', (e as Error)?.message ?? String(e));
-    if (!contextsLoaded) writeTrackedQuiet();
+    if (!contextsLoaded) {
+      try {
+        keepTracked(DATA_DIR);
+      } catch (err) {
+        log('projects: tracked.json not written', (err as Error)?.message);
+      }
+    }
     return;
   }
   registryFailedAt = 0;

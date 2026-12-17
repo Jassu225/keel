@@ -19,6 +19,8 @@ import {
   TRACKED_FILE,
   trackedFrom,
   unitPrefixAction,
+  keepTracked,
+  registryRetryMs,
   writeTracked,
   type ProjectContext,
   diffContexts,
@@ -413,4 +415,15 @@ test('unitPrefixAction: set when the row has none, differs when it has another (
   assert.equal(unitPrefixAction('AGW', 'BEE'), 'differs');
   assert.equal(unitPrefixAction(undefined, 'BEE'), 'none');
   assert.equal(unitPrefixAction(undefined, undefined), 'none');
+});
+
+test('a failed first read keeps the tracked.json of the last run, so update still finds the checkout; none there: an empty one', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kb-keep-'));
+  keepTracked(dir);
+  assert.deepEqual(readTracked(dir), {});
+  writeTracked(dir, [pctx({ roots: [{ root: dir, commonDir: `${dir}/.git` }] })]);
+  keepTracked(dir);
+  assert.equal(firstTrackedRoot(dir), dir);
+  assert.equal(registryRetryMs(false), 30_000);
+  assert.equal(registryRetryMs(true), 300_000);
 });
