@@ -27,28 +27,22 @@
 // and on PocketBase (one device; its daemon pushes the file into its store)
 // only the file is written, as always.
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { NextResponse } from 'next/server';
 import { applyDevicesChanges, DevicesError, parseChanges } from '@/lib/devicesdb';
 import { loadDataEnv } from '@/lib/envfile';
 import { getSettingsDoc, mergeSettingsDoc, serverConfig, SHARED_SETTINGS_BLOCKS, queuedWriteRefusal } from '@/lib/serverdb';
 import type { SettingsDoc } from '@/lib/types';
-import { defaultDataDir } from '@/lib/tryMode';
+import { boardDataDir as dataDir } from '@/lib/tryMode';
 import { isProjectId } from '@/lib/projects';
 import { parseReadFrom, type BriefingSource } from '@/lib/desk';
 import { deskProjectOf } from '@/lib/deskProject';
 import { PROJECT_BRIEFING_KEYS, projectBlock, removeCommandFor } from '@/lib/projectSettings';
+import { boardFiles } from '@/lib/keel-home.mjs';
 
 export const dynamic = 'force-dynamic';
 
-function dataDir(): string {
-  return (
-    process.env.KEEL_BOARD_DATA ||
-    process.env.CLAUDE_PLUGIN_DATA ||
-    defaultDataDir()
-  );
-}
-const settingsPath = (): string => join(dataDir(), 'board-settings.json');
+const settingsPath = (): string => boardFiles(dataDir()).settings;
 
 // Pull $dataDir/.env into process.env (real env wins) so we can tell whether
 // GCS_BUCKET is configured via env — the bucket is env-aware in the UI.
@@ -240,7 +234,7 @@ function read(raw: Raw, projectId: string | null): Settings {
 const projectParam = (v: unknown): string | null => (typeof v === 'string' && isProjectId(v.trim()) ? v.trim() : null);
 
 export async function GET(req: Request): Promise<NextResponse> {
-  loadDataEnv(join(dataDir(), '.env'));
+  loadDataEnv(boardFiles(dataDir()).env);
   // When GCS_BUCKET is set in .env it WINS over the stored value (see
   // archive-core.ts resolveGcsConfig); the UI shows it read-only in that case.
   const gcsBucketEnv = (process.env.GCS_BUCKET ?? '').trim();
@@ -363,7 +357,7 @@ export async function POST(req: Request): Promise<NextResponse> {
     for (const k of SHARED_SETTINGS_BLOCKS) if (isObj(content[k])) storePatch[k] = content[k];
   }
 
-  const dir = dataDir();
+  const dir = dirname(settingsPath());
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
   // Temp file + rename: the daemon's mirror and the shell readers never see half a file.
   const tmp = join(dir, `.board-settings.json.${process.pid}.tmp`);

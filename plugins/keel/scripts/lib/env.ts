@@ -5,6 +5,7 @@ import { setDefaultAutoSelectFamilyAttemptTimeout } from 'net';
 import { homedir } from 'os';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
+import { configFile } from './keel-home.mjs';
 
 // Node tries each of a host's addresses for only 250 ms (happy eyeballs). Where
 // IPv6 is unreachable and the IPv4 handshake takes longer than that (api.grain.com:
@@ -55,7 +56,7 @@ export function parseEnvFile(file: string): Record<string, string> {
 }
 
 export interface StoreOptions {
-  /** Default: $KEEL_CONFIG_DIR, else ~/.config/keel. */
+  /** One folder for every <ns>.env. Default: where lib/keel-home.mjs puts each ($KEEL_CONFIG_DIR, else ~/.keel). */
   configDir?: string;
   /** Default: $KEEL_SECURITY_BIN, else /usr/bin/security. */
   securityBin?: string;
@@ -78,10 +79,10 @@ export function keychainValue(ns: string, key: string, securityBin: string): str
 
 /**
  * The Keel store's values for every known key that is NOT already in `env`:
- * secrets from the Keychain, plain values from <configDir>/<ns>.env.
+ * secrets from the Keychain, plain values from <ns>.env.
  */
 export function storeValues(env: NodeJS.ProcessEnv, opts: StoreOptions = {}): Record<string, string> {
-  const configDir = opts.configDir ?? process.env.KEEL_CONFIG_DIR ?? path.join(homedir(), '.config', 'keel');
+  const fileOf = (ns: string): string => (opts.configDir ? path.join(opts.configDir, `${ns}.env`) : configFile(ns));
   const securityBin = opts.securityBin ?? process.env.KEEL_SECURITY_BIN ?? '/usr/bin/security';
   const keys = opts.keys ?? readKeys();
   const files = new Map<string, Record<string, string>>();
@@ -92,7 +93,7 @@ export function storeValues(env: NodeJS.ProcessEnv, opts: StoreOptions = {}): Re
     if (k.secret) {
       v = keychainValue(k.namespace, k.key, securityBin);
     } else {
-      if (!files.has(k.namespace)) files.set(k.namespace, parseEnvFile(path.join(configDir, `${k.namespace}.env`)));
+      if (!files.has(k.namespace)) files.set(k.namespace, parseEnvFile(fileOf(k.namespace)));
       v = files.get(k.namespace)![k.key] || undefined;
       if (v !== undefined) v = expandHome(v);
     }
@@ -114,7 +115,7 @@ export function expandHome(v: string, home = homedir()): string {
 /**
  * Load the config every CLI needs, in the shared lookup order:
  *   1. the real environment
- *   2. the Keel store: Keychain secrets and ~/.config/keel/<ns>.env (see keel config)
+ *   2. the Keel store: Keychain secrets and the <ns>.env files (see keel config; lib/keel-home.mjs)
  *   3. the legacy files scripts/.env and the plugin's .config (read only)
  */
 export function loadEnv(): void {

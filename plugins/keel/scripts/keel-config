@@ -5,7 +5,7 @@
 #                                      (env | keychain | config | legacy | unset); plain
 #                                      values are shown, secrets only as set/unset
 #   keel config get <ns>.<KEY>           a plain value (secrets are never printed)
-#   keel config set <ns>.<KEY> <value>   a plain value, into ~/.config/keel/<ns>.env
+#   keel config set <ns>.<KEY> <value>   a plain value, into ~/.keel/config/<ns>.env
 #   keel config secret <ns>.<KEY>        a secret, typed with hidden input (or piped on
 #                                      stdin), into the Keychain (service keel.<ns>)
 #   keel config unset <ns>.<KEY>         remove from the store (not from legacy files)
@@ -30,11 +30,11 @@ parse_ref() {
   [ "${meta%% *}" = "$NS" ] || die "$KEY belongs to namespace ${meta%% *}, not $NS"
 }
 
-conf_file() { printf '%s/%s.env' "$(ksc_dir)" "$1"; }
+conf_file() { ksc_file "$1"; }
 
 write_plain() { # ns key value
   local f; f="$(conf_file "$1")"
-  mkdir -p "$(ksc_dir)"; chmod 700 "$(ksc_dir)"
+  mkdir -p "$(ksc_dir)" "$(dirname "$f")"; chmod 700 "$(ksc_dir)" "$(dirname "$f")"
   touch "$f"; chmod 600 "$f"
   local tmp="$f.tmp.$$"
   grep -v -E "^[[:space:]]*$2[[:space:]]*=" "$f" >"$tmp" || true

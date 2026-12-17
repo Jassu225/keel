@@ -28,17 +28,9 @@ import { readOnlyResponse } from '@/lib/readonly';
 import { readBackupStatusFile } from '@/lib/daemonFiles';
 import { isProjectId } from '@/lib/projects';
 import { projectRoot } from '@/lib/trackedFile';
-import { defaultDataDir } from '@/lib/tryMode';
+import { boardDataDir as dataDir } from '@/lib/tryMode';
 
 export const dynamic = 'force-dynamic';
-
-function dataDir(): string {
-  return (
-    process.env.KEEL_BOARD_DATA ||
-    process.env.CLAUDE_PLUGIN_DATA ||
-    defaultDataDir()
-  );
-}
 
 /**
  * Status is produced by the CLI (`transcript-backup --status`), not computed here.

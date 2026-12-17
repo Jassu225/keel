@@ -12,7 +12,7 @@
 //      projectPath contains cwd (longest), then the KarmaSuite checkout's entry
 //      (projectPath == KEEL_PROJECT_ROOT_PATH, env or ${KEEL_CONFIG_DIR}/keel.env),
 //      then a user/managed entry, then the highest version
-//   4. the registry ${KEEL_CONFIG_DIR:-~/.config/keel}/plugins.json, entries with
+//   4. the registry <config folder>/plugins.json (lib/keel-home.mjs), entries with
 //      mode "local" (a clone) only
 //   5. the sibling folder next to this plugin (a clone: plugins/<name>; its
 //      plugin.json must name <name>)
@@ -25,6 +25,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expandHome } from './ksconfig.js';
+import { configDir } from './keel-home.mjs';
 
 export const KEEL_MARKETPLACE = 'keel';
 
@@ -63,7 +64,7 @@ export const realFs: RootFs = {
 
 export interface RootContext {
   home: string;
-  /** The Keel config folder: ${KEEL_CONFIG_DIR:-~/.config/keel} (registry, keel.env). */
+  /** The Keel config folder (registry, keel.env; lib/keel-home.mjs configDir). */
   configDir: string;
   cwd: string;
   /** The KarmaSuite checkout (KEEL_PROJECT_ROOT_PATH); undefined → read <configDir>/keel.env. */
@@ -236,7 +237,7 @@ export function rootContext(): RootContext {
   const home = homedir();
   return {
     home,
-    configDir: process.env.KEEL_CONFIG_DIR || join(home, '.config', 'keel'),
+    configDir: configDir(),
     cwd: process.cwd(),
     projectPath: process.env.KEEL_PROJECT_ROOT_PATH ? expandHome(process.env.KEEL_PROJECT_ROOT_PATH, home) : undefined,
     claudeDir: process.env.CLAUDE_CONFIG_DIR || join(home, '.claude'),
@@ -246,7 +247,7 @@ export function rootContext(): RootContext {
 }
 
 export function registryPath(): string {
-  return join(process.env.KEEL_CONFIG_DIR || join(homedir(), '.config', 'keel'), 'plugins.json');
+  return join(configDir(), 'plugins.json');
 }
 
 /** The registry's root for <name>, clones (mode "local") only. */

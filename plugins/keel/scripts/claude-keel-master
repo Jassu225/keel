@@ -6,7 +6,7 @@
 #
 #   keel master start [--project <id>] [--dry-run]
 #
-#   --project   the project (its id in ~/.config/keel/projects.json). Without it:
+#   --project   the project (its id in ~/.keel/config/projects.json). Without it:
 #               $KEEL_MASTER_PROJECT (inside a master session), else the project of
 #               the folder this runs in (the one `keel project id` prints)
 #   --dry-run   print the project and what it would start and write, start nothing
@@ -29,7 +29,7 @@
 # <dataDir>/master/<project id>/session.json ({ v, sessionId, pid: null,
 # tmuxPane: null, cwd, startedAt, handoff }); the mod fills in pid. `handoff` carries over from the
 # previous session.json: the handoff the new master resumes from. <dataDir> is
-# keel-board's data dir (plugins/keel-board/src/lib/datadir.mjs, honouring
+# keel-board's data dir (lib/keel-home.sh, honouring
 # KEEL_BOARD_DATA).
 #
 # Exports to the session: KEEL_MASTER_DIR (<dataDir>/master/<project id>: the mod

@@ -22,7 +22,7 @@ change in the store, which that daemon turns into a file in `requests/`, so the
 mod sees no difference (keel-board README, "Several devices").
 
 - **Names.** Claude's peer name and the Remote Control name are
-  `<project name>-master` (the project's name in `~/.config/keel/projects.json`),
+  `<project name>-master` (the project's name in `~/.keel/config/projects.json`),
   for example `karmasuite-master` and `agent-works-master`. `keel-board peers`
   lists it under that name, without a device prefix.
 - **Briefing applies** to a project when it is on in the board's settings and a
@@ -56,7 +56,7 @@ mod sees no difference (keel-board README, "Several devices").
 ## Starting, restarting and stopping
 
 Every command takes the project: `--project <id>` (its id in
-`~/.config/keel/projects.json`; `keel project list`). Without it, inside a master
+`~/.keel/config/projects.json`; `keel project list`). Without it, inside a master
 session it is that master's own (`$KEEL_MASTER_PROJECT`), else the project of the
 folder it runs in.
 

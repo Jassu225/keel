@@ -24,7 +24,7 @@ Decided so far:
 
 ## The file
 
-`~/.config/keel/projects.json` on each Mac. The fields that exist today stay as
+`~/.keel/config/projects.json` on each Mac. The fields that exist today stay as
 they are, so older code keeps reading it; the rest are new.
 
 ```jsonc

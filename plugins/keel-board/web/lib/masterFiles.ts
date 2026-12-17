@@ -25,6 +25,7 @@ import type {
   MasterStatus,
   SettingsDoc,
 } from './types';
+import { boardFiles } from './keel-home.mjs';
 
 /** No heartbeat for this long while the process lives → 'stale' (it beats every 30 s). */
 const STALE_MS = 2 * 60_000;
@@ -40,7 +41,7 @@ const PROMPTS: Record<BoardTrigger, string> = {
 /** A project's own folder: <dataDir>/master/<projectId>. The id is checked (a project id never holds a `/` or `..`). */
 export function masterDirOf(projectId: string, dataDir: string = boardDataDir()): string {
   if (!isProjectId(projectId)) throw new Error(`not a project id: ${String(projectId)}`);
-  return join(dataDir, 'master', projectId);
+  return join(boardFiles(dataDir).master, projectId);
 }
 const requestsDir = (projectId: string): string => join(masterDirOf(projectId), 'requests');
 
@@ -131,7 +132,7 @@ const DEFAULT_SCHEDULE = ['00:00', '06:00', '12:00', '18:00'];
 
 /** A project's `briefing` settings, the parts the page shows (src/lib/boardsettings.ts owns them; lib/projectSettings.ts). */
 function briefingSchedule(projectId: string | null): MasterStatus['briefing'] {
-  const s = readJson<Record<string, unknown>>(join(boardDataDir(), 'board-settings.json'));
+  const s = readJson<Record<string, unknown>>(boardFiles(boardDataDir()).settings);
   const b = ((s ? projectBlock(s, projectId, 'briefing') : undefined) ?? {}) as { enabled?: unknown; schedule?: unknown };
   const schedule = Array.isArray(b.schedule)
     ? [...new Set(b.schedule.filter((x): x is string => typeof x === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(x)))].sort()
@@ -240,7 +241,7 @@ export interface MirroredSettings {
   masterProjectId?: string | null;
 }
 function mirroredSettings(): MirroredSettings | null {
-  return readJson<MirroredSettings>(join(boardDataDir(), 'board-settings.json'));
+  return readJson<MirroredSettings>(boardFiles(boardDataDir()).settings);
 }
 
 /** The project the retired single master belonged to, for a store with no `masters` yet (this Mac's tracked.json and KEEL_PROJECT_ROOT_PATH). */

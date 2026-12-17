@@ -22,6 +22,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, 
 import { homedir } from 'os';
 import * as path from 'path';
 import { isDeepStrictEqual } from 'util';
+import { boardDataDir, configDir as keelConfigDir } from './keel-home.mjs';
 
 import { PREFIX_RE } from './unit-prefix.js';
 
@@ -207,17 +208,16 @@ export function remotesOf(cwd: string, git: GitRunner = runGit): string[] {
 }
 
 export function configDir(): string {
-  return process.env.KEEL_CONFIG_DIR || path.join(homedir(), '.config', 'keel');
+  return keelConfigDir();
 }
 
 export function registryPath(dir = configDir()): string {
   return path.join(dir, 'projects.json');
 }
 
-/** keel-board's data folder on this Mac: one per Mac; KEEL_BOARD_DATA overrides it (lib/project.sh ksp_flow_data_dir, keel-board's datadir.mjs). */
+/** keel-board's data folder on this Mac: one per Mac; KEEL_BOARD_DATA overrides it, KEEL_TRY=1 is the try folder (lib/keel-home.mjs). */
 export function flowDataDir(env: NodeJS.ProcessEnv = process.env): string {
-  // KEEL_TRY=1 (try mode): keel-board's own try folder, never the normal one.
-  return env.KEEL_BOARD_DATA || path.join(env.HOME || homedir(), '.claude', 'plugins', 'data', 'keel-board', env.KEEL_TRY === '1' ? 'try' : 'mac');
+  return boardDataDir(env);
 }
 
 /**

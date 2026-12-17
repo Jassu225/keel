@@ -3,31 +3,22 @@
 // CLI passes to `next start`, plus the projects this Mac follows
 // (<dataDir>/tracked.json: there is no project.conf any more). Used by the root layout (which
 // hands it to every page's shared data provider) and by app/page.tsx.
-import { join } from 'node:path';
 import type { BoardConfig } from './types';
 import { loadDataEnv } from '@/lib/envfile';
 import { expandHome } from '@/lib/ksconfig';
 import { deviceId } from '@/lib/device';
 import { pocketbaseUrl } from '@/lib/pbEndpoint';
 import { readTrackedProjects } from '@/lib/trackedFile';
-import { defaultDataDir } from '@/lib/tryMode';
+import { boardDataDir } from '@/lib/tryMode';
+import { boardFiles } from './keel-home.mjs';
 
-/** The data dir this board reads. The launcher (bin/keel-board open) pins
- * CLAUDE_PLUGIN_DATA to the derived dir; KEEL_BOARD_DATA overrides. See
- * src/lib/datadir.mjs (shared source of truth). */
-export function boardDataDir(): string {
-  return (
-    process.env.KEEL_BOARD_DATA ||
-    process.env.CLAUDE_PLUGIN_DATA ||
-    defaultDataDir()
-  );
-}
+export { boardDataDir };
 
 // Pull $CLAUDE_PLUGIN_DATA/.env into process.env (real env wins), so the
 // board reads the same file the daemon does. Mirrors src/lib/envfile.ts.
 export function loadBoardConfig(): BoardConfig {
   const dataDir = boardDataDir();
-  loadDataEnv(join(dataDir, '.env'));
+  loadDataEnv(boardFiles(dataDir).env);
   const mode =
     (process.env.CLAUDE_PLUGIN_OPTION_firestore_mode as 'emulator' | 'cloud') ||
     (process.env.FIRESTORE_MODE as 'emulator' | 'cloud') ||

@@ -5,7 +5,8 @@
 # Lookup order, the same as lib/env.ts:
 #   1. the real environment
 #   2. the Keel store: secrets in the macOS Keychain (service keel.<namespace>,
-#      account <KEY>), plain values in ${KEEL_CONFIG_DIR:-~/.config/keel}/<ns>.env
+#      account <KEY>), plain values in <ns>.env (lib/keel-home.sh kh_config_file:
+#      ~/.keel/config, a plugin's own in ~/.keel/plugins/<plugin>/config)
 #   3. the legacy files: scripts/.env, then the plugin's .config (read only;
 #      `keel config import-legacy` moves them into the store)
 # Keys and their namespaces: lib/keel-config-keys.txt.
@@ -15,8 +16,10 @@ _KSC_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 KSC_SCRIPTS_DIR="$(cd "$_KSC_LIB/.." && pwd)"
 KSC_PLUGIN_DIR="$(cd "$KSC_SCRIPTS_DIR/.." && pwd)"
 KSC_KEYS_FILE="$_KSC_LIB/keel-config-keys.txt"
+. "$_KSC_LIB/keel-home.sh"
 
-ksc_dir() { printf '%s' "${KEEL_CONFIG_DIR:-$HOME/.config/keel}"; }
+ksc_dir() { kh_config_dir; }
+ksc_file() { kh_config_file "$1"; } # <ns>.env
 ksc_security() { printf '%s' "${KEEL_SECURITY_BIN:-/usr/bin/security}"; }
 
 # Legacy files, in order. KSC_LEGACY_FILES (space-separated) overrides, for tests.
@@ -55,7 +58,7 @@ ksc_source() {
     if ksc_is_secret "$key"; then
       [ -n "$(ksc_keychain_value "$ns" "$key")" ] && { echo keychain; return; }
     else
-      ksc_file_value "$key" "$(ksc_dir)/$ns.env" >/dev/null && { echo config; return; }
+      ksc_file_value "$key" "$(ksc_file "$ns")" >/dev/null && { echo config; return; }
     fi
   fi
   while read -r f; do
@@ -86,7 +89,7 @@ ksc_get() {
     if ksc_is_secret "$key"; then
       v="$(ksc_keychain_value "$ns" "$key")" && [ -n "$v" ] && { printf '%s' "$v"; return 0; }
     else
-      v="$(ksc_file_value "$key" "$(ksc_dir)/$ns.env")" && { ksc_expand_home "$v"; return 0; }
+      v="$(ksc_file_value "$key" "$(ksc_file "$ns")")" && { ksc_expand_home "$v"; return 0; }
     fi
   fi
   while read -r f; do

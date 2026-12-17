@@ -197,7 +197,7 @@ function checkout(
   on('fs.read', (_$, e) => ({
     value: e.path === STATE
       ? 'ticket:\n  identifier: "KAR-13147"\n  url: "https://linear.app/x"\nphases:\n  - number: 9\n    name: "implementation-plan-creation"\n    status: "IN_PROGRESS"\n'
-      : e.path === '/home/u/.claude/keel-time/karmasuite-abc123/KAR-13147.jsonl'
+      : e.path === '/home/u/.keel/time/karmasuite-abc123/KAR-13147.jsonl'
         ? timeLog()
         : '',
   }))

@@ -4,7 +4,7 @@
 # marks Claude starting, finishing or waiting, so `keel time` can work out the
 # active time spent on each ticket.
 #
-#   ~/.claude/keel-time/<project id>/<identifier>.jsonl
+#   ~/.keel/time/<project id>/<identifier>.jsonl   (lib/keel-home.sh kh_time_dir)
 #   {"ts":1791460300518,"event":"Stop","session":"…","phase":"3"}
 #   {"ts":…,"event":"PostToolUse","session":"…","tool":"Bash","phase":"3"}
 #
@@ -16,7 +16,7 @@
 # The identifier is the one keel-board keys its backups on (the unit's
 # identifier, else its workflow folder name), so its sweep can upload the log
 # beside the unit's transcripts; the folder is the project's registry id
-# (lib/project.sh). A log from before projects, ~/.claude/keel-time/<identifier>.jsonl,
+# (lib/project.sh). A log from before projects, <identifier>.jsonl at the top,
 # is moved into the project's folder (mv keeps its mtime, which keel-board's backup
 # index compares) before the first event is written for that unit, when the new
 # file does not exist yet; it is never moved over one. A session outside any keel
@@ -33,7 +33,8 @@
 
 input=$(cat)
 scripts=$(cd "$(dirname "$0")" && pwd)
-dir="${KEEL_TIME_DIR:-$HOME/.claude/keel-time}"
+. "$scripts/lib/keel-home.sh" || exit 0
+dir="$(kh_time_dir)"
 cache="$dir/.sessions"
 mkdir -p "$cache" 2>/dev/null || exit 0
 
@@ -85,7 +86,7 @@ fi
 # A cached project id the list no longer has (`keel project reid` renamed it, or
 # the project was removed): look the unit up again, as at a prompt, instead of
 # writing a folder for the old id. A list that cannot be read changes nothing.
-reg="${KEEL_CONFIG_DIR:-$HOME/.config/keel}/projects.json"
+reg="$(kh_config_dir)/projects.json"
 jq -e --arg id "$pid" '(.projects[$id] | type) == "object"' "$reg" >/dev/null 2>&1
 if [ $? -eq 1 ]; then
     if found=$(lookup); then

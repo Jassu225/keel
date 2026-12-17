@@ -1,7 +1,7 @@
 # Every config key the Keel plugins know, one per line:
 #   <namespace> <KEY> <secret|plain> <description>
 # Secrets live in the macOS Keychain (service keel.<namespace>, account <KEY>);
-# plain values in ~/.config/keel/<namespace>.env (KEEL_CONFIG_DIR overrides the
+# plain values in ~/.keel/config/<namespace>.env (KEEL_CONFIG_DIR overrides the
 # folder). Read by lib/keel-config.sh (shell), lib/env.ts (TS CLIs) and the
 # keel-config CLI. Namespaces are per tool so a CLI can later move into its own
 # plugin without its config moving. A plain path value in the home folder may be

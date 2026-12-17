@@ -1,6 +1,6 @@
 // lib/envfile.ts — SERVER-only .env loading for the board's API routes, one
 // copy instead of one per route. <dataDir>/.env first (the real environment
-// wins), then the shared Keel store (Keychain + ~/.config/keel, lib/ksconfig.ts)
+// wins), then the shared Keel store (Keychain + ~/.keel/config, lib/ksconfig.ts)
 // for anything still missing, so tokens are set once for every Keel plugin.
 import { readFileSync } from 'node:fs';
 import { expandHome, loadKsLayer } from './ksconfig';

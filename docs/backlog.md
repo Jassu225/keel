@@ -95,6 +95,23 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
 
 ## ks
 
+- **Remove the move to `~/.keel` once every Mac has moved.** The release that
+  moved Keel's files (`docs/keel-home-plan.md`) carries code only for the move,
+  asked for by the user on 2026-12-17 to be cleaned up after it. When both Macs
+  show the new folders in `keel setup doctor` (`home`), and no session or
+  worktree still runs a keel before 2.20 or a keel-board before 0.33:
+  - Code: `keel-home-move.mjs` (both copies) and what calls it (`home_move` in
+    `keel-setup`, step 1b of `ensure-setup.sh`, step 2d of keel-board's
+    `bootstrap.sh`), the "old folder while only that one is there" rule in
+    `keel-home.mjs` and `keel-home.sh`, the shim's line for the old config
+    folder (and its version mark), and the doctor's `home` checks.
+  - `bootstrap.sh`'s older one-time move from per-repo folders goes with it.
+  - On each Mac: the links at `~/.config/keel`, `~/.claude/keel-time`,
+    `~/.claude/plugins/data/keel-board/*`, and those inside `~/.keel` (`.env`,
+    `board-settings.json`, `device.json`, `master` in keel-board's `data/`;
+    `gcs.env`, `grain.env` in `config/`). Rebuild the board first: a build made
+    before the move names its old folder.
+
 - **Run each project's master in its own worktree.** Today the master runs in
   the project's main checkout, so it sees whatever branch and half-done work is
   there. Asked for by the user on 2026-12-17.

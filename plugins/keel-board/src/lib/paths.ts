@@ -2,16 +2,17 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { dataDir } from './config.js';
+import { timeDir } from './keel-home.mjs';
 
 /** ~/.claude/projects — one dir per encoded cwd, *.jsonl per session. */
 export const CLAUDE_PROJECTS_DIR = join(homedir(), '.claude', 'projects');
 
-/** ~/.claude/keel-time — the keel plugin's per-unit time logs, written by its
+/** ~/.keel/time — the keel plugin's per-unit time logs, written by its
  * time-log.sh hook: <projectId>/<identifier>.jsonl (the old flat
  * <identifier>.jsonl is still read; D9). KEEL_TIME_DIR overrides, as it does
  * there. Read at call time, so a test can point it somewhere else. */
 export function ksTimeDir(): string {
-  return process.env.KEEL_TIME_DIR || join(homedir(), '.claude', 'keel-time');
+  return timeDir();
 }
 
 export const DATA_DIR = dataDir();

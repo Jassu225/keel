@@ -205,7 +205,7 @@
     },
     "time_spent": {
       "type": "object",
-      "description": "Time spent on this unit, from the keel time log (~/.claude/keel-time/<identifier>.jsonl). Written by `keel-time --write`; see the keel scripts README, \"Time tracking\"",
+      "description": "Time spent on this unit, from the keel time log (~/.keel/time/<identifier>.jsonl). Written by `keel-time --write`; see the keel scripts README, \"Time tracking\"",
       "required": ["engaged_minutes", "updated_at"],
       "additionalProperties": false,
       "properties": {

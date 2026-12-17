@@ -56,7 +56,8 @@ esac
 [ -x "$FLOW_ROOT/bin/keel-board" ] || die "$FLOW_ROOT/bin/keel-board is missing"
 
 # The same data folder as bin/keel-board (normal mode).
-DATA_DIR="${KEEL_BOARD_DATA:-$HOME/.claude/plugins/data/keel-board/mac}"
+. "$FLOW_ROOT/scripts/keel-home.sh"
+DATA_DIR="$(kh_board_data)"
 case "${DATA_DIR%/}" in
   */keel-board/try) die "KEEL_BOARD_DATA points at the try data folder ($DATA_DIR): unset it" ;;
 esac

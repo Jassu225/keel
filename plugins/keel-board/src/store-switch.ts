@@ -24,6 +24,7 @@ import { expandHome } from './lib/ksconfig.js';
 import { ksPluginRoot, liveRoot, rootContext } from './lib/ksroot.js';
 import { keyPath, storeInEnv, storeSwitch, type Collection, type Row, type SwitchDeps } from './lib/store-switch.js';
 import { tryMode } from './lib/trymode.js';
+import { boardFiles } from './lib/keel-home.mjs';
 
 // The children get the environment this process started with: loading the data
 // folder's .env below would hand them the old store lines, which keel setup is
@@ -118,7 +119,7 @@ function pocketbaseSource(cfg: Config, projectId: string): Pick<SwitchDeps, 'poc
       const own = await prov.devices().getSettings();
       if (own) return sharedBlocks(own);
       try {
-        return sharedBlocks(JSON.parse(readFileSync(join(dataDir(), 'board-settings.json'), 'utf8')));
+        return sharedBlocks(JSON.parse(readFileSync(boardFiles(dataDir()).settings, 'utf8')));
       } catch {
         return {};
       }
@@ -182,7 +183,7 @@ async function main(): Promise<number> {
     runKsSetup: (bin, args) => spawnSync(bin, args, { stdio: 'inherit', env: startEnv }).status ?? 1,
     storeAfterSwitch() {
       try {
-        return storeInEnv(readFileSync(join(dataDir(), '.env'), 'utf8'));
+        return storeInEnv(readFileSync(boardFiles(dataDir()).env, 'utf8'));
       } catch {
         return 'pocketbase';
       }

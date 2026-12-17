@@ -37,8 +37,9 @@
 #                                  keel-board restarts when it changed (not with --no-restart).
 #                                  --check only looks. Exit 0 updated / current /
 #                                  available, 1 refused or failed, 2 usage, 3 another
-#                                  update is running. Log: ~/.config/keel/update.log
-#   keel setup shims                 quiet: rewrite the ~/.local/bin shims, prune the registry
+#                                  update is running. Log: ~/.keel/config/update.log
+#   keel setup shims                 quiet: rewrite the ~/.local/bin shims, prune the registry,
+#                                  move Keel's files into ~/.keel (once; apply does too)
 #   keel setup deps                  install the keel CLI dependencies (npm) for the copy the
 #                                  commands run and the one Claude loads; an installed copy
 #                                  shares one install in Claude's plugin data dir
@@ -238,7 +239,7 @@ version_check() { # data-dir
     | ([$r.plugins[]? | select(.installed != .latest) | "\(.plugin) \(.installed // "?") → \(.latest // "?")"] | join(", ")) as $new
     | if $r.state == "available" then ["warn", 0, "a new Keel release: \($new)\(if $at != "" then " (checked \($at))" else "" end)", "keel setup update   (keel-board also runs it itself)"]
       elif $r.state == "current" then ["info", 1, "Keel plugins are the newest release\(if $at != "" then " (checked \($at))" else "" end)", ""]
-      elif $r.state == "failed" then ["info", 0, "the release check failed: \($r.reason // "see ~/.config/keel/update.log")", "keel setup update --check"]
+      elif $r.state == "failed" then ["info", 0, "the release check failed: \($r.reason // "see ~/.keel/config/update.log")", "keel setup update --check"]
       elif $r.state == "refused" then ["info", 1, "no release check: \($r.reason // "refused")", ""]
       else empty end | @tsv' "$f" 2>/dev/null)"
   [ -n "$row" ] || return 0
@@ -283,7 +284,7 @@ plannotator_check() {
 # All three are the person's to do (Plannotator: publishing is their choice).
 machines_check() { # keel-board data dir (or "")
   local dd="$1" n ts state cfg links
-  n="$( [ -n "$dd" ] && jq -r '.deviceCount // 0' "$dd/device.json" 2>/dev/null || echo 0)"
+  n="$( [ -n "$dd" ] && jq -r '.deviceCount // 0' "$(kh_board_file "$dd" device)" 2>/dev/null || echo 0)"
   [ "${n:-0}" -ge 2 ] 2>/dev/null || return 0
   ts="$(command -v tailscale 2>/dev/null || true)"
   [ -z "$ts" ] && [ -x /Applications/Tailscale.app/Contents/MacOS/Tailscale ] && ts=/Applications/Tailscale.app/Contents/MacOS/Tailscale
@@ -342,6 +343,30 @@ schema_check() { # flow-root data-dir
     check keel-board:schema info 1 "the store is in the per-project format (data format $sv); no rows left to move"
   fi
 }
+# Keel's files in ~/.keel (docs/keel-home-plan.md; lib/keel-home-move.mjs status):
+# not moved yet, an old and a new folder both there (the move touches neither), a
+# link that points elsewhere, or a file older code saved over its link.
+home_check() {
+  [ "${KEEL_TRY:-}" = 1 ] && return 0
+  local st bad=0 name state old now fix
+  st="$(node "$SCRIPT_DIR/lib/keel-home-move.mjs" status 2>/dev/null)" || return 0
+  while IFS=$'\t' read -r name state old now; do
+    [ -n "$name" ] || continue
+    fix="keel setup apply"; [ "$name" = board ] && fix="keel-board start"
+    case "$state" in
+      (old) bad=1; check "home:$name" warn 0 "$old has not moved to $now yet (Keel still uses it there)" "$fix" ;;
+      (both) bad=1; check "home:$name" warn 0 "$old and $now are both real folders: Keel uses $now, and what is only in the other is not seen" \
+        "compare the two, move what is missing into $now, then move the old one away (nothing does this for you)" ;;
+      (elsewhere) bad=1; check "home:$name" warn 0 "the link $old does not lead to $now: older sessions use another folder" "rm $old && ln -s $now $old" ;;
+    esac
+  done < <(jq -r '.folders | to_entries[] | [.key, .value.state, .value.old, .value.now] | @tsv' <<<"$st" 2>/dev/null)
+  while IFS= read -r old; do
+    [ -n "$old" ] || continue
+    fix="keel setup shims"; case "$old" in (*/keel-board/data/*) fix="keel-board start" ;; esac
+    bad=1; check home:files warn 0 "older code saved $old over its link; the newer of the two is kept when this runs" "$fix"
+  done < <(jq -r '.files[]?' <<<"$st" 2>/dev/null)
+  [ "$bad" = 1 ] || check home info 1 "Keel's files are in $(jq -r '.home' <<<"$st" 2>/dev/null)"
+}
 # Data folders keel-board used before there was one per Mac: one per project
 # (project.conf inside). The Mac's own folder is the one in use; the others are
 # only named, never deleted. A symlink there is the move's own link to the
@@ -362,7 +387,7 @@ datadir_check() { # data-dir
   [ ${#old[@]} = 0 ] && return 0
   if [ ${#old[@]} -gt 1 ] && [ -z "${KEEL_BOARD_DATA:-}" ] && [ ! -d "$dd" ]; then
     check keel-board:datadir error 0 "several per-repo keel-board data folders and no per-Mac folder (${old[*]}): the daemon is not started until you pick the one in use" \
-      "mv <the folder in use> ${dd:-$root/mac}"
+      "mkdir -p $(dirname "$dd") && mv <the folder in use> $dd"
     return 0
   fi
   check keel-board:datadir info 0 "keel-board folders left from before (one per project), real folders (an older session may have recreated one: it can hold newer data): ${old[*]}; safe to delete once the board works" \
@@ -515,7 +540,7 @@ profile_check() { # a checkout on the list
     "cd $proj && claude plugin install --scope local $name@$(plugin_marketplace "$name")   (then /reload-plugins)"; fi
 }
 
-# The project list (~/.config/keel/projects.json, `keel project`): the hooks of the
+# The project list (~/.keel/config/projects.json, `keel project`): the hooks of the
 # keel plugin work only in a project on it (lib/project.sh). Reads only: the
 # one-time import of the KEEL_PROJECT_ROOT_PATH checkout is `apply`'s and the
 # session start's.
@@ -612,6 +637,8 @@ doctor() {
   # Apple's, not Homebrew's.
   if xcode-select -p >/dev/null 2>&1; then check tool:swift info 1 "swift found (Command Line Tools)"
   else check tool:swift info 0 "the Command Line Tools are missing: test videos get no address bar, and keel-board can't stop its listeners while the Mac sleeps" "xcode-select --install"; fi
+
+  home_check
 
   local mode; mode="$(load_mode)"
   case "$mode" in
@@ -723,15 +750,15 @@ doctor() {
   local flow; flow="$(ks_root keel-board 2>/dev/null)"
   if [ -n "$flow" ]; then
     # One data folder per Mac, whatever projects it follows (the daemon writes tracked.json there).
-    local dd; dd="$(node "$flow/src/lib/datadir.mjs" 2>/dev/null)"
+    local dd; dd="$(kh_board_data)"
     if [ -n "$dd" ] && [ -d "$dd" ]; then check keel-board:data info 1 "keel-board data $dd"
     else check keel-board:data warn 0 "keel-board has no data folder on this Mac yet" "keel-board start"; fi
     local dbp="" cred="" fmode="" gproj=""
     if [ -n "$dd" ]; then
-      dbp="$(ksc_file_value DB_PROVIDER "$dd/.env" 2>/dev/null || true)"
-      cred="$(ksc_expand_home "$(ksc_file_value FIRESTORE_CREDENTIALS "$dd/.env" 2>/dev/null || true)")"
-      fmode="$(ksc_file_value FIRESTORE_MODE "$dd/.env" 2>/dev/null || true)"
-      gproj="$(ksc_file_value FIREBASE_PROJECT_ID "$dd/.env" 2>/dev/null || true)"
+      dbp="$(ksc_file_value DB_PROVIDER "$(kh_board_file "$dd" env)" 2>/dev/null || true)"
+      cred="$(ksc_expand_home "$(ksc_file_value FIRESTORE_CREDENTIALS "$(kh_board_file "$dd" env)" 2>/dev/null || true)")"
+      fmode="$(ksc_file_value FIRESTORE_MODE "$(kh_board_file "$dd" env)" 2>/dev/null || true)"
+      gproj="$(ksc_file_value FIREBASE_PROJECT_ID "$(kh_board_file "$dd" env)" 2>/dev/null || true)"
     fi
     # The same choice the daemon makes (keel-board src/lib/config.ts resolveDbProvider):
     # an explicit DB_PROVIDER wins; else Firestore when a cloud project is set.
@@ -1166,7 +1193,7 @@ versions() {
   done
   # keel-board's daemon and the shared store (version-status.json, written by the daemon).
   local flow; flow="$(ks_root keel-board 2>/dev/null || true)"
-  dd=""; [ -n "$flow" ] && dd="$(node "$flow/src/lib/datadir.mjs" 2>/dev/null || true)"
+  dd=""; [ -n "$flow" ] && dd="$(kh_board_data)"
   vs='null'; [ -n "$dd" ] && [ -f "$dd/version-status.json" ] && vs="$(jq -c '{daemon:.version, store:.storeVersion, schema:.schemaVersion, storeSchema:.storeSchemaVersion, dev:.dev, devReason:.devReason, behind:(.versionBehind or .schemaBehind), update:.update.state}' "$dd/version-status.json" 2>/dev/null || echo null)"
   local mdate; mdate="$(jq -r --arg m "$MARKETPLACE" '.[$m].lastUpdated // empty' "$(claude_plugins_dir)/known_marketplaces.json" 2>/dev/null)"
   local all; all="$(printf '%s\n' "${rows[@]}" | jq -s --argjson f "$vs" --arg md "$mdate" --arg mode "$(load_mode)" \
@@ -1696,11 +1723,20 @@ migrate_statusline() {
   return 0
 }
 
+# Keel's shared folders into ~/.keel, once per Mac (lib/keel-home-move.mjs): a
+# rename and a link at the old path. keel-board's own folder is moved by its
+# bootstrap.sh, with its daemon stopped. A failure leaves the old folder in use.
+home_move() {
+  [ "${KEEL_TRY:-}" = 1 ] && return 0
+  node "$SCRIPT_DIR/lib/keel-home-move.mjs" shared 2>&1 || true
+}
+
 # `keel setup shims` (quiet; `keel setup update` runs it from the NEW copy): the
 # shims as this version writes them, and the registry pruned to clone roots
 # that still exist.
 shims_refresh() {
   local p root reg tmp
+  home_move
   for p in "${KEEL_PLUGINS[@]}"; do
     root="$(ksr_live_root "$p" 2>/dev/null)" && ks_register_root "$p" "$root"
   done
@@ -1735,6 +1771,8 @@ add_path_line() {
 apply() {
   local dev=0 a
   for a in "$@"; do case "$a" in --dev) dev=1 ;; --yes) YES=1 ;; esac; done
+  local moved; moved="$(home_move)"
+  [ -z "$moved" ] || { say "== Keel's files, now in ~/.keel (the old paths are links to it)"; printf '%s\n' "$moved" | sed 's/^/  /'; }
   local cfg; cfg="$(ksc_dir)"
   say "== Keel config folder: $cfg"
   mkdir -p "$cfg" && chmod 700 "$cfg"
@@ -1780,7 +1818,7 @@ apply() {
   if "$SCRIPT_DIR/keel-config" import-legacy --dry-run 2>/dev/null | grep -q '^would'; then
     say "== legacy config (plugins/keel/scripts/.env, plugins/keel/.config)"
     "$SCRIPT_DIR/keel-config" import-legacy --dry-run
-    if ask "  Move these into the Keychain / ~/.config/keel (old files stay)?"; then "$SCRIPT_DIR/keel-config" import-legacy
+    if ask "  Move these into the Keychain / $cfg (old files stay)?"; then "$SCRIPT_DIR/keel-config" import-legacy
     else say "  Later:  ! keel config import-legacy"; fi
   fi
 
@@ -1978,24 +2016,25 @@ store() {
     case "$1" in --project) shift; gcp="${1:-}" ;; --credentials) shift; cred="${1:-}" ;; esac
     shift
   done
-  local flow dd; flow="$(ks_root keel-board)" || { say "keel-board plugin not found"; return 1; }
-  dd="$(node "$flow/src/lib/datadir.mjs")" || return 1
-  mkdir -p "$dd"; touch "$dd/.env"
+  local dd; ks_root keel-board >/dev/null || { say "keel-board plugin not found"; return 1; }
+  dd="$(kh_board_data)"
+  local envf; envf="$(kh_board_file "$dd" env)"
+  mkdir -p "$dd" "$(dirname "$envf")"; touch "$envf"
   case "$kind" in
-    pocketbase) set_env_line "$dd/.env" DB_PROVIDER pocketbase ;;
+    pocketbase) set_env_line "$envf" DB_PROVIDER pocketbase ;;
     firestore)
       [ -n "$gcp" ] && [ -n "$cred" ] || { say "usage: keel setup store firestore --project <gcp id> --credentials <key.json>"; return 2; }
       [ -r "$(ksc_expand_home "$cred")" ] || { say "can't read $cred"; return 1; }
       # The key first, the mode and DB_PROVIDER last: keel-board takes "cloud with a
       # project" as Firestore even with no DB_PROVIDER line, so a stop between the
       # lines must not leave that without its key, nor firestore without its mode.
-      set_env_line "$dd/.env" FIRESTORE_CREDENTIALS "$cred"
-      set_env_line "$dd/.env" FIREBASE_PROJECT_ID "$gcp"
-      set_env_line "$dd/.env" FIRESTORE_MODE cloud
-      set_env_line "$dd/.env" DB_PROVIDER firestore ;;
+      set_env_line "$envf" FIRESTORE_CREDENTIALS "$cred"
+      set_env_line "$envf" FIREBASE_PROJECT_ID "$gcp"
+      set_env_line "$envf" FIRESTORE_MODE cloud
+      set_env_line "$envf" DB_PROVIDER firestore ;;
     *) say "usage: keel setup store pocketbase | firestore --project <gcp id> --credentials <key.json>"; return 2 ;;
   esac
-  say "keel-board store → $kind ($dd/.env). Restart:  keel-board restart && keel-board open"
+  say "keel-board store → $kind ($envf). Restart:  keel-board restart && keel-board open"
 }
 
 # ── shared memory (optional; suggested from 2 devices) ─────────────────────
@@ -2227,7 +2266,7 @@ memory_status() {
 }
 memory_check() { # keel-board data dir (or "")
   local dd="$1" n clone ahead proj s want un have
-  n="$( [ -n "$dd" ] && jq -r '.deviceCount // 0' "$dd/device.json" 2>/dev/null || echo 0)"
+  n="$( [ -n "$dd" ] && jq -r '.deviceCount // 0' "$(kh_board_file "$dd" device)" 2>/dev/null || echo 0)"
   if ! clone="$(memory_dir)"; then
     if [ "${n:-0}" -ge 2 ] 2>/dev/null; then
       check memory info 0 "Claude's memory is kept per Mac; with $n Macs on the board, a private git repo can hold one memory for all of them (optional)" \

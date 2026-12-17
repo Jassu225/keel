@@ -5,7 +5,7 @@ CLI scripts for Linear integration and Keel workflow management.
 ## Setup
 
 `plugins/keel/init` (clone) or the `/keel:setup` skill (installed) — both run
-`keel setup`. Tokens go in the Keychain, plain settings in `~/.config/keel`:
+`keel setup`. Tokens go in the Keychain, plain settings in `~/.keel/config`:
 
 ```bash
 keel config secret linear.LINEAR_API_KEY   # hidden input; also slack.SLACK_TOKEN, grain.GRAIN_API_TOKEN
@@ -76,8 +76,8 @@ keel config list
   clone: `git pull --ff-only`, only on a clean `main`, else it refuses. Then the
   new copy rewrites the shims and, unless `--no-restart`, restarts keel-board
   (`keel-board update --no-fetch`) when it changed. `--check` only looks; `--json`
-  prints one JSON line. One run at a time (a lock in `~/.config/keel`), logged to
-  `~/.config/keel/update.log`. Exit 0 updated / current / available, 1 refused or
+  prints one JSON line. One run at a time (a lock in `~/.keel/config`), logged to
+  `~/.keel/config/update.log`. Exit 0 updated / current / available, 1 refused or
   failed, 2 usage, 3 another update is running. keel-board's daemon runs
   `--check` hourly and the update itself; open sessions then reload on their own
   (see the plugin README). **`keel setup shims`** — quiet: rewrites the
@@ -90,7 +90,8 @@ keel config list
   **`keel setup store …`** — keel-board's store.
 - **`keel config list|get|set|secret|unset|import-legacy`** — the config, per
   tool namespace (`lib/keel-config-keys.txt`). Secrets: Keychain service
-  `keel.<namespace>`; plain values: `~/.config/keel/<namespace>.env`. Lookup:
+  `keel.<namespace>`; plain values: `~/.keel/config/keel.env`, and a plugin's own in
+  `~/.keel/plugins/<plugin>/config/<namespace>.env` (`gcs` is keel-board's). Lookup:
   real env → store → legacy `scripts/.env` / `../.config`. Readers:
   `lib/keel-config.sh` (shell), `lib/env.ts` (TS CLIs).
 - **`keel root <plugin>`** — a Keel plugin's folder, resolved live on every call
@@ -99,7 +100,7 @@ keel config list
   clone read in place) → the `installed_plugins.json` entry for the cwd's
   project (a worktree's own), then the KarmaSuite checkout's, then user scope, highest
   version first (an entry whose folder is gone is skipped) → the registry
-  `~/.config/keel/plugins.json`, which keeps only clone roots → the sibling folder
+  `~/.keel/config/plugins.json`, which keeps only clone roots → the sibling folder
   → `claude plugin list --json`. Never use `../<plugin>` paths, and never store a
   versioned plugin-cache path: an update leaves the old folder behind. The
   `~/.local/bin` shims (`# keel-shim v2`) carry the same resolver inline, with no
@@ -206,7 +207,7 @@ They run `open` / `osascript` (the restart also `ps` and `kill`), which the Bash
 
 ### Project masters (`keel master start`, `keel master restart`)
 
-Every project can have its own master: the long-lived session that does the work the user hands it and, where Briefing applies, runs keel-board's Briefing (`plugins/keel-master`, contract `plugins/keel-board/docs/briefing.md`, `docs/master-per-project-plan.md`). Which project a master belongs to, its name and root come from `lib/master-project.sh`, which reads `~/.config/keel/projects.json`.
+Every project can have its own master: the long-lived session that does the work the user hands it and, where Briefing applies, runs keel-board's Briefing (`plugins/keel-master`, contract `plugins/keel-board/docs/briefing.md`, `docs/master-per-project-plan.md`). Which project a master belongs to, its name and root come from `lib/master-project.sh`, which reads `~/.keel/config/projects.json`.
 
 - **`keel master start [--project <id>] [--dry-run]`** (`scripts/claude-keel-master`) starts a project's master: `keel session start --local-plugin keel-master --name <name>-master --session-id <new uuid> --remote-control <name>-master "/keel-master:start"` in the project's main checkout.
   - **The project** is `--project <id>`, else `$KEEL_MASTER_PROJECT` (inside a master session), else the project of the folder it runs in (`keel project id`). Its root is the first of its `roots` that exists (`~/` expanded), its name the list's `name`. `<name>-master` is the Claude peer name and the Remote Control name (`karmasuite-master`, `agent-works-master`; every character but A-Z a-z 0-9 _ - becomes `-`). `--dry-run` prints the project, the paths and the command and starts nothing.
@@ -233,7 +234,7 @@ The ticket form (`keel session restart [<ticket>] [--dry-run]`) is unchanged. `k
 
 How long a ticket took, from hooks rather than a timer you remember to start.
 
-- **`time-log.sh`**: a hook on `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `Notification`, `SubagentStart`, `SubagentStop`, `Stop` and `SessionEnd`. Each event appends one line to `~/.claude/keel-time/<project id>/<identifier>.jsonl` (`KEEL_TIME_DIR` overrides; a log from before projects, `<identifier>.jsonl` in the folder itself, is moved into the project's folder, keeping its mtime, before the unit's first write, and never over a file already there): time, event, session, subagent id, tool name (`PostToolUse`), and the phase in progress. The unit comes from `workflow-unit`, looked up when a session starts or a prompt is sent and cached per session in `~/.claude/keel-time/.sessions/`; the phase is read from that state.yaml on every event, since a phase can start mid-turn. Sessions outside a keel workflow are not logged. It only records events; it never fails one.
+- **`time-log.sh`**: a hook on `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `Notification`, `SubagentStart`, `SubagentStop`, `Stop` and `SessionEnd`. Each event appends one line to `~/.keel/time/<project id>/<identifier>.jsonl` (`KEEL_TIME_DIR` overrides; a log from before projects, `<identifier>.jsonl` in the folder itself, is moved into the project's folder, keeping its mtime, before the unit's first write, and never over a file already there): time, event, session, subagent id, tool name (`PostToolUse`), and the phase in progress. The unit comes from `workflow-unit`, looked up when a session starts or a prompt is sent and cached per session in `~/.keel/time/.sessions/`; the phase is read from that state.yaml on every event, since a phase can start mid-turn. Sessions outside a keel workflow are not logged. It only records events; it never fails one.
 - **`keel time`**: turns the log into time. `keel time` (this checkout's unit), `keel time KAR-123` (in this folder's project; elsewhere the only project that has a log for it, else it says which projects do), `keel time --all` (every project's logs, and old ones), `--idle <minutes>`, `--json`. It reads the project's folder first, then the old flat name.
 
 ```
@@ -323,7 +324,7 @@ keel project profile --set <folder> | --unset [--yes]
 keel project is                      # exit 0 inside a project, 1 outside, no output
 ```
 
-- **The list** is `~/.config/keel/projects.json` (`KEEL_CONFIG_DIR` overrides the folder).
+- **The list** is `~/.keel/config/projects.json` (`KEEL_CONFIG_DIR` overrides the folder).
 - **The id** is generated once (`<name>-<6 random characters>`) and never derived
   from a path or a remote, so a moved folder or a renamed repository keeps it.
 - **Remotes** (every remote of the checkout, as `host/owner/repo`) only recognise
@@ -349,7 +350,7 @@ git call, about 15 ms; `keel project is` costs a node start):
 | `ksp_profile_file [dir]`, `ksp_profile_dir [dir]` | the project's `profile.json` and its folder; exit 1 without a profile (about 25 ms) |
 | `ksp_profile_get <jq filter> [dir]` | one value of the profile; exit 1 when it does not say |
 | `ksp_project_id [dir]` | the registry id of the project `dir` is in; exit 1 outside one (no node, no second git call) |
-| `ksp_flow_follows [dir]`, `ksp_switch board\|backup [dir]` | whether keel-board's daemon follows this project (its id is in `<keel-board data dir>/tracked.json`; the data dir is `KEEL_BOARD_DATA`, else `~/.claude/plugins/data/keel-board/mac`), and the project's own switch. Ask both before handing keel-board a folder (TypeScript: `flowServes` in `lib/worktree.ts`) |
+| `ksp_flow_follows [dir]`, `ksp_switch board\|backup [dir]` | whether keel-board's daemon follows this project (its id is in `<keel-board data dir>/tracked.json`; the data dir is `KEEL_BOARD_DATA`, else `~/.keel/plugins/keel-board/data`), and the project's own switch. Ask both before handing keel-board a folder (TypeScript: `flowServes` in `lib/worktree.ts`) |
 
 | Any project on the list | Only what the project's profile says |
 |---|---|
@@ -400,7 +401,7 @@ under `workflow/<user>/units/`, its worktree and its branch are lower case
 
 ### Profiles in `projects.json` (`keelProfile`)
 
-A project's profile now lives in its own entry of `~/.config/keel/projects.json`,
+A project's profile now lives in its own entry of `~/.keel/config/projects.json`,
 as `keelProfile`. keel-board's daemon shares it with every Mac through the store,
 where the newest wins (`docs/project-layers.md`; exact shapes in
 `docs/project-layers-contract.md`; to write a plugin a profile can use:

@@ -51,6 +51,7 @@ import { loadArchiveIndex } from './lib/archive-index.js';
 import { createProvider } from './lib/db/index.js';
 import { CLAUDE_PROJECTS_DIR, encodeProjectDir } from './lib/paths.js';
 import { flagValue, resolveBackupProject } from './lib/backup-project.js';
+import { boardFiles } from './lib/keel-home.mjs';
 
 function log(m: string): void {
   process.stdout.write(`[keel-board restore] ${m}\n`);
@@ -80,7 +81,7 @@ async function main(): Promise<void> {
   if (!unit || unit.startsWith('--')) fail('usage: transcript-restore --unit <identifier>', 2);
   if (workflowDirAt >= 0 && (!workflowDir || workflowDir.startsWith('--'))) fail('--workflow-dir needs a path', 2);
 
-  loadDataEnv(join(dataDir(), '.env'));
+  loadDataEnv(boardFiles(dataDir()).env);
 
   // Prefer a live worktree, so the restore lands where Claude Code will look.
   // Then the same fallbacks the board's status uses to decide a Restore is on

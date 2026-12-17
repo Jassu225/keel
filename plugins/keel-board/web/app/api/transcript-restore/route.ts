@@ -17,17 +17,9 @@ import { streamProcess } from '@/lib/streamproc';
 import { readOnlyResponse } from '@/lib/readonly';
 import { isProjectId } from '@/lib/projects';
 import { projectRoot } from '@/lib/trackedFile';
-import { defaultDataDir } from '@/lib/tryMode';
+import { boardDataDir as dataDir } from '@/lib/tryMode';
 
 export const dynamic = 'force-dynamic';
-
-function dataDir(): string {
-  return (
-    process.env.KEEL_BOARD_DATA ||
-    process.env.CLAUDE_PLUGIN_DATA ||
-    defaultDataDir()
-  );
-}
 
 export async function POST(req: Request): Promise<NextResponse> {
   // Read-only while this device is behind the store's data format (lib/readonly.ts).

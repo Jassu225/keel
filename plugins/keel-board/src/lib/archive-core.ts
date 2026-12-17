@@ -16,6 +16,7 @@ import { Storage, type StorageOptions } from '@google-cloud/storage';
 import { REQUIRED_BINARIES, type RequiredBinary } from './archive-deps.js';
 import { dataDir } from './config.js';
 import { projectBlock } from './projectsettings.js';
+import { boardFiles } from './keel-home.mjs';
 
 // ── settings + config ────────────────────────────────────────────────────────
 /** The `gcsArchive` block persisted in board-settings.json (UI-editable). */
@@ -40,7 +41,7 @@ const DEFAULT_SETTINGS: ArchiveSettings = { enabled: false, bucket: '' };
 /** A project's `gcsArchive` block out of board-settings.json (its own, else the top-level one; disabled if absent). */
 export function readArchiveSettings(projectId?: string | null): ArchiveSettings {
   try {
-    const s = JSON.parse(readFileSync(join(dataDir(), 'board-settings.json'), 'utf8'));
+    const s = JSON.parse(readFileSync(boardFiles(dataDir()).settings, 'utf8'));
     const g = projectBlock(s, projectId, 'gcsArchive');
     if (!g || typeof g !== 'object') return DEFAULT_SETTINGS;
     return {

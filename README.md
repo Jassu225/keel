@@ -65,7 +65,7 @@ gitignored `.claude/settings.local.json`; other repos don't load them, and
 nothing is committed. Its worktrees read that file too (Claude Code reads the
 main checkout's `settings.local.json` in every worktree), so nothing is copied
 into them; a worktree's own file holds only its task list. Tokens and other Keel settings never go there
-(Keychain and `~/.config/keel`).
+(Keychain and `~/.keel/config`).
 
 **Development** (a clone, edits live):
 
@@ -95,14 +95,35 @@ for a release hourly and runs the same update, and open sessions reload
 themselves (`/reload-plugins`) at the next idle moment, or show a "run
 /reload-plugins" pill when they can't.
 
+### Where Keel keeps its files
+
+Everything is in `~/.keel` (since keel 2.20 and keel-board 0.33; `plugins/keel/scripts/lib/keel-home.mjs`
+knows the paths):
+
+```
+~/.keel/
+├── config/                    # used by all: keel.env, projects.json, plugins.json, device.json
+├── time/                      # used by all: the time logs
+└── plugins/<plugin>/
+    ├── config/                # that plugin's settings (keel-board: .env, board-settings.json, gcs.env)
+    └── data/                  # its data (keel-board: outbox, daemon, caches, logs; keel-master: a folder per project)
+```
+
+A Mac from before moves itself when it updates: each folder is renamed, and its
+old path (`~/.config/keel`, `~/.claude/keel-time`,
+`~/.claude/plugins/data/keel-board/mac`) stays as a link to the new one, so open
+sessions keep working. `keel setup doctor` (`home`) says when something has not
+moved. Tokens stay in the Keychain; sessions, transcripts and installed plugins
+stay in Claude Code's folder.
+
 ### How config and secrets work
 
 | What | Where | Read by |
 |---|---|---|
 | Tokens (Linear, Slack, Grain, backup key) | macOS Keychain, service `keel.<tool>` | the CLIs, the keel-board daemon and board |
-| Plain settings (project path, …) | `~/.config/keel/<tool>.env` | the same, plus hooks and launchers |
-| keel-board store settings | `<keel-board data dir>/.env` (per project) | keel-board |
-| Plugin folders | found live from Claude Code's `known_marketplaces.json` and `installed_plugins.json`; `~/.config/keel/plugins.json` records only clones | `keel root`, the `~/.local/bin` shims, keel-board |
+| Plain settings (project path, …) | `~/.keel/config/keel.env`, a plugin's own in `~/.keel/plugins/<plugin>/config/` | the same, plus hooks and launchers |
+| keel-board store settings | `~/.keel/plugins/keel-board/config/.env` | keel-board |
+| Plugin folders | found live from Claude Code's `known_marketplaces.json` and `installed_plugins.json`; `~/.keel/config/plugins.json` records only clones | `keel root`, the `~/.local/bin` shims, keel-board |
 
 `keel config` (and the `/keel:config` skill) reads and changes them; tokens are
 typed with hidden input (`keel config secret linear.LINEAR_API_KEY`), never in

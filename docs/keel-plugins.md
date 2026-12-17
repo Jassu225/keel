@@ -235,6 +235,13 @@ Nothing runs while the Mac sleeps.
     id after a push.
 - **On failure:** the end of stderr is the problem text.
 
+## Where a plugin keeps its files
+
+In its own folder under `~/.keel`, nobody else's: `~/.keel/plugins/<plugin>/config/`
+for settings a person may edit, `~/.keel/plugins/<plugin>/data/` for everything it
+writes. Nothing creates them for you (`mkdir -p`). Not in Claude Code's folder, and
+not in the plugin's own: an update replaces that one.
+
 ## Values a plugin reads
 
 - **Shared:** a plugin's own settings live in the project's shared settings,

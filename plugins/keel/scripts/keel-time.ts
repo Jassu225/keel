@@ -2,8 +2,8 @@
 /**
  * keel time — active time spent on a keel workflow unit (ticket or project).
  *
- * Reads the log time-log.sh writes (~/.claude/keel-time/<project id>/<identifier>.jsonl;
- * a log from before projects sits at ~/.claude/keel-time/<identifier>.jsonl until
+ * Reads the log time-log.sh writes (~/.keel/time/<project id>/<identifier>.jsonl;
+ * a log from before projects sits at ~/.keel/time/<identifier>.jsonl until
  * the hook moves it) and prints engaged and agent time, by phase and by day.
  * See lib/time-tracking.ts for what counts, lib/time-log-files.ts for where the
  * files are.

@@ -1,14 +1,14 @@
 // lib/slackApi.ts — SERVER-only: the Slack Web API reads Desk needs, with the
 // board's SLACK_TOKEN (never sent to the browser). Used by /api/desk/slack
 // (a pasted permalink) and /api/desk/slack/names (mention names).
-import { join } from 'node:path';
 import { loadDataEnv } from './envfile';
 import { boardDataDir } from './boardConfig';
 import type { ParsedLink } from './desk';
+import { boardFiles } from './keel-home.mjs';
 
 /** SLACK_TOKEN from the environment, after loading the data dir's .env ('' when unset). */
 export function slackToken(): string {
-  loadDataEnv(join(boardDataDir(), '.env'));
+  loadDataEnv(boardFiles(boardDataDir()).env);
   return (process.env.SLACK_TOKEN ?? '').trim();
 }
 

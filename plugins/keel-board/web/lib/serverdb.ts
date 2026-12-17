@@ -19,9 +19,10 @@ import { deviceId } from './device';
 import { pocketbaseUrl } from './pbEndpoint';
 import type { BriefingItemDoc, DeviceCommandDoc, DeviceDoc, MasterEventDoc, MasterRequestDoc, ProjectDoc, ReminderDoc, SettingsDoc } from './types';
 import { loadDataEnv } from '@/lib/envfile';
-import { defaultDataDir, isTry } from '@/lib/tryMode';
+import { boardDataDir, isTry } from '@/lib/tryMode';
 import { readStamps } from './serverTime';
 import { newestVersions, type ProfileVersion } from './profileModel';
+import { boardFiles } from './keel-home.mjs';
 
 const REMINDERS = 'reminders';
 const SLACK_NAMES = 'slack_names';
@@ -38,11 +39,8 @@ export interface ServerConfig {
 }
 
 export function serverConfig(): ServerConfig {
-  const dataDir =
-    process.env.KEEL_BOARD_DATA ||
-    process.env.CLAUDE_PLUGIN_DATA ||
-    defaultDataDir();
-  loadDataEnv(join(dataDir, '.env'));
+  const dataDir = boardDataDir();
+  loadDataEnv(boardFiles(dataDir).env);
   const mode =
     (process.env.CLAUDE_PLUGIN_OPTION_firestore_mode as 'emulator' | 'cloud') ||
     (process.env.FIRESTORE_MODE as 'emulator' | 'cloud') ||

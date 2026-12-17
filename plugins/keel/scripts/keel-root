@@ -3,7 +3,7 @@
 # exit 1 when it can't be found. Resolved live on every call: KEEL_ROOT_<NAME>,
 # the directory marketplace's folder, Claude Code's installed_plugins.json entry
 # (the cwd's project, then the KarmaSuite checkout, user scope, highest version),
-# the registry ~/.config/keel/plugins.json (clones only), the sibling folder, then
+# the registry ~/.keel/config/plugins.json (clones only), the sibling folder, then
 # `claude plugin list --json`. --live stops before that last one (it starts
 # claude): for a check that runs often, where a plugin that is not here must cost
 # nothing. See lib/keel-root.sh. Typed as `keel root <plugin>`.

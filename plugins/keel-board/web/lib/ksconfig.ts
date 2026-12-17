@@ -2,7 +2,7 @@
 //
 // Tokens and machine settings live once for every Keel plugin (see the keel
 // plugin's `keel config`): secrets in the macOS Keychain (service keel.<namespace>,
-// account <KEY>), plain values in ${KEEL_CONFIG_DIR:-~/.config/keel}/<ns>.env.
+// account <KEY>), plain values in <ns>.env (lib/keel-home.mjs configFile).
 // keel-board's per-project <dataDir>/.env still wins (store settings, overrides),
 // and the real environment beats both. Only the keys keel-board consumes are
 // listed here; the full list is the keel plugin's scripts/lib/keel-config-keys.txt.
@@ -11,6 +11,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { configFile } from './keel-home.mjs';
 
 export interface KsKey {
   namespace: string;
@@ -71,7 +72,7 @@ export interface StoreOptions {
 
 /** Store values for the listed keys that `env` doesn't already have. */
 export function storeValues(env: NodeJS.ProcessEnv, opts: StoreOptions = {}): Record<string, string> {
-  const dir = opts.configDir ?? process.env.KEEL_CONFIG_DIR ?? join(homedir(), '.config', 'keel');
+  const fileOf = (ns: string): string => (opts.configDir ? join(opts.configDir, `${ns}.env`) : configFile(ns));
   const bin = opts.securityBin ?? process.env.KEEL_SECURITY_BIN ?? '/usr/bin/security';
   const files = new Map<string, Record<string, string>>();
   const out: Record<string, string> = {};
@@ -80,7 +81,7 @@ export function storeValues(env: NodeJS.ProcessEnv, opts: StoreOptions = {}): Re
     let v: string | undefined;
     if (k.secret) v = keychain(k.namespace, k.key, bin);
     else {
-      if (!files.has(k.namespace)) files.set(k.namespace, parseFile(join(dir, `${k.namespace}.env`)));
+      if (!files.has(k.namespace)) files.set(k.namespace, parseFile(fileOf(k.namespace)));
       v = files.get(k.namespace)![k.key] || undefined;
       if (v !== undefined) v = expandHome(v);
     }

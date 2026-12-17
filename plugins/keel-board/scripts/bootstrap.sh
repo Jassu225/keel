@@ -1,11 +1,12 @@
 #!/bin/bash
 # bootstrap.sh — SessionStart hook. Idempotent; runs in every session but does
 # heavy work only on first run / dependency change. Steps:
-#   1. the per-Mac data folder (~/.claude/plugins/data/keel-board/mac, KEEL_BOARD_DATA
+#   1. the per-Mac data folder (~/.keel/plugins/keel-board/data, KEEL_BOARD_DATA
 #      overrides; docs/ks-flow-multi-project-spec.md D5), renaming the old
 #      per-repo folder into it once. No project is chosen here: the daemon
 #      follows every project added with `keel project add` (no project.conf).
 #   2. node_modules diff-install + build into <data folder>/daemon
+#   2d. once per Mac, that folder moves into ~/.keel (docs/keel-home-plan.md)
 #   3. render + (re)load the launchd agent so the daemon runs 24/7
 # TRY MODE (KEEL_TRY=1, set only by stash/bin/keel-board-try): a second, separate keel-board
 # for trying this clone on one project. Own data folder (~/.claude/plugins/data/
@@ -37,12 +38,13 @@ if [ "$TRY" = 1 ]; then
     echo "[keel-board] try mode: ports $TRY_BOARD_PORT / $TRY_PB_PORT refused (not 4317 or 8090, not equal, numbers only): nothing started" >&2
     exit 0
   fi
-  # Its own Keel config folder (stash/bin/keel-board-try makes it): never ~/.config/keel.
+  # Its own Keel config folder (stash/bin/keel-board-try makes it): never ~/.keel/config.
   export KEEL_CONFIG_DIR="${KEEL_CONFIG_DIR:-$HOME/.config/keel-try}"
 else
   LABEL="com.keel.board"
 fi
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
+. "$PLUGIN_ROOT/scripts/keel-home.sh"
 
 # 0) tools + registry ----------------------------------------------------------
 for t in node jq git; do
@@ -53,7 +55,7 @@ done
 # that an update leaves behind, so it is never recorded — keel root and
 # lib/ksroot.ts derive it from Claude Code's installed_plugins.json each time.
 # `mode: marketplace` entries (written before that) are dropped. Best effort.
-KEEL_REG="${KEEL_CONFIG_DIR:-$HOME/.config/keel}/plugins.json"
+KEEL_REG="$(kh_config_dir)/plugins.json"
 KEEL_REG_ROOT="$PLUGIN_ROOT"
 case "$PLUGIN_ROOT" in
   "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/cache/"*|"$HOME/.claude/plugins/cache/"*) KEEL_REG_ROOT="" ;;
@@ -81,18 +83,16 @@ expand_home() {
 }
 
 # 1) the data folder ---------------------------------------------------------
-# One per Mac (src/lib/datadir.mjs): $KEEL_BOARD_DATA, else
-# ~/.claude/plugins/data/keel-board/mac. The daemon decides which projects it
+# One per Mac (scripts/keel-home.sh): $KEEL_BOARD_DATA, else
+# ~/.keel/plugins/keel-board/data, or the folder before ~/.keel
+# (~/.claude/plugins/data/keel-board/mac) until step 2d moves it. $DATA_ROOT
+# holds only folders from before. The daemon decides which projects it
 # follows (the keel registry); bootstrap no longer needs KEEL_PROJECT_ROOT_PATH and
 # writes no project.conf (an old one is left where it is).
 DATA_ROOT="$HOME/.claude/plugins/data/keel-board"
-if [ "$TRY" = 1 ]; then
-  DATA_DIR="${KEEL_BOARD_DATA:-$DATA_ROOT/try}"
-else
-  DATA_DIR="${KEEL_BOARD_DATA:-$DATA_ROOT/mac}"
-fi
+DATA_DIR="$(kh_board_data)"
 # Try mode must never run in the normal setup's folder (a stray KEEL_BOARD_DATA).
-if [ "$TRY" = 1 ] && [ "${DATA_DIR%/}" = "$DATA_ROOT/mac" ]; then
+if [ "$TRY" = 1 ] && kh_is_normal_board_data "$DATA_DIR"; then
   echo "[keel-board] try mode (KEEL_TRY=1) is pointed at the normal data folder ($DATA_DIR): not started. Unset KEEL_BOARD_DATA, or use stash/bin/keel-board-try." >&2
   exit 0
 fi
@@ -152,7 +152,7 @@ if [ "$TRY" = 0 ] && [ ! -d "$DATA_DIR" ]; then
       # name the folders, and say which command picks one.
       REFUSE_MOVE=1
       CONF_LIST="${CONFS[*]}"
-      MSG="several per-repo data folders under $DATA_ROOT and none named by the launchd job ($CONF_LIST): the daemon is not started. Pick the one in use: mv <folder> $DATA_DIR (then start a new session or run keel-board start)"
+      MSG="several per-repo data folders under $DATA_ROOT and none named by the launchd job ($CONF_LIST): the daemon is not started. Pick the one in use: mkdir -p $(dirname "$DATA_DIR") && mv <folder> $DATA_DIR (then start a new session or run keel-board start)"
       echo "[keel-board] $MSG" >&2
       [ "${KEEL_BOARD_HOOK:-}" = 1 ] && jq -nc --arg m "keel-board: $MSG" '{systemMessage: $m}'
       exit 0
@@ -260,7 +260,14 @@ version_line() {
   [ -n "$msg" ] && jq -nc --arg m "$msg" '{systemMessage: $m}'
   return 0
 }
-trap version_line EXIT
+# Step 2d stops the daemon and step 3 loads it again: whatever ends the run in
+# between, the job is loaded as it was (its old paths are links by then).
+JOB_DOWN=0
+on_exit() {
+  [ "$JOB_DOWN" = 0 ] || launchctl bootstrap "gui/$(id -u)" "$PLIST" 2>/dev/null || true
+  version_line
+}
+trap on_exit EXIT
 
 # The store, decided before anything is built (try mode refuses Firestore here).
 # Resolve the effective provider the SAME way the daemon/board do (see
@@ -269,7 +276,8 @@ trap version_line EXIT
 # The raw names in $DATA_DIR/.env count too (the daemon and board load that file).
 # Always exit 0: a missing .env is "no value", and a failing $(envval …) in a
 # plain assignment would stop the script under set -e.
-envval() { [ -f "$DATA_DIR/.env" ] || return 0; sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*['\"]\{0,1\}\([^'\"]*\)['\"]\{0,1\}[[:space:]]*$/\1/p" "$DATA_DIR/.env" | tail -1; }
+ENV_FILE="$(kh_board_file "$DATA_DIR" env)"
+envval() { [ -f "$ENV_FILE" ] || return 0; sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*['\"]\{0,1\}\([^'\"]*\)['\"]\{0,1\}[[:space:]]*$/\1/p" "$ENV_FILE" | tail -1; }
 # A file that does not end with a newline gets one before a line is appended to it.
 env_end_newline() {
   [ -s "$1" ] || return 0
@@ -401,15 +409,16 @@ if [ "$DBP" = "pocketbase" ]; then
   # (Operational reads/writes use public collection rules — no auth needed.)
   if [ -x "$PB_DIR/pocketbase" ]; then
     PB_EMAIL="keel-board@example.com"
-    if grep -q '^POCKETBASE_ADMIN_PASSWORD=' "$DATA_DIR/.env" 2>/dev/null; then
-      PB_PASS="$(grep '^POCKETBASE_ADMIN_PASSWORD=' "$DATA_DIR/.env" | head -1 | cut -d= -f2-)"
+    if grep -q '^POCKETBASE_ADMIN_PASSWORD=' "$ENV_FILE" 2>/dev/null; then
+      PB_PASS="$(grep '^POCKETBASE_ADMIN_PASSWORD=' "$ENV_FILE" | head -1 | cut -d= -f2-)"
     else
       # Finite input → no SIGPIPE (a piped `tr </dev/urandom | head` aborts the
       # script under `set -o pipefail`).
       PB_PASS="$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | cut -c1-24)"
-      env_end_newline "$DATA_DIR/.env"
+      mkdir -p "$(dirname "$ENV_FILE")"
+      env_end_newline "$ENV_FILE"
       printf 'POCKETBASE_ADMIN_EMAIL=%s\nPOCKETBASE_ADMIN_PASSWORD=%s\n' \
-        "$PB_EMAIL" "$PB_PASS" >>"$DATA_DIR/.env"
+        "$PB_EMAIL" "$PB_PASS" >>"$ENV_FILE"
     fi
     "$PB_DIR/pocketbase" superuser upsert "$PB_EMAIL" "$PB_PASS" \
       --dir="$PB_DIR/pb_data" --migrationsDir="$PB_DIR/pb_migrations" >/dev/null 2>&1 || true
@@ -421,6 +430,42 @@ if [ "$DBP" = "firestore" ]; then
   FS_CRED="${CLAUDE_PLUGIN_OPTION_firestore_credentials:-$(envval FIRESTORE_CREDENTIALS)}"
   if [ -n "$FS_CRED" ] && [ ! -r "$(expand_home "$FS_CRED")" ]; then
     echo "[keel-board] Firestore key $FS_CRED is not readable — the daemon can't reach the store (keel setup store firestore ...)" >&2
+  fi
+fi
+
+# 2d) the folder into ~/.keel ---------------------------------------------------
+# Once per Mac (src/lib/keel-home-move.mjs): a rename, a link at the old path, and
+# .env, board-settings.json, device.json and master/ into their own places. It
+# comes after the build, so the daemon is down only for the rename: stopped here,
+# loaded again by step 3 from the new folder, or from the old one if the move
+# failed (it is then as it was). The same run also puts right a link that older
+# code saved over. Not in try mode, nor with another data folder.
+BOARD_STOPPED=0
+MOVER="$PLUGIN_ROOT/src/lib/keel-home-move.mjs"
+if [ "$TRY" = 0 ] && kh_is_normal_board_data "$DATA_DIR" && node "$MOVER" board-needed 2>/dev/null; then
+  job="gui/$(id -u)/$LABEL"
+  [ -f "$PLIST" ] && JOB_DOWN=1
+  launchctl bootout "$job" 2>/dev/null || true
+  for _ in $(seq 1 40); do launchctl print "$job" >/dev/null 2>&1 || break; sleep 0.5; done
+  if launchctl print "$job" >/dev/null 2>&1; then
+    echo "[keel-board] the daemon did not stop: its folder stays at $DATA_DIR for now (the next start tries again)" >&2
+  else
+    # A PocketBase the daemon left running holds its files by the old path.
+    pkill -f "pocketbase serve .*--dir=${DATA_DIR%/}/pocketbase/" 2>/dev/null && sleep 1 || true
+    # The board too: it would save its settings through the old path. `keel-board
+    # update` restarts it itself right after this, so it is left alone then.
+    if [ -z "${KEEL_BOARD_NO_RESTART:-}" ]; then
+      for bpid in $(lsof -ti tcp:"${CLAUDE_PLUGIN_OPTION_board_port:-4317}" -sTCP:LISTEN 2>/dev/null || true); do
+        case "$(lsof -a -p "$bpid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1 || true)" in
+          "${DATA_DIR%/}"/*) kill "$bpid" 2>/dev/null && BOARD_STOPPED=1 || true ;;
+        esac
+      done
+    fi
+    # Failed because another session's run is moving it right now: that one is done in a moment.
+    MOVE_OUT="$(node "$MOVER" board 2>&1)" || sleep 1
+    DATA_DIR="$(kh_board_data)"
+    DAEMON_DIR="$DATA_DIR/daemon"
+    [ -z "$MOVE_OUT" ] || printf '%s\n' "$MOVE_OUT" | sed 's/^/[keel-board] /' >&2
   fi
 fi
 
@@ -492,7 +537,7 @@ emit_env() {
 }
 
 mkdir -p "$HOME/Library/LaunchAgents"
-NEW_PLIST="$(mktemp)"
+NEW_PLIST="$(mktemp "${TMPDIR:-/tmp}/keel-board-plist.XXXXXX")"
 cat >"$NEW_PLIST" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -536,5 +581,11 @@ else
     launchctl kickstart -k "gui/$UID_NUM/$LABEL" 2>/dev/null || true
     echo "[keel-board] daemon restarted (new build)" >&2
   fi
+fi
+JOB_DOWN=0
+# The board step 2d stopped, again, from the new folder (no browser tab; not this session's to stop).
+# `keel-board start` opens it itself.
+if [ "$BOARD_STOPPED" = 1 ] && [ -z "${KEEL_BOARD_OPENS:-}" ]; then
+  KEEL_BOARD_DATA="$DATA_DIR" KEEL_BOARD_NO_BROWSER=1 nohup env -u CLAUDE_PID "$PLUGIN_ROOT/bin/keel-board" open >/dev/null 2>&1 </dev/null &
 fi
 exit 0

@@ -12,6 +12,7 @@ import { readFileSync, realpathSync, statSync, existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { expandHome } from './ksconfig';
+import { configDir } from './keel-home.mjs';
 
 export const KEEL_MARKETPLACE = 'keel';
 
@@ -205,7 +206,7 @@ export function rootContext(): RootContext {
   const home = homedir();
   return {
     home,
-    configDir: process.env.KEEL_CONFIG_DIR || join(home, '.config', 'keel'),
+    configDir: configDir(),
     cwd: process.cwd(),
     projectPath: process.env.KEEL_PROJECT_ROOT_PATH ? expandHome(process.env.KEEL_PROJECT_ROOT_PATH, home) : undefined,
     claudeDir: process.env.CLAUDE_CONFIG_DIR || join(home, '.claude'),

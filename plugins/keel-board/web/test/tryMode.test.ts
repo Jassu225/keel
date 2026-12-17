@@ -21,7 +21,7 @@ test('the board in try mode: label, ports and data folder are the try ones; the 
   assert.equal(tryPocketbasePort(TRY), 8091);
   assert.equal(tryPocketbasePort({ ...TRY, KEEL_TRY_PB_PORT: '9000' }), 9000);
   assert.equal(defaultDataDir(TRY, '/h'), '/h/.claude/plugins/data/keel-board/try');
-  assert.equal(defaultDataDir({}, '/h'), '/h/.claude/plugins/data/keel-board/mac');
+  assert.equal(defaultDataDir({}, '/h'), '/h/.keel/plugins/keel-board/data');
 });
 
 test('PocketBase endpoint in try mode ignores the plugin option and POCKETBASE_URL', () => {

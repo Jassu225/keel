@@ -1371,7 +1371,7 @@ export function applyCloudTimeLog(opts: {
 /**
  * Bring the unit's time log back from the bucket.
  *
- * Missing locally (a new machine, a cleared ~/.claude/keel-time): the cloud copy is
+ * Missing locally (a new machine, a cleared ~/.keel/time): the cloud copy is
  * written as is. Present locally: by default the cloud events the local log
  * lacks are APPENDED — not a rewrite, because the hook may be appending to this
  * file right now and a rewrite would drop whatever it wrote in between; keel time

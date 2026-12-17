@@ -214,6 +214,7 @@ import {
   readInboxRegistry,
   type ThreadSummary,
 } from './lib/inbox.js';
+import { boardFiles } from './lib/keel-home.mjs';
 
 const cfg = loadConfig();
 // Try mode (KEEL_TRY=1, lib/trymode.ts): PocketBase only. Refused before any store is created.
@@ -233,7 +234,7 @@ const cfg = loadConfig();
 async function idleRefused(refusal: string): Promise<never> {
   const say = (line: string): void => console.error(`[keel-board ${new Date().toISOString()}] ${line}`);
   say(`${refusal} Idle: no store is opened; this repeats every hour until the config changes.`);
-  const envFile = join(DATA_DIR, '.env');
+  const envFile = boardFiles(DATA_DIR).env;
   const stamp = (): string => {
     try {
       const st = statSync(envFile);
@@ -698,7 +699,7 @@ async function maybeRaiseVersion(): Promise<void> {
 /** This board's settings file's shared blocks (for a PocketBase store's own meta/settings). */
 function localSharedSettings(): ReturnType<typeof sharedBlocks> {
   try {
-    return sharedBlocks(JSON.parse(readFileSync(join(DATA_DIR, 'board-settings.json'), 'utf8')));
+    return sharedBlocks(JSON.parse(readFileSync(boardFiles(DATA_DIR).settings, 'utf8')));
   } catch {
     return {};
   }

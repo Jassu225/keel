@@ -16,7 +16,7 @@
  *      whose projectPath contains cwd (longest), then the KarmaSuite checkout's entry
  *      (projectPath == KEEL_PROJECT_ROOT_PATH, env or ${KEEL_CONFIG_DIR}/keel.env),
  *      then a user/managed entry, then the highest version
- *   4. the registry ${KEEL_CONFIG_DIR:-~/.config/keel}/plugins.json, entries with
+ *   4. the registry ${KEEL_CONFIG_DIR:-~/.keel/config}/plugins.json, entries with
  *      mode "local" (a clone) only
  *   5. the sibling folder next to the keel plugin (a clone: plugins/<name>; its
  *      plugin.json must name <name>)
@@ -39,7 +39,7 @@ export interface RootFs {
 
 export interface RootContext {
   home: string
-  /** The Keel config folder: ${KEEL_CONFIG_DIR:-~/.config/keel} (registry, keel.env). */
+  /** The Keel config folder: KEEL_CONFIG_DIR, else ~/.keel/config (registry, keel.env). */
   configDir: string
   /** Claude Code's config folder: ${CLAUDE_CONFIG_DIR:-<home>/.claude}. */
   claudeDir: string

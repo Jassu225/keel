@@ -20,7 +20,7 @@ require_in_project "$HOOK_CWD"            # exits 0 if out-of-project
 # reminders.enabled defaults to true; skip only if explicitly false. The
 # project's own reminders block (projectSettings[<id>], src/lib/projectsettings.ts),
 # else the top-level one.
-SETTINGS="$DATA_DIR/board-settings.json"
+SETTINGS="$(kh_board_file "$DATA_DIR" settings)"
 if [ -f "$SETTINGS" ]; then
   # `!= false`, not `// true`: jq's `//` treats false as missing.
   enabled=$(jq -r --arg p "$PROJECT_ID" '((.projectSettings // {})[$p].reminders // .reminders // {}).enabled != false' "$SETTINGS" 2>/dev/null || echo true)

@@ -3,7 +3,7 @@
 //   - card ids: `<projectId>~<unit>` (D3);
 //   - ProjectContext: what the daemon needs of each followed project, built from
 //     the keel plugin's registry through `keel project list --json` (never by
-//     parsing ~/.config/keel/projects.json here: D1). contextsFromList is pure;
+//     parsing ~/.keel/config/projects.json here: D1). contextsFromList is pure;
 //     loadContexts runs keel project (the daemon calls it at start and whenever
 //     the registry file changes: registryStamp);
 //   - <dataDir>/tracked.json: `{ "<commonDir>": {id, name, root, backup} }`,
@@ -15,6 +15,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { expandHome } from './ksconfig.js';
 import { ksPluginRoot } from './ksroot.js';
+import { configDir } from './keel-home.mjs';
 
 // ── project ids and card ids ────────────────────────────────────────────────
 
@@ -479,9 +480,9 @@ export function readTracked(dataDir: string): Tracked {
 
 // ── the registry file (D1: re-read when it changes) ─────────────────────────
 
-/** The keel plugin's registry file: <KEEL_CONFIG_DIR or ~/.config/keel>/projects.json. Only its stamp is read here, never its content. */
+/** The keel plugin's registry file: projects.json in the shared config folder. Only its stamp is read here, never its content. */
 export function registryFile(env: NodeJS.ProcessEnv = process.env, home: string = homedir()): string {
-  return join(env.KEEL_CONFIG_DIR || join(home, '.config', 'keel'), 'projects.json');
+  return join(configDir(env, home), 'projects.json');
 }
 
 /** `<mtimeMs>:<size>` of the registry file, or 'none' when it is missing: a change means "load the contexts again". */

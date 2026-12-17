@@ -7,12 +7,12 @@
 import { projectBlock, projectEntry } from '@/lib/projectSettings';
 import { parseReadFrom, type BriefingSource } from '@/lib/desk';
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { boardDataDir } from './boardConfig';
 import { isProjectId } from './projects';
 import { getProjectDoc, getSettingsDoc, serverConfig } from './serverdb';
 import { readTrackedProjects } from './trackedFile';
 import type { ProjectDoc } from './types';
+import { boardFiles } from './keel-home.mjs';
 
 /** The known project's row (or, for a followed project the store has no row for yet, a bare one), or an error message for a 400. */
 export async function deskProjectOf(raw: unknown): Promise<{ projectId: string; row: ProjectDoc | null } | { error: string }> {
@@ -36,7 +36,7 @@ export async function briefingEnabled(projectId: string): Promise<boolean> {
 export async function briefingOf(projectId: string): Promise<{ enabled: boolean; readFrom: BriefingSource[] | null }> {
   let file: Record<string, unknown> = {};
   try {
-    const s = JSON.parse(readFileSync(join(boardDataDir(), 'board-settings.json'), 'utf8'));
+    const s = JSON.parse(readFileSync(boardFiles(boardDataDir()).settings, 'utf8'));
     if (s && typeof s === 'object' && !Array.isArray(s)) file = s;
   } catch {
     // no settings file: Briefing is off

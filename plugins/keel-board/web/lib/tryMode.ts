@@ -4,7 +4,7 @@
 // (4318) and PocketBase (8091, store PocketBase only). Nothing here may fall
 // back to the live ones.
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { isNormalBoardData, normalBoardData, tryBoardData } from './keel-home.mjs';
 
 type Env = Record<string, string | undefined>;
 
@@ -58,10 +58,20 @@ export function launchdLabel(env: Env = process.env): string {
 /**
  * The data folder when neither KEEL_BOARD_DATA nor CLAUDE_PLUGIN_DATA is set (the
  * launcher `keel-board open` always sets both): the try folder in try mode, else
- * the per-Mac one. src/lib/datadir.mjs is the source of truth.
+ * the per-Mac one (lib/keel-home.mjs).
  */
 export function defaultDataDir(env: Env = process.env, home: string = homedir()): string {
-  return join(home, '.claude', 'plugins', 'data', 'keel-board', isTry(env) ? 'try' : 'mac');
+  return isTry(env) ? tryBoardData(home) : normalBoardData(home);
+}
+
+/**
+ * The data folder this board reads: KEEL_BOARD_DATA, else CLAUDE_PLUGIN_DATA (the
+ * launcher, bin/keel-board open, sets both), else the default. A value that
+ * only names the normal folder by its old path gives the folder itself.
+ */
+export function boardDataDir(env: Env = process.env, home: string = homedir()): string {
+  const set = env.KEEL_BOARD_DATA || env.CLAUDE_PLUGIN_DATA;
+  return set && (isTry(env) || !isNormalBoardData(set, home)) ? set : defaultDataDir(env, home);
 }
 
 /**

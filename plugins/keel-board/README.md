@@ -81,7 +81,7 @@ the Slack and Linear tokens in the Keychain (`keel config secret …`).
 The daemon, the store and the board are self-bootstrapping — no build step.
 On a session start `bootstrap.sh` builds the daemon into the data dir,
 registers the always-on launchd agent, and, for a clone, records the plugin's
-folder in `~/.config/keel/plugins.json` (an installed copy is found live from
+folder in `~/.keel/config/plugins.json` (an installed copy is found live from
 Claude Code's own plugin files, as `keel root` does). It tracks `project_path`, else
 `KEEL_PROJECT_ROOT_PATH`, else the one project already set up. PocketBase is only
 downloaded and started when it is the store. `keel setup store` picks the store
@@ -355,7 +355,7 @@ local, so a PocketBase board is one device.
 ### What a device is
 
 - **Its id** is generated once, on the daemon's first start, and stored in
-  `~/.config/keel/keel.env` as `KEEL_DEVICE_ID` (keel config `keel.KEEL_DEVICE_ID`, one
+  `~/.keel/config/keel.env` as `KEEL_DEVICE_ID` (keel config `keel.KEEL_DEVICE_ID`, one
   value for the whole machine). Every later start, the board, the CLIs and the
   one-off scripts read it back instead of generating it again.
 - **Generated** as `HMAC-SHA256(key "ks-flow-device", the machine's hardware
@@ -369,7 +369,7 @@ local, so a PocketBase board is one device.
   hardware gives the same id again) and a logic-board replacement (the stored
   id is kept; doctor warns that it no longer matches the hardware).
 - **Never copy it to another Mac.** A config copied with Migration Assistant,
-  synced dotfiles or a copy of `~/.config/keel` brings the first Mac's id along,
+  synced dotfiles or a copy of `~/.keel/config` brings the first Mac's id along,
   and two Macs with one id overwrite each other's cards. The daemon's log and
   `keel setup doctor` (`keel-board:device-id`) warn when the stored id is not this
   Mac's own. On the copy: `keel config unset keel.KEEL_DEVICE_ID`, then
@@ -577,7 +577,7 @@ On the new device:
    `! keel setup store firestore --project ks-flow --credentials <key.json>`.
 3. **Its own GCS credentials** in its `.env`, if cloud backup is on. The switch
    and the bucket are shared and already set.
-4. **Check no device id came along**, if `~/.config/keel` was copied (Migration
+4. **Check no device id came along**, if `~/.keel/config` was copied (Migration
    Assistant, synced dotfiles): `keel config get keel.KEEL_DEVICE_ID` must print
    nothing before the first start. If it prints an id, `keel config unset
    keel.KEEL_DEVICE_ID`. The daemon then generates this Mac's own on its first start.
@@ -647,7 +647,7 @@ per project. Optional: off until `keel.KEEL_MEMORY_DIR` is set.
 ### Project profiles, shared between devices (`src/lib/profile-sync.ts`)
 
 Each project's profile (`keelProfile`) and shared settings live in each Mac's
-`~/.config/keel/projects.json` (keel's `scripts/README.md`, "Profiles in
+`~/.keel/config/projects.json` (keel's `scripts/README.md`, "Profiles in
 `projects.json`"). Each daemon syncs them with the store's `projects/<id>.profile`
 and `meta/settings.projectSettings[<id>]`. The design is in
 `docs/project-layers.md`.
@@ -1301,7 +1301,7 @@ gs://<bucket>/<prefix>/<identifier>/time-log.jsonl.zst
 ```
 
 `time-log.jsonl.zst` is the unit's time log: the keel plugin's
-`~/.claude/keel-time/<identifier>.jsonl`, the events its `time-log.sh` hook
+`~/.keel/time/<identifier>.jsonl`, the events its `time-log.sh` hook
 records, which `keel time` turns into time spent (see the keel scripts README). It
 goes up whenever it changed, on its own: every turn grows it, and it does not
 wait for a session file to trigger the unit.
@@ -1621,7 +1621,7 @@ Any card with a reminder whose due time has **passed** gets a **red travelling-b
 
 **Requires `terminal-notifier`** (same as the other notifications). When reminders are enabled, `/settings` preflights it (`/api/reminders-preflight`) and offers an **Install** button (`brew install terminal-notifier`); the daemon also logs a one-line warning at startup if it's missing. Without it, every notification is a silent no-op.
 
-> Notifications only fire for sessions **in the tracked project**. The data dir is derived from the project's **git-common-dir** (`~/.claude/plugins/data/keel-board/<encoded-common-dir>/`), so hooks, daemon, and board always resolve the **same** dir regardless of how the plugin was loaded (inline `--plugin-dir` / `--local-plugin` vs marketplace). Set **`KEEL_BOARD_DATA`** to override the location. The single source of truth is `src/lib/datadir.mjs` (a zero-dep node module the bash entities call as a CLI and the TS daemon imports).
+> Notifications only fire for sessions **in the tracked project**. The data dir (`<dataDir>` in this file) is one per Mac, `~/.keel/plugins/keel-board/data`, the same for hooks, daemon and board however the plugin was loaded. In that layout `.env` and `board-settings.json` are beside it in `../config/`, `device.json` is in `~/.keel/config/`, and `<dataDir>/master/` is `~/.keel/plugins/keel-master/data/`; links in `<dataDir>` lead to them. Set **`KEEL_BOARD_DATA`** to use another folder, with everything in it. `src/lib/keel-home.mjs` and `scripts/keel-home.sh` know these paths; `bootstrap.sh` moved the folder there from `~/.claude/plugins/data/keel-board/mac` (`src/lib/keel-home-move.mjs`).
 
 ## Desk (`/desk`)
 

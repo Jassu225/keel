@@ -8,19 +8,12 @@
 // POST → { ok: boolean, path: string }
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname } from 'node:path';
 import { NextResponse } from 'next/server';
-import { defaultDataDir } from '@/lib/tryMode';
+import { boardDataDir as dataDir } from '@/lib/tryMode';
+import { boardFiles } from '@/lib/keel-home.mjs';
 
 export const dynamic = 'force-dynamic';
-
-function dataDir(): string {
-  return (
-    process.env.KEEL_BOARD_DATA ||
-    process.env.CLAUDE_PLUGIN_DATA ||
-    defaultDataDir()
-  );
-}
 
 const TEMPLATE = `# keel-board secrets & config — read by the daemon and the board server.
 # A value exported in your shell / launchd OVERRIDES the same key here.
@@ -33,10 +26,10 @@ const TEMPLATE = `# keel-board secrets & config — read by the daemon and the b
 `;
 
 export async function POST(): Promise<NextResponse> {
-  const path = join(dataDir(), '.env');
+  const path = boardFiles(dataDir()).env;
   try {
     if (!existsSync(path)) {
-      mkdirSync(dataDir(), { recursive: true });
+      mkdirSync(dirname(path), { recursive: true });
       writeFileSync(path, TEMPLATE, { mode: 0o600 });
     }
     // `open -t` forces the default *text* editor (a bare .env has no default app).

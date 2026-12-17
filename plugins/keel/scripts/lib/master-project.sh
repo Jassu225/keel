@@ -11,7 +11,7 @@
 # Every project can have its own master (docs/master-per-project-plan.md): its
 # folder is <keel-board data dir>/master/<project id>, its peer
 # name and Remote Control name `<project name>-master`, and it runs in the
-# project's first existing root from ~/.config/keel/projects.json.
+# project's first existing root from ~/.keel/config/projects.json.
 
 # The project: the id given, else $KEEL_MASTER_PROJECT (inside a master session),
 # else the folder name of $KEEL_MASTER_DIR (<dataDir>/master/<project id>; only when
@@ -63,19 +63,17 @@ kmp_resolve() {
   KMP_SAFE_NAME="$(printf '%s' "$KMP_NAME" | tr -c 'A-Za-z0-9_-' '-')"
 }
 
-# The project's folder under keel-board's data dir (<dataDir>/master/<id>), on
+# The project's folder: ~/.keel/plugins/keel-master/data/<id>, or <dataDir>/master/<id>
+# with another keel-board data folder (lib/keel-home.sh kh_board_file), on
 # stdout. $KEEL_MASTER_DIR wins when it is this project's folder (the daemon and
 # keel session restart set it); anything else, such as another project's folder
-# inherited from a master session, is ignored. Needs KMP_ROOT (kmp_resolve) and
-# lib/keel-root.sh.
+# inherited from a master session, is ignored. Needs lib/keel-root.sh.
 kmp_master_dir() {
-  local id="$1" dir="${KEEL_MASTER_DIR:-}" flow data
+  local id="$1" dir="${KEEL_MASTER_DIR:-}"
   if [ -n "$dir" ] && [ "$(basename "${dir%/}")" = "$id" ]; then
     printf '%s\n' "${dir%/}"
     return 0
   fi
-  flow="$(ksr_live_root keel-board)" || { echo "${KMP_WHO:-keel}: the keel-board plugin is not installed on this Mac (keel root keel-board)" >&2; return 1; }
-  data="$(node "$flow/src/lib/datadir.mjs" --cwd "$KMP_ROOT")"
-  [ -n "$data" ] || { echo "${KMP_WHO:-keel}: could not resolve the keel-board data dir" >&2; return 1; }
-  printf '%s/master/%s\n' "$data" "$id"
+  ksr_live_root keel-board >/dev/null || { echo "${KMP_WHO:-keel}: the keel-board plugin is not installed on this Mac (keel root keel-board)" >&2; return 1; }
+  printf '%s/%s\n' "$(kh_board_file "$(kh_board_data)" master)" "$id"
 }

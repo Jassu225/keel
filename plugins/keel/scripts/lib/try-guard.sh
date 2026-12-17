@@ -127,7 +127,7 @@ ktg_check() {
 # ── carrying try mode into a session opened elsewhere (spec 8.14 M3) ────────
 # A new Ghostty / Terminal window does not get the caller's KEEL_* variables
 # (lib/terminal.sh takes them out), so a session opened there lost KEEL_TRY and ran the clone's keel-claude
-# against the live ~/.config/keel. Every command that opens a session in a new
+# against the live ~/.keel/config. Every command that opens a session in a new
 # window therefore puts this prefix in the command it builds, once
 # defined here. Not in try mode (KEEL_TRY unset or not 1): empty, nothing added.
 #

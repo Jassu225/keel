@@ -14,9 +14,9 @@ test('pickDataDir: flag, then KEEL_BOARD_DATA, then the per-Mac folder', () => {
   assert.equal(pickDataDir({ flag: '/x', env: { KEEL_BOARD_DATA: '/y' } }).dir, '/x');
   assert.equal(pickDataDir({ env: { KEEL_BOARD_DATA: '/y' } }).dir, '/y');
   const p = pickDataDir({ env: {}, home: '/Users/q' });
-  assert.deepEqual(p, { dir: '/Users/q/.claude/plugins/data/keel-board/mac', why: 'this Mac’s data folder', ambiguous: false });
+  assert.deepEqual(p, { dir: '/Users/q/.keel/plugins/keel-board/data', why: 'this Mac’s data folder', ambiguous: false });
   // A project path option no longer picks a per-repo folder.
-  assert.equal(pickDataDir({ env: { CLAUDE_PLUGIN_OPTION_project_path: '/repo' }, home: '/h' }).dir, '/h/.claude/plugins/data/keel-board/mac');
+  assert.equal(pickDataDir({ env: { CLAUDE_PLUGIN_OPTION_project_path: '/repo' }, home: '/h' }).dir, '/h/.keel/plugins/keel-board/data');
 });
 
 test('resolveDataDir: KEEL_BOARD_DATA, else the mac folder, whatever cwd it is given', () => {
@@ -42,6 +42,6 @@ test('datadir.mjs CLI: --cwd / --project still accepted, print the per-Mac folde
   delete (env as Record<string, string | undefined>).KEEL_BOARD_DATA;
   for (const args of [[], ['--cwd', '/repo'], ['--project', '/repo']]) {
     const out = execFileSync(process.execPath, [src, ...args], { env, encoding: 'utf8' });
-    assert.equal(out, join(home, '.claude', 'plugins', 'data', 'keel-board', 'mac'));
+    assert.equal(out, join(home, '.keel', 'plugins', 'keel-board', 'data'));
   }
 });

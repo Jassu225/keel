@@ -21,6 +21,7 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { expandHome } from './ksconfig.js';
 import { chooseInstalled, fromRegistry, realFs, type RootFs } from './ksroot.js';
 import { compareSemver } from './versioning.js';
+import { configDir } from './keel-home.mjs';
 
 /** The daemon's clock: `every` is a multiple of it. */
 export const TICK_MS = 15_000;
@@ -246,7 +247,7 @@ export function defaultLocations(env: NodeJS.ProcessEnv = process.env, home = ho
   return {
     home,
     claudeDir: env.CLAUDE_CONFIG_DIR || join(home, '.claude'),
-    configDir: env.KEEL_CONFIG_DIR || join(home, '.config', 'keel'),
+    configDir: configDir(env, home),
   };
 }
 

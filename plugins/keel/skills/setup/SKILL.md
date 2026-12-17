@@ -28,7 +28,7 @@ failing checks grouped by level (errors first), each with its fix.
 **Who runs a fix.** A fix that starts with `!` is the user's: give it as a `!`
 command and wait. Every other fix is a Keel command the sandbox excludes, so you
 run it yourself: ask first (AskUserQuestion) when it installs something or
-changes a file outside `~/.config/keel`, then run it with `--yes`. Never hand the
+changes a file outside `~/.keel`, then run it with `--yes`. Never hand the
 user a command you can run.
 
 **`sandbox:keel-setup` failing comes first, before anything else.** The sandbox
@@ -50,7 +50,7 @@ why in one line, and wait for it before step 2.
   say so when asking). `tool:swift` (the Xcode Command Line Tools, for the
   address bar in keel-browser's test videos and keel-board's sleep watcher) is Apple's install, not Homebrew's:
   give the user `xcode-select --install`, which opens Apple's dialog.
-- **`keel setup apply`**: no question needed. It creates `~/.config/keel/`, records
+- **`keel setup apply`**: no question needed. It creates `~/.keel/config/`, records
   a clone's plugin folders (installed ones are found live), writes command
   shims to `~/.local/bin` and adds that
   folder to PATH in the shell's startup file (zsh: `~/.zshrc`; bash:

@@ -1,10 +1,10 @@
 // lib/config.ts — resolves plugin configuration from the environment (the
 // projects come from the keel registry: lib/projects.ts). userConfig values are exported to plugin
 // subprocesses as CLAUDE_PLUGIN_OPTION_<KEY> (see plugins-reference).
-import { join } from 'node:path';
 import { resolveDataDir } from './datadir.mjs';
 import { loadDataEnv } from './envfile.js';
 import { tryBoardPort, tryMode, tryPocketbasePort } from './trymode.js';
+import { boardFiles } from './keel-home.mjs';
 
 function opt(key: string): string | undefined {
   const v = process.env[`CLAUDE_PLUGIN_OPTION_${key}`];
@@ -21,7 +21,7 @@ function num(key: string, dflt: number): number {
  * The plugin data dir, resolved by the shared single-source-of-truth module
  * (src/lib/datadir.mjs): $KEEL_BOARD_DATA, else (KEEL_TRY=1, try mode) the try
  * folder ~/.claude/plugins/data/keel-board/try, else the per-Mac folder
- * ~/.claude/plugins/data/keel-board/mac.
+ * ~/.keel/plugins/keel-board/data.
  */
 export function dataDir(): string {
   return resolveDataDir();
@@ -70,7 +70,7 @@ let envFileLoaded = false;
 export function loadConfig(): Config {
   // Pull in $CLAUDE_PLUGIN_DATA/.env once (real env still wins).
   if (!envFileLoaded) {
-    loadDataEnv(join(dataDir(), '.env'));
+    loadDataEnv(boardFiles(dataDir()).env);
     envFileLoaded = true;
   }
   const mode = (opt('firestore_mode') ?? process.env.FIRESTORE_MODE ?? 'emulator') as

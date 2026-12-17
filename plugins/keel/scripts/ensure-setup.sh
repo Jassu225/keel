@@ -2,7 +2,7 @@
 # ensure-setup.sh — the keel plugin's SessionStart hook (startup, resume, clear,
 # compact). Makes any session — a plain `claude`, the desktop app, an IDE — get
 # what only the keel session start launcher used to give it:
-#   1. records this plugin's folder in ~/.config/keel/plugins.json when it is a
+#   1. records this plugin's folder in ~/.keel/config/plugins.json when it is a
 #      clone (never a plugin-cache folder; see lib/keel-root.sh), and rewrites
 #      ~/.local/bin shims from before v2, which fell back to a versioned folder
 #   2. no node_modules: a clone runs npm ci in place; an installed copy installs into
@@ -52,6 +52,18 @@ if . "$SCRIPTS/lib/keel-root.sh" 2>/dev/null; then
   if [ "$TRY" = 0 ] && [ -f "$HOME/.local/bin/keel" ] && ! grep -qF "$KSR_SHIM_MARK" "$HOME/.local/bin/keel" 2>/dev/null; then
     ksr_upgrade_shims "$HOME/.local/bin" >/dev/null 2>&1
   fi
+fi
+
+# 1b. Keel's shared folders into ~/.keel, once per Mac (normally done by `keel setup
+# update` or `apply`; here for a plugin updated another way). Looked at without
+# node; lib/keel-home-move.mjs does the rest.
+if [ "$TRY" = 0 ]; then
+  for pair in "$HOME/.config/keel:$HOME/.keel/config" "$HOME/.claude/keel-time:$HOME/.keel/time"; do
+    if [ -d "${pair%%:*}" ] && [ ! -L "${pair%%:*}" ] && [ ! -e "${pair#*:}" ]; then
+      node "$SCRIPTS/lib/keel-home-move.mjs" shared >/dev/null 2>&1
+      break
+    fi
+  done
 fi
 
 # 2. dependencies (an installed plugin's folder ships without node_modules).

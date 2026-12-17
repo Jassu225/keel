@@ -30,6 +30,7 @@
 // Exit: 0 done (or dry run), 1 refused, 2 error.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { boardFiles } from '../../src/lib/keel-home.mjs';
 
 function arg(name: string): string | undefined {
   const i = process.argv.indexOf(name);
@@ -59,7 +60,7 @@ async function main(): Promise<number> {
   const data = dataDir();
   let boardSettings: unknown = {};
   try {
-    boardSettings = JSON.parse(readFileSync(join(data, 'board-settings.json'), 'utf8'));
+    boardSettings = JSON.parse(readFileSync(boardFiles(data).settings, 'utf8'));
   } catch {
     /* no settings file: the shared blocks start empty (defaults) */
   }

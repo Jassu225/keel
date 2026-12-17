@@ -10,11 +10,13 @@
 // derived from a project any more. bootstrap.sh renames the old per-repo
 // folder (~/.claude/plugins/data/keel-board/<encoded common dir>) to it once.
 //
-// Resolution precedence:
-//   1. $KEEL_BOARD_DATA           — explicit override (tests, the CLIs' children)
+// Where that folder is, is keel-home.mjs's to say (~/.keel, docs/keel-home-plan.md):
+//   1. $KEEL_BOARD_DATA           — explicit override (tests, the CLIs' children); a
+//      value that only names the normal folder by its old path is no override
 //   2. KEEL_TRY=1: ~/.claude/plugins/data/keel-board/try (try mode, set only by
 //      stash/bin/keel-board-try: a separate test setup that never touches the live one)
-//   3. ~/.claude/plugins/data/keel-board/mac
+//   3. ~/.keel/plugins/keel-board/data, or the folder before it,
+//      ~/.claude/plugins/data/keel-board/mac, while only that one is there
 // $CLAUDE_PLUGIN_DATA is not read: in a Claude session it is Claude's own data
 // folder for the installed plugin, and the launchd plist sets KEEL_BOARD's folder
 // in it, which is this one.
@@ -22,6 +24,7 @@ import { execFileSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { boardDataDir, normalBoardData, tryBoardData } from './keel-home.mjs';
 
 /**
  * Encode an absolute path the SAME way Claude Code encodes session cwds into
@@ -71,9 +74,9 @@ export function gitCommonDir(cwd) {
   }
 }
 
-/** The per-Mac data folder: ~/.claude/plugins/data/keel-board/mac. */
+/** The per-Mac data folder. */
 export function macDataDir(home = homedir()) {
-  return join(home, '.claude', 'plugins', 'data', 'keel-board', 'mac');
+  return normalBoardData(home);
 }
 
 /**
@@ -88,7 +91,7 @@ export function tryMode(env = process.env) {
 
 /** The try-mode data folder: ~/.claude/plugins/data/keel-board/try. */
 export function tryDataDir(home = homedir()) {
-  return join(home, '.claude', 'plugins', 'data', 'keel-board', 'try');
+  return tryBoardData(home);
 }
 
 /**
@@ -100,8 +103,7 @@ export function tryDataDir(home = homedir()) {
  * @returns {string}
  */
 export function resolveDataDir(_opts = {}) {
-  if (process.env.KEEL_BOARD_DATA) return process.env.KEEL_BOARD_DATA;
-  return tryMode() ? tryDataDir() : macDataDir();
+  return boardDataDir();
 }
 
 // --- CLI: `node datadir.mjs [--cwd <path> | --project <path>]` -------------

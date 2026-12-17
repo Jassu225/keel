@@ -289,9 +289,9 @@ const pctx = (over: Partial<ProjectContext> = {}): ProjectContext => ({
   ...over,
 });
 
-test('registryFile: KEEL_CONFIG_DIR, else ~/.config/keel', () => {
+test('registryFile: KEEL_CONFIG_DIR, else ~/.keel/config', () => {
   assert.equal(registryFile({ KEEL_CONFIG_DIR: '/cfg' }, '/h'), '/cfg/projects.json');
-  assert.equal(registryFile({}, '/h'), '/h/.config/keel/projects.json');
+  assert.equal(registryFile({}, '/h'), '/h/.keel/config/projects.json');
 });
 
 test('registryStamp: changes with the file, "none" when missing (the daemon reloads on a change)', () => {

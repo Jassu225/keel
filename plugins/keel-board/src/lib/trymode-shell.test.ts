@@ -47,6 +47,7 @@ function fixture() {
     log,
     stubs,
     flowData: join(home, '.claude', 'plugins', 'data', 'keel-board'),
+    newData: join(home, '.keel', 'plugins', 'keel-board', 'data'),
     agents: join(home, 'Library', 'LaunchAgents'),
     cfgTry: join(home, '.config', 'keel-try'),
     cfgLive: join(home, '.config', 'keel'),
@@ -132,6 +133,7 @@ test('bootstrap.sh with KEEL_TRY=1: the normal plist, folder and board port are 
   assert.equal(lstatSync(live.repoDir).isDirectory() && !lstatSync(live.repoDir).isSymbolicLink(), true, 'the normal per-repo folder is not renamed or replaced by a symlink');
   assert.deepEqual(tree(f.flowData).filter((p) => !p.startsWith(tryData)), liveBefore);
   assert.ok(!existsSync(join(f.flowData, 'mac')), 'no mac/ folder is made');
+  assert.ok(!existsSync(join(f.home, '.keel')), 'nor ~/.keel');
   assert.equal(readFileSync(join(live.repoDir, 'checkpoints.json'), 'utf8'), '{"a":1}\n');
   // Nothing stopped, nothing looked at on the normal port.
   assert.equal(listener.exitCode, null, 'the process on the normal board port is still running');
@@ -174,10 +176,102 @@ test('bootstrap.sh without KEEL_TRY (control): the same fixture does move the no
   fakePocketbase(f, live.repoDir); // the moved folder is where PocketBase lives
   const r = f.run(BOOTSTRAP, [], { KEEL_BOARD_NO_RESTART: '1', KEEL_CONFIG_DIR: f.cfgLive });
   assert.equal(r.status, 0, r.stderr);
-  assert.ok(existsSync(join(f.flowData, 'mac', 'project.conf')), 'moved to mac/');
+  assert.ok(existsSync(join(f.newData, 'project.conf')), 'moved into ~/.keel');
   assert.ok(lstatSync(live.repoDir).isSymbolicLink(), 'a symlink is left at the old path');
   assert.notEqual(readFileSync(live.plist, 'utf8'), live.plistBody, 'the normal plist is rewritten');
   assert.ok(f.logOf('launchctl').some((l) => l.includes(live.plist)));
+});
+
+/** A Mac whose keel-board runs from the folder before ~/.keel, with a link from the per-repo days. */
+function macBefore(f: ReturnType<typeof fixture>): string {
+  const mac = join(f.flowData, 'mac');
+  mkdirSync(join(mac, 'master', 'p-1'), { recursive: true });
+  writeFileSync(join(mac, '.env'), 'DB_PROVIDER=firestore\nFIRESTORE_MODE=cloud\nFIREBASE_PROJECT_ID=x\n');
+  writeFileSync(join(mac, 'board-settings.json'), '{"a":1}');
+  writeFileSync(join(mac, 'device.json'), '{"deviceId":"d"}');
+  writeFileSync(join(mac, 'checkpoints.json'), '{"c":1}');
+  writeFileSync(join(f.agents, 'com.keel.board.plist'), '<plist/>');
+  return mac;
+}
+
+for (const [how, env] of [
+  ['a session start', {}],
+  // keel-board's own update hands its children the old path: no override.
+  ['keel-board update', { KEEL_BOARD_NO_RESTART: '1', KEEL_BOARD_DATA: 'OLD' }],
+] as [string, Record<string, string>][]) {
+  test(`bootstrap.sh moves the folder into ~/.keel (${how}): stopped first, the same store, loaded from the new folder`, () => {
+    const f = fixture();
+    const mac = macBefore(f);
+    const given = { ...env, ...(env.KEEL_BOARD_DATA ? { KEEL_BOARD_DATA: mac } : {}) };
+    const r = f.run(BOOTSTRAP, [], given);
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(lstatSync(mac).isSymbolicLink(), r.stderr);
+    assert.equal(readFileSync(join(f.newData, 'checkpoints.json'), 'utf8'), '{"c":1}');
+    assert.match(readFileSync(join(f.newData, '..', 'config', '.env'), 'utf8'), /DB_PROVIDER=firestore/);
+    assert.ok(existsSync(join(f.home, '.keel', 'plugins', 'keel-master', 'data', 'p-1')));
+    assert.ok(!existsSync(join(f.newData, 'pocketbase')), 'still the Firestore store: no PocketBase was set up');
+    const job = plistJson(join(f.agents, 'com.keel.board.plist'));
+    assert.equal(job.EnvironmentVariables.CLAUDE_PLUGIN_DATA, f.newData);
+    assert.equal(job.ProgramArguments[1], join(f.newData, 'daemon', 'dist', 'daemon.js'));
+    assert.ok(existsSync(job.ProgramArguments[1]));
+    const calls = f.logOf('launchctl').map((l) => l.split(' ')[0]);
+    assert.equal(calls[0], 'bootout', 'the daemon is stopped before the move');
+    assert.ok(calls.includes('bootstrap'), 'and loaded again');
+    // A second run finds nothing to move and stops nothing.
+    const before = f.logOf('launchctl').length;
+    const again = f.run(BOOTSTRAP, [], { ...given, STUB_LAUNCHCTL_PRINT: '0' });
+    assert.equal(again.status, 0, again.stderr);
+    assert.ok(!f.logOf('launchctl').slice(before).some((l) => l.startsWith('bootout')), f.logOf('launchctl').slice(before).join('|'));
+  });
+}
+
+test('bootstrap.sh: two sessions starting at once move the folder once; the job names the new folder', async () => {
+  const f = fixture();
+  const mac = macBefore(f);
+  const start = () => new Promise<string>((done) => {
+    const p = spawn(BOOTSTRAP, [], { env: f.env(), cwd: f.home });
+    let err = '';
+    p.stderr.on('data', (d) => (err += d));
+    p.on('close', () => done(err));
+  });
+  const said = await Promise.all([start(), start()]);
+  assert.ok(lstatSync(mac).isSymbolicLink(), said.join('\n'));
+  assert.equal(readFileSync(join(f.newData, 'checkpoints.json'), 'utf8'), '{"c":1}');
+  assert.equal(readFileSync(join(f.newData, '..', 'config', 'board-settings.json'), 'utf8'), '{"a":1}');
+  assert.equal(plistJson(join(f.agents, 'com.keel.board.plist')).EnvironmentVariables.CLAUDE_PLUGIN_DATA, f.newData);
+});
+
+test('bootstrap.sh: a run that ends right after the move still loads the daemon again', () => {
+  const f = fixture();
+  const mac = macBefore(f);
+  // No temp file for the new job: the run stops between the move and step 3.
+  exe(join(f.stubs, 'mktemp'), 'exit 1');
+  const r = f.run(BOOTSTRAP, [], {});
+  assert.notEqual(r.status, 0);
+  assert.ok(lstatSync(mac).isSymbolicLink());
+  assert.ok(f.logOf('launchctl').some((l) => l.startsWith('bootstrap ') && l.endsWith('com.keel.board.plist')), f.logOf('launchctl').join('|'));
+});
+
+test('bootstrap.sh: a daemon that does not stop, or a move that fails, leaves the old folder in use', () => {
+  const f = fixture();
+  const mac = macBefore(f);
+  mkdirSync(join(f.home, '.keel', 'plugins'), { recursive: true });
+  writeFileSync(join(f.home, '.keel', 'plugins', 'keel-master'), 'in the way');
+  const r = f.run(BOOTSTRAP, [], {});
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /not moved, left as it was/);
+  assert.ok(!lstatSync(mac).isSymbolicLink());
+  assert.equal(readFileSync(join(mac, 'board-settings.json'), 'utf8'), '{"a":1}');
+  assert.equal(plistJson(join(f.agents, 'com.keel.board.plist')).EnvironmentVariables.CLAUDE_PLUGIN_DATA, mac);
+  assert.ok(f.logOf('launchctl').some((l) => l.startsWith('bootstrap')), 'the daemon is loaded again from there');
+
+  const g = fixture();
+  const mac2 = macBefore(g);
+  // `print` keeps answering: the job is still loaded after the bootout.
+  const r2 = g.run(BOOTSTRAP, [], { STUB_LAUNCHCTL_PRINT: '0' });
+  assert.equal(r2.status, 0, r2.stderr);
+  assert.match(r2.stderr, /did not stop/);
+  assert.ok(!lstatSync(mac2).isSymbolicLink());
 });
 
 test('bootstrap.sh with KEEL_TRY=1 refuses a Firestore store: says why, exits 0, starts and builds nothing', () => {
@@ -248,7 +342,7 @@ test('bin/keel-board without KEEL_TRY (control): the normal job, folder and port
   assert.ok(f.logOf('lsof').some((l) => l.includes('tcp:4317')));
   assert.ok(f.logOf('launchctl').includes(`bootout gui/${process.getuid!()} ${join(f.agents, 'com.keel.board.plist')}`));
   // L7: the live stop matches its own PocketBase (live port AND its own data folder), not every `pocketbase serve`.
-  assert.deepEqual(f.logOf('pkill'), [`-f pocketbase serve --http=127.0.0.1:8090 --dir=${join(f.flowData, 'mac')}/pocketbase/`]);
+  assert.deepEqual(f.logOf('pkill'), [`-f pocketbase serve --http=127.0.0.1:8090 --dir=${f.newData}/pocketbase/`]);
   assert.ok(!f.logOf('pkill').some((l) => /8091|\/try\//.test(l)), 'never the try PocketBase');
   assert.ok(f.logOf('lsof').every((l) => l.includes('-sTCP:LISTEN')), `L6: ${f.logOf('lsof').join('|')}`);
 });

@@ -21,7 +21,7 @@
 #      checkout's (KEEL_PROJECT_ROOT_PATH, env or ${KEEL_CONFIG_DIR}/keel.env), a
 #      user/managed one, then the rest; ties by highest version. An entry whose
 #      installPath is gone is skipped.
-#   4. the registry ${KEEL_CONFIG_DIR:-~/.config/keel}/plugins.json, `mode: local`
+#   4. the registry <config folder>/plugins.json (lib/keel-home.sh), `mode: local`
 #      entries only (a clone loaded some other way, e.g. --plugin-dir)
 #   5. the sibling folder next to this plugin (a clone: plugins/<name>)
 #   6. ks_root only: `claude plugin list --json` (readFromFolder, else
@@ -34,7 +34,9 @@ _KSR_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 KSR_PLUGIN_DIR="$(cd "$_KSR_LIB/../.." && pwd)"
 KSR_PLUGINS_DIR="$(cd "$KSR_PLUGIN_DIR/.." && pwd)"
 
-ksr_registry() { printf '%s/plugins.json' "${KEEL_CONFIG_DIR:-$HOME/.config/keel}"; }
+. "$_KSR_LIB/keel-home.sh"
+
+ksr_registry() { printf '%s/plugins.json' "$(kh_config_dir)"; }
 ksr_cache_dir() { printf '%s/plugins/cache/' "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; }
 
 # The plugin name a folder declares in .claude-plugin/plugin.json.
@@ -77,7 +79,7 @@ def ver: [(.version // "0" | tostring | splits("[.+-]") | tonumber? // 0)] + [0,
   ($sib | select(. != "") | "v " + .)'
 
 ksr_candidates() { # name [sibling]
-  local pd="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins" kd="${KEEL_CONFIG_DIR:-$HOME/.config/keel}"
+  local pd="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins" kd; kd="$(kh_config_dir)"
   local km="$pd/known_marketplaces.json" ip="$pd/installed_plugins.json" rg="$kd/plugins.json" ke="$kd/keel.env"
   [ -r "$km" ] || km=/dev/null; [ -r "$ip" ] || ip=/dev/null
   [ -r "$rg" ] || rg=/dev/null; [ -r "$ke" ] || ke=/dev/null
@@ -165,8 +167,9 @@ ks_register_root() {
 # rewrite. Atomic (a running shim is never overwritten in place). The folder
 # list comes in on fd 3, closed for the command, so the command keeps the
 # caller's stdin (a terminal for `keel config secret`'s hidden prompt, or a
-# pipe); v2 read it on stdin, which the command then inherited.
-KSR_SHIM_MARK='# keel-shim v3'
+# pipe); v2 read it on stdin, which the command then inherited. v4: Keel's config
+# folder is ~/.keel/config, the old one while that isn't there (lib/keel-home.sh).
+KSR_SHIM_MARK='# keel-shim v4'
 ksr_write_shim() { # plugin cmd [dir]
   local plug="$1" cmd="$2" dir="${3:-$HOME/.local/bin}" f tmp
   [ -n "$plug" ] && [ -n "$cmd" ] || return 1
@@ -179,7 +182,8 @@ ksr_write_shim() { # plugin cmd [dir]
     printf '# local registry entry), looked up on every run. See lib/keel-root.sh.\n'
     printf 'n=%q c=%q\n' "$plug" "$cmd"
     cat <<'EOF'
-pd="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins" kd="${KEEL_CONFIG_DIR:-$HOME/.config/keel}"
+pd="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins" kd="${KEEL_CONFIG_DIR:-$HOME/.keel/config}"
+[ -n "${KEEL_CONFIG_DIR:-}" ] || [ -d "$kd" ] || kd="$HOME/.config/keel"
 km="$pd/known_marketplaces.json" ip="$pd/installed_plugins.json" rg="$kd/plugins.json" ke="$kd/keel.env"
 [ -r "$km" ] || km=/dev/null; [ -r "$ip" ] || ip=/dev/null
 [ -r "$rg" ] || rg=/dev/null; [ -r "$ke" ] || ke=/dev/null
@@ -199,8 +203,8 @@ EOF
 }
 
 # Rewrite every shim in <dir> older than this version: v1 (`# ks shim`: a
-# baked-in, versioned folder) and v2 (the command inherited the folder list as
-# its stdin). Returns 0 when it rewrote any.
+# baked-in, versioned folder), v2 (the command inherited the folder list as its
+# stdin) and v3 (only the config folder from before ~/.keel). Returns 0 when it rewrote any.
 ksr_upgrade_shims() { # [dir]
   local dir="${1:-$HOME/.local/bin}" f plug n=0
   for f in "$dir"/*; do

@@ -30,19 +30,12 @@ import { isProjectId } from '@/lib/projects';
 import { DEFAULT_REMOVE_COMMAND, normalizeRemoveCommand, substitutePlaceholders } from '@/lib/removeCommand';
 import { projectBlock, removeCommandFor } from '@/lib/projectSettings';
 import { projectRoot } from '@/lib/trackedFile';
-import { defaultDataDir } from '@/lib/tryMode';
+import { boardDataDir as dataDir } from '@/lib/tryMode';
+import { boardFiles } from '@/lib/keel-home.mjs';
 
 /** The remove command when Settings has none: the keel plugin's worktree remover. */
 
 export const dynamic = 'force-dynamic';
-
-function dataDir(): string {
-  return (
-    process.env.KEEL_BOARD_DATA ||
-    process.env.CLAUDE_PLUGIN_DATA ||
-    defaultDataDir()
-  );
-}
 
 function readJson<T>(file: string, fallback: T): T {
   try {
@@ -109,7 +102,7 @@ export async function POST(req: Request): Promise<Response> {
 
   // The card's project's settings (lib/projectSettings.ts): this device's removal
   // command for it, and its own archive switch.
-  const settings = readJson<Record<string, unknown>>(join(dataDir(), 'board-settings.json'), {});
+  const settings = readJson<Record<string, unknown>>(boardFiles(dataDir()).settings, {});
   const pid = isProjectId(projectId) ? projectId : null;
   // Unset → the keel plugin's `keel worktree remove` (on PATH through the Keel shim),
   // run from the project root below; no personal alias needed.

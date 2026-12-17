@@ -1,8 +1,22 @@
 # One home for Keel's files: `~/.keel`
 
 Asked for by the user on 2026-12-17, while planning Codex support: Keel's data
-should not sit inside Claude's folder. Not built. To be done before the first
-Codex version, as its own release.
+should not sit inside Claude's folder. Built on 2026-12-17 (keel 2.20.0,
+keel-board 0.33.0), before the first Codex version, as its own release.
+
+**As built, where it differs from the plan or settles it:**
+- `keel-home.mjs` and `keel-home.sh` know the paths, one copy per plugin that needs
+  them, kept the same by a test. They answer with the new folder when it exists,
+  else the old one when that exists, so the code is right before and after the move.
+- `keel-home-move.mjs` moves. `config/` and `time/`: `keel setup shims` (the update
+  runs it) and `apply`, else the next session start. keel-board's folder: its
+  `bootstrap.sh`, after the build, with the daemon stopped only for the rename.
+- A file that older code saved over its link is put right by the next run: the
+  newer one is kept, the other stays beside it as `<name>.before-<time>`.
+- `KEEL_BOARD_DATA` set to the old path is no override: keel-board hands it to its
+  own children, the update among them.
+- Try mode (deprecated) stays where it was, not in `plugins/keel-board/try/`.
+- The links and the code for the move go once every Mac has moved (backlog).
 
 ## Layout
 
@@ -39,7 +53,7 @@ plugin sits in `plugins/<plugin>/`, split into `config/` and `data/`.
   them.
 - Tokens stay in the Keychain. What belongs to Claude Code stays in its folder:
   sessions, transcripts, installed plugins.
-- Try mode (deprecated) keeps its separate folder: `plugins/keel-board/try/`.
+- Try mode (deprecated) keeps its separate folder, where it is today.
 
 ## How to move without losing anything
 
@@ -61,7 +75,7 @@ plugin sits in `plugins/<plugin>/`, split into `config/` and `data/`.
 5. **Each Mac moves itself** when it updates. The folders are local to a Mac and
    the store isn't touched, so Macs on different versions are fine.
 
-## To check while building
+## To check while building (done)
 
 - What runs the move: `keel setup apply` (it runs on install and update), with
   the doctor showing the result.

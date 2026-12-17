@@ -35,7 +35,7 @@ export function loadEnvFile(path: string): void {
 
 /**
  * The daemon's and CLIs' config: <dataDir>/.env first (real env still wins),
- * then the shared Keel store (Keychain + ~/.config/keel, see lib/ksconfig.ts) for
+ * then the shared Keel store (Keychain + ~/.keel/config, see lib/ksconfig.ts) for
  * whatever is still missing — tokens are set once for every Keel plugin.
  */
 export function loadDataEnv(path: string): void {

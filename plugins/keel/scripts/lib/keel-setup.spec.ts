@@ -473,7 +473,7 @@ test('update (installed): marketplace refresh, then one claude call per out-of-d
   assert.equal(out.mode, 'marketplace')
   assert.equal(out.reason, null)
   assert.equal(out.by, 'manual')
-  assert.equal(out.log, join(f.home, '.config', 'keel', 'update.log'))
+  assert.equal(out.log, join(f.home, '.keel', 'config', 'update.log'))
   const keel = out.plugins.find((p) => p.plugin === 'keel')
   assert.deepEqual(
     { from: keel?.from, to: keel?.to },
@@ -490,7 +490,7 @@ test('update (installed): marketplace refresh, then one claude call per out-of-d
   assert.deepEqual(lines(join(f.home, 'shims-calls')), [`${join(f.cache, 'keel', '1.0.7')}|shims`])
   assert.deepEqual(lines(join(f.home, 'flow-calls')), [`${join(f.cache, 'keel-board', '0.3.0')}|${f.proj}|update --no-fetch|NB=1`])
   assert.equal(out.restarted, true)
-  assert.ok(!existsSync(join(f.home, '.config', 'keel', 'update.lock')), 'the lock is released')
+  assert.ok(!existsSync(join(f.home, '.keel', 'config', 'update.lock')), 'the lock is released')
   assert.match(readFileSync(out.log, 'utf8'), /\[keel setup update\] done: updated: keel 1\.0\.6 → 1\.0\.7, keel-board 0\.2\.2 → 0\.3\.0/)
 })
 
@@ -535,7 +535,7 @@ test("update: the Keel plugins' records for folders that are gone are removed; -
   const c = runUpdate(f.home, f.bin, ['--check', '--json'])
   assert.equal(c.status, 0, c.stderr)
   assert.equal(readFileSync(ip, 'utf8'), before)
-  assert.match(readFileSync(join(f.home, '.config', 'keel', 'update.log'), 'utf8'), /keel: 1 record\(s\) for folders that are gone would be removed/)
+  assert.match(readFileSync(join(f.home, '.keel', 'config', 'update.log'), 'utf8'), /keel: 1 record\(s\) for folders that are gone would be removed/)
   // An update: the gone worktree's record goes; the live ones and a project's own bundle stay.
   const r = runUpdate(f.home, f.bin, ['--json'])
   assert.equal(r.status, 0, r.stderr)
@@ -543,7 +543,7 @@ test("update: the Keel plugins' records for folders that are gone are removed; -
   assert.deepEqual(paths('keel@keel'), [f.proj, f.wt1, unmounted])
   assert.deepEqual(paths('keel-board@keel'), [f.proj, f.wt1])
   assert.deepEqual(paths('ks-suite@karmasuite'), [f.proj])
-  assert.match(readFileSync(join(f.home, '.config', 'keel', 'update.log'), 'utf8'), new RegExp(`keel: removed 1 record\\(s\\) for folders that are gone \\(${f.wt2}\\)`))
+  assert.match(readFileSync(join(f.home, '.keel', 'config', 'update.log'), 'utf8'), new RegExp(`keel: removed 1 record\\(s\\) for folders that are gone \\(${f.wt2}\\)`))
 })
 
 test('update --no-restart: updates, refreshes the shims, leaves keel-board running', () => {
@@ -865,7 +865,7 @@ test('shims: rewrites the shims from this copy, prunes gone and marketplace regi
   assert.equal(reg.keel, undefined, 'the marketplace-mode entry is dropped')
   assert.notEqual(reg['keel-master']?.root, join(f.home, 'gone'), 'the gone root is dropped')
   const shim = readFileSync(join(f.home, '.local', 'bin', 'keel-board'), 'utf8')
-  assert.match(shim, /^# keel-shim v3$/m)
+  assert.match(shim, /^# keel-shim v4$/m)
   assert.deepEqual(lines(join(f.home, 'claude-calls')), [], 'never spawns claude')
 })
 
@@ -1027,7 +1027,7 @@ test('keel-board:datadir: several per-repo folders and no per-Mac folder is an e
   assert.equal(c?.ok, false)
   assert.match(c?.message ?? '', /repo-a/)
   assert.match(c?.message ?? '', /repo-b/)
-  assert.match(c?.fix ?? '', /^mv <the folder in use> .*\/keel-board\/mac$/)
+  assert.match(c?.fix ?? '', /^mkdir -p .*\/keel-board && mv <the folder in use> .*\/keel-board\/data$/)
   // One folder and no per-Mac one: bootstrap moves it by itself; only named.
   assert.equal(multiDoctor({ version: V2, oldFolders: ['repo-a'], noMac: true }).check('keel-board:datadir')?.level, 'info')
 })

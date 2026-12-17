@@ -749,7 +749,7 @@ export interface BackupUnitDoc {
   /** Refreshed whenever this unit had a session upload — the two always travel
    * together, so a restore gets the workflow state that matches the transcript. */
   workflow: { object: string; size: number; uploadedAt: string } | null;
-  /** The unit's time log (the keel plugin's ~/.claude/keel-time/<identifier>.jsonl). */
+  /** The unit's time log (the keel plugin's ~/.keel/time/<identifier>.jsonl). */
   timeLog?: ArchivedSession | null;
   lastArchivedAt: string;
 }

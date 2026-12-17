@@ -2,7 +2,7 @@
 // several devices). web/lib/device.ts is its twin: keep the two in step.
 //
 // The id is generated once per machine and then stored: keel config's
-// `keel.KEEL_DEVICE_ID`, in ${KEEL_CONFIG_DIR:-~/.config/keel}/keel.env (one file for the
+// `keel.KEEL_DEVICE_ID`, in ${KEEL_CONFIG_DIR:-~/.keel/config}/keel.env (one file for the
 // whole machine, every project's data dir). Lookup:
 //   1. KEEL_DEVICE_ID in the real environment (tests, several daemons on one Mac);
 //   2. the stored keel.KEEL_DEVICE_ID;
@@ -30,11 +30,13 @@
 import { execFileSync } from 'node:child_process';
 import { createHmac } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
-import { homedir, hostname } from 'node:os';
-import { join } from 'node:path';
+import { hostname } from 'node:os';
+import { dirname, join } from 'node:path';
+import { boardFiles, configFile } from './keel-home.mjs';
 
 export const DEVICE_HMAC_KEY = 'ks-flow-device';
-export const DEVICE_FILE = 'device.json';
+/** device.json: in Keel's shared config folder in the normal layout, in the data folder elsewhere (lib/keel-home.mjs). */
+export const deviceFile = (dataDir: string): string => boardFiles(dataDir).device;
 /** The keel config key (namespace `keel`) and env variable holding the id. */
 export const DEVICE_ID_KEY = 'KEEL_DEVICE_ID';
 
@@ -126,9 +128,9 @@ export function defaultDeviceName(platform: NodeJS.Platform = process.platform):
   return hostname();
 }
 
-/** ${KEEL_CONFIG_DIR:-~/.config/keel}/keel.env */
+/** The shared keel.env (lib/keel-home.mjs). */
 export function deviceConfigFile(env: NodeJS.ProcessEnv = process.env): string {
-  return join(env.KEEL_CONFIG_DIR || join(homedir(), '.config', 'keel'), 'keel.env');
+  return configFile('keel', env);
 }
 
 const KEY_LINE = new RegExp(`^\\s*(?:export\\s+)?${DEVICE_ID_KEY}\\s*=\\s*(.*?)\\s*$`);
@@ -222,7 +224,7 @@ export function computeDeviceId(env: NodeJS.ProcessEnv = process.env): string {
 /** <dataDir>/device.json, or null when missing or malformed (fields added later get their defaults). */
 export function readDeviceFile(dataDir: string): DeviceFile | null {
   try {
-    const j = JSON.parse(readFileSync(join(dataDir, DEVICE_FILE), 'utf8')) as Partial<DeviceFile>;
+    const j = JSON.parse(readFileSync(deviceFile(dataDir), 'utf8')) as Partial<DeviceFile>;
     if (typeof j.deviceId !== 'string' || !j.deviceId) return null;
     return {
       deviceId: j.deviceId,
@@ -245,8 +247,8 @@ export function writeDeviceFile(dataDir: string, f: DeviceIdentity & Partial<Dev
     name: f.name ?? null,
     deviceCount: f.deviceCount ?? 1,
   };
-  mkdirSync(dataDir, { recursive: true });
-  const path = join(dataDir, DEVICE_FILE);
+  const path = deviceFile(dataDir);
+  mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.${process.pid}.tmp`;
   writeFileSync(tmp, JSON.stringify(doc, null, 2) + '\n');
   renameSync(tmp, path);

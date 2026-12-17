@@ -82,7 +82,7 @@ export function tryCarry(env: NodeJS.ProcessEnv = process.env): { env: Record<st
   if (!tryMode(env)) return null;
   const missing = TRY_REQUIRED.filter((k) => !env[k]);
   if (missing.length) {
-    return { error: `try mode (KEEL_TRY=1) but this daemon lacks ${missing.join(', ')}: not opening a session that could not stay in try mode (it would run against the live ~/.config/keel)` };
+    return { error: `try mode (KEEL_TRY=1) but this daemon lacks ${missing.join(', ')}: not opening a session that could not stay in try mode (it would run against the live ~/.keel/config)` };
   }
   const board = env.KEEL_TRY_BOARD_PORT || '4318';
   const pb = env.KEEL_TRY_PB_PORT || '8091';

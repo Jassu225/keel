@@ -52,7 +52,7 @@
 #
 # In try mode (KEEL_TRY=1) the new window's command carries the try variables
 # (lib/try-guard.sh): its environment is not this one's, and the replacement
-# session would otherwise run against the live ~/.config/keel.
+# session would otherwise run against the live ~/.keel/config.
 #
 # Runs ps, kill and open, so a sandboxed agent needs it in the sandbox's
 # excludedCommands.

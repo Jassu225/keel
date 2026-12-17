@@ -111,7 +111,7 @@ test('data folder: try folder in try mode, KEEL_BOARD_DATA wins, else the per-Ma
     process.env.KEEL_BOARD_DATA = '/x/y';
     assert.equal(resolveDataDir(), '/x/y');
     assert.equal(pickDataDir({ env: { KEEL_TRY: '1' }, home: '/h' }).dir, '/h/.claude/plugins/data/keel-board/try');
-    assert.equal(pickDataDir({ env: {}, home: '/h' }).dir, '/h/.claude/plugins/data/keel-board/mac');
+    assert.equal(pickDataDir({ env: {}, home: '/h' }).dir, '/h/.keel/plugins/keel-board/data');
   } finally {
     process.env = was;
   }

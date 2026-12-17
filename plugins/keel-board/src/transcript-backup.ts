@@ -51,7 +51,6 @@
 // Exit codes: 0 = done (or archiving disabled — a no-op, like the archive CLI);
 // 1 = enabled but misconfigured, or an upload failed.
 import { randomUUID } from 'node:crypto';
-import { join } from 'node:path';
 import { dataDir, loadConfig } from './lib/config.js';
 import { loadDataEnv } from './lib/envfile.js';
 import { deviceId } from './lib/device.js';
@@ -74,6 +73,7 @@ import { resolveBackupProject, type BackupProject } from './lib/backup-project.j
 import { activeRun, lastSweepAt, listRuns } from './lib/backup-runs.js';
 import { createProvider, type BackupRunDoc, type BackupStore, type BackupTrigger } from './lib/db/index.js';
 import type { DeviceDoc } from './lib/db/types.js';
+import { boardFiles } from './lib/keel-home.mjs';
 
 function log(m: string): void {
   process.stdout.write(`[keel-board backup] ${m}\n`);
@@ -233,7 +233,7 @@ async function fail(args: Args, msg: string): Promise<never> {
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
 
-  loadDataEnv(join(dataDir(), '.env'));
+  loadDataEnv(boardFiles(dataDir()).env);
   const provider = createProvider(loadConfig());
   const store = provider.backups();
   // Several devices share the store: runs and units carry the device they

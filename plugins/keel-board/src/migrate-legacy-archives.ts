@@ -64,6 +64,7 @@ import {
 import { saveUnit, type ArchivedSession, type UnitArchive } from './lib/archive-index.js';
 import { createProvider } from './lib/db/index.js';
 import { flagValue, resolveBackupProject } from './lib/backup-project.js';
+import { boardFiles } from './lib/keel-home.mjs';
 
 function log(m: string): void {
   process.stdout.write(`[keel-board migrate] ${m}\n`);
@@ -144,7 +145,7 @@ interface UnitOutcome {
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
 
-  loadDataEnv(join(dataDir(), '.env'));
+  loadDataEnv(boardFiles(dataDir()).env);
   const settings = readArchiveSettings();
   if (!settings.enabled) {
     err('GCS archive is disabled in settings — nothing to migrate.');

@@ -5,10 +5,10 @@
 // meta/settings; the reminder DATA lives in the DB). mtime-gated so the daemon
 // picks up Settings changes without a restart, without re-reading the file every tick.
 import { readFileSync, statSync } from 'node:fs';
-import { join } from 'node:path';
 import { dataDir } from './config.js';
 import { projectBlock } from './projectsettings.js';
 import { parseReadFrom, type BriefingSource } from './briefing/sources.js';
+import { boardFiles } from './keel-home.mjs';
 
 // board-settings.json, parsed once per change (mtime-gated). Each getter takes
 // the project whose settings it wants (lib/projectsettings.ts: its own entry,
@@ -16,7 +16,7 @@ import { parseReadFrom, type BriefingSource } from './briefing/sources.js';
 let fileCache: Record<string, unknown> | null = null;
 let fileMtime = -1;
 function settingsFile(): Record<string, unknown> | null {
-  const path = join(dataDir(), 'board-settings.json');
+  const path = boardFiles(dataDir()).settings;
   let mtime: number;
   try {
     mtime = statSync(path).mtimeMs;

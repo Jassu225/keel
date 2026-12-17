@@ -533,6 +533,12 @@ async function forgetPreviews($: EngineInterface): Promise<void> {
   await update($, deployAtom, () => null)
 }
 
+/** A folder of ~/.keel, or where it was before while only that one is there (scripts/lib/keel-home.mjs). */
+async function keelFolder($: EngineInterface, now: string, before: string): Promise<string> {
+  const isDir = (path: string) => $.fs.stat(path).then(s => s?.kind === 'dir', () => false)
+  return (await isDir(now)) || !(await isDir(before)) ? now : before
+}
+
 /**
  * Engaged minutes per phase, from the unit's time log (scripts/time-log.sh
  * writes it; scripts/keel-time reads it the same way).
@@ -545,7 +551,8 @@ async function loadPhaseTime($: EngineInterface): Promise<void> {
   }
   // The name time-log.sh gives the file: the identifier, else the workflow folder, object-name safe.
   const id = (info.identifier ?? info.workflowDir.split('/').pop() ?? '').replace(/[^A-Za-z0-9._-]/g, '_')
-  const dir = (await $.env.get('KEEL_TIME_DIR')) ?? `${(await $.env.get('HOME')) ?? ''}/.claude/keel-time`
+  const home = (await $.env.get('HOME')) ?? ''
+  const dir = (await $.env.get('KEEL_TIME_DIR')) || (await keelFolder($, `${home}/.keel/time`, `${home}/.claude/keel-time`))
   // <dir>/<project id>/<id>.jsonl; a log from before projects sits at <dir>/<id>.jsonl until time-log.sh moves it.
   const read1 = (file: string) => $.fs.read(file).catch(() => null)
   let text = id && projectId ? await read1(`${dir}/${projectId}/${id}.jsonl`) : null
@@ -614,7 +621,7 @@ async function rootContextOf($: EngineInterface, cwd: string): Promise<RootConte
   const root = String($.plugin.root).replace(/\/+$/, '')
   return {
     home,
-    configDir: set(await $.env.get('KEEL_CONFIG_DIR')) ?? `${home}/.config/keel`,
+    configDir: set(await $.env.get('KEEL_CONFIG_DIR')) ?? (await keelFolder($, `${home}/.keel/config`, `${home}/.config/keel`)),
     claudeDir: set(await $.env.get('CLAUDE_CONFIG_DIR')) ?? `${home}/.claude`,
     cwd,
     projectPath: set(await $.env.get('KEEL_PROJECT_ROOT_PATH')),

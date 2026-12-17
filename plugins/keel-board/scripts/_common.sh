@@ -6,12 +6,12 @@
 # per-session throttle, an events.jsonl appender, and the terminal-notifier wrapper.
 #
 # One data folder per Mac (src/lib/datadir.mjs, docs/ks-flow-multi-project-spec.md
-# D5): $KEEL_BOARD_DATA, else (KEEL_TRY=1) ~/.claude/plugins/data/keel-board/try, else
-# ~/.claude/plugins/data/keel-board/mac. Which folders are
+# D5), found by keel-home.sh (kh_board_data). Which folders are
 # followed, and in which project, the daemon writes to <dataDir>/tracked.json
 # ({ "<common git dir>": {id, name, root, backup} }, D6): one git call and one
 # jq here, no node start.
 # Resolves a cwd → its keel workflow unit (ticket/project) for notification text.
+. "$(dirname "${BASH_SOURCE[0]}")/keel-home.sh"
 CONTEXT_MJS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/notify-context.mjs"
 THROTTLE_SEC="${CLAUDE_PLUGIN_OPTION_notify_throttle_sec:-20}"
 
@@ -19,12 +19,7 @@ THROTTLE_SEC="${CLAUDE_PLUGIN_OPTION_notify_throttle_sec:-20}"
 # after read_payload, before any function that touches DATA_DIR. (The cwd
 # argument is kept for the callers; it no longer picks the folder.)
 init_data_dir() {
-  # KEEL_TRY=1 (try mode, stash/bin/keel-board-try): its own folder, never the normal one.
-  if [ "${KEEL_TRY:-}" = 1 ]; then
-    DATA_DIR="${KEEL_BOARD_DATA:-$HOME/.claude/plugins/data/keel-board/try}"
-  else
-    DATA_DIR="${KEEL_BOARD_DATA:-$HOME/.claude/plugins/data/keel-board/mac}"
-  fi
+  DATA_DIR="$(kh_board_data)"
   TRACKED="$DATA_DIR/tracked.json"
   EVENTS="$DATA_DIR/events.jsonl"
   CWD_CACHE="$DATA_DIR/cwd-common"

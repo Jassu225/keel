@@ -6,7 +6,7 @@
 #   root="$(ksp_project_root "$cwd")" || exit 0     # not a project: do nothing
 #   dir="$(ksp_profile_get '.worktree.dir' "$cwd")" || exit 0   # the profile has none
 #
-# The list is ${KEEL_CONFIG_DIR:-~/.config/keel}/projects.json, written by
+# The list is ${KEEL_CONFIG_DIR:-~/.keel/config}/projects.json, written by
 # `keel project` (lib/project.ts, the one place that changes it). This file only
 # reads it, with jq and one git call, because `keel project is` costs a node start
 # (about 0.1 s) and hooks run on every prompt and at the end of every turn.
@@ -35,7 +35,9 @@
 
 _KSP_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-ksp_registry() { printf '%s/projects.json' "${KEEL_CONFIG_DIR:-$HOME/.config/keel}"; }
+. "$_KSP_LIB/keel-home.sh"
+
+ksp_registry() { printf '%s/projects.json' "$(kh_config_dir)"; }
 
 # The file the readers parse: the list itself, or, while it is there but does not
 # parse, keel-board's last good copy of it (<data dir>/projects.last-good.json,
@@ -501,12 +503,9 @@ ksp_project_id() {
 }
 
 # Where keel-board keeps its data on this Mac: one folder per Mac (KEEL_BOARD_DATA
-# overrides it). The same answer as keel-board's src/lib/datadir.mjs, without
-# starting node.
+# overrides it; KEEL_TRY=1, try mode: its own try folder). lib/keel-home.sh, no node.
 ksp_flow_data_dir() {
-  # KEEL_TRY=1 (try mode): keel-board's own try folder, never the normal one.
-  if [ "${KEEL_TRY:-}" = 1 ]; then printf '%s\n' "${KEEL_BOARD_DATA:-$HOME/.claude/plugins/data/keel-board/try}"
-  else printf '%s\n' "${KEEL_BOARD_DATA:-$HOME/.claude/plugins/data/keel-board/mac}"; fi
+  printf '%s\n' "$(kh_board_data)"
 }
 
 # Whether keel-board follows the project the folder $1 (default: the current one)

@@ -6,7 +6,8 @@ description: Read or change the Keel plugins' configuration — the KarmaSuite p
 # Keel config
 
 Tokens are secrets in the macOS Keychain (service `keel.<namespace>`); plain
-settings are in `~/.config/keel/<namespace>.env`. Both are read and written only
+settings are in `~/.keel/config/keel.env` and, for a plugin's own,
+`~/.keel/plugins/<plugin>/config/<namespace>.env`. Both are read and written only
 through `keel config` (first word of the command). The real environment wins over
 the store, and the store over the old `plugins/keel/scripts/.env`.
 

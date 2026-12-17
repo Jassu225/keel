@@ -11,8 +11,7 @@
 # name). Otherwise it is the unit alone (KAR-123), or nothing outside a workflow
 # checkout.
 #
-# Both come from keel-board's data folder, one per Mac (KEEL_BOARD_DATA, else
-# ~/.claude/plugins/data/keel-board/mac; lib/project.sh ksp_flow_data_dir): the
+# Both come from keel-board's files, one set per Mac (lib/keel-home.sh): the
 # label from device.json ({ deviceId, defaultName, label, name, deviceCount }),
 # the projects from tracked.json ({ "<commonDir>": {id, name, root, backup} }),
 # both written by keel-board's daemon. jq only, no node. Silent and empty when
@@ -22,11 +21,11 @@ declare -F ksp_project_root >/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/proj
 
 # This device's label, only while 2+ devices share the board; else nothing.
 ks_device_label() {
-  local dd
-  dd="$(ksp_flow_data_dir)"
-  [ -f "$dd/device.json" ] || return 0
+  local f
+  f="$(kh_board_file "$(ksp_flow_data_dir)" device)"
+  [ -f "$f" ] || return 0
   jq -r 'select((.deviceCount // 0) >= 2) | .label // empty | strings | gsub("\\s"; "")' \
-    "$dd/device.json" 2>/dev/null || true
+    "$f" 2>/dev/null || true
 }
 
 # The current folder's project name, only while this Mac's keel-board follows 2+

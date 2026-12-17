@@ -37,6 +37,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { launchOutcome, type EventOutcome } from './master-events.js';
 import { ksPluginRoot } from './ksroot.js';
+import { boardFiles } from './keel-home.mjs';
 
 // ── the commands the daemon runs (plugins/keel/scripts) ──────────────────────
 // Kept here, in one place: part D owns these scripts and their flags.
@@ -276,9 +277,9 @@ export function decideManualStart(input: {
 
 // ── file I/O ───────────────────────────────────────────────────────────────
 
-/** <dataDir>/master: every project's master dir lives under it. */
+/** Every project's master dir lives under it: ~/.keel/plugins/keel-master/data, or <dataDir>/master (lib/keel-home.mjs). */
 export function masterRoot(dataDir: string): string {
-  return join(dataDir, 'master');
+  return boardFiles(dataDir).master;
 }
 
 /** One project's master dir (KEEL_MASTER_DIR for its launcher and mod). */

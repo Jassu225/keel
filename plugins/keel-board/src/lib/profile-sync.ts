@@ -1,5 +1,5 @@
 // lib/profile-sync.ts — the profile and settings of each project, kept in step between this
-// Mac's `~/.config/keel/projects.json` and the store (docs/project-layers-contract.md sections 6-8,
+// Mac's `~/.keel/config/projects.json` and the store (docs/project-layers-contract.md sections 6-8,
 // docs/project-layers.md "Syncing between Macs").
 //
 // Three copies per followed project are compared:
@@ -205,7 +205,7 @@ export type SyncReason = 'start' | 'wake' | 'file' | 'projects' | 'settings';
 
 export interface ProfileSyncDeps {
   dataDir: string;
-  /** ~/.config/keel/projects.json (KEEL_CONFIG_DIR honoured: lib/projects.ts registryFile). */
+  /** ~/.keel/config/projects.json (KEEL_CONFIG_DIR honoured: lib/projects.ts registryFile). */
   registryFile: string;
   /** This device's id (`profileUpdatedBy`). */
   deviceId: string;

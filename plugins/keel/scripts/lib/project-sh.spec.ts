@@ -731,7 +731,7 @@ test('ksp_project_id and ksp_flow_follows: the list says the project, keel-board
   assert.equal(follows(mine), 1, 'listed, but not followed')
   assert.equal(follows(unlisted), 1, 'followed ids matter only for listed projects')
   // The data folder defaults to the per-Mac one under HOME.
-  assert.equal(f.sh('ksp_flow_data_dir').out, join(f.home, '.claude', 'plugins', 'data', 'keel-board', 'mac'))
+  assert.equal(f.sh('ksp_flow_data_dir').out, join(f.home, '.keel', 'plugins', 'keel-board', 'data'))
   // A broken file follows nothing.
   writeFileSync(join(data, 'tracked.json'), 'not json')
   assert.equal(follows(kar), 1)

@@ -96,7 +96,7 @@ test('flowServes: a broken registry or tracked.json serves nothing instead of th
 
 test('flowDataDir: KEEL_BOARD_DATA, else the per-Mac folder under the home folder', () => {
   assert.equal(flowDataDir({ KEEL_BOARD_DATA: '/x/data' }), '/x/data')
-  assert.equal(flowDataDir({ HOME: '/h' }), '/h/.claude/plugins/data/keel-board/mac')
+  assert.equal(flowDataDir({ HOME: '/h' }), '/h/.keel/plugins/keel-board/data')
 })
 
 // ── asking the store ────────────────────────────────────────────────────────

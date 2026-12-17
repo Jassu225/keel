@@ -33,13 +33,12 @@
 // Before the device backfill there is no meta/settings: nothing here runs and
 // the file is the only copy, as it always was.
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { SHARED_BLOCKS } from './device-backfill.js';
 import type { DeviceStore, SettingsDoc } from './db/types.js';
+import { boardFiles } from './keel-home.mjs';
 
 export { SHARED_BLOCKS };
-
-export const BOARD_SETTINGS_FILE = 'board-settings.json';
 
 type Json = Record<string, unknown>;
 
@@ -171,7 +170,7 @@ export function reconcile(file: Json, store: SettingsDoc, opts: { pendingStoreWr
 // ── the file ────────────────────────────────────────────────────────────────
 
 export function boardSettingsPath(dataDir: string): string {
-  return join(dataDir, BOARD_SETTINGS_FILE);
+  return boardFiles(dataDir).settings;
 }
 
 /** board-settings.json as an object ({} when missing or unreadable). */
@@ -186,9 +185,9 @@ export function readBoardSettings(dataDir: string): Json {
 
 /** Write board-settings.json whole, via a temp file + rename (a reader never sees half a file). */
 export function writeBoardSettings(dataDir: string, content: Json): void {
-  mkdirSync(dataDir, { recursive: true });
   const path = boardSettingsPath(dataDir);
-  const tmp = join(dataDir, `.${BOARD_SETTINGS_FILE}.${process.pid}.tmp`);
+  mkdirSync(dirname(path), { recursive: true });
+  const tmp = join(dirname(path), `.${basename(path)}.${process.pid}.tmp`);
   writeFileSync(tmp, JSON.stringify(content, null, 2));
   renameSync(tmp, path);
 }

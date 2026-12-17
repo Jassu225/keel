@@ -42,8 +42,8 @@ set -euo pipefail
 
 PLUGIN_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # The data dir, the SAME as hooks/daemon/board (src/lib/datadir.mjs): one per
-# Mac (docs/ks-flow-multi-project-spec.md D5). KEEL_BOARD_DATA overrides, else
-# ~/.claude/plugins/data/keel-board/mac, whatever the current folder. Which
+# Mac (docs/ks-flow-multi-project-spec.md D5), ~/.keel/plugins/keel-board/data
+# (scripts/keel-home.sh; KEEL_BOARD_DATA overrides), whatever the current folder. Which
 # project a command about a unit means comes from the cwd through the
 # daemon's <dataDir>/tracked.json, or --project (D6).
 #
@@ -51,18 +51,17 @@ PLUGIN_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # own data folder (.../keel-board/try), launchd job (com.keel.board.try),
 # board port (4318) and PocketBase port (8091); every command below addresses
 # those and nothing of the normal setup (not its job, folder, board or PocketBase).
+. "$PLUGIN_ROOT/scripts/keel-home.sh"
 TRY=0
 [ "${KEEL_TRY:-}" = 1 ] && TRY=1
+DATA_DIR="$(kh_board_data)"
 if [ "$TRY" = 1 ]; then
-  DATA_DIR="${KEEL_BOARD_DATA:-$HOME/.claude/plugins/data/keel-board/try}"
-  if [ "${DATA_DIR%/}" = "$HOME/.claude/plugins/data/keel-board/mac" ]; then
+  if kh_is_normal_board_data "$DATA_DIR"; then
     echo "keel-board: try mode (KEEL_TRY=1) is pointed at the normal data folder ($DATA_DIR): refusing. Unset KEEL_BOARD_DATA, or use stash/bin/keel-board-try." >&2
     exit 1
   fi
-  # Its own Keel config folder (stash/bin/keel-board-try makes it), never ~/.config/keel.
+  # Its own Keel config folder (stash/bin/keel-board-try makes it), never ~/.keel/config.
   export KEEL_CONFIG_DIR="${KEEL_CONFIG_DIR:-$HOME/.config/keel-try}"
-else
-  DATA_DIR="${KEEL_BOARD_DATA:-$HOME/.claude/plugins/data/keel-board/mac}"
 fi
 # Hand the resolved dir to every child. Without this, node entrypoints re-derive
 # it from the CWD (src/lib/datadir.mjs), so running `keel-board backup` from another
@@ -238,7 +237,7 @@ case "$cmd" in
     # then the board (no browser tab). No project to pick: the daemon follows
     # every project added on this Mac (keel project add).
     echo "starting daemon (data folder: $DATA_DIR)…"
-    "$PLUGIN_ROOT/scripts/bootstrap.sh"
+    KEEL_BOARD_OPENS=1 "$PLUGIN_ROOT/scripts/bootstrap.sh"
     sleep 1
 
     echo "daemon (launchd):"
@@ -363,9 +362,9 @@ case "$cmd" in
     if [ -n "$BE_PROJECT" ]; then
       BE_ID="$(jq -r --arg p "$BE_PROJECT" '[to_entries[] | select(.value.id == $p or (.value.name | ascii_downcase) == ($p | ascii_downcase)) | select(.value.backup != false) | .value.id] | first // empty' "$DATA_DIR/tracked.json" 2>/dev/null)"
       [ -n "$BE_ID" ] || exit 1
-      jq -e --arg p "$BE_ID" '((.projectSettings // {})[$p].gcsArchive // .gcsArchive // {}).enabled == true' "$DATA_DIR/board-settings.json" >/dev/null 2>&1 || exit 1
+      jq -e --arg p "$BE_ID" '((.projectSettings // {})[$p].gcsArchive // .gcsArchive // {}).enabled == true' "$(kh_board_file "$DATA_DIR" settings)" >/dev/null 2>&1 || exit 1
     else
-      jq -e '.gcsArchive.enabled == true' "$DATA_DIR/board-settings.json" >/dev/null 2>&1 || exit 1
+      jq -e '.gcsArchive.enabled == true' "$(kh_board_file "$DATA_DIR" settings)" >/dev/null 2>&1 || exit 1
     fi
     ;;
 

@@ -2,18 +2,18 @@
  * Where the time logs are (docs/ks-flow-multi-project-spec.md, D9).
  *
  * time-log.sh writes `<dir>/<project id>/<unit>.jsonl`, where <dir> is
- * KEEL_TIME_DIR, else ~/.claude/keel-time. A log from before projects sits at
+ * KEEL_TIME_DIR, else ~/.keel/time (lib/keel-home.mjs). A log from before projects sits at
  * `<dir>/<unit>.jsonl` until time-log.sh moves it into its project's folder the
  * first time it writes for that unit, so readers (`keel time`) look in the
  * project's folder first and then at the old name. Pure file lookups, no
  * registry: callers pass the project id.
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, statSync, writeFileSync } from 'fs';
-import { homedir } from 'os';
 import * as path from 'path';
+import { timeDir } from './keel-home.mjs';
 
 export function timeLogDir(env: NodeJS.ProcessEnv = process.env): string {
-  return env.KEEL_TIME_DIR || path.join(env.HOME || homedir(), '.claude', 'keel-time');
+  return timeDir(env);
 }
 
 /** The rule time-log.sh and keel-board's safeId() apply to a file name. */

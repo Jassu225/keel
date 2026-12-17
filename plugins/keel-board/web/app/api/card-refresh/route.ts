@@ -9,17 +9,9 @@
 import { appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { NextResponse } from 'next/server';
-import { defaultDataDir } from '@/lib/tryMode';
+import { boardDataDir as dataDir } from '@/lib/tryMode';
 
 export const dynamic = 'force-dynamic';
-
-function dataDir(): string {
-  return (
-    process.env.KEEL_BOARD_DATA ||
-    process.env.CLAUDE_PLUGIN_DATA ||
-    defaultDataDir()
-  );
-}
 
 export async function POST(req: Request): Promise<NextResponse> {
   let body: { uid?: string };

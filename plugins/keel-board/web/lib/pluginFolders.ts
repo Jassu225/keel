@@ -12,6 +12,7 @@ import { homedir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { chooseInstalled, liveRoot, realFs, rootContext, type RootFs } from './ksroot';
 import { isObject, isPromptPath, parseRef } from './profileModel';
+import { configDir } from './keel-home.mjs';
 
 export interface Locations {
   home: string;
@@ -25,7 +26,7 @@ export function defaultLocations(env: NodeJS.ProcessEnv = process.env, home = ho
   return {
     home,
     claudeDir: env.CLAUDE_CONFIG_DIR || join(home, '.claude'),
-    configDir: env.KEEL_CONFIG_DIR || join(home, '.config', 'keel'),
+    configDir: configDir(env, home),
   };
 }
 
