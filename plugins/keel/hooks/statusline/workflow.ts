@@ -95,10 +95,14 @@ const STATUSES: Record<string, PhaseStatus> = {
 
 function scalar(raw: string): string {
   const v = raw.trim()
-  if (v.length >= 2 && (v[0] === '"' || v[0] === "'") && v[v.length - 1] === v[0]) {
-    return v.slice(1, -1)
-  }
-  return v === 'null' || v === '~' ? '' : v
+  // A value in quotes, as it always was: the same quote at both ends (escaped quotes and a `#` inside it stay).
+  if (v.length >= 2 && (v[0] === '"' || v[0] === "'") && v[v.length - 1] === v[0]) return v.slice(1, -1)
+  // A quoted value followed by a YAML comment (`"x" # why`).
+  const quoted = /^(["'])(.*?)\1[ \t]+#.*$/.exec(v)
+  if (quoted) return quoted[2] ?? ''
+  // A bare one: a comment is ` #` after a space; a `#` inside a word or a URL fragment is part of the value.
+  const bare = v.replace(/[ \t]+#.*$/, '')
+  return bare === 'null' || bare === '~' ? '' : bare
 }
 
 /**

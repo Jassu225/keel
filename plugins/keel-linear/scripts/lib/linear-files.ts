@@ -237,7 +237,7 @@ export async function downloadUploads(
   files: Array<FoundFile & { n?: number }>,
   outDir: string,
   apiKey: string,
-  opts: { types?: Kind[]; fetchImpl?: FetchLike } = {},
+  opts: { types?: Kind[]; fetchImpl?: FetchLike; beforeWrite?: (path: string) => void } = {},
 ): Promise<DownloadResult[]> {
   const fetchImpl = opts.fetchImpl ?? (fetch as unknown as FetchLike);
   const results: DownloadResult[] = [];
@@ -263,6 +263,7 @@ export async function downloadUploads(
       const body = Buffer.from(await res.arrayBuffer());
       mkdirSync(outDir, { recursive: true });
       const path = join(outDir, fileNameFor(file, (file.n ?? i + 1) - 1, contentType, res.headers.get('content-disposition')));
+      opts.beforeWrite?.(path); // the final path (a link planted in the folder is followed by the write)
       writeFileSync(path, body);
       results.push({ ...base, kind, path, contentType, bytes: body.length });
     } catch (e) {

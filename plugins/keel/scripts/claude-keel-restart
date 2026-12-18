@@ -78,6 +78,14 @@ SELF="$SCRIPT_DIR/$(basename "$0")"
 PROCS="$SCRIPT_DIR/session-procs.mjs"
 LOG="$HOME/Library/Logs/claude-keel-restart.log"
 
+# Called from a Codex session (CODEX_THREAD_ID is in its shells; CLAUDE_PID only in Claude's own). Keel's Codex rules let
+# `keel session restart` run with no question, so what a Codex session may do with it is decided here, not by the rules
+# (a prefix rule can't look at a flag that comes later): its own session, and nothing else. The master is Claude Code's, never
+# a Codex session; the --apply stages are only run by the new window, which Keel starts without CODEX_* in its environment.
+IN_CODEX=""
+[ -z "${CODEX_THREAD_ID:-}" ] || [ -n "${CLAUDE_PID:-}" ] || IN_CODEX=1
+codex_refuse() { echo "keel session restart: $1 is not for a Codex session: $2" >&2; exit 2; }
+
 squash() { tr -s ' ' <<<"$1" | sed 's/^ //; s/ $//'; }
 
 # The live pid of the Claude process running session $1: its
@@ -103,6 +111,10 @@ age_of() {
   at="$(date -j -u -f '%Y-%m-%dT%H:%M:%S' "${1%%.*}" +%s 2>/dev/null || echo 0)"
   echo $(($(date +%s) - at))
 }
+
+case "${1-}" in
+  --apply | --apply-master) [ -z "$IN_CODEX" ] || codex_refuse "$1" "it is the second stage of a restart, run by the new window Keel opens" ;;
+esac
 
 # ── stage 2, in the new window: keel session restart --apply <pid> <dir> <prompt> <agent> <rc> [<plugin>…] ──
 if [ "${1-}" = "--apply" ]; then
@@ -168,8 +180,11 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+if [ -n "$MASTER" ] && [ -n "$IN_CODEX" ]; then
+  codex_refuse "--master" "a project's master is a Claude Code session; restart or stop it from the master's own session or the board"
+fi
 if [ -n "$STOP_SHELLS" ]; then
-  if [ -n "${CODEX_THREAD_ID:-}" ] && [ -z "${CLAUDE_PID:-}" ]; then
+  if [ -n "$IN_CODEX" ]; then
     echo "Nothing to stop by hand in Codex: what this session started and left running is stopped when it is replaced."
     exit 0
   fi
@@ -198,6 +213,13 @@ if [ -n "$MASTER" ]; then
   KMP_WHO="keel master restart"
   kmp_pick_id "$PROJECT_ARG" || exit 1
   PROJECT_ID="$KMP_ID"
+  # An agent session (CLAUDE_PID or CODEX_THREAD_ID in its shells) may restart or stop only its own project's master, from that
+  # master's session (KEEL_MASTER_PROJECT, which the master's launcher sets and a window Keel opens for a ticket never has). A
+  # person in a terminal and keel-board's daemon (no such variables) are not limited here. Keel's Codex rules ask for this too.
+  if [ -n "${CLAUDE_PID:-}${CODEX_THREAD_ID:-}" ] && [ "${KEEL_MASTER_PROJECT:-}" != "$PROJECT_ID" ]; then
+    echo "keel session restart: --master is for the master session of project $PROJECT_ID itself (this session is not it: KEEL_MASTER_PROJECT=${KEEL_MASTER_PROJECT:-unset}); ask the master, or run it in your own terminal" >&2
+    exit 2
+  fi
   kmp_resolve "$PROJECT_ID" || exit 1
   MASTER_DIR="$(kmp_master_dir "$PROJECT_ID")" || exit 1
   # The new master uses the same dir (keel master start honours KEEL_MASTER_DIR).
@@ -305,6 +327,13 @@ if [ -n "$MASTER" ]; then
   echo "Restart scheduled: this master ends in ~2 s and its window closes; the new one is in that window."
   exit 0
 fi
+if [ -n "$IN_CODEX" ] && [ -n "$TICKET" ]; then
+  # Only this checkout's own unit: naming another one is naming another session.
+  OWN="$("$SCRIPT_DIR/workflow-unit" 2>/dev/null | cut -f3 || true)"
+  if [ -z "$OWN" ] || [ "$OWN" = "-" ] || [ "$(tr '[:lower:]' '[:upper:]' <<<"$TICKET")" != "$(tr '[:lower:]' '[:upper:]' <<<"$OWN")" ]; then
+    codex_refuse "$TICKET" "a Codex session replaces only its own (${OWN:-not a ticket checkout}); leave the name out"
+  fi
+fi
 if [ -z "$TICKET" ]; then
   TICKET="$("$SCRIPT_DIR/workflow-unit" 2>/dev/null | cut -f3 || true)"
   [ -n "$TICKET" ] && [ "$TICKET" != "-" ] || {
@@ -314,7 +343,7 @@ if [ -z "$TICKET" ]; then
 fi
 
 # Codex: CODEX_THREAD_ID is in its shells (and CLAUDE_PID only in Claude's own).
-if [ -n "${CODEX_THREAD_ID:-}" ] && [ -z "${CLAUDE_PID:-}" ]; then
+if [ -n "$IN_CODEX" ]; then
   STATE="$("$SCRIPT_DIR/workflow-unit" 2>/dev/null | cut -f1 || true)"
   [ -n "$STATE" ] || { echo "keel session restart: not in a ticket checkout" >&2; exit 2; }
   TOP="$(git rev-parse --show-toplevel)"

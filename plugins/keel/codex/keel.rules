@@ -11,6 +11,11 @@ prefix_rule(pattern=["keel", "project", ["list", "show", "id", "root", "is"]], d
 prefix_rule(pattern=["keel", "project", "profile", ["--json", "show", "check"]], decision="allow",
   match=["keel project profile --json"], not_match=["keel project profile --set /x", "keel project profile set a b"])
 prefix_rule(pattern=["keel", "session", "restart"], decision="allow")
+# Only the plain restart of this session runs unasked. The master's (--master, --stop, --force, --handoff, --project) and the
+# internal second stages (--apply, --apply-master: they end a process by pid and start a session) ask; claude-keel-restart itself
+# also refuses them, and a unit other than the checkout's own, when run from Codex (a flag later in the line is not a prefix).
+prefix_rule(pattern=["keel", "session", "restart", ["--master", "--stop", "--force", "--handoff", "--project", "--apply", "--apply-master"]], decision="prompt",
+  match=["keel session restart --master --stop", "keel session restart --apply 1 /x p codex"], not_match=["keel session restart --rc", "keel session restart"])
 prefix_rule(pattern=["keel", ["start", "worktree", "config", "master"]], decision="prompt")
 prefix_rule(pattern=["keel", "session", "start"], decision="prompt")
 
@@ -27,15 +32,21 @@ prefix_rule(pattern=["keel-board", "auto", ["on", "off"]], decision="prompt",
   match=["keel-board auto on"], not_match=["keel-board auto status"])
 
 prefix_rule(pattern=["linear", ["project", "issue", "team", "user", "document", "label", "attachment", "cycle", "initiative"], "list"], decision="allow")
-prefix_rule(pattern=["linear", "project", ["get", "from-url", "updates", "files"]], decision="allow")
-prefix_rule(pattern=["linear", "issue", ["get", "batch-get", "files", "attachments"]], decision="allow",
-  match=["linear issue get ABC-123"], not_match=["linear issue update ABC-123"])
-prefix_rule(pattern=["linear", "document", ["get", "files"]], decision="allow")
+prefix_rule(pattern=["linear", "project", ["get", "from-url", "updates"]], decision="allow")
+prefix_rule(pattern=["linear", "issue", ["get", "batch-get", "attachments"]], decision="allow",
+  match=["linear issue get ABC-123"], not_match=["linear issue update ABC-123", "linear issue files ABC-123"])
+prefix_rule(pattern=["linear", "document", "get"], decision="allow")
 prefix_rule(pattern=["linear", "document", "comment", "list"], decision="allow")
 prefix_rule(pattern=["linear", "comment", "list"], decision="allow")
 prefix_rule(pattern=["linear", "team", "get"], decision="allow")
 prefix_rule(pattern=["linear", "user", "me"], decision="allow")
-prefix_rule(pattern=["linear", "file", "download"], decision="allow")
+# These write a file to a path the command line names (-o/--out), and an allowed command runs outside the sandbox: one aimed at
+# ~/.local/bin/keel or ~/.codex/rules would replace Keel's own shim or rules. A prefix rule can't leave a flag out, so every
+# `files` command and `file download` asks, `--list` ones too. (The CLIs also refuse such a path in Codex themselves.)
+prefix_rule(pattern=["linear", ["issue", "project", "document"], "files"], decision="prompt",
+  match=["linear issue files ABC-1 --out /x", "linear project files P --list", "linear document files D -o /x"])
+prefix_rule(pattern=["linear", "file", "download"], decision="prompt",
+  match=["linear file download https://uploads.linear.app/x --out /x"])
 prefix_rule(pattern=["linear", ["issue", "document", "comment", "attachment"], ["create", "update", "delete", "bulk-update", "relate", "unrelate"]], decision="prompt")
 prefix_rule(pattern=["linear", "document", "comment", ["create", "update", "delete"]], decision="prompt")
 prefix_rule(pattern=["linear", "project", ["update", "edit"]], decision="prompt")
@@ -46,13 +57,19 @@ prefix_rule(pattern=["slack", "message", "thread"], decision="allow",
   match=["slack message thread C1 1.2"], not_match=["slack message send C1 hi"])
 prefix_rule(pattern=["slack", "user", ["info", "presence", "me"]], decision="allow")
 prefix_rule(pattern=["slack", "usergroup", ["info", "users"]], decision="allow")
-prefix_rule(pattern=["slack", "file", ["info", "download"]], decision="allow")
+prefix_rule(pattern=["slack", "file", "info"], decision="allow")
+# Writes a file to --out (see the linear rules above), so it asks.
+prefix_rule(pattern=["slack", "file", "download"], decision="prompt",
+  match=["slack file download F1 --out /x"], not_match=["slack file info F1"])
 prefix_rule(pattern=["slack", "search", ["messages", "files"]], decision="allow")
 prefix_rule(pattern=["slack", "message", ["send", "update", "delete", "reply"]], decision="prompt")
 prefix_rule(pattern=["slack", "channel", ["create", "archive", "invite", "kick", "set-topic", "set-purpose"]], decision="prompt")
 prefix_rule(pattern=["slack", ["file", "reaction", "pin", "status"], ["upload", "delete", "add", "remove", "set", "clear"]], decision="prompt")
 
 prefix_rule(pattern=["grain", ["recording", "user", "team", "meeting-type"], "list"], decision="allow")
-prefix_rule(pattern=["grain", "recording", ["get", "window", "transcript"]], decision="allow")
+prefix_rule(pattern=["grain", "recording", ["get", "window"]], decision="allow")
+# `transcript -o/--output` writes a file to the path given (see the linear rules above), so it asks.
+prefix_rule(pattern=["grain", "recording", "transcript"], decision="prompt",
+  match=["grain recording transcript abc -o /x"], not_match=["grain recording get abc"])
 prefix_rule(pattern=["grain", "recording", ["upload", "update", "tag", "share", "unshare"]], decision="prompt")
 prefix_rule(pattern=["grain", "hook"], decision="prompt")

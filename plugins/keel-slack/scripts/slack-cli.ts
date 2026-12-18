@@ -17,7 +17,7 @@ import { tmpdir } from 'os';
 import { basename, join, dirname, resolve } from 'path';
 
 // keel's config loader and source guard, from the keel plugin's folder (lib/keel.ts)
-import { loadEnv, restoreCallerCwd, guardSource } from './lib/keel.js';
+import { loadEnv, restoreCallerCwd, guardSource, guardOutput } from './lib/keel.js';
 
 loadEnv();
 restoreCallerCwd();
@@ -1538,6 +1538,7 @@ async function downloadFiles(
       outDir = dirname(outDir);
     }
   }
+  guardOutput(outDir, 'folder'); // the default folder too, before it is made
   mkdirSync(outDir, { recursive: true });
 
   const results: Array<{ id: string; name?: string; path?: string; size?: number; contentType?: string; error?: string }> = [];
@@ -1557,6 +1558,7 @@ async function downloadFiles(
       }
       const bytes = Buffer.from(await res.arrayBuffer());
       const path = outFile ?? join(outDir, downloadName(f));
+      guardOutput(path, 'file'); // the final path, whether or not --out was given: a link planted in the folder is followed by the write
       writeFileSync(path, bytes);
       results.push({ id: f.id!, name: f.name, path, size: bytes.length, contentType: contentType.split(';')[0] || f.mimetype });
     } catch (e) {
@@ -2341,5 +2343,12 @@ emojiCmd
   .description('List custom emoji')
   .option('-j, --json', 'Output as JSON')
   .action(listEmoji);
+
+// A path the command is told to write (--out / --output / --dir): in a Codex session only inside its checkout
+// or $TMPDIR (keel's lib/write-guard.ts). Checked before anything is fetched.
+program.hook('preAction', (_command, action) => {
+  const o = action.opts() as Record<string, unknown>;
+  for (const [key, flag] of [['out', '--out']] as const) if (typeof o[key] === 'string') guardOutput(o[key] as string, flag);
+});
 
 program.parse();

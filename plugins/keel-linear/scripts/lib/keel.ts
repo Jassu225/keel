@@ -39,9 +39,26 @@ interface KeelEnv {
 interface KeelSourceGuard {
   guardSource(source: string, argv?: string[]): void;
 }
+interface KeelWriteGuard {
+  guardOutput(path: string | undefined | null, flag?: string): void;
+}
 
 const dir = keelScriptsDir();
 const load = async <T>(file: string): Promise<T> => (await import(pathToFileURL(join(dir, 'lib', file)).href)) as T;
 
 export const { loadEnv, restoreCallerCwd } = await load<KeelEnv>('env.ts');
 export const { guardSource } = await load<KeelSourceGuard>('source-guard.ts');
+
+/**
+ * Refuses an output path a Codex session may not write (lib/write-guard.ts: outside its checkout and
+ * $TMPDIR). A keel from before that file cannot check, so under Codex it refuses every explicit path
+ * rather than let one through.
+ */
+export const guardOutput: KeelWriteGuard['guardOutput'] = await load<KeelWriteGuard>('write-guard.ts').then(
+  (m) => m.guardOutput,
+  () => (path, flag = '--out') => {
+    if (!path || !process.env.CODEX_THREAD_ID) return;
+    console.error(`${flag} ${path}: refused: this keel is too old to check where a Codex session may write. Update it (keel setup update), or leave the path out.`);
+    process.exit(1);
+  },
+);

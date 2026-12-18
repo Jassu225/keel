@@ -25,7 +25,7 @@ import { homedir } from 'os';
 import { basename, join } from 'path';
 
 // keel's config loader and source guard, from the keel plugin's folder (lib/keel.ts)
-import { loadEnv, restoreCallerCwd, guardSource } from './lib/keel.js';
+import { loadEnv, restoreCallerCwd, guardSource, guardOutput } from './lib/keel.js';
 
 loadEnv();
 restoreCallerCwd();
@@ -775,6 +775,7 @@ async function getTranscript(
   }
 
   if (options.output) {
+    guardOutput(options.output, '--output');
     writeFileSync(options.output, text);
     console.log(chalk.green(`Transcript written to ${options.output} (${formatBytes(Buffer.byteLength(text))})`));
     return;
@@ -893,6 +894,7 @@ async function suggestWindow(
 async function downloadRecording(recordingId: string, options: { output?: string }): Promise<void> {
   const { buffer, ext } = await fetchMedia(recordingId);
   const target = options.output || `grain-${recordingId}.${ext}`;
+  guardOutput(target, 'file'); // also the default name in the current folder
   writeFileSync(target, buffer);
   console.log(chalk.green(`Downloaded ${formatBytes(buffer.byteLength)} to ${target}`));
 }
@@ -2451,5 +2453,12 @@ oauthCmd
       opts.json
     );
   });
+
+// A path the command is told to write (--out / --output / --dir): in a Codex session only inside its checkout
+// or $TMPDIR (keel's lib/write-guard.ts). Checked before anything is fetched.
+program.hook('preAction', (_command, action) => {
+  const o = action.opts() as Record<string, unknown>;
+  for (const [key, flag] of [['out', '--out'], ['output', '--output'], ['dir', '--dir']] as const) if (typeof o[key] === 'string') guardOutput(o[key] as string, flag);
+});
 
 program.parse();

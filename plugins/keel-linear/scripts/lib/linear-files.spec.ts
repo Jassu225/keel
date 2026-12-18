@@ -109,6 +109,18 @@ test('downloadUploads: saves with the key, sends it to uploads.linear.app only, 
   assert.deepEqual(calls.map(c => c.auth), ['lin_api_KEY', 'lin_api_KEY', undefined])
 })
 
+test('downloadUploads: beforeWrite sees each final path, and a refusal (a throw) leaves the file unwritten and is that file\'s error', async () => {
+  const dir = join(mkdtempSync(join(tmpdir(), 'lf-')), 'out')
+  const fetchImpl = fakeFetch({ [U]: () => new Response(Buffer.from('PNG'), { headers: { 'content-type': 'image/png' } }) }, [])
+  const files = [...findUploads(`![a.png](${U})`, 'description', 'description')]
+  const seen: string[] = []
+  const r = await downloadUploads(files, dir, 'k', { fetchImpl, beforeWrite: p => { seen.push(p); throw new Error('refused') } })
+  assert.deepEqual(seen, [join(dir, '01-a.png')])
+  assert.equal(r[0].error, 'refused')
+  assert.equal(r[0].path, undefined)
+  assert.equal(existsSync(join(dir, '01-a.png')), false)
+})
+
 test('downloadUploads: a 401 retries as Bearer; errors and type skips are per file', async () => {
   const dir = join(mkdtempSync(join(tmpdir(), 'lf-')), 'out')
   const calls: Call[] = []

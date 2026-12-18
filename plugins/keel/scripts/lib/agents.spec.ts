@@ -182,6 +182,39 @@ test('keel session restart --dry-run in a Codex session Keel did not start fails
   rmSync(state)
 })
 
+test('keel session restart from a Codex session: only its own unit; never --master, never the --apply stages (the rules allow the plain restart unasked)', () => {
+  ticket('codex')
+  const codex = (...a: string[]) => spawnSync(join(SCRIPTS, 'claude-keel-restart'), a, { cwd: repo, env: { ...env, CODEX_THREAD_ID: 'x' }, encoding: 'utf8' })
+  for (const a of [['--master'], ['--master', '--stop'], ['--rc', '--master'], ['--master', '--force', '--project', 'trial-abc']]) {
+    const r = codex(...a)
+    assert.equal(r.status, 2, a.join(' ') + r.stdout + r.stderr)
+    assert.match(r.stderr, /--master is not for a Codex session/)
+  }
+  for (const a of [['--apply', '1', repo, 'p', 'codex'], ['--apply-master', '1', '-', 'trial-abc', 'stop']]) {
+    const r = codex(...a)
+    assert.equal(r.status, 2, a.join(' ') + r.stdout + r.stderr)
+    assert.match(r.stderr, /second stage of a restart/)
+  }
+  const other = codex('OTHER-1', '--dry-run')
+  assert.equal(other.status, 2, other.stdout + other.stderr)
+  assert.match(other.stderr, /OTHER-1 is not for a Codex session: .*only its own \(T-1\)/)
+  // Its own unit, by name or by leaving it out, is the plain restart (a Codex session Keel did not start: the line for the next one).
+  for (const own of [[], ['T-1'], ['t-1']]) assert.match(codex(...own).stdout, /keel session start --app codex/, own.join(' '))
+  // A Claude Code session is limited to its own project's master, from that master (KEEL_MASTER_PROJECT): a ticket session is not it.
+  project({})
+  const claude = (extra: NodeJS.ProcessEnv, ...a: string[]) => spawnSync(join(SCRIPTS, 'claude-keel-restart'), ['--master', '--project', 'trial-abc', '--dry-run', ...a], { cwd: repo, env: { ...env, CLAUDE_PID: '1', ...extra }, encoding: 'utf8' })
+  for (const extra of [{}, { KEEL_MASTER_PROJECT: 'another-project' }]) {
+    const r = claude(extra)
+    assert.equal(r.status, 2, r.stdout + r.stderr)
+    assert.match(r.stderr, /--master is for the master session of project trial-abc itself/)
+  }
+  assert.doesNotMatch(claude({ KEEL_MASTER_PROJECT: 'trial-abc' }).stderr, /is for the master session/, 'the project\'s own master gets past this check (it then fails on what it finds)')
+  // No agent variables: a person's terminal and keel-board's daemon, as before.
+  const person = spawnSync(join(SCRIPTS, 'claude-keel-restart'), ['--master', '--project', 'trial-abc', '--dry-run'], { cwd: repo, env, encoding: 'utf8' })
+  assert.doesNotMatch(person.stderr, /is for the master session/)
+  rmSync(state)
+})
+
 test('keel project agent: the shared default, this Mac\'s own, and removing them', () => {
   project({ settings: { reminders: { enabled: true } } })
   const agent = (...a: string[]) => spawnSync(process.execPath, ['--import', join(SCRIPTS, 'node_modules/tsx/dist/loader.mjs'), join(SCRIPTS, 'keel-project.ts'), 'agent', ...a], { cwd: repo, env, encoding: 'utf8' })

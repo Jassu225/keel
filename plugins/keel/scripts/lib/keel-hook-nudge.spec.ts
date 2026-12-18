@@ -100,3 +100,29 @@ test('Stop: the note blocks the stop once, the turn goes on, and the stop is nei
 test('keel-hook finds the threshold in hooks/auto/nudge.ts by its line', () => {
   assert.match(readFileSync(join(REAL, '../hooks/auto/nudge.ts'), 'utf8'), /^export const THRESHOLD_PERCENT = [0-9]+/m)
 })
+
+test('the hook\'s awk gate and the mod\'s parser (parseState) agree on comments, the flow form, a phase written name-first and an iteration\'s status', async () => {
+  const { parseState } = await import('../../hooks/statusline/workflow.ts').then((m: any) => m.default ?? m)
+  const head = 'version: 2\nunit:\n  identifier: T-1\n  name: "T"\n'
+  const cases: Array<[string, string, boolean]> = [
+    ['auto:\n  on: true\n', 'phases:\n  - number: 1\n    name: a\n    status: COMPLETED\n', true],
+    ['auto:\n  on: true # why\n', 'phases:\n  - number: 1\n    name: a\n    status: COMPLETED # done\n', true],
+    ['auto:\n  on: true # why\n', 'phases:\n  - name: a\n    number: 1\n    status: IN_PROGRESS\n', false],
+    ['auto:\n  on: true\n', 'phases:\n  - name: a\n    status: IN_PROGRESS\n    number: 1\n', false],
+    ['auto:\n  on: true\n', 'phases:\n  - name: a\n    status: "IN_PROGRESS" # x\n    number: "1" # y\n', false],
+    ['auto: { on: true }\n', 'phases:\n  - name: a\n    status: COMPLETED\n    number: 1\n  - number: 2\n    name: b\n    status: IN_PROGRESS\n', true],
+    ['auto: { since: "x", by: you, on: true } # c\n', 'phases:\n  - number: 1\n    status: COMPLETED\n    iterations:\n      - session: s\n        status: IN_PROGRESS\n', true],
+    ['auto: { on: false, by: true }\n', 'phases:\n  - number: 1\n    status: COMPLETED\n', false],
+    ['auto:\n  on: false # no\n', 'phases:\n  - number: 1\n    status: COMPLETED\n', false],
+    ['', 'phases:\n  - number: 1\n    status: COMPLETED\n', false],
+  ]
+  const over = sessionLog('agree', tokenLine(FIFTY + 5000, 258_400))
+  cases.forEach(([auto, phases, nudge], i) => {
+    const yaml = head + auto + phases
+    const unit = parseState(yaml)
+    assert.equal(!!unit.auto.on && !unit.phases.some((p: { number: number; status: string }) => p.number === 1 && p.status === 'IN_PROGRESS'), nudge, `the parser: ${JSON.stringify(yaml)}`)
+    put(stateFile, yaml)
+    known(`agree${i}`)
+    assert.equal(hook('PostToolUse', `agree${i}`, over) !== null, nudge, `the hook: ${JSON.stringify(yaml)}`)
+  })
+})

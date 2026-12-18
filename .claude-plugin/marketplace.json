@@ -11,7 +11,7 @@
       "name": "keel",
       "source": "./plugins/keel",
       "description": "Keel: phased development workflows with Claude (slash commands, agents, launchers, rules and the status line)",
-      "version": "2.23.1",
+      "version": "2.23.2",
       "author": {
         "name": "Jaswanth Sai Sattenapalli"
       },
@@ -26,7 +26,7 @@
       "name": "keel-linear",
       "source": "./plugins/keel-linear",
       "description": "Linear for Keel: the linear CLI and /keel-linear:linear (issues, projects, comments, attachments, files). Keel starts Linear tickets through it",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "author": {
         "name": "Jaswanth Sai Sattenapalli"
       },
@@ -40,7 +40,7 @@
       "name": "keel-messaging",
       "source": "./plugins/keel-messaging",
       "description": "Messages between agent sessions of different apps (Claude Code and Codex), Macs and Claude accounts: the peers table with each session's routes, keel-messaging send, and delivery into Claude Code sessions",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "author": {
         "name": "Jaswanth Sai Sattenapalli"
       },
@@ -55,7 +55,7 @@
       "name": "keel-slack",
       "source": "./plugins/keel-slack",
       "description": "Slack for Keel: the slack CLI and /keel-slack:slack (messages, threads, channels, users, files, search, reactions, pins, status). The master's Briefing reads Slack through it",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "author": {
         "name": "Jaswanth Sai Sattenapalli"
       },
@@ -69,7 +69,7 @@
       "name": "keel-grain",
       "source": "./plugins/keel-grain",
       "description": "Grain for Keel: the grain CLI (calls, transcripts, AI summaries, exports, on-screen watching with claude-real-video), the grain-cli skill and the grain-recording-watcher agent",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "author": {
         "name": "Jaswanth Sai Sattenapalli"
       },
@@ -117,7 +117,7 @@
       "name": "keel-browser",
       "source": "./plugins/keel-browser",
       "description": "Browser testing: the agent-browser MCP server and a skill that records a test run as a short review video with title cards and chapters",
-      "version": "0.8.0",
+      "version": "0.8.1",
       "author": {
         "name": "Jaswanth Sai Sattenapalli"
       },

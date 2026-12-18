@@ -154,3 +154,12 @@ test('an install that fails leaves nothing behind and falls back to npx', () => 
   assert.deepEqual(versions(), [])
   assert.deepEqual(existsSync(base) ? readdirSync(base).filter(f => f.startsWith('.staging')) : [], [])
 })
+
+test("a home folder with an apostrophe in its name (O'Brien) does not break the install", () => {
+  const odd = join(T, "o'brien")
+  exe(join(odd, '.local/bin/keel'), `#!/bin/bash\n[ "$1 $2" = "root keel" ] && echo "${KEEL}"\n`)
+  const r = start({ HOME: odd, STUB_LATEST: '2.0.0' })
+  assert.equal(r.status, 0, r.stderr)
+  assert.match(r.stdout, /^ran 2\.0\.0 mcp --tools core,debug,state,tabs$/m, r.stdout + r.stderr)
+  assert.ok(existsSync(join(odd, '.keel/plugins/keel-browser/data/agent-browser/2.0.0/node_modules/.bin/agent-browser')), 'installed under that home')
+})

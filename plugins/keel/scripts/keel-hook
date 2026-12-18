@@ -80,16 +80,22 @@ unset CLAUDE_PLUGIN_ROOT CLAUDE_PLUGIN_DATA
 
 # ── auto-mode's context nudge (see the header): decided before the event is logged ─────────────
 NUDGED=""
-# 0 when state.yaml has auto.on and Phase 1 is not in progress (text only, no process but awk).
+# 0 when state.yaml has auto.on and Phase 1 is not in progress (text only, no process but awk). It reads what
+# hooks/statusline/workflow.ts parseState reads, so both say the same: `on: true # why`, the flow form, a phase
+# written with `name:` or `status:` before `number:`, a quoted or commented value. A phase's own keys sit at two
+# spaces (`  - key:` or `    key:`); the deeper `status:` of an iteration is not the phase's.
 nudge_wanted() { # state.yaml
   awk '
-    /^auto:[ \t]*\{.*on:[ \t]*true/ { on = 1 }
+    function flush() { if (num == "1" && st == "IN_PROGRESS") open = 1; num = ""; st = "" }
+    function val(line, key,   v) { v = line; sub("^[ \t]*(- )?" key ":[ \t]*", "", v); sub(/[ \t]+#.*$/, "", v); gsub(/"/, "", v); gsub(/\047/, "", v); sub(/[ \t]+$/, "", v); return v }
+    /^auto:[ \t]*\{([^}]*,)?[ \t]*on:[ \t]*true[ \t]*[,}]/ { on = 1 }
     /^auto:[ \t]*(#.*)?$/ { inauto = 1; next }
-    /^[^ #\t-]/ { inauto = 0; inph = ($0 ~ /^phases:/) }
-    inauto && /^[ \t]+on:[ \t]*true/ { on = 1 }
-    inph && /^[ \t]*- number:/ { n = $0; sub(/^[ \t]*- number:[ \t]*/, "", n); sub(/[^0-9].*$/, "", n); cur = n; col = index($0, "number:"); next }
-    inph && cur == 1 && index($0, "status:") == col && /^[ \t]*status:/ && /IN_PROGRESS/ { open = 1 }
-    END { exit (on && !open) ? 0 : 1 }
+    /^[^ #\t-]/ { flush(); inauto = 0; inph = ($0 ~ /^phases:/) }
+    inauto && /^[ \t]+on:[ \t]*true[ \t]*(#.*)?$/ { on = 1 }
+    inph && /^  - / { flush() }
+    inph && /^  (- |  )number:/ { num = val($0, "number") }
+    inph && /^  (- |  )status:/ { st = val($0, "status") }
+    END { flush(); exit (on && !open) ? 0 : 1 }
   ' "$1" 2>/dev/null
 }
 if { [ "$EVENT" = PostToolUse ] || [ "$EVENT" = Stop ]; } && [ -z "$AGENT" ] && [ "$ACTIVE" != true ] && [ -f "$LOG" ]; then

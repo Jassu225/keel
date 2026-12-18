@@ -80,6 +80,28 @@ test('parses a ticket state.yaml, ignoring look-alike keys in the summary', () =
   })
 })
 
+test('a trailing YAML comment is not part of a value: auto.on, a phase status and a quoted value', () => {
+  const unit = parseState(`version: 2
+unit:
+  identifier: T-1
+  name: "A # B" # kept inside the quotes
+  url: https://example.com/x#frag
+auto:
+  on: true # why
+  by: you # who
+phases:
+  - name: context-creation
+    status: IN_PROGRESS # now
+    number: 1 # first
+`)
+  expect(unit?.auto).toEqual({ on: true, since: '', by: 'you' })
+  expect(unit?.phases).toEqual([{ number: 1, name: 'context-creation', status: 'IN_PROGRESS', session: null, iterations: [] }])
+  expect(unit?.name).toBe('A # B')
+  expect(unit?.url).toBe('https://example.com/x#frag')
+  // A quoted value that ends in a quote and holds ` #` is kept whole (no comment is cut from it).
+  expect(parseState('unit:\n  identifier: T-1\n  name: "Fix \\"Export\\" #2 button"\n')?.name).toBe('Fix \\"Export\\" #2 button')
+})
+
 test('parses a project state.yaml: no identifier, all ten phases', () => {
   const unit = parseState(projectYaml)
   expect(unit?.kind).toBe('project')

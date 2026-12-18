@@ -4,7 +4,7 @@ Messages between agent sessions, whichever app (Claude Code or Codex), Mac or Cl
 account they run on, and the table of who is running with the way to reach each. The
 design is `docs/keel-messaging-plan.md`.
 
-**Needs** keel-board 0.35.0 or newer (its plugin data, `record` trigger, board pages, `devices --json --cache`, and each session's `plugins` and each device's `projectPlugins`)
+**Needs** keel-board 0.36.0 or newer (its plugin data, `record` trigger, board pages, `devices --json --cache`, and each session's `plugins` and each device's `projectPlugins`; `keel-plugin.json` `requires` it, and the daemon runs none of this plugin's jobs below it)
 and keel.
 
 ## Routes

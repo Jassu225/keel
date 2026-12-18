@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os';
 import { join as joinPath } from 'node:path';
 
 // keel's config loader and source guard, from the keel plugin's folder (lib/keel.ts)
-import { loadEnv, restoreCallerCwd, guardSource } from './lib/keel.js';
+import { loadEnv, restoreCallerCwd, guardSource, guardOutput } from './lib/keel.js';
 import { getLinearClient } from './lib/linear-client.js';
 import { ISSUE_SORTS, issueSort, type IssueSort } from './lib/issue-sort.js';
 import {
@@ -2131,6 +2131,7 @@ async function runFiles(label: string, collect: (client: LinearClient) => Promis
   const { files, links } = await collect(client);
   const chosen = selectFiles(files, filter);
   const dir = options.out ?? joinPath(process.env.TMPDIR || tmpdir(), 'linear-files', safeName(label));
+  guardOutput(dir, 'folder'); // the default folder too
 
   if (options.list) {
     if (options.json) {
@@ -2145,7 +2146,7 @@ async function runFiles(label: string, collect: (client: LinearClient) => Promis
     return;
   }
 
-  const results = await downloadUploads(chosen, dir, process.env.LINEAR_API_KEY!, { types: filter.types });
+  const results = await downloadUploads(chosen, dir, process.env.LINEAR_API_KEY!, { types: filter.types, beforeWrite: p => guardOutput(p, 'file') });
   const failed = results.filter(r => r.error);
   if (options.json) {
     output({ target: label, dir, total: files.length, files: results, links }, true);
@@ -2177,8 +2178,9 @@ async function downloadFiles(urls: string[], options: { out?: string; json?: boo
     process.exit(2);
   }
   const dir = options.out ?? joinPath(process.env.TMPDIR || tmpdir(), 'linear-files', 'downloads');
+  guardOutput(dir, 'folder'); // the default folder too
   const files = urls.map((u, i) => ({ ...uploadFile(u, 'description', 'link'), n: i + 1 }));
-  const results = await downloadUploads(files, dir, process.env.LINEAR_API_KEY!);
+  const results = await downloadUploads(files, dir, process.env.LINEAR_API_KEY!, { beforeWrite: p => guardOutput(p, 'file') });
   if (options.json) output({ dir, files: results }, true);
   else for (const r of results) console.log(r.path ? r.path : chalk.red(`failed ${r.url}: ${r.error}`));
   if (results.some(r => r.error)) process.exit(1);
@@ -2667,5 +2669,12 @@ initiativeCmd
   .description('List initiatives')
   .option('-j, --json', 'Output as JSON')
   .action(listInitiatives);
+
+// A path the command is told to write (--out / --output / --dir): in a Codex session only inside its checkout
+// or $TMPDIR (keel's lib/write-guard.ts). Checked before anything is fetched.
+program.hook('preAction', (_command, action) => {
+  const o = action.opts() as Record<string, unknown>;
+  for (const [key, flag] of [['out', '--out']] as const) if (typeof o[key] === 'string') guardOutput(o[key] as string, flag);
+});
 
 program.parse();

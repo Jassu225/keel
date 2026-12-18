@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { allowedPrograms, ask, mcpTables, pluginEnabled, renderRules } from '../codex-setup.mjs'
+import { allowedPrograms, ask, expandHome, mcpTables, pluginEnabled, renderRules } from '../codex-setup.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const SCRIPTS = dirname(HERE), KEEL = dirname(SCRIPTS), REPO = dirname(dirname(KEEL))
@@ -606,6 +606,76 @@ test('Keel in Codex', { skip }, async t => {
     } finally { writeFileSync(reg, was) }
   })
 
+  await t.test('what Codex has installed is asked for once per run, however many plugins; and a git marketplace upgrade has a 30 s limit', () => {
+    const entry = n => [`${n}@keel`, [{ scope: 'user', installPath: join(market, 'plugins', n), version: '0.0.0' }]]
+    const optional = ['keel-linear', 'keel-messaging', 'keel-slack', 'keel-grain', 'keel-browser']
+    const installed = join(home, '.claude/plugins/installed_plugins.json'), was = existsSync(installed) ? readFileSync(installed, 'utf8') : null
+    const log = join(T, 'codex-calls.log'), wrapper = join(T, 'codex-counting')
+    writeFileSync(wrapper, `#!/bin/bash\necho "$*" >>"${log}"\nexec codex "$@"\n`); chmodSync(wrapper, 0o755)
+    const listed = () => (existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(l => l === 'plugin list --json -m keel').length : 0)
+    try {
+      put(installed, JSON.stringify({ version: 2, plugins: Object.fromEntries(optional.map(entry)) }))
+      assert.equal(keel('setup', '--yes').status, 0)
+      assert.match(keel('setup', '--yes').stdout, /nothing to change/)
+      rmSync(log, { force: true })
+      const r = spawnSync(process.execPath, [join(SCRIPTS, 'codex-setup.mjs'), 'update'], { env: { ...env, KEEL_CODEX_BIN: wrapper }, cwd: main, encoding: 'utf8' })
+      assert.equal(r.status, 0, r.stdout + r.stderr)
+      // Six plugins checked (keel and the five), the stale ones too: one `codex plugin list`, not one per check.
+      assert.equal(listed(), 1, readFileSync(log, 'utf8'))
+    } finally { if (was === null) rmSync(installed, { force: true }); else put(installed, was); rmSync(log, { force: true }) }
+    assert.match(readFileSync(join(SCRIPTS, 'codex-setup.mjs'), 'utf8'), /'marketplace', 'upgrade', 'keel'\], \{ timeout: 30_000 \}/)
+  })
+
+  await t.test("a project root stored as ~/… counts: keel-messaging on in that folder makes the doctor's codex:auto line appear", () => {
+    const proj = join(home, 'tilde-proj'), reg = join(home, '.keel/config/projects.json'), was = readFileSync(reg, 'utf8')
+    try {
+      mkdirSync(proj, { recursive: true })
+      execFileSync('git', ['init', '-q'], { cwd: proj, env })
+      put(join(proj, '.claude/settings.local.json'), JSON.stringify({ enabledPlugins: { 'keel-messaging@keel': true } }))
+      const doctor = () => spawnSync(process.execPath, [join(SCRIPTS, 'codex-setup.mjs'), 'doctor'], { env, cwd: proj, encoding: 'utf8' }).stdout
+      const entry = roots => JSON.stringify({ ...JSON.parse(was), projects: { ...JSON.parse(was).projects, 'tilde-abc': { id: 'tilde-abc', name: 'tilde', roots, remotes: [] } } })
+      writeFileSync(reg, entry([proj]))
+      assert.match(doctor(), /codex:auto\t[^\n]*\(tilde\)/, 'the absolute root')
+      writeFileSync(reg, entry(['~/tilde-proj']))
+      assert.match(doctor(), /codex:auto\t[^\n]*\(tilde\)/, 'the same root as ~/tilde-proj')
+      writeFileSync(reg, entry(['~/somewhere-else']))
+      assert.doesNotMatch(doctor(), /\(tilde\)/, 'another root')
+    } finally { writeFileSync(reg, was) }
+  })
+
+  await t.test("autostops: the file-writing commands are named; git push and gh stay questions (no allow rule advised); git is the one on PATH; ask-master only where keel-messaging is installed", () => {
+    const installed = join(home, '.claude/plugins/installed_plugins.json'), was = existsSync(installed) ? readFileSync(installed, 'utf8') : null
+    const rules = join(codexHome, 'rules/keel-messaging.rules'), ruleText = existsSync(rules) ? readFileSync(rules, 'utf8') : null
+    try {
+      put(installed, JSON.stringify({ version: 2, plugins: {} }))
+      rmSync(rules, { force: true })
+      const without = keel('autostops').stdout
+      assert.match(without, /slack file download, linear issue files, linear project files, linear document files, linear file download, grain recording transcript \(they can write a file to any path/)
+      assert.match(without, /git push, gh pr create, gh pr comment, gh api \(they send data out with your credentials, so they stay questions/)
+      assert.doesNotMatch(without, /allow them in a rule|your own rules|ask-master/, 'no advice that would lift a rule, and no ask-master without keel-messaging')
+      assert.match(without, /no other rules file can lift that/)
+      const gitPath = execFileSync('/bin/sh', ['-c', 'command -v git'], { env, encoding: 'utf8' }).trim()
+      assert.ok(without.includes(`host_executable(name = "git", paths = [${JSON.stringify(gitPath)}])`), without)
+      assert.match(without, /prefix_rule\(pattern=\["git", \["add", "commit"\]\], decision="allow"\)/, 'only add and commit')
+      put(installed, JSON.stringify({ version: 2, plugins: { 'keel-messaging@keel': [{ scope: 'user', installPath: join(market, 'plugins/keel-messaging'), version: '0.0.0' }] } }))
+      assert.match(keel('autostops').stdout, /keel-messaging ask-master/)
+      // The doctor names what is meant to stay a question, but does not fail for ever on it: the "will stop at" part is the fixable gaps only.
+      const reg = join(home, '.keel/config/projects.json'), project = readFileSync(reg, 'utf8'), p = JSON.parse(project)
+      p.projects['trial-abc'].settings = { agent: 'codex' }
+      writeFileSync(reg, JSON.stringify(p))
+      try {
+        const line = keel('doctor').stdout.split('\n').find(l => l.startsWith('codex:auto\t'))
+        const [fixable, staying] = line.split('\t')[3].split('; and, by design, ')
+        assert.match(fixable, /will stop at: git add and git commit/)
+        assert.doesNotMatch(fixable, /git push|slack file download/)
+        assert.match(staying, /git push, gh pr create, gh pr comment, gh api and the commands that write a file to a path \(slack file download, linear … files, grain recording transcript\) stay questions/)
+      } finally { writeFileSync(reg, project) }
+    } finally {
+      if (was === null) rmSync(installed, { force: true }); else put(installed, was)
+      if (ruleText !== null) put(rules, ruleText)
+    }
+  })
+
   await t.test('auto-mode written in flow form (`auto: { on: true }`, the form the rules show) is read as on by the nudge, as the block form is', async () => {
     const state = join(wt, 'workflow/me/units/t-1/state.yaml'), was = readFileSync(state, 'utf8')
     const nudge = yaml => { writeFileSync(state, was.replace('phases:', `${yaml}phases:`)); return spawnSync(process.execPath, ['--import', join(SCRIPTS, 'node_modules/tsx/dist/loader.mjs'), join(SCRIPTS, 'auto-nudge.ts'), state, '60'], { env, encoding: 'utf8' }).stdout }
@@ -718,6 +788,41 @@ test('Keel in Codex', { skip }, async t => {
       assert.ok(shown().includes('AUTO'))
     } finally { writeFileSync(state, was) }
   })
+})
+
+test('the rendered rules: a command that writes a file to a path it is given asks, and so does anything but the plain restart of this session', { skip }, () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'keel-rules-')))
+  try {
+    // The rules as `keel setup codex` writes them for a Mac: pinned to shims that exist (--resolve-host-executables looks at the file).
+    const h = join(dir, 'home'), shim = n => join(h, '.local/bin', n)
+    for (const n of ['keel', 'keel-board', 'linear', 'slack', 'grain']) { put(shim(n), '#!/bin/sh\n'); chmodSync(shim(n), 0o755) }
+    put(join(dir, 'keel.rules'), renderRules(readFileSync(join(KEEL, 'codex/keel.rules'), 'utf8'), h))
+    const decision = line => { const [prog, ...args] = line.split(' '); return JSON.parse(execFileSync('codex', ['execpolicy', 'check', '--resolve-host-executables', '--rules', join(dir, 'keel.rules'), shim(prog), ...args], { env: { ...process.env, CODEX_HOME: join(dir, 'codex') }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })).decision ?? null }
+    for (const c of [
+      'slack file download F1 --out /Users/x/.local/bin/keel', 'slack file download F1',
+      'linear file download https://uploads.linear.app/x --out /x', 'linear issue files ABC-1', 'linear issue files ABC-1 --out /x -o /y', 'linear issue files ABC-1 --list',
+      'linear project files P --out /x', 'linear document files D -o /x',
+      'grain recording transcript r -o /x', 'grain recording transcript r --output /x',
+      'keel session restart --master', 'keel session restart --master --stop', 'keel session restart --stop', 'keel session restart --force', 'keel session restart --handoff /x', 'keel session restart --project p',
+      'keel session restart --apply 1 /x p claude', 'keel session restart --apply-master 1 - p stop',
+    ]) assert.equal(decision(c), 'prompt', c)
+    // Reading stays unasked: what the CLIs print, and this session's own plain restart.
+    for (const c of ['slack file info F1', 'slack file list', 'slack message thread C1 1.2', 'linear issue get ABC-1', 'linear issue list', 'linear project get P', 'linear document get D', 'linear issue attachments ABC-1', 'grain recording get r', 'grain recording window r', 'grain recording list', 'keel session restart', 'keel session restart --rc', 'keel session restart --dry-run', 'keel session restart --stop-shells']) assert.equal(decision(c), 'allow', c)
+    // Each program is still pinned to the shim: the same command from another path is not matched at all.
+    for (const other of [`./slack`, `/tmp/slack`, join(dir, 'slack')]) assert.equal(JSON.parse(execFileSync('codex', ['execpolicy', 'check', '--resolve-host-executables', '--rules', join(dir, 'keel.rules'), other, 'file', 'download', 'F1', '--out', '/x'], { env: { ...process.env, CODEX_HOME: join(dir, 'codex') }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })).decision ?? null, null, other)
+    // The strictest decision of every matching rule wins, so a rule of the person's own that allows one of these can't lift the question.
+    put(join(dir, 'mine.rules'), 'prefix_rule(pattern=["slack", "file", "download"], decision="allow")\nhost_executable(name = "slack", paths = [' + JSON.stringify(shim('slack')) + '])\n')
+    assert.equal(JSON.parse(execFileSync('codex', ['execpolicy', 'check', '--resolve-host-executables', '--rules', join(dir, 'keel.rules'), '--rules', join(dir, 'mine.rules'), shim('slack'), 'file', 'download', 'F1', '--out', '/x'], { env: { ...process.env, CODEX_HOME: join(dir, 'codex') }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })).decision, 'prompt')
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('a project root stored as ~/… (or $HOME/…) is this Mac\'s home folder', () => {
+  const H = process.env.HOME
+  assert.equal(expandHome('~/karmasuite/x'), `${H}/karmasuite/x`)
+  assert.equal(expandHome('$HOME/a'), `${H}/a`)
+  assert.equal(expandHome('${HOME}/a'), `${H}/a`)
+  assert.equal(expandHome('~'), H)
+  for (const p of ['/abs/~/x', '~other/x', 'rel/x', '']) assert.equal(expandHome(p), p)
 })
 
 test("a plugin's .mcp.json becomes plain server tables only for stdio servers it starts from its own folder", () => {
