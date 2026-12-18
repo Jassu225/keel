@@ -96,7 +96,8 @@ the Keel plugins switched on for it (`plugins`); `messaging` is that list holdin
   aside as a hack (user). Claude Code's Channels would be a real push: backlog.
 - The Messages page (`board/messages.tsx`).
 - A skill and short rules, loaded only where it is on; the manifests for both apps, a
-  `~/.local/bin` shim, a sandbox exclude and a line in `codex/keel.rules`.
+  `~/.local/bin` shim, a sandbox exclude and its own `codex/keel-messaging.rules` (Keel's
+  `codex/keel.rules` never names it).
 
 ## Rules for every message
 

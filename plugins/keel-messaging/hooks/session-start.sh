@@ -1,6 +1,5 @@
 #!/bin/bash
-# SessionStart: the one rule this plugin adds to a Claude Code session where it is on.
+# SessionStart: the rule this plugin adds to a Claude Code session where it is on, from
+# rules/messaging.md (Codex gets the same file through `keel hook event`).
 cat >/dev/null
-cat <<'JSON'
-{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"To message another session, of either app or on another Mac: run `keel-messaging peers --md`, then use the Recommended route of its row. That route replaces \"SendMessage to the peer\" in other instructions (the master's, for example). The `messaging` skill has the details."}}
-JSON
+jq -n --rawfile r "${BASH_SOURCE[0]%/*}/../rules/messaging.md" '{hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: ($r | rtrimstr("\n"))}}'

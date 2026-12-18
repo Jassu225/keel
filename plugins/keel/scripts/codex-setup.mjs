@@ -18,10 +18,12 @@
 //   - ~/.codex/hooks.json: codex/hooks.json's entries, added after what is there and never
 //     rewritten. Codex ties its approval to an entry's place and to every field of it.
 //     Approving is the person's (`/hooks` in Codex); nothing here does it for them.
-//   - ~/.codex/rules/keel.rules: Keel's own file, replaced when it changes.
+//   - ~/.codex/rules/keel.rules: Keel's own file, replaced when it changes; and
+//     ~/.codex/rules/keel-messaging.rules, keel-messaging's (its codex/keel-messaging.rules),
+//     only while Codex should have that plugin, removed once it shouldn't.
 // Its status line is in none of these: keel-codex passes it on the command line.
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline/promises'
@@ -36,6 +38,7 @@ const CODEX = process.env.KEEL_CODEX_BIN || [...(process.env.PATH ?? '').split('
 const CONFIG = join(CODEX_HOME, 'config.toml')
 const HOOKS = join(CODEX_HOME, 'hooks.json')
 const RULES = join(CODEX_HOME, 'rules', 'keel.rules')
+const MESSAGING_RULES = join(CODEX_HOME, 'rules', 'keel-messaging.rules')
 const MARK = '# Written by Keel (--app codex)'
 const REPO = 'https://github.com/Jassu225/keel'
 /** The repository this copy sits in, when it runs from a clone. */
@@ -186,6 +189,21 @@ const claudeHasInstalled = name => {
 }
 /** The plugins Codex should have: keel; keel-linear where this Mac has it; keel-messaging only where it is installed for Claude Code too. name → its version here. */
 const wanted = () => Object.fromEntries(['keel', 'keel-linear', 'keel-messaging'].filter(n => n !== 'keel-messaging' || claudeHasInstalled(n)).map(n => [n, rootOf(n)]).filter(([, r]) => r && existsSync(join(r, 'plugin.json'))).map(([n, r]) => [n, version(r)]))
+/** The first line of a rules file Keel wrote; a file without it is the person's and is never removed. */
+const OURS = '# Written by `keel setup codex`'
+/**
+ * The change that brings ~/.codex/rules/keel-messaging.rules in line, or null: written from
+ * keel-messaging's copy where Codex gets the plugin; removed only where Claude Code doesn't have
+ * it installed (a copy that can't be found right now removes nothing), and only when Keel wrote it.
+ */
+function messagingRulesChange(want) {
+  if ('keel-messaging' in want) {
+    const text = read(join(rootOf('keel-messaging'), 'codex', 'keel-messaging.rules'))
+    return text && read(MESSAGING_RULES) !== text ? { say: `write ${tilde(MESSAGING_RULES)}: which keel-messaging commands run without a question, and which ask`, do: () => write(MESSAGING_RULES, text) } : null
+  }
+  if (claudeHasInstalled('keel-messaging') || !(read(MESSAGING_RULES) ?? '').startsWith(OURS)) return null
+  return { say: `remove ${tilde(MESSAGING_RULES)}: keel-messaging is not installed for Claude Code`, do: () => unlinkSync(MESSAGING_RULES) }
+}
 /** What Codex has: name → { version, enabled }, from `codex plugin list --json` when it knows it, else its cache. */
 function codexHas(name) {
   const id = `${name}@keel`
@@ -272,7 +290,8 @@ function changes() {
       if (r.status !== 0) throw new Error(`codex plugin marketplace add: ${(r.stderr || r.stdout || '').trim().split('\n').pop()}`)
     } })
   }
-  for (const [name, v] of Object.entries(wanted())) {
+  const want = wanted()
+  for (const [name, v] of Object.entries(want)) {
     const has = listNow !== null && !moved ? codexHas(name) : null
     if (!has) list.push({ say: `install the plugin ${name} in Codex, switched off (a Keel worktree switches it on for itself)`, do: () => addPlugin(name) })
     else if (has.version && has.version !== v) list.push({ say: `bring Codex's ${name} from ${has.version} to ${v}`, do: () => updatePlugin(name) })
@@ -283,6 +302,8 @@ function changes() {
   if (hooks.added.length) list.push({ say: `add Keel's hooks to ${tilde(HOOKS)}, after what is there (${[...new Set(hooks.added)].join(', ')})`, do: () => write(HOOKS, JSON.stringify(hooks.hooks, null, 2) + '\n') })
   const rules = read(join(KEEL, 'codex', 'keel.rules'))
   if (read(RULES) !== rules) list.push({ say: `write ${tilde(RULES)}: which Keel commands run without a question, and which ask`, do: () => write(RULES, rules) })
+  const mr = messagingRulesChange(want)
+  if (mr) list.push(mr)
   return list
 }
 let refreshed = false
@@ -342,7 +363,8 @@ async function doctor() {
 function update() {
   if (!isSetUp() || !installed()) return 0
   let code = 0
-  for (const [name, v] of Object.entries(wanted())) {
+  const want = wanted()
+  for (const [name, v] of Object.entries(want)) {
     try {
       const has = codexHas(name)
       if (has && has.version === v) { if (has.enabled) switchOff(`${name}@keel`); continue }
@@ -354,6 +376,8 @@ function update() {
   }
   const rules = read(join(KEEL, 'codex', 'keel.rules'))
   if (existsSync(RULES) && read(RULES) !== rules) { write(RULES, rules); console.log('Codex: keel.rules rewritten') }
+  const mr = messagingRulesChange(want)
+  if (mr) { mr.do(); console.log(`Codex: ${mr.say}`) }
   return code
 }
 

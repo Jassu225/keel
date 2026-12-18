@@ -324,9 +324,10 @@ test('the same text again from one sender within 60 s is dropped; a later one is
 })
 
 test('the repeat guard holds across runs; a record handed back to waiting is not its own repeat', () => {
-  const box = setup([codexS()])
-  deliver(box, { records: [rec(U('r1'))] })
-  assert.match(deliver(box, { records: [rec(U('r2'), { createdAt: '2026-12-18T10:00:20.000Z' })] }).summary, /1 dropped/)
+  // Times near now: the guard forgets what is over 10 minutes old by the clock, between runs.
+  const box = setup([codexS()]), t0 = Date.now() - 60_000
+  deliver(box, { records: [rec(U('r1'), { createdAt: new Date(t0).toISOString() })] })
+  assert.match(deliver(box, { records: [rec(U('r2'), { createdAt: new Date(t0 + 20_000).toISOString() })] }).summary, /1 dropped/)
 })
 
 test('a record seen again after it was delivered is skipped (no second codex queue, no second update)', () => {

@@ -14,8 +14,6 @@ prefix_rule(pattern=["keel", "session", "start"], decision="prompt")
 
 # A message arrives in the other session as if the person had typed it, so they see it first.
 prefix_rule(pattern=["codex", "queue"], decision="prompt")
-prefix_rule(pattern=["keel-messaging", "peers"], decision="allow")
-prefix_rule(pattern=["keel-messaging", "send"], decision="prompt")
 
 prefix_rule(pattern=["keel-board", ["status", "devices", "device-id", "peers", "commands", "session", "master-address", "backup-enabled"]], decision="allow")
 prefix_rule(pattern=["keel-board", "desk", "show"], decision="allow")

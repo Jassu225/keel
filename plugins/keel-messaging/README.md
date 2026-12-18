@@ -23,9 +23,11 @@ A message takes the first route that works from the sender; `peers` shows it per
   (KarmaSuite's `ks-suite` bundle may bring it). `keel setup apply` writes the
   `~/.local/bin/keel-messaging` shim and `keel setup claude-settings` the sandbox exclude;
   both only where the plugin is found on the Mac.
-- Codex: `keel setup codex` installs it, off for the user; a Keel worktree's own
-  `.codex/config.toml` switches it on when it is switched on for Claude Code in that project.
-  Its rules (`codex/keel.rules`, written to `~/.codex/rules`) let `peers` run and ask before `send`.
+- Codex: `keel setup codex` installs it, off for the user, only where Claude Code has it
+  installed; a Keel worktree's own `.codex/config.toml` switches it on when it is switched on
+  for Claude Code in that project. Its command rules (`codex/keel-messaging.rules`, written to
+  `~/.codex/rules` only while Claude Code has it installed, removed after) let `peers` run and
+  ask before `send`.
 
 ## Commands
 
@@ -42,8 +44,9 @@ board are offered, never `SendMessage` or Remote Control.
 Run each as its own command, first on the line (they are sandbox-excluded). Exit codes of
 `send`: 0 sent, 1 refused (the reason is printed), 2 keel-board or the store not reachable,
 3 nothing sent: use the `SendMessage` tool as it says (Claude Code's own routes are a tool,
-not a command). The `messaging` skill and a short SessionStart rule (Claude Code) teach the
-agent the two steps.
+not a command). The `messaging` skill and its rule teach the agent the two steps. The rule is
+`rules/messaging.md`, the one copy, added only where the plugin is on: by its SessionStart hook in
+Claude Code, by Keel's `keel hook event` in Codex. Keel's own texts never mention this plugin.
 
 ## How delivery works
 

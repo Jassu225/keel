@@ -3,7 +3,7 @@
 // Skipped when `codex` isn't installed. Your ~/.codex and ~/.keel are not touched.
 import assert from 'node:assert/strict'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, test } from 'node:test'
@@ -81,6 +81,8 @@ test('Keel in Codex', { skip }, async t => {
     assert.equal(pluginEnabled(readFileSync(config, 'utf8'), 'keel-messaging@keel'), undefined, 'not installed for Claude Code: not installed here')
     assert.doesNotMatch(did.stdout, /keel-messaging/)
     assert.doesNotMatch(keel('doctor').stdout, /keel-messaging/)
+    assert.ok(!existsSync(join(codexHome, 'rules/keel-messaging.rules')), 'no keel-messaging rules either')
+    assert.doesNotMatch(readFileSync(join(codexHome, 'rules/keel.rules'), 'utf8'), /keel-messaging/, 'Keel\'s own rules never name it')
   })
 
   await t.test('keel-messaging goes into Codex once Claude Code has it installed, and stays off for the user', () => {
@@ -90,6 +92,8 @@ test('Keel in Codex', { skip }, async t => {
     const r = keel('setup', '--yes')
     assert.equal(r.status, 0, r.stdout + r.stderr)
     assert.match(r.stdout, /done: install the plugin keel-messaging in Codex/)
+    assert.match(r.stdout, /done: write .*keel-messaging\.rules/)
+    assert.equal(readFileSync(join(codexHome, 'rules/keel-messaging.rules'), 'utf8'), readFileSync(join(market, 'plugins/keel-messaging/codex/keel-messaging.rules'), 'utf8'))
     assert.doesNotMatch(r.stdout, /install the plugin keel(-linear)? in Codex/)
     assert.equal(pluginEnabled(readFileSync(config, 'utf8'), 'keel-messaging@keel'), false)
     assert.match(keel('setup', '--yes').stdout, /nothing to change/)
@@ -148,7 +152,7 @@ test('Keel in Codex', { skip }, async t => {
     const run = await codexExec(wt, 'hello')
     assert.equal(run.requests.length, 2, run.text)
     for (const part of ['# Keel in Codex', '# Keel Plugin Rules', 'In memory files, write paths', 'The project word is LARCH']) assert.ok(run.requests[0].includes(part), part)
-    assert.ok(!run.requests[0].includes('Recommended route'), 'no keel-messaging lines where it is off (its command rules in keel.rules stay)')
+    assert.ok(!run.requests[0].includes('Recommended route'), 'no keel-messaging lines where it is off')
     assert.ok(!/hook_outputs/.test(run.requests[0]), 'the rules were not cut')
     assert.ok(JSON.parse(run.requests[0]).tools.some(x => x.name === 'update_plan'), 'the plan list is on')
     assert.deepEqual(timeLog().map(e => e.event), ['SessionStart', 'UserPromptSubmit', 'PostToolUse', 'Stop', 'SessionEnd'])
@@ -351,10 +355,44 @@ test('Keel in Codex', { skip }, async t => {
   })
 
   await t.test('the rules: reading is allowed, changes ask', () => {
-    const decision = line => JSON.parse(execFileSync('codex', ['execpolicy', 'check', '--rules', join(codexHome, 'rules/keel.rules'), ...line.split(' ')], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })).decision ?? null
+    const files = ['keel.rules', 'keel-messaging.rules'].flatMap(f => ['--rules', join(codexHome, 'rules', f)])
+    const decision = line => JSON.parse(execFileSync('codex', ['execpolicy', 'check', ...files, ...line.split(' ')], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })).decision ?? null
     for (const c of ['linear issue get ABC-1', 'linear issue list', 'keel time', 'keel project profile --json', 'slack message thread C1 1.2', 'keel-board peers --md', 'keel session restart', 'keel-messaging peers --md']) assert.equal(decision(c), 'allow', c)
     for (const c of ['linear issue update ABC-1 --state Done', 'linear comment create ABC-1 hi', 'slack message send C1 hi', 'codex queue --thread A:X-1 --message hi', 'keel-messaging send KAR-1 hi', 'keel worktree remove x', 'keel-board device-run self ping']) assert.equal(decision(c), 'prompt', c)
     for (const c of ['keel project profile --set /x', 'keel project profile set a b', 'keel project add']) assert.equal(decision(c), null, c)
+  })
+
+  await t.test('keel-messaging\'s rules go once Claude Code no longer has it installed', () => {
+    const installed = join(home, '.claude/plugins/installed_plugins.json'), was = readFileSync(installed, 'utf8')
+    try {
+      put(installed, JSON.stringify({ version: 2, plugins: {} }))
+      assert.match(keel('doctor').stdout, /codex\twarn\t0\t.*remove .*keel-messaging\.rules/)
+      assert.match(keel('setup', '--yes').stdout, /done: remove .*keel-messaging\.rules/)
+      assert.ok(!existsSync(join(codexHome, 'rules/keel-messaging.rules')))
+      // A file of that name Keel didn't write is the person's: never removed.
+      put(join(codexHome, 'rules/keel-messaging.rules'), '# my own rules\n')
+      assert.doesNotMatch(keel('setup', '--yes').stdout, /keel-messaging\.rules/)
+      assert.doesNotMatch(keel('update').stdout, /keel-messaging\.rules/)
+      assert.equal(readFileSync(join(codexHome, 'rules/keel-messaging.rules'), 'utf8'), '# my own rules\n')
+    } finally { put(installed, was) }
+    // keel setup update brings it in line too, with no question.
+    assert.match(keel('update').stdout, /Codex: write .*keel-messaging\.rules/)
+    assert.equal(readFileSync(join(codexHome, 'rules/keel-messaging.rules'), 'utf8'), readFileSync(join(market, 'plugins/keel-messaging/codex/keel-messaging.rules'), 'utf8'))
+    put(installed, JSON.stringify({ version: 2, plugins: {} }))
+    try {
+      assert.match(keel('update').stdout, /Codex: remove .*keel-messaging\.rules/)
+      assert.ok(!existsSync(join(codexHome, 'rules/keel-messaging.rules')))
+    } finally { put(installed, was) }
+    assert.match(keel('setup', '--yes').stdout, /done: write .*keel-messaging\.rules/)
+  })
+
+  await t.test('a keel-messaging that is installed but can\'t be found right now leaves its rules alone', () => {
+    const folder = join(market, 'plugins/keel-messaging'), away = join(T, 'keel-messaging-away')
+    renameSync(folder, away)
+    try {
+      for (const args of [['update'], ['setup', '--yes']]) assert.doesNotMatch(keel(...args).stdout, /keel-messaging\.rules/, args.join(' '))
+      assert.ok(existsSync(join(codexHome, 'rules/keel-messaging.rules')))
+    } finally { renameSync(away, folder) }
   })
 })
 
@@ -384,7 +422,7 @@ test('keel hook adds keel-messaging\'s lines at Codex SessionStart only where th
   try {
     const fake = join(dir, 'scripts')
     mkdirSync(join(fake, 'lib'), { recursive: true })
-    for (const f of ['keel-hook', 'lib/codex.sh', 'lib/keel-home.sh']) writeFileSync(join(fake, f), readFileSync(join(SCRIPTS, f)))
+    for (const f of ['keel-hook', 'lib/codex.sh', 'lib/keel-home.sh', 'lib/keel-root.sh']) writeFileSync(join(fake, f), readFileSync(join(SCRIPTS, f)))
     writeFileSync(join(fake, 'time-log.sh'), '#!/bin/bash\ncat >/dev/null\n')
     writeFileSync(join(fake, 'ensure-setup.sh'), '#!/bin/bash\ncat >/dev/null\n')
     for (const f of ['keel-hook', 'time-log.sh', 'ensure-setup.sh']) chmodSync(join(fake, f), 0o755)
@@ -399,8 +437,10 @@ test('keel hook adds keel-messaging\'s lines at Codex SessionStart only where th
       mixed: KEEL_ON + '[plugins."keel-messaging@keel"]\nenabled = false\n[plugins."keel-linear@keel"]\nenabled = true\n',
     }
     for (const [name, toml] of Object.entries(cases)) { put(join(dir, name, '.codex/config.toml'), toml); mkdirSync(join(dir, name, '.git')); mkdirSync(join(dir, name, 'src')) }
-    const context = (event, cwd, extra = {}) => {
-      const r = spawnSync(join(fake, 'keel-hook'), ['event'], { input: JSON.stringify({ hook_event_name: event, session_id: 's', cwd: join(dir, cwd), ...extra }), encoding: 'utf8', env: { ...env, HOME: join(dir, 'home'), CODEX_HOME: join(dir, 'home/.codex') } })
+    const MESSAGING = join(REPO, 'plugins/keel-messaging')
+    const rule = readFileSync(join(MESSAGING, 'rules/messaging.md'), 'utf8').trim()
+    const context = (event, cwd, extra = {}, root = MESSAGING) => {
+      const r = spawnSync(join(fake, 'keel-hook'), ['event'], { input: JSON.stringify({ hook_event_name: event, session_id: 's', cwd: join(dir, cwd), ...extra }), encoding: 'utf8', env: { ...env, HOME: join(dir, 'home'), CODEX_HOME: join(dir, 'home/.codex'), KEEL_ROOT_KEEL_MESSAGING: root } })
       assert.equal(r.status, 0)
       return r.stdout.trim() ? JSON.parse(r.stdout).hookSpecificOutput.additionalContext : ''
     }
@@ -408,12 +448,14 @@ test('keel hook adds keel-messaging\'s lines at Codex SessionStart only where th
       const c = context('SessionStart', cwd)
       assert.ok(c.startsWith('CODEX PAGE'), cwd)
       assert.ok(c.includes('`keel-messaging peers --md`') && c.includes('Recommended route') && c.includes('"SendMessage to the peer"'), cwd)
+      assert.ok(c.endsWith(`\n\n${rule}`), "its rules/messaging.md, as it is")
     }
+    assert.equal(context('SessionStart', 'on', {}, join(dir, 'nowhere')).trim(), 'CODEX PAGE', 'no copy of keel-messaging found: no lines, no failure')
     for (const cwd of ['off', 'absent', 'mixed']) assert.equal(context('SessionStart', cwd).trim(), 'CODEX PAGE', cwd)
     assert.equal(context('UserPromptSubmit', 'on'), '', 'only at SessionStart')
-    // The same lines Claude Code's keel-messaging says (its hook is the other copy).
-    const claude = JSON.parse(execFileSync('/bin/bash', [join(REPO, 'plugins/keel-messaging/hooks/session-start.sh')], { input: '', encoding: 'utf8' })).hookSpecificOutput.additionalContext
-    for (const part of ['`keel-messaging peers --md`', 'Recommended route', '"SendMessage to the peer"']) assert.ok(claude.includes(part), part)
+    // Claude Code's keel-messaging says the same file.
+    const claude = JSON.parse(execFileSync('/bin/bash', [join(MESSAGING, 'hooks/session-start.sh')], { input: '', encoding: 'utf8' })).hookSpecificOutput.additionalContext
+    assert.equal(claude, rule)
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
