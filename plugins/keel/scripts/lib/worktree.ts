@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import chalk from 'chalk';
 import { execSync, spawn, spawnSync, type SpawnSyncReturns } from 'child_process';
+import { DEFAULT_AGENT, agentName } from './agents.mjs';
 import * as readline from 'readline';
 import { SCRIPTS_DIR } from './env.js';
 import { livePluginRoot } from './plugin-refs.js';
@@ -333,8 +334,15 @@ export function autoLaunch(auto: boolean): { args: string[]; env: Record<string,
   return { args: [], env: { KEEL_REMOTE_CONTROL: '1' } };
 }
 
+/** Stops a start whose agent can't run here, before anything is made: Codex missing, or not set up for Keel. Says why. */
+export function requireAgent(app: string): void {
+  if (app !== 'codex') return;
+  const res = spawnSync(process.execPath, [path.join(SCRIPTS_DIR, 'codex-setup.mjs'), 'able'], { stdio: ['ignore', 'ignore', 'inherit'] });
+  if (res.status !== 0) process.exit(1);
+}
+
 /**
- * Launch Claude in `worktreePath` via `keel-claude` (scripts/keel-claude).
+ * Launch the session in `worktreePath`: Codex via `keel-codex`, Claude Code via `keel-claude` (scripts/keel-claude).
  *
  * With the plugins installed that is a plain `claude`: the plugins, rules,
  * task list (the worktree's settings.local.json, written by create-worktree)
@@ -343,7 +351,7 @@ export function autoLaunch(auto: boolean): { args: string[]; env: Record<string,
  * tracking and notifications) + the rules. Either way the session is named
  * after the ticket (keel-claude's --name from the checkout's workflow unit).
  */
-function launchClaude(worktreePath: string, workflowRelPath: string, auto = false): void {
+function launchSession(worktreePath: string, workflowRelPath: string, auto = false, app: string = DEFAULT_AGENT, agentArgs: string[] = []): void {
   const initialPrompt = `/keel:project-manager Let's work on ./${workflowRelPath}/ project`;
   // --no-launch (the /keel:start-ticket skill): report where to start, don't start.
   if (process.env.KEEL_NO_LAUNCH === '1') {
@@ -353,20 +361,20 @@ function launchClaude(worktreePath: string, workflowRelPath: string, auto = fals
     if (auto) console.log('KEEL_AUTO=1');
     process.exit(0);
   }
-  console.log(chalk.blue('\nLaunching Claude in worktree...'));
+  console.log(chalk.blue(`\nLaunching ${agentName(app)} in worktree...`));
   console.log(chalk.yellow(`\n💡 Start your conversation with:`));
   console.log(chalk.bold(`   /keel:project-manager Let's work on ./${workflowRelPath}/ project\n`));
   process.chdir(worktreePath);
 
-  const launcher = path.join(SCRIPTS_DIR, 'keel-claude');
+  const launcher = path.join(SCRIPTS_DIR, app === 'codex' ? 'keel-codex' : 'keel-claude');
   const launch = autoLaunch(auto);
-  const claude = spawn(launcher, [...launch.args, initialPrompt], {
+  const claude = spawn(launcher, app === 'codex' ? [...agentArgs, initialPrompt] : [...launch.args, initialPrompt, ...agentArgs], {
     stdio: 'inherit',
     env: { ...process.env, ...launch.env },
   });
 
   claude.on('error', (err) => {
-    console.error(chalk.red(`Failed to launch claude: ${err.message}`));
+    console.error(chalk.red(`Failed to launch ${agentName(app)}: ${err.message}`));
     process.exit(1);
   });
 
@@ -389,13 +397,15 @@ function launchClaude(worktreePath: string, workflowRelPath: string, auto = fals
  * @param restoreSessionsOf - A ticket whose cloud-backup sessions to restore once
  *   the worktree exists (the user already said yes in offerCloudRestore)
  * @param options.auto - Start the session under auto-mode (autoLaunch)
+ * @param options.app - The agent to start (lib/agents.mjs); default Claude Code
+ * @param options.agentArgs - What was typed after `--`: the agent's own arguments, as they are
  */
 export async function createWorktreeAndLaunchClaude(
   worktreeName: string,
   workflowRelPath: string,
   outputPath: string,
   restoreSessionsOf?: string,
-  options: { auto?: boolean } = {},
+  options: { auto?: boolean; app?: string; agentArgs?: string[] } = {},
 ): Promise<void> {
   const existingWorktree = findExistingWorktree(worktreeName);
 
@@ -409,7 +419,7 @@ export async function createWorktreeAndLaunchClaude(
 
     // The pause only gives the notice time to be read; nobody reads it with --no-launch.
     if (process.env.KEEL_NO_LAUNCH !== '1') await waitOrEnter(REUSE_NOTICE_SECONDS);
-    launchClaude(existingWorktree, workflowRelPath, options.auto);
+    launchSession(existingWorktree, workflowRelPath, options.auto, options.app, options.agentArgs);
     return;
   }
 
@@ -461,7 +471,7 @@ export async function createWorktreeAndLaunchClaude(
     }
 
     if (restoreSessionsOf) restoreCloudSessions(restoreSessionsOf, worktreePath);
-    launchClaude(worktreePath, workflowRelPath, options.auto);
+    launchSession(worktreePath, workflowRelPath, options.auto, options.app, options.agentArgs);
   } catch (error) {
     if (error instanceof Error && 'status' in error) {
       console.error(chalk.red(`\n✗ Failed to create worktree`));

@@ -132,6 +132,8 @@ export interface ProjectSettingsDoc {
   plugins?: Record<string, unknown>;
   /** Only `enabled` and `schedule`: names and halfTime stay in the top-level block. */
   briefing?: Record<string, unknown>;
+  /** The project's default agent (`claude` or `codex`; web/lib/agents.ts): a plain string, optional. Older code ignores it. */
+  agent?: string;
   updatedAt?: string | null;
 }
 
@@ -294,7 +296,10 @@ export interface WorkUnitDoc {
   liveSessions?: LiveSession[];
   /** The newest of liveSessions. */
   activeSession?: LiveSession | null;
-  /** The entire parsed state.yaml, verbatim (for surfacing any field). */
+  /**
+   * The entire parsed state.yaml, verbatim (for surfacing any field): `auto` (lib/auto.ts) and `app`, the
+   * ticket's agent (`claude` | `codex`; absent = Claude Code; lib/agents.ts agentOf) are read from it.
+   */
   state: Record<string, unknown> | null;
 }
 

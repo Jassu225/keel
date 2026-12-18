@@ -42,7 +42,7 @@ exit 1
 const STUB_OPEN = `#!/bin/bash
 n=$(ls "$STUB_DIR" | wc -l | tr -d ' ')
 printf '%s\\0' open "$@" > "$STUB_DIR/call-$n-open"
-env | grep -E '^(CLAUDE|KEEL_|TMUX)' | cut -d= -f1 | sort > "$STUB_DIR/../open-env"
+env | grep -E '^(CLAUDE|CODEX_|KEEL_|TMUX|NO_COLOR|TERM=|COLORTERM|PAGER)' | cut -d= -f1 | sort > "$STUB_DIR/../open-env"
 [ -z "\${STUB_NO_WINDOW:-}" ] || exit 1
 : > "$STUB_DIR/../in-window" # from here on pid 4242 has been ended by the window
 while [ $# -gt 0 ] && [ "$1" != -e ]; do shift; done
@@ -119,6 +119,7 @@ function fixture() {
   })
   const f = {
     base,
+    bin,
     home,
     repo,
     out,
@@ -236,7 +237,7 @@ function restartFixture(stateYaml?: string) {
 }
 
 const FLOW_ENV = (f: ReturnType<typeof fixture>) => ({ KEEL_ROOT_KEEL_BOARD: f.tryEnv.KEEL_ROOT_KEEL_BOARD, KEEL_ROOT_KEEL: f.tryEnv.KEEL_ROOT_KEEL, KEEL_SESSION_PROCS_DIR: join(f.base, 'procs'), ...GHOSTTY(f) })
-/** The window's words after `--apply`: pid, dir, prompt, rc, then the plugins. */
+/** The window's words after `--apply`: pid, dir, prompt, agent, rc, then the plugins. */
 function applyWords(f: ReturnType<typeof fixture>): string[] {
   const words = spawnSync('/bin/bash', ['-c', `set -- ${windowCommand(f)}; printf '%s\\n' "$@"`], { encoding: 'utf8' }).stdout.split('\n')
   return words.slice(words.indexOf('--apply') + 1, -1)
@@ -254,6 +255,49 @@ test('claude-keel-restart opens a new window that ends the old session and becom
   assert.ok(!/KEEL_TRY|KEEL_BOARD_DATA|KEEL_CONFIG_DIR|CLAUDE_PLUGIN_OPTION/.test(windowCommand(f)))
   assert.match(f.claude()!.args, /\[\/keel:project-manager Let's work on \.\/workflow\/ project\]/, 'the window ended in claude, with the prompt')
   assert.ok(!f.calls().some((c) => c[0] === 'tmux'))
+})
+
+/** A Codex session in a unit's worktree: \above is the process two above the restart (pid 4242), one above is a shell. */
+function codexFixture(above: string) {
+  const f = fixture()
+  const unit = join(f.repo, 'workflow', 'me', 'units', 't-1')
+  mkdirSync(unit, { recursive: true })
+  writeFileSync(join(unit, 'state.yaml'), `version: 2\nworktree_dir: "${f.repo}"\napp: codex\nunit:\n  identifier: T-1\n  name: "T"\n  url: null\nphases: []\n`)
+  writeFileSync(join(f.bin, 'ps'), `#!/bin/bash
+case "$*" in
+  *-A*) echo '1 0 Mon Dec  1 10:00:00 2026 /sbin/launchd' ;;
+  '-p 4242 -o ppid=') echo 1 ;;
+  '-p 4243 -o ppid=') echo 4242 ;;
+  *ppid=) echo 4243 ;;
+  '-p 4242 -o command=') echo '${above}' ;;
+  *command=) echo '/bin/zsh -lc keel session restart' ;;
+esac
+`)
+  const env = { ...FLOW_ENV(f), CODEX_THREAD_ID: 'x', CODEX_CI: '1', NO_COLOR: '1', TERM: 'dumb', COLORTERM: '', PAGER: 'cat' }
+  return { f, run: (...args: string[]) => spawnSync(join(SCRIPTS_DIR, 'claude-keel-restart'), args, { cwd: f.repo, env: f.env(env), encoding: 'utf8' }) }
+}
+
+test('keel session restart in a Codex session of its own: the same new window, with codex and the clone it works from', () => {
+  const { f, run } = codexFixture('/Users/x/.local/bin/codex --no-daemon $keel:project-manager go')
+  const dry = run('--dry-run')
+  assert.match(dry.stdout, /4242 .*codex --no-daemon[\s\S]*replacing Codex session pid 4242[\s\S]*dry run/, dry.stderr)
+  assert.ok(!f.calls().some((c) => c[0] === 'open'))
+  const r = run()
+  assert.equal(r.status, 0, r.stderr + r.stdout)
+  assert.deepEqual(applyWords(f), ['4242', f.repo, "/keel:project-manager Let's work on ./workflow/me/units/t-1/ project", 'codex'])
+  assert.ok(windowCommand(f).includes(`KEEL_ROOT_KEEL=${f.tryEnv.KEEL_ROOT_KEEL}`), windowCommand(f))
+  assert.equal(readFileSync(join(f.base, 'open-env'), 'utf8').trim(), '', 'nothing of the old session reaches the window: NO_COLOR would take its colours')
+  assert.equal(f.claude(), null, 'never Claude Code instead')
+})
+
+test("keel session restart never ends Codex's shared server or the ChatGPT app", () => {
+  for (const above of ['/Users/x/.local/bin/codex app-server', '/Applications/ChatGPT.app/Contents/MacOS/ChatGPT', '/bin/zsh -c codex --no-daemon']) {
+    const { f, run } = codexFixture(above)
+    const r = run()
+    assert.equal(r.status, 0, r.stderr)
+    assert.match(r.stdout, /keel session start --app codex/)
+    assert.ok(!f.calls().some((c) => c[0] === 'open'), above)
+  }
 })
 
 test('claude-keel-restart: when no window can be opened it fails and leaves the old session alone', () => {
@@ -349,7 +393,7 @@ test('claude-keel-restart --local-plugin: the plugins reach the apply stage; no 
   const f = restartFixture('worktree_dir: "~/x"\nphases: []\n')
   const r = f.run('claude-keel-restart', ['KAR-12', '--local-plugin', 'plugin-a', '--local-plugin', 'other'], FLOW_ENV(f))
   assert.equal(r.status, 0, r.stderr + r.stdout)
-  const [, , , rc, ...plugins] = applyWords(f)
+  const [, , , , rc, ...plugins] = applyWords(f)
   assert.equal(rc, '')
   assert.deepEqual(plugins, ['plugin-a', 'other'])
   assert.doesNotMatch(r.stdout, /Auto-mode/)
@@ -361,7 +405,7 @@ test('claude-keel-restart on a ticket with auto.on: adds --rc by itself, once, a
   assert.equal(r.status, 0, r.stderr + r.stdout)
   assert.match(r.stdout, /Auto-mode is on for KAR-12/)
   assert.match(r.stdout, /Remote Control on/)
-  const [, , , rc, ...plugins] = applyWords(f)
+  const [, , , , rc, ...plugins] = applyWords(f)
   assert.equal(rc, '1')
   assert.deepEqual(plugins, [])
   assert.doesNotMatch(r.stdout, /keel-browser/)
@@ -370,7 +414,7 @@ test('claude-keel-restart on a ticket with auto.on: adds --rc by itself, once, a
   const g = restartFixture(AUTO_ON)
   const r2 = g.run('claude-keel-restart', ['KAR-12', '--rc', '--local-plugin', 'other'], FLOW_ENV(g))
   assert.equal(r2.status, 0, r2.stderr + r2.stdout)
-  const [, , , rc2, ...plugins2] = applyWords(g)
+  const [, , , , rc2, ...plugins2] = applyWords(g)
   assert.equal(rc2, '1')
   assert.deepEqual(plugins2, ['other'])
 })
@@ -379,7 +423,7 @@ test('claude-keel-restart with auto off or absent adds nothing; --dry-run says w
   const off = restartFixture('auto:\n  on: false\n  since: "2026-12-02T10:00:00.000Z"\n  by: "you"\nphases:\n  - number: 1\n    on: true\n')
   const r = off.run('claude-keel-restart', ['KAR-12'], FLOW_ENV(off))
   assert.equal(r.status, 0, r.stderr + r.stdout)
-  assert.deepEqual(applyWords(off).slice(3), [''])
+  assert.deepEqual(applyWords(off).slice(3), ['claude', ''])
   assert.doesNotMatch(r.stdout, /Auto-mode/)
 
   const on = restartFixture(AUTO_ON)
@@ -411,13 +455,15 @@ test('claude-keel-restart --apply hands the plugins and Remote Control to claude
   chmodSync(join(dir, 'claude-keel'), 0o755)
   const run = (args: string[]) => spawnSync(join(dir, 'claude-keel-restart'), ['--apply', ...args], { cwd: f.repo, env: f.env(FLOW_ENV(f)), encoding: 'utf8', timeout: 60_000 })
 
-  const r = run(['999999', wt, 'the prompt', '1', 'plugin-a', 'other'])
+  const r = run(['999999', wt, 'the prompt', 'claude', '1', 'plugin-a', 'other'])
   assert.equal(r.status, 0, r.stderr)
-  assert.equal(readFileSync(f.out, 'utf8'), `[${wt}][--rc][--local-plugin][plugin-a][--local-plugin][other][the prompt]`)
+  assert.equal(readFileSync(f.out, 'utf8'), `[${wt}][--app][claude][--rc][--local-plugin][plugin-a][--local-plugin][other][the prompt]`)
 
-  const plain = run(['999999', wt, 'the prompt', ''])
+  const plain = run(['999999', wt, 'the prompt', 'claude', ''])
   assert.equal(plain.status, 0, plain.stderr)
-  assert.equal(readFileSync(f.out, 'utf8'), `[${wt}][the prompt]`)
+  assert.equal(readFileSync(f.out, 'utf8'), `[${wt}][--app][claude][the prompt]`)
+  run(['999999', wt, 'the prompt', 'codex'])
+  assert.equal(readFileSync(f.out, 'utf8'), `[${wt}][--app][codex][the prompt]`)
 })
 
 test('claude-keel-restart under KEEL_TRY=1 refuses when a try variable is missing (nothing scheduled)', () => {

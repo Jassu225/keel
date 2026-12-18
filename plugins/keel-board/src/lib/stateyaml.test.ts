@@ -112,6 +112,15 @@ test('state.yaml: the top-level auto block reaches the card as state.auto (the b
   assert.deepEqual(parsed?.doc.state?.auto, { on: true, since: '2026-12-02T10:00:00.000Z', by: 'keel-start-ticket' });
 });
 
+test('state.yaml: the top-level app (the ticket\'s agent) reaches the card as state.app, for a ticket and a unit', () => {
+  const t = parseStateYaml(writeState('workflow/x/tickets/kar-9/state.yaml', ['app: codex', 'ticket:', '  identifier: KAR-9', '  name: T', 'phases: []', ''].join('\n')));
+  assert.equal(t?.doc.state?.app, 'codex');
+  const u = parseStateYaml(writeState('workflow/x/units/fix/state.yaml', ['app: claude', 'unit:', '  identifier: fix', '  name: Fix', 'phases: []', ''].join('\n')));
+  assert.equal(u?.doc.state?.app, 'claude');
+  const none = parseStateYaml(writeState('workflow/x/tickets/kar-8/state.yaml', ['ticket:', '  identifier: KAR-8', '  name: T', 'phases: []', ''].join('\n')));
+  assert.equal(none?.doc.state?.app, undefined);
+});
+
 test('parseStateYaml: workflow version 2 is stored under the numbers version 1 has (plan 9, implementation 10)', () => {
   const at = (n: number, name: string) => `  - number: ${n}\n    name: ${name}\n    status: COMPLETED\n`;
   const d = parseStateYaml(

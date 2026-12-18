@@ -170,6 +170,8 @@ export interface ProjectSettingsDoc {
   transcriptBackup?: Record<string, unknown>;
   /** Only `enabled` and `schedule`: names and halfTime stay in the top-level block. */
   briefing?: Record<string, unknown>;
+  /** The project's default agent (`claude` or `codex`; web/lib/agents.ts): a plain string, optional. Older code ignores it. */
+  agent?: string;
   /** When this project's settings were last saved (per project, so saves of two projects never undo each other). */
   updatedAt?: string | null;
 }
@@ -591,7 +593,8 @@ export interface WorkUnitDoc {
   inbox?: InboxCardState | null;
   /** The entire parsed state.yaml, verbatim — so the board can surface any
    * field without new plumbing. The typed fields above are extracted from it
-   * for convenient rendering. */
+   * for convenient rendering. `app` (the ticket's agent: `claude` | `codex`,
+   * absent = Claude Code) and `auto` are read from it by the board. */
   state: Record<string, unknown> | null;
   updatedAt: string;
 }
@@ -621,7 +624,18 @@ export interface PeerSession {
   statusAt: string | null;
   /** Waiting on the person (an ask, a plan, a permission): the tool and since when. */
   waiting: { tool: string; since: string } | null;
+  /** The app it runs in. Absent from older daemons, which publish only Claude Code's. */
+  app?: PeerApp;
+  /**
+   * A hash of the Claude account its Mac is signed in to (lib/claude-account.ts), never the
+   * account itself; null when unknown. Remote Control reaches only the same account's
+   * sessions. Absent from older daemons.
+   */
+  account?: string | null;
 }
+
+/** The apps a session can run in. */
+export type PeerApp = 'claude' | 'codex';
 
 /** A live interactive Claude Code process. Only the fields that stay fixed for
  * the process's life are kept, so its busy/idle flips don't rewrite the card. */

@@ -217,6 +217,7 @@ import {
   type ThreadSummary,
 } from './lib/inbox.js';
 import { boardFiles } from './lib/keel-home.mjs';
+import { readClaudeAccount } from './lib/claude-account.js';
 
 const cfg = loadConfig();
 // Try mode (KEEL_TRY=1, lib/trymode.ts): PocketBase only. Refused before any store is created.
@@ -1902,7 +1903,7 @@ function rescanLiveSessions(): void {
 let lastPeerSig: string | null = null;
 function publishPeerSessions(): void {
   if (!deviceWritesOpen()) return;
-  const sessions = peerSessions(liveProcs, [...lastJoined.values()], (id) => sessionDocs.get(id), projectOfCwd);
+  const sessions = peerSessions(liveProcs, [...lastJoined.values()], (id) => sessionDocs.get(id), projectOfCwd, readClaudeAccount());
   const sig = peerSessionsSig(sessions);
   if (sig === lastPeerSig) return;
   lastPeerSig = sig;
@@ -3151,8 +3152,10 @@ function startWatchers(): void {
   clock = scheduler(
     {
       // One `git worktree list`; per card it is the same call — whether the
-      // card's worktree is still live is a property of the whole list.
-      worktrees: { every: 60_000, run: rescanWorktrees, runFor: rescanWorktrees },
+      // card's worktree is still live is a property of the whole list. Every tick, so
+      // a ticket started in Codex gets its card in about 15 s: no session file of
+      // Codex's is watched that would show it sooner.
+      worktrees: { every: TICK_MS, run: rescanWorktrees, runFor: rescanWorktrees },
 
       // Live Claude processes per card: a crashed session leaves its pid file
       // behind, so liveness is re-checked here, not only on watcher events.

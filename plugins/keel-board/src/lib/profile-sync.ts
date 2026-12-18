@@ -41,7 +41,8 @@
 //
 // Settings: the store's `projectSettings[<id>]` is mirrored into the entry's `settings`; a hand edit
 // to the file's `settings` merge-writes only the top-level keys that changed (and a fresh `updatedAt`,
-// as the board's save does) into the store; when both changed, the store wins.
+// as the board's save does) into the store; when both changed, the store wins. A key taken out by hand
+// comes back from the store, except a plain-value one (REMOVABLE_SETTINGS: `agent`), whose field is deleted there.
 //
 // The daemon runs a pass on the projects listener, the settings listener, a change to projects.json
 // (1 s debounce), at start and at a full wake; never while the Mac sleeps. A broken projects.json
@@ -176,7 +177,18 @@ export function removesKeys(before: unknown, after: unknown): boolean {
   return Object.keys(before).some((k) => !(k in after) || removesKeys(before[k], after[k]));
 }
 
-export type SettingsAction = { action: 'none' } | { action: 'adopt' } | { action: 'pull'; replaced: boolean } | { action: 'push'; keys: string[] };
+/**
+ * Top-level keys of a project's settings that are one plain value, not a block, so a hand edit that takes
+ * the key out (`keel project agent default`) can be applied to the store: that field alone is deleted there.
+ * Any other key taken out by hand comes back from the store (a merge can't remove it).
+ */
+export const REMOVABLE_SETTINGS: readonly string[] = ['agent'];
+
+export type SettingsAction =
+  | { action: 'none' }
+  | { action: 'adopt' }
+  | { action: 'pull'; replaced: boolean }
+  | { action: 'push'; keys: string[]; /** REMOVABLE_SETTINGS keys the hand edit took out, still in the store. */ removed?: string[] };
 
 /** What to do with a project's `settings` given the file's (f), the last synced (s) and the store's (t). */
 export function decideSettings(i: { f?: Json; s?: Json; t?: Json }): SettingsAction {
@@ -185,8 +197,10 @@ export function decideSettings(i: { f?: Json; s?: Json; t?: Json }): SettingsAct
   if (tChanged) return { action: 'pull', replaced: fChanged }; // the store wins, also over a hand edit
   if (!fChanged) return { action: 'none' };
   const keys = i.f ? changedKeys(i.f, i.s) : [];
-  if (keys.length === 0) return i.t ? { action: 'pull', replaced: false } : { action: 'adopt' }; // a removal can't be merged: the store's copy comes back
-  return { action: 'push', keys };
+  const f = i.f;
+  const removed = f && i.s && i.t ? REMOVABLE_SETTINGS.filter((k) => k in i.s! && !(k in f) && k in i.t!) : [];
+  if (keys.length === 0 && removed.length === 0) return i.t ? { action: 'pull', replaced: false } : { action: 'adopt' }; // a removal can't be merged: the store's copy comes back
+  return { action: 'push', keys, ...(removed.length ? { removed } : {}) };
 }
 
 // ── the sync ────────────────────────────────────────────────────────────────
@@ -815,14 +829,17 @@ export class ProfileSync {
     const replaceKeys = d.keys.filter((k) => removesKeys(sp.settings?.[k], f![k]));
     const replace = replaceKeys.map((k) => pathName('projectSettings', id, k));
     if (replace.some((r) => r === null)) this.deps.log(`profiles: ${name}: a settings key with a dot in its name (or the project id) can't be replaced whole; the removal in it is merged, not applied`);
-    const named = replace.filter((r): r is string => r !== null);
+    // A removable key taken out by hand: its field is replaced by nothing, so the store drops it.
+    const removed = d.removed ?? [];
+    const removedNames = removed.map((k) => pathName('projectSettings', id, k)).filter((r): r is string => r !== null);
+    const named = [...replace.filter((r): r is string => r !== null), ...removedNames];
     await this.deps.store.mergeSettings({ projectSettings: { [id]: { ...patch, updatedAt } } } as Partial<SettingsDoc>, named.length ? { replace: named } : undefined);
     // What the store holds after the merge: its entry (or the file's last synced one) with these keys over it.
-    const merged: Json = applyMerge(t ?? sp.settings ?? {}, { data: { ...patch, updatedAt }, replace: replaceKeys.filter((k) => pathName('projectSettings', id, k) !== null) });
+    const merged: Json = applyMerge(t ?? sp.settings ?? {}, { data: { ...patch, updatedAt }, replace: [...replaceKeys.filter((k) => pathName('projectSettings', id, k) !== null), ...removed] });
     await this.syncWrite(id, root, { settings: merged });
     sp.settings = merged;
     if (t) sp.settingsWas = t;
     this.saveSynced();
-    actions.push(`settings-push:${d.keys.join(',')}`);
+    actions.push(`settings-push:${[...d.keys, ...removed.map((k) => `-${k}`)].join(',')}`);
   }
 }

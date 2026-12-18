@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { PeerSession } from './db/types.js';
 import type { LiveProcess } from './claude-sessions.js';
-import { formatPeers, formatPeersMarkdown, masterAddress, peerRows, peerSessions, peerSessionsSig, type PeerSource } from './peers.js';
+import { formatPeers, formatPeersMarkdown, masterAddress, peerAddress, peerRows, peerSessions, peerSessionsSig, type PeerSource } from './peers.js';
 
 const NOW = Date.parse('2026-11-17T12:00:00.000Z');
 const ago = (ms: number) => new Date(NOW - ms).toISOString();
@@ -62,6 +62,8 @@ test('peerSessions: card by folder (deepest worktree wins), title, waiting, fold
     status: 'busy',
     statusAt: null,
     waiting: { tool: 'AskUserQuestion', since: ago(30_000) },
+    app: 'claude',
+    account: null,
   });
   assert.equal(out[0].unitId, null, 'off any card');
   assert.equal(out[0].folder, 'ks');
@@ -124,17 +126,17 @@ test('formatPeersMarkdown: one table, device named once per group, addresses in 
     NOW,
   );
   const lines = formatPeersMarkdown(rows, NOW).split('\n');
-  assert.equal(lines[0], '| Device | Peer | Ticket | Title | State | Address | Pane | Started |');
-  assert.equal(lines[2], '| A · MacBook (this Mac) | `A:KAR-1` | KAR-1 | Fix \\| export | working | `bridge:session_1` | %3 | 1m ago |');
-  assert.equal(lines[3], '|  | `keel-master` | — | master session | idle | `keel-master` | — | 1m ago |');
-  assert.equal(lines[4], '| B · Mini | `B:KAR-2` | — | folder KAR-2 | running | — (no Remote Control) | — | 1m ago |');
+  assert.equal(lines[0], '| Device | Peer | App | Ticket | Title | State | Address | Pane | Started |');
+  assert.equal(lines[2], '| A · MacBook (this Mac) | `A:KAR-1` | Claude Code | KAR-1 | Fix \\| export | working | `bridge:session_1` | %3 | 1m ago |');
+  assert.equal(lines[3], '|  | `keel-master` | Claude Code | — | master session | idle | `keel-master` | — | 1m ago |');
+  assert.equal(lines[4], '| B · Mini | `B:KAR-2` | Claude Code | — | folder KAR-2 | running | — (no Remote Control) | — | 1m ago |');
   assert.equal(formatPeersMarkdown([], NOW), 'No device on the board yet.');
 });
 
 test('formatPeers: aligned text; "as of" only from the cache', () => {
   const rows = peerRows([{ deviceId: 'a', label: 'A', name: 'Mac', lastSeenAt: ago(1000), sessions: [sess({ sessionId: 's1', name: 'A:KAR-1' })] }], 'a', NOW);
   const lines = formatPeers(rows, NOW).split('\n');
-  assert.match(lines[0], /^DEVICE\s+PEER\s+TICKET\s+TITLE\s+STATE\s+ADDRESS\s+PANE\s+STARTED$/);
+  assert.match(lines[0], /^DEVICE\s+PEER\s+APP\s+TICKET\s+TITLE\s+STATE\s+ADDRESS\s+PANE\s+STARTED$/);
   assert.equal(lines[1].indexOf('A:KAR-1'), lines[0].indexOf('PEER'));
   assert.doesNotMatch(formatPeers(rows, NOW), /as of/);
   assert.match(formatPeers(rows, NOW, ago(120_000)), /as of 2m ago/);
@@ -153,11 +155,11 @@ test('peers: a Project column only when the rows hold two or more projects; name
   assert.doesNotMatch(formatPeersMarkdown(one, NOW, names).split('\n')[0], /Project/);
   const two = mk(['karmasuite-k3f9x2', 'other-a1b2c3', null]);
   const text = formatPeers(two, NOW, null, names).split('\n');
-  assert.match(text[0], /^DEVICE\s+PEER\s+PROJECT\s+TICKET/);
+  assert.match(text[0], /^DEVICE\s+PEER\s+APP\s+PROJECT\s+TICKET/);
   assert.match(text[1], /karmasuite/);
   assert.match(text[2], /other-a1b2c3/, 'an id with no name shows as itself');
   const md = formatPeersMarkdown(two, NOW, names).split('\n');
-  assert.equal(md[0], '| Device | Peer | Project | Ticket | Title | State | Address | Pane | Started |');
+  assert.equal(md[0], '| Device | Peer | App | Project | Ticket | Title | State | Address | Pane | Started |');
   assert.match(md[2], /\| karmasuite \|/);
 });
 
@@ -263,4 +265,40 @@ test('masterAddress: self.address is the Remote Control id only, never the name'
   assert.deepEqual(masterAddress(rows, KS).self, { peer: 'A:KAR-7', address: null });
   const rc = peerRows([dev('dev-a', 'A', 1000, [sess({ sessionId: 's1', pid: 11, name: 'A:KAR-7', bridgeSessionId: 'session_me' })])], 'dev-a', NOW, 11);
   assert.deepEqual(masterAddress(rc, KS).self, { peer: 'A:KAR-7', address: 'bridge:session_me' });
+});
+
+// ── app and account ──
+test('peerAddress: another Mac reaches a session only through Remote Control on the same account', () => {
+  const other = { self: false };
+  const s = (p: Partial<PeerSession>) => sess({ sessionId: 's', name: 'B:KAR-1', bridgeSessionId: 'session_b', ...p });
+  assert.deepEqual(peerAddress(s({ account: 'acc1' }), other, 'acc1'), { address: 'bridge:session_b', unreachable: null });
+  assert.deepEqual(peerAddress(s({ account: 'acc2' }), other, 'acc1'), { address: null, unreachable: 'other account' });
+  // Unknown on either side (an older daemon, an API key): not compared.
+  assert.deepEqual(peerAddress(s({}), other, 'acc1'), { address: 'bridge:session_b', unreachable: null });
+  assert.deepEqual(peerAddress(s({ account: 'acc2' }), other, null), { address: 'bridge:session_b', unreachable: null });
+  assert.deepEqual(peerAddress(s({ bridgeSessionId: null }), other, 'acc1'), { address: null, unreachable: 'no Remote Control' });
+  // This Mac: the name works, whatever the account.
+  assert.deepEqual(peerAddress(s({ bridgeSessionId: null, account: 'acc2' }), { self: true }, 'acc1'), { address: 'B:KAR-1', unreachable: null });
+  assert.deepEqual(peerAddress(s({ app: 'codex' }), { self: true }, 'acc1'), { address: null, unreachable: 'other app' });
+});
+
+test('peers: the App column, and why a row has no address; masterAddress names another account', () => {
+  const rows = peerRows(
+    [dev('dev-a', 'A', 1000, [sess({ sessionId: 's1', pid: 1, name: 'A:KAR-1', account: 'acc1' })]), dev('dev-b', 'B', 1000, [sess({ sessionId: 's2', pid: 2, name: 'karmasuite-master', bridgeSessionId: 'session_m', account: 'acc2' })])],
+    'dev-a',
+    NOW,
+    null,
+    'acc1',
+  );
+  const md = formatPeersMarkdown(rows, NOW);
+  assert.match(md, /\| Device \| Peer \| App \|/);
+  assert.match(md, /`karmasuite-master` \| Claude Code \|.*— \(other account\)/);
+  assert.match(formatPeers(rows, NOW), /- \(other account\)/);
+  assert.match(masterAddress(rows, KS).why!, /another Claude account/);
+});
+
+test('peerSessions: each session says its app and this Mac\'s account', () => {
+  const [s] = peerSessions([proc({ pid: 1, sessionId: 's1', cwd: '/w' })], [], () => undefined, () => null, 'acc1');
+  assert.equal(s.app, 'claude');
+  assert.equal(s.account, 'acc1');
 });

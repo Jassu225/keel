@@ -1,4 +1,5 @@
 ---
+name: create_pr
 description: Create a pull request (PR) with conventional commit title and standard template. Takes branch-name for which the PR needs to be created and an optional target-branch (defaults to main) for which the PR needs to be created against. Triggers - Create a PR, Create PR.
 argument-hint: <branch-name> [target-branch]
 allowed-tools: Bash(git:*), Bash(gh:*), Read

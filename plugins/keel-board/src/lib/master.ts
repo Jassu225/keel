@@ -599,7 +599,7 @@ const realEnd: EndDeps = {
   },
 };
 
-/** End a master session that did not stop: its process (SIGTERM); its window closes with it. Returns what was done, for the log. */
+/** End a master session that did not stop: its process (SIGTERM); its window is then a plain shell. Returns what was done, for the log. */
 export function endMasterSession(session: MasterSession | null, pid: number | null, deps: EndDeps = realEnd): string {
   const done: string[] = [];
   const target = pid ?? session?.pid ?? null;

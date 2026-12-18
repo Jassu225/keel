@@ -1,4 +1,5 @@
 ---
+name: research_codebase
 description: Document codebase as-is with a single living research document
 argument-hint: [project-directory-path]
 ---
@@ -162,7 +163,7 @@ update_log:
 
 - Check if on main branch or if commit is pushed: `git branch --show-current` and `git status`
 - If on main/master or pushed, generate GitHub permalinks:
-  - Get repo info: `gh repo view --json owner,name`
+  - Get the owner and repo from `git remote get-url origin`
   - Create permalinks: `https://github.com/{owner}/{repo}/blob/{commit}/{file}#L{line}`
 - Replace local file references with permalinks in the document
 

@@ -23,7 +23,8 @@
 # that session left running (session-procs.mjs: dev servers, watchers) and then
 # becomes the new session: the project-manager prompt, which reads the latest
 # handoff and carries on. When no window can be opened, the old session is left as
-# it is. The old window closes, also when the person typed the command there: the
+# it is. The old window closes (else a session that ends leaves its window at a
+# prompt: keel-window), also when the person typed the command there: the
 # shell it was typed in is ended, which closes that tab or pane and no other.
 # (--stop closes only a window Keel opened.)
 # Log: ~/Library/Logs/claude-keel-restart.log.
@@ -50,6 +51,12 @@
 # fresh-handoff check applies, --force skips it) and the session is ended, which
 # closes its window.
 #
+# Codex: run inside a session Keel started (`codex --no-daemon`, scripts/keel-codex),
+# this replaces it the same way: the process is the one above this script, since
+# keel-board doesn't know Codex sessions. In any other Codex session (the ChatGPT app,
+# Codex's shared server, which runs other sessions too) and for a Codex ticket named from
+# outside, it prints the line that starts the next one, and changes nothing.
+#
 # In try mode (KEEL_TRY=1) the new window's command carries the try variables
 # (lib/try-guard.sh): its environment is not this one's, and the replacement
 # session would otherwise run against the live ~/.keel/config.
@@ -65,6 +72,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 SELF="$SCRIPT_DIR/$(basename "$0")"
 . "$SCRIPT_DIR/lib/keel-root.sh"
 . "$SCRIPT_DIR/lib/terminal.sh"
+. "$SCRIPT_DIR/lib/codex.sh"
 PROCS="$SCRIPT_DIR/session-procs.mjs"
 LOG="$HOME/Library/Logs/claude-keel-restart.log"
 
@@ -94,19 +102,20 @@ age_of() {
   echo $(($(date +%s) - at))
 }
 
-# ── stage 2, in the new window: keel session restart --apply <pid> <dir> <prompt> <rc> [<plugin>…] ──
+# ── stage 2, in the new window: keel session restart --apply <pid> <dir> <prompt> <agent> <rc> [<plugin>…] ──
 if [ "${1-}" = "--apply" ]; then
-  PID="$2" DIR="$3" PROMPT="$4" RC="${5-}"
+  PID="$2" DIR="$3" PROMPT="$4" APP="$5" RC="${6-}"
   # The rest are on-demand plugins for the new session (--local-plugin each).
   LP=()
-  if [ $# -ge 6 ]; then for p in "${@:6}"; do LP+=(--local-plugin "$p"); done; fi
+  if [ $# -ge 7 ]; then for p in "${@:7}"; do LP+=(--local-plugin "$p"); done; fi
   mkdir -p "$(dirname "$LOG")"
   echo "$(date '+%F %T') restart: pid $PID → $DIR" | tee -a "$LOG"
   # The calling agent gets this script's output before its session ends.
   sleep 2
   node "$PROCS" end "$PID" --close-shell 2>&1 | tee -a "$LOG"
   cd "$DIR"
-  exec "$SCRIPT_DIR/claude-keel" ${RC:+--rc} ${LP[@]+"${LP[@]}"} "$PROMPT"
+  # The agent of the session it replaces, never the project's default.
+  exec "$SCRIPT_DIR/claude-keel" --app "$APP" ${RC:+--rc} ${LP[@]+"${LP[@]}"} "$PROMPT"
 fi
 
 # ── stage 2 for the master: --apply-master <pid|-> <session id|-> <project id> <restart|stop> ──
@@ -158,6 +167,10 @@ while [ $# -gt 0 ]; do
   shift
 done
 if [ -n "$STOP_SHELLS" ]; then
+  if [ -n "${CODEX_THREAD_ID:-}" ] && [ -z "${CLAUDE_PID:-}" ]; then
+    echo "Nothing to stop by hand in Codex: what this session started and left running is stopped when it is replaced."
+    exit 0
+  fi
   [ -n "${CLAUDE_PID:-}" ] || { echo "keel session restart: --stop-shells works inside a Claude session only" >&2; exit 2; }
   exec node "$PROCS" stop-shells "$CLAUDE_PID"
 fi
@@ -298,6 +311,40 @@ if [ -z "$TICKET" ]; then
   }
 fi
 
+# Codex: CODEX_THREAD_ID is in its shells (and CLAUDE_PID only in Claude's own).
+if [ -n "${CODEX_THREAD_ID:-}" ] && [ -z "${CLAUDE_PID:-}" ]; then
+  STATE="$("$SCRIPT_DIR/workflow-unit" 2>/dev/null | cut -f1 || true)"
+  [ -n "$STATE" ] || { echo "keel session restart: not in a ticket checkout" >&2; exit 2; }
+  TOP="$(git rev-parse --show-toplevel)"
+  WF="$(dirname "$STATE")"
+  WF="${WF#"$TOP"/}"
+  CHAIN="$(kcx_above)"
+  PID="$(kcx_session_pid <<<"$CHAIN")"
+  if [ -n "$DRY" ]; then
+    echo "Above this command:"
+    cut -c1-160 <<<"$CHAIN" | sed 's/^/  /'
+  fi
+  if [ -z "$PID" ]; then
+    kcx_next_line "$TOP" "$WF"
+    exit 0
+  fi
+  PROMPT="/keel:project-manager Let's work on ./$WF/ project"
+  echo "$TICKET: replacing Codex session pid $PID with a fresh one in a new window, in $TOP"
+  echo "First message: $PROMPT"
+  [ -z "$DRY" ] || { echo "(dry run: nothing killed)"; exit 0; }
+  . "$SCRIPT_DIR/lib/keel-config.sh"
+  . "$SCRIPT_DIR/lib/peer-name.sh"
+  # A window gets no KEEL_* (lib/terminal.sh). Codex's hooks run `keel` from PATH, so a
+  # session working from a clone (KEEL_ROOT_<NAME>) has to hand that on.
+  ROOTS=()
+  for v in $(compgen -e KEEL_ROOT_ || true); do ROOTS+=("$v=${!v}"); done
+  KS_WINDOW_BG=1 ks_start_window "$TOP" "$(ks_peer_name_in "$TOP" 2>/dev/null || echo "$TICKET")" \
+    env ${ROOTS[@]+"${ROOTS[@]}"} "$SELF" --apply "$PID" "$TOP" "$PROMPT" codex \
+    || { echo "keel session restart: could not open a terminal window (Ghostty or Terminal.app); the running session is left as it is" >&2; kcx_next_line "$TOP" "$WF" >&2; exit 1; }
+  echo "Restart scheduled: this session ends in ~2 s."
+  exit 0
+fi
+
 # The keel-board CLI from its plugin folder on this Mac (never a lookup that starts
 # claude, never a bare name on PATH): without keel-board there is no session record.
 KEEL_BOARD_ROOT="$(ksr_live_root keel-board 2>/dev/null || true)"
@@ -314,6 +361,10 @@ WF="$(jq -r '.workflowDir' <<<"$INFO")"
 # The calling session if it is one of the ticket's, else the newest one.
 TARGET="$(jq -c --arg me "${CLAUDE_PID:-}" '
   (.liveSessions | map(select((.pid | tostring) == $me)) | first) // .activeSession' <<<"$INFO")"
+if [ "$TARGET" = "null" ] && [ "$(node "$SCRIPT_DIR/lib/agents.mjs" ticket "$DIR" 2>/dev/null || true)" = codex ]; then
+  kcx_next_line "$DIR" "$WF" >&2
+  exit 1
+fi
 [ "$TARGET" != "null" ] || { echo "keel session restart: no live Claude session for $TICKET" >&2; exit 1; }
 PID="$(jq -r .pid <<<"$TARGET")"
 LIVE_COUNT="$(jq '.liveSessions | length' <<<"$INFO")"
@@ -359,6 +410,6 @@ node "$PROCS" list "$PID" || true
 . "$SCRIPT_DIR/lib/keel-config.sh"
 . "$SCRIPT_DIR/lib/peer-name.sh"
 NAME="$(ks_peer_name_in "$DIR" 2>/dev/null || true)"
-KS_WINDOW_BG=1 ks_start_window "$DIR" "${NAME:-$TICKET}" "$SELF" --apply "$PID" "$DIR" "$PROMPT" "$RC" ${LOCAL_PLUGINS[@]+"${LOCAL_PLUGINS[@]}"} \
+KS_WINDOW_BG=1 ks_start_window "$DIR" "${NAME:-$TICKET}" "$SELF" --apply "$PID" "$DIR" "$PROMPT" claude "$RC" ${LOCAL_PLUGINS[@]+"${LOCAL_PLUGINS[@]}"} \
   || { echo "keel session restart: could not open a terminal window (Ghostty or Terminal.app); the running session is left as it is" >&2; exit 1; }
 echo "Restart scheduled: this session ends in ~2 s."

@@ -23,6 +23,11 @@ export interface AutoBlock {
   by: string;
 }
 
+/** Why auto-mode can't be turned on for a ticket of this `app` (state.yaml's top-level agent), or null. Twin of web/lib/agents.ts. */
+export function autoRefusal(app: unknown): string | null {
+  return app === 'codex' ? "Auto-mode isn't available for a Codex ticket yet." : null;
+}
+
 /** Why `path` is not the state.yaml of `unit`, or null: a `state.yaml` in `workflow/<user>/<tickets|units|…>/<unit>/`. */
 export function statePathProblem(path: unknown, unit: string): string | null {
   if (typeof path !== 'string' || !isAbsolute(path)) return 'the state.yaml path must be absolute';
@@ -57,7 +62,9 @@ function replaceFile(path: string, text: string): void {
 /**
  * Set `auto` in the file to `{ on, since: now, by }`. Already that value: nothing is
  * written (`changed: false`, the existing block returned). Throws when the file
- * can't be read or parsed, or is not a mapping.
+ * can't be read or parsed, or is not a mapping, and for turning it ON in a ticket
+ * whose `app` is `codex` (turning it off always works). This is the one place `auto`
+ * is written, so `keel-board auto`, the board's switch and the `auto` command all refuse here.
  */
 export function writeAuto(path: string, opts: { on: boolean; by: string; now?: Date }): { changed: boolean; auto: AutoBlock } {
   const by = cleanBy(opts.by);
@@ -65,6 +72,10 @@ export function writeAuto(path: string, opts: { on: boolean; by: string; now?: D
   const doc = parseDocument(readFileSync(path, 'utf8'));
   if (doc.errors.length) throw new Error(`${path} does not parse: ${doc.errors[0].message}`);
   if (!isMap(doc.contents)) throw new Error(`${path} is not a YAML mapping`);
+  if (opts.on) {
+    const refused = autoRefusal(doc.get('app'));
+    if (refused) throw new Error(refused);
+  }
   const cur = doc.get('auto', true) as unknown;
   if (isMap(cur) && cur.get('on') === opts.on) {
     const since = cur.get('since');

@@ -55,7 +55,7 @@ Serena is a normally registered MCP server, so it is available in every session.
 
 ## Code Simplifier Agent
 
-When running the `keel:code-simplifier` agent, always read its agent definition file first and include ALL of its simplification rules explicitly in the prompt. Do not rely on the agent to pick up these rules on its own — enumerate every rule from the definition so nothing gets missed.
+When running the `keel:code-simplifier` agent, always read its text first (`skills/code-simplifier/SKILL.md` in the folder `keel root keel` prints) and include ALL of its simplification rules explicitly in the prompt. Do not rely on the agent to pick up these rules on its own — enumerate every rule from that file so nothing gets missed.
 
 ## Workflow State Files
 
@@ -84,7 +84,7 @@ How:
 - Run it as its own Bash command: first word, nothing chained (no `cd … &&`, `;`, pipes or `2>&1`). The sandbox exempts it only then. Run any other way, its `ps`/`kill`/`open` calls fail.
 - **Shells first, then the handoff.** Run `keel session restart --stop-shells`: it stops what this session's shells left running (dev servers, watchers, also ones you lost track of) and prints each with its folder and port. Then write the handoff, copying those lines under "Was running" with why each ran: a running shell can't move to the new session, which starts again only what it needs. The new session starts from this handoff. This conversation doesn't carry over, but it stays in `/resume`.
 - Run `keel session restart --dry-run` first. If it succeeds, tell the user in one line that this session ends now and the next one opens in a new window, then run `keel session restart`. Nothing after it runs: the session ends about 2 s later.
-- If the dry run fails (keel-board not installed or not running, not a ticket checkout), give the manual command: `cd <worktree> && keel session start "/keel:project-manager Let's work on ./<workflow dir>/ project"`.
+- If the dry run fails (keel-board not installed or not running, not a ticket checkout), give the manual command: `cd <worktree> && keel session start "/keel:project-manager Let's work on ./<workflow dir>/ project"`. Arguments for the agent's own command (a model, `resume <id>`) go last, after `--`.
 
 ## Peers
 

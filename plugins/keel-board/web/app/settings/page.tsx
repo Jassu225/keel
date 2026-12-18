@@ -1,7 +1,7 @@
 'use client';
 // Settings — the projects this Mac follows (name, colour, stop showing one), the
 // worktree-removal command, the archive, reminders, devices, each project's
-// master (device, stop / start), its profile and this Mac's overrides
+// master (device, stop / start), its default agent (components/AgentSettings.tsx), its profile and this Mac's overrides
 // (components/ProfileSettings.tsx) and briefing. Each setting carries the badge of
 // the layer it lives in: profile, store or device (components/LayerBadge.tsx).
 import Link from 'next/link';
@@ -16,6 +16,7 @@ import {
 } from '@/components/DeviceChip';
 import { useShared } from '@/lib/boardData';
 import { LayerBadge } from '@/components/LayerBadge';
+import { AgentSettings } from '@/components/AgentSettings';
 import { ProfileSettings } from '@/components/ProfileSettings';
 import { ProjectsSettings } from '@/components/ProjectsSettings';
 import { setMasterDevice, setMasterStopped } from '@/lib/masterActions';
@@ -1021,6 +1022,8 @@ export default function Settings() {
         {projectId ? (
           <>
             <MastersSection projectId={projectId} />
+
+            <AgentSettings projectId={projectId} />
 
             <ProfileSettings projectId={projectId} />
 

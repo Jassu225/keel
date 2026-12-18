@@ -102,6 +102,7 @@ import { masterStopChange } from './lib/master-device.js';
 import { formatPeers, formatPeersMarkdown, masterAddress, peerRows, type PeerRow } from './lib/peers.js';
 import { randomUUID } from 'node:crypto';
 import { COMMANDS, isCommandName } from './lib/device-commands.js';
+import { readClaudeAccount } from './lib/claude-account.js';
 import type { DeviceCommandDoc, DeviceDoc, DeviceStore, ProjectDoc } from './lib/db/types.js';
 import {
   gitCommonDirOf,
@@ -139,14 +140,14 @@ async function readPeers(selfId: string, now: number): Promise<{ source: 'store'
   try {
     const store = createProvider(loadConfig()).devices();
     const devices = await timed(store.getDevices());
-    const rows = peerRows(devices, selfId, now, callerPid);
+    const rows = peerRows(devices, selfId, now, callerPid, readClaudeAccount());
     // Names for the Project column, only needed with two or more projects in the rows.
     if (new Set(rows.map((r) => r.session?.projectId).filter(Boolean)).size > 1) names = projectNames(await projectRows(store));
     return { source: 'store', updatedAt: new Date(now).toISOString(), rows, names };
   } catch (e) {
     const cache = readDevicesCache(dataDir());
     if (!cache) fail(2, `can't read the store (${(e as Error).message}) and the daemon has no devices cache yet`);
-    return { source: 'cache', updatedAt: cache.updatedAt, rows: peerRows(cache.devices, selfId, now, callerPid), names };
+    return { source: 'cache', updatedAt: cache.updatedAt, rows: peerRows(cache.devices, selfId, now, callerPid, readClaudeAccount()), names };
   }
 }
 

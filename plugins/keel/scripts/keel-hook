@@ -1,0 +1,100 @@
+#!/bin/bash
+# keel hook event — what every one of Keel's hooks in Codex runs (codex/hooks.json, put
+# into ~/.codex/hooks.json by `keel setup codex`). One fixed command for all of them:
+# Codex's approval holds when an update changes what happens behind it, and a new job
+# needs no new entry, so no new approval. Claude Code doesn't use this: its hooks are the
+# plugin's own (hooks/hooks.json, hooks/register.tsx).
+#
+#   every event      scripts/time-log.sh, with Codex's events under Claude Code's names:
+#                    PermissionRequest → Notification (permission_prompt), Interrupt → Stop
+#   SessionStart     scripts/ensure-setup.sh, with rules/codex.md before its context
+#   UserPromptSubmit, PreToolUse
+#                    the plan and the implementation each in a session of their own
+#                    (phase-guard.ts): the prompt that names the skill, or the command that
+#                    opens its SKILL.md (by its path, or after a `cd` into its folder), is refused in a session that ran the phase before.
+#                    Opening the plan's skill with plan mode off reminds the agent to ask
+#                    for /plan, which only the person can type (not in auto-mode)
+#
+#   UserPromptSubmit, Stop
+#                    the session's name, once: the one a Claude session would have
+#                    (A:ABC-123), for `codex queue --thread`. The person's own /rename
+#                    stays; a resumed session that lost the name to a newer one gets it back
+#
+# ~/.codex/hooks.json is for every Codex session on the Mac, so this does nothing
+# unless the session's checkout switches Keel on: `[plugins."keel@keel"]` with
+# `enabled = true` in its .codex/config.toml (written by `--app codex`).
+#
+# Never fails the event: every path exits 0 (Codex takes a 2 as "block this"); a refusal
+# is said in JSON on stdout.
+trap 'exit 0' EXIT
+SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+[ "${1-}" = event ] || exit 0
+INPUT="$(cat)"
+IFS=$'\037' read -r EVENT SESSION CWD AGENT LOG KIND < <(jq -r '
+  def kind: if . == null then "" elif . == "create_plan" then "plan" else "implement" end;
+  [ .hook_event_name, .session_id, .cwd, .agent_id, .transcript_path,
+    (if .hook_event_name == "UserPromptSubmit" then ((.prompt // "") | capture("\\$keel:(?<s>create_plan|implement-plan)(?![A-Za-z0-9_-])").s)? // null
+     elif .hook_event_name == "PreToolUse" and .tool_name == "Bash" then ((.tool_input.command? // "" | strings) | (capture("(^|[/\\s\"\u0027])(?<s>create_plan|implement-plan)/SKILL\\.md") // capture("(^|[;&|\\s])cd [^;&|\n]*/(?<s>create_plan|implement-plan)/?[\"\u0027]?\\s*(&&|;|\n)(.|\n)*SKILL\\.md")).s)? // null
+     else null end | kind)
+  ] | map(. // "" | tostring | gsub("[\n\u001f]"; " ")) | join("\u001f")' <<<"$INPUT" 2>/dev/null)
+[ -n "$EVENT" ] && [ -n "$CWD" ] && [ -d "$CWD" ] || exit 0
+[[ "$SESSION" =~ ^[A-Za-z0-9_-]+$ ]] || exit 0
+
+. "$SCRIPTS/lib/codex.sh" || exit 0
+kcx_on "$CWD" || exit 0
+. "$SCRIPTS/lib/keel-home.sh" || exit 0
+
+# Codex sets these only for a plugin's own hooks, and they would name its copy.
+unset CLAUDE_PLUGIN_ROOT CLAUDE_PLUGIN_DATA
+
+if [ "$EVENT" != PreToolUse ]; then
+  jq -c 'if .hook_event_name == "PermissionRequest" then .hook_event_name = "Notification" | .notification_type = "permission_prompt"
+         elif .hook_event_name == "Interrupt" then .hook_event_name = "Stop"
+         else . end' <<<"$INPUT" 2>/dev/null | "$SCRIPTS/time-log.sh" >/dev/null
+fi
+
+# The unit's state.yaml, as time-log.sh looked it up for this session (none: no unit).
+STATE="$(cut -f2 "$(kh_time_dir)/.sessions/$SESSION" 2>/dev/null)"
+SEEN="$(kh_plugin_dir keel data)/codex-sessions/$SESSION.json"
+guard() { # [plan|implement] → the reason, or nothing
+  node --import "$SCRIPTS/node_modules/tsx/dist/loader.mjs" "$SCRIPTS/phase-guard.ts" "$SESSION" "$STATE" "$SEEN" ${1:+"$1"} 2>/dev/null
+}
+PLAN_MODE="Keel: plan mode is off, and the plan is made in plan mode. Only the user can switch it on. Before any research or planning: finish the session check and the start of the phase in state.yaml, then ask the user to type /plan and send \"continue\", and end your turn. Skip this only if they already said they don't want plan mode for this plan."
+# Codex 0.178 never says "plan" in a hook's permission_mode; its session log has the mode of each turn.
+in_plan_mode() { [ -f "$LOG" ] && [ "$(grep -oE '"collaboration_mode_kind":"[a-z_]+"' "$LOG" | tail -1)" = '"collaboration_mode_kind":"plan"' ]; }
+if [ -n "$STATE" ] && [ -f "$STATE" ] && [ -z "$AGENT" ]; then
+  # A node start only when the skill is opened or state.yaml moved on since the last look.
+  if [ -n "$KIND" ]; then
+    REASON="$(guard "$KIND")"
+    if [ -n "$REASON" ] && [ "$EVENT" = UserPromptSubmit ]; then
+      jq -n --arg r "$REASON" '{decision: "block", reason: $r}'
+    elif [ -n "$REASON" ]; then
+      jq -n --arg r "$REASON" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}}'
+    elif [ "$KIND" = plan ] && ! in_plan_mode && ! awk '/^[^ #]/ { a = /^auto:/ } a && /^  on: *true/ { on = 1 } END { exit !on }' "$STATE"; then
+      jq -n --arg e "$EVENT" --arg c "$PLAN_MODE" '{hookSpecificOutput: {hookEventName: $e, additionalContext: $c}}'
+    fi
+  elif [ ! -f "$SEEN" ] || [ "$STATE" -nt "$SEEN" ]; then
+    guard >/dev/null
+  fi
+fi
+
+NAMED="${SEEN%.json}.name"
+case "$EVENT" in
+  # Not at SessionStart: Codex has no such session yet that another process could name.
+  (UserPromptSubmit | Stop)
+    if [ -z "$AGENT" ] && [ ! -f "$NAMED" ]; then
+      (
+        . "$SCRIPTS/lib/keel-config.sh" && . "$SCRIPTS/lib/peer-name.sh" || exit
+        NAME="$(ks_peer_name_in "$CWD")"
+        [ -n "$NAME" ] && node "$SCRIPTS/codex-setup.mjs" name "$SESSION" "$NAME" && mkdir -p "$(dirname "$NAMED")" && printf '%s\n' "$NAME" >"$NAMED"
+      ) </dev/null >/dev/null 2>&1 &
+    fi ;;
+  (SessionStart)
+    tail -n 2000 "${CODEX_HOME:-$HOME/.codex}/session_index.jsonl" 2>/dev/null | grep -F "\"id\":\"$SESSION\"" | tail -1 | grep -qF " · ${SESSION: -4}\"" && rm -f "$NAMED"
+    OUT="$("$SCRIPTS/ensure-setup.sh" <<<"$INPUT")"
+    CTX="$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$OUT" 2>/dev/null)"
+    jq -n --rawfile page "$SCRIPTS/../rules/codex.md" --arg c "$CTX" \
+      '{hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: ($page + (if $c == "" then "" else "\n\n" + $c end))}}'
+    find "$(dirname "$SEEN")" \( -name '*.json' -o -name '*.name' \) -mtime +30 -delete 2>/dev/null ;;
+esac
+exit 0

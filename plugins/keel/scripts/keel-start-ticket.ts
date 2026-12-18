@@ -28,7 +28,8 @@ import { linearJson, priorityName, type LinearIssue, type LinearUser } from './l
 import { schemaFile, workflowVersion, WORKFLOW_VERSION, type SlackThread } from './lib/workflow-types.js';
 import { autoBlock, mergeWithExistingState, withAutoBlock, type TicketWorkflowState } from './lib/ticket-state.js';
 import { parseSlackMessageUrl } from './lib/slack.js';
-import { claimTicketDevice, createWorktreeAndLaunchClaude, findExistingWorktree, offerCloudRestore } from './lib/worktree.js';
+import { claimTicketDevice, createWorktreeAndLaunchClaude, findExistingWorktree, offerCloudRestore, requireAgent } from './lib/worktree.js';
+import { DEFAULT_AGENT, NO_AUTO, badAgent, defaultsFor, isAgent, pickAgent, pickNote, setTicketApp } from './lib/agents.mjs';
 import { guardSource } from './lib/source-guard.js';
 
 loadEnv();
@@ -324,12 +325,23 @@ async function main() {
   // KEEL_PROMPT= instead of starting Claude (the /keel:start-ticket skill starts it).
   // --auto: auto-mode on for the ticket (state.yaml `auto`), and the session starts with
   // Remote Control (lib/worktree.ts autoLaunch).
+  // --app <agent>: the agent to start (lib/agents.mjs), else the ticket's own, else the default.
   let auto = false;
-  const args = process.argv.slice(2).filter((a) => {
+  let flag: string | undefined;
+  // Everything after `--` is the agent's own (its command's arguments), passed on as it is.
+  const typed = process.argv.slice(2);
+  const own = typed.indexOf('--');
+  const agentArgs = own < 0 ? [] : typed.slice(own + 1);
+  const args = (own < 0 ? typed : typed.slice(0, own)).filter((a, i, all) => {
     if (a === '--auto') {
       auto = true;
       return false;
     }
+    if (a === '--app' || a.startsWith('--app=')) {
+      flag = a === '--app' ? (all[i + 1] ?? '') : a.slice('--app='.length);
+      return false;
+    }
+    if (all[i - 1] === '--app') return false;
     if (a !== '--no-launch') return true;
     process.env.KEEL_NO_LAUNCH = '1';
     return false;
@@ -340,13 +352,15 @@ async function main() {
 ${chalk.bold('Keel Start Ticket')} - Initialize a Keel workflow from a single Linear ticket
 
 ${chalk.cyan('Usage:')}
-  keel start <issue-url | KAR-123> [output-path] [--no-launch] [--auto]
+  keel start <issue-url | KAR-123> [output-path] [--no-launch] [--auto] [--app codex|claude] [-- <agent args…>]
 
 ${chalk.cyan('Arguments:')}
   issue-url      Linear issue URL (e.g., https://linear.app/karmasuite/issue/KAR-123/fix-bug), or just its identifier (KAR-123)
   output-path    Optional output file path (default: ./workflow/{username}/tickets/{identifier}/state.yaml)
   --auto         Auto-mode on: writes auto: { on, since, by } into state.yaml (by: $KEEL_AUTO_BY, else
-                 keel start) and starts the session with Remote Control
+                 keel start) and starts the session with Remote Control. Claude Code only
+  --app          The agent to start in. Default: the one the ticket already runs in, else this Mac's or
+                 the project's default (keel project agent), else Claude Code
 
 ${chalk.cyan('Environment:')}
   LINEAR_API_KEY  Required. Get from https://linear.app/settings/api
@@ -370,6 +384,14 @@ ${chalk.cyan('Example:')}
   }
 
   const issueUrl = args[0];
+  if (flag !== undefined && !isAgent(flag)) {
+    console.error(`keel start: ${badAgent(flag)}`);
+    process.exit(2);
+  }
+  if (flag === 'codex' && auto) {
+    console.error(`keel start: ${NO_AUTO} Leave out --auto, or start with --app claude.`);
+    process.exit(2);
+  }
 
   // No terminal (an agent's Bash tool, a script) and a launch asked for: a foreground
   // claude would answer one turn on stdout and end. Agents start tickets through the
@@ -441,6 +463,25 @@ ${chalk.cyan('Example:')}
       console.log(chalk.green(`✓ Existing workflow state found (${source}) — refreshing ticket data, keeping phases, PRs and Slack threads`));
     }
 
+    // The agent, settled before anything is written or made.
+    const picked = pickAgent({
+      flag,
+      ticket: existingState ? (existingState.app ?? DEFAULT_AGENT) : undefined,
+      ...(flag || existingState ? {} : defaultsFor(baseDir)),
+      isTyped: process.env.KEEL_NO_LAUNCH !== '1' && !auto,
+    });
+    const note = pickNote(picked);
+    if (note) console.log(chalk.yellow(`  ${note}`));
+    if (!isAgent(picked.id)) {
+      console.error(chalk.red(`keel start: this ticket runs in "${picked.id}", which this version of Keel doesn't know: keel setup update, or pick one with --app`));
+      process.exit(1);
+    }
+    if (picked.id !== DEFAULT_AGENT && (auto || existingState?.auto?.on)) {
+      console.error(chalk.red(`keel start: ${NO_AUTO} ${auto ? 'Start it with --app claude' : 'Turn it off first (the AUTO switch on its card)'}.`));
+      process.exit(1);
+    }
+    requireAgent(picked.id);
+
     // Try to get Slack thread from ticket attachments, then prompt if not found.
     // A thread already recorded is reused as-is, so a reopen does not re-prompt.
     let projectThread = existingState?.slack?.project_thread ?? null;
@@ -468,6 +509,7 @@ ${chalk.cyan('Example:')}
     }
 
     fs.writeFileSync(outputPath, yamlContent, 'utf-8');
+    setTicketApp(outputPath, picked.id);
 
     console.log(chalk.green(`\n✓ Workflow state ${existingState ? 'updated' : 'saved'}: ${outputPath}`));
 
@@ -493,7 +535,7 @@ ${chalk.cyan('Example:')}
       workflowRelPath,
       outputPath,
       restoreSessions ? issue.identifier : undefined,
-      { auto },
+      { auto, app: picked.id, agentArgs },
     );
 
   } catch (error) {

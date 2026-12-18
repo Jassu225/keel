@@ -1,4 +1,5 @@
 ---
+name: user-context-generator
 description: Generate user context document for a feature or problem
 argument-hint: [project-directory-path]
 allowed-tools: Write, Read, Bash, AskUserQuestion
@@ -21,6 +22,8 @@ Example: `workflow/jaswanth/basic-egl-optimisation` → `workflow/jaswanth/basic
 ## Process
 
 Follow these steps in order. **Each step is iterative** - keep asking clarifying questions until the user explicitly says they are satisfied or asks to move to the next step.
+
+**Show where we are.** The user sees Steps 1 to 6 (7 and 8 only write the file). Start every message in them with a heading, `### Step N of 6: <name>`, with the names Customer Problem, Current Workflow, Solution, Key Assumptions, Final Summary and Preview. Ask about one step at a time. When a step is settled, say in one line what you noted for it, then open the next one: "Customer problem is clear: new contributors can't get set up from the README. Next, how they manage today." When the request already answers a step, still show the step: say what you understood and ask whether it is right.
 
 **Pull the knowledge base first:** before Step 1, if `~/git/ks-docs` exists, run `git -C ~/git/ks-docs pull --ff-only origin main` as its own Bash command, so the concepts pushed from other devices are here. It runs inside the sandbox (`-C` skips the `git` exclusion), which works through the checkout's write grant for `~/git/ks-docs`. If it fails (offline, not on `main`, can't fast-forward, or `Operation not permitted`: that grant is missing), tell the user in one line, with `! git -C ~/git/ks-docs pull --ff-only origin main` to run themselves, and carry on with the local copy.
 

@@ -101,6 +101,10 @@ why in one line, and wait for it before step 2.
   2. **On each Mac:** ask, then `keel setup memory init <repo URL> --yes` (clones it to `~/git/claude-memory`; on the first Mac it is seeded), then `keel setup memory link --yes` for the KarmaSuite checkout. Link moves this Mac's memories in without overwriting the repo's and merges the index, so the second Mac adds its own.
   3. **Other projects:** `keel setup memory status` lists this Mac's memory folders still outside the repo. Ask which to share and run `keel setup memory link <project folder>…`; leave out the ones the user wants on this Mac only.
   4. Then `keel setup claude-settings --yes` (the clone writable in the sandbox) and `keel-board restart`. New sessions use the repo; open ones keep the old folder until restarted.
+- **Codex** (`codex`, `codex:hooks`), optional: Keel can also run a ticket in OpenAI's Codex.
+  1. Only when the `codex` command is on this Mac. Run `keel setup codex` (it lists what it would change in `~/.codex` and changes nothing), show the user that list, ask, then `keel setup codex --yes`.
+  2. The user's part: open `codex` in the project's main checkout, trust the folder when asked, type `/hooks` and approve Keel's hooks. Until then Keel refuses to start a ticket in Codex. You never approve them.
+  3. **The default agent**, per project: ask which agent new work starts in, Claude Code or Codex, for each project on the list, and whether this Mac should differ. Then, in the project's folder, `keel project agent <claude|codex>` (every Mac) and, only when this Mac differs, `keel project agent <claude|codex> --this-mac`. `keel project agent` shows what is set; the board's Settings page has the same choice. With only Claude Code here, don't ask.
 - **keel-board's store**, when they want the shared Firestore board: they copy the
   service-account key file onto the Mac themselves (never through chat or git)
   and tell you its path. Then, by what the doctor's `keel-board:store` line says:

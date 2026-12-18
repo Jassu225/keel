@@ -1,6 +1,8 @@
 # Keel in Codex: what fits, what has to change
 
-Research for discussion, 2026-12-17. Nothing is built. Codex CLI 0.178.0.
+Research of 2026-12-17, with Codex CLI 0.178.0. The first version is built since then, not
+released: what it has is in `codex-v1-plan.md`, "As built", and what is missing is below,
+"Still pending". The tables are the research as it was.
 
 **How each row was checked:**
 - **Session**: seen in a real session on this Mac, 2026-12-17 (see "Test
@@ -46,8 +48,8 @@ mechanism can serve both apps:
 | On/off per project | `.claude/settings.local.json`, read by every worktree too | `codex plugin add` switches a plugin on for the whole user. A trusted project's `.codex/config.toml` can override that, but a worktree doesn't get it from the main checkout | **Mostly**: a `.codex/config.toml` written into each worktree works, with only the main checkout trusted. Switching on with `-c` works too, but turns the shared server off | Tried |
 | Load a plugin for one session (keel-master) | `--plugin-dir` | `-c 'plugins={"keel@keel"={enabled=true}}'` for an installed plugin; the dotted-key form did nothing | **No**: one launcher, a different flag each | Session |
 | Finding a plugin's files (`keel root`) | `installed_plugins.json` | `~/.codex/plugins/cache/<marketplace>/<plugin>/<version>/` | **Mostly**: one resolver that looks in two places | Tried |
-| Settings and tokens | `~/.config/keel` and the Keychain | Same | **Yes**: settings move to `~/.keel` (`keel-home-plan.md`) | Not tried from Codex |
-| Keel's data: time logs, keel-board's folder | Inside `~/.claude` | Same folders, at fixed paths | **Yes**: they move out of Claude's folder, to `~/.keel`, before the first Codex version (user; `keel-home-plan.md`) | Not built |
+| Settings and tokens | `~/.keel/config`, a plugin's own in `~/.keel/plugins/<plugin>/config`, and the Keychain | Same | **Yes** (`keel-home-plan.md`) | Not tried from Codex |
+| Keel's data: time logs, keel-board's folder | `~/.keel/time` and `~/.keel/plugins/<plugin>/data`, out of Claude's folder since 2026-12-17 | Same folders | **Yes** (`keel-home-plan.md`) | Not tried from Codex |
 | Setup and doctor | `keel setup` | The same command can write Codex's files | **Mostly** | Proposed |
 | Commands outside the sandbox | `excludedCommands` | `prefix_rule(pattern=["keel"], decision="allow")` in a `.rules` file (marked experimental) | **No**: `keel setup` writes each app's own | Docs |
 | Update while a session is open (mod: auto reload) | Runs `/reload-plugins` when idle | No such command found. Plannotator doesn't reload Codex either: its hook and MCP server are fixed commands | **Mostly**: hooks call a fixed `keel` command, so the newest scripts always run in both. Claude Code can keep its reload for skill texts; in Codex they may stay as they were until the next session | Proposed |
@@ -63,6 +65,7 @@ mechanism can serve both apps:
 | Project instructions | `CLAUDE.md`, or `AGENTS.md` when there is no `CLAUDE.md` or `CLAUDE.local.md` in the folder or above it (2.1.277+) | `AGENTS.md`, up to 32 KiB unless raised. `@file` imports are not expanded | **Yes**: the text in `AGENTS.md`, and a `CLAUDE.md` holding only `@AGENTS.md`, which keeps working beside a `CLAUDE.local.md` | Codex tried; Claude Code docs |
 | Personal instructions, not committed | `CLAUDE.local.md`, added to the shared file | None that is added. `AGENTS.local.md` is ignored; `AGENTS.override.md` **replaces** `AGENTS.md` in that folder. `developer_instructions` in a trusted project's `.codex/config.toml` is added, but a launcher's own value would win over it | **Yes, with Keel's help**: keep `CLAUDE.local.md`; Keel's SessionStart hook adds it in Codex sessions | Codex files tried; the hook proposed |
 | Plan mode and plan review | `ExitPlanMode`; Plannotator hooks it | `/plan`; no `ExitPlanMode`. Plannotator reads the plan from the transcript in a `Stop` hook | **Mostly**: the skill writes the plan file in both; only the approval step differs | Docs, Plannotator's source |
+| Task list | `TaskCreate`, `TaskUpdate`, `TaskList`: one list per worktree (`CLAUDE_CODE_TASK_LIST_ID`), so a new session still has it. A task has a description and can wait for others | `update_plan`: a flat list of steps, each pending, in progress (one at a time) or completed. No description, no "waits for", and nothing found that carries it into a new session. Off by default in 0.178; `[tools.update_plan] enabled = true` in the worktree's config switches it on (Keel writes it) | **Mostly**: the skills say what to do with the list, `rules/codex.md` names the tool. The plan file's checkboxes are what lasts in both | Session (AGW-5), Codex's source |
 | Memory | `autoMemoryDirectory` | Own local store | **No**: separate at first | Docs |
 
 ### Hooks, and what the mods do today
@@ -230,14 +233,72 @@ them before the adapter's verbs are fixed.
 
 ## Proposed order
 
-0. **Keel's own home:** `~/.keel` (`keel-home-plan.md`), a release of its own.
-1. **A ticket through its phases:** the Codex folder for `keel` and
+0. **Keel's own home:** `~/.keel` (`keel-home-plan.md`). Done: keel 2.20, keel-board 0.33, both Macs.
+1. **A ticket through its phases** (plan: `codex-v1-plan.md`)**:** the Codex folder for `keel` and
    `keel-linear`, the rules, commands as skills, agents, sandbox rules. Started
    with one `codex` command, no restart yet.
 2. **Launcher:** start, restart and name behind the adapter. Switching Keel on
    in each worktree needs a first, small version of it in step 1.
 3. **keel-board:** Codex sessions on the cards, then backup.
 4. **Auto-mode and the master** over `codex queue`.
+
+## Still pending
+
+As of 2026-12-17, after two tries in agent-works. What is built is in `codex-v1-plan.md`,
+"As built". Remove a line when it ships.
+
+**Before the release**
+
+- Finish the second try (AGW-5, phase 4).
+- One small ticket in Claude Code: the shortened skills have not run there yet.
+- A KarmaSuite ticket in Codex, one that doesn't touch the database (its Neon guard
+  doesn't run in Codex). Then the release, and Mac B.
+
+**After it, in this order**
+
+1. **Permissions.** Done by hand on Mac A (2026-12-18), in `~/.codex/config.toml`: a
+   permission profile (`default_permissions`, `[permissions.<name>]`: sandbox, writable
+   folders, `.env` denied, a network allowlist) with `approval_policy = "on-request"`, and
+   the project's commands in `~/.codex/rules/default.rules`. User config, so a restart keeps
+   it. Left: Mac B gets nothing of it (`keel setup` could write it from the profile), and
+   an `allow` rule there also skips the question, unlike Claude Code's `excludedCommands`.
+2. **Messages between agents of both apps,** Claude Code to Codex and back: one `keel`
+   command for both. Codex to Codex on one Mac works (`codex queue`). Other Macs after that.
+3. **keel-board:** live Codex sessions on the cards, in `keel-board peers` and for
+   `keel session restart <ticket>` from outside; backup and restore of Codex sessions.
+4. **Auto-mode:** needs 1 and 2. With it the master starts Codex tickets (`--app codex`
+   in `device-run`), and the reminder at half the context.
+
+**Also open**
+
+- **Reload after an update.** Claude Code runs `/reload-plugins` by itself when a newer
+  Keel is installed. No such command was found in Codex. Hooks run the newest scripts
+  anyway, but an open session may keep the old skills, rules and status line until it is
+  restarted. To find out: what an open session really keeps. Then either reload it, or say
+  on the status line that a newer Keel is there and offer a restart.
+- **Plannotator Inbox:** connected on Mac A by hand. `keel setup` and the doctor suggest it for Codex
+  (`codex mcp add plannotator-inbox -- ~/.local/bin/plannotator inbox mcp`).
+- **Other plugins:** KarmaSuite's hooks (format, lint, Neon guard), rules and skills;
+  keel-slack, keel-grain, keel-browser (`test-video`); `/keel:architect`, `/keel:demo-video`.
+- **Skills still cut off at 8,000 bytes:** `research_codebase`, `codebase-pattern-finder`,
+  `setup`, `linear`. `rules/codex.md` tells the agent to read them in full.
+- **Phase 3:** Codex stopped once without a question or a reason. Refuse changes outside
+  the unit's folder until the plan is approved, if its hooks can do that reliably.
+- **Task list.** In Phase 4 of AGW-5 Codex put the 14 tasks of the analysis into
+  `update_plan` before the code, and also into the plan file, as boxes under "### Tasks" in
+  each phase. It wrote the order into the names ("… after cleanup helpers"). What is left,
+  against Claude Code's list (see the table):
+  - the boxes in the plan file are the copy a new session, in either app, can go on from;
+    `rules/codex.md` now asks for them always (before, only luck: `implement-plan` asks for them
+    where there is no task tool)
+  - a task's details (files, changes, conventions) are only in the conversation: lost at a
+    compaction, and at a restart in the middle of Phase 4
+  - subagents that work side by side can't all show as in progress.
+- **`CLAUDE.local.md` and Claude Code's memory:** the rules ask Codex to read the first;
+  a hook should add it. The memory doesn't reach Codex at all.
+- **`state.yaml`:** which app ran each phase. `app` is one value for the whole ticket.
+- **Phone:** waits for remote control in the ChatGPT workspace (asked Jon). The status
+  line's two `-c` then have to move into the user's config.
 
 ## Details worth keeping from the tests
 
@@ -259,12 +320,34 @@ them before the adapter's verbs are fixed.
   (from the program's own text, not tried) `--strict-config` and
   `--dangerously-bypass-hook-trust`.
 
+## Settled later on 2026-12-17
+
+Real Codex 0.178.0, throwaway home, a fake local model (details in
+`codex-v1-plan.md`):
+- Keel's own scripts run unchanged as Codex hooks, when started by a fixed `keel`
+  command; run from Codex's plugin cache, `ensure-setup.sh` would install there
+  and record that folder as a clone.
+- A fixed command in `~/.codex/hooks.json` stayed approved **and ran** after its
+  script changed and after the command file itself was rewritten. Approval is
+  stored by the hook's position in the file: one added before Keel's took its
+  approval away, one added after didn't.
+- An `allow` rule for `keel` runs it outside the sandbox, only when it stands alone.
+- The root `plugin.json` counts only with
+  `"$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"`;
+  without it Codex uses Claude's manifest. `"hooks": {}` there means no hooks.
+- A worktree's `.codex/config.toml` can also set `project_doc_fallback_filenames`
+  (Codex then reads `CLAUDE.md`, only where there is no `AGENTS.md`) and the sandbox's `writable_roots`.
+
+- `codex plugin add` on a plugin that is off switches it on for the whole user, also
+  when it only updates it.
+- Changing a hook's `timeout`, `statusMessage` or `additionalContextLimit` ends its
+  approval. A `UserPromptSubmit` hook that exits 2 blocks the prompt; `|| true` on the
+  hook line prevents that.
+- Without `trust_level` on the main checkout, a worktree's `.codex/config.toml` is
+  ignored without a message.
+
 ## Not known yet
 
-- Whether Keel's own scripts run unchanged as Codex hooks, above all
-  `time-log.sh` and the session-start setup.
-- Whether a hook in `~/.codex/hooks.json` really runs unasked after a Keel
-  update (only its approval status was checked).
 - Whether that warning row is clear enough on screen when Claude Code refuses a
   typed command. Today's mod is the fallback.
 - Whether a skill the model opens is always seen by the hook (seen in all three

@@ -1,4 +1,5 @@
 ---
+name: create_handoff
 description: Create handoff document for transferring work to another session. Captures ONLY information not already in project files.
 argument-hint: [project-directory-path]
 ---

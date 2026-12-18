@@ -216,12 +216,12 @@ export function parseValue(text: string): unknown {
   }
 }
 
-/** Why `key` is not a key of `overrides`, or null: `worktree.dir`, `knowledge.path` or `plugins.<plugin>.<key…>`. */
+/** Why `key` is not a key of `overrides`, or null: `worktree.dir`, `knowledge.path`, `agent` or `plugins.<plugin>.<key…>`. */
 export function checkOverrideKey(key: string): string | null {
-  if (key === 'worktree.dir' || key === 'knowledge.path') return null;
+  if (key === 'worktree.dir' || key === 'knowledge.path' || key === 'agent') return null;
   const parts = key.split('.');
   if (parts[0] === 'plugins' && parts.length >= 3 && parts.every((p) => p !== '' && !UNSAFE.has(p))) return null;
-  return `"${key}" is not a key of this Mac's overrides: worktree.dir, knowledge.path or plugins.<plugin>.<key…>`;
+  return `"${key}" is not a key of this Mac's overrides: worktree.dir, knowledge.path, agent or plugins.<plugin>.<key…>`;
 }
 
 /**

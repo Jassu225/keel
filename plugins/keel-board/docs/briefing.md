@@ -391,7 +391,7 @@ not a setting: the master reads it each pass (`slack user me --json`).
   says busy (the stop skill is running): 3 minutes after, if the heartbeat is
   not busy; 20 minutes after, whatever it says. A request nobody took while the
   mod is not beating is acted on 3 minutes after it was written. Ending is
-  SIGTERM to its pid, which closes its window (asked again
+  SIGTERM to its pid, which leaves its window at a shell (asked again
   after the same wait while it lives). The user asking the master to stop in
   conversation runs `keel-board master stop [--project <id>]`, which writes
   `masters[id].stopped` as the board's switch does (`start` the opposite;

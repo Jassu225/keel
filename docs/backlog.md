@@ -207,6 +207,12 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
   - **Other:** usage limits from the status line (`rate_limits`; the throttle
     entry above depends on it), Plannotator's Inbox (a Claude Code mod), auto
     memory.
+- **TTLs for the whole store** (user, 2026-12-18). Records are kept by hand-written rules
+  per collection today (device commands 30 days, the newest 10 master handoffs, …) or
+  not cleaned at all. Decide one approach for every keel-board collection, Firestore TTL
+  policies or the daemon's own sweep (PocketBase has no TTL), and how long each kind is
+  kept: keel-messaging's messages first, then the rest.
+- **Codex: what is still open:** the list is in `codex-support.md`, "Still pending".
 - **Move the KarmaSuite leftovers out of the Keel plugins.** Keel should know
   no project, but KarmaSuite still shows up in ~80 files under `plugins/`
   (`git grep -il "karmasuite\|ks-docs\|ks-karmasuite\|karmie" -- plugins`).

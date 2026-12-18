@@ -105,6 +105,21 @@ test('settings: the store wins, a hand edit sends only the keys that changed, re
   assert.deepEqual(changedKeys({ a: 1, b: { c: 2 }, updatedAt: 'z' }, { a: 1, b: { c: 3 }, updatedAt: 'y' }), ['b']);
 });
 
+test('settings: `agent` is a plain string beside the blocks — added by hand it is pushed alone, from the store it is pulled', () => {
+  const s = { reminders: { on: true }, updatedAt: T1 };
+  assert.deepEqual(decideSettings({ f: { ...s, agent: 'codex' }, s, t: s }), { action: 'push', keys: ['agent'] });
+  assert.deepEqual(decideSettings({ f: { ...s, agent: 'claude' }, s: { ...s, agent: 'codex' }, t: { ...s, agent: 'codex' } }), { action: 'push', keys: ['agent'] });
+  assert.deepEqual(decideSettings({ f: s, s, t: { ...s, agent: 'codex', updatedAt: T2 } }), { action: 'pull', replaced: false });
+  assert.deepEqual(changedKeys({ ...s, agent: 'codex' }, { ...s, agent: 'claude' }), ['agent']);
+  assert.equal(removesKeys('codex', undefined), false, 'a string has no keys inside to remove');
+  // taken out by hand (`keel project agent default`): applied to the store; a block taken out still comes back
+  const withAgent = { ...s, agent: 'codex' };
+  assert.deepEqual(decideSettings({ f: s, s: withAgent, t: withAgent }), { action: 'push', keys: [], removed: ['agent'] });
+  assert.deepEqual(decideSettings({ f: { agent: 'codex', updatedAt: T1 }, s: withAgent, t: withAgent }), { action: 'pull', replaced: false }, 'a block removed is not applied');
+  assert.deepEqual(decideSettings({ f: s, s: withAgent, t: s }), { action: 'pull', replaced: true }, 'the store changed too (it dropped it): the store wins');
+  assert.deepEqual(decideSettings({ f: { ...s, briefing: { enabled: true } }, s: withAgent, t: withAgent }), { action: 'push', keys: ['briefing'], removed: ['agent'] });
+});
+
 test('parseRegistryText names the line of a broken file and refuses a file that is not a registry', () => {
   assert.equal(parseRegistryText('{"v":1,"projects":{"a":{"id":"a"}}}', 'f').ok, true);
   const bad = parseRegistryText('{\n  "v": 1,\n  "projects": {\n    "a": {,}\n  }\n}\n', '/x/projects.json');
@@ -568,6 +583,42 @@ test('settings: the store entry is mirrored into the file; a hand edit sends onl
   assert.deepEqual(r2.actions[ID], ['settings-pull-replacing']);
   assert.deepEqual(f.entry().settings, newer);
   assert.ok(f.notices.some(([k]) => k === `profile-settings-replaced:${ID}`));
+});
+
+test('settings: a hand-edited `agent` in the entry reaches the store as that key alone with a fresh updatedAt, and the store\'s agent reaches the file', async () => {
+  const entryT: Json = { reminders: { enabled: true }, updatedAt: T1 };
+  const f = fixture();
+  f.state.settings = { masterDeviceId: 'dev-a', projectSettings: { [ID]: entryT } } as unknown as SettingsDoc;
+  await f.db.write([{ op: 'merge', path: 'meta/settings', data: { projectSettings: { [ID]: entryT } } }]);
+  assert.deepEqual((await f.sync.pass()).actions[ID], ['settings-pull']);
+  // `keel project agent codex` writes settings.agent into the entry
+  f.writeReg({ [ID]: { ...f.entry(), settings: { ...entryT, agent: 'codex' } } });
+  assert.deepEqual((await f.sync.pass()).actions[ID], ['settings-push:agent']);
+  const stored = (await f.store.getSettings())!.projectSettings![ID] as Json;
+  assert.equal(stored.agent, 'codex');
+  assert.deepEqual(stored.reminders, { enabled: true }, 'the blocks are not rewritten');
+  assert.equal(stored.updatedAt, new Date(f.clock.t).toISOString());
+  assert.deepEqual(f.entry().settings, stored);
+  assert.deepEqual((await f.sync.pass()).actions[ID], [], 'echo');
+  f.state.settings = (await f.store.getSettings())!;
+  assert.deepEqual((await f.sync.pass()).actions[ID], [], 'echo once the snapshot shows it');
+  // `keel project agent default` takes the key out: the store's field is deleted, the blocks stay
+  const { agent: _gone, ...without } = f.entry().settings as Json;
+  f.writeReg({ [ID]: { ...f.entry(), settings: without } });
+  assert.deepEqual((await f.sync.pass()).actions[ID], ['settings-push:-agent']);
+  const cleared = (await f.store.getSettings())!.projectSettings![ID] as Json;
+  assert.equal('agent' in cleared, false, 'deleted in the store');
+  assert.deepEqual(cleared.reminders, { enabled: true });
+  assert.equal(cleared.updatedAt, new Date(f.clock.t).toISOString());
+  assert.deepEqual(f.entry().settings, cleared);
+  assert.deepEqual((await f.sync.pass()).actions[ID], [], 'echo');
+  f.state.settings = (await f.store.getSettings())!;
+  assert.deepEqual((await f.sync.pass()).actions[ID], [], 'echo once the snapshot shows it');
+  // another Mac's save of the default arrives in the file, other keys kept
+  const newer = { ...stored, agent: 'claude', updatedAt: T3 };
+  f.state.settings = { masterDeviceId: 'dev-a', projectSettings: { [ID]: newer } } as unknown as SettingsDoc;
+  assert.deepEqual((await f.sync.pass()).actions[ID], ['settings-pull']);
+  assert.deepEqual(f.entry().settings, newer);
 });
 
 test('settings are not touched before meta/settings was read, or while writes are closed (a push waits)', async () => {

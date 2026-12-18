@@ -1,0 +1,72 @@
+// Run: npm test (node:test). What has to stay level between the files two agents load:
+// each plugin's versions (Claude Code's manifest and list, Codex's manifest) and each
+// Claude Code agent file with the skill that holds its text.
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const KEEL = dirname(dirname(dirname(fileURLToPath(import.meta.url))))
+const REPO = dirname(dirname(KEEL))
+const json = (p: string) => JSON.parse(readFileSync(p, 'utf8'))
+// An installed copy is one plugin's folder, without the repo around it.
+const skip = existsSync(join(REPO, '.agents/plugins/marketplace.json')) ? false : 'not in the repo'
+
+test("each plugin's versions are the same in every manifest", { skip }, () => {
+  const listed = Object.fromEntries(json(join(REPO, '.claude-plugin/marketplace.json')).plugins.map((p: { name: string; version?: string }) => [p.name, p.version]))
+  for (const name of Object.keys(listed)) {
+    const dir = join(REPO, 'plugins', name)
+    const own = json(join(dir, '.claude-plugin/plugin.json')).version
+    assert.equal(listed[name], own, `${name}: marketplace.json`)
+    if (existsSync(join(dir, 'plugin.json'))) assert.equal(json(join(dir, 'plugin.json')).version, own, `${name}: plugin.json (Codex)`)
+  }
+})
+
+test("what Codex's list offers has a manifest Codex reads, with no hooks of its own", { skip }, () => {
+  for (const { name } of json(join(REPO, '.agents/plugins/marketplace.json')).plugins) {
+    const m = json(join(REPO, 'plugins', name, 'plugin.json'))
+    // Without this $schema Codex falls back to Claude's manifest, and to its hooks file.
+    assert.equal(m.$schema, 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json', name)
+    assert.deepEqual(m.extensions['com.openai'].hooks, {}, name)
+  }
+})
+
+const skills = readdirSync(join(KEEL, 'skills')).filter((s) => existsSync(join(KEEL, 'skills', s, 'SKILL.md')))
+
+test('every agent file loads the skill with its text, and every such skill has its agent', () => {
+  const agents = readdirSync(join(KEEL, 'agents')).map((f) => f.replace(/\.md$/, ''))
+  for (const a of agents) {
+    assert.match(readFileSync(join(KEEL, 'agents', `${a}.md`), 'utf8'), new RegExp(`^skills: keel:${a}$`, 'm'), a)
+    assert.match(readFileSync(join(KEEL, 'skills', a, 'SKILL.md'), 'utf8'), /^> \*\*This skill runs in a subagent\.\*\*/m, a)
+  }
+  const subagentSkills = skills.filter((s) => readFileSync(join(KEEL, 'skills', s, 'SKILL.md'), 'utf8').includes('**This skill runs in a subagent.**'))
+  assert.deepEqual(subagentSkills.sort(), agents.sort())
+})
+
+test('a skill is named after its folder', () => {
+  for (const s of skills) assert.match(readFileSync(join(KEEL, 'skills', s, 'SKILL.md'), 'utf8'), new RegExp(`^---\\nname: ${s}\\n`), s)
+})
+
+// Codex puts only the first 8,000 bytes of a skill a message names into the context. These
+// are the ones every ticket runs; the others that are longer are named in rules/codex.md.
+for (const s of ['project-manager', 'create_plan', 'implement-plan']) {
+  test(`${s} and its references fit in what Codex reads, and each reference is there and used`, () => {
+    const dir = join(KEEL, 'skills', s)
+    const text = readFileSync(join(dir, 'SKILL.md'), 'utf8')
+    const refs = readdirSync(join(dir, 'references')).map((f) => `references/${f}`)
+    for (const f of ['SKILL.md', ...refs]) assert.ok(readFileSync(join(dir, f)).length <= 8000, f)
+    const named = new Set(text.match(/references\/[\w-]+\.md/g))
+    for (const f of refs) assert.ok(named.has(f), `${f} is never read`)
+    // A phase's skill may also send the reader to one of project-manager's.
+    for (const f of named) assert.ok(refs.includes(f) || existsSync(join(KEEL, 'skills/project-manager', f)), `${f} is missing`)
+  })
+}
+
+test('rules/codex.md names every skill Codex cuts off', { skip }, () => {
+  const rule = readFileSync(join(KEEL, 'rules/codex.md'), 'utf8').match(/^- \*\*Long skills arrive cut off:.*$/m)?.[0] ?? ''
+  const linear = join(REPO, 'plugins/keel-linear/skills/linear/SKILL.md')
+  const long = [...skills.map((s) => [s, join(KEEL, 'skills', s, 'SKILL.md')]), ['linear', linear]].filter(([, p]) => readFileSync(p).length > 8000).map(([s]) => s)
+  const said = [...(rule.match(/longer ones \(([^)]*)\)/)?.[1] ?? '').matchAll(/`([^`]+)`/g)].map((m) => m[1])
+  assert.deepEqual(said.sort(), long.sort())
+})

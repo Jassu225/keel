@@ -2,6 +2,8 @@
 import { useEffect, useState } from 'react';
 import type { InboxAddress, InboxThreadRef, ReminderDoc, SessionDoc, WorkUnitDoc } from '@/lib/types';
 import { AutoSwitch } from '@/components/AutoSwitch';
+import { AgentLogo } from '@/components/icons';
+import { agentOf } from '@/lib/agents';
 import { RemoveWorktree } from '@/components/RemoveWorktree';
 import { TranscriptBackup } from '@/components/TranscriptBackup';
 import { useBackupStatus } from '@/lib/backupStatus';
@@ -316,6 +318,8 @@ function StatusRibbon({
             <span className="truncate">{unit.linearStatus ?? 'No status'}</span>
           </>
         )}
+        {/* The ticket's agent (state.yaml's `app`; none = Claude Code), after the status text, which is what truncates. */}
+        <AgentLogo agent={agentOf(unit).id} size={11} className="shrink-0" />
       </span>
       {!elsewhere && (
         <button

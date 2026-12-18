@@ -1,0 +1,30 @@
+// A stand-in for the model: a local Responses API that asks for one shell command
+// (FAKE_CMD, default `echo hi`) and then says "done". With FAKE_EDIT ({file, from, to}) it
+// edits that file at the first request, as an agent's own work would. Writes each request's body to
+// <dir>/req-<n>.json. Started by codex.test.mjs; prints its port.
+import http from 'node:http'
+import { readFileSync, writeFileSync } from 'node:fs'
+const dir = process.argv[2]
+let n = 0
+const server = http.createServer((req, res) => {
+  let body = ''
+  req.on('data', d => { body += d })
+  req.on('end', () => {
+    if (!req.url.includes('/responses')) { res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"data":[],"models":[]}'); return }
+    const k = ++n
+    writeFileSync(`${dir}/req-${k}.json`, body)
+    const edit = JSON.parse(process.env.FAKE_EDIT || 'null')
+    if (k === 1 && edit) writeFileSync(edit.file, readFileSync(edit.file, 'utf8').replace(edit.from, edit.to))
+    const ran = (JSON.parse(body).input ?? []).some(i => /call_output/.test(i.type ?? ''))
+    const item = ran
+      ? { type: 'message', role: 'assistant', id: `m${k}`, content: [{ type: 'output_text', text: 'done' }] }
+      : { type: 'function_call', id: `f${k}`, call_id: `c${k}`, name: 'exec_command', arguments: JSON.stringify({ cmd: process.env.FAKE_CMD || 'echo hi' }) }
+    res.writeHead(200, { 'content-type': 'text/event-stream' })
+    const send = (type, o) => res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...o })}\n\n`)
+    send('response.created', { response: { id: `r${k}` } })
+    send('response.output_item.done', { output_index: 0, item })
+    send('response.completed', { response: { id: `r${k}`, usage: { input_tokens: 10, input_tokens_details: null, output_tokens: 5, output_tokens_details: null, total_tokens: 15 } } })
+    res.end()
+  })
+})
+server.listen(0, '127.0.0.1', () => console.log(server.address().port))

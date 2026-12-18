@@ -25,6 +25,7 @@ export function peerSessions(
   cards: readonly Pick<WorkUnitDoc, 'unitId' | 'title' | 'worktreeDir' | 'projectId'>[],
   sessionDoc: (sessionId: string) => Pick<SessionDoc, 'waitingTool' | 'waitingSince'> | undefined,
   projectOf: (cwd: string) => string | null = () => null,
+  account: string | null = null,
 ): PeerSession[] {
   return procs
     .map((p): PeerSession => {
@@ -47,6 +48,8 @@ export function peerSessions(
         status: p.status,
         statusAt: p.statusAt,
         waiting: doc?.waitingTool && doc.waitingSince ? { tool: doc.waitingTool, since: doc.waitingSince } : null,
+        app: 'claude',
+        account,
       };
     })
     .sort((a, b) => a.startedAt.localeCompare(b.startedAt) || a.pid - b.pid);
@@ -74,6 +77,8 @@ export interface PeerRow {
   state: string;
   /** What to message: `bridge:<id>`; on this device the name works too; null: not reachable. */
   address: string | null;
+  /** Why there is no address (no Remote Control, another Claude account, …); null when there is one or no session. */
+  unreachable: string | null;
   /** This is the session asking (its pid is $CLAUDE_PID on this device). */
   you: boolean;
 }
@@ -104,6 +109,8 @@ export function peerRows(
   selfId: string,
   now: number,
   callerPid: number | null = null,
+  /** The asking Mac's Claude account hash (lib/claude-account.ts); null: unknown, so not compared. */
+  selfAccount: string | null = null,
 ): PeerRow[] {
   const devs = devices
     .filter((d) => d.forgotten !== true)
@@ -134,21 +141,45 @@ export function peerRows(
         session: null,
         state: device.stale ? `last seen ${agoText(device.lastSeenAt, now)}` : 'no sessions',
         address: null,
+        unreachable: null,
         you: false,
       });
       continue;
     }
     for (const s of sessions) {
+      const { address, unreachable } = peerAddress(s, device, selfAccount);
       rows.push({
         device,
         session: s,
         state: peerState(s, device, now),
-        address: s.bridgeSessionId ? `bridge:${s.bridgeSessionId}` : device.self && s.name ? s.name : null,
+        address,
+        unreachable,
         you: device.self && callerPid !== null && s.pid === callerPid,
       });
     }
   }
   return rows;
+}
+
+/**
+ * How a Claude Code session reaches this one. On the same Mac: its name, or Remote
+ * Control's id. On another Mac: Remote Control only, and only within one account, so a
+ * session on another account has none (both hashes must be known to tell; an older
+ * daemon publishes none). Codex sessions have no address here.
+ */
+export function peerAddress(
+  s: PeerSession,
+  device: Pick<PeerDevice, 'self'>,
+  selfAccount: string | null,
+): { address: string | null; unreachable: string | null } {
+  if ((s.app ?? 'claude') !== 'claude') return { address: null, unreachable: 'other app' };
+  if (device.self) {
+    const address = s.bridgeSessionId ? `bridge:${s.bridgeSessionId}` : s.name ? s.name : null;
+    return { address, unreachable: address ? null : 'unnamed' };
+  }
+  if (!s.bridgeSessionId) return { address: null, unreachable: 'no Remote Control' };
+  if (s.account && selfAccount && s.account !== selfAccount) return { address: null, unreachable: 'other account' };
+  return { address: `bridge:${s.bridgeSessionId}`, unreachable: null };
 }
 
 /** The legacy name of the one master there was before each project had its own. */
@@ -221,7 +252,9 @@ export function masterAddress(rows: readonly PeerRow[], project: { id: string; n
     fresh: !best.device.stale,
   };
   let why: string | null = null;
-  if (!master.address) why = `${master.peer} on ${master.device} has no Remote Control address`;
+  if (!master.address && best.unreachable === 'other account')
+    why = `${master.peer} on ${master.device} is signed in to another Claude account, which Remote Control can't reach`;
+  else if (!master.address) why = `${master.peer} on ${master.device} has no Remote Control address`;
   else if (!master.fresh) why = `${master.peer} is on ${master.device}, which is not current (${master.state})`;
   return { master, self, why };
 }
@@ -241,6 +274,7 @@ export function projectColumn(rows: readonly PeerRow[], names: ReadonlyMap<strin
   });
 }
 
+const appText = (s: PeerSession): string => ((s.app ?? 'claude') === 'codex' ? 'Codex' : 'Claude Code');
 const deviceText = (d: PeerDevice): string => `${d.label ? `${d.label} · ` : ''}${d.name}${d.self ? ' (this Mac)' : ''}`;
 const cut = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 const peerName = (r: PeerRow): string => (r.session ? `${r.session.name ?? `(unnamed, ${r.session.folder})`}${r.you ? ' (you)' : ''}` : '—');
@@ -253,8 +287,8 @@ export function formatPeersMarkdown(rows: readonly PeerRow[], now: number, proje
   const esc = (s: string): string => s.replace(/\|/g, '\\|');
   const proj = projectColumn(rows, projectNames);
   const out = proj
-    ? ['| Device | Peer | Project | Ticket | Title | State | Address | Pane | Started |', '|---|---|---|---|---|---|---|---|---|']
-    : ['| Device | Peer | Ticket | Title | State | Address | Pane | Started |', '|---|---|---|---|---|---|---|---|'];
+    ? ['| Device | Peer | App | Project | Ticket | Title | State | Address | Pane | Started |', '|---|---|---|---|---|---|---|---|---|---|']
+    : ['| Device | Peer | App | Ticket | Title | State | Address | Pane | Started |', '|---|---|---|---|---|---|---|---|---|'];
   let last = '';
   for (const [i, r] of rows.entries()) {
     const dev = r.device.deviceId === last ? '' : deviceText(r.device);
@@ -264,11 +298,12 @@ export function formatPeersMarkdown(rows: readonly PeerRow[], now: number, proje
       `| ${[
         esc(dev),
         s ? `\`${esc(peerName(r))}\`` : '—',
+        s ? appText(s) : '',
         ...(proj ? [esc(proj[i]) || '—'] : []),
         s?.unitId ?? '—',
         esc(cut(titleText(s), 60)),
         r.state,
-        r.address ? `\`${r.address}\`` : s ? (r.device.self ? '— (unnamed)' : '— (no Remote Control)') : '',
+        r.address ? `\`${r.address}\`` : s ? `— (${r.unreachable ?? 'none'})` : '',
         s?.tmuxPane ?? '—',
         s ? agoText(s.startedAt, now) : '',
       ].join(' | ')} |`,
@@ -287,7 +322,7 @@ export function formatPeers(
   const footer = asOf ? `\nas of ${agoText(asOf, now)} (the daemon's cache: the store could not be read)` : '';
   if (rows.length === 0) return `No device on the board yet.${footer}`;
   const proj = projectColumn(rows, projectNames);
-  const head = ['DEVICE', 'PEER', ...(proj ? ['PROJECT'] : []), 'TICKET', 'TITLE', 'STATE', 'ADDRESS', 'PANE', 'STARTED'];
+  const head = ['DEVICE', 'PEER', 'APP', ...(proj ? ['PROJECT'] : []), 'TICKET', 'TITLE', 'STATE', 'ADDRESS', 'PANE', 'STARTED'];
   let last = '';
   const body = rows.map((r, i) => {
     const dev = r.device.deviceId === last ? '' : deviceText(r.device);
@@ -296,11 +331,12 @@ export function formatPeers(
     return [
       dev,
       peerName(r),
+      s ? appText(s) : '',
       ...(proj ? [proj[i] === '—' ? '-' : proj[i]] : []),
       s?.unitId ?? (s ? '-' : ''),
       cut(titleText(s), 40),
       r.state,
-      r.address ?? (s ? '-' : ''),
+      r.address ?? (s ? `- (${r.unreachable ?? 'none'})` : ''),
       s?.tmuxPane ?? (s ? '-' : ''),
       s ? agoText(s.startedAt, now) : '',
     ];

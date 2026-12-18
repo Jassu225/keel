@@ -15,6 +15,7 @@
       "type": "string",
       "description": "Absolute path to the git worktree directory, with ~ for home (e.g., '~/karmasuite/karmasuite-worktree/my-feature')"
     },
+    "app": { "type": "string", "enum": ["claude", "codex"], "description": "The agent (AI app) the work runs in: written by `keel start`, changed by `--app`; absent = claude" },
     "auto": {
       "type": "object",
       "description": "Auto-mode: the agent runs the phases after Phase 1 without waiting on the user (questions and the plan go to the project's master). Written by the agent (`/keel:auto`), `keel-start-ticket --auto` and keel-board's switch; absent = off",

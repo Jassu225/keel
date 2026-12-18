@@ -18,6 +18,9 @@
 # would mark it as the old session's. So CLAUDE*, KEEL_* and TMUX* are taken out
 # (CLAUDE_CONFIG_DIR stays); what the new session needs is in its command, such as
 # the try variables (lib/try-guard.sh, ktg_try_env_*).
+# From a Codex session, CODEX_* too (CODEX_HOME stays), and what Codex sets for the
+# commands it runs so that they print plain text: with NO_COLOR every window of the new
+# app, and the Codex in it, would have no colours.
 #
 # `open` and `osascript` are blocked in the Bash sandbox: a script using this
 # must be in the sandbox's excludedCommands (keel setup claude-settings).
@@ -55,8 +58,11 @@ ks_open_terminal() {
   if [ -n "$app" ]; then
     local v clean=()
     for v in $(compgen -e); do
-      case "$v" in CLAUDE_CONFIG_DIR) ;; CLAUDE* | KEEL_* | TMUX*) clean+=(-u "$v") ;; esac
+      case "$v" in CLAUDE_CONFIG_DIR | CODEX_HOME) ;; CLAUDE* | CODEX_* | KEEL_* | TMUX*) clean+=(-u "$v") ;; esac
     done
+    if [ -n "${CODEX_THREAD_ID:-}${CODEX_CI:-}" ]; then
+      for v in NO_COLOR TERM COLORTERM LANG LC_CTYPE LC_ALL PAGER GIT_PAGER GH_PAGER; do clean+=(-u "$v"); done
+    fi
     local front=""
     [ -z "${KS_WINDOW_BG:-}" ] || front="$(ks_front_pid)"
     env ${clean[@]+"${clean[@]}"} open -na "$app" --args --window-save-state=never --quit-after-last-window-closed=true -e "$@" >/dev/null 2>&1 \
@@ -77,7 +83,7 @@ ks_open_terminal() {
 }
 
 # The window runs the command through a login shell (the user's PATH) and
-# keel-window, and closes when the command ends. Prints where it opened; 1 on failure.
+# keel-window; once the command ends it is the user's shell. Prints where it opened; 1 on failure.
 ks_start_window() {
   local dir="$1" title="$2"; shift 2
   local sh="${SHELL:-/bin/zsh}" inner app

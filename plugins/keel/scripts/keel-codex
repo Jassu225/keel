@@ -1,0 +1,30 @@
+#!/bin/bash
+# keel-codex — start a Codex session in this folder, with Keel on: behind keel session
+# start and keel start when the agent is Codex (lib/agents.mjs). Not on PATH.
+#
+#   keel-codex [codex args…] [<first message>]
+#
+# Writes the folder's own .codex/config.toml (it switches Keel on here only) and asks
+# Codex what it would load before starting, since Codex says nothing when it leaves Keel
+# out (codex-setup.mjs). Codex runs by itself (--no-daemon): closing the window ends it.
+#
+# The two `-c` are Keel's status line (codex-statusline.ts), its server and the choice of
+# it: Codex ignores both in a project's config, and in the user's they would be there for
+# every session. A `-c` also keeps a session off Codex's shared server, so once Keel moves
+# there (docs/codex-support.md, the phone), they have to go into the user's config.
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+ARGS=()
+for a in "$@"; do
+  # A skill is `/keel:name` in Claude Code and `$keel:name` in Codex.
+  case "$a" in (/keel:* | /keel-linear:*) a="\$${a#/}" ;; esac
+  ARGS+=("$a")
+done
+node "$SCRIPT_DIR/codex-setup.mjs" worktree . || exit 1
+node "$SCRIPT_DIR/codex-setup.mjs" ready . || exit 1
+# Not a Claude session's child, whatever terminal this was typed in.
+unset CLAUDE_PID CLAUDE_CODE_SESSION_ID CLAUDECODE
+SERVER="$SCRIPT_DIR/keel"; SERVER="${SERVER//\\/\\\\}"; SERVER="${SERVER//\"/\\\"}"
+exec codex --no-daemon \
+  -c "mcp_servers.keel_statusline={command=\"$SERVER\",args=[\"codex-statusline\"]}" \
+  -c 'tui.status_line_provider={server="keel_statusline",tool="statusline"}' \
+  ${ARGS[@]+"${ARGS[@]}"}

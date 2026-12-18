@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
-import { projectBlock, removeCommandFor, seedEntry, seedPatch } from './projectsettings.js';
+import { projectAgent, projectBlock, removeCommandFor, seedEntry, seedPatch } from './projectsettings.js';
 import { reconcile } from './sharedsettings.js';
 import type { SettingsDoc } from './db/types.js';
 
@@ -83,6 +83,32 @@ test('reconcile: a project entry only the store has is mirrored; a newer local o
     { pendingStoreWrite: true },
   );
   assert.equal(r2.storePatch, null);
+  assert.equal(r2.file, null);
+});
+
+test('agent: a plain string beside the blocks; a new project is seeded without one; a project that has one keeps it', () => {
+  assert.equal(projectAgent({ projectSettings: { 'a-1': { agent: 'codex' } } }, 'a-1'), 'codex');
+  for (const s of [{}, { projectSettings: { 'a-1': {} } }, { projectSettings: { 'a-1': { agent: 5 } } }, { projectSettings: { 'a-1': { agent: '' } } }]) assert.equal(projectAgent(s, 'a-1'), undefined);
+  assert.equal(projectAgent({ projectSettings: { 'a-1': { agent: 'codex' } } }, null), undefined);
+  assert.equal('agent' in seedEntry({ ...top, agent: 'codex' }), false, 'a top-level agent is never copied into a seed');
+  assert.equal('agent' in (seedPatch(top, ['a-1'])!.projectSettings['a-1']), false);
+  assert.equal(seedPatch({ ...top, projectSettings: { 'a-1': { agent: 'codex' } } }, ['a-1']), null, 'an entry with only an agent is an entry');
+});
+
+test('reconcile: the agent travels with its entry — the store\'s lands in the file, a newer local one is pushed, other blocks stay', () => {
+  const r1 = reconcile(
+    { sharedUpdatedAt: 'T1', masterDeviceId: 'd', projectSettings: { 'a-1': { reminders: { enabled: true }, updatedAt: '2026-12-08T09:00:00Z' } } },
+    store({ 'a-1': { reminders: { enabled: true }, agent: 'codex', updatedAt: '2026-12-08T10:00:00Z' } }),
+    { pendingStoreWrite: false },
+  );
+  assert.deepEqual((r1.file!.projectSettings as Record<string, unknown>)['a-1'], { reminders: { enabled: true }, agent: 'codex', updatedAt: '2026-12-08T10:00:00Z' });
+  const local = { reminders: { enabled: false }, agent: 'claude', updatedAt: '2026-12-08T11:00:00Z' };
+  const r2 = reconcile(
+    { sharedUpdatedAt: 'T1', masterDeviceId: 'd', projectSettings: { 'a-1': local } },
+    store({ 'a-1': { reminders: { enabled: true }, agent: 'codex', updatedAt: '2026-12-08T10:00:00Z' } }),
+    { pendingStoreWrite: false },
+  );
+  assert.deepEqual(r2.storePatch, { projectSettings: { 'a-1': local } });
   assert.equal(r2.file, null);
 });
 

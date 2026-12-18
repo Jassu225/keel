@@ -9,6 +9,8 @@
 // Everything here is about telling them apart and building the edits; the commands
 // themselves are run by the server (the board never writes projects.json).
 
+import { AGENTS } from './agents';
+
 export type Json = Record<string, unknown>;
 export type Layer = 'profile' | 'store' | 'device';
 
@@ -25,10 +27,10 @@ export function isProfilePath(path: unknown): path is string {
   return path.split('.').every((p) => SEGMENT_RE.test(p) && !UNSAFE.has(p));
 }
 
-/** Twin of keel's checkOverrideKey (scripts/lib/profile-edit.ts): worktree.dir, knowledge.path, or plugins.<plugin>.<key…>. */
+/** Twin of keel's checkOverrideKey (scripts/lib/profile-edit.ts): worktree.dir, knowledge.path, agent, or plugins.<plugin>.<key…>. */
 export function isOverrideKey(key: unknown): key is string {
   if (typeof key !== 'string' || !key || key.length > 200) return false;
-  if (key === 'worktree.dir' || key === 'knowledge.path') return true;
+  if (key === 'worktree.dir' || key === 'knowledge.path' || key === 'agent') return true;
   const parts = key.split('.');
   return parts[0] === 'plugins' && parts.length >= 3 && parts.every((p) => p !== '' && !UNSAFE.has(p) && !/[\s\0]/.test(p));
 }
@@ -152,13 +154,14 @@ export function parseEdit(body: unknown): EditRequest | { error: string } {
       if (!isProfilePath(body.path)) return { error: 'path is not a path of the profile (dot-separated, e.g. worktree.dir)' };
       return { action: 'unset', path: body.path };
     case 'override-set':
-      if (!isOverrideKey(body.key)) return { error: 'key must be worktree.dir, knowledge.path or plugins.<plugin>.<key…>' };
+      if (!isOverrideKey(body.key)) return { error: 'key must be worktree.dir, knowledge.path, agent or plugins.<plugin>.<key…>' };
       if (typeof body.value !== 'string' || !body.value.trim() || body.value.length > 1000 || body.value.includes('\0')) {
         return { error: 'an override needs a value (to remove one, use override-unset)' };
       }
+      if (body.key === 'agent' && !AGENTS.some((a) => a.id === body.value)) return { error: `the agent must be one of: ${AGENTS.map((a) => a.id).join(', ')}` };
       return { action: 'override-set', key: body.key, value: body.value };
     case 'override-unset':
-      if (!isOverrideKey(body.key)) return { error: 'key must be worktree.dir, knowledge.path or plugins.<plugin>.<key…>' };
+      if (!isOverrideKey(body.key)) return { error: 'key must be worktree.dir, knowledge.path, agent or plugins.<plugin>.<key…>' };
       return { action: 'override-unset', key: body.key };
     default:
       return { error: 'action must be set, unset, override-set or override-unset' };

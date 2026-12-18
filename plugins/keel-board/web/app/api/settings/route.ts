@@ -3,15 +3,16 @@
 //
 // Per project (data format 5, lib/projectSettings.ts): the GCS archive, the
 // transcript backup, reminders and Briefing's on/off and schedule live in
-// meta/settings.projectSettings[<projectId>] (each project's own `updatedAt`);
+// meta/settings.projectSettings[<projectId>] (each project's own `updatedAt`), and so does
+// the project's default `agent` (a plain string beside the blocks, an id of lib/agents.ts);
 // the worktree removal command is this device's own, per project, in
 // board-settings.json `removeCommands` (it runs through a shell: never from the
 // store). Global: Briefing's names and halfTime (the top-level `briefing`
 // block, stamped with `sharedUpdatedAt`).
 //
-// GET  ?project=<id> → { projectId, removeCommand, gcsArchive, reminders, transcriptBackup, briefing, … }
+// GET  ?project=<id> → { projectId, removeCommand, agent, agentsInstalled, gcsArchive, reminders, transcriptBackup, briefing, … }
 //      (no project: the top-level blocks, the fallback of a project without its own)
-// POST { projectId, removeCommand?, gcsArchive?, reminders?, transcriptBackup?, briefing? } → persist
+// POST { projectId, removeCommand?, agent?, gcsArchive?, reminders?, transcriptBackup?, briefing? } → persist
 //      (briefing names/halfTime need no project; everything else does: 400 without one)
 // POST { action: 'masterDevice', projectId, deviceId: string | null }   → meta/settings.masters[projectId].deviceId
 // POST { action: 'masterStop', projectId, stopped: boolean }            → .stopped, and .stoppedAt (now, or null)
@@ -37,7 +38,9 @@ import { boardDataDir as dataDir } from '@/lib/tryMode';
 import { isProjectId } from '@/lib/projects';
 import { parseReadFrom, type BriefingSource } from '@/lib/desk';
 import { deskProjectOf } from '@/lib/deskProject';
-import { PROJECT_BRIEFING_KEYS, projectBlock, removeCommandFor } from '@/lib/projectSettings';
+import { PROJECT_BRIEFING_KEYS, projectAgent, projectBlock, projectEntry, removeCommandFor } from '@/lib/projectSettings';
+import { AGENTS } from '@/lib/agents';
+import { installedAgents } from '@/lib/agentsServer';
 import { boardFiles } from '@/lib/keel-home.mjs';
 
 export const dynamic = 'force-dynamic';
@@ -86,6 +89,8 @@ interface Settings {
   projectId: string | null;
   /** This device's removal command for the project. */
   removeCommand: string;
+  /** The project's default agent ('' = none chosen: Claude Code). */
+  agent: string;
   gcsArchive: GcsArchive;
   reminders: Reminders;
   transcriptBackup: TranscriptBackup;
@@ -223,6 +228,7 @@ function read(raw: Raw, projectId: string | null): Settings {
   return {
     projectId,
     removeCommand: removeCommandFor(raw, projectId),
+    agent: projectAgent(raw, projectId) ?? '',
     gcsArchive: parseGcs(projectBlock(raw, projectId, 'gcsArchive')),
     reminders: parseReminders(projectBlock(raw, projectId, 'reminders')),
     transcriptBackup: parseBackup(projectBlock(raw, projectId, 'transcriptBackup')),
@@ -244,7 +250,8 @@ export async function GET(req: Request): Promise<NextResponse> {
   const linearKeyPresent = !!(process.env.LINEAR_API_KEY ?? '').trim();
   const { raw } = await readEffective();
   const projectId = projectParam(new URL(req.url).searchParams.get('project'));
-  return NextResponse.json({ ...read(raw, projectId), gcsBucketEnv, slackTokenPresent, linearKeyPresent });
+  // Which agents this Mac has (the Settings page says so next to the choice; it never blocks it).
+  return NextResponse.json({ ...read(raw, projectId), gcsBucketEnv, slackTokenPresent, linearKeyPresent, agentsInstalled: installedAgents() });
 }
 
 export async function POST(req: Request): Promise<NextResponse> {
@@ -252,6 +259,7 @@ export async function POST(req: Request): Promise<NextResponse> {
     action?: string;
     projectId?: string;
     removeCommand?: string;
+    agent?: string;
     gcsArchive?: Partial<GcsArchive>;
     reminders?: Partial<Reminders>;
     transcriptBackup?: Partial<TranscriptBackup>;
@@ -279,10 +287,14 @@ export async function POST(req: Request): Promise<NextResponse> {
   const projectId = projectParam(body.projectId);
   const b = body as Raw;
   // Everything but Briefing's names and halfTime is a project's own: it needs a project.
-  const projectKeys = ['removeCommand', 'gcsArchive', 'reminders', 'transcriptBackup'].filter((k) => b[k] !== undefined);
+  const projectKeys = ['removeCommand', 'agent', 'gcsArchive', 'reminders', 'transcriptBackup'].filter((k) => b[k] !== undefined);
   const briefingProject = isObj(b.briefing) && PROJECT_BRIEFING_KEYS.some((k) => k in (b.briefing as Raw));
   if ((projectKeys.length || briefingProject) && !projectId) {
     return NextResponse.json({ error: 'projectId is required: these settings are per project' }, { status: 400 });
+  }
+  // The default agent is one of the list's (an unknown id would only count as Claude Code, but is never saved).
+  if (b.agent !== undefined && !AGENTS.some((a) => a.id === b.agent)) {
+    return NextResponse.json({ error: `agent must be one of: ${AGENTS.map((a) => a.id).join(', ')}` }, { status: 400 });
   }
   // Only a project this device follows or the store has a row for (never a stray entry in the shared settings).
   if (projectId && (projectKeys.length || briefingProject)) {
@@ -309,14 +321,18 @@ export async function POST(req: Request): Promise<NextResponse> {
     content.removeCommands = { ...(isObj(raw.removeCommands) ? raw.removeCommands : {}), [projectId]: body.removeCommand.trim() };
   }
 
-  // The project's entry: today's (or the seeded) blocks, with what this save changes.
-  if (projectId && (projectKeys.some((k) => k !== 'removeCommand') || briefingProject)) {
-    const entry: Raw = {
-      gcsArchive: { ...current.gcsArchive },
-      reminders: { ...current.reminders },
-      transcriptBackup: { ...current.transcriptBackup },
-      briefing: projectBriefing(current.briefing),
-    };
+  // The project's entry: today's (or the seeded) blocks, with what this save changes. A save of the
+  // default agent alone sends the agent and the stamp only: the blocks are not touched.
+  const blocksSaved = projectKeys.some((k) => k !== 'removeCommand' && k !== 'agent') || briefingProject;
+  if (projectId && (blocksSaved || typeof body.agent === 'string')) {
+    const entry: Raw = blocksSaved
+      ? {
+          gcsArchive: { ...current.gcsArchive },
+          reminders: { ...current.reminders },
+          transcriptBackup: { ...current.transcriptBackup },
+          briefing: projectBriefing(current.briefing),
+        }
+      : {};
     if (isObj(body.gcsArchive)) {
       const g = body.gcsArchive;
       entry.gcsArchive = {
@@ -330,8 +346,11 @@ export async function POST(req: Request): Promise<NextResponse> {
     if (briefingProject) {
       entry.briefing = projectBriefing(parseBriefing(body.briefing as Raw, current.briefing));
     }
+    // The default agent goes in the store patch only when this save sets it (a merge keeps the stored one otherwise).
+    if (typeof body.agent === 'string') entry.agent = body.agent;
     entry.updatedAt = now;
-    content.projectSettings = { ...(isObj(raw.projectSettings) ? raw.projectSettings : {}), [projectId]: entry };
+    // The file keeps every other key of the project's entry (`agent`, the plugins' values): this save rewrites only its own.
+    content.projectSettings = { ...(isObj(raw.projectSettings) ? raw.projectSettings : {}), [projectId]: { ...projectEntry(raw, projectId), ...entry } };
     storePatch.projectSettings = { [projectId]: entry };
   }
 

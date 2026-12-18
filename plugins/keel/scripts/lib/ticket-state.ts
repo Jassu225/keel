@@ -11,6 +11,8 @@ export interface TicketWorkflowState {
   worktree_dir: string | null;
   /** Auto-mode; kept by a restart, set by --auto (and by /keel:auto and keel-board). */
   auto?: AutoState;
+  /** The agent the ticket runs in (lib/agents.mjs); absent = Claude Code. Set by --app, kept by a restart. */
+  app?: string;
   ticket: {
     id: string;
     identifier: string;
@@ -87,7 +89,8 @@ export function mergeWithExistingState(
     // Time already spent survives a restart; `keel time --write` keeps it current.
     ...(existing.time_spent ? { time_spent: existing.time_spent } : {}),
     // Auto-mode survives a restart: it is the user's switch, not Linear's data.
-    ...(existing.auto ? { auto: existing.auto } : {})
+    ...(existing.auto ? { auto: existing.auto } : {}),
+    ...(existing.app ? { app: existing.app } : {})
   };
 }
 

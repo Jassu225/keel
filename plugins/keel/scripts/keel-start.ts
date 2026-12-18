@@ -6,6 +6,7 @@
  *   keel start <item of one of the project's sources>   e.g. a ticket id, when the
  *                                             project's profile describes that source
  *   options: --name <title>  --id <unit id>  --no-launch  --list-backlog
+ *   last: -- <args>                           the agent's own arguments, passed on as they are
  *
  * A new unit's id is `<PREFIX>-<n>` (AGW-1, AGW-2, …: the identifier, upper case as
  * a ticket's; its folder, worktree and branch are lower case, as a ticket's; lib/unit-prefix.ts,
@@ -57,7 +58,8 @@ import {
 import { askStore, decidePrefix, pickUnitNumber, remoteBranchNames, saveToStore, storePrefixWins } from './lib/unit-prefix-io.js';
 import { highestNumber } from './lib/unit-prefix.js';
 import { schemaFile, WORKFLOW_VERSION } from './lib/workflow-types.js';
-import { claimTicketDevice, createWorktreeAndLaunchClaude, findExistingWorktree } from './lib/worktree.js';
+import { DEFAULT_AGENT, NO_AUTO, appOf, badAgent, defaultsFor, isAgent, isAutoOn, pickAgent, pickNote, setTicketApp } from './lib/agents.mjs';
+import { claimTicketDevice, createWorktreeAndLaunchClaude, findExistingWorktree, requireAgent } from './lib/worktree.js';
 
 loadEnv();
 
@@ -70,8 +72,11 @@ const USAGE = `keel start: start a unit of work in this folder's project
   --name <title>    the unit's title (default: the first sentence of your words)
   --id <unit id>    the unit's id (default: <PREFIX>-<next number>); shown upper case, its folder, worktree and branch are lower case
   --auto            an item of a source only: start it in auto-mode (passed to the source's start)
-  --no-launch       prepare everything, print KEEL_WORKTREE= and KEEL_PROMPT=, do not start Claude
+  --app <agent>     the agent to start in: codex or claude (default: the unit's own, else this Mac's or the
+                    project's default, keel project agent)
+  --no-launch       prepare everything, print KEEL_WORKTREE= and KEEL_PROMPT=, do not start a session
   --list-backlog    print the backlog's entries and stop
+  -- <args…>        last: everything after it goes to the agent's own command as it is (-- --model <name>)
 `;
 
 function fail(message: string, code = 1): never {
@@ -133,10 +138,12 @@ interface Args {
   id?: string;
   listBacklog: boolean;
   auto: boolean;
+  app?: string;
+  agentArgs: string[];
 }
 
 function parseArgs(argv: string[]): Args {
-  const out: Args = { words: '', listBacklog: false, auto: false };
+  const out: Args = { words: '', listBacklog: false, auto: false, agentArgs: [] };
   const words: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -145,12 +152,20 @@ function parseArgs(argv: string[]): Args {
       if (v === undefined) fail(`${a} needs a value.\n\n${USAGE}`, 2);
       return v;
     };
+    if (a === '--') {
+      out.agentArgs = argv.slice(i + 1);
+      break;
+    }
     if (a === '--no-launch') process.env.KEEL_NO_LAUNCH = '1';
     else if (a === '--list-backlog') out.listBacklog = true;
     else if (a === '--auto') out.auto = true;
     else if (a === '--backlog') out.backlog = value();
     else if (a === '--name') out.name = value();
     else if (a === '--id') out.id = value();
+    else if (a === '--app' || a.startsWith('--app=')) {
+      out.app = a === '--app' ? value() : a.slice('--app='.length);
+      if (!isAgent(out.app)) fail(badAgent(out.app), 2);
+    }
     else if (a === '--help' || a === '-h') {
       console.log(USAGE);
       process.exit(0);
@@ -158,6 +173,7 @@ function parseArgs(argv: string[]): Args {
     else words.push(a);
   }
   out.words = words.join(' ').trim();
+  if (out.agentArgs.length > 0 && process.env.KEEL_NO_LAUNCH === '1') fail('-- goes with a launch: with --no-launch, give those arguments to keel session start instead.', 2);
   // No terminal (an agent's Bash tool, a script) and a launch asked for: a foreground
   // claude would answer one turn on stdout and end. Prepare only, then open the session
   // in its own window.
@@ -238,7 +254,7 @@ async function main(): Promise<void> {
       }
       if (!matches) continue;
       console.log(chalk.gray(`${args.words} is an item of ${s.name ?? 'a source of this project'}: ${s.start}`));
-      const extra = [...(process.env.KEEL_NO_LAUNCH === '1' ? ['--no-launch'] : []), ...(args.auto ? ['--auto'] : [])];
+      const extra = [...(process.env.KEEL_NO_LAUNCH === '1' ? ['--no-launch'] : []), ...(args.auto ? ['--auto'] : []), ...(args.app ? ['--app', args.app] : []), ...(args.agentArgs.length > 0 ? ['--', ...args.agentArgs] : [])];
       if (profile?.kind === 'new') {
         // A profile of the new shape: `start` is `<plugin>:<command>`, a command the
         // plugin declares in its keel-plugin.json; run as that file, no shell.
@@ -383,6 +399,15 @@ async function main(): Promise<void> {
   console.log(chalk.bold(`\n${existing ? 'Resuming' : 'Starting'} ${id}: ${title}`));
   console.log(chalk.gray(`  project ${here.project.id}  ·  from ${source.kind}${source.ref ? ` (${source.ref})` : ''}`));
 
+  // The agent, settled before anything is written or made.
+  const unitApp = existing ? appOf(fs.readFileSync(existing.file, 'utf8')) : undefined;
+  const picked = pickAgent({ flag: args.app, ticket: unitApp, ...(args.app || existing ? {} : defaultsFor(root)), isTyped: process.env.KEEL_NO_LAUNCH !== '1' });
+  const note = pickNote(picked);
+  if (note) console.log(chalk.yellow(`  ${note}`));
+  if (!isAgent(picked.id)) fail(`this unit runs in "${picked.id}", which this version of Keel doesn't know: keel setup update, or pick one with --app`);
+  if (picked.id !== DEFAULT_AGENT && existing && isAutoOn(fs.readFileSync(existing.file, 'utf8'))) fail(`${NO_AUTO} Turn it off first (the AUTO switch on its card).`);
+  requireAgent(picked.id);
+
   // 4. Its state. Starting a unit again is not a reset: phases, PRs and time
   // stay. A state that is already there is never written again from here: the
   // live copy is carried into the main checkout as the file it is, so nothing
@@ -396,12 +421,13 @@ async function main(): Promise<void> {
   } else if (existing.file !== outputPath) {
     fs.copyFileSync(existing.file, outputPath);
   }
+  setTicketApp(outputPath, picked.id);
   const workflowRelPath = path.relative(root, path.dirname(outputPath));
   console.log(chalk.cyan(`  Workflow: ./${workflowRelPath}/`));
 
   // 5. Its worktree and its session, from the project's main checkout.
   claimTicketDevice(id);
-  await createWorktreeAndLaunchClaude(id.toLowerCase(), workflowRelPath, outputPath);
+  await createWorktreeAndLaunchClaude(id.toLowerCase(), workflowRelPath, outputPath, undefined, { app: picked.id, agentArgs: args.agentArgs });
 }
 
 main().catch((e: unknown) => fail(e instanceof Error ? e.message : String(e)));

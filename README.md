@@ -135,6 +135,93 @@ skill text, but not commands run through Bash, the launchd daemon or the
 terminal. Once a CLI becomes its own plugin with an MCP server, its token can
 move to a `sensitive` `userConfig` value.
 
+## Keel in Codex
+
+Keel can also take a ticket through its four phases in OpenAI's Codex CLI. Not there yet:
+auto-mode, tickets started by the master, Codex sessions on the board, and some plugins.
+The full list is in `docs/codex-support.md`, "Still pending".
+
+**Setup, once per Mac:**
+
+```bash
+keel setup codex                  # Keel's plugins, hooks and command rules in ~/.codex
+keel project agent codex          # optional: new work in this project starts in Codex
+keel project agent codex --this-mac   # or only on this Mac
+keel start "<what to do>" --app codex # or choose per start
+```
+
+Keel's plugins are installed in Codex switched off; each Keel worktree switches them on
+for itself. Codex reads a worktree's settings only when the project's main checkout is
+trusted: answer yes when Codex asks, the first time you run it there. Arguments for Codex
+itself go after `--`: `keel start "<what to do>" --app codex -- --model <model>`.
+
+### Plannotator in Codex
+
+Plannotator's installer adds Codex's part too, and none of it is a Codex plugin or shows in
+`codex plugin list`:
+
+- **Plan review** is a hook in `~/.codex/hooks.json` (see `/hooks` in Codex). In phase 3,
+  switch plan mode on with `/plan`; when Codex proposes the plan, the review opens in the
+  browser as the turn ends. Your notes go back to Codex. An approval only ends the review:
+  then switch plan mode off and tell Codex the plan is approved.
+- **The Inbox** is an MCP server you add once:
+
+  ```bash
+  codex mcp add plannotator-inbox -- ~/.local/bin/plannotator inbox mcp
+  ```
+
+  It shows in `/mcp` from the next session on.
+
+### Permissions in Codex
+
+Codex doesn't read Claude Code's permission settings. Put the same limits into
+`~/.codex/config.toml` yourself; they are yours, and Keel never writes them. A permission
+profile is the counterpart of Claude Code's sandbox settings:
+
+```toml
+approval_policy = "on-request"          # Codex asks before it leaves the sandbox
+default_permissions = "project"
+
+[permissions.project]
+extends = ":workspace"                  # read everywhere, write in the worktree and tmp
+
+[permissions.project.filesystem]
+"~/.ssh" = "deny"
+"~/git/<knowledge base>" = "write"      # Claude Code's sandbox.filesystem.allowWrite
+
+[permissions.project.filesystem.":workspace_roots"]
+"**/.env" = "deny"                      # Claude Code's denyRead
+
+[permissions.project.network]
+enabled = true
+
+[permissions.project.network.domains]   # Claude Code's allowedDomains
+"registry.npmjs.org" = "allow"
+"github.com" = "allow"
+
+[features]
+network_proxy = true                    # needed for the domain list to count
+```
+
+The counterpart of Claude Code's `excludedCommands` is a rules file in `~/.codex/rules/`
+of your own (`keel.rules` there is Keel's and is replaced on updates):
+
+```python
+prefix_rule(pattern=["git", ["status", "log", "diff", "show"]], decision="allow")
+prefix_rule(pattern=["git", "push"], decision="prompt")
+```
+
+Mind one difference. In Claude Code an excluded command only leaves the sandbox, and your
+permission rules still decide whether you are asked. In Codex `decision="allow"` does
+both: the command runs outside the sandbox **and without a question**. So give `allow`
+only to commands that read, and `prompt` to anything that changes or runs code: `git push`,
+`gh pr merge`, `npx`, `tsx`, database clients, `gcloud`, deploy tools. A project's own hooks
+don't run in Codex either; in KarmaSuite that includes the Neon guard, so nothing else
+stops a database command there.
+
+Keel's own commands need no rule of yours: `keel setup codex` writes `keel.rules`, where
+reading Keel commands run freely and changes ask.
+
 ## Statusline
 
 **Optional, turned on by setup.** `/keel:setup` (and `keel setup apply`) suggests it, and Claude runs `keel setup statusline --yes` once you agree: it sets `statusLine` to `~/.local/bin/keel statusline` (a shim to the plugin's script, so it follows plugin updates) in the KarmaSuite checkout's own `.claude/settings.local.json` and its worktrees' copies. Only that checkout uses it: a status line of your own in `~/.claude/settings.json` stays for every other folder. `keel setup doctor` reports it (`statusline:project`, info).

@@ -3,12 +3,17 @@
 # keel session start session (named, Keel rules, Remote Control when configured or with
 # --rc).
 #
-#   keel session start --dir [<dir>] [--rc] [--local-plugin <name>]… [claude args…]
+#   keel session start --dir [<dir>] [--rc] [--local-plugin <name>]… ["<first message>"] [-- <agent args…>]
+#
+# The agent is settled here and passed on as --app: the folder's ticket's own, else
+# Claude Code. A project's default counts only for what a person types in their own
+# terminal, and this is also how the master and keel-board open sessions (lib/agents.mjs).
 #
 # <dir> defaults to this folder. The rest goes to keel session start (a first message is
 # claude's positional prompt: keel session start --dir ~/wt/KAR-123 "Let's work on …").
-# The window: Ghostty, else Terminal.app (lib/terminal.sh). It closes when Claude
-# ends, and closing it ends Claude (the conversation stays in /resume).
+# The window: Ghostty, else Terminal.app (lib/terminal.sh). When the
+# session ends it is your shell, in that folder; closing it ends the session (the
+# conversation stays in /resume).
 #
 # Runs `open` / `osascript`, so a sandboxed agent needs it in the sandbox's
 # excludedCommands (keel setup claude-settings).
@@ -23,15 +28,21 @@ DIR="."
 if [ $# -gt 0 ] && [ "${1#-}" = "$1" ] && [ -d "$1" ]; then DIR="$1"; shift; fi
 ABS="$(cd "$DIR" && pwd)"
 
+# A wrong option is said here, not in the new window.
+KEEL_SESSION_CHECK=1 "$SCRIPT_DIR/claude-keel" "$@"
+
 # The title: the caller's --name, else the name keel-claude gives the session there.
-NAME=""
+NAME="" HAS_APP=""
 ARGS=("$@")
 for ((i = 0; i < ${#ARGS[@]}; i++)); do
   case "${ARGS[i]}" in
+    --) OWN=1 ;;
+    --app|--app=*) [ -n "${OWN-}" ] || HAS_APP=1 ;;
     -n|--name) NAME="${ARGS[i+1]-}" ;;
     --name=*) NAME="${ARGS[i]#--name=}" ;;
   esac
 done
+if [ -z "$HAS_APP" ] && command -v node >/dev/null 2>&1; then set -- --app "$(node "$SCRIPT_DIR/lib/agents.mjs" session "$ABS")" "$@"; fi
 [ -n "$NAME" ] || NAME="$(ks_peer_name_in "$ABS")"
 
 ks_start_window "$ABS" "$NAME" "$SCRIPT_DIR/claude-keel" "$@" \

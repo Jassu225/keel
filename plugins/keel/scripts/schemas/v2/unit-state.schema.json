@@ -13,6 +13,7 @@
       "type": ["string", "null"],
       "description": "The unit's git worktree, ~ for the home folder (e.g. ~/code/my-project-worktree/shared-board-listeners)"
     },
+    "app": { "type": "string", "enum": ["claude", "codex"], "description": "The agent (AI app) the work runs in: written by `keel start`, changed by `--app`; absent = claude" },
     "unit": {
       "type": "object",
       "required": ["identifier", "name", "source"],

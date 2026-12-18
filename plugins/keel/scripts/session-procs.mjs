@@ -7,6 +7,7 @@
 //   session-procs.mjs stop-shells <claude-pid>  stop those, and print each one for the handoff
 //   session-procs.mjs end <claude-pid> [--close-shell]
 //                                               end the session, then everything it left running;
+//                                               a window Keel opened for it closes;
 //                                               --close-shell: and the shell it was typed in, which
 //                                               closes that tab or pane (a restart), no other one
 //   session-procs.mjs watch-start <claude-pid>  start the watcher below, detached, and return
@@ -45,6 +46,8 @@ const KEEP = [
 ];
 /** Above an orphan, these mean it is a person's own (a terminal) or another session's. */
 const FOREIGN = [/^(\S*\/)?claude(\s|$)/, /^(\S*\/)?login(\s|$)/, /\/claude\/versions\//];
+/** A Codex session of Keel's (scripts/keel-codex): its shells carry no mark of their own, so all below it counts as its own. */
+const CODEX = /^(\S*\/)?codex --no-daemon(\s|$)/;
 /** The Bash tool's shells source this snapshot; MCP servers don't. */
 const TOOL_SHELL = /\.claude\/shell-snapshots\//;
 
@@ -125,14 +128,16 @@ const OLD_PANE = new RegExp(`^${SHELL} -lc [\\s\\S]*keel-claude[\\s\\S]*; exec \
 
 /**
  * The shell the session was started from: the first one above it. Null when there is
- * none (a window of keel-window's closes by itself). `typed`: a person's own.
+ * none. `typed`: a person's own; not typed: a window Keel opened (keel-window, which
+ * would turn into the person's shell once the session ends).
  */
 export function shellAbove(procs, claudePid) {
   let p = procs.get(procs.get(claudePid)?.ppid);
   for (let n = 0; p && p.pid > 1 && n < 20; n++) {
     if (OLD_PANE.test(p.args)) return { ...p, typed: false };
     if (TYPED_SHELL.test(p.args)) return { ...p, typed: true };
-    if (/\/keel-window\s/.test(p.args) || kept(p) || FOREIGN.some((re) => re.test(p.args))) return null;
+    if (/\/keel-window\s/.test(p.args)) return { ...p, typed: false };
+    if (kept(p) || FOREIGN.some((re) => re.test(p.args))) return null;
     p = procs.get(p.ppid);
   }
   return null;
@@ -257,7 +262,9 @@ async function end(claudePid, closeTyped) {
   const before = snapshot();
   const claude = before.get(claudePid);
   const shell = shellAbove(before, claudePid);
-  const left = collect(claudePid, claude?.start, before);
+  const left = claude && CODEX.test(claude.args)
+    ? below(before, claudePid, ownChain(before, claudePid))
+    : collect(claudePid, claude?.start, before);
   if (claude) {
     const running = () => snapshot().get(claudePid)?.start === claude.start;
     try { process.kill(claudePid, 'SIGTERM'); } catch { /* gone */ }

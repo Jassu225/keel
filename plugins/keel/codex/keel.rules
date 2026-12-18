@@ -1,0 +1,52 @@
+# Written by `keel setup codex`; it replaces this file when Keel's copy changes, so put
+# your own rules in another file here. What only reads runs outside the sandbox without
+# a question (these commands need the network, the Keychain or Keel's own files); what
+# changes something asks you first. A rule counts only when the command stands alone.
+
+prefix_rule(pattern=["keel", ["time", "root", "spec-metadata", "help"]], decision="allow")
+prefix_rule(pattern=["keel", "setup", ["doctor", "version"]], decision="allow")
+prefix_rule(pattern=["keel", "project", ["list", "show", "id", "root", "is"]], decision="allow")
+prefix_rule(pattern=["keel", "project", "profile", ["--json", "show", "check"]], decision="allow",
+  match=["keel project profile --json"], not_match=["keel project profile --set /x", "keel project profile set a b"])
+prefix_rule(pattern=["keel", "session", "restart"], decision="allow")
+prefix_rule(pattern=["keel", ["start", "worktree", "config", "master"]], decision="prompt")
+prefix_rule(pattern=["keel", "session", "start"], decision="prompt")
+
+# A message arrives in the other session as if the person had typed it, so they see it first.
+prefix_rule(pattern=["codex", "queue"], decision="prompt")
+
+prefix_rule(pattern=["keel-board", ["status", "devices", "device-id", "peers", "commands", "session", "master-address", "backup-enabled"]], decision="allow")
+prefix_rule(pattern=["keel-board", "desk", "show"], decision="allow")
+prefix_rule(pattern=["keel-board", ["device-run", "backup", "restore", "archive", "auto", "start", "stop", "restart", "update"]], decision="prompt",
+  match=["keel-board device-run self ping"])
+
+prefix_rule(pattern=["linear", ["project", "issue", "team", "user", "document", "label", "attachment", "cycle", "initiative"], "list"], decision="allow")
+prefix_rule(pattern=["linear", "project", ["get", "from-url", "updates", "files"]], decision="allow")
+prefix_rule(pattern=["linear", "issue", ["get", "batch-get", "files", "attachments"]], decision="allow",
+  match=["linear issue get ABC-123"], not_match=["linear issue update ABC-123"])
+prefix_rule(pattern=["linear", "document", ["get", "files"]], decision="allow")
+prefix_rule(pattern=["linear", "document", "comment", "list"], decision="allow")
+prefix_rule(pattern=["linear", "comment", "list"], decision="allow")
+prefix_rule(pattern=["linear", "team", "get"], decision="allow")
+prefix_rule(pattern=["linear", "user", "me"], decision="allow")
+prefix_rule(pattern=["linear", "file", "download"], decision="allow")
+prefix_rule(pattern=["linear", ["issue", "document", "comment", "attachment"], ["create", "update", "delete", "bulk-update", "relate", "unrelate"]], decision="prompt")
+prefix_rule(pattern=["linear", "document", "comment", ["create", "update", "delete"]], decision="prompt")
+prefix_rule(pattern=["linear", "project", ["update", "edit"]], decision="prompt")
+
+prefix_rule(pattern=["slack", ["channel", "user", "usergroup", "file", "reaction", "pin", "emoji"], "list"], decision="allow")
+prefix_rule(pattern=["slack", "channel", ["info", "history"]], decision="allow")
+prefix_rule(pattern=["slack", "message", "thread"], decision="allow",
+  match=["slack message thread C1 1.2"], not_match=["slack message send C1 hi"])
+prefix_rule(pattern=["slack", "user", ["info", "presence", "me"]], decision="allow")
+prefix_rule(pattern=["slack", "usergroup", ["info", "users"]], decision="allow")
+prefix_rule(pattern=["slack", "file", ["info", "download"]], decision="allow")
+prefix_rule(pattern=["slack", "search", ["messages", "files"]], decision="allow")
+prefix_rule(pattern=["slack", "message", ["send", "update", "delete", "reply"]], decision="prompt")
+prefix_rule(pattern=["slack", "channel", ["create", "archive", "invite", "kick", "set-topic", "set-purpose"]], decision="prompt")
+prefix_rule(pattern=["slack", ["file", "reaction", "pin", "status"], ["upload", "delete", "add", "remove", "set", "clear"]], decision="prompt")
+
+prefix_rule(pattern=["grain", ["recording", "user", "team", "meeting-type"], "list"], decision="allow")
+prefix_rule(pattern=["grain", "recording", ["get", "window", "transcript"]], decision="allow")
+prefix_rule(pattern=["grain", "recording", ["upload", "update", "tag", "share", "unshare"]], decision="prompt")
+prefix_rule(pattern=["grain", "hook"], decision="prompt")

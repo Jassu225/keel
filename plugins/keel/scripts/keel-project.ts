@@ -56,6 +56,7 @@ import { askPrefix, askStore, clashFor, decidePrefix, saveToStore } from './lib/
 import { normalizePrefix, prefixConflict, prefixProblem } from './lib/unit-prefix.js';
 import { checkProfile } from './lib/profile-check.js';
 import { checkOverrideKey, convertLegacyProfile, parseReplace, parseSyncWrite, parseValue, setAt, unsetAt } from './lib/profile-edit.js';
+import { AGENTS, DEFAULT_AGENT, agentName, badAgent, isAgent } from './lib/agents.mjs';
 import { brokenProfiles, findProfile, legacyProfile, profileFileProblem } from './lib/profile.js';
 import { moveProjectLogs, renameSessionCache, timeLogDir } from './lib/time-log-files.js';
 import {
@@ -671,7 +672,38 @@ profileCmd
     }),
   );
 
-const overrideCmd = program.command('override').description("This Mac's own values for a project (never shared): worktree.dir, knowledge.path, plugins.<plugin>.<key…>");
+program
+  .command('agent [agent]')
+  .description(`The agent (AI app) new work starts in: ${AGENTS.map((a) => a.id).join(' or ')}. For the project on every Mac, or with --this-mac for this one only; without a value, what is set`)
+  .option('--this-mac', "this Mac's own choice, which wins over the project's (`default` removes it)")
+  .option('--json', 'what is set, as JSON')
+  .option('--project <id>', 'the project (default: the one this folder is in)')
+  .action((value: string | undefined, o: { thisMac?: boolean; json?: boolean; project?: string }) =>
+    run(() => {
+      const { project } = target(o.project);
+      if (value === undefined) {
+        const mac = isObject(project.overrides) ? project.overrides.agent : undefined;
+        const shared = isObject(project.settings) ? (project.settings.agent as string | undefined) : undefined;
+        if (o.json) return console.log(JSON.stringify({ project: shared ?? null, mac: mac ?? null, agents: AGENTS }, null, 2));
+        console.log(`The project ${project.id}: ${shared ? agentName(shared) : `not set (${agentName(DEFAULT_AGENT)})`}. This Mac: ${mac ? agentName(mac) : 'the same'}.`);
+        return;
+      }
+      const unset = value === 'default';
+      if (!unset && !isAgent(value)) fail(`${badAgent(value)}, or default`, 1);
+      const key = o.thisMac ? 'overrides' : 'settings';
+      updateProject(project.id, (e) => {
+        const next: Record<string, unknown> = { ...(isObject(e[key]) ? e[key] : {}) };
+        if (unset) delete next.agent;
+        else next.agent = value;
+        if (o.thisMac && Object.keys(next).length === 0) delete e.overrides;
+        else Object.assign(e, { [key]: next });
+      });
+      const what = o.thisMac ? `on this Mac, for ${project.id}` : `for ${project.id}, on every Mac that shares its board`;
+      console.log(unset ? `The default agent is not set any more ${what}.` : `New work starts in ${agentName(value)} ${what}. Another one for one ticket: keel start … --app <agent>.`);
+    }),
+  );
+
+const overrideCmd = program.command('override').description("This Mac's own values for a project (never shared): worktree.dir, knowledge.path, agent, plugins.<plugin>.<key…>");
 
 overrideCmd
   .command('set <key> <value>')
@@ -679,7 +711,7 @@ overrideCmd
   .option('--project <id>', 'the project (default: the one this folder is in)')
   .action((key: string, value: string, o: { project?: string }) =>
     run(() => {
-      const bad = checkOverrideKey(key);
+      const bad = checkOverrideKey(key) ?? (key === 'agent' && !isAgent(value) ? badAgent(value) : null);
       if (bad) fail(bad, 1);
       if (value === '') fail('an override needs a value; to remove one: keel project override unset <key>', 1);
       const { project } = target(o.project);

@@ -1,0 +1,169 @@
+// Run: npm test (node:test). Which agent a session gets, as the rules in agents.mjs and as the
+// commands that start one behave: the scripts run for real, with a fake `claude` and `codex`.
+import test, { after } from 'node:test'
+import assert from 'node:assert/strict'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { appOf, isAutoOn, pickAgent, pickNote, withApp } from './agents.mjs'
+
+const SCRIPTS = dirname(dirname(fileURLToPath(import.meta.url)))
+
+test('pickAgent: flag, ticket, this Mac, the project, Claude Code, in that order', () => {
+  const all = { flag: 'claude', ticket: 'codex', mac: 'claude', project: 'codex', isTyped: true }
+  assert.deepEqual(pickAgent(all), { id: 'claude', from: 'flag' })
+  assert.deepEqual(pickAgent({ ...all, flag: undefined }), { id: 'codex', from: 'ticket' })
+  assert.deepEqual(pickAgent({ mac: 'claude', project: 'codex', isTyped: true }), { id: 'claude', from: 'mac' })
+  assert.deepEqual(pickAgent({ project: 'codex', isTyped: true }), { id: 'codex', from: 'project' })
+  assert.deepEqual(pickAgent({ isTyped: true }), { id: 'claude', from: 'builtin' })
+})
+
+test('pickAgent: a default counts only for a typed command; the flag and the ticket always do', () => {
+  const untyped = pickAgent({ project: 'codex' })
+  assert.deepEqual(untyped, { id: 'claude', from: 'builtin', skipped: 'codex' })
+  assert.match(pickNote(untyped) ?? '', /default agent is Codex.*start in Claude Code/)
+  assert.equal(pickAgent({ ticket: 'codex' }).id, 'codex')
+  assert.equal(pickAgent({ flag: 'codex' }).id, 'codex')
+  assert.equal(pickNote(pickAgent({ project: 'claude' })), null)
+})
+
+test('pickAgent: a default only a newer Keel knows is said, not guessed', () => {
+  const p = pickAgent({ project: 'gemini', isTyped: true })
+  assert.deepEqual(p, { id: 'claude', from: 'builtin', unknown: 'gemini' })
+  assert.match(pickNote(p) ?? '', /"gemini"/)
+})
+
+test('app in state.yaml: absent is Claude Code; setting it changes one line', () => {
+  const old = 'version: 2\nworktree_dir: "~/wt/x"\nunit:\n  app: codex\n  name: "app: codex"\nphases: []\n'
+  assert.equal(appOf(old), 'claude')
+  assert.equal(withApp(old, 'claude'), old)
+  const codex = withApp(old, 'codex')
+  assert.equal(codex, old.replace('"~/wt/x"\n', '"~/wt/x"\napp: codex\n'))
+  assert.equal(appOf(codex), 'codex')
+  assert.equal(withApp(codex, 'claude'), codex.replace('app: codex\nunit', 'app: claude\nunit'))
+  assert.equal(appOf(withApp('# c\nversion: 2\nunit: {}\n', 'codex')), 'codex')
+  assert.equal(appOf('app: "codex" # x\n'), 'codex')
+})
+
+test('isAutoOn reads both ways auto is written', () => {
+  assert.ok(isAutoOn('auto:\n  on: true\n  by: you\nticket: {}\n'))
+  assert.ok(isAutoOn('auto: { on: true, by: you }\n'))
+  assert.ok(!isAutoOn('auto:\n  on: false\nticket:\n  on: true\n'))
+  assert.ok(!isAutoOn('ticket:\n  on: true\n'))
+})
+
+// ── the commands ──
+const T = realpathSync(mkdtempSync(join(tmpdir(), 'keel-agents-')))
+after(() => rmSync(T, { recursive: true, force: true }))
+const home = join(T, 'home'), bin = join(T, 'bin'), repo = join(T, 'repo'), reg = join(home, '.keel/config/projects.json')
+const put = (p: string, text: string, mode = 0o644) => { mkdirSync(dirname(p), { recursive: true }); writeFileSync(p, text); chmodSync(p, mode) }
+const env: NodeJS.ProcessEnv = { HOME: home, PATH: `${bin}:${process.env.PATH}`, TMPDIR: process.env.TMPDIR }
+put(join(bin, 'claude'), '#!/bin/bash\necho "CLAUDE $*"\n', 0o755)
+put(join(bin, 'codex'), '#!/bin/bash\n[ "$1" = --version ] && exit 0\necho "CODEX $*"\n', 0o755)
+mkdirSync(repo, { recursive: true })
+for (const a of [['init', '-q'], ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'x']]) execFileSync('git', a, { cwd: repo, env })
+const project = (extra: object) => put(reg, JSON.stringify({ v: 1, projects: { 'trial-abc': { id: 'trial-abc', name: 'trial', roots: [repo], remotes: [], ...extra } } }))
+const run = (script: string, args: string[], cwd = repo) => spawnSync(join(SCRIPTS, script), args, { cwd, env, encoding: 'utf8' })
+const state = join(repo, 'workflow/me/units/t-1/state.yaml')
+const ticket = (app?: string) => put(state, `version: 2\nworktree_dir: "${repo}"\n${app ? `app: ${app}\n` : ''}unit:\n  identifier: T-1\n  name: "T"\n  url: null\nphases: []\n`)
+
+test('keel session start: Codex as the default reaches a typed session outside a ticket, never a ticket from before', () => {
+  project({ settings: { agent: 'codex' } })
+  // Codex is not set up for Keel in this home: it stops there and says so, and starts nothing.
+  const typed = run('claude-keel', ['hi'])
+  assert.equal(typed.status, 1)
+  assert.match(typed.stderr, /not set up for Keel.*keel setup codex/)
+  assert.doesNotMatch(typed.stdout, /CLAUDE|CODEX/)
+  ticket()
+  assert.match(run('claude-keel', ['hi']).stdout, /^CLAUDE .*hi$/m)
+  ticket('codex')
+  assert.match(run('claude-keel', ['hi']).stderr, /not set up for Keel/)
+  assert.match(run('claude-keel', ['--app', 'claude', 'hi']).stdout, /^CLAUDE .*hi$/m)
+  assert.equal(appOf(readFileSync(state, 'utf8')), 'claude', '--app moves the ticket')
+  assert.equal(run('claude-keel', ['--app', 'codex', 'hi']).status, 1)
+  assert.equal(appOf(readFileSync(state, 'utf8')), 'claude', 'not to an agent that cannot start')
+  rmSync(state)
+})
+
+test('keel session start: this Mac wins over the project; a bad --app and Claude-only flags are refused', () => {
+  project({ settings: { agent: 'codex' }, overrides: { agent: 'claude' } })
+  assert.match(run('claude-keel', ['hi']).stdout, /^CLAUDE/m)
+  assert.equal(run('claude-keel', ['--app', 'nope']).status, 2)
+  assert.equal(run('claude-keel', ['--app']).status, 2)
+  const rc = run('claude-keel', ['--app', 'codex', '--rc'])
+  assert.equal(rc.status, 2)
+  assert.match(rc.stderr, /--rc is for Claude Code only/)
+})
+
+test('keel session start: everything after -- goes to the agent as it is', () => {
+  project({})
+  const keel = (...a: string[]) => run('keel', ['session', 'start', ...a])
+  assert.match(keel('hi', '--', '--model', 'm', '--dir', 'x', '--app', 'codex').stdout, /^CLAUDE .*hi --model m --dir x --app codex$/m)
+  assert.match(keel('--', '-c').stdout, /^CLAUDE .*-c$/m)
+  assert.match(keel('--local-plugin', 'keel', 'hi').stdout, /^CLAUDE .*hi$/m)
+  for (const app of ['claude', 'codex']) for (const wrong of [['resume', 'abc'], ['--model', 'm'], ['-c']]) {
+    const r = keel('--app', app, ...wrong)
+    assert.equal(r.status, 2)
+    assert.match(r.stderr, /comes last, after --/)
+    assert.equal(keel('--dir', repo, ...wrong).status, 2, 'before a window opens')
+  }
+})
+
+test('a session nobody typed (a new window: the master, the board) passes the default over, and says so', () => {
+  project({ settings: { agent: 'codex' } })
+  const r = spawnSync(process.execPath, [join(SCRIPTS, 'lib/agents.mjs'), 'session', repo], { cwd: T, env, encoding: 'utf8' })
+  assert.equal(r.stdout.trim(), 'claude')
+  assert.match(r.stderr, /default agent is Codex/)
+  ticket('codex')
+  assert.equal(spawnSync(process.execPath, [join(SCRIPTS, 'lib/agents.mjs'), 'session', repo], { cwd: T, env, encoding: 'utf8' }).stdout.trim(), 'codex')
+  rmSync(state)
+})
+
+test('a ticket in auto-mode does not move to Codex', () => {
+  put(state, `version: 2\nworktree_dir: "${repo}"\nauto:\n  on: true\nunit:\n  identifier: T-1\n  name: "T"\n  url: null\nphases: []\n`)
+  const r = run('claude-keel', ['--app', 'codex', 'hi'])
+  assert.equal(r.status, 1)
+  assert.match(r.stderr, /Auto-mode isn't available/)
+  assert.equal(appOf(readFileSync(state, 'utf8')), 'claude')
+  rmSync(state)
+})
+
+test('keel session restart in a Codex session Keel did not start prints the line for the next one and replaces nothing', () => {
+  ticket('codex')
+  const r = spawnSync(join(SCRIPTS, 'claude-keel-restart'), [], { cwd: repo, env: { ...env, CODEX_THREAD_ID: 'x' }, encoding: 'utf8' })
+  assert.equal(r.status, 0, r.stderr)
+  assert.ok(r.stdout.includes(`cd "${repo}" && keel session start --app codex "/keel:project-manager Let's work on ./workflow/me/units/t-1/ project"`), r.stdout)
+  rmSync(state)
+})
+
+test('keel start --no-launch: Codex as the default leaves a new unit to Claude Code; --app codex is refused before anything is made', () => {
+  project({ settings: { agent: 'codex' }, unitPrefix: 'TR', board: false })
+  const start = (...a: string[]) => run('keel-start', [...a, '--no-launch'])
+  const refused = start('Try the codex flag', '--app', 'codex')
+  assert.equal(refused.status, 1, refused.stdout)
+  assert.match(refused.stderr, /not set up for Keel/)
+  assert.ok(!existsSync(join(repo, 'workflow')) || !execFileSync('find', [join(repo, 'workflow'), '-name', 'state.yaml'], { encoding: 'utf8' }).trim())
+  const made = start('Try the default agent')
+  assert.equal(made.status, 0, made.stderr + made.stdout)
+  assert.match(made.stdout, /default agent is Codex/)
+  const wt = /KEEL_WORKTREE=(.+)/.exec(made.stdout)![1]
+  const file = execFileSync('find', [join(wt, 'workflow'), '-name', 'state.yaml'], { encoding: 'utf8' }).trim()
+  assert.equal(appOf(readFileSync(file, 'utf8')), 'claude')
+  assert.ok(!existsSync(join(wt, '.codex')))
+})
+
+test('keel project agent: the shared default, this Mac\'s own, and removing them', () => {
+  project({ settings: { reminders: { enabled: true } } })
+  const agent = (...a: string[]) => spawnSync(process.execPath, ['--import', join(SCRIPTS, 'node_modules/tsx/dist/loader.mjs'), join(SCRIPTS, 'keel-project.ts'), 'agent', ...a], { cwd: repo, env, encoding: 'utf8' })
+  const entry = () => JSON.parse(readFileSync(reg, 'utf8')).projects['trial-abc']
+  assert.equal(agent('codex').status, 0)
+  assert.deepEqual(entry().settings, { reminders: { enabled: true }, agent: 'codex' })
+  assert.equal(agent('claude', '--this-mac').status, 0)
+  assert.deepEqual(entry().overrides, { agent: 'claude' })
+  assert.match(agent().stdout, /Codex.*This Mac: Claude Code/)
+  assert.equal(agent('default', '--this-mac').status, 0)
+  assert.equal(entry().overrides, undefined)
+  assert.equal(agent('gemini').status, 1)
+})

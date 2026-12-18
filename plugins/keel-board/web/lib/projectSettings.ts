@@ -8,6 +8,10 @@
 // board-settings.json mirrors the map (lib/sharedsettings.ts), so the synchronous
 // readers read a project's block from the file with projectBlock().
 //
+// `agent` (a plain string: the project's default agent, an id of web/lib/agents.ts) sits beside
+// the blocks in the entry. It is not a block: a save of any block keeps it, a save of it keeps
+// the blocks, and a new project's seed has none.
+//
 // The worktree removal command is this device's own, per project:
 // board-settings.json `removeCommands[<projectId>]`, else the old single
 // `removeCommand`. It runs through a shell, so it never comes from the store.
@@ -51,6 +55,12 @@ export function projectBlock(s: Json, projectId: string | null | undefined, key:
   return out;
 }
 
+/** The project's shared default agent (`agent` in its entry), or undefined when none is set. */
+export function projectAgent(s: Json, projectId: string | null | undefined): string | undefined {
+  const a = projectEntry(s, projectId)?.agent;
+  return typeof a === 'string' && a ? a : undefined;
+}
+
 /** This device's worktree removal command for a project ('' = the default keel worktree remove). */
 export function removeCommandFor(file: Json, projectId: string | null | undefined): string {
   const per = isObject(file.removeCommands) && projectId ? file.removeCommands[projectId] : undefined;
@@ -58,7 +68,7 @@ export function removeCommandFor(file: Json, projectId: string | null | undefine
   return typeof file.removeCommand === 'string' ? file.removeCommand.trim() : '';
 }
 
-/** A new project's entry: a copy of the top-level blocks (today's values), never stamped, so any save wins. */
+/** A new project's entry: a copy of the top-level blocks (today's values), never stamped, so any save wins. No `agent`: none is chosen for it. */
 export function seedEntry(s: Json): Json {
   const e: Json = {};
   for (const k of PROJECT_BLOCKS) {

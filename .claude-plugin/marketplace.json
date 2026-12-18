@@ -11,7 +11,7 @@
       "name": "keel",
       "source": "./plugins/keel",
       "description": "Keel: phased development workflows with Claude (slash commands, agents, launchers, rules and the status line)",
-      "version": "2.20.1",
+      "version": "2.21.0",
       "author": {
         "name": "Jaswanth Sai Sattenapalli"
       },
@@ -26,7 +26,7 @@
       "name": "keel-linear",
       "source": "./plugins/keel-linear",
       "description": "Linear for Keel: the linear CLI and /keel-linear:linear (issues, projects, comments, attachments, files). Keel starts Linear tickets through it",
-      "version": "0.1.2",
+      "version": "0.2.0",
       "author": {
         "name": "Jaswanth Sai Sattenapalli"
       },
@@ -69,7 +69,7 @@
       "name": "keel-board",
       "source": "./plugins/keel-board",
       "description": "Per-project Kanban board over your Claude Code sessions, with macOS notifications when a session blocks waiting for you",
-      "version": "0.33.1",
+      "version": "0.34.0",
       "author": {
         "name": "Jaswanth Sai Sattenapalli"
       },

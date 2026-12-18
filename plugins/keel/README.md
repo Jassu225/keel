@@ -28,7 +28,9 @@ settings in `~/.keel/config` (`/keel:config`).
 ## Adding Components
 
 ### Commands
-Add `.md` files to `commands/`. They become available as `/keel:filename`.
+The phases' commands are skills, `skills/<name>/SKILL.md`, so that Codex loads them too:
+`/keel:<name>` in Claude Code, `$keel:<name>` in Codex. What only Claude Code has is
+still a `.md` file in `commands/`.
 
 ### Agents
 Add `.md` files to `agents/`. Reference them with `subagent_type: "keel:agent-name"`.

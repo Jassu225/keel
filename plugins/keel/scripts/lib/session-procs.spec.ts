@@ -63,7 +63,7 @@ test("plainCommand: the agent's command without the Bash tool's wrapper", () => 
   assert.equal(plainCommand('node server.js'), 'node server.js')
 })
 
-test('shellAbove: the shell it was typed in, the old tmux pane, or none in a window Keel opened', () => {
+test('shellAbove: the shell it was typed in, the old tmux pane, or the window Keel opened', () => {
   const t = table([
     [5, 1, '/Applications/Ghostty.app/Contents/MacOS/ghostty'],
     [10, 5, '-/bin/zsh'],
@@ -83,7 +83,7 @@ test('shellAbove: the shell it was typed in, the old tmux pane, or none in a win
   ])
   const of = (pid: number) => { const s = shellAbove(t, pid); return s && [s.pid, s.typed] }
   assert.deepEqual(of(11), [10, true])
-  assert.equal(of(21), null)
+  assert.deepEqual(of(21), [20, false])
   assert.deepEqual(of(32), [31, false])
   assert.deepEqual(of(41), [10, true], 'through keel start')
   assert.equal(of(51), null, 'a Claude inside another session: not that session\'s terminal')
@@ -120,6 +120,26 @@ test('stop-shells stops shell work and leaves the session; end stops the session
   assert.ok(await gone(claude))
   assert.equal(mcp.exitCode ?? mcp.signalCode, null)
   mcp.kill()
+})
+
+test('end closes a window Keel opened, without --close-shell too', async () => {
+  const [win, claude] = [sleeper(), sleeper()]
+  const env = fakePs([`${win.pid} 1 ${AT} /bin/bash /k/scripts/keel-window /wt /k/claude-keel`, `${claude.pid} ${win.pid} ${AT} claude`])
+  assert.equal(spawnSync(process.execPath, [join(SCRIPTS_DIR, 'session-procs.mjs'), 'end', String(claude.pid)], { env, encoding: 'utf8', timeout: 30_000 }).status, 0)
+  assert.ok(await gone(win))
+  assert.equal(win.signalCode, 'SIGHUP')
+})
+
+test('end on a Codex session stops all it started: its shells carry no mark', async () => {
+  const [codex, dev, inbox] = [sleeper(), sleeper(), sleeper()]
+  const env = fakePs([`${codex.pid} 1 ${AT} /Users/u/.local/bin/codex --no-daemon go`, `${dev.pid} ${codex.pid} ${AT} node dev`, `${inbox.pid} ${codex.pid} ${AT} plannotator serve`])
+  const r = spawnSync(process.execPath, [join(SCRIPTS_DIR, 'session-procs.mjs'), 'end', String(codex.pid)], { env, encoding: 'utf8', timeout: 30_000 })
+  assert.equal(r.status, 0, r.stderr)
+  assert.ok(await gone(codex))
+  assert.ok(await gone(dev))
+  assert.match(r.stdout, /left running:\n- `node dev`/)
+  assert.equal(inbox.exitCode ?? inbox.signalCode, null)
+  inbox.kill()
 })
 
 test('end closes the shell the session was typed in only with --close-shell', async () => {

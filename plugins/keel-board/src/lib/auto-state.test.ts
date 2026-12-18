@@ -8,7 +8,7 @@ import { parse } from 'yaml';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { cleanBy, statePathProblem, writeAuto } from './auto-state.js';
+import { autoRefusal, cleanBy, statePathProblem, writeAuto } from './auto-state.js';
 
 const NOW = new Date('2026-12-02T10:00:00.000Z');
 const FILE = [
@@ -132,4 +132,38 @@ test('writeAuto: never touches settings.local.json; an old lifted_ask is dropped
   writeAuto(path, { on: true, by: 'you', now: NOW });
   assert.equal(readFileSync(settings, 'utf8'), before, 'byte for byte');
   assert.deepEqual(parse(readFileSync(path, 'utf8')).auto, { on: true, since: NOW.toISOString(), by: 'you' });
+});
+
+test('writeAuto: refuses to turn auto-mode on for a Codex ticket (app: codex), nothing written; off always works', () => {
+  const REFUSAL = "Auto-mode isn't available for a Codex ticket yet.";
+  const codex = `app: codex\n${FILE}`;
+  const path = state(codex);
+  assert.throws(() => writeAuto(path, { on: true, by: 'you', now: NOW }), { message: REFUSAL });
+  assert.equal(readFileSync(path, 'utf8'), codex, 'the file is untouched');
+  assert.equal(autoRefusal('codex'), REFUSAL);
+  // Off works, also on a Codex ticket that somehow has auto on (a file edited by hand).
+  const on = state(`app: codex\nauto:\n  on: true\n  since: "2026-12-01T10:00:00.000Z"\n  by: you\n${FILE}`);
+  assert.equal(writeAuto(on, { on: false, by: 'board', now: NOW }).auto.on, false);
+  assert.equal(parse(readFileSync(on, 'utf8')).auto.on, false);
+  // Claude Code, no app, an unknown app: allowed as before.
+  for (const head of ['app: claude\n', '', 'app: gemini\n']) {
+    assert.equal(writeAuto(state(`${head}${FILE}`), { on: true, by: 'you', now: NOW }).auto.on, true, head);
+  }
+  assert.equal(autoRefusal(undefined), null);
+});
+
+test('auto-cli: a Codex ticket is refused with the reason (exit 1) and turning it off works', () => {
+  const src = join(dirname(fileURLToPath(import.meta.url)), '..');
+  const tsx = pathToFileURL(createRequire(join(src, 'package.json')).resolve('tsx')).href;
+  const run = (...a: string[]) =>
+    spawnSync(process.execPath, ['--import', tsx, join(src, 'auto-cli.ts'), ...a], {
+      encoding: 'utf8',
+      env: { PATH: process.env.PATH, ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}) },
+    });
+  const path = state(`app: codex\n${FILE}`);
+  const on = run('--path', path, '--unit', 'KAR-9', '--by', 'board', 'on');
+  assert.equal(on.status, 1);
+  assert.match(on.stderr, /Auto-mode isn't available for a Codex ticket yet\./);
+  assert.equal(parse(readFileSync(path, 'utf8')).auto, undefined);
+  assert.equal(run('--path', path, '--unit', 'KAR-9', '--by', 'board', 'off').status, 0);
 });

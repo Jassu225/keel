@@ -1,0 +1,125 @@
+#!/usr/bin/env node
+// agents.mjs — the agents (AI apps) Keel can start a session in, and which one a
+// session gets. The one place that decides it: keel start, keel session start and
+// keel session restart ask here, before anything opens (docs/codex-v1-plan.md, "Which
+// agent a ticket gets"). No dependencies: keel session start runs it on a bare install.
+//
+//   agents.mjs session <dir> [--app <id>] [--typed]   the agent for a session in <dir>, on stdout;
+//                                                     notes on stderr. With --app, the folder's
+//                                                     ticket is recorded as that agent's.
+//   agents.mjs ticket <dir>                           the agent of the ticket in <dir>; nothing when none
+import { execFileSync, spawnSync } from 'node:child_process'
+import { readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+/** A new agent is one more entry here (and in keel-board's two lists). */
+export const AGENTS = [
+  { id: 'claude', name: 'Claude Code' },
+  { id: 'codex', name: 'Codex' },
+]
+export const DEFAULT_AGENT = 'claude'
+export const isAgent = id => AGENTS.some(a => a.id === id)
+export const agentName = id => AGENTS.find(a => a.id === id)?.name ?? id
+export const badAgent = id => `"${id}" is not an agent Keel can start: ${AGENTS.map(a => a.id).join(' or ')}`
+
+export const NO_AUTO = "Auto-mode isn't available for a Codex ticket yet."
+
+/**
+ * Which agent, and what said so. The first that is set:
+ *   flag     --app
+ *   ticket   the ticket's own (ticketApp(): one from before `app` existed is Claude Code's)
+ *   mac      this Mac's choice for the project (its overrides.agent)
+ *   project  the project's default (its settings.agent)
+ *   builtin  Claude Code
+ * `isTyped`: a person typed the command. Anything else that starts a session (the master,
+ * the board, auto-mode) gets Claude Code for now: `skipped` is then the default it passed over.
+ * A default naming an agent this Keel doesn't know (set by a newer one) is `unknown`.
+ * @param {{ flag?: string, ticket?: string, mac?: string, project?: string, isTyped?: boolean }} facts
+ * @returns {{ id: string, from: 'flag' | 'ticket' | 'mac' | 'project' | 'builtin', skipped?: string, unknown?: string }}
+ */
+export function pickAgent({ flag, ticket, mac, project, isTyped = false }) {
+  if (flag) return { id: flag, from: 'flag' }
+  if (ticket) return { id: ticket, from: 'ticket' }
+  const [chosen, from] = mac ? [mac, 'mac'] : project ? [project, 'project'] : [DEFAULT_AGENT, 'builtin']
+  if (!isAgent(chosen)) return { id: DEFAULT_AGENT, from: 'builtin', unknown: chosen }
+  if (!isTyped && chosen !== DEFAULT_AGENT) return { id: DEFAULT_AGENT, from: 'builtin', skipped: chosen }
+  return { id: chosen, from }
+}
+
+/** The line for the person when a default was passed over, else null. */
+export function pickNote(picked) {
+  if (picked.skipped) return `This project's default agent is ${agentName(picked.skipped)}, but sessions nobody typed the command for (the master, the board, auto-mode) start in ${agentName(picked.id)} for now.`
+  if (picked.unknown) return `This project's default agent is "${picked.unknown}", which this version of Keel doesn't know: starting ${agentName(picked.id)}.`
+  return null
+}
+
+const APP_LINE = /^app:[ \t]*["']?([A-Za-z0-9_-]+)["']?[ \t]*(?:#.*)?$/m
+/** The agent a state.yaml's text names; Claude Code when it names none (a ticket from before `app`). */
+export const appOf = text => APP_LINE.exec(text)?.[1] ?? DEFAULT_AGENT
+/** The text with `app: <id>`: its own line changed, else one added after `worktree_dir`. Nothing else moves. */
+export function withApp(text, id) {
+  if (appOf(text) === id) return text
+  if (APP_LINE.test(text)) return text.replace(APP_LINE, `app: ${id}`)
+  if (/^worktree_dir:.*$/m.test(text)) return text.replace(/^worktree_dir:.*$/m, m => `${m}\napp: ${id}`)
+  return text.replace(/^(?![#\s])/m, `app: ${id}\n`)
+}
+export function setTicketApp(file, id) {
+  const now = readFileSync(file, 'utf8'), next = withApp(now, id)
+  if (next !== now) writeFileSync(file, next)
+}
+
+const SCRIPTS = dirname(dirname(fileURLToPath(import.meta.url)))
+const out = (cmd, args, cwd) => {
+  try { return execFileSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 10_000 }).trim() } catch { return '' }
+}
+/** The state.yaml of the unit a checkout belongs to, or ''. */
+export const stateFileOf = dir => out(join(SCRIPTS, 'workflow-unit'), [], dir).split('\t')[0]
+
+/**
+ * The two defaults that hold in a folder, each undefined when not set (or the folder is in no project).
+ * @param {string} dir
+ * @returns {{ mac?: string, project?: string }}
+ */
+export function defaultsFor(dir) {
+  const found = out('/bin/bash', ['-c', '. "$1/lib/keel-config.sh" && . "$1/lib/project.sh" && ksp_project_id "$2" && ksp_registry_read', 'agents', SCRIPTS, dir], dir).split('\n')
+  if (found.length < 2) return {}
+  try {
+    const p = JSON.parse(readFileSync(found[1], 'utf8')).projects?.[found[0]]
+    const id = v => (typeof v === 'string' && v.trim() ? v.trim() : undefined)
+    return { mac: id(p?.overrides?.agent), project: id(p?.settings?.agent) }
+  } catch { return {} }
+}
+
+function main([cmd, dir = '.', ...rest]) {
+  if (cmd === 'ticket') {
+    const file = stateFileOf(dir)
+    if (file) console.log(appOf(readFileSync(file, 'utf8')))
+    return 0
+  }
+  if (cmd !== 'session') { console.error('usage: agents.mjs session <dir> [--app <id>] [--typed] | ticket <dir>'); return 2 }
+  const at = rest.indexOf('--app'), flag = at >= 0 ? rest[at + 1] : undefined
+  if (at >= 0 && !isAgent(flag)) { console.error(`keel session start: ${badAgent(flag ?? '')}`); return 2 }
+  const file = stateFileOf(dir)
+  const picked = pickAgent({ flag, ticket: file ? appOf(readFileSync(file, 'utf8')) : undefined, ...(flag || file ? {} : defaultsFor(dir)), isTyped: rest.includes('--typed') })
+  if (!isAgent(picked.id)) { console.error(`keel session start: this ticket runs in "${picked.id}", which this version of Keel doesn't know: keel setup update, or pick one with --app`); return 1 }
+  if (flag && file) {
+    if (flag !== DEFAULT_AGENT && isAutoOn(readFileSync(file, 'utf8'))) { console.error(`keel session start: ${NO_AUTO} Turn it off first (/keel:auto off).`); return 1 }
+    // Moved only to an agent that can start here: Codex says why when it can't.
+    if (flag === 'codex' && spawnSync(process.execPath, [join(SCRIPTS, 'codex-setup.mjs'), 'able'], { stdio: ['ignore', 'ignore', 'inherit'] }).status !== 0) return 1
+    setTicketApp(file, flag)
+  }
+  const note = pickNote(picked)
+  if (note) console.error(note)
+  console.log(picked.id)
+  return 0
+}
+
+/** Whether a state.yaml's text has `auto.on: true`. */
+export function isAutoOn(text) {
+  const inline = /^auto:[ \t]*\{[^}]*\bon:[ \t]*true\b/m.test(text)
+  const block = /^auto:[ \t]*(?:#.*)?\n((?:[ \t]+.*\n?)+)/m.exec(text)?.[1]
+  return inline || /^[ \t]+on:[ \t]*true\b/m.test(block ?? '')
+}
+
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) process.exit(main(process.argv.slice(2)))

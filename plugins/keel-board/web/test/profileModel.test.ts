@@ -45,7 +45,7 @@ test('plugin settings: the store’s leaves with this Mac’s overrides on top, 
 test('paths and keys: what keel-project takes', () => {
   assert.ok(isProfilePath('worktree.dir') && isProfilePath('sources.0.start') && isProfilePath('rules'));
   for (const bad of ['', 'a..b', '.a', 'a.', '__proto__.x', 'a.constructor', 'a b', 'a;rm', 'a/b']) assert.ok(!isProfilePath(bad), bad);
-  assert.ok(isOverrideKey('worktree.dir') && isOverrideKey('knowledge.path') && isOverrideKey('plugins.ks-x.memory.dir'));
+  assert.ok(isOverrideKey('worktree.dir') && isOverrideKey('knowledge.path') && isOverrideKey('agent') && isOverrideKey('plugins.ks-x.memory.dir'));
   for (const bad of ['plugins.x', 'plugins', 'rules', 'worktree.copy', 'plugins..x', 'plugins.__proto__.x', 'plugins.a b.c']) assert.ok(!isOverrideKey(bad), bad);
   assert.deepEqual(parseRef('ks:rules/a.md'), { plugin: 'ks', rest: 'rules/a.md' });
   assert.equal(parseRef('nocolon'), null);
@@ -71,6 +71,12 @@ test('parseEdit and editArgs: every value is passed as an argument, a profile va
   assert.deepEqual(editArgs('p', { action: 'unset', path: 'rules' }), ['profile', 'unset', '--project', 'p', '--', 'rules']);
   assert.deepEqual(editArgs('p', { action: 'override-set', key: 'worktree.dir', value: '-weird' }), ['override', 'set', '--project', 'p', '--', 'worktree.dir', '-weird']);
   assert.deepEqual(editArgs('p', { action: 'override-unset', key: 'knowledge.path' }), ['override', 'unset', '--project', 'p', '--', 'knowledge.path']);
+
+  // this Mac's agent: an override of the list's agents only
+  assert.deepEqual(parseEdit({ action: 'override-set', key: 'agent', value: 'codex' }), { action: 'override-set', key: 'agent', value: 'codex' });
+  assert.deepEqual(editArgs('p', { action: 'override-set', key: 'agent', value: 'codex' }), ['override', 'set', '--project', 'p', '--', 'agent', 'codex']);
+  assert.deepEqual(parseEdit({ action: 'override-unset', key: 'agent' }), { action: 'override-unset', key: 'agent' });
+  assert.ok('error' in (parseEdit({ action: 'override-set', key: 'agent', value: 'gemini' }) as object));
 
   for (const bad of [null, 'x', {}, { action: 'drop' }, { action: 'set', path: 'a b', value: 1 }, { action: 'set', path: 'a' }, { action: 'unset', path: '' }, { action: 'override-set', key: 'rules', value: 'x' }, { action: 'override-set', key: 'worktree.dir', value: '  ' }, { action: 'override-set', key: 'worktree.dir', value: 5 }, { action: 'override-unset', key: 'x' }]) {
     assert.ok('error' in (parseEdit(bad) as object), JSON.stringify(bad));

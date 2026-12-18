@@ -32,6 +32,8 @@ import { TranscriptBackup } from '@/components/TranscriptBackup';
 import { DeviceChip, deviceLabel, isDeviceStale } from '@/components/DeviceChip';
 import { VersionLabel } from '@/components/VersionLabel';
 import { useStreams } from '@/components/StreamPanel';
+import { AgentLogo } from '@/components/icons';
+import { agentOf } from '@/lib/agents';
 import { CopyPath, InboxThreads, ReminderControls, absTime, relTime, statusColor } from '@/components/SessionCard';
 import { isDone } from '@/lib/units';
 
@@ -260,6 +262,8 @@ function DetailsPanel({
               {unit.linearStatus}
             </span>
           )}
+          {/* The ticket's agent, as on the card: after the status, in its own colour. */}
+          <AgentLogo agent={agentOf(unit).id} size={14} className="shrink-0" />
           {usesLinear && unit.linearSyncedAt && <span className="text-[11px] text-slate-400">read {relTime(unit.linearSyncedAt)}</span>}
           <AutoSwitch unit={unit} isMine={isMine} ownerId={ownerId} ownerName={ownerName} canSwitch={!done && !!unit.worktreeDir} />
           <DeviceChip deviceId={ownerId} selfLabel="This device" shrink />
@@ -344,7 +348,7 @@ function DetailsPanel({
                 <span className="text-slate-400"> · since {when(live[0].startedAt)}</span>
               </>
             ) : (
-              <span className="text-slate-400">No session running</span>
+              <span className="text-slate-400">{agentOf(unit).id === 'codex' ? "Codex's sessions aren't shown here yet" : 'No session running'}</span>
             )}
           </Row>
           <Row label="Earlier">

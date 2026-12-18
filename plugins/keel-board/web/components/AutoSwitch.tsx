@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
+import { autoRefusal } from '@/lib/agents';
 import { autoControl, autoOf } from '@/lib/auto';
 import type { WorkUnitDoc } from '@/lib/types';
 
@@ -12,6 +13,8 @@ const WAIT_MS = 90_000;
  * This device's card: the board writes `auto` into the card's state.yaml itself (/api/auto). Another
  * device's: the board asks its daemon through the message board's `auto` command.
  * The switch follows state.yaml, so it shows the new value once the daemon has read it.
+ * A Codex ticket (`app: codex`) can't be turned on yet: its switch is off and disabled, with the reason
+ * as its tooltip (turning it off always works; the writer refuses too, src/lib/auto-state.ts).
  */
 export function AutoSwitch({
   unit,
@@ -61,10 +64,11 @@ export function AutoSwitch({
   }
   const pending = want !== null;
   const shownOn = pending ? want : auto.on;
+  const refused = auto.on ? null : autoRefusal(unit);
 
   const toggle = async (e: React.MouseEvent): Promise<void> => {
     e.stopPropagation();
-    if (pending) return;
+    if (pending || refused) return;
     const next = !auto.on;
     setError(null);
     setNote(null);
@@ -87,7 +91,9 @@ export function AutoSwitch({
   };
 
   const since = auto.since ? new Date(auto.since).toLocaleString() : null;
-  const title = error
+  const title = refused
+    ? refused
+    : error
     ? `Auto-mode could not be changed: ${error}`
     : pending
       ? note ?? `Waiting for ${isMine ? 'the board' : ownerName} to turn auto-mode ${want ? 'on' : 'off'}…`
@@ -95,15 +101,18 @@ export function AutoSwitch({
         ? `Auto-mode is on${since ? ` since ${since}` : ''}${auto.by ? ` (set by ${auto.by})` : ''}. The agent works on without waiting for you; questions go to the project's master. Click to turn it off${isMine ? '' : ` (asks ${ownerName})`}.`
         : `Auto-mode is off. Click to turn it on${isMine ? '' : ` (asks ${ownerName})`}: after the context phase the agent works on without waiting for you, and questions go to the project's master.`;
 
-  return (
+  const button = (
     <button
       type="button"
       role="switch"
       aria-checked={shownOn}
       onClick={toggle}
       title={title}
-      className={`inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-[11px] font-medium ${pending ? 'opacity-60' : ''} ${
-        error
+      disabled={!!refused}
+      className={`inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-[11px] font-medium ${pending || refused ? 'opacity-60' : ''} ${
+        refused
+          ? 'cursor-not-allowed bg-slate-800 text-slate-500'
+          : error
           ? 'bg-red-950 text-red-300 hover:bg-red-900'
           : shownOn
             ? 'bg-emerald-950 text-emerald-300 hover:bg-emerald-900'
@@ -120,6 +129,8 @@ export function AutoSwitch({
       )}
     </button>
   );
+  // A disabled button gets no hover in some browsers: the reason sits on a wrapper too.
+  return refused ? <span title={refused} className="inline-flex">{button}</span> : button;
 }
 
 /** The switch's small state dot: filled when on, a ring when off. */
