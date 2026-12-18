@@ -88,6 +88,12 @@ export function renderRules(text, home = HOME) {
   return `${text.replace(/\n*$/, '\n')}\n# Added by \`keel setup codex\` for this Mac: an allow rule runs a program outside the sandbox, and Codex matches a\n# program by name at any path, so each name is pinned to its shim (a ./${progs[0]} or any other copy stays sandboxed).\n${pins.join('\n')}\n`
 }
 const run = (cmd, args, opts = {}) => spawnSync(cmd, args, { encoding: 'utf8', timeout: 120_000, ...opts })
+/**
+ * `codex plugin list` for the keel marketplace only. Without `-m` Codex also asks its remote catalog
+ * (chatgpt.com), which can hang until the timeout; under keel-board's daemon it did, once per plugin.
+ * Reading a local list is quick, so a short timeout.
+ */
+const listKeel = (...extra) => run(CODEX, ['plugin', 'list', '--json', ...extra, '-m', 'keel'], { timeout: 30_000 })
 export const installed = () => { const r = run(CODEX, ['--version']); return !r.error && r.status === 0 }
 
 // ── config.toml: only `enabled` of one [plugins."<id>"] table, the rest as it is ──
@@ -238,12 +244,12 @@ const claudeInstalls = () => {
 const claudeHasInstalled = (name, installs) => !!installs && Object.keys(installs).some(k => k.startsWith(`${name}@`) && [].concat(installs[k]).some(e => e && typeof e === 'object'))
 /** The names of the keel-marketplace plugins Codex has installed, or null when it doesn't say. */
 function codexInstalledNames() {
-  try { return (JSON.parse(run(CODEX, ['plugin', 'list', '--json', '-m', 'keel']).stdout).installed ?? []).filter(p => (p.marketplaceName ?? 'keel') === 'keel').map(p => p.name) } catch { return null }
+  try { return (JSON.parse(listKeel().stdout).installed ?? []).filter(p => (p.marketplaceName ?? 'keel') === 'keel').map(p => p.name) } catch { return null }
 }
 /** What Codex's keel list offers: the names, installed or not. From Codex when it answers (an older one: its file, else what Claude Code has from the keel marketplace). Always has keel. */
 function offered(installs) {
   const names = new Set(['keel'])
-  const listed = run(CODEX, ['plugin', 'list', '--json', '--available', '-m', 'keel'])
+  const listed = listKeel('--available')
   try {
     const all = JSON.parse(listed.stdout)
     const some = [...(all.installed ?? []), ...(all.available ?? [])].filter(p => (p.marketplaceName ?? 'keel') === 'keel').map(p => p.name)
@@ -288,7 +294,7 @@ function messagingRulesChange(want, installs) {
 /** What Codex has: name → { version, enabled }, from `codex plugin list --json` when it knows it, else its cache. */
 function codexHas(name) {
   const id = `${name}@keel`
-  const listed = run(CODEX, ['plugin', 'list', '--json'])
+  const listed = listKeel()
   let found
   try {
     const all = JSON.parse(listed.stdout)
