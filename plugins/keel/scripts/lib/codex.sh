@@ -22,6 +22,24 @@ kcx_config_on() { # file
   ' "$1" 2>/dev/null
 }
 
+# 0 when the checkout's config.toml (found as kcx_on does) has [plugins."keel-messaging@<marketplace>"]
+# with enabled = true: keel-messaging is on in this Codex session. Plain text, no process but awk.
+kcx_messaging_on() { # dir
+  local d="$1"
+  while [ -n "$d" ] && [ "$d" != / ]; do
+    if [ -f "$d/.codex/config.toml" ]; then
+      awk '
+        /^[ \t]*\[/ { here = ($0 ~ /^[ \t]*\[plugins\."keel-messaging@[^"]*"\][ \t]*(#.*)?$/) }
+        here && /^[ \t]*enabled[ \t]*=[ \t]*true[ \t]*(#.*)?$/ { on = 1 }
+        END { exit on ? 0 : 1 }
+      ' "$d/.codex/config.toml" 2>/dev/null && return 0
+    fi
+    [ -e "$d/.git" ] && return 1
+    d="$(dirname "$d")"
+  done
+  return 1
+}
+
 # ── keel session restart (claude-keel-restart) ───────────────────────────────
 # The processes above this one, nearest first: "<pid> <command>" each.
 kcx_above() {

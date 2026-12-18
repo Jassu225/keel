@@ -77,7 +77,22 @@ test('Keel in Codex', { skip }, async t => {
     assert.equal(did.status, 0, did.stdout + did.stderr)
     assert.match(did.stdout, /approve Keel's hooks/)
     assert.match(keel('setup', '--yes').stdout, /nothing to change/)
-    for (const id of ['keel@keel', 'keel-linear@keel', 'keel-messaging@keel']) assert.equal(pluginEnabled(readFileSync(config, 'utf8'), id), false, id)
+    for (const id of ['keel@keel', 'keel-linear@keel']) assert.equal(pluginEnabled(readFileSync(config, 'utf8'), id), false, id)
+    assert.equal(pluginEnabled(readFileSync(config, 'utf8'), 'keel-messaging@keel'), undefined, 'not installed for Claude Code: not installed here')
+    assert.doesNotMatch(did.stdout, /keel-messaging/)
+    assert.doesNotMatch(keel('doctor').stdout, /keel-messaging/)
+  })
+
+  await t.test('keel-messaging goes into Codex once Claude Code has it installed, and stays off for the user', () => {
+    // The marketplace folder (a clone) has the plugin either way; only Claude Code's install makes Codex want it.
+    put(join(home, '.claude/plugins/installed_plugins.json'), JSON.stringify({ version: 2, plugins: { 'keel-messaging@keel': [{ scope: 'user', installPath: join(market, 'plugins/keel-messaging'), version: '0.0.0' }] } }))
+    assert.match(keel('doctor').stdout, /codex\twarn\t0\t.*install the plugin keel-messaging/)
+    const r = keel('setup', '--yes')
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.match(r.stdout, /done: install the plugin keel-messaging in Codex/)
+    assert.doesNotMatch(r.stdout, /install the plugin keel(-linear)? in Codex/)
+    assert.equal(pluginEnabled(readFileSync(config, 'utf8'), 'keel-messaging@keel'), false)
+    assert.match(keel('setup', '--yes').stdout, /nothing to change/)
   })
 
   await t.test('a config Codex cannot read is named as the problem, and nothing is changed', () => {
@@ -133,6 +148,7 @@ test('Keel in Codex', { skip }, async t => {
     const run = await codexExec(wt, 'hello')
     assert.equal(run.requests.length, 2, run.text)
     for (const part of ['# Keel in Codex', '# Keel Plugin Rules', 'In memory files, write paths', 'The project word is LARCH']) assert.ok(run.requests[0].includes(part), part)
+    assert.ok(!run.requests[0].includes('Recommended route'), 'no keel-messaging lines where it is off (its command rules in keel.rules stay)')
     assert.ok(!/hook_outputs/.test(run.requests[0]), 'the rules were not cut')
     assert.ok(JSON.parse(run.requests[0]).tools.some(x => x.name === 'update_plan'), 'the plan list is on')
     assert.deepEqual(timeLog().map(e => e.event), ['SessionStart', 'UserPromptSubmit', 'PostToolUse', 'Stop', 'SessionEnd'])
@@ -360,6 +376,44 @@ test('keel hook maps what only Codex sends, and never fails', () => {
     assert.equal(hook('Stop', 'on', 'nonsense'), 0)
     const got = readFileSync(join(dir, 'got'), 'utf8').trim().split('\n').map(l => JSON.parse(l))
     assert.deepEqual(got.map(g => [g.hook_event_name, g.notification_type]), [['Notification', 'permission_prompt'], ['Stop', undefined], ['Stop', undefined]])
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('keel hook adds keel-messaging\'s lines at Codex SessionStart only where the worktree switches it on', () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'keel-msg-')))
+  try {
+    const fake = join(dir, 'scripts')
+    mkdirSync(join(fake, 'lib'), { recursive: true })
+    for (const f of ['keel-hook', 'lib/codex.sh', 'lib/keel-home.sh']) writeFileSync(join(fake, f), readFileSync(join(SCRIPTS, f)))
+    writeFileSync(join(fake, 'time-log.sh'), '#!/bin/bash\ncat >/dev/null\n')
+    writeFileSync(join(fake, 'ensure-setup.sh'), '#!/bin/bash\ncat >/dev/null\n')
+    for (const f of ['keel-hook', 'time-log.sh', 'ensure-setup.sh']) chmodSync(join(fake, f), 0o755)
+    put(join(dir, 'rules/codex.md'), 'CODEX PAGE\n')
+    const KEEL_ON = '[plugins."keel@keel"]\nenabled = true\n'
+    const cases = {
+      on: KEEL_ON + '[plugins."keel-messaging@keel"]\nenabled = true # on\n',
+      other: KEEL_ON + '[plugins."keel-messaging@elsewhere"]\nenabled = true\n',
+      off: KEEL_ON + '[plugins."keel-messaging@keel"]\nenabled = false\n',
+      absent: KEEL_ON + '[plugins."keel-linear@keel"]\nenabled = true\n',
+      // enabled = true of another table must not count
+      mixed: KEEL_ON + '[plugins."keel-messaging@keel"]\nenabled = false\n[plugins."keel-linear@keel"]\nenabled = true\n',
+    }
+    for (const [name, toml] of Object.entries(cases)) { put(join(dir, name, '.codex/config.toml'), toml); mkdirSync(join(dir, name, '.git')); mkdirSync(join(dir, name, 'src')) }
+    const context = (event, cwd, extra = {}) => {
+      const r = spawnSync(join(fake, 'keel-hook'), ['event'], { input: JSON.stringify({ hook_event_name: event, session_id: 's', cwd: join(dir, cwd), ...extra }), encoding: 'utf8', env: { ...env, HOME: join(dir, 'home'), CODEX_HOME: join(dir, 'home/.codex') } })
+      assert.equal(r.status, 0)
+      return r.stdout.trim() ? JSON.parse(r.stdout).hookSpecificOutput.additionalContext : ''
+    }
+    for (const cwd of ['on', 'on/src', 'other']) {
+      const c = context('SessionStart', cwd)
+      assert.ok(c.startsWith('CODEX PAGE'), cwd)
+      assert.ok(c.includes('`keel-messaging peers --md`') && c.includes('Recommended route') && c.includes('"SendMessage to the peer"'), cwd)
+    }
+    for (const cwd of ['off', 'absent', 'mixed']) assert.equal(context('SessionStart', cwd).trim(), 'CODEX PAGE', cwd)
+    assert.equal(context('UserPromptSubmit', 'on'), '', 'only at SessionStart')
+    // The same lines Claude Code's keel-messaging says (its hook is the other copy).
+    const claude = JSON.parse(execFileSync('/bin/bash', [join(REPO, 'plugins/keel-messaging/hooks/session-start.sh')], { input: '', encoding: 'utf8' })).hookSpecificOutput.additionalContext
+    for (const part of ['`keel-messaging peers --md`', 'Recommended route', '"SendMessage to the peer"']) assert.ok(claude.includes(part), part)
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 

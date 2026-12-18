@@ -7,7 +7,9 @@
 #
 #   every event      scripts/time-log.sh, with Codex's events under Claude Code's names:
 #                    PermissionRequest → Notification (permission_prompt), Interrupt → Stop
-#   SessionStart     scripts/ensure-setup.sh, with rules/codex.md before its context
+#   SessionStart     scripts/ensure-setup.sh, with rules/codex.md before its context, and
+#                    keel-messaging's few lines between them where the worktree's
+#                    .codex/config.toml switches keel-messaging on (kcx_messaging_on)
 #   UserPromptSubmit, PreToolUse
 #                    the plan and the implementation each in a session of their own
 #                    (phase-guard.ts): the prompt that names the skill, or the command that
@@ -109,8 +111,11 @@ case "$EVENT" in
     tail -n 2000 "${CODEX_HOME:-$HOME/.codex}/session_index.jsonl" 2>/dev/null | grep -F "\"id\":\"$SESSION\"" | tail -1 | grep -qF " · ${SESSION: -4}\"" && rm -f "$NAMED"
     OUT="$("$SCRIPTS/ensure-setup.sh" <<<"$INPUT")"
     CTX="$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$OUT" 2>/dev/null)"
-    jq -n --rawfile page "$SCRIPTS/../rules/codex.md" --arg c "$CTX" \
-      '{hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: ($page + (if $c == "" then "" else "\n\n" + $c end))}}'
+    # keel-messaging's own lines, only where this worktree switches it on (a grep of the toml, no process).
+    MSG=""
+    kcx_messaging_on "$CWD" && MSG='To message another session, of either app or on another Mac (only when the user asks): run `keel-messaging peers --md` as a single command, then use the Recommended route of its row, with `keel-messaging send <to> "<text>"` as a single command. That route replaces `codex queue` and "SendMessage to the peer" in other instructions (the master'"'"'s, for example). The `keel-messaging:messaging` skill has the details.'
+    jq -n --rawfile page "$SCRIPTS/../rules/codex.md" --arg m "$MSG" --arg c "$CTX" \
+      '{hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: ($page + (if $m == "" then "" else "\n\n" + $m end) + (if $c == "" then "" else "\n\n" + $c end))}}'
     # *.json covers the live records too
     find "$(dirname "$SEEN")" \( -name '*.json' -o -name '*.name' \) -mtime +30 -delete 2>/dev/null ;;
 esac

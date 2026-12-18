@@ -11,8 +11,8 @@
 //   ready <dir>             exit 0 when a Codex session in <dir> would get Keel, else 1 and why
 //
 // What is Keel's in Codex (docs/codex-v1-plan.md):
-//   - the plugins keel, keel-linear and keel-messaging (the last two where this Mac has
-//     them), installed and OFF for the user: a worktree's
+//   - the plugins keel, keel-linear and keel-messaging (keel-linear where this Mac has it,
+//     keel-messaging only where Claude Code has it installed too), installed and OFF for the user: a worktree's
 //     own .codex/config.toml switches them on. `codex plugin add` switches a plugin on
 //     each time, so it is switched off again after every add.
 //   - ~/.codex/hooks.json: codex/hooks.json's entries, added after what is there and never
@@ -179,8 +179,13 @@ const rootOf = name => {
   const r = run(join(SCRIPTS, 'keel-root'), [name, '--live'])
   return r.status === 0 && r.stdout.trim() ? r.stdout.trim() : null
 }
-/** The plugins Codex should have: keel, and keel-linear and keel-messaging when this Mac has them. name → its version here. */
-const wanted = () => Object.fromEntries(['keel', 'keel-linear', 'keel-messaging'].map(n => [n, rootOf(n)]).filter(([, r]) => r && existsSync(join(r, 'plugin.json'))).map(([n, r]) => [n, version(r)]))
+/** True when Claude Code has installed <name> (from any marketplace): an entry in its installed_plugins.json. A folder keel root finds is not enough: a clone's marketplace always has every plugin. */
+const claudeHasInstalled = name => {
+  const plugins = json(join(process.env.CLAUDE_CONFIG_DIR || join(HOME, '.claude'), 'plugins', 'installed_plugins.json'))?.plugins
+  return !!plugins && Object.keys(plugins).some(k => k.startsWith(`${name}@`) && [].concat(plugins[k]).some(e => e && typeof e === 'object'))
+}
+/** The plugins Codex should have: keel; keel-linear where this Mac has it; keel-messaging only where it is installed for Claude Code too. name → its version here. */
+const wanted = () => Object.fromEntries(['keel', 'keel-linear', 'keel-messaging'].filter(n => n !== 'keel-messaging' || claudeHasInstalled(n)).map(n => [n, rootOf(n)]).filter(([, r]) => r && existsSync(join(r, 'plugin.json'))).map(([n, r]) => [n, version(r)]))
 /** What Codex has: name → { version, enabled }, from `codex plugin list --json` when it knows it, else its cache. */
 function codexHas(name) {
   const id = `${name}@keel`
