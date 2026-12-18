@@ -3,6 +3,20 @@
 Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
 (the release notes record it then).
 
+## Codex (this Mac's own setup)
+
+- **Pin the allow rules in `~/.codex/rules/default.rules`.** Codex matches an
+  allow rule by the command's name, not by where the program lives, so a
+  session can write its own `./<name>` script and run it outside the sandbox
+  without a question. Keel's own rules files are pinned since keel 2.23.0
+  (`host_executable`, written per Mac by `keel setup codex`), but Keel never
+  edits `default.rules`, where the user allowed the project's commands by hand
+  on Mac A (2026-12-18), so those still match by name. Noted by the user on
+  2026-12-18, to revisit: remove those allow lines, or add a
+  `host_executable(name = "<prog>", paths = ["<full path>"])` line for each;
+  and decide whether `keel setup` / the doctor should warn about unpinned allow
+  rules in other rules files (it must not edit the user's file itself).
+
 ## ks-flow
 
 - **Two writers adding to the same Desk card at the same moment can clash on its
