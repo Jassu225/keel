@@ -164,6 +164,15 @@ case "$cmd" in
         diff -q "$PLUGIN_ROOT/web/$f" "$WEB/$f" >/dev/null 2>&1 || NEED_BUILD=1
       done
     fi
+    # Pages Keel plugins add to the board (docs/keel-plugins.md "Board pages"): rebuilt when a switched-on
+    # plugin's pages (or the set) changed. The hash is of what was WANTED at the last build, kept even when a
+    # page was left out, so a broken page doesn't rebuild the board on every open until it is fixed.
+    PP="$PLUGIN_ROOT/scripts/plugin-pages.mjs"
+    PP_HASH="$(node "$PP" hash 2>/dev/null)" || PP_HASH=""
+    [ -n "$PP_HASH" ] || PP_HASH="none"
+    PP_OLD="$(cat "$WEB/.plugin-pages-hash" 2>/dev/null)" || PP_OLD=""
+    [ -n "$PP_OLD" ] || PP_OLD="none"
+    [ "$PP_HASH" = "$PP_OLD" ] || NEED_BUILD=1
 
     if [ "$NEED_BUILD" = "1" ]; then
       echo "Building board…" >&2
@@ -173,11 +182,52 @@ case "$cmd" in
       # so clear the source dirs first: a route or component deleted upstream
       # would otherwise stay in the build (as /api/linear-refresh did), and another
       # copy's test/ would fail this build's type check.
-      rm -rf "$WEB/app" "$WEB/components" "$WEB/lib" "$WEB/test"
+      rm -rf "$WEB/app" "$WEB/components" "$WEB/lib" "$WEB/test" "$WEB/plugin-pages"
       # Tailwind 4 (keel-board 0.21.0) has no tailwind.config.ts: drop an older copy's, which rsync leaves.
       rm -f "$WEB/tailwind.config.ts"
       rsync -a --exclude node_modules --exclude .next "$PLUGIN_ROOT/web/" "$WEB/"
-      ( cd "$WEB" && npm install --no-audit --no-fund --cache "$DATA_DIR/.npm" && npm run build ) || BUILD_FAILED=1
+      # Plugin pages: copy each page's folder in and write the registry. A page that fails to build is left
+      # out (its error goes to the Errors page); the rest of the board still builds. The rsync above already
+      # put the committed, empty registry in place, which is also what a failed sync leaves.
+      PP_SUMMARY="$DATA_DIR/plugin-pages-summary.json"
+      # The build's output, kept to tell which page broke it (the first attempt's) and for the retry's.
+      PP_LOG="$DATA_DIR/plugin-pages-build.log"
+      PP_LOG2="$DATA_DIR/plugin-pages-build-retry.log"
+      PP_EXCLUDE=""
+      rm -f "$PP_SUMMARY"
+      node "$PP" sync "$WEB" --out "$PP_SUMMARY" >/dev/null || {
+        echo "[keel-board] plugin pages could not be copied: building the board without them" >&2
+        rm -f "$PP_SUMMARY"
+        rm -rf "$WEB/plugin-pages" && cp -R "$PLUGIN_ROOT/web/plugin-pages" "$WEB/plugin-pages"
+      }
+      pp_build() { ( cd "$WEB" && npm run build ) 2>&1 | tee "$1" >&2; }
+      ( cd "$WEB" && npm install --no-audit --no-fund --cache "$DATA_DIR/.npm" ) || BUILD_FAILED=1
+      if [ -z "${BUILD_FAILED:-}" ] && ! pp_build "$PP_LOG"; then
+        # Which pages does the error name? None named (or nothing but the board in it): all of them go.
+        if [ -f "$PP_SUMMARY" ] && PP_EXCLUDE="$(node "$PP" culprits "$PP_LOG" "$PP_SUMMARY" 2>/dev/null)"; then
+          echo "[keel-board] the build failed with plugin pages in it: building again without ${PP_EXCLUDE:-any of them}" >&2
+          if [ -n "$PP_EXCLUDE" ]; then
+            node "$PP" sync "$WEB" --exclude "$PP_EXCLUDE" >/dev/null 2>&1 || PP_EXCLUDE="*"
+            [ "$PP_EXCLUDE" = "*" ] || pp_build "$PP_LOG2" || PP_EXCLUDE="*"
+          else
+            PP_EXCLUDE="*"
+          fi
+          if [ "$PP_EXCLUDE" = "*" ]; then
+            # Nothing of theirs stays: the copied folders go too (the type check reads every .tsx under web/).
+            node "$PP" sync "$WEB" --none >/dev/null 2>&1 || { rm -rf "$WEB/plugin-pages" && cp -R "$PLUGIN_ROOT/web/plugin-pages" "$WEB/plugin-pages"; }
+            pp_build "$PP_LOG2" || BUILD_FAILED=1
+          fi
+        else
+          BUILD_FAILED=1
+        fi
+      fi
+      if [ -z "${BUILD_FAILED:-}" ]; then
+        printf '%s\n' "$PP_HASH" >"$WEB/.plugin-pages-hash" 2>/dev/null || true
+        if [ -f "$PP_SUMMARY" ]; then
+          node "$PP" report "$DATA_DIR" "$PP_SUMMARY" --excluded "$PP_EXCLUDE" --log "$PP_LOG" 2>/dev/null || true
+        fi
+      fi
+      rm -f "$PP_LOG" "$PP_LOG2" "$PP_SUMMARY"
     fi
     # The keel-board version the board serves (the header's v…, the Processes page):
     # the plugin's, whenever the build matches its sources, rebuilt or not. A
@@ -418,6 +468,12 @@ case "$cmd" in
     exec node "$DAEMON_DIR/dist/device-cli.js" "$@"
     ;;
 
+  data)
+    # A plugin's records in the board's shared store (docs/keel-plugins.md "Data"):
+    # keel-board data add|update|get|list <plugin>/<collection> …  (exit 1 refused, 2 store can't answer)
+    shift
+    exec node "$DAEMON_DIR/dist/data-cli.js" "$@"
+    ;;
   desk)
     # Desk references (docs/briefing.md "References"): `keel-board desk show KS-D7.2`
     # prints a Desk card or item from any folder (read-only).
@@ -535,7 +591,7 @@ case "$cmd" in
     ;;
 
   *)
-    echo "usage: keel-board {start|open|close|stop|restart|status|daemon|set-project <path>|archive <worktree>|backup-enabled|session [<unit>] [--json]|device-id [--json]|devices [--json] [--live]|peers [--md|--json]|master-address [--project <id|name>] [--json]|auto on|off|status [--unit <id>] [--json]|device-run <device> <command> [<arg>] [--wait] [--auto]|commands [--json]|master stop|start [--project <id|name>]|inbox-check [--dry-run]|card-owner <unit> [--project <id|name>] [--json]|card-move <unit> [--project <id|name>] [--json]|projects find --remote <r> [--json]|desk show <reference> [--json]|briefing <command>|backfill-archive [--dry-run] [--force]|backup [--unit <id>] [--dry-run]|restore --unit <id>|migrate-archives [--dry-run]|store-switch --go --project <id> --credentials <key.json>|update [--dry-run] [--no-fetch]}" >&2
+    echo "usage: keel-board {start|open|close|stop|restart|status|daemon|set-project <path>|archive <worktree>|backup-enabled|session [<unit>] [--json]|device-id [--json]|devices [--json] [--live]|peers [--md|--json]|master-address [--project <id|name>] [--json]|auto on|off|status [--unit <id>] [--json]|device-run <device> <command> [<arg>] [--wait] [--auto]|commands [--json]|master stop|start [--project <id|name>]|inbox-check [--dry-run]|card-owner <unit> [--project <id|name>] [--json]|card-move <unit> [--project <id|name>] [--json]|projects find --remote <r> [--json]|desk show <reference> [--json]|data add|update|get|list <plugin>/<collection> [<uid>] [--project <id>] [--device <id>] [--since <iso>] [--limit <n>]|briefing <command>|backfill-archive [--dry-run] [--force]|backup [--unit <id>] [--dry-run]|restore --unit <id>|migrate-archives [--dry-run]|store-switch --go --project <id> --credentials <key.json>|update [--dry-run] [--no-fetch]}" >&2
     exit 1
     ;;
 esac

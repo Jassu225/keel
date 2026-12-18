@@ -51,7 +51,7 @@ import type {
   WorkUnitDoc,
 } from './lib/db/types.js';
 import { syncUnitPrefixRows } from './lib/unit-prefix-sync.js';
-import { defaultProjectContextRunnerAsync, parseProjectContext, sourcesToPublish } from './lib/project-sources.js';
+import { defaultProjectContextRunnerAsync, parseProjectContext, pluginsToPublish, sourcesToPublish } from './lib/project-sources.js';
 import { backupSettings, briefingSettings, reminderSettings } from './lib/boardsettings.js';
 import { briefingReads } from './lib/briefing/sources.js';
 import type { RememberedRefs } from './lib/briefing/refs.js';
@@ -205,6 +205,8 @@ import { deadProblemKeys, openErrors, recordError, resolveError } from './lib/er
 import { DeviceCommandQueue, refusal, runCommand, type CommandContext, type Step, type StepResult } from './lib/device-commands.js';
 import { fetchLinearFacts, type LinearFacts } from './lib/linear-sync.js';
 import { PluginJobRunner } from './lib/plugin-jobs-runner.js';
+import { RecordFeeds } from './lib/plugin-record-handover.js';
+import { defaultLocations as pluginLocations, enabledPluginKeys } from './lib/plugin-jobs.js';
 import { ProfileSync } from './lib/profile-sync.js';
 import { expandHome } from './lib/ksconfig.js';
 import {
@@ -1440,12 +1442,14 @@ const JOB_TITLES: Record<string, string> = {
   devices: 'Device heartbeat',
   projects: 'Followed projects (registry check)',
   projectSources: 'Project sources (profile)',
+  projectPlugins: 'Project plugins (switched on)',
   'projects-list': 'Followed projects (keel project list)',
   'project-reid': 'Project id realign (keel project reid)',
 };
 const REMINDER_TICK_MS = 30_000; // 2 ticks
 const LINEAR_SYNC_MS = 180_000; // 12 ticks
 const PROJECT_SOURCES_MS = 300_000; // 20 ticks
+const PROJECT_PLUGINS_MS = 60_000; // 4 ticks: as often as the plugin jobs are discovered again
 // Activity newer than the stop by more than this = a genuine resume (not the
 // turn-ending transcript line, which trails the Stop event by a few seconds).
 const RESUME_MARGIN_MS = 30_000;
@@ -2703,6 +2707,44 @@ async function publishProjectSources(): Promise<void> {
   }
 }
 
+let publishingPlugins = false;
+/** What this daemon last wrote to each project's `plugins` (a joined, sorted list). */
+const pluginsWritten = new Map<string, string>();
+/**
+ * Each followed project's switched-on Keel plugins (the names under `enabledPlugins` in its checkout's
+ * settings files, lib/plugin-jobs.ts) onto `projects/<id>.plugins`, only where the row differs. Three small
+ * JSON files per project and no process, so it runs on the plugin rediscovery's cadence; same gate and
+ * rows as publishProjectSources. The board shows a tab for each plugin that has a page.
+ * The list is what the writing Mac's settings switch on (`~/.claude/settings.json` and the checkout's
+ * `settings.local.json` are per Mac), so the row is the last writer's view. A Mac writes only when its own
+ * list changed since its last write (or at its first pass): two Macs that differ never overwrite each other
+ * in a loop.
+ */
+async function publishProjectPlugins(): Promise<void> {
+  if (publishingPlugins || !projectRowsApply() || !settingsRead || versionStatus.readOnly || contexts.length === 0) return;
+  publishingPlugins = true;
+  try {
+    const rows = live ? live.projects.get() : await devicesStore.getProjects();
+    if (!rows) return;
+    if (!live) pbProjectRows = rows;
+    const loc = pluginLocations();
+    const found = new Map<string, string[]>();
+    for (const c of contexts) {
+      if (!mayWriteProject(c.id)) continue;
+      const root = c.roots.find((r) => existsSync(r.root))?.root;
+      if (!root) continue;
+      found.set(c.id, [...new Set(enabledPluginKeys(root, loc).map((k) => k.slice(0, k.indexOf('@'))))]);
+    }
+    for (const m of pluginsToPublish(rows, found, pluginsWritten)) {
+      await devicesStore.setProjectPlugins(m.id, m.plugins);
+      pluginsWritten.set(m.id, m.plugins.join(','));
+      log(`projects: ${m.id}: plugins ${m.plugins.join(', ') || '(none)'} put on the row`);
+    }
+  } finally {
+    publishingPlugins = false;
+  }
+}
+
 let syncingPrefixes = false;
 const prefixLogged = new Set<string>();
 /**
@@ -2938,7 +2980,12 @@ function scanStateYaml(root: string, ctx: ProjectContext): void {
 // devices listener (the `peer` trigger), a full wake and the board's Run now.
 function startPluginJobs(): void {
   if (!GATES.jobs) return;
+  // One listener per plugin collection some armed `record` job follows (this Mac's records only), kept in the
+  // mirror like the others: backoff, quiet while the Mac sleeps, shown on the Processes page.
+  const recordFeeds = new RecordFeeds({ mirror, store: devicesStore, deviceId: SELF.deviceId, log, onRecords: (p, c, r) => pluginJobs?.onRecords(p, c, r) });
   pluginJobs = new PluginJobRunner({
+    feeds: (wanted) => recordFeeds.sync(wanted),
+    paused: () => mirror.isPaused(),
     dataDir: DATA_DIR,
     log,
     followed: () => contexts.map((c) => ({ id: c.id, name: c.name, root: c.roots[0].root })),
@@ -3244,6 +3291,9 @@ function startWatchers(): void {
       // five minutes; the first run is the clock's first tick). A write only on
       // a change, compared with the rows the `projects` listener holds.
       projectSources: { every: PROJECT_SOURCES_MS, run: publishProjectSources },
+
+      // Each followed project's switched-on plugins onto its row (every minute; a write only on a change).
+      projectPlugins: { every: PROJECT_PLUGINS_MS, run: publishProjectPlugins },
     },
     (name, e) => {
       log(`${name} failed`, (e as Error)?.message);

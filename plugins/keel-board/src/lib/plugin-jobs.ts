@@ -22,6 +22,8 @@ import { expandHome } from './ksconfig.js';
 import { chooseInstalled, fromRegistry, realFs, type RootFs } from './ksroot.js';
 import { compareSemver } from './versioning.js';
 import { configDir } from './keel-home.mjs';
+import type { PluginRecordDoc } from './db/types.js';
+import { RECORD_NAME_RE } from './plugin-records.js';
 
 /** The daemon's clock: `every` is a multiple of it. */
 export const TICK_MS = 15_000;
@@ -30,6 +32,10 @@ export const DEFAULT_QUIET_MS = 30_000;
 /** A job's Nth failure in a row reaches the Errors page. */
 export const FAILURES_BEFORE_ERROR = 3;
 export const MAX_CHANGED_PATHS = 200;
+/** Records that arrive within this of each other (counted from the first) go to one run. */
+export const RECORD_QUIET_MS = 1_500;
+/** The most records one run is handed; the rest stay pending for the next run. */
+export const MAX_RECORDS_PER_RUN = 100;
 
 // ── files ───────────────────────────────────────────────────────────────────
 
@@ -103,6 +109,8 @@ export interface JobSpec {
   start: boolean;
   wake: boolean;
   manual: boolean;
+  /** One of the plugin's own `data.collections`: a record of it for this Mac arrived. */
+  record: string | null;
   /** `<plugin>:<lock>`. */
   lock: string | null;
   timeoutMs: number;
@@ -118,7 +126,7 @@ export interface DeclProblem {
 /** `<plugin>:<lock>`: a lock belongs to its plugin, so two plugins' `memory` never meet. */
 export const lockKey = (plugin: string, lock: string): string => `${plugin}:${lock}`;
 
-const ON_KEYS = new Set(['every', 'watch', 'peer', 'start', 'wake', 'manual']);
+const ON_KEYS = new Set(['every', 'watch', 'peer', 'start', 'wake', 'manual', 'record']);
 const JOB_KEYS = new Set(['name', 'enabled', 'run', 'on', 'lock', 'timeout', 'retry']);
 
 /**
@@ -126,12 +134,14 @@ const JOB_KEYS = new Set(['name', 'enabled', 'run', 'on', 'lock', 'timeout', 're
  * problem for each that is not. Duplicate names: the first stays, later ones are
  * refused. `run` must name an existing file inside the plugin's folder (checked
  * for a job that is enabled; a disabled job's script may be a placeholder).
+ * `collections`: the plugin's own `data.collections`, the only ones `on.record` may name.
  */
 export function parseJobs(
   plugin: string,
   pluginRoot: string,
   jobs: unknown,
   fs: JobFs = realJobFs,
+  collections: readonly string[] = [],
 ): { specs: JobSpec[]; problems: DeclProblem[]; names: string[] } {
   const specs: JobSpec[] = [];
   const problems: DeclProblem[] = [];
@@ -194,6 +204,15 @@ export function parseJobs(
     for (const k of ['start', 'wake', 'manual'] as const) {
       if (on[k] !== undefined && typeof on[k] !== 'boolean') return bad(`\`on.${k}\` is not true or false`);
     }
+    let record: string | null = null;
+    if (on.record !== undefined) {
+      if (typeof on.record !== 'string' || !on.record) return bad('`on.record` must name a collection (a string)');
+      // Records of a collection the plugin does not declare can't exist (`keel-board data` refuses them), so the job would never fire.
+      if (!collections.includes(on.record)) {
+        return bad(`\`on.record\` "${on.record}" is not one of this plugin's own \`data.collections\` in keel-plugin.json${collections.length ? ` (it declares: ${collections.join(', ')})` : ' (it declares none)'}`);
+      }
+      record = on.record;
+    }
     let lock: string | null = null;
     if (o.lock !== undefined) {
       if (typeof o.lock !== 'string' || !o.lock || /[\s]/.test(o.lock)) return bad('`lock` must be a word');
@@ -225,6 +244,7 @@ export function parseJobs(
       start: on.start === true,
       wake: on.wake === true,
       manual: on.manual === true,
+      record,
       lock,
       timeoutMs,
       retryMs,
@@ -500,7 +520,9 @@ export function discoverProject(
       continue;
     }
     owner.set(plugin, key);
-    const parsed = parseJobs(plugin, folder, decl.jobs, fs);
+    const data = asRecord(decl.data);
+    const collections = Array.isArray(data?.collections) ? data!.collections.filter((c): c is string => typeof c === 'string' && RECORD_NAME_RE.test(c)) : [];
+    const parsed = parseJobs(plugin, folder, decl.jobs, fs, collections);
     for (const p of parsed.problems) {
       const id = `${plugin}/${p.name}`;
       jobs.push({ id, plugin, name: p.name, projectId: project.id, enabled: false, spec: null, watchPaths: [], problem: p.message, problemKind: 'refused' });
@@ -571,13 +593,23 @@ export function relativeChange(watched: string, file: string): string {
 
 // ── triggers ────────────────────────────────────────────────────────────────
 
-export type Trigger = 'every' | 'watch' | 'peer' | 'start' | 'wake' | 'manual';
+export type Trigger = 'every' | 'watch' | 'peer' | 'start' | 'wake' | 'manual' | 'record';
 
 export interface JobRuntime {
   /** The first change not yet run on; each further one restarts the quiet window. */
   dirtySince: number | null;
   changed: Set<string>;
-  wanted: { start: boolean; wake: boolean; manual: boolean; /** seenKey → the value to hand over */ peer: Record<string, string> };
+  wanted: {
+    start: boolean;
+    wake: boolean;
+    manual: boolean;
+    /** seenKey → the value to hand over */
+    peer: Record<string, string>;
+    /** uid → a record for this job not yet handed to a run (in memory only: what was handed is saved at the run's start). */
+    records: Map<string, PluginRecordDoc>;
+  };
+  /** When the first pending record arrived (ms); the next ones join it, so the run waits RECORD_QUIET_MS from this. */
+  recordsSince: number | null;
   /** No run (but a manual one) before this: a failed run's retry, or after a failure. */
   retryAt: number;
   /** When the last run started (ms): `every` counts from it. */
@@ -590,20 +622,22 @@ export interface JobRuntime {
 export const MIN_PEER_GAP_MS = 60_000;
 
 export function newRuntime(lastRunAt: number | null = null): JobRuntime {
-  return { dirtySince: null, changed: new Set(), wanted: { start: false, wake: false, manual: false, peer: {} }, retryAt: 0, lastRunAt, lastPeerAt: null };
+  return { dirtySince: null, changed: new Set(), wanted: { start: false, wake: false, manual: false, peer: {}, records: new Map() }, recordsSince: null, retryAt: 0, lastRunAt, lastPeerAt: null };
 }
 
 export interface Decision {
   trigger: Trigger;
   changedPaths: string[];
   peerSignal: string | null;
+  /** The pending records this run is handed (oldest first, at most MAX_RECORDS_PER_RUN): only a `record` run is handed any; for another trigger they stay pending for the `record` run that follows. */
+  records: PluginRecordDoc[];
   /** What was asked for, to give back when the run fails and is retried. */
-  taken: { start: boolean; wake: boolean; manual: boolean; dirty: boolean; peer: Record<string, string>; changed: string[] };
+  taken: { start: boolean; wake: boolean; manual: boolean; dirty: boolean; peer: Record<string, string>; changed: string[]; records: PluginRecordDoc[] };
 }
 
 /**
  * Should this job run now, and why? Pure: it reads and changes nothing. Priority
- * when several are pending: manual, wake, start, peer, watch, every; one run
+ * when several are pending: manual, wake, start, peer, record, watch, every; one run
  * answers all of them (`take` clears them). A failed run waits for its retry
  * time (a manual run does not).
  */
@@ -612,28 +646,39 @@ export function decide(spec: JobSpec, rt: JobRuntime, now: number): Decision | n
   const peers = Object.entries(w.peer);
   const quiet = spec.watch ? rt.dirtySince !== null && now - rt.dirtySince >= spec.watch.quietMs : false;
   const everyDue = spec.every !== null && now - (rt.lastRunAt ?? -Infinity) >= spec.every;
+  const pending = spec.record ? [...w.records.values()] : [];
+  const recordsDue = pending.length > 0 && now - (rt.recordsSince ?? now) >= RECORD_QUIET_MS;
   let trigger: Trigger | null = null;
   if (w.manual) trigger = 'manual';
   else if (now < rt.retryAt) return null;
   else if (w.wake) trigger = 'wake';
   else if (w.start) trigger = 'start';
   else if (peers.length && now - (rt.lastPeerAt ?? -Infinity) >= MIN_PEER_GAP_MS) trigger = 'peer';
+  else if (recordsDue) trigger = 'record';
   else if (quiet) trigger = 'watch';
   else if (everyDue) trigger = 'every';
   if (!trigger) return null;
   const changed = [...rt.changed].sort();
+  // Only a `record` run is handed records (a script reads `records` for that trigger; a manual or start run inside
+  // the quiet window must not use them up). Oldest first.
+  const records = trigger !== 'record' ? [] : pending.sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)) || a.uid.localeCompare(b.uid)).slice(0, MAX_RECORDS_PER_RUN);
   return {
     trigger,
     changedPaths: changed.slice(0, MAX_CHANGED_PATHS),
     peerSignal: peers.length ? peers[peers.length - 1][1] : null,
-    taken: { start: w.start, wake: w.wake, manual: w.manual, dirty: rt.dirtySince !== null, peer: { ...w.peer }, changed },
+    records,
+    taken: { start: w.start, wake: w.wake, manual: w.manual, dirty: rt.dirtySince !== null, peer: { ...w.peer }, changed, records },
   };
 }
 
 /** The run starts: everything pending is answered by it. */
 export function take(rt: JobRuntime, now: number, d?: Pick<Decision, 'taken'>): void {
   if (d && Object.keys(d.taken.peer).length) rt.lastPeerAt = now;
-  rt.wanted = { start: false, wake: false, manual: false, peer: {} };
+  // Only the records this run is handed leave the pending set (a long backlog goes out in several runs).
+  const handed = new Set(d?.taken.records.map((r) => r.uid));
+  const left = new Map([...rt.wanted.records].filter(([uid]) => d && !handed.has(uid)));
+  rt.wanted = { start: false, wake: false, manual: false, peer: {}, records: left };
+  if (!left.size) rt.recordsSince = null;
   rt.dirtySince = null;
   rt.changed = new Set();
   rt.lastRunAt = now;
@@ -645,10 +690,23 @@ export function giveBack(rt: JobRuntime, d: Decision, retryAt: number): void {
   rt.wanted.start ||= t.start;
   rt.wanted.wake ||= t.wake;
   for (const [k, v] of Object.entries(t.peer)) rt.wanted.peer[k] ??= v;
+  for (const r of t.records) rt.wanted.records.set(r.uid, r);
+  if (t.records.length) rt.recordsSince ??= 0; // due at retryAt, like the rest
   for (const c of t.changed) rt.changed.add(c);
   if (t.dirty && rt.dirtySince === null) rt.dirtySince = retryAt - 1_000_000_000; // quiet long since: due at retryAt
   // `every` needs nothing: it counts from the run, and the failed one counts.
   rt.retryAt = retryAt;
+}
+
+/** Records for this job arrived: pending until a run takes them. A repeated one only refreshes its data. Returns how many are new. */
+export function noteRecords(rt: JobRuntime, records: readonly PluginRecordDoc[], now: number): number {
+  let added = 0;
+  for (const r of records) {
+    if (!rt.wanted.records.has(r.uid)) added++;
+    rt.wanted.records.set(r.uid, r);
+  }
+  if (added) rt.recordsSince ??= now;
+  return added;
 }
 
 /** A change under a watched path (already past `isIgnored`). */
@@ -756,6 +814,8 @@ export interface StdinInput {
   stateDir: string;
   lastOk: string | null;
   failures: number;
+  /** The `record` trigger's records for this run, as `keel-board data get` prints them; `[]` for every other trigger. */
+  records: PluginRecordDoc[];
 }
 
 /** The JSON object (`job` is the name, as in the design doc's example). */

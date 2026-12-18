@@ -16,7 +16,7 @@
 // event; when the server refused the stream outright (an HTTP error closes it
 // for good) the hub reopens it after RETRY_MS.
 
-export type LiveScope = 'board' | 'briefing' | 'activity';
+export type LiveScope = 'board' | 'briefing' | 'activity' | 'pluginRecords';
 
 export interface LiveHandlers {
   onSnap: (key: string, docs: unknown[]) => void;
@@ -45,9 +45,12 @@ const RELOAD_WAIT_MS = 10_000;
 
 // ── the shared hub (module state: one per tab) ───────────────────────────────
 const handlers = new Map<LiveScope, LiveHandlers>();
+/** Extra query parameters a scope needs (pluginRecords: `records=<the queries>`), already encoded. */
+const queries = new Map<LiveScope, string>();
 /** Per `<scope>.<key>`: the id field and the current docs by id (for deltas). */
 const lists = new Map<string, { idField: string; docs: Map<string, Doc> }>();
 let es: EventSource | null = null;
+/** What the open stream was opened with: the scopes and their parameters. */
 let openScopes = '';
 let ready = false;
 let retry: ReturnType<typeof setTimeout> | undefined;
@@ -80,13 +83,24 @@ function shut(): void {
   ready = false;
 }
 
+/** The scopes (sorted) and each one's parameters: a stream is reopened when either changes. */
+function wanted(): { scopes: string; url: string } {
+  const scopes = [...handlers.keys()].sort().join(',');
+  const extra = [...handlers.keys()]
+    .sort()
+    .map((s) => queries.get(s))
+    .filter(Boolean)
+    .join('&');
+  return { scopes, url: `/api/store/live?scope=${scopes}${extra ? `&${extra}` : ''}` };
+}
+
 function open(): void {
   shut();
-  const scopes = [...handlers.keys()].sort().join(',');
+  const { scopes, url } = wanted();
   if (!scopes) return settle();
   lists.clear();
-  openScopes = scopes;
-  const src = new EventSource(`/api/store/live?scope=${scopes}`);
+  openScopes = url;
+  const src = new EventSource(url);
   es = src;
   src.addEventListener('snap', (ev) => {
     try {
@@ -152,13 +166,14 @@ function scheduleOpen(): void {
   pendingOpen = true;
   queueMicrotask(() => {
     pendingOpen = false;
-    const want = [...handlers.keys()].sort().join(',');
-    if (want !== openScopes || !es) open();
+    if (wanted().url !== openScopes || !es) open();
   });
 }
 
-export function openLive(scope: LiveScope, h: LiveHandlers): LiveHandle {
+export function openLive(scope: LiveScope, h: LiveHandlers, query?: string): LiveHandle {
   handlers.set(scope, h);
+  if (query) queries.set(scope, query);
+  else queries.delete(scope);
   scheduleOpen();
   let closed = false;
   return {
@@ -176,7 +191,10 @@ export function openLive(scope: LiveScope, h: LiveHandlers): LiveHandle {
     close: () => {
       if (closed) return;
       closed = true;
-      if (handlers.get(scope) === h) handlers.delete(scope);
+      if (handlers.get(scope) === h) {
+        handlers.delete(scope);
+        queries.delete(scope);
+      }
       if (handlers.size === 0) {
         shut();
         settle();

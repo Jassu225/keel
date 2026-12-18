@@ -6,7 +6,7 @@ reads it in every project where the plugin is **switched on**: its
 `enabledPlugins` entry is `true` in the project's `.claude/settings.local.json`
 or `.claude/settings.json`, or in `~/.claude/settings.json`.
 
-A plugin can give Keel four things:
+A plugin can give Keel six things:
 
 | Key | What it does | Who runs it |
 |---|---|---|
@@ -14,6 +14,8 @@ A plugin can give Keel four things:
 | `commands` | scripts a project's profile may name (a source's `start`) | keel (`keel start`) |
 | `masterPlugins` | master-only plugins a profile may load into the project's master session | keel (`keel master start`) |
 | `jobs` | background jobs | keel-board's daemon |
+| `data` | its own records in the board's shared store | keel-board (`keel-board data`, the daemon) |
+| `board` | its own pages on the board | keel-board's board |
 
 And two keys about its own updates:
 
@@ -66,8 +68,18 @@ my-plugin/
       "lock": "sync",
       "timeout": "5m",
       "retry": "2m"
+    },
+    {
+      "name": "deliver",
+      "enabled": true,
+      "run": "scripts/deliver.mjs",
+      "on": { "record": "notes" }               // a record of its "notes" for this Mac arrived
     }
-  ]
+  ],
+  "data": { "collections": ["notes"] },          // records in the shared store: my-plugin/notes
+  "board": {
+    "pages": [{ "id": "notes", "title": "Notes", "entry": "board/notes.tsx" }]
+  }
 }
 ```
 
@@ -194,6 +206,7 @@ Durations are strings: `"30s"`, `"5m"`, `"2h"`.
 | `peer` | `"other-job"` or `"other-plugin/job"` | that job on another Mac published a new signal. Runs are at least 60 s apart, and a job can't name itself. |
 | `start` | `true` | once per daemon start |
 | `wake` | `true` | the Mac fully woke from sleep |
+| `record` | `"<collection>"` (one of its own `data.collections`) | a record of that collection addressed to this Mac (`device` is this Mac's id) was added; within seconds, from the daemon's live listener. The new records come on stdin as `records` |
 | Run now | (always) | someone pressed Run now on the board's Processes page (enabled jobs only) |
 
 A `watch` path may hold `{dotted.key}` placeholders, filled from the project
@@ -217,9 +230,15 @@ Nothing runs while the Mac sleeps.
   "device": { "id": "…", "label": "A", "isMaster": false },
   "stateDir": "<keel-board data>/jobs/my-plugin/nightly-sync/<project id>",
   "lastOk": "2026-12-14T05:20:51Z",
-  "failures": 0
+  "failures": 0,
+  "records": []
 }
 ```
+
+`records` is filled only for the `record` trigger: the records added for this Mac
+since the job last saw that collection, oldest first, each as `keel-board data get`
+prints it. A record is handed over once per Mac; the job marks what it did with
+`keel-board data update`.
 
 `stateDir` is the job's own folder for anything it keeps between runs.
 
@@ -234,6 +253,68 @@ Nothing runs while the Mac sleeps.
     Macs. Use it for "I changed something, come and get it", such as a commit
     id after a push.
 - **On failure:** the end of stderr is the problem text.
+
+## Data: `data`
+
+A plugin keeps records in the board's shared store, the one every Mac of the board
+reads (Firestore, or PocketBase on a one-Mac board). The store's key stays with
+keel-board: a plugin never opens the store itself, it runs `keel-board data`.
+
+```jsonc
+"data": { "collections": ["notes"] }    // names: lowercase letters, digits, hyphens
+```
+
+A record is JSON with these fields, the rest of it the plugin's own (`data`):
+
+| Field | Meaning |
+|---|---|
+| `uid` | its id, given by keel-board |
+| `plugin`, `collection` | whose it is |
+| `projectId` | the project it belongs to |
+| `device` | optional: the Mac it is for (a device id, `keel-board device-id`). The `record` trigger and `--device` filter on it |
+| `data` | the plugin's own JSON object (up to 900,000 bytes as JSON) |
+| `createdAt`, `updatedAt`, `createdBy` | set by keel-board (`createdBy`: the Mac that added it) |
+
+```bash
+keel-board data add my-plugin/notes --project <id> [--device <id>] < data.json   # prints the record
+keel-board data update my-plugin/notes <uid> < patch.json    # merges into data, never replaces
+keel-board data get my-plugin/notes <uid>
+keel-board data list my-plugin/notes [--project <id>] [--device <id>] [--since <iso>] [--limit <n>]
+```
+
+All print JSON. A plugin may only name its own collections, and only while it is
+switched on in the project. Offline, `add` and `update` wait in the daemon's outbox
+like the board's own writes. Records are not removed yet (store-wide TTLs are in the
+backlog). Add only fields: older copies of your plugin on other Macs read the same
+records.
+
+## Board pages: `board`
+
+A plugin can add pages to the board. Each gets a tab, shown only for projects where
+the plugin is switched on.
+
+```jsonc
+"board": {
+  "pages": [{ "id": "notes", "title": "Notes", "entry": "board/notes.tsx" }]
+}
+```
+
+- **The page** is a React client component, the file's default export, given
+  `{ projectId, plugin }`. It may import `react`, `@keel-board/sdk` and its own files in
+  the same folder, nothing else: it is compiled with the board.
+- **`@keel-board/sdk`** gives the page what the board's own pages use:
+  - `usePluginRecords(collection, { projectId, device? })`: the plugin's records, live,
+    newest first;
+  - the board's look: `PageShell`, `EmptyState`, `Badge`, `TimeAgo`;
+  - `useProjects()`, `useDevices()`: names for ids.
+  Read-only: a page shows records, it doesn't write them.
+- **Where it shows:** `/p/<plugin>/<id>`, with a tab after the board's own.
+- **Building:** keel-board copies every switched-on plugin's pages into the board and
+  rebuilds it when one changes (`keel-board open`, an update). A page that doesn't
+  compile is left out, with the error on the board's Errors page; the rest of the board
+  still builds.
+- Set `requires` to the keel-board you wrote the page for (`>=0.35.0`): the SDK grows,
+  and an older board doesn't have the newer parts.
 
 ## Where a plugin keeps its files
 

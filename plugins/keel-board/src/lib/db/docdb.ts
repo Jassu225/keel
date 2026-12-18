@@ -9,7 +9,7 @@
 import { applyMerge } from './merge.js';
 import type { StoreOp } from './outbox.js';
 import { withServerTime } from './server-time.js';
-import type { DocDb, Unsubscribe, WatchQuery } from './types.js';
+import type { DocDb, Unsubscribe, WatchQuery, WatchWhere } from './types.js';
 
 type Doc = Record<string, unknown>;
 
@@ -34,15 +34,16 @@ export class MemoryDocDb implements DocDb {
     return d ? structuredClone(d) : null;
   }
 
-  async list(coll: string, fields?: string[]): Promise<Array<{ id: string; data: Doc }>> {
-    return this.listNow(coll, fields);
+  async list(coll: string, fields?: string[], where?: WatchWhere[]): Promise<Array<{ id: string; data: Doc }>> {
+    return this.listNow(coll, fields, where);
   }
 
-  private listNow(coll: string, fields?: string[]): Array<{ id: string; data: Doc }> {
+  private listNow(coll: string, fields?: string[], where: WatchWhere[] = []): Array<{ id: string; data: Doc }> {
     const out: Array<{ id: string; data: Doc }> = [];
     for (const [path, d] of this.docs) {
       const slash = path.indexOf('/');
       if (path.slice(0, slash) !== coll || path.indexOf('/', slash + 1) !== -1) continue;
+      if (!where.every((f) => d[f.field] === f.value)) continue; // equality only, like the Firestore one
       const data = fields ? Object.fromEntries(fields.filter((f) => f in d).map((f) => [f, d[f]])) : d;
       out.push({ id: path.slice(slash + 1), data: structuredClone(data) });
     }

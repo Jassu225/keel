@@ -9,11 +9,14 @@
 // still waiting in the outbox (lib/outbox.ts) are laid over every snapshot, so
 // a note made offline shows at once.
 //
-// GET ?scope=board,briefing,activity   (one or more, comma-separated)
+// GET ?scope=board,briefing,activity,pluginRecords   (one or more, comma-separated)
 //   One request carries every scope a tab needs: a browser keeps at most 6
 //   connections per site open, and each stream holds one for good, so one
 //   stream per scope starved the board's other requests (Notes stuck loading)
 //   as soon as two tabs were open. Every event key is `<scope>.<key>`.
+//   `pluginRecords` (a plugin's board page, lib/pluginRecords.ts) also takes `records=<JSON list of
+//   {plugin, collection, projectId, device?}>`: one key `r<i>` per query, each following Firestore
+//   `pluginRecords` with equality filters only (no index), newest 500 by createdAt. It has no disk cache.
 //   event: snap    data: { key, docs, idField? } — the full current result of one query
 //   event: delta   data: { key, set, del }    — changed docs / removed ids since the
 //                                               last snap or delta (keys with an idField
@@ -36,6 +39,7 @@ import { adminFirestore, serverConfig } from '@/lib/serverdb';
 import { readScopeCache, writeScopeCache } from '@/lib/storeCache';
 import { openStream } from '@/lib/liveRegistry';
 import { pendingStamps, readStamps } from '@/lib/serverTime';
+import { MAX_RECORDS, matchesQuery, parseRecordsParam, type RecordsQuery } from '@/lib/pluginRecords';
 
 export const dynamic = 'force-dynamic';
 
@@ -57,7 +61,7 @@ const EMIT_MS = 300;
  * listeners retry silently while the network is down, they don't fail). */
 const OFFLINE_AFTER_MS = 12_000;
 
-type Scope = 'board' | 'briefing' | 'activity';
+type Scope = 'board' | 'briefing' | 'activity' | 'pluginRecords';
 type Doc = Record<string, unknown>;
 
 interface Source {
@@ -76,7 +80,7 @@ interface Source {
 const desc = (field: string, max: number) => (list: Doc[]) =>
   [...list].sort((a, b) => String(b[field] ?? '').localeCompare(String(a[field] ?? ''))).slice(0, max);
 
-function sources(fs: Firestore, scope: Scope): Source[] {
+function sources(fs: Firestore, scope: Scope, records: RecordsQuery[] = []): Source[] {
   // Flat collections at the database root (see src/lib/db/providers/firestore.ts).
   // Several projects: every project's rows are sent, each carries its
   // `projectId`, and the board filters them by the selected project (the stream
@@ -132,6 +136,25 @@ function sources(fs: Firestore, scope: Scope): Source[] {
       },
     ];
   }
+  if (scope === 'pluginRecords') {
+    // Equality filters only: Firestore answers them from its single-field indexes, so no composite
+    // index is needed (and none is ever deployed). `keep` repeats every filter for the outbox overlay.
+    return records.map((q, i) => {
+      let query: Query<DocumentData> = col('pluginRecords')
+        .where('plugin', '==', q.plugin)
+        .where('collection', '==', q.collection)
+        .where('projectId', '==', q.projectId);
+      if (q.device !== undefined) query = query.where('device', '==', q.device);
+      return {
+        key: `r${i}`,
+        query,
+        coll: path('pluginRecords'),
+        idField: 'uid',
+        keep: (d: Doc) => matchesQuery(d, q),
+        order: desc('createdAt', MAX_RECORDS),
+      };
+    });
+  }
   return [
     {
       key: 'masterEvents',
@@ -152,13 +175,17 @@ function sources(fs: Firestore, scope: Scope): Source[] {
   ];
 }
 
-const SCOPES: Scope[] = ['board', 'briefing', 'activity'];
+const SCOPES: Scope[] = ['board', 'briefing', 'activity', 'pluginRecords'];
+/** Scopes with a disk cache (<dataDir>/cache/<scope>.json): a plugin's records are read live only. */
+const CACHED: Scope[] = ['board', 'briefing', 'activity'];
 
 export async function GET(req: Request): Promise<Response> {
   const scopes = [...new Set((new URL(req.url).searchParams.get('scope') ?? '').split(','))] as Scope[];
   if (scopes.length === 0 || !scopes.every((s) => SCOPES.includes(s))) {
-    return new Response('scope must be a comma-separated list of board, briefing, activity', { status: 400 });
+    return new Response('scope must be a comma-separated list of board, briefing, activity, pluginRecords', { status: 400 });
   }
+  const records = scopes.includes('pluginRecords') ? parseRecordsParam(new URL(req.url).searchParams.get('records')) : [];
+  if (!records) return new Response('records must be a JSON list of {plugin, collection, projectId, device?}', { status: 400 });
   const cfg = serverConfig();
   if (cfg.dbProvider !== 'firestore') {
     return new Response('the store is not Firestore', { status: 409 });
@@ -217,12 +244,12 @@ export async function GET(req: Request): Promise<Response> {
       req.signal.addEventListener('abort', close);
 
       const list = scopes.flatMap((sc) =>
-        sources(fs, sc).map((s) => ({ ...s, key: `${sc}.${s.key}` })),
+        sources(fs, sc, records).map((s) => ({ ...s, key: `${sc}.${s.key}` })),
       );
       tracked = openStream(scopes, list.map((s) => s.key));
       /** The cache stays one file per scope, with the scope's own keys. */
       const writeCaches = (): void => {
-        for (const sc of scopes) {
+        for (const sc of scopes.filter((x) => CACHED.includes(x))) {
           const snaps: Record<string, Doc[]> = {};
           for (const [k, v] of Object.entries(current)) {
             if (k.startsWith(`${sc}.`)) snaps[k.slice(sc.length + 1)] = v;
@@ -300,7 +327,7 @@ export async function GET(req: Request): Promise<Response> {
 
       // 1. The last known state, at once (offline or not).
       let anyCached = false;
-      for (const sc of scopes) {
+      for (const sc of scopes.filter((x) => CACHED.includes(x))) {
         const cached = readScopeCache(cfg.dataDir, sc);
         if (!cached) continue;
         anyCached = true;

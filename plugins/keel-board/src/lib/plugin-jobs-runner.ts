@@ -7,6 +7,8 @@
  * - `reload()` when the followed projects change, and now and then (a plugin
  *   switched on or updated);
  * - `onDevices(list)` from the devices listener (the `peer` trigger);
+ * - `onRecords(plugin, collection, records)` from the record listeners (the `record`
+ *   trigger); the runner says which listeners it needs through `deps.feeds`;
  * - `onWake()` at a full wake, `runNow(job, project)` from the board's Run now.
  *
  * A job's own state (last run, failures, last summary, the peer signals it has
@@ -39,12 +41,14 @@ import {
   newPeerSignals,
   newRuntime,
   noteChange,
+  noteRecords,
   parseJobOutput,
   parseRegistryLayers,
   pluginVersionFor,
   problemKey,
   realJobFs,
   relativeChange,
+  RECORD_QUIET_MS,
   signalKey,
   stderrTail,
   stdinObject,
@@ -52,6 +56,8 @@ import {
   mergedConfig,
 } from './plugin-jobs.js';
 import { registryFile } from './projects.js';
+import type { PluginRecordDoc } from './db/types.js';
+import { baselineState, freshRecords, markHanded, type HandedState, type RecordFeed } from './plugin-record-handover.js';
 
 const LOGIN_PRELUDE =
   '{ [ -f "$HOME/.zprofile" ] && source "$HOME/.zprofile"; ' +
@@ -91,6 +97,8 @@ interface PersistedJob {
   /** The last signal published (and one waiting to be, when the store was not writable). */
   signal?: string | null;
   signalPending?: string | null;
+  /** The `record` trigger: which records of its collection were handed over (lib/plugin-record-handover.ts). Absent until the job's first snapshot. */
+  records?: HandedState;
 }
 
 export interface ExecInput {
@@ -188,6 +196,12 @@ export interface RunnerDeps {
   problemSolved: (key: string) => void;
   /** The status changed (a run started or ended). */
   changed?: () => void;
+  /** The (plugin, collection) pairs some armed `record` job needs a listener for: called after every discovery; the daemon keeps one listener per pair (RecordFeeds). */
+  feeds?: (wanted: RecordFeed[]) => void;
+  /** Run `fn` after `ms` (records are given a moment to gather; default: an unref'd timer). */
+  schedule?: (fn: () => void, ms: number) => void;
+  /** The Mac is (about to be) asleep: nothing is started from a timer. */
+  paused?: () => boolean;
   now?: () => number;
   loc?: Locations;
   fs?: JobFs;
@@ -230,6 +244,8 @@ export class PluginJobRunner {
   private reported = new Map<string, string>(); // refusal problem key → message
   private dirtyState = false;
   private readonly now: () => number;
+  /** The latest snapshot of each followed collection (`<plugin>/<collection>`): a job armed after it arrived is set up from it. */
+  private readonly latestRecords = new Map<string, PluginRecordDoc[]>();
 
   constructor(deps: RunnerDeps) {
     this.deps = deps;
@@ -353,6 +369,7 @@ export class PluginJobRunner {
     }
     // A job that was switched off keeps no failure open: nothing runs, so nothing would ever resolve it.
     for (const inst of this.instances.values()) if (!this.runnable(inst)) this.deps.problemSolved(problemKey(inst.job.id, inst.job.projectId));
+    this.syncFeeds();
     this.reportProblems(problems);
     this.deps.changed?.();
   }
@@ -458,6 +475,65 @@ export class PluginJobRunner {
     }
   }
 
+  // ── records ───────────────────────────────────────────────────────────────
+
+  private recordJobs(plugin: string, collection: string): Instance[] {
+    return [...this.instances.values()].filter((i) => this.runnable(i) && i.job.plugin === plugin && i.job.spec!.record === collection);
+  }
+
+  /** The listeners the armed `record` jobs need; told to the daemon, and snapshots already held are applied to jobs armed since. */
+  private syncFeeds(): void {
+    const wanted = new Map<string, RecordFeed>();
+    for (const i of this.instances.values()) {
+      const c = this.runnable(i) ? i.job.spec!.record : null;
+      if (c) wanted.set(`${i.job.plugin}/${c}`, { plugin: i.job.plugin, collection: c });
+    }
+    for (const k of [...this.latestRecords.keys()]) if (!wanted.has(k)) this.latestRecords.delete(k);
+    this.deps.feeds?.([...wanted.values()]);
+    // Idempotent: what was handed or is pending is skipped, so a job armed after a snapshot arrived (or whose
+    // first snapshot came before it was runnable) gets its baseline / new records now, not at the next change.
+    for (const [k, f] of wanted) {
+      const held = this.latestRecords.get(k);
+      if (held) for (const inst of this.recordJobs(f.plugin, f.collection)) this.feed(inst, held);
+    }
+  }
+
+  /**
+   * A snapshot of a followed collection: every record for this Mac, any project. Each armed job takes its
+   * project's, and the ones it was not handed yet become pending. Snapshots repeat (a record updated, a
+   * listener re-attached): handed and pending records are never added twice.
+   */
+  onRecords(plugin: string, collection: string, records: readonly PluginRecordDoc[]): void {
+    const mine = records.filter((r) => r.plugin === plugin && r.collection === collection);
+    this.latestRecords.set(`${plugin}/${collection}`, mine);
+    for (const inst of this.recordJobs(plugin, collection)) this.feed(inst, mine);
+  }
+
+  private feed(inst: Instance, records: readonly PluginRecordDoc[]): void {
+    const mine = records.filter((r) => r.projectId === inst.job.projectId);
+    const state = inst.persisted.records;
+    if (!state) {
+      // The job's first snapshot: start from now. What the collection already holds was written before this job
+      // was switched on (or for an older copy of it), and replaying it could repeat old side effects.
+      inst.persisted.records = baselineState(mine, this.now());
+      this.dirtyState = true;
+      return;
+    }
+    const fresh = freshRecords(state, mine);
+    if (!fresh.length) return;
+    const added = noteRecords(inst.rt, fresh, this.now());
+    // Records arrive in bursts: the run waits RECORD_QUIET_MS for the rest, and a timer (not the 15 s clock) starts it.
+    if (added) this.wakeSoon();
+  }
+
+  /** A tick shortly, from a timer; not while the Mac sleeps (the daemon's clock picks the records up after the wake). */
+  private wakeSoon(): void {
+    const schedule = this.deps.schedule ?? ((fn, ms) => void setTimeout(fn, ms).unref());
+    schedule(() => {
+      if (!this.deps.paused?.()) this.tick(this.now());
+    }, RECORD_QUIET_MS + 100);
+  }
+
   /** The board's Run now. */
   runNow(jobId: string, projectId: string): { ok: boolean; error?: string } {
     const inst = this.instances.get(instKey(jobId, projectId));
@@ -518,6 +594,12 @@ export class PluginJobRunner {
     take(inst.rt, now, d);
     const iso = new Date(now).toISOString();
     inst.persisted.lastRun = iso;
+    if (d.records.length) {
+      // Handed over once per Mac, saved before the script starts: a run that fails or is cut off by a restart does
+      // not get them again. (With a `retry`, the failed run's records are given back in memory, like its other triggers.)
+      inst.persisted.records = markHanded(inst.persisted.records ?? { floor: '', seen: {} }, d.records);
+      this.saveState();
+    }
     this.deps.changed?.();
     const stateDir = join(this.deps.dataDir, 'jobs', job.plugin, job.name, job.projectId);
     let res: ExecResult;
@@ -534,6 +616,7 @@ export class PluginJobRunner {
         stateDir,
         lastOk: inst.persisted.lastOk ?? null,
         failures: inst.persisted.failures ?? 0,
+        records: d.records,
       });
       res = await (this.deps.exec ?? loginExec)({
         file: spec.runPath,
@@ -576,6 +659,9 @@ export class PluginJobRunner {
       this.locks.release(spec.lock);
       this.saveState();
       this.deps.changed?.();
+      // Records that waited (another trigger ran inside their quiet window, a backlog over the per-run cap, or a failed run's
+      // retry): look again soon instead of at the next 15 s clock tick.
+      if (!inst.gone && inst.rt.wanted.records.size) this.wakeSoon();
     }
   }
 
@@ -594,6 +680,7 @@ export class PluginJobRunner {
             spec.peer && `peer ${spec.peer}`,
             spec.start && 'start',
             spec.wake && 'wake',
+            spec.record && `record ${spec.record}`,
             'manual',
           ].filter((t): t is string => !!t)
         : [];

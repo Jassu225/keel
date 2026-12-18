@@ -8,10 +8,12 @@
 //   masterHandoffs/{<projectId>__<file>} ← the newest ten master handoff files per project (lib/master-handoffs.ts)
 //   workUnits/{uid}          ← the cards, uid = <projectId>~<unit> (owner = `deviceId`)
 //   projects/{projectId}     ← one per project (name, colour, remotes); created once, never replaced here
+//   pluginRecords/{uid}      ← one per plugin record (`keel-board data`; lib/plugin-records.ts)
 //   meta/project             ← retired; read and deleted by the backfill
 import type { StoreOp } from './outbox.js';
 import { sameJson } from '../json-equal.js';
 import { SERVER_TIME } from './server-time.js';
+import { finishList, recordDataProblem, recordPatchProblem, recordWhere } from '../plugin-records.js';
 import type {
   DeviceCommandDoc,
   DeviceDoc,
@@ -20,6 +22,7 @@ import type {
   MasterHandoffDoc,
   MasterRequestDoc,
   LegacyProjectDoc,
+  PluginRecordDoc,
   ProfileVersionDoc,
   ProjectDoc,
   PushProfileResult,
@@ -38,6 +41,7 @@ export const WORK_UNITS = 'workUnits';
 export const DEVICE_COMMANDS = 'deviceCommands';
 export const PROJECTS = 'projects';
 export const PROFILE_VERSIONS = 'profileVersions';
+export const PLUGIN_RECORDS = 'pluginRecords';
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
@@ -271,6 +275,10 @@ export function docDeviceStore(db: DocDb): DeviceStore {
       if (!(await db.get(`${PROJECTS}/${id}`))) throw new ProjectRowMissingError(id);
       await db.write([{ op: 'merge', path: `${PROJECTS}/${id}`, data: { sources } }]);
     },
+    async setProjectPlugins(id, plugins) {
+      if (!(await db.get(`${PROJECTS}/${id}`))) throw new ProjectRowMissingError(id);
+      await db.write([{ op: 'merge', path: `${PROJECTS}/${id}`, data: { plugins } }]);
+    },
     async nextUnitNumber(id, atLeast) {
       if (!db.transact) throw new Error('this store has no transactions');
       let n = 0;
@@ -333,6 +341,27 @@ export function docDeviceStore(db: DocDb): DeviceStore {
     async deleteDeviceCommand(uid: string) {
       await db.write([{ op: 'delete', path: `${DEVICE_COMMANDS}/${uid}` }]);
     },
+    async addPluginRecord(doc: PluginRecordDoc) {
+      const bad = recordDataProblem(doc.data);
+      if (bad) throw new Error(bad);
+      await db.write([{ op: 'set', path: `${PLUGIN_RECORDS}/${doc.uid}`, data: plain(doc) }]);
+    },
+    async mergePluginRecord(uid: string, patch: Record<string, unknown>, updatedAt: string) {
+      const bad = recordPatchProblem(patch);
+      if (bad) throw new Error(bad);
+      const clean = plain({ data: patch, updatedAt });
+      // Each patch key is written whole (a nested path), never merged into: a key the patch lacks is not touched.
+      const replace = Object.keys(patch).map((k) => `data.${k}`);
+      await db.write([{ op: 'merge', path: `${PLUGIN_RECORDS}/${uid}`, data: clean, ...(replace.length ? { replace } : {}) }]);
+    },
+    async getPluginRecord(uid: string) {
+      const d = await db.get(`${PLUGIN_RECORDS}/${uid}`);
+      return d ? ({ ...(d as unknown as PluginRecordDoc), uid }) : null;
+    },
+    async listPluginRecords(filter) {
+      const docs = await db.list(PLUGIN_RECORDS, undefined, recordWhere(filter));
+      return finishList(docs.map((d) => ({ ...(d.data as unknown as PluginRecordDoc), uid: d.id })), filter);
+    },
     ...(db.transact
       ? {
           async raiseVersion(patch: (current: SettingsDoc | null) => Partial<SettingsDoc> | null) {
@@ -394,6 +423,19 @@ export function docDeviceStore(db: DocDb): DeviceStore {
               (docs) => onChange(docs.map((d) => ({ ...(d.data as unknown as DeviceCommandDoc), uid: d.id }))),
               onError,
               { where: [{ field: 'to', op: '==', value: self }] },
+            );
+          },
+          watchPluginRecords(
+            filter: { plugin: string; collection: string; device?: string },
+            onData: (records: PluginRecordDoc[]) => void,
+            onError?: (e: Error) => void,
+          ): Unsubscribe {
+            return db.watch!(
+              PLUGIN_RECORDS,
+              [],
+              (docs) => onData(finishList(docs.map((d) => ({ ...(d.data as unknown as PluginRecordDoc), uid: d.id })), {})),
+              onError,
+              { where: recordWhere(filter) },
             );
           },
           watchDevices(onChange: (devices: DeviceDoc[]) => void, onError?: (e: Error) => void): Unsubscribe {

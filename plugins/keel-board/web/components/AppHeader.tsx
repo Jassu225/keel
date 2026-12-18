@@ -7,6 +7,8 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useMemo, type ReactNode } from 'react';
 import { inboxWaiting, useShared } from '@/lib/boardData';
+import { PLUGIN_PAGES } from '@/plugin-pages/registry';
+import { pluginTabs } from '@/lib/pluginPages';
 import { cardsOfProject } from '@/lib/projects';
 import { useSelectedProject } from '@/lib/selectedProject';
 import type { MasterShown } from '@/lib/masterView';
@@ -191,7 +193,9 @@ export function AppHeader({ toolbar }: { toolbar?: ReactNode }) {
   const inboxRunning = me?.inboxRunning ?? false;
   const hot = bellCount > 0;
   // The Inbox button counts what waits on you across the selected project's cards.
-  const { id: projectId } = useSelectedProject();
+  const { id: projectId, project } = useSelectedProject();
+  // The board's own tabs, then one per page of a plugin switched on in the selected project.
+  const tabs = useMemo(() => [...TABS, ...pluginTabs(PLUGIN_PAGES, project?.plugins)], [project?.plugins]);
   const inboxCount = useMemo(() => inboxWaiting(cardsOfProject(board.workUnits, projectId)), [board.workUnits, projectId]);
 
   const iconLink = (href: string, label: string, icon: ReactNode) => (
@@ -251,7 +255,7 @@ export function AppHeader({ toolbar }: { toolbar?: ReactNode }) {
           <ProjectSwitcher />
         </div>
         <nav aria-label="Pages" className="flex flex-wrap gap-1">
-          {TABS.map((t) => {
+          {tabs.map((t) => {
             const active = isActive(pathname, t.href);
             return (
               <Link

@@ -719,6 +719,33 @@ Any plugin switched on in a project can give the daemon jobs, in a
 - **Where to see them:** the Processes page's Jobs section lists each job with
   its last run, summary and failures. Try mode runs no plugin jobs.
 
+### Plugin data, the `record` trigger and plugin pages (0.35.0)
+
+What a plugin may use is in `docs/keel-plugins.md`, "Data" and "Board pages".
+
+- **Records:** one store collection for every plugin, `pluginRecords` (PocketBase
+  `plugin_records`, migration `1700000009`), `{ uid, plugin, collection, projectId,
+  device?, data, createdAt, updatedAt, createdBy }`. Plugins reach it only through
+  `keel-board data add|update|get|list` (`src/data-cli.ts`), which checks that the
+  plugin is switched on in the project and declares the collection in
+  `data.collections`; `update` merges top-level keys of `data`, never replacing the
+  record. Writes go through the outbox; equality-only queries, no index.
+- **`record` trigger:** one listener per (plugin, collection) that armed jobs on this
+  Mac need, for records addressed to this Mac (`src/lib/plugin-record-handover.ts`, in
+  the live mirror, so it shows on the Processes page and pauses with sleep). The first
+  snapshot is a baseline (nothing old is replayed); each record is handed to the job
+  once per Mac (`jobs-state.json`), gathered for 1.5 s, at most 100 a run.
+- **`projects/<id>.plugins`:** the plugins switched on in each project, from this Mac's
+  settings files, checked every 60 s, written only when this Mac's own list changed.
+  The board shows a plugin's tabs only where it is on.
+- **Pages:** `scripts/plugin-pages.mjs` lists every switched-on plugin's
+  `board.pages`; `keel-board open` copies each page (its entry and the files it imports
+  from its folder) into the built board as `plugin-pages/<plugin>/<id>`, writes
+  `plugin-pages/registry.ts`, and rebuilds when they change. A page that breaks the
+  build is left out and listed on the Errors page (`plugin-page:<plugin>/<id>`); the
+  rest builds. Route `/p/<plugin>/<id>`; the SDK is `web/lib/plugin-sdk`
+  (`@keel-board/sdk`), its live records from `/api/store/live` scope `pluginRecords`.
+
 ### Versioning
 
 Devices may run different keel-board versions for a while. `meta/settings` holds

@@ -231,6 +231,8 @@ export interface ProjectDoc {
   nextUnit?: number;
   /** The profile's source names (`slack`, `linear`, …); the daemon writes them. A project "uses Slack" when this has 'slack'. */
   sources?: string[];
+  /** The Keel plugins switched on in the project (names); the daemon publishes them. A plugin's board page shows a tab only when its plugin is in here. */
+  plugins?: string[];
   /** The profile in the new shape (src/lib/db/types.ts ProjectDoc.profile), with the store's time and the device that wrote it. Optional. */
   profile?: Record<string, unknown>;
   profileUpdatedAt?: string;

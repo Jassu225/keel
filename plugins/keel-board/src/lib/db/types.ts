@@ -363,6 +363,8 @@ export interface DeviceStore {
   setUnitPrefix(id: string, prefix: string): Promise<void>;
   /** Merge `{sources}` into `projects/<id>` (the profile's source names, published by the daemon). Throws ProjectRowMissingError without a row. */
   setProjectSources(id: string, sources: string[]): Promise<void>;
+  /** Merge `{plugins}` into `projects/<id>` (the Keel plugins switched on there, published by the daemon). Throws ProjectRowMissingError without a row. */
+  setProjectPlugins(id: string, plugins: string[]): Promise<void>;
   /**
    * The next Desk card number of a project, in one transaction: n = max(row.nextDesk
    * ?? 1, atLeast); `nextDesk` is written as n + 1 and n is returned. Throws
@@ -434,6 +436,23 @@ export interface DeviceStore {
   watchDeviceCommands?(self: string, onChange: (cmds: DeviceCommandDoc[]) => void, onError?: (e: Error) => void): Unsubscribe;
   /** One command, live (`keel-board device-run --wait`). */
   watchDeviceCommand?(uid: string, onChange: (cmd: DeviceCommandDoc | null) => void, onError?: (e: Error) => void): Unsubscribe;
+  /** Add a plugin's record (`pluginRecords/{uid}`, a whole new doc, through the outbox; `data` is refused over MAX_RECORD_BYTES). */
+  addPluginRecord?(doc: PluginRecordDoc): Promise<void>;
+  /**
+   * Merge `patch` into a record's `data`: each top-level key of `patch` is written whole (a key it lacks is
+   * never touched, so a field only an older writer knows stays) and `updatedAt` is set. Keys must be
+   * non-empty and hold no dot. Through the outbox; the record must exist (the caller read it).
+   */
+  mergePluginRecord?(uid: string, patch: Record<string, unknown>, updatedAt: string): Promise<void>;
+  getPluginRecord?(uid: string): Promise<PluginRecordDoc | null>;
+  /** A plugin collection's records, newest first (`createdAt`); `since`: created at or after that ISO time. Equality filters in the store, order and limit in memory. */
+  listPluginRecords?(filter: PluginRecordFilter): Promise<PluginRecordDoc[]>;
+  /** A plugin collection's records, live (`device`: only those for that Mac); each call gets all of them, newest first. Absent where the store can't listen. */
+  watchPluginRecords?(
+    filter: { plugin: string; collection: string; device?: string },
+    onData: (records: PluginRecordDoc[]) => void,
+    onError?: (e: Error) => void,
+  ): Unsubscribe;
   /**
    * Read meta/settings and merge `patch(current)` into it in one transaction
    * (never creates it: `patch` gets null then). Resolves to the doc as written,
@@ -447,6 +466,37 @@ export interface DeviceStore {
   deleteMasterHandoff?(uid: string): Promise<void>;
   /** The waiting masterRequests, live, oldest first. Absent where the store can't listen. */
   watchMasterRequests?(onChange: (requests: MasterRequestDoc[]) => void, onError?: (e: Error) => void): Unsubscribe;
+}
+
+/**
+ * A plugin's record in the board's shared store (`pluginRecords/{uid}`; PocketBase `plugin_records`),
+ * written by `keel-board data` for a plugin whose keel-plugin.json declares `data.collections`
+ * (docs/keel-plugins.md "Data"). `data` is the plugin's own JSON object.
+ */
+export interface PluginRecordDoc {
+  /** = doc id. */
+  uid: string;
+  plugin: string;
+  collection: string;
+  projectId: string;
+  /** The Mac it is for (a device id); none = for nobody in particular. */
+  device?: string | null;
+  data: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+  /** The device id that added it. */
+  createdBy: string;
+}
+
+/** What `listPluginRecords` filters on. */
+export interface PluginRecordFilter {
+  plugin: string;
+  collection: string;
+  projectId?: string;
+  device?: string;
+  /** Created at or after this ISO time. */
+  since?: string;
+  limit?: number;
 }
 
 /** A project's shared row, `projects/{id}` (id = the `keel project` registry id, e.g. `karmasuite-k3f9x2`). */
@@ -469,6 +519,8 @@ export interface ProjectDoc {
   nextDesk?: number;
   /** The names in the project's profile `sources` (`linear`, `slack`, `grain`, `vercel`), published by a daemon that follows the project. Absent or empty: the project uses none. */
   sources?: string[];
+  /** The names of the plugins switched on in the project (`keel`, `keel-board`, `keel-messaging`…), published by a daemon that follows it (not a profile field: what its checkout's settings switch on). Absent: not published yet. The board shows a tab per plugin that has a page. */
+  plugins?: string[];
   /**
    * The project's profile in the new shape (keel's `KeelProfile`, docs/project-layers-contract.md
    * section 2): every Mac's `projects.json` entry holds a copy (lib/profile-sync.ts). Written whole,
@@ -1067,8 +1119,8 @@ export interface DbProvider {
  * (lib/db/docdb.ts) runs the same code as Firestore. */
 export interface DocDb {
   get(path: string): Promise<Record<string, unknown> | null>;
-  /** A collection's docs; `fields` limits what is read (Firestore select). */
-  list(coll: string, fields?: string[]): Promise<Array<{ id: string; data: Record<string, unknown> }>>;
+  /** A collection's docs; `fields` limits what is read (Firestore select); `where`: equality filters only here (no composite index). */
+  list(coll: string, fields?: string[], where?: WatchWhere[]): Promise<Array<{ id: string; data: Record<string, unknown> }>>;
   /** Create unless it exists, directly (never queued): false when it did. */
   create(path: string, data: Record<string, unknown>): Promise<boolean>;
   /** Through the offline outbox where there is one; ≤ 500 ops form one batch. A

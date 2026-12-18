@@ -19,6 +19,7 @@ import {
   newPeerSignals,
   newRuntime,
   noteChange,
+  noteRecords,
   parseDuration,
   parseJobOutput,
   parseJobs,
@@ -30,6 +31,8 @@ import {
   signalKey,
   stderrTail,
   take,
+  MAX_RECORDS_PER_RUN,
+  RECORD_QUIET_MS,
   type JobSpec,
   type Locations,
 } from './plugin-jobs.js';
@@ -51,7 +54,7 @@ const write = (path: string, text: string, exec = false): void => {
 const json = (path: string, v: unknown): void => write(path, JSON.stringify(v));
 
 /** A Claude config folder with a directory marketplace `mk` holding the given plugins, each with its keel-plugin.json. */
-function world(plugins: Record<string, { jobs?: unknown; scripts?: string[] }>, market = 'mk') {
+function world(plugins: Record<string, { jobs?: unknown; scripts?: string[]; data?: unknown }>, market = 'mk') {
   const root = tmp();
   const home = join(root, 'home');
   const claudeDir = join(home, '.claude');
@@ -62,7 +65,7 @@ function world(plugins: Record<string, { jobs?: unknown; scripts?: string[] }>, 
   for (const [name, p] of Object.entries(plugins)) {
     const dir = join(mkDir, 'plugins', name);
     json(join(dir, '.claude-plugin', 'plugin.json'), { name, version: '1.0.0' });
-    if (p.jobs !== undefined) json(join(dir, 'keel-plugin.json'), { jobs: p.jobs });
+    if (p.jobs !== undefined) json(join(dir, 'keel-plugin.json'), { jobs: p.jobs, ...(p.data !== undefined ? { data: p.data } : {}) });
     for (const s of p.scripts ?? []) write(join(dir, s), '#!/bin/sh\nexit 0\n', true);
   }
   const project = join(root, 'proj');
@@ -333,7 +336,7 @@ test('pluginVersionFor: the copy the project loads, under the key it is switched
 // ── triggers ────────────────────────────────────────────────────────────────
 
 const spec = (over: Partial<JobSpec> = {}): JobSpec => ({
-  id: 'p/j', plugin: 'p', name: 'j', enabled: true, runPath: '/x', pluginRoot: '/', every: null, watch: null, peer: null, start: false, wake: false, manual: false, lock: null, timeoutMs: 1000, retryMs: null, ...over,
+  id: 'p/j', plugin: 'p', name: 'j', enabled: true, runPath: '/x', pluginRoot: '/', every: null, watch: null, peer: null, start: false, wake: false, manual: false, record: null, lock: null, timeoutMs: 1000, retryMs: null, ...over,
 });
 
 test('decide: nothing pending, nothing to do', () => {
@@ -512,4 +515,89 @@ test('jobEnv: the daemon’s environment without the store’s keys; TMPDIR and 
   assert.deepEqual(Object.keys(env).sort(), ['GIT_TERMINAL_PROMPT', 'HOME', 'KEEL_PLUGIN_ROOT', 'KEEL_X', 'PATH', 'TMPDIR']);
   assert.equal(env.TMPDIR, '/var/t/');
   assert.equal(env.KEEL_PLUGIN_ROOT, '/plugin');
+});
+
+// ── the `record` trigger ────────────────────────────────────────────────────
+
+const REC = (uid: string, createdAt: string) => ({ uid, plugin: 'p', collection: 'notes', projectId: 'proj-1', device: 'me', data: {}, createdAt, updatedAt: createdAt, createdBy: 'x' });
+
+test('parseJobs: on.record must name one of the plugin’s own data.collections', () => {
+  const w = world({ p1: { scripts: ['scripts/push.sh'] } });
+  const folder = join(w.mkDir, 'plugins', 'p1');
+  const job = (record: unknown) => ({ ...JOB, on: { record } });
+  const ok = parseJobs('p1', folder, [job('notes')], undefined, ['notes', 'tasks']);
+  assert.deepEqual(ok.problems, []);
+  assert.equal(ok.specs[0].record, 'notes');
+  assert.equal(parseJobs('p1', folder, [JOB]).specs[0].record, null);
+  const undeclared = parseJobs('p1', folder, [job('other')], undefined, ['notes']);
+  assert.equal(undeclared.specs.length, 0);
+  assert.match(undeclared.problems[0].message, /"other" is not one of this plugin's own `data.collections`.*declares: notes/);
+  assert.match(parseJobs('p1', folder, [job('notes')]).problems[0].message, /declares none/, 'no data block at all');
+  assert.match(parseJobs('p1', folder, [job(3)], undefined, ['notes']).problems[0].message, /must name a collection/);
+});
+
+test('discoverProject: record jobs are armed from the plugin’s data.collections; an undeclared collection is a refused job with its reason on the problems list', () => {
+  const w = world({
+    p1: { jobs: [{ ...JOB, name: 'good', on: { record: 'notes' } }, { ...JOB, name: 'bad', on: { record: 'nope' } }], scripts: ['scripts/push.sh'], data: { collections: ['notes'] } },
+  });
+  on(w.project, ['p1@mk']);
+  const d = discoverProject({ id: 'proj-1', name: 'proj', root: w.project }, w.loc);
+  const good = d.jobs.find((j) => j.name === 'good')!;
+  assert.equal(good.spec?.record, 'notes');
+  assert.equal(good.problem, null);
+  const bad = d.jobs.find((j) => j.name === 'bad')!;
+  assert.equal(bad.problemKind, 'refused');
+  assert.equal(bad.spec, null);
+  assert.ok(d.problems.some((p) => p.key === refusedKey('p1/bad', 'proj-1') && /not one of this plugin's own/.test(p.message)));
+});
+
+test('decide: pending records run after the quiet window, with every pending record oldest first; other triggers leave them pending', () => {
+  const s = spec({ record: 'notes' });
+  const rt = newRuntime();
+  assert.equal(noteRecords(rt, [REC('b', '2026-12-18T10:00:02.000Z'), REC('a', '2026-12-18T10:00:01.000Z')], 1000), 2);
+  assert.equal(noteRecords(rt, [REC('a', '2026-12-18T10:00:01.000Z')], 1500), 0, 'a repeat is not new and does not move the window');
+  assert.equal(decide(s, rt, 1000 + RECORD_QUIET_MS - 1), null, 'still gathering');
+  const d = decide(s, rt, 1000 + RECORD_QUIET_MS)!;
+  assert.equal(d.trigger, 'record');
+  assert.deepEqual(d.records.map((r) => r.uid), ['a', 'b']);
+  take(rt, 5000, d);
+  assert.equal(rt.wanted.records.size, 0);
+  assert.equal(rt.recordsSince, null);
+  // another trigger inside the quiet window is not handed records (they stay for the record run)
+  const rt2 = newRuntime();
+  noteRecords(rt2, [REC('c', '2026-12-18T10:00:03.000Z')], 0);
+  rt2.wanted.manual = true;
+  const dm = decide(s, rt2, 1)!;
+  assert.equal(dm.trigger, 'manual');
+  assert.deepEqual(dm.records, []);
+  take(rt2, 1, dm);
+  assert.deepEqual([...rt2.wanted.records.keys()], ['c'], 'still pending after the manual run');
+  assert.equal(rt2.recordsSince, 0, 'and its window is not restarted');
+  const dr = decide(s, rt2, RECORD_QUIET_MS)!;
+  assert.equal(dr.trigger, 'record');
+  assert.deepEqual(dr.records.map((r) => r.uid), ['c']);
+  // a failed run with a retry gives them back
+  giveBack(rt, d, 9000);
+  assert.deepEqual([...rt.wanted.records.keys()].sort(), ['a', 'b']);
+  assert.equal(decide(s, rt, 8999), null);
+  assert.deepEqual(decide(s, rt, 9000)!.records.map((r) => r.uid), ['a', 'b']);
+  // a job without the trigger never has records to hand
+  const noRec = newRuntime();
+  noRec.wanted.manual = true;
+  assert.deepEqual(decide(spec(), noRec, 0)!.records, []);
+});
+
+test('decide: a backlog goes out MAX_RECORDS_PER_RUN at a time', () => {
+  const s = spec({ record: 'notes' });
+  const rt = newRuntime();
+  const all = Array.from({ length: MAX_RECORDS_PER_RUN + 5 }, (_, i) => REC(`r${String(i).padStart(3, '0')}`, `2026-12-18T10:00:${String(i % 60).padStart(2, '0')}.${String(Math.floor(i / 60)).padStart(3, '0')}Z`));
+  noteRecords(rt, all, 0);
+  const d1 = decide(s, rt, 10_000)!;
+  assert.equal(d1.records.length, MAX_RECORDS_PER_RUN);
+  take(rt, 10_000, d1);
+  assert.equal(rt.wanted.records.size, 5);
+  const d2 = decide(s, rt, 10_001)!;
+  assert.equal(d2.trigger, 'record', 'the rest is already past its quiet window');
+  assert.equal(d2.records.length, 5);
+  assert.equal(new Set([...d1.records, ...d2.records].map((r) => r.uid)).size, MAX_RECORDS_PER_RUN + 5);
 });

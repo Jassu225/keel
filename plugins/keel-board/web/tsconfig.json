@@ -25,6 +25,9 @@
     "paths": {
       "@/*": [
         "./*"
+      ],
+      "@keel-board/sdk": [
+        "./lib/plugin-sdk/index.tsx"
       ]
     }
   },

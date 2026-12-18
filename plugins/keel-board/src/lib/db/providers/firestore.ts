@@ -509,8 +509,9 @@ export function firestoreDocDb(fs: Firestore, ob: Pick<Outbox, 'write' | 'writeB
       const snap = await timed(fs.doc(path).get());
       return snap.exists ? plainDoc(snap) : null;
     },
-    async list(coll, fields) {
-      const c = fs.collection(coll);
+    async list(coll, fields, where) {
+      let c: Query = fs.collection(coll);
+      for (const w of where ?? []) c = c.where(w.field, w.op, w.value);
       const snap = await timed((fields ? c.select(...fields) : c).get());
       return rows(snap.docs);
     },

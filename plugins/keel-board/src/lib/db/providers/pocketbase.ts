@@ -17,6 +17,7 @@ import PocketBase from 'pocketbase';
 import { dataDir, type Config } from '../../config.js';
 import { storeWriteBlock, storeWriteWaits } from '../../versioning.js';
 import { applyMerge } from '../merge.js';
+import { finishList, mergedRecord, recordDataProblem, recordPatchProblem } from '../../plugin-records.js';
 import { WriteGate } from '../write-gate.js';
 import type {
   BackupRunDoc,
@@ -32,6 +33,8 @@ import type {
   DeviceStore,
   MasterEventDoc,
   MasterRequestDoc,
+  PluginRecordDoc,
+  PluginRecordFilter,
   SettingsDoc,
   LegacyProjectDoc,
   ProfileVersionDoc,
@@ -71,6 +74,7 @@ const DEVICES = 'devices';
 const META = 'meta';
 const MASTER_REQUESTS = 'master_requests';
 const PROFILE_VERSIONS = 'profile_versions';
+const PLUGIN_RECORDS = 'plugin_records';
 
 /** `projectKey={:k}`, or no filter for ANY_PROJECT (''): every project's rows. */
 function projectFilter(pb: PocketBase, projectId: string, more = '', params: Record<string, unknown> = {}): string {
@@ -844,6 +848,11 @@ class PocketbaseDevices implements DeviceStore {
     const cur = await this.projectRow(id);
     await this.pb.collection(PROJECTS).update(cur.id, { data: { ...cur.data, sources } });
   }
+  async setProjectPlugins(id: string, plugins: string[]): Promise<void> {
+    this.refuse(`projects/${id}`);
+    const cur = await this.projectRow(id);
+    await this.pb.collection(PROJECTS).update(cur.id, { data: { ...cur.data, plugins } });
+  }
   /** The lock file around the counter's read-modify-write (tests point it elsewhere). */
   lockFile = (): string => join(dataDir(), 'locks', 'next-unit.lock');
   async nextUnitNumber(id: string, atLeast: number): Promise<number> {
@@ -888,6 +897,83 @@ class PocketbaseDevices implements DeviceStore {
   }
   async deleteLegacyProject(): Promise<void> {
     /* PocketBase keeps its projects row */
+  }
+
+  // ── plugin records (pb_migrations/1700000009_plugin_records.js): one row per record, the whole doc in `data` ──
+
+  /** The lock file around a record's read-modify-write (tests point it elsewhere). */
+  recordsLockFile = (): string => join(dataDir(), 'locks', 'plugin-records.lock');
+  async addPluginRecord(doc: PluginRecordDoc): Promise<void> {
+    const bad = recordDataProblem(doc.data);
+    if (bad) throw new Error(bad);
+    if (this.gate.drop()) return;
+    const data = JSON.parse(JSON.stringify(doc)) as Record<string, unknown>;
+    await this.pb.collection(PLUGIN_RECORDS).create({
+      uid: doc.uid,
+      plugin: doc.plugin,
+      coll: doc.collection,
+      projectKey: doc.projectId,
+      device: doc.device ?? '',
+      createdAt: doc.createdAt,
+      updatedAt: doc.updatedAt,
+      data,
+    });
+  }
+  async mergePluginRecord(uid: string, patch: Record<string, unknown>, updatedAt: string): Promise<void> {
+    const bad = recordPatchProblem(patch);
+    if (bad) throw new Error(bad);
+    if (this.gate.drop()) return;
+    await withFileLock(this.recordsLockFile(), async (held) => {
+      const cur = await this.row(PLUGIN_RECORDS, 'uid', uid);
+      if (!cur) throw new Error(`no plugin record ${uid}`);
+      const next = mergedRecord(cur.data as unknown as PluginRecordDoc, JSON.parse(JSON.stringify(patch)) as Record<string, unknown>, updatedAt);
+      assertStillMine(held, `plugin_records/${uid}`);
+      await this.pb.collection(PLUGIN_RECORDS).update(cur.id, { updatedAt, data: next });
+    }, PB_LOCK_OPTIONS);
+  }
+  async getPluginRecord(uid: string): Promise<PluginRecordDoc | null> {
+    const r = await this.row(PLUGIN_RECORDS, 'uid', uid);
+    return r ? ({ ...(r.data as unknown as PluginRecordDoc), uid }) : null;
+  }
+  private recordFilter(f: Pick<PluginRecordFilter, 'plugin' | 'collection' | 'projectId' | 'device'>): string {
+    const parts = ['plugin={:p}', 'coll={:c}'];
+    const params: Record<string, string> = { p: f.plugin, c: f.collection };
+    if (f.projectId) {
+      parts.push('projectKey={:k}');
+      params.k = f.projectId;
+    }
+    if (f.device) {
+      parts.push('device={:d}');
+      params.d = f.device;
+    }
+    return this.pb.filter(parts.join(' && '), params);
+  }
+  async listPluginRecords(filter: PluginRecordFilter): Promise<PluginRecordDoc[]> {
+    const recs = await this.pb.collection(PLUGIN_RECORDS).getFullList({ filter: this.recordFilter(filter) });
+    return finishList(recs.map((r) => ({ ...(r.data as unknown as PluginRecordDoc), uid: String(r.uid) })), filter);
+  }
+  /** Best effort, like the board's own PocketBase subscriptions (an initial load, then a re-read on any change; no EventSource: the initial load only). */
+  watchPluginRecords(filter: { plugin: string; collection: string; device?: string }, onData: (records: PluginRecordDoc[]) => void, onError?: (e: Error) => void): Unsubscribe {
+    let live = true;
+    const reload = (): void => {
+      this.listPluginRecords(filter).then((r) => live && onData(r), (e: Error) => live && onError?.(e));
+    };
+    reload();
+    let unsub: (() => void) | undefined;
+    this.pb
+      .collection(PLUGIN_RECORDS)
+      .subscribe('*', reload, { filter: this.recordFilter(filter) })
+      .then((u) => {
+        unsub = u;
+        if (!live) u();
+      })
+      .catch(() => {
+        // no EventSource available: the initial load already happened
+      });
+    return () => {
+      live = false;
+      unsub?.();
+    };
   }
 }
 

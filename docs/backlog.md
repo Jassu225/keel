@@ -207,6 +207,13 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
   - **Other:** usage limits from the status line (`rate_limits`; the throttle
     entry above depends on it), Plannotator's Inbox (a Claude Code mod), auto
     memory.
+- **keel-messaging: deliver into Claude Code through Channels** (user, 2026-12-18; look
+  again in a few weeks). Channels push an MCP server's events into a running session,
+  queued like a peer's message, with no folder to check. Today a research preview: only
+  plugins on Anthropic's or the organization's allowlist (`allowedChannelPlugins`,
+  `channelsEnabled`), else `--dangerously-load-development-channels` on every start.
+  When it is stable and a plugin of ours can register, replace the module's folder check.
+  Docs: https://code.claude.com/docs/en/channels
 - **TTLs for the whole store** (user, 2026-12-18). Records are kept by hand-written rules
   per collection today (device commands 30 days, the newest 10 master handoffs, …) or
   not cleaned at all. Decide one approach for every keel-board collection, Firestore TTL

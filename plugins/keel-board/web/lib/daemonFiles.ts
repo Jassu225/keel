@@ -60,6 +60,20 @@ export function readErrorsFile(): ErrorEntry[] {
     .sort((a, b) => String(b.lastAt).localeCompare(String(a.lastAt)));
 }
 
+/** Plugin board pages that could not be built into the board (plugin-page-errors.json, written by `keel-board open`: scripts/plugin-pages.mjs), in the same shape. Resolved ones are kept 7 days. */
+export function readPluginPageErrors(now = Date.now()): ErrorEntry[] {
+  const j = readJson<{ entries?: unknown }>('plugin-page-errors.json');
+  if (!j || !Array.isArray(j.entries)) return [];
+  return (j.entries as ErrorEntry[]).filter(
+    (e) =>
+      !!e &&
+      typeof e.key === 'string' &&
+      typeof e.firstAt === 'string' &&
+      typeof e.message === 'string' &&
+      (!e.resolvedAt || now - Date.parse(e.resolvedAt) < 7 * 86_400_000),
+  );
+}
+
 export interface CachedDevice {
   deviceId: string;
   name: string;

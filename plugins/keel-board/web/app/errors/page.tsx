@@ -31,6 +31,7 @@ function when(iso: string | null | undefined): string {
 function kindOf(key: string): string {
   if (key.startsWith('listener:')) return 'store listener';
   if (key.startsWith('job:')) return 'daemon job';
+  if (key.startsWith('plugin-page:')) return 'plugin page';
   return 'other';
 }
 
@@ -87,8 +88,8 @@ export default function ErrorsPage() {
       <main className="mx-auto max-w-4xl px-5 py-8">
         <p className="text-xs text-slate-400">
           Problems keel-board ran into on <span className="text-slate-300">this device</span>: a store listener that
-          stopped (the daemon attaches it again on its own, waiting longer after each failure) or a job that keeps
-          failing. Each one also sent a macOS notice when it started and when it worked again. Resolved ones stay
+          stopped (the daemon attaches it again on its own, waiting longer after each failure), a job that keeps
+          failing or a plugin page left out of the board because it did not compile. A listener or job also sent a macOS notice when it started and when it worked again. Resolved ones stay
           here for 7 days. A job that runs per project shows under its own project; the header&apos;s count covers all of them.
         </p>
 

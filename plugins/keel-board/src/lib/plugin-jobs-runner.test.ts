@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
 import { deadProblemKeys } from './errors-log.js';
+import type { PluginRecordDoc } from './db/types.js';
+import { RECORD_QUIET_MS } from './plugin-jobs.js';
 import { PluginJobRunner, loginExec, type Exec, type ExecInput, type ExecResult, type RunnerDeps } from './plugin-jobs-runner.js';
 
 const made: string[] = [];
@@ -57,7 +59,7 @@ function fixture(jobs: unknown[], more: Record<string, unknown[]> = {}): Fixture
   for (const [name, js] of Object.entries(plugins)) {
     const dir = join(mk, 'plugins', name);
     json(join(dir, '.claude-plugin', 'plugin.json'), { name });
-    json(join(dir, 'keel-plugin.json'), { jobs: js });
+    json(join(dir, 'keel-plugin.json'), { jobs: js, data: { collections: ['notes', 'tasks'] } });
     write(join(dir, 'scripts', 'run.sh'), '#!/bin/sh\n', true);
   }
   const project = join(root, 'proj');
@@ -557,4 +559,301 @@ test('loginExec (real): stdin reaches the script, its last stdout line is return
   assert.equal(alive, false, 'the script’s own child was stopped with it');
   const bad = await loginExec({ file: join(dir, 'missing.sh'), cwd: dir, stdin: '', env: { PATH: '/usr/bin:/bin', HOME: process.env.HOME }, timeoutMs: 5000 });
   assert.notEqual(bad.code, 0);
+});
+
+// ── the `record` trigger ────────────────────────────────────────────────────
+
+const rec = (uid: string, createdAt: string, over: Partial<PluginRecordDoc> = {}): PluginRecordDoc => ({
+  uid, plugin: 'fp', collection: 'notes', projectId: 'proj-1', device: 'me', data: { text: uid }, createdAt, updatedAt: createdAt, createdBy: 'other', ...over,
+});
+const at = (n: number): string => new Date(Date.UTC(2026, 11, 18, 10, 0, n)).toISOString();
+const RJOB = (over: Record<string, unknown> = {}) => JOB({ name: 'inbox', on: { record: 'notes' }, ...over });
+
+/** A runner whose record plumbing is captured: the feeds asked for, and the timers it would set. */
+function recordRunner(f: Fixture) {
+  const feeds: Array<Array<{ plugin: string; collection: string }>> = [];
+  const timers: Array<() => void> = [];
+  f.clock.t = Date.UTC(2026, 11, 18, 10, 0, 0);
+  const r = new PluginJobRunner({ ...f.deps, feeds: (w) => void feeds.push(w), schedule: (fn) => void timers.push(fn) });
+  return { r, feeds, timers };
+}
+/** Time passes past the quiet window; the daemon's clock ticks. */
+const settleRecords = async (f: Fixture, r: PluginJobRunner): Promise<void> => {
+  f.clock.t += RECORD_QUIET_MS + 100;
+  r.tick(f.clock.t);
+  await settle();
+};
+
+test('record: the job asks for its collection’s listener; no start trigger, so nothing runs at the first tick; switching it off drops the listener', () => {
+  const f = fixture([RJOB(), JOB({ name: 'other', enabled: false, on: { record: 'tasks' } })]);
+  const { r, feeds } = recordRunner(f);
+  r.tick(f.clock.t);
+  assert.equal(f.runs.length, 0);
+  assert.deepEqual(feeds.at(-1), [{ plugin: 'fp', collection: 'notes' }], 'only armed (enabled) jobs count');
+  assert.deepEqual(r.status().find((s) => s.name === 'inbox')!.triggers, ['record notes', 'manual']);
+});
+
+test('record: a job with no armed record job asks for no listener, and a refused one (undeclared collection) shows why', () => {
+  const f = fixture([RJOB({ on: { record: 'missing' } }), JOB({ name: 'plain' })]);
+  const { r, feeds } = recordRunner(f);
+  r.tick(f.clock.t);
+  assert.deepEqual(feeds.at(-1), []);
+  assert.ok(f.problems.some(([k, , m]) => k === 'job:fp/inbox:proj-1:refused' && /not one of this plugin's own/.test(m)));
+  assert.equal(r.status().find((s) => s.name === 'inbox')!.state, 'refused');
+});
+
+test('record: the first snapshot is a baseline (old records are not replayed); a new record then runs the job once, with stdin `records` as data get prints it', async () => {
+  const f = fixture([RJOB()]);
+  const { r, timers } = recordRunner(f);
+  r.tick(f.clock.t);
+  const old = [rec('old2', at(-50)), rec('old1', at(-60))]; // newest first, as the listener gives them
+  r.onRecords('fp', 'notes', old);
+  await settleRecords(f, r);
+  assert.equal(f.runs.length, 0, 'what was there before the job was armed is not handed over');
+  assert.equal(timers.length, 0);
+  const fresh = rec('new1', at(30), { data: { text: 'hello', n: 1 } });
+  r.onRecords('fp', 'notes', [fresh, ...old]);
+  assert.equal(timers.length, 1, 'a timer is set to start the run after the quiet window');
+  r.tick(f.clock.t); // before the quiet window: nothing
+  await settle();
+  assert.equal(f.runs.length, 0);
+  f.clock.t = Date.UTC(2026, 11, 18, 10, 0, 40);
+  r.tick(f.clock.t);
+  await settle();
+  assert.equal(f.runs.length, 1);
+  const stdin = JSON.parse(f.runs[0].stdin);
+  assert.equal(stdin.trigger, 'record');
+  assert.deepEqual(stdin.records, [fresh], 'the record as `keel-board data get` prints it, nothing added');
+  assert.equal(stdin.job, 'inbox');
+});
+
+test('record: a repeated or identical snapshot never runs the job again; a later new record does', async () => {
+  const f = fixture([RJOB()]);
+  const { r } = recordRunner(f);
+  r.tick(f.clock.t);
+  r.onRecords('fp', 'notes', []);
+  const a = rec('a', at(5));
+  r.onRecords('fp', 'notes', [a]);
+  await settleRecords(f, r);
+  assert.equal(f.runs.length, 1);
+  for (let i = 0; i < 3; i++) r.onRecords('fp', 'notes', [a]);
+  r.onRecords('fp', 'notes', [{ ...a, data: { text: 'edited by the job' }, updatedAt: at(9) }]);
+  await settleRecords(f, r);
+  assert.equal(f.runs.length, 1, 'the same snapshot again, or the job’s own update of a record it was given');
+  const b = rec('b', at(20));
+  r.onRecords('fp', 'notes', [b, a]);
+  await settleRecords(f, r);
+  assert.equal(f.runs.length, 2);
+  assert.deepEqual(JSON.parse(f.runs[1].stdin).records.map((x: PluginRecordDoc) => x.uid), ['b']);
+});
+
+test('record: a record that arrives while the job runs waits for the next run; none is handed twice', async () => {
+  const f = fixture([RJOB()]);
+  const { r } = recordRunner(f);
+  r.tick(f.clock.t);
+  r.onRecords('fp', 'notes', []);
+  r.onRecords('fp', 'notes', [rec('a', at(5))]);
+  f.hold = true;
+  await settleRecords(f, r);
+  assert.equal(f.runs.length, 1);
+  r.onRecords('fp', 'notes', [rec('b', at(6)), rec('a', at(5))]);
+  await settleRecords(f, r);
+  assert.equal(f.runs.length, 1, 'still running');
+  f.hold = false;
+  f.pending.splice(0).forEach((fn) => fn());
+  await settle();
+  r.tick(f.clock.t);
+  await settle();
+  assert.equal(f.runs.length, 2);
+  assert.deepEqual(JSON.parse(f.runs[1].stdin).records.map((x: PluginRecordDoc) => x.uid), ['b']);
+});
+
+test('record: several records together are one run, oldest first', async () => {
+  const f = fixture([RJOB()]);
+  const { r, timers } = recordRunner(f);
+  r.tick(f.clock.t);
+  r.onRecords('fp', 'notes', []);
+  r.onRecords('fp', 'notes', [rec('c', at(7)), rec('a', at(5))]);
+  f.clock.t += 400;
+  r.onRecords('fp', 'notes', [rec('c', at(7)), rec('b', at(6)), rec('a', at(5))]);
+  assert.equal(timers.length, 2, 'a timer for each arrival; the later ones find nothing due');
+  await settleRecords(f, r);
+  assert.equal(f.runs.length, 1);
+  assert.deepEqual(JSON.parse(f.runs[0].stdin).records.map((x: PluginRecordDoc) => x.uid), ['a', 'b', 'c']);
+});
+
+test('record: only the job’s own project’s records, and only its own collection, are handed over', async () => {
+  const f = fixture([RJOB()]);
+  const { r } = recordRunner(f);
+  r.tick(f.clock.t);
+  r.onRecords('fp', 'notes', []);
+  r.onRecords('fp', 'notes', [rec('other-proj', at(5), { projectId: 'proj-2' }), rec('mine', at(6))]);
+  r.onRecords('fp', 'tasks', [rec('task', at(7), { collection: 'tasks' })]);
+  r.onRecords('someone-else', 'notes', [rec('foreign', at(8), { plugin: 'someone-else' })]);
+  await settleRecords(f, r);
+  assert.equal(f.runs.length, 1);
+  assert.deepEqual(JSON.parse(f.runs[0].stdin).records.map((x: PluginRecordDoc) => x.uid), ['mine']);
+});
+
+test('record: what was handed over survives a daemon restart (no replay, new ones still arrive); the first arm of a second project baselines too', async () => {
+  const f = fixture([RJOB()]);
+  const one = recordRunner(f);
+  one.r.tick(f.clock.t);
+  one.r.onRecords('fp', 'notes', []);
+  one.r.onRecords('fp', 'notes', [rec('a', at(5))]);
+  await settleRecords(f, one.r);
+  assert.equal(f.runs.length, 1);
+  one.r.stop();
+  // the daemon starts again on the same data folder; the listener's first snapshot holds everything
+  const two = recordRunner(f);
+  f.clock.t = Date.UTC(2026, 11, 18, 10, 5, 0);
+  two.r.tick(f.clock.t);
+  two.r.onRecords('fp', 'notes', [rec('a', at(5))]);
+  await settleRecords(f, two.r);
+  assert.equal(f.runs.length, 1, 'no replay');
+  const state = JSON.parse(readFileSync(join(f.dataDir, 'jobs-state.json'), 'utf8')).jobs['fp/inbox|proj-1'].records;
+  assert.deepEqual(Object.keys(state.seen), ['a']);
+  two.r.onRecords('fp', 'notes', [rec('b', at(310)), rec('a', at(5))]);
+  await settleRecords(f, two.r);
+  assert.equal(f.runs.length, 2);
+  assert.deepEqual(JSON.parse(f.runs[1].stdin).records.map((x: PluginRecordDoc) => x.uid), ['b']);
+});
+
+test('record: a record that was written offline and reaches the store late (older createdAt than one handed) is still handed over', async () => {
+  const f = fixture([RJOB()]);
+  const { r } = recordRunner(f);
+  r.tick(f.clock.t);
+  r.onRecords('fp', 'notes', []);
+  r.onRecords('fp', 'notes', [rec('late-newest', at(50))]);
+  await settleRecords(f, r);
+  r.onRecords('fp', 'notes', [rec('late-newest', at(50)), rec('offline', at(10))]);
+  await settleRecords(f, r);
+  assert.equal(f.runs.length, 2);
+  assert.deepEqual(JSON.parse(f.runs[1].stdin).records.map((x: PluginRecordDoc) => x.uid), ['offline']);
+});
+
+test('record: a failed run is not handed the same records again by the next snapshot; with a retry they are given back to that retry', async () => {
+  const f = fixture([RJOB()]);
+  const { r } = recordRunner(f);
+  r.tick(f.clock.t);
+  r.onRecords('fp', 'notes', []);
+  f.results.push(fail());
+  r.onRecords('fp', 'notes', [rec('a', at(5))]);
+  await settleRecords(f, r);
+  assert.equal(f.runs.length, 1);
+  r.onRecords('fp', 'notes', [rec('a', at(5))]);
+  await settleRecords(f, r);
+  assert.equal(f.runs.length, 1, 'no retry configured: handed over once, even though it failed');
+
+  const g = fixture([RJOB({ retry: '1m' })]);
+  const two = recordRunner(g);
+  two.r.tick(g.clock.t);
+  two.r.onRecords('fp', 'notes', []);
+  g.results.push(fail());
+  two.r.onRecords('fp', 'notes', [rec('a', at(5))]);
+  await settleRecords(g, two.r);
+  assert.equal(g.runs.length, 1);
+  g.clock.t += 60_000;
+  two.r.tick(g.clock.t);
+  await settle();
+  assert.equal(g.runs.length, 2, 'the retry runs again');
+  assert.deepEqual(JSON.parse(g.runs[1].stdin).records.map((x: PluginRecordDoc) => x.uid), ['a'], 'with the records it failed on');
+});
+
+test('record: a job armed after its listener snapshot arrived is baselined from it, not at the next change', async () => {
+  const f = fixture([RJOB()]);
+  const { r } = recordRunner(f);
+  r.onRecords('fp', 'notes', [rec('old', at(-5))]); // nobody armed yet: held
+  r.tick(f.clock.t); // discovery arms the job; the held snapshot baselines it
+  r.onRecords('fp', 'notes', [rec('old', at(-5)), rec('new', at(5))]);
+  await settleRecords(f, r);
+  assert.equal(f.runs.length, 1);
+  assert.deepEqual(JSON.parse(f.runs[0].stdin).records.map((x: PluginRecordDoc) => x.uid), ['new']);
+});
+
+test('record: stdin `records` is empty for every other trigger', async () => {
+  const f = fixture([JOB()]);
+  const r = new PluginJobRunner(f.deps);
+  r.tick(f.clock.t);
+  await settle();
+  assert.deepEqual(JSON.parse(f.runs[0].stdin).records, []);
+});
+
+test('record: a manual run (or start) inside the quiet window gets no records; they come in the record run that follows, started by a timer, not the 15 s clock', async () => {
+  const f = fixture([RJOB()]);
+  const { r, timers } = recordRunner(f);
+  r.tick(f.clock.t);
+  r.onRecords('fp', 'notes', []);
+  r.onRecords('fp', 'notes', [rec('a', at(5))]);
+  assert.deepEqual(r.runNow('fp/inbox', 'proj-1'), { ok: true }); // inside the quiet window
+  await settle();
+  assert.equal(f.runs.length, 1);
+  const manual = JSON.parse(f.runs[0].stdin);
+  assert.equal(manual.trigger, 'manual');
+  assert.deepEqual(manual.records, [], 'records only for the record trigger');
+  timers.length = 0;
+  f.clock.t += RECORD_QUIET_MS + 100;
+  // the run ended while the record waited: a timer was set to look again
+  r.onRecords('fp', 'notes', [rec('a', at(5))]); // a repeat of the snapshot changes nothing
+  assert.equal(timers.length, 0, 'nothing new, no timer');
+  r.tick(f.clock.t);
+  await settle();
+  assert.equal(f.runs.length, 2);
+  assert.equal(JSON.parse(f.runs[1].stdin).trigger, 'record');
+  assert.deepEqual(JSON.parse(f.runs[1].stdin).records.map((x: PluginRecordDoc) => x.uid), ['a']);
+});
+
+test('record: a run that ends with records still waiting sets a timer to look again', async () => {
+  const f = fixture([RJOB()]);
+  const { r, timers } = recordRunner(f);
+  r.tick(f.clock.t);
+  r.onRecords('fp', 'notes', []);
+  r.onRecords('fp', 'notes', [rec('a', at(5))]);
+  f.hold = true;
+  r.runNow('fp/inbox', 'proj-1');
+  await settle();
+  timers.length = 0;
+  f.hold = false;
+  f.pending.splice(0).forEach((fn) => fn());
+  await settle();
+  assert.equal(timers.length, 1, 'the manual run left record `a` pending: look again soon');
+  f.clock.t += RECORD_QUIET_MS + 100;
+  timers[0]();
+  await settle();
+  assert.equal(f.runs.length, 2);
+  assert.equal(JSON.parse(f.runs[1].stdin).trigger, 'record');
+});
+
+test('record: the store’s listener through RecordFeeds into the runner (in-memory store): baseline, new record, repeated snapshots, another Mac’s record', async () => {
+  const { createMemoryProvider } = await import('./db/providers/memory.js');
+  const { LiveMirror } = await import('./live-mirror.js');
+  const { RecordFeeds } = await import('./plugin-record-handover.js');
+  const store = createMemoryProvider().devices();
+  const mirror = new LiveMirror();
+  const f = fixture([RJOB()]);
+  f.clock.t = Date.UTC(2026, 11, 18, 10, 0, 0);
+  const timers: Array<() => void> = [];
+  let runner: PluginJobRunner | null = null;
+  const feeds = new RecordFeeds({ mirror, store, deviceId: 'me', onRecords: (p, c, rs) => runner?.onRecords(p, c, rs) });
+  await store.addPluginRecord!(rec('before', at(-30)));
+  runner = new PluginJobRunner({ ...f.deps, feeds: (w) => feeds.sync(w), schedule: (fn) => void timers.push(fn) });
+  runner.tick(f.clock.t); // discovery: the listener attaches, its first snapshot is the baseline
+  await settle();
+  assert.deepEqual(mirror.status().map((s) => s.name), ['pluginRecords:fp/notes']);
+  assert.equal(f.runs.length, 0);
+  await store.addPluginRecord!(rec('mine', at(10)));
+  await store.addPluginRecord!(rec('theirs', at(11), { device: 'someone-else' }));
+  await store.mergePluginRecord!('mine', { seen: true }, at(12)); // the fake re-fires on any write
+  await settle();
+  f.clock.t += RECORD_QUIET_MS + 100;
+  runner.tick(f.clock.t);
+  await settle();
+  assert.equal(f.runs.length, 1);
+  assert.deepEqual(JSON.parse(f.runs[0].stdin).records.map((x: PluginRecordDoc) => x.uid), ['mine']);
+  await store.mergePluginRecord!('mine', { done: true }, at(13));
+  f.clock.t += RECORD_QUIET_MS + 100;
+  runner.tick(f.clock.t);
+  await settle();
+  assert.equal(f.runs.length, 1, 'the job updating its own record is not news');
+  mirror.stopAll();
 });
