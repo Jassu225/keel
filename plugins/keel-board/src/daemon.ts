@@ -51,7 +51,7 @@ import type {
   WorkUnitDoc,
 } from './lib/db/types.js';
 import { syncUnitPrefixRows } from './lib/unit-prefix-sync.js';
-import { defaultProjectContextRunnerAsync, parseProjectContext, pluginsToPublish, sourcesToPublish } from './lib/project-sources.js';
+import { defaultProjectContextRunnerAsync, parseProjectContext, projectPluginsMap, sourcesToPublish } from './lib/project-sources.js';
 import { backupSettings, briefingSettings, reminderSettings } from './lib/boardsettings.js';
 import { briefingReads } from './lib/briefing/sources.js';
 import type { RememberedRefs } from './lib/briefing/refs.js';
@@ -2734,38 +2734,33 @@ async function publishProjectSources(): Promise<void> {
 }
 
 let publishingPlugins = false;
-/** What this daemon last wrote to each project's `plugins` (a joined, sorted list). */
-const pluginsWritten = new Map<string, string>();
+/** The signature of the `devices/<self>.projectPlugins` map this daemon last wrote ('' before its first write). */
+let projectPluginsWritten = '';
 /**
  * Each followed project's switched-on Keel plugins (the names under `enabledPlugins` in its checkout's
- * settings files, lib/plugin-jobs.ts) onto `projects/<id>.plugins`, only where the row differs. Three small
- * JSON files per project and no process, so it runs on the plugin rediscovery's cadence; same gate and
- * rows as publishProjectSources. The board shows a tab for each plugin that has a page.
- * The list is what the writing Mac's settings switch on (`~/.claude/settings.json` and the checkout's
- * `settings.local.json` are per Mac), so the row is the last writer's view. A Mac writes only when its own
- * list changed since its last write (or at its first pass): two Macs that differ never overwrite each other
- * in a loop.
+ * settings files, lib/plugin-jobs.ts) onto THIS device's record, `devices/<self>.projectPlugins`
+ * (`{ <projectId>: [names] }`, replaced whole like `masters`), only when the map changed. Three small JSON
+ * files per project and no store read, so it runs on the plugin rediscovery's cadence. The list is what this
+ * Mac's settings switch on (`~/.claude/settings.json` and the checkout's `settings.local.json` are per Mac),
+ * so it belongs to the device, not to the project's shared row. The board shows a tab for each plugin that
+ * has a page, from its own device's entry; other tools read it through `keel-board devices --json`.
  */
 async function publishProjectPlugins(): Promise<void> {
-  if (publishingPlugins || !projectRowsApply() || !settingsRead || versionStatus.readOnly || contexts.length === 0) return;
+  if (publishingPlugins || !deviceWritesOpen() || contexts.length === 0) return;
   publishingPlugins = true;
   try {
-    const rows = live ? live.projects.get() : await devicesStore.getProjects();
-    if (!rows) return;
-    if (!live) pbProjectRows = rows;
     const loc = pluginLocations();
     const found = new Map<string, string[]>();
     for (const c of contexts) {
-      if (!mayWriteProject(c.id)) continue;
       const root = c.roots.find((r) => existsSync(r.root))?.root;
       if (!root) continue;
       found.set(c.id, [...new Set(enabledPluginKeys(root, loc).map((k) => k.slice(0, k.indexOf('@'))))]);
     }
-    for (const m of pluginsToPublish(rows, found, pluginsWritten)) {
-      await devicesStore.setProjectPlugins(m.id, m.plugins);
-      pluginsWritten.set(m.id, m.plugins.join(','));
-      log(`projects: ${m.id}: plugins ${m.plugins.join(', ') || '(none)'} put on the row`);
-    }
+    const { map, sig } = projectPluginsMap(found);
+    if (sig === projectPluginsWritten) return;
+    await devicesStore.mergeDevice(SELF.deviceId, { projectPlugins: map }, { replace: ['projectPlugins'] });
+    projectPluginsWritten = sig;
+    log(`devices: plugins per project put on this device's record: ${Object.entries(map).map(([id, p]) => `${id}: ${p.join(', ') || '(none)'}`).join('; ') || '(none)'}`);
   } finally {
     publishingPlugins = false;
   }
@@ -3318,7 +3313,7 @@ function startWatchers(): void {
       // a change, compared with the rows the `projects` listener holds.
       projectSources: { every: PROJECT_SOURCES_MS, run: publishProjectSources },
 
-      // Each followed project's switched-on plugins onto its row (every minute; a write only on a change).
+      // Each followed project's switched-on plugins onto this device's record (every minute; a write only on a change, no store read).
       projectPlugins: { every: PROJECT_PLUGINS_MS, run: publishProjectPlugins },
     },
     (name, e) => {

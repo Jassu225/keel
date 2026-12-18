@@ -7,7 +7,7 @@
       "enabled": true,
       "run": "scripts/deliver.mjs",
       "on": { "record": "messages", "start": true, "every": "1m" },
-      "timeout": "1m"
+      "timeout": "3m"
     }
   ],
   "board": { "pages": [{ "id": "messages", "title": "Messages", "entry": "board/messages.tsx" }] }

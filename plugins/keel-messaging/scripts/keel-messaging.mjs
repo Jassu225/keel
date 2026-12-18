@@ -9,9 +9,12 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { inboxRoot } from './lib/paths.mjs'
 import { appOf, askerRow, findTarget, label, routesTo, targetId, withRoutes } from './lib/routes.mjs'
 
 const MAX_BYTES = 838_860 // 80 % of the store's 1 MiB per record
+const MAX_RECORD_BYTES = 900_000 // keel-board's limit for a record's data as JSON (plugin-records.ts)
+const RECORD_SPARE = 2_000 // left free for the statuses deliver.mjs merges in later
 const OVERRIDE = { 'keel-board': 'KEEL_MESSAGING_KEEL_BOARD', keel: 'KEEL_MESSAGING_KEEL', codex: 'KEEL_MESSAGING_CODEX' }
 
 class Refused extends Error {
@@ -186,9 +189,8 @@ function send(argv) {
   const info = projectInfo()
   const asker = askerRow(data.rows)
   const target = findTarget(data.rows, to, info?.name ?? null)
-  // TODO: a ticket with a session that isn't live (between phases) should wait for its next one.
-  if (!target) throw new Refused(`no session for ${to}; peers lists who is running`)
   const here = asker ? {} : hereOf(info)
+  if (!target) return sendIdle(to, text, { data, info, asker, here })
   const { routes, why } = routesTo(asker, target, here)
   if (!routes.length) throw new Refused(`cannot reach ${to}: ${why}`)
   let route = routes[0]
@@ -198,14 +200,8 @@ function send(argv) {
   }
 
   // The sender, for the label and the record.
-  const selfDevice = data.rows.find((r) => r.device.self)?.device
-  const deviceId = asker?.device.deviceId ?? data.self ?? selfDevice?.deviceId ?? deviceIdFromBoard()
-  const mac = asker?.device.label || asker?.device.name || selfDevice?.label || selfDevice?.name || deviceId
-  const s = asker?.session
-  const projectId = target.session.projectId || s?.projectId || info?.id || null
-  const from = s
-    ? { sessionId: s.sessionId, name: s.name || s.sessionId, unitId: s.unitId ?? null, app: appOf(s), deviceId, mac, project: s.projectId || info?.id || null }
-    : { sessionId: null, name: `terminal (${basename(process.cwd())})`, unitId: null, app: here.app, deviceId, mac, project: info?.id ?? null }
+  const from = senderOf(asker, data, info, here)
+  const projectId = target.session.projectId || from.project || null
   const head = label(from, replyFor(asker, target, route.kind))
 
   if (route.kind === 'send-message' || route.kind === 'remote-control') {
@@ -221,20 +217,81 @@ function send(argv) {
   // The board.
   if (!projectId) throw new Refused('no project to put the message in; run it from a project folder')
   const t = target.session
+  // No label is stored: the receiving Mac builds it from `from` (scripts/deliver.mjs).
   const record = {
     to: { sessionId: t.sessionId, name: t.name ?? null, unitId: t.unitId ?? null, app: appOf(t), deviceId: target.device.deviceId },
     from,
     text,
-    label: head,
     status: 'waiting',
   }
-  const r = run('keel-board', ['data', 'add', 'keel-messaging/messages', '--project', projectId, '--device', target.device.deviceId], JSON.stringify(record))
-  if (r.error || r.status !== 0) throw new Refused(failure(r, 'keel-board'), r.status === 2 || r.error ? 2 : 1)
-  let uid = null
-  try {
-    uid = JSON.parse(r.stdout).uid ?? null
-  } catch {}
+  const uid = addRecord(projectId, target.device.deviceId, record)
   return out(JSON.stringify({ route: 'board', to: route.to, uid, status: 'waiting' }))
+}
+
+/** Who is sending: the asking session, else a terminal; with this Mac's id and label. */
+function senderOf(asker, data, info, here) {
+  const selfDevice = data.rows.find((r) => r.device.self)?.device
+  const deviceId = asker?.device.deviceId ?? data.self ?? selfDevice?.deviceId ?? deviceIdFromBoard()
+  const mac = asker?.device.label || asker?.device.name || selfDevice?.label || selfDevice?.name || deviceId
+  const s = asker?.session
+  return s
+    ? { sessionId: s.sessionId, name: s.name || s.sessionId, unitId: s.unitId ?? null, app: appOf(s), deviceId, mac, project: s.projectId || info?.id || null }
+    : { sessionId: null, name: `terminal (${basename(process.cwd())})`, unitId: null, app: here.app, deviceId, mac, project: info?.id ?? null }
+}
+
+function addRecord(projectId, deviceId, record) {
+  // keel-board refuses a record over 900,000 bytes as JSON, and deliver.mjs merges its statuses into it later:
+  // a message that leaves less than 2,000 bytes spare is refused here, not left unable to take its status.
+  const size = Buffer.byteLength(JSON.stringify(record), 'utf8')
+  if (size > MAX_RECORD_BYTES - RECORD_SPARE) {
+    throw new Refused(`the message as a board record is ${size} bytes (quotes, backslashes and newlines take two); the board keeps at most ${MAX_RECORD_BYTES - RECORD_SPARE}. Shorten it or send a file path instead`)
+  }
+  const r = run('keel-board', ['data', 'add', 'keel-messaging/messages', '--project', projectId, '--device', deviceId], JSON.stringify(record))
+  if (r.error || r.status !== 0) throw new Refused(failure(r, 'keel-board'), r.status === 2 || r.error ? 2 : 1)
+  try {
+    return JSON.parse(r.stdout).uid ?? null
+  } catch {
+    return null
+  }
+}
+
+/** The devices the daemon knows, from its own cache (`--cache`: never the store). */
+function loadDevicesCache() {
+  const r = run('keel-board', ['devices', '--json', '--cache'])
+  if (r.error || r.status !== 0) throw new Refused(`cannot read devices: ${failure(r, 'keel-board')}`, 2)
+  try {
+    return JSON.parse(r.stdout).devices ?? []
+  } catch {
+    throw new Refused('cannot read devices: keel-board printed no JSON', 2)
+  }
+}
+
+/**
+ * A ticket or unit with no live session (between phases, or its session ended): the message waits for
+ * its next one on the Mac that owns its card, when keel-messaging is switched on in the project there.
+ */
+function sendIdle(to, text, { data, info, asker, here }) {
+  const refuse = () => new Refused(`no session for ${to}; peers lists who is running`)
+  // Only a ticket or unit id (<PREFIX>-<n>) can have a card; a mistyped session name is a plain refusal.
+  if (!/^[A-Za-z][A-Za-z0-9]*-\d+$/.test(to) || !info?.id) throw refuse()
+  const aMessaging = asker?.session ? asker.session.messaging === true : here.messaging === true
+  if (!aMessaging) throw new Refused(`cannot reach ${to}: no keel-messaging here`)
+  const r = run('keel-board', ['card-owner', to, '--project', info.id, '--json'])
+  let card = null
+  try {
+    card = JSON.parse(r.stdout)
+  } catch {}
+  if (r.error || (r.status !== 0 && !card)) throw new Refused(`cannot look up ${to}: ${failure(r, 'keel-board')}`, 2)
+  if (!card?.exists || !card.deviceId) throw refuse()
+  const device = loadDevicesCache().find((d) => d.deviceId === card.deviceId)
+  const plugins = device?.projectPlugins?.[info.id]
+  if (!Array.isArray(plugins)) throw new Refused(`no session for ${to}, and the Mac that has its card does not say whether keel-messaging is on there`)
+  if (!plugins.includes('keel-messaging')) throw new Refused(`no session for ${to}, and keel-messaging is not switched on in ${info.name ?? 'the project'} on ${device.label || device.name || card.deviceId}`)
+
+  const from = senderOf(asker, data, info, here)
+  const record = { to: { sessionId: null, name: null, unitId: card.unitId || to, app: null, deviceId: card.deviceId }, from, text, status: 'waiting' }
+  const uid = addRecord(info.id, card.deviceId, record)
+  return out(JSON.stringify({ route: 'board', to, uid, status: 'waiting', idle: true }))
 }
 
 function deviceIdFromBoard() {
@@ -254,20 +311,28 @@ function out(s) {
 }
 
 const USAGE = `keel-messaging peers [--md|--json]
-keel-messaging send <to> "<text>" [--text-file <path>] [--route <kind>]   (text "-": read stdin)`
+keel-messaging send <to> "<text>" [--text-file <path>] [--route <kind>]   (text "-": read stdin)
+keel-messaging inbox-dir              where the Claude Code receiver's inbox folders are (used by the module)`
 
-export function main(argv) {
+export async function main(argv) {
   const [cmd, ...rest] = argv
   try {
     if (cmd === 'peers') return peers(rest)
     if (cmd === 'send') return send(rest)
+    if (cmd === 'inbox-dir') return out(await inboxRoot())
     if (!cmd || cmd === 'help' || cmd === '--help') return out(USAGE)
     throw new Refused(`unknown command ${cmd}\n${USAGE}`)
   } catch (e) {
-    if (!(e instanceof Refused)) throw e
-    process.stderr.write(`keel-messaging: ${e.message}\n`)
-    return e.code
+    if (e instanceof Refused) {
+      process.stderr.write(`keel-messaging: ${e.message}\n`)
+      return e.code
+    }
+    if (cmd === 'inbox-dir') {
+      process.stderr.write(`keel-messaging: ${e.message}\n`)
+      return 2
+    }
+    throw e
   }
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) process.exitCode = main(process.argv.slice(2))
+if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) process.exitCode = await main(process.argv.slice(2))

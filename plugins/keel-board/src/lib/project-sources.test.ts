@@ -2,7 +2,7 @@
 // project lookup (injected runner), and which project rows get a sources merge.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { currentProject, parseProjectContext, pluginsToPublish, sourcesToPublish } from './project-sources.js';
+import { currentProject, parseProjectContext, projectPluginsMap, sourcesToPublish } from './project-sources.js';
 
 test('parseProjectContext: listed with sources, not listed, junk', () => {
   assert.deepEqual(parseProjectContext('{"listed":true,"id":"ks-1","root":"/r","sources":["slack","linear","slack"]}\n'), {
@@ -47,46 +47,11 @@ test('sourcesToPublish: only rows whose sources differ; absent counts as none; u
   assert.deepEqual(sourcesToPublish(rows, new Map()), []);
 });
 
-test('pluginsToPublish: a write only when the row’s plugins differ (any order); absent counts as none and is written once; unread and row-less projects are left alone', () => {
-  const rows = [
-    { uid: 'a', plugins: ['keel-board', 'keel'] }, // same, any order
-    { uid: 'b', plugins: ['keel'] }, // differs
-    { uid: 'c' }, // no field yet
-    { uid: 'd', plugins: [] }, // empty both
-    { uid: 'e', plugins: ['keel'] }, // not read: untouched
-  ];
-  const found = new Map<string, string[]>([
-    ['a', ['keel', 'keel-board']],
-    ['b', ['keel', 'keel-messaging', 'keel']], // duplicates collapse
-    ['c', []],
-    ['d', []],
-    ['g', ['keel']], // no row
-  ]);
-  assert.deepEqual(pluginsToPublish(rows, found), [
-    { id: 'b', plugins: ['keel', 'keel-messaging'] },
-    { id: 'c', plugins: [] },
-  ]);
-  // once published, the next pass writes nothing
-  const after = rows.map((r) => ({ ...r, plugins: pluginsToPublish(rows, found).find((m) => m.id === r.uid)?.plugins ?? r.plugins }));
-  assert.deepEqual(pluginsToPublish(after, found), []);
-});
-
-test('pluginsToPublish with `written`: Macs whose lists differ do not overwrite each other in a loop; a change of this Mac’s own list is written', () => {
-  const written = new Map<string, string>();
-  const mine = new Map([['a', ['keel', 'keel-board']]]);
-  // pass 1: the row has another Mac's list -> written once
-  let rows: Array<{ uid: string; plugins?: string[] }> = [{ uid: 'a', plugins: ['keel'] }];
-  const first = pluginsToPublish(rows, mine, written);
-  assert.deepEqual(first, [{ id: 'a', plugins: ['keel', 'keel-board'] }]);
-  written.set('a', 'keel,keel-board'); // what the daemon does after the write
-  // the other Mac overwrites it with its own list; this Mac's list is unchanged: no write, however many passes
-  rows = [{ uid: 'a', plugins: ['keel'] }];
-  for (let i = 0; i < 3; i++) assert.deepEqual(pluginsToPublish(rows, mine, written), []);
-  // this Mac's own list changes: written again
-  assert.deepEqual(pluginsToPublish(rows, new Map([['a', ['keel', 'keel-board', 'keel-messaging']]]), written), [{ id: 'a', plugins: ['keel', 'keel-board', 'keel-messaging'] }]);
-  // a fresh daemon whose list already is on the row writes nothing and remembers it
-  const fresh = new Map<string, string>();
-  assert.deepEqual(pluginsToPublish([{ uid: 'a', plugins: ['keel-board', 'keel'] }], mine, fresh), []);
-  assert.equal(fresh.get('a'), 'keel,keel-board');
-  assert.deepEqual(pluginsToPublish([{ uid: 'a', plugins: ['keel'] }], mine, fresh), [], 'the other Mac then wins without a fight');
+test('projectPluginsMap: sorted, de-duplicated lists by project id; the signature is the same for the same lists in any order', () => {
+  const a = projectPluginsMap(new Map([['b', ['keel', 'keel-board', 'keel']], ['a', []]]));
+  assert.deepEqual(a.map, { a: [], b: ['keel', 'keel-board'] });
+  const b = projectPluginsMap(new Map([['a', []], ['b', ['keel-board', 'keel']]]));
+  assert.equal(a.sig, b.sig);
+  assert.notEqual(a.sig, projectPluginsMap(new Map([['a', []], ['b', ['keel']]])).sig);
+  assert.deepEqual(projectPluginsMap(new Map()).map, {});
 });

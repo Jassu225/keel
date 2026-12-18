@@ -36,12 +36,24 @@ export interface DeviceRow {
   sessions: PeerSession[];
   /** Each master's status as its device published it (devices/{id}.masters, by project id), else absent. */
   masters?: Record<string, Record<string, unknown>>;
+  /** The Keel plugins switched on in each project on that Mac (devices/{id}.projectPlugins, by project id), else absent. */
+  projectPlugins?: Record<string, string[]>;
 }
 
 export interface DevicesCache {
   updatedAt: string;
   self: string;
   devices: DeviceRow[];
+}
+
+/** A published `projectPlugins` map as read back: lists of strings by project id, anything else dropped; absent when empty or not a map. */
+export function cleanProjectPlugins(v: unknown): Record<string, string[]> | undefined {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
+  const out: Record<string, string[]> = {};
+  for (const [id, list] of Object.entries(v as Record<string, unknown>)) {
+    if (Array.isArray(list)) out[id] = list.filter((x): x is string => typeof x === 'string');
+  }
+  return Object.keys(out).length ? out : undefined;
 }
 
 /** Published sessions as read back: entries without a session id dropped. */
@@ -91,6 +103,7 @@ export function listDevices(
       ...(d.masters && typeof d.masters === 'object' && Object.keys(d.masters).length
         ? { masters: d.masters as unknown as Record<string, Record<string, unknown>> }
         : {}),
+      ...(cleanProjectPlugins(d.projectPlugins) ? { projectPlugins: cleanProjectPlugins(d.projectPlugins) } : {}),
     };
   });
   return refreshRows(rows, selfId, now);
@@ -130,6 +143,7 @@ export function readDevicesCache(dataDir: string): DevicesCache | null {
         stale: r.stale === true,
         sessions: cleanSessions(r.sessions),
         ...(r.masters && typeof r.masters === 'object' && !Array.isArray(r.masters) ? { masters: r.masters as Record<string, Record<string, unknown>> } : {}),
+        ...(cleanProjectPlugins(r.projectPlugins) ? { projectPlugins: cleanProjectPlugins(r.projectPlugins) } : {}),
       });
     }
     return { updatedAt, self: str(j.self) ?? '', devices };

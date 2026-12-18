@@ -65,6 +65,7 @@ function Outcome({ m }: { m: Message }) {
                 · <TimeAgo at={m.deliveredAt} />
               </>
             )}
+            {m.note && <> · {m.note}</>}
           </span>
         </span>
       );
@@ -89,7 +90,7 @@ function Outcome({ m }: { m: Message }) {
       return (
         <span className="flex flex-wrap items-center gap-1.5">
           <Badge tone="warn">waiting</Badge>
-          <span className="text-xs text-slate-400">for a session</span>
+          <span className="text-xs text-slate-400">{m.why ?? 'for a session'}</span>
         </span>
       );
     case 'dropped':

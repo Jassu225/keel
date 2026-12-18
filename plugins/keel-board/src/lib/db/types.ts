@@ -141,6 +141,13 @@ export interface DeviceDoc {
    * away drops out). Boards of other devices show it.
    */
   masters?: Record<string, DeviceMasterStatus> | null;
+  /**
+   * The Keel plugins switched on in each project this device follows, by project id (names, no `@marketplace`):
+   * what THIS Mac's settings files switch on, written whole by its daemon when the map changed. Each Mac's own
+   * view, so Macs that differ never overwrite each other. The board reads its own device's entry for the
+   * plugin tabs; `keel-board devices --json` carries it.
+   */
+  projectPlugins?: Record<string, string[]> | null;
   /** Set by Settings → Devices' Forget: its cards show as removed cards. */
   forgotten?: boolean;
   /**
@@ -363,8 +370,6 @@ export interface DeviceStore {
   setUnitPrefix(id: string, prefix: string): Promise<void>;
   /** Merge `{sources}` into `projects/<id>` (the profile's source names, published by the daemon). Throws ProjectRowMissingError without a row. */
   setProjectSources(id: string, sources: string[]): Promise<void>;
-  /** Merge `{plugins}` into `projects/<id>` (the Keel plugins switched on there, published by the daemon). Throws ProjectRowMissingError without a row. */
-  setProjectPlugins(id: string, plugins: string[]): Promise<void>;
   /**
    * The next Desk card number of a project, in one transaction: n = max(row.nextDesk
    * ?? 1, atLeast); `nextDesk` is written as n + 1 and n is returned. Throws
@@ -519,8 +524,6 @@ export interface ProjectDoc {
   nextDesk?: number;
   /** The names in the project's profile `sources` (`linear`, `slack`, `grain`, `vercel`), published by a daemon that follows the project. Absent or empty: the project uses none. */
   sources?: string[];
-  /** The names of the plugins switched on in the project (`keel`, `keel-board`, `keel-messaging`…), published by a daemon that follows it (not a profile field: what its checkout's settings switch on). Absent: not published yet. The board shows a tab per plugin that has a page. */
-  plugins?: string[];
   /**
    * The project's profile in the new shape (keel's `KeelProfile`, docs/project-layers-contract.md
    * section 2): every Mac's `projects.json` entry holds a copy (lib/profile-sync.ts). Written whole,

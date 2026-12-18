@@ -23,16 +23,21 @@
 //                                       the store's projects/<id> row that shares
 //                                       a git remote with these (keel project add
 //                                       joins its id); --json: the row, or {}
-//   keel-board devices [--json] [--live]   every device on the board (this device
+//   keel-board devices [--json] [--live|--cache]   every device on the board (this device
 //                                       first, then by label), from the daemon's
 //                                       cache <dataDir>/devices.json (instant,
 //                                       offline; the store when it is missing),
-//                                       or from the store with --live; --json:
+//                                       or from the store with --live; --cache
+//                                       never touches the store (exit 2 when there
+//                                       is no cache yet), for callers that poll; --json:
 //     { source: cache | store, updatedAt: the cache's last store read (store: now),
 //       self: <this deviceId>,
 //       devices: [{ label, name, deviceId, lastSeenAt, self, master (runs a project's
 //                   master), masterProjects, masters (each one's status, by project id),
-//                   forgotten, stale (not seen for 5 min, against now), sessions }] }
+//                   forgotten, stale (not seen for 5 min, against now), sessions (each: app, unitId,
+//                   name, sessionId, plugins, status, projectId, …: lib/db/types.ts PeerSession),
+//                   projectPlugins (the Keel plugins switched on in each project on that
+//                   Mac, { <projectId>: [names] }; absent until its daemon publishes it) }] }
 //   keel-board peers [--md|--json]         every running Claude session on every
 //                                       device (lib/peers.ts): device, peer name,
 //                                       ticket and title, state (working, idle,
@@ -223,7 +228,12 @@ async function main(): Promise<void> {
   }
   if (cmd === 'devices') {
     const now = Date.now();
+    // --cache: the daemon's devices.json and nothing else (never the store, however old the file; no file = exit 2).
+    // For callers that run often (a message waiting is checked every minute). Without it: the cache, the store only
+    // when there is none; --live: the store.
+    if (rest.includes('--cache') && rest.includes('--live')) fail(2, '--cache and --live exclude each other');
     const cache = rest.includes('--live') ? null : readDevicesCache(dataDir());
+    if (!cache && rest.includes('--cache')) fail(2, "the daemon has no devices cache yet (<dataDir>/devices.json); it writes one at its next heartbeat");
     let out: { source: 'cache' | 'store'; updatedAt: string; self: string; devices: ReturnType<typeof listDevices> };
     if (cache) {
       out = { source: 'cache', updatedAt: cache.updatedAt, self: self.deviceId, devices: refreshRows(cache.devices, self.deviceId, now) };

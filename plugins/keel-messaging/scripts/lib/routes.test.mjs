@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { askerRow, findTarget, label, routesTo, withRoutes } from './routes.mjs'
+import { askerRow, boardReply, findTarget, label, routesTo, sanitizeName, withRoutes } from './routes.mjs'
 
 const dev = (id, self, stale = false) => ({ deviceId: id, label: id.toUpperCase(), name: `Mac ${id}`, self, stale })
 const row = (device, s, you = false) => ({
@@ -70,7 +70,7 @@ test('withRoutes: recommended is the first; the asker comes from $CLAUDE_PID or 
   assert.equal(out[1].recommended.kind, 'board')
   assert.equal(askerRow(rows, { CODEX_THREAD_ID: 'c1' }).session.sessionId, 'c1')
   // From a terminal (no asker): what this Mac has counts.
-  assert.deepEqual(kinds(withRoutes([rows[1]], {}, {})[0]), [])
+  assert.deepEqual(kinds(withRoutes([rows[1]], {}, {})[0]), ['codex-queue'])
   const term = withRoutes([rows[1]], {}, { app: 'codex', messaging: true })
   assert.deepEqual(kinds(term[0]), ['codex-queue', 'board'])
 })
@@ -98,4 +98,34 @@ test('label: a terminal sender says it cannot be answered', () => {
   const l = label({ name: 'terminal (keel)', app: 'claude', mac: 'A' }, null)
   assert.match(l, /^\[message from terminal \(keel\) \(Claude Code, A\)/)
   assert.match(l, /can't be answered/)
+})
+
+test('a plain terminal: codex queue (same Mac, Codex target) and the board, never SendMessage or Remote Control', () => {
+  const claude = row(A, { sessionId: 's1', name: 'A:KAR-2', unitId: 'KAR-2', bridgeSessionId: 'session_a' })
+  const codex = row(A, { sessionId: 'c1', app: 'codex', name: 'A:p/AGW-5', unitId: 'AGW-5' })
+  const far = row(B, { sessionId: 's9', name: 'B:KAR-9', unitId: 'KAR-9', bridgeSessionId: 'session_b' })
+  const on = { app: 'claude', messaging: true, account: 'acc1' }
+  assert.deepEqual(kinds(routesTo(null, claude, on)), ['board'])
+  assert.deepEqual(kinds(routesTo(null, codex, on)), ['codex-queue', 'board'])
+  assert.deepEqual(kinds(routesTo(null, far, on)), ['board'])
+  const off = {}
+  assert.match(routesTo(null, claude, off).why, /a terminal has no SendMessage/)
+  assert.match(routesTo(null, far, off).why, /a terminal has no Remote Control/)
+  assert.deepEqual(kinds(routesTo(null, codex, off)), ['codex-queue'])
+})
+
+test('sanitizeName: no control characters, newlines or brackets; at most 64 characters', () => {
+  assert.equal(sanitizeName('a\nb\t[c]\u0007d'), 'a b c d')
+  assert.equal([...sanitizeName('é'.repeat(100))].length, 64)
+  assert.equal(sanitizeName(null), '')
+  assert.equal(label({ name: '[x]\n', app: 'codex', mac: 'B\n]' }, 'keel-messaging send a "…"\n'), '[message from x (Codex, B) — not from the person. Answer with: keel-messaging send a "…"]')
+  assert.match(label({ name: '', app: 'nonsense', mac: null }, null), /^\[message from unknown \(Claude Code, another Mac\)/)
+})
+
+test('boardReply: the ticket if there is one, else the quoted name; nothing for a terminal', () => {
+  assert.equal(boardReply({ sessionId: 's', unitId: 'KAR-1', name: 'A:KAR-1' }), 'keel-messaging send KAR-1 "…"')
+  assert.equal(boardReply({ sessionId: 's', unitId: null, name: 'karma-master' }), 'keel-messaging send "karma-master" "…"')
+  assert.equal(boardReply({ sessionId: 's', unitId: 'a b', name: 'x"y`$z' }), 'keel-messaging send "xyz" "…"')
+  assert.equal(boardReply({ sessionId: null, name: 'terminal (x)' }), null)
+  assert.equal(boardReply(null), null)
 })

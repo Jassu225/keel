@@ -47,6 +47,9 @@ const refuse = (err: string): DataResult => ({ code: 1, err });
 const unreachable = (what: string, e: unknown): DataResult => ({ code: 2, err: `the store can't answer (${what}: ${(e as Error).message})` });
 const json = (v: unknown): DataResult => ({ code: 0, out: JSON.stringify(v, null, 2) });
 
+/** A record's uid is the UUID `newPluginRecord` gave it; anything else is refused before the store is touched. */
+const UID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 const VALUED = ['--project', '--device', '--since', '--limit'];
 
 /** The value of a `--flag value`, or null when absent; undefined when the flag has no value. */
@@ -138,6 +141,7 @@ export async function runData(argv: string[], d: DataDeps): Promise<DataResult> 
   if (sub === 'get' || sub === 'update') {
     const uid = pos[1];
     if (!uid) return refuse(DATA_USAGE);
+    if (sub === 'update' && !UID_RE.test(uid)) return refuse(`"${uid}" is not a record uid (a UUID, as \`data add\` printed it)`);
     if (!store.getPluginRecord) return refuse('this store keeps no plugin records');
     let patch: Record<string, unknown> | null = null;
     if (sub === 'update') {
@@ -156,7 +160,9 @@ export async function runData(argv: string[], d: DataDeps): Promise<DataResult> 
     try {
       rec = await read(store.getPluginRecord(uid));
     } catch (e) {
-      // An update that names its project was already checked: send it, so it waits in the outbox like an add.
+      // An update that names its project was already checked (names, uid shape, the plugin's switch and
+      // declaration there): send it, so it waits in the outbox like an add. Without `--project` nothing
+      // establishes whose record it is while it can't be read, so that refuses below.
       if (patch && projectArg && store.mergePluginRecord) {
         const blocked = d.writeBlock();
         if (blocked) return { code: 2, err: `store writes are off on this Mac (${blocked}); nothing was written` };

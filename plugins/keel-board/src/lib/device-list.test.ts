@@ -98,6 +98,28 @@ test('listDevices: several projects on one device; the published masters ride al
   assert.deepEqual(readDevicesCache(dir)!.devices, rows);
 });
 
+test('listDevices: carries each device’s published projectPlugins through the store docs and the cache file; junk and empty are left out', () => {
+  const rows = listDevices(
+    [
+      dev({ deviceId: 'a', label: 'A', projectPlugins: { 'p-1': ['keel', 'keel-board'], 'p-2': [] } }),
+      dev({ deviceId: 'b', label: 'B' }),
+      dev({ deviceId: 'c', label: 'C', projectPlugins: {} }),
+      dev({ deviceId: 'd', label: 'D', projectPlugins: { x: 'nope', y: ['keel', 3] } as unknown as Record<string, string[]> }),
+    ],
+    'a',
+    null,
+    NOW,
+  );
+  const by = (id: string) => rows.find((r) => r.deviceId === id)!;
+  assert.deepEqual(by('a').projectPlugins, { 'p-1': ['keel', 'keel-board'], 'p-2': [] });
+  assert.equal('projectPlugins' in by('b'), false);
+  assert.equal('projectPlugins' in by('c'), false);
+  assert.deepEqual(by('d').projectPlugins, { y: ['keel'] });
+  const dir = mkdtempSync(join(tmpdir(), 'ksf-devcache-'));
+  writeDevicesCache(dir, { updatedAt: ago(0), self: 'a', devices: rows });
+  assert.deepEqual(readDevicesCache(dir)!.devices, rows);
+});
+
 test('listDevices: never seen counts as stale', () => {
   const [r] = listDevices([dev({ deviceId: 'x', lastSeenAt: '' })], 'y', null, NOW);
   assert.equal(r.stale, true);

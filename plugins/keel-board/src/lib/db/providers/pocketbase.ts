@@ -848,11 +848,6 @@ class PocketbaseDevices implements DeviceStore {
     const cur = await this.projectRow(id);
     await this.pb.collection(PROJECTS).update(cur.id, { data: { ...cur.data, sources } });
   }
-  async setProjectPlugins(id: string, plugins: string[]): Promise<void> {
-    this.refuse(`projects/${id}`);
-    const cur = await this.projectRow(id);
-    await this.pb.collection(PROJECTS).update(cur.id, { data: { ...cur.data, plugins } });
-  }
   /** The lock file around the counter's read-modify-write (tests point it elsewhere). */
   lockFile = (): string => join(dataDir(), 'locks', 'next-unit.lock');
   async nextUnitNumber(id: string, atLeast: number): Promise<number> {
@@ -952,27 +947,49 @@ class PocketbaseDevices implements DeviceStore {
     const recs = await this.pb.collection(PLUGIN_RECORDS).getFullList({ filter: this.recordFilter(filter) });
     return finishList(recs.map((r) => ({ ...(r.data as unknown as PluginRecordDoc), uid: String(r.uid) })), filter);
   }
-  /** Best effort, like the board's own PocketBase subscriptions (an initial load, then a re-read on any change; no EventSource: the initial load only). */
+  /** How often `watchPluginRecords` probes (ms); tests set it lower. */
+  recordsWatchMs = 3000;
+  /**
+   * An initial load, then a 3 s probe of the local PocketBase: one small `getList` (the newest-changed row's uid
+   * and `updatedAt`, and the match count) whose signature, when it changes, triggers a full re-read. No
+   * realtime subscription: Node has no global EventSource, so the SDK's `subscribe` never delivers. The probe
+   * is a call to the local PocketBase, not a timed read of the shared store. Sorted by `updatedAt` so an
+   * update of any record, not only an add, changes the signature.
+   */
   watchPluginRecords(filter: { plugin: string; collection: string; device?: string }, onData: (records: PluginRecordDoc[]) => void, onError?: (e: Error) => void): Unsubscribe {
     let live = true;
+    let probing = false;
+    let signature: string | null = null;
     const reload = (): void => {
       this.listPluginRecords(filter).then((r) => live && onData(r), (e: Error) => live && onError?.(e));
     };
-    reload();
-    let unsub: (() => void) | undefined;
-    this.pb
-      .collection(PLUGIN_RECORDS)
-      .subscribe('*', reload, { filter: this.recordFilter(filter) })
-      .then((u) => {
-        unsub = u;
-        if (!live) u();
-      })
-      .catch(() => {
-        // no EventSource available: the initial load already happened
-      });
+    const probe = async (): Promise<void> => {
+      if (probing) return;
+      probing = true;
+      try {
+        const res = await this.pb.collection(PLUGIN_RECORDS).getList(1, 1, { filter: this.recordFilter(filter), sort: '-updatedAt', fields: 'uid,updatedAt' });
+        if (!live) return;
+        const first = res.items[0] as { uid?: string; updatedAt?: string } | undefined;
+        const sig = `${res.totalItems}:${first?.uid ?? ''}:${first?.updatedAt ?? ''}`;
+        const was = signature;
+        signature = sig;
+        if (was !== null && was !== sig) reload();
+      } catch (e) {
+        if (live) onError?.(e as Error);
+      } finally {
+        probing = false;
+      }
+    };
+    // The first signature is taken BEFORE the initial load: a record added between the two then changes the
+    // next probe's signature (one extra reload at most), instead of slipping in after the load unseen.
+    void probe().finally(() => {
+      if (live) reload();
+    });
+    const timer = setInterval(() => void probe(), this.recordsWatchMs);
+    timer.unref?.();
     return () => {
       live = false;
-      unsub?.();
+      clearInterval(timer);
     };
   }
 }

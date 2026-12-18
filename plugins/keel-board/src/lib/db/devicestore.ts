@@ -275,10 +275,6 @@ export function docDeviceStore(db: DocDb): DeviceStore {
       if (!(await db.get(`${PROJECTS}/${id}`))) throw new ProjectRowMissingError(id);
       await db.write([{ op: 'merge', path: `${PROJECTS}/${id}`, data: { sources } }]);
     },
-    async setProjectPlugins(id, plugins) {
-      if (!(await db.get(`${PROJECTS}/${id}`))) throw new ProjectRowMissingError(id);
-      await db.write([{ op: 'merge', path: `${PROJECTS}/${id}`, data: { plugins } }]);
-    },
     async nextUnitNumber(id, atLeast) {
       if (!db.transact) throw new Error('this store has no transactions');
       let n = 0;

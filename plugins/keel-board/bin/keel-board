@@ -451,7 +451,8 @@ case "$cmd" in
 
   devices|peers|master-address|card-owner|card-move|device-run|commands|master|projects)
     # Every device on the board (label, name, id, last seen, master, stale;
-    # from the daemon's devices.json cache, --live the store); every running
+    # from the daemon's devices.json cache, --live the store, --cache never the
+    # store: for callers that poll; each device's sessions and projectPlugins); every running
     # Claude session on every device (peers: the store, else that cache);
     # which device a card is on (--json: owner, whether it still has the
     # worktree or a live session), and moving it to this device once its owner

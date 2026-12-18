@@ -4,8 +4,9 @@
 // imported here only, in the browser: each page loads as its own chunk, when its tab is opened.
 import { Component, lazy, Suspense, useMemo, type ComponentType, type ErrorInfo, type LazyExoticComponent, type ReactNode } from 'react';
 import { PLUGIN_PAGES } from '@/plugin-pages/registry';
-import { findPluginPage, type PluginPageEntry, type PluginPageProps } from '@/lib/pluginPages';
+import { findPluginPage, pluginsOnHere, type PluginPageEntry, type PluginPageProps } from '@/lib/pluginPages';
 import { PluginProvider } from '@/lib/plugin-sdk';
+import { useShared } from '@/lib/boardData';
 import { useSelectedProject } from '@/lib/selectedProject';
 import { AppHeader } from './AppHeader';
 
@@ -46,11 +47,13 @@ class PageBoundary extends Component<{ plugin: string; page: string; children: R
 const note = (text: ReactNode): ReactNode => <p className="text-sm text-slate-400">{text}</p>;
 
 export function PluginPageHost({ plugin, page }: { plugin: string; page: string }) {
-  const { id: projectId, project } = useSelectedProject();
+  const { board } = useShared();
+  const { id: projectId } = useSelectedProject();
   const entry = findPluginPage(PLUGIN_PAGES, plugin, page);
   const Page = useMemo(() => (entry ? lazyPage(entry) : null), [entry]);
-  // `plugins` is what the project's row publishes; until it does, the page shows wherever it is opened.
-  const off = !!entry && !!project?.plugins && !project.plugins.includes(plugin);
+  // The list is this device's own (devices/<self>.projectPlugins); until its daemon publishes one, the page shows wherever it is opened.
+  const here = pluginsOnHere(board.devices, board.self, projectId);
+  const off = !!entry && !!here && !here.includes(plugin);
 
   let body: ReactNode;
   if (!entry || !Page) {

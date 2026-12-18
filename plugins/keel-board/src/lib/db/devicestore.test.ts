@@ -282,14 +282,3 @@ test('docDeviceStore: setProjectSources merges the list into an existing row onl
   assert.equal((await store.getProjects())[0].name, proj().name, 'the rest of the row is untouched');
 });
 
-test('docDeviceStore: setProjectPlugins merges the list into an existing row only, leaving sources and the rest alone', async () => {
-  const store = docDeviceStore(new MemoryDocDb());
-  await assert.rejects(store.setProjectPlugins('alpha-aaaaaa', ['keel']), /no project row|alpha-aaaaaa/);
-  await store.createProjectIfAbsent(proj());
-  await store.setProjectSources(proj().uid, ['slack']);
-  await store.setProjectPlugins(proj().uid, ['keel', 'keel-messaging']);
-  const row = (await store.getProjects())[0];
-  assert.deepEqual(row.plugins, ['keel', 'keel-messaging']);
-  assert.deepEqual(row.sources, ['slack']);
-  assert.equal(row.name, proj().name);
-});

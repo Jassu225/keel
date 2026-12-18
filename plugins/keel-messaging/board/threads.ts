@@ -32,6 +32,8 @@ export interface Message {
   text: string;
   status: Status;
   why: string | null;
+  /** A remark on a final status (`codex queue timed out; probably queued`). */
+  note: string | null;
   deliveredTo: Target | null;
   deliveredAt: string | null;
   handedTo: Target | null;
@@ -96,6 +98,7 @@ export function parseMessage(rec: Rec): Message | null {
     text,
     status: typeof d.status === 'string' && STATUSES.includes(d.status) ? (d.status as Status) : 'waiting',
     why: str(d.why),
+    note: str(d.note),
     deliveredTo: target(d.deliveredTo),
     deliveredAt: str(d.deliveredAt),
     handedTo: target(d.handedTo),
@@ -117,7 +120,7 @@ export function partyOf(s: Side, macOf: MacOf = () => ''): Pick<Party, 'key' | '
   return { key: `session:${s.deviceId ?? ''}:${name}`, name: mac ? `${name} on ${mac}` : name };
 }
 
-/** The message's first non-empty line (the label is a separate field, so this is the text only). */
+/** The message's first non-empty line (the label is built by the receiving Mac, so this is the text only). */
 export function firstLine(text: string): string {
   for (const line of text.split('\n')) {
     const t = line.trim();

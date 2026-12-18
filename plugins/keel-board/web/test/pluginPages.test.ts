@@ -4,7 +4,7 @@ import { strict as assert } from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { findPluginPage, pluginPagePath, pluginTabs } from '@/lib/pluginPages';
+import { findPluginPage, pluginPagePath, pluginsOnHere, pluginTabs } from '@/lib/pluginPages';
 import { PLUGIN_PAGES } from '@/plugin-pages/registry';
 
 const registry = [
@@ -33,6 +33,21 @@ test('pluginTabs: none while the project row does not publish `plugins` (or list
   assert.deepEqual(pluginTabs(registry, undefined), []);
   assert.deepEqual(pluginTabs(registry, null), []);
   assert.deepEqual(pluginTabs(registry, []), []);
+});
+
+test('pluginsOnHere: the board’s own device’s list for the project; another device’s list, another project, or none published is undefined', () => {
+  const devices: Array<{ deviceId: string; projectPlugins?: Record<string, string[]> }> = [
+    { deviceId: 'me', projectPlugins: { 'p-1': ['keel', 'keel-messaging'], 'p-2': [] } },
+    { deviceId: 'other', projectPlugins: { 'p-1': ['keel'], 'p-3': ['keel-board'] } },
+    { deviceId: 'bare' },
+  ];
+  assert.deepEqual(pluginsOnHere(devices, 'me', 'p-1'), ['keel', 'keel-messaging']);
+  assert.deepEqual(pluginsOnHere(devices, 'me', 'p-2'), [], 'an empty list is published: no tabs, and the page says it is off');
+  assert.equal(pluginsOnHere(devices, 'me', 'p-3'), undefined, 'only the other device has p-3');
+  assert.equal(pluginsOnHere(devices, 'bare', 'p-1'), undefined);
+  assert.equal(pluginsOnHere(devices, 'gone', 'p-1'), undefined);
+  assert.equal(pluginsOnHere(devices, null, 'p-1'), undefined);
+  assert.equal(pluginsOnHere(devices, 'me', null), undefined);
 });
 
 test('pluginPagePath: the address of a page', () => {

@@ -291,7 +291,12 @@ records.
 ## Board pages: `board`
 
 A plugin can add pages to the board. Each gets a tab, shown only for projects where
-the plugin is switched on.
+the plugin is switched on. The board takes that from its own Mac: each daemon writes
+the plugins its settings files switch on in every project it follows to its device
+record (`devices/<id>.projectPlugins`, `{ <projectId>: [names] }`, written when the map
+changes), and the board reads its own device's entry. Other tools read the same map,
+with every device's sessions, from `keel-board devices --json --cache` (the daemon's
+local cache, never the store).
 
 ```jsonc
 "board": {

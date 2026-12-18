@@ -188,8 +188,10 @@ function fakePb(rows: Row[]) {
     });
   };
   const subs: Array<() => void> = [];
+  const calls: Array<{ filter: string; sort?: string; fields?: string }> = [];
   return {
     subs,
+    calls,
     collection: (name: string) => {
       assert.equal(name, 'plugin_records');
       return {
@@ -207,9 +209,10 @@ function fakePb(rows: Row[]) {
           Object.assign(rows.find((r) => r.id === id)!, body);
           subs.forEach((f) => f());
         },
-        subscribe: async (_t: string, fn: () => void) => {
-          subs.push(fn);
-          return () => subs.splice(subs.indexOf(fn), 1);
+        getList: async (_page: number, _per: number, o: { filter: string; sort?: string; fields?: string }) => {
+          calls.push(o);
+          const hits = rows.filter((r) => matches(o.filter, r)).sort((x, y) => String(y.updatedAt).localeCompare(String(x.updatedAt)));
+          return { totalItems: hits.length, items: hits.slice(0, 1).map((r) => ({ uid: r.uid, updatedAt: r.updatedAt })) };
         },
       };
     },
@@ -217,7 +220,7 @@ function fakePb(rows: Row[]) {
   };
 }
 
-test('PocketBase: add, get, merge keeps an older field, list filters and orders, watch re-reads on a change', async () => {
+test('PocketBase: add, get, merge keeps an older field, list filters and orders', async () => {
   const rows: Row[] = [];
   const store = createPocketbaseProvider({ pocketbaseUrl: 'http://127.0.0.1:1' } as Config, new WriteGate(() => null, () => {})).devices() as unknown as ReturnType<typeof docDeviceStore> & { pb: unknown; recordsLockFile: () => string };
   const pb = fakePb(rows);
@@ -246,16 +249,57 @@ test('PocketBase: add, get, merge keeps an older field, list filters and orders,
   assert.deepEqual((await store.listPluginRecords!({ ...f, projectId: 'proj-aaaaaa' })).map((r) => r.uid), ['b', 'a']);
   assert.deepEqual((await store.listPluginRecords!({ ...f, device: 'dev-a' })).map((r) => r.uid), ['b']);
   assert.deepEqual((await store.listPluginRecords!({ ...f, limit: 1, since: '2026-12-18T11:00:00.000Z' })).map((r) => r.uid), ['c']);
+});
+
+test('PocketBase watch: a 3 s probe (getList) re-reads only when its signature changes, an update counts, an error goes to onError, unsubscribe stops it', async () => {
+  const rows: Row[] = [];
+  const store = createPocketbaseProvider({ pocketbaseUrl: 'http://127.0.0.1:1' } as Config, new WriteGate(() => null, () => {})).devices() as unknown as ReturnType<typeof docDeviceStore> & { pb: unknown; recordsLockFile: () => string; recordsWatchMs: number };
+  const pb = fakePb(rows);
+  store.pb = pb;
+  store.recordsLockFile = () => join(tmp(), 'plugin-records.lock');
+  assert.equal(store.recordsWatchMs, 3000, 'the probe runs every 3 s');
+  store.recordsWatchMs = 5;
+  const f = { plugin: 'my-plugin', collection: 'notes' };
+  await store.addPluginRecord!(rec({ uid: 'a', createdAt: '2026-12-18T10:00:00.000Z', updatedAt: '2026-12-18T10:00:00.000Z' }));
+  const wait = (ms = 40) => new Promise((r) => setTimeout(r, ms));
 
   const seen: string[][] = [];
-  const stop = store.watchPluginRecords!(f, (rs) => seen.push(rs.map((r) => r.uid)));
-  await new Promise((r) => setTimeout(r, 10));
-  assert.deepEqual(seen.at(-1), ['c', 'b', 'a']);
-  await store.addPluginRecord!(rec({ uid: 'd', createdAt: '2026-12-18T14:00:00.000Z' }));
-  await new Promise((r) => setTimeout(r, 10));
-  assert.deepEqual(seen.at(-1), ['d', 'c', 'b', 'a']);
+  const errors: string[] = [];
+  const stop = store.watchPluginRecords!(f, (rs) => seen.push(rs.map((r) => r.uid)), (e) => errors.push(e.message));
+  await wait();
+  assert.equal(seen.length, 1, 'the initial load only: the probes found the signature unchanged');
+  assert.ok(pb.calls.length >= 3, 'and kept probing');
+  assert.ok(pb.calls.every((c) => c.fields === 'uid,updatedAt' && /plugin="my-plugin"/.test(c.filter)), 'a one-row probe of the same filter');
+
+  await store.addPluginRecord!(rec({ uid: 'b', createdAt: '2026-12-18T11:00:00.000Z', updatedAt: '2026-12-18T11:00:00.000Z' }));
+  await wait();
+  assert.equal(seen.length, 2);
+  assert.deepEqual(seen.at(-1), ['b', 'a']);
+
+  await store.mergePluginRecord!('a', { x: 1 }, '2026-12-18T12:00:00.000Z');
+  await wait();
+  assert.equal(seen.length, 3, 'an update of an older record changes the signature too');
+
+  await wait();
+  assert.equal(seen.length, 3, 'nothing changed: no re-read');
+
+  // a record of another collection is not this watch's business
+  await store.addPluginRecord!(rec({ uid: 'z', collection: 'other', createdAt: '2026-12-18T13:00:00.000Z', updatedAt: '2026-12-18T13:00:00.000Z' }));
+  await wait();
+  assert.equal(seen.length, 3);
+
+  const real = pb.collection;
+  pb.collection = () => ({ getList: async () => { throw new Error('pocketbase is down'); } }) as unknown as ReturnType<typeof real>;
+  await wait();
+  assert.ok(errors.includes('pocketbase is down'));
+  pb.collection = real;
+
   stop();
-  assert.equal(pb.subs.length, 0);
+  const after = pb.calls.length;
+  await store.addPluginRecord!(rec({ uid: 'c', createdAt: '2026-12-18T14:00:00.000Z', updatedAt: '2026-12-18T14:00:00.000Z' }));
+  await wait();
+  assert.equal(pb.calls.length, after, 'no probe after unsubscribe');
+  assert.equal(seen.length, 3);
 });
 
 // ── the declaration check ────────────────────────────────────────────────────
@@ -395,8 +439,16 @@ test('data get/update: a record of another collection or plugin is not found; it
   assert.equal(other.code, 1);
   assert.match(other.err!, /does not declare "notes" in \/p\/b/);
   assert.equal((await c.run(['get', 'my-plugin/notes', a.uid, '--project', 'other-bbbbbb'])).code, 1, 'the other project does not allow it');
-  assert.equal((await c.run(['update', 'my-plugin/notes', 'elsewhere'], '{"x":1}')).code, 1);
-  assert.equal((await c.deps.store.getPluginRecord!('elsewhere'))!.data.x, undefined);
+  const E = 'aaaaaaaa-1111-4222-8333-444444444444';
+  await c.deps.store.addPluginRecord!({ ...a, uid: E, projectId: 'other-bbbbbb' });
+  const upd = await c.run(['update', 'my-plugin/notes', E], '{"x":1}');
+  assert.equal(upd.code, 1);
+  assert.match(upd.err!, /does not declare "notes" in \/p\/b/);
+  assert.equal((await c.deps.store.getPluginRecord!(E))!.data.x, undefined);
+  // update wants a UUID-shaped uid, before anything is read or sent
+  const notUuid = await c.run(['update', 'my-plugin/notes', 'missing', '--project', 'proj-aaaaaa'], '{"x":1}');
+  assert.equal(notUuid.code, 1);
+  assert.match(notUuid.err!, /not a record uid/);
   assert.equal((await c.run(['update', 'my-plugin/notes', a.uid], '{"a.b":1}')).code, 1, 'a dotted key');
   const big = await c.run(['update', 'my-plugin/notes', a.uid], JSON.stringify({ s: 'x'.repeat(MAX_RECORD_BYTES - 20) }));
   assert.equal(big.code, 0, 'the merged data still fits');
@@ -431,15 +483,22 @@ test('data: exit 2 when the store can not answer or writes are off here', async 
   assert.match(add.err!, /store can't answer.*offline/);
   assert.equal((await c.run(['get', 'my-plugin/notes', 'x'])).code, 2);
   assert.equal((await c.run(['list', 'my-plugin/notes', '--project', 'proj-aaaaaa'])).code, 2);
-  assert.equal((await c.run(['update', 'my-plugin/notes', 'x'], '{"a":1}')).code, 2, 'unread and no --project: nothing is sent');
+  const U1 = '11111111-2222-4333-8444-555555555555';
+  assert.equal((await c.run(['update', 'my-plugin/notes', U1], '{"a":1}')).code, 2, 'unread and no --project: nothing is sent');
 
   // update that names its project was checked already: it is sent unread, and waits in the outbox when the store stays out of reach
   let sent: unknown[] = [];
   const queued = cmd({ store: { ...broken, mergePluginRecord: async (...a: unknown[]) => void (sent = a) } as unknown as DataDeps['store'] });
-  const u = await queued.run(['update', 'my-plugin/notes', 'abc', '--project', 'proj-aaaaaa'], '{"a":1}');
+  const u = await queued.run(['update', 'my-plugin/notes', U1, '--project', 'proj-aaaaaa'], '{"a":1}');
   assert.equal(u.code, 0);
-  assert.deepEqual(JSON.parse(u.out!), { uid: 'abc', queued: true });
-  assert.deepEqual(sent.slice(0, 2), ['abc', { a: 1 }]);
+  assert.deepEqual(JSON.parse(u.out!), { uid: U1, queued: true });
+  assert.deepEqual(sent.slice(0, 2), [U1, { a: 1 }]);
+  // unread with --project: still not a uid of another shape, not another plugin's collection, not an undeclared one
+  sent = [];
+  assert.equal((await queued.run(['update', 'my-plugin/notes', 'abc', '--project', 'proj-aaaaaa'], '{"a":1}')).code, 1);
+  assert.equal((await queued.run(['update', 'my-plugin/nope', U1, '--project', 'proj-aaaaaa'], '{"a":1}')).code, 1);
+  assert.equal((await queued.run(['update', 'my-plugin/notes', U1, '--project', 'other-bbbbbb'], '{"a":1}')).code, 1);
+  assert.deepEqual(sent, [], 'nothing was sent');
 
   const off = cmd();
   off.block('behind on the data format');

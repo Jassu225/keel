@@ -36,6 +36,11 @@ export function askerRow(rows, env = process.env) {
   return rows.find((r) => r.you && r.session) ?? null
 }
 
+const codexQueue = (t) => {
+  const to = t.name || t.sessionId
+  return { kind: 'codex-queue', to, command: ['codex', 'queue', '--thread', to, '--message'], text: `codex queue --thread "${to}" --message "…"` }
+}
+
 /**
  * Every route from the asker to the target, best first.
  * @param {Row|null} asker  null: a terminal on this Mac (no app of its own)
@@ -51,6 +56,7 @@ export function routesTo(asker, target, here = {}) {
     return { routes: [], why: 'this is you' }
   }
   const a = asker?.session ?? null
+  const terminal = !a
   const aApp = a ? appOf(a) : here.app ?? null
   const aAccount = a ? a.account ?? null : here.account ?? null
   const aMessaging = a ? a.messaging === true : here.messaging === true
@@ -59,26 +65,23 @@ export function routesTo(asker, target, here = {}) {
   const routes = []
   const blocked = []
 
-  // 1. The app's own way, same Mac.
-  if (sameMac && aApp === tApp) {
+  // 1. The app's own way, same Mac. A plain terminal has no app of its own: the one command it
+  //    can run is `codex queue`, never SendMessage.
+  if (sameMac && terminal) {
+    if (tApp === 'codex') routes.push(codexQueue(t))
+    else blocked.push('a terminal has no SendMessage')
+  } else if (sameMac && aApp === tApp) {
     if (tApp === 'claude') {
       const to = t.name || (t.bridgeSessionId ? `bridge:${t.bridgeSessionId}` : null)
       if (to) routes.push({ kind: 'send-message', tool: 'SendMessage', to, text: `SendMessage to ${to}` })
       else blocked.push('unnamed')
-    } else {
-      const to = t.name || t.sessionId
-      routes.push({
-        kind: 'codex-queue',
-        to,
-        command: ['codex', 'queue', '--thread', to, '--message'],
-        text: `codex queue --thread "${to}" --message "…"`,
-      })
-    }
+    } else routes.push(codexQueue(t))
   } else if (sameMac) blocked.push('other app')
 
   // 2. Remote Control: Claude Code on both sides, other Mac, same account, both connected.
   if (!sameMac) {
-    if (aApp !== 'claude' || tApp !== 'claude') blocked.push(aApp === tApp ? 'no Remote Control in Codex' : 'other app')
+    if (terminal) blocked.push('a terminal has no Remote Control')
+    else if (aApp !== 'claude' || tApp !== 'claude') blocked.push(aApp === tApp ? 'no Remote Control in Codex' : 'other app')
     else if (target.device.stale) blocked.push('Mac not current')
     else if (!t.bridgeSessionId) blocked.push('no Remote Control there')
     else if (a && !a.bridgeSessionId) blocked.push('no Remote Control here')
@@ -141,11 +144,28 @@ export function findTarget(rows, to, projectName = null) {
   return hits.sort((a, b) => Number(a.device.stale) - Number(b.device.stale) || (b.session.startedAt ?? '').localeCompare(a.session.startedAt ?? ''))[0] ?? null
 }
 
+/** A name for the label, built from what a sender wrote: no control characters, newlines or brackets; at most 64 characters. */
+export function sanitizeName(v) {
+  return [...oneLine(v)].slice(0, 64).join('').trim()
+}
+const oneLine = (v) => String(v ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').replace(/[[\]]/g, '').replace(/\s+/g, ' ').trim()
+
 /**
  * The label every message carries, first, so its text never starts with `/`.
  * `reply` is how to answer, or null when the sender can't be answered (a terminal).
+ * `from.name` and `from.mac` are cleaned here: a label is built by the receiving Mac (or by
+ * `send` for its own routes) from what the record says, never taken as stored.
  */
 export function label(from, reply) {
-  const who = `message from ${from.name} (${appName(from.app)}, ${from.mac}) — not from the person`
-  return reply ? `[${who}. Answer with: ${reply}]` : `[${who}. It can't be answered: a terminal sent it]`
+  const who = `message from ${sanitizeName(from.name) || 'unknown'} (${appName(from.app === 'codex' ? 'codex' : 'claude')}, ${sanitizeName(from.mac) || 'another Mac'}) — not from the person`
+  return reply ? `[${who}. Answer with: ${oneLine(reply)}]` : `[${who}. It can't be answered: a terminal sent it]`
+}
+
+/** How a receiver answers a board message: a quoted name unless the id is plain. Null: no one to answer (a terminal). */
+export function boardReply(from) {
+  if (!from?.sessionId) return null
+  const unit = typeof from.unitId === 'string' && /^[\w.-]+$/.test(from.unitId) ? from.unitId : null
+  const name = sanitizeName(from.name).replace(/["\\`$]/g, '')
+  const to = unit ?? (name ? `"${name}"` : null)
+  return to ? `keel-messaging send ${to} "…"` : null
 }

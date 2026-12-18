@@ -8,7 +8,7 @@ import { usePathname } from 'next/navigation';
 import { useMemo, type ReactNode } from 'react';
 import { inboxWaiting, useShared } from '@/lib/boardData';
 import { PLUGIN_PAGES } from '@/plugin-pages/registry';
-import { pluginTabs } from '@/lib/pluginPages';
+import { pluginsOnHere, pluginTabs } from '@/lib/pluginPages';
 import { cardsOfProject } from '@/lib/projects';
 import { useSelectedProject } from '@/lib/selectedProject';
 import type { MasterShown } from '@/lib/masterView';
@@ -193,9 +193,10 @@ export function AppHeader({ toolbar }: { toolbar?: ReactNode }) {
   const inboxRunning = me?.inboxRunning ?? false;
   const hot = bellCount > 0;
   // The Inbox button counts what waits on you across the selected project's cards.
-  const { id: projectId, project } = useSelectedProject();
-  // The board's own tabs, then one per page of a plugin switched on in the selected project.
-  const tabs = useMemo(() => [...TABS, ...pluginTabs(PLUGIN_PAGES, project?.plugins)], [project?.plugins]);
+  const { id: projectId } = useSelectedProject();
+  // The board's own tabs, then one per page of a plugin switched on in the selected project on this device.
+  const projectPlugins = pluginsOnHere(board.devices, board.self, projectId);
+  const tabs = useMemo(() => [...TABS, ...pluginTabs(PLUGIN_PAGES, projectPlugins)], [projectPlugins]);
   const inboxCount = useMemo(() => inboxWaiting(cardsOfProject(board.workUnits, projectId)), [board.workUnits, projectId]);
 
   const iconLink = (href: string, label: string, icon: ReactNode) => (

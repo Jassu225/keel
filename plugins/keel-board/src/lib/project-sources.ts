@@ -110,31 +110,14 @@ export function sourcesToPublish(rows: Pick<ProjectDoc, 'uid' | 'sources'>[], fo
   return out;
 }
 
-export interface PluginsMerge {
-  id: string;
-  plugins: string[];
-}
-
 /**
- * The same for `plugins` (the Keel plugins switched on in each project): a merge for each row whose list
- * differs from `found` (an absent field counts as none, so an empty list is written once); projects not in
- * `found` and projects without a row are left alone.
- *
- * `written` (id → the joined list this daemon last wrote or found on the row) makes it write only when
- * THIS Mac's list changed: the list comes from per-Mac settings files, so two Macs that differ would
- * otherwise overwrite each other's row on every pass. The caller sets `written` after a write; here it is
- * set when the row already holds the list.
+ * `devices/<self>.projectPlugins` as this Mac's switched-on lists are found: each list de-duplicated and
+ * sorted, projects in id order, and `sig` (a stable text) to compare with what was last written. A Mac
+ * writes only when its own map changed, and the map lives on its own device record, so Macs that differ
+ * never overwrite each other.
  */
-export function pluginsToPublish(rows: Pick<ProjectDoc, 'uid' | 'plugins'>[], found: Map<string, string[]>, written?: Map<string, string>): PluginsMerge[] {
-  const out: PluginsMerge[] = [];
-  for (const row of rows) {
-    const next = found.get(row.uid);
-    if (!next) continue;
-    const sorted = [...new Set(next)].sort();
-    if (written?.get(row.uid) === sorted.join(',')) continue;
-    const cur = row.plugins === undefined ? undefined : [...row.plugins].sort();
-    if (cur === undefined || !same(cur, sorted)) out.push({ id: row.uid, plugins: sorted });
-    else written?.set(row.uid, sorted.join(','));
-  }
-  return out;
+export function projectPluginsMap(found: Map<string, string[]>): { map: Record<string, string[]>; sig: string } {
+  const map: Record<string, string[]> = {};
+  for (const id of [...found.keys()].sort()) map[id] = [...new Set(found.get(id)!)].sort();
+  return { map, sig: JSON.stringify(map) };
 }

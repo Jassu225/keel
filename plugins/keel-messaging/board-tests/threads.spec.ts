@@ -1,15 +1,16 @@
-// Run, from plugins/keel-messaging/board (tsx is keel-board's; its CLI needs a socket, so load it as a loader):
-//   node --import ../../keel-board/src/node_modules/tsx/dist/loader.mjs --test threads.test.ts
+// Not picked up by `node --test` in scripts/ or by `claude plugin test` (the name is .spec.ts, and it is in neither folder).
+// Run, from plugins/keel-messaging/board-tests (tsx is keel-board's; its CLI needs a socket, so load it as a loader):
+//   node --import ../../keel-board/src/node_modules/tsx/dist/loader.mjs --test threads.spec.ts
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { firstLine, groupConversations, parseMessage, partyOf, senderIndex } from './threads';
+import { firstLine, groupConversations, parseMessage, partyOf, senderIndex } from '../board/threads';
 
 const side = (o: Record<string, unknown>) => ({ sessionId: 's', name: 'n', unitId: null, app: 'claude', deviceId: 'dev-a', mac: 'Mac A', project: 'p', ...o });
 let n = 0;
 const rec = (from: Record<string, unknown>, to: Record<string, unknown>, at: string, extra: Record<string, unknown> = {}) => ({
   uid: `m${++n}`,
   createdAt: at,
-  data: { from: side(from), to: side(to), text: 'hello', label: '[message from x]', status: 'waiting', ...extra },
+  data: { from: side(from), to: side(to), text: 'hello', status: 'waiting', ...extra },
 });
 const macs: Record<string, string> = { 'dev-a': 'A', 'dev-b': 'B' };
 const macOf = (id: string | null) => (id ? (macs[id] ?? '') : '');
@@ -87,4 +88,9 @@ test('outcome fields are read', () => {
   const m = parseMessage(rec({ unitId: 'A-1' }, { unitId: 'B-1' }, '2026-12-18T10:00:00Z', { status: 'delivered', deliveredTo: { sessionId: 's9', name: 'B:B-1' }, deliveredAt: '2026-12-18T10:01:00Z' }))!;
   assert.deepEqual(m.deliveredTo, { sessionId: 's9', name: 'B:B-1' });
   assert.equal(m.deliveredAt, '2026-12-18T10:01:00Z');
+  assert.equal(m.note, null);
+  const w = parseMessage(rec({ unitId: 'A-1' }, { unitId: 'B-1' }, '2026-12-18T10:00:00Z', { status: 'waiting', why: 'no keel-messaging module in that session yet' }))!;
+  assert.equal(w.why, 'no keel-messaging module in that session yet');
+  const d = parseMessage(rec({ unitId: 'A-1' }, { unitId: 'B-1' }, '2026-12-18T10:00:00Z', { status: 'delivered', note: 'codex queue timed out; probably queued' }))!;
+  assert.equal(d.note, 'codex queue timed out; probably queued');
 });

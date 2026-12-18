@@ -13,12 +13,13 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..');
 const TSX = pathToFileURL(createRequire(join(SRC, 'package.json')).resolve('tsx')).href;
 
-function cli(args: string[], opts: { cwd?: string; tracked?: Record<string, unknown> } = {}) {
+function cli(args: string[], opts: { cwd?: string; tracked?: Record<string, unknown>; devicesCache?: Record<string, unknown> } = {}) {
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'ksf-cli-')));
   const data = join(base, 'data');
   mkdirSync(data);
   mkdirSync(join(base, 'cfg'));
   if (opts.tracked) writeFileSync(join(data, 'tracked.json'), JSON.stringify(opts.tracked));
+  if (opts.devicesCache) writeFileSync(join(data, 'devices.json'), JSON.stringify(opts.devicesCache));
   return spawnSync(process.execPath, ['--import', TSX, join(SRC, 'device-cli.ts'), ...args], {
     cwd: opts.cwd ?? base,
     env: {
@@ -116,4 +117,22 @@ test('keel-board device-run: --auto only on start-ticket; auto needs a unit and 
   // Well-formed: it gets as far as the device lookup (the in-memory store has none).
   assert.match(run('auto', 'KAR-1', 'on').stderr, /no device "self"/);
   assert.match(run('start-ticket', 'KAR-1', '--auto').stderr, /no device "self"/);
+});
+
+test('keel-board devices --cache --json: only the daemon’s devices.json (sessions and projectPlugins in it); exit 2 without one; not with --live', () => {
+  const none = cli(['devices', '--cache', '--json']);
+  assert.equal(none.status, 2);
+  assert.match(none.stderr, /no devices cache yet/);
+  assert.equal(cli(['devices', '--cache', '--live']).status, 2);
+
+  const session = { app: 'codex', unitId: 'KAR-1', name: 'B:KAR-1', sessionId: 's1', plugins: ['keel', 'keel-messaging'], status: 'idle', pid: 7, bridgeSessionId: null, title: null, folder: 'f', tmuxPane: null, startedAt: '2026-12-18T10:00:00.000Z', statusAt: null, waiting: null };
+  const row = { label: 'A', name: 'Mac A', deviceId: 'dev-a', lastSeenAt: new Date().toISOString(), self: false, master: false, masterProjects: [], forgotten: false, stale: false, sessions: [session], projectPlugins: { 'p-1': ['keel', 'keel-messaging'] } };
+  const r = cli(['devices', '--cache', '--json'], { devicesCache: { updatedAt: '2026-12-18T10:00:00.000Z', self: 'test-dev', devices: [row] } });
+  assert.equal(r.status, 0, r.stderr);
+  const out = JSON.parse(r.stdout) as { source: string; updatedAt: string; self: string; devices: Array<typeof row> };
+  assert.equal(out.source, 'cache');
+  assert.equal(out.updatedAt, '2026-12-18T10:00:00.000Z');
+  assert.equal(out.self, 'test-dev');
+  assert.deepEqual(out.devices[0].projectPlugins, { 'p-1': ['keel', 'keel-messaging'] });
+  assert.deepEqual(out.devices[0].sessions, [session]);
 });

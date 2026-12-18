@@ -207,6 +207,15 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
   - **Other:** usage limits from the status line (`rate_limits`; the throttle
     entry above depends on it), Plannotator's Inbox (a Claude Code mod), auto
     memory.
+- **PocketBase: its security and technology gaps** (user, 2026-12-18: shelved; make the
+  system work first). The list, what was tried and what was found to work:
+  `docs/pocketbase-gaps.md`. In short: every collection open with no login, a web page may
+  write (`--origins` doesn't stop it; a `pb_hooks` guard did in a scratch run), no live
+  updates in the daemon on Node 24, no device message board, no TTL.
+- **keel-messaging: a waiting message follows its ticket to another Mac** (second review,
+  2026-12-18). A record's `device` is fixed when it is sent, so a message for a ticket or
+  master that moves to another Mac before it is delivered waits on the old Mac. The new
+  Mac's daemon would need to take over such records (e.g. when the card moves).
 - **keel-messaging: deliver into Claude Code through Channels** (user, 2026-12-18; look
   again in a few weeks). Channels push an MCP server's events into a running session,
   queued like a peer's message, with no folder to check. Today a research preview: only

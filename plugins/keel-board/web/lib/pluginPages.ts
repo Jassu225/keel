@@ -29,8 +29,19 @@ export function findPluginPage<T extends { plugin: string; id: string }>(registr
 }
 
 /**
- * One tab per registered page whose plugin is switched on in the selected project. `plugins` is what
- * the project's row publishes (`projects/<id>.plugins`); while a row has none, no plugin tab shows.
+ * The plugins switched on in `projectId` on the board's own device, from its record
+ * (`devices/<self>.projectPlugins`: each Mac's daemon publishes what its settings files switch on, so the
+ * view is this Mac's). Undefined while the device has not published a list for the project.
+ */
+export function pluginsOnHere(devices: readonly { deviceId: string; projectPlugins?: Record<string, string[]> | null }[], self: string | null | undefined, projectId: string | null | undefined): string[] | undefined {
+  if (!self || !projectId) return undefined;
+  const list = devices.find((d) => d.deviceId === self)?.projectPlugins?.[projectId];
+  return Array.isArray(list) ? list : undefined;
+}
+
+/**
+ * One tab per registered page whose plugin is switched on in the selected project. `plugins` is
+ * `pluginsOnHere`; while this device has published none, no plugin tab shows.
  */
 export function pluginTabs(registry: readonly Pick<PluginPageEntry, 'plugin' | 'id' | 'title'>[], plugins: readonly string[] | null | undefined): PluginTab[] {
   if (!plugins || plugins.length === 0) return [];
