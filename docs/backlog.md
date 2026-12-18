@@ -109,6 +109,23 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
 
 ## ks
 
+- **After `/reload-plugins`, a session may keep running the old plugins'
+  commands.** Claude Code puts each plugin's `bin/` folder on a session's PATH,
+  and `/reload-plugins` adds the new version's folders without removing the old
+  ones, which stay first. Seen on Mac B, 2026-12-18: the KarmaSuite master,
+  started before that day's update and reloaded since, resolved
+  `keel-board-dev` to keel-board 0.33.1's cache folder; its PATH held the old
+  bin folders (keel-board 0.33.1, keel 2.20.1, ks-karmasuite, keel-linear/slack/
+  grain 0.1.2) ahead of the new ones. The keel module's update reload therefore
+  may leave sessions on old CLI code until they restart. To do: check where
+  `~/.local/bin` (the Keel shims, which resolve the live copy) sits against
+  those folders in a reloaded session, and whether a plugin `bin/` command
+  shadows a shim; then either have the module restart a session after an
+  update instead of reloading (`keel session restart`, at an idle moment),
+  have the shims come first, or warn (status line, doctor) when a session's
+  PATH holds a plugin folder older than the installed version. Noted with the
+  user on 2026-12-18.
+
 - **Updating belongs to keel, not keel-board.** Today keel-board drives it: its
   daemon checks for a release at most hourly (`keel setup update --check`), reads
   `meta/settings.releases`, and runs `keel-board update`, which calls `keel setup
