@@ -2,7 +2,8 @@
 // that shares the board, with what it works on and how to message it.
 //
 // Each daemon reads its own ~/.claude/sessions/<pid>.json records every 15 s
-// (lib/claude-sessions.ts readLiveProcesses) and publishes them as
+// (lib/claude-sessions.ts readLiveProcesses) and keel's live records of the Codex
+// sessions (lib/codex-sessions.ts), and publishes them as
 // `devices/{self}.sessions` (PeerSession[]) when anything changed: the peer
 // name, Remote Control's id, the card it works on (matched by folder, as the
 // card's live sessions are) with the card's title, Claude's busy/idle and
@@ -10,7 +11,7 @@
 // prints one table, grouped by device (this one first). A device not seen for
 // 5 min is shown with its last-known sessions and "last seen …".
 import { basename } from 'node:path';
-import type { DeviceDoc, PeerSession, SessionDoc, WorkUnitDoc } from './db/types.js';
+import type { DeviceDoc, PeerApp, PeerSession, SessionDoc, WorkUnitDoc } from './db/types.js';
 import type { LiveProcess } from './claude-sessions.js';
 import { sameOrUnder } from './join.js';
 import { DEVICE_STALE_MS, agoText, cleanSessions } from './device-list.js';
@@ -18,7 +19,9 @@ import { DEVICE_STALE_MS, agoText, cleanSessions } from './device-list.js';
 /**
  * This device's sessions as published: one per live process, oldest first.
  * `projectOf` names the followed project a folder is in, for a session off
- * any card (the card's own project wins).
+ * any card (the card's own project wins). `codexProcs` are the Codex sessions
+ * (lib/codex-sessions.ts): `app: 'codex'`, no account, no Remote Control.
+ * `pluginsOf` gives a session's switched-on plugins; without it none are published.
  */
 export function peerSessions(
   procs: readonly LiveProcess[],
@@ -26,9 +29,11 @@ export function peerSessions(
   sessionDoc: (sessionId: string) => Pick<SessionDoc, 'waitingTool' | 'waitingSince'> | undefined,
   projectOf: (cwd: string) => string | null = () => null,
   account: string | null = null,
+  codexProcs: readonly LiveProcess[] = [],
+  pluginsOf?: (cwd: string, app: PeerApp) => string[],
 ): PeerSession[] {
-  return procs
-    .map((p): PeerSession => {
+  return [...procs.map((p) => ({ p, app: 'claude' as PeerApp })), ...codexProcs.map((p) => ({ p, app: 'codex' as PeerApp }))]
+    .map(({ p, app }): PeerSession => {
       // The longest matching worktree wins (a worktree nested in the checkout).
       const card = cards
         .filter((c) => sameOrUnder(p.cwd, c.worktreeDir ?? null))
@@ -37,19 +42,20 @@ export function peerSessions(
       return {
         name: p.name?.trim() || null,
         sessionId: p.sessionId,
-        bridgeSessionId: p.bridgeSessionId,
+        bridgeSessionId: app === 'claude' ? p.bridgeSessionId : null,
         pid: p.pid,
         unitId: card?.unitId ?? null,
         projectId: card?.projectId ?? projectOf(p.cwd) ?? null,
         title: card?.title || null,
         folder: basename(p.cwd) || p.cwd,
-        tmuxPane: p.tmuxPane,
+        tmuxPane: app === 'claude' ? p.tmuxPane : null,
         startedAt: p.startedAt,
         status: p.status,
         statusAt: p.statusAt,
         waiting: doc?.waitingTool && doc.waitingSince ? { tool: doc.waitingTool, since: doc.waitingSince } : null,
-        app: 'claude',
-        account,
+        app,
+        account: app === 'claude' ? account : null,
+        ...(pluginsOf ? { plugins: pluginsOf(p.cwd, app) } : {}),
       };
     })
     .sort((a, b) => a.startedAt.localeCompare(b.startedAt) || a.pid - b.pid);

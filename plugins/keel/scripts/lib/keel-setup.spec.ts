@@ -1355,3 +1355,44 @@ test('old keel names: their shims go, the status line moves, their sandbox entri
   assert.ok(!ex.includes('keel root *'), 'keel root stays sandboxed')
   assert.equal(doctor().find((c) => c.id === 'sandbox')?.ok, true)
 })
+
+// keel-messaging's command (keel-messaging 0.1.0): a shim and a sandbox exclude, only on a
+// Mac where the plugin is found, as for keel-board and keel-linear.
+test('keel-messaging: shim and sandbox exclude where the plugin is found, and the shim runs it', () => {
+  const home = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'keel-setup-'))
+  const bin = join(home, '.local', 'bin')
+  mkdirSync(join(home, '.claude'), { recursive: true })
+  const proj = join(home, 'proj')
+  mkdirSync(join(proj, '.claude'), { recursive: true })
+  const settings = join(home, '.claude', 'settings.json')
+  writeFileSync(settings, JSON.stringify({ sandbox: { enabled: true, excludedCommands: ['keel setup', 'keel setup *'] } }))
+  const plugin = join(SCRIPTS_DIR, '..', '..', 'keel-messaging')
+  const env = (): Record<string, string> => ({
+    PATH: `${bin}:${process.env.PATH ?? ''}`,
+    HOME: home,
+    TMPDIR: process.env.TMPDIR ?? tmpdir(),
+    SHELL: '/bin/zsh',
+    KEEL_ROOT_KEEL: join(SCRIPTS_DIR, '..'),
+    KEEL_ROOT_KEEL_MESSAGING: plugin,
+    KEEL_ROOT_KEEL_BOARD: join(home, 'none'),
+    KEEL_ROOT_KEEL_LINEAR: join(home, 'none'),
+    KEEL_ROOT_KEEL_SLACK: join(home, 'none'),
+    KEEL_ROOT_KEEL_GRAIN: join(home, 'none'),
+    KEEL_SECURITY_BIN: '/usr/bin/false',
+    KSC_LEGACY_FILES: '',
+    KEEL_CLAUDE_BIN: '/usr/bin/false',
+    KEEL_PROJECT_ROOT_PATH: proj,
+  })
+  const setup = (...args: string[]) =>
+    spawnSync(join(SCRIPTS_DIR, 'keel-setup'), args, { encoding: 'utf8', env: env(), timeout: 120_000, input: '' })
+  const excluded = () => JSON.parse(readFileSync(settings, 'utf8')).sandbox.excludedCommands as string[]
+
+  // The shim, both entries (a plugin that is not found gets neither: the same code as keel-board's), and the shim reaches the plugin's command.
+  setup('apply', '--yes')
+  setup('claude-settings', '--yes')
+  assert.match(readFileSync(join(bin, 'keel-messaging'), 'utf8'), /^n=keel-messaging c=keel-messaging$/m)
+  for (const e of ['keel-messaging', 'keel-messaging *']) assert.ok(excluded().includes(e), e)
+  const r = spawnSync(join(bin, 'keel-messaging'), ['send'], { encoding: 'utf8', env: env(), timeout: 30_000 })
+  assert.equal(r.status, 1, r.stderr)
+  assert.match(r.stderr, /usage: keel-messaging send/)
+})

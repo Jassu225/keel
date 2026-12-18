@@ -102,6 +102,8 @@ To get something done on another Mac (start a ticket or a session there, restart
 - **Ask your user first** for anything but `ping` and `backup`.
 - **The record:** every command and its outcome show on the board's Commands page (`keel-board commands` in the terminal). Commands carry no free text, so a new session starts with the project-manager prompt or none.
 
+Where keel-messaging is on, `keel-messaging peers --md` shows every session of either app, with the route to use from here.
+
 To message a peer, SendMessage `to` its Address exactly. `keel-board peers --json` gives the same rows as data. Each Mac's daemon publishes its sessions within ~15 s of a change; a Mac whose daemon isn't running shows no sessions.
 
 ## Desk references

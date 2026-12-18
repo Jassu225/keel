@@ -64,7 +64,7 @@ keel config list
   `keel setup update`).
   **`keel setup update [--check] [--no-restart] [--json] [--auto]`** — brings every
   Keel plugin on this machine (keel, keel-board, keel-master, keel-browser, keel-linear,
-  keel-slack, keel-grain) to the newest release; a project's own plugins (KarmaSuite's
+  keel-slack, keel-grain, keel-messaging) to the newest release; a project's own plugins (KarmaSuite's
   ks-suite and ks-karmasuite) are not Keel's and are updated by hand. Installed:
   `claude plugin marketplace update keel`, then
   `claude plugin update` for each out-of-date install entry, run from its own
@@ -217,6 +217,12 @@ They run `open` / `osascript` (the restart also `ps` and `kill`), which the Bash
 - **The plan:** when the session opens the plan's skill with plan mode off, the hook tells the agent to ask you for `/plan`, which only you can type. Not in auto-mode.
 - **Before each start** Keel asks Codex what it would load there. It stops when Keel is missing (the main checkout isn't trusted) or the hooks aren't approved, because Codex says nothing in either case.
 - **`keel hook event`** is what every hook runs (`scripts/keel-hook`): the time log, the rules at session start, and the refusal to open the plan's or the implementation's skill in a session that ran the phase before (`phase-guard.ts`, the same rule as the keel mod's). It does nothing where Keel isn't switched on, and never fails. A new job goes in there, so nobody has to approve a new hook.
+- **The live record**, for keel-board's list of running sessions (Codex keeps no `~/.claude/sessions` of its own): `keel hook event` keeps `<keel data>/codex-sessions/<session id>.live.json` (`~/.keel/plugins/keel/data/codex-sessions/`) while a session runs, written whole (temp file, then `mv`):
+  ```json
+  { "sessionId": "…", "pid": 12345, "procStart": "Thu Dec 18 04:58:06 2026", "cwd": "/abs/worktree",
+    "startedAt": "ISO", "status": "busy|idle", "statusAt": "ISO", "name": "A:ABC-12 or null" }
+  ```
+  `pid` is the Codex process above the hook (the nearest ancestor whose command is `codex`), `procStart` its `ps -o lstart=` in UTC with the spaces squeezed (the form keel-board compares for Claude's `procStart`). `SessionStart` makes the record (`idle`), `UserPromptSubmit` sets `busy`, `Stop` and `Interrupt` set `idle`, `SessionEnd` removes it; tool-call events (and a subagent's) do nothing, so they cost no `ps`. `name` is the session's latest name in Codex's `session_index.jsonl`, else Keel's `.name` file, else `null`; it fills in at a later event once known. **Reader's rule:** a record counts only while `pid` is alive and that process started at `procStart`; a crashed session's record is stale and harmless (a `SessionStart` of the same id replaces it, the 30-day clean-up removes the rest). With no Codex process found above the hook there is no record, never a guess. Where Codex runs hooks from a shared server, `pid` is the server's and says only that Codex is up.
 - **Restart:** `keel session restart`, run inside a Codex session Keel started, opens the next one in a new window and ends the old one. In any other Codex session it prints the line that starts the next one.
 - **Not yet:** auto-mode.
 

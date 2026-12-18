@@ -13,10 +13,10 @@ import type { LiveSession } from './db/types.js';
 
 export const CLAUDE_SESSIONS_DIR = join(homedir(), '.claude', 'sessions');
 
-const squash = (s: string): string => s.trim().replace(/\s+/g, ' ');
+export const squash = (s: string): string => s.trim().replace(/\s+/g, ' ');
 
 /** pid → `ps lstart` for the given pids, or null if `ps` couldn't run. */
-function startTimes(pids: number[]): Map<number, string> | null {
+export function startTimes(pids: number[]): Map<number, string> | null {
   try {
     // Claude writes procStart in UTC; ps prints lstart in the local zone.
     const out = execFileSync('/bin/ps', ['-p', pids.join(','), '-o', 'pid=,lstart='], {
@@ -37,7 +37,7 @@ function startTimes(pids: number[]): Map<number, string> | null {
   }
 }
 
-function alive(pid: number): boolean {
+export function alive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;

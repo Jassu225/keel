@@ -406,13 +406,23 @@ local, so a PocketBase board is one device.
   someone else holds now gives it up and gets a free one. `keel-board devices`
   lists them all.
 - **Its running sessions** (`sessions`), for `keel-board peers`: one entry per
-  live `~/.claude/sessions/<pid>.json` (pid alive): the peer name, session id,
+  live `~/.claude/sessions/<pid>.json` (pid alive), and one per running Codex
+  session, read from keel's live records
+  (`<keel data>/codex-sessions/<session id>.live.json`, written by `keel hook event`;
+  counted only while the pid is alive and started at the recorded `procStart`, a
+  stale file is ignored, never deleted; `lib/codex-sessions.ts`): the peer name, session id,
   Remote Control's id (`bridgeSessionId`: message it as `bridge:<id>`), pid,
   the card it works on (matched by folder, as the card's live sessions are)
   with the card's title, the folder's **name** (never the path), tmux pane,
-  start time, Claude's own busy/idle and whether it waits on you, the app
-  (`claude`) and a hash of the Mac's Claude account (`account`; never the id,
-  name or email; null when signed in with an API key). No prompt, no transcript. Its daemon checks every 15 s and writes them only when
+  start time, the session's own busy/idle and whether it waits on you, the app
+  (`claude` or `codex`; a Codex session has no Remote Control, tmux pane, account or
+  waiting), a hash of the Mac's Claude account (`account`; never the id,
+  name or email; null when signed in with an API key, and for Codex) and `plugins`
+  (the plugins switched on for the session, names without `@marketplace`: for Claude
+  Code the `enabledPlugins` of its project's main checkout, its own folder's
+  `.claude/settings.local.json` and `~/.claude/settings.json`, none outside a followed
+  project; for Codex the `enabled = true` tables of the worktree's `.codex/config.toml`;
+  cached by file size and mtime, `lib/session-plugins.ts`). No prompt, no transcript. Its daemon checks every 15 s and writes them only when
   something changed. (`liveSessionNames`, the names-only list before it, is
   cleared.)
 - **The local devices cache**, `<dataDir>/devices.json`: on each heartbeat's
@@ -878,7 +888,7 @@ Settings → Devices shows each device's version, amber when it is behind.
 | `keel-board device-id [--json]` | This device's id on the shared board (`KEEL_DEVICE_ID`, else the stored `keel.KEEL_DEVICE_ID`, else the daemon's `device.json`, else generated). `--json`: `{ deviceId, defaultName, source, hardwareMatches }`. See [Several devices](#several-devices). |
 | `keel-board devices [--json] [--live]` | Every device on the board: this device first (marked `*`), then by label. Read from the daemon's cache `<dataDir>/devices.json` (instant, offline; a line says how old it is), from the store with `--live` or when the cache is missing. Plain: a table of label, name, id, last seen and flags (`this device`, `master`, `stale`, `forgotten`). `--json`: `{ source: cache\|store, updatedAt, self: <deviceId>, devices: [{ label, name, deviceId, lastSeenAt, self, master, forgotten, stale, sessions }] }` (`name`: yours, else its default name; `stale`: not seen for 5 min, against now; `updatedAt`: the cache's last store read, or now). Exit 2 when the store can't answer (10 s). See [Several devices](#several-devices). |
 | `keel-board master-address [--project <id\|name>] [--json]` | Where to message a project's master, from the peers data: the row named `<project name>-master` (the legacy `keel-master` only when its row names this project, or names none and this Mac follows only this project or the store's old master project is it), as `{ project, master: { peer, device, address, state, fresh } \| null, self: { peer, address }, why }` with `--json` (also printed on exit 1). Exit 1 and one line of why when it has no Remote Control address or its device is not current (`last seen …`). `self` is the asking session (`$CLAUDE_PID`); its `address` is its Remote Control id (`bridge:session_…`) only, null without Remote Control (its name would still reach it on this Mac). |
-| `keel-board peers [--md\|--json]` | Every running Claude session on every device (each device's `sessions`), grouped by device, this one first: device (`A · name`), peer name (`(you)` = the asking session, by `$CLAUDE_PID`), app (Claude Code; Codex to come), ticket, the card's title, state (`working`, `idle`, `waiting on you`, or `last seen …` for a device quiet for 5 min), address (`bridge:<Remote Control id>`; on this device the name works too; none = not reachable, with why: `no Remote Control`, `other account` (Remote Control carries messages only between one Claude account's sessions; each daemon publishes a hash of its Mac's account, `lib/claude-account.ts`, compared only when both sides have one), `other app`, `unnamed`), tmux pane, started. A device with no session still gets a row. Reads the store; the daemon's cache when the store can't answer (10 s; a line says how old). `--md`: a Markdown table (what agents show; the Keel rules' "Peers"); `--json`: `{ source, updatedAt, self, rows: [{ device, session, state, address, unreachable, you }] }`. |
+| `keel-board peers [--md\|--json]` | Every running Claude Code and Codex session on every device (each device's `sessions`), grouped by device, this one first: device (`A · name`), peer name (`(you)` = the asking session, by `$CLAUDE_PID`), app (Claude Code or Codex; a Codex row's address says `other app`: no name or Remote Control address yet), ticket, the card's title, state (`working`, `idle`, `waiting on you`, or `last seen …` for a device quiet for 5 min), address (`bridge:<Remote Control id>`; on this device the name works too; none = not reachable, with why: `no Remote Control`, `other account` (Remote Control carries messages only between one Claude account's sessions; each daemon publishes a hash of its Mac's account, `lib/claude-account.ts`, compared only when both sides have one), `other app`, `unnamed`), tmux pane, started. A device with no session still gets a row. Reads the store; the daemon's cache when the store can't answer (10 s; a line says how old). `--md`: a Markdown table (what agents show; the Keel rules' "Peers"); `--json`: `{ source, updatedAt, self, rows: [{ device, session, state, address, unreachable, you }] }` (`session` has `app` and `plugins`). |
 | `keel-board card-owner <unit> [--json]` | Which device a card is on: owner id and name, whether it is this one, whether the owner still has its worktree or a live session, and what `keel start` would do (`none`, `refuse`, `move`). Exit 2 when the store can't answer. |
 | `keel-board card-move <unit> [--json]` | Move a card to this device, only once its owner no longer has its worktree or a live session; else refuse (exit 1). The only way a card changes device; `keel start` runs it. |
 | `keel-board backup-enabled` | Exit 0 when cloud (GCS) backup is switched on in Settings, else 1. Checked by `keel worktree remove` and `keel start`. |

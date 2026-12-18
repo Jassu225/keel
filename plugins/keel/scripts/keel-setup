@@ -88,13 +88,13 @@ MARKETPLACE=keel
 # `keel setup *` frees `keel setup doctor` while `keel root x` stays sandboxed:
 # each `keel` subcommand that needs it has its own entry, the rest stay inside
 # (keel root, keel statusline, keel worktree remove, keel spec-metadata, keel help).
-# A plugin's command (linear, slack, grain, keel-board) only when that plugin is
+# A plugin's command (linear, slack, grain, keel-board, keel-messaging) only when that plugin is
 # on this Mac (PLUGIN_EXCLUDED).
 EXCLUDED=(gh "keel setup" "keel config" "keel project" "keel start" "keel time"
   "keel session start" "keel session restart" "keel master start" "keel master restart" "keel master stop")
 SELF_EXCLUDED="keel setup"
 # plugin:command, excluded when the plugin is found here (ksr_live_root).
-PLUGIN_EXCLUDED=(keel-linear:linear keel-slack:slack keel-grain:grain keel-board:keel-board)
+PLUGIN_EXCLUDED=(keel-linear:linear keel-slack:slack keel-grain:grain keel-board:keel-board keel-messaging:keel-messaging)
 # The names keel used before `keel <subcommand>` (renamed in keel 2.14.0, gone in
 # 2.15.0): a Keel shim left of any of them is removed, and their sandbox entries
 # are pruned (claude-settings --yes).
@@ -102,7 +102,7 @@ OLD_KEEL_NAMES=(keel-setup keel-config keel-project keel-start keel-start-ticket
   keel-root keel-master-view claude-keel claude-keel-start claude-start claude-keel-master claude-keel-restart
   create-worktree remove_worktree workflow-unit resolve-plugin-dir spec_metadata.sh statusline)
 # The Keel plugins (each found with keel root; one not installed is skipped).
-KEEL_PLUGINS=(keel keel-board keel-master keel-browser keel-linear keel-slack keel-grain)
+KEEL_PLUGINS=(keel keel-board keel-master keel-browser keel-linear keel-slack keel-grain keel-messaging)
 # The ones with a CLI of their own (scripts/ensure-deps.sh installs its dependencies).
 CLI_PLUGINS=(keel-linear keel-slack keel-grain)
 # Where Claude may turn the sandbox on (managed settings win; any of them on = on).
@@ -114,7 +114,7 @@ MANAGED_SETTINGS="/Library/Application Support/ClaudeCode/managed-settings.json"
 # prompt injection, not a wall: a wrapped call (sh -c, a script) gets past it.
 DENY=('Bash(security *)' 'Bash(/usr/bin/security *)')
 # Commands that get a ~/.local/bin shim (plugin:command).
-SHIMS=(keel:keel keel-linear:linear keel-slack:slack keel-grain:grain keel-board:keel-board)
+SHIMS=(keel:keel keel-linear:linear keel-slack:slack keel-grain:grain keel-board:keel-board keel-messaging:keel-messaging)
 # Shims earlier versions wrote for commands that are gone (claude-keel-rc is now
 # `keel session start --dir`, claude-keel-rc-restart is keel session restart, keel-claude runs
 # only by path, claude-keel-test is gone: keel-browser is installed like keel-board):
@@ -1277,7 +1277,7 @@ versions() {
 #   that builds on Keel has `dependent: true`; one held back by its `requires` has
 #   from == to, `held` (why) and `offered` (the version it would get).)
 # Exit: 0 updated / current / available, 1 refused / failed, 2 usage, 3 busy.
-UPD_PLUGINS=(keel keel-board keel-master keel-browser keel-linear keel-slack keel-grain)
+UPD_PLUGINS=(keel keel-board keel-master keel-browser keel-linear keel-slack keel-grain keel-messaging)
 U_JSON=0 U_LOG="" U_LOCK="" U_STATE="" U_MODE="" U_REASON="" U_PLUG="" U_PROJ="" U_CHANGED=0 U_FLOW_CHANGED=0 U_FAILS=""
 U_ANY=0 U_REFRESHED=" " U_REFRESH_ERR="" U_DEP_CHANGED=0
 U_CLAUDE="${KEEL_CLAUDE_BIN:-claude}"

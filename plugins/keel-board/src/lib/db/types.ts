@@ -684,6 +684,8 @@ export interface PeerSession {
    * sessions. Absent from older daemons.
    */
   account?: string | null;
+  /** The plugins switched on for it (names, no `@marketplace`). Absent from older daemons. */
+  plugins?: string[];
 }
 
 /** The apps a session can run in. */

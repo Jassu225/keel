@@ -11,7 +11,8 @@
 //   ready <dir>             exit 0 when a Codex session in <dir> would get Keel, else 1 and why
 //
 // What is Keel's in Codex (docs/codex-v1-plan.md):
-//   - the plugins keel and keel-linear, installed and OFF for the user: a worktree's
+//   - the plugins keel, keel-linear and keel-messaging (the last two where this Mac has
+//     them), installed and OFF for the user: a worktree's
 //     own .codex/config.toml switches them on. `codex plugin add` switches a plugin on
 //     each time, so it is switched off again after every add.
 //   - ~/.codex/hooks.json: codex/hooks.json's entries, added after what is there and never
@@ -178,8 +179,8 @@ const rootOf = name => {
   const r = run(join(SCRIPTS, 'keel-root'), [name, '--live'])
   return r.status === 0 && r.stdout.trim() ? r.stdout.trim() : null
 }
-/** The plugins Codex should have: keel, and keel-linear when this Mac has it. name → its version here. */
-const wanted = () => Object.fromEntries(['keel', 'keel-linear'].map(n => [n, rootOf(n)]).filter(([, r]) => r && existsSync(join(r, 'plugin.json'))).map(([n, r]) => [n, version(r)]))
+/** The plugins Codex should have: keel, and keel-linear and keel-messaging when this Mac has them. name → its version here. */
+const wanted = () => Object.fromEntries(['keel', 'keel-linear', 'keel-messaging'].map(n => [n, rootOf(n)]).filter(([, r]) => r && existsSync(join(r, 'plugin.json'))).map(([n, r]) => [n, version(r)]))
 /** What Codex has: name → { version, enabled }, from `codex plugin list --json` when it knows it, else its cache. */
 function codexHas(name) {
   const id = `${name}@keel`
@@ -356,7 +357,7 @@ function update() {
 const git = (dir, ...a) => { const r = run('git', ['-C', dir, ...a]); return r.status === 0 ? r.stdout.trim() : null }
 const mainOf = dir => { const c = git(dir, 'rev-parse', '--path-format=absolute', '--git-common-dir'); return c && c.endsWith('/.git') ? dirname(c) : dir }
 
-export function worktreeConfig({ linear = false, writable = [] }) {
+export function worktreeConfig({ linear = false, messaging = false, writable = [] }) {
   return `${MARK}: what Codex needs in this worktree. Kept out of git (.git/info/exclude).
 # CLAUDE.md is read where there is no AGENTS.md.
 project_doc_fallback_filenames = ["CLAUDE.md"]
@@ -367,7 +368,7 @@ enabled = true
 
 [plugins."keel@keel"]
 enabled = true
-${linear ? '\n[plugins."keel-linear@keel"]\nenabled = true\n' : ''}`
+${linear ? '\n[plugins."keel-linear@keel"]\nenabled = true\n' : ''}${messaging ? '\n[plugins."keel-messaging@keel"]\nenabled = true\n' : ''}`
 }
 
 function worktree(arg) {
@@ -382,7 +383,7 @@ function worktree(arg) {
   let kb = null
   try { kb = JSON.parse(run(join(SCRIPTS, 'keel-project'), ['profile', '--json'], { cwd: dir }).stdout)?.knowledge?.path ?? null } catch { /* no profile */ }
   if (kb) kb = kb.replace(/^(~|\$HOME|\$\{HOME\})(?=\/|$)/, HOME)
-  write(file, worktreeConfig({ linear: on('keel-linear@keel'), writable: kb && existsSync(kb) ? [kb] : [] }))
+  write(file, worktreeConfig({ linear: on('keel-linear@keel'), messaging: on('keel-messaging@keel'), writable: kb && existsSync(kb) ? [kb] : [] }))
   const common = git(dir, 'rev-parse', '--path-format=absolute', '--git-common-dir')
   const exclude = join(common, 'info', 'exclude'), line = `/${rel}`
   const was = read(exclude) ?? ''

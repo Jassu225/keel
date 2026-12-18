@@ -1,0 +1,4 @@
+#!/bin/bash
+# The keel-messaging plugin's bin/ is on PATH for Claude's Bash tool and is what the
+# ~/.local/bin shim runs; this runs scripts/keel-messaging.
+exec "$(cd "$(dirname "${BASH_SOURCE[0]}")/../scripts" && pwd)/keel-messaging" "$@"

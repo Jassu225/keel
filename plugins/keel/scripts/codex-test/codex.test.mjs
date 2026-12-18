@@ -13,6 +13,7 @@ import { ask, pluginEnabled } from '../codex-setup.mjs'
 const HERE = dirname(fileURLToPath(import.meta.url))
 const SCRIPTS = dirname(HERE), KEEL = dirname(SCRIPTS), REPO = dirname(dirname(KEEL))
 const skip = spawnSync('codex', ['--version']).status === 0 ? false : 'codex is not installed'
+const psWorks = spawnSync('ps', ['-o', 'comm=', '-p', String(process.pid)]).status === 0
 
 const T = realpathSync(mkdtempSync(join(tmpdir(), 'keel-codex-')))
 after(() => rmSync(T, { recursive: true, force: true }))
@@ -30,7 +31,7 @@ const timeLog = () => { const d = join(home, '.keel/time/trial-abc'); return exi
 function setUpHome() {
   mkdirSync(market, { recursive: true })
   execFileSync('rsync', ['-a', '--exclude', 'node_modules', '--exclude', '.next', '--exclude', 'stash', `${REPO}/.agents`, `${REPO}/.claude-plugin`, market])
-  for (const p of ['keel', 'keel-linear']) { mkdirSync(join(market, 'plugins'), { recursive: true }); execFileSync('rsync', ['-a', '--exclude', 'node_modules', '--exclude', 'stash', join(REPO, 'plugins', p), join(market, 'plugins')]) }
+  for (const p of ['keel', 'keel-linear', 'keel-messaging']) { mkdirSync(join(market, 'plugins'), { recursive: true }); execFileSync('rsync', ['-a', '--exclude', 'node_modules', '--exclude', 'stash', join(REPO, 'plugins', p), join(market, 'plugins')]) }
   mkdirSync(join(home, '.keel/time'), { recursive: true })
   put(join(home, '.keel/config/projects.json'), JSON.stringify({ v: 1, projects: { 'trial-abc': { id: 'trial-abc', name: 'trial', roots: [main], remotes: [] } } }))
   put(join(home, '.claude/plugins/known_marketplaces.json'), JSON.stringify({ keel: { source: { source: 'directory', path: market }, installLocation: market } }))
@@ -76,7 +77,7 @@ test('Keel in Codex', { skip }, async t => {
     assert.equal(did.status, 0, did.stdout + did.stderr)
     assert.match(did.stdout, /approve Keel's hooks/)
     assert.match(keel('setup', '--yes').stdout, /nothing to change/)
-    for (const id of ['keel@keel', 'keel-linear@keel']) assert.equal(pluginEnabled(readFileSync(config, 'utf8'), id), false, id)
+    for (const id of ['keel@keel', 'keel-linear@keel', 'keel-messaging@keel']) assert.equal(pluginEnabled(readFileSync(config, 'utf8'), id), false, id)
   })
 
   await t.test('a config Codex cannot read is named as the problem, and nothing is changed', () => {
@@ -115,6 +116,19 @@ test('Keel in Codex', { skip }, async t => {
     assert.ok(!inWt.hooks.some(h => h.pluginId), 'the plugins bring no hooks of their own')
   })
 
+  await t.test('keel-messaging is on in a worktree only where it is switched on for Claude Code in the project', async () => {
+    const settings = join(main, '.claude/settings.local.json'), file = join(wt, '.codex/config.toml')
+    assert.ok(!(await asked(wt)).skills.includes('keel-messaging:messaging'), 'off by default')
+    put(settings, JSON.stringify({ enabledPlugins: { 'keel-messaging@keel': true } }))
+    assert.equal(keel('worktree', wt).status, 0)
+    assert.match(readFileSync(file, 'utf8'), /\[plugins\."keel-messaging@keel"\]\nenabled = true/)
+    assert.ok((await asked(wt)).skills.includes('keel-messaging:messaging'))
+    assert.ok(!(await asked(main)).skills.includes('keel-messaging:messaging'), 'not in the main checkout')
+    rmSync(settings)
+    assert.equal(keel('worktree', wt).status, 0)
+    assert.doesNotMatch(readFileSync(file, 'utf8'), /keel-messaging/)
+  })
+
   await t.test('a session there gets the rules, the Codex page and CLAUDE.md, and its time is logged', async () => {
     const run = await codexExec(wt, 'hello')
     assert.equal(run.requests.length, 2, run.text)
@@ -123,6 +137,32 @@ test('Keel in Codex', { skip }, async t => {
     assert.ok(JSON.parse(run.requests[0]).tools.some(x => x.name === 'update_plan'), 'the plan list is on')
     assert.deepEqual(timeLog().map(e => e.event), ['SessionStart', 'UserPromptSubmit', 'PostToolUse', 'Stop', 'SessionEnd'])
     assert.equal(timeLog()[0].phase, '2')
+  })
+
+  await t.test('a running session has a live record (pid, start, cwd, busy during its turn) that is gone when it ends', async () => {
+    const dir = join(home, '.keel/plugins/keel/data/codex-sessions')
+    // Where ps isn't allowed (a sandbox), a stand-in that says every process is codex.
+    const was = env.PATH
+    if (!psWorks) {
+      const fake = join(T, 'fake-ps'); mkdirSync(fake, { recursive: true })
+      writeFileSync(join(fake, 'ps'), '#!/bin/bash\ncase "$*" in (*lstart*) echo "Thu Dec  8 04:58:06 2026" ;; (*) echo "1 /usr/local/bin/codex" ;; esac\n'); chmodSync(join(fake, 'ps'), 0o755)
+      env.PATH = `${fake}:${was}`
+    }
+    try {
+      // The tool call runs mid-turn: what it prints is the record while the turn is busy.
+      const run = await codexExec(wt, 'hello', `cat ${dir}/*.live.json`, { flags: ['--sandbox', 'danger-full-access'] })
+      const id = timeLog().at(-1).session
+      const item = JSON.parse(run.requests.at(-1)).input.find(i => /call_output/.test(i.type ?? ''))
+      const out = typeof item.output === 'string' ? item.output : JSON.stringify(item.output)
+      const rec = JSON.parse(out.slice(out.indexOf('{'), out.lastIndexOf('}') + 1))
+      assert.equal(rec.sessionId, id)
+      assert.equal(rec.status, 'busy')
+      assert.equal(rec.cwd, wt)
+      assert.ok(Number.isInteger(rec.pid) && rec.pid > 0, 'the pid of the Codex process')
+      assert.match(rec.procStart, /^\w{3} \w{3} \d+ \d\d:\d\d:\d\d \d{4}$/)
+      assert.ok(rec.startedAt && rec.statusAt)
+      assert.ok(!existsSync(join(dir, `${id}.live.json`)), 'SessionEnd removed it')
+    } finally { env.PATH = was }
   })
 
   await t.test('the plan is refused in the session that did the research, opened by the agent or typed; a new session may open it', async () => {
@@ -280,7 +320,7 @@ test('Keel in Codex', { skip }, async t => {
     const r = keel('setup', '--yes')
     assert.equal(r.status, 0, r.stdout + r.stderr)
     assert.match(keel('setup', '--yes').stdout, /nothing to change/)
-    for (const id of ['keel@keel', 'keel-linear@keel']) assert.equal(pluginEnabled(readFileSync(config, 'utf8'), id), false, id)
+    for (const id of ['keel@keel', 'keel-linear@keel', 'keel-messaging@keel']) assert.equal(pluginEnabled(readFileSync(config, 'utf8'), id), false, id)
     assert.equal(keel('ready', wt).status, 0)
   })
 
@@ -296,8 +336,8 @@ test('Keel in Codex', { skip }, async t => {
 
   await t.test('the rules: reading is allowed, changes ask', () => {
     const decision = line => JSON.parse(execFileSync('codex', ['execpolicy', 'check', '--rules', join(codexHome, 'rules/keel.rules'), ...line.split(' ')], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })).decision ?? null
-    for (const c of ['linear issue get ABC-1', 'linear issue list', 'keel time', 'keel project profile --json', 'slack message thread C1 1.2', 'keel-board peers --md', 'keel session restart']) assert.equal(decision(c), 'allow', c)
-    for (const c of ['linear issue update ABC-1 --state Done', 'linear comment create ABC-1 hi', 'slack message send C1 hi', 'codex queue --thread A:X-1 --message hi', 'keel worktree remove x', 'keel-board device-run self ping']) assert.equal(decision(c), 'prompt', c)
+    for (const c of ['linear issue get ABC-1', 'linear issue list', 'keel time', 'keel project profile --json', 'slack message thread C1 1.2', 'keel-board peers --md', 'keel session restart', 'keel-messaging peers --md']) assert.equal(decision(c), 'allow', c)
+    for (const c of ['linear issue update ABC-1 --state Done', 'linear comment create ABC-1 hi', 'slack message send C1 hi', 'codex queue --thread A:X-1 --message hi', 'keel-messaging send KAR-1 hi', 'keel worktree remove x', 'keel-board device-run self ping']) assert.equal(decision(c), 'prompt', c)
     for (const c of ['keel project profile --set /x', 'keel project profile set a b', 'keel project add']) assert.equal(decision(c), null, c)
   })
 })
@@ -320,5 +360,86 @@ test('keel hook maps what only Codex sends, and never fails', () => {
     assert.equal(hook('Stop', 'on', 'nonsense'), 0)
     const got = readFileSync(join(dir, 'got'), 'utf8').trim().split('\n').map(l => JSON.parse(l))
     assert.deepEqual(got.map(g => [g.hook_event_name, g.notification_type]), [['Notification', 'permission_prompt'], ['Stop', undefined], ['Stop', undefined]])
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('keel hook keeps one live record per Codex session: busy and idle around a turn, name when known, gone at the end', () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'keel-live-')))
+  try {
+    const fake = join(dir, 'scripts'), home = join(dir, 'home'), bin = join(dir, 'bin'), wt = join(dir, 'wt')
+    mkdirSync(join(fake, 'lib'), { recursive: true }); mkdirSync(bin, { recursive: true })
+    for (const f of ['keel-hook', 'lib/codex.sh', 'lib/keel-home.sh']) writeFileSync(join(fake, f), readFileSync(join(SCRIPTS, f)))
+    writeFileSync(join(fake, 'time-log.sh'), '#!/bin/bash\ncat >/dev/null\n')
+    for (const f of ['keel-hook', 'time-log.sh']) chmodSync(join(fake, f), 0o755)
+    put(join(wt, '.codex/config.toml'), '[plugins."keel@keel"]\nenabled = true\n'); mkdirSync(join(wt, '.git'))
+    // A fake ps over a made-up process table: this test process (the hook's parent) → a shell → codex.
+    const table = join(dir, 'table'), calls = join(dir, 'ps-calls')
+    const chain = codexLine => writeFileSync(table, `${process.pid} 500 /bin/zsh Thu Dec 18 04:00:00 2026\n500 ${codexLine ? '400' : '1'} -zsh Thu Dec 18 03:59:00 2026\n${codexLine ? `400 1 ${codexLine} Thu Dec  8 04:58:06 2026\n` : ''}`)
+    writeFileSync(join(bin, 'ps'), `#!/bin/bash
+echo x >>"${calls}"
+pid="\${@: -1}"
+row="$(awk -v p="$pid" '$1 == p' "${table}")" || exit 1
+[ -n "$row" ] || exit 1
+case "$*" in
+  (*lstart*) echo "$row" | cut -d' ' -f4- ;;
+  (*) echo "$row" | awk '{print $2, $3}' ;;
+esac
+`)
+    chmodSync(join(bin, 'ps'), 0o755)
+    const henv = { ...process.env, HOME: home, CODEX_HOME: join(home, '.codex'), PATH: `${bin}:${process.env.PATH}` }
+    for (const k of ['KEEL_TIME_DIR', 'KEEL_CONFIG_DIR']) delete henv[k]
+    const hook = (event, id = 'live1', extra = {}) => spawnSync(join(fake, 'keel-hook'), ['event'], { env: henv, input: JSON.stringify({ hook_event_name: event, session_id: id, cwd: wt, ...extra }), encoding: 'utf8' }).status
+    const file = id => join(home, '.keel/plugins/keel/data/codex-sessions', `${id}.live.json`)
+    const rec = (id = 'live1') => JSON.parse(readFileSync(file(id), 'utf8'))
+    const psCalls = () => existsSync(calls) ? readFileSync(calls, 'utf8').split('\n').filter(Boolean).length : 0
+
+    chain('/Users/x/.local/bin/codex')
+    assert.equal(hook('SessionStart'), 0)
+    let r = rec()
+    assert.deepEqual([r.sessionId, r.pid, r.procStart, r.cwd, r.status, r.name], ['live1', 400, 'Thu Dec 8 04:58:06 2026', wt, 'idle', null])
+    assert.match(r.startedAt, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/)
+    assert.equal(r.statusAt, r.startedAt)
+    const calls0 = psCalls()
+    assert.ok(calls0 > 0)
+    assert.equal(hook('UserPromptSubmit'), 0)
+    assert.equal(rec().status, 'busy')
+    // The tool calls around a turn cost no ps and write nothing.
+    const stamp = readFileSync(file('live1'), 'utf8')
+    for (const e of ['PreToolUse', 'PostToolUse']) assert.equal(hook(e, 'live1', { tool_name: 'Bash', tool_input: { command: 'ls' } }), 0)
+    assert.equal(readFileSync(file('live1'), 'utf8'), stamp)
+    assert.equal(psCalls(), calls0, 'no ps while the status holds')
+    // A subagent's Stop is not the session's.
+    hook('Stop', 'live1', { agent_id: 'sub1' })
+    assert.equal(rec().status, 'busy')
+    // The name Codex shows, once there.
+    put(join(home, '.codex/session_index.jsonl'), JSON.stringify({ id: 'live1', thread_name: 'A:T-1', updated_at: 'x' }) + '\n')
+    assert.equal(hook('Stop'), 0)
+    r = rec()
+    assert.deepEqual([r.status, r.name], ['idle', 'A:T-1'])
+    assert.equal(r.pid, 400)
+    assert.equal(hook('Interrupt'), 0)
+    assert.equal(rec().status, 'idle')
+    assert.equal(hook('SessionEnd'), 0)
+    assert.ok(!existsSync(file('live1')))
+    assert.deepEqual(readdirSync(join(home, '.keel/plugins/keel/data/codex-sessions')).filter(f => f.endsWith('.tmp')), [])
+
+    // A record can come from a later event (the file was cleaned up); a session with no Codex above it gets none.
+    assert.equal(hook('UserPromptSubmit', 'live2'), 0)
+    assert.equal(rec('live2').status, 'busy')
+    chain(null)
+    assert.equal(hook('SessionStart', 'live3'), 0)
+    assert.ok(!existsSync(file('live3')))
+    // A resumed session in a new process: the old record is replaced, or dropped when Codex isn't found.
+    chain('/opt/codex')
+    assert.equal(hook('SessionStart', 'live2'), 0)
+    assert.equal(rec('live2').status, 'idle')
+    chain(null)
+    assert.equal(hook('SessionStart', 'live2'), 0)
+    assert.ok(!existsSync(file('live2')))
+    // Not Keel's checkout: nothing written.
+    rmSync(join(wt, '.codex'), { recursive: true })
+    chain('/opt/codex')
+    assert.equal(hook('SessionStart', 'live4'), 0)
+    assert.ok(!existsSync(file('live4')))
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })

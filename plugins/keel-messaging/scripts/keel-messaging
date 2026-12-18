@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# keel-messaging: find other sessions (peers) and message them (send). Plain Node, nothing to install.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+exec node "$SCRIPT_DIR/keel-messaging.mjs" "$@"

@@ -20,6 +20,22 @@
 #                    (A:ABC-123), for `codex queue --thread`. The person's own /rename
 #                    stays; a resumed session that lost the name to a newer one gets it back
 #
+#   SessionStart, UserPromptSubmit, Stop (Interrupt), SessionEnd
+#                    the session's live record, for keel-board's list of running sessions
+#                    (never PreToolUse: it runs before every tool call, so no extra `ps`):
+#                      <keel data>/codex-sessions/<session id>.live.json
+#                      { sessionId, pid, procStart, cwd, startedAt, status, statusAt, name }
+#                    pid is the Codex process above the hook, procStart its `ps lstart`
+#                    in UTC with the spaces squeezed (the form keel-board compares for a
+#                    Claude session in ~/.claude/sessions/<pid>.json). status is
+#                    busy (a turn is running) or idle; name is the one the session shows
+#                    (Codex's session_index.jsonl, else our .name file) or null.
+#                    SessionStart makes it, the prompt makes it busy, Stop idle,
+#                    SessionEnd removes it. READERS: a record counts only while its pid
+#                    is alive AND that process started at procStart, so the stale record
+#                    of a crashed session is harmless (the 30 day clean-up below removes
+#                    it). No Codex process found above the hook: no record, never a guess
+#
 # ~/.codex/hooks.json is for every Codex session on the Mac, so this does nothing
 # unless the session's checkout switches Keel on: `[plugins."keel@keel"]` with
 # `enabled = true` in its .codex/config.toml (written by `--app codex`).
@@ -95,6 +111,51 @@ case "$EVENT" in
     CTX="$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$OUT" 2>/dev/null)"
     jq -n --rawfile page "$SCRIPTS/../rules/codex.md" --arg c "$CTX" \
       '{hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: ($page + (if $c == "" then "" else "\n\n" + $c end))}}'
+    # *.json covers the live records too
     find "$(dirname "$SEEN")" \( -name '*.json' -o -name '*.name' \) -mtime +30 -delete 2>/dev/null ;;
 esac
+
+# ── the live record (see the header) ─────────────────────────────────────────────────────
+LIVE="${SEEN%.json}.live.json"
+# "<pid> TAB <procStart>" of the nearest Codex process above this hook, else nothing.
+codex_proc() {
+  local IFS=$' \t\n' p="$PPID" n pp c ls # IFS: the caller's `IFS=tab read` would reach in here
+  for ((n = 0; n < 12; n++)); do
+    [ -n "$p" ] && [ "$p" -gt 1 ] 2>/dev/null || return 0
+    read -r pp c < <(ps -o ppid=,comm= -p "$p" 2>/dev/null) || return 0
+    if [ "${c##*/}" = codex ]; then
+      ls="$(TZ=UTC ps -o lstart= -p "$p" 2>/dev/null | tr -s ' ' | sed 's/^ //; s/ $//')"
+      [ -n "$ls" ] && printf '%s\t%s\n' "$p" "$ls"
+      return 0
+    fi
+    p="$pp"
+  done
+}
+live_record() {
+  local want cur="" old="" name now pid="" pstart="" tmp="$LIVE.$$.tmp"
+  case "$EVENT" in
+    (SessionStart | Stop | Interrupt) want=idle ;;
+    (UserPromptSubmit) want=busy ;;
+    (SessionEnd) rm -f "$LIVE"; return 0 ;;
+    (*) return 0 ;;
+  esac
+  # SessionStart always looks again: a resumed session runs in a new process.
+  [ "$EVENT" = SessionStart ] || [ ! -f "$LIVE" ] || IFS=$'\037' read -r cur old < <(jq -r '[.status, (.name // "")] | join("\u001f")' "$LIVE" 2>/dev/null)
+  name="$(tail -n 2000 "${CODEX_HOME:-$HOME/.codex}/session_index.jsonl" 2>/dev/null | grep -F "\"id\":\"$SESSION\"" | tail -1 | jq -r '.thread_name // empty' 2>/dev/null)"
+  [ -n "$name" ] || name="$(head -1 "$NAMED" 2>/dev/null)"
+  [ "$cur" != "$want" ] || [ "$old" != "$name" ] || return 0
+  now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  mkdir -p "$(dirname "$LIVE")" || return 0
+  if [ -n "$cur" ]; then
+    jq -c --arg s "$want" --arg at "$now" --arg n "$name" 'if .status != $s then .status = $s | .statusAt = $at else . end | .name = (if $n == "" then null else $n end)' "$LIVE" >"$tmp" 2>/dev/null && mv -f "$tmp" "$LIVE"
+  else
+    IFS=$'\t' read -r pid pstart < <(codex_proc)
+    [ -n "$pid" ] || { rm -f "$LIVE"; return 0; } # none found: no record, and an old one isn't this process
+    jq -nc --arg id "$SESSION" --argjson pid "$pid" --arg ps "$pstart" --arg cwd "$CWD" --arg now "$now" --arg s "$want" --arg n "$name" \
+      '{sessionId: $id, pid: $pid, procStart: $ps, cwd: $cwd, startedAt: $now, status: $s, statusAt: $now, name: (if $n == "" then null else $n end)}' >"$tmp" 2>/dev/null && mv -f "$tmp" "$LIVE"
+  fi
+  rm -f "$tmp"
+}
+# Not a subagent's events: its Stop would say the session is idle while it still works.
+[ -n "$AGENT" ] || live_record
 exit 0

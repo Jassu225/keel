@@ -11,7 +11,7 @@
       "name": "keel",
       "source": "./plugins/keel",
       "description": "Keel: phased development workflows with Claude (slash commands, agents, launchers, rules and the status line)",
-      "version": "2.21.0",
+      "version": "2.22.0",
       "author": {
         "name": "Jaswanth Sai Sattenapalli"
       },
@@ -34,6 +34,21 @@
       "keywords": [
         "keel",
         "linear"
+      ]
+    },
+    {
+      "name": "keel-messaging",
+      "source": "./plugins/keel-messaging",
+      "description": "Messages between agent sessions of different apps (Claude Code and Codex), Macs and Claude accounts: the peers table with each session's routes, keel-messaging send, and delivery into Claude Code sessions",
+      "version": "0.1.0",
+      "author": {
+        "name": "Jaswanth Sai Sattenapalli"
+      },
+      "repository": "https://github.com/Jassu225/keel",
+      "keywords": [
+        "keel",
+        "messaging",
+        "codex"
       ]
     },
     {

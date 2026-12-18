@@ -162,9 +162,11 @@ import {
   projectWorkflowType,
   unitCompleted,
 } from './lib/phasemodel.js';
-import { joinUnit, sessionMatchesUnit } from './lib/join.js';
+import { joinUnit, sameOrUnder, sessionMatchesUnit } from './lib/join.js';
 import { CLAUDE_SESSIONS_DIR, readLiveProcesses, toLiveSession, type LiveProcess } from './lib/claude-sessions.js';
 import { peerSessions, peerSessionsSig } from './lib/peers.js';
+import { readCodexProcesses } from './lib/codex-sessions.js';
+import { SessionPlugins } from './lib/session-plugins.js';
 import { parseStateYaml, worktreeHolding } from './lib/stateyaml.js';
 import {
   CLAUDE_PROJECTS_DIR,
@@ -175,7 +177,7 @@ import {
   expandTilde,
   workflowDir,
 } from './lib/paths.js';
-import { isInProject, listWorktrees, toplevel } from './lib/worktree.js';
+import { commonDir, isInProject, listWorktrees, toplevel } from './lib/worktree.js';
 import {
   ANY_PROJECT,
   defaultKsProjectRun,
@@ -1370,6 +1372,7 @@ const pendingOverlays = new Map<string, Array<{ id: string; kind: string; since:
 let knownWorktrees: string[] = []; // every followed project's current worktrees (the union; each context keeps its own)
 let liveSessions: LiveSession[] = []; // Claude processes running now, cards' fields (lib/claude-sessions)
 let liveProcs: LiveProcess[] = []; // the same with Remote Control id and busy/idle (peers)
+let codexProcs: LiveProcess[] = []; // Codex sessions from keel's live records (peers only: no card keeps them)
 let eventsOffset = 0;
 let pbHandle: PbHandle | null = null;
 
@@ -1894,6 +1897,7 @@ async function recomputeProject(): Promise<void> {
 function rescanLiveSessions(): void {
   const before = JSON.stringify(liveSessions);
   liveProcs = readLiveProcesses();
+  codexProcs = readCodexProcesses();
   liveSessions = liveProcs.map(toLiveSession);
   if (JSON.stringify(liveSessions) !== before) scheduleProjectRecompute();
   publishPeerSessions();
@@ -1905,9 +1909,18 @@ function rescanLiveSessions(): void {
 // 15 s tick. The card match uses the cards as last computed: a new session's
 // card shows up on the next tick after its recompute.
 let lastPeerSig: string | null = null;
+const sessionPlugins = new SessionPlugins(pluginLocations());
 function publishPeerSessions(): void {
   if (!deviceWritesOpen()) return;
-  const sessions = peerSessions(liveProcs, [...lastJoined.values()], (id) => sessionDocs.get(id), projectOfCwd, readClaudeAccount());
+  const sessions = peerSessions(
+    liveProcs,
+    [...lastJoined.values()],
+    (id) => sessionDocs.get(id),
+    projectOfCwd,
+    readClaudeAccount(),
+    codexProcs,
+    (cwd, app) => (app === 'codex' ? sessionPlugins.codex(cwd) : sessionPlugins.claude(cwd, rootOfCwd(cwd))),
+  );
   const sig = peerSessionsSig(sessions);
   if (sig === lastPeerSig) return;
   lastPeerSig = sig;
@@ -2386,6 +2399,18 @@ function projectOfCwd(cwd: string): string | null {
   return cwdProject.get(cwd) ?? null;
 }
 
+/** cwd → the main checkout of its followed project (null: none); emptied with cwdProject. */
+const cwdRoot = new Map<string, string | null>();
+function rootOfCwd(cwd: string): string | null {
+  if (!cwdRoot.has(cwd)) {
+    const c = ctxById(projectOfCwd(cwd));
+    // A worktree sits outside its checkout: the root whose git dir it shares (one git call per folder, cached).
+    const cd = c && c.roots.length > 1 && !c.roots.some((r) => sameOrUnder(cwd, r.root)) ? commonDir(cwd) : null;
+    cwdRoot.set(cwd, c ? (c.roots.find((r) => sameOrUnder(cwd, r.root)) ?? c.roots.find((r) => cd !== null && r.commonDir === cd) ?? c.roots[0])?.root ?? null : null);
+  }
+  return cwdRoot.get(cwd) ?? null;
+}
+
 /** `id` when it is a project this Mac follows now, else null. */
 function followedId(id: string | null | undefined): string | null {
   return ctxById(id) ? id! : null;
@@ -2470,6 +2495,7 @@ async function reloadContextsOnce(force: boolean): Promise<void> {
   // A prefix set with `keel project prefix` changes no other part of a context: look at it before the early returns below.
   void syncUnitPrefixes().catch((e) => log('projects: unit prefixes not checked', (e as Error)?.message));
   cwdProject.clear();
+  cwdRoot.clear();
   refreshWorktrees();
   writeTrackedQuiet();
   const describe = (c: ProjectContext): string => `${c.name} (${c.id}${c.linear ? ', Linear' : ''}${c.backup ? '' : ', no backup'})`;

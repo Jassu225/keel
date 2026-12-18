@@ -1,0 +1,14 @@
+{
+  "requires": { "keel-board": ">=0.35.0" },
+  "data": { "collections": ["messages"] },
+  "jobs": [
+    {
+      "name": "deliver",
+      "enabled": true,
+      "run": "scripts/deliver.mjs",
+      "on": { "record": "messages", "start": true, "every": "1m" },
+      "timeout": "1m"
+    }
+  ],
+  "board": { "pages": [{ "id": "messages", "title": "Messages", "entry": "board/messages.tsx" }] }
+}
