@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { autoRefusal } from '@/lib/agents';
-import { autoControl, autoOf } from '@/lib/auto';
+import { autoCommandFailure, autoControl, autoOf } from '@/lib/auto';
+import { useShared } from '@/lib/boardData';
 import type { WorkUnitDoc } from '@/lib/types';
 
 /** How long a click waits for the card to show it (the daemon reads state.yaml every 15 s; another device's takes its command first). */
@@ -13,8 +13,10 @@ const WAIT_MS = 90_000;
  * This device's card: the board writes `auto` into the card's state.yaml itself (/api/auto). Another
  * device's: the board asks its daemon through the message board's `auto` command.
  * The switch follows state.yaml, so it shows the new value once the daemon has read it.
- * A Codex ticket (`app: codex`) can't be turned on yet: its switch is off and disabled, with the reason
- * as its tooltip (turning it off always works; the writer refuses too, src/lib/auto-state.ts).
+ * A refusal (a Codex ticket whose session can't reach the master, say) comes from the writer
+ * (src/lib/auto-state.ts): on this device's card in the route's answer, on another device's from the
+ * posted command's outcome, which the board already streams (`activity.deviceCommands`); the
+ * reason shows as the switch's tooltip instead of the click silently reverting.
  */
 export function AutoSwitch({
   unit,
@@ -35,6 +37,17 @@ export function AutoSwitch({
   const [want, setWant] = useState<boolean | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Another device's card: the posted command, followed until it ends.
+  const [cmdUid, setCmdUid] = useState<string | null>(null);
+  const { activity } = useShared();
+  const failure = autoCommandFailure(activity.deviceCommands, cmdUid);
+  useEffect(() => {
+    if (failure === null) return;
+    setCmdUid(null);
+    setWant(null);
+    setNote(null);
+    setError(failure);
+  }, [failure]);
   useEffect(() => {
     if (want !== null && auto.on === want) {
       setWant(null);
@@ -64,14 +77,14 @@ export function AutoSwitch({
   }
   const pending = want !== null;
   const shownOn = pending ? want : auto.on;
-  const refused = auto.on ? null : autoRefusal(unit);
 
   const toggle = async (e: React.MouseEvent): Promise<void> => {
     e.stopPropagation();
-    if (pending || refused) return;
+    if (pending) return;
     const next = !auto.on;
     setError(null);
     setNote(null);
+    setCmdUid(null);
     setWant(next);
     try {
       const res = await fetch('/api/auto', {
@@ -79,11 +92,14 @@ export function AutoSwitch({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ projectId: unit.projectId, unit: unit.unitId, on: next, ...(isMine ? {} : { deviceId: ownerId }) }),
       });
-      const j = (await res.json().catch(() => ({}))) as { error?: string; why?: string };
+      const j = (await res.json().catch(() => ({}))) as { error?: string; why?: string; uid?: string };
       if (!res.ok) {
         setWant(null);
         setError(j.error ?? `failed (${res.status})`);
-      } else if (j.why) setNote(j.why);
+      } else {
+        if (j.uid) setCmdUid(j.uid);
+        if (j.why) setNote(j.why);
+      }
     } catch (err) {
       setWant(null);
       setError((err as Error).message);
@@ -91,9 +107,7 @@ export function AutoSwitch({
   };
 
   const since = auto.since ? new Date(auto.since).toLocaleString() : null;
-  const title = refused
-    ? refused
-    : error
+  const title = error
     ? `Auto-mode could not be changed: ${error}`
     : pending
       ? note ?? `Waiting for ${isMine ? 'the board' : ownerName} to turn auto-mode ${want ? 'on' : 'off'}…`
@@ -108,11 +122,8 @@ export function AutoSwitch({
       aria-checked={shownOn}
       onClick={toggle}
       title={title}
-      disabled={!!refused}
-      className={`inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-[11px] font-medium ${pending || refused ? 'opacity-60' : ''} ${
-        refused
-          ? 'cursor-not-allowed bg-slate-800 text-slate-500'
-          : error
+      className={`inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-[11px] font-medium ${pending ? 'opacity-60' : ''} ${
+        error
           ? 'bg-red-950 text-red-300 hover:bg-red-900'
           : shownOn
             ? 'bg-emerald-950 text-emerald-300 hover:bg-emerald-900'
@@ -129,8 +140,7 @@ export function AutoSwitch({
       )}
     </button>
   );
-  // A disabled button gets no hover in some browsers: the reason sits on a wrapper too.
-  return refused ? <span title={refused} className="inline-flex">{button}</span> : button;
+  return button;
 }
 
 /** The switch's small state dot: filled when on, a ring when off. */

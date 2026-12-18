@@ -189,14 +189,18 @@ test('masterAddress: the <project name>-master row, with its address, state and 
   );
   const r = masterAddress(rows, KS);
   assert.deepEqual(r.master, { peer: 'karmasuite-master', device: 'B · Mac B', address: 'bridge:session_m', state: 'idle', fresh: true });
-  assert.deepEqual(r.self, { peer: 'A:KAR-7', address: 'bridge:session_me' });
+  assert.deepEqual(r.self, { peer: 'A:KAR-7', address: 'bridge:session_me', app: 'claude' });
+  assert.equal(r.reachable, true);
+  assert.equal(r.restartHelps, false);
   assert.equal(r.why, null);
 });
 
 test('masterAddress: no master, no address, or a device not current: master as far as known, and one line of why', () => {
   const none = masterAddress(peerRows([dev('dev-a', 'A', 1000, [sess({ sessionId: 's1', pid: 1, name: 'A:KAR-7' })])], 'dev-a', NOW, null), KS);
   assert.equal(none.master, null);
-  assert.deepEqual(none.self, { peer: null, address: null }, 'no caller pid: no self');
+  assert.deepEqual(none.self, { peer: null, address: null, app: null }, 'no caller pid: no self');
+  assert.equal(none.reachable, false);
+  assert.equal(none.restartHelps, false);
   assert.match(none.why!, /no master session is running for karmasuite \(looked for karmasuite-master\)/);
 
   const noAddr = masterAddress(peerRows([dev('dev-b', 'B', 1000, [sess({ sessionId: 's2', pid: 2, name: 'karmasuite-master' })])], 'dev-a', NOW, null), KS);
@@ -230,7 +234,7 @@ test('masterAddress: names match ignoring case; the legacy keel-master counts un
     KS,
   );
   assert.equal(both.master?.address, 'bridge:session_ok');
-  assert.equal(both.why, null);
+  assert.match(both.why!, /not among the board's running sessions/, 'the master is fine; the asker is not found, so it is not judged reachable');
 });
 
 test('masterAddress: a running <project>-master wins over a legacy keel-master left from before 0.15', () => {
@@ -262,9 +266,9 @@ test('masterAddress: self.address is the Remote Control id only, never the name'
   // The asking session is on this device with a name but no Remote Control: its name would reach it here, but it has no address.
   const rows = peerRows([dev('dev-a', 'A', 1000, [sess({ sessionId: 's1', pid: 11, name: 'A:KAR-7' })])], 'dev-a', NOW, 11);
   assert.equal(rows[0].address, 'A:KAR-7', 'the peers table still shows the name on this device');
-  assert.deepEqual(masterAddress(rows, KS).self, { peer: 'A:KAR-7', address: null });
+  assert.deepEqual(masterAddress(rows, KS).self, { peer: 'A:KAR-7', address: null, app: 'claude' });
   const rc = peerRows([dev('dev-a', 'A', 1000, [sess({ sessionId: 's1', pid: 11, name: 'A:KAR-7', bridgeSessionId: 'session_me' })])], 'dev-a', NOW, 11);
-  assert.deepEqual(masterAddress(rc, KS).self, { peer: 'A:KAR-7', address: 'bridge:session_me' });
+  assert.deepEqual(masterAddress(rc, KS).self, { peer: 'A:KAR-7', address: 'bridge:session_me', app: 'claude' });
 });
 
 // ── app and account ──
@@ -301,4 +305,74 @@ test('peerSessions: each session says its app and this Mac\'s account', () => {
   const [s] = peerSessions([proc({ pid: 1, sessionId: 's1', cwd: '/w' })], [], () => undefined, () => null, 'acc1');
   assert.equal(s.app, 'claude');
   assert.equal(s.account, 'acc1');
+});
+
+// ── master-address: a verdict for the asking session ──
+test('masterAddress: a Codex asker (found by $CODEX_THREAD_ID) is never reachable, and a restart never helps', () => {
+  const devices = [
+    dev('dev-a', 'A', 10_000, [sess({ sessionId: 'codex-thread-1', pid: 31, name: 'A:KAR-8', app: 'codex' })]),
+    dev('dev-b', 'B', 20_000, [sess({ sessionId: 's2', pid: 21, name: 'karmasuite-master', bridgeSessionId: 'session_m' })]),
+  ];
+  const rows = peerRows(devices, 'dev-a', NOW, null, null, 'codex-thread-1');
+  assert.equal(rows.find((r) => r.you)?.session?.sessionId, 'codex-thread-1');
+  const r = masterAddress(rows, KS);
+  assert.deepEqual(r.self, { peer: 'A:KAR-8', address: null, app: 'codex' });
+  assert.equal(r.master?.address, 'bridge:session_m', 'the master as far as known is still reported');
+  assert.equal(r.reachable, false);
+  assert.equal(r.why, 'no Remote Control in this app');
+  assert.equal(r.restartHelps, false);
+  // Not found in the rows (not published yet): the environment says it is Codex.
+  const unknown = masterAddress(peerRows(devices, 'dev-a', NOW, null, null, 'no-such-thread'), KS, { askerApp: 'codex' });
+  assert.equal(unknown.self.app, 'codex');
+  assert.equal(unknown.reachable, false);
+  assert.equal(unknown.restartHelps, false);
+  // A session id never marks a row on another device.
+  assert.equal(peerRows(devices, 'dev-b', NOW, null, null, 'codex-thread-1').some((x) => x.you), false);
+  // No master running: that is the reason, for any app.
+  const none = masterAddress(peerRows([devices[0]], 'dev-a', NOW, null, null, 'codex-thread-1'), KS);
+  assert.match(none.why!, /no master session is running/);
+  assert.equal(none.restartHelps, false);
+});
+
+test('masterAddress: a Claude Code session with no Remote Control of its own, on any Mac: unreachable, a restart helps; an asker not found is no better', () => {
+  const master = sess({ sessionId: 's2', pid: 21, name: 'karmasuite-master', bridgeSessionId: 'session_m' });
+  const noRc = masterAddress(peerRows([dev('dev-a', 'A', 1000, [sess({ sessionId: 's1', pid: 11, name: 'A:KAR-7' })]), dev('dev-b', 'B', 1000, [master])], 'dev-a', NOW, 11), KS);
+  assert.equal(noRc.self.app, 'claude');
+  assert.equal(noRc.self.address, null);
+  assert.equal(noRc.reachable, false);
+  assert.match(noRc.why!, /no Remote Control address of its own/);
+  assert.equal(noRc.restartHelps, true);
+  // With its own address: reachable.
+  const withRc = masterAddress(peerRows([dev('dev-a', 'A', 1000, [sess({ sessionId: 's1', pid: 11, name: 'A:KAR-7', bridgeSessionId: 'session_me' })]), dev('dev-b', 'B', 1000, [master])], 'dev-a', NOW, 11), KS);
+  assert.equal(withRc.reachable, true);
+  assert.equal(withRc.restartHelps, false);
+  // Master on the same Mac: as before reachable existed, a session with no address of its own still goes to the Inbox
+  // (the master answers to its Remote Control address), and a restart gives it one.
+  const same = masterAddress(
+    peerRows([dev('dev-a', 'A', 1000, [sess({ sessionId: 's1', pid: 11, name: 'A:KAR-7' }), sess({ sessionId: 's2', pid: 21, name: 'karmasuite-master' })])], 'dev-a', NOW, 11),
+    KS,
+  );
+  assert.equal(same.reachable, false);
+  assert.match(same.why!, /no Remote Control address of its own/);
+  assert.equal(same.restartHelps, true);
+  const sameRc = masterAddress(
+    peerRows([dev('dev-a', 'A', 1000, [sess({ sessionId: 's1', pid: 11, name: 'A:KAR-7', bridgeSessionId: 'session_me' }), sess({ sessionId: 's2', pid: 21, name: 'karmasuite-master', bridgeSessionId: 'session_m' })])], 'dev-a', NOW, 11),
+    KS,
+  );
+  assert.equal(sameRc.reachable, true);
+  assert.equal(sameRc.restartHelps, false);
+  // The master itself is the problem (no address, or its device not current): a restart of this session does not help.
+  const stale = masterAddress(peerRows([dev('dev-a', 'A', 1000, [sess({ sessionId: 's1', pid: 11, name: 'A:KAR-7' })]), dev('dev-b', 'B', 20 * 60_000, [master])], 'dev-a', NOW, 11), KS);
+  assert.equal(stale.reachable, false);
+  assert.match(stale.why!, /not current/);
+  assert.equal(stale.restartHelps, false);
+  // The asker is not found (no pid, or its row is not published yet): its own address is not known, so it is not
+  // reachable (the old rule sent a session with `self.address` null to the Inbox), and a restart is the way to get one.
+  const unknown = masterAddress(peerRows([dev('dev-a', 'A', 1000, [sess({ sessionId: 's1', pid: 11, name: 'A:KAR-7' })]), dev('dev-b', 'B', 1000, [master])], 'dev-a', NOW, null), KS);
+  assert.equal(unknown.reachable, false);
+  assert.equal(unknown.self.app, null);
+  assert.equal(unknown.self.address, null);
+  assert.match(unknown.why!, /not among the board's running sessions/);
+  assert.equal(unknown.restartHelps, true);
+  assert.equal(unknown.master?.address, 'bridge:session_m', 'the master as far as known is still reported');
 });

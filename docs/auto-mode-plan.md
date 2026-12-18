@@ -367,3 +367,5 @@ Phase 4 under auto restarts only for Remote Control; when the agent-browser
 tools are missing, keel-browser isn't installed or enabled in the project, and
 the agent tells the master or the user instead of restarting. The text above
 describes the earlier on-demand design.
+
+Auto-mode in Codex (no Remote Control there, the master over keel-messaging's `ask-master`, readiness through `keel auto-ready`, the nudge in the hooks): `codex-auto-mode-plan.md`.

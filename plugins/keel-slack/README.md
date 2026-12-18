@@ -25,3 +25,11 @@ backtick anywhere on the command line, even quoted, stops the sandbox from
 matching `slack` as excluded, and the CLI then dies with `listen EPERM` before
 posting. A trailing newline in the file is dropped.
 
+## In Codex
+
+The plugin has a Codex manifest (`plugin.json`) and the same skill
+(`skills/slack/SKILL.md`: `/keel-slack:slack` in Claude Code, `$keel-slack:slack`
+in Codex). The `slack` command is the same one, on `PATH`, and the same rules
+apply: first word of its own call, never supply the token, backtick text through
+`--text-file`. Not in Codex: the plugin's Claude hooks (its dependencies come
+from `keel setup deps`).

@@ -5,9 +5,12 @@
 #
 #   keel session start --dir [<dir>] [--rc] [--local-plugin <name>]… ["<first message>"] [-- <agent args…>]
 #
-# The agent is settled here and passed on as --app: the folder's ticket's own, else
-# Claude Code. A project's default counts only for what a person types in their own
-# terminal, and this is also how the master and keel-board open sessions (lib/agents.mjs).
+# The agent is settled here and passed on as --app: the folder's ticket's own (written
+# by keel start, which follows the project's default for a ticket), else Claude Code. A
+# new session in a folder with no ticket takes the project's default only when a person
+# types it in their own terminal; the master and keel-board's new-session get Claude
+# Code unless --app says otherwise (lib/agents.mjs). --rc is Claude Code's: a Codex
+# session is started without it, and a note says so.
 #
 # <dir> defaults to this folder. The rest goes to keel session start (a first message is
 # claude's positional prompt: keel session start --dir ~/wt/KAR-123 "Let's work on …").
@@ -43,6 +46,24 @@ for ((i = 0; i < ${#ARGS[@]}; i++)); do
   esac
 done
 if [ -z "$HAS_APP" ] && command -v node >/dev/null 2>&1; then set -- --app "$(node "$SCRIPT_DIR/lib/agents.mjs" session "$ABS")" "$@"; fi
+# Remote Control is Claude Code's only: dropped for a Codex session (before its flag, not after --).
+CODEX_SESSION=""
+for ((i = 1; i <= $#; i++)); do
+  case "${!i}" in
+    --) break ;;
+    --app) j=$((i + 1)); [ "${!j-}" != codex ] || CODEX_SESSION=1 ;;
+    --app=codex) CODEX_SESSION=1 ;;
+  esac
+done
+if [ -n "$CODEX_SESSION" ]; then
+  KEPT=() OWN=""
+  for a in "$@"; do
+    if [ -z "$OWN" ] && [ "$a" = -- ]; then OWN=1; fi
+    if [ -z "$OWN" ] && [ "$a" = --rc ]; then echo "claude-keel-start: Remote Control is Claude Code's; this session is Codex, so it starts without --rc" >&2; continue; fi
+    KEPT+=("$a")
+  done
+  set -- ${KEPT[@]+"${KEPT[@]}"}
+fi
 [ -n "$NAME" ] || NAME="$(ks_peer_name_in "$ABS")"
 
 ks_start_window "$ABS" "$NAME" "$SCRIPT_DIR/claude-keel" "$@" \

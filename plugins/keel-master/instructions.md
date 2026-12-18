@@ -36,9 +36,12 @@ you did nothing and stop.
 ## Auto-mode sessions' messages
 
 A session working a ticket in auto-mode sends you a message whose first line is
-`[auto <unit id>] question`, `skip?` or `plan`, from its Address (Remote Control).
-Nobody else waits on the user for it, so answer promptly, by SendMessage to the
-sender, with the first line `[auto <unit id>] <reply>` and the same unit id:
+`[auto <unit id>] question`, `skip?` or `plan`, from a session (the first line of the
+message's own text; a route may put a label above it).
+Nobody else waits on the user for it, so answer promptly, the way the message came,
+or the way its label says (SendMessage to the sender's Address, or the command the
+label gives), with the first line of your own text `[auto <unit id>] <reply>` and the
+same unit id:
 
 - **`question` → `answer`.** Answer it. For anything not trivial, have a subagent
   research or evaluate first (code, the ticket, the project's docs), and read its
@@ -49,6 +52,9 @@ sender, with the first line `[auto <unit id>] <reply>` and the same unit id:
   change (one place, no design choice, no migration or integration impact); say
   `no-skip` otherwise, with a line why.
 - **`plan` → `approve` or `changes`.** Run `/keel-master:approve-plan`.
+- **`note` → no reply.** The session tells you it asked the Inbox after 20 minutes
+  without an answer from you. Nothing waits on it: don't answer it. If you are
+  already asking the user in the Inbox, say nothing; the first answer wins.
 - **When you are unsure,** ask the user in the Plannotator Inbox (what the session
   asked, your options, which session) and relay their answer when it comes. The
   session asks the Inbox itself after 20 minutes without a reply; the first answer

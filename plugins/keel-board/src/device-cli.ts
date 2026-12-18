@@ -59,13 +59,18 @@
 //                                       not current ("last seen …"). --json (printed also
 //                                       on exit 1):
 //     { project, master: { peer, device, address, state, fresh } | null,
-//       self: { peer | null, address | null } (the asking session, $CLAUDE_PID;
-//               address = its Remote Control id only),
-//       why: string | null }
+//       self: { peer | null, address | null, app: claude | codex | null } (the asking
+//               session, $CLAUDE_PID or Codex's $CODEX_THREAD_ID; address = its Remote
+//               Control id only),
+//       reachable: boolean (the asker can reach the master over Remote Control; = why is null),
+//       why: string | null (a Codex asker: "no Remote Control in this app"),
+//       restartHelps: boolean (a Claude Code session without its own address, or not found
+//               among the sessions, the master current: a restart with Remote Control would
+//               make it reachable) }
 //                                       Project: --project, else $KEEL_MASTER_PROJECT,
 //                                       else the current folder's.
 //   keel-board device-run <device> <command> [<ticket|dir|unit>] [--project <id|name>]
-//                      [--from <who>] [--note <why>] [--wait [<seconds>]] [--auto] [--json]
+//                      [--from <who>] [--note <why>] [--wait [<seconds>]] [--auto] [--app claude|codex] [--json]
 //                                       the message board (lib/device-commands.ts):
 //                                       ask <device>'s daemon (its label A/B, name,
 //                                       id, or "self") to run one command: ping,
@@ -73,7 +78,10 @@
 //                                       <absolute dir on that device>,
 //                                       restart-session <KAR-123>, backup [<unit>],
 //                                       auto <unit> on|off (auto-mode for a ticket or
-//                                       unit); start-ticket also takes --auto.
+//                                       unit); start-ticket also takes --auto and
+//                                       --app claude|codex (the agent to open it in;
+//                                       without it the project's default; an older
+//                                       daemon refuses the command).
 //                                       --project: which project (an id, or a name
 //                                       resolved through the store's projects rows);
 //                                       needed when that device follows several.
@@ -106,7 +114,7 @@ import { unitIdsCommand } from './lib/unit-ids.js';
 import { masterStopChange } from './lib/master-device.js';
 import { formatPeers, formatPeersMarkdown, masterAddress, peerRows, type PeerRow } from './lib/peers.js';
 import { randomUUID } from 'node:crypto';
-import { COMMANDS, isCommandName } from './lib/device-commands.js';
+import { APPS, COMMANDS, isCommandName } from './lib/device-commands.js';
 import { readClaudeAccount } from './lib/claude-account.js';
 import type { DeviceCommandDoc, DeviceDoc, DeviceStore, ProjectDoc } from './lib/db/types.js';
 import {
@@ -135,31 +143,43 @@ function timed<T>(p: Promise<T>): Promise<T> {
 }
 
 /**
+ * Who is asking: a Claude Code session ($CLAUDE_PID, set only in Claude's own shells) or a Codex
+ * session ($CODEX_THREAD_ID, its session id). Claude's wins when both are set.
+ */
+function askerIds(): { callerPid: number | null; callerSessionId: string | null; app: 'claude' | 'codex' | null } {
+  const pid = Number(process.env.CLAUDE_PID);
+  if (Number.isInteger(pid) && pid > 0) return { callerPid: pid, callerSessionId: null, app: 'claude' };
+  const thread = process.env.CODEX_THREAD_ID?.trim();
+  if (thread) return { callerPid: null, callerSessionId: thread, app: 'codex' };
+  return { callerPid: null, callerSessionId: null, app: null };
+}
+
+/**
  * The rows of `keel-board peers`: from the store, else the daemon's devices cache
  * (exit 2 when neither answers). `names`: project id → name for the Project column.
  */
 async function readPeers(selfId: string, now: number): Promise<{ source: 'store' | 'cache'; updatedAt: string; rows: PeerRow[]; names: Map<string, string> }> {
-  const pid = Number(process.env.CLAUDE_PID);
-  const callerPid = Number.isInteger(pid) && pid > 0 ? pid : null;
+  const { callerPid, callerSessionId } = askerIds();
   let names = projectNames();
   try {
     const store = createProvider(loadConfig()).devices();
     const devices = await timed(store.getDevices());
-    const rows = peerRows(devices, selfId, now, callerPid, readClaudeAccount());
+    const rows = peerRows(devices, selfId, now, callerPid, readClaudeAccount(), callerSessionId);
     // Names for the Project column, only needed with two or more projects in the rows.
     if (new Set(rows.map((r) => r.session?.projectId).filter(Boolean)).size > 1) names = projectNames(await projectRows(store));
     return { source: 'store', updatedAt: new Date(now).toISOString(), rows, names };
   } catch (e) {
     const cache = readDevicesCache(dataDir());
     if (!cache) fail(2, `can't read the store (${(e as Error).message}) and the daemon has no devices cache yet`);
-    return { source: 'cache', updatedAt: cache.updatedAt, rows: peerRows(cache.devices, selfId, now, callerPid, readClaudeAccount()), names };
+    return { source: 'cache', updatedAt: cache.updatedAt, rows: peerRows(cache.devices, selfId, now, callerPid, readClaudeAccount(), callerSessionId), names };
   }
 }
 
 /**
  * `keel-board master-address [--project <id|name>] [--json]`: where to message a
- * project's master (lib/peers.ts masterAddress). Exit 0 when it has an address
- * and its device is current, 1 (one line of why) when not, 2 usage / no store.
+ * project's master (lib/peers.ts masterAddress). Exit 0 when the asking session can
+ * reach it (it has an address, its device is current, and the asker has Remote Control
+ * where the master is on another Mac), 1 (one line of why) when not, 2 usage / no store.
  */
 async function masterAddressCmd(rest: string[], selfId: string, json: boolean): Promise<void> {
   if (rest.includes('--project') && flag(rest, '--project') === undefined) fail(2, '--project needs a project id or name');
@@ -183,9 +203,10 @@ async function masterAddressCmd(rest: string[], selfId: string, json: boolean): 
   } catch {
     legacyProjectId = null;
   }
-  const found = masterAddress(peers.rows, p, { followedCount: trackedProjects(tracked).length, legacyProjectId });
+  const found = masterAddress(peers.rows, p, { followedCount: trackedProjects(tracked).length, legacyProjectId, askerApp: askerIds().app });
   if (json) console.log(JSON.stringify({ project: p.id, ...found }, null, 2));
   else if (!found.why) console.log(`${found.master!.peer}\t${found.master!.address}\t${found.master!.device}\t${found.master!.state}`);
+  if (!json && found.why && found.restartHelps) console.error('keel-board: a restart with Remote Control would reach it (restartHelps)');
   if (found.why) {
     console.error(`keel-board: ${found.why}`);
     process.exit(1);
@@ -431,22 +452,28 @@ function findDevice(devices: DeviceDoc[], key: string, self: string): DeviceDoc 
 const TERMINAL = new Set(['ok', 'failed', 'refused', 'expired']);
 
 function describe(c: DeviceCommandDoc, names: Map<string, string>): string {
-  const arg = `${c.args?.ticket ?? c.args?.dir ?? c.args?.unit ?? ''}${c.args?.on !== undefined ? ` ${c.args.on ? 'on' : 'off'}` : ''}${c.args?.auto ? ' --auto' : ''}${c.args?.project ? ` (${c.args.project})` : ''}`.trim();
+  const arg = `${c.args?.ticket ?? c.args?.dir ?? c.args?.unit ?? ''}${c.args?.on !== undefined ? ` ${c.args.on ? 'on' : 'off'}` : ''}${c.args?.auto ? ' --auto' : ''}${c.args?.app ? ` --app ${c.args.app}` : ''}${c.args?.project ? ` (${c.args.project})` : ''}`.trim();
   const to = names.get(c.to) ?? c.to.slice(0, 8);
   return `${c.createdAt.slice(0, 16).replace('T', ' ')}  ${c.from?.by ?? '?'} → ${to}: ${c.command}${arg ? ` ${arg}` : ''}  [${c.status}]${c.message ? ` ${c.message}` : ''}`;
 }
 
 async function deviceRun(rest: string[], selfId: string, json: boolean): Promise<void> {
-  const valued = ['--from', '--note', '--wait', '--project'];
+  const valued = ['--from', '--note', '--wait', '--project', '--app'];
   const [deviceKey, command, arg, arg2] = positional(rest, valued);
   if (!deviceKey || !command) {
-    fail(2, `usage: keel-board device-run <device> <command> [<ticket|dir|unit>] [--project <id|name>] [--from <who>] [--note <why>] [--wait [<s>]] [--auto] [--json]\n  auto-mode: start-ticket <KAR-123> --auto | auto <unit> on|off\ncommands:\n${Object.entries(COMMANDS).map(([n, d]) => `  ${n.padEnd(16)} ${d}`).join('\n')}`);
+    fail(2, `usage: keel-board device-run <device> <command> [<ticket|dir|unit>] [--project <id|name>] [--from <who>] [--note <why>] [--wait [<s>]] [--auto] [--app claude|codex] [--json]\n  auto-mode: start-ticket <KAR-123> --auto | auto <unit> on|off\ncommands:\n${Object.entries(COMMANDS).map(([n, d]) => `  ${n.padEnd(16)} ${d}`).join('\n')}`);
   }
   if (!isCommandName(command)) fail(2, `unknown command "${command}" (one of: ${Object.keys(COMMANDS).join(', ')})`);
   const args: DeviceCommandDoc['args'] = {};
   if (rest.includes('--auto')) {
     if (command !== 'start-ticket') fail(2, `--auto goes with start-ticket only (${command} takes no auto flag); to turn auto-mode on or off for a ticket: device-run <device> auto <unit> on|off`);
     args.auto = true;
+  }
+  if (rest.includes('--app')) {
+    const app = flag(rest, '--app');
+    if (command !== 'start-ticket') fail(2, `--app goes with start-ticket only (${command} takes no app)`);
+    if (app === undefined || !APPS.includes(app)) fail(2, `--app needs one of: ${APPS.join(', ')}`);
+    args.app = app;
   }
   if (command === 'auto') {
     if (!arg || (arg2 !== 'on' && arg2 !== 'off')) fail(2, 'usage: keel-board device-run <device> auto <unit> on|off [--project <id|name>] [--from <who>]');
@@ -498,7 +525,7 @@ async function deviceRun(rest: string[], selfId: string, json: boolean): Promise
   const name = `${target.label ? `${target.label} · ` : ''}${target.name || target.defaultName || target.deviceId}`;
   if (!rest.includes('--wait')) {
     if (json) console.log(JSON.stringify({ posted: true, ...doc }, null, 2));
-    else console.log(`posted ${command}${arg ? ` ${arg}` : ''}${command === 'auto' ? ` ${arg2}` : ''}${args.auto ? ' --auto' : ''} for ${name} (${doc.uid}); keel-board commands shows its outcome`);
+    else console.log(`posted ${command}${arg ? ` ${arg}` : ''}${command === 'auto' ? ` ${arg2}` : ''}${args.auto ? ' --auto' : ''}${args.app ? ` --app ${args.app}` : ''} for ${name} (${doc.uid}); keel-board commands shows its outcome`);
     process.exit(0);
   }
   const secs = Number(flag(rest, '--wait') ?? 180);

@@ -128,6 +128,16 @@ export function parseState(text: string): ParsedState | null {
       if (block === 'version') stated = Number(scalar(line.slice('version:'.length))) || null
       inIterations = false
       iteration = null
+      // The flow form, `auto: { on: true, since: "…", by: you }` (the rules show it): the keys are on this line.
+      if (block === 'auto') {
+        const flow = /^auto:[ \t]*\{(.*)\}/.exec(line)?.[1]
+        for (const pair of flow?.matchAll(/\b(on|since|by):[ \t]*("[^"]*"|'[^']*'|[^,}]*)/g) ?? []) {
+          const value = scalar(pair[2] ?? '')
+          if (pair[1] === 'on') auto.on = value === 'true'
+          else if (pair[1] === 'since') auto.since = value
+          else auto.by = value
+        }
+      }
       if (block === 'ticket' || block === 'project') kind = block
       // A unit from any other source (`unit:`, written by keel start) runs the
       // ticket's phases and has the same three fields; its url may be empty.

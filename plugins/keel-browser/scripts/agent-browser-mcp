@@ -16,9 +16,14 @@
 # navigation and interaction, recording and batch, saved sign-in state, tabs).
 set -euo pipefail
 
-# The newest agent-browser release on every start (npx re-resolves `latest`
-# against the registry). KEEL_AGENT_BROWSER_VERSION pins one, e.g. to step
-# back from a release that broke something.
+# agent-browser runs from a copy installed once into this plugin's data folder
+# (below), never from `npx` on every start: a cold `npx` fetch can outlast the
+# MCP start window of a client (Codex's), which then drops the tools for the
+# whole session without a word. KEEL_AGENT_BROWSER_VERSION pins one release,
+# e.g. 0.41.2, to step back from a release that broke something; unset, the
+# version the registry last named as latest runs once installed, and the
+# registry is asked again in the background (at most every 6 hours) for the
+# next start.
 AGENT_BROWSER_VERSION="${KEEL_AGENT_BROWSER_VERSION:-latest}"
 
 plugin_root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -80,4 +85,144 @@ export AGENT_BROWSER_ARGS="--window-size=${window%x*},${window#*x}"$'\n'"--windo
 # each navigation. Defining them shows nothing until the skill calls them.
 export AGENT_BROWSER_INIT_SCRIPTS="$plugin_root/skills/test-video/scripts/title-card.js"
 
-exec npx -y "agent-browser@${AGENT_BROWSER_VERSION}" mcp --tools "${KEEL_BROWSER_TOOLS:-core,debug,state,tabs}"
+# --- agent-browser: an installed copy, run directly -------------------------
+# Copies live in <this plugin's data folder>/agent-browser/<version>/ (Keel's
+# folder layout comes from keel-home.sh, found through keel's own folder).
+# A new copy is installed into a staging folder and renamed into place, so a
+# copy that is running is never changed. `.checked` holds the version the
+# registry last named as `latest`: that is the one that runs once installed
+# (the highest folder is not: a release pulled back, or a version pinned once,
+# would win forever). Every start touches `.used` in the folder it runs, and a
+# copy is deleted only after 14 days without a start, never while it is the
+# registry's version. Anything that goes wrong here falls back to `npx`, the
+# way this launcher always started it.
+mcp_args=(mcp --tools "${KEEL_BROWSER_TOOLS:-core,debug,state,tabs}")
+
+ab_base=""
+keel_bin="$HOME/.local/bin/keel"
+[ -x "$keel_bin" ] || keel_bin="$(command -v keel 2>/dev/null || true)"
+if [ -n "$keel_bin" ]; then
+  keel_root="$("$keel_bin" root keel 2>/dev/null || true)"
+  if [ -n "$keel_root" ] && [ -f "$keel_root/scripts/lib/keel-home.sh" ]; then
+    # shellcheck disable=SC1091
+    . "$keel_root/scripts/lib/keel-home.sh"
+    ab_base="$(kh_plugin_dir keel-browser data)/agent-browser"
+  fi
+fi
+
+# Days a copy may go without a start before it is deleted.
+AB_KEEP_DAYS=14
+
+# True when version $1 is installed under $ab_base.
+ab_has() { [ -x "$ab_base/$1/node_modules/.bin/agent-browser" ]; }
+
+# The installed version in $1 (a folder with node_modules), or nothing.
+ab_installed_version() {
+  [ -x "$1/node_modules/.bin/agent-browser" ] || return 0
+  node -p "require('$1/node_modules/agent-browser/package.json').version" 2>/dev/null || true
+}
+
+# The version the registry last named as latest (.checked), or nothing.
+ab_registry_version() {
+  local v
+  v="$(head -n 1 "$ab_base/.checked" 2>/dev/null | tr -d '[:space:]' || true)"
+  if [[ "$v" =~ ^[0-9][0-9A-Za-z.+-]*$ ]]; then printf '%s' "$v"; fi
+}
+
+# The newest installed version under $ab_base, or nothing.
+ab_newest() {
+  local d
+  for d in "$ab_base"/[0-9]*; do
+    if [ -x "$d/node_modules/.bin/agent-browser" ]; then printf '%s\n' "${d##*/}"; fi
+  done | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1
+}
+
+# Writes version $1 into .checked (a new file renamed over it: never half written).
+ab_record() {
+  printf '%s\n' "$1" > "$ab_base/.checked.$$" 2>/dev/null && mv -f "$ab_base/.checked.$$" "$ab_base/.checked" 2>/dev/null || true
+}
+
+# Installs agent-browser@$1 (a version or `latest`) and renames it to
+# $ab_base/<its version>. Prints the version; nothing when it failed.
+# npm's output goes to stderr: stdout is the MCP stream.
+ab_install() {
+  local stage v
+  mkdir -p "$ab_base" 2>/dev/null || return 0
+  # A staging folder left by an install that was killed.
+  find "$ab_base" -maxdepth 1 -name '.staging.*' -mmin +60 -exec rm -rf {} + 2>/dev/null || true
+  stage="$(mktemp -d "$ab_base/.staging.XXXXXX" 2>/dev/null)" || return 0
+  if npm install --prefix "$stage" --no-audit --no-fund --no-progress "agent-browser@$1" >&2 </dev/null; then
+    v="$(ab_installed_version "$stage")"
+    if [ -n "$v" ]; then
+      # rename(2) through node: it fails when the folder is already there with
+      # something in it (another start installed the same version meanwhile),
+      # where `mv` would move the staging folder inside it.
+      if ! ab_has "$v"; then
+        node -e 'try { require("fs").renameSync(process.argv[1], process.argv[2]) } catch (e) { process.exit(1) }' "$stage" "$ab_base/$v" 2>/dev/null || true
+      fi
+      rm -rf "$stage"
+      if ab_has "$v"; then printf '%s' "$v"; fi
+      return 0
+    fi
+  fi
+  rm -rf "$stage"
+}
+
+# Deletes the copies not started for $AB_KEEP_DAYS days, except version $1.
+ab_prune() {
+  local d v marker
+  for d in "$ab_base"/[0-9]*; do
+    [ -d "$d" ] || continue
+    v="${d##*/}"
+    [ "$v" = "$1" ] && continue
+    marker="$d/.used"
+    [ -e "$marker" ] || marker="$d"
+    if [ -n "$(find "$marker" -maxdepth 0 -mmin "+$((AB_KEEP_DAYS * 24 * 60))" 2>/dev/null)" ]; then
+      rm -rf "${ab_base:?}/$v"
+    fi
+  done
+}
+
+# At most every 6 hours, in the background: asks the registry for `latest`,
+# records it, installs it when it isn't here, and prunes. Never touches this
+# server's own stdin or stdout. Only runs unpinned.
+ab_refresh() {
+  local stamp="$ab_base/.checked" latest
+  if [ -f "$stamp" ] && [ -z "$(find "$stamp" -mmin +360 2>/dev/null)" ]; then return 0; fi
+  touch "$stamp" 2>/dev/null || return 0
+  latest="$(npm view agent-browser version 2>/dev/null || true)"
+  if [[ "$latest" =~ ^[0-9][0-9A-Za-z.+-]*$ ]]; then
+    if ! ab_has "$latest"; then ab_install "$latest" >/dev/null 2>&1 || true; fi
+    if ab_has "$latest"; then ab_record "$latest"; fi
+  fi
+  ab_prune "$(ab_registry_version)"
+}
+
+if [ -n "$ab_base" ] && command -v npm >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+  ab_ver=""
+  case "$AGENT_BROWSER_VERSION" in
+    latest)
+      ab_ver="$(ab_registry_version)"
+      if [ -z "$ab_ver" ] || ! ab_has "$ab_ver"; then ab_ver="$(ab_newest)"; fi
+      if [ -z "$ab_ver" ]; then
+        echo "agent-browser-mcp: installing agent-browser (first start, once)..." >&2
+        ab_ver="$(ab_install latest)"
+        if [ -n "$ab_ver" ]; then ab_record "$ab_ver"; fi
+      else
+        ( ab_refresh ) </dev/null >/dev/null 2>&1 &
+      fi ;;
+    [0-9]*.[0-9]*.[0-9]*)
+      ab_ver="$AGENT_BROWSER_VERSION"
+      if ! ab_has "$ab_ver"; then
+        echo "agent-browser-mcp: installing agent-browser $ab_ver (once)..." >&2
+        ab_ver="$(ab_install "$ab_ver")"
+      fi ;;
+  esac
+  if [ -n "$ab_ver" ] && ab_has "$ab_ver"; then
+    touch "$ab_base/$ab_ver/.used" 2>/dev/null || true
+    exec "$ab_base/$ab_ver/node_modules/.bin/agent-browser" "${mcp_args[@]}"
+  fi
+  echo "agent-browser-mcp: no installed copy, starting through npx" >&2
+fi
+
+exec npx -y "agent-browser@${AGENT_BROWSER_VERSION}" "${mcp_args[@]}"

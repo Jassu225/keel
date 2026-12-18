@@ -401,3 +401,46 @@ test('askedBy: plain characters only, never a leading dash, a default when nothi
   assert.equal(askedBy({ by: 42 }), 'device-run');
   assert.equal(askedBy({ by: 'x'.repeat(200) }).length, 64);
 });
+
+// ── start-ticket --app ──
+test('refusal: app is a known agent on start-ticket only', () => {
+  for (const app of ['claude', 'codex']) assert.equal(refusal({ command: 'start-ticket', args: { ticket: 'KAR-1', app } }, ctx), null, app);
+  assert.equal(refusal({ command: 'start-ticket', args: { ticket: 'KAR-1', app: 'codex', auto: true } }, ctx), null);
+  for (const app of ['gemini', 'CODEX', '', 1, true, null] as never[]) {
+    assert.match(refusal({ command: 'start-ticket', args: { ticket: 'KAR-1', app } }, ctx)!, /app must be one of: claude, codex/, String(app));
+  }
+  for (const [command, args] of [
+    ['ping', {}],
+    ['new-session', { dir: root }],
+    ['restart-session', { ticket: 'KAR-1' }],
+    ['backup', {}],
+    ['auto', { unit: 'KAR-1', on: true }],
+  ] as const) {
+    assert.match(refusal({ command, args: { ...args, app: 'codex' } }, ctx)!, /takes no app/, command);
+  }
+  // Still no free text, with app or without.
+  assert.match(refusal({ command: 'start-ticket', args: { ticket: 'KAR-1', app: 'codex', prompt: 'x' } as never }, ctx)!, /unknown argument prompt/);
+});
+
+test('start-ticket --app: keel-start-ticket gets --app (with or without --auto); no app, no flag', async () => {
+  const run = async (args: Record<string, unknown>): Promise<Step[]> => {
+    const steps: Step[] = [];
+    await runCommand(
+      { command: 'start-ticket', args: { ticket: 'KAR-9', ...args } as never, from: { deviceId: 'dev-a', by: 'karmasuite-master' } },
+      ctx,
+      async (s) => {
+        steps.push(s);
+        return s.name === 'keel-start-ticket' ? { code: 0, output: 'KEEL_WORKTREE=/wt/kar-9\nKEEL_PROMPT=go\n' } : { code: 0, output: 'opened' };
+      },
+      { version: '0.36.0', device: 'B' },
+      {},
+    );
+    return steps;
+  };
+  assert.deepEqual((await run({ app: 'codex' }))[0].args, ['KAR-9', '--no-launch', '--app', 'codex']);
+  const auto = await run({ app: 'codex', auto: true });
+  assert.deepEqual(auto[0].args, ['KAR-9', '--no-launch', '--auto', '--app', 'codex']);
+  // The open step is unchanged: keel drops --rc for a Codex session itself.
+  assert.deepEqual(auto[1].args, ['/wt/kar-9', '--rc', 'go']);
+  assert.deepEqual((await run({}))[0].args, ['KAR-9', '--no-launch']);
+});

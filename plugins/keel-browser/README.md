@@ -11,10 +11,20 @@ enabled in that project (`keel setup doctor` says which).
 
 - **agent-browser MCP server** (`.mcp.json` → `scripts/agent-browser-mcp`):
   [agent-browser](https://agent-browser.dev) (Vercel Labs, Apache-2.0), run
-  with `npx` at its newest release on every start (`KEEL_AGENT_BROWSER_VERSION`
-  pins one, e.g. `0.41.2`, to step back from a release that broke something). It drives Chrome over CDP with compact
+  from a copy installed once into the plugin's data folder
+  (`<data folder>/agent-browser/<version>/`, found through Keel's `keel-home.sh`):
+  the first start installs the newest release, later starts run it at once, and the
+  registry is asked in the background (at most every 6 hours) which release is
+  `latest`: that one is installed when missing and runs from the next start (the
+  version it named, not the highest folder, so a release pulled back wins too), so
+  a cold `npx` download never outlasts a client's MCP start window. Every start
+  marks the copy it runs; a copy is deleted only after 14 days without a start,
+  never the registry's version, so a session still running one is not cut off.
+  Without `keel`, `npm` or `node`, or when the install fails, the launcher falls
+  back to `npx`. `KEEL_AGENT_BROWSER_VERSION` pins one release,
+  e.g. `0.41.2`, to step back from a release that broke something. It drives Chrome over CDP with compact
   accessibility snapshots and `@eN` refs, which take far fewer tokens than full
-  page dumps. Tools are `mcp__plugin_keel-browser_agent-browser__agent_browser_*`.
+  page dumps. Tools are `mcp__plugin_keel-browser_agent-browser__agent_browser_*` in Claude Code.
   - **One browser per checkout:** the MCP server script (`scripts/agent-browser-mcp`) sets `AGENT_BROWSER_SESSION`
     to `ks-<checkout folder>` (a long folder name is cut to 15 characters
     plus a hash, because agent-browser's socket path is capped at 103
@@ -118,3 +128,23 @@ report.md                one row per check: PASS/FAIL, what was seen, time in th
 agent-browser's `--contact-sheet` is not used: when its frame analysis falls
 behind (seen on a 13-minute, 3024×1722 recording), `record stop` fails and
 the whole video is lost.
+
+## In Codex
+
+The plugin has a Codex manifest (`plugin.json`) and the `test-video` skill
+(`$keel-browser:test-video`) works there. The plugin ships no MCP file for Codex:
+`keel setup codex` writes the `agent-browser` server into each worktree's own
+Codex config, naming the same launcher (`scripts/agent-browser-mcp`) with the
+worktree as its folder, so each checkout gets its own browser and tools that
+need no approval, as in Claude Code. Its tools are `mcp__agent_browser__agent_browser_*`.
+The skill's cuts and chapters need the same `ffmpeg` and `swift`. Not in Codex:
+the plugin's Claude hooks and `.mcp.json`.
+
+Codex passes the server only the `KEEL_*` variables whose names were set where the
+worktree's config was written (`KEEL_BROWSER_WINDOW`, `KEEL_BROWSER_TOOLS`,
+`KEEL_AGENT_BROWSER_VERSION`; the names are fixed then, the values come from the
+session). The `AGENT_BROWSER_*` overrides
+(`AGENT_BROWSER_SESSION`, `AGENT_BROWSER_RESTORE`, `AGENT_BROWSER_ENCRYPTION_KEY`)
+never reach the launcher in Codex: it always names the browser after the
+checkout, saves the sign-in under `karmasuite`, and takes the encryption key from
+the login Keychain. To change one, use Claude Code, or edit the launcher.

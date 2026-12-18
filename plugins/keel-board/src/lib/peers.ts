@@ -85,7 +85,7 @@ export interface PeerRow {
   address: string | null;
   /** Why there is no address (no Remote Control, another Claude account, …); null when there is one or no session. */
   unreachable: string | null;
-  /** This is the session asking (its pid is $CLAUDE_PID on this device). */
+  /** This is the session asking (its pid is $CLAUDE_PID on this device, or its session id $CODEX_THREAD_ID). */
   you: boolean;
 }
 
@@ -117,6 +117,8 @@ export function peerRows(
   callerPid: number | null = null,
   /** The asking Mac's Claude account hash (lib/claude-account.ts); null: unknown, so not compared. */
   selfAccount: string | null = null,
+  /** The asking session's id when it is not a Claude process: Codex's $CODEX_THREAD_ID, matched on this device. */
+  callerSessionId: string | null = null,
 ): PeerRow[] {
   const devs = devices
     .filter((d) => d.forgotten !== true)
@@ -160,7 +162,7 @@ export function peerRows(
         state: peerState(s, device, now),
         address,
         unreachable,
-        you: device.self && callerPid !== null && s.pid === callerPid,
+        you: device.self && ((callerPid !== null && s.pid === callerPid) || (callerSessionId !== null && s.sessionId === callerSessionId)),
       });
     }
   }
@@ -205,19 +207,32 @@ export interface MasterAddress {
     fresh: boolean;
   } | null;
   /**
-   * The asking session (its pid is $CLAUDE_PID on this device); peer null when none is marked.
+   * The asking session (its pid is $CLAUDE_PID on this device, or its id $CODEX_THREAD_ID); peer null when none is marked.
    * `address` is its Remote Control id only (`bridge:session_…`): null without Remote Control,
-   * even though the name would reach it on this Mac.
+   * even though the name would reach it on this Mac. `app`: its app (`claude` | `codex`), null when
+   * the asker is not known.
    */
-  self: { peer: string | null; address: string | null };
-  /** One line saying why the master can't be reached (no row, no Remote Control address, device not fresh); null when it can. */
+  self: { peer: string | null; address: string | null; app: PeerApp | null };
+  /** The master can be reached from the asking session over Remote Control, which is the address in `master`. Same as `why === null`. */
+  reachable: boolean;
+  /**
+   * One line saying why the master can't be reached from the asker (no row, no Remote Control address,
+   * device not fresh, the asker's app or session has no Remote Control); null when it can.
+   */
   why: string | null;
+  /**
+   * A restart of the asking session with Remote Control would make the master reachable: a Claude Code
+   * session with no address of its own (or not found among the sessions), the master being current. Never for Codex.
+   */
+  restartHelps: boolean;
 }
 
 const deviceName = (d: PeerDevice): string => `${d.label ? `${d.label} · ` : ''}${d.name}`;
 
 /** What decides whether a legacy `keel-master` row with no project is this project's. */
 export interface LegacyMasterContext {
+  /** The asking session's app when its row isn't found (its environment says: $CODEX_THREAD_ID without $CLAUDE_PID is Codex). */
+  askerApp?: PeerApp | null;
   /** How many projects this Mac follows. */
   followedCount?: number;
   /** The store's legacy master project (settings.masterProjectId), when known. */
@@ -248,8 +263,10 @@ export function masterAddress(rows: readonly PeerRow[], project: { id: string; n
   const reachable = (r: PeerRow): number => Number(!!r.address && !r.device.stale) * 2 + Number(!r.device.stale);
   const best = [...pool].sort((a, b) => reachable(b) - reachable(a))[0] ?? null;
   const you = rows.find((r) => r.you && r.session);
-  const self = { peer: you?.session?.name?.trim() || null, address: you?.session?.bridgeSessionId ? `bridge:${you.session.bridgeSessionId}` : null };
-  if (!best?.session) return { master: null, self, why: `no master session is running for ${project.name} (looked for ${project.name}-master)` };
+  const askerApp: PeerApp | null = you?.session ? you.session.app ?? 'claude' : legacy.askerApp ?? null;
+  const self = { peer: you?.session?.name?.trim() || null, address: you?.session?.bridgeSessionId ? `bridge:${you.session.bridgeSessionId}` : null, app: askerApp };
+  if (!best?.session)
+    return { master: null, self, reachable: false, why: `no master session is running for ${project.name} (looked for ${project.name}-master)`, restartHelps: false };
   const master = {
     peer: best.session.name!.trim(),
     device: deviceName(best.device),
@@ -262,7 +279,22 @@ export function masterAddress(rows: readonly PeerRow[], project: { id: string; n
     why = `${master.peer} on ${master.device} is signed in to another Claude account, which Remote Control can't reach`;
   else if (!master.address) why = `${master.peer} on ${master.device} has no Remote Control address`;
   else if (!master.fresh) why = `${master.peer} is on ${master.device}, which is not current (${master.state})`;
-  return { master, self, why };
+  // The asker's own side. Codex has no Remote Control. A Claude Code session needs a Remote Control address of its own
+  // (the master answers to it), whichever Mac the master is on: without one it asks in the Inbox, and a restart with
+  // Remote Control (which `keel session restart` adds in auto-mode) gives it one. This is the rule as it was before
+  // `reachable` existed (`self.address` null: Inbox, restart at Phase 4). A session whose row is not found has no address
+  // we know of, so it is not reachable either, never judged on the master alone.
+  let restartHelps = false;
+  if (!why) {
+    if (askerApp === 'codex') why = 'no Remote Control in this app';
+    else if (!self.address) {
+      why = you?.session
+        ? 'this session has no Remote Control address of its own'
+        : `this session is not among the board's running sessions, so it has no Remote Control address of its own that is known (${master.peer} is on ${master.device})`;
+      restartHelps = true;
+    }
+  }
+  return { master, self, reachable: why === null, why, restartHelps };
 }
 
 /**

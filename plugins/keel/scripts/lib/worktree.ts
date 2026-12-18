@@ -328,10 +328,20 @@ function restoreCloudSessions(unitId: string, worktreePath: string): void {
  * auto-mode. Remote Control goes in as KEEL_REMOTE_CONTROL=1, which
  * keel-claude reads before its setting (what `keel session start --rc` sets too): a
  * bare `--rc` in front of the first-message prompt would take the prompt as its name.
+ * Only Claude Code has Remote Control: another agent gets nothing here (it reaches the
+ * master another way, lib/auto-ready.mjs).
  */
-export function autoLaunch(auto: boolean): { args: string[]; env: Record<string, string> } {
-  if (!auto) return { args: [], env: {} };
+export function autoLaunch(auto: boolean, app: string = DEFAULT_AGENT): { args: string[]; env: Record<string, string> } {
+  if (!auto || app !== DEFAULT_AGENT) return { args: [], env: {} };
   return { args: [], env: { KEEL_REMOTE_CONTROL: '1' } };
+}
+
+/** For a start in auto-mode in Codex: the questions an unattended run would stop at (codex-setup.mjs autostops), said, never refused. */
+export function warnAutoStops(app: string): void {
+  if (app !== 'codex') return;
+  const res = spawnSync(process.execPath, [path.join(SCRIPTS_DIR, 'codex-setup.mjs'), 'autostops'], { encoding: 'utf8', timeout: 60_000 });
+  const line = (res.stdout ?? '').trim();
+  if (line) console.log(chalk.yellow(`  ${line}`));
 }
 
 /** Stops a start whose agent can't run here, before anything is made: Codex missing, or not set up for Keel. Says why. */
@@ -357,7 +367,7 @@ function launchSession(worktreePath: string, workflowRelPath: string, auto = fal
   if (process.env.KEEL_NO_LAUNCH === '1') {
     console.log(`\nKEEL_WORKTREE=${worktreePath}`);
     console.log(`KEEL_PROMPT=${initialPrompt}`);
-    // Auto-mode: the session needs Remote Control (autoLaunch).
+    // Auto-mode: a Claude Code session needs Remote Control (autoLaunch).
     if (auto) console.log('KEEL_AUTO=1');
     process.exit(0);
   }
@@ -367,7 +377,7 @@ function launchSession(worktreePath: string, workflowRelPath: string, auto = fal
   process.chdir(worktreePath);
 
   const launcher = path.join(SCRIPTS_DIR, app === 'codex' ? 'keel-codex' : 'keel-claude');
-  const launch = autoLaunch(auto);
+  const launch = autoLaunch(auto, app);
   const claude = spawn(launcher, app === 'codex' ? [...agentArgs, initialPrompt] : [...launch.args, initialPrompt, ...agentArgs], {
     stdio: 'inherit',
     env: { ...process.env, ...launch.env },

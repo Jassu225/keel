@@ -1,4 +1,5 @@
 ---
+name: slack
 description: Interact with Slack — read channels, send messages (with @mention encoding), inspect users and user groups, manage files, search, reactions, pins, status, and more. Triggers - slack, Slack message, send message, channel history, slack status, slack user group.
 argument-hint: <action> [args...]
 allowed-tools: Bash(slack:*), Read
@@ -10,7 +11,7 @@ Use the `slack` CLI (already in `$PATH`) to interact with Slack. All commands su
 
 > **The token is automatic — never supply it.** The CLI loads `SLACK_TOKEN` itself from Keel's config (the macOS Keychain, through `keel config`; the legacy `plugins/keel/scripts/.env` only until `keel config import-legacy`), so it works from any working directory. Just run `slack ...`. Do **not** prefix commands with `SLACK_TOKEN=…`, do not `export` it, do not `source .env` first, and do not pass a token as a flag — there is no such flag. Do not read the Keychain or `.env` to fetch the token either; it is a secret and the CLI already has it. Anything that needs the token, such as a file's bytes, goes through the CLI (`slack file download`), never `curl` with the token. If you see `Error: SLACK_TOKEN environment variable is not set`, the token is not set up (`keel config list` shows where it is looked for) — tell the user, rather than trying to route a token in yourself.
 
-> **Run unsandboxed.** The `slack` CLI needs network access to `slack.com`, reads `SLACK_TOKEN` from the Keychain, and uses `tsx` which opens a Unix IPC pipe in `/tmp`. All three are blocked in the default Claude Code sandbox (you'll see `EPERM` on the pipe or an empty-token error). Invoke `slack ...` with `dangerouslyDisableSandbox: true`, or have the user whitelist `Bash(slack:*)` outside the sandbox.
+> **Run it bare and alone.** The `slack` CLI needs network access to `slack.com`, its token from the Keychain (`slack.SLACK_TOKEN`, through `keel config`), and `tsx`, which opens a Unix IPC pipe in `/tmp`: the sandbox blocks all three (you'll see `EPERM` on the pipe or an empty-token error). `slack` is sandbox-excluded, so make it the first word of its own Bash call (no `cd … &&`, `env …`, pipes or loops).
 
 ## Quick Reference
 

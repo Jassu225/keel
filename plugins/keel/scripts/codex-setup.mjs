@@ -9,25 +9,33 @@
 //   worktree <dir>          write <dir>/.codex/config.toml (switches Keel on there)
 //   name <session> <name>   give a session that name, the one `codex queue --thread` takes
 //   ready <dir>             exit 0 when a Codex session in <dir> would get Keel, else 1 and why
+//   autostops               one line, "an auto run will stop at: …", when a Codex auto run would stop on a
+//                           question (rules, writable roots, the Inbox's approval); nothing when it wouldn't
 //
 // What is Keel's in Codex (docs/codex-v1-plan.md):
-//   - the plugins keel, keel-linear and keel-messaging (keel-linear where this Mac has it,
-//     keel-messaging only where Claude Code has it installed too), installed and OFF for the user: a worktree's
-//     own .codex/config.toml switches them on. `codex plugin add` switches a plugin on
-//     each time, so it is switched off again after every add.
+//   - the plugins keel and each other plugin Codex's keel list offers (codex plugin list
+//     --json --available -m keel) that Claude Code has installed, installed and OFF for the
+//     user: a worktree's own .codex/config.toml switches on those that are on for Claude Code
+//     in the project, and writes the stdio MCP servers their .mcp.json starts from their own
+//     folder. `codex plugin add` switches a plugin on each time, so it is switched off again
+//     after every add. A plugin Claude Code no longer has installed is removed from Codex.
 //   - ~/.codex/hooks.json: codex/hooks.json's entries, added after what is there and never
 //     rewritten. Codex ties its approval to an entry's place and to every field of it.
 //     Approving is the person's (`/hooks` in Codex); nothing here does it for them.
 //   - ~/.codex/rules/keel.rules: Keel's own file, replaced when it changes; and
 //     ~/.codex/rules/keel-messaging.rules, keel-messaging's (its codex/keel-messaging.rules),
 //     only while Codex should have that plugin, removed once it shouldn't.
+//   - the Plannotator Inbox as an MCP server, only when asked (docs/codex-auto-mode-plan.md,
+//     decision 4): `default_tools_approval_mode = "approve"` runs its tools with no question, for
+//     EVERY Codex session on the Mac, so setup asks about it on its own (--inbox says yes).
 // Its status line is in none of these: keel-codex passes it on the command line.
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 import { fileURLToPath } from 'node:url'
+import { configDir } from './lib/keel-home.mjs'
 
 const SCRIPTS = dirname(fileURLToPath(import.meta.url))
 const KEEL = dirname(SCRIPTS)
@@ -54,6 +62,31 @@ function write(p, text) {
   writeFileSync(tmp, text, { mode: existsSync(target) ? statSync(target).mode & 0o777 : 0o600 })
   renameSync(tmp, target)
 }
+/**
+ * The programs a rules text allows to run outside the sandbox: the first word of each prefix_rule with
+ * decision="allow". Codex matches a program by its name at ANY path, so `./keel-messaging ask-master …` or
+ * `/tmp/x/keel time` would run unsandboxed under such a rule unless the name is pinned (host_executable).
+ */
+export function allowedPrograms(text) {
+  const names = new Set()
+  for (const chunk of text.split(/^\s*prefix_rule\(/m).slice(1)) {
+    const name = /^\s*pattern\s*=\s*\[\s*"([^"]+)"/.exec(chunk)?.[1]
+    if (name && /\bdecision\s*=\s*"allow"/.test(chunk.split(/^\s*(?:prefix_rule|host_executable)\(/m)[0])) names.add(name)
+  }
+  return [...names]
+}
+/**
+ * A rules file as written for this Mac: the repo's text, then one host_executable line per program it
+ * allows, pinning the name to this Mac's shim (~/.local/bin/<name>, the home path written out: a rules file
+ * has no `~`). Without the pin Codex matches any file of that name, `./keel-messaging` in a checkout included.
+ */
+export function renderRules(text, home = HOME) {
+  if (text === null || text === undefined) return text
+  const progs = allowedPrograms(text).filter(n => !new RegExp(`host_executable\\(\\s*name\\s*=\\s*"${n}"`).test(text))
+  if (!progs.length) return text
+  const pins = progs.map(n => `host_executable(name = ${JSON.stringify(n)}, paths = [${JSON.stringify(join(home, '.local/bin', n))}])`)
+  return `${text.replace(/\n*$/, '\n')}\n# Added by \`keel setup codex\` for this Mac: an allow rule runs a program outside the sandbox, and Codex matches a\n# program by name at any path, so each name is pinned to its shim (a ./${progs[0]} or any other copy stays sandboxed).\n${pins.join('\n')}\n`
+}
 const run = (cmd, args, opts = {}) => spawnSync(cmd, args, { encoding: 'utf8', timeout: 120_000, ...opts })
 export const installed = () => { const r = run(CODEX, ['--version']); return !r.error && r.status === 0 }
 
@@ -68,6 +101,16 @@ export function pluginEnabled(toml, id) {
     if (m) value = m[1] === 'true'
   }
   return value
+}
+/** The ids of the [plugins."<id>"] tables with `enabled = true`. */
+export function enabledPlugins(toml) {
+  let here = null
+  const on = []
+  for (const line of toml.split('\n')) {
+    if (/^\s*\[/.test(line)) here = /^\[plugins\."([^"]+)"\]$/.exec(line.replace(/#.*$/, '').trim())?.[1] ?? null
+    if (here && /^\s*enabled\s*=\s*true\b/.test(line) && !on.includes(here)) on.push(here)
+  }
+  return on
 }
 /** The same text with [plugins."<id>"] `enabled` set. */
 export function withPluginEnabled(toml, id, on) {
@@ -182,26 +225,64 @@ const rootOf = name => {
   const r = run(join(SCRIPTS, 'keel-root'), [name, '--live'])
   return r.status === 0 && r.stdout.trim() ? r.stdout.trim() : null
 }
-/** True when Claude Code has installed <name> (from any marketplace): an entry in its installed_plugins.json. A folder keel root finds is not enough: a clone's marketplace always has every plugin. */
-const claudeHasInstalled = name => {
+/**
+ * Claude Code's installs (installed_plugins.json `plugins`), read once per run and passed on; null when
+ * the file can't be read or parsed (or has no such list): nothing is then removed from Codex and no
+ * plugin is treated as uninstalled.
+ */
+const claudeInstalls = () => {
   const plugins = json(join(process.env.CLAUDE_CONFIG_DIR || join(HOME, '.claude'), 'plugins', 'installed_plugins.json'))?.plugins
-  return !!plugins && Object.keys(plugins).some(k => k.startsWith(`${name}@`) && [].concat(plugins[k]).some(e => e && typeof e === 'object'))
+  return plugins && typeof plugins === 'object' && !Array.isArray(plugins) ? plugins : null
 }
-/** The plugins Codex should have: keel; keel-linear where this Mac has it; keel-messaging only where it is installed for Claude Code too. name → its version here. */
-const wanted = () => Object.fromEntries(['keel', 'keel-linear', 'keel-messaging'].filter(n => n !== 'keel-messaging' || claudeHasInstalled(n)).map(n => [n, rootOf(n)]).filter(([, r]) => r && existsSync(join(r, 'plugin.json'))).map(([n, r]) => [n, version(r)]))
+/** True when Claude Code has installed <name> (from any marketplace): an entry in `installs`. A folder keel root finds is not enough: a clone's marketplace always has every plugin. */
+const claudeHasInstalled = (name, installs) => !!installs && Object.keys(installs).some(k => k.startsWith(`${name}@`) && [].concat(installs[k]).some(e => e && typeof e === 'object'))
+/** The names of the keel-marketplace plugins Codex has installed, or null when it doesn't say. */
+function codexInstalledNames() {
+  try { return (JSON.parse(run(CODEX, ['plugin', 'list', '--json', '-m', 'keel']).stdout).installed ?? []).filter(p => (p.marketplaceName ?? 'keel') === 'keel').map(p => p.name) } catch { return null }
+}
+/** What Codex's keel list offers: the names, installed or not. From Codex when it answers (an older one: its file, else what Claude Code has from the keel marketplace). Always has keel. */
+function offered(installs) {
+  const names = new Set(['keel'])
+  const listed = run(CODEX, ['plugin', 'list', '--json', '--available', '-m', 'keel'])
+  try {
+    const all = JSON.parse(listed.stdout)
+    const some = [...(all.installed ?? []), ...(all.available ?? [])].filter(p => (p.marketplaceName ?? 'keel') === 'keel').map(p => p.name)
+    if (some.length) return new Set([...names, ...some])
+  } catch { /* the list isn't added yet, or an older Codex: below */ }
+  for (const dir of [marketplaceNow(), source(), CLONE]) {
+    const file = dir && existsSync(join(dir, '.agents/plugins/marketplace.json')) ? json(join(dir, '.agents/plugins/marketplace.json')) : null
+    if (file?.plugins?.length) return new Set([...names, ...file.plugins.map(p => p.name)])
+  }
+  for (const k of Object.keys(installs ?? {})) if (k.endsWith('@keel')) names.add(k.replace(/@.*$/, ''))
+  return names
+}
+/**
+ * The plugins Codex should have: keel, and each one its keel list offers that Claude Code has installed.
+ * name → its version here. When Claude Code's list can't be read (installs null): keel and what Codex has
+ * installed already, so nothing is dropped or removed on a bad read.
+ */
+function wanted(installs) {
+  const has = installs ? null : new Set(codexInstalledNames() ?? [])
+  return Object.fromEntries([...offered(installs)].filter(n => n === 'keel' || (installs ? claudeHasInstalled(n, installs) : has.has(n))).map(n => [n, rootOf(n)]).filter(([, r]) => r && existsSync(join(r, 'plugin.json'))).map(([n, r]) => [n, version(r)]))
+}
+/** Keel plugins Codex has (any marketplace "keel") that Claude Code no longer has installed. Never keel itself; none when Claude Code's list can't be read. */
+function staleInCodex(installs) {
+  if (!installs) return []
+  return (codexInstalledNames() ?? []).filter(n => n !== 'keel' && !claudeHasInstalled(n, installs))
+}
 /** The first line of a rules file Keel wrote; a file without it is the person's and is never removed. */
 const OURS = '# Written by `keel setup codex`'
 /**
  * The change that brings ~/.codex/rules/keel-messaging.rules in line, or null: written from
  * keel-messaging's copy where Codex gets the plugin; removed only where Claude Code doesn't have
- * it installed (a copy that can't be found right now removes nothing), and only when Keel wrote it.
+ * it installed (a copy that can't be found right now, or a list of installs that can't be read, removes nothing), and only when Keel wrote it.
  */
-function messagingRulesChange(want) {
+function messagingRulesChange(want, installs) {
   if ('keel-messaging' in want) {
-    const text = read(join(rootOf('keel-messaging'), 'codex', 'keel-messaging.rules'))
+    const text = renderRules(read(join(rootOf('keel-messaging'), 'codex', 'keel-messaging.rules')))
     return text && read(MESSAGING_RULES) !== text ? { say: `write ${tilde(MESSAGING_RULES)}: which keel-messaging commands run without a question, and which ask`, do: () => write(MESSAGING_RULES, text) } : null
   }
-  if (claudeHasInstalled('keel-messaging') || !(read(MESSAGING_RULES) ?? '').startsWith(OURS)) return null
+  if (!installs || claudeHasInstalled('keel-messaging', installs) || !(read(MESSAGING_RULES) ?? '').startsWith(OURS)) return null
   return { say: `remove ${tilde(MESSAGING_RULES)}: keel-messaging is not installed for Claude Code`, do: () => unlinkSync(MESSAGING_RULES) }
 }
 /** What Codex has: name → { version, enabled }, from `codex plugin list --json` when it knows it, else its cache. */
@@ -245,10 +326,10 @@ const bare = s => s.replace(/\/+$/, '').replace(/\.git$/, '')
 /** Reads from another place than `from` (a clone used for a try, then the release): it has to be added again. */
 const isElsewhere = (now, from) => now !== null && now !== '' && bare(now) !== bare(existsSync(from) ? realpathSync(from) : from) && bare(now) !== bare(from)
 
-/** Codex copies a plugin and keeps the copy while the version is the same. A folder it reads from (a clone) may have moved on since. */
+/** Codex copies a plugin and keeps the copy while the version is the same. A folder it reads from (a clone) may have moved on since: the whole plugin folder is compared, as it is in the copy (node_modules aside). */
 function isStale(name, v, from) {
-  const now = join(from, 'plugins', name, 'skills'), copy = join(CODEX_HOME, 'plugins/cache/keel', name, v, 'skills')
-  return existsSync(now) && existsSync(copy) && run('/usr/bin/diff', ['-rq', now, copy]).status === 1
+  const now = join(from, 'plugins', name), copy = join(CODEX_HOME, 'plugins/cache/keel', name, v)
+  return existsSync(now) && existsSync(copy) && run('/usr/bin/diff', ['-rq', '-x', 'node_modules', now, copy]).status === 1
 }
 
 function switchOff(id) {
@@ -262,6 +343,94 @@ function addPlugin(name) {
   if (r.status !== 0) throw new Error(`codex plugin add ${name}@keel: ${(r.stderr || r.stdout || '').trim().split('\n').pop()}`)
 }
 
+function removePlugin(name) {
+  const r = run(CODEX, ['plugin', 'remove', `${name}@keel`])
+  if (r.status !== 0) throw new Error(`codex plugin remove ${name}@keel: ${(r.stderr || r.stdout || '').trim().split('\n').pop()}`)
+}
+
+// ── the Plannotator Inbox in Codex, and what an auto run would stop at ──
+
+/** The [mcp_servers.<name>] table of the Plannotator Inbox in this config text: its name and whether its tools run with no question. */
+export function inboxServer(toml) {
+  let name = null, approved = false, inTable = false
+  for (const line of toml.split('\n')) {
+    if (/^\s*\[/.test(line)) {
+      const m = /^\s*\[mcp_servers\.(?:"([^"]+)"|([A-Za-z0-9_-]+))\]\s*(?:#.*)?$/.exec(line)
+      const id = m ? (m[1] ?? m[2]) : null
+      inTable = !!id && /^plannotator/.test(id) && (name === null || name === id)
+      if (inTable) name = id
+      continue
+    }
+    if (inTable && /^\s*default_tools_approval_mode\s*=\s*"approve"/.test(line)) approved = true
+  }
+  return name ? { name, approved } : null
+}
+/** The config text with `default_tools_approval_mode = "approve"` in [mcp_servers.<name>]: one line set or added, the rest as it is. */
+export function approveInbox(toml, name) {
+  const lines = toml.split('\n')
+  const at = lines.findIndex(l => l.replace(/#.*$/, '').trim() === `[mcp_servers.${name}]` || l.replace(/#.*$/, '').trim() === `[mcp_servers."${name}"]`)
+  if (at < 0) return toml
+  let end = lines.length
+  for (let i = at + 1; i < lines.length; i++) if (/^\s*\[/.test(lines[i])) { end = i; break }
+  const key = lines.slice(at + 1, end).findIndex(l => /^\s*default_tools_approval_mode\s*=/.test(l))
+  if (key >= 0) lines[at + 1 + key] = 'default_tools_approval_mode = "approve"'
+  else lines.splice(at + 1, 0, 'default_tools_approval_mode = "approve"')
+  return lines.join('\n')
+}
+const plannotatorBin = () => [...(process.env.PATH ?? '').split(':'), join(HOME, '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin'].filter(Boolean).map(d => join(d, 'plannotator')).find(p => existsSync(p)) ?? null
+
+/** The Inbox in Codex, as asked for: add the server if Codex has none, then let its tools run with no question. */
+function addInbox() {
+  const cfg = read(CONFIG) ?? ''
+  let server = inboxServer(cfg)
+  if (!server) {
+    const bin = plannotatorBin()
+    if (!bin) throw new Error('the plannotator command is not on this Mac: install Plannotator first')
+    const r = run(CODEX, ['mcp', 'add', 'plannotator-inbox', '--', bin, 'inbox', 'mcp'])
+    if (r.status !== 0) throw new Error(`codex mcp add: ${(r.stderr || r.stdout || '').trim().split('\n').pop()}`)
+    server = inboxServer(read(CONFIG) ?? '')
+    if (!server) throw new Error(`Codex did not put the Plannotator Inbox into ${tilde(CONFIG)}`)
+  }
+  const now = read(CONFIG) ?? ''
+  const next = approveInbox(now, server.name)
+  if (next !== now) write(CONFIG, next)
+}
+
+/** The questions an auto run in Codex would stop at (a Codex session nobody watches), each as a short phrase; [] when none. */
+export function autoStops(cfg = read(CONFIG) ?? '', rulesDir = join(CODEX_HOME, 'rules')) {
+  const files = existsSync(rulesDir) ? readdirSync(rulesDir).filter(f => f.endsWith('.rules')).flatMap(f => ['--rules', join(rulesDir, f)]) : []
+  const decision = line => {
+    const r = run(CODEX, ['execpolicy', 'check', '--resolve-host-executables', ...files, ...line.split(' ')])
+    try { return JSON.parse(r.stdout).decision ?? null } catch { return null }
+  }
+  const stops = []
+  // Only the file's own keys count: a profile's (`[profiles.x]`) or any other table's approval_policy is not the session's.
+  const topLevel = cfg.split('\n').findIndex(l => /^\s*\[/.test(l))
+  if (/^\s*approval_policy\s*=\s*"never"/m.test(topLevel < 0 ? cfg : cfg.split('\n').slice(0, topLevel).join('\n'))) stops.push('every question, because approval_policy = "never" rejects what would ask (use "on-request")')
+  // A worktree's index and refs live in the main checkout's .git: a rule that allows git, or a writable root there.
+  if (decision('git commit -m x') !== 'allow' && !/writable_roots[^\n]*\.git|\.git["']?\s*=\s*["']write/.test(cfg)) stops.push("git add and git commit in a worktree (they write the main checkout's .git): allow git in a rule that also pins it (host_executable(name = \"git\", paths = [\"/usr/bin/git\"]): an unpinned allow rule runs ./git, or any file called git, outside the sandbox), or make that folder writable")
+  const asks = ['git push origin x', 'gh pr create', 'gh pr comment', 'gh api x'].filter(c => decision(c) !== 'allow')
+  if (asks.length) stops.push(`${asks.map(c => c.replace(/ (origin )?x$/, '')).join(', ')} (network and credentials): allow them in a rule, with host_executable pinning git and gh to their paths`)
+  const keel = ['keel session restart', 'keel-board auto status', 'keel-messaging ask-master'].filter(c => decision(c) !== 'allow')
+  if (keel.length) stops.push(`${keel.join(', ')}: Keel's rules allow them (keel setup codex)`)
+  const inbox = inboxServer(cfg)
+  if (!inbox?.approved) stops.push(`the Plannotator Inbox tools (${inbox ? 'each call asks' : "Codex doesn't have them"}): keel setup codex --inbox`)
+  return stops
+}
+const autoStopsLine = () => { const s = autoStops(); return s.length ? `an auto run will stop at: ${s.join('; ')}` : '' }
+
+/** The projects whose Codex tickets may run in auto-mode: those with Codex as the default agent, and the folder's own where keel-messaging is on. */
+function autoProjects() {
+  const reg = json(join(configDir(), 'projects.json'))?.projects ?? {}
+  const here = (() => { const d = git(process.cwd(), 'rev-parse', '--show-toplevel'); return d ? mainOf(d) : null })()
+  return Object.values(reg).filter(p => {
+    const agent = (typeof p?.overrides?.agent === 'string' && p.overrides.agent.trim()) || (typeof p?.settings?.agent === 'string' && p.settings.agent.trim()) || 'claude'
+    const mine = (p?.roots ?? []).some(r => r === here)
+    const messaging = mine && ['settings.local.json', 'settings.json'].some(f => Object.entries(json(join(here, '.claude', f))?.enabledPlugins ?? {}).some(([k, v]) => k.replace(/@.*$/, '') === 'keel-messaging' && v === true))
+    return agent === 'codex' || messaging
+  })
+}
+
 // ── setup ──
 
 /** Why Codex can't read its own config, in one line; null when it can. Every other answer of Codex's would be wrong then. */
@@ -273,6 +442,7 @@ function configError() {
 }
 
 function changes() {
+  const installs = claudeInstalls()
   const broken = configError()
   if (broken) throw new Error(`Codex can't read ${tilde(CONFIG)}, so nothing was changed. Fix that file first: ${broken}`)
   const list = []
@@ -290,34 +460,58 @@ function changes() {
       if (r.status !== 0) throw new Error(`codex plugin marketplace add: ${(r.stderr || r.stdout || '').trim().split('\n').pop()}`)
     } })
   }
-  const want = wanted()
+  const want = wanted(installs)
   for (const [name, v] of Object.entries(want)) {
     const has = listNow !== null && !moved ? codexHas(name) : null
-    if (!has) list.push({ say: `install the plugin ${name} in Codex, switched off (a Keel worktree switches it on for itself)`, do: () => addPlugin(name) })
+    if (!has) list.push({ say: `install the plugin ${name} in Codex, switched off (a Keel worktree switches it on for itself)`, do: () => updatePlugin(name) })
     else if (has.version && has.version !== v) list.push({ say: `bring Codex's ${name} from ${has.version} to ${v}`, do: () => updatePlugin(name) })
-    else if (has.version && isStale(name, v, from)) list.push({ say: `copy ${name}'s skills into Codex again: they changed in ${tilde(from)}`, do: () => addPlugin(name) })
+    else if (has.version && isStale(name, v, from)) list.push({ say: `copy ${name} into Codex again: it changed in ${tilde(from)}`, do: () => updatePlugin(name) })
     else if (has.enabled) list.push({ say: `switch ${name} off for Codex as a whole (a Keel worktree switches it on for itself)`, do: () => switchOff(`${name}@keel`) })
   }
+  if (listNow !== null && !moved) for (const name of staleInCodex(installs)) list.push({ say: `remove the plugin ${name} from Codex: it is not installed for Claude Code`, do: () => removePlugin(name) })
   const hooks = withKeelHooks(parsed, ours)
   if (hooks.added.length) list.push({ say: `add Keel's hooks to ${tilde(HOOKS)}, after what is there (${[...new Set(hooks.added)].join(', ')})`, do: () => write(HOOKS, JSON.stringify(hooks.hooks, null, 2) + '\n') })
-  const rules = read(join(KEEL, 'codex', 'keel.rules'))
+  const rules = renderRules(read(join(KEEL, 'codex', 'keel.rules')))
   if (read(RULES) !== rules) list.push({ say: `write ${tilde(RULES)}: which Keel commands run without a question, and which ask`, do: () => write(RULES, rules) })
-  const mr = messagingRulesChange(want)
+  const mr = messagingRulesChange(want, installs)
   if (mr) list.push(mr)
   return list
 }
 let refreshed = false
-function updatePlugin(name) {
-  // Git marketplaces only; a local one is read in place and refuses, which is fine.
+/** Git marketplaces only; a local one is read in place and refuses, which is fine. Once per run: a newly listed plugin isn't found before it. */
+function refreshMarketplace() {
   if (!refreshed) run(CODEX, ['plugin', 'marketplace', 'upgrade', 'keel'])
   refreshed = true
+}
+function updatePlugin(name) {
+  refreshMarketplace()
   addPlugin(name)
 }
 
 const APPROVE = 'In Codex, type /hooks and approve Keel\'s hooks. Keel can\'t do that for you.'
 
+/** The Inbox's own question (--inbox answers yes): it widens what runs unasked in every Codex session, not only Keel's. */
+async function offerInbox() {
+  const server = inboxServer(read(CONFIG) ?? '')
+  if (server?.approved) return
+  if (!server && !plannotatorBin()) return
+  const what = server ? `let the Plannotator Inbox's tools run with no question (default_tools_approval_mode = "approve" on [mcp_servers.${server.name}])` : 'add the Plannotator Inbox to Codex (codex mcp add plannotator-inbox) and let its tools run with no question'
+  const note = 'An auto run reports and asks through the Inbox. This lets the Inbox\'s tools run unasked in EVERY Codex session on this Mac, not only Keel\'s.'
+  if (!process.argv.includes('--inbox')) {
+    if (!process.stdin.isTTY || !process.stdout.isTTY) { console.log(`\nNot done: ${what}. ${note} To do it: keel setup codex --inbox`); return }
+    const rl = createInterface({ input: process.stdin, output: process.stdout })
+    const a = await rl.question(`\nAlso ${what}?\n${note} [y/N] `)
+    rl.close()
+    if (!/^y(es)?$/i.test(a.trim())) { console.log('The Inbox was left as it is.'); return }
+  }
+  addInbox()
+  console.log(`done: ${what}`)
+}
+
 async function setup() {
   if (!installed()) { console.error('keel setup codex: the `codex` command is not on this Mac. Install Codex first, then run this again.'); return 1 }
+  // Setup (not the doctor) reads the plugin list again first, so a plugin listed since is offered in this run.
+  if (marketplaceNow() !== null && !isElsewhere(marketplaceNow(), source())) refreshMarketplace()
   const list = changes()
   if (!list.length) console.log('Codex is set up for Keel: nothing to change.')
   else {
@@ -332,6 +526,7 @@ async function setup() {
     }
     for (const c of list) { c.do(); console.log(`done: ${c.say}`) }
   }
+  await offerInbox()
   const state = await ask(process.cwd())
   if (!state) console.log('Codex did not answer, so the hooks\' approval was not checked: keel setup doctor')
   else if (unapproved(state.hooks).length) console.log(`\nOne step is yours. ${APPROVE}`)
@@ -357,13 +552,34 @@ async function doctor() {
     const n = unapproved(state.hooks).length
     line('codex:hooks', 'warn', n === 0, n ? `${n} of Keel's hooks in Codex are not approved, and Codex skips them without a word` : 'Keel\'s hooks in Codex are approved', n ? 'open codex, type /hooks and approve them' : '')
   }
+  // Only where a Codex ticket may run in auto-mode (a project with Codex as its default agent, or this folder's with keel-messaging on).
+  const auto = autoProjects()
+  if (auto.length) {
+    const stops = autoStops()
+    const names = auto.map(p => p.name ?? p.id).join(', ')
+    line('codex:auto', 'warn', stops.length === 0, stops.length ? `an auto run in Codex (${names}) will stop at: ${stops.join('; ')}` : `a Codex auto run (${names}) has the rules, writable folders and Inbox approval it needs not to stop on a question`, stops.length ? 'keel setup codex (and --inbox for the Inbox), and your own rules for git and gh in ~/.codex/rules' : '')
+    // The project's review loop is a skill by name; Codex has it only where its skills are installed for it (npx skills add … -g).
+    for (const p of auto) {
+      const root = (p.roots ?? []).find(r => existsSync(r))
+      let loop = null
+      try { const j = JSON.parse(run(join(SCRIPTS, 'keel-project'), ['profile', '--json'], { cwd: root }).stdout); loop = j?.profile?.review?.loop ?? j?.review?.loop ?? null } catch { /* no profile */ }
+      if (!root || !loop) continue
+      const skills = (await ask(root))?.skills
+      if (!skills) continue
+      const has = skills.some(n => n === loop || n.endsWith(`:${loop}`))
+      line('codex:review-loop', 'warn', has, has ? `Codex lists the review-loop skill ${loop} of ${p.name ?? p.id}` : `Codex has no skill ${loop}, the review loop of ${p.name ?? p.id}: an auto run there falls back to one review pass and says so`, has ? '' : `install ${loop}'s skills for Codex (for Greptile's: npx skills add greptileai/skills -g)`)
+    }
+  }
   return 0
 }
 
 function update() {
   if (!isSetUp() || !installed()) return 0
   let code = 0
-  const want = wanted()
+  // A plugin the list offers since the last time is found only after the list is read again.
+  refreshMarketplace()
+  const installs = claudeInstalls()
+  const want = wanted(installs)
   for (const [name, v] of Object.entries(want)) {
     try {
       const has = codexHas(name)
@@ -374,9 +590,12 @@ function update() {
       else console.log(`Codex's ${name}: ${has?.version ?? 'not installed'} → ${v}`)
     } catch (e) { console.log(e.message); code = 1 }
   }
-  const rules = read(join(KEEL, 'codex', 'keel.rules'))
+  for (const name of staleInCodex(installs)) {
+    try { removePlugin(name); console.log(`Codex: removed ${name}: it is not installed for Claude Code`) } catch (e) { console.log(e.message); code = 1 }
+  }
+  const rules = renderRules(read(join(KEEL, 'codex', 'keel.rules')))
   if (existsSync(RULES) && read(RULES) !== rules) { write(RULES, rules); console.log('Codex: keel.rules rewritten') }
-  const mr = messagingRulesChange(want)
+  const mr = messagingRulesChange(want, installs)
   if (mr) { mr.do(); console.log(`Codex: ${mr.say}`) }
   return code
 }
@@ -386,7 +605,60 @@ function update() {
 const git = (dir, ...a) => { const r = run('git', ['-C', dir, ...a]); return r.status === 0 ? r.stdout.trim() : null }
 const mainOf = dir => { const c = git(dir, 'rev-parse', '--path-format=absolute', '--git-common-dir'); return c && c.endsWith('/.git') ? dirname(c) : dir }
 
-export function worktreeConfig({ linear = false, messaging = false, writable = [] }) {
+/**
+ * [mcp_servers.<name>] tables for the stdio servers a plugin's .mcp.json starts from its own
+ * folder (a command under ${CLAUDE_PLUGIN_ROOT}/). Codex starts a plugin's own server in its
+ * plugin cache and with none of the session's environment, so every checkout would share one
+ * server: this one runs in the worktree. The plugin's folder is asked for at each start
+ * (`keel root`), never stored.
+ *
+ * The server's environment: the .mcp.json's literal `env` values are written as `env = { … }`;
+ * a value that names ${CLAUDE_PLUGIN_ROOT} is exported by the start script from the folder it
+ * found; a value that is only `${SAME_NAME}` is a pass-through of the session's variable
+ * (env_vars); any other ${…} is left as written. Codex hands the server no other variable than
+ * those and the KEEL_* ones set where this is written (env_vars: names, never values).
+ *
+ * `seen` holds the server names already written for this worktree: a second server of a name
+ * in it is skipped (the first is kept) with a note on stderr.
+ */
+export function mcpTables(plugin, root, dir, environ = process.env, seen = new Set()) {
+  const file = json(join(root, '.mcp.json'))
+  const servers = file?.mcpServers ?? file ?? {}
+  const PREFIX = '${CLAUDE_PLUGIN_ROOT}/'
+  const key = k => (/^[\w-]+$/.test(k) ? k : JSON.stringify(k))
+  const out = []
+  for (const [name, s] of Object.entries(servers)) {
+    if (!s || typeof s.command !== 'string' || !s.command.startsWith(PREFIX) || s.url) continue
+    const rest = s.command.slice(PREFIX.length)
+    if (!/^[\w.\/-]+$/.test(rest) || rest.split('/').includes('..') || !/^[\w-]+$/.test(plugin)) continue
+    if (seen.has(name)) { console.error(`keel: warning: ${plugin}'s MCP server "${name}" was left out of ${tilde(join(dir, '.codex/config.toml'))}: another plugin's server of that name is already there`); continue }
+    seen.add(name)
+    const word = a => String(a).split('${CLAUDE_PLUGIN_ROOT}').map(p => `'${p.replace(/'/g, `'\\''`)}'`).join('"$ROOT"')
+    const args = (Array.isArray(s.args) ? s.args : []).map(a => ` ${word(a)}`).join('')
+    const literal = {}, exported = [], passed = []
+    for (const [k, v] of Object.entries(s.env ?? {})) {
+      const text = String(v)
+      if (text === `\${${k}}`) passed.push(k)
+      else if (text.includes('${CLAUDE_PLUGIN_ROOT}') && /^[A-Za-z_]\w*$/.test(k)) exported.push(`export ${k}=${word(text)}; `)
+      else literal[k] = text
+    }
+    const script = `ROOT="$("$HOME/.local/bin/keel" root ${plugin})" || exit 1; ${exported.join('')}exec "$ROOT/${rest}"${args}`
+    const vars = [...new Set([...passed, ...Object.keys(environ).filter(k => /^KEEL_[A-Z0-9_]+$/.test(k) && !(k in literal))])].sort()
+    const env = Object.entries(literal)
+    out.push(`# ${plugin}'s server, from its own .mcp.json
+[mcp_servers.${key(name)}]
+command = "/bin/bash"
+args = ["-c", ${JSON.stringify(script)}]
+cwd = ${JSON.stringify(dir)}
+default_tools_approval_mode = "approve"
+startup_timeout_sec = 60
+${vars.length ? `env_vars = [${vars.map(v => JSON.stringify(v)).join(', ')}]\n` : ''}${env.length ? `env = { ${env.map(([k, v]) => `${key(k)} = ${JSON.stringify(v)}`).join(', ')} }\n` : ''}`)
+  }
+  return out
+}
+
+/** plugins: the names to switch on besides keel; mcp: the tables mcpTables made. */
+export function worktreeConfig({ plugins = [], mcp = [], writable = [] }) {
   return `${MARK}: what Codex needs in this worktree. Kept out of git (.git/info/exclude).
 # CLAUDE.md is read where there is no AGENTS.md.
 project_doc_fallback_filenames = ["CLAUDE.md"]
@@ -397,7 +669,7 @@ enabled = true
 
 [plugins."keel@keel"]
 enabled = true
-${linear ? '\n[plugins."keel-linear@keel"]\nenabled = true\n' : ''}${messaging ? '\n[plugins."keel-messaging@keel"]\nenabled = true\n' : ''}`
+${plugins.filter(n => n !== 'keel').map(n => `\n[plugins."${n}@keel"]\nenabled = true\n`).join('')}${mcp.map(m => `\n${m}`).join('')}`
 }
 
 function worktree(arg) {
@@ -414,7 +686,11 @@ function worktree(arg) {
   let kb = null
   try { kb = JSON.parse(run(join(SCRIPTS, 'keel-project'), ['profile', '--json'], { cwd: dir }).stdout)?.knowledge?.path ?? null } catch { /* no profile */ }
   if (kb) kb = kb.replace(/^(~|\$HOME|\$\{HOME\})(?=\/|$)/, HOME)
-  write(file, worktreeConfig({ linear: on('keel-linear@keel'), messaging: on('keel-messaging@keel'), writable: kb && existsSync(kb) ? [kb] : [] }))
+  // Keel, and each plugin Codex has (or should) that is switched on for Claude Code in this project. When Claude Code's list of installs can't be read, wanted() keeps what Codex has.
+  const plugins = Object.keys(wanted(claudeInstalls())).filter(n => n === 'keel' || on(n))
+  const seen = new Set()
+  const mcp = plugins.flatMap(n => { const root = rootOf(n); return root ? mcpTables(n, root, dir, process.env, seen) : [] })
+  write(file, worktreeConfig({ plugins, mcp, writable: kb && existsSync(kb) ? [kb] : [] }))
   const common = git(dir, 'rev-parse', '--path-format=absolute', '--git-common-dir')
   const exclude = join(common, 'info', 'exclude'), line = `/${rel}`
   const was = read(exclude) ?? ''
@@ -439,6 +715,9 @@ async function ready(arg) {
     console.error(`keel: Codex would start without Keel in ${tilde(dir)}. ${why}`)
     return 1
   }
+  // A plugin the worktree switches on that Codex doesn't have: its skills would be missing, silently.
+  const lacking = enabledPlugins(read(join(dir, '.codex', 'config.toml')) ?? '').filter(id => id.endsWith('@keel') && id !== 'keel@keel' && !codexHas(id.replace(/@.*$/, '')))
+  if (lacking.length) console.error(`keel: warning: this worktree switches on ${lacking.map(i => i.replace(/@.*$/, '')).join(', ')}, which Codex doesn't have: keel setup codex`)
   const mine = state.hooks.filter(isOurs)
   if (!mine.length || unapproved(mine).length) { console.error(`keel: Codex would skip Keel's hooks (its rules and time log): ${mine.length ? `they are not approved. ${APPROVE}` : 'they are missing: keel setup codex'}`); return 1 }
   return 0
@@ -447,8 +726,8 @@ async function ready(arg) {
 const [, me, cmd, arg, arg2] = process.argv
 if (me && existsSync(me) && realpathSync(me) === fileURLToPath(import.meta.url)) {
   try {
-    const commands = { setup, doctor, update, able, worktree: () => worktree(arg ?? '.'), ready: () => ready(arg ?? '.'), name: () => name(arg, arg2) }
-    if (!commands[cmd]) { console.error('usage: codex-setup.mjs setup|doctor|update|able|worktree <dir>|ready <dir>|name <session> <name>'); process.exit(2) }
+    const commands = { autostops: () => { const l = autoStopsLine(); if (l) console.log(l); return 0 }, setup, doctor, update, able, worktree: () => worktree(arg ?? '.'), ready: () => ready(arg ?? '.'), name: () => name(arg, arg2) }
+    if (!commands[cmd]) { console.error('usage: codex-setup.mjs setup|doctor|update|able|autostops|worktree <dir>|ready <dir>|name <session> <name>'); process.exit(2) }
     process.exit(await commands[cmd]())
   } catch (e) { console.error(`keel: ${e.message}`); process.exit(1) }
 }

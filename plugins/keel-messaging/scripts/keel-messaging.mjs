@@ -1,15 +1,16 @@
-// keel-messaging: `peers` (who runs, and how to reach each) and `send` (one message).
+// keel-messaging: `peers` (who runs, and how to reach each), `send` (one message) and `ask-master`
+// (an auto-mode session's question to the project's master, with the 20-minute timer).
 // Plain Node, no dependencies. It reads and writes only through other commands:
 // `keel-board peers|data|device-id`, `keel project show`, `codex queue`.
 //
 // Exit codes: 0 done, 1 refused (the reason on stderr), 2 keel-board or the store not
 // reachable, 3 use the SendMessage tool (nothing was sent).
 import { spawnSync } from 'node:child_process'
-import { existsSync, readFileSync, realpathSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, join } from 'node:path'
+import { basename, dirname, join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { inboxRoot } from './lib/paths.mjs'
+import { dataDir, inboxRoot, keelRoot } from './lib/paths.mjs'
 import { appOf, askerRow, findTarget, label, routesTo, targetId, withRoutes } from './lib/routes.mjs'
 
 const MAX_BYTES = 838_860 // 80 % of the store's 1 MiB per record
@@ -181,16 +182,31 @@ function send(argv) {
   if (!to) throw new Refused('usage: keel-messaging send <to> "<text>" [--text-file <path>] [--route <kind>]')
   if (o.positional.length > 2) throw new Refused('send: the text is one argument; quote it, or use --text-file')
   const text = readText(o).replace(/\n$/, '')
+  return sendText(to, text, o).code
+}
+
+/** The message's text, checked: not empty, not over the most one message takes. */
+function checkText(text) {
   if (!text.trim()) throw new Refused('send: no text')
   const size = Buffer.byteLength(text, 'utf8')
   if (size > MAX_BYTES) throw new Refused(`the message is ${size} bytes; the most one message takes is ${MAX_BYTES}`)
+}
 
-  const data = loadPeers()
+/**
+ * One message to `to`, by the first route that works (or `o.route`). `{ code, sent, projectId, sessionId }`: `sent`
+ * is true when it went out (codex queue called, or the board record added); false when a tool has to send it (exit 3).
+ * `onlyLive`: a target with no live session is refused, never left waiting for its next one (ask-master).
+ * `peers`: the board's peers already read by the caller (one read for the check and the send).
+ */
+function sendText(to, text, o, { onlyLive = false, peers = null } = {}) {
+  checkText(text)
+  const data = peers ?? loadPeers()
   const info = projectInfo()
   const asker = askerRow(data.rows)
   const target = findTarget(data.rows, to, info?.name ?? null)
   const here = asker ? {} : hereOf(info)
-  if (!target) return sendIdle(to, text, { data, info, asker, here })
+  if (!target && onlyLive) throw new Refused(`no master session is running${info?.name ? ` (${info.name}-master)` : ' (this folder is in no project)'}: it is off, or not current; ask in the Plannotator Inbox instead`)
+  if (!target) return { code: sendIdle(to, text, { data, info, asker, here }), sent: true, projectId: info?.id ?? null, sessionId: asker?.session?.sessionId ?? null }
   const { routes, why } = routesTo(asker, target, here)
   if (!routes.length) throw new Refused(`cannot reach ${to}: ${why}`)
   let route = routes[0]
@@ -202,17 +218,18 @@ function send(argv) {
   // The sender, for the label and the record.
   const from = senderOf(asker, data, info, here)
   const projectId = target.session.projectId || from.project || null
+  const sessionId = asker?.session?.sessionId ?? process.env.CODEX_THREAD_ID ?? null
   const head = label(from, replyFor(asker, target, route.kind))
 
   if (route.kind === 'send-message' || route.kind === 'remote-control') {
     out(`Use the SendMessage tool, to "${route.to}". Start the message with this line: ${head}`)
-    return 3
+    return { code: 3, sent: false, projectId, sessionId }
   }
   const message = `${head}\n\n${text}`
   if (route.kind === 'codex-queue') {
     const r = run('codex', [...route.command.slice(1), message])
     if (r.error || r.status !== 0) throw new Refused(`codex queue failed: ${failure(r, 'codex')}`, r.status || 1)
-    return out(JSON.stringify({ route: 'codex-queue', to: route.to }))
+    return { code: out(JSON.stringify({ route: 'codex-queue', to: route.to })), sent: true, projectId, sessionId }
   }
   // The board.
   if (!projectId) throw new Refused('no project to put the message in; run it from a project folder')
@@ -225,7 +242,7 @@ function send(argv) {
     status: 'waiting',
   }
   const uid = addRecord(projectId, target.device.deviceId, record)
-  return out(JSON.stringify({ route: 'board', to: route.to, uid, status: 'waiting' }))
+  return { code: out(JSON.stringify({ route: 'board', to: route.to, uid, status: 'waiting' })), sent: true, projectId, sessionId }
 }
 
 /** Who is sending: the asking session, else a terminal; with this Mac's id and label. */
@@ -303,6 +320,94 @@ function deviceIdFromBoard() {
   }
 }
 
+// ---- ask-master ----
+
+const AUTO_ON = /^auto:[ \t]*\{[^}]*\bon:[ \t]*true\b/m
+const AUTO_BLOCK = /^auto:[ \t]*(?:#.*)?\n((?:[ \t]+.*\n?)+)/m
+const autoOn = (text) => AUTO_ON.test(text) || /^[ \t]+on:[ \t]*true\b/m.test(AUTO_BLOCK.exec(text)?.[1] ?? '')
+const ASK_KINDS = ['question', 'skip?', 'plan']
+// `note` is the one kind that asks nothing: the session telling the master it went to the Inbox. No timer, no reply.
+const NOTE_KIND = 'note'
+const FIRST_LINE_KINDS = [...ASK_KINDS, NOTE_KIND]
+
+/** The unit this checkout belongs to, by Keel's workflow-unit: `{ unit, stateFile }`, or null outside a workflow checkout. */
+function askingUnit() {
+  let root
+  try {
+    root = keelRoot(process.env)
+  } catch (e) {
+    throw new Refused(e.message, 2)
+  }
+  const r = spawnSync(join(root, 'scripts', 'workflow-unit'), [], { encoding: 'utf8', timeout: 10_000 })
+  const [stateFile, , id] = (r.status === 0 ? r.stdout.trim().split('\n')[0] : '').split('\t')
+  return stateFile && id && id !== '-' ? { unit: id, stateFile } : null
+}
+
+/** The path inside `dir` after links are followed, or null when it is not a file in that folder. */
+function fileInside(dir, file) {
+  try {
+    const base = realpathSync(dir)
+    const real = realpathSync(file)
+    return real.startsWith(base + sep) && statSync(real).isFile() ? real : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * `ask-master --text-file <file>`: the one message an auto-mode session may send, to the project's master. It is
+ * refused unless this checkout's unit has `auto.on` (its live state.yaml), the file is in that unit's workflow
+ * folder, the first line is `[auto <this unit>] question|skip?|plan|note`, and the asking session is found among
+ * the board's sessions and works on that same unit (the unit comes from the folder, which anyone can `cd` to: the
+ * session's own row is what says whose ask it is). Sent as `send master` is. A `question`, `skip?` or `plan`
+ * starts the 20-minute timer deliver.mjs keeps: `<data>/auto-asks/<unit>.json`, ONE file per unit (a session asks
+ * one thing and waits, so a newer ask replaces the older: the clock follows the newest). A `note` (the session
+ * telling the master it went to the Inbox) asks nothing, so it starts no timer and leaves a pending one alone.
+ */
+async function askMaster(argv) {
+  const o = parseSend(argv)
+  if (o.route) throw new Refused('ask-master: the route is not yours to choose')
+  if (o.positional.length) throw new Refused('ask-master: it takes no <to> (it is always the master) and no text argument; only --text-file <file>')
+  if (!o.textFile) throw new Refused('usage: keel-messaging ask-master --text-file <file>   (inside the unit\'s workflow folder; first line: [auto <unit>] question|skip?|plan|note)')
+  const here = askingUnit()
+  if (!here) throw new Refused('ask-master: this folder is not a Keel ticket or unit checkout, so there is no auto-mode here')
+  let state
+  try {
+    state = readFileSync(here.stateFile, 'utf8')
+  } catch (e) {
+    throw new Refused(`ask-master: cannot read ${here.stateFile}: ${e.code ?? e.message}`)
+  }
+  if (!autoOn(state)) throw new Refused(`ask-master: auto-mode is not on for ${here.unit}; it is only for an auto-mode session`)
+  const real = fileInside(dirname(here.stateFile), o.textFile)
+  if (!real) throw new Refused(`ask-master: the text file must be a file inside ${here.unit}'s workflow folder (${dirname(here.stateFile)})`)
+  const text = readFileSync(real, 'utf8').replace(/\n$/, '')
+  const first = text.split('\n', 1)[0]
+  const m = new RegExp(`^\\[auto ([^\\]\\s]+)\\] (${FIRST_LINE_KINDS.map((k) => k.replace('?', '\\?')).join('|')})(?![\\w?])`).exec(first)
+  if (!m || m[1] !== here.unit) throw new Refused(`ask-master: the first line must start "[auto ${here.unit}] " and then ${FIRST_LINE_KINDS.join(', ')} (the \`skip?\` kind has the question mark); it is: ${clip(first, 80)}`)
+  // Whose ask it is: the asking session's own row, never only the folder it runs in.
+  const peers = loadPeers()
+  const asker = askerRow(peers.rows)
+  if (!asker?.session) throw new Refused(`ask-master: this session is not among the board's running sessions (keel-board peers finds it by its session id or process; a session started a moment ago appears within about 15 seconds), so it cannot be told to be ${here.unit}'s: ask in the Plannotator Inbox instead`)
+  if (String(asker.session.unitId ?? '').toLowerCase() !== here.unit.toLowerCase()) throw new Refused(`ask-master: this session works on ${asker.session.unitId || 'no ticket or unit'}, not ${here.unit}; the ask must come from ${here.unit}'s own session`)
+  const kind = m[2]
+  const sent = sendText('master', text, { route: null }, { onlyLive: true, peers })
+  if (!sent.sent) {
+    if (kind !== NOTE_KIND) process.stderr.write('keel-messaging: nothing was sent, so no timer was started: send it with the tool, and keep your own 20-minute wait\n')
+  } else if (kind !== NOTE_KIND && /^[\w.-]+$/.test(here.unit)) {
+    try {
+      const dir = join(await dataDir(), 'auto-asks')
+      mkdirSync(dir, { recursive: true })
+      const file = join(dir, `${here.unit}.json`)
+      const tmp = `${file}.${process.pid}.tmp`
+      writeFileSync(tmp, `${JSON.stringify({ unit: here.unit, kind, sentAt: new Date().toISOString(), session: sent.sessionId, project: sent.projectId })}\n`)
+      renameSync(tmp, file)
+    } catch (e) {
+      process.stderr.write(`keel-messaging: the message was sent, but its 20-minute timer was not started (${e.message}); keep your own 20-minute wait\n`)
+    }
+  }
+  return sent.code
+}
+
 // ---- main ----
 
 function out(s) {
@@ -312,6 +417,7 @@ function out(s) {
 
 const USAGE = `keel-messaging peers [--md|--json]
 keel-messaging send <to> "<text>" [--text-file <path>] [--route <kind>]   (text "-": read stdin)
+keel-messaging ask-master --text-file <path>   an auto-mode session's [auto <unit>] question|skip?|plan to the master (starts the 20-minute timer), or note (tells it you went to the Inbox: no timer)
 keel-messaging inbox-dir              where the Claude Code receiver's inbox folders are (used by the module)`
 
 export async function main(argv) {
@@ -319,6 +425,7 @@ export async function main(argv) {
   try {
     if (cmd === 'peers') return peers(rest)
     if (cmd === 'send') return send(rest)
+    if (cmd === 'ask-master') return await askMaster(rest)
     if (cmd === 'inbox-dir') return out(await inboxRoot())
     if (!cmd || cmd === 'help' || cmd === '--help') return out(USAGE)
     throw new Refused(`unknown command ${cmd}\n${USAGE}`)

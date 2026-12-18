@@ -1,0 +1,11 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "keel-grain",
+  "version": "0.2.0",
+  "description": "Grain for Keel: the grain CLI (calls, transcripts, AI summaries, exports, on-screen watching with claude-real-video), the grain-cli skill and the grain-recording-watcher agent",
+  "extensions": {
+    "com.openai": {
+      "hooks": {}
+    }
+  }
+}

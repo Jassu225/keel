@@ -13,7 +13,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..');
 const TSX = pathToFileURL(createRequire(join(SRC, 'package.json')).resolve('tsx')).href;
 
-function cli(args: string[], opts: { cwd?: string; tracked?: Record<string, unknown>; devicesCache?: Record<string, unknown> } = {}) {
+function cli(args: string[], opts: { cwd?: string; tracked?: Record<string, unknown>; devicesCache?: Record<string, unknown>; env?: Record<string, string> } = {}) {
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'ksf-cli-')));
   const data = join(base, 'data');
   mkdirSync(data);
@@ -32,6 +32,7 @@ function cli(args: string[], opts: { cwd?: string; tracked?: Record<string, unkn
       KEEL_DEVICE_ID: 'test-dev',
       KEEL_BOARD_DRYRUN: '1',
       KEEL_MEMORY_DIR: '',
+      ...opts.env,
     },
     encoding: 'utf8',
   });
@@ -93,7 +94,9 @@ test('keel-board master-address: refused (exit 1, one line of why) with no maste
   const out = JSON.parse(r.stdout);
   assert.equal(out.project, 'karmasuite-k3f9x2');
   assert.equal(out.master, null);
-  assert.deepEqual(out.self, { peer: null, address: null });
+  assert.deepEqual(out.self, { peer: null, address: null, app: null });
+  assert.equal(out.reachable, false);
+  assert.equal(out.restartHelps, false);
   assert.match(out.why, /no master session is running for karmasuite \(looked for karmasuite-master\)/);
   assert.equal(r.stderr.trim().split('\n').length, 1, 'one line of why');
   assert.match(r.stderr, /keel-board: no master session is running for karmasuite/);
@@ -102,6 +105,11 @@ test('keel-board master-address: refused (exit 1, one line of why) with no maste
   assert.equal(cli(['master-address', '--project', 'nope'], { tracked }).status, 2);
   assert.equal(cli(['master-address', '--project'], { tracked }).status, 2);
   assert.equal(cli(['master-address']).status, 2, 'no project to choose');
+  // A Codex session asks ($CODEX_THREAD_ID, no $CLAUDE_PID): its app is known even before its row is.
+  const codex = JSON.parse(cli(['master-address', '--project', 'karmasuite', '--json'], { tracked, env: { CODEX_THREAD_ID: 'thread-1' } }).stdout);
+  assert.equal(codex.self.app, 'codex');
+  assert.equal(codex.reachable, false);
+  assert.equal(codex.restartHelps, false);
 });
 
 test('keel-board device-run: --auto only on start-ticket; auto needs a unit and on|off (checked before the store is read)', () => {
@@ -117,6 +125,13 @@ test('keel-board device-run: --auto only on start-ticket; auto needs a unit and 
   // Well-formed: it gets as far as the device lookup (the in-memory store has none).
   assert.match(run('auto', 'KAR-1', 'on').stderr, /no device "self"/);
   assert.match(run('start-ticket', 'KAR-1', '--auto').stderr, /no device "self"/);
+  // --app: a known agent, on start-ticket only.
+  assert.match(run('start-ticket', 'KAR-1', '--app', 'codex').stderr, /no device "self"/);
+  assert.match(run('start-ticket', 'KAR-1', '--auto', '--app', 'claude').stderr, /no device "self"/);
+  assert.match(run('start-ticket', 'KAR-1', '--app', 'gemini').stderr, /--app needs one of: claude, codex/);
+  assert.match(run('start-ticket', 'KAR-1', '--app').stderr, /--app needs one of: claude, codex/);
+  assert.match(run('ping', '--app', 'codex').stderr, /--app goes with start-ticket only/);
+  assert.match(run('restart-session', 'KAR-1', '--app', 'codex').stderr, /--app goes with start-ticket only/);
 });
 
 test('keel-board devices --cache --json: only the daemon’s devices.json (sessions and projectPlugins in it); exit 2 without one; not with --live', () => {

@@ -26,8 +26,8 @@ A message takes the first route that works from the sender; `peers` shows it per
 - Codex: `keel setup codex` installs it, off for the user, only where Claude Code has it
   installed; a Keel worktree's own `.codex/config.toml` switches it on when it is switched on
   for Claude Code in that project. Its command rules (`codex/keel-messaging.rules`, written to
-  `~/.codex/rules` only while Claude Code has it installed, removed after) let `peers` run and
-  ask before `send`.
+  `~/.codex/rules` only while Claude Code has it installed, removed after) let `peers` and
+  `ask-master` run and ask before `send`.
 - `keel setup doctor` (keel 2.23.0) warns about a project that runs Keel in both apps (its
   default agent is Codex, or Keel is on for Codex in one of its checkouts or worktrees) where
   this plugin isn't installed or switched on: there the two apps' sessions can't message each
@@ -39,17 +39,58 @@ A message takes the first route that works from the sender; `peers` shows it per
 keel-messaging peers [--md|--json]   every running session: Recommended route and other Routes
 keel-messaging send <to> "<text>"    <to>: a ticket or unit id, a session name, `master`, or a bridge: address
                   [--text-file <path>] [--route <kind>]
+keel-messaging ask-master --text-file <path>   an auto-mode session's question, skip proposal, plan or note to the project's master
 keel-messaging inbox-dir             the folder with one inbox folder per session (the module asks it once)
 ```
 
 From a plain terminal (no session of its own) only `codex queue` (a Codex session on this Mac) and the
 board are offered, never `SendMessage` or Remote Control.
 
+### ask-master (auto-mode)
+
+`keel-messaging ask-master --text-file <file>` is the one message an auto-mode session may send, to the
+project's master, for a session that has no Remote Control route to it (a Codex session). It takes no `<to>`, no
+text argument and no `--route`, and it is sent as `send master` is: the board route with its label, or, where the
+route is a tool, exit 3 with the `SendMessage` line (nothing sent, no timer). It is refused (exit 1, the reason on
+stderr) unless:
+
+- the checkout's unit (Keel's `workflow-unit`, from the current folder) has `auto.on` in its live `state.yaml`;
+- the file is a file inside that unit's workflow folder (links and `..` are followed first);
+- the first line is exactly `[auto <this unit>] question`, `[auto <this unit>] skip?`, `[auto <this unit>] plan` or
+  `[auto <this unit>] note` (the session telling the master it went to the Inbox after the 20 minutes: it asks nothing,
+  so it starts no timer and leaves a pending one as it is);
+- the asking session is found among the board's sessions (`keel-board peers`: by `$CODEX_THREAD_ID`, or in Claude Code
+  by its process) and its row's unit is this checkout's unit: the unit comes from the folder, which any session can
+  enter, so the session's own row says whose ask it is;
+- a master session is running (`<project>-master`; else exit 1 and the session goes to the Inbox).
+
+Exit codes are `send`'s: 0 sent, 1 refused, 2 keel-board or the store not reachable, 3 use the tool. Its Codex
+command rule (`codex/keel-messaging.rules`) allows the plain form outside the sandbox; `send` keeps asking.
+
+**The 20-minute timer.** A background `sleep` wakes no idle Codex session, so `deliver` keeps the clock. A sent ask
+writes `<data>/auto-asks/<unit>.json` (`{ unit, kind, sentAt, session, project }`, one per unit, a newer ask
+replaces it: a session asks one thing and waits, so the clock follows the newest ask). The every-minute `deliver` run, for the ask's project on that Mac:
+
+- finds an ask older than 20 minutes and queues a labelled note to the ticket's newest live session (`codex queue`
+  for Codex; a file in its inbox, which the module submits, for Claude Code): "No answer from the master in 20
+  minutes to your `[auto <unit>] <kind>`: ask in the Inbox. Ignore this if an answer already came." Then the ask is
+  removed. After a sleep or a reboot the next run catches up, once;
+- removes the ask when it hands or delivers a message to that unit that comes FROM the master (the session named
+  `<project name>-master`, no ticket of its own) and whose text starts `[auto <unit>]` (its reply), so a reply that
+  arrives first cancels the note; the same words from any other session clear nothing. An answer in the Inbox is for
+  the session to weigh, the note says to ignore it then;
+- keeps an ask while the session's module has not said it runs, and while no session of the ticket is live here
+  (between phases, or its window being replaced): the note goes to the next one that appears; an ask is dropped, with
+  a line on stderr, only after 7 days; gives a failing `codex queue` five runs.
+
+The timed run still reads only local files and the daemon's devices cache. The rule `rules/messaging.md` tells an
+auto-mode session when to use it (the master is not reachable per `keel-board master-address`).
+
 Run each as its own command, first on the line (they are sandbox-excluded). Exit codes of
 `send`: 0 sent, 1 refused (the reason is printed), 2 keel-board or the store not reachable,
 3 nothing sent: use the `SendMessage` tool as it says (Claude Code's own routes are a tool,
 not a command). The `messaging` skill and its rule teach the agent the two steps. The rule is
-`rules/messaging.md`, the one copy, added only where the plugin is on: by its SessionStart hook in
+`rules/messaging.md`, the one copy (it also covers `ask-master`), added only where the plugin is on: by its SessionStart hook in
 Claude Code, by Keel's `keel hook event` in Codex. Keel's own texts never mention this plugin.
 
 ## How delivery works
@@ -137,7 +178,9 @@ session refused the turn, or a file with no report). `delivered`, `failed` and `
 
 ## Tests
 
-- `node --test` in `scripts/`: `deliver.test.mjs`, `keel-messaging.test.mjs`, `lib/routes.test.mjs`.
+- `node --test` in `scripts/`: `deliver.test.mjs`, `keel-messaging.test.mjs`, `lib/routes.test.mjs`,
+  `ask-master.test.mjs`, `auto-timer.test.mjs` (the clock injected), `codex-rules.test.mjs` (the real
+  `codex execpolicy check`, skipped without codex).
 - `claude plugin test plugins/keel-messaging`: `hooks/inbox.test.ts` (the pure parts) and
   `hooks/register.test.ts` (the module as a session runs it, over a file system in memory).
 - The Messages page's logic: from `board-tests/`, `node --import

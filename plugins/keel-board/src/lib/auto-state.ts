@@ -14,6 +14,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, sep } from 'node:path';
 import { isMap, parseDocument, Scalar } from 'yaml';
+import { dirOfState, keelAutoReady, keelAutoReadyAsync, type AutoReadyCheck, type AutoReadyCheckAsync } from './auto-ready.js';
 
 export interface AutoBlock {
   on: boolean;
@@ -21,11 +22,6 @@ export interface AutoBlock {
   since: string;
   /** Who: `you`, `keel-start-ticket`, `board`, or a peer name. */
   by: string;
-}
-
-/** Why auto-mode can't be turned on for a ticket of this `app` (state.yaml's top-level agent), or null. Twin of web/lib/agents.ts. */
-export function autoRefusal(app: unknown): string | null {
-  return app === 'codex' ? "Auto-mode isn't available for a Codex ticket yet." : null;
 }
 
 /** Why `path` is not the state.yaml of `unit`, or null: a `state.yaml` in `workflow/<user>/<tickets|units|…>/<unit>/`. */
@@ -63,24 +59,31 @@ function replaceFile(path: string, text: string): void {
  * Set `auto` in the file to `{ on, since: now, by }`. Already that value: nothing is
  * written (`changed: false`, the existing block returned). Throws when the file
  * can't be read or parsed, or is not a mapping, and for turning it ON in a ticket
- * whose `app` is `codex` (turning it off always works). This is the one place `auto`
- * is written, so `keel-board auto`, the board's switch and the `auto` command all refuse here.
+ * whose `app` is not Claude Code, unless `keel auto-ready` says its session can reach the master
+ * (`ready`, injectable; a Claude Code ticket, one with no `app` or an unknown one, never runs it,
+ * so its switch works beside an older keel; turning it off always works). This is the one place
+ * `auto` is written, so `keel-board auto`, the board's switch and the `auto` command all refuse here.
  */
-export function writeAuto(path: string, opts: { on: boolean; by: string; now?: Date }): { changed: boolean; auto: AutoBlock } {
+export function writeAuto(path: string, opts: { on: boolean; by: string; now?: Date; ready?: AutoReadyCheck }): { changed: boolean; auto: AutoBlock } {
   const by = cleanBy(opts.by);
   if (!by) throw new Error('auto: by is required');
   const doc = parseDocument(readFileSync(path, 'utf8'));
   if (doc.errors.length) throw new Error(`${path} does not parse: ${doc.errors[0].message}`);
   if (!isMap(doc.contents)) throw new Error(`${path} is not a YAML mapping`);
-  if (opts.on) {
-    const refused = autoRefusal(doc.get('app'));
-    if (refused) throw new Error(refused);
-  }
   const cur = doc.get('auto', true) as unknown;
   if (isMap(cur) && cur.get('on') === opts.on) {
     const since = cur.get('since');
     const curBy = cur.get('by');
     return { changed: false, auto: { on: opts.on, since: typeof since === 'string' ? since : '', by: typeof curBy === 'string' ? curBy : '' } };
+  }
+  if (opts.on) {
+    const app = doc.get('app');
+    // Only a known agent other than Claude Code is checked; an absent or unknown `app` counts as Claude Code, as elsewhere.
+    if (app === 'codex') {
+      const dir = dirOfState(path);
+      const r = dir ? (opts.ready ?? keelAutoReady)(dir, app) : { ok: false as const, reason: `can't find the checkout of ${path}` };
+      if (!r.ok) throw new Error(r.reason);
+    }
   }
   const auto: AutoBlock = { on: opts.on, since: (opts.now ?? new Date()).toISOString(), by };
   const since = new Scalar(auto.since);
@@ -88,6 +91,34 @@ export function writeAuto(path: string, opts: { on: boolean; by: string; now?: D
   doc.set('auto', doc.createNode({ on: auto.on, since, by: auto.by }));
   replaceFile(path, doc.toString());
   return { changed: true, auto };
+}
+
+/**
+ * What turning auto-mode `on` here has to have checked first: `{ dir, app }` of a ticket that is not a Claude Code one and
+ * is not already on (`dir` null when its checkout can't be found); null when nothing needs checking.
+ */
+function readyNeeded(path: string, on: boolean): { dir: string | null; app: string } | null {
+  if (!on) return null;
+  const doc = parseDocument(readFileSync(path, 'utf8'));
+  if (doc.errors.length || !isMap(doc.contents)) return null; // writeAuto says what is wrong
+  const cur = doc.get('auto', true) as unknown;
+  if (isMap(cur) && cur.get('on') === true) return null;
+  const app = doc.get('app');
+  return app === 'codex' ? { dir: dirOfState(path), app } : null;
+}
+
+/**
+ * writeAuto for the daemon: the `keel auto-ready` check of a non-Claude ticket runs as a child process the
+ * event loop does not wait for (it can take seconds, 30 at most), then the file is written as writeAuto does.
+ */
+export async function writeAutoAsync(path: string, opts: { on: boolean; by: string; now?: Date; ready?: AutoReadyCheckAsync }): Promise<{ changed: boolean; auto: AutoBlock }> {
+  const need = readyNeeded(path, opts.on);
+  if (need) {
+    const r = need.dir ? await (opts.ready ?? keelAutoReadyAsync)(need.dir, need.app) : { ok: false as const, reason: `can't find the checkout of ${path}` };
+    if (!r.ok) throw new Error(r.reason);
+  }
+  // Read again now: the check took a while. It has passed, so the write itself runs no check.
+  return writeAuto(path, { on: opts.on, by: opts.by, now: opts.now, ready: () => ({ ok: true }) });
 }
 
 /** The `auto` block of a state.yaml (off, with no since/by, when it has none). */

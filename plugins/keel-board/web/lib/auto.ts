@@ -1,7 +1,7 @@
 // lib/auto.ts — auto-mode of a card (docs/auto-mode-plan.md): the top-level
 // `auto: { on, since, by }` of the unit's state.yaml, which the daemon keeps on the
 // card as `state` (the whole parsed file). Pure, so the card, the route and the tests share it.
-import type { WorkUnitDoc } from './types';
+import type { DeviceCommandDoc, WorkUnitDoc } from './types';
 
 /** A ticket or unit id as the auto writer's `--unit` and the `auto` device command take it. */
 export const AUTO_UNIT_RE = /^[A-Za-z0-9._-]+$/;
@@ -59,4 +59,16 @@ export function cardStatePath(card: { stateYamlPath: string | null; deviceId: st
 export function autoControl(on: boolean, canSwitch: boolean): 'none' | 'badge' | 'switch' {
   if (canSwitch) return 'switch';
   return on ? 'badge' : 'none';
+}
+
+/**
+ * Why a posted `auto` command (another Mac's card) ended without turning auto-mode on or off: its
+ * outcome message when it is `failed`, `refused` or `expired`, else null (still queued or running,
+ * done, or not in the list). The daemon's refusal reason (src/lib/auto-state.ts) arrives here.
+ */
+export function autoCommandFailure(commands: readonly Pick<DeviceCommandDoc, 'uid' | 'status' | 'message'>[], uid: string | null): string | null {
+  if (!uid) return null;
+  const c = commands.find((x) => x.uid === uid);
+  if (!c || (c.status !== 'failed' && c.status !== 'refused' && c.status !== 'expired')) return null;
+  return c.message?.trim() || `the command ${c.status}`;
 }

@@ -60,6 +60,8 @@ test('--auto writes on, now, and $KEEL_AUTO_BY or keel-start-ticket', () => {
 test('an auto session launches with Remote Control; others as before', () => {
   assert.deepEqual(autoLaunch(true), { args: [], env: { KEEL_REMOTE_CONTROL: '1' } })
   assert.deepEqual(autoLaunch(false), { args: [], env: {} })
+  assert.deepEqual(autoLaunch(true, 'claude'), { args: [], env: { KEEL_REMOTE_CONTROL: '1' } })
+  assert.deepEqual(autoLaunch(true, 'codex'), { args: [], env: {} }, 'Remote Control is Claude Code\'s only')
 })
 
 test('a restart keeps the workflow version: a version 1 ticket never becomes version 2', () => {

@@ -12,6 +12,9 @@
 // session stops without restarting (the user's choice, 2026-12-16; both existed
 // before, for KAR-13450's session that ended its turn without restarting). A
 // restart or a /clear is a new session id, so that session can get its own.
+//
+// Codex runs the same rule from its hooks (scripts/keel-hook, scripts/auto-nudge.ts): the hook reads
+// THRESHOLD_PERCENT below with sed, so keep that line's form, and the note comes from here.
 
 /** Context fill (a whole percentage, as `$.session.usage().context.percent`) at which the note is due. */
 export const THRESHOLD_PERCENT = 50

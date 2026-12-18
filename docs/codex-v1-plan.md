@@ -195,6 +195,8 @@ The first of these that is set:
 
 ## After this version: "master, pick a ticket and run it in auto-mode in Codex"
 
+Built as `codex-auto-mode-plan.md` describes (the text below is the earlier proposal, with `codex queue` where the plan has keel-messaging's `ask-master`).
+
 Not possible with this version. It needs two more:
 
 1. **The master starts Codex tickets, and they restart themselves.**

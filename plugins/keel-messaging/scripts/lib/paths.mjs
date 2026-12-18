@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 /** KEEL_MESSAGING_KEEL names the `keel` command (tests); the daemon's PATH may lack ~/.local/bin and Homebrew. */
-function keelRoot(env) {
+export function keelRoot(env = process.env) {
   const home = env.HOME || homedir()
   const PATH = [env.PATH, `${home}/.local/bin`, '/opt/homebrew/bin', '/usr/local/bin'].filter(Boolean).join(':')
   const r = spawnSync(env.KEEL_MESSAGING_KEEL || 'keel', ['root', 'keel'], { encoding: 'utf8', env: { ...env, PATH }, timeout: 20_000 })

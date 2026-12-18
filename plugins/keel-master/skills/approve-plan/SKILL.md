@@ -81,8 +81,9 @@ addressed and look for new blockers only, not new preferences.
 
 ## 3. Answer
 
-SendMessage to the sender's Address (the reply to its message; else its row in
-`keel-board peers --json`, by ticket or peer name). First line:
+Reply the way the message came, or the way its label says (SendMessage to the
+sender's Address, the reply to its message; else its row in `keel-board peers
+--json`, by ticket or peer name). First line of your own text:
 
 - `[auto <unit id>] approve`, then any non-blocking notes; or
 - `[auto <unit id>] changes`, then numbered reasons. Each says what is wrong,

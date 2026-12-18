@@ -36,10 +36,3 @@ export function agentInfo(v: unknown): AgentInfo {
 export function agentOf(unit: Pick<WorkUnitDoc, 'state'> | null | undefined): AgentInfo {
   return agentInfo(unit?.state?.app);
 }
-
-export const AUTO_REFUSAL = "Auto-mode isn't available for a Codex ticket yet.";
-
-/** Why auto-mode can't be switched on for this ticket, or null (twin of src/lib/auto-state.ts autoRefusal). */
-export function autoRefusal(unit: Pick<WorkUnitDoc, 'state'> | null | undefined): string | null {
-  return agentOf(unit).id === 'codex' ? AUTO_REFUSAL : null;
-}

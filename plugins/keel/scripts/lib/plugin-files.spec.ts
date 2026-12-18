@@ -49,7 +49,7 @@ test('a skill is named after its folder', () => {
 })
 
 // Codex puts only the first 8,000 bytes of a skill a message names into the context. These
-// are the ones every ticket runs; the others that are longer are named in rules/codex.md.
+// are the ones every ticket runs; rules/codex.md tells the agent to read any longer one whole.
 for (const s of ['project-manager', 'create_plan', 'implement-plan']) {
   test(`${s} and its references fit in what Codex reads, and each reference is there and used`, () => {
     const dir = join(KEEL, 'skills', s)
@@ -63,10 +63,10 @@ for (const s of ['project-manager', 'create_plan', 'implement-plan']) {
   })
 }
 
-test('rules/codex.md names every skill Codex cuts off', { skip }, () => {
+test('rules/codex.md says any skill may arrive cut off at 8,000 bytes, without naming one', () => {
   const rule = readFileSync(join(KEEL, 'rules/codex.md'), 'utf8').match(/^- \*\*Long skills arrive cut off:.*$/m)?.[0] ?? ''
-  const linear = join(REPO, 'plugins/keel-linear/skills/linear/SKILL.md')
-  const long = [...skills.map((s) => [s, join(KEEL, 'skills', s, 'SKILL.md')]), ['linear', linear]].filter(([, p]) => readFileSync(p).length > 8000).map(([s]) => s)
-  const said = [...(rule.match(/longer ones \(([^)]*)\)/)?.[1] ?? '').matchAll(/`([^`]+)`/g)].map((m) => m[1])
-  assert.deepEqual(said.sort(), long.sort())
+  assert.match(rule, /8,000 bytes/)
+  assert.match(rule, /read its whole `SKILL\.md`/)
+  // The page goes to every Keel session in Codex, whatever plugins it has: no skill is named in that line.
+  assert.deepEqual([...rule.matchAll(/`([^`]+)`/g)].map((m) => m[1]), ['SKILL.md', '<path>'])
 })

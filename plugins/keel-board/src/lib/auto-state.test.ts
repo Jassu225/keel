@@ -8,7 +8,8 @@ import { parse } from 'yaml';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { autoRefusal, cleanBy, statePathProblem, writeAuto } from './auto-state.js';
+import { cleanBy, statePathProblem, writeAuto, writeAutoAsync } from './auto-state.js';
+import { AUTO_READY_TOO_OLD, dirOfState, keelAutoReady, keelAutoReadyAsync, type AutoReadyCheck, type AutoReadyCheckAsync } from './auto-ready.js';
 
 const NOW = new Date('2026-12-02T10:00:00.000Z');
 const FILE = [
@@ -134,36 +135,112 @@ test('writeAuto: never touches settings.local.json; an old lifted_ask is dropped
   assert.deepEqual(parse(readFileSync(path, 'utf8')).auto, { on: true, since: NOW.toISOString(), by: 'you' });
 });
 
-test('writeAuto: refuses to turn auto-mode on for a Codex ticket (app: codex), nothing written; off always works', () => {
-  const REFUSAL = "Auto-mode isn't available for a Codex ticket yet.";
+test('writeAuto: a Codex ticket needs keel auto-ready (asked with its folder and app); refused with keel’s reason, nothing written; off always works', () => {
   const codex = `app: codex\n${FILE}`;
   const path = state(codex);
-  assert.throws(() => writeAuto(path, { on: true, by: 'you', now: NOW }), { message: REFUSAL });
+  const calls: [string, string][] = [];
+  const no: AutoReadyCheck = (dir, app) => (calls.push([dir, app]), { ok: false, reason: 'no route to the master from Codex here. Fix: ask for keel-messaging on both Macs' });
+  assert.throws(() => writeAuto(path, { on: true, by: 'you', now: NOW, ready: no }), { message: 'no route to the master from Codex here. Fix: ask for keel-messaging on both Macs' });
   assert.equal(readFileSync(path, 'utf8'), codex, 'the file is untouched');
-  assert.equal(autoRefusal('codex'), REFUSAL);
-  // Off works, also on a Codex ticket that somehow has auto on (a file edited by hand).
+  assert.deepEqual(calls, [[dirname(dirname(dirname(dirname(dirname(path))))), 'codex']], 'the checkout holding workflow/');
+  // Ready: written.
+  const yes: AutoReadyCheck = () => ({ ok: true });
+  assert.equal(writeAuto(path, { on: true, by: 'you', now: NOW, ready: yes }).auto.on, true);
+  // Off works, also on a Codex ticket that has auto on, and never asks keel.
+  const never: AutoReadyCheck = () => assert.fail('off must not ask keel');
+  assert.equal(writeAuto(path, { on: false, by: 'board', now: NOW, ready: never }).auto.on, false);
+  assert.equal(parse(readFileSync(path, 'utf8')).auto.on, false);
+  // Already on: no write, no question.
   const on = state(`app: codex\nauto:\n  on: true\n  since: "2026-12-01T10:00:00.000Z"\n  by: you\n${FILE}`);
-  assert.equal(writeAuto(on, { on: false, by: 'board', now: NOW }).auto.on, false);
-  assert.equal(parse(readFileSync(on, 'utf8')).auto.on, false);
-  // Claude Code, no app, an unknown app: allowed as before.
-  for (const head of ['app: claude\n', '', 'app: gemini\n']) {
-    assert.equal(writeAuto(state(`${head}${FILE}`), { on: true, by: 'you', now: NOW }).auto.on, true, head);
-  }
-  assert.equal(autoRefusal(undefined), null);
+  assert.equal(writeAuto(on, { on: true, by: 'board', now: NOW, ready: never }).changed, false);
 });
 
-test('auto-cli: a Codex ticket is refused with the reason (exit 1) and turning it off works', () => {
+test('writeAuto: a Claude Code ticket (app claude, none, an unknown one) never runs the check, so it works beside an older keel without the command', () => {
+  const never: AutoReadyCheck = () => assert.fail('a Claude ticket must not ask keel');
+  for (const head of ['app: claude\n', '', 'app: gemini\n']) {
+    assert.equal(writeAuto(state(`${head}${FILE}`), { on: true, by: 'you', now: NOW, ready: never }).auto.on, true, head);
+  }
+});
+
+test('keelAutoReady and keelAutoReadyAsync: keel’s verdict (too old, refused, ready); the async one leaves the event loop running; dirOfState finds the checkout', async () => {
+  const was = process.env.KEEL_SCRIPTS_DIR;
+  try {
+    // A scripts folder with a `keel` that does not know the command (exit 2) and one that refuses (exit 1) or is ready.
+    const scripts = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'keel-board-scripts-'));
+    writeFileSync(join(scripts, 'claude-keel-master'), '#!/bin/sh\n', { mode: 0o755 });
+    const fake = (body: string): void => writeFileSync(join(scripts, 'keel'), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+    process.env.KEEL_SCRIPTS_DIR = scripts;
+    const dir = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'keel-board-ready-'));
+    fake('echo "keel: unknown command: $1" >&2; exit 2');
+    const old = keelAutoReady(dir, 'codex');
+    assert.equal(old.ok, false);
+    assert.match((old as { reason: string }).reason, new RegExp(`^${AUTO_READY_TOO_OLD}`));
+    fake('echo "reason and fix" >&2; exit 1');
+    assert.deepEqual(keelAutoReady(dir, 'codex'), { ok: false, reason: 'reason and fix' });
+    fake('echo "warning only" >&2; [ "$1" = auto-ready ] && [ "$3" = --app ] && [ "$4" = codex ] && exit 0; exit 1');
+    assert.deepEqual(keelAutoReady(dir, 'codex'), { ok: true });
+    // The same through the async one (the daemon's), against the same scripts folder (the folder is found once and kept).
+    assert.deepEqual(await keelAutoReadyAsync(dir, 'codex'), { ok: true });
+    fake('echo "keel: unknown command: $1" >&2; exit 2');
+    const oldAsync = await keelAutoReadyAsync(dir, 'codex');
+    assert.equal(oldAsync.ok, false);
+    assert.match((oldAsync as { reason: string }).reason, new RegExp(`^${AUTO_READY_TOO_OLD}`));
+    fake('echo "reason and fix" >&2; exit 1');
+    assert.deepEqual(await keelAutoReadyAsync(dir, 'codex'), { ok: false, reason: 'reason and fix' });
+    // A slow check: timers keep firing while it runs (a spawnSync would hold them all until it ended).
+    fake('sleep 1; [ "$1" = auto-ready ] && [ "$4" = codex ] && exit 0; exit 1');
+    let ticks = 0;
+    const timer = setInterval(() => ticks++, 50);
+    const slow = await keelAutoReadyAsync(dir, 'codex');
+    clearInterval(timer);
+    assert.deepEqual(slow, { ok: true });
+    assert.ok(ticks >= 8, `the event loop kept running during the check (${ticks} ticks)`);
+  } finally {
+    if (was === undefined) delete process.env.KEEL_SCRIPTS_DIR;
+    else process.env.KEEL_SCRIPTS_DIR = was;
+  }
+  assert.equal(dirOfState('/w/tree/workflow/jassu/tickets/KAR-9/state.yaml'), '/w/tree');
+  assert.equal(dirOfState('/w/tree/state.yaml'), null);
+});
+
+test('auto-cli: a Codex ticket is refused with keel’s reason (exit 1); turning it off works', () => {
   const src = join(dirname(fileURLToPath(import.meta.url)), '..');
   const tsx = pathToFileURL(createRequire(join(src, 'package.json')).resolve('tsx')).href;
+  // A fake keel scripts folder whose `keel auto-ready` refuses.
+  const scripts = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'keel-board-scripts-'));
+  writeFileSync(join(scripts, 'claude-keel-master'), '#!/bin/sh\n', { mode: 0o755 });
+  writeFileSync(join(scripts, 'keel'), '#!/bin/sh\necho "no route to the master. Fix: x" >&2\nexit 1\n', { mode: 0o755 });
   const run = (...a: string[]) =>
     spawnSync(process.execPath, ['--import', tsx, join(src, 'auto-cli.ts'), ...a], {
       encoding: 'utf8',
-      env: { PATH: process.env.PATH, ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}) },
+      env: { PATH: process.env.PATH, KEEL_SCRIPTS_DIR: scripts, ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}) },
     });
   const path = state(`app: codex\n${FILE}`);
   const on = run('--path', path, '--unit', 'KAR-9', '--by', 'board', 'on');
   assert.equal(on.status, 1);
-  assert.match(on.stderr, /Auto-mode isn't available for a Codex ticket yet\./);
+  assert.match(on.stderr, /no route to the master\. Fix: x/);
   assert.equal(parse(readFileSync(path, 'utf8')).auto, undefined);
   assert.equal(run('--path', path, '--unit', 'KAR-9', '--by', 'board', 'off').status, 0);
+});
+
+test('writeAutoAsync (the daemon\'s): the same refusals and writes as writeAuto, the check awaited, and none for a Claude ticket, off or already on', async () => {
+  const codex = `app: codex\n${FILE}`;
+  const path = state(codex);
+  const calls: [string, string][] = [];
+  const no: AutoReadyCheckAsync = async (dir, app) => (calls.push([dir, app]), { ok: false, reason: 'no route to the master from Codex here' });
+  await assert.rejects(writeAutoAsync(path, { on: true, by: 'you', now: NOW, ready: no }), { message: 'no route to the master from Codex here' });
+  assert.equal(readFileSync(path, 'utf8'), codex, 'the file is untouched');
+  assert.deepEqual(calls, [[dirname(dirname(dirname(dirname(dirname(path))))), 'codex']]);
+  const yes: AutoReadyCheckAsync = async () => ({ ok: true });
+  assert.equal((await writeAutoAsync(path, { on: true, by: 'you', now: NOW, ready: yes })).auto.on, true);
+  const never: AutoReadyCheckAsync = async () => assert.fail('no check here');
+  assert.equal((await writeAutoAsync(path, { on: false, by: 'board', now: NOW, ready: never })).auto.on, false);
+  assert.equal((await writeAutoAsync(state(`app: claude\n${FILE}`), { on: true, by: 'you', now: NOW, ready: never })).auto.on, true);
+  assert.equal((await writeAutoAsync(state(FILE), { on: true, by: 'you', now: NOW, ready: never })).auto.on, true);
+  const on = state(`app: codex\nauto:\n  on: true\n  since: "2026-12-01T10:00:00.000Z"\n  by: you\n${FILE}`);
+  assert.equal((await writeAutoAsync(on, { on: true, by: 'board', now: NOW, ready: never })).changed, false);
+  // A state.yaml outside workflow/<user>/<kind>/<unit>/: no checkout to check, refused.
+  const loose = join(mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'keel-board-auto-')), 'state.yaml');
+  writeFileSync(loose, codex);
+  await assert.rejects(writeAutoAsync(loose, { on: true, by: 'you', now: NOW, ready: yes }), /can't find the checkout/);
 });

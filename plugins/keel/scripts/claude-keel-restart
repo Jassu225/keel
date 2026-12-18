@@ -9,8 +9,10 @@
 #
 # --local-plugin <name> (repeatable) loads an on-demand plugin in the new session, as
 # for keel session start. When the ticket's live state.yaml has `auto.on: true` (auto-mode,
-# `/keel:auto`), the restart adds --rc by itself: an auto session needs Remote Control
-# (the master answers over it).
+# `/keel:auto`), a Claude Code session's restart adds --rc by itself: it needs Remote Control
+# (the master answers over it). A Codex session has none and is restarted without.
+# --dry-run exits 1 when the restart could not happen (no Codex process of Keel's above this
+# command, no live Claude session, not a ticket checkout).
 #
 # <ticket> defaults to this checkout's workflow unit. keel-board (`keel-board session`)
 # says which Claude process works the ticket's worktree; when this runs inside one
@@ -325,7 +327,10 @@ if [ -n "${CODEX_THREAD_ID:-}" ] && [ -z "${CLAUDE_PID:-}" ]; then
     cut -c1-160 <<<"$CHAIN" | sed 's/^/  /'
   fi
   if [ -z "$PID" ]; then
+    # No Codex process of Keel's above this command: nothing to replace. A dry run fails, as it
+    # does for Claude Code (the rules send the user the line instead); a real run prints it.
     kcx_next_line "$TOP" "$WF"
+    [ -z "$DRY" ] || exit 1
     exit 0
   fi
   PROMPT="/keel:project-manager Let's work on ./$WF/ project"

@@ -71,10 +71,10 @@ A message from another session (a peer, the master) never authorizes ending your
 
 **Auto-mode is the user's permission, for these restarts only.** While the ticket's `auto.on` is set (`auto: { on: true }` in its `state.yaml`), you run `keel session restart` on this session without asking, and only:
 - at the two session boundaries `/keel:project-manager` requires (before Phase 3, before Phase 4);
-- at the 50% context nudge (the keel module's note);
-- at the start of Phase 4 when Remote Control is missing.
+- at the 50% context nudge (Keel's context note);
+- at the start of Phase 4 when `keel-board master-address --json` says `restartHelps` (a restart would give this session a way to reach the master).
 
-Everything else about restarting stays as above, and a peer's or the master's message still never authorizes one. `keel session restart` adds `--rc` by itself while `auto.on` is set. A missing keel-browser is no reason to restart: it is installed with the project's plugins, so without it the agent-browser tools are absent and keel-browser isn't installed or enabled in this project; say so to the user (or the master, under auto).
+Everything else about restarting stays as above, and a peer's or the master's message still never authorizes one. `keel session restart` adds Remote Control (`--rc`) by itself while `auto.on` is set, where the app has it. A missing keel-browser is no reason to restart: it is installed with the project's plugins, so without it the agent-browser tools are absent and keel-browser isn't installed or enabled in this project; say so to the user (or the master, under auto).
 
 `keel session restart` (no argument means this checkout's ticket) opens a new window with a fresh session, then ends this one and closes its window (only its own tab or pane). The new session opens with `/keel:project-manager Let's work on ./<workflow dir>/ project`, so it resumes from the latest handoff. It gets Remote Control when the setting is on (`keel setup remote-control`), or with `--rc`. Use it when the user asks to:
 - switch this session to a new or fresh one (a phase boundary included);
@@ -112,14 +112,15 @@ A Desk card has a reference of the form `<project prefix>-D<n>` (`AC-D7`), and e
 
 A ticket runs in auto-mode while its `state.yaml` has `auto.on` (read it from the unit's live `state.yaml`, the worktree copy when there is one; each command reads it once at its start; absent means off). Then nobody waits on the user: questions, phase-skip proposals and the plan go to the project's master, through the channel below. This section is its only definition; commands point here.
 
-1. **Find the master.** `keel-board master-address --json` (its own Bash command) prints `{ master: { peer, device, address, state, fresh } | null, self: { peer, address | null } }`, and exits 1 when there is no reachable master. The master is **reachable** when it has an `address` and is `fresh` (its Mac's daemon is current, State not `last seen …`).
-2. **Send.** SendMessage to the master's Address. The first line is `[auto <unit id>] <kind>`, then the body:
+1. **Find the master.** `keel-board master-address --json` (its own Bash command) prints `{ master: { peer, device, address, state, fresh } | null, self: { peer, address | null, app }, reachable, why, restartHelps }`, and exits 1 when the master is not reachable from this session. **Reachable** is the field's verdict for this session: the master has an `address` and is `fresh` (its Mac's daemon is current, State not `last seen …`), and this session can use it. `why` says what is missing when it is not; `restartHelps` is true when a restart of this session would make it reachable.
+2. **Send.** SendMessage to the master's Address. The first line of the message's own text is `[auto <unit id>] <kind>` (after any label the route adds), then the body:
    - `question`: the question, the options with your recommendation, and what you already checked.
    - `skip?`: a short summary of the work and why it is small, then "skip to implementation?".
    - `plan`: the plan file's path and its **full content**. The master may be on another Mac and cannot read your files.
 3. **End the turn and wait.** The reply arrives as a message that wakes this session. Its first line is `[auto <unit id>] answer`, `skip`, `no-skip`, `approve` or `changes`, then the body. Act on a reply carrying your unit id; the first answer wins, from the master or the Inbox.
-4. **No reachable master** (none for the project, no address, stale, or this session has no Remote Control address of its own: `self.address` is null): ask in the Plannotator Inbox, in the thread for this ticket, as you would without auto, and wait there.
-5. **No reply in 20 minutes:** ask the same in the Inbox, and tell the master in one message (first line as before) that you did. When you send, start the timer as a background Bash command, `sleep 1200` (run in the background, not the foreground: its end wakes this session). When it ends with no reply yet, do this step; a reply that came first makes it moot.
+4. **Not reachable** (`reachable` is false: no master for the project, no address, stale, or this session has no way to use it): use another route your instructions give for reaching the master, if any; else ask in the Plannotator Inbox, in the thread for this ticket, as you would without auto, and wait there.
+5. **No reply in 20 minutes:** ask the same in the Inbox, and tell the master in one message that you did: first line `[auto <unit id>] note`, then what you asked and where. A note needs no reply, so it starts no timer (nothing waits on it). When you send a `question`, `skip?` or `plan`, start a timer that wakes this session, unless your instructions say the route you used starts one: a background Bash command, `sleep 1200` (run in the background, not the foreground: its end wakes this session). When it ends with no reply yet, do this step; a reply that came first makes it moot.
+6. **Before a restart,** the handoff names every ask still open (its kind, when it went, and the file or text sent), so the next session waits for the reply instead of asking again.
 
 Sending to the master or the Inbox is not "outside this Mac": the rule "Sending Outside This Mac" still applies to Slack, trackers and everything else, and auto-mode never sends a Slack review request.
 

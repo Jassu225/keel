@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { GET, POST } from '@/app/api/settings/route';
-import { AGENTS, AUTO_REFUSAL, agentId, agentInfo, agentOf, autoRefusal } from '@/lib/agents';
+import { AGENTS, agentId, agentInfo, agentOf } from '@/lib/agents';
 import { installedAgents, onThisMac } from '@/lib/agentsServer';
 import { projectAgent, seedEntry, seedPatch } from '@/lib/projectSettings';
 import type { WorkUnitDoc } from '@/lib/types';
@@ -27,12 +27,6 @@ test('agentOf: the card’s agent is state.yaml’s top-level app, Claude Code w
   for (const s of [null, {}, { app: 'gemini' }, { app: 1 }]) assert.equal(agentOf(card(s as never)).id, 'claude', JSON.stringify(s));
   assert.equal(agentOf(null).id, 'claude');
   assert.equal(agentOf(card({ app: 'codex' })).name, 'Codex');
-});
-
-test('autoRefusal: only a Codex ticket, with the message the writer gives', () => {
-  assert.equal(AUTO_REFUSAL, "Auto-mode isn't available for a Codex ticket yet.");
-  assert.equal(autoRefusal(card({ app: 'codex' })), AUTO_REFUSAL);
-  for (const s of [null, {}, { app: 'claude' }, { app: 'gemini' }]) assert.equal(autoRefusal(card(s)), null);
 });
 
 test('onThisMac: a program on PATH or in ~/.local/bin', () => {

@@ -121,11 +121,13 @@ test('a session nobody typed (a new window: the master, the board) passes the de
   rmSync(state)
 })
 
-test('a ticket in auto-mode does not move to Codex', () => {
+test('a ticket in auto-mode moves to Codex only where the session can reach the master', () => {
   put(state, `version: 2\nworktree_dir: "${repo}"\nauto:\n  on: true\nunit:\n  identifier: T-1\n  name: "T"\n  url: null\nphases: []\n`)
   const r = run('claude-keel', ['--app', 'codex', 'hi'])
   assert.equal(r.status, 1)
-  assert.match(r.stderr, /Auto-mode isn't available/)
+  assert.match(r.stderr, /Auto-mode in Codex needs a route to the project's master/)
+  assert.match(r.stderr, /keel-messaging, which isn't switched on in this project/)
+  assert.match(r.stderr, /turn auto-mode off first/)
   assert.equal(appOf(readFileSync(state, 'utf8')), 'claude')
   rmSync(state)
 })
@@ -138,20 +140,46 @@ test('keel session restart in a Codex session Keel did not start prints the line
   rmSync(state)
 })
 
-test('keel start --no-launch: Codex as the default leaves a new unit to Claude Code; --app codex is refused before anything is made', () => {
+test('keel start --no-launch follows the project default like a typed start, and --app overrides it; Codex that cannot start is refused before anything is made', () => {
   project({ settings: { agent: 'codex' }, unitPrefix: 'TR', board: false })
   const start = (...a: string[]) => run('keel-start', [...a, '--no-launch'])
+  const noState = () => !existsSync(join(repo, 'workflow')) || !execFileSync('find', [join(repo, 'workflow'), '-name', 'state.yaml'], { encoding: 'utf8' }).trim()
   const refused = start('Try the codex flag', '--app', 'codex')
   assert.equal(refused.status, 1, refused.stdout)
   assert.match(refused.stderr, /not set up for Keel/)
-  assert.ok(!existsSync(join(repo, 'workflow')) || !execFileSync('find', [join(repo, 'workflow'), '-name', 'state.yaml'], { encoding: 'utf8' }).trim())
-  const made = start('Try the default agent')
+  assert.ok(noState())
+  // Nobody typed it (--no-launch: the master, the board), and the default is still followed.
+  const dflt = start('Try the default agent')
+  assert.equal(dflt.status, 1, dflt.stdout)
+  assert.match(dflt.stderr, /not set up for Keel/)
+  assert.doesNotMatch(dflt.stdout, /default agent is Codex/, 'no "passed over" note: it is followed')
+  assert.ok(noState())
+  const made = start('Try the claude flag', '--app', 'claude')
   assert.equal(made.status, 0, made.stderr + made.stdout)
-  assert.match(made.stdout, /default agent is Codex/)
   const wt = /KEEL_WORKTREE=(.+)/.exec(made.stdout)![1]
   const file = execFileSync('find', [join(wt, 'workflow'), '-name', 'state.yaml'], { encoding: 'utf8' }).trim()
   assert.equal(appOf(readFileSync(file, 'utf8')), 'claude')
   assert.ok(!existsSync(join(wt, '.codex')))
+})
+
+test('keel session start --dir drops --rc for a Codex session and says so; Claude Code keeps it', () => {
+  project({})
+  ticket('codex')
+  // No window may open from a test: no Ghostty to find, and an osascript that fails. What is checked is the note before it.
+  put(join(bin, 'osascript'), '#!/bin/bash\nexit 1\n', 0o755)
+  const start = () => spawnSync(join(SCRIPTS, 'claude-keel-start'), [repo, '--rc'], { cwd: repo, env: { ...env, KEEL_GHOSTTY_DIRS: join(T, 'no-apps') }, encoding: 'utf8' })
+  assert.match(start().stderr, /Remote Control is Claude Code's; this session is Codex, so it starts without --rc/)
+  ticket()
+  assert.doesNotMatch(start().stderr, /starts without --rc/)
+  rmSync(state)
+})
+
+test('keel session restart --dry-run in a Codex session Keel did not start fails; without --dry-run it prints the line', () => {
+  ticket('codex')
+  const dry = spawnSync(join(SCRIPTS, 'claude-keel-restart'), ['--dry-run'], { cwd: repo, env: { ...env, CODEX_THREAD_ID: 'x' }, encoding: 'utf8' })
+  assert.equal(dry.status, 1, dry.stderr)
+  assert.match(dry.stdout, /keel session start --app codex/)
+  rmSync(state)
 })
 
 test('keel project agent: the shared default, this Mac\'s own, and removing them', () => {

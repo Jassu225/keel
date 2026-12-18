@@ -219,7 +219,7 @@ test('a missing codex binary waits, then is delivered when it is there; the why 
 
 test('a codex call that times out may have queued: delivered with a note, never sent again', () => {
   const box = setup([codexS()], { 'codex queue': { stdout: 'queued', sleepMs: 5000 } })
-  const r = deliver(box, { records: [rec(U('r1'))] }, { KEEL_MESSAGING_CODEX_TIMEOUT_MS: '400' })
+  const r = deliver(box, { records: [rec(U('r1'))] }, { KEEL_MESSAGING_CODEX_TIMEOUT_MS: '2500' })
   assert.equal(r.status, 0, r.stderr)
   assert.equal(r.summary, '1 delivered, 0 handed, 0 waiting')
   const patch = updates(box)[0].patch

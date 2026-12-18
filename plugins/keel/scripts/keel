@@ -24,6 +24,7 @@ usage: keel <command> [args…]
   keel project …            the projects Keel works in on this Mac
   keel start …              start new work: "<words>", --backlog "<entry>", or a ticket (KAR-123) [--auto] [--app codex|claude] [-- <agent args…>]
   keel time …               time spent on a unit (no argument: this checkout's)
+  keel auto-ready <dir> [--app codex|claude]   whether a session of that agent can run in auto-mode there (exit 1 and why when not)
   keel root <plugin>        a plugin's folder on this Mac
   keel statusline           the status line command (Claude's statusLine setting)
   keel spec-metadata        date, git commit, branch and repository, for documents
@@ -54,6 +55,7 @@ case "$cmd" in
   (project) run keel-project "$@" ;;
   (start) run keel-start "$@" ;;
   (time) run keel-time "$@" ;;
+  (auto-ready) exec node "$SCRIPTS/lib/auto-ready.mjs" "$@" ;;
   (root) run keel-root "$@" ;;
   (statusline) run statusline "$@" ;;
   (spec-metadata) run spec_metadata.sh "$@" ;;

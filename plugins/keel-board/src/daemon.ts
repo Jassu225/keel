@@ -93,7 +93,7 @@ import {
 } from './lib/master.js';
 import { effectiveMasterProject, fillMastersOnce, isMasterDevice, masterStopChange, mastersFillIn, MasterRequestQueue, mastersOnDevice, requestProject, unfollowedMasters } from './lib/master-device.js';
 import { masterEvent, recordMasterEvent, scheduleRequestEvent } from './lib/master-events.js';
-import { autoMessage, statePathProblem, writeAuto } from './lib/auto-state.js';
+import { autoMessage, statePathProblem, writeAutoAsync } from './lib/auto-state.js';
 import { inFlightOf, planHandoffSync, settleInFlight, type InFlightEntry, readHandoffDoc, scanHandoffDir, writeHandoffFile } from './lib/master-handoffs.js';
 import {
   defaultDeviceName,
@@ -4485,7 +4485,7 @@ const commandContext: CommandContext = {
     if (isForeign(uid)) throw new Error(`${unit} is another device's card`);
     const bad = statePathProblem(card.stateYamlPath, card.unitId);
     if (bad) throw new Error(`${card.stateYamlPath}: ${bad}`);
-    const r = writeAuto(card.stateYamlPath, { on, by });
+    const r = await writeAutoAsync(card.stateYamlPath, { on, by }); // the readiness check of a Codex ticket runs as a child process, never blocking the daemon
     if (r.changed) rescanUnitStateYaml(uid);
     return { message: autoMessage(card.unitId, on, r) };
   },

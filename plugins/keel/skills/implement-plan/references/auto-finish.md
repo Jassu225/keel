@@ -8,7 +8,7 @@ For "The finish (auto-mode)" of SKILL.md: auto-mode is on and every phase is com
 
 ## 2. The review loop
 
-`keel project profile --json` has `.profile.review.loop` (a skill name) when the project names one. Run that skill by name through the Skill tool on this PR and let it finish. It runs without asking anyone: an earlier "run the review loop?" still unanswered is no reason to wait.
+`keel project profile --json` has `.profile.review.loop` (a skill name) when the project names one. Run that skill by name (the Skill tool, or `$<name>` where there is none) on this PR and let it finish. It runs without asking anyone: an earlier "run the review loop?" still unanswered is no reason to wait.
 
 - **No `review.loop`:** run `/code-review` once on the PR, through `Agent(subagent_type: "general-purpose", prompt: "Run /code-review to review all changes in the current PR. Report back with any issues found.")`, and fix its high-confidence issues.
 - **Commits** follow keel-rules.md, "Commits" (one line per call).

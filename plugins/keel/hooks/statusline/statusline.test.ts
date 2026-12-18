@@ -271,6 +271,14 @@ test('hint line carries the engine line, then the ticket and phase pills and the
   ui = await $.ui.mount({ plugin: 'keel', surface: 'terminal', ...HINT })
   expect(await ui.find({ type: 'Text', text: 'AUTO' })).toBeDefined()
   await ui.unmount()
+
+  // The flow form (`auto: { on: true }`, as the rules show it) is read as on too.
+  yaml = 'auto: { on: true, since: "2026-12-02T10:31:00Z", by: board }\n' + ticketYaml('COMPLETED')
+  mtime = 4
+  await clock.advance(6000)
+  ui = await $.ui.mount({ plugin: 'keel', surface: 'terminal', ...HINT })
+  expect(await ui.find({ type: 'Text', text: 'AUTO' })).toBeDefined()
+  await ui.unmount()
 })
 
 test('outside a keel workflow checkout the hint line has no workflow pills', async ($, on) => {

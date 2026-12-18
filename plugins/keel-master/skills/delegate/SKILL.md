@@ -53,11 +53,14 @@ work with no ticket, or a project with no tracker, goes the other way.
   questions to them), add `--auto`: `keel-board device-run <device|self>
   start-ticket ABC-123 --auto …`. Never add it unasked. That session sends you its
   questions, phase-skip proposals and plan; answer them as the instructions say.
+- **Which agent:** with no `--app`, the project's default agent applies. Add
+  `--app <agent>` only when the user names the agent.
 
 **Other work (words)**
 
 - This Mac, in this project: `keel start "<the task in the user's words>" --no-launch`
-  (or `--backlog "<entry>" --no-launch` for an entry of the project's backlog) names
+  (or `--backlog "<entry>" --no-launch` for an entry of the project's backlog; the
+  project's default agent applies, `--app <agent>` only when the user names it) names
   the unit and prepares its worktree and workflow, and prints `KEEL_WORKTREE=` and
   `KEEL_PROMPT=`. Then open the session there with `keel session start --dir <KEEL_WORKTREE>
   "<KEEL_PROMPT>"` (its own Bash call): it opens in its own window, like

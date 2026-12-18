@@ -266,8 +266,6 @@ As of 2026-12-17, after two tries in agent-works. What is built is in `codex-v1-
    command for both. Codex to Codex on one Mac works (`codex queue`). Other Macs after that.
 3. **keel-board:** live Codex sessions on the cards, in `keel-board peers` and for
    `keel session restart <ticket>` from outside; backup and restore of Codex sessions.
-4. **Auto-mode:** needs 1 and 2. With it the master starts Codex tickets (`--app codex`
-   in `device-run`), and the reminder at half the context.
 
 **Also open**
 
@@ -279,9 +277,12 @@ As of 2026-12-17, after two tries in agent-works. What is built is in `codex-v1-
 - **Plannotator Inbox:** connected on Mac A by hand. `keel setup` and the doctor suggest it for Codex
   (`codex mcp add plannotator-inbox -- ~/.local/bin/plannotator inbox mcp`).
 - **Other plugins:** KarmaSuite's hooks (format, lint, Neon guard), rules and skills;
-  keel-slack, keel-grain, keel-browser (`test-video`); `/keel:architect`, `/keel:demo-video`.
-- **Skills still cut off at 8,000 bytes:** `research_codebase`, `codebase-pattern-finder`,
-  `setup`, `linear`. `rules/codex.md` tells the agent to read them in full.
+  `/keel:architect`, `/keel:demo-video`. keel-slack, keel-grain and keel-browser (`test-video`, its
+  server in the worktree's config) are in Codex as the plugins of Claude Code's installs
+  (`codex-plugins-plan.md`); Grain's watcher agent is Claude Code's only.
+- **Skills still cut off at 8,000 bytes:** any long skill (Codex puts only the first 8,000 bytes
+  of a named skill in the context, with no mark). `rules/codex.md` tells the agent to read the
+  whole `SKILL.md` before following one; it names no skill.
 - **Phase 3:** Codex stopped once without a question or a reason. Refuse changes outside
   the unit's folder until the plan is approved, if its hooks can do that reliably.
 - **Task list.** In Phase 4 of AGW-5 Codex put the 14 tasks of the analysis into

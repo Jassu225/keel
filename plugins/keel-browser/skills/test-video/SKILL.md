@@ -6,10 +6,12 @@ description: Test a web app change in the browser with the agent-browser MCP too
 # Test video
 
 Run browser checks with the agent-browser MCP tools
-(`mcp__plugin_keel-browser_agent-browser__agent_browser_*`, called `ab_*`
-below) and turn the recording into a review video the user can watch fast:
-title cards mark each check, still stretches play 8x faster, and the video's
-chapter list jumps straight to each check.
+(Claude Code: `mcp__plugin_keel-browser_agent-browser__agent_browser_*`;
+Codex: the `agent-browser` server's tools, `mcp__agent_browser__agent_browser_*`
+as the tool list shows them; called `ab_*` below) and turn the recording into
+a review video the user can watch fast: title cards mark each check, still
+stretches play 8x faster, and the video's chapter list jumps straight to each
+check.
 
 This skill's folder holds two scripts:
 - `scripts/title-card.js`: defines `window.__ksVideo`; the MCP server loads

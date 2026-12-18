@@ -15,8 +15,8 @@
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ARGS=()
 for a in "$@"; do
-  # A skill is `/keel:name` in Claude Code and `$keel:name` in Codex.
-  case "$a" in (/keel:* | /keel-linear:*) a="\$${a#/}" ;; esac
+  # A skill is `/<plugin>:name` in Claude Code and `$<plugin>:name` in Codex.
+  [[ "$a" =~ ^/keel(-[a-z]+)?:[a-z_-]+ ]] && a="\$${a#/}"
   ARGS+=("$a")
 done
 node "$SCRIPT_DIR/codex-setup.mjs" worktree . || exit 1

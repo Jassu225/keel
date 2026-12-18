@@ -73,3 +73,11 @@ grain oauth refresh
 `recording watch` adds [claude-real-video](https://github.com/HUANGCHIHHUNGLeo/claude-real-video) on top: it exports, then runs `crv` on the media to produce `crv-out/MANIFEST.txt` + `frames/*.jpg` + `transcript.txt` inside the recording's folder — which is how an agent reads what was *on screen*. Because the export writes `<base>.vtt` next to `<base>.mp4` with the same stem, crv reuses Grain's transcript instead of running Whisper. `--from`/`--to` clip a window with ffmpeg first (crv itself has no time-range flag) and trim the sidecar to match. When a recording 406s on `.vtt`/`.srt`, the subtitle file is rebuilt locally from the JSON transcript so the sidecar is always there. Needs `crv` and `ffmpeg` on `PATH`; `./init` offers to install both.
 
 Worth knowing before you script against it: reads are `POST` with the filters in a JSON body; `recording list` paginates by opaque cursor with **no server-side page size** (`--all` walks every page, `--pages`/`--limit` cap it) against a 300 req/min limit; transcripts are one extra request per recording; upload completion is reported **only** to an `upload_status` webhook; and there is no delete-recording endpoint. The `grain-cli` skill (`skills/grain-cli/`) carries the full API reference and the documented gaps.
+
+## In Codex
+
+The plugin has a Codex manifest (`plugin.json`) and the `grain-cli` skill
+(`$keel-grain:grain-cli`) works there: list and search calls, transcripts,
+summaries, action items, export, tags and webhooks, all through the `grain`
+command on `PATH`. Not in Codex: the `grain-recording-watcher` agent (and with it
+watching what was on screen, which needs Claude Code); the skill says so.

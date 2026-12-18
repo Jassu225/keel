@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { ask, pluginEnabled } from '../codex-setup.mjs'
+import { allowedPrograms, ask, mcpTables, pluginEnabled, renderRules } from '../codex-setup.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const SCRIPTS = dirname(HERE), KEEL = dirname(SCRIPTS), REPO = dirname(dirname(KEEL))
@@ -19,7 +19,8 @@ const T = realpathSync(mkdtempSync(join(tmpdir(), 'keel-codex-')))
 after(() => rmSync(T, { recursive: true, force: true }))
 const home = join(T, 'home'), codexHome = join(home, '.codex'), main = join(T, 'repo'), wt = join(T, 'wt'), market = join(T, 'market')
 const env = { ...process.env, HOME: home, CODEX_HOME: codexHome, KEEL_ROOT_KEEL: KEEL, PATH: `${home}/.local/bin:${process.env.PATH}` }
-for (const k of ['CLAUDE_PLUGIN_ROOT', 'CLAUDE_PLUGIN_DATA', 'CLAUDE_CONFIG_DIR', 'KEEL_CONFIG_DIR', 'KEEL_TIME_DIR', 'KEEL_RULES_APPENDED', 'KEEL_TRY', 'KEEL_PROJECT_ROOT_PATH']) delete env[k]
+for (const k of ['CLAUDE_PLUGIN_ROOT', 'CLAUDE_PLUGIN_DATA', 'CLAUDE_CONFIG_DIR', 'KEEL_CONFIG_DIR', 'KEEL_TIME_DIR', 'KEEL_RULES_APPENDED', 'KEEL_TRY', 'KEEL_PROJECT_ROOT_PATH', 'CLAUDE_PID']) delete env[k] // CLAUDE_PID: a test run from a Claude Code session must not look like one
+const browserLog = join(T, 'browser-stub.log')
 const config = join(codexHome, 'config.toml'), hooksFile = join(codexHome, 'hooks.json')
 const keel = (...args) => spawnSync(process.execPath, [join(SCRIPTS, 'codex-setup.mjs'), ...args], { env, cwd: main, encoding: 'utf8' })
 const git = (...args) => execFileSync('git', args, { cwd: main, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
@@ -31,7 +32,11 @@ const timeLog = () => { const d = join(home, '.keel/time/trial-abc'); return exi
 function setUpHome() {
   mkdirSync(market, { recursive: true })
   execFileSync('rsync', ['-a', '--exclude', 'node_modules', '--exclude', '.next', '--exclude', 'stash', `${REPO}/.agents`, `${REPO}/.claude-plugin`, market])
-  for (const p of ['keel', 'keel-linear', 'keel-messaging']) { mkdirSync(join(market, 'plugins'), { recursive: true }); execFileSync('rsync', ['-a', '--exclude', 'node_modules', '--exclude', 'stash', join(REPO, 'plugins', p), join(market, 'plugins')]) }
+  // Every plugin the marketplace file lists, not a fixed few.
+  for (const { name: p } of JSON.parse(readFileSync(join(REPO, '.agents/plugins/marketplace.json'), 'utf8')).plugins) { mkdirSync(join(market, 'plugins'), { recursive: true }); execFileSync('rsync', ['-a', '--exclude', 'node_modules', '--exclude', 'stash', join(REPO, 'plugins', p), join(market, 'plugins')]) }
+  // keel-browser's launcher is replaced by a stub: never the real npx, network or Keychain. It writes where it ran and what it got.
+  const launcher = join(market, 'plugins/keel-browser/scripts/agent-browser-mcp')
+  writeFileSync(launcher, `#!/bin/bash\necho "cwd=$PWD home=$HOME window=\${KEEL_BROWSER_WINDOW:-unset} other=\${NOT_LISTED:-unset}" >>"${browserLog}"\ncat >/dev/null\n`); chmodSync(launcher, 0o755)
   mkdirSync(join(home, '.keel/time'), { recursive: true })
   put(join(home, '.keel/config/projects.json'), JSON.stringify({ v: 1, projects: { 'trial-abc': { id: 'trial-abc', name: 'trial', roots: [main], remotes: [] } } }))
   put(join(home, '.claude/plugins/known_marketplaces.json'), JSON.stringify({ keel: { source: { source: 'directory', path: market }, installLocation: market } }))
@@ -50,9 +55,9 @@ async function approve() {
   const { hooks } = await asked(main)
   appendFileSync(config, hooks.filter(h => h.trustStatus !== 'trusted').map(h => `\n[hooks.state.${JSON.stringify(h.key)}]\ntrusted_hash = "${h.currentHash}"\n`).join(''))
 }
-async function codexExec(cwd, prompt, cmd, { edit, resume, flags = [] } = {}) {
+async function codexExec(cwd, prompt, cmd, { edit, resume, flags = [], tokens, calls } = {}) {
   const out = mkdtempSync(join(T, 'run-'))
-  const model = spawn(process.execPath, [join(HERE, 'fake-model.mjs'), out], { env: { ...env, FAKE_CMD: cmd ?? '', FAKE_EDIT: edit ? JSON.stringify(edit) : '' }, stdio: ['ignore', 'pipe', 'inherit'] })
+  const model = spawn(process.execPath, [join(HERE, 'fake-model.mjs'), out], { env: { ...env, FAKE_CMD: cmd ?? '', FAKE_EDIT: edit ? JSON.stringify(edit) : '', FAKE_TOKENS: tokens ?? '', FAKE_CALLS: calls ?? '' }, stdio: ['ignore', 'pipe', 'inherit'] })
   const port = await new Promise(r => model.stdout.once('data', d => r(String(d).trim())))
   writeFileSync(config, readFileSync(config, 'utf8').replace(/127\.0\.0\.1:\d+/, `127.0.0.1:${port}`))
   const p = spawn('codex', [...flags, 'exec', ...(resume ? ['resume', '--last'] : []), '--skip-git-repo-check', prompt], { env, cwd, stdio: ['ignore', 'pipe', 'pipe'] })
@@ -77,8 +82,8 @@ test('Keel in Codex', { skip }, async t => {
     assert.equal(did.status, 0, did.stdout + did.stderr)
     assert.match(did.stdout, /approve Keel's hooks/)
     assert.match(keel('setup', '--yes').stdout, /nothing to change/)
-    for (const id of ['keel@keel', 'keel-linear@keel']) assert.equal(pluginEnabled(readFileSync(config, 'utf8'), id), false, id)
-    assert.equal(pluginEnabled(readFileSync(config, 'utf8'), 'keel-messaging@keel'), undefined, 'not installed for Claude Code: not installed here')
+    assert.equal(pluginEnabled(readFileSync(config, 'utf8'), 'keel@keel'), false)
+    for (const id of ['keel-linear', 'keel-messaging', 'keel-slack', 'keel-grain', 'keel-browser']) assert.equal(pluginEnabled(readFileSync(config, 'utf8'), `${id}@keel`), undefined, `${id}: not installed for Claude Code, so not installed here`)
     assert.doesNotMatch(did.stdout, /keel-messaging/)
     assert.doesNotMatch(keel('doctor').stdout, /keel-messaging/)
     assert.ok(!existsSync(join(codexHome, 'rules/keel-messaging.rules')), 'no keel-messaging rules either')
@@ -93,8 +98,8 @@ test('Keel in Codex', { skip }, async t => {
     assert.equal(r.status, 0, r.stdout + r.stderr)
     assert.match(r.stdout, /done: install the plugin keel-messaging in Codex/)
     assert.match(r.stdout, /done: write .*keel-messaging\.rules/)
-    assert.equal(readFileSync(join(codexHome, 'rules/keel-messaging.rules'), 'utf8'), readFileSync(join(market, 'plugins/keel-messaging/codex/keel-messaging.rules'), 'utf8'))
-    assert.doesNotMatch(r.stdout, /install the plugin keel(-linear)? in Codex/)
+    assert.equal(readFileSync(join(codexHome, 'rules/keel-messaging.rules'), 'utf8'), renderRules(readFileSync(join(market, 'plugins/keel-messaging/codex/keel-messaging.rules'), 'utf8'), home))
+    assert.doesNotMatch(r.stdout, /install the plugin keel in Codex|install the plugin keel-(linear|slack|grain|browser) in Codex/)
     assert.equal(pluginEnabled(readFileSync(config, 'utf8'), 'keel-messaging@keel'), false)
     assert.match(keel('setup', '--yes').stdout, /nothing to change/)
   })
@@ -146,6 +151,138 @@ test('Keel in Codex', { skip }, async t => {
     rmSync(settings)
     assert.equal(keel('worktree', wt).status, 0)
     assert.doesNotMatch(readFileSync(file, 'utf8'), /keel-messaging/)
+  })
+
+  await t.test('the plugins Claude Code has installed come into Codex with it, are on in a worktree only where Claude Code has them on, and the browser server runs in the worktree', async () => {
+    const entry = n => [`${n}@keel`, [{ scope: 'user', installPath: join(market, 'plugins', n), version: '0.0.0' }]]
+    const optional = ['keel-linear', 'keel-messaging', 'keel-slack', 'keel-grain', 'keel-browser']
+    const installed = join(home, '.claude/plugins/installed_plugins.json'), settings = join(main, '.claude/settings.local.json'), file = join(wt, '.codex/config.toml')
+    // Codex offers every plugin of the list; only what Claude Code has installed is installed (off).
+    const offered = JSON.parse(execFileSync('codex', ['plugin', 'list', '--json', '--available', '-m', 'keel'], { env, encoding: 'utf8' }))
+    assert.deepEqual([...offered.installed, ...offered.available].map(p => p.name).sort(), ['keel', ...optional].sort())
+    put(installed, JSON.stringify({ version: 2, plugins: Object.fromEntries(optional.map(entry)) }))
+    const all = readFileSync(installed, 'utf8')
+    const r = keel('setup', '--yes')
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    for (const n of ['keel-linear', 'keel-slack', 'keel-grain', 'keel-browser']) assert.match(r.stdout, new RegExp(`done: install the plugin ${n} in Codex`), n)
+    for (const n of ['keel', ...optional]) assert.equal(pluginEnabled(readFileSync(config, 'utf8'), `${n}@keel`), false, `${n} is off for the user`)
+    assert.match(keel('setup', '--yes').stdout, /nothing to change/)
+
+    // What a failure half way must not leave for the tests after this one.
+    const restore = () => {
+      rmSync(settings, { force: true })
+      delete env.KEEL_BROWSER_WINDOW
+      put(installed, all)
+      keel('setup', '--yes')
+      keel('worktree', wt)
+    }
+    try {
+    // Not switched on for Claude Code in the project: nothing of them in the worktree.
+    env.KEEL_BROWSER_WINDOW = '321x123'
+    assert.equal(keel('worktree', wt).status, 0)
+    const off = await asked(wt)
+    for (const s of ['keel-slack:slack', 'keel-grain:grain-cli', 'keel-browser:test-video', 'keel-linear:linear']) assert.ok(!off.skills.includes(s), `${s} off`)
+    assert.doesNotMatch(readFileSync(file, 'utf8'), /keel-(slack|grain|browser|linear)|mcp_servers/)
+    assert.doesNotMatch(execFileSync('codex', ['mcp', 'list'], { env, cwd: wt, encoding: 'utf8' }), /agent-browser/)
+
+    // Switched on: their skills, and the browser's server, written from its own .mcp.json.
+    put(settings, JSON.stringify({ enabledPlugins: Object.fromEntries(['keel-slack@keel', 'keel-grain@keel', 'keel-browser@keel', 'keel-linear@keel'].map(k => [k, true])) }))
+    assert.equal(keel('worktree', wt).status, 0)
+    const text = readFileSync(file, 'utf8')
+    for (const n of ['keel-slack', 'keel-grain', 'keel-browser', 'keel-linear']) assert.match(text, new RegExp(`\\[plugins\\."${n}@keel"\\]\nenabled = true`), n)
+    assert.doesNotMatch(text, /keel-messaging/)
+    const on = await asked(wt)
+    for (const s of ['keel-slack:slack', 'keel-grain:grain-cli', 'keel-browser:test-video', 'keel-linear:linear']) assert.ok(on.skills.includes(s), s)
+    assert.ok(!(await asked(main)).skills.some(s => /^keel-(slack|grain|browser|linear):/.test(s)), 'not in the main checkout')
+    // The server: found at each start through keel root (no stored plugin-cache path), in this worktree, with Codex's own approval setting.
+    assert.match(text, /\[mcp_servers\.agent-browser\]\ncommand = "\/bin\/bash"/)
+    assert.match(text, /root keel-browser\)\\"[^\n]*exec \\"\$ROOT\/scripts\/agent-browser-mcp\\""/)
+    assert.doesNotMatch(text, /plugins\/cache|CLAUDE_PLUGIN_ROOT/)
+    assert.match(text, new RegExp(`cwd = "${wt}"\ndefault_tools_approval_mode = "approve"\nstartup_timeout_sec = 60\nenv_vars = \\[[^\\]]*"KEEL_BROWSER_WINDOW"`))
+    const listed = execFileSync('codex', ['mcp', 'list'], { env, cwd: wt, encoding: 'utf8' })
+    assert.match(listed, /agent-browser\s+\/bin\/bash/)
+    assert.ok(listed.includes(wt), 'its cwd is the worktree')
+    assert.match(execFileSync('codex', ['mcp', 'get', 'agent-browser'], { env, cwd: wt, encoding: 'utf8' }), /default_tools_approval_mode: approve/)
+    assert.doesNotMatch(execFileSync('codex', ['mcp', 'list'], { env, cwd: main, encoding: 'utf8' }), /agent-browser/, 'not in the main checkout')
+    // A session starts it there, with the session's KEEL_* variables and nothing else of its own.
+    rmSync(browserLog, { force: true })
+    await codexExec(wt, 'hello', undefined, { flags: ['--sandbox', 'danger-full-access'] })
+    // Every line: one session started the server once, not twice.
+    assert.deepEqual(readFileSync(browserLog, 'utf8').trim().split('\n'), [`cwd=${wt} home=${home} window=321x123 other=unset`])
+    rmSync(join(home, '.keel/time/trial-abc'), { recursive: true, force: true }) // that session's time events are not the next test's
+
+    // A plugin Claude Code has uninstalled leaves Codex, and the worktree no longer switches it on.
+    const was = all
+    put(installed, JSON.stringify({ version: 2, plugins: Object.fromEntries(optional.filter(n => n !== 'keel-browser').map(entry)) }))
+    assert.match(keel('doctor').stdout, /codex\twarn\t0\t.*remove the plugin keel-browser from Codex/)
+    assert.match(keel('setup', '--yes').stdout, /done: remove the plugin keel-browser from Codex/)
+    const after = JSON.parse(execFileSync('codex', ['plugin', 'list', '--json', '-m', 'keel'], { env, encoding: 'utf8' }))
+    assert.deepEqual(after.installed.map(p => p.name).sort(), ['keel', ...optional.filter(n => n !== 'keel-browser')].sort())
+    assert.match(keel('setup', '--yes').stdout, /nothing to change/)
+    assert.equal(keel('worktree', wt).status, 0)
+    assert.doesNotMatch(readFileSync(file, 'utf8'), /keel-browser|mcp_servers/)
+    assert.ok(!(await asked(wt)).skills.includes('keel-browser:test-video'))
+    put(installed, was)
+    assert.match(keel('update').stdout, /Codex's keel-browser: not installed/)
+    // `keel setup update` removes one too, with no question.
+    put(installed, JSON.stringify({ version: 2, plugins: Object.fromEntries(optional.filter(n => n !== 'keel-grain').map(entry)) }))
+    assert.match(keel('update').stdout, /Codex: removed keel-grain: it is not installed for Claude Code/)
+    assert.deepEqual(JSON.parse(execFileSync('codex', ['plugin', 'list', '--json', '-m', 'keel'], { env, encoding: 'utf8' })).installed.map(p => p.name).sort(), ['keel', ...optional.filter(n => n !== 'keel-grain')].sort())
+    put(installed, was)
+    assert.match(keel('update').stdout, /Codex's keel-grain: not installed/)
+    // A change anywhere in a plugin's folder (not only skills/) is copied again.
+    appendFileSync(join(market, 'plugins/keel-slack/README.md'), '\nHERON\n')
+    assert.match(keel('setup', '--yes').stdout, /done: copy keel-slack into Codex again/)
+    assert.match(keel('setup', '--yes').stdout, /nothing to change/)
+
+    } finally { restore() }
+    // Off again for everything else that follows.
+    assert.doesNotMatch(readFileSync(file, 'utf8'), /keel-(slack|grain|browser|linear)|mcp_servers/)
+  })
+
+  await t.test("a list of Claude Code's installs that can't be read removes nothing from Codex and keeps what a worktree has on", async () => {
+    const installed = join(home, '.claude/plugins/installed_plugins.json'), settings = join(main, '.claude/settings.local.json'), file = join(wt, '.codex/config.toml')
+    const good = readFileSync(installed, 'utf8')
+    const codexHas = () => JSON.parse(execFileSync('codex', ['plugin', 'list', '--json', '-m', 'keel'], { env, encoding: 'utf8' })).installed.map(p => p.name).sort()
+    const before = codexHas()
+    assert.ok(before.includes('keel-slack') && before.includes('keel-browser'))
+    try {
+      put(settings, JSON.stringify({ enabledPlugins: { 'keel-slack@keel': true, 'keel-browser@keel': true } }))
+      assert.equal(keel('worktree', wt).status, 0)
+      const on = readFileSync(file, 'utf8')
+      assert.match(on, /\[plugins\."keel-browser@keel"\]/)
+      for (const bad of ['{"version": 2, "plugins": {', '[]', '{"version": 2}', '{"version": 2, "plugins": []}']) {
+        put(installed, bad)
+        for (const args of [['doctor'], ['setup', '--yes'], ['update']]) assert.doesNotMatch(keel(...args).stdout, /remove|removed/, `${args.join(' ')} with ${bad}`)
+        assert.deepEqual(codexHas(), before, bad)
+        assert.ok(existsSync(join(codexHome, 'rules/keel-messaging.rules')), 'keel-messaging\'s rules stay')
+        assert.equal(keel('worktree', wt).status, 0)
+        assert.equal(readFileSync(file, 'utf8'), on, `the worktree keeps what it had on with ${bad}`)
+      }
+    } finally {
+      put(installed, good)
+      rmSync(settings, { force: true })
+      keel('worktree', wt)
+    }
+  })
+
+  await t.test('ready warns about a plugin the worktree switches on that Codex does not have', () => {
+    const settings = join(main, '.claude/settings.local.json')
+    try {
+      put(settings, JSON.stringify({ enabledPlugins: { 'keel-slack@keel': true } }))
+      assert.equal(keel('worktree', wt).status, 0)
+      assert.equal(keel('ready', wt).stderr, '', 'nothing to warn about while Codex has it')
+      execFileSync('codex', ['plugin', 'remove', 'keel-slack@keel'], { env, stdio: 'ignore' })
+      const r = keel('ready', wt)
+      assert.equal(r.status, 0, r.stderr)
+      assert.match(r.stderr, /warning: this worktree switches on keel-slack, which Codex doesn't have: keel setup codex/)
+      assert.match(keel('setup', '--yes').stdout, /done: install the plugin keel-slack in Codex/)
+      assert.equal(keel('ready', wt).stderr, '')
+    } finally {
+      rmSync(settings, { force: true })
+      keel('setup', '--yes')
+      keel('worktree', wt)
+    }
   })
 
   await t.test('a session there gets the rules, the Codex page and CLAUDE.md, and its time is logged', async () => {
@@ -340,26 +477,49 @@ test('Keel in Codex', { skip }, async t => {
     const r = keel('setup', '--yes')
     assert.equal(r.status, 0, r.stdout + r.stderr)
     assert.match(keel('setup', '--yes').stdout, /nothing to change/)
-    for (const id of ['keel@keel', 'keel-linear@keel', 'keel-messaging@keel']) assert.equal(pluginEnabled(readFileSync(config, 'utf8'), id), false, id)
+    for (const id of ['keel@keel', 'keel-messaging@keel']) assert.equal(pluginEnabled(readFileSync(config, 'utf8'), id), false, id)
     assert.equal(keel('ready', wt).status, 0)
   })
 
   await t.test('a skill changed in the folder Codex reads from, at the same version, is copied again', async () => {
     const skill = 'plugins/keel/skills/project-manager/SKILL.md', cache = join(codexHome, 'plugins/cache/keel/keel')
     appendFileSync(join(T, 'market2', skill), '\nPELICAN\n')
-    assert.match(keel('setup', '--yes').stdout, /done: copy keel's skills into Codex again/)
+    assert.match(keel('setup', '--yes').stdout, /done: copy keel into Codex again/)
     assert.match(keel('setup', '--yes').stdout, /nothing to change/)
     const copies = readdirSync(cache).map(v => readFileSync(join(cache, v, skill.replace('plugins/keel/', '')), 'utf8'))
     assert.ok(copies.some(c => c.includes('PELICAN')))
     assert.equal(pluginEnabled(readFileSync(config, 'utf8'), 'keel@keel'), false)
   })
 
-  await t.test('the rules: reading is allowed, changes ask', () => {
+  await t.test('the rules: reading is allowed, changes ask, and an allow is pinned to this Mac\'s shim', () => {
     const files = ['keel.rules', 'keel-messaging.rules'].flatMap(f => ['--rules', join(codexHome, 'rules', f)])
-    const decision = line => JSON.parse(execFileSync('codex', ['execpolicy', 'check', ...files, ...line.split(' ')], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })).decision ?? null
-    for (const c of ['linear issue get ABC-1', 'linear issue list', 'keel time', 'keel project profile --json', 'slack message thread C1 1.2', 'keel-board peers --md', 'keel session restart', 'keel-messaging peers --md']) assert.equal(decision(c), 'allow', c)
-    for (const c of ['linear issue update ABC-1 --state Done', 'linear comment create ABC-1 hi', 'slack message send C1 hi', 'codex queue --thread A:X-1 --message hi', 'keel-messaging send KAR-1 hi', 'keel worktree remove x', 'keel-board device-run self ping']) assert.equal(decision(c), 'prompt', c)
+    // --resolve-host-executables is what Codex does when it runs a command: without it a check ignores the path.
+    const decision = line => JSON.parse(execFileSync('codex', ['execpolicy', 'check', '--resolve-host-executables', ...files, ...line.split(' ')], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })).decision ?? null
+    for (const c of ['linear issue get ABC-1', 'linear issue list', 'keel time', 'keel project profile --json', 'slack message thread C1 1.2', 'keel-board peers --md', 'keel session restart', 'keel-messaging peers --md', 'keel-board auto status', 'keel-messaging ask-master --text-file /w/KAR-1/resources/ask.md']) assert.equal(decision(c), 'allow', c)
+    for (const c of ['linear issue update ABC-1 --state Done', 'linear comment create ABC-1 hi', 'slack message send C1 hi', 'codex queue --thread A:X-1 --message hi', 'keel-messaging send KAR-1 hi', 'keel worktree remove x', 'keel-board device-run self ping', 'keel-board auto on', 'keel-board auto off']) assert.equal(decision(c), 'prompt', c)
     for (const c of ['keel project profile --set /x', 'keel project profile set a b', 'keel project add']) assert.equal(decision(c), null, c)
+    // Every program an allow rule names is pinned to the shim in ~/.local/bin (the home path written out); no other path matches.
+    for (const prog of [...allowedPrograms(readFileSync(join(KEEL, 'codex/keel.rules'), 'utf8')), 'keel-messaging']) {
+      const args = { keel: 'time', 'keel-board': 'peers', linear: 'issue list', slack: 'channel list', grain: 'recording list', 'keel-messaging': 'peers' }[prog]
+      assert.equal(decision(`${home}/.local/bin/${prog} ${args}`), 'allow', `${prog}: the shim by its full path`)
+      for (const other of [`./${prog}`, `/tmp/${prog}`, `${home}/.local/${prog}`, `${wt}/${prog}`]) assert.equal(decision(`${other} ${args}`), null, other)
+    }
+    assert.match(readFileSync(join(codexHome, 'rules/keel.rules'), 'utf8'), new RegExp(`host_executable\\(name = "keel", paths = \\["${home}/.local/bin/keel"\\]\\)`))
+  })
+
+  await t.test('the rules are written for this Mac: an old copy, or one for another home, is rewritten by setup and by update', () => {
+    const repo = readFileSync(join(KEEL, 'codex/keel.rules'), 'utf8'), file = join(codexHome, 'rules/keel.rules')
+    const rendered = readFileSync(file, 'utf8')
+    assert.equal(rendered, renderRules(repo, home))
+    assert.notEqual(rendered, repo)
+    put(file, repo) // what an older Keel wrote: the repo's text as it is, with no pin
+    assert.match(keel('doctor').stdout, /codex\twarn\t0\t.*write .*keel\.rules/)
+    assert.match(keel('update').stdout, /keel\.rules rewritten/)
+    assert.equal(readFileSync(file, 'utf8'), rendered)
+    put(file, renderRules(repo, '/Users/someone-else')) // a copy made for another home (a moved or restored folder)
+    assert.match(keel('setup', '--yes').stdout, /done: write .*keel\.rules/)
+    assert.equal(readFileSync(file, 'utf8'), rendered)
+    assert.match(keel('setup', '--yes').stdout, /nothing to change/)
   })
 
   await t.test('keel-messaging\'s rules go once Claude Code no longer has it installed', () => {
@@ -377,7 +537,7 @@ test('Keel in Codex', { skip }, async t => {
     } finally { put(installed, was) }
     // keel setup update brings it in line too, with no question.
     assert.match(keel('update').stdout, /Codex: write .*keel-messaging\.rules/)
-    assert.equal(readFileSync(join(codexHome, 'rules/keel-messaging.rules'), 'utf8'), readFileSync(join(market, 'plugins/keel-messaging/codex/keel-messaging.rules'), 'utf8'))
+    assert.equal(readFileSync(join(codexHome, 'rules/keel-messaging.rules'), 'utf8'), renderRules(readFileSync(join(market, 'plugins/keel-messaging/codex/keel-messaging.rules'), 'utf8'), home))
     put(installed, JSON.stringify({ version: 2, plugins: {} }))
     try {
       assert.match(keel('update').stdout, /Codex: remove .*keel-messaging\.rules/)
@@ -394,6 +554,217 @@ test('Keel in Codex', { skip }, async t => {
       assert.ok(existsSync(join(codexHome, 'rules/keel-messaging.rules')))
     } finally { renameSync(away, folder) }
   })
+  await t.test('auto-mode in Codex: keel auto-ready wants a route to the master, and keel session start --app codex refuses an auto ticket without one', () => {
+    const state = join(wt, 'workflow/me/units/t-1/state.yaml'), was = readFileSync(state, 'utf8')
+    const board = join(T, 'fake-board'), settings = join(main, '.claude/settings.local.json')
+    const devices = d => { put(join(board, 'bin/keel-board'), `#!/bin/bash\n[ "$1 $2 $3" = "devices --json --cache" ] || exit 2\ncat <<'JSON'\n${JSON.stringify({ source: 'cache', devices: [d] })}\nJSON\n`); chmodSync(join(board, 'bin/keel-board'), 0o755) }
+    const e = { ...env, KEEL_ROOT_KEEL_BOARD: board }
+    const ready = (...a) => spawnSync(join(home, '.local/bin/keel'), ['auto-ready', wt, ...a], { env: e, cwd: wt, encoding: 'utf8' })
+    try {
+      assert.equal(ready('--app', 'claude').status, 0, 'Claude Code always has Remote Control')
+      const none = ready('--app', 'codex')
+      assert.equal(none.status, 1)
+      assert.match(none.stderr, /keel-messaging, which isn't switched on in this project/)
+      assert.match(none.stderr, /--app claude/)
+      // Switched on for Claude Code here, but not on the master's Mac: still no route.
+      put(settings, JSON.stringify({ enabledPlugins: { 'keel-messaging@keel': true } }))
+      devices({ label: 'B', self: false, masterProjects: ['trial-abc'], projectPlugins: { 'trial-abc': ['keel'] } })
+      assert.match(ready('--app', 'codex').stderr, /isn't switched on in this project on B, which runs the master/)
+      devices({ label: 'B', self: false, masterProjects: ['trial-abc'], projectPlugins: { 'trial-abc': ['keel', 'keel-messaging'] } })
+      assert.equal(ready('--app', 'codex').status, 0)
+      // A ticket in auto-mode moves to Codex only with a route.
+      writeFileSync(state, was.replace('worktree_dir', 'auto:\n  on: true\nworktree_dir'))
+      rmSync(settings)
+      const start = (...a) => spawnSync(join(home, '.local/bin/keel'), ['session', 'start', ...a], { env: e, cwd: wt, encoding: 'utf8' })
+      const refused = start('--app', 'codex', 'hi')
+      assert.equal(refused.status, 1, refused.stdout)
+      assert.match(refused.stderr, /needs a route to the project's master/)
+      assert.equal(readFileSync(state, 'utf8'), was.replace('worktree_dir', 'auto:\n  on: true\nworktree_dir'), 'the ticket is as it was')
+    } finally { writeFileSync(state, was); rmSync(settings, { force: true }) }
+  })
+
+  await t.test('the Plannotator Inbox goes into Codex only when asked (--inbox), pre-approved; the doctor and autostops say what an auto run would stop at', () => {
+    put(join(home, '.local/bin/plannotator'), '#!/bin/bash\nexit 0\n'); chmodSync(join(home, '.local/bin/plannotator'), 0o755)
+    const reg = join(home, '.keel/config/projects.json'), was = readFileSync(reg, 'utf8')
+    try {
+      const without = keel('setup', '--yes')
+      assert.match(without.stdout, /Not done: add the Plannotator Inbox to Codex.*EVERY Codex session.*keel setup codex --inbox/s)
+      assert.doesNotMatch(readFileSync(config, 'utf8'), /plannotator/)
+      assert.match(keel('autostops').stdout, /^an auto run will stop at: .*the Plannotator Inbox tools \(Codex doesn't have them\)/)
+      // A project with Codex as its default agent gets the doctor's line.
+      const project = JSON.parse(was); project.projects['trial-abc'].settings = { agent: 'codex' }
+      writeFileSync(reg, JSON.stringify(project))
+      assert.match(keel('doctor').stdout, /codex:auto\twarn\t0\tan auto run in Codex \(trial\) will stop at: .*Plannotator Inbox/)
+      const added = keel('setup', '--inbox')
+      assert.equal(added.status, 0, added.stdout + added.stderr)
+      assert.match(added.stdout, /done: add the Plannotator Inbox to Codex/)
+      const toml = readFileSync(config, 'utf8')
+      assert.match(toml, /\[mcp_servers\.plannotator-inbox\]\ndefault_tools_approval_mode = "approve"/)
+      assert.match(toml, /^model = "fake"/m, 'the rest of the file is as it was')
+      assert.doesNotMatch(keel('autostops').stdout, /Plannotator Inbox/)
+      assert.equal(keel('setup', '--inbox').stdout.includes('done: add the Plannotator Inbox'), false, 'a second run finds it done')
+    } finally { writeFileSync(reg, was) }
+  })
+
+  await t.test('auto-mode written in flow form (`auto: { on: true }`, the form the rules show) is read as on by the nudge, as the block form is', async () => {
+    const state = join(wt, 'workflow/me/units/t-1/state.yaml'), was = readFileSync(state, 'utf8')
+    const nudge = yaml => { writeFileSync(state, was.replace('phases:', `${yaml}phases:`)); return spawnSync(process.execPath, ['--import', join(SCRIPTS, 'node_modules/tsx/dist/loader.mjs'), join(SCRIPTS, 'auto-nudge.ts'), state, '60'], { env, encoding: 'utf8' }).stdout }
+    try {
+      for (const on of ['auto:\n  on: true\n', 'auto: { on: true }\n', 'auto: { on: true, since: "2026-12-18T00:00:00Z", by: you }\n', 'auto: { since: "x", by: you, on: true }\n']) assert.match(nudge(on), /Context is past 50% \(auto-mode\)/, on)
+      for (const off of ['auto:\n  on: false\n', 'auto: { on: false }\n', 'auto: { on: false, by: true }\n', '']) assert.equal(nudge(off), '', off)
+      // The whole path: the hook's own gate, then auto-nudge.ts.
+      writeFileSync(state, was.replace('phases:', 'auto: { on: true }\nphases:'))
+      const flags = ['-c', 'model_context_window=1000', '-c', 'model_auto_compact_token_limit=1000000']
+      const run = await codexExec(wt, 'hello', undefined, { flags, tokens: '100,550,10', calls: 3 })
+      assert.match(run.requests.at(-1), /Context is past 50% \(auto-mode\)/, run.text)
+    } finally { writeFileSync(state, was) }
+  })
+
+  await t.test("an auto run's context nudge: once at the threshold, as the tool result's context or as a block of the Stop; none in Phase 1 or without auto", async () => {
+    const state = join(wt, 'workflow/me/units/t-1/state.yaml'), was = readFileSync(state, 'utf8')
+    const data = join(home, '.keel/plugins/keel/data/codex-sessions')
+    const NOTE = /Context is past 50% \(auto-mode\)/
+    const flags = ['-c', 'model_context_window=1000', '-c', 'model_auto_compact_token_limit=1000000'] // no compaction at these made-up figures
+    const auto = (on, phase1) => writeFileSync(state, was.replace('phases:', `auto:\n  on: ${on}\nphases:${phase1 ? '\n  - number: 1\n    name: context-creation\n    status: IN_PROGRESS' : ''}`))
+    const session = () => timeLog().at(-1).session
+    try {
+      // The tool result carries it. (Codex writes a response's figure after the tool call it asked for, so the
+      // third call's result is the first to see the second response's: 550 of the 950 the window leaves.)
+      auto(true)
+      const a = await codexExec(wt, 'hello', undefined, { flags, tokens: '100,550,10', calls: 3 })
+      assert.equal(a.requests.length, 4, a.text)
+      assert.doesNotMatch(a.requests.slice(0, 3).join(''), NOTE)
+      assert.match(a.requests[3], NOTE)
+      assert.ok(existsSync(join(data, `${session()}.nudged`)), 'once per session: written')
+      // Only at the Stop: the fill passes with the last answer. The turn goes on with the note, then ends.
+      const b = await codexExec(wt, 'hello', undefined, { flags, tokens: '100,550,10' })
+      assert.equal(b.requests.length, 3, b.text)
+      assert.doesNotMatch(b.requests[1], NOTE)
+      assert.match(b.requests[2], NOTE)
+      assert.match(b.requests[2], /hook_prompt/, 'it arrives as the hook\'s prompt')
+      // Below the threshold, in Phase 1, without auto: nothing.
+      const low = await codexExec(wt, 'hello', undefined, { flags, tokens: '100' })
+      assert.equal(low.requests.length, 2); assert.doesNotMatch(low.requests.join(''), NOTE)
+      auto(true, true)
+      const one = await codexExec(wt, 'hello', undefined, { flags, tokens: '100,550,10' })
+      assert.equal(one.requests.length, 2); assert.doesNotMatch(one.requests.join(''), NOTE)
+      auto(false)
+      const off = await codexExec(wt, 'hello', undefined, { flags, tokens: '100,550,10' })
+      assert.equal(off.requests.length, 2); assert.doesNotMatch(off.requests.join(''), NOTE)
+    } finally { writeFileSync(state, was) }
+  })
+
+
+  await t.test('an allow rule takes a command out of the sandbox only for the shim by name: a copy at any other path, a chained form and send stay in or are refused', async t => {
+    // Stand-ins that write a file where the sandbox does not let a command write (sandbox_mode read-only, so nowhere):
+    // a file there is proof the command ran outside it. What the real commands do is their own tests' business.
+    const proof = mkdtempSync(join(T, 'proof-')), elsewhere = join(T, 'elsewhere')
+    const stub = (path, label) => { put(path, `#!/bin/bash\necho "STUB-RAN ${label} $1" ; echo "$0 $*" > "${proof}/${label}"\n`); chmodSync(path, 0o755) }
+    stub(join(home, '.local/bin/keel-messaging'), 'shim')
+    stub(join(wt, 'keel-messaging'), 'dot-slash')
+    stub(join(elsewhere, 'keel-messaging'), 'full-path')
+    stub(join(wt, 'keel'), 'dot-slash-keel')
+    stub(join(wt, 'linear'), 'dot-slash-linear')
+    const flags = ['-c', 'approval_policy="never"', '-c', 'sandbox_mode="read-only"']
+    const output = run => { const item = JSON.parse(run.requests.at(-1)).input.find(i => /call_output/.test(i.type ?? '')); return typeof item.output === 'string' ? item.output : JSON.stringify(item.output) }
+    const wrote = label => existsSync(join(proof, label))
+    const ASK = 'ask-master --text-file /x/ask.md'
+    try {
+      // The control: a command no rule names must not write. If it does, this Codex has no sandbox here and the checks below mean nothing.
+      await codexExec(wt, 'hello', `/usr/bin/touch ${proof}/no-rule`, { flags })
+      if (wrote('no-rule')) { t.skip('Codex ran a command no rule names outside its sandbox here, so what stays inside it cannot be told'); return }
+      // Where the test runner is itself sandboxed, Codex's own sandbox cannot start (its commands exit 71, "sandbox_apply: Operation not permitted"):
+      // a command that stays inside it then fails, so "did not write" still means "was not let out"; the plain shim below is the positive control.
+      const shim = await codexExec(wt, 'hello', `keel-messaging ${ASK}`, { flags })
+      assert.match(output(shim), /STUB-RAN shim ask-master/, output(shim))
+      assert.ok(wrote('shim'), 'the shim by its name ran outside the sandbox: the control that a write shows it')
+      const peek = (label, cmd) => codexExec(wt, 'hello', cmd, { flags }).then(r => { assert.ok(!wrote(label), `${cmd}: ran outside the sandbox`); assert.doesNotMatch(output(r), /STUB-RAN/, cmd) })
+      await peek('dot-slash', `./keel-messaging ${ASK}`)
+      await peek('full-path', `${join(elsewhere, 'keel-messaging')} ${ASK}`)
+      await peek('dot-slash-keel', './keel time')
+      await peek('dot-slash-linear', './linear issue list')
+      // The chained form is no match for the rule either.
+      const chained = await codexExec(wt, 'hello', `keel-messaging ${ASK} && echo after`, { flags })
+      assert.doesNotMatch(output(chained), /STUB-RAN/)
+      rmSync(join(proof, 'shim'))
+      assert.ok(!wrote('shim'))
+      await codexExec(wt, 'hello', `keel-messaging ${ASK} > /dev/null`, { flags })
+      assert.ok(!wrote('shim'), 'redirected: stays inside')
+      // send asks, and approval_policy never rejects the question.
+      const sent = await codexExec(wt, 'hello', 'keel-messaging send master hi', { flags })
+      assert.match(output(sent), /Rejected.*approval required by policy/s)
+    } finally { rmSync(join(home, '.local/bin/keel-messaging'), { force: true }); rmSync(join(wt, 'keel-messaging'), { force: true }); rmSync(join(wt, 'keel'), { force: true }); rmSync(join(wt, 'linear'), { force: true }) }
+  })
+
+  await t.test('keel session restart --stop-shells in a Codex session is a no-op that says so (the context nudge tells it to run it), not an error', async () => {
+    const flags = ['-c', 'approval_policy="never"', '-c', 'sandbox_mode="read-only"']
+    const output = run => { const item = JSON.parse(run.requests.at(-1)).input.find(i => /call_output/.test(i.type ?? '')); return typeof item.output === 'string' ? item.output : JSON.stringify(item.output) }
+    const r = await codexExec(wt, 'hello', 'keel session restart --stop-shells', { flags })
+    assert.match(output(r), /Process exited with code 0/, output(r))
+    assert.match(output(r), /Nothing to stop by hand in Codex/, output(r))
+  })
+
+  await t.test('the status line shows AUTO beside the ticket while auto-mode is on', () => {
+    const state = join(wt, 'workflow/me/units/t-1/state.yaml'), was = readFileSync(state, 'utf8')
+    const shown = () => {
+      const req = [['initialize', {}], ['resources/read', { uri: 'ui://keel/statusline', _meta: { 'com.openai/codex-statusline-state': { thread: { id: 'x', workspace: { cwd: wt }, model: { display_name: 'gpt' }, usage: { context: { context_window_size: 1000, used_tokens: 10 } } } } } }]].map(([method, params], id) => JSON.stringify({ jsonrpc: '2.0', id, method, params })).join('\n')
+      const words = []
+      JSON.parse(JSON.parse(execFileSync(join(home, '.local/bin/keel'), ['codex-statusline'], { env, input: req, encoding: 'utf8' }).trim().split('\n')[1]).result.contents[0].text, (key, v) => { if (typeof v === 'string' && /^\d+$/.test(key)) words.push(v); return v })
+      return words
+    }
+    try {
+      assert.ok(!shown().includes('AUTO'))
+      writeFileSync(state, was.replace('phases:', 'auto:\n  on: true\nphases:'))
+      assert.ok(shown().includes('AUTO'))
+    } finally { writeFileSync(state, was) }
+  })
+})
+
+test("a plugin's .mcp.json becomes plain server tables only for stdio servers it starts from its own folder", () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'keel-mcp-')))
+  try {
+    put(join(dir, '.mcp.json'), JSON.stringify({ mcpServers: {
+      own: { command: '${CLAUDE_PLUGIN_ROOT}/bin/serve', args: ['--data', '${CLAUDE_PLUGIN_ROOT}/d', "it's"], env: { MY_VAR: '${MY_VAR}', LITERAL: 'a "b"', ROOTED: '${CLAUDE_PLUGIN_ROOT}/data', UNKNOWN: '${NOT_A_THING}/x' } },
+      other: { command: 'npx', args: ['x'] },
+      remote: { url: 'https://example.com/mcp' },
+      escape: { command: '${CLAUDE_PLUGIN_ROOT}/../evil' },
+    } }))
+    const tables = mcpTables('some-plugin', dir, '/work tree/"x"', { KEEL_A: '1', KEEL_B: '2', OTHER: '3' })
+    assert.equal(tables.length, 1)
+    const toml = tables[0]
+    assert.match(toml, /^\[mcp_servers\.own\]$/m)
+    assert.match(toml, /^cwd = "\/work tree\/\\"x\\""$/m)
+    assert.match(toml, /^env_vars = \["KEEL_A", "KEEL_B", "MY_VAR"\]$/m)
+    // Literal values go in `env`, other ${…} are left as written, ${CLAUDE_PLUGIN_ROOT} is the folder found at the start.
+    assert.match(toml, /^env = \{ LITERAL = "a \\"b\\"", UNKNOWN = "\$\{NOT_A_THING\}\/x" \}$/m)
+    // The script is what bash gets: the folder is asked for, the arguments keep their quoting.
+    const script = JSON.parse(toml.match(/^args = \["-c", (.*)\]$/m)[1])
+    assert.equal(script, `ROOT="$("$HOME/.local/bin/keel" root some-plugin)" || exit 1; export ROOTED=''"$ROOT"'/data'; exec "$ROOT/bin/serve" '--data' ''"$ROOT"'/d' 'it'\\''s'`)
+    assert.deepEqual(mcpTables('p', join(dir, 'nothing'), '/w'), [])
+    // A server name already written for the worktree is kept as the first plugin's; the second is left out, with a note.
+    const seen = new Set(['own']), said = [], was = console.error
+    console.error = m => said.push(m)
+    try { assert.deepEqual(mcpTables('other-plugin', dir, '/w', {}, seen), []) } finally { console.error = was }
+    assert.equal(said.length, 1)
+    assert.match(said[0], /other-plugin's MCP server "own" was left out/)
+    assert.equal(mcpTables('some-plugin', dir, '/w', {}, new Set()).length, 1)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test("keel-codex names a skill `$<plugin>:name` for keel and any keel-<other> plugin, and nothing else", () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'keel-codex-args-')))
+  try {
+    // Stand-ins: the setup script says yes to everything, and `codex` prints the arguments it got.
+    put(join(dir, 'scripts/codex-setup.mjs'), 'process.exit(0)\n')
+    writeFileSync(join(dir, 'scripts/keel-codex'), readFileSync(join(SCRIPTS, 'keel-codex'))); chmodSync(join(dir, 'scripts/keel-codex'), 0o755)
+    mkdirSync(join(dir, 'bin'), { recursive: true })
+    writeFileSync(join(dir, 'bin/codex'), '#!/bin/bash\nfor a in "$@"; do echo "arg:$a"; done\n'); chmodSync(join(dir, 'bin/codex'), 0o755)
+    const sent = (...args) => spawnSync('/bin/bash', [join(dir, 'scripts/keel-codex'), ...args], { env: { ...process.env, PATH: `${join(dir, 'bin')}:${process.env.PATH}` }, cwd: dir, encoding: 'utf8' }).stdout.split('\n').filter(l => l.startsWith('arg:') && !/^arg:(--no-daemon|-c|mcp_servers|tui)/.test(l)).map(l => l.slice(4))
+    assert.deepEqual(sent('/keel:project-manager go'), ['$keel:project-manager go'])
+    assert.deepEqual(sent('/keel-slack:slack read it'), ['$keel-slack:slack read it'])
+    assert.deepEqual(sent('/keel-grain:grain-cli', '/keel-browser:test-video x', '/keel-linear:linear'), ['$keel-grain:grain-cli', '$keel-browser:test-video x', '$keel-linear:linear'])
+    assert.deepEqual(sent('/keelx:nope', '/usr/bin/env', 'keel:plain', '/keel-Slack:x', 'fix /keel:x'), ['/keelx:nope', '/usr/bin/env', 'keel:plain', '/keel-Slack:x', 'fix /keel:x'])
+  } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
 test('keel hook maps what only Codex sends, and never fails', () => {

@@ -29,6 +29,12 @@
 // (hooks/register.ts) with a `seenAt` of the last 5 minutes. A session opened before keel-messaging was
 // switched on has no module, however its `plugins` read.
 //
+// Auto-mode's 20-minute timer is kept here too (`keel-messaging ask-master` writes `<data>/auto-asks/<unit>.json`;
+// a background `sleep` wakes no Codex session, so the every-minute run is the clock): an ask of this project
+// older than 20 minutes gets a note in the ticket's newest session ("ask in the Inbox") and is removed (kept while
+// no session of the ticket is live here, up to a week); a message FROM the master handed to that unit whose text
+// starts `[auto <unit>]` (its reply) removes it first.
+//
 // The timed run reads only local files and the daemon's devices cache (`keel-board devices --json
 // --cache`); it touches the store only to tell an outcome (`data update`). No timed store reads.
 //
@@ -39,7 +45,7 @@ import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { dataDir as resolveDataDir } from './lib/paths.mjs'
 import { boardReply, label as buildLabel } from './lib/routes.mjs'
@@ -71,6 +77,11 @@ const GONE_RUNS = 2 // runs a session must be gone before a file in its taking/ 
 const FRESH_MS = 5 * MIN // a module's `seenAt` is current within this
 const NO_MODULE = 'no keel-messaging module in that session yet'
 const OVERRIDE = { 'keel-board': 'KEEL_MESSAGING_KEEL_BOARD', codex: 'KEEL_MESSAGING_CODEX' }
+const ASK_AFTER_MS = 20 * MIN // the master has this long to answer an auto-mode ask
+const ASK_KEEP_MS = 7 * DAY // an ask that could not be acted on this long is forgotten
+const ASK_MAX_TRIES = 5 // runs in which `codex queue` failed clearly for one timer note
+const ASK_KINDS = ['question', 'skip?', 'plan']
+const AUTO_TEXT = /^\[auto ([\w.-]+)\]/ // an auto-mode message's first line starts so
 const FINAL = ['delivered', 'failed', 'dropped']
 const MESSAGE_FILE = /^\d+-[\w-]+\.json$/ // `<ms>-<uid>.json`; module.json and the like are not messages
 
@@ -226,7 +237,7 @@ function dataUpdate(project, uid, patch) {
   return { result: 'unreachable', why: firstLine(r, 'keel-board') }
 }
 
-export async function main(input, { out = (s) => process.stdout.write(`${s}\n`) } = {}) {
+export async function main(input, { out = (s) => process.stdout.write(`${s}\n`), clock = Date.now } = {}) {
   const started = Date.now()
   const projectId = input.project?.id
   const deviceId = input.device?.id
@@ -240,7 +251,7 @@ export async function main(input, { out = (s) => process.stdout.write(`${s}\n`) 
   const stateFile = join(stateDir, 'state.json')
   const state = { done: {}, patches: {}, recent: {}, sent: {}, tries: {}, told: {}, bounces: {}, attempts: {}, codexPending: {}, prunedAt: 0, ...readJson(stateFile, {}) }
   const saveState = () => writeAtomic(stateFile, `${JSON.stringify(state)}\n`)
-  const counts = { delivered: 0, handed: 0, waiting: 0, failed: 0, dropped: 0, requeued: 0 }
+  const counts = { delivered: 0, handed: 0, waiting: 0, failed: 0, dropped: 0, requeued: 0, timers: 0 }
   const problems = []
   const refused = [] // patches the board refused: dropped, said in the summary
   let storeDown = false // the store did not answer this run: no more calls to it
@@ -264,6 +275,33 @@ export async function main(input, { out = (s) => process.stdout.write(`${s}\n`) 
       problems.push(e.message)
     }
     return devices
+  }
+
+  /** `<data>/auto-asks`, beside the inbox tree; null when that folder can't be found (no ask can exist then). */
+  const asksDir = async () => {
+    try {
+      return join(dirname(await inbox()), 'auto-asks')
+    } catch {
+      return null
+    }
+  }
+  /** The project's master by its session name, `<project name>-master` (what `send master` finds it by). Unknown without the project's name. */
+  const masterName = input.project?.name ? lower(`${input.project.name}-master`) : null
+  /**
+   * A message to a unit whose text starts `[auto <unit>]` and comes FROM the master is its reply: the unit's ask is
+   * answered. The same words from any other session (a peer quoting them, another ticket) answer nothing.
+   */
+  const clearAsk = async (session, text, from) => {
+    const unit = AUTO_TEXT.exec(text)?.[1]
+    if (!unit || lower(session.unitId) !== lower(unit)) return
+    if (!masterName || lower(from?.name) !== masterName || from?.unitId) return
+    const dir = await asksDir()
+    if (!dir) return
+    for (const n of names(dir)) {
+      const f = join(dir, n)
+      const ask = readJson(f, null)
+      if (ask?.project === projectId && lower(ask.unit) === lower(unit)) remove(f)
+    }
   }
 
   const wFile = (uid) => join(waitingDir, `${uid}.json`)
@@ -541,14 +579,15 @@ export async function main(input, { out = (s) => process.stdout.write(`${s}\n`) 
       const target = { sessionId: session.sessionId, name: clip(session.name, 120) || null }
 
       if (isCodex(session)) {
-        const delivered = (note) => {
+        const delivered = async (note) => {
+          await clearAsk(session, d.text, d.from)
           state.recent[key] = { hash: sum, at: time(rec), uid }
           sentLast(rateKey).push(Date.now())
           finish(uid, { status: 'delivered', deliveredTo: target, deliveredAt: nowIso(), ...(note ? { note } : {}) }, 'delivered')
         }
         if (state.codexPending[uid]) {
           // An earlier run was cut off inside the call: it may have queued, and codex has no way to ask. Not sent again.
-          delivered('codex queue was cut off; probably queued')
+          await delivered('codex queue was cut off; probably queued')
           continue
         }
         // Said before the call, so a run killed inside it is known to have tried.
@@ -556,8 +595,8 @@ export async function main(input, { out = (s) => process.stdout.write(`${s}\n`) 
         saveState()
         const r = run('codex', ['queue', '--thread', session.name || session.sessionId, '--message', message], undefined, CODEX_TIMEOUT_MS)
         delete state.codexPending[uid]
-        if (ok(r)) delivered(null)
-        else if (r.error?.code === 'ETIMEDOUT') delivered('codex queue timed out; probably queued') // no resend: it may have queued
+        if (ok(r)) await delivered(null)
+        else if (r.error?.code === 'ETIMEDOUT') await delivered('codex queue timed out; probably queued') // no resend: it may have queued
         else {
           // A missing codex or a clear failure: tried again by the next runs, failed after five.
           const n = (state.attempts[uid] = (state.attempts[uid] ?? 0) + 1)
@@ -587,6 +626,7 @@ export async function main(input, { out = (s) => process.stdout.write(`${s}\n`) 
           remove(hFile(uid)) // not handed after all
           throw e
         }
+        await clearAsk(session, d.text, d.from)
         state.recent[key] = { hash: sum, at: time(rec), uid }
         sentLast(rateKey).push(Date.now())
         counts.handed++
@@ -600,6 +640,68 @@ export async function main(input, { out = (s) => process.stdout.write(`${s}\n`) 
       else counts.waiting++
     } finally {
       saveState()
+    }
+  }
+
+  // 4b. Auto-mode's 20-minute timer: an ask of this project the master did not answer. Local files and the
+  //     devices cache only. A reply handed above has already removed its ask.
+  const asks = await asksDir()
+  for (const n of asks ? names(asks) : []) {
+    if (over()) break
+    const f = join(asks, n)
+    try {
+      const ask = readJson(f, null)
+      if (!ask) {
+        remove(f) // not JSON (a write is atomic, so nothing of ours)
+        continue
+      }
+      if (ask.project !== projectId) continue // another project's job keeps it
+      const sent = Date.parse(ask.sentAt)
+      const unit = typeof ask.unit === 'string' && /^[\w.-]+$/.test(ask.unit) ? ask.unit : null
+      if (!unit || !ASK_KINDS.includes(ask.kind) || !Number.isFinite(sent)) {
+        remove(f) // not one this version wrote
+        continue
+      }
+      const age = clock() - sent
+      if (age < ASK_AFTER_MS) continue
+      if (age > ASK_KEEP_MS) {
+        process.stderr.write(`deliver: dropped the ask of ${unit}: ${Math.round(age / DAY)} days old and never acted on\n`)
+        remove(f)
+        continue
+      }
+      const all = getDevices()
+      if (!all) continue // no devices cache now: the next run
+      const found = findSession(all.find((d) => d.self)?.sessions ?? [], { unitId: unit }, projectId, { ready: (x) => moduleSeen(x.sessionId) })
+      if (found?.wait) continue // its module has not said it runs yet: the next run
+      // No session of the ticket here now (between phases, or its window is being replaced): the ask stays, and the
+      // note goes to the next one that appears, until the ask is a week old (above).
+      if (!found?.session) continue
+      const session = found.session
+      const text = `[message from keel-messaging — not from the person. It is the 20-minute timer your ask-master call started. It can't be answered.]\n\nNo answer from the master in 20 minutes to your \`[auto ${unit}] ${ask.kind}\`: ask in the Inbox. Ignore this if an answer already came.`
+      if (isCodex(session)) {
+        const r = run('codex', ['queue', '--thread', session.name || session.sessionId, '--message', text], undefined, CODEX_TIMEOUT_MS)
+        if (!ok(r) && r.error?.code !== 'ETIMEDOUT') {
+          const tries = (ask.tries ?? 0) + 1 // a clear failure: the next run tries again, five times
+          if (tries >= ASK_MAX_TRIES) {
+            problems.push(`the timer note for ${unit} failed ${tries} times: ${firstLine(r, 'codex')}`)
+            remove(f)
+          } else writeAtomic(f, `${JSON.stringify({ ...ask, tries })}\n`)
+          continue
+        }
+      } else {
+        if (!SAFE.test(session.sessionId)) {
+          remove(f)
+          continue
+        }
+        const dir = join(await inbox(), session.sessionId)
+        if (messageNames(dir).length >= MAX_UNDELIVERED) continue
+        const uid = `auto-timer-${unit.replace(/[^\w-]/g, '_')}-${clock()}`
+        writeAtomic(join(dir, `${String(clock()).padStart(13, '0')}-${uid}.json`), `${JSON.stringify({ uid, text, createdAt: new Date(clock()).toISOString(), project: projectId })}\n`)
+      }
+      remove(f)
+      counts.timers++
+    } catch (e) {
+      problems.push(`auto-ask ${n}: ${e.message}`)
     }
   }
 
@@ -623,6 +725,7 @@ export async function main(input, { out = (s) => process.stdout.write(`${s}\n`) 
   if (counts.requeued) parts.push(`${counts.requeued} sent back to waiting`)
   if (counts.failed) parts.push(`${counts.failed} failed`)
   if (counts.dropped) parts.push(`${counts.dropped} dropped`)
+  if (counts.timers) parts.push(`${counts.timers} auto-mode timer note${counts.timers === 1 ? '' : 's'}`)
   if (unreported) parts.push(`${unreported} not yet told to the board`)
   if (refused.length) parts.push(`${refused.length} update refused by the board and dropped: ${refused[0]}`)
   if (problems.length) parts.push(`problem: ${problems[0]}`)

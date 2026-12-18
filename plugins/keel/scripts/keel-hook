@@ -22,6 +22,18 @@
 #                    (A:ABC-123), for `codex queue --thread`. The person's own /rename
 #                    stays; a resumed session that lost the name to a newer one gets it back
 #
+#   PostToolUse, Stop
+#                    auto-mode's context nudge (hooks/auto/nudge.ts has the threshold and the note):
+#                    while the unit has `auto.on` and Phase 1 is not in progress, the first time
+#                    the session's fill (the last token_count of its log: last_token_usage /
+#                    model_context_window) is at the threshold, the note goes out once: as the
+#                    tool result's additionalContext, or, at a Stop, as {decision: "block", reason}
+#                    so the turn goes on. Once per session (<session id>.nudged beside the
+#                    session's other files), never for a subagent, never while stop_hook_active.
+#                    The decision comes first: a Stop that is blocked is not logged as a stop and
+#                    leaves the live record busy, since the session goes on working. No node
+#                    until the fill is at the threshold.
+#
 #   SessionStart, UserPromptSubmit, Stop (Interrupt), SessionEnd
 #                    the session's live record, for keel-board's list of running sessions
 #                    (never PreToolUse: it runs before every tool call, so no extra `ps`):
@@ -48,12 +60,13 @@ trap 'exit 0' EXIT
 SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 [ "${1-}" = event ] || exit 0
 INPUT="$(cat)"
-IFS=$'\037' read -r EVENT SESSION CWD AGENT LOG KIND < <(jq -r '
+IFS=$'\037' read -r EVENT SESSION CWD AGENT LOG KIND ACTIVE < <(jq -r '
   def kind: if . == null then "" elif . == "create_plan" then "plan" else "implement" end;
   [ .hook_event_name, .session_id, .cwd, .agent_id, .transcript_path,
     (if .hook_event_name == "UserPromptSubmit" then ((.prompt // "") | capture("\\$keel:(?<s>create_plan|implement-plan)(?![A-Za-z0-9_-])").s)? // null
      elif .hook_event_name == "PreToolUse" and .tool_name == "Bash" then ((.tool_input.command? // "" | strings) | (capture("(^|[/\\s\"\u0027])(?<s>create_plan|implement-plan)/SKILL\\.md") // capture("(^|[;&|\\s])cd [^;&|\n]*/(?<s>create_plan|implement-plan)/?[\"\u0027]?\\s*(&&|;|\n)(.|\n)*SKILL\\.md")).s)? // null
-     else null end | kind)
+     else null end | kind),
+    (.stop_hook_active // false)
   ] | map(. // "" | tostring | gsub("[\n\u001f]"; " ")) | join("\u001f")' <<<"$INPUT" 2>/dev/null)
 [ -n "$EVENT" ] && [ -n "$CWD" ] && [ -d "$CWD" ] || exit 0
 [[ "$SESSION" =~ ^[A-Za-z0-9_-]+$ ]] || exit 0
@@ -65,7 +78,44 @@ kcx_on "$CWD" || exit 0
 # Codex sets these only for a plugin's own hooks, and they would name its copy.
 unset CLAUDE_PLUGIN_ROOT CLAUDE_PLUGIN_DATA
 
-if [ "$EVENT" != PreToolUse ]; then
+# ── auto-mode's context nudge (see the header): decided before the event is logged ─────────────
+NUDGED=""
+# 0 when state.yaml has auto.on and Phase 1 is not in progress (text only, no process but awk).
+nudge_wanted() { # state.yaml
+  awk '
+    /^auto:[ \t]*\{.*on:[ \t]*true/ { on = 1 }
+    /^auto:[ \t]*(#.*)?$/ { inauto = 1; next }
+    /^[^ #\t-]/ { inauto = 0; inph = ($0 ~ /^phases:/) }
+    inauto && /^[ \t]+on:[ \t]*true/ { on = 1 }
+    inph && /^[ \t]*- number:/ { n = $0; sub(/^[ \t]*- number:[ \t]*/, "", n); sub(/[^0-9].*$/, "", n); cur = n; col = index($0, "number:"); next }
+    inph && cur == 1 && index($0, "status:") == col && /^[ \t]*status:/ && /IN_PROGRESS/ { open = 1 }
+    END { exit (on && !open) ? 0 : 1 }
+  ' "$1" 2>/dev/null
+}
+if { [ "$EVENT" = PostToolUse ] || [ "$EVENT" = Stop ]; } && [ -z "$AGENT" ] && [ "$ACTIVE" != true ] && [ -f "$LOG" ]; then
+  NSTATE="$(cut -f2 "$(kh_time_dir)/.sessions/$SESSION" 2>/dev/null)"
+  NGIVEN="$(kh_plugin_dir keel data)/codex-sessions/$SESSION.nudged"
+  if [ -n "$NSTATE" ] && [ -f "$NSTATE" ] && [ ! -f "$NGIVEN" ] && nudge_wanted "$NSTATE"; then
+    # The fill, as the log has it (the last token_count; its info is null before the first response).
+    PCT="$(tail -n 400 "$LOG" 2>/dev/null | grep -F '"type":"token_count"' | tail -1 | jq -r '.payload.info // empty | select((.model_context_window // 0) > 0) | (100 * .last_token_usage.total_tokens / .model_context_window | floor)' 2>/dev/null)"
+    THRESHOLD="$(sed -n 's/^export const THRESHOLD_PERCENT = \([0-9][0-9]*\).*/\1/p' "$SCRIPTS/../hooks/auto/nudge.ts" 2>/dev/null)"
+    if [[ "$PCT" =~ ^[0-9]+$ ]] && [ "$PCT" -ge "${THRESHOLD:-50}" ]; then
+      NOTE="$(node --import "$SCRIPTS/node_modules/tsx/dist/loader.mjs" "$SCRIPTS/auto-nudge.ts" "$NSTATE" "$PCT" 2>/dev/null)"
+      if [ -n "$NOTE" ]; then
+        mkdir -p "$(dirname "$NGIVEN")" && : >"$NGIVEN"
+        if [ "$EVENT" = Stop ]; then
+          NUDGED=stop
+          jq -n --arg r "$NOTE" '{decision: "block", reason: $r}'
+        else
+          jq -n --arg c "$NOTE" '{hookSpecificOutput: {hookEventName: "PostToolUse", additionalContext: $c}}'
+        fi
+      fi
+    fi
+  fi
+fi
+
+# A Stop the hook blocked is no stop: the session goes on, so it is not logged and stays busy.
+if [ "$EVENT" != PreToolUse ] && [ -z "$NUDGED" ]; then
   jq -c 'if .hook_event_name == "PermissionRequest" then .hook_event_name = "Notification" | .notification_type = "permission_prompt"
          elif .hook_event_name == "Interrupt" then .hook_event_name = "Stop"
          else . end' <<<"$INPUT" 2>/dev/null | "$SCRIPTS/time-log.sh" >/dev/null
@@ -121,7 +171,7 @@ case "$EVENT" in
     jq -n --rawfile page "$SCRIPTS/../rules/codex.md" --arg m "$MSG" --arg c "$CTX" \
       '{hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: ($page + (if $m == "" then "" else "\n\n" + $m end) + (if $c == "" then "" else "\n\n" + $c end))}}'
     # *.json covers the live records too
-    find "$(dirname "$SEEN")" \( -name '*.json' -o -name '*.name' \) -mtime +30 -delete 2>/dev/null ;;
+    find "$(dirname "$SEEN")" \( -name '*.json' -o -name '*.name' -o -name '*.nudged' \) -mtime +30 -delete 2>/dev/null ;;
 esac
 
 # ── the live record (see the header) ─────────────────────────────────────────────────────
@@ -166,5 +216,5 @@ live_record() {
   rm -f "$tmp"
 }
 # Not a subagent's events: its Stop would say the session is idle while it still works.
-[ -n "$AGENT" ] || live_record
+[ -n "$AGENT" ] || [ -n "$NUDGED" ] || live_record
 exit 0

@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { POST } from '@/app/api/auto/route';
-import { autoControl, autoOf, cardStatePath, parseAutoRequest } from '@/lib/auto';
+import { autoCommandFailure, autoControl, autoOf, cardStatePath, parseAutoRequest } from '@/lib/auto';
 import { isProjectId } from '@/lib/projects';
 import type { WorkUnitDoc } from '@/lib/types';
 
@@ -175,4 +175,23 @@ test('POST /api/auto: a refusing writer is a 500 with its message', async () => 
     pb.server.close();
     delete process.env.POCKETBASE_URL;
   }
+});
+
+test('autoCommandFailure: the daemon’s reason once a posted auto command failed, was refused or expired; nothing while it runs or when done', () => {
+  const cmd = (uid: string, status: 'queued' | 'running' | 'ok' | 'failed' | 'refused' | 'expired', message?: string) => ({ uid, status, message });
+  const list = [
+    cmd('a', 'queued'),
+    cmd('b', 'running'),
+    cmd('c', 'ok', 'auto-mode on for KAR-9'),
+    cmd('d', 'failed', 'auto-mode not changed: no route to the master. Fix: turn keel-messaging on'),
+    cmd('e', 'refused', 'unknown argument app'),
+    cmd('f', 'expired', 'not run: asked 20 min ago'),
+    cmd('g', 'failed'),
+  ];
+  for (const uid of ['a', 'b', 'c', 'missing']) assert.equal(autoCommandFailure(list, uid), null, uid);
+  assert.equal(autoCommandFailure(list, null), null);
+  assert.equal(autoCommandFailure(list, 'd'), 'auto-mode not changed: no route to the master. Fix: turn keel-messaging on');
+  assert.equal(autoCommandFailure(list, 'e'), 'unknown argument app');
+  assert.equal(autoCommandFailure(list, 'f'), 'not run: asked 20 min ago');
+  assert.equal(autoCommandFailure(list, 'g'), 'the command failed');
 });

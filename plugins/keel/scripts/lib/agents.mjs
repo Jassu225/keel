@@ -12,6 +12,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { autoReadyFor } from './auto-ready.mjs'
 
 /** A new agent is one more entry here (and in keel-board's two lists). */
 export const AGENTS = [
@@ -23,8 +24,6 @@ export const isAgent = id => AGENTS.some(a => a.id === id)
 export const agentName = id => AGENTS.find(a => a.id === id)?.name ?? id
 export const badAgent = id => `"${id}" is not an agent Keel can start: ${AGENTS.map(a => a.id).join(' or ')}`
 
-export const NO_AUTO = "Auto-mode isn't available for a Codex ticket yet."
-
 /**
  * Which agent, and what said so. The first that is set:
  *   flag     --app
@@ -32,8 +31,9 @@ export const NO_AUTO = "Auto-mode isn't available for a Codex ticket yet."
  *   mac      this Mac's choice for the project (its overrides.agent)
  *   project  the project's default (its settings.agent)
  *   builtin  Claude Code
- * `isTyped`: a person typed the command. Anything else that starts a session (the master,
- * the board, auto-mode) gets Claude Code for now: `skipped` is then the default it passed over.
+ * `isTyped`: the command starts a ticket or unit, or a person typed it, so the project's default
+ * counts. Only a new session in a folder with no ticket that nobody typed the command for (and the
+ * master, which never asks) gets Claude Code: `skipped` is then the default it passed over.
  * A default naming an agent this Keel doesn't know (set by a newer one) is `unknown`.
  * @param {{ flag?: string, ticket?: string, mac?: string, project?: string, isTyped?: boolean }} facts
  * @returns {{ id: string, from: 'flag' | 'ticket' | 'mac' | 'project' | 'builtin', skipped?: string, unknown?: string }}
@@ -49,7 +49,7 @@ export function pickAgent({ flag, ticket, mac, project, isTyped = false }) {
 
 /** The line for the person when a default was passed over, else null. */
 export function pickNote(picked) {
-  if (picked.skipped) return `This project's default agent is ${agentName(picked.skipped)}, but sessions nobody typed the command for (the master, the board, auto-mode) start in ${agentName(picked.id)} for now.`
+  if (picked.skipped) return `This project's default agent is ${agentName(picked.skipped)}, but sessions nobody typed the command for in a folder with no ticket (and the master) start in ${agentName(picked.id)} for now.`
   if (picked.unknown) return `This project's default agent is "${picked.unknown}", which this version of Keel doesn't know: starting ${agentName(picked.id)}.`
   return null
 }
@@ -104,7 +104,10 @@ function main([cmd, dir = '.', ...rest]) {
   const picked = pickAgent({ flag, ticket: file ? appOf(readFileSync(file, 'utf8')) : undefined, ...(flag || file ? {} : defaultsFor(dir)), isTyped: rest.includes('--typed') })
   if (!isAgent(picked.id)) { console.error(`keel session start: this ticket runs in "${picked.id}", which this version of Keel doesn't know: keel setup update, or pick one with --app`); return 1 }
   if (flag && file) {
-    if (flag !== DEFAULT_AGENT && isAutoOn(readFileSync(file, 'utf8'))) { console.error(`keel session start: ${NO_AUTO} Turn it off first (/keel:auto off).`); return 1 }
+    if (flag !== DEFAULT_AGENT && isAutoOn(readFileSync(file, 'utf8'))) {
+      const ready = autoReadyFor(flag, dir)
+      if (!ready.ok) { console.error(`keel session start: ${ready.reason} Or turn auto-mode off first (/keel:auto off).`); return 1 }
+    }
     // Moved only to an agent that can start here: Codex says why when it can't.
     if (flag === 'codex' && spawnSync(process.execPath, [join(SCRIPTS, 'codex-setup.mjs'), 'able'], { stdio: ['ignore', 'ignore', 'inherit'] }).status !== 0) return 1
     setTicketApp(file, flag)

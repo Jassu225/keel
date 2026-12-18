@@ -28,8 +28,9 @@ import { linearJson, priorityName, type LinearIssue, type LinearUser } from './l
 import { schemaFile, workflowVersion, WORKFLOW_VERSION, type SlackThread } from './lib/workflow-types.js';
 import { autoBlock, mergeWithExistingState, withAutoBlock, type TicketWorkflowState } from './lib/ticket-state.js';
 import { parseSlackMessageUrl } from './lib/slack.js';
-import { claimTicketDevice, createWorktreeAndLaunchClaude, findExistingWorktree, offerCloudRestore, requireAgent } from './lib/worktree.js';
-import { DEFAULT_AGENT, NO_AUTO, badAgent, defaultsFor, isAgent, pickAgent, pickNote, setTicketApp } from './lib/agents.mjs';
+import { claimTicketDevice, createWorktreeAndLaunchClaude, findExistingWorktree, offerCloudRestore, requireAgent, warnAutoStops } from './lib/worktree.js';
+import { DEFAULT_AGENT, badAgent, defaultsFor, isAgent, pickAgent, pickNote, setTicketApp } from './lib/agents.mjs';
+import { autoReadyFor } from './lib/auto-ready.mjs';
 import { guardSource } from './lib/source-guard.js';
 
 loadEnv();
@@ -388,10 +389,6 @@ ${chalk.cyan('Example:')}
     console.error(`keel start: ${badAgent(flag)}`);
     process.exit(2);
   }
-  if (flag === 'codex' && auto) {
-    console.error(`keel start: ${NO_AUTO} Leave out --auto, or start with --app claude.`);
-    process.exit(2);
-  }
 
   // No terminal (an agent's Bash tool, a script) and a launch asked for: a foreground
   // claude would answer one turn on stdout and end. Agents start tickets through the
@@ -468,7 +465,7 @@ ${chalk.cyan('Example:')}
       flag,
       ticket: existingState ? (existingState.app ?? DEFAULT_AGENT) : undefined,
       ...(flag || existingState ? {} : defaultsFor(baseDir)),
-      isTyped: process.env.KEEL_NO_LAUNCH !== '1' && !auto,
+      isTyped: true, // a ticket follows the project's default whoever starts it (the board, the master, auto-mode)
     });
     const note = pickNote(picked);
     if (note) console.log(chalk.yellow(`  ${note}`));
@@ -477,8 +474,14 @@ ${chalk.cyan('Example:')}
       process.exit(1);
     }
     if (picked.id !== DEFAULT_AGENT && (auto || existingState?.auto?.on)) {
-      console.error(chalk.red(`keel start: ${NO_AUTO} ${auto ? 'Start it with --app claude' : 'Turn it off first (the AUTO switch on its card)'}.`));
-      process.exit(1);
+      // Auto-mode needs a route to the project's master that this agent has (lib/auto-ready.mjs).
+      const ready = autoReadyFor(picked.id, baseDir);
+      if (!ready.ok) {
+        console.error(chalk.red(`keel start: ${ready.reason} ${auto ? '' : 'Or turn auto-mode off first (the AUTO switch on its card).'}`.trim()));
+        process.exit(1);
+      }
+      for (const w of ready.warnings) console.log(chalk.yellow(`  ${w}`));
+      warnAutoStops(picked.id);
     }
     requireAgent(picked.id);
 

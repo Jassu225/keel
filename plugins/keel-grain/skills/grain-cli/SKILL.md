@@ -9,6 +9,8 @@ description: Work with Grain meeting recordings through the `grain` CLI (the kee
 
 **References:** `references/cli-reference.md` for the exhaustive per-command flag list, JSON output shapes, request counts, and exit behavior. `references/crv-output.md` for what `recording watch` writes to disk, how its frames are selected, and how to read them — read it before interpreting a watch result. This file is the working guide.
 
+> **Claude Code only: the watcher agent.** `keel-grain:grain-recording-watcher` exists in Claude Code only. In Codex, do the non-visual parts (list, search, transcripts, summaries, action items, export, tags, webhooks) inline with the `grain` CLI, and tell the user that watching what was on screen needs Claude Code.
+
 ## First: is this a watching request?
 
 **If the answer requires looking at the video — what was on screen, what a demo showed, what a diagram said, "watch this call and tell me X" — stop and delegate to the `keel-grain:grain-recording-watcher` agent.** Do not start running commands. Watching means a 700+ line manifest and dozens of JPEG contact sheets; the agent absorbs that and returns an answer plus a written report, keeping the images out of the main conversation.

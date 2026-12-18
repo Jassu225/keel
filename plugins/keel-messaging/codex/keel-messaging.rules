@@ -1,7 +1,16 @@
 # Written by `keel setup codex` where keel-messaging is installed for Claude Code, and
 # removed where it isn't; it replaces this file when keel-messaging's copy changes, so put
 # your own rules in another file here. A rule counts only when the command stands alone.
+# Codex matches a program by its name at any path, so `keel setup codex` writes this file with a
+# host_executable line added, pinning keel-messaging to this Mac's shim (~/.local/bin).
 
 # A message arrives in the other session as if the person had typed it, so they see it first.
+# `send` therefore asks; `ask-master` may only reach the master and only from an auto-mode session.
 prefix_rule(pattern=["keel-messaging", "peers"], decision="allow")
 prefix_rule(pattern=["keel-messaging", "send"], decision="prompt")
+
+# An auto-mode session's ask to the project's master. Only the plain form leaves the sandbox (a chained or
+# redirected one stays inside it), and the command refuses unless the unit's auto-mode is on, the text file is
+# in the unit's workflow folder, its first line is `[auto <unit>] question|skip?|plan|note` and the asking
+# session is that unit's own.
+prefix_rule(pattern=["keel-messaging", "ask-master"], decision="allow")

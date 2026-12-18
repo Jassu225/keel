@@ -2,6 +2,8 @@
 # your own rules in another file here. What only reads runs outside the sandbox without
 # a question (these commands need the network, the Keychain or Keel's own files); what
 # changes something asks you first. A rule counts only when the command stands alone.
+# Codex matches a program by its name at any path, so `keel setup codex` writes this file with one
+# host_executable line per allowed program added, pinning it to this Mac's shim (~/.local/bin).
 
 prefix_rule(pattern=["keel", ["time", "root", "spec-metadata", "help"]], decision="allow")
 prefix_rule(pattern=["keel", "setup", ["doctor", "version"]], decision="allow")
@@ -17,8 +19,12 @@ prefix_rule(pattern=["codex", "queue"], decision="prompt")
 
 prefix_rule(pattern=["keel-board", ["status", "devices", "device-id", "peers", "commands", "session", "master-address", "backup-enabled"]], decision="allow")
 prefix_rule(pattern=["keel-board", "desk", "show"], decision="allow")
-prefix_rule(pattern=["keel-board", ["device-run", "backup", "restore", "archive", "auto", "start", "stop", "restart", "update"]], decision="prompt",
+prefix_rule(pattern=["keel-board", "auto", "status"], decision="allow",
+  match=["keel-board auto status"], not_match=["keel-board auto on", "keel-board auto off"])
+prefix_rule(pattern=["keel-board", ["device-run", "backup", "restore", "archive", "start", "stop", "restart", "update"]], decision="prompt",
   match=["keel-board device-run self ping"])
+prefix_rule(pattern=["keel-board", "auto", ["on", "off"]], decision="prompt",
+  match=["keel-board auto on"], not_match=["keel-board auto status"])
 
 prefix_rule(pattern=["linear", ["project", "issue", "team", "user", "document", "label", "attachment", "cycle", "initiative"], "list"], decision="allow")
 prefix_rule(pattern=["linear", "project", ["get", "from-url", "updates", "files"]], decision="allow")

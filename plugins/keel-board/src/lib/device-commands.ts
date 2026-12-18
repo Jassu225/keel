@@ -34,7 +34,7 @@ export const OUTPUT_MAX = 8000;
 
 export const COMMANDS: Record<DeviceCommandName, string> = {
   ping: 'Check that the device answers: its keel-board version.',
-  'start-ticket': 'Start a ticket: prepare its worktree (keel start) and open a Claude session there in a new window (keel session start --dir) (with --auto: in auto-mode, with Remote Control).',
+  'start-ticket': 'Start a ticket: prepare its worktree (keel start) and open a session there in a new window (keel session start --dir) (with --auto: in auto-mode, with Remote Control where the app has it; with --app claude|codex: in that agent, else the project\'s default).',
   'new-session': "Open a new Claude session in a folder (keel session start --dir) (a followed project's checkout or one of its worktrees), in a new window, with no first message.",
   'restart-session': "Replace a ticket's running session with a fresh one (keel session restart), in a new window.",
   backup: "Back up the device's sessions now (one ticket's with a unit), as the daily sweep does.",
@@ -49,7 +49,9 @@ const TICKET = /^[A-Za-z]+-\d+$/;
 const LINEAR_URL = /^https:\/\/linear\.app\/[^\s/]+\/issue\/[A-Za-z]+-\d+(?:\/[^\s]*)?$/;
 const UNIT = /^[A-Za-z0-9._-]+$/;
 /** The only arguments a command may carry. */
-const ARGS = new Set(['ticket', 'dir', 'unit', 'project', 'auto', 'on']);
+const ARGS = new Set(['ticket', 'dir', 'unit', 'project', 'auto', 'on', 'app']);
+/** The agents a start-ticket may name (keel's scripts/lib/agents.mjs AGENTS; keel itself refuses one it doesn't know). */
+export const APPS: readonly string[] = ['claude', 'codex'];
 /** The commands that may name a project (D13). */
 const TAKES_PROJECT = new Set<DeviceCommandName>(['start-ticket', 'new-session', 'restart-session', 'backup', 'auto']);
 
@@ -159,6 +161,8 @@ export function refusal(doc: Pick<DeviceCommandDoc, 'command' | 'args'>, ctx: Co
   if (a.project != null && !TAKES_PROJECT.has(doc.command)) return `${doc.command} takes no project`;
   if (a.auto !== undefined && doc.command !== 'start-ticket') return `${doc.command} takes no auto flag (only start-ticket does)`;
   if (a.auto !== undefined && typeof a.auto !== 'boolean') return 'auto must be true or false';
+  if (a.app !== undefined && doc.command !== 'start-ticket') return `${doc.command} takes no app (only start-ticket does)`;
+  if (a.app !== undefined && (typeof a.app !== 'string' || !APPS.includes(a.app))) return `app must be one of: ${APPS.join(', ')}`;
   if (a.on !== undefined && doc.command !== 'auto') return `${doc.command} takes no on flag (only auto does)`;
   if (a.project != null && !isProjectId(a.project)) return 'project must be a project id (keel project list)';
   // Try mode: a session opened in a new window must carry the try variables, or it runs against the live setup.
@@ -283,7 +287,7 @@ export async function runCommand(
       const prep = await exec({
         kind: 'keel',
         name: 'keel-start-ticket',
-        args: [ticket, '--no-launch', ...(auto ? ['--auto'] : [])],
+        args: [ticket, '--no-launch', ...(auto ? ['--auto'] : []), ...(typeof a.app === 'string' ? ['--app', a.app] : [])],
         cwd: proj().roots[0],
         ...(auto ? { env: { KEEL_AUTO_BY: askedBy(doc.from) } } : {}),
       });
