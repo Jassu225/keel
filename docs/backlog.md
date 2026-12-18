@@ -95,6 +95,23 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
 
 ## ks
 
+- **Updating belongs to keel, not keel-board.** Today keel-board drives it: its
+  daemon checks for a release at most hourly (`keel setup update --check`), reads
+  `meta/settings.releases`, and runs `keel-board update`, which calls `keel setup
+  update --no-restart` for every Keel plugin and then rebuilds and restarts
+  itself; the notice, the board banner and the doctor's `keel-board:release`
+  line all come from keel-board too. So a Mac without keel-board (or with its
+  daemon down) never updates Keel by itself, and keel-board, a plugin built on
+  keel, carries keel's update. The user, 2026-12-18: keel is the core,
+  everything attaches to it, not the other way round. To do: keel owns the
+  schedule, the release check and the update of every plugin (its own scheduled
+  job, not keel-board's daemon); a plugin hooks in for its part after an
+  update (keel-board: rebuild and restart, through `keel-plugin.json`, as
+  `events` do); keel-board's daemon keeps at most the store-wide release
+  announcement, handed to keel's update, and its banner reads keel's result.
+  Mind the Macs that update today through keel-board's daemon: the move must
+  not leave a Mac with no updater for a release.
+
 - **Remove the move to `~/.keel` once every Mac has moved.** The release that
   moved Keel's files (`docs/keel-home-plan.md`) carries code only for the move,
   asked for by the user on 2026-12-17 to be cleaned up after it. When both Macs
