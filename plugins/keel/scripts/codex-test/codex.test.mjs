@@ -678,16 +678,16 @@ test('Keel in Codex', { skip }, async t => {
       const shim = await codexExec(wt, 'hello', `keel-messaging ${ASK}`, { flags })
       assert.match(output(shim), /STUB-RAN shim ask-master/, output(shim))
       assert.ok(wrote('shim'), 'the shim by its name ran outside the sandbox: the control that a write shows it')
-      const peek = (label, cmd) => codexExec(wt, 'hello', cmd, { flags }).then(r => { assert.ok(!wrote(label), `${cmd}: ran outside the sandbox`); assert.doesNotMatch(output(r), /STUB-RAN/, cmd) })
+      // Only the proof file counts: a copy may well run, inside the sandbox (its write then fails), and that is fine.
+      const peek = (label, cmd) => codexExec(wt, 'hello', cmd, { flags }).then(() => assert.ok(!wrote(label), `${cmd}: ran outside the sandbox`))
       await peek('dot-slash', `./keel-messaging ${ASK}`)
       await peek('full-path', `${join(elsewhere, 'keel-messaging')} ${ASK}`)
       await peek('dot-slash-keel', './keel time')
       await peek('dot-slash-linear', './linear issue list')
-      // The chained form is no match for the rule either.
-      const chained = await codexExec(wt, 'hello', `keel-messaging ${ASK} && echo after`, { flags })
-      assert.doesNotMatch(output(chained), /STUB-RAN/)
+      // The chained form is no match for the rule either: it may run, but inside.
       rmSync(join(proof, 'shim'))
-      assert.ok(!wrote('shim'))
+      await codexExec(wt, 'hello', `keel-messaging ${ASK} && echo after`, { flags })
+      assert.ok(!wrote('shim'), 'chained: stays inside')
       await codexExec(wt, 'hello', `keel-messaging ${ASK} > /dev/null`, { flags })
       assert.ok(!wrote('shim'), 'redirected: stays inside')
       // send asks, and approval_policy never rejects the question.
