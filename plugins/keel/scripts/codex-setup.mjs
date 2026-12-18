@@ -408,7 +408,9 @@ function worktree(arg) {
   const now = read(file)
   if (now !== null && !now.startsWith(MARK)) { console.error(`keel: ${tilde(file)} is there and not Keel's, so it was left alone. Move it away, or start with --app claude.`); return 1 }
   const main = mainOf(dir)
-  const on = id => ['settings.local.json', 'settings.json'].map(f => json(join(main, '.claude', f))?.enabledPlugins?.[id]).find(v => v !== undefined) === true
+  // Switched on for Claude Code in the project: true in any of its settings files or the user's (lib/project.sh ksp_plugin_on).
+  const settingsFiles = [join(main, '.claude', 'settings.local.json'), join(main, '.claude', 'settings.json'), join(process.env.CLAUDE_CONFIG_DIR || join(HOME, '.claude'), 'settings.json')]
+  const on = id => { const name = id.replace(/@.*$/, ''); return settingsFiles.some(f => Object.entries(json(f)?.enabledPlugins ?? {}).some(([k, v]) => k.replace(/@.*$/, '') === name && v === true)) }
   let kb = null
   try { kb = JSON.parse(run(join(SCRIPTS, 'keel-project'), ['profile', '--json'], { cwd: dir }).stdout)?.knowledge?.path ?? null } catch { /* no profile */ }
   if (kb) kb = kb.replace(/^(~|\$HOME|\$\{HOME\})(?=\/|$)/, HOME)

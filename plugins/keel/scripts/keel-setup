@@ -76,6 +76,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/lib/keel-config.sh"
 . "$SCRIPT_DIR/lib/keel-root.sh"
 . "$SCRIPT_DIR/lib/project.sh"
+. "$SCRIPT_DIR/lib/codex.sh"
 KEEL_ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 SETTINGS="$HOME/.claude/settings.json"
 LOCAL_BIN="$HOME/.local/bin"
@@ -799,6 +800,7 @@ doctor() {
   statusline_check
   remote_control_check
   codex_check
+  messaging_check
 
   local all; all="$(printf '%s\n' "${CHECKS[@]}" | jq -s --arg mode "$mode" \
     '{mode:$mode, errors:(map(select(.level=="error" and (.ok|not)))|length), checks:.}')"
@@ -812,6 +814,78 @@ doctor() {
 }
 
 # ── Codex (optional) ────────────────────────────────────────────────────────
+# keel-messaging where a project runs Keel in both apps. Claude Code always runs it; Codex does
+# in a project whose default agent (this Mac's overrides.agent or the project's settings.agent)
+# is Codex, or one of whose checkouts or worktrees switches Keel on for Codex (.codex/config.toml).
+# Without keel-messaging on in both, the two apps' sessions there can't message each other.
+# This Mac only: a project that runs Codex on another Mac alone isn't seen here.
+_projects_with_roots() { # every listed project: id TAB name TAB codex-default(0|1) TAB roots (joined by \037, ~ expanded)
+  jq -r --arg home "$HOME" '
+    def home: if . == "~" then $home elif startswith("~/") then $home + .[1:] else . end;
+    select(.v == 1) | .projects | objects | to_entries[] | .value as $p
+    | [($p.id // .key), (($p.name // "") | if . == "" then $p.id // "?" else . end),
+       (if ($p.overrides.agent // $p.settings.agent // "") == "codex" then 1 else 0 end),
+       ([($p.roots // [])[] | strings | home] | join("\u001f"))] | @tsv
+  ' "$(ksp_registry_read)" 2>/dev/null
+}
+_codex_worktrees() { # checkout → each of its checkouts and worktrees that switches Keel on for Codex
+  local wt
+  while IFS= read -r wt; do
+    kcx_config_on "$wt/.codex/config.toml" && printf '%s\n' "$wt"
+  done < <(git -C "$1" worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p')
+}
+_installed_for() { # checkout, plugin → 0 when Claude Code has it installed for that checkout (user or managed scope, or there)
+  local e p
+  while IFS= read -r e; do
+    case "$(jq -r '.scope // empty' <<<"$e")" in (user | managed) return 0 ;; esac
+    p="$(jq -r '.projectPath // empty | rtrimstr("/")' <<<"$e")"
+    [ -n "$p" ] && [ "$p" = "${1%/}" ] && return 0
+  done < <(ip_entries "$2")
+  return 1
+}
+_have_codex() {
+  have codex && return 0
+  local d
+  for d in "$HOME/.local/bin" /opt/homebrew/bin /usr/local/bin; do [ -x "$d/codex" ] && return 0; done
+  return 1
+}
+messaging_check() {
+  _have_codex || return 0
+  local id name dflt roots root main both wts wt stale
+  while IFS=$'\t' read -r id name dflt roots; do
+    main="" wts=""
+    while IFS= read -r root; do
+      [ -n "$root" ] && [ -d "$root" ] || continue
+      [ -n "$main" ] || main="$root"
+      wts="$wts$(_codex_worktrees "$root")"$'\n'
+    done < <(printf '%s\n' "${roots//$'\037'/$'\n'}")
+    [ -n "$main" ] || continue
+    wts="$(printf '%s' "$wts" | sed '/^$/d' | sort -u)"
+    both=""
+    if [ "$dflt" = 1 ]; then both="its default agent is Codex"
+    elif [ -n "$wts" ]; then both="Keel is on for Codex in one of its worktrees"
+    fi
+    [ -n "$both" ] || continue
+    if ksp_plugin_on keel-messaging "$main"; then
+      # On for Claude Code; a Codex worktree gets it only when its config was written since (at its session's start).
+      stale=""
+      while IFS= read -r wt; do [ -n "$wt" ] && ! kcx_messaging_on "$wt" && stale="${stale:+$stale, }$wt"; done <<<"$wts"
+      if [ -n "$stale" ]; then
+        check "messaging:$id" warn 0 "$name: keel-messaging is on for Claude Code, but not yet for Codex in $stale, so the Codex sessions there can't message the others" \
+          "restart the Codex session in each (its .codex/config.toml is rewritten when it starts)"
+      else
+        check "messaging:$id" info 1 "$name runs Keel in Claude Code and Codex, and keel-messaging is on in both: their sessions can message each other"
+      fi
+    elif _installed_for "$main" keel-messaging; then
+      check "messaging:$id" warn 0 "$name runs Keel in Claude Code and Codex ($both), but keel-messaging is not switched on there, so their sessions can't message each other" \
+        "switch it on in \"$main/.claude/settings.local.json\" (enabledPlugins \"keel-messaging@$MARKETPLACE\": true), run /reload-plugins, then keel setup codex --yes, and restart the project's Codex sessions"
+    else
+      check "messaging:$id" warn 0 "$name runs Keel in Claude Code and Codex ($both), but keel-messaging is not installed there, so their sessions can't message each other" \
+        "! cd \"$main\" && claude plugin install --scope local keel-messaging@$MARKETPLACE   (then /reload-plugins, keel setup apply --yes, keel setup codex --yes, and restart the project's Codex sessions)"
+    fi
+  done < <(_projects_with_roots)
+}
+
 # What Keel puts into ~/.codex, its checks and its updates: codex-setup.mjs.
 codex_check() {
   have node || return 0

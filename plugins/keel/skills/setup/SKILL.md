@@ -140,6 +140,9 @@ Give each as a `!` command, one per line, and wait:
 - **`sandbox:keel-setup`**: `! keel setup claude-settings --self`;
 - **a missing plugin** (`plugin:*`; `claude` is not sandbox-excluded):
   `! cd <checkout> && claude plugin install --scope local <plugin>@keel`;
+- **keel-messaging not installed** (`messaging:*` whose fix starts with `!`): that
+  install line; then the rest of its fix (switching on, `keel setup codex --yes`) is
+  yours after asking, and restarting Codex sessions is the user's;
 - **Homebrew itself**, when `keel setup tools` reports it missing (https://brew.sh).
 
 ## 4. Verify

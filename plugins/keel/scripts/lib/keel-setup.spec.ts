@@ -915,6 +915,10 @@ function multiDoctor(opts: {
   daemon?: boolean
   /** Make the project list unreadable after it was written; `lastGood` first keeps keel-board's copy of it. */
   broken?: { lastGood?: boolean }
+  /** A fake `codex` on PATH (it answers nothing, so Codex counts as not set up for Keel). */
+  codex?: boolean
+  /** Last changes before the doctor runs: the projects' folders (absolute) and the project list file. */
+  prepare?: (ctx: { home: string; dirs: string[]; file: string }) => void
 }) {
   const home = realpathSync(mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'keel-setup-')))
   mkdirSync(join(home, '.claude'), { recursive: true })
@@ -975,6 +979,8 @@ function multiDoctor(opts: {
       utimesSync(syncFile, t, t)
     }
   }
+  if (opts.codex) writeFileSync(join(bin, 'codex'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+  opts.prepare?.({ home, dirs: (opts.projects ?? []).map(([rel]) => join(home, rel)), file })
   if (opts.daemon !== undefined) writeFileSync(join(bin, 'launchctl'), `#!/bin/sh\nexit ${opts.daemon ? 0 : 1}\n`, { mode: 0o755 })
   if (opts.broken) {
     if (opts.broken.lastGood) writeFileSync(join(data, 'projects.last-good.json'), readFileSync(file))
@@ -996,6 +1002,56 @@ function multiDoctor(opts: {
   const check = (id: string) => out.checks.find((c) => c.id === id)
   return { home, data, ids, check }
 }
+
+test('doctor: a project that runs Keel in Claude Code and Codex is told to switch keel-messaging on', () => {
+  const codexOn = (dir: string, messaging = false) => {
+    mkdirSync(join(dir, '.codex'), { recursive: true })
+    writeFileSync(join(dir, '.codex', 'config.toml'), '[plugins."keel@keel"]\nenabled = true\n' + (messaging ? '\n[plugins."keel-messaging@keel"]\nenabled = true\n' : ''))
+  }
+  const switchOn = (dir: string) => { mkdirSync(join(dir, '.claude'), { recursive: true }); writeFileSync(join(dir, '.claude', 'settings.local.json'), JSON.stringify({ enabledPlugins: { 'keel-messaging@keel': true } })) }
+  const installed = (home: string, dir: string) => {
+    mkdirSync(join(home, '.claude', 'plugins'), { recursive: true })
+    writeFileSync(join(home, '.claude', 'plugins', 'installed_plugins.json'),
+      JSON.stringify({ version: 2, plugins: { 'keel-messaging@keel': [{ scope: 'local', projectPath: dir + '/', installPath: '/x', version: '0.1.0' }] } }))
+  }
+  const projects: [string, boolean][] = [['both', false], ['claude-only', false]]
+
+  // Keel on for Codex in a checkout, keel-messaging not installed: the user's install line.
+  let d = multiDoctor({ codex: true, projects, prepare: ({ dirs }) => codexOn(dirs[0]) })
+  const both = () => d.check(`messaging:${d.ids[0]}`), other = () => d.check(`messaging:${d.ids[1]}`)
+  assert.equal(both()?.level, 'warn')
+  assert.equal(both()?.ok, false)
+  assert.match(both()?.fix ?? '', /^! cd ".*" && claude plugin install --scope local keel-messaging@keel/)
+  assert.equal(other(), undefined, 'Claude Code alone: nothing to say')
+
+  // Installed for that checkout (its path with a trailing slash) but not switched on: switch it on.
+  d = multiDoctor({ codex: true, projects, prepare: ({ home, dirs }) => { codexOn(dirs[0]); installed(home, dirs[0]) } })
+  assert.match(both()?.message ?? '', /not switched on/)
+  assert.match(both()?.fix ?? '', /enabledPlugins "keel-messaging@keel": true/)
+
+  // On for Claude Code, but the Codex worktree's config is from before: restart that session.
+  d = multiDoctor({ codex: true, projects, prepare: ({ dirs }) => { codexOn(dirs[0]); switchOn(dirs[0]) } })
+  assert.equal(both()?.ok, false)
+  assert.match(both()?.message ?? '', /not yet for Codex in /)
+  assert.match(both()?.fix ?? '', /restart the Codex session/)
+
+  // On in both: fine.
+  d = multiDoctor({ codex: true, projects, prepare: ({ dirs }) => { codexOn(dirs[0], true); switchOn(dirs[0]) } })
+  assert.equal(both()?.ok, true)
+
+  // A project whose default agent on this Mac is Codex counts too, with no Codex worktree yet;
+  // this Mac's explicit Claude Code wins over a project default of Codex.
+  d = multiDoctor({ codex: true, projects, prepare: ({ file }) => {
+    const reg = JSON.parse(readFileSync(file, 'utf8'))
+    for (const p of Object.values(reg.projects) as { name: string; overrides?: object; settings?: object }[]) {
+      if (p.name === 'claude-only') p.overrides = { agent: 'codex' }
+      if (p.name === 'both') { p.settings = { agent: 'codex' }; p.overrides = { agent: 'claude' } }
+    }
+    writeFileSync(file, JSON.stringify(reg))
+  } })
+  assert.match(other()?.message ?? '', /its default agent is Codex/)
+  assert.equal(both(), undefined)
+})
 
 const V2 = { version: '0.11.0', schemaVersion: 2, dev: false, storeVersion: '0.11.0', storeSchemaVersion: 2, versionBehind: false, schemaBehind: false, needsProjectMove: false, readOnly: false, update: null }
 
