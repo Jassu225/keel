@@ -55,9 +55,22 @@
 #
 # Codex: run inside a session Keel started (`codex --no-daemon`, scripts/keel-codex),
 # this replaces it the same way: the process is the one above this script, since
-# keel-board doesn't know Codex sessions. In any other Codex session (the ChatGPT app,
+# keel-board doesn't know Codex sessions (where a sandbox hides it: the daemon, below). In any other Codex session (the ChatGPT app,
 # Codex's shared server, which runs other sessions too) and for a Codex ticket named from
 # outside, it prints the line that starts the next one, and changes nothing.
+#
+# Codex under a sandbox that hides processes (a permission profile with deny entries: `ps` shows nothing
+# above this command) can't find its own process, nor open a window. Then the restart goes through keel-board's
+# daemon on this Mac: `keel-board device-run self restart-session <unit> --project <id> --session $CODEX_THREAD_ID --wait 30`
+# (the project of this checkout; needs the Firestore store; on any failure it prints the line to type and exits 1; when the 30 s
+# run out the daemon may not have taken it yet, which it refuses to do once the command is 90 s old, so no second session appears later). The daemon runs this
+# script again with `--codex-session <id>` (the form only a daemon or a person's terminal may use: a Claude
+# or Codex session is refused): it reads exactly that session's live record
+# (<keel data>/codex-sessions/<id>.live.json), checks its cwd is the unit's worktree and its pid is still
+# that `codex --no-daemon` process, then opens the same new window and --apply stage the in-session path
+# does, with a longer wait (KEEL_RESTART_DELAY) so the daemon writes its outcome before the old session ends.
+# It never replaces a Claude session. --dry-run, inside Codex, says which path would run, checks this session's live record is in this
+# checkout and the checkout's project is known (exit 1 when not), and sends nothing.
 #
 # In try mode (KEEL_TRY=1) the new window's command carries the try variables
 # (lib/try-guard.sh): its environment is not this one's, and the replacement
@@ -87,6 +100,8 @@ IN_CODEX=""
 codex_refuse() { echo "keel session restart: $1 is not for a Codex session: $2" >&2; exit 2; }
 
 squash() { tr -s ' ' <<<"$1" | sed 's/^ //; s/ $//'; }
+# The real path of a folder, empty when it is not there.
+real() { (cd "$1" 2>/dev/null && pwd -P) || true; }
 
 # The live pid of the Claude process running session $1: its
 # ~/.claude/sessions/<pid>.json (kind interactive, that sessionId) whose pid
@@ -124,8 +139,10 @@ if [ "${1-}" = "--apply" ]; then
   if [ $# -ge 7 ]; then for p in "${@:7}"; do LP+=(--local-plugin "$p"); done; fi
   mkdir -p "$(dirname "$LOG")"
   echo "$(date '+%F %T') restart: pid $PID → $DIR" | tee -a "$LOG"
-  # The calling agent gets this script's output before its session ends.
-  sleep 2
+  # The calling agent gets this script's output before its session ends (a restart the keel-board
+  # daemon ran for a Codex session waits longer: it writes the command's outcome first).
+  case "${KEEL_RESTART_DELAY:-}" in ('' | *[!0-9]*) DELAY=2 ;; (*) DELAY="$KEEL_RESTART_DELAY" ;; esac
+  sleep "$DELAY"
   node "$PROCS" end "$PID" --close-shell 2>&1 | tee -a "$LOG"
   cd "$DIR"
   # The agent of the session it replaces, never the project's default.
@@ -162,7 +179,7 @@ if [ "${1-}" = "--apply-master" ]; then
 fi
 
 # ── stage 1: work out what to replace ───────────────────────────────────────
-TICKET="" DRY="" MASTER="" FORCE="" HANDOFF="" RC="" PROJECT_ARG="" STOP="" STOP_SHELLS="" LOCAL_PLUGINS=()
+TICKET="" DRY="" MASTER="" FORCE="" HANDOFF="" RC="" PROJECT_ARG="" STOP="" STOP_SHELLS="" CODEX_SESSION="" LOCAL_PLUGINS=()
 RC_USAGE="usage: keel session restart [<ticket>] [--rc] [--local-plugin <name>]… [--dry-run] | --stop-shells | --master [--project <id>] [--handoff <file>] [--force] [--stop] [--dry-run]"
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -175,11 +192,25 @@ while [ $# -gt 0 ]; do
     --stop) STOP=1 ;;
     --project) PROJECT_ARG="${2-}"; [ -n "$PROJECT_ARG" ] || { echo "$RC_USAGE" >&2; exit 2; }; shift ;;
     --handoff) HANDOFF="${2-}"; [ -n "$HANDOFF" ] || { echo "$RC_USAGE" >&2; exit 2; }; shift ;;
+    --codex-session) CODEX_SESSION="${2-}"; [ -n "$CODEX_SESSION" ] || { echo "$RC_USAGE" >&2; exit 2; }; shift ;;
     -*) echo "$RC_USAGE" >&2; exit 2 ;;
     *) TICKET="$1" ;;
   esac
   shift
 done
+if [ -n "$CODEX_SESSION" ]; then
+  # keel-board's daemon replaces a Codex session on its own say (restart-session with a session): never a
+  # session itself, whose own commands (a Codex rule lets `keel session restart` run unasked) can't name another.
+  if [ -n "$IN_CODEX" ] || [ -n "${CLAUDE_PID:-}" ]; then
+    echo "keel session restart: --codex-session is not for a session: it is how keel-board's daemon replaces a Codex session" >&2
+    exit 2
+  fi
+  [[ "$CODEX_SESSION" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] || { echo "keel session restart: --codex-session needs a Codex session id" >&2; exit 2; }
+  if [ -n "$MASTER" ] || [ -n "$RC" ] || [ ${#LOCAL_PLUGINS[@]} -gt 0 ] || [ -n "$STOP_SHELLS" ] || [ -z "$TICKET" ]; then
+    echo "keel session restart: --codex-session goes with a unit alone: keel session restart <unit> --codex-session <id>" >&2
+    exit 2
+  fi
+fi
 if [ -n "$MASTER" ] && [ -n "$IN_CODEX" ]; then
   codex_refuse "--master" "a project's master is a Claude Code session; restart or stop it from the master's own session or the board"
 fi
@@ -342,6 +373,138 @@ if [ -z "$TICKET" ]; then
   }
 fi
 
+# Opens the window that replaces the Codex session with pid $1: in $2, first message $3, for unit $4; $5 = the
+# workflow dir relative to $2 (for the line to type when no window can be opened); $6 = seconds the old session
+# is left running (default 2). The window runs this script as --apply … codex: the one stage for every path.
+codex_window() { # pid dir prompt unit rel [delay]
+  . "$SCRIPT_DIR/lib/keel-config.sh"
+  . "$SCRIPT_DIR/lib/peer-name.sh"
+  # A window gets no KEEL_* (lib/terminal.sh). Codex's hooks run `keel` from PATH, so a
+  # session working from a clone (KEEL_ROOT_<NAME>) has to hand that on.
+  local ROOTS=() v
+  for v in $(compgen -e KEEL_ROOT_ || true); do ROOTS+=("$v=${!v}"); done
+  [ -z "${6-}" ] || ROOTS+=("KEEL_RESTART_DELAY=$6")
+  KS_WINDOW_BG=1 ks_start_window "$2" "$(ks_peer_name_in "$2" 2>/dev/null || echo "$4")" \
+    env ${ROOTS[@]+"${ROOTS[@]}"} "$SELF" --apply "$1" "$2" "$3" codex \
+    || { echo "keel session restart: could not open a terminal window (Ghostty or Terminal.app); the running session is left as it is" >&2; kcx_next_line "$2" "$5" >&2; return 1; }
+}
+
+# The keel-board CLI from its plugin folder on this Mac (never a lookup that starts
+# claude, never a bare name on PATH): without keel-board there is no session record.
+# Sets KEEL_BOARD (path or empty).
+find_keel_board() {
+  KEEL_BOARD_ROOT="$(ksr_live_root keel-board 2>/dev/null || true)"
+  KEEL_BOARD="${KEEL_BOARD_ROOT:+$KEEL_BOARD_ROOT/bin/keel-board}"
+  [ -n "$KEEL_BOARD" ] && [ -x "$KEEL_BOARD" ] || KEEL_BOARD=""
+}
+# Sets INFO, DIR (the ticket's worktree) and WF (its workflow dir); exits 1 without keel-board or a worktree.
+board_info() {
+  find_keel_board
+  [ -n "$KEEL_BOARD" ] || {
+    echo "keel session restart: keel-board is not installed on this Mac, and it is what knows $TICKET's session; start a fresh one by hand: cd <its worktree> && keel session start \"/keel:project-manager Let's work on ./<workflow dir>/ project\"" >&2
+    exit 1
+  }
+  INFO="$("$KEEL_BOARD" session "$TICKET" --json)" || [ -n "${INFO:-}" ] || exit 1
+  DIR="$(jq -r '.worktreeDir // empty' <<<"$INFO")"
+  WF="$(jq -r '.workflowDir' <<<"$INFO")"
+  [ -n "$DIR" ] || { echo "keel session restart: $TICKET has no live worktree" >&2; exit 1; }
+}
+
+# The daemon's side of a Codex restart (--codex-session <id>): replace exactly that session, checked against its
+# live record, and no other (never a Claude session). One path with the in-session one: codex_window.
+if [ -n "$CODEX_SESSION" ]; then
+  board_info
+  REC="$(kh_plugin_dir keel data)/codex-sessions/$CODEX_SESSION.live.json"
+  [ -f "$REC" ] || { echo "keel session restart: no live record for Codex session $CODEX_SESSION" >&2; exit 1; }
+  IFS=$'\037' read -r R_ID R_PID R_START R_CWD < <(jq -r '[.sessionId, .pid, .procStart, .cwd] | map(. // "" | tostring | gsub("[\n\u001f]"; " ")) | join("\u001f")' "$REC" 2>/dev/null) || true
+  [ "${R_ID:-}" = "$CODEX_SESSION" ] || { echo "keel session restart: the live record is not Codex session $CODEX_SESSION's" >&2; exit 1; }
+  [[ "${R_PID:-}" =~ ^[0-9]+$ ]] || { echo "keel session restart: the live record of $CODEX_SESSION has no pid" >&2; exit 1; }
+  if [ -z "${R_CWD:-}" ] || [ -z "$(real "$R_CWD")" ] || [ "$(real "$R_CWD")" != "$(real "$DIR")" ]; then
+    echo "keel session restart: Codex session $CODEX_SESSION works in ${R_CWD:-no folder}, not in $TICKET's worktree $DIR" >&2
+    exit 1
+  fi
+  STARTED="$(TZ=UTC ps -p "$R_PID" -o lstart= 2>/dev/null || true)"
+  COMMAND="$(ps -p "$R_PID" -o command= 2>/dev/null | head -1 || true)"
+  if [ -z "$STARTED" ] || [ "$(squash "$STARTED")" != "$(squash "${R_START:-}")" ] || [ -z "$(kcx_session_pid <<<"$R_PID $COMMAND")" ]; then
+    echo "keel session restart: pid $R_PID is no longer Codex session $CODEX_SESSION (a session Keel started: codex --no-daemon)" >&2
+    exit 1
+  fi
+  # The record's cwd is what the session said at its start; the process's own is where it works now.
+  P_CWD="$(lsof -a -p "$R_PID" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1 || true)"
+  if [ -z "$P_CWD" ] || [ "$(real "$P_CWD")" != "$(real "$DIR")" ]; then
+    echo "keel session restart: pid $R_PID works in ${P_CWD:-an unreadable folder}, not in $TICKET's worktree $DIR" >&2
+    exit 1
+  fi
+  REL="${WF#"$DIR"/}"
+  [ "$REL" = "$WF" ] || REL="./$REL"
+  PROMPT="/keel:project-manager Let's work on $REL/ project"
+  echo "$TICKET: replacing Codex session pid $R_PID with a fresh one in a new window, in $DIR"
+  echo "First message: $PROMPT"
+  [ -z "$DRY" ] || { echo "(dry run: nothing killed)"; exit 0; }
+  # Longer than the 2 s of a restart typed in the session: this device command's outcome is written back first.
+  case "${KEEL_RESTART_DELAY:-}" in ('' | *[!0-9]*) WAIT=10 ;; (*) WAIT="$KEEL_RESTART_DELAY" ;; esac
+  codex_window "$R_PID" "$DIR" "$PROMPT" "$TICKET" "$REL" "$WAIT" || exit 1
+  echo "Restart scheduled: the Codex session ends in ~$WAIT s."
+  exit 0
+fi
+
+# Codex that can't see its own process (a sandbox that hides processes: ps shows nothing above this command) and can't
+# open a window or stop it: ask keel-board's daemon on this Mac, which replaces the session from its live record.
+codex_via_daemon() { # unit, workflow dir relative to the worktree
+  local out rc project rec r_cwd
+  find_keel_board
+  if [ -z "$KEEL_BOARD" ]; then
+    echo "keel session restart: this sandbox hides the Codex process, and keel-board (whose daemon could replace it) is not installed on this Mac" >&2
+    kcx_next_line "$TOP" "$2" >&2
+    exit 1
+  fi
+  [[ "$CODEX_THREAD_ID" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] || { echo "keel session restart: CODEX_THREAD_ID is not a session id" >&2; kcx_next_line "$TOP" "$2" >&2; exit 1; }
+  # keel-board's daemon refuses a command with no --project on a Mac that follows several projects: name this checkout's.
+  . "$SCRIPT_DIR/lib/keel-config.sh"
+  . "$SCRIPT_DIR/lib/project.sh"
+  project="$(ksp_project_id "$TOP" 2>/dev/null || true)"
+  if [ -z "$project" ]; then
+    echo "keel session restart: $TOP is not in a project on this Mac's list (keel project add), so keel-board's daemon can't be asked to replace this session" >&2
+    kcx_next_line "$TOP" "$2" >&2
+    exit 1
+  fi
+  echo "This sandbox hides the Codex process above this command, so keel-board's daemon replaces the session:"
+  echo "  keel-board device-run self restart-session $1 --project $project --session $CODEX_THREAD_ID --wait 30"
+  if [ -n "$DRY" ]; then
+    # What the daemon would check, without sending: this session's live record, in this checkout. (Whether the store is Firestore
+    # is not told here: keel-board has no way to say it without reading the store, so only the real run finds out.)
+    rec="$(kh_plugin_dir keel data)/codex-sessions/$CODEX_THREAD_ID.live.json"
+    if [ ! -f "$rec" ]; then
+      echo "keel session restart: no live record for this Codex session ($rec): keel-board's daemon would refuse" >&2
+      kcx_next_line "$TOP" "$2" >&2
+      exit 1
+    fi
+    r_cwd="$(jq -r '.cwd // empty' "$rec" 2>/dev/null || true)"
+    if [ -z "$r_cwd" ] || [ -z "$(real "$r_cwd")" ] || [ "$(real "$r_cwd")" != "$(real "$TOP")" ]; then
+      echo "keel session restart: this session's live record puts it in ${r_cwd:-no folder}, not in $TOP: keel-board's daemon would refuse" >&2
+      kcx_next_line "$TOP" "$2" >&2
+      exit 1
+    fi
+    echo "(dry run: nothing sent; the store must be Firestore, which only the real run finds out)"
+    exit 0
+  fi
+  out="$("$KEEL_BOARD" device-run self restart-session "$1" --project "$project" --session "$CODEX_THREAD_ID" --from "keel session restart" --wait 30 2>&1)" && rc=0 || rc=$?
+  if [ "$rc" = 0 ]; then
+    echo "$out"
+    echo "Restart scheduled: this session is replaced in a new window in ~10 s."
+    exit 0
+  fi
+  echo "$out" >&2
+  if [ "$rc" = 3 ]; then
+    # device-run --wait ran out: the command is still queued or running. The daemon refuses one older than 90 s, so a late run can't leave two sessions.
+    echo "keel session restart: keel-board's daemon has not taken the restart yet. If no new window appears within a minute and a half, it won't (the daemon refuses a restart that old); then start the next session by hand:" >&2
+  else
+    echo "keel session restart: keel-board's daemon did not restart this session." >&2
+  fi
+  kcx_next_line "$TOP" "$2" >&2
+  exit 1
+}
+
 # Codex: CODEX_THREAD_ID is in its shells (and CLAUDE_PID only in Claude's own).
 if [ -n "$IN_CODEX" ]; then
   STATE="$("$SCRIPT_DIR/workflow-unit" 2>/dev/null | cut -f1 || true)"
@@ -355,6 +518,11 @@ if [ -n "$IN_CODEX" ]; then
     echo "Above this command:"
     cut -c1-160 <<<"$CHAIN" | sed 's/^/  /'
   fi
+  # The direct path above is the one without a daemon. Where the process above can't be seen at all (an empty chain,
+  # or no ps), the daemon does it.
+  if [ -z "$PID" ] && { [ -z "$CHAIN" ] || ! ps -p 1 >/dev/null 2>&1; }; then
+    codex_via_daemon "$TICKET" "$WF"
+  fi
   if [ -z "$PID" ]; then
     # No Codex process of Keel's above this command: nothing to replace. A dry run fails, as it
     # does for Claude Code (the rules send the user the line instead); a real run prints it.
@@ -366,31 +534,12 @@ if [ -n "$IN_CODEX" ]; then
   echo "$TICKET: replacing Codex session pid $PID with a fresh one in a new window, in $TOP"
   echo "First message: $PROMPT"
   [ -z "$DRY" ] || { echo "(dry run: nothing killed)"; exit 0; }
-  . "$SCRIPT_DIR/lib/keel-config.sh"
-  . "$SCRIPT_DIR/lib/peer-name.sh"
-  # A window gets no KEEL_* (lib/terminal.sh). Codex's hooks run `keel` from PATH, so a
-  # session working from a clone (KEEL_ROOT_<NAME>) has to hand that on.
-  ROOTS=()
-  for v in $(compgen -e KEEL_ROOT_ || true); do ROOTS+=("$v=${!v}"); done
-  KS_WINDOW_BG=1 ks_start_window "$TOP" "$(ks_peer_name_in "$TOP" 2>/dev/null || echo "$TICKET")" \
-    env ${ROOTS[@]+"${ROOTS[@]}"} "$SELF" --apply "$PID" "$TOP" "$PROMPT" codex \
-    || { echo "keel session restart: could not open a terminal window (Ghostty or Terminal.app); the running session is left as it is" >&2; kcx_next_line "$TOP" "$WF" >&2; exit 1; }
+  codex_window "$PID" "$TOP" "$PROMPT" "$TICKET" "$WF" || exit 1
   echo "Restart scheduled: this session ends in ~2 s."
   exit 0
 fi
 
-# The keel-board CLI from its plugin folder on this Mac (never a lookup that starts
-# claude, never a bare name on PATH): without keel-board there is no session record.
-KEEL_BOARD_ROOT="$(ksr_live_root keel-board 2>/dev/null || true)"
-KEEL_BOARD="${KEEL_BOARD_ROOT:+$KEEL_BOARD_ROOT/bin/keel-board}"
-[ -n "$KEEL_BOARD" ] && [ -x "$KEEL_BOARD" ] || {
-  echo "keel session restart: keel-board is not installed on this Mac, and it is what knows $TICKET's session; start a fresh one by hand: cd <its worktree> && keel session start \"/keel:project-manager Let's work on ./<workflow dir>/ project\"" >&2
-  exit 1
-}
-INFO="$("$KEEL_BOARD" session "$TICKET" --json)" || [ -n "${INFO:-}" ] || exit 1
-DIR="$(jq -r '.worktreeDir // empty' <<<"$INFO")"
-WF="$(jq -r '.workflowDir' <<<"$INFO")"
-[ -n "$DIR" ] || { echo "keel session restart: $TICKET has no live worktree" >&2; exit 1; }
+board_info
 
 # The calling session if it is one of the ticket's, else the newest one.
 TARGET="$(jq -c --arg me "${CLAUDE_PID:-}" '

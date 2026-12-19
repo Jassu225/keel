@@ -19,7 +19,7 @@ ls "$(dirname "$(command -v grain)")/../skills/grain-cli/references/" 2>/dev/nul
   ls "$(keel root keel-grain)/skills/grain-cli/references/"
 ```
 
-`grain` itself should already be on `PATH`; if it is not, fall back to `npx tsx "$(keel root keel-grain)/scripts/grain-cli.ts"`.
+`grain` itself should already be on `PATH`; if it is not, fall back to `node --import "$(keel root keel-grain)/scripts/node_modules/tsx/dist/loader.mjs" "$(keel root keel-grain)/scripts/grain-cli.ts"` (`npx tsx` where that `node_modules` is missing).
 
 ## Your job
 

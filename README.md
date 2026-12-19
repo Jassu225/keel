@@ -175,8 +175,8 @@ Plannotator's installer adds Codex's part too, and none of it is a Codex plugin 
 ### Permissions in Codex
 
 Codex doesn't read Claude Code's permission settings. Put the same limits into
-`~/.codex/config.toml` yourself; they are yours, and Keel never writes them. A permission
-profile is the counterpart of Claude Code's sandbox settings:
+`~/.codex/config.toml` yourself; they are yours, and Keel writes into them only when you say
+yes (see below). A permission profile is the counterpart of Claude Code's sandbox settings:
 
 ```toml
 approval_policy = "on-request"          # Codex asks before it leaves the sandbox
@@ -221,6 +221,28 @@ stops a database command there.
 
 Keel's own commands need no rule of yours: `keel setup codex` writes `keel.rules`, where
 reading Keel commands run freely and changes ask.
+
+A profile with a `deny` or `none` entry keeps every command inside the sandbox, the ones a
+rule allows too, and its `network.domains` list applies to them. So Keel's commands need the
+hosts they reach in that list (`firestore.googleapis.com` for keel-board and keel-messaging,
+`api.linear.app` for keel-linear, ...: each plugin declares its own in `keel-plugin.json`,
+`sandbox.hosts`), and each project's knowledge base writable, with its `.git` writable and
+its `.git/hooks` and `.git/config` read-only so a `git pull` works. `keel setup codex` asks
+about this **separately** from the rest (`--sandbox` answers yes; it is never done by
+`keel setup update`): it lists every host with the plugin that needs it and every folder
+with why, and on yes adds only the lines your profile lacks, keeping a copy of the old file
+(`config.toml.keel-bak-<YYYYMMDD-HHMMSS>`, a new one each time) and putting it back if Codex can't read the result. It writes only
+into a plain profile (`default_permissions = "<name>"` and ordinary `[permissions.<name>.filesystem]`
+and `[permissions.<name>.network.domains]` tables; no inline tables or dotted keys); for any
+other, `keel setup doctor` (the `codex:sandbox` line) prints the lines to add by hand. A key
+you already have with another value stays as it is and is reported. The hosts count only
+with `[features] network_proxy = true`, which Keel does not switch on.
+
+Claude Code's sandbox gets the same folders: `keel setup claude-settings` adds each project's
+knowledge base to `sandbox.filesystem.allowWrite` of the project's own
+`.claude/settings.local.json` (its worktrees read it too), merging, never twice
+(`keel setup doctor`: `claude:sandbox`). Claude Code needs no hosts: Keel's commands are
+excluded from its sandbox.
 
 ## Statusline
 

@@ -799,6 +799,46 @@ test('Keel in Codex', { skip }, async t => {
     } finally { writeFileSync(config, was); rmSync(join(home, '.local/bin/keel-messaging'), { force: true }) }
   })
 
+  await t.test('which part of a real permission profile keeps an allowed command from seeing its parent or listening on a socket (report only)', async t => {
+    // A person's profile adds deny entries and local hosts to the one above. Each is added on its own here.
+    const listen = `node -e 'const s=require("net").createServer().on("error",e=>{console.log("LISTEN-FAIL "+e.code);process.exit(0)});s.listen(require("path").join(require("os").tmpdir(),"k"+process.pid+".sock"),()=>{console.log("LISTEN-OK");s.close()})'`
+    const probeStub = `#!/bin/bash\nif ps -o pid= -p "$PPID" >/dev/null 2>&1; then echo "PS-OK"; else echo "PS-FAIL"; fi\n${listen}\n`
+    const was = readFileSync(config, 'utf8')
+    const base = { fs: '', roots: '', domains: '"github.com" = "allow"\n' }
+    const variants = [
+      ['base', {}],
+      ['a deny entry for a folder', { fs: `${JSON.stringify(join(home, '.ssh'))} = "deny"\n` }],
+      ['a deny glob in the workspace roots', { roots: '"**/.env" = "deny"\n' }],
+      ['a write entry for a folder', { fs: `${JSON.stringify(join(home, 'kb'))} = "write"\n` }],
+      ['"none" instead of "deny" for a folder', { fs: `${JSON.stringify(join(home, '.ssh'))} = "none"\n` }],
+      ['"none" instead of "deny" for a glob', { roots: '"**/.env" = "none"\n' }],
+      ['a deny entry, then tsx as node --import (no IPC pipe)', { fs: `${JSON.stringify(join(home, '.ssh'))} = "deny"\n`, tsxImport: true }],
+      ['localhost and 127.0.0.1 allowed', { domains: '"github.com" = "allow"\n"localhost" = "allow"\n"127.0.0.1" = "allow"\n' }],
+      ['all of them', { fs: `${JSON.stringify(join(home, '.ssh'))} = "deny"\n${JSON.stringify(join(home, 'kb'))} = "write"\n`, roots: '"**/.env" = "deny"\n', domains: '"github.com" = "allow"\n"localhost" = "allow"\n"127.0.0.1" = "allow"\n' }],
+    ]
+    const output = run => { const item = JSON.parse(run.requests.at(-1)).input.find(i => /call_output/.test(i.type ?? '')); return typeof item.output === 'string' ? item.output : JSON.stringify(item.output) }
+    try {
+      mkdirSync(join(home, '.ssh'), { recursive: true }); mkdirSync(join(home, 'kb'), { recursive: true })
+      for (const [name, extra] of variants) {
+        const v = { ...base, ...extra }
+        writeFileSync(config, 'approval_policy = "on-request"\ndefault_permissions = "keel-test"\n' + was +
+          `\n[features]\nnetwork_proxy = true\n\n[permissions.keel-test]\nextends = ":workspace"\n` +
+          (v.fs ? `\n[permissions.keel-test.filesystem]\n${v.fs}` : '') +
+          (v.roots ? `\n[permissions.keel-test.filesystem.":workspace_roots"]\n${v.roots}` : '') +
+          `\n[permissions.keel-test.network]\nenabled = true\nallow_local_binding = true\n\n[permissions.keel-test.network.domains]\n${v.domains}`)
+        put(join(home, '.local/bin/keel-messaging'), probeStub); chmodSync(join(home, '.local/bin/keel-messaging'), 0o755)
+        if (v.tsxImport) {
+          put(join(T, 'probe-bin', 'hello.ts'), 'const n: number = 1; console.log("TSX-IMPORT-OK " + n)\n')
+          put(join(home, '.local/bin/keel-messaging'), `#!/bin/bash\nnode --import ${JSON.stringify(import.meta.resolve('tsx'))} ${join(T, 'probe-bin', 'hello.ts')} 2>&1 | head -3\n`)
+        }
+        const run = await codexExec(wt, 'hello', 'keel-messaging ask-master --text-file /x/ask.md')
+        let got
+        try { got = output(run) } catch { got = `no command output; codex said: ${run.text.slice(-300)}` }
+        t.diagnostic(`profile-probe ${name}: ${got.replace(/\\n|\s+/g, ' ').slice(-120)}`)
+      }
+    } finally { writeFileSync(config, was); rmSync(join(home, '.local/bin/keel-messaging'), { force: true }) }
+  })
+
   await t.test('a knowledge base made writable in a permission profile: can a sandboxed git pull it, and which of its .git files can be written: .git writable with hooks and config read-only pulls, and keeps those two', async t => {
     // Codex keeps `.git` read-only inside a writable folder. The question: does a write entry naming `.git` itself lift
     // that, and does a read entry for `.git/hooks` and `.git/config` inside it keep those two read-only (a hook or a

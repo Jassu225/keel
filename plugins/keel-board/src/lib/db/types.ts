@@ -315,7 +315,7 @@ export interface DeviceCommandDoc {
    * are checked flags, not text: `auto` (start-ticket: start in auto-mode) and
    * `on` (the `auto` command: turn auto-mode on or off for `unit`).
    */
-  args: { ticket?: string; dir?: string; unit?: string; project?: string; auto?: boolean; on?: boolean; app?: string };
+  args: { ticket?: string; dir?: string; unit?: string; project?: string; auto?: boolean; on?: boolean; app?: string; session?: string };
   /** Why, in a few words (shown on the Commands page). */
   note?: string | null;
   createdAt: string;

@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { MemoryDocDb } from './db/docdb.js';
 import { docDeviceStore } from './db/devicestore.js';
 import type { DeviceCommandDoc } from './db/types.js';
-import { askedBy, COMMANDS, DeviceCommandQueue, EXPIRE_MS, KEEP_MS, pickProject, printed, refusal, runCommand, tryCarry, type CommandContext, type Step } from './device-commands.js';
+import { askedBy, COMMANDS, DeviceCommandQueue, EXPIRE_MS, KEEP_MS, pickProject, printed, refusal, runCommand, SESSION_RESTART_MAX_MS, tryCarry, type CommandContext, type Step } from './device-commands.js';
 
 // These tests choose try mode through the `env` they pass; a try session running them must not change the rest.
 delete process.env.KEEL_TRY;
@@ -49,6 +49,31 @@ test('refusal: only known commands with checked arguments', () => {
   assert.match(refusal({ command: 'restart-session', args: { ticket: '../x' } }, ctx)!, /needs a ticket/);
   assert.match(refusal({ command: 'backup', args: { unit: 'a b' } }, ctx)!, /unit/);
   assert.match(refusal({ command: 'new-session', args: { dir: root, prompt: 'run rm -rf ~' } as never }, ctx)!, /no free text/);
+});
+
+test('restart-session: a unit id (slug) passes, an option or a path does not; `session` only here and checked', () => {
+  const r = (args: Record<string, string>) => refusal({ command: 'restart-session', args }, ctx);
+  assert.equal(r({ ticket: 'fix-login-page' }), null);
+  assert.equal(r({ ticket: 'my_unit.2' }), null);
+  for (const bad of ['--help', '-x', '.hidden', '../x', 'a b', '']) assert.match(r({ ticket: bad })!, /needs a ticket or unit id/, bad);
+  assert.equal(r({ ticket: 'fix-login-page', session: '019e1c2a-bc_D' }), null);
+  for (const bad of ['a b', 'x;y', '../x', '--rm', '']) assert.match(r({ ticket: 'KAR-1', session: bad })!, /session must be a Codex session id/, bad);
+  assert.match(r({ ticket: 'KAR-1', session: 5 as never })!, /session must be/);
+  assert.match(refusal({ command: 'backup', args: { unit: 'KAR-1', session: 'abc' } }, ctx)!, /takes no session/);
+  assert.match(refusal({ command: 'start-ticket', args: { ticket: 'KAR-1', session: 'abc' } }, ctx)!, /takes no session/);
+});
+
+test('restart-session: a unit id keeps its case; with `session` the script gets --codex-session <id>', async () => {
+  const steps: Step[] = [];
+  const exec = async (s: Step) => {
+    steps.push(s);
+    return { code: 0, output: 'Restart scheduled.' };
+  };
+  const about = { version: '0.11.0', device: 'B' };
+  await runCommand({ command: 'restart-session', args: { ticket: 'fix-login-page' } }, ctx, exec, about);
+  await runCommand({ command: 'restart-session', args: { ticket: 'kar-7', session: '019e1c2a-bc' } }, ctx, exec, about);
+  assert.deepEqual(steps[0], { kind: 'keel', name: 'claude-keel-restart', args: ['fix-login-page'], cwd: root });
+  assert.deepEqual(steps[1], { kind: 'keel', name: 'claude-keel-restart', args: ['KAR-7', '--codex-session', '019e1c2a-bc'], cwd: root });
 });
 
 test('start-ticket: prepares, then opens the worktree printed by keel-start-ticket', async () => {
@@ -164,7 +189,7 @@ test('queue: runs a queued command once, writes the outcome; expires, refuses, i
   const docs = [
     cmd({ uid: 'ok' }),
     cmd({ uid: 'old', createdAt: new Date(NOW - EXPIRE_MS - 1).toISOString() }),
-    cmd({ uid: 'bad', command: 'restart-session', args: { ticket: 'nope' } }),
+    cmd({ uid: 'bad', command: 'restart-session', args: { ticket: '../nope' } }),
     cmd({ uid: 'stuck', status: 'running' }),
     cmd({ uid: 'gone', status: 'ok', endedAt: new Date(NOW - KEEP_MS - 1).toISOString() }),
   ];
@@ -180,6 +205,34 @@ test('queue: runs a queued command once, writes the outcome; expires, refuses, i
   assert.equal((await get('stuck'))!.status, 'failed');
   assert.match((await get('stuck'))!.message!, /interrupted/);
   assert.equal(await get('gone'), null, 'pruned after 30 days');
+});
+
+test('queue: a restart of a Codex session older than 90 s when taken is refused, never run; the same restart in time, and one without a session, run', async () => {
+  const db = new MemoryDocDb();
+  const store = docDeviceStore(db);
+  const ran: string[] = [];
+  const q = new DeviceCommandQueue(
+    store,
+    async (d) => {
+      ran.push(d.uid);
+      return { status: 'ok', message: 'restarted', output: '', exitCode: 0 };
+    },
+    () => null,
+    () => {},
+    () => NOW,
+  );
+  const ago = (ms: number) => new Date(NOW - ms).toISOString();
+  const docs = [
+    cmd({ uid: 'late', command: 'restart-session', args: { ticket: 'KAR-1', session: 'thr-1' }, createdAt: ago(SESSION_RESTART_MAX_MS + 1000) }),
+    cmd({ uid: 'in-time', command: 'restart-session', args: { ticket: 'KAR-1', session: 'thr-1' }, createdAt: ago(SESSION_RESTART_MAX_MS - 1000) }),
+    cmd({ uid: 'claude-late', command: 'restart-session', args: { ticket: 'KAR-1' }, createdAt: ago(SESSION_RESTART_MAX_MS + 60_000) }),
+  ];
+  for (const d of docs) await store.addDeviceCommand!(d);
+  await q.take(docs);
+  assert.deepEqual(ran.sort(), ['claude-late', 'in-time']);
+  const late = (await db.get('deviceCommands/late')) as DeviceCommandDoc;
+  assert.equal(late.status, 'refused');
+  assert.match(late.message!, /not run: asked 91 s ago.*not taken after 90 s/);
 });
 
 test('queue: a command another run already took is not run again', async () => {

@@ -1,0 +1,3 @@
+{
+  "sandbox": { "hosts": ["firestore.googleapis.com", "storage.googleapis.com"] }
+}

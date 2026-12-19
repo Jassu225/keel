@@ -15,7 +15,10 @@
 #                                  with the sandbox on, the Keel commands in
 #                                  sandbox.excludedCommands (keel-board's only when keel-board
 #                                  is enabled in the project, or with --keel-board), in
-#                                  ~/.claude/settings.json (backup: settings.json.bak-ks)
+#                                  ~/.claude/settings.json (backup: settings.json.bak-ks), and
+#                                  each listed project's knowledge base (its profile's
+#                                  knowledge.path) in sandbox.filesystem.allowWrite of the
+#                                  project's own .claude/settings.local.json (merge only)
 #   keel setup statusline [--yes]    optional: the Keel status line in the KarmaSuite
 #                                  checkout (its .claude/settings.local.json, which
 #                                  its worktrees read too), runs ~/.local/bin/keel statusline
@@ -24,9 +27,13 @@
 #                                  so keel session start starts Claude with --rc and agents can
 #                                  message across machines (also offers to remove the
 #                                  old `claude` shell function from the rc file)
-#   keel setup codex [--yes] [--source <folder|git url>]   optional: run tickets in OpenAI's
-#                                  Codex too. Shows what it adds to ~/.codex (Keel's plugins,
-#                                  off by default; its hooks; its command rules) and asks first.
+#   keel setup codex [--yes] [--inbox] [--sandbox] [--source <folder|git url>]   optional: run
+#                                  tickets in OpenAI's Codex too. Shows what it adds to ~/.codex
+#                                  (Keel's plugins, off by default; its hooks; its command rules)
+#                                  and asks first. Separate questions: the Plannotator Inbox
+#                                  (--inbox) and what Keel's commands need in your permission
+#                                  profile (--sandbox: hosts, knowledge base folders, its .git;
+#                                  only missing lines, only a plain profile, a backup first).
 #                                  Approving the hooks is yours: /hooks in Codex
 #   keel setup version [--json]      each Keel plugin's version: the copy the commands run,
 #                                  the one Claude loads, the marketplace's newest, and
@@ -751,6 +758,17 @@ doctor() {
   done
   if [ ${#dmiss[@]} = 0 ]; then check secrets:deny warn 1 "the agent may not run security (Keychain reads)"
   else check secrets:deny warn 0 "the agent may run security and read the Keel tokens (missing deny: ${dmiss[*]})" "$(cs_fix)"; fi
+  # The knowledge bases of the listed projects are writable in Claude's sandbox (their project's settings.local.json).
+  if sandbox_enabled; then
+    local kbmain kbdir kbok kbid kbno=() kball=0
+    while IFS=$'\t' read -r kbmain kbdir kbok kbid; do
+      [ -n "$kbmain" ] || continue
+      kball=$((kball + 1))
+      [ "$kbok" = 1 ] || kbno+=("$(tilde_path "$kbdir") ($kbid)")
+    done < <(kb_list)
+    if [ ${#kbno[@]} -gt 0 ]; then check claude:sandbox warn 0 "Claude's sandbox can't write the knowledge base of: ${kbno[*]}" "$(cs_fix)"
+    elif [ "$kball" -gt 0 ]; then check claude:sandbox warn 1 "Claude's sandbox can write the knowledge base of each project that has one"; fi
+  fi
 
   local flow; flow="$(ks_root keel-board 2>/dev/null)"
   if [ -n "$flow" ]; then
@@ -1972,6 +1990,46 @@ apply() {
 }
 
 # ── claude-settings ─────────────────────────────────────────────────────────
+# The knowledge base of each listed project (its profile's knowledge.path, this Mac's override on top), where it exists, so the
+# sandbox lets an agent write it (git pull, commits, notes): each goes into sandbox.filesystem.allowWrite of its project's main
+# checkout .claude/settings.local.json (its worktrees read that file too). A folder already listed in that file or in
+# ~/.claude/settings.json (either form of the path) is not added again. Keel names no project: the profile does.
+allow_write_has() { # settings-file dir → 0 when its sandbox.filesystem.allowWrite lists dir (~/ and $HOME/ forms expanded)
+  local f="$1" dir="$2" e
+  [ -r "$f" ] || return 1
+  while IFS= read -r e; do
+    [ "$(ksc_expand_home "$e")" = "$dir" ] && return 0
+  done < <(jq -r '.sandbox.filesystem.allowWrite? // [] | arrays | .[] | strings' "$f" 2>/dev/null)
+  return 1
+}
+kb_list() { # → one line per project with a knowledge base here: <main checkout> TAB <folder> TAB <1 when the sandbox may write it, else 0> TAB <project id>
+  local r id rest main kb ok seen="|"
+  while IFS=$'\t' read -r r id rest; do
+    [ -n "$r" ] || continue
+    main="$(main_checkout "$r" 2>/dev/null)" || continue
+    case "$seen" in *"|$main|"*) continue ;; esac
+    seen="$seen$main|"
+    kb="$(ksp_profile_json "$main" 2>/dev/null | jq -r '.knowledge.path? // empty | strings' 2>/dev/null)" || kb=""
+    [ -n "$kb" ] || continue
+    kb="$(ksc_expand_home "$kb")"
+    [ -d "$kb" ] || continue
+    ok=0
+    if allow_write_has "$main/.claude/settings.local.json" "$kb" || allow_write_has "$SETTINGS" "$kb"; then ok=1; fi
+    printf '%s\t%s\t%s\t%s\n' "$main" "$kb" "$ok" "$id"
+  done < <(_ksp_entries "$(ksp_registry_read)")
+  return 0
+}
+kb_missing() { # the lines of kb_list the sandbox can't write yet (none while the sandbox is off)
+  sandbox_enabled || return 0
+  kb_list | awk -F'\t' '$3 == 0'
+}
+kb_allow_write() { # settings-file folder → adds the folder to sandbox.filesystem.allowWrite: a merge, nothing else of the file changes
+  local f="$1" d="$2" tmp="$1.tmp.$$"
+  mkdir -p "$(dirname "$f")"; [ -f "$f" ] || echo '{}' >"$f"
+  jq empty "$f" >/dev/null 2>&1 || { say "  $f is not valid JSON, so it was left alone: add $d to sandbox.filesystem.allowWrite there"; return 1; }
+  jq --arg d "$d" '.sandbox.filesystem.allowWrite = ((.sandbox.filesystem.allowWrite? // []) + [$d])' "$f" >"$tmp" && mv "$tmp" "$f" \
+    && say "  $f: sandbox.filesystem.allowWrite + $d" || { rm -f "$tmp"; say "  $f was left alone: its sandbox.filesystem.allowWrite is not a list"; return 1; }
+}
 claude_settings() {
   local self=0 a
   # --keel-board: accepted from older instructions; keel-board's entry now follows
@@ -2004,7 +2062,8 @@ claude_settings() {
   local mwant='[]' mdir
   if sandbox_enabled && mdir="$(memory_dir)"; then mwant="$(jq -nc --arg d "$mdir" '[$d]')"; fi
   local madd; madd="$(jq --argjson w "$mwant" '$w - (.sandbox.filesystem.allowWrite // [])' "$SETTINGS")"
-  if [ "$(jq length <<<"$add")" = 0 ] && [ "$(jq length <<<"$rm")" = 0 ] && [ "$(jq length <<<"$dadd")" = 0 ] && [ "$(jq length <<<"$madd")" = 0 ] && [ "$envset" = 1 ]; then
+  local kbl main kb rest; kbl="$(kb_missing)"
+  if [ "$(jq length <<<"$add")" = 0 ] && [ "$(jq length <<<"$rm")" = 0 ] && [ "$(jq length <<<"$dadd")" = 0 ] && [ "$(jq length <<<"$madd")" = 0 ] && [ -z "$kbl" ] && [ "$envset" = 1 ]; then
     say "~/.claude/settings.json already has everything"; return 0
   fi
   say "To change in $SETTINGS:"
@@ -2012,6 +2071,9 @@ claude_settings() {
   [ "$(jq length <<<"$rm")" = 0 ] || say "  sandbox.excludedCommands, removed (the old command names): $(jq -r 'join(", ")' <<<"$rm")"
   [ "$(jq length <<<"$madd")" = 0 ] || say "  sandbox.filesystem.allowWrite: $(jq -r 'join(", ")' <<<"$madd")  (the shared memory clone)"
   [ "$(jq length <<<"$dadd")" = 0 ] || say "  permissions.deny: $(jq -r 'join(", ")' <<<"$dadd")  (the agent can't read the Keychain)"
+  if [ -n "$kbl" ]; then
+    while IFS=$'\t' read -r main kb rest; do say "  sandbox.filesystem.allowWrite: $(tilde_path "$kb")  (a knowledge base; in $(tilde_path "$main")/.claude/settings.local.json)"; done <<<"$kbl"
+  fi
   [ "$envset" = 1 ] || say "  env.KEEL_MOD_STATUSLINE = \"1\""
   sandbox_enabled || say "  (sandbox off: no commands to exclude)"
   if ! ask "Apply (a backup goes to settings.json.bak-ks)?"; then
@@ -2026,6 +2088,9 @@ claude_settings() {
      | .permissions.deny = ((.permissions.deny // []) + $d)
      | .env.KEEL_MOD_STATUSLINE = "1"' "$SETTINGS" >"$tmp" && mv "$tmp" "$SETTINGS" \
     && say "updated (backup: $SETTINGS.bak-ks)"
+  if [ -n "$kbl" ]; then
+    while IFS=$'\t' read -r main kb rest; do kb_allow_write "$main/.claude/settings.local.json" "$(tilde_path "$kb")" || true; done <<<"$kbl"
+  fi
 }
 
 # ── tools (Homebrew) ────────────────────────────────────────────────────────

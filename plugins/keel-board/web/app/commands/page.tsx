@@ -39,7 +39,7 @@ function took(c: DeviceCommandDoc): string {
 
 function argOf(c: DeviceCommandDoc): string {
   const arg = c.args?.ticket ?? c.args?.dir ?? c.args?.unit ?? '';
-  return `${arg}${c.args?.on !== undefined ? ` ${c.args.on ? 'on' : 'off'}` : ''}${c.args?.auto ? ' --auto' : ''}`.trim();
+  return `${arg}${c.args?.on !== undefined ? ` ${c.args.on ? 'on' : 'off'}` : ''}${c.args?.auto ? ' --auto' : ''}${c.args?.session ? ` --session ${c.args.session}` : ''}`.trim();
 }
 
 export default function CommandsPage() {

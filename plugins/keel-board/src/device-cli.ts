@@ -76,7 +76,9 @@
 //                                       id, or "self") to run one command: ping,
 //                                       start-ticket <KAR-123|URL>, new-session
 //                                       <absolute dir on that device>,
-//                                       restart-session <KAR-123>, backup [<unit>],
+//                                       restart-session <KAR-123|unit> [--session <Codex
+//                                       thread id>] (--session: replace that Codex session; an
+//                                       older daemon refuses it), backup [<unit>],
 //                                       auto <unit> on|off (auto-mode for a ticket or
 //                                       unit); start-ticket also takes --auto and
 //                                       --app claude|codex (the agent to open it in;
@@ -452,13 +454,13 @@ function findDevice(devices: DeviceDoc[], key: string, self: string): DeviceDoc 
 const TERMINAL = new Set(['ok', 'failed', 'refused', 'expired']);
 
 function describe(c: DeviceCommandDoc, names: Map<string, string>): string {
-  const arg = `${c.args?.ticket ?? c.args?.dir ?? c.args?.unit ?? ''}${c.args?.on !== undefined ? ` ${c.args.on ? 'on' : 'off'}` : ''}${c.args?.auto ? ' --auto' : ''}${c.args?.app ? ` --app ${c.args.app}` : ''}${c.args?.project ? ` (${c.args.project})` : ''}`.trim();
+  const arg = `${c.args?.ticket ?? c.args?.dir ?? c.args?.unit ?? ''}${c.args?.on !== undefined ? ` ${c.args.on ? 'on' : 'off'}` : ''}${c.args?.auto ? ' --auto' : ''}${c.args?.app ? ` --app ${c.args.app}` : ''}${c.args?.session ? ` --session ${c.args.session}` : ''}${c.args?.project ? ` (${c.args.project})` : ''}`.trim();
   const to = names.get(c.to) ?? c.to.slice(0, 8);
   return `${c.createdAt.slice(0, 16).replace('T', ' ')}  ${c.from?.by ?? '?'} → ${to}: ${c.command}${arg ? ` ${arg}` : ''}  [${c.status}]${c.message ? ` ${c.message}` : ''}`;
 }
 
 async function deviceRun(rest: string[], selfId: string, json: boolean): Promise<void> {
-  const valued = ['--from', '--note', '--wait', '--project', '--app'];
+  const valued = ['--from', '--note', '--wait', '--project', '--app', '--session'];
   const [deviceKey, command, arg, arg2] = positional(rest, valued);
   if (!deviceKey || !command) {
     fail(2, `usage: keel-board device-run <device> <command> [<ticket|dir|unit>] [--project <id|name>] [--from <who>] [--note <why>] [--wait [<s>]] [--auto] [--app claude|codex] [--json]\n  auto-mode: start-ticket <KAR-123> --auto | auto <unit> on|off\ncommands:\n${Object.entries(COMMANDS).map(([n, d]) => `  ${n.padEnd(16)} ${d}`).join('\n')}`);
@@ -474,6 +476,12 @@ async function deviceRun(rest: string[], selfId: string, json: boolean): Promise
     if (command !== 'start-ticket') fail(2, `--app goes with start-ticket only (${command} takes no app)`);
     if (app === undefined || !APPS.includes(app)) fail(2, `--app needs one of: ${APPS.join(', ')}`);
     args.app = app;
+  }
+  if (rest.includes('--session')) {
+    const session = flag(rest, '--session');
+    if (command !== 'restart-session') fail(2, `--session goes with restart-session only (${command} takes no session)`);
+    if (session === undefined || !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(session)) fail(2, '--session needs a Codex session id (letters, digits, - and _)');
+    args.session = session;
   }
   if (command === 'auto') {
     if (!arg || (arg2 !== 'on' && arg2 !== 'off')) fail(2, 'usage: keel-board device-run <device> auto <unit> on|off [--project <id|name>] [--from <who>]');

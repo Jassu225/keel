@@ -1,0 +1,3 @@
+{
+  "sandbox": { "hosts": ["slack.com", "files.slack.com"] }
+}

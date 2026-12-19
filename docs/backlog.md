@@ -38,6 +38,19 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
   apply the same check in Claude Code sessions (and how to tell one apart:
   `CLAUDECODE` / `CLAUDE_CODE_SESSION_ID`), or leave it to Claude Code's own
   permission prompts.
+- **Ship the CLIs as plain JavaScript, run by `node`.** The `linear`, `slack`
+  and `grain` CLIs (and keel's own TypeScript scripts) are TypeScript run
+  through `tsx` at every call. The `tsx` command opens a local socket before
+  the script runs, which a Codex sandbox refuses whenever the person's
+  permission profile has a `deny` entry (`listen EPERM … tsx-501/<pid>.pipe`);
+  the fix of 2026-12-19 runs them with `node --import tsx` instead, which has
+  no socket but still compiles the TypeScript on every call. The lasting form
+  is to compile them to JavaScript (keel already has `npm run build`) and have
+  the shims run `node <file>.js`: no TypeScript compiler at run time, a faster
+  start, and nothing `tsx` does that a sandbox can refuse. To decide: build at
+  release (committed output, or a release step) or at install (`keel setup
+  deps`), and how a clone in development keeps working without a build after
+  each edit. Added at the user's request on 2026-12-19.
 
 ## ks-flow
 

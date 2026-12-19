@@ -27,6 +27,11 @@ import { tryMode } from './trymode.js';
 
 /** A queued command older than this is not run (its asker has moved on). */
 export const EXPIRE_MS = 15 * 60_000;
+/**
+ * A `restart-session` that carries `session` (a Codex thread) is not run once it is older than this when the daemon takes it:
+ * its caller waits 30 s, then tells the person to type the line, so a late run would leave two sessions.
+ */
+export const SESSION_RESTART_MAX_MS = 90_000;
 /** Finished commands are kept this long (the Commands page), then deleted. */
 export const KEEP_MS = 30 * 86_400_000;
 /** The end of the output kept on the doc. */
@@ -48,8 +53,12 @@ export function isCommandName(v: unknown): v is DeviceCommandName {
 const TICKET = /^[A-Za-z]+-\d+$/;
 const LINEAR_URL = /^https:\/\/linear\.app\/[^\s/]+\/issue\/[A-Za-z]+-\d+(?:\/[^\s]*)?$/;
 const UNIT = /^[A-Za-z0-9._-]+$/;
+/** A unit id restart-session may name: UNIT, but starting with a letter or digit (it is an argument of a script, never an option). */
+const RESTART_UNIT = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+/** A Codex thread id (restart-session's `session`). */
+const CODEX_SESSION = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 /** The only arguments a command may carry. */
-const ARGS = new Set(['ticket', 'dir', 'unit', 'project', 'auto', 'on', 'app']);
+const ARGS = new Set(['ticket', 'dir', 'unit', 'project', 'auto', 'on', 'app', 'session']);
 /** The agents a start-ticket may name (keel's scripts/lib/agents.mjs AGENTS; keel itself refuses one it doesn't know). */
 export const APPS: readonly string[] = ['claude', 'codex'];
 /** The commands that may name a project (D13). */
@@ -163,6 +172,8 @@ export function refusal(doc: Pick<DeviceCommandDoc, 'command' | 'args'>, ctx: Co
   if (a.auto !== undefined && typeof a.auto !== 'boolean') return 'auto must be true or false';
   if (a.app !== undefined && doc.command !== 'start-ticket') return `${doc.command} takes no app (only start-ticket does)`;
   if (a.app !== undefined && (typeof a.app !== 'string' || !APPS.includes(a.app))) return `app must be one of: ${APPS.join(', ')}`;
+  if (a.session !== undefined && doc.command !== 'restart-session') return `${doc.command} takes no session (only restart-session does)`;
+  if (a.session !== undefined && (typeof a.session !== 'string' || !CODEX_SESSION.test(a.session))) return 'session must be a Codex session id (letters, digits, - and _)';
   if (a.on !== undefined && doc.command !== 'auto') return `${doc.command} takes no on flag (only auto does)`;
   if (a.project != null && !isProjectId(a.project)) return 'project must be a project id (keel project list)';
   // Try mode: a session opened in a new window must carry the try variables, or it runs against the live setup.
@@ -195,7 +206,7 @@ export function refusal(doc: Pick<DeviceCommandDoc, 'command' | 'args'>, ctx: Co
       return allowed.has(real(a.dir)) ? null : `${a.dir} is not a followed project's checkout or one of its worktrees on this device`;
     }
     case 'restart-session':
-      return typeof a.ticket === 'string' && TICKET.test(a.ticket.trim()) ? chosen() : 'restart-session needs a ticket: KAR-123';
+      return typeof a.ticket === 'string' && RESTART_UNIT.test(a.ticket.trim()) ? chosen() : 'restart-session needs a ticket or unit id: KAR-123';
     case 'backup':
       return a.unit == null || (typeof a.unit === 'string' && UNIT.test(a.unit)) ? chosen() : 'backup: unit must be a ticket or unit id';
     case 'auto':
@@ -310,7 +321,13 @@ export async function runCommand(
     case 'new-session':
       return one({ kind: 'keel', name: 'claude-keel-start', args: [a.dir!], ...tryEnv }, () => `a new session in ${a.dir}, in a new window`);
     case 'restart-session':
-      return one({ kind: 'keel', name: 'claude-keel-restart', args: [a.ticket!.trim().toUpperCase()], cwd: proj().roots[0], ...tryEnv }, (r) => lastLine(r.output) || `${a.ticket} restarted`);
+    {
+      // A ticket id is upper case, a unit id (a slug) is kept as it is. With `session` (a Codex thread id) the script replaces
+      // that Codex session, from its live record, and never a Claude one.
+      const t = a.ticket!.trim();
+      const unit = TICKET.test(t) ? t.toUpperCase() : t;
+      return one({ kind: 'keel', name: 'claude-keel-restart', args: [unit, ...(a.session ? ['--codex-session', a.session] : [])], cwd: proj().roots[0], ...tryEnv }, (r) => lastLine(r.output) || `${a.ticket} restarted`);
+    }
     case 'auto': {
       const on = a.on === true;
       if (!ctx.setAuto) return { status: 'failed', message: 'this daemon cannot write auto-mode', output: '', exitCode: null };
@@ -378,6 +395,12 @@ export class DeviceCommandQueue {
       if (!(age <= EXPIRE_MS)) {
         await this.store.updateDeviceCommand?.(doc.uid, { status: 'expired', endedAt: iso(), message: `not run: asked ${Number.isFinite(age) ? Math.round(age / 60_000) : '?'} min ago (commands expire after 15 min)` });
         this.log(`commands: ${doc.command} from ${doc.from?.by ?? '?'} expired`);
+        continue;
+      }
+      if (doc.command === 'restart-session' && doc.args?.session && !(age <= SESSION_RESTART_MAX_MS)) {
+        const why = `not run: asked ${Number.isFinite(age) ? Math.round(age / 1000) : '?'} s ago, and a restart of a Codex session is not taken after ${SESSION_RESTART_MAX_MS / 1000} s (its caller has given up and told the person to start the next session by hand; running it now could leave two)`;
+        await this.store.updateDeviceCommand?.(doc.uid, { status: 'refused', endedAt: iso(), message: why });
+        this.log(`commands: ${doc.command} from ${doc.from?.by ?? '?'} refused: ${why}`);
         continue;
       }
       const why = this.refuse(doc);

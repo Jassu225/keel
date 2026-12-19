@@ -1452,3 +1452,79 @@ test('keel-messaging: shim and sandbox exclude where the plugin is found, and th
   assert.equal(r.status, 1, r.stderr)
   assert.match(r.stderr, /usage: keel-messaging send/)
 })
+
+// The knowledge base of each listed project (its profile's knowledge.path) is writable in Claude's sandbox: an
+// allowWrite entry in the project's main checkout .claude/settings.local.json, merged in, never twice (docs/codex-sandbox-fixes-plan.md, section 3).
+test('claude-settings: each listed project gets its knowledge base in its own settings.local.json, merge only, no duplicates; the doctor line follows', () => {
+  const home = realpathSync(mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'keel-setup-')))
+  const cfg = join(home, '.keel', 'config')
+  mkdirSync(cfg, { recursive: true })
+  mkdirSync(join(home, '.claude'), { recursive: true })
+  const user = join(home, '.claude', 'settings.json')
+  const git = (cwd: string, ...a: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+  const project = (name: string) => {
+    const dir = join(home, 'work', name)
+    mkdirSync(join(dir, '.claude'), { recursive: true })
+    git(dir, 'init', '-q', '-b', 'main')
+    git(dir, 'commit', '-q', '--allow-empty', '-m', 'one')
+    return dir
+  }
+  const a = project('a'), b = project('b'), c = project('c')
+  mkdirSync(join(home, 'git', 'kb-a'), { recursive: true })
+  mkdirSync(join(home, 'git', 'kb-b'), { recursive: true })
+  const entry = (id: string, root: string, kb?: string) => [id, { id, name: id, roots: [root], remotes: [], ...(kb ? { keelProfile: { knowledge: { path: kb } } } : {}) }]
+  writeFileSync(join(cfg, 'projects.json'), JSON.stringify({ v: 1, projects: Object.fromEntries([entry('pa', a, '~/git/kb-a'), entry('pb', b, '~/git/kb-b'), entry('pc', c)]) }))
+  // a: other keys and another entry already there; b: its folder is already in the user's file, in the absolute form.
+  const local = join(a, '.claude', 'settings.local.json')
+  const aBefore = { theme: 'dark', enabledPlugins: { 'x@y': true }, sandbox: { filesystem: { allowWrite: ['/elsewhere'] }, excludedCommands: ['q'] } }
+  writeFileSync(local, JSON.stringify(aBefore))
+  writeFileSync(user, JSON.stringify({ sandbox: { enabled: true, excludedCommands: ['keel setup', 'keel setup *'], filesystem: { allowWrite: [join(home, 'git', 'kb-b')] } } }))
+  const env = { PATH: process.env.PATH ?? '', HOME: home, KEEL_CONFIG_DIR: cfg, KEEL_SECURITY_BIN: '/usr/bin/false', KSC_LEGACY_FILES: '', KEEL_CLAUDE_BIN: '/usr/bin/false' }
+  const doctor = () =>
+    (JSON.parse(spawnSync(join(SCRIPTS_DIR, 'keel-setup'), ['doctor', '--json'], { encoding: 'utf8', env, timeout: 60_000 }).stdout) as { checks: { id: string; ok: boolean; message: string; fix: string | null }[] }).checks.find((x) => x.id === 'claude:sandbox')
+  const apply = () => spawnSync(join(SCRIPTS_DIR, 'keel-setup'), ['claude-settings', '--yes'], { encoding: 'utf8', env, timeout: 60_000 })
+
+  const before = doctor()
+  assert.equal(before?.ok, false)
+  assert.ok(before?.message.includes('~/git/kb-a (pa)'), before?.message)
+  assert.ok(!before?.message.includes('kb-b'), 'already in the user file')
+  assert.match(before?.fix ?? '', /keel setup claude-settings --yes/)
+
+  const r = apply()
+  assert.equal(r.status, 0, r.stdout + r.stderr)
+  const after = JSON.parse(readFileSync(local, 'utf8'))
+  assert.deepEqual(after, { ...aBefore, sandbox: { ...aBefore.sandbox, filesystem: { allowWrite: ['/elsewhere', '~/git/kb-a'] } } }, 'only the entry is added')
+  assert.equal(existsSync(join(b, '.claude', 'settings.local.json')), false, 'b: already allowed in the user file, nothing written')
+  assert.equal(existsSync(join(c, '.claude', 'settings.local.json')), false, 'c: no knowledge base')
+  assert.equal(doctor()?.ok, true)
+
+  // A second run changes nothing.
+  const again = readFileSync(local, 'utf8')
+  const r2 = apply()
+  assert.equal(r2.status, 0, r2.stdout + r2.stderr)
+  assert.equal(readFileSync(local, 'utf8'), again)
+  assert.match(r2.stdout, /already has everything/)
+})
+
+test('claude-settings: the sandbox off writes no knowledge base entry; a file that is not JSON is left alone', () => {
+  const home = realpathSync(mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'keel-setup-')))
+  const cfg = join(home, '.keel', 'config')
+  mkdirSync(cfg, { recursive: true })
+  mkdirSync(join(home, '.claude'), { recursive: true })
+  const dir = join(home, 'work', 'a')
+  mkdirSync(join(dir, '.claude'), { recursive: true })
+  execFileSync('git', ['init', '-q', '-b', 'main', dir])
+  mkdirSync(join(home, 'kb'), { recursive: true })
+  writeFileSync(join(cfg, 'projects.json'), JSON.stringify({ v: 1, projects: { pa: { id: 'pa', name: 'pa', roots: [dir], remotes: [], keelProfile: { knowledge: { path: '~/kb' } } } } }))
+  const env = { PATH: process.env.PATH ?? '', HOME: home, KEEL_CONFIG_DIR: cfg, KEEL_SECURITY_BIN: '/usr/bin/false', KSC_LEGACY_FILES: '', KEEL_CLAUDE_BIN: '/usr/bin/false' }
+  const local = join(dir, '.claude', 'settings.local.json')
+  const apply = () => spawnSync(join(SCRIPTS_DIR, 'keel-setup'), ['claude-settings', '--yes'], { encoding: 'utf8', env, timeout: 60_000 })
+  writeFileSync(join(home, '.claude', 'settings.json'), JSON.stringify({ permissions: { deny: ['Read(.env)'] } }))
+  apply()
+  assert.equal(existsSync(local), false, 'sandbox off: nothing written')
+  writeFileSync(join(home, '.claude', 'settings.json'), JSON.stringify({ sandbox: { enabled: true, excludedCommands: ['keel setup', 'keel setup *'] } }))
+  writeFileSync(local, '{ not json')
+  const r = apply()
+  assert.equal(readFileSync(local, 'utf8'), '{ not json')
+  assert.match(r.stdout, /is not valid JSON, so it was left alone/)
+})

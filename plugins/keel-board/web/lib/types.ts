@@ -493,7 +493,7 @@ export interface DeviceCommandDoc {
   from: { deviceId: string; by: string };
   command: 'ping' | 'start-ticket' | 'new-session' | 'restart-session' | 'backup' | 'auto';
   /** `project`: the registry id of the project the command is about (absent for a ping or `new-session <dir>`). `auto`: start-ticket in auto-mode; `on`: the `auto` command's switch. */
-  args: { ticket?: string; dir?: string; unit?: string; project?: string; auto?: boolean; on?: boolean; app?: string };
+  args: { ticket?: string; dir?: string; unit?: string; project?: string; auto?: boolean; on?: boolean; app?: string; session?: string };
   note?: string | null;
   createdAt: string;
   status: 'queued' | 'running' | 'ok' | 'failed' | 'refused' | 'expired';

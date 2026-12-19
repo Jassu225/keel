@@ -13,5 +13,7 @@ if [ -z "${KEEL_SCRIPTS:-}" ]; then
   done
 fi
 cd "$SCRIPT_DIR" || exit 1
-if [ -x node_modules/.bin/tsx ]; then exec node_modules/.bin/tsx slack-cli.ts "$@"; fi
+# node with tsx's loader, not the `tsx` command: that opens an IPC socket a
+# sandbox may refuse (Codex under a deny profile: listen EPERM).
+if [ -f "$SCRIPT_DIR/node_modules/tsx/dist/loader.mjs" ]; then exec node --import "$SCRIPT_DIR/node_modules/tsx/dist/loader.mjs" slack-cli.ts "$@"; fi
 exec npx tsx slack-cli.ts "$@"

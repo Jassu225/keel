@@ -6,7 +6,7 @@ reads it in every project where the plugin is **switched on**: its
 `enabledPlugins` entry is `true` in the project's `.claude/settings.local.json`
 or `.claude/settings.json`, or in `~/.claude/settings.json`.
 
-A plugin can give Keel six things:
+A plugin can give Keel seven things:
 
 | Key | What it does | Who runs it |
 |---|---|---|
@@ -16,6 +16,7 @@ A plugin can give Keel six things:
 | `jobs` | background jobs | keel-board's daemon |
 | `data` | its own records in the board's shared store | keel-board (`keel-board data`, the daemon) |
 | `board` | its own pages on the board | keel-board's board |
+| `sandbox` | the network hosts its commands reach, for a Codex permission profile (see "Sandbox hosts") | keel (`keel setup codex`, its doctor) |
 
 And two keys about its own updates:
 
@@ -76,12 +77,48 @@ my-plugin/
       "on": { "record": "notes" }               // a record of its "notes" for this Mac arrived
     }
   ],
+  "sandbox": { "hosts": ["api.example.com"] },   // hosts its commands reach: offered to a Codex permission profile
   "data": { "collections": ["notes"] },          // records in the shared store: my-plugin/notes
   "board": {
     "pages": [{ "id": "notes", "title": "Notes", "entry": "board/notes.tsx" }]
   }
 }
 ```
+
+## Sandbox hosts: `sandbox.hosts`
+
+A person's Codex permission profile (`default_permissions`, `[permissions.<name>]`)
+with a deny entry keeps every command inside the sandbox, the ones a rule allows
+too, and its network allowlist (`[permissions.<name>.network.domains]`) applies
+to them. A plugin whose commands reach the network lists the hosts it needs:
+
+```jsonc
+"sandbox": { "hosts": ["api.example.com", "uploads.example.com"] }
+```
+
+- **Plain host names only** (`^[a-z0-9.-]+$`, lower case): no wildcard, scheme or
+  port. Anything else is left out, and `keel setup doctor` says which plugin
+  declared it.
+- **Who reads it:** `keel setup codex` collects the hosts of every plugin switched
+  on in a listed project (and the remote's host of each project's knowledge base,
+  from `git remote get-url origin`) and offers them in a question of its own,
+  listing each host with the plugin that declared it. It writes only on a yes
+  (`--sandbox` answers it), only into a plain profile, only the keys that are
+  missing, and never from `keel setup update` (keel-board's daemon runs that
+  unattended). `keel setup doctor` shows a `codex:sandbox` line. Claude Code needs
+  none of this: Keel's commands are excluded from its sandbox.
+- **Declared so far:** `firestore.googleapis.com` (keel-board, keel-messaging),
+  `storage.googleapis.com` (keel-board's backups), `api.linear.app` and
+  `uploads.linear.app` (keel-linear), `slack.com` and `files.slack.com` (keel-slack).
+- **Measured, no token host needed:** on 2026-12-19 keel-messaging and keel-board
+  worked in a Codex session under a deny profile with only
+  `firestore.googleapis.com` allowed, so the store needs no Google token host
+  (the backups' `storage.googleapis.com` stays as declared).
+- **Pending measurement, not declared yet:** where Slack file downloads redirect,
+  and Grain's API and its media download and upload hosts (URLs its API returns), so
+  keel-grain has no `keel-plugin.json` yet. They are written down once seen blocked
+  by the proxy in a Codex session under a deny profile
+  (docs/codex-sandbox-fixes-plan.md, section 3).
 
 ## Rules for every script
 

@@ -62,6 +62,15 @@ const put = (p: string, text: string, mode = 0o644) => { mkdirSync(dirname(p), {
 const env: NodeJS.ProcessEnv = { HOME: home, PATH: `${bin}:${process.env.PATH}`, TMPDIR: process.env.TMPDIR }
 put(join(bin, 'claude'), '#!/bin/bash\necho "CLAUDE $*"\n', 0o755)
 put(join(bin, 'codex'), '#!/bin/bash\n[ "$1" = --version ] && exit 0\necho "CODEX $*"\n', 0o755)
+// ps shows a chain with no Codex in it (ps is blocked in some sandboxes, which restart reads as "can't see": it then asks keel-board's daemon).
+put(join(bin, 'ps'), `#!/bin/bash
+case "$*" in
+  '-p 4243 -o ppid=') echo 1 ;;
+  *ppid=) echo 4243 ;;
+  '-p 4243 -o command=') echo '/bin/zsh -lc keel session restart' ;;
+esac
+exit 0
+`, 0o755)
 mkdirSync(repo, { recursive: true })
 for (const a of [['init', '-q'], ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'x']]) execFileSync('git', a, { cwd: repo, env })
 const project = (extra: object) => put(reg, JSON.stringify({ v: 1, projects: { 'trial-abc': { id: 'trial-abc', name: 'trial', roots: [repo], remotes: [], ...extra } } }))

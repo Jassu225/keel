@@ -132,6 +132,11 @@ test('keel-board device-run: --auto only on start-ticket; auto needs a unit and 
   assert.match(run('start-ticket', 'KAR-1', '--app').stderr, /--app needs one of: claude, codex/);
   assert.match(run('ping', '--app', 'codex').stderr, /--app goes with start-ticket only/);
   assert.match(run('restart-session', 'KAR-1', '--app', 'codex').stderr, /--app goes with start-ticket only/);
+  // --session: a Codex thread id, on restart-session only.
+  assert.match(run('restart-session', 'my-unit', '--session', '019e-ab_C', '--wait', '30').stderr, /no device "self"/);
+  assert.match(run('restart-session', 'KAR-1', '--session', 'a b;c').stderr, /--session needs a Codex session id/);
+  assert.match(run('restart-session', 'KAR-1', '--session').stderr, /--session needs a Codex session id/);
+  assert.match(run('start-ticket', 'KAR-1', '--session', 'abc').stderr, /--session goes with restart-session only/);
 });
 
 test('keel-board devices --cache --json: only the daemon’s devices.json (sessions and projectPlugins in it); exit 2 without one; not with --live', () => {
