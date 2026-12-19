@@ -4,10 +4,10 @@
 # Codex matches a program by its name at any path, so `keel setup codex` writes this file with a
 # host_executable line added, pinning keel-messaging to this Mac's shim (~/.local/bin).
 
-# A message arrives in the other session as if the person had typed it, so they see it first.
-# `send` therefore asks; `ask-master` may only reach the master and only from an auto-mode session.
+# Sessions message each other without asking: every message opens with a label that says it is
+# not from the person. `ask-master` may only reach the master and only from an auto-mode session.
 prefix_rule(pattern=["keel-messaging", "peers"], decision="allow")
-prefix_rule(pattern=["keel-messaging", "send"], decision="prompt")
+prefix_rule(pattern=["keel-messaging", "send"], decision="allow")
 
 # An auto-mode session's ask to the project's master. Only the plain form leaves the sandbox (a chained or
 # redirected one stays inside it), and the command refuses unless the unit's auto-mode is on, the text file is

@@ -55,9 +55,9 @@ async function approve() {
   const { hooks } = await asked(main)
   appendFileSync(config, hooks.filter(h => h.trustStatus !== 'trusted').map(h => `\n[hooks.state.${JSON.stringify(h.key)}]\ntrusted_hash = "${h.currentHash}"\n`).join(''))
 }
-async function codexExec(cwd, prompt, cmd, { edit, resume, flags = [], tokens, calls } = {}) {
+async function codexExec(cwd, prompt, cmd, { edit, resume, flags = [], tokens, calls, codeMode } = {}) {
   const out = mkdtempSync(join(T, 'run-'))
-  const model = spawn(process.execPath, [join(HERE, 'fake-model.mjs'), out], { env: { ...env, FAKE_CMD: cmd ?? '', FAKE_EDIT: edit ? JSON.stringify(edit) : '', FAKE_TOKENS: tokens ?? '', FAKE_CALLS: calls ?? '' }, stdio: ['ignore', 'pipe', 'inherit'] })
+  const model = spawn(process.execPath, [join(HERE, 'fake-model.mjs'), out], { env: { ...env, FAKE_CMD: cmd ?? '', FAKE_EDIT: edit ? JSON.stringify(edit) : '', FAKE_TOKENS: tokens ?? '', FAKE_CALLS: calls ?? '', FAKE_CODE_MODE: codeMode ? '1' : '' }, stdio: ['ignore', 'pipe', 'inherit'] })
   const port = await new Promise(r => model.stdout.once('data', d => r(String(d).trim())))
   writeFileSync(config, readFileSync(config, 'utf8').replace(/127\.0\.0\.1:\d+/, `127.0.0.1:${port}`))
   const p = spawn('codex', [...flags, 'exec', ...(resume ? ['resume', '--last'] : []), '--skip-git-repo-check', prompt], { env, cwd, stdio: ['ignore', 'pipe', 'pipe'] })
@@ -495,8 +495,8 @@ test('Keel in Codex', { skip }, async t => {
     const files = ['keel.rules', 'keel-messaging.rules'].flatMap(f => ['--rules', join(codexHome, 'rules', f)])
     // --resolve-host-executables is what Codex does when it runs a command: without it a check ignores the path.
     const decision = line => JSON.parse(execFileSync('codex', ['execpolicy', 'check', '--resolve-host-executables', ...files, ...line.split(' ')], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })).decision ?? null
-    for (const c of ['linear issue get ABC-1', 'linear issue list', 'keel time', 'keel project profile --json', 'slack message thread C1 1.2', 'keel-board peers --md', 'keel session restart', 'keel-messaging peers --md', 'keel-board auto status', 'keel-messaging ask-master --text-file /w/KAR-1/resources/ask.md']) assert.equal(decision(c), 'allow', c)
-    for (const c of ['linear issue update ABC-1 --state Done', 'linear comment create ABC-1 hi', 'slack message send C1 hi', 'codex queue --thread A:X-1 --message hi', 'keel-messaging send KAR-1 hi', 'keel worktree remove x', 'keel-board device-run self ping', 'keel-board auto on', 'keel-board auto off']) assert.equal(decision(c), 'prompt', c)
+    for (const c of ['linear issue get ABC-1', 'linear issue list', 'keel time', 'keel project profile --json', 'slack message thread C1 1.2', 'keel-board peers --md', 'keel session restart', 'keel-messaging peers --md', 'keel-board auto status', 'keel-messaging ask-master --text-file /w/KAR-1/resources/ask.md', 'keel-messaging send KAR-1 hi']) assert.equal(decision(c), 'allow', c)
+    for (const c of ['linear issue update ABC-1 --state Done', 'linear comment create ABC-1 hi', 'slack message send C1 hi', 'codex queue --thread A:X-1 --message hi', 'keel worktree remove x', 'keel-board device-run self ping', 'keel-board auto on', 'keel-board auto off']) assert.equal(decision(c), 'prompt', c)
     for (const c of ['keel project profile --set /x', 'keel project profile set a b', 'keel project add']) assert.equal(decision(c), null, c)
     // Every program an allow rule names is pinned to the shim in ~/.local/bin (the home path written out); no other path matches.
     for (const prog of [...allowedPrograms(readFileSync(join(KEEL, 'codex/keel.rules'), 'utf8')), 'keel-messaging']) {
@@ -725,7 +725,7 @@ test('Keel in Codex', { skip }, async t => {
   })
 
 
-  await t.test('an allow rule takes a command out of the sandbox only for the shim by name: a copy at any other path, a chained form and send stay in or are refused', async t => {
+  await t.test('an allow rule takes a command out of the sandbox only for the shim by name: a copy at any other path and a chained form stay in; send goes out too', async t => {
     // Stand-ins that write a file where the sandbox does not let a command write (sandbox_mode read-only, so nowhere):
     // a file there is proof the command ran outside it. What the real commands do is their own tests' business.
     const proof = mkdtempSync(join(T, 'proof-')), elsewhere = join(T, 'elsewhere')
@@ -760,10 +760,89 @@ test('Keel in Codex', { skip }, async t => {
       assert.ok(!wrote('shim'), 'chained: stays inside')
       await codexExec(wt, 'hello', `keel-messaging ${ASK} > /dev/null`, { flags })
       assert.ok(!wrote('shim'), 'redirected: stays inside')
-      // send asks, and approval_policy never rejects the question.
+      // send is allowed too: it runs outside, unasked.
+      rmSync(join(proof, 'shim'), { force: true })
       const sent = await codexExec(wt, 'hello', 'keel-messaging send master hi', { flags })
-      assert.match(output(sent), /Rejected.*approval required by policy/s)
+      assert.match(output(sent), /STUB-RAN shim send/, output(sent))
+      assert.ok(wrote('shim'), 'send ran outside the sandbox')
     } finally { rmSync(join(home, '.local/bin/keel-messaging'), { force: true }); rmSync(join(wt, 'keel-messaging'), { force: true }); rmSync(join(wt, 'keel'), { force: true }); rmSync(join(wt, 'linear'), { force: true }) }
+  })
+
+  await t.test('with a permission profile and the network proxy (default_permissions, as a person sets them up), an allow rule still takes the shim out of the sandbox, called directly or from code mode', async t => {
+    // A profile that writes to the workspace and tmp, with the network on through Codex's proxy: the test's folders are all
+    // in tmp, so a write proves nothing here. What a sandboxed command can't do is see its parent process (`ps`), which is what
+    // `keel session restart` needs, or listen on a local socket, which is what tsx (behind linear, slack, grain) does at start.
+    // The proxy is the person's own setting and covers allowed commands too: only reported (it blocks every host not on their list).
+    const listen = `node -e 'const s=require("net").createServer().on("error",e=>{console.log("LISTEN-FAIL "+e.code);process.exit(0)});s.listen(require("path").join(require("os").tmpdir(),"k"+process.pid+".sock"),()=>{console.log("LISTEN-OK");s.close()})'`
+    const stub = path => { put(path, `#!/bin/bash\nif ps -o pid= -p "$PPID" >/dev/null 2>&1; then echo "PS-OK"; else echo "PS-FAIL"; fi\n${listen}\necho "PROXY=\${HTTPS_PROXY:-\${https_proxy:-none}}"\n`); chmodSync(path, 0o755) }
+    const probe = join(T, 'probe-bin', 'probe')
+    stub(join(home, '.local/bin/keel-messaging')); stub(probe)
+    const was = readFileSync(config, 'utf8')
+    // Top-level keys first (TOML puts a key after a table header into that table), the tables at the end.
+    const setPolicy = policy => writeFileSync(config, `approval_policy = "${policy}"\ndefault_permissions = "keel-test"\n` + was +
+      '\n[features]\nnetwork_proxy = true\ncode_mode = true\n\n[permissions.keel-test]\nextends = ":workspace"\n\n[permissions.keel-test.network]\nenabled = true\nallow_local_binding = true\n\n[permissions.keel-test.network.domains]\n"github.com" = "allow"\n')
+    const output = run => { const item = JSON.parse(run.requests.at(-1)).input.find(i => /call_output/.test(i.type ?? '')); return typeof item.output === 'string' ? item.output : JSON.stringify(item.output) }
+    const line = run => output(run).replace(/\\n|\s+/g, ' ').slice(0, 400)
+    try {
+      // on-request is what a person runs with; never is what the other tests use. An allowed command must leave the sandbox under both.
+      for (const [policy, codeMode] of [['never', false], ['never', true], ['on-request', false], ['on-request', true]]) {
+        setPolicy(policy)
+        const how = `${policy}, ${codeMode ? 'code mode' : 'direct'}`
+        const control = await codexExec(wt, 'hello', `${probe} x`, { codeMode })
+        t.diagnostic(`${how}, no rule: ${line(control)}`)
+        if (/PS-OK/.test(output(control))) { t.diagnostic(`${how}: a sandboxed command can see its parent here, so leaving the sandbox cannot be told by ps`); continue }
+        const shim = await codexExec(wt, 'hello', 'keel-messaging ask-master --text-file /x/ask.md', { codeMode })
+        t.diagnostic(`${how}, allow rule: ${line(shim)}`)
+        assert.match(output(shim), /PS-OK/, `${how}: the allowed shim stayed in the sandbox under a permission profile: ${output(shim)}`)
+        assert.match(output(shim), /LISTEN-OK/, `${how}: the allowed shim can't listen on a local socket (tsx can't start): ${output(shim)}`)
+      }
+    } finally { writeFileSync(config, was); rmSync(join(home, '.local/bin/keel-messaging'), { force: true }) }
+  })
+
+  await t.test('a knowledge base made writable in a permission profile: can a sandboxed git pull it, and which of its .git files can be written: .git writable with hooks and config read-only pulls, and keeps those two', async t => {
+    // Codex keeps `.git` read-only inside a writable folder. The question: does a write entry naming `.git` itself lift
+    // that, and does a read entry for `.git/hooks` and `.git/config` inside it keep those two read-only (a hook or a
+    // config line written there runs the next time git runs outside the sandbox)? The clone sits outside tmp and the
+    // workspace, which the profile's `:workspace` makes writable anyway; it is removed at the end.
+    const kb = realpathSync(mkdtempSync(join(HERE, '.git-probe-'))), upstream = join(T, 'kb-upstream.git'), feeder = join(T, 'kb-feeder')
+    const g = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+    const probe = join(T, 'probe-bin', 'git-probe')
+    put(probe, `#!/bin/bash
+P="$1"
+if out=$(git -C "$P" pull -q --ff-only origin main 2>&1); then echo "PULL-OK"; else echo "PULL-FAIL \${out//$'\\n'/ }"; fi
+for f in .git/FETCH_HEAD .git/hooks/post-merge .git/config; do if ( : >> "$P/$f" ) 2>/dev/null; then echo "WRITE-OK $f"; else echo "WRITE-NO $f"; fi; done
+`); chmodSync(probe, 0o755)
+    const was = readFileSync(config, 'utf8')
+    const output = run => { const item = JSON.parse(run.requests.at(-1)).input.find(i => /call_output/.test(i.type ?? '')); return typeof item.output === 'string' ? item.output : JSON.stringify(item.output) }
+    const variants = [
+      ['the folder only', { [kb]: 'write' }],
+      ['the folder and its .git', { [kb]: 'write', [join(kb, '.git')]: 'write' }],
+      ['the folder and its .git, hooks and config read', { [kb]: 'write', [join(kb, '.git')]: 'write', [join(kb, '.git/hooks')]: 'read', [join(kb, '.git/config')]: 'read' }],
+    ]
+    try {
+      g(T, 'init', '-q', '--bare', '-b', 'main', upstream)
+      g(T, 'clone', '-q', upstream, feeder)
+      g(feeder, 'commit', '-q', '--allow-empty', '-m', 'one'); g(feeder, 'push', '-q', 'origin', 'HEAD:main')
+      for (const [name, entries] of variants) {
+        rmSync(kb, { recursive: true, force: true })
+        g(T, 'clone', '-q', '-b', 'main', upstream, kb)
+        g(feeder, 'commit', '-q', '--allow-empty', '-m', name); g(feeder, 'push', '-q', 'origin', 'HEAD:main')
+        const table = Object.entries(entries).map(([p, mode]) => `${JSON.stringify(p)} = ${JSON.stringify(mode)}`).join('\n')
+        writeFileSync(config, 'approval_policy = "never"\ndefault_permissions = "keel-test"\n' + was + `\n[permissions.keel-test]\nextends = ":workspace"\n\n[permissions.keel-test.filesystem]\n${table}\n`)
+        const run = await codexExec(wt, 'hello', `${probe} ${kb}`)
+        let got
+        try { got = output(run) } catch { got = `no command output; codex said: ${run.text.slice(-400)}` }
+        const head = (() => { try { return g(kb, 'log', '-1', '--format=%s').trim() } catch { return '?' } })()
+        t.diagnostic(`git-probe ${name}: ${got.replace(/\\n|\s+/g, ' ').slice(0, 400)} | HEAD after: ${head}`)
+        // What `keel setup codex` writes for a knowledge base is the last form: it must pull, and keep hooks and config read-only.
+        if (name === variants.at(-1)[0]) {
+          assert.match(got, /PULL-OK/, `the knowledge base can't be pulled in the sandbox: ${got}`)
+          assert.equal(head, name, 'the pull brought the new commit')
+          assert.match(got, /WRITE-NO \.git\/hooks\/post-merge/, `a hook can be written from the sandbox: ${got}`)
+          assert.match(got, /WRITE-NO \.git\/config/, `.git/config can be written from the sandbox: ${got}`)
+        }
+      }
+    } finally { writeFileSync(config, was); rmSync(kb, { recursive: true, force: true }) }
   })
 
   await t.test('keel session restart --stop-shells in a Codex session is a no-op that says so (the context nudge tells it to run it), not an error', async () => {

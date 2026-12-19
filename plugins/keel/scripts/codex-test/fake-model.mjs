@@ -2,7 +2,7 @@
 // (FAKE_CMD, default `echo hi`) and then says "done". With FAKE_EDIT ({file, from, to}) it
 // edits that file at the first request, as an agent's own work would. FAKE_TOKENS ("<1st>,<2nd>,…")
 // is the total_tokens each response reports (default 15; the last figure goes on): the fill a session's log shows. FAKE_CALLS
-// (default 1) is how many commands it asks for before it says "done". Writes each request's body to
+// (default 1) is how many commands it asks for before it says "done". FAKE_CODE_MODE=1 asks through code mode's `exec`. Writes each request's body to
 // <dir>/req-<n>.json. Started by codex.test.mjs; prints its port.
 import http from 'node:http'
 import { readFileSync, writeFileSync } from 'node:fs'
@@ -18,9 +18,13 @@ const server = http.createServer((req, res) => {
     const edit = JSON.parse(process.env.FAKE_EDIT || 'null')
     if (k === 1 && edit) writeFileSync(edit.file, readFileSync(edit.file, 'utf8').replace(edit.from, edit.to))
     const ran = (JSON.parse(body).input ?? []).filter(i => /call_output/.test(i.type ?? '')).length >= Number(process.env.FAKE_CALLS || 1)
+    const cmd = process.env.FAKE_CMD || 'echo hi'
     const item = ran
       ? { type: 'message', role: 'assistant', id: `m${k}`, content: [{ type: 'output_text', text: 'done' }] }
-      : { type: 'function_call', id: `f${k}`, call_id: `c${k}`, name: 'exec_command', arguments: JSON.stringify({ cmd: process.env.FAKE_CMD || 'echo hi' }) }
+      // FAKE_CODE_MODE=1: the command goes through code mode's `exec` (JavaScript calling tools.exec_command), as real models do.
+      : process.env.FAKE_CODE_MODE
+        ? { type: 'custom_tool_call', id: `f${k}`, call_id: `c${k}`, name: 'exec', input: `text((await tools.exec_command({ cmd: ${JSON.stringify(cmd)} })).output)\n` }
+        : { type: 'function_call', id: `f${k}`, call_id: `c${k}`, name: 'exec_command', arguments: JSON.stringify({ cmd }) }
     res.writeHead(200, { 'content-type': 'text/event-stream' })
     const send = (type, o) => res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...o })}\n\n`)
     send('response.created', { response: { id: `r${k}` } })

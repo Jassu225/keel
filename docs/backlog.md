@@ -17,6 +17,28 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
   and decide whether `keel setup` / the doctor should warn about unpinned allow
   rules in other rules files (it must not edit the user's file itself).
 
+## Keel (updates and guards)
+
+- **`keel setup update` should update project bundles, and their worktree
+  records.** It brings every Keel plugin up to date, but not a project's bundle
+  (KarmaSuite's `ks-suite`, from the `karmasuite` marketplace), and it lines up
+  a worktree's own install entry only for Keel's plugins, not for a bundle's.
+  On 2026-12-18 Mac B had 10 worktrees whose `ks-suite` entries were still on
+  1.4.0 or 1.4.1 after the checkout moved to 1.4.2. Added at the user's request
+  on 2026-12-18. To decide: update every bundle that names a Keel plugin, or
+  only those a project switches on; Keel must still name no project's bundle
+  itself (CLAUDE.md, "Project profiles live outside this repo").
+- **Check `--out` paths in Claude Code sessions too.** Since keel 2.23.2 the
+  `slack`, `linear` and `grain` CLIs refuse an output path (`--out`,
+  `--output`, `--dir`) outside the checkout and `$TMPDIR`, but only in a Codex
+  session (`CODEX_THREAD_ID`; `lib/write-guard.ts`). A Claude Code session runs
+  those CLIs outside the sandbox (its sandbox exclusion), so an agent there can
+  still have a download overwrite any file the user can write, such as
+  `~/.local/bin/keel`. Added at the user's request on 2026-12-18. To decide:
+  apply the same check in Claude Code sessions (and how to tell one apart:
+  `CLAUDECODE` / `CLAUDE_CODE_SESSION_ID`), or leave it to Claude Code's own
+  permission prompts.
+
 ## ks-flow
 
 - **Two writers adding to the same Desk card at the same moment can clash on its

@@ -22,17 +22,17 @@ const decision = (rules, ...cmd) => {
 }
 test.after(() => rmSync(dir, { recursive: true, force: true }))
 
-test('the rules file: peers and ask-master allowed, send asks (read as text)', () => {
+test('the rules file: peers, send and ask-master allowed (read as text)', () => {
   const text = readFileSync(RULES, 'utf8')
   assert.match(text, /prefix_rule\(pattern=\["keel-messaging", "peers"\], decision="allow"\)/)
   assert.match(text, /prefix_rule\(pattern=\["keel-messaging", "ask-master"\], decision="allow"\)/)
-  assert.match(text, /prefix_rule\(pattern=\["keel-messaging", "send"\], decision="prompt"\)/)
+  assert.match(text, /prefix_rule\(pattern=\["keel-messaging", "send"\], decision="allow"\)/)
 })
 
-test('codex execpolicy: the plain ask-master is allowed, send still asks', { skip: !have && 'no codex here' }, () => {
+test('codex execpolicy: the plain ask-master, peers and send are allowed', { skip: !have && 'no codex here' }, () => {
   assert.equal(decision(PINNED, 'keel-messaging', 'ask-master', '--text-file', '/w/KAR-1/resources/ask-1.md'), 'allow')
   assert.equal(decision(PINNED, 'keel-messaging', 'peers', '--md'), 'allow')
-  assert.equal(decision(PINNED, 'keel-messaging', 'send', 'master', 'hi'), 'prompt')
+  assert.equal(decision(PINNED, 'keel-messaging', 'send', 'master', 'hi'), 'allow')
   // That a chained or redirected form stays in the sandbox is Codex's own matching, checked in keel's suite with a real run.
 })
 

@@ -40,7 +40,7 @@
       "name": "keel-messaging",
       "source": "./plugins/keel-messaging",
       "description": "Messages between agent sessions of different apps (Claude Code and Codex), Macs and Claude accounts: the peers table with each session's routes, keel-messaging send, and delivery into Claude Code sessions",
-      "version": "0.1.2",
+      "version": "0.1.3",
       "author": {
         "name": "Jaswanth Sai Sattenapalli"
       },
