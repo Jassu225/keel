@@ -139,6 +139,22 @@ echo ""
 # Pre-removal: clean up, check for changes, and copy workflow back
 # ============================================================================
 
+# Step 0: a nested git repository staged in the worktree (a gitlink the session added) makes the next
+# git call in it run that repository's own config: unstage it and stop, before anything runs git there.
+. "$SCRIPT_DIR/lib/gitlink-guard.sh"
+GUARD_RC=0
+GUARD_MSG="$(kgg_guard "$WORKTREE_PATH")" || GUARD_RC=$?
+if [[ -n "$GUARD_MSG" ]]; then
+    error "Not removed: a nested git repository was staged in this worktree."
+    echo "$GUARD_MSG" >&2
+    if [[ $GUARD_RC -eq 0 ]]; then
+        echo "Then run this again." >&2
+    else
+        echo "It is still staged (Keel could not unstage it): fix that by hand first, or this stops here again." >&2
+    fi
+    exit 1
+fi
+
 # Step 1: cd into the worktree and restore .claude/
 info "Cleaning up worktree..."
 cd "$WORKTREE_PATH"

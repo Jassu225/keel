@@ -426,7 +426,7 @@ const onPath = name => [...(process.env.PATH ?? '').split(':'), '/opt/homebrew/b
 /** Whether keel-messaging is installed for Claude Code (so Keel's rules include its ask-master): only then is an ask to the master something to mention. */
 const messagingOn = () => claudeHasInstalled('keel-messaging', claudeInstalls())
 
-/** The `.git` folders of the main checkouts a Codex ticket works in: this folder's, and each listed project's. */
+/** The `.git` folders of the main checkouts a Codex ticket works in: this folder's, and each listed project's. Without a permission profile only. */
 function mainGitDirs() {
   const dirs = new Set()
   const here = git(process.cwd(), 'rev-parse', '--show-toplevel')
@@ -436,9 +436,10 @@ function mainGitDirs() {
   }
   return dirs
 }
-/** Whether this config text makes one of `dirs` writable: a `"<dir>" = "write"` entry or a path in a one-line writable_roots. */
-export function mainGitWritable(cfg, dirs, home = HOME) {
-  const norm = p => { const e = p.replace(/^(~|\$HOME|\$\{HOME\})(?=\/|$)/, home).replace(/\/+$/, ''); try { return realpathSync(e) } catch { return e } }
+const normHome = (p, home) => { const e = p.replace(/^(~|\$HOME|\$\{HOME\})(?=\/|$)/, home).replace(/\/+$/, ''); try { return realpathSync(e) } catch { return e } }
+/** Whether this config text makes one of `dirs` writable: a `"<dir>" = "write"` entry or a path in a one-line writable_roots. The legacy sandbox (no permission profile). */
+export function legacyGitWritable(cfg, dirs, home = HOME) {
+  const norm = p => normHome(p, home)
   const want = new Set([...dirs].map(norm))
   for (const line of cfg.split('\n')) {
     const entry = /^\s*(?:"((?:[^"\\]|\\.)*)"|'([^']*)')\s*=\s*["']write["']/.exec(line)
@@ -447,6 +448,38 @@ export function mainGitWritable(cfg, dirs, home = HOME) {
   }
   return false
 }
+/**
+ * Whether the default permission profile has a `"<folder>" = "write"` entry in its own `filesystem` table for every one of `folders`
+ * (a writable root, a read entry, another profile's or another table's line doesn't count). false for a profile Keel can't read
+ * (an inline table, a built-in profile, none): see profileOf.
+ */
+export function mainGitWritable(cfg, folders, home = HOME) {
+  const p = profileOf(cfg)
+  if (!p.plain) return false
+  const have = new Set([...p.fsEntries.values()].filter(e => e.value === 'write').map(e => normHome(e.key, home)))
+  return [...folders].every(f => have.has(normHome(f, home)))
+}
+/** A checkout's git common dir (absolute, realpath), or null: the main checkout's `.git` for a worktree, and a separate git dir's own path. */
+const commonDirOf = dir => { const c = git(dir, 'rev-parse', '--path-format=absolute', '--git-common-dir'); try { return c ? realpathSync(c) : null } catch { return null } }
+/** Each listed project's git common dir, once: { mains: [{ common, label }], skipped: [text] } (a project root with none is skipped). */
+function mainCommons() {
+  const seen = new Map(), skipped = []
+  for (const p of Object.values(json(join(configDir(), 'projects.json'))?.projects ?? {})) {
+    const root = (p?.roots ?? []).map(expandHome).find(r => existsSync(r))
+    if (!root) continue
+    const label = p.name ?? p.id ?? root, common = commonDirOf(root)
+    if (!common) skipped.push(`${label}: ${tilde(root)} has no git common dir, so its worktrees' git folders were left out`)
+    else if (!seen.has(common)) seen.set(common, label)
+  }
+  return { mains: [...seen].map(([common, label]) => ({ common, label })), skipped }
+}
+/**
+ * What a worktree's git add and git commit write in the main checkout's git dir, as profile entries: the objects, the branch (refs) and
+ * its reflog, where each is a directory (a reftable repository keeps its refs in `reftable`, offered when it is there). Never a glob (Codex refuses one with `write`), and nothing else under .git: hooks, config and
+ * info stay as they are, since what is written there runs the next time git runs outside the sandbox.
+ */
+export const mainGitFolders = (common, label) => ['objects', 'refs', 'logs', 'reftable'].filter(n => { try { return statSync(join(common, n)).isDirectory() } catch { return false } })
+  .map(n => ({ path: join(common, n), mode: 'write', why: `${label}'s worktrees: git add and git commit write the objects and the branch there` }))
 /**
  * The questions an auto run in Codex would stop at (a Codex session nobody watches), each as a short phrase; [] when none.
  * `staying: false` leaves out the ones that are meant to stay questions (git push and gh, a command that writes a file to a
@@ -462,11 +495,25 @@ export function autoStops(cfg = read(CONFIG) ?? '', rulesDir = join(CODEX_HOME, 
   // Only the file's own keys count: a profile's (`[profiles.x]`) or any other table's approval_policy is not the session's.
   const topLevel = cfg.split('\n').findIndex(l => /^\s*\[/.test(l))
   if (/^\s*approval_policy\s*=\s*"never"/m.test(topLevel < 0 ? cfg : cfg.split('\n').slice(0, topLevel).join('\n'))) stops.push('every question, because approval_policy = "never" rejects what would ask (use "on-request")')
-  // A worktree's index and refs live in the main checkout's .git: a rule that allows git add and git commit, or a writable root there.
+  // A worktree's index and refs live in the main checkout's .git. Under a permission profile every command stays sandboxed, a rule that allows
+  // it too, so the profile must have the objects, refs and logs of every main checkout setup would offer (not any one of them).
+  // Without a profile (the legacy sandbox): a rule that allows git add and git commit, or a writable root on the .git folder.
   // Only a project's main checkout counts: the knowledge base's own `.git` line (setup's sandbox offer) leaves this stop in place.
-  if (decision('git commit -m x') !== 'allow' && !mainGitWritable(cfg, mainGitDirs())) {
-    const git = onPath('git') ?? '<the path of git>'
-    stops.push(`git add and git commit in a worktree (they write the main checkout's .git): either a rule that allows only those two and pins git (prefix_rule(pattern=["git", ["add", "commit"]], decision="allow") with host_executable(name = "git", paths = [${JSON.stringify(git)}]): an unpinned allow rule runs ./git, or any file called git, outside the sandbox; a commit also runs the repository's hooks there), or a writable root on that .git folder (which lets a session plant hooks)`)
+  if (profileOf(cfg).none) {
+    if (decision('git commit -m x') !== 'allow' && !legacyGitWritable(cfg, mainGitDirs())) {
+      const git = onPath('git') ?? '<the path of git>'
+      stops.push(`git add and git commit in a worktree (they write the main checkout's .git): either a rule that allows only those two and pins git (prefix_rule(pattern=["git", ["add", "commit"]], decision="allow") with host_executable(name = "git", paths = [${JSON.stringify(git)}]): an unpinned allow rule runs ./git, or any file called git, outside the sandbox; a commit also runs the repository's hooks there), or a writable root on that .git folder (which lets a session plant hooks)`)
+    }
+  } else {
+    const lacking = mainCommons().mains.filter(m => { const f = mainGitFolders(m.common, m.label).map(x => x.path); return f.length && !mainGitWritable(cfg, f) })
+    if (lacking.length) {
+      const p = profileOf(cfg)
+      const what = `git add and git commit in a ticket worktree (they write the main checkout's .git, and your permission profile keeps every command sandboxed, one a rule allows too): the profile lacks write for the objects, refs and logs folders of ${lacking.map(m => m.label).join(', ')}`
+      const fix = p.builtin ? `a built-in profile (${profileDefault(cfg)}) can't hold those entries, so a worktree gets none: make a profile of your own (a [permissions.<name>] table with extends = ":workspace") the default_permissions, then keel setup codex adds them`
+        : !p.plain ? `Keel can't write your profile, because ${p.why}. Add by hand: ${handLines({ hosts: [], folders: lacking.flatMap(m => mainGitFolders(m.common, m.label)) }, profileName(cfg) ?? '<profile>')}`
+        : 'keel setup codex (its sandbox offer) adds them'
+      stops.push(`${what}: ${fix}`)
+    }
   }
   // Network and credentials: never advised as an allow rule (any command line of git push or gh api, or a --body-file of gh, would leave the sandbox with them).
   const asks = ['git push origin x', 'gh pr create', 'gh pr comment', 'gh api x'].filter(c => decision(c) !== 'allow')
@@ -611,7 +658,7 @@ export function profileOf(toml) {
   const one = (...tail) => { const f = exact(...tail); return f.length > 1 ? 'dup' : f[0] ?? null }
   if (secs.some(s => !s.array && s.parts.length === 1 && s.parts[0] === 'permissions' && contentOf(lines, s).length)) return { plain: false, why: 'it writes its profiles inside a `[permissions]` table' }
   const base = one(), fs = one('filesystem'), net = one('network'), dom = one('network', 'domains')
-  if (!base) return { plain: false, why: `there is no [permissions.${tomlKey(name)}] table${name.startsWith(':') ? ' (a built-in profile)' : ''}` }
+  if (!base) return { plain: false, builtin: name.startsWith(':'), why: `there is no [permissions.${tomlKey(name)}] table${name.startsWith(':') ? ' (a built-in profile)' : ''}` }
   if ([base, fs, net, dom].includes('dup')) return { plain: false, why: 'a table of the profile is there twice' }
   const odd = (sec, bad) => contentOf(lines, sec).some(i => { const k = dottedKey(lines[i]); return !k || bad(k.parts) })
   if (odd(base, p => ['filesystem', 'network'].includes(p[0]))) return { plain: false, why: 'its `filesystem` or `network` is an inline table or dotted keys' }
@@ -684,9 +731,12 @@ function enabledNames(main) {
  * What this Mac's Keel commands need inside a Codex permission profile:
  *   hosts   [{ host, from: [who, …] }]  the `sandbox.hosts` of each plugin switched on in a listed project (keel-plugin.json),
  *                                       and the remote of each knowledge base (git remote get-url origin)
- *   folders [{ path, mode, why }]       each listed project's knowledge.path (after this Mac's override) where it exists, with its
- *                                       `.git` (write; hooks and config read), and the shared memory clone where it exists
+ *   folders [{ path, mode, why }]       each listed project's main checkout: the git common dir's objects, refs and logs (write: a
+ *                                       worktree's git add and git commit), once per common dir; and its knowledge.path (after this
+ *                                       Mac's override) where it exists, with its `.git` (write; hooks, config and config.worktree
+ *                                       read), and the shared memory clone where it exists
  *   notes   [text]                      what was left out (a host that isn't a plain host name)
+ *   skipped [text]                      a project left out of the git folders (no git common dir): information, not a fault
  */
 export function sandboxNeeds() {
   const hosts = new Map(), folders = new Map(), notes = []
@@ -705,6 +755,8 @@ export function sandboxNeeds() {
     return declared.get(plugin)
   }
   const mains = new Set()
+  const commons = mainCommons()
+  for (const m of commons.mains) for (const f of mainGitFolders(m.common, m.label)) addFolder(f.path, f.mode, f.why)
   for (const p of Object.values(json(join(configDir(), 'projects.json'))?.projects ?? {})) {
     const root = (p?.roots ?? []).map(expandHome).find(r => existsSync(r))
     if (!root) continue
@@ -723,6 +775,7 @@ export function sandboxNeeds() {
       addFolder(join(kb, '.git'), 'write', `${label}'s knowledge base: its git pull and commit write there`)
       addFolder(join(kb, '.git', 'hooks'), 'read', `${label}'s knowledge base: hooks stay read-only (a hook runs outside the sandbox)`)
       addFolder(join(kb, '.git', 'config'), 'read', `${label}'s knowledge base: its git config stays read-only`)
+      addFolder(join(kb, '.git', 'config.worktree'), 'read', `${label}'s knowledge base: a config.worktree made there would run outside the sandbox`)
       const host = remoteHost(git(kb, 'remote', 'get-url', 'origin'))
       if (host) addHost(host, `the knowledge base's remote (${label})`)
     }
@@ -731,7 +784,7 @@ export function sandboxNeeds() {
   if (!memory) { const r = run(join(SCRIPTS, 'keel-config'), ['get', 'keel.KEEL_MEMORY_DIR']); memory = r.status === 0 ? r.stdout.trim() : null }
   memory = memory ? expandHome(memory) : null
   if (memory && existsSync(memory)) addFolder(memory, 'write', 'the shared memory clone')
-  return { hosts: [...hosts].map(([host, from]) => ({ host, from })), folders: [...folders.values()], notes }
+  return { hosts: [...hosts].map(([host, from]) => ({ host, from })), folders: [...folders.values()], notes, skipped: commons.skipped }
 }
 
 /** The lines to add by hand, as one sentence: for a profile Keel doesn't write. */
@@ -760,7 +813,7 @@ export function applySandbox(plan, { config = CONFIG, check = configError, now =
 /** The question about the profile (--sandbox answers yes): what is shown, what is written, and what is left alone. */
 async function offerSandbox() {
   const needs = sandboxNeeds()
-  for (const n of needs.notes) console.log(`keel: ${n}`)
+  for (const n of [...needs.notes, ...needs.skipped]) console.log(`keel: ${n}`)
   if (!needs.hosts.length && !needs.folders.length) return 0
   const toml = read(CONFIG) ?? ''
   const plan = planSandbox(toml, needs)
@@ -907,6 +960,7 @@ const isSetUp = () => existsSync(RULES) || (read(HOOKS) ?? '').includes('/.local
 function sandboxLine(line) {
   const needs = sandboxNeeds()
   for (const n of needs.notes) line('codex:sandbox', 'warn', false, n, 'fix the plugin\'s keel-plugin.json (sandbox.hosts)')
+  for (const n of needs.skipped) line('codex:sandbox', 'info', true, n)
   if (!needs.hosts.length && !needs.folders.length) return
   const toml = read(CONFIG) ?? ''
   const plan = planSandbox(toml, needs)
@@ -1044,12 +1098,42 @@ ${vars.length ? `env_vars = [${vars.map(v => JSON.stringify(v)).join(', ')}]\n` 
   return out
 }
 
-/** plugins: the names to switch on besides keel; mcp: the tables mcpTables made. */
-export function worktreeConfig({ plugins = [], mcp = [], writable = [] }) {
+/** The `default_permissions` string of a config (a built-in one too), or null. */
+const profileDefault = toml => {
+  const lines = toml.split('\n'), secs = sectionsOf(lines)
+  for (const i of contentOf(lines, secs[0])) {
+    const k = dottedKey(lines[i]), eq = k && /^[ \t]*=/.exec(k.rest)
+    if (eq && k.parts.length === 1 && k.parts[0] === 'default_permissions') return stringValue(k.rest.slice(eq[0].length))
+  }
+  return null
+}
+/** The name of the permission profile a config makes the default, or null: none, a built-in one (`:workspace`) or one that isn't a plain string. */
+export function profileName(toml) {
+  const lines = toml.split('\n'), secs = sectionsOf(lines)
+  for (const i of contentOf(lines, secs[0])) {
+    const k = dottedKey(lines[i]), eq = k && /^[ \t]*=/.exec(k.rest)
+    if (!eq || k.parts.length !== 1 || k.parts[0] !== 'default_permissions') continue
+    const name = stringValue(k.rest.slice(eq[0].length))
+    return name && !name.startsWith(':') ? name : null
+  }
+  return null
+}
+
+/**
+ * plugins: the names to switch on besides keel; mcp: the tables mcpTables made; gitDir + profile: a linked worktree's own git dir
+ * (realpath) and the permission profile to name it in. A session writes the worktree's index and HEAD there, but not its
+ * commondir, gitdir or config.worktree (they decide which config git reads outside the sandbox). Codex keeps `.codex/` read-only
+ * in the sandbox, so a session can't widen this.
+ */
+export function worktreeConfig({ plugins = [], mcp = [], writable = [], gitDir = null, profile = null }) {
   return `${MARK}: what Codex needs in this worktree. Kept out of git (.git/info/exclude).
 # CLAUDE.md is read where there is no AGENTS.md.
 project_doc_fallback_filenames = ["CLAUDE.md"]
-${writable.length ? `\n[sandbox_workspace_write]\nwritable_roots = [${writable.map(w => JSON.stringify(w)).join(', ')}]\n` : ''}
+${writable.length ? `\n[sandbox_workspace_write]\nwritable_roots = [${writable.map(w => JSON.stringify(w)).join(', ')}]\n` : ''}${gitDir && profile ? `
+# This worktree's own git dir: git add and git commit write its index and HEAD there (the main checkout's objects, refs and logs are in the profile).
+[permissions.${tomlKey(profile)}.filesystem]
+${[[gitDir, 'write'], [`${gitDir}/commondir`, 'read'], [`${gitDir}/gitdir`, 'read'], [`${gitDir}/config.worktree`, 'read']].map(([p, m]) => `${JSON.stringify(p)} = "${m}"`).join('\n')}
+` : ''}
 # Its own plan list, off by default: the skills keep one.
 [tools.update_plan]
 enabled = true
@@ -1077,7 +1161,10 @@ function worktree(arg) {
   const plugins = Object.keys(wanted(claudeInstalls())).filter(n => n === 'keel' || on(n))
   const seen = new Set()
   const mcp = plugins.flatMap(n => { const root = rootOf(n); return root ? mcpTables(n, root, dir, process.env, seen) : [] })
-  write(file, worktreeConfig({ plugins, mcp, writable: kb && existsSync(kb) ? [kb] : [] }))
+  // A linked worktree (its git dir is not the common one) under a named permission profile gets its own git dir in that profile.
+  const own = git(dir, 'rev-parse', '--absolute-git-dir'), shared = commonDirOf(dir)
+  const gitDir = (() => { try { return own && shared && realpathSync(own) !== shared ? realpathSync(own) : null } catch { return null } })()
+  write(file, worktreeConfig({ plugins, mcp, writable: kb && existsSync(kb) ? [kb] : [], gitDir, profile: gitDir ? profileName(read(CONFIG) ?? '') : null }))
   const common = git(dir, 'rev-parse', '--path-format=absolute', '--git-common-dir')
   const exclude = join(common, 'info', 'exclude'), line = `/${rel}`
   const was = read(exclude) ?? ''

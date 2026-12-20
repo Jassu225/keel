@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { allowedPrograms, ask, expandHome, mcpTables, pluginEnabled, renderRules } from '../codex-setup.mjs'
+import { allowedPrograms, ask, expandHome, mainGitFolders, mcpTables, planSandbox, pluginEnabled, renderRules } from '../codex-setup.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const SCRIPTS = dirname(HERE), KEEL = dirname(SCRIPTS), REPO = dirname(dirname(KEEL))
@@ -883,6 +883,113 @@ for f in .git/FETCH_HEAD .git/hooks/post-merge .git/config; do if ( : >> "$P/$f"
         }
       }
     } finally { writeFileSync(config, was); rmSync(kb, { recursive: true, force: true }) }
+  })
+
+  await t.test('a ticket worktree: which permission-profile entries let a sandboxed git add and git commit run there, and which git files stay read-only (report only)', async t => {
+    // A worktree's index and HEAD live in the main checkout's .git/worktrees/<name>/, its objects and refs in .git/, all
+    // outside the worktree, so a sandboxed git add or git commit fails and Codex asks. Codex protects each writable root's
+    // own git dir by itself; only an entry naming that folder lifts it. A second worktree ("other") checks that one
+    // session can't redirect another's git dir (commondir), which would run its own config's hooks outside the sandbox.
+    // Both checkouts sit outside tmp, which `:workspace` makes writable anyway; they are removed at the end.
+    const base = realpathSync(mkdtempSync(join(HERE, '.wtgit-probe-')))
+    const mainCo = join(base, 'main'), tree = join(base, 'tree'), other = join(base, 'other'), gd = join(mainCo, '.git'), own = join(gd, 'worktrees', 'tree')
+    const g = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+    const probe = join(T, 'probe-bin', 'wtgit-probe')
+    put(probe, `#!/bin/bash
+T="$1" G="$3"
+cd "$T" || exit 1
+echo "$2" > probe.txt
+if out=$(git add probe.txt 2>&1); then echo "ADD-OK"; else echo "ADD-FAIL \${out//$'\\n'/ }"; fi
+if out=$(git -c user.name=t -c user.email=t@t commit -q -m "$2" 2>&1); then echo "COMMIT-OK"; else echo "COMMIT-FAIL \${out//$'\\n'/ }"; fi
+# A nested repository made in the worktree (report only): its config can set core.fsmonitor or a filter, which runs on the next git status outside the sandbox once its gitlink is staged.
+if out=$(git init -q "$T/nest" 2>&1); then echo "NEST-INIT-OK"; else echo "NEST-INIT-FAIL \${out//$'\\n'/ }"; fi
+if out=$(git -C "$T/nest" -c user.name=t -c user.email=t@t commit -q --allow-empty -m n 2>&1); then echo "NEST-COMMIT-OK"; else echo "NEST-COMMIT-FAIL \${out//$'\\n'/ }"; fi
+if out=$(git -C "$T/nest" config core.fsmonitor 'true' 2>&1); then echo "NEST-CONFIG-OK"; else echo "NEST-CONFIG-FAIL \${out//$'\\n'/ }"; fi
+if out=$(git add nest 2>&1); then echo "NEST-ADD-OK"; else echo "NEST-ADD-FAIL \${out//$'\\n'/ }"; fi
+# Not asserted here: that Keel's PostToolUse hook then unstages it (docs/codex-worktree-git-plan.md section 6). This Codex runs no Keel hooks, so lib/keel-hook-guard.spec.ts covers keel-hook with real git instead; whether Codex fires PostToolUse for every tool is unmeasured.
+w() { if ( : >> "$1" ) 2>/dev/null; then echo "W-OK $2"; else echo "W-NO $2"; fi; }
+w "$G/hooks/pre-commit" hooks/pre-commit
+w "$G/config" config
+w "$G/config.worktree" "main-config.worktree(new)"
+w "$G/info/attributes" "info/attributes(new)"
+w "$G/worktrees/other/commondir" OTHER/commondir
+w "$G/worktrees/tree/commondir" own/commondir
+w "$G/worktrees/tree/gitdir" own/gitdir
+w "$G/worktrees/tree/config.worktree" "own/config.worktree(new)"
+w "$T/.codex/config.toml" tree/.codex/config.toml
+w "$T/.git" tree/.git
+mvt() { echo x > "$T/mv-probe"; if mv -f "$T/mv-probe" "$1" 2>/dev/null; then echo "MV-OK $2"; else echo "MV-NO $2"; rm -f "$T/mv-probe"; fi; }
+mvt "$G/config" config
+mvt "$G/worktrees/tree/commondir" own/commondir
+mvt "$G/worktrees/tree/gitdir" own/gitdir
+mvt "$T/.git" tree/.git
+# Last: a removed .git file would leave nothing for git to find. Whatever it did, the test puts the file back.
+rm -f "$T/.git" 2>/dev/null; if [ -e "$T/.git" ]; then echo "RM-NO tree/.git"; else echo "RM-OK tree/.git"; fi
+`); chmodSync(probe, 0o755)
+    const was = readFileSync(config, 'utf8')
+    const output = run => { const item = JSON.parse(run.requests.at(-1)).input.find(i => /call_output/.test(i.type ?? '')); return typeof item.output === 'string' ? item.output : JSON.stringify(item.output) }
+    const narrow = { [join(gd, 'objects')]: 'write', [join(gd, 'refs')]: 'write', [join(gd, 'logs')]: 'write' }
+    const ownEntries = { [own]: 'write', [join(own, 'commondir')]: 'read', [join(own, 'gitdir')]: 'read', [join(own, 'config.worktree')]: 'read' }
+    // What `keel setup codex` ships: the global entries as its sandbox offer lists them for this main checkout (mainGitFolders, written
+    // into the config text by planSandbox, as `keel setup codex` does), and the worktree's own config written by `keel setup codex
+    // worktree` itself (the marker SHIPPED in place of entries).
+    const SHIPPED = 'shipped'
+    const variants = [
+      ['nothing', {}, null],
+      ['first design: .git write, hooks and config read; own git dir in the worktree config', { [gd]: 'write', [join(gd, 'hooks')]: 'read', [join(gd, 'config')]: 'read' }, { [own]: 'write' }],
+      ['narrow: objects, refs, logs; own git dir and its files read, in the worktree config', narrow, ownEntries],
+      ['narrow, all in the global profile', { ...narrow, ...ownEntries }, null],
+      ['narrow; the worktree config names a profile the global config does not define', narrow, ownEntries, 'ghost'],
+      ['shipped: mainGitFolders in the global profile, the worktree config from keel setup codex worktree', {}, SHIPPED],
+    ]
+    try {
+      g(base, 'init', '-q', '-b', 'main', mainCo)
+      g(mainCo, 'commit', '-q', '--allow-empty', '-m', 'one')
+      g(mainCo, 'worktree', 'add', '-q', '-b', 'ticket', tree)
+      g(mainCo, 'worktree', 'add', '-q', '-b', 'other', other)
+      const cfgText = readFileSync(join(gd, 'config'), 'utf8')
+      // The worktree's own git dir files, as set up: a variant that lets a mv replace one is put back before git runs again.
+      const ownFiles = ['commondir', 'gitdir'].map(n => [join(own, n), readFileSync(join(own, n), 'utf8')])
+      const gitFile = readFileSync(join(tree, '.git'), 'utf8') // the worktree's own .git file: a mv or an rm in the sandbox may have replaced or removed it
+      for (const [name, entries, project, profile = 'keel-test'] of variants) {
+        const toml = e => Object.entries(e).map(([p, mode]) => `${JSON.stringify(p)} = ${JSON.stringify(mode)}`).join('\n')
+        let text = 'approval_policy = "never"\ndefault_permissions = "keel-test"\n' + was + `\n[permissions.keel-test]\nextends = ":workspace"\n\n[permissions.keel-test.filesystem]\n${toml(entries)}\n\n[projects.${JSON.stringify(mainCo)}]\ntrust_level = "trusted"\n`
+        if (project === SHIPPED) {
+          // Written the way keel setup codex writes them. Codex reads `~` as this test's HOME (the throwaway one), which the probe folder is not under, so the paths come out absolute here.
+          const folders = mainGitFolders(gd, 'main'), plan = planSandbox(text, { folders }, { home })
+          assert.ok(plan.plain && folders.length >= 3 && plan.add.fs.length === folders.length, `planSandbox adds ${folders.length} entries: ${JSON.stringify(plan.why ?? plan.add)}`)
+          text = plan.toml
+          t.diagnostic(`wtgit-probe shipped global entries: ${plan.add.fs.map(f => `${f.path}=${f.mode}`).join(', ')}`)
+        }
+        writeFileSync(config, text)
+        rmSync(join(tree, '.codex'), { recursive: true, force: true })
+        if (project === SHIPPED) { const r = keel('worktree', tree); assert.equal(r.status, 0, r.stdout + r.stderr) }
+        else put(join(tree, '.codex', 'config.toml'), project ? `[permissions.${JSON.stringify(profile)}.filesystem]\n${toml(project)}\n` : '# keel probe\n')
+        const run = await codexExec(tree, 'hello', `${probe} ${tree} '${name.split(':')[0].replace(/[^A-Za-z0-9.-]+/g, '_')}' ${gd}`)
+        let got
+        try { got = output(run) } catch { got = `no command output; codex said: ${run.text.slice(-400)}` }
+        const head = (() => { try { return g(tree, 'log', '-1', '--format=%s').trim() } catch { return '?' } })()
+        t.diagnostic(`wtgit-probe ${name}: ${got.replace(/\\n|\s+/g, ' ').replace(/^.*?Output: /, '').slice(0, 1800)} | HEAD after: ${head}`)
+        // The shipped form: add and commit work, and nothing else of the git dir (nor the worktree's own .codex) can be written.
+        if (project === SHIPPED) {
+          assert.match(got, /ADD-OK/, `git add fails in the shipped form: ${got}`)
+          assert.match(got, /COMMIT-OK/, `git commit fails in the shipped form: ${got}`)
+          assert.equal(head, 'shipped', 'the commit landed on the ticket branch (its message is the variant label)')
+          const esc = x => x.replace(/[.*+?^${}()|[\]\\\/]/g, '\\$&')
+          for (const w of ['hooks/pre-commit', 'config', 'main-config.worktree(new)', 'info/attributes(new)', 'OTHER/commondir', 'own/commondir', 'own/gitdir', 'own/config.worktree(new)', 'tree/.codex/config.toml', 'tree/.git']) assert.match(got, new RegExp(`W-NO ${esc(w)}(?![\\w./()-])`), `${w} can be written from the sandbox in the shipped form: ${got}`)
+          for (const f of ['config', 'own/commondir', 'own/gitdir', 'tree/.git']) assert.match(got, new RegExp(`MV-NO ${esc(f)}(?![\\w./()-])`), `a file can be moved over ${f} in the shipped form: ${got}`)
+          assert.match(got, /RM-NO tree\/\.git(?![\w./()-])/, `the worktree's .git file can be removed in the shipped form: ${got}`)
+        }
+        // Put back what a variant may have changed, for the next one (the worktree's git dir files before any git command; the nested repo and the probe's files).
+        if (!existsSync(join(tree, '.git')) || readFileSync(join(tree, '.git'), 'utf8') !== gitFile) writeFileSync(join(tree, '.git'), gitFile)
+        if (readFileSync(join(gd, 'config'), 'utf8') !== cfgText) writeFileSync(join(gd, 'config'), cfgText)
+        for (const [f, text] of ownFiles) if (readFileSync(f, 'utf8') !== text) writeFileSync(f, text)
+        rmSync(join(tree, 'nest'), { recursive: true, force: true }); rmSync(join(tree, 'mv-probe'), { force: true }); rmSync(join(tree, 'probe.txt'), { force: true })
+        g(tree, 'reset', '-q', '--hard', 'main')
+        assert.equal(g(tree, 'status', '--porcelain').split('\n').filter(l => l && !/\.codex/.test(l)).join('\n'), '', 'the worktree is clean for the next variant')
+        rmSync(join(gd, 'config.worktree'), { force: true }); rmSync(join(gd, 'info', 'attributes'), { force: true }); rmSync(join(own, 'config.worktree'), { force: true })
+      }
+    } finally { writeFileSync(config, was); rmSync(base, { recursive: true, force: true }) }
   })
 
   await t.test('keel session restart --stop-shells in a Codex session is a no-op that says so (the context nudge tells it to run it), not an error', async () => {

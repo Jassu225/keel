@@ -12,6 +12,8 @@ import {
   decideStop,
   decideSupervision,
   emptyDaemonState,
+  ksScriptsDir,
+  MASTER_START_SCRIPT,
   endMasterSession,
   latestSlot,
   masterDir,
@@ -419,4 +421,27 @@ test('decideManualStart: starts unless a master runs or is starting; ignores the
     start: false,
     why: 'the master is still starting',
   });
+});
+
+test('ksScriptsDir follows an update: the keel folder is looked up again, never kept from the first call', () => {
+  const saved = { scripts: process.env.KEEL_SCRIPTS_DIR, root: process.env.KEEL_ROOT_KEEL };
+  delete process.env.KEEL_SCRIPTS_DIR;
+  try {
+    const mk = (v: string) => {
+      const root = mkdtempSync(join(tmpdir(), `keel-${v}-`));
+      mkdirSync(join(root, 'scripts'));
+      writeFileSync(join(root, 'scripts', MASTER_START_SCRIPT), '');
+      return root;
+    };
+    const older = mk('2.24.0');
+    const newer = mk('2.24.1');
+    process.env.KEEL_ROOT_KEEL = older;
+    assert.equal(ksScriptsDir(), join(older, 'scripts'));
+    // The update installs a new folder; the old one stays on disk.
+    process.env.KEEL_ROOT_KEEL = newer;
+    assert.equal(ksScriptsDir(), join(newer, 'scripts'));
+  } finally {
+    if (saved.scripts === undefined) delete process.env.KEEL_SCRIPTS_DIR; else process.env.KEEL_SCRIPTS_DIR = saved.scripts;
+    if (saved.root === undefined) delete process.env.KEEL_ROOT_KEEL; else process.env.KEEL_ROOT_KEEL = saved.root;
+  }
 });

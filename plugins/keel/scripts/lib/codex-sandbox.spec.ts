@@ -179,16 +179,129 @@ test('applySandbox: backup, write, and a config Codex cannot read is put back', 
   assert.equal(readFileSync(config, 'utf8'), PERSON, 'put back as it was')
 })
 
-test('autoStops: the knowledge base .git line does not stand for the main checkout .git', () => {
+test('legacy sandbox: the knowledge base .git line does not stand for the main checkout .git', () => {
   const main = tmp()
   execFileSync('git', ['init', '-q', '-b', 'main', main])
   const dirs = new Set([join(main, '.git')])
   const kbLine = '"/home/me/git/kb/.git" = "write"\n'
-  assert.equal(m.mainGitWritable(`[permissions.p.filesystem]\n${kbLine}`, dirs, H), false)
-  assert.equal(m.mainGitWritable(`[permissions.p.filesystem]\n${kbLine}${JSON.stringify(join(main, '.git'))} = "write"\n`, dirs, H), true)
-  assert.equal(m.mainGitWritable(`[sandbox_workspace_write]\nwritable_roots = ["/x", ${JSON.stringify(join(main, '.git'))}]\n`, dirs, H), true)
-  assert.equal(m.mainGitWritable(`[sandbox_workspace_write]\nwritable_roots = ["/home/me/git/kb/.git"]\n`, dirs, H), false)
-  assert.equal(m.mainGitWritable('"~/main/.git" = "write"\n', new Set(['/home/me/main/.git']), H), true, '~/ form')
+  assert.equal(m.legacyGitWritable(`[permissions.p.filesystem]\n${kbLine}`, dirs, H), false)
+  assert.equal(m.legacyGitWritable(`[permissions.p.filesystem]\n${kbLine}${JSON.stringify(join(main, '.git'))} = "write"\n`, dirs, H), true)
+  assert.equal(m.legacyGitWritable(`[sandbox_workspace_write]\nwritable_roots = ["/x", ${JSON.stringify(join(main, '.git'))}]\n`, dirs, H), true)
+  assert.equal(m.legacyGitWritable(`[sandbox_workspace_write]\nwritable_roots = ["/home/me/git/kb/.git"]\n`, dirs, H), false)
+  assert.equal(m.legacyGitWritable('"~/main/.git" = "write"\n', new Set(['/home/me/main/.git']), H), true, '~/ form')
+})
+
+test('mainGitWritable: every one of the folders needs its own write entry; a writable root or a read entry does not count', () => {
+  const f = ['objects', 'refs', 'logs'].map((n) => `/home/me/main/.git/${n}`)
+  const head = 'default_permissions = "p"\n[permissions.p]\nextends = ":workspace"\n'
+  const entries = (...n: string[]) => `${head}[permissions.p.filesystem]\n${n.map((x) => `"/home/me/main/.git/${x}" = "write"`).join('\n')}\n`
+  assert.equal(m.mainGitWritable(entries('objects', 'refs', 'logs'), f, H), true)
+  assert.equal(m.mainGitWritable(entries('objects', 'refs'), f, H), false, 'logs is missing')
+  assert.equal(m.mainGitWritable(`${head}[permissions.p.filesystem]\n"~/main/.git/objects" = "write"\n"~/main/.git/refs" = "write"\n"$HOME/main/.git/logs" = "write"\n`, f, H), true, '~/ and $HOME/ forms')
+  assert.equal(m.mainGitWritable(`${entries('objects', 'refs')}"/home/me/main/.git/logs" = "read"\n`, f, H), false, 'read is not write')
+  assert.equal(m.mainGitWritable(`[sandbox_workspace_write]\nwritable_roots = ["/home/me/main/.git"]\n`, f, H), false, 'a writable root is not a profile entry')
+  // Only the default profile's own filesystem table counts, not any line of the file.
+  const lines = ['objects', 'refs', 'logs'].map((n) => `"/home/me/main/.git/${n}" = "write"`).join('\n')
+  assert.equal(m.mainGitWritable(`${head}[permissions.other.filesystem]\n${lines}\n`, f, H), false, "another profile's table")
+  assert.equal(m.mainGitWritable(`${head}[permissions.p.network.domains]\n${lines}\n`, f, H), false, 'another table of the profile')
+  assert.equal(m.mainGitWritable(`${head}[permissions.p.filesystem]\n"/x" = "read"\n[projects."/y"]\n${lines}\n`, f, H), false, 'a project table')
+  assert.equal(m.mainGitWritable(`default_permissions = "p"\n[permissions.p]\nextends = ":workspace"\nfilesystem = { ${['objects', 'refs', 'logs'].map((n) => `"/home/me/main/.git/${n}" = "write"`).join(', ')} }\n`, f, H), false, 'an inline-table profile is not read')
+  assert.equal(m.mainGitWritable(`default_permissions = ":workspace"\n[permissions.p.filesystem]\n${lines}\n`, f, H), false, 'a built-in default')
+})
+
+const gitIn = (cwd: string, ...a: string[]): string => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+const repo = (): string => { const d = tmp(); gitIn(d, 'init', '-q', '-b', 'main'); gitIn(d, 'commit', '-q', '--allow-empty', '-m', 'one'); return d }
+/** The module reads the project list through KEEL_CONFIG_DIR at call time: a throwaway one for `body`. */
+function withProjects<T>(projects: Record<string, { name: string; roots: string[] }>, body: () => T): T {
+  const dir = tmp(), was = process.env.KEEL_CONFIG_DIR
+  writeFileSync(join(dir, 'projects.json'), JSON.stringify({ v: 1, projects: Object.fromEntries(Object.entries(projects).map(([id, p]) => [id, { id, remotes: [], ...p }])) }))
+  process.env.KEEL_CONFIG_DIR = dir
+  try { return body() } finally { if (was === undefined) delete process.env.KEEL_CONFIG_DIR; else process.env.KEEL_CONFIG_DIR = was }
+}
+
+test('sandboxNeeds: objects, refs and logs of each main checkout, once per git common dir, never a glob; a project with no git dir is only mentioned', () => {
+  const a = repo(), b = repo(), wtOfA = join(tmp(), 'wt'), plain = tmp()
+  gitIn(a, 'worktree', 'add', '-q', '-b', 't', wtOfA)
+  withProjects({ a: { name: 'A', roots: [a] }, a2: { name: 'A2', roots: [wtOfA] }, b: { name: 'B', roots: [b] }, p: { name: 'Plain', roots: [plain] } }, () => {
+    const needs = m.sandboxNeeds()
+    const want = (r: string) => ['objects', 'refs', 'logs'].map((n) => join(r, '.git', n))
+    const gitFolders = needs.folders.filter((f: { path: string }) => /\/\.git\/[a-z]+$/.test(f.path))
+    assert.deepEqual(gitFolders.map((f: { path: string }) => f.path).sort(), [...want(a), ...want(b)].sort(), 'each common dir once (A2 is a worktree of A)')
+    for (const f of gitFolders) assert.equal(f.mode, 'write')
+    assert.ok(gitFolders.some((f: { why: string }) => /^A's worktrees: git add and git commit write the objects and the branch there$/.test(f.why)))
+    for (const f of needs.folders) assert.ok(!f.path.includes('*'), `no glob: ${f.path}`)
+    for (const n of ['hooks', 'config', 'info', 'worktrees']) assert.ok(!needs.folders.some((f: { path: string }) => f.path === join(a, '.git', n)), `${n} stays as it is`)
+    assert.equal(needs.skipped.length, 1)
+    assert.match(needs.skipped[0], /^Plain: .* has no git common dir/)
+  })
+})
+
+test('mainGitFolders: only the folders that exist; reftable too when the repository has one', () => {
+  const d = tmp()
+  mkdirSync(join(d, 'objects')); mkdirSync(join(d, 'refs'))
+  assert.deepEqual(m.mainGitFolders(d, 'X').map((f: { path: string }) => f.path), [join(d, 'objects'), join(d, 'refs')])
+  mkdirSync(join(d, 'logs')); mkdirSync(join(d, 'reftable'))
+  assert.deepEqual(m.mainGitFolders(d, 'X').map((f: { path: string }) => f.path), ['objects', 'refs', 'logs', 'reftable'].map((n) => join(d, n)))
+  assert.ok(m.mainGitFolders(d, 'X').every((f: { mode: string }) => f.mode === 'write'))
+})
+
+test('autoStops: under a permission profile the git stop stays until the profile has the three folders of every main checkout (a project each)', () => {
+  const a = repo(), b = repo()
+  const entries = (r: string) => ['objects', 'refs', 'logs'].map((n) => `${JSON.stringify(join(r, '.git', n))} = "write"`).join('\n')
+  const cfg = (...roots: string[]) => `default_permissions = "mine"\n[permissions.mine]\nextends = ":workspace"\n[permissions.mine.filesystem]\n${roots.map(entries).join('\n')}\n`
+  const gitStop = (c: string) => m.autoStops(c, join(tmp(), 'rules'), { staying: false }).filter((x: string) => /^git add and git commit/.test(x))
+  withProjects({ a: { name: 'Alpha', roots: [a] }, b: { name: 'Beta', roots: [b] } }, () => {
+    assert.equal(gitStop(cfg(a, b)).length, 0)
+    const one = gitStop(cfg(a))
+    assert.equal(one.length, 1, 'only one of two main checkouts is covered')
+    assert.match(one[0], /lacks write for the objects, refs and logs folders of Beta\b/)
+    assert.doesNotMatch(one[0], /Alpha/)
+    assert.equal(gitStop(cfg()).length, 1)
+    // The legacy sandbox (no profile) keeps its own rule and text: a writable root on a main checkout's .git clears it.
+    const legacy = (c: string) => m.autoStops(c, join(tmp(), 'rules'), { staying: false }).filter((x: string) => /^git add and git commit in a worktree/.test(x))
+    assert.equal(legacy('approval_policy = "on-request"\n').length, 1)
+    assert.equal(legacy(`[sandbox_workspace_write]\nwritable_roots = [${JSON.stringify(join(a, '.git'))}]\n`).length, 0)
+  })
+})
+
+test('autoStops: the git stop names the way out for the profile: keel setup codex, a profile of your own (built-in), or the lines by hand (not plain)', () => {
+  const a = repo()
+  const gitStop = (c: string) => m.autoStops(c, join(tmp(), 'rules'), { staying: false }).filter((x: string) => /^git add and git commit in a ticket worktree/.test(x))
+  withProjects({ a: { name: 'Alpha', roots: [a] } }, () => {
+    const plain = gitStop('default_permissions = "mine"\n[permissions.mine]\nextends = ":workspace"\n')
+    assert.equal(plain.length, 1)
+    assert.match(plain[0], /keel setup codex \(its sandbox offer\) adds them$/)
+    const builtin = gitStop('default_permissions = ":workspace"\n')
+    assert.equal(builtin.length, 1)
+    assert.match(builtin[0], /a built-in profile \(:workspace\) can't hold those entries, so a worktree gets none/)
+    assert.match(builtin[0], /extends = ":workspace"/)
+    assert.doesNotMatch(builtin[0], /keel setup codex \(its sandbox offer\)/)
+    const inline = gitStop('default_permissions = "mine"\n[permissions.mine]\nextends = ":workspace"\nfilesystem = { "/x" = "read" }\n')
+    assert.equal(inline.length, 1)
+    assert.match(inline[0], /Keel can't write your profile, because its `filesystem` or `network` is an inline table or dotted keys\. Add by hand: in \[permissions\.mine\.filesystem\]: /)
+    for (const n of ['objects', 'refs', 'logs']) assert.ok(inline[0].includes(`${JSON.stringify(join(a, '.git', n))} = "write"`), n)
+    assert.doesNotMatch(inline[0], /keel setup codex \(its sandbox offer\)/)
+  })
+})
+
+test('profileName: a plain default_permissions string only', () => {
+  assert.equal(m.profileName('default_permissions = "mine"\n'), 'mine')
+  assert.equal(m.profileName("default_permissions = 'my profile'\n[permissions.x]\n"), 'my profile')
+  assert.equal(m.profileName('default_permissions = ":workspace"\n'), null)
+  assert.equal(m.profileName('approval_policy = "never"\n[profiles.x]\ndefault_permissions = "other"\n'), null, 'only the top-level key')
+  assert.equal(m.profileName(''), null)
+})
+
+test("worktreeConfig: the permissions block (the worktree's own git dir, its commondir, gitdir and config.worktree read-only) only with a git dir and a profile", () => {
+  const gd = '/r/main/.git/worktrees/t'
+  const plain = m.worktreeConfig({ plugins: [] })
+  assert.doesNotMatch(plain, /permissions/)
+  assert.equal(m.worktreeConfig({ plugins: [], gitDir: gd }), plain, 'no profile: no block')
+  assert.equal(m.worktreeConfig({ plugins: [], profile: 'mine' }), plain, 'no git dir: no block')
+  const cfg = m.worktreeConfig({ plugins: [], gitDir: gd, profile: 'mine' })
+  assert.ok(cfg.includes(`[permissions.mine.filesystem]\n"${gd}" = "write"\n"${gd}/commondir" = "read"\n"${gd}/gitdir" = "read"\n"${gd}/config.worktree" = "read"\n`), cfg)
+  assert.ok(cfg.startsWith('# Written by Keel'), 'still Keel\'s file')
+  assert.ok(m.worktreeConfig({ plugins: [], gitDir: gd, profile: 'my profile' }).includes('[permissions."my profile".filesystem]'))
 })
 
 // ── the whole offer, with a stub codex ──
@@ -244,7 +357,9 @@ test('keel setup codex --sandbox adds the hosts of the plugins switched on, the 
   assert.equal(out.status, 0, out.stdout + out.stderr)
   const after = x.config()
   for (const line of before.split('\n')) assert.ok(after.split('\n').includes(line), `kept: ${line}`)
-  for (const l of ['"api.linear.app" = "allow"', '"uploads.linear.app" = "allow"', '"git.example.org" = "allow"', '"~/git/kb" = "write"', '"~/git/kb/.git" = "write"', '"~/git/kb/.git/hooks" = "read"', '"~/git/kb/.git/config" = "read"']) assert.ok(after.includes(l), l)
+  for (const l of ['"api.linear.app" = "allow"', '"uploads.linear.app" = "allow"', '"git.example.org" = "allow"', '"~/git/kb" = "write"', '"~/git/kb/.git" = "write"', '"~/git/kb/.git/hooks" = "read"', '"~/git/kb/.git/config" = "read"', '"~/git/kb/.git/config.worktree" = "read"', '"~/work/app/.git/objects" = "write"', '"~/work/app/.git/refs" = "write"', '"~/work/app/.git/logs" = "write"']) assert.ok(after.includes(l), l)
+  assert.ok(!after.split('\n').some((l) => /^"[^"]*\*[^"]*" = "write"/.test(l)), 'no glob with write')
+  assert.ok(!after.includes('"~/work/app/.git" ') && !after.includes('/hooks" = "write"'), 'nothing else of the main .git becomes writable')
   assert.ok(!after.includes('slack.com'), 'a plugin that is not switched on adds no host')
   const baks = readdirSync(x.codexHome).filter((n) => /^config\.toml\.keel-bak-\d{8}-\d{6}$/.test(n))
   assert.equal(baks.length, 1, baks.join(','))
@@ -279,7 +394,7 @@ test('an inline-table profile: nothing written, the doctor prints the lines to a
   assert.equal(x.config(), before)
   assert.match(out.stdout, /Not done: Keel can't add what its commands need to your Codex permission profile, because its `filesystem` or `network` is an inline table/)
   const line = x.run('doctor').stdout.split('\n').find((l) => l.startsWith('codex:sandbox\t')) ?? ''
-  assert.match(line, /Add by hand: in \[permissions\.<profile>\.filesystem\]: "~\/git\/kb" = "write"/, line)
+  assert.match(line, /Add by hand: in \[permissions\.<profile>\.filesystem\]: "~\/work\/app\/\.git\/objects" = "write", .*"~\/git\/kb" = "write"/, line)
 })
 
 test('no default_permissions: nothing is offered or written, the doctor only informs', () => {
@@ -317,4 +432,39 @@ test("keel setup codex worktree: the knowledge base from the profile's nested kn
   assert.equal(out.status, 0, out.stdout + out.stderr)
   const cfg = readFileSync(join(wt, '.codex', 'config.toml'), 'utf8')
   assert.match(cfg, new RegExp(`writable_roots = \\[${JSON.stringify(join(x.home, 'git', 'kb')).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\]`), cfg)
+})
+
+/** A worktree of the mac's project, made the way a ticket's is. */
+const linked = (x: { home: string }): { main: string; wt: string } => {
+  const main = join(x.home, 'work', 'app'), wt = join(x.home, 'work', 'app-t1')
+  gitIn(main, 'worktree', 'add', '-q', '-b', 't1', wt)
+  return { main, wt }
+}
+const worktreeToml = (x: { run: (...a: string[]) => { status: number | null; stdout: string; stderr: string } }, dir: string): string => {
+  const out = x.run('worktree', dir)
+  assert.equal(out.status, 0, out.stdout + out.stderr)
+  return readFileSync(join(dir, '.codex', 'config.toml'), 'utf8')
+}
+
+test("keel setup codex worktree: a linked worktree names its own git dir (realpath) in the person's profile; commondir, gitdir and config.worktree read-only", () => {
+  const x = mac(PROFILE)
+  const { wt } = linked(x)
+  const own = realpathSync(gitIn(wt, 'rev-parse', '--absolute-git-dir').trim())
+  assert.match(own, /\/\.git\/worktrees\/app-t1$/)
+  const cfg = worktreeToml(x, wt)
+  assert.ok(cfg.includes(`[permissions.mine.filesystem]\n"${own}" = "write"\n"${own}/commondir" = "read"\n"${own}/gitdir" = "read"\n"${own}/config.worktree" = "read"\n`), cfg)
+  assert.equal(worktreeToml(x, wt), cfg, 'a second launch rewrites the same file')
+})
+
+test('keel setup codex worktree: no permissions block in the main checkout, without default_permissions or with a built-in profile; an inline-table profile and a name that needs quotes still get one', () => {
+  const x = mac(PROFILE)
+  assert.doesNotMatch(worktreeToml(x, join(x.home, 'work', 'app')), /permissions/, 'the main checkout itself')
+  for (const [name, profile] of [['no profile', 'approval_policy = "on-request"\n'], ['a built-in profile', 'default_permissions = ":workspace"\n']] as const) {
+    const y = mac(profile)
+    assert.doesNotMatch(worktreeToml(y, linked(y).wt), /permissions/, name)
+  }
+  const inline = mac(`default_permissions = "mine"\n[permissions.mine]\nfilesystem = { "~/.ssh" = "deny" }\n`)
+  assert.match(worktreeToml(inline, linked(inline).wt), /\[permissions\.mine\.filesystem\]\n"[^"]+\/\.git\/worktrees\/app-t1" = "write"/)
+  const quoted = mac(`default_permissions = "my profile"\n[permissions."my profile"]\nextends = ":workspace"\n`)
+  assert.match(worktreeToml(quoted, linked(quoted).wt), /\[permissions\."my profile"\.filesystem\]\n/)
 })

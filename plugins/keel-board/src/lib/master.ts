@@ -36,7 +36,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { launchOutcome, type EventOutcome } from './master-events.js';
-import { ksPluginRoot } from './ksroot.js';
+import { ksPluginRoot, liveRoot, rootContext } from './ksroot.js';
 import { boardFiles } from './keel-home.mjs';
 
 // ── the commands the daemon runs (plugins/keel/scripts) ──────────────────────
@@ -634,17 +634,22 @@ let scriptsDirCache: string | null = null;
 
 /**
  * The keel plugin's scripts/, where keel master start and keel session restart live.
- * KEEL_SCRIPTS_DIR overrides; else the keel plugin's folder (lib/ksroot.ts: the
- * registry, then `claude plugin list`; clone or installed); else walk up from
- * this file to a dir holding keel/scripts (running from the repo). Never PATH:
- * the scripts' old names left it in keel 2.15. A miss is not cached: the next
- * action looks again.
+ * KEEL_SCRIPTS_DIR overrides; else the keel plugin's live folder (lib/ksroot.ts
+ * liveRoot: the registry and Claude Code's plugin files, read again on every
+ * call, so an update reaches the next command without a daemon restart: a cached
+ * folder kept running the keel version installed when the daemon started, since
+ * an old version's folder stays on disk); else `claude plugin list` (slow, so
+ * its answer is cached); else walk up from this file to a dir holding
+ * keel/scripts (running from the repo). Never PATH: the scripts' old names left
+ * it in keel 2.15. A miss is not cached: the next action looks again.
  */
 export function ksScriptsDir(): string | null {
-  if (scriptsDirCache) return scriptsDirCache;
   const has = (d: string) => existsSync(join(d, MASTER_START_SCRIPT));
   const env = process.env.KEEL_SCRIPTS_DIR;
-  if (env && has(env)) return (scriptsDirCache = env);
+  if (env && has(env)) return env;
+  const live = liveRoot('keel', rootContext());
+  if (live && has(join(live, 'scripts'))) return join(live, 'scripts');
+  if (scriptsDirCache && has(scriptsDirCache)) return scriptsDirCache;
   const ksRoot = ksPluginRoot('keel');
   if (ksRoot && has(join(ksRoot, 'scripts'))) return (scriptsDirCache = join(ksRoot, 'scripts'));
   let dir = dirname(fileURLToPath(import.meta.url));
@@ -655,7 +660,7 @@ export function ksScriptsDir(): string | null {
     if (up === dir) break;
     dir = up;
   }
-  return scriptsDirCache;
+  return null;
 }
 
 // The user's shell setup, for PATH (jq, node, claude live in Homebrew and

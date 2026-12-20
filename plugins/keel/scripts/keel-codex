@@ -19,6 +19,15 @@ for a in "$@"; do
   [[ "$a" =~ ^/keel(-[a-z]+)?:[a-z_-]+ ]] && a="\$${a#/}"
   ARGS+=("$a")
 done
+# A nested git repository a session staged (its own config would run outside the sandbox): unstage it,
+# say so, go on (lib/gitlink-guard.sh); one that stays staged (the unstage failed) stops here.
+if . "$SCRIPT_DIR/lib/gitlink-guard.sh"; then
+  if ! kgg_guard "$PWD" >&2; then
+    echo "Keel did not start Codex: a nested git repository at ${KGG_STUCK:-?} is staged in this checkout and could not be unstaged (its own config would run commands outside the sandbox). Fix it by hand (clear any index.lock, then git rm --cached -- <path>) and start again." >&2
+    exit 1
+  fi
+  kgg_report "$PWD" >&2
+fi
 node "$SCRIPT_DIR/codex-setup.mjs" worktree . || exit 1
 node "$SCRIPT_DIR/codex-setup.mjs" ready . || exit 1
 # Not a Claude session's child, whatever terminal this was typed in.

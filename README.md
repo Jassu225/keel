@@ -227,7 +227,22 @@ rule allows too, and its `network.domains` list applies to them. So Keel's comma
 hosts they reach in that list (`firestore.googleapis.com` for keel-board and keel-messaging,
 `api.linear.app` for keel-linear, ...: each plugin declares its own in `keel-plugin.json`,
 `sandbox.hosts`), and each project's knowledge base writable, with its `.git` writable and
-its `.git/hooks` and `.git/config` read-only so a `git pull` works. `keel setup codex` asks
+its `.git/hooks`, `.git/config` and `.git/config.worktree` read-only so a `git pull` works.
+A ticket worktree's `git add` and `git commit` write the main checkout's `.git`, so each
+project's main checkout gets its `.git/objects`, `.git/refs` and `.git/logs` (and `.git/reftable`
+where the repository has one) writable (once per git common dir, never a glob; hooks, config and the rest stay read-only), and the worktree's own
+`.codex/config.toml`, which `keel-codex` rewrites at every launch, names that worktree's git
+dir (`.git/worktrees/<name>`) writable, with its `commondir`, `gitdir` and `config.worktree`
+read-only (Codex keeps `.codex/` read-only in the sandbox, so a session can't widen it).
+Without them Codex asks at every add and commit; `keel setup doctor` (`codex:auto`) says when an auto run
+would stop there. Two things stay open: a writable worktree git dir lets a rebase todo carry an `exec`
+line, so look at it before you continue a rebase; and a nested repository made in a worktree can carry a
+`core.fsmonitor` or filter that runs at the next `git status` outside the sandbox. Keel's guard unstages
+one that was staged (Keel's Codex hook after each tool call, prompt and turn, the `keel-codex` and
+`keel-claude` launchers, `keel worktree remove`; the folder stays, and it says so). It does not cover a
+command that stages one after a turn's last hook, `codex resume` or a plain `codex` in the folder (only
+that app's own start hook runs it, maybe after the app's first git call), or the board's own worktree
+removal command; and a repository left unstaged in the folder is only reported: delete it. `keel setup codex` asks
 about this **separately** from the rest (`--sandbox` answers yes; it is never done by
 `keel setup update`): it lists every host with the plugin that needs it and every folder
 with why, and on yes adds only the lines your profile lacks, keeping a copy of the old file

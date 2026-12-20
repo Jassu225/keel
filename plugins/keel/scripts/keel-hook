@@ -50,6 +50,17 @@
 #                    of a crashed session is harmless (the 30 day clean-up below removes
 #                    it). No Codex process found above the hook: no record, never a guess
 #
+#   PostToolUse, Stop, UserPromptSubmit, SessionStart
+#                    the nested-repo guard (lib/gitlink-guard.sh, docs/codex-worktree-git-plan.md
+#                    section 6): a gitlink this branch added is unstaged (a session can stage a
+#                    repository of its own whose config runs commands outside the sandbox), and
+#                    Stop and SessionStart also report untracked nested repositories. The text
+#                    goes into the one JSON object the event prints (the nudge's, the phase
+#                    guard's, SessionStart's context), else into its own: additionalContext, or at
+#                    a Stop a {decision: "block", reason} (only for an unstaged one, never while
+#                    stop_hook_active, never for a subagent), and always to stderr. No macOS
+#                    notice: plugins/keel has no notifier.
+#
 # ~/.codex/hooks.json is for every Codex session on the Mac, so this does nothing
 # unless the session's checkout switches Keel on: `[plugins."keel@keel"]` with
 # `enabled = true` in its .codex/config.toml (written by `--app codex`).
@@ -77,6 +88,37 @@ kcx_on "$CWD" || exit 0
 
 # Codex sets these only for a plugin's own hooks, and they would name its copy.
 unset CLAUDE_PLUGIN_ROOT CLAUDE_PLUGIN_DATA
+
+# ── the nested-repo guard (see the header) ──────────────────────────────────────────────────────
+GUARD="" REPORT="" ALL="" GUARD_USED="" MERGED=""
+case "$EVENT" in
+  (PostToolUse | Stop | UserPromptSubmit | SessionStart)
+    if . "$SCRIPTS/lib/gitlink-guard.sh" 2>/dev/null; then
+      GUARD="$(kgg_guard "$CWD" 2>/dev/null)"
+      case "$EVENT" in (Stop | SessionStart) REPORT="$(kgg_report "$CWD" 2>/dev/null)" ;; esac
+      ALL="$GUARD"
+      [ -z "$REPORT" ] || ALL="${ALL:+$ALL$'\n'}$REPORT"
+      [ -z "$ALL" ] || printf '%s\n' "$ALL" >&2
+    fi ;;
+esac
+# MERGED: <text>, then the guard's own text once, for the one JSON object this event prints.
+with_guard() {
+  MERGED="$1"
+  if [ -n "$ALL" ] && [ -z "$GUARD_USED" ]; then GUARD_USED=1; MERGED="$1"$'\n\n'"$ALL"; fi
+}
+# The guard's own object, for an event where nothing else carried its text.
+guard_alone() {
+  [ -n "$ALL" ] && [ -z "$GUARD_USED" ] || return 0
+  GUARD_USED=1
+  case "$EVENT" in
+    (PostToolUse | UserPromptSubmit) jq -n --arg e "$EVENT" --arg c "$ALL" '{hookSpecificOutput: {hookEventName: $e, additionalContext: $c}}' ;;
+    (Stop)
+      if [ -n "$GUARD" ] && [ -z "$AGENT" ] && [ "$ACTIVE" != true ]; then
+        NUDGED=stop
+        jq -n --arg r "$ALL" '{decision: "block", reason: $r}'
+      fi ;;
+  esac
+}
 
 # ── auto-mode's context nudge (see the header): decided before the event is logged ─────────────
 NUDGED=""
@@ -111,14 +153,17 @@ if { [ "$EVENT" = PostToolUse ] || [ "$EVENT" = Stop ]; } && [ -z "$AGENT" ] && 
         mkdir -p "$(dirname "$NGIVEN")" && : >"$NGIVEN"
         if [ "$EVENT" = Stop ]; then
           NUDGED=stop
-          jq -n --arg r "$NOTE" '{decision: "block", reason: $r}'
+          with_guard "$NOTE"
+          jq -n --arg r "$MERGED" '{decision: "block", reason: $r}'
         else
-          jq -n --arg c "$NOTE" '{hookSpecificOutput: {hookEventName: "PostToolUse", additionalContext: $c}}'
+          with_guard "$NOTE"
+          jq -n --arg c "$MERGED" '{hookSpecificOutput: {hookEventName: "PostToolUse", additionalContext: $c}}'
         fi
       fi
     fi
   fi
 fi
+[ "$EVENT" = UserPromptSubmit ] || guard_alone
 
 # A Stop the hook blocked is no stop: the session goes on, so it is not logged and stays busy.
 if [ "$EVENT" != PreToolUse ] && [ -z "$NUDGED" ]; then
@@ -141,16 +186,19 @@ if [ -n "$STATE" ] && [ -f "$STATE" ] && [ -z "$AGENT" ]; then
   if [ -n "$KIND" ]; then
     REASON="$(guard "$KIND")"
     if [ -n "$REASON" ] && [ "$EVENT" = UserPromptSubmit ]; then
-      jq -n --arg r "$REASON" '{decision: "block", reason: $r}'
+      with_guard "$REASON"
+      jq -n --arg r "$MERGED" '{decision: "block", reason: $r}'
     elif [ -n "$REASON" ]; then
       jq -n --arg r "$REASON" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}}'
     elif [ "$KIND" = plan ] && ! in_plan_mode && ! awk '/^[^ #]/ { a = /^auto:/ } a && /^  on: *true/ { on = 1 } END { exit !on }' "$STATE"; then
-      jq -n --arg e "$EVENT" --arg c "$PLAN_MODE" '{hookSpecificOutput: {hookEventName: $e, additionalContext: $c}}'
+      with_guard "$PLAN_MODE"
+      jq -n --arg e "$EVENT" --arg c "$MERGED" '{hookSpecificOutput: {hookEventName: $e, additionalContext: $c}}'
     fi
   elif [ ! -f "$SEEN" ] || [ "$STATE" -nt "$SEEN" ]; then
     guard >/dev/null
   fi
 fi
+[ "$EVENT" != UserPromptSubmit ] || guard_alone
 
 NAMED="${SEEN%.json}.name"
 case "$EVENT" in
@@ -174,8 +222,9 @@ case "$EVENT" in
       MR="$(ksr_live_root keel-messaging 2>/dev/null)/rules/messaging.md"
       [ -f "$MR" ] && MSG="$(cat "$MR")"
     fi
-    jq -n --rawfile page "$SCRIPTS/../rules/codex.md" --arg m "$MSG" --arg c "$CTX" \
-      '{hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: ($page + (if $m == "" then "" else "\n\n" + $m end) + (if $c == "" then "" else "\n\n" + $c end))}}'
+    jq -n --rawfile page "$SCRIPTS/../rules/codex.md" --arg m "$MSG" --arg c "$CTX" --arg g "$ALL" \
+      '{hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: ($page + (if $m == "" then "" else "\n\n" + $m end) + (if $c == "" then "" else "\n\n" + $c end) + (if $g == "" then "" else "\n\n" + $g end))}}'
+    GUARD_USED=1
     # *.json covers the live records too
     find "$(dirname "$SEEN")" \( -name '*.json' -o -name '*.name' -o -name '*.nudged' \) -mtime +30 -delete 2>/dev/null ;;
 esac
