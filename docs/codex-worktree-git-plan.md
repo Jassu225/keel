@@ -238,3 +238,52 @@ CLAUDE.md Codex paragraph (one clause), README residual sentence updated (the gu
   where the outer index holds that folder as a gitlink, so a home folder that is a repository is never taken for it.
 - codex.test.mjs probes `mv -f` over and `rm -f` of the worktree's `.git` file (asserted refused in the shipped
   variant; the file is put back after each variant).
+
+## A profile without deny entries (keel 2.25.1)
+
+The person may remove every `deny` entry from the Codex permission profile on purpose (accepting that sandboxed commands can
+then read `.env` and `~/.ssh`), so that the commands their rules allow (`git`, `gh` in `~/.codex/rules/default.rules`) run
+outside the sandbox, as Claude Code's `sandbox.excludedCommands` do: git push and gh pr create then work with the GitHub
+sign-in (Keychain, unreadable inside the sandbox) and an auto run reaches the PR.
+
+**What Keel keeps.** Every git folder entry stays: the main checkouts' objects, refs and logs, the worktree's own git dir
+(`worktreeConfig`) and the knowledge base's `.git` set. They are harmless when git leaves the sandbox, and needed whenever a
+git call falls back into it: a heredoc `-m "$(cat <<EOF …)"`, `cd x && git …`, `VAR=x git …`, git inside lint-staged or an
+npm script, a rule that matches only some subcommands. So `sandboxNeeds`, `worktree()`, `worktreeConfig` and the setup offer do
+not change, and the git add/commit stop logic of `autoStops` does not either.
+
+**What changes.** The auto-mode messages, the git add/commit stop's wording, and the Codex rules page. `profileDenies(toml)`
+(codex-setup.mjs) says whether the default profile may keep an allowed command in the sandbox. It fails closed (true unless
+proven otherwise): false only for no profile at all (the legacy sandbox), or a plain profile that has `extends = ":workspace"`
+(the one built-in measured: a missing `extends`, another built-in or a profile of the person's own is true), only
+`write`/`allow`/`read` string values (plus booleans and numbers in `network`), no top-level `profile = "…"`, no `[profiles.<x>]`
+table or `profiles` key that sets `default_permissions` (a `codex -p x` run could pick it), and no array table (`[[…]]`) under
+`permissions` or `profiles`. Under a profile for which it is true, `autoStops` says all four of `git push`, `gh pr create`,
+`gh pr comment`, `gh api` ask whatever the rules say (an allow rule can't take them out), only as a "by design" line
+(`staying`), and the doctor's `codex:auto` says the same; the wording says "has deny entries, or a shape Keel can't read so it
+assumes it does", since true can be either. For a profile for which it is false the messages name only the push/gh lines no rule
+allows, and nothing about push/gh when the rules allow them. The git add/commit stop keeps its logic and fix field; its text says
+every command stays sandboxed only when `profileDenies`, else that a rule allowing git takes plain `git -C <dir> add|commit -m "…"`
+out of the sandbox but a heredoc or `$(…)` message, `cd x && git` and `VAR=x git` stay in, so the profile still needs the main
+checkouts' objects, refs and logs. `rules/codex.md` tells a Codex session to write the shapes a rule takes out (`git -C <dir> …`,
+the message from a file). Push and gh never become a set-up gap Keel tells the person to fix with a rule: the stance of the
+"Network and credentials" comment in `autoStops` is unchanged. Managed layers (`/etc/codex/…`, `managed_config.toml`,
+`requirements.toml`) and a worktree's own `.codex/config.toml` are not read by `profileDenies` (residual: such a layer could add a
+deny entry this check does not see, so it can under-report there).
+
+**Measured** (a real-Codex run, `codex-test/codex.test.mjs` "which part of a permission profile keeps an allowed command …", 48/48
+pass; a control, the same probe with no rule, must show the sandbox hiding its parent, else the test is skipped with the reason).
+An allowed command LEFT the sandbox under: no entries, a write entry, write entries plus read entries (hooks, config,
+config.worktree, as the knowledge base gets), read entries only (several or one, global), write and/or read entries in the
+project layer (a worktree's `.codex/config.toml`, as `worktreeConfig` writes them), and localhost/127.0.0.1 domains allowed. It
+STAYED IN under: a deny entry for a folder, a deny glob in `":workspace_roots"`, `"none"` for a folder or a glob, and all of them.
+So `read` is in `KEEPS_OUT`. Command shapes (report-only test "git command shapes …"; deny-free profile, a rule allowing git):
+`git -C <repo> add f` and `git -C <repo> commit -m "two words"` ran outside (committed); `git -C <repo> commit -F - <<'EOF'`,
+`git -C <repo> commit -m "$(cat <<'EOF' …)"`, `cd <repo> && git commit …` and `GIT_AUTHOR_NAME=x git -C <repo> commit …` stayed in
+(index.lock: Operation not permitted). `-F <file>` is the same plain shape as `-m` but was not measured itself.
+
+**What it gives up.** With `git` allowed outside the sandbox, any git command line a session writes (`-c alias.x='!cmd'`,
+`-c core.fsmonitor=…`) runs anything outside the sandbox, and an unpinned rule also runs a planted `./git`. This document's
+threat model (hooks and config read-only, commondir, the gitlink guard) only holds under a profile with deny entries. It is the
+same as Claude Code with git in `excludedCommands`. Pin both programs: `host_executable(name = "git", paths = ["/usr/bin/git"])`
+and the same for `gh`.

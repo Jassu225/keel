@@ -799,35 +799,68 @@ test('Keel in Codex', { skip }, async t => {
     } finally { writeFileSync(config, was); rmSync(join(home, '.local/bin/keel-messaging'), { force: true }) }
   })
 
-  await t.test('which part of a real permission profile keeps an allowed command from seeing its parent or listening on a socket (report only)', async t => {
-    // A person's profile adds deny entries and local hosts to the one above. Each is added on its own here.
+  await t.test('which part of a permission profile keeps an allowed command from seeing its parent or listening on a socket: none, write and read entries (global and project layer) let it out; deny entries and "none" keep it in (asserted)', async t => {
+    // A person's profile adds deny entries and local hosts to the one above. Each is added on its own here. Keel's own profile entries
+    // are write and read ones (the knowledge base's folder and .git, its hooks and config read-only; the main checkouts' git folders;
+    // the worktree's own git dir, in its .codex/config.toml): whether the person's rules (`git`, `gh`) then take a command out of the
+    // sandbox is what profileDenies (codex-setup.mjs) has to know, and its KEEPS_OUT set is these measurements (a real run, 48/48): an
+    // allowed command LEFT the sandbox with no entries, a write entry, write + read entries, read entries only (one or several, global),
+    // write and/or read entries in the project layer, and local domains allowed; it STAYED IN with a deny entry, a deny glob in
+    // ":workspace_roots", "none" for a folder or a glob, and all of them. The asserts hold only where the run can tell: a control (the same
+    // probe with no rule) must show the sandbox hiding its parent; where Codex's own sandbox can't start (inside another sandbox:
+    // sandbox-exec refused) or the control sees its parent, the test is skipped with the reason.
     const listen = `node -e 'const s=require("net").createServer().on("error",e=>{console.log("LISTEN-FAIL "+e.code);process.exit(0)});s.listen(require("path").join(require("os").tmpdir(),"k"+process.pid+".sock"),()=>{console.log("LISTEN-OK");s.close()})'`
     const probeStub = `#!/bin/bash\nif ps -o pid= -p "$PPID" >/dev/null 2>&1; then echo "PS-OK"; else echo "PS-FAIL"; fi\n${listen}\n`
-    const was = readFileSync(config, 'utf8')
-    const base = { fs: '', roots: '', domains: '"github.com" = "allow"\n' }
+    const was = readFileSync(config, 'utf8'), wtConfig = join(wt, '.codex/config.toml'), wtWas = existsSync(wtConfig) ? readFileSync(wtConfig, 'utf8') : null
+    const base = { fs: '', roots: '', domains: '"github.com" = "allow"\n', project: '' }
+    const q = p => JSON.stringify(p)
+    const kb = join(home, 'kb'), gitRead = `${q(join(kb, '.git/hooks'))} = "read"\n${q(join(kb, '.git/config'))} = "read"\n${q(join(kb, '.git/config.worktree'))} = "read"\n`
+    const locals = '"github.com" = "allow"\n"localhost" = "allow"\n"127.0.0.1" = "allow"\n'
+    // expect: 'out' = the allowed probe leaves the sandbox (PS-OK), 'in' = it stays (PS-FAIL), none = reported only.
+    const wtGit = join(kb, '.git/worktrees/wt')
     const variants = [
-      ['base', {}],
-      ['a deny entry for a folder', { fs: `${JSON.stringify(join(home, '.ssh'))} = "deny"\n` }],
-      ['a deny glob in the workspace roots', { roots: '"**/.env" = "deny"\n' }],
-      ['a write entry for a folder', { fs: `${JSON.stringify(join(home, 'kb'))} = "write"\n` }],
-      ['"none" instead of "deny" for a folder', { fs: `${JSON.stringify(join(home, '.ssh'))} = "none"\n` }],
-      ['"none" instead of "deny" for a glob', { roots: '"**/.env" = "none"\n' }],
-      ['a deny entry, then tsx as node --import (no IPC pipe)', { fs: `${JSON.stringify(join(home, '.ssh'))} = "deny"\n`, tsxImport: true }],
-      ['localhost and 127.0.0.1 allowed', { domains: '"github.com" = "allow"\n"localhost" = "allow"\n"127.0.0.1" = "allow"\n' }],
-      ['all of them', { fs: `${JSON.stringify(join(home, '.ssh'))} = "deny"\n${JSON.stringify(join(home, 'kb'))} = "write"\n`, roots: '"**/.env" = "deny"\n', domains: '"github.com" = "allow"\n"localhost" = "allow"\n"127.0.0.1" = "allow"\n' }],
+      ['base', {}, 'out'],
+      ['a deny entry for a folder', { fs: `${q(join(home, '.ssh'))} = "deny"\n` }, 'in'],
+      ['a deny glob in the workspace roots', { roots: '"**/.env" = "deny"\n' }, 'in'],
+      ['a write entry for a folder', { fs: `${q(kb)} = "write"\n` }, 'out'],
+      ['write entries: the folder and its .git; read entries: hooks, config, config.worktree (what the knowledge base gets)', { fs: `${q(kb)} = "write"\n${q(join(kb, '.git'))} = "write"\n${gitRead}` }, 'out'],
+      ['read entries only (global)', { fs: gitRead }, 'out'],
+      ['one read entry only (global)', { fs: `${q(join(kb, '.git/hooks'))} = "read"\n` }, 'out'],
+      ['write entries and read entries in the project layer (the worktree\'s .codex/config.toml), as worktreeConfig writes them', { project: `${q(wtGit)} = "write"\n${q(join(wtGit, 'commondir'))} = "read"\n${q(join(wtGit, 'gitdir'))} = "read"\n${q(join(wtGit, 'config.worktree'))} = "read"\n` }, 'out'],
+      ['write entries only in the project layer', { project: `${q(wtGit)} = "write"\n` }, 'out'],
+      ['read entries only in the project layer', { project: `${q(join(wtGit, 'commondir'))} = "read"\n` }, 'out'],
+      ['"none" instead of "deny" for a folder', { fs: `${q(join(home, '.ssh'))} = "none"\n` }, 'in'],
+      ['"none" instead of "deny" for a glob', { roots: '"**/.env" = "none"\n' }, 'in'],
+      ['a deny entry, then tsx as node --import (no IPC pipe)', { fs: `${q(join(home, '.ssh'))} = "deny"\n`, tsxImport: true }],
+      ['localhost and 127.0.0.1 allowed', { domains: locals }, 'out'],
+      ['all of them', { fs: `${q(join(home, '.ssh'))} = "deny"\n${q(kb)} = "write"\n`, roots: '"**/.env" = "deny"\n', domains: locals }, 'in'],
     ]
     const output = run => { const item = JSON.parse(run.requests.at(-1)).input.find(i => /call_output/.test(i.type ?? '')); return typeof item.output === 'string' ? item.output : JSON.stringify(item.output) }
+    const verdict = got => (/PS-OK/.test(got) ? 'out' : /PS-FAIL/.test(got) ? 'in' : null)
+    const write = v => {
+      writeFileSync(config, 'approval_policy = "on-request"\ndefault_permissions = "keel-test"\n' + was +
+        `\n[features]\nnetwork_proxy = true\n\n[permissions.keel-test]\nextends = ":workspace"\n` +
+        (v.fs ? `\n[permissions.keel-test.filesystem]\n${v.fs}` : '') +
+        (v.roots ? `\n[permissions.keel-test.filesystem.":workspace_roots"]\n${v.roots}` : '') +
+        `\n[permissions.keel-test.network]\nenabled = true\nallow_local_binding = true\n\n[permissions.keel-test.network.domains]\n${v.domains}`)
+      if (v.project) writeFileSync(wtConfig, (wtWas ?? '') + `\n[permissions.keel-test.filesystem]\n${v.project}`)
+      else if (wtWas !== null) writeFileSync(wtConfig, wtWas); else rmSync(wtConfig, { force: true })
+    }
     try {
-      mkdirSync(join(home, '.ssh'), { recursive: true }); mkdirSync(join(home, 'kb'), { recursive: true })
-      for (const [name, extra] of variants) {
-        const v = { ...base, ...extra }
-        writeFileSync(config, 'approval_policy = "on-request"\ndefault_permissions = "keel-test"\n' + was +
-          `\n[features]\nnetwork_proxy = true\n\n[permissions.keel-test]\nextends = ":workspace"\n` +
-          (v.fs ? `\n[permissions.keel-test.filesystem]\n${v.fs}` : '') +
-          (v.roots ? `\n[permissions.keel-test.filesystem.":workspace_roots"]\n${v.roots}` : '') +
-          `\n[permissions.keel-test.network]\nenabled = true\nallow_local_binding = true\n\n[permissions.keel-test.network.domains]\n${v.domains}`)
+      mkdirSync(join(home, '.ssh'), { recursive: true }); mkdirSync(kb, { recursive: true })
+      put(join(home, '.local/bin/keel-messaging'), probeStub); chmodSync(join(home, '.local/bin/keel-messaging'), 0o755)
+      // The control: no rule for this probe, so it runs in the sandbox, whose parent it can't see.
+      put(join(T, 'probe-bin', 'probe'), probeStub); chmodSync(join(T, 'probe-bin', 'probe'), 0o755)
+      write(base)
+      let control
+      try { control = output(await codexExec(wt, 'hello', `${join(T, 'probe-bin', 'probe')} x`)) } catch { control = 'no command output' }
+      t.diagnostic(`profile-probe control (no rule): ${control.replace(/\\n|\s+/g, ' ').slice(-120)}`)
+      const tells = verdict(control) === 'in'
+      if (!tells) return t.skip('this run cannot tell whether an allowed command left the sandbox: Codex\'s sandbox did not start (inside another sandbox, sandbox-exec is refused), or the control saw its parent')
+      for (const [name, extra, expect] of variants) {
+        write({ ...base, ...extra })
         put(join(home, '.local/bin/keel-messaging'), probeStub); chmodSync(join(home, '.local/bin/keel-messaging'), 0o755)
-        if (v.tsxImport) {
+        if (extra.tsxImport) {
           put(join(T, 'probe-bin', 'hello.ts'), 'const n: number = 1; console.log("TSX-IMPORT-OK " + n)\n')
           put(join(home, '.local/bin/keel-messaging'), `#!/bin/bash\nnode --import ${JSON.stringify(import.meta.resolve('tsx'))} ${join(T, 'probe-bin', 'hello.ts')} 2>&1 | head -3\n`)
         }
@@ -835,8 +868,56 @@ test('Keel in Codex', { skip }, async t => {
         let got
         try { got = output(run) } catch { got = `no command output; codex said: ${run.text.slice(-300)}` }
         t.diagnostic(`profile-probe ${name}: ${got.replace(/\\n|\s+/g, ' ').slice(-120)}`)
+        if (expect) assert.equal(verdict(got), expect, `${name}: expected the allowed command to ${expect === 'out' ? 'leave' : 'stay in'} the sandbox: ${got}`)
       }
-    } finally { writeFileSync(config, was); rmSync(join(home, '.local/bin/keel-messaging'), { force: true }) }
+    } finally { writeFileSync(config, was); if (wtWas !== null) writeFileSync(wtConfig, wtWas); else rmSync(wtConfig, { force: true }); rmSync(join(home, '.local/bin/keel-messaging'), { force: true }) }
+  })
+
+  await t.test('git command shapes under a profile without deny entries and a rule that allows git: which run outside the sandbox and so commit in a repository the sandbox can\'t write (report only)', async t => {
+    // The git folder entries Keel adds are for the shapes that fall back into the sandbox. A rule matches the command line a session
+    // writes: `git -C <repo> …` and `git …` are matched by their first words, but a heredoc `-m "$(cat <<EOF …)"`, `cd x && git …` or
+    // `VAR=x git …` may not be. Each shape runs once in a throwaway repository outside tmp and the workspace (nothing there is writable from
+    // the sandbox); it "committed" when its change is in the repository afterwards, which only a command that ran outside got to make.
+    // Report only. Measured (a real run): `git -C <repo> add f` and `git -C <repo> commit -m "two words"` ran outside (committed);
+    // `git -C <repo> commit -F - <<'EOF'`, `-m "$(cat <<'EOF' …)"`, `cd <repo> && git commit …` and `GIT_AUTHOR_NAME=x git -C <repo> commit …`
+    // stayed in (index.lock: Operation not permitted). So a rule takes plain `git -C <dir> …` calls out, and the git folder entries
+    // Keel adds are for the other shapes; codex.md tells a session which shapes to write.
+    const output = run => { const item = JSON.parse(run.requests.at(-1)).input.find(i => /call_output/.test(i.type ?? '')); return typeof item.output === 'string' ? item.output : JSON.stringify(item.output) }
+    const was = readFileSync(config, 'utf8'), rules = join(codexHome, 'rules/keel-git-probe.rules')
+    const realGit = execFileSync('/bin/sh', ['-c', 'command -v git'], { env, encoding: 'utf8' }).trim()
+    // The control first: where Codex's sandbox can't start, nothing below tells anything, and no repository is made.
+    const psProbe = join(T, 'probe-bin', 'probe-ps'); put(psProbe, '#!/bin/bash\nif ps -o pid= -p "$PPID" >/dev/null 2>&1; then echo "PS-OK"; else echo "PS-FAIL"; fi\n'); chmodSync(psProbe, 0o755)
+    const profile = `approval_policy = "on-request"\ndefault_permissions = "keel-test"\n${was}\n[features]\nnetwork_proxy = true\n\n[permissions.keel-test]\nextends = ":workspace"\n\n[permissions.keel-test.network]\nenabled = true\nallow_local_binding = true\n\n[permissions.keel-test.network.domains]\n"github.com" = "allow"\n`
+    let repo = null
+    try {
+      writeFileSync(config, profile)
+      let control
+      try { control = output(await codexExec(wt, 'hello', `${psProbe} x`)) } catch { control = 'no command output' }
+      t.diagnostic(`git-shapes control (no rule): ${control.replace(/\\n|\s+/g, ' ').slice(-120)}`)
+      if (!/PS-FAIL/.test(control)) return t.skip('Codex\'s sandbox did not run the control (inside another sandbox, sandbox-exec is refused), so no shape can be told apart')
+      put(rules, `prefix_rule(pattern=["git"], decision="allow")\nhost_executable(name="git", paths=[${JSON.stringify(realGit)}])\n`)
+      repo = realpathSync(mkdtempSync(join(HERE, '.shape-probe-')))
+      const g = (...args) => execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+      g('init', '-q', '-b', 'main'); g('commit', '-q', '--allow-empty', '-m', 'base')
+      const base = g('rev-parse', 'HEAD').trim()
+      const subject = () => g('log', '-1', '--format=%s').trim()
+      const staged = () => g('diff', '--cached', '--name-only').trim()
+      const shapes = [
+        ['git -C <repo> add f', `git -C ${repo} add f`, () => staged() === 'f', () => writeFileSync(join(repo, 'f'), 'f\n')],
+        ['git -C <repo> commit -m "two words"', `git -C ${repo} commit -m "two words"`, () => subject() === 'two words', () => { writeFileSync(join(repo, 'f'), 'f\n'); g('add', 'f') }],
+        ['git -C <repo> commit -F - <<\'EOF\'', `git -C ${repo} commit -F - <<'EOF'\nheredoc file msg\nEOF`, () => subject() === 'heredoc file msg', () => { writeFileSync(join(repo, 'f'), 'f\n'); g('add', 'f') }],
+        ['git -C <repo> commit -m "$(cat <<\'EOF\' …)"', `git -C ${repo} commit -m "$(cat <<'EOF'\nheredoc subst msg\nEOF\n)"`, () => subject() === 'heredoc subst msg', () => { writeFileSync(join(repo, 'f'), 'f\n'); g('add', 'f') }],
+        ['cd <repo> && git commit --allow-empty -m x', `cd ${repo} && git commit --allow-empty -m x`, () => subject() === 'x', () => {}],
+        ['GIT_AUTHOR_NAME=x git -C <repo> commit --allow-empty -m y', `GIT_AUTHOR_NAME=x git -C ${repo} commit --allow-empty -m y`, () => subject() === 'y', () => {}],
+      ]
+      for (const [name, cmd, committed, prepare] of shapes) {
+        g('reset', '-q', '--hard', base); rmSync(join(repo, 'f'), { force: true }); prepare()
+        const run = await codexExec(wt, 'hello', cmd)
+        let got
+        try { got = output(run) } catch { got = `no command output; codex said: ${run.text.slice(-300)}` }
+        t.diagnostic(`git-shapes ${name}: ${committed() ? 'COMMITTED (ran outside the sandbox)' : 'NOT committed (stayed in, or failed)'} | ${got.replace(/\\n|\s+/g, ' ').replace(/^.*?Output: /, '').slice(0, 200)}`)
+      }
+    } finally { writeFileSync(config, was); rmSync(rules, { force: true }); if (repo) rmSync(repo, { recursive: true, force: true }) }
   })
 
   await t.test('a knowledge base made writable in a permission profile: can a sandboxed git pull it, and which of its .git files can be written: .git writable with hooks and config read-only pulls, and keeps those two', async t => {

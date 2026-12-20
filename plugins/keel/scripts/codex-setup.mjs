@@ -480,23 +480,33 @@ function mainCommons() {
  */
 export const mainGitFolders = (common, label) => ['objects', 'refs', 'logs', 'reftable'].filter(n => { try { return statSync(join(common, n)).isDirectory() } catch { return false } })
   .map(n => ({ path: join(common, n), mode: 'write', why: `${label}'s worktrees: git add and git commit write the objects and the branch there` }))
+/** `(line) => decision` (each line asked once) over the rules files of `rulesDir`: Codex's own `execpolicy check` of the command line, 'allow' | 'prompt' | 'forbidden', or null when it says nothing. */
+function decisionFor(rulesDir) {
+  const files = existsSync(rulesDir) ? readdirSync(rulesDir).filter(f => f.endsWith('.rules')).flatMap(f => ['--rules', join(rulesDir, f)]) : []
+  const seen = new Map()
+  return line => {
+    if (seen.has(line)) return seen.get(line)
+    const r = run(CODEX, ['execpolicy', 'check', '--resolve-host-executables', ...files, ...line.split(' ')])
+    let d = null
+    try { d = JSON.parse(r.stdout).decision ?? null } catch { /* no decision */ }
+    seen.set(line, d)
+    return d
+  }
+}
 /**
  * The questions an auto run in Codex would stop at (a Codex session nobody watches), each as a short phrase; [] when none.
  * `staying: false` leaves out the ones that are meant to stay questions (git push and gh, a command that writes a file to a
- * path): not set-up gaps, so the doctor names them (STAYS) without failing on them for ever.
+ * path): not set-up gaps, so the doctor names them (staysText) without failing on them for ever. `decision`: the execpolicy check
+ * (decisionFor), replaceable so a test needs no Codex.
  */
-export function autoStops(cfg = read(CONFIG) ?? '', rulesDir = join(CODEX_HOME, 'rules'), { staying = true } = {}) {
-  const files = existsSync(rulesDir) ? readdirSync(rulesDir).filter(f => f.endsWith('.rules')).flatMap(f => ['--rules', join(rulesDir, f)]) : []
-  const decision = line => {
-    const r = run(CODEX, ['execpolicy', 'check', '--resolve-host-executables', ...files, ...line.split(' ')])
-    try { return JSON.parse(r.stdout).decision ?? null } catch { return null }
-  }
+export function autoStops(cfg = read(CONFIG) ?? '', rulesDir = join(CODEX_HOME, 'rules'), { staying = true, decision = decisionFor(rulesDir) } = {}) {
   const stops = []
   // Only the file's own keys count: a profile's (`[profiles.x]`) or any other table's approval_policy is not the session's.
   const topLevel = cfg.split('\n').findIndex(l => /^\s*\[/.test(l))
   if (/^\s*approval_policy\s*=\s*"never"/m.test(topLevel < 0 ? cfg : cfg.split('\n').slice(0, topLevel).join('\n'))) stops.push('every question, because approval_policy = "never" rejects what would ask (use "on-request")')
   // A worktree's index and refs live in the main checkout's .git. Under a permission profile every command stays sandboxed, a rule that allows
-  // it too, so the profile must have the objects, refs and logs of every main checkout setup would offer (not any one of them).
+  // it too (deny entries), so the profile must have the objects, refs and logs of every main checkout setup would offer (not any one of them).
+  // Without deny entries a rule can take plain git calls out, but other command shapes stay in, so the profile needs them still.
   // Without a profile (the legacy sandbox): a rule that allows git add and git commit, or a writable root on the .git folder.
   // Only a project's main checkout counts: the knowledge base's own `.git` line (setup's sandbox offer) leaves this stop in place.
   if (profileOf(cfg).none) {
@@ -508,7 +518,10 @@ export function autoStops(cfg = read(CONFIG) ?? '', rulesDir = join(CODEX_HOME, 
     const lacking = mainCommons().mains.filter(m => { const f = mainGitFolders(m.common, m.label).map(x => x.path); return f.length && !mainGitWritable(cfg, f) })
     if (lacking.length) {
       const p = profileOf(cfg)
-      const what = `git add and git commit in a ticket worktree (they write the main checkout's .git, and your permission profile keeps every command sandboxed, one a rule allows too): the profile lacks write for the objects, refs and logs folders of ${lacking.map(m => m.label).join(', ')}`
+      const kept = profileDenies(cfg)
+      const what = kept
+        ? `git add and git commit in a ticket worktree (they write the main checkout's .git, and your permission profile has deny entries, or a shape Keel can't read so it assumes it does: either keeps every command sandboxed, one a rule allows too): the profile lacks write for the objects, refs and logs folders of ${lacking.map(m => m.label).join(', ')}`
+        : `git add and git commit in a ticket worktree (they write the main checkout's .git; a rule allowing git takes plain \`git -C <dir> add\` and \`git -C <dir> commit -m "…"\` out of the sandbox, but a heredoc or \`$(…)\` message, \`cd x && git\` or \`VAR=x git\` stays in, so the profile still needs the main checkouts' objects, refs and logs): the profile lacks write for the objects, refs and logs folders of ${lacking.map(m => m.label).join(', ')}`
       const fix = p.builtin ? `a built-in profile (${profileDefault(cfg)}) can't hold those entries, so a worktree gets none: make a profile of your own (a [permissions.<name>] table with extends = ":workspace") the default_permissions, then keel setup codex adds them`
         : !p.plain ? `Keel can't write your profile, because ${p.why}. Add by hand: ${handLines({ hosts: [], folders: lacking.flatMap(m => mainGitFolders(m.common, m.label)) }, profileName(cfg) ?? '<profile>')}`
         : 'keel setup codex (its sandbox offer) adds them'
@@ -516,8 +529,10 @@ export function autoStops(cfg = read(CONFIG) ?? '', rulesDir = join(CODEX_HOME, 
     }
   }
   // Network and credentials: never advised as an allow rule (any command line of git push or gh api, or a --body-file of gh, would leave the sandbox with them).
-  const asks = ['git push origin x', 'gh pr create', 'gh pr comment', 'gh api x'].filter(c => decision(c) !== 'allow')
-  if (staying && asks.length) stops.push(`${asks.map(c => c.replace(/ (origin )?x$/, '')).join(', ')} (they send data out with your credentials, so they stay questions in Codex: the person answers them, and an auto run says so in its Inbox report)`)
+  const { deny, cmds } = pushGhAsks(cfg, decision)
+  if (staying && cmds.length) stops.push(deny
+    ? 'git push, gh pr create, gh pr comment, gh api (your permission profile has deny entries, or a shape Keel can\'t read so it assumes it does: an allowed command stays in the sandbox then, where your GitHub sign-in can\'t be read, so each asks: the person answers them, and an auto run says so in its Inbox report)'
+    : `${cmds.map(c => c.replace(/ (origin )?x$/, '')).join(', ')} (they send data out with your credentials, so they stay questions in Codex: the person answers them, and an auto run says so in its Inbox report)`)
   // Keel's rules ask for a command that can write a file to a path it is given (codex/keel.rules). Another rules file can't lift that:
   // Codex takes the strictest decision of every rule that matches. The CLIs themselves also keep a Codex session's files inside its checkout and $TMPDIR.
   const writers = ['slack file download F1', 'linear issue files A-1', 'linear project files P', 'linear document files D', 'linear file download u', 'grain recording transcript r'].filter(c => decision(c) !== 'allow')
@@ -529,7 +544,16 @@ export function autoStops(cfg = read(CONFIG) ?? '', rulesDir = join(CODEX_HOME, 
   return stops
 }
 const autoStopsLine = () => { const s = autoStops(); return s.length ? `an auto run will stop at: ${s.join('; ')}` : '' }
-const STAYS = 'git push, gh pr create, gh pr comment, gh api and the commands that write a file to a path (slack file download, linear … files, grain recording transcript) stay questions in Codex, so a Codex auto run waits for you there'
+const PUSH_GH = ['git push origin x', 'gh pr create', 'gh pr comment', 'gh api x']
+/** The push/gh command lines an auto run would be asked at: all four under a profile that keeps allowed commands in the sandbox (profileDenies), else the ones no rule allows. */
+export function pushGhAsks(cfg, decision) { const deny = profileDenies(cfg); return { deny, cmds: deny ? PUSH_GH : PUSH_GH.filter(c => decision(c) !== 'allow') } }
+/** What the doctor says stays a question by design: the file writers always, push/gh only while they would ask (a deny-free profile whose rules allow them has no such question). */
+export function staysText(cfg, decision) {
+  const writers = 'the commands that write a file to a path (slack file download, linear … files, grain recording transcript)'
+  const { deny, cmds } = pushGhAsks(cfg, decision)
+  if (!cmds.length) return `${writers} stay questions in Codex, so a Codex auto run waits for you there`
+  return `git push, gh pr create, gh pr comment, gh api${deny ? ' (your permission profile has deny entries, or a shape Keel can\'t read so it assumes it does: an allowed command stays in the sandbox then)' : ''} and ${writers} stay questions in Codex, so a Codex auto run waits for you there`
+}
 
 /** The projects whose Codex tickets may run in auto-mode: those with Codex as the default agent, and the folder's own where keel-messaging is on. */
 function autoProjects() {
@@ -677,6 +701,50 @@ export function profileOf(toml) {
   if (!fsEntries || !domEntries) return { plain: false, why: 'its `filesystem` or `network.domains` table has an entry that is not `"key" = "value"` on one line' }
   const last = mine.reduce((a, s) => (s.head > a.head ? s : a), mine[0])
   return { plain: true, name, lines, base, fs, net, dom, last, fsEntries, domEntries }
+}
+
+/**
+ * The values a profile may hold without keeping an allowed command in the sandbox, measured with the real Codex
+ * (codex-test/codex.test.mjs, "which part of a permission profile keeps an allowed command …"): no entries, `write` entries, `read`
+ * entries (global, and in the project layer as a worktree's .codex/config.toml holds them) and allowed local domains let it out; a
+ * `deny` entry, a deny glob in ":workspace_roots" and `"none"` keep it in.
+ */
+const KEEPS_OUT = new Set(['write', 'allow', 'read'])
+/**
+ * Whether the config's default permission profile may keep a command a rule allows INSIDE the sandbox (so git push and gh, which need
+ * a sign-in the sandbox can't read, would ask however the rules read). true unless proven otherwise (it fails closed, so a profile
+ * Keel can't read counts as one that keeps it in): false only for no profile at all (the legacy sandbox: an allowed command runs
+ * outside), or a plain profile that `extends = ":workspace"` (the one built-in measured; a missing `extends`, another built-in or
+ * a profile of the person's own: true), holds only `write`/`allow`/`read` string values (booleans and numbers in `network`, `enabled`,
+ * `allow_local_binding`, are fine; deny, none, unknown strings, inline tables, arrays: true), and has no way to switch to another
+ * profile: no top-level `profile = "…"`, no `profiles` key or table that sets `default_permissions` (`codex -p x` could pick it), no
+ * array table (`[[…]]`) under `permissions` or `profiles`. Only this file's own text counts: a managed layer (/etc/codex,
+ * managed_config.toml, requirements.toml) is not read, nor a worktree's .codex/config.toml (residual).
+ */
+export function profileDenies(toml) {
+  const p = profileOf(toml)
+  if (p.none) return false
+  if (!p.plain) return true
+  const lines = p.lines, secs = sectionsOf(lines)
+  for (const i of contentOf(lines, secs[0])) { const k = dottedKey(lines[i]); if (k && (k.parts[0] === 'profile' || k.parts[0] === 'profiles')) return true }
+  for (const s of secs) {
+    if (s.array) { if (/^[ \t]*\[\[[ \t]*["']?(permissions|profiles)\b/.test(lines[s.head])) return true; continue }
+    if (s.parts[0] !== 'profiles') continue
+    if (s.parts.length === 1 && contentOf(lines, s).length) return true
+    for (const i of contentOf(lines, s)) { const k = dottedKey(lines[i]); if (!k || k.parts.includes('default_permissions')) return true }
+  }
+  let extendsOk = false
+  for (const s of secs.filter(s => !s.array && s.parts[0] === 'permissions' && s.parts[1] === p.name)) {
+    for (const i of contentOf(lines, s)) {
+      const k = dottedKey(lines[i]), eq = k && /^[ \t]*=/.exec(k.rest)
+      if (!eq || k.parts.length !== 1) return true
+      const rest = k.rest.slice(eq[0].length), v = stringValue(rest)
+      if (s.parts.length === 2 && k.parts[0] === 'extends') { if (v !== ':workspace') return true; extendsOk = true; continue }
+      if (v === null) { if (s.parts.length === 3 && s.parts[2] === 'network' && /^[ \t]*(true|false|-?\d+)[ \t]*(#.*)?\r?$/.test(rest)) continue; return true }
+      if (!KEEPS_OUT.has(v)) return true
+    }
+  }
+  return !extendsOk
 }
 
 /**
@@ -996,7 +1064,9 @@ async function doctor() {
   // Only where a Codex ticket may run in auto-mode (a project with Codex as its default agent, or this folder's with keel-messaging on).
   const auto = autoProjects()
   if (auto.length) {
-    const stops = autoStops(undefined, undefined, { staying: false })
+    const decision = decisionFor(join(CODEX_HOME, 'rules'))
+    const stops = autoStops(undefined, undefined, { staying: false, decision })
+    const STAYS = staysText(read(CONFIG) ?? '', decision)
     const names = auto.map(p => p.name ?? p.id).join(', ')
     line('codex:auto', 'warn', stops.length === 0, stops.length ? `an auto run in Codex (${names}) will stop at: ${stops.join('; ')}; and, by design, ${STAYS}` : `a Codex auto run (${names}) has the rules, writable folders and Inbox approval it needs; by design, ${STAYS}`, stops.length ? 'keel setup codex (and --inbox for the Inbox); a git rule of your own in ~/.codex/rules, as the message says' : '')
     // The project's review loop is a skill by name; Codex has it only where its skills are installed for it (npx skills add … -g).

@@ -7,3 +7,5 @@ node_modules/
 dist/
 .config
 .serena/
+# real-Codex test probe folders (codex-test/codex.test.mjs makes them under its own folder and removes them)
+plugins/keel/scripts/codex-test/.*-probe-*/

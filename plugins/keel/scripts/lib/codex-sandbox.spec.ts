@@ -284,6 +284,19 @@ test('autoStops: the git stop names the way out for the profile: keel setup code
   })
 })
 
+test('autoStops: the git add/commit stop says every command stays sandboxed only when profileDenies', () => {
+  const a = repo()
+  const gitStop = (c: string) => m.autoStops(c, join(tmp(), 'rules'), { staying: false, decision: () => 'prompt' }).filter((x: string) => /^git add and git commit in a ticket worktree/.test(x))
+  withProjects({ a: { name: 'Alpha', roots: [a] } }, () => {
+    const deny = gitStop('default_permissions = "mine"\n[permissions.mine]\nextends = ":workspace"\n[permissions.mine.filesystem]\n"~/.ssh" = "deny"\n')
+    assert.match(deny[0], /your permission profile has deny entries, or a shape Keel can't read so it assumes it does: either keeps every command sandboxed, one a rule allows too/)
+    const free = gitStop('default_permissions = "mine"\n[permissions.mine]\nextends = ":workspace"\n')
+    assert.doesNotMatch(free[0], /keeps every command sandboxed/)
+    assert.match(free[0], /a rule allowing git takes plain `git -C <dir> add` and `git -C <dir> commit -m "…"` out of the sandbox, but a heredoc or `\$\(…\)` message, `cd x && git` or `VAR=x git` stays in, so the profile still needs the main checkouts' objects, refs and logs\)/)
+    assert.match(free[0], /keel setup codex \(its sandbox offer\) adds them$/)
+  })
+})
+
 test('profileName: a plain default_permissions string only', () => {
   assert.equal(m.profileName('default_permissions = "mine"\n'), 'mine')
   assert.equal(m.profileName("default_permissions = 'my profile'\n[permissions.x]\n"), 'my profile')
@@ -304,6 +317,66 @@ test("worktreeConfig: the permissions block (the worktree's own git dir, its com
   assert.ok(m.worktreeConfig({ plugins: [], gitDir: gd, profile: 'my profile' }).includes('[permissions."my profile".filesystem]'))
 })
 
+test('profileDenies: true unless the profile is plain, extends ":workspace" and holds only write/allow/read entries (fails closed)', () => {
+  const P = (body: string, top = '') => `${top}default_permissions = "p"\n[permissions.p]\nextends = ":workspace"\n${body}`
+  const fs = (...l: string[]) => `[permissions.p.filesystem]\n${l.join('\n')}\n`
+  assert.equal(m.profileDenies(P('')), false, 'extends a built-in, nothing else')
+  assert.equal(m.profileDenies(`default_permissions = "p"\n[permissions.p]\n`), true, 'no extends: not the measured built-in')
+  assert.equal(m.profileDenies(P(fs('"/a" = "write"', '"/b" = "write"'))), false, 'write entries only')
+  assert.equal(m.profileDenies(P(`${fs('"/a" = "write"')}[permissions.p.network]\nenabled = true\nallow_local_binding = false\n[permissions.p.network.domains]\n"github.com" = "allow"\n`)), false, 'network booleans and allowed domains')
+  assert.equal(m.profileDenies(P(fs('"/a" = "write"', '"/b/.git/hooks" = "read"'))), false, 'a read entry: measured, an allowed command still leaves the sandbox')
+  assert.equal(m.profileDenies(P(fs('"/b/.git/hooks" = "read"', '"/b/.git/config" = "read"', '"/b/.git/config.worktree" = "read"'))), false, 'read entries only')
+  assert.equal(m.profileDenies(P(fs('"~/.ssh" = "deny"'))), true, 'a deny entry')
+  assert.equal(m.profileDenies(P(`[permissions.p.filesystem.":workspace_roots"]\n"**/.env" = "deny"\n`)), true, 'a deny glob in the workspace roots')
+  assert.equal(m.profileDenies(P(fs('"~/Documents" = "none"'))), true, '"none"')
+  assert.equal(m.profileDenies(P(`[permissions.p.network.domains]\n"evil.example" = "deny"\n`)), true, 'a network domain deny')
+  assert.equal(m.profileDenies(P(fs('"/a" = "maybe"'))), true, 'an unknown string')
+  assert.equal(m.profileDenies(P('', 'profile = "x"\n')), true, 'a top-level profile key')
+  assert.equal(m.profileDenies(P(`[permissions.p.network]\nenabled = "yes"\n`)), true, 'a string where a boolean belongs')
+  assert.equal(m.profileDenies(P(`[permissions.p.network]\nthings = [1]\n`)), true, 'an array')
+  assert.equal(m.profileDenies(`default_permissions = "p"\n[permissions.p]\nextends = "other"\n`), true, 'extends a profile of the person')
+  assert.equal(m.profileDenies(`default_permissions = "p"\n[permissions.p]\nextends = ":read-only"\n${fs('"/a" = "write"')}`), true, 'extends another built-in: not measured')
+  assert.equal(m.profileDenies(`default_permissions = "p"\n[permissions.p]\nextends = ":workspace"\n${fs('"/a" = "write"')}`), false, 'extends :workspace')
+  assert.equal(m.profileDenies(P('') + '[profiles.x]\ndefault_permissions = "q"\n'), true, 'a [profiles.x] table that sets default_permissions')
+  assert.equal(m.profileDenies(P('') + '[profiles.x]\nmodel = "m"\n'), false, 'a [profiles.x] table that does not')
+  assert.equal(m.profileDenies(P('', 'profiles.x.default_permissions = "q"\n')), true, 'dotted profiles key')
+  assert.equal(m.profileDenies(P('') + '[[permissions.p.rules]]\na = 1\n'), true, 'an array table under permissions')
+  assert.equal(m.profileDenies(`default_permissions = ":workspace"\n`), true, 'a built-in default_permissions: no table to read')
+  assert.equal(m.profileDenies(`default_permissions = "p"\n[permissions.p]\nfilesystem = { "/a" = "write" }\n`), true, 'an inline table')
+  assert.equal(m.profileDenies(`default_permissions = "p"\n`), true, 'a name with no table')
+  assert.equal(m.profileDenies('approval_policy = "on-request"\n'), false, 'no profile: the legacy sandbox, an allowed command runs outside')
+  assert.equal(m.profileDenies(''), false)
+})
+
+test('autoStops: push and gh stay questions under a profile with deny entries whatever the rules say, and only where no rule allows them without one', () => {
+  const allowAll = (line: string) => (/^(git|gh) /.test(line) ? 'allow' : 'prompt')
+  const noRule = () => 'prompt'
+  const pushStop = (cfg: string, decision: (l: string) => string, staying = true) => m.autoStops(cfg, join(tmp(), 'rules'), { staying, decision }).filter((x: string) => /^git push|^gh pr/.test(x))
+  const deny = 'default_permissions = "p"\n[permissions.p]\nextends = ":workspace"\n[permissions.p.filesystem]\n"~/.ssh" = "deny"\n'
+  const free = 'default_permissions = "p"\n[permissions.p]\nextends = ":workspace"\n[permissions.p.network]\nenabled = true\n'
+  const d = pushStop(deny, allowAll)
+  assert.equal(d.length, 1, 'rules that allow git and gh do not lift it under a deny entry')
+  assert.match(d[0], /^git push, gh pr create, gh pr comment, gh api \(your permission profile has deny entries, or a shape Keel can't read so it assumes it does: an allowed command stays in the sandbox then, where your GitHub sign-in can't be read, so each asks/)
+  assert.equal(pushStop(deny, allowAll, false).length, 0, 'by design: only with staying')
+  assert.equal(pushStop(free, allowAll).length, 0, 'no deny entry and rules that allow them: no stop')
+  const none = pushStop(free, noRule)
+  assert.equal(none.length, 1)
+  assert.match(none[0], /^git push, gh pr create, gh pr comment, gh api \(they send data out with your credentials, so they stay questions in Codex/)
+  assert.equal(pushStop('approval_policy = "on-request"\n', allowAll).length, 0, 'the legacy sandbox with rules that allow them')
+  const some = pushStop(free, (l) => (/^gh /.test(l) ? 'allow' : 'prompt'))
+  assert.match(some[0], /^git push \(they send data out/, 'only the lines no rule allows')
+})
+
+test('staysText: push/gh are named only while they would ask', () => {
+  const allow = (l: string) => (/^(git|gh) /.test(l) ? 'allow' : 'prompt')
+  const deny = 'default_permissions = "p"\n[permissions.p]\nextends = ":workspace"\n[permissions.p.filesystem]\n"~/.ssh" = "deny"\n'
+  const free = 'default_permissions = "p"\n[permissions.p]\nextends = ":workspace"\n'
+  assert.match(m.staysText(deny, allow), /^git push, gh pr create, gh pr comment, gh api \(your permission profile has deny entries, or a shape Keel can't read so it assumes it does: an allowed command stays in the sandbox then\) and the commands that write a file to a path/)
+  assert.doesNotMatch(m.staysText(free, allow), /git push|gh /)
+  assert.match(m.staysText(free, allow), /^the commands that write a file to a path .* stay questions in Codex/)
+  assert.match(m.staysText(free, () => 'prompt'), /^git push, gh pr create, gh pr comment, gh api and the commands that write a file to a path/)
+})
+
 // ── the whole offer, with a stub codex ──
 
 const stubCodex = (dir: string): string => {
@@ -315,6 +388,11 @@ case "$1" in
   features) if [ -n "$STUB_BREAK_ON" ] && grep -q "$STUB_BREAK_ON" "$CODEX_HOME/config.toml" 2>/dev/null; then echo "Error loading configuration: bad value in config.toml" >&2; exit 1; fi ;;
   plugin) [ "$2" = list ] && echo '{"installed":[{"name":"keel","marketplaceName":"keel","version":"${version}"}],"available":[]}' ;;
   app-server) exit 0 ;;
+  # execpolicy check [--resolve-host-executables] [--rules <file>]… <program> <args…>: 'allow' only for git and gh with a rule of their own
+  # that allows (enough for the push/gh questions), else 'prompt'; the rest of the rules files are not parsed.
+  execpolicy) shift 2; rules=(); while [ "$1" = --resolve-host-executables ] || [ "$1" = --rules ]; do if [ "$1" = --rules ]; then rules+=("$2"); shift 2; else shift; fi; done
+    dec=prompt; case "$1" in git|gh) for r in "\${rules[@]}"; do while read -r l; do case "$l" in 'prefix_rule(pattern=["'$1'"'*'decision="allow"'*) dec=allow ;; esac; done < "$r"; done ;; esac
+    echo '{"decision":"'$dec'"}' ;;
 esac
 exit 0
 `)
@@ -467,4 +545,27 @@ test('keel setup codex worktree: no permissions block in the main checkout, with
   assert.match(worktreeToml(inline, linked(inline).wt), /\[permissions\.mine\.filesystem\]\n"[^"]+\/\.git\/worktrees\/app-t1" = "write"/)
   const quoted = mac(`default_permissions = "my profile"\n[permissions."my profile"]\nextends = ":workspace"\n`)
   assert.match(worktreeToml(quoted, linked(quoted).wt), /\[permissions\."my profile"\.filesystem\]\n/)
+})
+
+const FREE = `# mine\napproval_policy = "on-request"\ndefault_permissions = "mine"\n\n[permissions.mine]\nextends = ":workspace"\n\n[permissions.mine.network]\nenabled = true\n\n[permissions.mine.network.domains]\n"github.com" = "allow"\n\n[features]\nnetwork_proxy = true\n`
+
+test('doctor codex:auto: git push and gh are named for a profile with deny entries, and not for a deny-free one whose rules allow them', () => {
+  const autoLine = (profile: string, rules: string | null) => {
+    const x = mac(profile)
+    const reg = join(x.home, '.keel', 'config', 'projects.json'), p = JSON.parse(readFileSync(reg, 'utf8'))
+    p.projects.app.settings = { agent: 'codex' }
+    writeFileSync(reg, JSON.stringify(p))
+    if (rules) writeFileSync(join(x.codexHome, 'rules', 'mine.rules'), rules)
+    const out = x.run('doctor').stdout
+    return out.split('\n').find((l) => l.startsWith('codex:auto\t')) ?? `no codex:auto line in: ${out}`
+  }
+  const allow = 'prefix_rule(pattern=["git"], decision="allow")\nprefix_rule(pattern=["gh"], decision="allow")\n'
+  const deny = autoLine(PROFILE, allow)
+  assert.match(deny, /by design, git push, gh pr create, gh pr comment, gh api \(your permission profile has deny entries/, deny)
+  const free = autoLine(FREE, allow)
+  assert.match(free, /^codex:auto\t/, free)
+  assert.match(free, /by design, the commands that write a file to a path/, free)
+  assert.doesNotMatch(free, /git push|gh pr/, free)
+  const none = autoLine(FREE, null)
+  assert.match(none, /by design, git push, gh pr create, gh pr comment, gh api and the commands/, none)
 })
