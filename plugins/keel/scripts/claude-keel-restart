@@ -80,8 +80,9 @@
 # excludedCommands.
 set -euo pipefail
 
-# Run from launchd (the keel-board daemon) PATH is bare: find Homebrew's node and jq.
-export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
+# Run from launchd (the keel-board daemon) PATH is bare: find Homebrew's node and jq,
+# and lsof, which is in /usr/sbin (without it the daemon's cwd check reads nothing).
+export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:/usr/sbin:/sbin"
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 SELF="$SCRIPT_DIR/$(basename "$0")"
