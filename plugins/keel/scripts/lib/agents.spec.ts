@@ -7,7 +7,8 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { appOf, isAutoOn, pickAgent, pickNote, withApp } from './agents.mjs'
+import { absentNote, appOf, builtinAgent, isAutoOn, pickAgent, pickNote, withApp } from './agents.mjs'
+import { appBin, appsPresent } from './apps.mjs'
 
 const SCRIPTS = dirname(dirname(fileURLToPath(import.meta.url)))
 
@@ -33,6 +34,55 @@ test('pickAgent: a default only a newer Keel knows is said, not guessed', () => 
   const p = pickAgent({ project: 'gemini', isTyped: true })
   assert.deepEqual(p, { id: 'claude', from: 'builtin', unknown: 'gemini' })
   assert.match(pickNote(p) ?? '', /"gemini"/)
+})
+
+test('the built-in is the one app present; with both or none, Claude Code', () => {
+  assert.equal(builtinAgent(['codex']), 'codex')
+  assert.equal(builtinAgent(['claude']), 'claude')
+  assert.equal(builtinAgent(['claude', 'codex']), 'claude')
+  assert.equal(builtinAgent([]), 'claude')
+  assert.deepEqual(pickAgent({ isTyped: true, present: ['codex'] }), { id: 'codex', from: 'builtin' })
+  // An untyped session passes over a default that isn't the built-in.
+  assert.deepEqual(pickAgent({ project: 'codex', present: ['claude', 'codex'] }), { id: 'claude', from: 'builtin', skipped: 'codex' })
+  assert.deepEqual(pickAgent({ project: 'codex', present: ['codex'] }), { id: 'codex', from: 'project' })
+  assert.equal(pickAgent({ project: 'gemini', isTyped: true, present: ['codex'] }).id, 'codex')
+  // A shared default naming an app this Mac lacks falls back, said; the flag and the ticket never do.
+  const absent = pickAgent({ project: 'codex', isTyped: true, present: ['claude'] })
+  assert.deepEqual(absent, { id: 'claude', from: 'builtin', absent: 'codex' })
+  assert.match(pickNote(absent) ?? '', /Codex, which is not installed on this Mac: starting Claude Code/)
+  assert.equal(pickAgent({ flag: 'codex', present: ['claude'] }).id, 'codex')
+  assert.equal(pickAgent({ ticket: 'codex', present: ['claude'] }).id, 'codex')
+})
+
+test('an app this Mac lacks is said, never swapped; with no app found nothing is refused here', () => {
+  assert.match(absentNote('codex', ['claude']) ?? '', /^Codex is not installed on this Mac \(found: Claude Code\)$/)
+  assert.equal(absentNote('claude', ['claude', 'codex']), null)
+  assert.equal(absentNote('claude', []), null)
+  assert.equal(absentNote('gemini', ['claude']), null)
+})
+
+test('apps.mjs: KEEL_APPS decides for tests; else the command on PATH or where it installs itself', () => {
+  assert.deepEqual(appsPresent({ KEEL_APPS: 'codex', HOME: '/nonexistent' }), ['codex'])
+  assert.deepEqual(appsPresent({ KEEL_APPS: 'none', HOME: '/nonexistent' }), [])
+  assert.deepEqual(appsPresent({ KEEL_APPS: '', HOME: '/nonexistent' }), [])
+  assert.deepEqual(appsPresent({ KEEL_APPS: 'claude, codex', HOME: '/nonexistent' }), ['claude', 'codex'])
+  const d = mkdtempSync(join(tmpdir(), 'keel-apps-'))
+  try {
+    mkdirSync(join(d, 'home/.local/bin'), { recursive: true })
+    writeFileSync(join(d, 'home/.local/bin/codex'), '')
+    assert.deepEqual(appsPresent({ HOME: join(d, 'home'), PATH: '/nonexistent' }).filter(a => a === 'codex'), ['codex'])
+    assert.equal(appBin('claude', { HOME: join(d, 'home'), PATH: '/nonexistent', KEEL_CLAUDE_BIN: join(d, 'nope') }), null)
+    // Claude Code running this counts, CLI or not.
+    assert.equal(appBin('claude', { HOME: join(d, 'home'), PATH: '/nonexistent', CLAUDECODE: '1' }), 'claude')
+    assert.equal(appBin('claude', { HOME: join(d, 'home'), PATH: '/nonexistent' }), null)
+    // The shell twin answers the same.
+    const sh = (apps: string, more: Record<string, string> = {}) => execFileSync('/bin/bash', ['-c', `. "${SCRIPTS}/lib/apps.sh"; keel_apps_present`], { encoding: 'utf8', env: { HOME: join(d, 'home'), PATH: '/nonexistent', ...more, ...(apps === '-' ? {} : { KEEL_APPS: apps }) } }).trim()
+    assert.equal(sh('codex'), 'codex')
+    assert.equal(sh('none'), '')
+    assert.equal(sh('-').split('\n').includes('codex'), true)
+    assert.equal(sh('-', { CLAUDECODE: '1' }).split('\n').includes('claude'), true)
+    assert.equal(sh('-').split('\n').includes('claude'), false)
+  } finally { rmSync(d, { recursive: true, force: true }) }
 })
 
 test('app in state.yaml: absent is Claude Code; setting it changes one line', () => {

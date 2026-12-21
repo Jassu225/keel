@@ -45,6 +45,7 @@ import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 import { fileURLToPath } from 'node:url'
+import { appBin } from './lib/apps.mjs'
 import { configDir, pluginDir } from './lib/keel-home.mjs'
 import { pluginsOn } from './lib/plugin-list.mjs'
 
@@ -53,7 +54,7 @@ const KEEL = dirname(SCRIPTS)
 const HOME = process.env.HOME || homedir()
 const CODEX_HOME = process.env.CODEX_HOME || join(HOME, '.codex')
 // keel-board's daemon updates Keel with launchd's short PATH, so look where Codex installs itself too.
-const CODEX = process.env.KEEL_CODEX_BIN || [...(process.env.PATH ?? '').split(':'), join(HOME, '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin'].filter(Boolean).map(d => join(d, 'codex')).find(p => existsSync(p)) || 'codex'
+const CODEX = appBin('codex') || 'codex'
 const CONFIG = join(CODEX_HOME, 'config.toml')
 const HOOKS = join(CODEX_HOME, 'hooks.json')
 const RULES = join(CODEX_HOME, 'rules', 'keel.rules')
@@ -116,7 +117,7 @@ const listKeel = (...extra) => run(CODEX, ['plugin', 'list', '--json', ...extra,
 let installedList = null
 const codexList = () => (installedList ??= listKeel())
 const listChanged = () => { installedList = null }
-export const installed = () => { const r = run(CODEX, ['--version']); return !r.error && r.status === 0 }
+export const installed = () => { if (!appBin('codex')) return false; const r = run(CODEX, ['--version']); return !r.error && r.status === 0 }
 
 // ── config.toml: only `enabled` of one [plugins."<id>"] table, the rest as it is ──
 
@@ -1090,7 +1091,12 @@ function sandboxLine(line) {
 async function doctor() {
   const line = (id, level, ok, message, fix = '') => console.log([id, level, ok ? 1 : 0, message, fix].join('\t'))
   if (!installed()) { if (isSetUp()) line('codex', 'warn', false, 'Codex is set up for Keel, but the codex command is not on this Mac'); return 0 }
-  if (!isSetUp()) { line('codex', 'info', true, 'optional: Keel can also run tickets in Codex (keel setup codex)'); return 0 }
+  if (!isSetUp()) {
+    // The only app here: not optional any more.
+    if (!appBin('claude')) line('codex', 'warn', false, 'Codex is the only app on this Mac, and it is not set up for Keel yet', 'keel setup codex')
+    else line('codex', 'info', true, 'optional: Keel can also run tickets in Codex (keel setup codex)')
+    return 0
+  }
   const fix = 'keel setup codex'
   let todo
   try { todo = changes() } catch (e) { line('codex', 'error', false, e.message); return 0 }

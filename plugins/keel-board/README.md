@@ -70,7 +70,7 @@ Both gates are in-memory, so a daemon restart does one cold pass, then steady-st
 ## Setup
 
 keel-board depends on the keel plugin (`"dependencies": ["keel"]`) and is set up with
-it: in the KarmaSuite checkout, `claude plugin install --scope local ks-suite@karmasuite` then `/keel:setup` (installed), or
+it: in the KarmaSuite checkout, `claude plugin install --scope local ks-suite@karmasuite` then `keel setup apply` (installed), or
 `plugins/keel/init-dev` (a clone). `./init` here hands over to `keel setup apply`.
 
 Prerequisites (`keel setup doctor` checks them): `node` ≥ 18.17, `npm`, `git`,
@@ -111,9 +111,10 @@ For a new person on a new Mac, from nothing. Each step is safe to re-run.
 
    Nothing is enabled user-wide: the switch lives in the checkout's gitignored
    `.claude/settings.local.json`.
-3. **`/keel:setup`** in a Claude session in that checkout. It runs `keel setup
-   doctor` and `keel setup apply` (config folder, `~/.local/bin` shims and the
-   PATH line, the project path) and hands you the steps it won't run itself.
+3. **`keel setup apply`** in a terminal (on a new Mac, the first install's `init` runs it). It
+   sets up the config folder, `~/.local/bin` shims and the PATH line, asks whether to join a
+   board your other Macs share (its store) before your projects, adds them, starts keel-board,
+   and lists what is left (`keel setup doctor` checks at any time).
 4. **Tokens**, typed by you with hidden input, never in chat (`!` runs a
    command from the Claude prompt; in a terminal, leave it out):
 
@@ -123,7 +124,7 @@ For a new person on a new Mac, from nothing. Each step is safe to re-run.
    ! keel config secret grain.GRAIN_API_TOKEN      # optional
    ```
 
-   With the sandbox on, `/keel:setup` first asks you to run
+   With Claude Code's sandbox on, Claude running setup first asks you to run
    `! keel setup claude-settings --self` (only `keel setup` leaves the sandbox), then,
    once you agree, runs `keel setup claude-settings --yes` itself: the other Keel
    commands' sandbox entries (`keel-board`'s too, as it is enabled), the Keychain
@@ -584,7 +585,7 @@ first; add the others after.
 
 On the new device:
 
-1. [Brand-new setup](#brand-new-setup) steps 1–4: tools, plugins, `/keel:setup`,
+1. [Brand-new setup](#brand-new-setup) steps 1–4: tools, plugins, `keel setup apply`,
    and **its own tokens** (`! keel config secret …`): the Keychain doesn't travel.
 2. **Its own copy of the Firestore key file**, copied over by you (never
    through chat or git), then
@@ -598,8 +599,8 @@ On the new device:
 5. `keel-board start`, then `keel-board open`. Within a minute the device appears in
    Settings → Devices on every board.
 6. **Name it** in Settings → Devices.
-7. **Remote Control in the project**, on every device: `/keel:setup` suggests it
-   from the second device and, once you agree, runs `keel setup remote-control --yes`. Claude sessions in the
+7. **Remote Control in the project**, on every device: `keel setup apply` suggests it
+   from the second device: `keel setup remote-control --yes`. Claude sessions in the
    KarmaSuite checkout then start with Remote Control, so agents on different
    Macs see each other in `/peers` and can message each other.
 7. **Masters:** leave each project's master where it is, or pick this device for
@@ -617,7 +618,7 @@ can move a project's memory anywhere, so with several Macs it can live in one
 **private git repo**, cloned on every Mac at `~/git/claude-memory`, one folder
 per project. Optional: off until `keel.KEEL_MEMORY_DIR` is set.
 
-- **Set up** (`/keel:setup` suggests it from the second device): create an empty
+- **Set up** (`keel setup apply` suggests it from the second device): create an empty
   private repo once, then on each Mac `keel setup memory init <repo URL>` (clones
   it, seeds an empty one, sets `keel.KEEL_MEMORY_DIR`) and `keel setup memory link
   [<project folder>…]` (default: the KarmaSuite checkout).

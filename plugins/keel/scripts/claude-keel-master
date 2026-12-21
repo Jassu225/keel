@@ -79,6 +79,13 @@ done
 . "$SCRIPT_DIR/lib/project.sh"
 . "$SCRIPT_DIR/lib/master-project.sh"
 . "$SCRIPT_DIR/lib/terminal.sh"
+. "$SCRIPT_DIR/lib/apps.sh"
+
+# The master runs in Claude Code only (until it can run in another app: docs/app-neutral-setup-plan.md).
+if ! keel_app_present claude; then
+  echo "keel master start: the master runs in Claude Code, which is not installed on this Mac: pick another device for it (keel-board Settings → Master)" >&2
+  exit 1
+fi
 
 # The project: --project, else the master session's own ($KEEL_MASTER_PROJECT),
 # else the one this folder is in; its name and first existing root come from the

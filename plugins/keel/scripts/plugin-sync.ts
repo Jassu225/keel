@@ -25,7 +25,8 @@ import { homedir } from 'os';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
 
-import { pluginDir } from './lib/keel-home.mjs';
+import { appBin } from './lib/apps.mjs';
+import { codeDir, keelCopyRoot, marketplacesDir, pluginDir } from './lib/keel-home.mjs';
 import { KEEL_MARKET } from './lib/plugin-list-edit.js';
 import { livePluginRoot } from './lib/plugin-refs.js';
 import {
@@ -82,13 +83,7 @@ const real = (p: string) => {
 const tail = (r: SpawnSyncReturns<string>) =>
   (r.error ? String(r.error.message) : `${r.stderr || ''}\n${r.stdout || ''}`).trim().split('\n').filter(Boolean).slice(-2).join(' ').slice(0, 300);
 
-/** A command, found on PATH or where it installs itself (launchd's PATH is short). */
-function findBin(name: string, override?: string): string | null {
-  if (override) return override;
-  const dirs = [...(process.env.PATH ?? '').split(':'), path.join(HOME, '.local/bin'), path.join(HOME, '.claude/local'), '/opt/homebrew/bin', '/usr/local/bin'];
-  return dirs.filter(Boolean).map((d) => path.join(d, name)).find((p) => existsSync(p)) ?? null;
-}
-const CLAUDE = findBin('claude', process.env.KEEL_CLAUDE_BIN);
+const CLAUDE = appBin('claude');
 // Neither a git prompt nor an SSH passphrase may stop a run nobody watches.
 const ENV = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND || 'ssh -o BatchMode=yes' };
 const run = (cmd: string, argv: string[], cwd?: string) => spawnSync(cmd, argv, { encoding: 'utf8', timeout: TIMEOUT, cwd, env: ENV });
@@ -128,12 +123,45 @@ function marketDir(market: string): string | null {
   const loc = m && typeof m.installLocation === 'string' ? m.installLocation : null;
   return loc && existsSync(loc) ? loc : null;
 }
-/** The keel marketplace's folder: Claude Code's copy, else the repository the keel plugin is in. */
+/** The keel marketplace's folder: Claude Code's copy, else the repository the keel plugin is in; null when keel runs from Keel's own copy (keelCopyPlugins). */
 function keelMarketDir(): string | null {
   const claude = CLAUDE ? marketDir(KEEL_MARKET) : null;
   if (claude) return claude;
   const keel = livePluginRoot('keel');
-  return keel ? path.dirname(path.dirname(keel)) : null;
+  if (!keel || runsFromCopy(keel)) return null;
+  return path.dirname(path.dirname(keel));
+}
+/** Whether a keel root is Keel's own copy (~/.keel/plugins/keel/code/<version>). */
+function runsFromCopy(keel: string): boolean {
+  const code = real(codeDir('keel', HOME));
+  return real(keel).startsWith(`${code}/`);
+}
+/**
+ * With no marketplace folder (keel runs from Keel's own copy, no Claude Code clone): the plugins the
+ * bare clone's HEAD lists, each at its copy (keel-copies; `keel setup sync` makes the missing ones
+ * first). A listed plugin without a copy maps to a folder that isn't there: its manifest reads as none.
+ */
+function keelCopyPlugins(): Map<string, string> {
+  const out = new Map<string, string>();
+  const r = spawnSync('git', ['show', 'HEAD:.claude-plugin/marketplace.json'], { cwd: path.join(marketplacesDir(HOME), `${KEEL_MARKET}.git`), encoding: 'utf8', timeout: 30_000 });
+  let plugins: unknown = null;
+  try {
+    plugins = (JSON.parse(r.stdout) as { plugins?: unknown }).plugins;
+  } catch {
+    return out;
+  }
+  for (const p of Array.isArray(plugins) ? plugins : []) {
+    if (!isObj(p) || typeof p.name !== 'string') continue;
+    out.set(p.name, keelCopyRoot(p.name, HOME) ?? path.join(codeDir(p.name, HOME), 'current'));
+  }
+  return out;
+}
+/** The keel marketplace's plugins: name → folder. */
+function keelPluginFolders(): Map<string, string> {
+  const dir = keelMarketDir();
+  if (dir) return marketPlugins(dir);
+  const keel = livePluginRoot('keel');
+  return keel && runsFromCopy(keel) ? keelCopyPlugins() : new Map();
 }
 /** The plugins a marketplace folder lists: name → folder (only those it holds itself). */
 function marketPlugins(dir: string | null): Map<string, string> {
@@ -178,15 +206,14 @@ function worktreesOf(root: string): string[] {
 
 /** The keel-plugin.json `masterPlugins` of plugin `name` of `market` here (master-only plugins it allows): never switched off. */
 function masterPluginsOf(name: string, market: string): string[] {
-  const dir = (market === KEEL_MARKET ? marketPlugins(keelMarketDir()) : marketPlugins(CLAUDE ? marketDir(market) : null)).get(name);
+  const dir = (market === KEEL_MARKET ? keelPluginFolders() : marketPlugins(CLAUDE ? marketDir(market) : null)).get(name);
   const m = dir ? (json(path.join(dir, 'keel-plugin.json')) as { masterPlugins?: unknown } | null)?.masterPlugins : null;
   return Array.isArray(m) ? m.filter((x): x is string => typeof x === 'string') : [];
 }
 
 function macInput(dirs: string[]): MacInput {
   const claude = claudeState();
-  const keelDir = keelMarketDir();
-  const keelPlugins = marketPlugins(keelDir);
+  const keelPlugins = keelPluginFolders();
   const cache = new Map<string, Map<string, string>>();
   return {
     claude,

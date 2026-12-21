@@ -51,6 +51,7 @@ PLUGIN_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 . "$SCRIPT_DIR/lib/project.sh"
 . "$SCRIPT_DIR/lib/peer-name.sh"
 . "$SCRIPT_DIR/lib/try-guard.sh"
+. "$SCRIPT_DIR/lib/apps.sh"
 MARKETPLACE=keel
 SETTINGS="$HOME/.claude/settings.json"
 
@@ -245,4 +246,5 @@ unset CLAUDE_PID CLAUDE_CODE_SESSION_ID
 # this pid, so the watcher can be told it now.
 node "$SCRIPT_DIR/session-procs.mjs" watch-start "$$" >/dev/null 2>&1 || true
 
-exec claude "${ARGS[@]}" "${PASSTHROUGH[@]}"
+# The app lib/apps.sh finds (PATH, then where it installs itself), as every Keel check does.
+exec "$(keel_app_bin claude || echo claude)" "${ARGS[@]}" "${PASSTHROUGH[@]}"

@@ -13,12 +13,14 @@
 //                            (made from Claude Code's own copy of the marketplace when missing; never
 //                            the network); never moves an existing pointer
 //   update [--check] [--json] fetch, then new copies, dependencies, pointers, cleanup
-//                            (--check: fetch and compare only)
+//                            (--check: fetch and compare only); --with <plugin,…> (ensure too):
+//                            those as well, by name (a first install asks for keel-board)
 //   deps <copy folder>       the copy's CLI dependencies (scripts/node_modules → deps/<hash>)
 //   status [--json]          each plugin's current version and copies
 //
-// Wanted: keel, and each other plugin of the keel marketplace that Claude Code has an install
-// record of here or that a listed project's keelPluginsApplied names (keel-master: never, in stage 1).
+// Wanted: keel, and each other plugin of the keel marketplace that Claude Code has an
+// install record of here, that a listed project's keelPluginsApplied names, or that the shared list of
+// a project with a checkout here names, and those asked for with --with (keel-master: never, in stage 1).
 // Node built-ins only: it runs before any npm ci. KEEL_NPM_BIN and KEEL_COPIES_URL are for tests.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -36,6 +38,8 @@ export const RETAIN_MS = 14 * 24 * 3600 * 1000;
 export const TMP_MS = 24 * 3600 * 1000;
 /** Plugins never copied in stage 1 (the master loads from Claude Code's marketplace clone). */
 export const NEVER = new Set(['keel-master']);
+/** Plugins every Mac gets. */
+export const ALWAYS = new Set(['keel']);
 
 const GIT_ENV = { GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: 'ssh -o BatchMode=yes -o ConnectTimeout=20' };
 
@@ -104,12 +108,24 @@ export function claudeInstalled(claude) {
   return out;
 }
 
-/** The keel-marketplace plugins named in any project's applied list. @param {string} config */
-export function appliedPlugins(config) {
+/** A project entry's root, `~/` expanded. @param {string} r @param {string} home */
+const expandRoot = (r, home) => (r === '~' ? home : r.startsWith('~/') ? join(home, r.slice(2)) : r.replace(/^\$\{?HOME\}?(?=\/|$)/, home));
+
+/**
+ * The keel-marketplace plugins named in any project's applied list, and in the shared list
+ * (`settings.keelPlugins`) of each project with a checkout on this Mac: a listed plugin needs a copy
+ * before `keel setup sync` can install it in Codex (docs/app-neutral-setup-plan.md, "Step 5").
+ * keel-board only so, or by name (--with: a first install), never for a board switch: almost every
+ * project has the board on, and a copy, once made, is kept.
+ * @param {string} config @param {string} [home]
+ */
+export function appliedPlugins(config, home = homedir()) {
   const projects = readJson(join(config, 'projects.json'))?.projects ?? {};
   const out = new Set();
   for (const e of Object.values(projects)) {
-    for (const k of Array.isArray(e?.keelPluginsApplied) ? e.keelPluginsApplied : []) {
+    const here = Array.isArray(e?.roots) && e.roots.some((r) => typeof r === 'string' && isDir(expandRoot(r, home)));
+    const shared = here && Array.isArray(e?.settings?.keelPlugins) ? e.settings.keelPlugins : [];
+    for (const k of [...(Array.isArray(e?.keelPluginsApplied) ? e.keelPluginsApplied : []), ...shared]) {
       if (typeof k !== 'string') continue;
       const at = k.lastIndexOf('@');
       if (at < 0) out.add(k);
@@ -127,7 +143,7 @@ export function appliedPlugins(config) {
  * @param {Set<string>} haveCopy plugins that already have a `current`
  */
 export function wantedPlugins(offered, installed, applied, haveCopy) {
-  return offered.filter((p) => !NEVER.has(p) && (p === 'keel' || installed.has(p) || applied.has(p) || haveCopy.has(p)));
+  return offered.filter((p) => !NEVER.has(p) && (ALWAYS.has(p) || installed.has(p) || applied.has(p) || haveCopy.has(p)));
 }
 
 /** Run git; { ok, out }. @param {string[]} args @param {{ cwd?: string, input?: Buffer, maxBuffer?: number, timeout?: number }} [o] */
@@ -498,7 +514,10 @@ function runLocked(mode, p, env, log) {
   const head = offered(p.clone);
   if (!head) return { state: 'failed', plugins: [], reason: fetchErr ?? `the clone ${p.clone} has no readable marketplace` };
   const haveCopy = new Set(head.plugins.map((x) => x.name).filter((n) => currentVersion(n, p.home)));
-  const want = new Set(wantedPlugins(head.plugins.map((x) => x.name), claudeInstalled(p.claude), appliedPlugins(p.config), haveCopy));
+  // --with <plugin,…> (KEEL_COPIES_WITH): asked for by name, as `init` asks for keel-board.
+  const asked = (env.KEEL_COPIES_WITH ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+  const named = new Set([...appliedPlugins(p.config, p.home), ...asked]);
+  const want = new Set(wantedPlugins(head.plugins.map((x) => x.name), claudeInstalled(p.claude), named, haveCopy));
   const list = head.plugins.filter((x) => want.has(x.name)).sort((a, b) => (a.name === 'keel') - (b.name === 'keel'));
   const out = [];
   let moved = false;
@@ -570,7 +589,9 @@ function main(argv) {
   const json = rest.includes('--json');
   if (cmd === 'ensure' || cmd === 'update') {
     const mode = cmd === 'update' && rest.includes('--check') ? 'check' : cmd;
-    const r = run(/** @type {any} */ (mode));
+    const w = rest.indexOf('--with');
+    const env = w >= 0 && rest[w + 1] ? { ...process.env, KEEL_COPIES_WITH: [process.env.KEEL_COPIES_WITH, rest[w + 1]].filter(Boolean).join(',') } : process.env;
+    const r = run(/** @type {any} */ (mode), env);
     if (json) process.stdout.write(`${JSON.stringify(r)}\n`);
     else {
       for (const x of r.plugins) process.stdout.write(`${x.plugin}: ${x.from ?? '(none)'}${x.to !== x.from ? ` → ${x.to}` : ''}${x.error ? ` (${x.error})` : ''}\n`);
@@ -588,7 +609,7 @@ function main(argv) {
     process.stdout.write(json ? `${JSON.stringify(s)}\n` : s.map((x) => `${x.plugin}: ${x.current ?? '(no current)'} [${x.copies.join(', ')}]`).join('\n') + (s.length ? '\n' : ''));
     return 0;
   }
-  process.stderr.write('usage: keel-copies.mjs ensure|update [--check] [--json] | deps <copy folder> | status [--json]\n');
+  process.stderr.write('usage: keel-copies.mjs ensure|update [--check] [--with <plugin,…>] [--json] | deps <copy folder> | status [--json]\n');
   return 2;
 }
 

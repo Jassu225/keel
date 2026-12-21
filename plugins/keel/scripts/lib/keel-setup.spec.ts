@@ -1,5 +1,5 @@
 // Run: node --import tsx --test lib/keel-setup.spec.ts
-// `keel-setup doctor --json` is what /keel:setup reads: pin its shape, and that it
+// `keel-setup doctor --json` is what keel setup apply reads: pin its shape, and that it
 // reports missing config without touching anything (throwaway HOME).
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -1390,7 +1390,7 @@ test('old keel names: their shims go, the status line moves, their sandbox entri
     KEEL_CLAUDE_BIN: '/usr/bin/false',
     KEEL_PROJECT_ROOT_PATH: proj,
   }
-  const apply = () => spawnSync(join(SCRIPTS_DIR, 'keel-setup'), ['apply', '--yes'], { encoding: 'utf8', env, timeout: 120_000, input: '' })
+  const apply = () => spawnSync(join(SCRIPTS_DIR, 'keel-setup'), ['apply']  /* no --yes: apply would write Claude's settings too */, { encoding: 'utf8', env, timeout: 120_000, input: '' })
   const doctor = () => {
     const r = spawnSync(join(SCRIPTS_DIR, 'keel-setup'), ['doctor', '--json'], { encoding: 'utf8', env, timeout: 60_000 })
     return (JSON.parse(r.stdout) as { checks: { id: string; ok: boolean; message: string; fix: string | null }[] }).checks

@@ -208,7 +208,7 @@ export async function storeSwitch(args: SwitchArgs, d: SwitchDeps): Promise<numb
     return 1;
   }
   if (!d.ksSetup) {
-    say('keel setup was not found: install the keel plugin and run /keel:setup first.');
+    say('keel setup was not found: install Keel and run keel setup apply in a terminal first.');
     return 1;
   }
   let settings: SettingsDoc | null;

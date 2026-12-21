@@ -11,7 +11,7 @@ for c in "$PLUGIN_DIR/../keel/scripts/keel-setup" "$(command -v keel-setup 2>/de
   [ -n "$c" ] && [ -x "$c" ] && { KEEL_SETUP="$c"; break; }
 done
 if [ -z "$KEEL_SETUP" ]; then
-  echo "keel not set up: keel-board needs the keel plugin. Run plugins/keel/init (clone) or /keel:setup (installed)." >&2
+  echo "keel not set up: keel-board needs the keel plugin. Run plugins/keel/init (clone) or keel setup apply (in a terminal)." >&2
   exit 1
 fi
 exec "$KEEL_SETUP" apply "$@"

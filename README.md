@@ -32,10 +32,25 @@ A project's own rules, hooks and commands live in its profile plugin, in its own
 
 ## Setup
 
-Two ways in, one end state (checked by `keel setup doctor`).
+Two ways in, one end state (checked by `keel setup doctor`). Keel runs its sessions
+in Claude Code, Codex or both: a Mac needs at least one of them.
 
-**Install** (standard Claude Code plugins), **per project**, from inside your
-project's checkout:
+**First install** (any Mac, from a terminal):
+
+```bash
+d="$(mktemp -d)" && git clone --depth 1 https://github.com/Jassu225/keel "$d/keel" && "$d/keel/plugins/keel/init"
+```
+
+`init` makes Keel's own copy of its plugins (`~/.keel/plugins/<plugin>/code`, from
+its own clone of this repository), then runs that copy's `keel setup apply --first`:
+the `keel` command on PATH, your projects (`keel project add` in each checkout),
+keel-board's daemon, and each app present (Codex: `keel setup codex`; Claude Code:
+its settings). The clone you typed isn't used again. A project's plugins then
+follow its shared list (`keel project plugins`), which `keel setup sync` applies in
+every app.
+
+**Claude Code by hand** (what `keel setup sync` does for a project with a list),
+**per project**, from inside your project's checkout:
 
 ```bash
 cd <your checkout>
@@ -58,7 +73,7 @@ marketplace, then `https://github.com/karmasuite/ks`, then
 
 `keel-master` is not installed: `keel master start` loads it for its own session from the marketplace's copy of this repo.
 
-Then, in Claude: `/keel:setup`.
+Then, in a terminal: `keel setup apply` (it says what is left; `keel setup doctor` checks).
 
 `--scope local` switches the plugins on only for that checkout, in its own
 gitignored `.claude/settings.local.json`; other repos don't load them, and
@@ -75,8 +90,8 @@ git clone <this repo> && plugins/keel/init-dev
 
 `init-dev` loads the clone as the `keel` directory marketplace, installed
 the same per-project way (Claude reads the plugins in place; edits apply on
-`/reload-plugins`), installs the CLI dependencies, and runs the same `keel setup`
-steps as `/keel:setup`.
+`/reload-plugins`), installs the CLI dependencies, and runs the same `keel setup apply`
+steps, with the dev marker so every Keel command runs the clone.
 
 After either, start Claude in the checkout with `keel session start`: it names the
 session after the ticket (`B:KAR-123`, with this Mac's keel-board device label once
@@ -261,7 +276,7 @@ excluded from its sandbox.
 
 ## Statusline
 
-**Optional, turned on by setup.** `/keel:setup` (and `keel setup apply`) suggests it, and Claude runs `keel setup statusline --yes` once you agree: it sets `statusLine` to `~/.local/bin/keel statusline` (a shim to the plugin's script, so it follows plugin updates) in the KarmaSuite checkout's own `.claude/settings.local.json` and its worktrees' copies. Only that checkout uses it: a status line of your own in `~/.claude/settings.json` stays for every other folder. `keel setup doctor` reports it (`statusline:project`, info).
+**Optional, turned on by setup.** `keel setup apply` suggests it, and Claude runs `keel setup statusline --yes` once you agree: it sets `statusLine` to `~/.local/bin/keel statusline` (a shim to the plugin's script, so it follows plugin updates) in the KarmaSuite checkout's own `.claude/settings.local.json` and its worktrees' copies. Only that checkout uses it: a status line of your own in `~/.claude/settings.json` stays for every other folder. `keel setup doctor` reports it (`statusline:project`, info).
 
 The `keel` plugin includes a custom statusline script (`plugins/keel/scripts/statusline`) that displays the session name, context window usage, git branch, and rate limit info (5-hour and 7-day windows with reset countdowns). Color-coded: green < 50%, yellow 50-79%, red >= 80%. When the session name plus branch name exceeds 32 characters, rate limits wrap to a second line.
 

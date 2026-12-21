@@ -45,7 +45,10 @@ for ((i = 0; i < ${#ARGS[@]}; i++)); do
     --name=*) NAME="${ARGS[i]#--name=}" ;;
   esac
 done
-if [ -z "$HAS_APP" ] && command -v node >/dev/null 2>&1; then set -- --app "$(node "$SCRIPT_DIR/lib/agents.mjs" session "$ABS")" "$@"; fi
+if [ -z "$HAS_APP" ] && command -v node >/dev/null 2>&1; then
+  PICKED="$(node "$SCRIPT_DIR/lib/agents.mjs" session "$ABS")" || exit $?
+  set -- --app "$PICKED" "$@"
+fi
 # Remote Control is Claude Code's only: dropped for a Codex session (before its flag, not after --).
 CODEX_SESSION=""
 for ((i = 1; i <= $#; i++)); do

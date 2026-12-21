@@ -21,7 +21,9 @@ keel session start
 
 See the repository README, "Setup": install per project from inside your
 KarmaSuite checkout (`claude plugin install --scope local ks-suite@karmasuite`,
-then `/keel:setup`), or, for a clone, `plugins/keel/init-dev`. Both run
+then `keel setup apply` in a terminal), a first install from any clone
+(`plugins/keel/init`: Keel's own copy, then `keel setup apply --first`; Claude Code, Codex or
+both), or, for development, `plugins/keel/init-dev`. All run
 `scripts/keel-setup`; tokens go in the Keychain (`keel config secret …`), other
 settings in `~/.keel/config` (`/keel:config`).
 

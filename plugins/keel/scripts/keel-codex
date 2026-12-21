@@ -16,6 +16,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 # No Keel token and no leftover Codex proxy reaches the session, whatever started this
 # launcher; first thing, before codex-setup.mjs and the rest (lib/session-env.sh).
 . "$SCRIPT_DIR/lib/session-env.sh" || exit 1
+. "$SCRIPT_DIR/lib/apps.sh"
 kse_clean
 ARGS=()
 for a in "$@"; do
@@ -44,7 +45,7 @@ node "$SCRIPT_DIR/codex-setup.mjs" ready . || exit 1
 # Not a Claude session's child, whatever terminal this was typed in.
 unset CLAUDE_PID CLAUDE_CODE_SESSION_ID CLAUDECODE
 SERVER="$SCRIPT_DIR/keel"; SERVER="${SERVER//\\/\\\\}"; SERVER="${SERVER//\"/\\\"}"
-exec codex --no-daemon \
+exec "$(keel_app_bin codex || echo codex)" --no-daemon \
   -c "mcp_servers.keel_statusline={command=\"$SERVER\",args=[\"codex-statusline\"]}" \
   -c 'tui.status_line_provider={server="keel_statusline",tool="statusline"}' \
   ${ARGS[@]+"${ARGS[@]}"}

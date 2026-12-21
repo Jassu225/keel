@@ -4,7 +4,7 @@ CLI scripts for Linear integration and Keel workflow management.
 
 ## Setup
 
-`plugins/keel/init` (clone) or the `/keel:setup` skill (installed) — both run
+`plugins/keel/init` (a first install from any clone) or a terminal (installed) — both run
 `keel setup`. Tokens go in the Keychain, plain settings in `~/.keel/config`:
 
 ```bash
@@ -46,7 +46,7 @@ keel config list
   and are unaffected) and `env.KEEL_MOD_STATUSLINE` in `~/.claude/settings.json`
   after a yes (backup
   `settings.json.bak-ks`). **`keel setup statusline`** — optional, suggested by
-  `apply` and `/keel:setup`: sets `statusLine` to `~/.local/bin/keel statusline` in the
+  `apply`: sets `statusLine` to `~/.local/bin/keel statusline` in the
   KarmaSuite checkout's `.claude/settings.local.json` (that checkout only; its
   worktrees read that file too); asks first, `--yes` from Claude's `!`.
   **`keel setup remote-control [--yes|--remove]`** — optional; suggested (a doctor

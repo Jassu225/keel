@@ -76,6 +76,7 @@ MAIN_REPO_DIR="$(git -C "$INVOKE_DIR" rev-parse --show-toplevel 2>/dev/null)" ||
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/lib/keel-config.sh"
 . "$SCRIPT_DIR/lib/project.sh"
+. "$SCRIPT_DIR/lib/apps.sh"
 PROFILE_KIND="$(ksp_profile_kind "$MAIN_REPO_DIR" 2>/dev/null || true)"
 PROFILE_JSON="$(ksp_profile_json "$MAIN_REPO_DIR" 2>/dev/null || true)"
 # A profile.json (and its plugin's folder) exists only for the legacy shape; a
@@ -392,6 +393,8 @@ done < <(profile_worktree copy)
 # two projects' branches of one name never share a list; outside a listed
 # project, the branch alone, as before. Only here, for a NEW worktree: an
 # existing worktree keeps the id it has (changing it would hide its tasks).
+# Claude Code's file: only where Claude Code is (lib/apps.sh).
+if keel_app_present claude; then
 mkdir -p "${WORKTREE_PATH}/.claude"
 _SL="${WORKTREE_PATH}/.claude/settings.local.json"
 [[ -s "$_SL" ]] || echo '{}' >"$_SL"
@@ -404,6 +407,7 @@ if jq --arg id "$_TASK_ID" '.env.CLAUDE_CODE_TASK_LIST_ID = $id' "$_SL" >"$_SL.t
 else
     rm -f "$_SL.tmp"
     warn "Couldn't set CLAUDE_CODE_TASK_LIST_ID in ${_SL}"
+fi
 fi
 
 # The profile's `setup` commands, in the new worktree. The first failure stops

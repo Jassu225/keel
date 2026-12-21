@@ -110,7 +110,8 @@ export function marketplaceActions(p: ProjectInput, mac: MacInput): { actions: A
   const actions: Action[] = [];
   const problems: string[] = [];
   if (!mac.claude) return { actions, problems };
-  const needed = new Set(p.list.map(marketOf));
+  // keel's own: keel@keel is installed for every checkout even with an empty list.
+  const needed = new Set([KEEL_MARKET, ...p.list.map(marketOf)]);
   for (const market of [...needed].sort()) {
     if (mac.claude.markets.has(market)) continue; // a name this Mac knows is never re-pointed
     const source = market === KEEL_MARKET ? { source: 'git', url: 'https://github.com/Jassu225/keel.git' } : p.markets[market];

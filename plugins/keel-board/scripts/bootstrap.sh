@@ -48,7 +48,7 @@ PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 
 # 0) tools + registry ----------------------------------------------------------
 for t in node jq git; do
-  command -v "$t" >/dev/null 2>&1 || { echo "[keel-board] $t not found on PATH — keel-board is not set up (brew install $t, then /keel:setup)" >&2; exit 0; }
+  command -v "$t" >/dev/null 2>&1 || { echo "[keel-board] $t not found on PATH — keel-board is not set up (brew install $t, then keel setup apply in a terminal)" >&2; exit 0; }
 done
 # The Keel registry is no longer written here (docs/app-neutral-setup-plan.md, Step 3):
 # `keel root` finds a clone by the dev marker or a directory marketplace, and Keel's own

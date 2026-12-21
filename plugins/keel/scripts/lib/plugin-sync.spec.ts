@@ -65,6 +65,9 @@ test('marketplaceActions: only unknown names, never re-pointed; no source → pr
   assert.equal(r.problems.length, 0)
   assert.equal(marketplaceActions(proj(['ks-karmasuite@karmasuite']), m).problems.length, 1)
   assert.equal(marketplaceActions(proj(['keel-board@keel']), m).actions.length, 0)
+  // An empty list still installs keel@keel, so the keel marketplace is added where Claude Code lacks it.
+  const empty = marketplaceActions(proj([]), mac({ markets: [] }))
+  assert.deepEqual(empty.actions.map((a) => 'market' in a && a.market), ['keel'])
 })
 
 test('listProblems: keel and keel-master never count as missing dependencies; a bundle needs its tracked dependencies listed', () => {

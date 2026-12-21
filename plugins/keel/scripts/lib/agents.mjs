@@ -12,6 +12,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { appsPresent } from './apps.mjs'
 import { autoReadyFor } from './auto-ready.mjs'
 
 /** A new agent is one more entry here (and in keel-board's two lists). */
@@ -19,10 +20,16 @@ export const AGENTS = [
   { id: 'claude', name: 'Claude Code' },
   { id: 'codex', name: 'Codex' },
 ]
+/** The agent of a ticket from before `app` existed, and the built-in where both apps (or none) are here. */
 export const DEFAULT_AGENT = 'claude'
 export const isAgent = id => AGENTS.some(a => a.id === id)
 export const agentName = id => AGENTS.find(a => a.id === id)?.name ?? id
 export const badAgent = id => `"${id}" is not an agent Keel can start: ${AGENTS.map(a => a.id).join(' or ')}`
+/** The built-in: the one app present when exactly one is, else Claude Code. @param {string[]} present */
+export const builtinAgent = present => (present.length === 1 ? present[0] : DEFAULT_AGENT)
+/** Why `id` can't start on this Mac (its app isn't installed), or null. Nothing is refused when no app is found at all: the launcher says so itself. @param {string} id @param {string[]} present */
+export const absentNote = (id, present) =>
+  present.length && isAgent(id) && !present.includes(id) ? `${agentName(id)} is not installed on this Mac (found: ${present.map(agentName).join(', ')})` : null
 
 /**
  * Which agent, and what said so. The first that is set:
@@ -30,26 +37,32 @@ export const badAgent = id => `"${id}" is not an agent Keel can start: ${AGENTS.
  *   ticket   the ticket's own (ticketApp(): one from before `app` existed is Claude Code's)
  *   mac      this Mac's choice for the project (its overrides.agent)
  *   project  the project's default (its settings.agent)
- *   builtin  Claude Code
+ *   builtin  the one app present when exactly one is, else Claude Code (builtinAgent)
  * `isTyped`: the command starts a ticket or unit, or a person typed it, so the project's default
  * counts. Only a new session in a folder with no ticket that nobody typed the command for (and the
- * master, which never asks) gets Claude Code: `skipped` is then the default it passed over.
- * A default naming an agent this Keel doesn't know (set by a newer one) is `unknown`.
- * @param {{ flag?: string, ticket?: string, mac?: string, project?: string, isTyped?: boolean }} facts
- * @returns {{ id: string, from: 'flag' | 'ticket' | 'mac' | 'project' | 'builtin', skipped?: string, unknown?: string }}
+ * master, which never asks) gets the built-in: `skipped` is then the default it passed over.
+ * A default naming an agent this Keel doesn't know (set by a newer one) is `unknown`; one naming an app
+ * this Mac doesn't have (the default is shared by every Mac) is `absent`: both fall back to the built-in.
+ * `present`: the apps this Mac has (apps.mjs); read here when not given.
+ * @param {{ flag?: string, ticket?: string, mac?: string, project?: string, isTyped?: boolean, present?: string[] }} facts
+ * @returns {{ id: string, from: 'flag' | 'ticket' | 'mac' | 'project' | 'builtin', skipped?: string, unknown?: string, absent?: string }}
  */
-export function pickAgent({ flag, ticket, mac, project, isTyped = false }) {
+export function pickAgent({ flag, ticket, mac, project, isTyped = false, present }) {
   if (flag) return { id: flag, from: 'flag' }
   if (ticket) return { id: ticket, from: 'ticket' }
-  const [chosen, from] = mac ? [mac, 'mac'] : project ? [project, 'project'] : [DEFAULT_AGENT, 'builtin']
-  if (!isAgent(chosen)) return { id: DEFAULT_AGENT, from: 'builtin', unknown: chosen }
-  if (!isTyped && chosen !== DEFAULT_AGENT) return { id: DEFAULT_AGENT, from: 'builtin', skipped: chosen }
+  const here = present ?? appsPresent()
+  const builtin = builtinAgent(here)
+  const [chosen, from] = mac ? [mac, 'mac'] : project ? [project, 'project'] : [builtin, 'builtin']
+  if (!isAgent(chosen)) return { id: builtin, from: 'builtin', unknown: chosen }
+  if (absentNote(chosen, here)) return { id: builtin, from: 'builtin', absent: chosen }
+  if (!isTyped && chosen !== builtin) return { id: builtin, from: 'builtin', skipped: chosen }
   return { id: chosen, from }
 }
 
 /** The line for the person when a default was passed over, else null. */
 export function pickNote(picked) {
   if (picked.skipped) return `This project's default agent is ${agentName(picked.skipped)}, but sessions nobody typed the command for in a folder with no ticket (and the master) start in ${agentName(picked.id)} for now.`
+  if (picked.absent) return `This project's default agent is ${agentName(picked.absent)}, which is not installed on this Mac: starting ${agentName(picked.id)}.`
   if (picked.unknown) return `This project's default agent is "${picked.unknown}", which this version of Keel doesn't know: starting ${agentName(picked.id)}.`
   return null
 }
@@ -103,6 +116,8 @@ function main([cmd, dir = '.', ...rest]) {
   const file = stateFileOf(dir)
   const picked = pickAgent({ flag, ticket: file ? appOf(readFileSync(file, 'utf8')) : undefined, ...(flag || file ? {} : defaultsFor(dir)), isTyped: rest.includes('--typed') })
   if (!isAgent(picked.id)) { console.error(`keel session start: this ticket runs in "${picked.id}", which this version of Keel doesn't know: keel setup update, or pick one with --app`); return 1 }
+  const absent = absentNote(picked.id, appsPresent())
+  if (absent) { console.error(`keel session start: ${absent}: pick another with --app`); return 1 }
   if (flag && file) {
     if (flag !== DEFAULT_AGENT && isAutoOn(readFileSync(file, 'utf8'))) {
       const ready = autoReadyFor(flag, dir)

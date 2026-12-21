@@ -18,7 +18,7 @@
 #      KEEL_RULES_APPENDED=1; then the project's own rules, the files its profile
 #      names (profile.json `rules`, in its profile plugin; or, for a profile in
 #      the project list (keelProfile), each `<plugin>:<path>` reference that resolves)
-#   5. one line when setup is incomplete: run /keel:setup. Said when no project
+#   5. one line when setup is incomplete: run keel setup apply in a terminal. Said when no project
 #      is on the list, or when the Linear key is missing in a project whose
 #      profile names Linear as a source. Also said (docs/project-layers-contract.md,
 #      section 8): the project list is not valid JSON (and whether keel-board's last
@@ -162,12 +162,12 @@ if . "$SCRIPTS/lib/keel-config.sh" 2>/dev/null && . "$SCRIPTS/lib/project.sh" 2>
   if [ -n "$BROKEN_NOTE" ] && ! ksp_any_project; then
     CTX="$BROKEN_NOTE"
   elif ! ksp_any_project; then
-    CTX="Keel setup is incomplete on this machine (no project on the list yet). Tell the user once: run /keel:setup."
+    CTX="Keel setup is incomplete on this machine (no project on the list yet). Tell the user once: run keel setup apply in a terminal."
   elif [ "$LISTED" = 1 ] && [ "$(ksc_source LINEAR_API_KEY)" = unset ] \
     && ksp_profile_get '[.sources[]? | if type == "object" then .name else . end] | index("linear")' "$CWD" >/dev/null; then
     CTX="${CTX:+$CTX
 
-}Keel setup is incomplete on this machine (the Linear key is missing). Tell the user once: run /keel:setup."
+}Keel setup is incomplete on this machine (the Linear key is missing). Tell the user once: run keel setup apply in a terminal."
   fi
   if [ -n "$BROKEN_NOTE" ] && ksp_any_project; then
     CTX="${CTX:+$CTX

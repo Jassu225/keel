@@ -3,11 +3,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { cleanup, lock, run, unlock, wantedPlugins } from '../keel-copies.mjs';
+import { appliedPlugins, cleanup, lock, run, unlock, wantedPlugins } from '../keel-copies.mjs';
 import { codeDir, depsDir, keelCopyRoot } from './keel-home.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'keel-copies.mjs');
@@ -74,12 +74,39 @@ const cur = (home: string, p: string): string | null => {
   }
 };
 
-test('wantedPlugins: keel, installed or applied ones, those with a copy; never keel-master', () => {
+test('wantedPlugins: keel, installed or named ones, those with a copy; never keel-master', () => {
   assert.deepEqual(
-    wantedPlugins(['keel', 'keel-board', 'keel-slack', 'keel-master', 'keel-grain'], new Set(['keel-master', 'keel-slack']), new Set(['keel-grain']), new Set()),
+    wantedPlugins(['keel', 'keel-board', 'keel-slack', 'keel-master', 'keel-grain', 'keel-linear'], new Set(['keel-master', 'keel-slack']), new Set(['keel-grain']), new Set()),
     ['keel', 'keel-slack', 'keel-grain'],
   );
-  assert.deepEqual(wantedPlugins(['keel', 'keel-board'], new Set(), new Set(), new Set(['keel-board'])), ['keel', 'keel-board']);
+  assert.deepEqual(wantedPlugins(['keel', 'keel-linear'], new Set(), new Set(), new Set(['keel-linear'])), ['keel', 'keel-linear']);
+});
+
+test('appliedPlugins: applied lists everywhere; a shared list only where the project has a checkout here', () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'keel-applied-')));
+  try {
+    mkdirSync(join(home, 'here'), { recursive: true });
+    const config = join(home, '.keel/config');
+    mkdirSync(config, { recursive: true });
+    writeFileSync(join(config, 'projects.json'), JSON.stringify({ v: 1, projects: {
+      a: { roots: ['~/here'], settings: { keelPlugins: ['keel-linear@keel', 'ks-x@other'] } },
+      b: { roots: ['~/gone'], settings: { keelPlugins: ['keel-slack@keel'] }, keelPluginsApplied: ['keel-grain@keel'] },
+    } }));
+    assert.deepEqual([...appliedPlugins(config, home)].sort(), ['keel-grain', 'keel-linear']);
+    // The board on is not enough for keel-board: only a list naming it, or --with.
+    writeFileSync(join(config, 'projects.json'), JSON.stringify({ v: 1, projects: { a: { roots: ['~/here'], board: true } } }));
+    assert.deepEqual([...appliedPlugins(config, home)], []);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('--with names a plugin to copy (a first install asks for keel-board)', () => {
+  const m = mac();
+  const r = run('ensure', { ...m.env, KEEL_COPIES_WITH: 'keel-board' }, m.quiet);
+  assert.equal(r.state, 'updated', r.reason ?? '');
+  assert.equal(cur(m.home, 'keel-board'), '0.1.0');
+  assert.equal(cur(m.home, 'keel-master'), null, 'never keel-master, even asked');
 });
 
 test('ensure: the first copies from Claude Code\'s clone, with their dependencies, then current', () => {
@@ -88,7 +115,7 @@ test('ensure: the first copies from Claude Code\'s clone, with their dependencie
   assert.equal(r.state, 'updated', r.reason ?? '');
   assert.equal(cur(m.home, 'keel'), '1.0.0');
   assert.equal(cur(m.home, 'keel-slack'), '0.5.0');
-  assert.equal(cur(m.home, 'keel-board'), null, 'not installed, not listed: no copy');
+  assert.equal(cur(m.home, 'keel-board'), null, 'not installed, not named: no copy');
   assert.equal(cur(m.home, 'keel-master'), null);
   assert.equal(keelCopyRoot('keel', m.home), join(codeDir('keel', m.home), '1.0.0'));
   assert.ok(existsSync(join(codeDir('keel', m.home), '1.0.0', 'bin', 'keel')));
