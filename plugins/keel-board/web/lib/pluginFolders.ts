@@ -10,9 +10,9 @@
 import { closeSync, existsSync, openSync, readdirSync, readSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
-import { chooseInstalled, liveRoot, realFs, rootContext, type RootFs } from './ksroot';
+import { chooseInstalled, KEEL_MARKETPLACE, liveRoot, realFs, rootContext, type RootFs } from './ksroot';
 import { isObject, isPromptPath, parseRef } from './profileModel';
-import { configDir } from './keel-home.mjs';
+import { configDir, devPluginRoot, keelCopyRoot } from './keel-home.mjs';
 
 export interface Locations {
   home: string;
@@ -75,7 +75,7 @@ export function enabledPluginKeys(root: string, loc: Locations, fs: RootFs = rea
   return [...on].sort();
 }
 
-/** The folder of `<plugin>@<marketplace>` as Claude Code loads it for the project (twin of plugin-jobs.ts findPluginFolder). */
+/** The folder of `<plugin>@<marketplace>` as Claude Code loads it for the project; for `<name>@keel` the dev marker's clone first and Keel's own copy after a directory marketplace (twin of plugin-jobs.ts findPluginFolder). */
 export function findPluginFolder(key: string, projectRoot: string, loc: Locations, fs: RootFs = realFs): string | null {
   const at = key.indexOf('@');
   const name = key.slice(0, at);
@@ -85,6 +85,10 @@ export function findPluginFolder(key: string, projectRoot: string, loc: Location
     return isObject(j) && j.name === name;
   };
 
+  if (market === KEEL_MARKETPLACE) {
+    const dev = devPluginRoot(name, { KEEL_CONFIG_DIR: loc.configDir }, loc.home, fs);
+    if (dev) return dev;
+  }
   const markets = readJson(fs, join(loc.claudeDir, 'plugins', 'known_marketplaces.json'));
   const m = isObject(markets) && isObject(markets[market]) ? markets[market] : null;
   const src = m && isObject(m.source) ? m.source : null;
@@ -96,6 +100,10 @@ export function findPluginFolder(key: string, projectRoot: string, loc: Location
       const candidates = [isObject(entry) && typeof entry.source === 'string' ? resolve(location, entry.source) : null, join(location, 'plugins', name)];
       for (const dir of candidates) if (dir && fs.isDir(dir) && declares(dir)) return dir;
     }
+  }
+  if (market === KEEL_MARKETPLACE) {
+    const copy = keelCopyRoot(name, loc.home, fs);
+    if (copy) return copy;
   }
   const installed = readJson(fs, join(loc.claudeDir, 'plugins', 'installed_plugins.json'));
   const listed = isObject(installed) && isObject(installed.plugins) ? installed.plugins[key] : undefined;

@@ -34,6 +34,7 @@ import { DAEMON_STATUS_FRESH_MS, readDaemonStatusFile, selfSessions } from '@/li
 import { boardStreams } from '@/lib/liveRegistry';
 import { installedPlugins } from '@/lib/installedPlugins';
 import { boardDataDir } from '@/lib/boardConfig';
+import { isKeelCopy } from '@/lib/keel-home.mjs';
 import { belongsHere, tryBoardPort } from '@/lib/tryMode';
 
 export const dynamic = 'force-dynamic';
@@ -68,12 +69,12 @@ interface ProcInfo {
 const DAEMON = 'keel-board daemon';
 const BOARD = 'board (web)';
 
-/** The plugin folder a build file names, as a Build (twin of src/lib/build-info.ts isMarketplaceCopy: an installed copy lives under ~/.claude/plugins/cache/). */
+/** The plugin folder a build file names, as a Build (twin of src/lib/build-info.ts: an installed copy lives under ~/.claude/plugins/cache/, Keel's own under ~/.keel/plugins/<plugin>/code/; neither is a dev build). */
 function buildFrom(path: string): Build | undefined {
   try {
     const root = JSON.parse(readFileSync(path, 'utf8'))?.pluginRoot;
     if (typeof root !== 'string' || !root) return undefined;
-    return { dev: !root.startsWith(join(homedir(), '.claude', 'plugins', 'cache') + sep), pluginRoot: root };
+    return { dev: !isKeelCopy(root, homedir()) && !root.startsWith(join(homedir(), '.claude', 'plugins', 'cache') + sep), pluginRoot: root };
   } catch {
     return undefined;
   }

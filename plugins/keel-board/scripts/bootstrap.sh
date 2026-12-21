@@ -21,7 +21,7 @@
 # (`keel-board update`, which restarts it itself) skips the daemon restart.
 set -euo pipefail
 
-PLUGIN_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PLUGIN_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 TRY=0
 [ "${KEEL_TRY:-}" = 1 ] && TRY=1
 if [ "$TRY" = 1 ]; then
@@ -50,24 +50,24 @@ PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 for t in node jq git; do
   command -v "$t" >/dev/null 2>&1 || { echo "[keel-board] $t not found on PATH — keel-board is not set up (brew install $t, then /keel:setup)" >&2; exit 0; }
 done
-# Record this plugin's folder in the Keel registry, for a clone only (as the keel
-# plugin's ks_register_root): an installed copy lives in a versioned cache folder
-# that an update leaves behind, so it is never recorded — keel root and
-# lib/ksroot.ts derive it from Claude Code's installed_plugins.json each time.
-# `mode: marketplace` entries (written before that) are dropped. Best effort.
-KEEL_REG="$(kh_config_dir)/plugins.json"
-KEEL_REG_ROOT="$PLUGIN_ROOT"
-case "$PLUGIN_ROOT" in
-  "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/cache/"*|"$HOME/.claude/plugins/cache/"*) KEEL_REG_ROOT="" ;;
-esac
-if { [ -n "$KEEL_REG_ROOT" ] || jq -e 'any(.[]?; .mode? == "marketplace")' "$KEEL_REG" >/dev/null 2>&1; } \
-   && mkdir -p "$(dirname "$KEEL_REG")" 2>/dev/null; then
-  { [ -s "$KEEL_REG" ] && cat "$KEEL_REG" || echo '{}'; } 2>/dev/null \
-    | jq --arg r "$KEEL_REG_ROOT" --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '
-        with_entries(select(.value.mode? != "marketplace"))
-        | if $r == "" then . else .["keel-board"] = {root: $r, mode: "local", seenAt: $t} end' \
-        >"$KEEL_REG.tmp.$$" 2>/dev/null \
-    && mv "$KEEL_REG.tmp.$$" "$KEEL_REG" 2>/dev/null || rm -f "$KEEL_REG.tmp.$$" 2>/dev/null
+# The Keel registry is no longer written here (docs/app-neutral-setup-plan.md, Step 3):
+# `keel root` finds a clone by the dev marker or a directory marketplace, and Keel's own
+# copy (~/.keel/plugins/keel-board/code/current) by itself. Try mode alone still records
+# its clone, in its own config folder's plugins.json (its lookup reads it); never a
+# plugin-cache folder or a Keel copy.
+if [ "$TRY" = 1 ] && [ -n "${KEEL_CONFIG_DIR:-}" ] && ! kh_is_copy "$PLUGIN_ROOT"; then
+  case "$PLUGIN_ROOT" in
+    "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/cache/"*|"$HOME/.claude/plugins/cache/"*) ;;
+    *)
+      KEEL_REG="$(kh_config_dir)/plugins.json"
+      if mkdir -p "$(dirname "$KEEL_REG")" 2>/dev/null; then
+        { [ -s "$KEEL_REG" ] && cat "$KEEL_REG" || echo '{}'; } 2>/dev/null \
+          | jq --arg r "$PLUGIN_ROOT" --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+              '.["keel-board"] = {root: $r, mode: "local", seenAt: $t}' >"$KEEL_REG.tmp.$$" 2>/dev/null \
+          && mv "$KEEL_REG.tmp.$$" "$KEEL_REG" 2>/dev/null || rm -f "$KEEL_REG.tmp.$$" 2>/dev/null
+      fi
+      ;;
+  esac
 fi
 
 # A path stored as ~/…, $HOME/… or ${HOME}/… (the same on every machine): the
@@ -349,6 +349,14 @@ if NEWER_ROOT="$(kb_newer_root "$DAEMON_DIR/build.json" "$PLUGIN_VERSION")" && [
   echo "[keel-board] the daemon runs keel-board $(jq -r '.version' "$DAEMON_DIR/build.json"), newer than this copy ($PLUGIN_VERSION): handing over to $NEWER_ROOT (/reload-plugins loads it here)" >&2
   trap - EXIT
   exec "$NEWER_ROOT/scripts/bootstrap.sh"
+fi
+# Keel's own copy of this release (or a newer one) is the one to build from: a Claude Code
+# cache copy hands over to it (scripts/newer-build.sh kb_keel_copy_root; never under either
+# dev marker). A Keel copy isn't under the cache, so it never hands over: no loop.
+if [ "$TRY" = 0 ] && KEEL_COPY="$(kb_keel_copy_root "$PLUGIN_VERSION" "$PLUGIN_ROOT" "$DATA_DIR")"; then
+  echo "[keel-board] Keel's own copy of keel-board is $(jq -r '.version' "$KEEL_COPY/.claude-plugin/plugin.json"), not older than this copy ($PLUGIN_VERSION): handing over to $KEEL_COPY" >&2
+  trap - EXIT
+  exec "$KEEL_COPY/scripts/bootstrap.sh"
 fi
 BUILD_STALE=0
 if [ "$(jq -r '"\(.version // "")|\(.pluginRoot // "")"' "$DAEMON_DIR/build.json" 2>/dev/null || true)" != "$PLUGIN_VERSION|$PLUGIN_ROOT" ]; then

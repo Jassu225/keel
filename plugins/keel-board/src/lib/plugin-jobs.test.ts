@@ -38,6 +38,7 @@ import {
   type JobSpec,
   type Locations,
 } from './plugin-jobs.js';
+import { fixtureCases, layOut } from './keel-root-fixture.js';
 
 const made: string[] = [];
 after(() => {
@@ -617,3 +618,17 @@ test('decide: a backlog goes out MAX_RECORDS_PER_RUN at a time', () => {
   assert.equal(d2.records.length, 5);
   assert.equal(new Set([...d1.records, ...d2.records].map((r) => r.uid)).size, MAX_RECORDS_PER_RUN + 5);
 });
+
+// The shared fixture (plugins/keel/scripts/lib/fixtures/keel-root.json): key <plugin>@keel, projectRoot = cwd.
+// KEEL_ROOT_<NAME> is the shell's and liveRoot's; Claude Code's own view (findPluginFolder) has no such override.
+for (const c of fixtureCases.filter((x) => !x.env)) {
+  test(`findPluginFolder fixture: ${c.name}`, () => {
+    const l = layOut(c);
+    try {
+      const loc: Locations = { home: l.home, claudeDir: join(l.home, '.claude'), configDir: join(l.home, '.keel', 'config') };
+      assert.equal(findPluginFolder(`${c.plugin}@keel`, l.cwd, loc), l.want);
+    } finally {
+      l.cleanup();
+    }
+  });
+}

@@ -17,7 +17,8 @@
 //                                    what the Errors page shows (<data dir>/plugin-page-errors.json)
 //
 // Which plugins are on, and where they are, follows web/lib/pluginFolders.ts and
-// src/lib/plugin-jobs.ts (enabledPluginKeys, findPluginFolder), in plain JS; the project
+// src/lib/plugin-jobs.ts (enabledPluginKeys, findPluginFolder: for `<name>@keel` the dev marker's
+// clone, a directory marketplace, Keel's own copy, then Claude Code's install), in plain JS; the project
 // folders come from the projects.json in Keel's config folder (web/lib/keel-home.mjs).
 // A plugin that is on in several projects with different folders is built once, from its
 // highest version.
@@ -26,7 +27,7 @@ import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, r
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { configDir } from '../web/lib/keel-home.mjs';
+import { configDir, devPluginRoot, keelCopyRoot } from '../web/lib/keel-home.mjs';
 
 export const PLUGIN_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 export const PAGE_ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -126,8 +127,8 @@ function chooseInstalled(entries, cwd) {
   return newest(wide.length ? wide : live);
 }
 
-/** The folder of `<plugin>@<marketplace>` as Claude Code loads it for the project at `projectRoot`. */
-export function findPluginFolder(key, projectRoot, claudeDir, cfgDir) {
+/** The folder of `<plugin>@<marketplace>` as Claude Code loads it for the project at `projectRoot`; for `<name>@keel` the dev marker's clone first and Keel's own copy after a directory marketplace. */
+export function findPluginFolder(key, projectRoot, claudeDir, cfgDir, home = homedir()) {
   const at = key.indexOf('@');
   const name = key.slice(0, at);
   const market = key.slice(at + 1);
@@ -135,6 +136,11 @@ export function findPluginFolder(key, projectRoot, claudeDir, cfgDir) {
     const j = readJson(join(dir, '.claude-plugin', 'plugin.json'));
     return isObject(j) && j.name === name;
   };
+  const fs = { read: (p) => { try { return readFileSync(p, 'utf8'); } catch { return null; } }, isDir, realpath: real };
+  if (market === 'keel') {
+    const dev = devPluginRoot(name, { KEEL_CONFIG_DIR: cfgDir }, home, fs);
+    if (dev) return dev;
+  }
   const markets = readJson(join(claudeDir, 'plugins', 'known_marketplaces.json'));
   const m = isObject(markets) && isObject(markets[market]) ? markets[market] : null;
   const src = m && isObject(m.source) ? m.source : null;
@@ -146,6 +152,10 @@ export function findPluginFolder(key, projectRoot, claudeDir, cfgDir) {
       const candidates = [isObject(entry) && typeof entry.source === 'string' ? resolve(location, entry.source) : null, join(location, 'plugins', name)];
       for (const dir of candidates) if (dir && isDir(dir) && declares(dir)) return dir;
     }
+  }
+  if (market === 'keel') {
+    const copy = keelCopyRoot(name, home, fs);
+    if (copy) return copy;
   }
   const installed = readJson(join(claudeDir, 'plugins', 'installed_plugins.json'));
   const listed = isObject(installed) && isObject(installed.plugins) ? installed.plugins[key] : undefined;
@@ -248,7 +258,7 @@ export function discover({ home, env } = {}) {
   for (const { id, root } of projectRoots(cfgDir, homeDir)) {
     for (const key of enabledPluginKeys(root, claudeDir)) {
       const name = key.slice(0, key.indexOf('@'));
-      const folder = findPluginFolder(key, root, claudeDir, cfgDir);
+      const folder = findPluginFolder(key, root, claudeDir, cfgDir, homeDir);
       if (!folder || !existsSync(join(folder, 'keel-plugin.json'))) continue;
       const version = versionOf(folder);
       const cur = found.get(name);

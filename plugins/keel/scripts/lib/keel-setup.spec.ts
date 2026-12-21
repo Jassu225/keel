@@ -3,7 +3,7 @@
 // reports missing config without touching anything (throwaway HOME).
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -1531,4 +1531,113 @@ test('claude-settings: the sandbox off writes no knowledge base entry; a file th
   const r = apply()
   assert.equal(readFileSync(local, 'utf8'), '{ not json')
   assert.match(r.stdout, /is not valid JSON, so it was left alone/)
+})
+
+// Keel's own copy (docs/app-neutral-setup-plan.md, "Step 3"): `shims` makes the first copies from
+// Claude Code's clone of the marketplace; `update` then runs in keel mode.
+function copyFixture() {
+  const home = realpathSync(mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'ks-update-copy-')))
+  mkdirSync(join(home, '.claude'), { recursive: true })
+  writeFileSync(join(home, '.claude', 'settings.json'), '{}')
+  mkdirSync(join(home, 'karmasuite'))
+  const origin = join(home, 'origin')
+  git(home, 'init', '-b', 'main', origin)
+  mkdirSync(join(origin, '.claude-plugin'), { recursive: true })
+  writeFileSync(join(origin, '.claude-plugin', 'marketplace.json'), JSON.stringify({ name: 'keel', plugins: ['keel', 'keel-board'].map((n) => ({ name: n, source: `./plugins/${n}` })) }))
+  pluginDir(join(origin, 'plugins', 'keel'), 'keel', '1.0.0')
+  pluginDir(join(origin, 'plugins', 'keel-board'), 'keel-board', '0.2.0')
+  stubCommands(home, join(origin, 'plugins', 'keel'), join(origin, 'plugins', 'keel-board'))
+  git(origin, 'add', '-A')
+  git(origin, 'commit', '-m', 'init')
+  const pd = join(home, '.claude', 'plugins')
+  const mk = join(pd, 'marketplaces', 'keel')
+  git(home, 'clone', origin, mk)
+  writeFileSync(join(pd, 'known_marketplaces.json'), JSON.stringify({ keel: { source: { source: 'git', url: origin }, installLocation: mk } }))
+  // keel-board installed for the user in Claude Code; keel itself has no record (no app update).
+  const cacheBoard = pluginDir(join(pd, 'cache', 'keel', 'keel-board', '0.2.0'), 'keel-board', '0.2.0')
+  writeFileSync(join(pd, 'installed_plugins.json'), JSON.stringify({ version: 2, plugins: { 'keel-board@keel': [{ scope: 'user', installPath: cacheBoard, version: '0.2.0' }] } }))
+  const bin = join(home, 'stub-bin')
+  exe(join(bin, 'claude'), CLAUDE_STUB.replace('__HOME__', home))
+  const env = { KEEL_COPIES_URL: origin, KEEL_ROOT_KEEL_MASTER: join(home, 'none'), KEEL_ROOT_KEEL_BROWSER: join(home, 'none'), ...GIT_ENV }
+  const release = (files: Record<string, string>) => {
+    for (const [p, v] of Object.entries(files)) pluginDir(join(origin, 'plugins', p), p, v)
+    git(origin, 'commit', '-am', 'release')
+  }
+  const setup = (args: string[]) =>
+    spawnSync(join(SCRIPTS_DIR, 'keel-setup'), args, {
+      encoding: 'utf8',
+      cwd: home,
+      env: { PATH: `${bin}:${process.env.PATH ?? ''}`, HOME: home, KEEL_SECURITY_BIN: '/usr/bin/false', KSC_LEGACY_FILES: '', KEEL_CLAUDE_BIN: join(bin, 'claude'), KEEL_PROJECT_ROOT_PATH: join(home, 'karmasuite'), ...env },
+      timeout: 60_000,
+    })
+  const code = (p: string, v: string) => join(home, '.keel', 'plugins', p, 'code', v)
+  return { home, origin, bin, env, release, setup, code }
+}
+
+test('shims: the first copies come from Claude Code\'s clone; the shims run them; the registry entry for a copied plugin goes', () => {
+  const c = copyFixture()
+  mkdirSync(join(c.home, '.keel', 'config'), { recursive: true })
+  writeFileSync(join(c.home, '.keel', 'config', 'plugins.json'), JSON.stringify({ keel: { root: c.origin, mode: 'local' }, 'keel-browser': { root: join(c.home, 'karmasuite'), mode: 'local' } }))
+  const r = c.setup(['shims'])
+  assert.equal(r.status, 0, r.stderr)
+  assert.equal(readlinkSync(join(c.home, '.keel', 'plugins', 'keel', 'code', 'current')), '1.0.0')
+  assert.equal(readlinkSync(join(c.home, '.keel', 'plugins', 'keel-board', 'code', 'current')), '0.2.0')
+  const shim = readFileSync(join(c.home, '.local', 'bin', 'keel-board'), 'utf8')
+  assert.match(shim, /^# keel-shim-rev 5$/m)
+  const reg = JSON.parse(readFileSync(join(c.home, '.keel', 'config', 'plugins.json'), 'utf8'))
+  assert.deepEqual(Object.keys(reg), ['keel-browser'], 'keel has a copy now; keel-browser has none and keeps its entry')
+})
+
+test('update (keel mode): --check compares; update moves the pointers, runs the new copy\'s shims and restarts keel-board from its copy', () => {
+  const c = copyFixture()
+  assert.equal(c.setup(['shims']).status, 0)
+  c.release({ keel: '1.1.0', 'keel-board': '0.3.0' })
+  const chk = runUpdate(c.home, c.bin, ['--check', '--json'], c.env)
+  assert.equal(chk.status, 0, chk.stderr)
+  assert.equal(chk.out?.mode, 'keel')
+  assert.equal(chk.out?.state, 'available')
+  assert.equal(readlinkSync(join(c.home, '.keel', 'plugins', 'keel', 'code', 'current')), '1.0.0')
+  const up = runUpdate(c.home, c.bin, ['--json'], c.env)
+  assert.equal(up.status, 0, up.stderr)
+  assert.equal(up.out?.state, 'updated', up.out?.reason ?? '')
+  assert.deepEqual(up.out?.plugins.map((p) => [p.plugin, p.from, p.to]), [['keel-board', '0.2.0', '0.3.0'], ['keel', '1.0.0', '1.1.0']])
+  assert.equal(readlinkSync(join(c.home, '.keel', 'plugins', 'keel', 'code', 'current')), '1.1.0')
+  assert.deepEqual(lines(join(c.home, 'shims-calls')), [`${c.code('keel', '1.1.0')}|shims`])
+  assert.equal(lines(join(c.home, 'flow-calls'))[0]?.split('|')[0], c.code('keel-board', '0.3.0'))
+  const again = runUpdate(c.home, c.bin, ['--json'], c.env)
+  assert.equal(again.out?.state, 'current')
+})
+
+test('dev on|off: the marker sends every command to the clone; off goes back to Keel\'s copy', () => {
+  const c = copyFixture()
+  assert.equal(c.setup(['shims']).status, 0)
+  const on = c.setup(['dev', 'on', c.origin])
+  assert.equal(on.status, 0, on.stderr)
+  assert.equal(JSON.parse(readFileSync(join(c.home, '.keel', 'config', 'dev.json'), 'utf8')).root, c.origin)
+  const root = spawnSync('bash', ['-c', `. "${join(SCRIPTS_DIR, 'lib', 'keel-root.sh')}"; ksr_live_root keel-board`], { encoding: 'utf8', cwd: c.home, env: { PATH: process.env.PATH, HOME: c.home } })
+  assert.equal(root.stdout, join(c.origin, 'plugins', 'keel-board'))
+  assert.match(c.setup(['dev', 'status']).stdout, /^on: /)
+  const off = c.setup(['dev', 'off'])
+  assert.equal(off.status, 0, off.stderr)
+  assert.ok(!existsSync(join(c.home, '.keel', 'config', 'dev.json')))
+  assert.match(c.setup(['dev', 'status']).stdout, /^off/)
+})
+
+test('update (keel mode) with Claude Code installs: one plugins entry per plugin; the app\'s records under apps.claudeCode', () => {
+  const c = copyFixture()
+  const pd = join(c.home, '.claude', 'plugins')
+  const cacheKeel = pluginDir(join(pd, 'cache', 'keel', 'keel', '1.0.0'), 'keel', '1.0.0')
+  const ip = JSON.parse(readFileSync(join(pd, 'installed_plugins.json'), 'utf8'))
+  ip.plugins['keel@keel'] = [{ scope: 'local', projectPath: join(c.home, 'karmasuite'), installPath: cacheKeel, version: '1.0.0' }]
+  writeFileSync(join(pd, 'installed_plugins.json'), JSON.stringify(ip))
+  assert.equal(c.setup(['shims']).status, 0)
+  c.release({ keel: '1.1.0' })
+  const up = runUpdate(c.home, c.bin, ['--json'], c.env)
+  assert.equal(up.status, 0, up.stderr)
+  const names = up.out?.plugins.map((p) => p.plugin) ?? []
+  assert.deepEqual([...new Set(names)].sort(), [...names].sort(), 'no plugin twice')
+  assert.deepEqual(up.out?.plugins.find((p) => p.plugin === 'keel') && [up.out.plugins.find((p) => p.plugin === 'keel')!.from, up.out.plugins.find((p) => p.plugin === 'keel')!.to], ['1.0.0', '1.1.0'])
+  const apps = (up.out as unknown as { apps: { claudeCode?: { plugin: string }[] } }).apps
+  assert.ok(apps.claudeCode?.some((p) => p.plugin === 'keel'), JSON.stringify(apps))
+  assert.ok(lines(join(c.home, 'claude-calls')).some((l) => l.includes('plugin marketplace update keel')), 'the app part ran')
 })

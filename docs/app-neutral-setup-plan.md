@@ -242,9 +242,10 @@ Stage 1:
    SessionStart hook as a check. Claude Code: installs for the user, switches in the checkout's
    `.claude/settings.local.json` (its worktrees read it); Codex: each worktree's `.codex/config.toml`.
    **Step 2 design (2026-12-21):** see "Step 2: `keel setup sync`" below.
-3. Keel's copy: clones, versioned copies, `current`, deps by lock hash, cleanup; the dev marker and
-   the `plugins.json` migration; `keel root`, shims and the twins with the Claude Code fallback;
-   keel-board's third build mode, same release; fixture test.
+3. **Done (keel 2.29.0, keel-board 0.40.0):** Keel's copy: clone, versioned copies, `current`, deps
+   by lock hash, cleanup; the dev marker and the `plugins.json` migration; `keel root`, shims and the
+   twins with the Claude Code fallback; keel-board's third build mode, same release; fixture test.
+   See "Step 3: Keel's own copy" below.
 4. Claude Code's hooks as trampolines.
 5. `agents.mjs`; doctor/init per app; `keel setup update` and the
    first install with no `claude`; `/keel:setup` to the stash.
@@ -347,6 +348,117 @@ Stage 2: app adapters; the master's app choice; both apps' marketplaces on Keel'
 Code allows a versioned cache from it); drop the fallbacks; `ks-suite`.
 
 Versions: keel minor, keel-board minor per stage (no data format raise: new optional fields only).
+
+## Step 3: Keel's own copy
+
+Written 2026-12-21 before building, revised after a Fable review against the code (2 blockers,
+9 should-fix, 2 nits; all taken), built the same day as written here, except: `ensure` never goes
+to the network (only Claude Code's clone; `update` fetches), and the shims also check the declared
+name of a dev-marker, directory-marketplace or copy folder (one `jq` call more per run). keel 2.29.0, keel-board 0.40.0 (and keel-linear, keel-slack,
+keel-grain patch raises: their `ensure-deps.sh` changes); no store change. One program,
+`plugins/keel/scripts/keel-copies.mjs` (Node built-ins only: it runs before any `npm ci`), its
+decisions in pure functions, so its tests run in a fake `HOME` with a local bare repository as the
+marketplace. Only the `keel` marketplace: other marketplaces (`ks-karmasuite`, private, its own
+dependent rules on Claude Code's records) wait for step 5.
+
+**Layout** (paths only from `keel-home.*`, which gains them and the lookup below):
+- `~/.keel/marketplaces/keel.git`: a bare clone, Keel's alone. The first one is cloned from Claude
+  Code's own copy of the marketplace (`~/.claude/plugins/marketplaces/keel`: local, no network, no
+  sign-in), then its `origin` is set to that copy's remote (HTTPS; keel is public) or
+  `https://github.com/Jassu225/keel.git`. Fetches run with `GIT_TERMINAL_PROMPT=0`, ssh in batch mode
+  and a timeout. A clone git can't read (a cut-off fetch) is cloned again, once.
+- `~/.keel/plugins/<plugin>/code/<version>/`: one copy per release, `git archive <commit>
+  plugins/<plugin>` extracted into `code/.tmp-<version>-<pid>` and renamed in. A version folder
+  already there is reused (a released version never changes). Its record is beside it, outside the
+  copy: `code/.meta/<version>.json` (`version`, `commit`, `madeAt`, `retiredAt`).
+- `~/.keel/plugins/<plugin>/code/current`: a relative symlink to `<version>`, replaced by a rename,
+  **per plugin** once that plugin's copy and dependencies are ready (one failed `npm ci` holds back
+  only its plugin), and only upward (a pointer never moves to an older version except by a person).
+- `~/.keel/plugins/<plugin>/deps/<hash>/node_modules`: `npm ci` once per `scripts/package-lock.json`
+  hash, built in a temp folder and renamed in; the copy's `scripts/node_modules` links to it. Only
+  `scripts/` (keel, keel-linear, keel-slack, keel-grain); keel-board's `src/` and `web/`
+  dependencies stay where `bootstrap.sh` and `keel-board open` put them.
+- `~/.keel/config/dev.json`: the dev marker, `{ root: <clone top>, since, by }`.
+- One lock, `~/.keel/plugins/keel/data/copies.lock` (a folder, with pid; a dead pid's is taken over),
+  so two runs never build the same copy or `deps/<hash>`. Independent of `update.lock` (a 2.28.x
+  updater hands its lock to nobody).
+
+**What is copied.** From the keel marketplace: `keel`, and each other Keel plugin that Claude Code has
+an install record of on this Mac or that a listed project's `keelPluginsApplied` names. (Not every
+plugin: several readers take "resolves" as "installed": the shims, `want_excluded`, `master-project.sh`,
+`register.tsx`.) `keel-master` is not copied in stage 1 (below).
+
+**`keel root <plugin>`, one rule** for the shims and the five twins. Steps 2–4 live once, in
+`keel-home.mjs` (`keelCopyRoot`, `devRoot`) and `keel-home.sh`, which are already kept identical
+by `keel-home.spec.ts`; each twin calls them and keeps its own rest:
+1. `KEEL_ROOT_<NAME>`;
+2. the dev marker's `<root>/plugins/<name>` (must declare the name);
+3. a directory marketplace (stage 1 only: Claude Code reads that clone in place, so the commands
+   keep running what the app loads; how `init-dev` Macs work today, so they need no move);
+4. `~/.keel/plugins/<name>/code/current`, resolved to its real `<version>` folder (a running script
+   never sees the pointer move under it; the folder stays 14 days), must declare the name;
+5. today's rest: `installed_plugins.json`, the registry's `mode: local` entries, the sibling.
+One fixture (`plugins/keel/scripts/lib/fixtures/keel-root.json`: a fake home's files and the folder
+expected per case) is run by each twin's test. **Shims:** the line `# keel-shim v4` stays verbatim (a
+2.28.x SessionStart rewrites any shim without it, which would undo this) and a new line
+`# keel-shim-rev 5` is what new code checks; the loop resolves a symlink with `pwd -P`.
+
+**On-demand plugins stay on Claude Code's marketplace clone** in stage 1 (`ksr_marketplace_root`
+unchanged): the master is Claude Code only until stage 2, `--plugin-dir` on that clone keeps
+`/reload-plugins` working, and a versioned copy would freeze it and be deleted under a long run.
+
+**Dependencies.** A Keel copy is a third kind of root, beside a clone and Claude Code's cache:
+`deps_install`, `ensure-setup.sh` and the three `ensure-deps.sh` never `npm ci` inside one (they ask
+`keel-copies deps <root>`). `update_deps` and `deps_cmd` cover Claude Code's installed keel (and the
+CLI plugins) too while `claude` is present: its module reads `scripts/node_modules` from the cache
+copy (`register.tsx`), whatever the shims run.
+
+**The registry.** `ks_register_root` refuses a Keel copy (as it refuses Claude's cache);
+`ensure-setup.sh` and `bootstrap.sh` stop registering. In `keel setup shims`, an entry is dropped only
+once that plugin has a `current`; a `keel` directory marketplace with no marker becomes the marker.
+Try mode (its own `KEEL_CONFIG_DIR`) is left alone.
+
+**The dev marker.** `init-dev` writes it; `keel setup dev on|off` writes or removes it (`off` makes
+the copies first). `keel-board-dev` keeps its own marker in the data folder (deviation from Design
+§1: writing Keel's would move every plugin onto the clone); its `off` goes back to what the resolver
+names, and its "runs from a clone" check knows a Keel copy.
+
+**`keel setup update`.** The mode is decided before any git call, by the real path:
+- `clone` (the dev marker or a directory marketplace): today's `git pull --ff-only`; no copies (a
+  clone may be ahead of its upstream; copies are made at `dev off`).
+- `keel` (keel's resolved root is under `~/.keel/plugins/keel/code/`): `keel-copies update` (fetch,
+  copies, deps, pointers, cleanup); then, where `claude` is on PATH with Keel install records, today's
+  `update_marketplace` for the app; dependents as today; then the new copy's `keel-setup shims`,
+  deps, codex, sync, and `keel-board update --no-fetch` when keel-board's `current` (or Claude Code's
+  install of it) moved. A pointer that moved plus a failed app update is `updated` with the reason;
+  a failed fetch with nothing moved is `failed`. `--check` fetches and compares: `available` when a
+  newer release is out or a Claude Code record is behind `current`. JSON `mode: "keel"`.
+- `marketplace` (no copy yet: a Mac on 2.28.x): today's path; the new copy's `keel-setup shims` makes
+  the first copies (`keel-copies ensure`) before writing a shim. **Every run tries again** when keel
+  has no `current` (the "nothing new" branch too), so a failed first copy doesn't wait for a release.
+  Until a copy exists everything keeps today's lookup.
+
+**Cleanup** (end of each `keel-copies update`): a copy that is not `current` gets `retiredAt` when the
+pointer leaves it (cleared if the pointer comes back), and is removed 14 days later; a `deps/<hash>`
+no kept copy links to goes with it; `.tmp-*` folders older than a day go.
+
+**keel-board** (same release): mode `keel` decided by the real path before any git call
+(`build-info.ts`, `update.ts`, `/api/processes`' twin; a `$HOME` inside a dotfiles work tree would
+otherwise make a copy a clone); the Processes page says "Keel's copy". `update.ts`: a `keel` root →
+the `keel setup update` step (no old-steps fallback), the new root = `current` resolved.
+`bootstrap.sh` and `bin/keel-board` take their folder with `pwd -P`; a Claude Code cache copy whose
+version is not newer than Keel's `current` hands over to it (`newer-build.sh kb_keel_copy_root`),
+except under either dev marker, so the daemon and board stop flipping between two folders of one
+release at each session start.
+
+**Doctor.** `keel:copy`: each copied plugin's `current` against Claude Code's install of it (warn when
+they differ), the dev marker when set, and a warning when a sandbox write allowance covers
+`~/.keel/plugins/*/code`, `deps` or `~/.keel/marketplaces` (code run outside the sandbox; nothing
+guards it as Claude Code guards its cache).
+
+**Not in step 3:** other marketplaces (step 5); `keel-master` from Keel's copy (stage 2); Claude
+Code's user-wide installs and the removal of local records (asked in the Inbox, with the Claude Code
+adapter); hook trampolines (step 4); first install with no `claude` (step 5).
 
 ## Later
 

@@ -7,7 +7,10 @@
 // dist/. Without it (an older bootstrap), the plugin folder comes from the Keel
 // registry and the version from its plugin.json.
 //
-// Install mode:
+// Install mode, decided by the folder's real path before any git call (a $HOME inside a dotfiles
+// work tree would otherwise make a copy a clone):
+//   keel         the folder is one of Keel's own copies, ~/.keel/plugins/<plugin>/code/<version>
+//                (docs/app-neutral-setup-plan.md, Step 3); updated only by `keel setup update`
 //   marketplace  the folder is under ~/.claude/plugins/cache/ (an installed copy)
 //   clone        the folder is in a git work tree (a clone, e.g. a directory marketplace)
 //   unknown      neither: it can't be updated by `keel-board update`
@@ -18,9 +21,10 @@
 // committed, or just pulled), and the daemon must still never update itself,
 // check for or announce a release, or raise the store's version.
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
+import { isKeelCopy } from './keel-home.mjs';
 
 export const BUILD_FILE = 'build.json';
 /** bin/keel-board-dev's marker, in the data folder: { root, since }. */
@@ -51,7 +55,7 @@ export type Git = (args: string[], cwd: string) => string;
 export const realGit: Git = (args, cwd) =>
   execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 15_000 }).trim();
 
-export type InstallMode = 'marketplace' | 'clone' | 'unknown';
+export type InstallMode = 'keel' | 'marketplace' | 'clone' | 'unknown';
 
 export interface CloneState {
   /** The work tree's top folder. */
@@ -93,11 +97,30 @@ export function devReason(c: CloneState): string | null {
   return null;
 }
 
+/** The folder under Claude Code's plugin cache, by its path or its real path (bootstrap.sh takes its
+ * folder with `pwd -P`, and ~/.claude or its plugins folder may be a link). */
 export function isMarketplaceCopy(root: string, home = homedir()): boolean {
-  return root.startsWith(join(home, '.claude', 'plugins', 'cache') + sep);
+  return cacheRelative(root, home) !== null;
+}
+
+/** The root's path below ~/.claude/plugins/cache (by path, else by real path), or null. */
+export function cacheRelative(root: string, home = homedir()): string | null {
+  const cache = join(home, '.claude', 'plugins', 'cache');
+  if (root.startsWith(cache + sep)) return root.slice(cache.length + 1);
+  const real = (p: string): string | null => {
+    try {
+      return realpathSync(p);
+    } catch {
+      return null;
+    }
+  };
+  const rc = real(cache);
+  const rr = real(root);
+  return rc && rr && rr.startsWith(rc + sep) ? rr.slice(rc.length + 1) : null;
 }
 
 export function installMode(root: string | null, clone: CloneState | null, home = homedir()): InstallMode {
+  if (root && isKeelCopy(root, home)) return 'keel';
   if (root && isMarketplaceCopy(root, home)) return 'marketplace';
   if (clone) return 'clone';
   return 'unknown';
@@ -153,7 +176,7 @@ export function detectBuild(opts: {
   let root = file?.pluginRoot && existsSync(file.pluginRoot) ? file.pluginRoot : null;
   if (!root) root = opts.findRoot();
   const version = file?.version || (root ? pluginVersion(root) : null) || opts.fallbackVersion;
-  const clone = root && !isMarketplaceCopy(root, opts.home) ? cloneState(root, opts.git ?? realGit) : null;
+  const clone = root && !isKeelCopy(root, opts.home ?? homedir()) && !isMarketplaceCopy(root, opts.home) ? cloneState(root, opts.git ?? realGit) : null;
   const mode = installMode(root, clone, opts.home);
   const devMode = readDevMode(opts.dataDir ?? dirname(opts.daemonDir));
   const why = devMode ? DEV_MODE_REASON : clone ? devReason(clone) : null;

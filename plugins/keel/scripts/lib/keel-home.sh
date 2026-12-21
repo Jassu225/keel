@@ -3,7 +3,7 @@
 # layout: the new folder when it exists, else the old one when that exists, else
 # the new one. The same file is in plugins/keel/scripts/lib/ and
 # plugins/keel-board/scripts/: change both (keel-home.spec.ts compares them).
-# Source it; no node, no jq.
+# Source it; no node (the plugin lookups need jq).
 
 _kh_pick() { if [ -d "$1" ] || [ ! -d "$2" ]; then printf '%s' "$1"; else printf '%s' "$2"; fi; }
 
@@ -21,6 +21,50 @@ kh_time_dir() {
 
 # A plugin's own folder: kh_plugin_dir <plugin> config|data. keel-board's data: kh_board_data.
 kh_plugin_dir() { printf '%s' "$HOME/.keel/plugins/$1/$2"; }
+
+# Keel's own copies of a plugin (code/<version>, code/current) and its CLI dependencies.
+kh_code_dir() { printf '%s' "$HOME/.keel/plugins/$1/code"; }
+kh_deps_dir() { printf '%s' "$HOME/.keel/plugins/$1/deps"; }
+kh_marketplaces_dir() { printf '%s' "$HOME/.keel/marketplaces"; }
+kh_dev_file() { printf '%s/dev.json' "$(kh_config_dir)"; }
+
+# The dev marker's clone (exit 1 when unset or gone). Needs jq.
+kh_dev_root() {
+  local r
+  r="$(jq -r '.root // empty | strings' "$(kh_dev_file)" 2>/dev/null)" || return 1
+  r="${r%/}"
+  [ -n "$r" ] && [ -d "$r" ] || return 1
+  printf '%s' "$r"
+}
+
+_kh_declares() { [ "$(jq -r '.name // empty' "$1/.claude-plugin/plugin.json" 2>/dev/null)" = "$2" ]; }
+
+# Step 2 of keel root: <dev clone>/plugins/<name>, declaring <name>.
+kh_dev_plugin_root() {
+  local r
+  r="$(kh_dev_root)" || return 1
+  [ -d "$r/plugins/$1" ] && _kh_declares "$r/plugins/$1" "$1" || return 1
+  printf '%s' "$r/plugins/$1"
+}
+
+# Step 4 of keel root: Keel's copy, code/current resolved to its real <version> folder.
+kh_copy_root() {
+  local d
+  d="$(_kh_real "$(kh_code_dir "$1")/current")" || return 1
+  [ -n "$d" ] && _kh_declares "$d" "$1" || return 1
+  printf '%s' "$d"
+}
+
+# 0 when a folder is (in) one of Keel's copies, ~/.keel/plugins/<plugin>/code/<version>, by path or real path.
+kh_is_copy() {
+  local d="${1%/}" p rp rd
+  p="$HOME/.keel/plugins"
+  case "$d/" in ("$p"/*/code/[!.]*/*) return 0 ;; esac
+  rp="$(_kh_real "$p")" || return 1
+  rd="$(_kh_real "$d")" || return 1
+  case "$rd/" in ("$rp"/*/code/[!.]*/*) return 0 ;; esac
+  return 1
+}
 
 # A namespace's settings file (<namespace>.env): a plugin's own in its config folder.
 kh_config_file() {

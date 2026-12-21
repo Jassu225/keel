@@ -2,9 +2,10 @@
 # ensure-setup.sh — the keel plugin's SessionStart hook (startup, resume, clear,
 # compact). Makes any session — a plain `claude`, the desktop app, an IDE — get
 # what only the keel session start launcher used to give it:
-#   1. records this plugin's folder in ~/.keel/config/plugins.json when it is a
-#      clone (never a plugin-cache folder; see lib/keel-root.sh), and rewrites
-#      ~/.local/bin shims from before v2, which fell back to a versioned folder
+#   1. rewrites ~/.local/bin shims from before revision 5 (lib/keel-root.sh). It no
+#      longer records this plugin's folder in ~/.keel/config/plugins.json: keel root
+#      finds a clone by the dev marker or a directory marketplace, and Keel's own
+#      copy by itself (docs/app-neutral-setup-plan.md, "Step 3")
 #   2. no node_modules: a clone runs npm ci in place; an installed copy installs into
 #      ${CLAUDE_PLUGIN_DATA}/deps (kept across updates, reinstalled only when
 #      package-lock.json changes) and links scripts/node_modules to them
@@ -27,8 +28,8 @@
 # (except the "no project yet" line).
 # TRY MODE (KEEL_TRY=1, set only by plugins/keel-board/stash/bin/keel-board-try): a test run of
 # a clone with its own config folder (KEEL_CONFIG_DIR, ~/.config/keel-try). Nothing
-# is written outside the try folders: step 1 records the clone only in that
-# folder's plugins.json (and not at all without KEEL_CONFIG_DIR) and never
+# is written outside the try folders: step 1 records the clone in that folder's
+# plugins.json (try mode alone still does; never without KEEL_CONFIG_DIR) and never
 # rewrites the ~/.local/bin shims, and step 3 never imports the legacy checkout
 # (a project comes onto the list only by `keel project add`, which the launcher
 # runs). Step 2 installs the CLI dependencies into the clone itself, as always.
@@ -43,13 +44,13 @@ TRY=0
 [ "${KEEL_TRY:-}" = 1 ] && TRY=1
 
 if . "$SCRIPTS/lib/keel-root.sh" 2>/dev/null; then
-  # Try mode: the registry is the try config folder's, or nothing.
-  if [ "$TRY" = 0 ] || [ -n "${KEEL_CONFIG_DIR:-}" ]; then
+  # Try mode: the try config folder's registry (try mode's lookup still reads it).
+  if [ "$TRY" = 1 ] && [ -n "${KEEL_CONFIG_DIR:-}" ]; then
     ks_register_root keel "$ROOT"
   fi
-  # One grep per session; the rewrite runs once (every shim gets the v2 marker).
+  # One grep per session; the rewrite runs once (every shim gets revision 5).
   # Never in try mode: ~/.local/bin is the normal setup's.
-  if [ "$TRY" = 0 ] && [ -f "$HOME/.local/bin/keel" ] && ! grep -qF "$KSR_SHIM_MARK" "$HOME/.local/bin/keel" 2>/dev/null; then
+  if [ "$TRY" = 0 ] && [ -f "$HOME/.local/bin/keel" ] && ! grep -qxF "$KSR_SHIM_REV" "$HOME/.local/bin/keel" 2>/dev/null; then
     ksr_upgrade_shims "$HOME/.local/bin" >/dev/null 2>&1
   fi
 fi
@@ -69,7 +70,8 @@ fi
 # 2. dependencies (an installed plugin's folder ships without node_modules).
 # A clone read in place (directory marketplace) installs into its own scripts/,
 # like `npm ci` there; an installed copy into the data dir, linked in.
-case "$ROOT" in "$HOME/.claude/plugins/cache/"*) IN_CACHE=1 ;; *) IN_CACHE=0 ;; esac
+# Keel's own copy is never changed here (keel-copies.mjs gives it its dependencies).
+case "$ROOT" in "$HOME/.claude/plugins/cache/"*) IN_CACHE=1 ;; "$HOME/.keel/plugins/"*/code/*) IN_CACHE=2 ;; *) IN_CACHE=0 ;; esac
 if [ ! -d "$SCRIPTS/node_modules/tsx" ] && [ "$IN_CACHE" = 0 ] && command -v npm >/dev/null 2>&1; then
   ( cd "$SCRIPTS" && npm ci --no-audit --no-fund >/dev/null 2>&1 )
 fi

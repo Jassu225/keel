@@ -4,7 +4,7 @@
 // daemon's decisions, and the clone update's preconditions with a fake git.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MemoryDocDb } from './db/docdb.js';
@@ -590,6 +590,28 @@ test('detectBuild: plugin.json version from build.json; a dirty clone is a dev b
   writeFileSync(join(root, '.claude-plugin', 'plugin.json'), JSON.stringify({ version: '1.6.0' }));
   const found = detectBuild({ daemonDir: noFile, findRoot: () => root, fallbackVersion: '0.1.0', git: fakeGit({ top: null }), home: '/nohome' });
   assert.deepEqual(found, { version: '1.6.0', pluginRoot: root, mode: 'unknown', dev: false, devReason: null });
+});
+
+test("detectBuild: Keel's own copy is mode keel, decided without any git call; dev only in dev mode", () => {
+  const home = realpathSync(tmp());
+  const root = join(home, '.keel', 'plugins', 'keel-board', 'code', '0.40.0');
+  mkdirSync(root, { recursive: true });
+  const daemonDir = join(tmp(), 'daemon');
+  mkdirSync(daemonDir, { recursive: true });
+  writeFileSync(join(daemonDir, 'build.json'), JSON.stringify({ version: '0.40.0', pluginRoot: root }));
+  const git: Git = () => {
+    throw new Error('git must not be called for a Keel copy');
+  };
+  assert.deepEqual(detectBuild({ daemonDir, findRoot: () => null, fallbackVersion: '0.1.0', git, home }), { version: '0.40.0', pluginRoot: root, mode: 'keel', dev: false, devReason: null });
+  assert.equal(installMode(root, null, home), 'keel');
+  // A $HOME that is itself a work tree does not make the copy a clone: git never asked.
+  const dataDir = tmp();
+  const clone = tmp();
+  mkdirSync(join(clone, 'bin'));
+  writeFileSync(join(clone, 'bin', 'keel-board'), '#!/bin/bash\n');
+  writeFileSync(join(dataDir, DEV_MODE_FILE), JSON.stringify({ root: clone }));
+  const dev = detectBuild({ daemonDir, dataDir, findRoot: () => null, fallbackVersion: '0.1.0', git, home });
+  assert.deepEqual([dev.mode, dev.dev, dev.devReason], ['keel', true, DEV_MODE_REASON]);
 });
 
 test('detectBuild: dev mode (keel-board-dev) makes even a clean main clone a dev build', () => {

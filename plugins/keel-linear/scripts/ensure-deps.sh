@@ -4,12 +4,14 @@
 # (directory marketplace) runs npm ci in its own scripts/; an installed copy
 # installs into ${CLAUDE_PLUGIN_DATA}/deps (kept across updates, reinstalled only
 # when package-lock.json changes) and links scripts/node_modules to it. The same
-# steps as the keel plugin's ensure-setup.sh. Prints nothing; never fails the session.
+# steps as the keel plugin's ensure-setup.sh. Keel's own copy (~/.keel/plugins/<p>/code/<v>)
+# is never changed here: keel-copies.mjs gives it its dependencies. Prints nothing; never fails the session.
 SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$SCRIPTS/.." && pwd)"
 [ -d "$SCRIPTS/node_modules/tsx" ] && exit 0
 command -v npm >/dev/null 2>&1 || exit 0
 case "$ROOT" in
+  "$HOME/.keel/plugins/"*/code/*) exit 0 ;;
   "$HOME/.claude/plugins/cache/"*)
     [ -n "${CLAUDE_PLUGIN_DATA:-}" ] || exit 0
     DEPS="$CLAUDE_PLUGIN_DATA/deps"

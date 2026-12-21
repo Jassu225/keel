@@ -25,6 +25,7 @@ import { fileURLToPath } from 'node:url';
 import { childEnv } from './lib/child-env.js';
 import { dataDir } from './lib/config.js';
 import { firstTrackedRoot } from './lib/projects.js';
+import { keelCopyRoot } from './lib/keel-home.mjs';
 import { ksPluginRoot, liveRoot, rootContext, type RootContext } from './lib/ksroot.js';
 import { pluginVersion, readBuildFile, realGit } from './lib/build-info.js';
 import { newestCachedRoot, planUpdate, runUpdate, type RunResult, type Step } from './lib/update.js';
@@ -121,6 +122,8 @@ function plistOptions(): Record<string, string> {
 
 function newRoot(plan: Parameters<Parameters<typeof runUpdate>[0]['newRoot']>[0]): string | null {
   if (plan.mode === 'clone') return pluginRoot;
+  // Keel's own copy: `current` read again after keel setup moved it (its real version folder), else the old root.
+  if (plan.mode === 'keel') return keelCopyRoot('keel-board', home) ?? pluginRoot;
   // The installed copy the KarmaSuite checkout now loads (read fresh from Claude
   // Code's records, never spawning claude), else the newest in the cache.
   return liveRoot('keel-board', checkoutContext()) ?? newestCachedRoot(plan.marketplace, 'keel-board', home);

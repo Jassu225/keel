@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -116,4 +116,53 @@ test('bootstrap.sh: with KEEL_BOARD_ALLOW_OLDER=1 (keel-board-dev) the older cop
   const b = w.run(BOOTSTRAP, [], { KEEL_BOARD_ALLOW_OLDER: '1' });
   assert.deepEqual(w.logOf('newer'), [], `not handed over: ${b.stderr}`);
   assert.ok(w.logOf('npm').some((l) => l.includes('install')), `it builds: ${b.stderr}`);
+});
+
+// kb_keel_copy_root: a Claude Code cache copy hands over to Keel's own copy of the same or a newer
+// release, except under either dev marker; Keel's own copy (not under the cache) never hands over.
+test("kb_keel_copy_root: a cache copy hands over to Keel's copy (>= its version); dev markers, ALLOW_OLDER and the copy itself don't", () => {
+  const home = realpathSync(mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'keel-board-keelcopy-')));
+  const data = join(home, 'data');
+  mkdirSync(data, { recursive: true });
+  const folder = (dir: string, version: string): string => {
+    mkdirSync(join(dir, '.claude-plugin'), { recursive: true });
+    mkdirSync(join(dir, 'bin'), { recursive: true });
+    mkdirSync(join(dir, 'scripts'), { recursive: true });
+    writeFileSync(join(dir, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'keel-board', version }));
+    for (const f of ['bin/keel-board', 'scripts/bootstrap.sh']) {
+      writeFileSync(join(dir, f), '#!/bin/bash\n');
+      chmodSync(join(dir, f), 0o755);
+    }
+    return dir;
+  };
+  const code = join(home, '.keel', 'plugins', 'keel-board', 'code');
+  const keel = folder(join(code, '0.40.0'), '0.40.0');
+  symlinkSync('0.40.0', join(code, 'current'));
+  const cache = (v: string): string => folder(join(home, '.claude', 'plugins', 'cache', 'keel', 'keel-board', v), v);
+  const ask = (version: string, root: string, env: Record<string, string> = {}): { status: number | null; out: string } => {
+    const r = spawnSync('bash', ['-c', `. "${FLOW}/scripts/keel-home.sh"; . "${LIB}"; kb_keel_copy_root "$1" "$2" "$3"`, 'x', version, root, data], {
+      encoding: 'utf8',
+      env: { PATH: process.env.PATH ?? '', HOME: home, ...env },
+    });
+    return { status: r.status, out: r.stdout };
+  };
+  assert.deepEqual(ask('0.39.0', cache('0.39.0')), { status: 0, out: keel }, 'older cache copy');
+  assert.deepEqual(ask('0.40.0', cache('0.40.0')), { status: 0, out: keel }, 'the same release');
+  assert.equal(ask('0.41.0', cache('0.41.0')).status, 1, 'a newer cache copy builds itself');
+  assert.equal(ask('0.40.0', keel).status, 1, "Keel's own copy never hands over");
+  assert.equal(ask('0.39.0', cache('0.39.0'), { KEEL_BOARD_ALLOW_OLDER: '1' }).status, 1, 'ALLOW_OLDER');
+  const clone = folder(join(home, 'clone'), '0.50.0');
+  writeFileSync(join(data, 'dev-mode.json'), JSON.stringify({ root: clone }));
+  assert.equal(ask('0.39.0', cache('0.39.0')).status, 1, "keel-board's dev marker");
+  rmSync(join(data, 'dev-mode.json'));
+  mkdirSync(join(home, '.keel', 'config'), { recursive: true });
+  writeFileSync(join(home, '.keel', 'config', 'dev.json'), JSON.stringify({ root: join(home, 'clone') }));
+  assert.equal(ask('0.39.0', cache('0.39.0')).status, 1, "Keel's dev marker");
+  rmSync(join(home, '.keel', 'config', 'dev.json'));
+  assert.equal(ask('0.39.0', cache('0.39.0')).status, 0, 'no marker: hands over again');
+  // a CLAUDE_CONFIG_DIR elsewhere counts as the cache too
+  const other = join(home, 'cc');
+  const alt = folder(join(other, 'plugins', 'cache', 'keel', 'keel-board', '0.38.0'), '0.38.0');
+  assert.equal(ask('0.38.0', alt, { CLAUDE_CONFIG_DIR: other }).status, 0);
+  assert.equal(ask('0.38.0', alt).status, 1, 'not under this Mac\'s cache without CLAUDE_CONFIG_DIR');
 });

@@ -192,7 +192,7 @@ export interface VersionStatus {
   schemaVersion: number;
   dev: boolean;
   devReason: string | null;
-  mode: 'marketplace' | 'clone' | 'unknown';
+  mode: 'keel' | 'marketplace' | 'clone' | 'unknown';
   storeVersion: string | null;
   storeSchemaVersion: number;
   versionBehind: boolean;

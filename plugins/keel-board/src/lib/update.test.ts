@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Git } from './build-info.js';
@@ -130,6 +130,32 @@ test('--no-fetch: no steps (a clone off main or dirty is fine: nothing is pulled
   assert.deepEqual(planUpdate({ pluginRoot: root, projectPath: null, git: fakeGit({}), home, noFetch: true }), { ok: true, mode: 'marketplace', marketplace: 'keel', steps: [] });
   assert.equal(planUpdate({ pluginRoot: tmp(), projectPath: null, git: fakeGit({ top: null }), home: '/nohome', noFetch: true }).ok, false);
   assert.equal(planUpdate({ pluginRoot: null, projectPath: null, git: fakeGit({}), noFetch: true }).ok, false);
+});
+
+test("Keel's own copy → the keel setup step alone, decided before any git call; no fallback", () => {
+  const home = realpathSync(tmp());
+  const root = join(home, '.keel', 'plugins', 'keel-board', 'code', '0.40.0');
+  mkdirSync(root, { recursive: true });
+  const proj = tmp();
+  const git = (() => {
+    throw new Error('git must not be called for a Keel copy');
+  }) as unknown as Git;
+  const plan = planUpdate({ pluginRoot: root, projectPath: proj, git, home, ksSetup: '/keel/scripts/keel-setup', auto: true });
+  if (!plan.ok || plan.mode !== 'keel') throw new Error('expected a keel plan');
+  assert.deepEqual(plan.steps.map(line), ['/keel/scripts/keel-setup update --no-restart --json --auto']);
+  assert.equal(plan.steps[0].cwd, proj);
+  assert.equal(plan.steps[0].ksSetup, true);
+  assert.equal(plan.fallback, undefined);
+  // no project: the copy's own folder
+  const bare = planUpdate({ pluginRoot: root, projectPath: null, git, home, ksSetup: '/keel/scripts/keel-setup' });
+  assert.equal(bare.ok && bare.steps[0].cwd, root);
+  // keel setup missing: refused, no old steps
+  assert.deepEqual(planUpdate({ pluginRoot: root, projectPath: proj, git, home, ksSetup: null }), {
+    ok: false,
+    reason: "keel setup was not found: Keel's own copy is updated only by keel setup update",
+  });
+  // --no-fetch: nothing to fetch
+  assert.deepEqual(planUpdate({ pluginRoot: root, projectPath: null, git, home, noFetch: true }), { ok: true, mode: 'keel', steps: [] });
 });
 
 // ── the run ─────────────────────────────────────────────────────────────────

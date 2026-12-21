@@ -6,8 +6,10 @@
 #   keel-board-dev on       stop the installed daemon and board, start both from this
 #                           clone (same port, data folder and store). Run it again
 #                           after editing: it rebuilds what changed and restarts.
-#   keel-board-dev off      stop the clone's daemon and board, start the installed
-#                           copy's again (it rebuilds from its own sources)
+#   keel-board-dev off      stop the clone's daemon and board, start what `keel root keel-board`
+#                           would name again: Keel's own copy (~/.keel/plugins/keel-board/code/
+#                           current) when there is one, else the installed copy (it rebuilds
+#                           from its own sources)
 #   keel-board-dev status   dev mode on or off, and which folder the running daemon
 #                           and board were built from (warns when that isn't the
 #                           copy dev mode names)
@@ -49,14 +51,16 @@ die() { printf 'keel-board-dev: %s\n' "$*" >&2; exit 1; }
 [ "${KEEL_TRY:-}" = 1 ] && die "not in try mode (KEEL_TRY=1): dev mode is for the normal keel-board"
 command -v jq >/dev/null 2>&1 || die "jq not found (brew install jq)"
 
+# The same data folder as bin/keel-board (normal mode).
+. "$FLOW_ROOT/scripts/keel-home.sh"
+
 CACHE="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/cache"
 case "$FLOW_ROOT/" in
   "$CACHE"/* | "$HOME/.claude/plugins/cache/"*) die "this is an installed copy ($FLOW_ROOT): run keel-board-dev from a clone (e.g. ~/git/keel/plugins/keel-board/bin/keel-board-dev)" ;;
 esac
+# Keel's own copy (~/.keel/plugins/<plugin>/code/<version>) is not a clone either.
+kh_is_copy "$FLOW_ROOT" && die "this is one of Keel's own copies ($FLOW_ROOT): run keel-board-dev from a clone (e.g. ~/git/keel/plugins/keel-board/bin/keel-board-dev)"
 [ -x "$FLOW_ROOT/bin/keel-board" ] || die "$FLOW_ROOT/bin/keel-board is missing"
-
-# The same data folder as bin/keel-board (normal mode).
-. "$FLOW_ROOT/scripts/keel-home.sh"
 DATA_DIR="$(kh_board_data)"
 case "${DATA_DIR%/}" in
   */keel-board/try) die "KEEL_BOARD_DATA points at the try data folder ($DATA_DIR): unset it" ;;
@@ -69,10 +73,16 @@ schema_of() { sed -n 's/^export const SCHEMA_VERSION = \([0-9][0-9]*\);.*/\1/p' 
 
 dev_root() { [ -f "$MARK" ] && jq -r '.root // empty' "$MARK" 2>/dev/null || true; }
 
-# The installed keel-board copy: the highest-version install entry under Claude's
+# The installed keel-board copy to go back to: Keel's own copy (code/current, its real
+# version folder) when there is one, else the highest-version install entry under Claude's
 # plugin cache that has a bin/keel-board. Empty when there is none (a directory
 # marketplace's copy is the clone itself: no installed copy to go back to).
 installed_root() {
+  local k
+  if k="$(kh_copy_root keel-board)" && [ -x "$k/bin/keel-board" ]; then
+    printf '%s\n' "$k"
+    return 0
+  fi
   local f="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/installed_plugins.json" p
   [ -r "$f" ] || return 0
   jq -r '
@@ -113,7 +123,7 @@ show_status() {
     [ "$daemon" = "$root" ] || { say "  WARNING: the daemon is not the dev copy's build: keel-board-dev on rebuilds it"; }
     [ "$board" = "$root" ] || { say "  WARNING: the board is not the dev copy's build: keel-board-dev on rebuilds it"; }
   else
-    case "$daemon/" in "$CACHE"/* | "$HOME/.claude/plugins/cache/"* | "?/") ;; *) say "  note: the daemon runs from a clone without dev mode (it may update itself or raise the store's version)" ;; esac
+    case "$daemon/" in "$CACHE"/* | "$HOME/.claude/plugins/cache/"* | "?/") ;; *) kh_is_copy "$daemon" || say "  note: the daemon runs from a clone without dev mode (it may update itself or raise the store's version)" ;; esac
   fi
   return 0
 }
@@ -127,7 +137,7 @@ case "$cmd" in
       say "dev mode named another clone ($prev): switching it to $FLOW_ROOT"
     fi
     inst="$(installed_root)"
-    [ -n "$inst" ] || die "no installed keel-board under $CACHE: nothing for 'off' to go back to, so dev mode is not turned on"
+    [ -n "$inst" ] || die "no Keel copy of keel-board and none installed under $CACHE: nothing for 'off' to go back to, so dev mode is not turned on"
     if ! grep -q 'dev-mode.json' "$inst/bin/keel-board" 2>/dev/null; then
       say "WARNING: the installed keel-board ($inst) predates dev mode: a new Claude session"
       say "         may rebuild it over the dev copy. Update it first (keel setup update), or"
@@ -168,7 +178,7 @@ case "$cmd" in
       exit 0
     fi
     inst="$(installed_root)"
-    [ -n "$inst" ] || die "no installed keel-board under $CACHE to go back to: dev mode stays on (install keel-board, then run this again)"
+    [ -n "$inst" ] || die "no Keel copy of keel-board and none installed under $CACHE to go back to: dev mode stays on (install keel-board, then run this again)"
     stopper="$FLOW_ROOT"
     [ -x "$root/bin/keel-board" ] && stopper="$root"
     say "stopping the dev daemon and board ($stopper)…"

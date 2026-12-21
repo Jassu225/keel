@@ -46,9 +46,17 @@
 #                                  on Keel and says "autoUpdate": true (keel-plugin.json),
 #                                  unless its `requires` holds it back. Then the shims, and
 #                                  keel-board restarts when it changed (not with --no-restart).
+#                                  Keel's own copy (keel 2.29.0, ~/.keel/plugins/<p>/code):
+#                                  keel-copies.mjs fetches its clone and moves each plugin's
+#                                  `current`, then Claude Code's installs as above.
 #                                  --check only looks. Exit 0 updated / current /
 #                                  available, 1 refused or failed, 2 usage, 3 another
 #                                  update is running. Log: ~/.keel/config/update.log
+#   keel setup dev on [<clone>] | off | status   the dev marker (~/.keel/config/dev.json):
+#                                  every Keel command runs that clone's plugins (keel root
+#                                  step 2). `off` makes Keel's own copy first.
+#   keel setup copies [status|ensure|update] [--json]   Keel's own copy of its plugins
+#                                  (keel-copies.mjs; docs/app-neutral-setup-plan.md "Step 3")
 #   keel setup sync [--project <id|folder>] [--if-changed] [--auto] [--dry-run] [--json]   apply each
 #                                  project's shared plugin list (settings.keelPlugins) in every
 #                                  app here: installs, then switches, then keelPluginsApplied
@@ -688,6 +696,8 @@ doctor() {
       "! claude plugin uninstall $p@$MARKETPLACE --scope <scope>   (run in the folder named, for a local install)"
   done
 
+  copy_check
+
   if [ -d "$KEEL_ROOT_DIR/scripts/node_modules/tsx" ]; then check deps error 1 "keel CLI dependencies installed"
   else check deps error 0 "keel CLI dependencies missing ($KEEL_ROOT_DIR/scripts/node_modules)" "keel setup deps"; fi
 
@@ -1119,11 +1129,20 @@ claude_plugins_dir() { printf '%s/plugins' "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 # into ~/.claude/plugins/data/keel-keel/deps (reinstalled only when
 # package-lock.json changes, so a new version usually reuses them) and link
 # scripts/node_modules there. keel setup is sandbox-excluded, so an agent can
-# run this itself (keel setup deps); a plain npm ci in the cache can't.
+# run this itself (keel setup deps); a plain npm ci in the cache can't. Keel's
+# own copy (~/.keel/plugins/<p>/code/<v>) is never changed in place: keel-copies.mjs
+# installs into ~/.keel/plugins/<p>/deps/<hash> and links them.
+copy_deps() { # copy root → its dependencies through keel-copies (this copy's, else the root's own)
+  local kc="$SCRIPT_DIR/keel-copies.mjs"
+  [ -f "$kc" ] || kc="$1/scripts/keel-copies.mjs"
+  [ -f "$kc" ] || kc="$(kh_copy_root keel 2>/dev/null)/scripts/keel-copies.mjs"
+  [ -f "$kc" ] && node "$kc" deps "$1" </dev/null >/dev/null 2>&1
+}
 deps_install() {
   local root="$1"
   [ -d "$root/scripts/node_modules/tsx" ] && return 0
   command -v npm >/dev/null 2>&1 || return 1
+  if kh_is_copy "$root"; then copy_deps "$root"; [ -d "$root/scripts/node_modules/tsx" ]; return; fi
   case "$root" in
     "$(claude_plugins_dir)/cache/"*|"$HOME/.claude/plugins/cache/"*)
       [ -x "$root/scripts/ensure-setup.sh" ] || return 1
@@ -1134,13 +1153,15 @@ deps_install() {
   [ -d "$root/scripts/node_modules/tsx" ]
 }
 # The keel copies whose CLI dependencies matter, one folder per line: the one the
-# commands run now ($KEEL_ROOT_DIR, e.g. the marketplace copy a full path starts) and
-# the one Claude loads for the project when that is another (the versioned install the
-# ~/.local/bin shims run).
+# commands run now ($KEEL_ROOT_DIR, e.g. the marketplace copy a full path starts),
+# the one the ~/.local/bin shims run (Keel's own copy, or Claude's install), and
+# Claude Code's install for the project when that is another (its keel module reads
+# scripts/node_modules there, whatever the shims run).
 deps_roots() {
-  local r live seen=" "
+  local r live inst seen=" "
   live="$(cd "$(ksc_project_root 2>/dev/null || echo "$PWD")" 2>/dev/null; ksr_live_root keel 2>/dev/null)" || live=""
-  for r in "$KEEL_ROOT_DIR" "$live"; do
+  inst="$(installed_root keel 2>/dev/null)" || inst=""
+  for r in "$KEEL_ROOT_DIR" "$live" "$inst"; do
     [ -n "$r" ] && [ -d "$r" ] || continue
     case "$seen" in *" $r "*) continue ;; esac; seen="$seen$r "
     printf '%s\n' "$r"
@@ -1158,14 +1179,29 @@ deps_cmd() {
   # The plugins with their own CLI (keel-linear), each through its own ensure-deps.sh.
   local p
   for p in "${CLI_PLUGINS[@]}"; do
-    r="$(ksr_live_root "$p" 2>/dev/null)" || continue
-    if [ -d "$r/scripts/node_modules/tsx" ]; then say "ok   $p CLI dependencies already installed ($r)"
-    elif ( cd "$r" && CLAUDE_PLUGIN_ROOT="$r" CLAUDE_PLUGIN_DATA="$(claude_plugins_dir)/data/$p-$MARKETPLACE" \
-             "$r/scripts/ensure-deps.sh" </dev/null >/dev/null 2>&1 ) && [ -d "$r/scripts/node_modules/tsx" ]; then
-      say "ok   $p CLI dependencies installed ($r)"
-    else say "ERR  $p CLI dependencies not installed ($r): needs npm and the network"; rc=1; fi
+    while IFS= read -r r; do
+      [ -n "$r" ] && [ -d "$r" ] || continue
+      if [ -d "$r/scripts/node_modules/tsx" ]; then say "ok   $p CLI dependencies already installed ($r)"
+      elif kh_is_copy "$r" && copy_deps "$r" && [ -d "$r/scripts/node_modules/tsx" ]; then
+        say "ok   $p CLI dependencies installed ($r)"
+      elif ! kh_is_copy "$r" && ( cd "$r" && CLAUDE_PLUGIN_ROOT="$r" CLAUDE_PLUGIN_DATA="$(claude_plugins_dir)/data/$p-$MARKETPLACE" \
+               "$r/scripts/ensure-deps.sh" </dev/null >/dev/null 2>&1 ) && [ -d "$r/scripts/node_modules/tsx" ]; then
+        say "ok   $p CLI dependencies installed ($r)"
+      else say "ERR  $p CLI dependencies not installed ($r): needs npm and the network"; rc=1; fi
+    done < <(cli_roots "$p")
   done
   return $rc
+}
+# A CLI plugin's folders whose dependencies matter, one per line: the one its
+# commands run (Keel's copy or Claude's install) and Claude Code's install for the
+# project when that is another.
+cli_roots() {
+  local a b
+  a="$(cd "$(ksc_project_root 2>/dev/null || echo "$PWD")" 2>/dev/null; ksr_live_root "$1" 2>/dev/null)" || a=""
+  b="$(installed_root "$1" 2>/dev/null)" || b=""
+  [ -n "$a" ] && printf '%s\n' "$a"
+  [ -n "$b" ] && [ "$b" != "$a" ] && printf '%s\n' "$b"
+  return 0
 }
 # <plugin>'s marketplace: keel's own, unless the plugin is installed only from
 # another one.
@@ -1413,7 +1449,7 @@ versions() {
 # Exit: 0 updated / current / available, 1 refused / failed, 2 usage, 3 busy.
 UPD_PLUGINS=(keel keel-board keel-master keel-browser keel-linear keel-slack keel-grain keel-messaging)
 U_JSON=0 U_LOG="" U_LOCK="" U_STATE="" U_MODE="" U_REASON="" U_PLUG="" U_PROJ="" U_CHANGED=0 U_FLOW_CHANGED=0 U_FAILS=""
-U_ANY=0 U_REFRESHED=" " U_REFRESH_ERR="" U_DEP_CHANGED=0
+U_ANY=0 U_REFRESHED=" " U_REFRESH_ERR="" U_DEP_CHANGED=0 U_APP_PLUG="" U_APP_PROJ=""
 U_CLAUDE="${KEEL_CLAUDE_BIN:-claude}"
 
 ulog() { # a line for the person (stderr with --json) and update.log
@@ -1686,6 +1722,172 @@ update_dependents() { # check(0|1)
   return 0
 }
 
+# ── Keel's own copy ─────────────────────────────────────────────────────────
+# 0 when a write allowance (expanded, no trailing /) covers a folder of code Keel runs outside the
+# sandbox: ~/.keel/plugins/<p>/code or deps (or a folder above them), ~/.keel/marketplaces.
+copy_write_covered() {
+  local ex="$1" rest
+  case "$ex" in
+    ("$HOME" | "$HOME/.keel" | "$HOME/.keel/plugins" | "$HOME/.keel/marketplaces" | "$HOME/.keel/marketplaces/"*) return 0 ;;
+    ("$HOME/.keel/plugins/"*)
+      rest="${ex#"$HOME/.keel/plugins/"}"
+      case "$rest" in (*/*) ;; (*) return 0 ;; esac
+      rest="${rest#*/}"
+      case "$rest" in (code | code/* | deps | deps/*) return 0 ;; esac ;;
+  esac
+  return 1
+}
+# doctor: keel:copy (each copied plugin's `current` against Claude Code's install
+# of it), the dev marker, and no sandbox write allowance over the code Keel runs
+# outside the sandbox.
+copy_check() {
+  local d p c v iv any=0 f e ex
+  if d="$(kh_dev_root 2>/dev/null)"; then check keel:dev info 1 "dev marker on: the Keel commands run the plugins of $d (keel setup dev off)"; fi
+  for p in "${KEEL_PLUGINS[@]}"; do
+    c="$(kh_copy_root "$p" 2>/dev/null)" || continue
+    any=1; v="$(plugin_version "$c")"
+    iv="$(plugin_version "$(installed_root "$p" 2>/dev/null)" 2>/dev/null)"
+    if [ -n "$iv" ] && [ "$iv" != "$v" ]; then
+      check "keel:copy:$p" warn 0 "$p: Keel runs $v, Claude Code loads $iv" "keel setup update"
+    else check "keel:copy:$p" info 1 "$p $v (Keel's own copy)"; fi
+  done
+  if [ "$any" = 0 ] && [ -z "$d" ] && [ "$(load_mode)" != dev-marketplace ]; then
+    check keel:copy warn 0 "Keel's own copy of its plugins is not made yet (the commands find them through Claude Code)" "keel setup copies ensure"
+  fi
+  # A write allowance that covers ~/.keel/plugins/*/code, deps or ~/.keel/marketplaces.
+  for f in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json" "$(ksc_project_root 2>/dev/null)/.claude/settings.local.json"; do
+    [ -f "$f" ] || continue
+    while IFS= read -r e; do
+      [ -n "$e" ] || continue
+      ex="$(ksc_expand_home "$e" 2>/dev/null || printf '%s' "$e")"; ex="${ex%/}"
+      if copy_write_covered "$ex"; then
+        check keel:copy:sandbox warn 0 "$f lets sandboxed commands write $e, which holds code Keel runs outside the sandbox (~/.keel/plugins/*/code and deps, ~/.keel/marketplaces)" "remove $e from sandbox.filesystem.allowWrite in $f"
+      fi
+    done < <(jq -r '.sandbox.filesystem.allowWrite[]? | strings' "$f" 2>/dev/null)
+  done
+  return 0
+}
+# keel-copies.mjs (docs/app-neutral-setup-plan.md "Step 3"): the clone in
+# ~/.keel/marketplaces, a copy per release, `current` per plugin.
+KEEL_COPIES="$SCRIPT_DIR/keel-copies.mjs"
+copies_run() { # args… → keel-copies' JSON on stdout (its log lines to update.log when there is one)
+  local out rc err
+  [ -f "$KEEL_COPIES" ] && have node || { echo '{"state":"failed","plugins":[],"reason":"keel-copies.mjs or node is missing"}'; return 1; }
+  err="$(mktemp "${TMPDIR:-/tmp}/keel-copies.XXXXXX" 2>/dev/null)" || err=/dev/null
+  out="$(node "$KEEL_COPIES" "$@" --json </dev/null 2>"$err")"; rc=$?
+  [ -n "${U_LOG:-}" ] && [ -s "$err" ] && ulog_out "$(cat "$err")"
+  [ "$err" = /dev/null ] || rm -f "$err"
+  printf '%s' "$out"
+  return $rc
+}
+# Keel's own copy when this Mac has none yet and is not in clone mode (the dev
+# marker, a directory marketplace): from Claude Code's clone of the marketplace,
+# no network. 0 when keel has a `current` afterwards.
+copies_ensure() {
+  [ "${KEEL_TRY:-}" = 1 ] && return 1
+  kh_dev_root >/dev/null 2>&1 && return 1
+  [ -n "$(jq -r --arg m "$MARKETPLACE" '.[$m] | objects | select(.source.source? == "directory") | 1' "$(claude_plugins_dir)/known_marketplaces.json" 2>/dev/null)" ] && return 1
+  copies_run ensure >/dev/null
+  kh_copy_root keel >/dev/null 2>&1
+}
+# The registry from before Keel's copy: an entry goes once its plugin has a
+# `current` (or lies in the dev marker's clone); a `keel` directory marketplace
+# with no marker becomes the marker. Never in try mode.
+registry_migrate() {
+  [ "${KEEL_TRY:-}" = 1 ] && return 0
+  local reg d top dev k r gone=()
+  d="$(jq -r --arg m "$MARKETPLACE" '.[$m] | objects | select(.source.source? == "directory") | (.installLocation // .source.path) // empty' "$(claude_plugins_dir)/known_marketplaces.json" 2>/dev/null)"
+  if [ -n "$d" ] && ! kh_dev_root >/dev/null 2>&1 && top="$(git -C "$d" rev-parse --show-toplevel 2>/dev/null)" && [ -n "$top" ]; then
+    dev_write "$top" "keel setup shims (a directory marketplace)" && say "dev marker: $top (the clone Claude Code reads as the $MARKETPLACE marketplace)"
+  fi
+  reg="$(ksr_registry)"
+  [ -s "$reg" ] || return 0
+  dev="$(kh_dev_root 2>/dev/null)" || dev=""
+  while IFS=$'\037' read -r k r m; do
+    [ -n "$k" ] || continue
+    # `mode: marketplace` entries are from before the resolver read Claude's files.
+    if [ "$m" != local ]; then gone+=("$k"); continue; fi
+    if kh_copy_root "$k" >/dev/null 2>&1 || { [ -n "$dev" ] && case "${r%/}/" in ("$dev"/*) true ;; (*) false ;; esac; }; then gone+=("$k"); fi
+  done < <(jq -r 'to_entries[]? | [.key, (.value.root // "" | tostring), (.value.mode // "" | tostring)] | join("\u001f")' "$reg" 2>/dev/null)
+  [ ${#gone[@]} -gt 0 ] || return 0
+  jq --args 'delpaths([$ARGS.positional[] | [.]])' "${gone[@]}" <"$reg" >"$reg.tmp.$$" 2>/dev/null && mv "$reg.tmp.$$" "$reg" || rm -f "$reg.tmp.$$"
+  return 0
+}
+dev_write() { # clone [by]
+  local f; f="$(kh_dev_file)"
+  mkdir -p "$(dirname "$f")" || return 1
+  jq -n --arg r "$1" --arg b "${2:-keel setup dev on}" --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{root: $r, since: $t, by: $b}' >"$f.tmp.$$" && mv "$f.tmp.$$" "$f"
+}
+# keel setup dev on [<clone>] | off | status
+dev_cmd() {
+  local sub="${1:-status}" root
+  case "$sub" in
+    on)
+      root="${2:-$(git -C "$KEEL_ROOT_DIR" rev-parse --show-toplevel 2>/dev/null)}"
+      root="$(cd "$root" 2>/dev/null && pwd -P)" || { echo "keel setup dev on: no such folder: ${2:-}" >&2; return 1; }
+      [ "$(ksr_declared_name "$root/plugins/keel")" = keel ] || { echo "keel setup dev on: $root is not a Keel clone (no plugins/keel)" >&2; return 1; }
+      dev_write "$root" && say "dev marker on: every Keel command runs the plugins of $root (keel setup dev off goes back)"
+      write_shims ksr_live_root ;;
+    off)
+      kh_dev_root >/dev/null 2>&1 || { say "dev marker is off"; return 0; }
+      local f; f="$(kh_dev_file)"
+      mv "$f" "$f.off.$$"
+      if ! copies_ensure; then
+        mv "$f.off.$$" "$f"
+        echo "keel setup dev off: Keel's own copy could not be made (keel setup copies ensure says why); the marker stays" >&2; return 1
+      fi
+      rm -f "$f.off.$$"
+      say "dev marker off: the Keel commands run Keel's own copy ($(kh_copy_root keel))"
+      write_shims ksr_live_root ;;
+    status) if root="$(kh_dev_root)"; then say "on: $root"; else say "off"; fi ;;
+    *) echo "usage: keel setup dev on [<clone>] | off | status" >&2; return 2 ;;
+  esac
+}
+copies_cmd() {
+  local sub="${1:-status}"; shift 2>/dev/null
+  case "$sub" in
+    status|ensure|update) node "$KEEL_COPIES" "$sub" "$@" ;;
+    *) echo "usage: keel setup copies [status|ensure|update [--check]] [--json]" >&2; return 2 ;;
+  esac
+}
+
+# keel mode: keel-copies' update, then Claude Code's installs (where `claude` has
+# Keel records) as in marketplace mode. A pointer that moved makes the run
+# `updated` even when the app's part failed (said in the reason).
+update_keel() { # check(0|1)
+  local check="$1" j cs cr p f t
+  ulog "Keel's own copy: keel-copies update$([ "$check" = 1 ] && echo ' --check')"
+  if [ "$check" = 1 ]; then j="$(copies_run update --check)"; else j="$(copies_run update)"; fi
+  cs="$(jq -r '.state // "failed"' <<<"$j" 2>/dev/null)"; [ -n "$cs" ] || cs=failed
+  cr="$(jq -r '.reason // empty' <<<"$j" 2>/dev/null)"
+  if [ "$cs" = busy ]; then U_STATE=busy U_REASON="${cr:-another keel-copies run is going}"; return; fi
+  while IFS=$'\037' read -r p f t; do
+    [ -n "$p" ] || continue
+    u_plug "$p" "$f" "$t"
+    if [ "$f" != "$t" ]; then
+      ulog "$p: $f → $t$([ "$check" = 1 ] && echo ' available')"
+      [ "$check" = 0 ] && { U_CHANGED=1; [ "$p" = keel-board ] && U_FLOW_CHANGED=1; }
+    fi
+  done < <(jq -r '.plugins[]? | [.plugin, (.from // ""), (.to // "")] | join("\u001f")' <<<"$j" 2>/dev/null)
+  # Claude Code's records go in `apps.claudeCode`, never in `plugins` (keel-board compares
+  # each `plugins` entry with the version it runs: two entries per plugin would make it
+  # check again and again while the app's install and Keel's copy differ).
+  local as="" ar="" keep_plug="$U_PLUG" keep_proj="$U_PROJ"
+  if command -v "$U_CLAUDE" >/dev/null 2>&1 && [ -n "$(ip_entries keel)" ]; then
+    U_STATE="" U_REASON="" U_PLUG="" U_PROJ=""
+    update_marketplace "$check"
+    as="$U_STATE" ar="$U_REASON" U_APP_PLUG="$U_PLUG" U_APP_PROJ="$U_PROJ"
+    U_PLUG="$keep_plug" U_PROJ="$keep_proj"
+  fi
+  U_REASON=""
+  [ -n "$cr" ] && U_REASON="Keel copy: $cr"
+  [ -n "$ar" ] && U_REASON="${U_REASON:+$U_REASON; }Claude Code: $ar"
+  if [ "$cs" = updated ] || [ "$as" = updated ]; then U_STATE=updated
+  elif [ "$cs" = failed ] || [ "$as" = failed ] || [ "$as" = refused ]; then U_STATE=failed
+  elif [ "$cs" = available ] || [ "$as" = available ]; then U_STATE=available
+  else U_STATE=current; fi
+}
+
 update_clone() { # root check(0|1)
   local root="$1" check="$2" repo br up out rc p f t head0 head1 any=0 plugs=()
   if ! repo="$(git -C "$root" rev-parse --show-toplevel 2>/dev/null)" || [ -z "$repo" ]; then
@@ -1742,11 +1944,13 @@ update_clone() { # root check(0|1)
 # The CLI dependencies of <keel root> and of the plugins with their own CLI, as
 # the project loads them: installed when any copy lacks them, else nothing, quietly.
 update_deps() { # keel-root project
-  local new="$1" proj="$2" p r out missing=()
+  local new="$1" proj="$2" p r out missing=() seen=" "
   while IFS=' ' read -r p r; do
+    case "$seen" in *" $r "*) continue ;; esac; seen="$seen$r "
     [ -n "$r" ] && [ -d "$r/scripts" ] && [ ! -d "$r/scripts/node_modules/tsx" ] && missing+=("$p")
   done < <(printf 'keel %s\n' "$new"
-    for p in "${CLI_PLUGINS[@]}"; do printf '%s %s\n' "$p" "$(cd "${proj:-$PWD}" 2>/dev/null; ksr_live_root "$p" 2>/dev/null)"; done)
+    printf 'keel %s\n' "$(cd "${proj:-$PWD}" 2>/dev/null; installed_root keel 2>/dev/null)"
+    for p in "${CLI_PLUGINS[@]}"; do (cd "${proj:-$PWD}" 2>/dev/null; cli_roots "$p") | sed "s/^/$p /"; done)
   [ ${#missing[@]} -gt 0 ] || return 0
   ulog "CLI dependencies missing (${missing[*]}): installing them"
   # The new copy's own `keel setup deps` when it has one (a change to this
@@ -1785,10 +1989,15 @@ update_cmd() {
   local root proj
   root="$(ksr_live_root keel 2>/dev/null)" || root="$KEEL_ROOT_DIR"
   proj="$(ksc_project_root 2>/dev/null || true)"
-  case "$root" in
-    "$(ksr_cache_dir)"*|"$HOME/.claude/plugins/cache/"*) U_MODE=marketplace; update_marketplace "$check" ;;
-    *) U_MODE=clone; update_clone "$root" "$check" ;;
-  esac
+  # Decided by the path, before any git call (a home folder inside a dotfiles
+  # work tree would make Keel's copy look like a clone).
+  if kh_is_copy "$root"; then U_MODE=keel; update_keel "$check"
+  else
+    case "$root" in
+      "$(ksr_cache_dir)"*|"$HOME/.claude/plugins/cache/"*) U_MODE=marketplace; update_marketplace "$check" ;;
+      *) U_MODE=clone; update_clone "$root" "$check" ;;
+    esac
+  fi
   # Then the plugins that build on Keel, never past a Keel update that failed or was refused.
   case "$U_STATE" in (updated|current|available) update_dependents "$check" ;; esac
 
@@ -1829,15 +2038,19 @@ update_cmd() {
     fi
   fi
   # Nothing new, but an earlier update may have been cut off between the new copy
-  # and its dependencies (every Keel command that needs them then fails).
+  # and its dependencies (every Keel command that needs them then fails), or Keel's
+  # own copy was never made (a failed first try waits for no release).
   if [ "$check" = 0 ] && [ "$U_CHANGED" != 1 ] && [ "$U_STATE" = current ]; then
+    if [ "$U_MODE" = marketplace ]; then
+      copies_ensure && { out="$(write_shims ksr_live_root 2>&1)"; ulog "Keel's own copy made: the shims run it now"; }
+    fi
     local here; here="$(cd "${proj:-$PWD}" 2>/dev/null; ksr_live_root keel 2>/dev/null)"
     update_deps "$here" "$proj"
     update_codex "$here"
     update_sync "$here"
   fi
   update_report "$by" "$restarted"
-  case "$U_STATE" in updated|current|available) return 0 ;; *) return 1 ;; esac
+  case "$U_STATE" in updated|current|available) return 0 ;; busy) return 3 ;; *) return 1 ;; esac
 }
 
 update_report() { # by restarted
@@ -1845,9 +2058,12 @@ update_report() { # by restarted
   all="$(jq -n --arg state "$U_STATE" --arg mode "$U_MODE" --arg reason "$U_REASON" --arg log "$U_LOG" --arg by "$1" \
     --argjson restarted "$2" \
     --argjson pl "$(printf '%s' "$U_PLUG" | jq -sc . 2>/dev/null || echo '[]')" \
-    --argjson pr "$(printf '%s' "$U_PROJ" | jq -sc . 2>/dev/null || echo '[]')" '
+    --argjson pr "$(printf '%s' "$U_PROJ" | jq -sc . 2>/dev/null || echo '[]')" \
+    --argjson apl "$(printf '%s' "$U_APP_PLUG" | jq -sc . 2>/dev/null || echo '[]')" \
+    --argjson apr "$(printf '%s' "$U_APP_PROJ" | jq -sc . 2>/dev/null || echo '[]')" '
     {state: $state, mode: (if $mode == "" then null else $mode end),
      plugins: [$pl[] | . as $p | . + {projects: [$pr[] | select(.plugin == $p.plugin) | del(.plugin)]}],
+     apps: (if ($apl | length) == 0 then {} else {claudeCode: [$apl[] | . as $p | . + {projects: [$apr[] | select(.plugin == $p.plugin) | del(.plugin)]}]} end),
      reason: (if $reason == "" then null else $reason end), log: $log, by: $by, restarted: $restarted}')"
   local line
   line="$(jq -r '
@@ -1927,11 +2143,13 @@ home_move() {
 # shims as this version writes them, and the registry pruned to clone roots
 # that still exist.
 shims_refresh() {
-  local p root reg tmp
+  local reg tmp
   home_move
-  for p in "${KEEL_PLUGINS[@]}"; do
-    root="$(ksr_live_root "$p" 2>/dev/null)" && ks_register_root "$p" "$root"
-  done
+  # Keel's own copy, made here the first time (keel 2.29.0: a keel from before runs
+  # the NEW copy's `shims` after its update), before any shim is written; no copy →
+  # the shims keep today's lookup. Then the registry from before it.
+  copies_ensure
+  registry_migrate
   reg="$(ksr_registry)"
   if [ -s "$reg" ]; then
     local gone=() k
@@ -1970,14 +2188,20 @@ apply() {
   mkdir -p "$cfg" && chmod 700 "$cfg"
   [ -f "$cfg/keel.env" ] || { cp "$SCRIPT_DIR/keel.env.example" "$cfg/keel.env" 2>/dev/null && chmod 600 "$cfg/keel.env" && say "  created $cfg/keel.env"; }
 
-  say "== plugin registry"
+  if [ "$dev" = 1 ] && ! kh_dev_root >/dev/null 2>&1; then
+    dev_write "$(cd "$KEEL_ROOT_DIR/../.." && pwd -P)" "init-dev" && say "== dev marker: $(kh_dev_root) (keel setup dev off goes back)"
+  fi
+  say "== Keel's own copy (~/.keel/plugins/<plugin>/code)"
+  if kh_dev_root >/dev/null 2>&1; then say "  not used: the dev marker names $(kh_dev_root)"
+  elif copies_ensure; then say "  keel $(plugin_version "$(kh_copy_root keel)")"
+  else say "  not made (a directory marketplace, or no clone could be made): keel setup copies ensure"; fi
+  registry_migrate >/dev/null
+  say "== plugins"
   local p root
-  # The folder each plugin runs from now (lib/keel-root.sh: directory marketplace,
-  # installed_plugins.json, ...). The registry keeps only clone (local) roots:
-  # ks_register_root skips a plugin-cache folder and drops old marketplace entries.
+  # The folder each plugin runs from now (lib/keel-root.sh).
   for p in "${KEEL_PLUGINS[@]}"; do
     root="$(ks_root "$p" 2>/dev/null)" || continue
-    ks_register_root "$p" "$root"; say "  $p → $root ($(plugin_version "$root"))"
+    say "  $p → $root ($(plugin_version "$root"))"
   done
 
   say "== commands on PATH ($LOCAL_BIN)"
@@ -2620,6 +2844,8 @@ case "$sub" in
   remote-control) remote_control_settings "$@" ;;
   update) update_cmd "$@" ;;
   shims) shims_refresh ;;
+  dev) dev_cmd "$@" ;;
+  copies) copies_cmd "$@" ;;
   sync) sync_cmd "$@" ;;
   deps) deps_cmd "$@" ;;
   memory) memory_cmd "$@" ;;

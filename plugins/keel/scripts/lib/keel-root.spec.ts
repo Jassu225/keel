@@ -6,7 +6,7 @@
 // runs with a throwaway HOME.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
@@ -270,7 +270,7 @@ test('v2 shim: resolves with no claude on PATH, follows an update, exit 127 when
   f.installed('ks-zz', [])
   const r = run()
   assert.equal(r.status, 127)
-  assert.match(r.stderr, /run \/keel:setup/)
+  assert.match(r.stderr, /run keel setup/)
 })
 
 test("the shim hands the caller's stdin to the command, not its folder list (keel-config secret's prompt)", () => {
@@ -340,6 +340,7 @@ test('ensure-setup.sh rewrites v1 and v2 shims once (ksr_upgrade_shims)', () => 
   assert.equal(r.status, 0)
   const keelShim = readFileSync(join(bin, 'keel'), 'utf8')
   assert.match(keelShim, /^# keel-shim v4$/m)
+  assert.match(keelShim, /^# keel-shim-rev 5$/m, 'revision 5, beside the v4 line a keel from before looks for')
   assert.match(keelShim, /^n=keel c=keel$/m)
   assert.match(readFileSync(join(bin, 'keel-board'), 'utf8'), /^n=keel-board c=keel-board$/m)
   const v2 = readFileSync(join(bin, 'keel-config'), 'utf8')
@@ -347,7 +348,58 @@ test('ensure-setup.sh rewrites v1 and v2 shims once (ksr_upgrade_shims)', () => 
   assert.match(v2, /^n=keel c=keel-config$/m)
   assert.match(v2, /done 3< <\(jq/)
   assert.equal(readFileSync(join(bin, 'unrelated'), 'utf8'), '#!/bin/sh\necho mine\n')
-  // the clone this runs from is recorded as a local root
-  const reg = JSON.parse(readFileSync(join(f.config, 'plugins.json'), 'utf8'))
-  assert.equal(reg.keel.mode, 'local')
+  // the hook no longer records its folder (keel root finds a clone by the dev marker)
+  assert.ok(!existsSync(join(f.config, 'plugins.json')))
 })
+
+// One rule for every twin (docs/app-neutral-setup-plan.md, "Step 3"): the shared fixture,
+// through ksr_live_root and through a shim written by ksr_write_shim.
+interface RootCase {
+  name: string
+  plugin: string
+  cwd: string
+  env?: Record<string, string>
+  plugins?: Record<string, string>
+  links?: Record<string, string>
+  json?: Record<string, unknown>
+  expect: string | null
+}
+const CASES = (JSON.parse(readFileSync(join(SCRIPTS_DIR, 'lib', 'fixtures', 'keel-root.json'), 'utf8')) as { cases: RootCase[] }).cases
+
+function caseHome(c: RootCase): string {
+  const home = realpathSync(mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'keel-root-case-')))
+  const at = (v: string) => v.replaceAll('@HOME', home)
+  mkdirSync(join(home, '.keel', 'config'), { recursive: true })
+  mkdirSync(join(home, c.cwd), { recursive: true })
+  for (const [dir, name] of Object.entries(c.plugins ?? {})) {
+    mkdirSync(join(home, dir, '.claude-plugin'), { recursive: true })
+    writeFileSync(join(home, dir, '.claude-plugin', 'plugin.json'), JSON.stringify({ name }))
+    mkdirSync(join(home, dir, 'bin'), { recursive: true })
+    writeFileSync(join(home, dir, 'bin', c.plugin), `#!/bin/bash\necho "ran ${dir}"\n`)
+    chmodSync(join(home, dir, 'bin', c.plugin), 0o755)
+  }
+  for (const [file, v] of Object.entries(c.json ?? {})) {
+    mkdirSync(dirname(join(home, file)), { recursive: true })
+    writeFileSync(join(home, file), at(JSON.stringify(v)))
+  }
+  for (const [link, target] of Object.entries(c.links ?? {})) symlinkSync(target, join(home, link))
+  return home
+}
+
+for (const c of CASES) {
+  test(`shared fixture: ${c.name} (ksr_live_root and the shim)`, () => {
+    const home = caseHome(c)
+    const env: Record<string, string> = { PATH: BASE_PATH, HOME: home }
+    for (const [k, v] of Object.entries(c.env ?? {})) env[k] = v.replaceAll('@HOME', home)
+    const want = c.expect === null ? null : join(home, c.expect)
+    const r = spawnSync('bash', ['-c', `. "${LIB}"; ksr_live_root "$1"`, 'x', c.plugin], { cwd: join(home, c.cwd), env, encoding: 'utf8' })
+    // ksr_live_root's last step is this clone's sibling folder, which the shim never uses.
+    assert.equal(r.status === 0 ? r.stdout : null, want ?? join(CLONE_PLUGINS, c.plugin))
+    const bin = join(home, 'bin')
+    const w = spawnSync('bash', ['-c', `. "${LIB}"; ksr_write_shim "$1" "$1" "$2"`, 'x', c.plugin, bin], { env, encoding: 'utf8' })
+    assert.equal(w.status, 0, w.stderr)
+    const s = spawnSync(join(bin, c.plugin), [], { cwd: join(home, c.cwd), env, encoding: 'utf8' })
+    if (want === null) assert.equal(s.status, 127)
+    else assert.equal(s.stdout.trim(), `ran ${c.expect}`)
+  })
+}

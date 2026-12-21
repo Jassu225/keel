@@ -80,9 +80,12 @@ the Slack and Linear tokens in the Keychain (`keel config secret …`).
 
 The daemon, the store and the board are self-bootstrapping — no build step.
 On a session start `bootstrap.sh` builds the daemon into the data dir,
-registers the always-on launchd agent, and, for a clone, records the plugin's
-folder in `~/.keel/config/plugins.json` (an installed copy is found live from
-Claude Code's own plugin files, as `keel root` does). It tracks `project_path`, else
+and registers the always-on launchd agent. It records no folder (only deprecated try mode still does): `keel root` finds
+keel-board live (the dev marker's clone, a directory marketplace, Keel's own copy in
+`~/.keel/plugins/keel-board/code/current`, then Claude Code's installs). A Claude Code
+cache copy whose version is not newer than Keel's own copy hands the build over to that
+copy (`scripts/newer-build.sh kb_keel_copy_root`), so the daemon runs from one folder per
+release (keel-board 0.40.0; `docs/app-neutral-setup-plan.md`, "Step 3"). It tracks `project_path`, else
 `KEEL_PROJECT_ROOT_PATH`, else the one project already set up. PocketBase is only
 downloaded and started when it is the store. `keel setup store` picks the store
 (`pocketbase`, or `firestore --project <id> --credentials <key.json>`).
@@ -1777,7 +1780,7 @@ clone on this Mac's real data folder and store, then go back to the installed co
 ~/git/keel/plugins/keel-board/bin/keel-board-dev on       # stop the installed daemon + board, start both from the clone
 ~/git/keel/plugins/keel-board/bin/keel-board-dev on       # again after an edit: rebuilds what changed, restarts
 ~/git/keel/plugins/keel-board/bin/keel-board-dev status   # on or off, and which folder the daemon and board were built from
-~/git/keel/plugins/keel-board/bin/keel-board-dev off      # stop the clone's, start the installed copy's again
+~/git/keel/plugins/keel-board/bin/keel-board-dev off      # stop the clone's, start Keel's own copy's (else the installed copy's) again
 ```
 
 With the sandbox on, `keel setup claude-settings --yes` excludes it (by its full

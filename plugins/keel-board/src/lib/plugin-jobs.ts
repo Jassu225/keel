@@ -20,9 +20,9 @@ import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { childEnv } from './child-env.js';
 import { expandHome } from './ksconfig.js';
-import { chooseInstalled, fromRegistry, realFs, type RootFs } from './ksroot.js';
+import { chooseInstalled, fromRegistry, KEEL_MARKETPLACE, realFs, type RootFs } from './ksroot.js';
 import { compareSemver } from './versioning.js';
-import { configDir } from './keel-home.mjs';
+import { configDir, devPluginRoot, keelCopyRoot } from './keel-home.mjs';
 import type { PluginRecordDoc } from './db/types.js';
 import { RECORD_NAME_RE } from './plugin-records.js';
 
@@ -322,9 +322,12 @@ export function enabledPluginKeys(root: string, loc: Locations, fs: RootFs = rea
 }
 
 /**
- * The folder of `<plugin>@<marketplace>` as Claude Code loads it for a project:
- * a directory marketplace is read in place; else the installed entry for that
- * project (lib/ksroot.ts chooseInstalled); else a clone in Keel's plugins.json.
+ * The folder of `<plugin>@<marketplace>` as Claude Code loads it for a project. For `<name>@keel`:
+ * the dev marker's clone (<root>/plugins/<name>); a directory marketplace, read in place; Keel's
+ * own copy (~/.keel/plugins/<name>/code/current, its real version folder); else the installed
+ * entry for that project (lib/ksroot.ts chooseInstalled); else a clone in Keel's plugins.json.
+ * Another marketplace keeps the directory / installed / registry steps only.
+ * (keel-home.mjs devPluginRoot and keelCopyRoot: docs/app-neutral-setup-plan.md, Step 3.)
  */
 export function findPluginFolder(key: string, projectRoot: string, loc: Locations, fs: RootFs = realFs): string | null {
   const at = key.indexOf('@');
@@ -332,6 +335,10 @@ export function findPluginFolder(key: string, projectRoot: string, loc: Location
   const market = key.slice(at + 1);
   const declares = (dir: string): boolean => asRecord(readJson(fs, join(dir, '.claude-plugin', 'plugin.json')))?.name === name;
 
+  if (market === KEEL_MARKETPLACE) {
+    const dev = devPluginRoot(name, { KEEL_CONFIG_DIR: loc.configDir }, loc.home, fs);
+    if (dev) return dev;
+  }
   const markets = asRecord(readJson(fs, join(loc.claudeDir, 'plugins', 'known_marketplaces.json')));
   const m = asRecord(markets?.[market]);
   const src = asRecord(m?.source);
@@ -343,6 +350,10 @@ export function findPluginFolder(key: string, projectRoot: string, loc: Location
       const candidates = [typeof entry?.source === 'string' ? resolve(location, entry.source) : null, join(location, 'plugins', name)];
       for (const dir of candidates) if (dir && fs.isDir(dir) && declares(dir)) return dir;
     }
+  }
+  if (market === KEEL_MARKETPLACE) {
+    const copy = keelCopyRoot(name, loc.home, fs);
+    if (copy) return copy;
   }
   const installed = asRecord(readJson(fs, join(loc.claudeDir, 'plugins', 'installed_plugins.json')));
   const listed = asRecord(installed?.plugins)?.[key];

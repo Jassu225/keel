@@ -4,15 +4,18 @@
 // then liveRoot('keel-board'): the board's twin of src/lib/ksroot.ts's liveRoot
 // (web can't import src/; src/lib/ksroot.test.ts checks the two agree). Keep
 // both in step with the keel plugin's lib/keel-root.sh (ksr_live_root):
-//   1. KEEL_ROOT_<NAME>  2. a directory keel marketplace's plugins/<name>
-//   3. the chosen installed_plugins.json entry (cwd's, the KarmaSuite checkout's,
+//   1. KEEL_ROOT_<NAME>  2. the dev marker's <root>/plugins/<name>
+//   3. a directory keel marketplace's plugins/<name>
+//   4. Keel's own copy (~/.keel/plugins/<name>/code/current, its real version folder)
+//   5. the chosen installed_plugins.json entry (cwd's, the KarmaSuite checkout's,
 //      user/managed, highest version; installPath must exist)
-//   4. the registry, mode "local" only  5. the sibling folder
+//   6. the registry, mode "local" only  7. the sibling folder
+// Steps 2 and 4 are keel-home.mjs's devPluginRoot and keelCopyRoot (docs/app-neutral-setup-plan.md, Step 3).
 import { readFileSync, realpathSync, statSync, existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { expandHome } from './ksconfig';
-import { configDir } from './keel-home.mjs';
+import { configDir, devPluginRoot, keelCopyRoot } from './keel-home.mjs';
 
 export const KEEL_MARKETPLACE = 'keel';
 
@@ -149,6 +152,9 @@ export function liveRoot(name: string, ctx: RootContext): string | null {
   const env = ctx.env?.[`KEEL_ROOT_${name.toUpperCase().replace(/-/g, '_')}`];
   if (env && fs.isDir(env)) return env;
 
+  const dev = devPluginRoot(name, { ...ctx.env, KEEL_CONFIG_DIR: ctx.configDir }, ctx.home, fs);
+  if (dev) return dev;
+
   const markets = readJson<Record<string, { source?: { source?: string; path?: string }; installLocation?: string }>>(
     fs,
     join(claudeDir, 'plugins', 'known_marketplaces.json'),
@@ -161,6 +167,9 @@ export function liveRoot(name: string, ctx: RootContext): string | null {
       if (fs.isDir(dir) && declaresName(fs, dir, name)) return dir;
     }
   }
+
+  const copy = keelCopyRoot(name, ctx.home, fs);
+  if (copy) return copy;
 
   const installed = readJson<{ plugins?: Record<string, InstalledEntry[] | InstalledEntry> }>(
     fs,

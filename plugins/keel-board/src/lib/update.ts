@@ -8,6 +8,9 @@
 //      - installed (the plugin folder is under ~/.claude/plugins/cache/<marketplace>/):
 //        the KarmaSuite checkout (the project path) must be known;
 //      - a clone: only on `main` with no uncommitted changes to tracked files.
+//      - Keel's own copy (the folder is ~/.keel/plugins/keel-board/code/<version>, decided by its
+//        real path before any git call): only `keel setup update` can update it, so there is no
+//        fallback and no old steps (keel setup missing → refused);
 //      keel setup's exit 2 (an older keel without `update`) → the old steps, run here:
 //      installed: `claude plugin marketplace update <marketplace>`, then
 //      `claude plugin update keel-board@<marketplace> --scope local` and the same for
@@ -25,7 +28,8 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, relative, sep } from 'node:path';
-import { cloneState, isMarketplaceCopy, pluginVersion, type Git } from './build-info.js';
+import { cacheRelative, cloneState, isMarketplaceCopy, pluginVersion, type Git } from './build-info.js';
+import { isKeelCopy } from './keel-home.mjs';
 import { compareSemver, type UpdateState } from './versioning.js';
 
 export interface Step {
@@ -49,6 +53,7 @@ interface Fetch {
 export type UpdatePlan =
   | ({ ok: true; mode: 'clone'; repo: string } & Fetch)
   | ({ ok: true; mode: 'marketplace'; marketplace: string } & Fetch)
+  | ({ ok: true; mode: 'keel' } & Fetch)
   | { ok: false; reason: string };
 
 /** The keel setup step: fetch every Keel plugin, never restart keel-board (this run does). */
@@ -70,9 +75,9 @@ function fetchSteps(old: Step[], ksSetup: string | null | undefined, cwd: string
 
 /** `<marketplace>` of an installed copy at ~/.claude/plugins/cache/<marketplace>/<plugin>/<version>. */
 export function marketplaceOf(root: string, home = homedir()): string | null {
-  const rel = relative(join(home, '.claude', 'plugins', 'cache'), root);
-  const first = rel.split(sep)[0];
-  return first && !first.startsWith('..') ? first : null;
+  const rel = cacheRelative(root, home);
+  const first = rel?.split(sep)[0];
+  return first ? first : null;
 }
 
 /** What `keel-board update` would do here, or why it can't. */
@@ -91,6 +96,13 @@ export function planUpdate(opts: {
   const root = opts.pluginRoot;
   if (!root) return { ok: false, reason: "keel-board's plugin folder is unknown" };
   const auto = !!opts.auto;
+  // Keel's own copy: decided before any git call and with no old steps to fall back on.
+  if (isKeelCopy(root, opts.home ?? homedir())) {
+    if (opts.noFetch) return { ok: true, mode: 'keel', steps: [] };
+    if (!opts.ksSetup) return { ok: false, reason: "keel setup was not found: Keel's own copy is updated only by keel setup update" };
+    const cwd = opts.projectPath && existsSync(opts.projectPath) ? opts.projectPath : root;
+    return { ok: true, mode: 'keel', steps: [ksSetupStep(opts.ksSetup, cwd, auto)] };
+  }
   if (isMarketplaceCopy(root, opts.home)) {
     const m = marketplaceOf(root, opts.home);
     if (!m) return { ok: false, reason: `can't tell the marketplace of ${root}` };
@@ -231,7 +243,7 @@ export function runUpdate(d: UpdateDeps): UpdateOutcome {
   const plan = d.plan;
   if (!plan.ok) return finish({ state: 'refused', reason: plan.reason });
   d.writeState(base);
-  const where = plan.mode === 'clone' ? `the clone ${plan.repo}` : `the ${plan.marketplace} marketplace`;
+  const where = plan.mode === 'clone' ? `the clone ${plan.repo}` : plan.mode === 'keel' ? "Keel's own copy" : `the ${plan.marketplace} marketplace`;
   d.log(`update: ${plan.steps.length ? where : `no fetch, rebuild from ${where}`} (running ${d.fromVersion})`);
 
   const failedStep = (s: Step, r: RunResult): Partial<UpdateState> => ({

@@ -4,6 +4,11 @@
 //   ~/.keel/time/                      used by all: the time logs
 //   ~/.keel/plugins/<plugin>/config/   one plugin's settings
 //   ~/.keel/plugins/<plugin>/data/     one plugin's data
+//   ~/.keel/plugins/<plugin>/code/     Keel's own copies of the plugin: <version>/, current → <version>,
+//                                      .meta/<version>.json (keel-copies.mjs; docs/app-neutral-setup-plan.md)
+//   ~/.keel/plugins/<plugin>/deps/     its CLI dependencies, one folder per package-lock hash
+//   ~/.keel/marketplaces/<mk>.git      Keel's own bare clone of a marketplace
+//   ~/.keel/config/dev.json            the dev marker: { root: <a Keel clone> } (init-dev, keel setup dev)
 //
 // The one place that knows these paths, for TypeScript and node; keel-home.sh is
 // the same for shell scripts. The same file, byte for byte, is in
@@ -21,7 +26,7 @@
 // everything that belonged in it is looked up right inside it.
 //
 // Plain dependency-free ESM: `node` runs it with no build step.
-import { existsSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 
@@ -79,6 +84,99 @@ export function timeDir(env = process.env, home = homeOf(env)) {
  * @param {string} plugin @param {'config' | 'data'} kind @param {string} [home] */
 export function pluginDir(plugin, kind, home = homedir()) {
   return join(keelHome(home), 'plugins', plugin, kind);
+}
+
+/** Keel's own copies of a plugin: <version>/ folders and the `current` pointer.
+ * @param {string} plugin @param {string} [home] */
+export function codeDir(plugin, home = homedir()) {
+  return join(keelHome(home), 'plugins', plugin, 'code');
+}
+
+/** A plugin's CLI dependencies, one <hash>/node_modules per package-lock.json.
+ * @param {string} plugin @param {string} [home] */
+export function depsDir(plugin, home = homedir()) {
+  return join(keelHome(home), 'plugins', plugin, 'deps');
+}
+
+/** Keel's own clones of the marketplaces. @param {string} [home] */
+export function marketplacesDir(home = homedir()) {
+  return join(keelHome(home), 'marketplaces');
+}
+
+/** The dev marker's file. @param {Env} [env] @param {string} [home] */
+export function devMarkerFile(env = process.env, home = homeOf(env)) {
+  return join(configDir(env, home), 'dev.json');
+}
+
+/**
+ * File access for the lookups below; tests pass an in-memory one.
+ * @typedef {{ read(path: string): string | null, isDir(path: string): boolean, realpath?(path: string): string | null }} HomeFs
+ */
+/** @type {HomeFs} */
+const realHomeFs = {
+  read(path) {
+    try {
+      return readFileSync(path, 'utf8');
+    } catch {
+      return null;
+    }
+  },
+  isDir,
+  realpath: real,
+};
+
+/** @param {HomeFs} fs @param {string} dir @param {string} name */
+const declares = (fs, dir, name) => {
+  try {
+    return JSON.parse(fs.read(join(dir, '.claude-plugin', 'plugin.json')) ?? 'null')?.name === name;
+  } catch {
+    return false;
+  }
+};
+
+/** The dev marker's clone, when the marker names a folder that is there; else null.
+ * @param {Env} [env] @param {string} [home] @param {HomeFs} [fs] */
+export function devRoot(env = process.env, home = homeOf(env), fs = realHomeFs) {
+  try {
+    const root = JSON.parse(fs.read(devMarkerFile(env, home)) ?? 'null')?.root;
+    return typeof root === 'string' && root && fs.isDir(root) ? trim(root) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Step 2 of `keel root`: <dev clone>/plugins/<name>, when the marker is set and that folder declares <name>.
+ * @param {string} name @param {Env} [env] @param {string} [home] @param {HomeFs} [fs] */
+export function devPluginRoot(name, env = process.env, home = homeOf(env), fs = realHomeFs) {
+  const root = devRoot(env, home, fs);
+  if (!root) return null;
+  const dir = join(root, 'plugins', name);
+  return fs.isDir(dir) && declares(fs, dir, name) ? dir : null;
+}
+
+/** Step 4 of `keel root`: Keel's copy, `code/current` resolved to its real <version> folder (a running
+ * process never sees the pointer move under it), when it declares <name>; else null.
+ * @param {string} name @param {string} [home] @param {HomeFs} [fs] */
+export function keelCopyRoot(name, home = homedir(), fs = realHomeFs) {
+  const cur = join(codeDir(name, home), 'current');
+  const dir = fs.realpath ? fs.realpath(cur) : null;
+  return dir && fs.isDir(dir) && declares(fs, dir, name) ? dir : null;
+}
+
+/** Whether a folder is (in) one of Keel's copies: ~/.keel/plugins/<plugin>/code/<version>, by its
+ * path or its real path (~/.keel may be a link). Decided without git.
+ * @param {string} dir @param {string} [home] */
+export function isKeelCopy(dir, home = homedir()) {
+  const under = (/** @type {string} */ base, /** @type {string} */ d) => {
+    const rest = d.startsWith(`${base}/`) ? d.slice(base.length + 1).split('/') : null;
+    return !!rest && rest.length >= 3 && rest[1] === 'code' && !!rest[2] && !rest[2].startsWith('.');
+  };
+  const plugins = join(keelHome(home), 'plugins');
+  const d = trim(dir);
+  if (under(plugins, d)) return true;
+  const rd = real(d);
+  const rp = real(plugins);
+  return !!rd && !!rp && under(rp, rd);
 }
 
 /** The plugin a config namespace (<namespace>.env) belongs to; null: used by all.

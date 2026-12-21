@@ -108,17 +108,20 @@ keel config list
   real env → store → legacy `scripts/.env` / `../.config`. Readers:
   `lib/keel-config.sh` (shell), `lib/env.ts` (TS CLIs).
 - **`keel root <plugin>`** — a Keel plugin's folder, resolved live on every call
-  from Claude Code's own `known_marketplaces.json` and `installed_plugins.json`
-  (`lib/keel-root.sh`): `KEEL_ROOT_<NAME>` → a directory marketplace's folder (a
-  clone read in place) → the `installed_plugins.json` entry for the cwd's
-  project (a worktree's own), then the KarmaSuite checkout's, then user scope, highest
-  version first (an entry whose folder is gone is skipped) → the registry
-  `~/.keel/config/plugins.json`, which keeps only clone roots → the sibling folder
-  → `claude plugin list --json`. Never use `../<plugin>` paths, and never store a
-  versioned plugin-cache path: an update leaves the old folder behind. The
-  `~/.local/bin` shims (`# keel-shim v2`) carry the same resolver inline, with no
-  folder baked in and no `claude` call; the SessionStart hook rewrites older
-  shims once.
+  (`lib/keel-root.sh`): `KEEL_ROOT_<NAME>` → the dev marker's clone
+  (`~/.keel/config/dev.json`, `keel setup dev on|off`) → a directory marketplace's
+  folder (a clone read in place; stage 1) → Keel's own copy
+  (`~/.keel/plugins/<plugin>/code/current`, resolved to its real version folder;
+  `keel-copies.mjs`, `keel setup copies`) → the `installed_plugins.json` entry for the
+  cwd's project (a worktree's own), then the KarmaSuite checkout's, then user scope,
+  highest version first (an entry whose folder is gone is skipped) → the registry
+  `~/.keel/config/plugins.json`, which keeps only clone roots and is no longer written by
+  hooks → the sibling folder → `claude plugin list --json`. Never use `../<plugin>`
+  paths, and never store a versioned plugin-cache or copy path: an update leaves the
+  old folder behind. The `~/.local/bin` shims (`# keel-shim v4` plus `# keel-shim-rev 5`)
+  carry the same resolver inline, with no folder baked in and no `claude` call; the
+  SessionStart hook rewrites older ones. `lib/fixtures/keel-root.json` is the one set of
+  cases every twin (shell, shim, keel-board's) runs.
 - **`keel session start [--dir <dir>] [--rc] [--local-plugin <name>]… ["<first message>"] [-- <agent args…>]`**
   — the command to start Claude for KarmaSuite. It runs `keel-claude`; with
   `--dir`, in that folder (see "New sessions" below). `--rc` turns Remote

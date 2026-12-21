@@ -9,26 +9,33 @@
 # folder behind, so a stored path keeps running old code. The current folder is
 # derived from Claude Code's own files on every call instead.
 #
-# Resolution order (the first that names an existing folder wins):
+# Resolution order (the first that names an existing folder wins;
+# docs/app-neutral-setup-plan.md, "Step 3: Keel's own copy"):
 #   1. KEEL_ROOT_<NAME>  (name upper-cased, - → _; e.g. KEEL_ROOT_KEEL_BOARD)
-#   2. a directory marketplace: each directory source in known_marketplaces.json,
-#      `keel` first, <installLocation>/plugins/<name> (its plugin.json must
-#      declare <name>; the clone is read in place, and installed_plugins.json
-#      then still lists stale cache entries)
-#   3. installed_plugins.json's <name>@<marketplace> entries (<name>@keel before
+#   2. the dev marker (<config folder>/dev.json, written by init-dev and keel setup
+#      dev on): <root>/plugins/<name> (its plugin.json must declare <name>)
+#   3. a directory marketplace: each directory source in known_marketplaces.json,
+#      `keel` first, <installLocation>/plugins/<name> (must declare <name>; Claude
+#      Code reads the clone in place). Stage 1 only.
+#   4. Keel's own copy: ~/.keel/plugins/<name>/code/current, resolved to its real
+#      <version> folder (a running script never sees the pointer move), must
+#      declare <name> (keel-copies.mjs makes it)
+#   5. installed_plugins.json's <name>@<marketplace> entries (<name>@keel before
 #      any other marketplace's), best first: a
 #      local/project entry whose projectPath holds $PWD (the longest), the Keel
 #      checkout's (KEEL_PROJECT_ROOT_PATH, env or ${KEEL_CONFIG_DIR}/keel.env), a
 #      user/managed one, then the rest; ties by highest version. An entry whose
 #      installPath is gone is skipped.
-#   4. the registry <config folder>/plugins.json (lib/keel-home.sh), `mode: local`
+#   6. the registry <config folder>/plugins.json (lib/keel-home.sh), `mode: local`
 #      entries only (a clone loaded some other way, e.g. --plugin-dir)
-#   5. the sibling folder next to this plugin (a clone: plugins/<name>)
-#   6. ks_root only: `claude plugin list --json` (readFromFolder, else
+#   7. the sibling folder next to this plugin (a clone: plugins/<name>)
+#   8. ks_root only: `claude plugin list --json` (readFromFolder, else
 #      installPath). The shims never spawn `claude`.
-# Steps 1-5 are one jq call over the three files (KSR_JQ), the same text the
+# Steps 1-7 are one jq call over the files (KSR_JQ), the same text the
 # ~/.local/bin shims carry inline (ksr_write_shim), and the same order as
-# keel-board's src/lib/ksroot.ts liveRoot. KEEL_CLAUDE_BIN overrides `claude` (tests).
+# keel-board's src/lib/ksroot.ts liveRoot (steps 2 and 4 there come from
+# keel-home.mjs; one fixture, fixtures/keel-root.json, checks them all).
+# KEEL_CLAUDE_BIN overrides `claude` (tests).
 
 _KSR_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 KSR_PLUGIN_DIR="$(cd "$_KSR_LIB/../.." && pwd)"
@@ -44,12 +51,14 @@ ksr_declared_name() {
   jq -r '.name // empty' "$1/.claude-plugin/plugin.json" 2>/dev/null
 }
 
-# Steps 1-5 as candidate lines "<flag> <folder>", best first; flag `v` = the
-# folder is a guess whose plugin.json name must match, `-` = taken as is.
+# Steps 1-7 as candidate lines "<flag> <folder>", best first; flag `v` = the
+# folder is a guess whose plugin.json name must match, `r` = the same, after
+# resolving the link to its real folder (pwd -P), `-` = taken as is.
 # Inputs: $n plugin name, $sib sibling folder (or ""), $cwd, $proj
 # (KEEL_PROJECT_ROOT_PATH from env, or ""), and the raw text of
 # known_marketplaces.json ($kmr), installed_plugins.json ($ipr), the registry
-# ($rgr) and keel.env ($kse), each "" when missing (unparsable = missing).
+# ($rgr), keel.env ($kse) and the dev marker ($dvr), each "" when missing
+# (unparsable = missing). $ENV.HOME places Keel's copy.
 # No single quote in this text: the shims embed it in '...'.
 KSR_JQ='def trim: if type == "string" then rtrimstr("/") else "" end;
 def json($s): $s | fromjson? // null;
@@ -62,8 +71,10 @@ def ver: [(.version // "0" | tostring | splits("[.+-]") | tonumber? // 0)] + [0,
    | trim) as $ks
 | ([json($kmr) | objects | (.keel, (to_entries[] | select(.key != "keel") | .value))] | map(objects)) as $mks
 | ($ENV["KEEL_ROOT_" + ($n | ascii_upcase | gsub("-"; "_"))] // empty | select(. != "") | "- " + .),
+  (json($dvr) | objects | .root | strings | select(. != "") | "v " + trim + "/plugins/" + $n),
   ($mks[] | select(.source.source? == "directory") | (.installLocation // .source.path) | strings
    | "v " + trim + "/plugins/" + $n),
+  ($ENV.HOME // "" | select(. != "") | "r " + trim + "/.keel/plugins/" + $n + "/code/current"),
   ([json($ipr) | objects | .plugins | objects | to_entries[] | select(.key | startswith($n + "@"))
     | (if .key == $n + "@keel" then 0 else 1 end) as $m | .value
     | if type == "array" then .[] else . end | objects
@@ -80,21 +91,22 @@ def ver: [(.version // "0" | tostring | splits("[.+-]") | tonumber? // 0)] + [0,
 
 ksr_candidates() { # name [sibling]
   local pd="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins" kd; kd="$(kh_config_dir)"
-  local km="$pd/known_marketplaces.json" ip="$pd/installed_plugins.json" rg="$kd/plugins.json" ke="$kd/keel.env"
+  local km="$pd/known_marketplaces.json" ip="$pd/installed_plugins.json" rg="$kd/plugins.json" ke="$kd/keel.env" dv="$kd/dev.json"
   [ -r "$km" ] || km=/dev/null; [ -r "$ip" ] || ip=/dev/null
-  [ -r "$rg" ] || rg=/dev/null; [ -r "$ke" ] || ke=/dev/null
+  [ -r "$rg" ] || rg=/dev/null; [ -r "$ke" ] || ke=/dev/null; [ -r "$dv" ] || dv=/dev/null
   jq -nr --arg n "$1" --arg sib "${2:-}" --arg cwd "$PWD" --arg proj "${KEEL_PROJECT_ROOT_PATH:-}" \
-    --rawfile kmr "$km" --rawfile ipr "$ip" --rawfile rgr "$rg" --rawfile kse "$ke" "$KSR_JQ" 2>/dev/null
+    --rawfile kmr "$km" --rawfile ipr "$ip" --rawfile rgr "$rg" --rawfile kse "$ke" --rawfile dvr "$dv" "$KSR_JQ" 2>/dev/null
 }
 
-# The folder <name> runs from now (steps 1-5); exit 1 when none. Never spawns claude.
+# The folder <name> runs from now (steps 1-7); exit 1 when none. Never spawns claude.
 ksr_live_root() {
-  local name="$1" l c
+  local name="$1" l c f
   [ -n "$name" ] || return 1
   while IFS= read -r l; do
-    c="${l#? }"
+    c="${l#? }" f="${l%% *}"
     [ -n "$c" ] && [ -d "$c" ] || continue
-    if [ "${l%% *}" = v ] && [ "$(ksr_declared_name "$c")" != "$name" ]; then continue; fi
+    if [ "$f" = r ]; then c="$(cd "$c" 2>/dev/null && pwd -P)" || continue; fi
+    if [ "$f" != - ] && [ "$(ksr_declared_name "$c")" != "$name" ]; then continue; fi
     printf '%s' "$c"; return 0
   done < <(ksr_candidates "$name" "$KSR_PLUGINS_DIR/$name")
   return 1
@@ -139,7 +151,7 @@ ksr_marketplace_root() {
 }
 
 # Record <name> → <root> in the registry as a local (clone) root. A root under
-# the plugin cache is never recorded, and `mode: marketplace` entries (written
+# the plugin cache or in Keel's own copy is never recorded, and `mode: marketplace` entries (written
 # before the resolver read Claude's files) are dropped. Quiet and best effort:
 # a registry write never fails a hook.
 ks_register_root() {
@@ -148,6 +160,8 @@ ks_register_root() {
   command -v jq >/dev/null 2>&1 || return 0
   reg="$(ksr_registry)"
   case "$root" in "$(ksr_cache_dir)"*|"$HOME/.claude/plugins/cache/"*) root="" ;; esac
+  # Keel's own copy is found by step 4, never recorded (a version folder goes stale).
+  [ -n "$root" ] && kh_is_copy "$root" && root=""
   if [ -z "$root" ]; then # only a prune, and only when there is something to drop
     jq -e 'any(.[]?; .mode? == "marketplace")' "$reg" >/dev/null 2>&1 || return 0
   fi
@@ -169,34 +183,44 @@ ks_register_root() {
 # caller's stdin (a terminal for `keel config secret`'s hidden prompt, or a
 # pipe); v2 read it on stdin, which the command then inherited. v4: Keel's config
 # folder is ~/.keel/config, the old one while that isn't there (lib/keel-home.sh).
+# Revision 5 (keel 2.29.0): the dev marker and Keel's own copy (steps 2 and 4). The
+# line `# keel-shim v4` stays as it is: a keel from before rewrites any shim
+# without that exact line (ksr_upgrade_shims), which would undo revision 5; new
+# code looks at KSR_SHIM_REV.
 KSR_SHIM_MARK='# keel-shim v4'
+KSR_SHIM_REV='# keel-shim-rev 5'
 ksr_write_shim() { # plugin cmd [dir]
   local plug="$1" cmd="$2" dir="${3:-$HOME/.local/bin}" f tmp
   [ -n "$plug" ] && [ -n "$cmd" ] || return 1
   f="$dir/$cmd"; tmp="$f.tmp.$$"
   mkdir -p "$dir" || return 1
   {
-    printf '#!/bin/bash\n%s\n' "$KSR_SHIM_MARK"
-    printf '# Written by keel setup: runs the %s plugin'"'"'s bin/%s from the folder Claude\n' "$plug" "$cmd"
-    printf '# loads it from now (KEEL_ROOT_*, directory marketplace, installed_plugins.json,\n'
-    printf '# local registry entry), looked up on every run. See lib/keel-root.sh.\n'
+    printf '#!/bin/bash\n%s\n%s\n' "$KSR_SHIM_MARK" "$KSR_SHIM_REV"
+    printf '# Written by keel setup: runs the %s plugin'"'"'s bin/%s from the folder Keel\n' "$plug" "$cmd"
+    printf '# runs it from now (KEEL_ROOT_*, the dev marker, a directory marketplace, Keel'"'"'s\n'
+    printf '# own copy, installed_plugins.json, a local registry entry), looked up on every\n'
+    printf '# run. See lib/keel-root.sh.\n'
     printf 'n=%q c=%q\n' "$plug" "$cmd"
     cat <<'EOF'
 pd="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins" kd="${KEEL_CONFIG_DIR:-$HOME/.keel/config}"
 [ -n "${KEEL_CONFIG_DIR:-}" ] || [ -d "$kd" ] || kd="$HOME/.config/keel"
-km="$pd/known_marketplaces.json" ip="$pd/installed_plugins.json" rg="$kd/plugins.json" ke="$kd/keel.env"
+km="$pd/known_marketplaces.json" ip="$pd/installed_plugins.json" rg="$kd/plugins.json" ke="$kd/keel.env" dv="$kd/dev.json"
 [ -r "$km" ] || km=/dev/null; [ -r "$ip" ] || ip=/dev/null
-[ -r "$rg" ] || rg=/dev/null; [ -r "$ke" ] || ke=/dev/null
+[ -r "$rg" ] || rg=/dev/null; [ -r "$ke" ] || ke=/dev/null; [ -r "$dv" ] || dv=/dev/null
 while IFS= read -r r <&3; do
-  r="${r#? }"
-  [ -n "$r" ] && [ -x "$r/bin/$c" ] && exec "$r/bin/$c" "$@" 3<&-
+  f="${r%% *}" r="${r#? }"
+  [ -n "$r" ] || continue
+  if [ "$f" = r ]; then r="$(cd "$r" 2>/dev/null && pwd -P)" || continue; fi
+  [ -x "$r/bin/$c" ] || continue
+  [ "$f" = - ] || [ "$(jq -r '.name // empty' "$r/.claude-plugin/plugin.json" 2>/dev/null)" = "$n" ] || continue
+  exec "$r/bin/$c" "$@" 3<&-
 done 3< <(jq -nr --arg n "$n" --arg sib "" --arg cwd "$PWD" --arg proj "${KEEL_PROJECT_ROOT_PATH:-}" \
-  --rawfile kmr "$km" --rawfile ipr "$ip" --rawfile rgr "$rg" --rawfile kse "$ke" '
+  --rawfile kmr "$km" --rawfile ipr "$ip" --rawfile rgr "$rg" --rawfile kse "$ke" --rawfile dvr "$dv" '
 EOF
     printf '%s' "$KSR_JQ"
     cat <<'EOF'
 ' 2>/dev/null)
-echo "$c: the $n plugin was not found (needs jq); run /keel:setup" >&2
+echo "$c: the $n plugin was not found (needs jq); run keel setup (/keel:setup in Claude Code)" >&2
 exit 127
 EOF
   } >"$tmp" && chmod +x "$tmp" && mv "$tmp" "$f" || { rm -f "$tmp"; return 1; }
@@ -204,14 +228,15 @@ EOF
 
 # Rewrite every shim in <dir> older than this version: v1 (`# ks shim`: a
 # baked-in, versioned folder), v2 (the command inherited the folder list as its
-# stdin) and v3 (only the config folder from before ~/.keel). Returns 0 when it rewrote any.
+# stdin), v3 (only the config folder from before ~/.keel) and v4 without revision 5
+# (no dev marker, no Keel copy). Returns 0 when it rewrote any.
 ksr_upgrade_shims() { # [dir]
   local dir="${1:-$HOME/.local/bin}" f plug n=0
   for f in "$dir"/*; do
     [ -f "$f" ] || continue
     case "$f" in *.tmp.*) continue ;; esac
     grep -q '^# ks shim\|^# keel-shim v' "$f" 2>/dev/null || continue
-    grep -qxF "$KSR_SHIM_MARK" "$f" 2>/dev/null && continue
+    grep -qxF "$KSR_SHIM_MARK" "$f" 2>/dev/null && grep -qxF "$KSR_SHIM_REV" "$f" 2>/dev/null && continue
     plug="$(sed -n 's/^n=\([^ ]*\) c=.*/\1/p' "$f" | head -1)"
     [ -n "$plug" ] || plug="$(sed -n 's/.*\.\["\([^"]*\)"\]\.root.*/\1/p' "$f" | head -1)"
     [ -n "$plug" ] || continue

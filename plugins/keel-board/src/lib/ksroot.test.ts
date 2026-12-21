@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { compareVersions, liveRoot, projectPathFromEnvFile, type RootContext, type RootFs } from './ksroot.js';
 import { liveRoot as boardLiveRoot } from '../../web/lib/ksroot.ts';
+import { fixtureCases, layOut } from './keel-root-fixture.js';
 
 const HOME = '/h';
 const CLAUDE = '/h/.claude';
@@ -385,3 +386,18 @@ test('compareVersions', () => {
   assert.equal(compareVersions('1.0', '1.0.0'), 0);
   assert.equal(compareVersions('0.2.2', '0.3.0'), -1);
 });
+
+// The shared fixture (plugins/keel/scripts/lib/fixtures/keel-root.json): each case on a real throwaway HOME, both twins.
+for (const c of fixtureCases) {
+  test(`liveRoot fixture: ${c.name}`, () => {
+    const l = layOut(c);
+    try {
+      const configDirOfHome = join(l.home, '.keel', 'config');
+      const ctx: RootContext = { home: l.home, configDir: configDirOfHome, cwd: l.cwd, projectPath: null, claudeDir: join(l.home, '.claude'), pluginsDir: null, env: l.env };
+      assert.equal(liveRoot(c.plugin, ctx), l.want);
+      assert.equal(boardLiveRoot(c.plugin, ctx), l.want, 'the board twin agrees');
+    } finally {
+      l.cleanup();
+    }
+  });
+}

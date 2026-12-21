@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fixtureCases, layOut } from './keelRootFixture';
 
 const scriptPath = join(fileURLToPath(new URL('.', import.meta.url)), '..', '..', 'scripts', 'plugin-pages.mjs');
 const load = (): Promise<any> => import(pathToFileURL(scriptPath).href);
@@ -304,3 +305,17 @@ test('the command line: list, hash, sync --out, culprits (exit 3 with no pages),
   assert.equal(JSON.parse(readFileSync(join(data, 'plugin-page-errors.json'), 'utf8')).entries[0].key, 'plugin-page:fake/messages');
   assert.equal(run('nonsense').status, 1);
 });
+
+// The shared fixture (plugins/keel/scripts/lib/fixtures/keel-root.json): key <plugin>@keel, projectRoot = cwd.
+// KEEL_ROOT_<NAME> is the shell's and liveRoot's; Claude Code's own view (findPluginFolder) has no such override.
+for (const c of fixtureCases.filter((x) => !x.env)) {
+  test(`plugin-pages findPluginFolder fixture: ${c.name}`, async () => {
+    const l = layOut(c);
+    try {
+      const { findPluginFolder } = await load();
+      assert.equal(findPluginFolder(`${c.plugin}@keel`, l.cwd, join(l.home, '.claude'), join(l.home, '.keel', 'config'), l.home), l.want);
+    } finally {
+      l.cleanup();
+    }
+  });
+}

@@ -402,7 +402,7 @@ export interface VersionStatus {
   dev: boolean;
   devReason: string | null;
   /** How this keel-board was installed: the update's path. */
-  mode: 'marketplace' | 'clone' | 'unknown';
+  mode: 'keel' | 'marketplace' | 'clone' | 'unknown';
   /** meta/settings' numbers (null / 0 before the device backfill, or before the first read). */
   storeVersion: string | null;
   storeSchemaVersion: number;

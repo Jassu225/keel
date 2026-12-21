@@ -3,21 +3,26 @@
 // (ksr_live_root). The folder is derived from Claude Code's own records each
 // time, never from a remembered versioned cache folder (those go stale on update):
 //   1. KEEL_ROOT_<NAME> (upper-cased, - → _)
-//   2. a directory marketplace: known_marketplaces.json's keel entry with
+//   2. the dev marker (<config folder>/dev.json { root }): <root>/plugins/<name>, its plugin.json
+//      must name <name> (keel-home.mjs devPluginRoot)
+//   3. a directory marketplace: known_marketplaces.json's keel entry with
 //      source.source == "directory" → <installLocation>/plugins/<name> (its
 //      plugin.json must name <name>); Claude Code reads it in place, so stale
 //      cache entries in installed_plugins.json don't count
-//   3. the chosen installed_plugins.json (v2) entry of <name>@keel, skipping
+//   4. Keel's own copy: ~/.keel/plugins/<name>/code/current resolved to its real <version> folder
+//      (a running process never sees the pointer move), its plugin.json must name <name>
+//      (keel-home.mjs keelCopyRoot)
+//   5. the chosen installed_plugins.json (v2) entry of <name>@keel, skipping
 //      entries whose installPath is gone: the local/project entry whose
 //      projectPath contains cwd (longest), then the KarmaSuite checkout's entry
 //      (projectPath == KEEL_PROJECT_ROOT_PATH, env or ${KEEL_CONFIG_DIR}/keel.env),
 //      then a user/managed entry, then the highest version
-//   4. the registry <config folder>/plugins.json (lib/keel-home.mjs), entries with
+//   6. the registry <config folder>/plugins.json (lib/keel-home.mjs), entries with
 //      mode "local" (a clone) only
-//   5. the sibling folder next to this plugin (a clone: plugins/<name>; its
+//   7. the sibling folder next to this plugin (a clone: plugins/<name>; its
 //      plugin.json must name <name>)
-//   6. (ksPluginRoot only) `claude plugin list --json` through the login shell
-// Steps 1–5 are liveRoot, a pure function of its context (and fs reader);
+//   8. (ksPluginRoot only) `claude plugin list --json` through the login shell
+// Steps 1–7 are liveRoot, a pure function of its context (and fs reader);
 // web/lib/ksroot.ts carries a twin (ksroot.test.ts checks they agree).
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
@@ -26,7 +31,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { childEnv } from './child-env.js';
 import { expandHome } from './ksconfig.js';
-import { configDir } from './keel-home.mjs';
+import { configDir, devPluginRoot, keelCopyRoot } from './keel-home.mjs';
 
 export const KEEL_MARKETPLACE = 'keel';
 
@@ -167,7 +172,7 @@ export function chooseInstalled(
   return newest(live) ?? null;
 }
 
-/** A Keel plugin's current folder (steps 1–5 of the header), or null. Never spawns. */
+/** A Keel plugin's current folder (steps 1–7 of the header), or null. Never spawns. */
 export function liveRoot(name: string, ctx: RootContext): string | null {
   const fs = ctx.fs ?? realFs;
   const claudeDir = ctx.claudeDir || join(ctx.home, '.claude');
@@ -176,7 +181,11 @@ export function liveRoot(name: string, ctx: RootContext): string | null {
   const env = ctx.env?.[`KEEL_ROOT_${name.toUpperCase().replace(/-/g, '_')}`];
   if (env && fs.isDir(env)) return env;
 
-  // 2. a directory marketplace, read in place
+  // 2. the dev marker's clone (<root>/plugins/<name>)
+  const dev = devPluginRoot(name, { ...ctx.env, KEEL_CONFIG_DIR: ctx.configDir }, ctx.home, fs);
+  if (dev) return dev;
+
+  // 3. a directory marketplace, read in place
   const markets = readJson<Record<string, { source?: { source?: string; path?: string }; installLocation?: string }>>(
     fs,
     join(claudeDir, 'plugins', 'known_marketplaces.json'),
@@ -190,7 +199,11 @@ export function liveRoot(name: string, ctx: RootContext): string | null {
     }
   }
 
-  // 3. the installed entry this cwd / the KarmaSuite checkout loads
+  // 4. Keel's own copy: ~/.keel/plugins/<name>/code/current, resolved to its version folder
+  const copy = keelCopyRoot(name, ctx.home, fs);
+  if (copy) return copy;
+
+  // 5. the installed entry this cwd / the KarmaSuite checkout loads
   const installed = readJson<{ plugins?: Record<string, InstalledEntry[] | InstalledEntry> }>(
     fs,
     join(claudeDir, 'plugins', 'installed_plugins.json'),
@@ -208,12 +221,12 @@ export function liveRoot(name: string, ctx: RootContext): string | null {
     if (chosen?.installPath) return chosen.installPath;
   }
 
-  // 4. the registry, clones only
+  // 6. the registry, clones only
   const reg = readJson<Record<string, { root?: string; mode?: string }>>(fs, join(ctx.configDir, 'plugins.json'));
   const rec = reg?.[name];
   if (rec?.mode === 'local' && rec.root && fs.isDir(rec.root)) return rec.root;
 
-  // 5. the sibling folder
+  // 7. the sibling folder
   if (ctx.pluginsDir) {
     const dir = join(ctx.pluginsDir, name);
     if (fs.isDir(dir) && declaresName(fs, dir, name)) return dir;

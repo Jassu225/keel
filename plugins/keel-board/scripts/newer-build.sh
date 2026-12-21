@@ -11,7 +11,44 @@
 # and the caller hands the command to it. Otherwise exit 1: same or older build, no
 # or unreadable build.json, its folder gone or changed, or KEEL_BOARD_ALLOW_OLDER set
 # (keel-board-dev off, going back from a newer clone to the installed copy, sets it).
-# Sourced by bootstrap.sh and bin/keel-board.
+#
+# kb_keel_copy_root <this copy's version> [<this plugin folder> <data folder>]: Keel's own copy
+# (~/.keel/plugins/keel-board/code/current, docs/app-neutral-setup-plan.md "Step 3") and a Claude
+# Code cache copy are two folders of one release, and each session start used to flip the daemon
+# and the board between them. When THIS folder is a Claude Code cache copy (under
+# ${CLAUDE_CONFIG_DIR:-~/.claude}/plugins/cache/), neither dev marker is set (Keel's:
+# <config>/dev.json; keel-board's: <data>/dev-mode.json), KEEL_BOARD_ALLOW_OLDER is unset and
+# Keel's copy is the same version or newer (sort -V), it prints that folder (exit 0) and the caller
+# hands over to it. Otherwise exit 1. A Keel copy is never under the cache, so it never hands over:
+# no loop. Defaults: $PLUGIN_ROOT and $DATA_DIR of the caller.
+# Sourced by bootstrap.sh and bin/keel-board (both have sourced keel-home.sh first).
+kb_keel_copy_root() {
+  [ -z "${KEEL_BOARD_ALLOW_OLDER:-}" ] || return 1
+  type kh_copy_root >/dev/null 2>&1 || return 1
+  local v="$1" root="${2:-${PLUGIN_ROOT:-}}" data="${3:-${DATA_DIR:-}}"
+  local base b rc under=0 dr copy cv
+  [ -n "$v" ] && [ -n "$root" ] || return 1
+  for base in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/cache" "$HOME/.claude/plugins/cache"; do
+    rc="$(cd "$base" 2>/dev/null && pwd -P)" || rc=""
+    for b in "$base" "$rc"; do
+      [ -n "$b" ] || continue
+      case "$root/" in "$b"/*) under=1 ;; esac
+    done
+  done
+  [ "$under" = 1 ] || return 1
+  # Keel's dev marker, then keel-board's own (a marker whose clone is gone doesn't count).
+  if kh_dev_root >/dev/null 2>&1; then return 1; fi
+  if [ -n "$data" ] && [ -f "$data/dev-mode.json" ]; then
+    dr="$(jq -r '.root // empty' "$data/dev-mode.json" 2>/dev/null)" || dr=""
+    if [ -n "$dr" ] && [ -x "$dr/bin/keel-board" ]; then return 1; fi
+  fi
+  copy="$(kh_copy_root keel-board)" || return 1
+  [ -x "$copy/bin/keel-board" ] && [ -x "$copy/scripts/bootstrap.sh" ] || return 1
+  cv="$(jq -r '.version // empty' "$copy/.claude-plugin/plugin.json" 2>/dev/null)" || cv=""
+  [ -n "$cv" ] || return 1
+  [ "$(printf '%s\n%s\n' "$v" "$cv" | sort -V | head -1)" = "$v" ] || return 1
+  printf '%s' "$copy"
+}
 kb_newer_root() {
   [ -z "${KEEL_BOARD_ALLOW_OLDER:-}" ] || return 1
   local bv br rv

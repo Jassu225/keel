@@ -40,7 +40,7 @@
 #   keel-board update            update keel-board to the newest release, rebuild, restart daemon + board (--dry-run; --no-fetch: rebuild + restart only)
 set -euo pipefail
 
-PLUGIN_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PLUGIN_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 # The data dir, the SAME as hooks/daemon/board (src/lib/datadir.mjs): one per
 # Mac (docs/ks-flow-multi-project-spec.md D5), ~/.keel/plugins/keel-board/data
 # (scripts/keel-home.sh; KEEL_BOARD_DATA overrides), whatever the current folder. Which
@@ -148,6 +148,12 @@ case "$cmd" in
        && [ "$TRY" = 0 ]; then
       echo "[keel-board] the board was built from a newer keel-board: handing over to $NEWER_ROOT" >&2
       exec "$NEWER_ROOT/bin/keel-board" open
+    fi
+    # Keel's own copy of this release (or a newer one) builds the board instead of a Claude Code
+    # cache copy (scripts/newer-build.sh kb_keel_copy_root; not under either dev marker).
+    if [ "$TRY" = 0 ] && KEEL_COPY="$(kb_keel_copy_root "$(jq -r '.version // empty' "$PLUGIN_ROOT/.claude-plugin/plugin.json" 2>/dev/null)" "$PLUGIN_ROOT" "$DATA_DIR")"; then
+      echo "[keel-board] Keel's own copy of keel-board is not older than this copy: handing over to $KEEL_COPY" >&2
+      exec "$KEEL_COPY/bin/keel-board" open
     fi
     # Rebuild when missing OR when the bundled board source changed — otherwise
     # `open` would keep serving a stale build (the bug that shipped old UI). A build

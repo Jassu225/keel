@@ -318,7 +318,7 @@ export default function ProcessesPage() {
                     )}
                     <span className="font-sans text-xs text-slate-500">
                       {' '}
-                      · {plugins?.dev ? `dev build: ${plugins.devReason ?? 'a clone'}` : plugins?.mode === 'marketplace' ? 'installed copy' : plugins?.mode ?? ''}
+                      · {plugins?.dev ? `dev build: ${plugins.devReason ?? 'a clone'}` : plugins?.mode === 'keel' ? "Keel's copy" : plugins?.mode === 'marketplace' ? 'installed copy' : plugins?.mode ?? ''}
                     </span>
                   </td>
                 </tr>

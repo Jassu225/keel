@@ -7,7 +7,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { boardDataDir, boardFiles, configDir, configFile, timeDir } from './keel-home.mjs';
+import { boardDataDir, boardFiles, codeDir, configDir, configFile, devPluginRoot, isKeelCopy, keelCopyRoot, timeDir } from './keel-home.mjs';
 import { boardNeedsMove, mergeStray, moveBoard, moveShared, status } from './keel-home-move.mjs';
 
 const LIB = dirname(fileURLToPath(import.meta.url));
@@ -266,4 +266,43 @@ test('keel setup doctor: says what has not moved and what to run; quiet once it 
   moveShared(h, {});
   moveBoard(h);
   assert.deepEqual(doctor().map((c) => [c.id, c.ok]), [['home', true]]);
+});
+
+test('Keel copies and the dev marker: the shell and node agree', () => {
+  const h = tempHome();
+  const plug = (dir: string, name: string): void => put(join(dir, '.claude-plugin', 'plugin.json'), JSON.stringify({ name }));
+  put(join(h, '.keel/config/keel.env'), '');
+  plug(join(codeDir('keel', h), '2.29.0'), 'keel');
+  symlinkSync('2.29.0', join(codeDir('keel', h), 'current'));
+  plug(join(codeDir('keel-slack', h), '1.0.0'), 'not-slack');
+  symlinkSync('1.0.0', join(codeDir('keel-slack', h), 'current'));
+  const clone = join(h, 'git', 'keel');
+  plug(join(clone, 'plugins', 'keel-board'), 'keel-board');
+  const env = { HOME: h };
+  const sh = (fn: string, arg: string): string => {
+    const r = spawnSync('/bin/bash', ['-c', `. "${LIB}/keel-home.sh"; ${fn} "$1"`, 'x', arg], { env: { PATH: process.env.PATH, HOME: h }, encoding: 'utf8' });
+    return r.status === 0 ? r.stdout : '';
+  };
+  assert.equal(keelCopyRoot('keel', h), join(codeDir('keel', h), '2.29.0'));
+  assert.equal(sh('kh_copy_root', 'keel'), join(codeDir('keel', h), '2.29.0'));
+  assert.equal(keelCopyRoot('keel-slack', h), null, 'a copy must declare its name');
+  assert.equal(sh('kh_copy_root', 'keel-slack'), '');
+  assert.equal(keelCopyRoot('keel-board', h), null);
+  assert.equal(devPluginRoot('keel-board', env), null, 'no marker');
+  assert.equal(sh('kh_dev_plugin_root', 'keel-board'), '');
+  put(join(h, '.keel/config/dev.json'), JSON.stringify({ root: `${clone}/` }));
+  assert.equal(devPluginRoot('keel-board', env), join(clone, 'plugins', 'keel-board'));
+  assert.equal(sh('kh_dev_plugin_root', 'keel-board'), join(clone, 'plugins', 'keel-board'));
+  assert.equal(devPluginRoot('keel', env), null, 'the clone has no keel');
+  for (const [dir, want] of [
+    [join(codeDir('keel', h), '2.29.0'), true],
+    [join(codeDir('keel', h), '2.29.0', 'scripts'), true],
+    [join(codeDir('keel', h), 'current'), true],
+    [join(codeDir('keel', h), '.tmp-2.30.0-1'), false],
+    [join(h, '.keel/plugins/keel/data'), false],
+    [clone, false],
+  ] as const) {
+    assert.equal(isKeelCopy(dir, h), want, dir);
+    assert.equal(sh('kh_is_copy', dir) !== '' || spawnSync('/bin/bash', ['-c', `. "${LIB}/keel-home.sh"; kh_is_copy "$1"`, 'x', dir], { env: { PATH: process.env.PATH, HOME: h } }).status === 0, want, `sh ${dir}`);
+  }
 });

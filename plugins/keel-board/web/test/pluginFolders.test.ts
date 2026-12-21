@@ -4,7 +4,8 @@ import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { enabledPluginKeys, listMarkdownFiles, promptChoices, readPromptFile, switchedOnPlugins, worktreeSetupEvents, type Locations } from '@/lib/pluginFolders';
+import { enabledPluginKeys, findPluginFolder, listMarkdownFiles, promptChoices, readPromptFile, switchedOnPlugins, worktreeSetupEvents, type Locations } from '@/lib/pluginFolders';
+import { fixtureCases, layOut } from './keelRootFixture';
 
 const tmp = (): string => mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'keel-board-plugins-'));
 const put = (file: string, text: string): void => {
@@ -97,3 +98,17 @@ test('worktreeSetupEvents: each plugin’s before and after, name order; plugins
     { plugin: 'beta', after: 'x.sh' },
   ]);
 });
+
+// The shared fixture (plugins/keel/scripts/lib/fixtures/keel-root.json): key <plugin>@keel, projectRoot = cwd.
+// KEEL_ROOT_<NAME> is the shell's and liveRoot's; Claude Code's own view (findPluginFolder) has no such override.
+for (const c of fixtureCases.filter((x) => !x.env)) {
+  test(`findPluginFolder fixture: ${c.name}`, () => {
+    const l = layOut(c);
+    try {
+      const loc: Locations = { home: l.home, claudeDir: join(l.home, '.claude'), configDir: join(l.home, '.keel', 'config') };
+      assert.equal(findPluginFolder(`${c.plugin}@keel`, l.cwd, loc), l.want);
+    } finally {
+      l.cleanup();
+    }
+  });
+}
