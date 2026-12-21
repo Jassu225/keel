@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { chmodSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -320,7 +320,7 @@ test('send to a ticket with no live session is refused, with the reason: plugin 
   const here = idleBox(['keel-messaging'], undefined, [noHere])
   assert.match(cli(here, ['send', 'KAR-7', 'x'], { CLAUDE_PID: '1' }).stderr, /no keel-messaging here/)
   const master = idleBox(['keel-messaging'])
-  assert.match(cli(master, ['send', 'master', 'x'], { CLAUDE_PID: '1' }).stderr, /no session for master/)
+  assert.match(cli(master, ['send', 'master', 'x'], { CLAUDE_PID: '1' }).stderr, /no master session is running.*ask in the Plannotator Inbox instead/)
   const typo = idleBox(['keel-messaging'])
   const t = cli(typo, ['send', 'agent-works-mastr', 'x'], { CLAUDE_PID: '1' })
   assert.equal(t.status, 1)
@@ -340,4 +340,82 @@ test('send to an idle ticket from a terminal: needs keel-messaging in the projec
   const r = cli(box, ['send', 'KAR-7', 'x'])
   assert.equal(r.status, 0, r.stderr)
   assert.match(JSON.parse(calls(box).find((c) => c.args[0] === 'data').input).from.name, /^terminal \(/)
+})
+
+// ---- send --wait-reply ----
+
+const waitFiles = (data) => (existsSync(join(data, 'waits')) ? readdirSync(join(data, 'waits')).filter((n) => n.endsWith('.json')) : [])
+const readWait = (data) => JSON.parse(readFileSync(join(data, 'waits', waitFiles(data)[0]), 'utf8'))
+
+test('send --wait-reply: a sent message starts a wait on the party written to; a message back from it clears the wait', () => {
+  const codexMe = prow(A, { sessionId: 'thr-1', name: 'A:p/AGW-4', unitId: 'AGW-4', app: 'codex' })
+  const master = prow(A, { sessionId: 'm1', name: 'agent-works-master' })
+  const box = setup([codexMe, master])
+  const data = join(box.dir, 'data')
+  const text = join(box.dir, 'ask.md')
+  writeFileSync(text, '[auto AGW-4] question\n\nWhich table?\n')
+  const r = cli(box, ['send', 'master', '--text-file', text, '--wait-reply', '20m'], { CODEX_THREAD_ID: 'thr-1', KEEL_MESSAGING_DATA: data })
+  assert.equal(r.status, 0, r.stderr)
+  assert.equal(JSON.parse(r.stdout).route, 'board')
+  const w = readWait(data)
+  assert.equal(w.project, 'proj-1')
+  assert.deepEqual(w.from, { sessionId: 'thr-1', unitId: 'AGW-4', name: 'A:p/AGW-4' })
+  assert.deepEqual(w.to, { sessionId: 'm1', unitId: null, name: 'agent-works-master' })
+  assert.equal(w.afterMs, 20 * 60_000)
+  assert.equal(w.about, '[auto AGW-4] question')
+  assert.ok(Number.isFinite(Date.parse(w.sentAt)))
+
+  // The master answers from this Mac: its own send clears the wait, whatever the route.
+  const back = setup([prow(A, { sessionId: 'm1', name: 'agent-works-master' }, true), codexMe])
+  const r2 = cli(back, ['send', 'AGW-4', '[auto AGW-4] answer: users'], { CLAUDE_PID: '1', KEEL_MESSAGING_DATA: data })
+  assert.equal(r2.status, 0, r2.stderr)
+  assert.deepEqual(waitFiles(data), [])
+})
+
+test('send --wait-reply: nothing set when a tool must send it, when no session sends it, or with a bad time', () => {
+  const box = setup([me(), sameMac()])
+  const data = join(box.dir, 'data')
+  const tool = cli(box, ['send', 'KAR-2', 'hi', '--wait-reply', '20m'], { CLAUDE_PID: '1', KEEL_MESSAGING_DATA: data })
+  assert.equal(tool.status, 3)
+  assert.match(tool.stderr, /nothing was sent, so no reminder was set/)
+  assert.deepEqual(waitFiles(data), [])
+
+  const term = setup([prow(A, { sessionId: 'm1', name: 'agent-works-master' })])
+  enable(term)
+  const t = cli(term, ['send', 'master', 'hello', '--wait-reply=1h'], { KEEL_MESSAGING_DATA: data })
+  assert.equal(t.status, 0, t.stderr)
+  assert.match(t.stderr, /no reminder was set: this is not a running session/)
+  assert.deepEqual(waitFiles(data), [])
+
+  for (const bad of ['20', '30s', '2d']) {
+    const b = cli(box, ['send', 'KAR-2', 'hi', '--wait-reply', bad], { CLAUDE_PID: '1', KEEL_MESSAGING_DATA: data })
+    assert.equal(b.status, 1, bad)
+    assert.match(b.stderr, /--wait-reply takes a time from 1m to 24h/)
+  }
+})
+
+test('ask-master is gone: the master is messaged with send, like any session', () => {
+  const box = setup([me()])
+  const r = cli(box, ['ask-master', '--text-file', '/dev/null'], { CLAUDE_PID: '1' })
+  assert.equal(r.status, 1)
+  assert.match(r.stderr, /unknown command ask-master/)
+})
+
+test('send master with no master running: refused with the Inbox as the way on', () => {
+  const box = setup([me()])
+  const r = cli(box, ['send', 'master', 'hi', '--wait-reply', '20m'], { CLAUDE_PID: '1', KEEL_MESSAGING_DATA: join(box.dir, 'data') })
+  assert.equal(r.status, 1)
+  assert.match(r.stderr, /no master session is running \(agent-works-master\).*ask in the Plannotator Inbox instead/)
+  assert.deepEqual(waitFiles(join(box.dir, 'data')), [])
+})
+
+test('send --wait-reply outside a Keel project: sent, but no reminder (they are kept per project)', () => {
+  const codexMe = prow(A, { sessionId: 'thr-1', name: 'A:p/AGW-4', unitId: 'AGW-4', app: 'codex', projectId: null })
+  const other = prow(A, { sessionId: 'c1', name: 'A:p/AGW-5', unitId: 'AGW-5', app: 'codex', projectId: null })
+  const box = setup([codexMe, other], { 'keel project': { status: 1, stderr: 'not a project' } })
+  const data = join(box.dir, 'data')
+  const r = cli(box, ['send', 'AGW-5', 'hi', '--wait-reply', '20m'], { CODEX_THREAD_ID: 'thr-1', KEEL_MESSAGING_DATA: data })
+  assert.equal(r.status, 0, r.stderr)
+  assert.match(r.stderr, /no reminder was set: the message belongs to no Keel project here/)
+  assert.deepEqual(waitFiles(data), [])
 })

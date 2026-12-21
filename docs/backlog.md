@@ -19,6 +19,18 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
 
 ## Keel (updates and guards)
 
+- **A phase appended to `state.yaml` can land inside `time_spent:`** (bug,
+  reported 2026-12-21 by karmasuite-master on Mac B, keel 2.25.2, workflow v2,
+  KAR-13750). `keel start` writes the file with `phases:` last; the time
+  tracker then adds a `time_spent:` block at the end; the next phase was
+  appended as `  - number: 1 …` at the end of the file, so it became a list
+  item inside `time_spent` and the YAML went invalid (the session fixed it by
+  hand). Which writer appended phase 1 (the project-manager skill's
+  instructions or a script) is not confirmed. To decide: write phases with a
+  YAML-aware edit instead of appending text, and/or keep `time_spent:` above
+  `phases:`; plus a parse check after every `state.yaml` write. The user asked
+  to look into it after the app-neutral setup work.
+
 - **`keel setup update` should update project bundles, and their worktree
   records.** It brings every Keel plugin up to date, but not a project's bundle
   (KarmaSuite's `ks-suite`, from the `karmasuite` marketplace), and it lines up

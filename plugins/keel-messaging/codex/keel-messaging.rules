@@ -5,12 +5,6 @@
 # host_executable line added, pinning keel-messaging to this Mac's shim (~/.local/bin).
 
 # Sessions message each other without asking: every message opens with a label that says it is
-# not from the person. `ask-master` may only reach the master and only from an auto-mode session.
+# not from the person. The master is a target like any session (`send master`).
 prefix_rule(pattern=["keel-messaging", "peers"], decision="allow")
 prefix_rule(pattern=["keel-messaging", "send"], decision="allow")
-
-# An auto-mode session's ask to the project's master. Only the plain form leaves the sandbox (a chained or
-# redirected one stays inside it), and the command refuses unless the unit's auto-mode is on, the text file is
-# in the unit's workflow folder, its first line is `[auto <unit>] question|skip?|plan|note` and the asking
-# session is that unit's own.
-prefix_rule(pattern=["keel-messaging", "ask-master"], decision="allow")

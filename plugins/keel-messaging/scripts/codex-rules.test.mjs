@@ -22,22 +22,22 @@ const decision = (rules, ...cmd) => {
 }
 test.after(() => rmSync(dir, { recursive: true, force: true }))
 
-test('the rules file: peers, send and ask-master allowed (read as text)', () => {
+test('the rules file: peers and send allowed, no master-only verb (read as text)', () => {
   const text = readFileSync(RULES, 'utf8')
   assert.match(text, /prefix_rule\(pattern=\["keel-messaging", "peers"\], decision="allow"\)/)
-  assert.match(text, /prefix_rule\(pattern=\["keel-messaging", "ask-master"\], decision="allow"\)/)
   assert.match(text, /prefix_rule\(pattern=\["keel-messaging", "send"\], decision="allow"\)/)
+  assert.doesNotMatch(text, /ask-master/)
 })
 
-test('codex execpolicy: the plain ask-master, peers and send are allowed', { skip: !have && 'no codex here' }, () => {
-  assert.equal(decision(PINNED, 'keel-messaging', 'ask-master', '--text-file', '/w/KAR-1/resources/ask-1.md'), 'allow')
+test('codex execpolicy: the plain peers and send are allowed, with --wait-reply too', { skip: !have && 'no codex here' }, () => {
   assert.equal(decision(PINNED, 'keel-messaging', 'peers', '--md'), 'allow')
   assert.equal(decision(PINNED, 'keel-messaging', 'send', 'master', 'hi'), 'allow')
+  assert.equal(decision(PINNED, 'keel-messaging', 'send', 'master', '--text-file', '/w/KAR-1/resources/ask-1.md', '--wait-reply', '20m'), 'allow')
   // That a chained or redirected form stays in the sandbox is Codex's own matching, checked in keel's suite with a real run.
 })
 
 test('codex execpolicy: the allow is pinned to the shim, so a copy of the same name stays in the sandbox', { skip: !have && 'no codex here' }, () => {
-  const args = ['ask-master', '--text-file', '/w/KAR-1/resources/ask-1.md']
+  const args = ['send', 'master', '--text-file', '/w/KAR-1/resources/ask-1.md', '--wait-reply', '20m']
   assert.equal(decision(PINNED, SHIM, ...args), 'allow', 'the shim by its full path')
   for (const program of ['./keel-messaging', 'keel-messaging/keel-messaging', '/tmp/x/keel-messaging', '/home/me/.local/x/keel-messaging']) assert.equal(decision(PINNED, program, ...args), null, program)
   // Without the pin, any file of that name would run unsandboxed: this is what setup's added line prevents.

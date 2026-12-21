@@ -236,6 +236,26 @@ test('sandboxNeeds: objects, refs and logs of each main checkout, once per git c
   })
 })
 
+test('sandboxNeeds: a plugin\'s sandbox.write folders inside its own Keel folder, made when missing; anything else is a note', () => {
+  const proj = tmp(), plugin = tmp()
+  mkdirSync(join(proj, '.claude'))
+  writeFileSync(join(proj, '.claude', 'settings.local.json'), JSON.stringify({ enabledPlugins: { 'fake-writer@keel': true } }))
+  writeFileSync(join(plugin, 'keel-plugin.json'), JSON.stringify({ sandbox: { hosts: ['api.example.com'], write: ['data/waits', 'config/x/y', '../escape', 'data/../up', '/abs', 'other/z'] } }))
+  const was = process.env.KEEL_ROOT_FAKE_WRITER
+  process.env.KEEL_ROOT_FAKE_WRITER = plugin
+  try {
+    withProjects({ w: { name: 'W', roots: [proj] } }, () => {
+      const needs = m.sandboxNeeds()
+      const mine = needs.folders.filter((f: { why: string }) => /^fake-writer:/.test(f.why))
+      const base = join(HOME, '.keel', 'plugins', 'fake-writer')
+      assert.deepEqual(mine.map((f: { path: string }) => f.path).sort(), [join(base, 'config', 'x', 'y'), join(base, 'data', 'waits')])
+      for (const f of mine) { assert.equal(f.mode, 'write'); assert.ok(existsSync(f.path), `made: ${f.path}`) }
+      for (const bad of ['../escape', 'data/../up', '/abs', 'other/z']) assert.ok(needs.notes.some((n: string) => n.includes(`"${bad}" in sandbox.write`)), bad)
+      assert.ok(needs.hosts.some((h: { host: string }) => h.host === 'api.example.com'), 'hosts still read')
+    })
+  } finally { if (was === undefined) delete process.env.KEEL_ROOT_FAKE_WRITER; else process.env.KEEL_ROOT_FAKE_WRITER = was }
+})
+
 test('mainGitFolders: only the folders that exist; reftable too when the repository has one', () => {
   const d = tmp()
   mkdirSync(join(d, 'objects')); mkdirSync(join(d, 'refs'))

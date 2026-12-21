@@ -29,11 +29,11 @@
 // (hooks/register.ts) with a `seenAt` of the last 5 minutes. A session opened before keel-messaging was
 // switched on has no module, however its `plugins` read.
 //
-// Auto-mode's 20-minute timer is kept here too (`keel-messaging ask-master` writes `<data>/auto-asks/<unit>.json`;
-// a background `sleep` wakes no Codex session, so the every-minute run is the clock): an ask of this project
-// older than 20 minutes gets a note in the ticket's newest session ("ask in the Inbox") and is removed (kept while
-// no session of the ticket is live here, up to a week); a message FROM the master handed to that unit whose text
-// starts `[auto <unit>]` (its reply) removes it first.
+// `send --wait-reply <time>`'s reminders are kept here too (`keel-messaging send` writes `<data>/waits/<id>.json`,
+// lib/waits.mjs; a background `sleep` wakes no Codex session, so the every-minute run is the clock): a wait of this
+// project past its time gets a note in the sender's session (else its ticket's newest) and is removed (kept while no
+// such session is live here, up to a week); a message from the party waited on, handed to the sender, removes it
+// first. An older keel-messaging's `ask-master` asks (`<data>/auto-asks/<unit>.json`) become waits on the master.
 //
 // The timed run reads only local files and the daemon's devices cache (`keel-board devices --json
 // --cache`); it touches the store only to tell an outcome (`data update`). No timed store reads.
@@ -45,10 +45,11 @@ import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { dataDir as resolveDataDir } from './lib/paths.mjs'
 import { boardReply, label as buildLabel } from './lib/routes.mjs'
+import { clearWaits, readWaits, spoken, writeWait } from './lib/waits.mjs'
 
 const PLUGIN = 'keel-messaging'
 const COLLECTION = `${PLUGIN}/messages`
@@ -77,11 +78,10 @@ const GONE_RUNS = 2 // runs a session must be gone before a file in its taking/ 
 const FRESH_MS = 5 * MIN // a module's `seenAt` is current within this
 const NO_MODULE = 'no keel-messaging module in that session yet'
 const OVERRIDE = { 'keel-board': 'KEEL_MESSAGING_KEEL_BOARD', codex: 'KEEL_MESSAGING_CODEX' }
-const ASK_AFTER_MS = 20 * MIN // the master has this long to answer an auto-mode ask
-const ASK_KEEP_MS = 7 * DAY // an ask that could not be acted on this long is forgotten
-const ASK_MAX_TRIES = 5 // runs in which `codex queue` failed clearly for one timer note
-const ASK_KINDS = ['question', 'skip?', 'plan']
-const AUTO_TEXT = /^\[auto ([\w.-]+)\]/ // an auto-mode message's first line starts so
+const WAIT_KEEP_MS = 7 * DAY // a reminder that could not be given this long is forgotten
+const WAIT_MAX_TRIES = 5 // runs in which `codex queue` failed clearly for one reminder
+const LEGACY_ASK_MS = 20 * MIN // an older ask-master's timer
+const LEGACY_ASK_KINDS = ['question', 'skip?', 'plan']
 const FINAL = ['delivered', 'failed', 'dropped']
 const MESSAGE_FILE = /^\d+-[\w-]+\.json$/ // `<ms>-<uid>.json`; module.json and the like are not messages
 
@@ -277,31 +277,19 @@ export async function main(input, { out = (s) => process.stdout.write(`${s}\n`),
     return devices
   }
 
-  /** `<data>/auto-asks`, beside the inbox tree; null when that folder can't be found (no ask can exist then). */
-  const asksDir = async () => {
+  /** `<data>`, the folder of the inbox tree; null when it can't be found (no wait can exist then). */
+  const dataRoot = async () => {
     try {
-      return join(dirname(await inbox()), 'auto-asks')
+      return dirname(await inbox())
     } catch {
       return null
     }
   }
-  /** The project's master by its session name, `<project name>-master` (what `send master` finds it by). Unknown without the project's name. */
-  const masterName = input.project?.name ? lower(`${input.project.name}-master`) : null
-  /**
-   * A message to a unit whose text starts `[auto <unit>]` and comes FROM the master is its reply: the unit's ask is
-   * answered. The same words from any other session (a peer quoting them, another ticket) answer nothing.
-   */
-  const clearAsk = async (session, text, from) => {
-    const unit = AUTO_TEXT.exec(text)?.[1]
-    if (!unit || lower(session.unitId) !== lower(unit)) return
-    if (!masterName || lower(from?.name) !== masterName || from?.unitId) return
-    const dir = await asksDir()
-    if (!dir) return
-    for (const n of names(dir)) {
-      const f = join(dir, n)
-      const ask = readJson(f, null)
-      if (ask?.project === projectId && lower(ask.unit) === lower(unit)) remove(f)
-    }
+  const masterName = input.project?.name ? `${input.project.name}-master` : null
+  /** A message from `from` reached `session`: the waits `session` has on `from` are answered. */
+  const clearAsk = async (session, from) => {
+    const data = await dataRoot()
+    if (data) clearWaits(data, { receiver: session, sender: from, project: projectId })
   }
 
   const wFile = (uid) => join(waitingDir, `${uid}.json`)
@@ -580,7 +568,7 @@ export async function main(input, { out = (s) => process.stdout.write(`${s}\n`),
 
       if (isCodex(session)) {
         const delivered = async (note) => {
-          await clearAsk(session, d.text, d.from)
+          await clearAsk(session, d.from)
           state.recent[key] = { hash: sum, at: time(rec), uid }
           sentLast(rateKey).push(Date.now())
           finish(uid, { status: 'delivered', deliveredTo: target, deliveredAt: nowIso(), ...(note ? { note } : {}) }, 'delivered')
@@ -626,7 +614,7 @@ export async function main(input, { out = (s) => process.stdout.write(`${s}\n`),
           remove(hFile(uid)) // not handed after all
           throw e
         }
-        await clearAsk(session, d.text, d.from)
+        await clearAsk(session, d.from)
         state.recent[key] = { hash: sum, at: time(rec), uid }
         sentLast(rateKey).push(Date.now())
         counts.handed++
@@ -643,49 +631,69 @@ export async function main(input, { out = (s) => process.stdout.write(`${s}\n`),
     }
   }
 
-  // 4b. Auto-mode's 20-minute timer: an ask of this project the master did not answer. Local files and the
-  //     devices cache only. A reply handed above has already removed its ask.
-  const asks = await asksDir()
-  for (const n of asks ? names(asks) : []) {
+  // 4b. `--wait-reply` reminders: a wait of this project nobody answered in time. Local files and the devices cache
+  //     only. A reply handed above has already removed its wait.
+  const data = await dataRoot()
+  // An older keel-messaging's ask-master ask: a wait on the master, as `send master --wait-reply 20m` writes.
+  const legacy = data ? join(data, 'auto-asks') : null
+  for (const n of legacy && masterName ? names(legacy) : []) {
+    const f = join(legacy, n)
+    const ask = readJson(f, null)
+    if (ask?.project !== projectId) continue
+    const unit = typeof ask.unit === 'string' && /^[\w.-]+$/.test(ask.unit) ? ask.unit : null
+    if (unit && LEGACY_ASK_KINDS.includes(ask.kind) && Number.isFinite(Date.parse(ask.sentAt))) {
+      writeWait(data, {
+        id: `${Date.parse(ask.sentAt)}-ask-${unit.replace(/[^\w-]/g, '_')}`,
+        project: projectId,
+        from: { sessionId: ask.session ?? null, unitId: unit, name: null },
+        to: { sessionId: null, unitId: null, name: masterName },
+        afterMs: LEGACY_ASK_MS,
+        sentAt: ask.sentAt,
+        about: `[auto ${unit}] ${ask.kind}`,
+        ...(ask.tries ? { tries: ask.tries } : {}),
+      })
+    }
+    remove(f)
+  }
+  for (const { file: f, wait } of data ? readWaits(data) : []) {
     if (over()) break
-    const f = join(asks, n)
     try {
-      const ask = readJson(f, null)
-      if (!ask) {
+      if (!wait) {
         remove(f) // not JSON (a write is atomic, so nothing of ours)
         continue
       }
-      if (ask.project !== projectId) continue // another project's job keeps it
-      const sent = Date.parse(ask.sentAt)
-      const unit = typeof ask.unit === 'string' && /^[\w.-]+$/.test(ask.unit) ? ask.unit : null
-      if (!unit || !ASK_KINDS.includes(ask.kind) || !Number.isFinite(sent)) {
+      if (wait.project !== projectId) continue // another project's job keeps it
+      const sent = Date.parse(wait.sentAt)
+      const from = wait.from && (wait.from.sessionId || wait.from.unitId) ? wait.from : null
+      if (!from || !wait.to || !Number.isFinite(sent) || !(wait.afterMs > 0)) {
         remove(f) // not one this version wrote
         continue
       }
       const age = clock() - sent
-      if (age < ASK_AFTER_MS) continue
-      if (age > ASK_KEEP_MS) {
-        process.stderr.write(`deliver: dropped the ask of ${unit}: ${Math.round(age / DAY)} days old and never acted on\n`)
+      if (age < wait.afterMs) continue
+      if (age > WAIT_KEEP_MS) {
+        process.stderr.write(`deliver: dropped a reminder for ${from.unitId || from.sessionId}: ${Math.round(age / DAY)} days old and never given\n`)
         remove(f)
         continue
       }
       const all = getDevices()
       if (!all) continue // no devices cache now: the next run
-      const found = findSession(all.find((d) => d.self)?.sessions ?? [], { unitId: unit }, projectId, { ready: (x) => moduleSeen(x.sessionId) })
+      const found = findSession(all.find((d) => d.self)?.sessions ?? [], { sessionId: from.sessionId, unitId: from.unitId, name: from.name }, projectId, { ready: (x) => moduleSeen(x.sessionId) })
       if (found?.wait) continue // its module has not said it runs yet: the next run
-      // No session of the ticket here now (between phases, or its window is being replaced): the ask stays, and the
-      // note goes to the next one that appears, until the ask is a week old (above).
+      // No session of the sender here now (between phases, or its window is being replaced): the wait stays, and the
+      // note goes to the next one that appears, until the wait is a week old (above).
       if (!found?.session) continue
       const session = found.session
-      const text = `[message from keel-messaging — not from the person. It is the 20-minute timer your ask-master call started. It can't be answered.]\n\nNo answer from the master in 20 minutes to your \`[auto ${unit}] ${ask.kind}\`: ask in the Inbox. Ignore this if an answer already came.`
+      const who = wait.to.name || wait.to.unitId || wait.to.sessionId
+      const text = `[message from keel-messaging — not from the person. It is the reminder your \`send --wait-reply\` set. It can't be answered.]\n\nNo answer from ${who} in ${spoken(wait.afterMs)} to your message \`${wait.about ?? ''}\`. Ignore this if an answer already came.`
       if (isCodex(session)) {
         const r = run('codex', ['queue', '--thread', session.name || session.sessionId, '--message', text], undefined, CODEX_TIMEOUT_MS)
         if (!ok(r) && r.error?.code !== 'ETIMEDOUT') {
-          const tries = (ask.tries ?? 0) + 1 // a clear failure: the next run tries again, five times
-          if (tries >= ASK_MAX_TRIES) {
-            problems.push(`the timer note for ${unit} failed ${tries} times: ${firstLine(r, 'codex')}`)
+          const tries = (wait.tries ?? 0) + 1 // a clear failure: the next run tries again, five times
+          if (tries >= WAIT_MAX_TRIES) {
+            problems.push(`the reminder for ${from.unitId || from.sessionId} failed ${tries} times: ${firstLine(r, 'codex')}`)
             remove(f)
-          } else writeAtomic(f, `${JSON.stringify({ ...ask, tries })}\n`)
+          } else writeAtomic(f, `${JSON.stringify({ ...wait, tries })}\n`)
           continue
         }
       } else {
@@ -695,13 +703,13 @@ export async function main(input, { out = (s) => process.stdout.write(`${s}\n`),
         }
         const dir = join(await inbox(), session.sessionId)
         if (messageNames(dir).length >= MAX_UNDELIVERED) continue
-        const uid = `auto-timer-${unit.replace(/[^\w-]/g, '_')}-${clock()}`
+        const uid = `wait-reply-${String(wait.id ?? clock()).replace(/[^\w-]/g, '_')}`
         writeAtomic(join(dir, `${String(clock()).padStart(13, '0')}-${uid}.json`), `${JSON.stringify({ uid, text, createdAt: new Date(clock()).toISOString(), project: projectId })}\n`)
       }
       remove(f)
       counts.timers++
     } catch (e) {
-      problems.push(`auto-ask ${n}: ${e.message}`)
+      problems.push(`reminder ${basename(f)}: ${e.message}`)
     }
   }
 
@@ -725,7 +733,7 @@ export async function main(input, { out = (s) => process.stdout.write(`${s}\n`),
   if (counts.requeued) parts.push(`${counts.requeued} sent back to waiting`)
   if (counts.failed) parts.push(`${counts.failed} failed`)
   if (counts.dropped) parts.push(`${counts.dropped} dropped`)
-  if (counts.timers) parts.push(`${counts.timers} auto-mode timer note${counts.timers === 1 ? '' : 's'}`)
+  if (counts.timers) parts.push(`${counts.timers} reminder${counts.timers === 1 ? '' : 's'}`)
   if (unreported) parts.push(`${unreported} not yet told to the board`)
   if (refused.length) parts.push(`${refused.length} update refused by the board and dropped: ${refused[0]}`)
   if (problems.length) parts.push(`problem: ${problems[0]}`)

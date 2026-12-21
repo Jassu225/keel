@@ -1,5 +1,7 @@
 # Plan: auto-mode in Codex
 
+> **Changed 2026-12-21 (keel-messaging 0.2.0):** `ask-master` is gone; the master is messaged like any session. An auto-mode session without Remote Control sends `keel-messaging send master --text-file <file> --wait-reply 20m`; `--wait-reply` (any target) is the 20-minute timer. Mentions of `ask-master` below are history.
+
 Proposed 2026-12-18. Revised the same day after a Fable review that ran the real Codex 0.178.0
 (verdict: approve with fixes); the decisions are made (each reversible). Not built.
 

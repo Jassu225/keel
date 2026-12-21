@@ -16,7 +16,7 @@ A plugin can give Keel seven things:
 | `jobs` | background jobs | keel-board's daemon |
 | `data` | its own records in the board's shared store | keel-board (`keel-board data`, the daemon) |
 | `board` | its own pages on the board | keel-board's board |
-| `sandbox` | the network hosts its commands reach, for a Codex permission profile (see "Sandbox hosts") | keel (`keel setup codex`, its doctor) |
+| `sandbox` | the network hosts its commands reach and the folders of its own they write, for a Codex permission profile (see "Sandbox hosts") | keel (`keel setup codex`, its doctor) |
 
 And two keys about its own updates:
 
@@ -77,7 +77,7 @@ my-plugin/
       "on": { "record": "notes" }               // a record of its "notes" for this Mac arrived
     }
   ],
-  "sandbox": { "hosts": ["api.example.com"] },   // hosts its commands reach: offered to a Codex permission profile
+  "sandbox": { "hosts": ["api.example.com"], "write": ["data/cache"] },   // hosts its commands reach, folders of its own they write: offered to a Codex permission profile
   "data": { "collections": ["notes"] },          // records in the shared store: my-plugin/notes
   "board": {
     "pages": [{ "id": "notes", "title": "Notes", "entry": "board/notes.tsx" }]
@@ -119,6 +119,23 @@ to them. A plugin whose commands reach the network lists the hosts it needs:
   keel-grain has no `keel-plugin.json` yet. They are written down once seen blocked
   by the proxy in a Codex session under a deny profile
   (docs/codex-sandbox-fixes-plan.md, section 3).
+
+## Sandbox folders: `sandbox.write`
+
+The same profile keeps a command from writing outside the worktree. A plugin whose commands write
+files of their own, run from a session, lists those folders:
+
+```jsonc
+"sandbox": { "write": ["data/waits"] }
+```
+
+- **Only its own Keel folder:** `data/<folder…>` or `config/<folder…>`, inside
+  `~/.keel/plugins/<plugin>/` (`keel-home`'s `pluginDir`); no `..`, no absolute path. Anything else is
+  left out, and the doctor says which plugin named it.
+- **Who reads it:** `keel setup codex`, with the hosts: it makes each folder when missing and offers
+  it as a `write` entry in the same question. A daemon job needs none of this: it runs outside any
+  sandbox.
+- **Declared so far:** `data/waits` (keel-messaging: `send --wait-reply`'s reminders).
 
 ## Rules for every script
 

@@ -495,7 +495,7 @@ test('Keel in Codex', { skip }, async t => {
     const files = ['keel.rules', 'keel-messaging.rules'].flatMap(f => ['--rules', join(codexHome, 'rules', f)])
     // --resolve-host-executables is what Codex does when it runs a command: without it a check ignores the path.
     const decision = line => JSON.parse(execFileSync('codex', ['execpolicy', 'check', '--resolve-host-executables', ...files, ...line.split(' ')], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })).decision ?? null
-    for (const c of ['linear issue get ABC-1', 'linear issue list', 'keel time', 'keel project profile --json', 'slack message thread C1 1.2', 'keel-board peers --md', 'keel session restart', 'keel-messaging peers --md', 'keel-board auto status', 'keel-messaging ask-master --text-file /w/KAR-1/resources/ask.md', 'keel-messaging send KAR-1 hi']) assert.equal(decision(c), 'allow', c)
+    for (const c of ['linear issue get ABC-1', 'linear issue list', 'keel time', 'keel project profile --json', 'slack message thread C1 1.2', 'keel-board peers --md', 'keel session restart', 'keel-messaging peers --md', 'keel-board auto status', 'keel-messaging send master --text-file /w/KAR-1/resources/ask.md --wait-reply 20m', 'keel-messaging send KAR-1 hi']) assert.equal(decision(c), 'allow', c)
     for (const c of ['linear issue update ABC-1 --state Done', 'linear comment create ABC-1 hi', 'slack message send C1 hi', 'codex queue --thread A:X-1 --message hi', 'keel worktree remove x', 'keel-board device-run self ping', 'keel-board auto on', 'keel-board auto off']) assert.equal(decision(c), 'prompt', c)
     for (const c of ['keel project profile --set /x', 'keel project profile set a b', 'keel project add']) assert.equal(decision(c), null, c)
     // Every program an allow rule names is pinned to the shim in ~/.local/bin (the home path written out); no other path matches.
@@ -643,7 +643,7 @@ test('Keel in Codex', { skip }, async t => {
     } finally { writeFileSync(reg, was) }
   })
 
-  await t.test("autostops: the file-writing commands are named; git push and gh stay questions (no allow rule advised); git is the one on PATH; ask-master only where keel-messaging is installed", () => {
+  await t.test("autostops: the file-writing commands are named; git push and gh stay questions (no allow rule advised); git is the one on PATH; keel-messaging send master only where keel-messaging is installed", () => {
     const installed = join(home, '.claude/plugins/installed_plugins.json'), was = existsSync(installed) ? readFileSync(installed, 'utf8') : null
     const rules = join(codexHome, 'rules/keel-messaging.rules'), ruleText = existsSync(rules) ? readFileSync(rules, 'utf8') : null
     try {
@@ -652,13 +652,13 @@ test('Keel in Codex', { skip }, async t => {
       const without = keel('autostops').stdout
       assert.match(without, /slack file download, linear issue files, linear project files, linear document files, linear file download, grain recording transcript \(they can write a file to any path/)
       assert.match(without, /git push, gh pr create, gh pr comment, gh api \(they send data out with your credentials, so they stay questions/)
-      assert.doesNotMatch(without, /allow them in a rule|your own rules|ask-master/, 'no advice that would lift a rule, and no ask-master without keel-messaging')
+      assert.doesNotMatch(without, /allow them in a rule|your own rules|keel-messaging send/, 'no advice that would lift a rule, and no keel-messaging without it')
       assert.match(without, /no other rules file can lift that/)
       const gitPath = execFileSync('/bin/sh', ['-c', 'command -v git'], { env, encoding: 'utf8' }).trim()
       assert.ok(without.includes(`host_executable(name = "git", paths = [${JSON.stringify(gitPath)}])`), without)
       assert.match(without, /prefix_rule\(pattern=\["git", \["add", "commit"\]\], decision="allow"\)/, 'only add and commit')
       put(installed, JSON.stringify({ version: 2, plugins: { 'keel-messaging@keel': [{ scope: 'user', installPath: join(market, 'plugins/keel-messaging'), version: '0.0.0' }] } }))
-      assert.match(keel('autostops').stdout, /keel-messaging ask-master/)
+      assert.match(keel('autostops').stdout, /keel-messaging send master/)
       // The doctor names what is meant to stay a question, but does not fail for ever on it: the "will stop at" part is the fixable gaps only.
       const reg = join(home, '.keel/config/projects.json'), project = readFileSync(reg, 'utf8'), p = JSON.parse(project)
       p.projects['trial-abc'].settings = { agent: 'codex' }
@@ -738,7 +738,7 @@ test('Keel in Codex', { skip }, async t => {
     const flags = ['-c', 'approval_policy="never"', '-c', 'sandbox_mode="read-only"']
     const output = run => { const item = JSON.parse(run.requests.at(-1)).input.find(i => /call_output/.test(i.type ?? '')); return typeof item.output === 'string' ? item.output : JSON.stringify(item.output) }
     const wrote = label => existsSync(join(proof, label))
-    const ASK = 'ask-master --text-file /x/ask.md'
+    const ASK = 'send master --text-file /x/ask.md --wait-reply 20m'
     try {
       // The control: a command no rule names must not write. If it does, this Codex has no sandbox here and the checks below mean nothing.
       await codexExec(wt, 'hello', `/usr/bin/touch ${proof}/no-rule`, { flags })
@@ -746,7 +746,7 @@ test('Keel in Codex', { skip }, async t => {
       // Where the test runner is itself sandboxed, Codex's own sandbox cannot start (its commands exit 71, "sandbox_apply: Operation not permitted"):
       // a command that stays inside it then fails, so "did not write" still means "was not let out"; the plain shim below is the positive control.
       const shim = await codexExec(wt, 'hello', `keel-messaging ${ASK}`, { flags })
-      assert.match(output(shim), /STUB-RAN shim ask-master/, output(shim))
+      assert.match(output(shim), /STUB-RAN shim send/, output(shim))
       assert.ok(wrote('shim'), 'the shim by its name ran outside the sandbox: the control that a write shows it')
       // Only the proof file counts: a copy may well run, inside the sandbox (its write then fails), and that is fine.
       const peek = (label, cmd) => codexExec(wt, 'hello', cmd, { flags }).then(() => assert.ok(!wrote(label), `${cmd}: ran outside the sandbox`))
@@ -791,7 +791,7 @@ test('Keel in Codex', { skip }, async t => {
         const control = await codexExec(wt, 'hello', `${probe} x`, { codeMode })
         t.diagnostic(`${how}, no rule: ${line(control)}`)
         if (/PS-OK/.test(output(control))) { t.diagnostic(`${how}: a sandboxed command can see its parent here, so leaving the sandbox cannot be told by ps`); continue }
-        const shim = await codexExec(wt, 'hello', 'keel-messaging ask-master --text-file /x/ask.md', { codeMode })
+        const shim = await codexExec(wt, 'hello', 'keel-messaging send master --text-file /x/ask.md --wait-reply 20m', { codeMode })
         t.diagnostic(`${how}, allow rule: ${line(shim)}`)
         assert.match(output(shim), /PS-OK/, `${how}: the allowed shim stayed in the sandbox under a permission profile: ${output(shim)}`)
         assert.match(output(shim), /LISTEN-OK/, `${how}: the allowed shim can't listen on a local socket (tsx can't start): ${output(shim)}`)
@@ -864,7 +864,7 @@ test('Keel in Codex', { skip }, async t => {
           put(join(T, 'probe-bin', 'hello.ts'), 'const n: number = 1; console.log("TSX-IMPORT-OK " + n)\n')
           put(join(home, '.local/bin/keel-messaging'), `#!/bin/bash\nnode --import ${JSON.stringify(import.meta.resolve('tsx'))} ${join(T, 'probe-bin', 'hello.ts')} 2>&1 | head -3\n`)
         }
-        const run = await codexExec(wt, 'hello', 'keel-messaging ask-master --text-file /x/ask.md')
+        const run = await codexExec(wt, 'hello', 'keel-messaging send master --text-file /x/ask.md --wait-reply 20m')
         let got
         try { got = output(run) } catch { got = `no command output; codex said: ${run.text.slice(-300)}` }
         t.diagnostic(`profile-probe ${name}: ${got.replace(/\\n|\s+/g, ' ').slice(-120)}`)

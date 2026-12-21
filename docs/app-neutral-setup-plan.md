@@ -1,0 +1,254 @@
+# App-neutral setup: Keel with Claude Code, Codex, or both
+
+Proposed 2026-12-21 (user's direction, memory `project-codex-independent`). Revised the same
+day after a Fable review that checked it against the code, and after the user's answers (Inbox
+thread "App-neutral setup"). Draft: one decision is still open (the guard in section 2); nothing
+is built.
+
+Supersedes two decisions of `docs/keel-setup-plan.md` (2026-12-18): "Nothing new is stored"
+(Claude Code's `enabledPlugins` as the record) and "Claude Code is required; a Mac with Codex
+alone is not supported". The rest of that plan (one `keel setup`: look, ask, show, apply, say
+what is left) stays and is built on top of this.
+
+## Goal
+
+- A Mac with only Codex, a Mac with only Claude Code, and a Mac with both all run Keel.
+- A project's choices (which plugins it uses, its default app) are Keel's, kept once, shared
+  between the Macs as the profile is today; each app is set up from them.
+- One CLI (`keel setup`) reads them and sets up every app present; `keel setup update` updates
+  every app present. A later app is one more adapter, not a rewrite.
+- Try mode (the user's alone, always both apps) may keep hardcoded assumptions; production
+  may not.
+
+## Today (mapped 2026-12-21)
+
+Every decision about a plugin is read from Claude Code's files:
+
+| Question | Read from | Where (main readers) |
+|---|---|---|
+| Where is plugin X's folder? | `~/.claude/plugins/known_marketplaces.json`, `installed_plugins.json`, `claude plugin list`; Keel's `plugins.json` for clones | `lib/keel-root.sh` (`KSR_JQ`, the shims) and five twins: keel-board `src/lib/ksroot.ts`, `web/lib/ksroot.ts`, `plugin-jobs.ts findPluginFolder`, `web/lib/pluginFolders.ts`, `scripts/plugin-pages.mjs`; keel `hooks/reload/installed.ts` |
+| Is plugin X on in project P? | `enabledPlugins` in `<main>/.claude/settings{,.local}.json`, `~/.claude/settings.json` | `ksp_plugin_on`/`ksp_plugins_on` (`lib/project.sh`), `plugin-refs.ts pluginsOn`, `project-context`, `codex-setup.mjs` (`enabledNames`, `worktree()`, `autoProjects`), `auto-ready.mjs`, `keel-messaging.mjs`, keel-board `enabledPluginKeys`, `pluginFolders.ts` |
+| Which plugins does Codex get? | Claude Code's installs (`claudeHasInstalled`) | `codex-setup.mjs wanted()/staleInCodex()` |
+| How is Keel updated? | `claude plugin marketplace update` / `claude plugin update`, edits to `installed_plugins.json`; Codex only after a Claude change | `keel-setup update` (refuses without `claude`), keel-board `update.ts` |
+| Where do CLI dependencies go? | `CLAUDE_PLUGIN_DATA` for a Claude cache copy, else `npm ci` in place | `ensure-setup.sh`, `keel setup deps`, the CLI plugins' `ensure-deps.sh` |
+| Who starts keel-board? | Claude Code's SessionStart hook (`bootstrap.sh`) | keel-board `hooks/hooks.json` |
+| Who runs the master? | Claude Code only (Remote Control, the `register.ts` module) | `claude-keel-master`, keel-board `master.ts` |
+
+So on a Codex-only Mac: the shims don't resolve (every Codex hook runs `keel hook event`
+through one, so all hooks silently do nothing), only `keel` counts as on, no plugin job runs
+(keel-messaging's `deliver` included), keel-board never starts, `keel` itself is never put on
+PATH (nothing runs `init`; by path an update would take clone mode and refuse), a plain `codex`
+gets nothing (`kcx_on`), and `agents.mjs` falls back to `claude`. `$keel:setup` can't do setup
+from a Codex session under a deny profile: it runs sandboxed and can't write `~/.keel`,
+`~/.local/bin` or launchd.
+
+Readers the table leaves out, which follow the same change: `_ksp_profile_files` and
+`ksr_marketplace_root` (legacy profile and keel-master's copy through `known_marketplaces.json`),
+`keel-claude` (plugins to load), keel-board `web/lib/installedPlugins.ts` and `/api/processes`,
+`ensure-setup.sh`'s own `switched_on` and its hardcoded `@karmasuite` install line.
+`hooks/reload/installed.ts` stays on Claude Code's records on purpose: it answers "what would
+`/reload-plugins` load".
+
+Already app-neutral: `~/.keel/config/projects.json` (`keelProfile`, `settings`, per-Mac
+`overrides`, `settings.agent`), its sync through the store, `keel-plugin.json` (`jobs`,
+`sandbox.hosts`, `events`, `commands`, `requires`, `autoUpdate`), `lib/agents.mjs`, `lib/terminal.sh`,
+keel-board's Codex session records (`codex-sessions/*.live.json`) and Codex plugin read-back
+(`session-plugins.ts`).
+
+## Design
+
+Two stages. Stage 1 makes a Codex-only Mac work and can't break a Claude Code Mac (every new
+lookup falls back to today's). Stage 2 removes the fallbacks and the Claude-only pieces.
+
+### 1. Install like Plannotator (user, 2026-12-21)
+
+**Keel's core is installed once per Mac, outside any app; each app installs Keel's plugins for
+the whole user, switched off, and Keel switches them on only in registered projects.** As
+Plannotator has one program in `~/.local/bin` and a thin hookup per app, installed for the user.
+
+- **Apps, user-wide:** Claude Code: `claude plugin install --scope user`, `enabledPlugins` `false`
+  in `~/.claude/settings.json`, `true` in each registered project's `.claude/settings.local.json`
+  (`claude plugin enable --scope local`; the most specific file that names a plugin wins, per
+  Claude Code's docs, "Find where a plugin is enabled"). Codex: already so (installed, off for the
+  user, on per worktree). Today's local-scope installs (one record per project and per worktree,
+  worktree records left at old versions) are removed by the migration, with the person's yes.
+- **Core:** Keel's own copy, below.
+
+- `~/.keel/marketplaces/<mk>/` is a git clone of each marketplace Keel uses (`keel`; and, with a
+  person's yes, e.g. `karmasuite`). Each marketplace's URL is this Mac's, recorded at that yes,
+  never synced. Fetches over HTTPS through `gh` where the sandbox hides `~/.ssh` (memory
+  `project-ssh-hidden-use-https`).
+- From it, a copy per release: `~/.keel/plugins/<plugin>/code/<version>/` (paths from
+  `keel-home.*`, never written in code), and a **`current` pointer** per plugin written last, so
+  a reader never picks a half-written copy and a rollback is one pointer. Older copies are kept
+  14 days (a running script never loses its folder; Codex keeps one version folder and replaces
+  it). One version per Mac (today a plugin can be per project).
+- Dependencies install once per `package-lock` hash, not per version (Keel's are ~52 MB; Claude
+  Code's cache already holds 29 keel-board versions here). keel-board's daemon and web builds stay
+  in its `dataDir` as today; only the source moves.
+- **`keel root <plugin>`** = `KEEL_ROOT_<NAME>` → a dev clone, only under an explicit **dev
+  marker** (written by `init-dev` and `keel-board-dev`, never by a hook) → `current` → (stage 1
+  only) today's Claude Code lookup. Today's registry step goes: this Mac's `plugins.json` has
+  `mode: local` entries for the dev clone that `ensure-setup.sh` wrote by itself, and promoting
+  it would run the clone in production. The migration moves real dev entries to the marker and
+  clears the rest; hooks stop registering roots.
+- The shims, keel-board's daemon (launchd), keel-master (`--plugin-dir`) and plugin jobs run from
+  it. One shared fixture test keeps the five twins (`keel-root.sh`, keel-board `ksroot.ts` ×2,
+  `plugin-jobs.ts findPluginFolder`, `pluginFolders.ts`, `plugin-pages.mjs`) on one rule.
+- **Claude Code's hooks become trampolines**, as Codex's are: `hooks.json` runs `keel hook event`
+  (or the shim of the script), so the scripts run from Keel's copy whatever version Claude Code
+  loaded. Claude Code's modules (`register.tsx`, keel-messaging's, keel-master's) still load from
+  its cache: they are that app's. The doctor checks per app that its installed version is Keel's.
+- **keel-board's build mode** gains a third value, decided by the keel-home path (`build-info.ts`,
+  `update.ts`), shipped in the same release as the resolver: a copy that is neither under Claude
+  Code's cache nor a git tree is `unknown` today, which stops its release check and its updater.
+- **Upgrade from today:** the new `keel-setup shims` (which the old updater runs from the new
+  copy) creates the first copy before it writes a shim, and the shim keeps the Claude Code
+  fallback through stage 1, so no Mac is left with a `keel` that exits 127.
+
+Why not **A** (teach every resolver both apps' caches): keel-board and keel-master belong to no
+app, every resolver would read two apps' files, and a third app adds a third.
+
+### 2. A project's plugins are a Keel setting (user, 2026-12-21; the guard still open)
+
+**One shared record per project, followed by every Mac and every app.** Keel checks and fixes
+each Mac against it: when a daemon starts, when a session starts, and at each update.
+
+- In `projects.json`, at the entry's top level (not in `keelProfile`): `plugins: ["keel-board@keel",
+  "keel-linear@keel", …, "ks-karmasuite@karmasuite"]`, synced as its own optional fields
+  `projects/<id>.plugins` + `pluginsUpdatedAt` (merge-written; older code keeps unknown entry keys
+  and ignores them, so no data format raise). Not in `keelProfile`: every released copy refuses a
+  profile with an unknown key (`profile-check.ts`, `profile-shape.ts`), so older Macs would stop
+  receiving profile edits; and a `keelProfile` makes a legacy project "new shape".
+- `keel` is always on and never listed; `keel-master` is never listed.
+- **The record covers** the plugin list, which plugins are on, and each plugin's settings
+  (`settings.plugins.<plugin>`, already synced).
+- **Reconcile** (one function, `keel setup sync`, idempotent, holding `update.lock`): compare this
+  Mac against the record and fix what differs in every app present (install, remove, switch,
+  plugin settings). Runs at daemon start, at each update, in the launchers before the app starts
+  (`keel start`, `keel session start`, restarts: the session opens matching), and in the
+  SessionStart hook of a session opened by hand (switches fixed at once; a newly installed plugin
+  loads at the next session or `/reload-plugins`). The hook path stays fast: it compares a stamp
+  of the record with the last one applied and only then runs the fix.
+- **Trust:** being on gates code outside the sandbox (rules, `sources[].start`,
+  `events.worktree-setup`, daemon jobs, `masterPlugins`), so the shared store now decides what
+  runs on every Mac (the user's choice: one person's Macs, one store). **Open:** whether a plugin
+  from a marketplace this Mac has never used waits for one yes on that Mac (recommended) or follows
+  too.
+- **Two questions, two readers.** *Wanted and armed here* (rules, sources, events, jobs,
+  `devices/<id>.projectPlugins`): `ksp_plugins_on` (shell), `pluginsOn` (keel TS), keel-board's
+  `enabledPluginKeys` and its web twin, all reading the entry, falling back to Claude Code's
+  `enabledPlugins` while the entry has no list. *Loaded by this session's app* (keel-messaging's
+  routes, `auto-ready.mjs`, `session-plugins.ts`, `codex-setup.mjs enabledNames`): the adapter's
+  `loaded(project)`.
+- **Profile checks:** the write-side check ("a profile naming source `linear` needs keel-linear")
+  uses the shared list, so a Mac with keel-linear off can still edit the profile; the read side
+  leaves that source out where it is off, as today.
+- **Seed:** once per project, from project-scope `enabledPlugins` only (not `~/.claude/settings.json`,
+  which here would bring plannotator, caveman, tokeneconomizer and `ks-suite`), and only plugins of
+  the keel marketplace or with a `keel-plugin.json`. Created if absent, in a transaction like the
+  settings seed; a later Mac follows it like any change.
+
+### 3. App adapters (stage 2)
+
+One module per app, same verbs, in `plugins/keel/scripts/lib/apps/` (Node; the shell asks it):
+
+| Verb | Claude Code | Codex |
+|---|---|---|
+| `present()` | `claude` on PATH | `codex` on PATH |
+| `marketplace(mk)` | directory marketplace at Keel's clone (`claude plugin marketplace add`) | local marketplace at Keel's clone (`source()` already takes a folder) |
+| `install(p)` / `remove(p)` | `claude plugin install --scope local` per project root | `codex plugin add/remove`, then off user-wide (today's `switchOff`) |
+| `switch(project)` | `enabledPlugins` in the checkout's `.claude/settings.local.json` | each worktree's `.codex/config.toml` (today's `worktree()`) |
+| `loaded(project)` | `enabledPlugins` | the worktree's `[plugins]` |
+| `update()` | today's `update_marketplace` path | today's `codex-setup.mjs update` |
+| `checks()` | sandbox excludes, Keychain deny, status line, Plannotator, Remote Control | hooks approval, folder trust, permission profile, rules |
+
+Pointing both apps at Keel's clone leaves one fetcher of each repo instead of three. Open in
+stage 2: a directory marketplace makes Claude Code read plugins in place (no versioned cache), so
+it may stay a git marketplace. `codex-setup.mjs` loses its fixed `@keel` (the list has
+`@karmasuite` entries). Only plugins with a manifest for the app are installed there.
+
+In stage 1 there is no adapter module: `codex-setup.mjs` reads the list (`wanted()` = listed,
+armed, with a Codex manifest, union over this Mac's projects; `staleInCodex()` only Keel plugins
+no project wants, removed with a yes).
+
+### 4. Update
+
+`keel setup update`, holding `update.lock`: fetch each clone → new copies (+ deps) → `current` →
+re-exec the new `keel-setup` under the same lock → each present app's update → dependents
+(`autoUpdate`, `requires`, read from Keel's copies) → shims → `keel-board restart`. Codex's
+"an updated plugin is on everywhere" window stays, once per release, healed as today. Hooks stay
+approved only while they remain the one fixed command.
+
+### 5. keel-board and first install without Claude Code
+
+- **First install** (user, 2026-12-21): typed in a terminal,
+  `git clone https://github.com/Jassu225/keel ~/.keel/marketplaces/keel` then its `init`, which
+  makes the first copy, the shims, the daemon, registers projects, and asks which apps to set up.
+  A Codex session can't do it (sandbox). **`/keel:setup` goes to the stash:** with the plugins off
+  outside registered projects, the skill shows up only after a project is registered, which is
+  done in the terminal, where `keel setup` does all the skill did. The doctor's fix lines and
+  READMEs that name `/keel:setup` change to `keel setup`.
+- `keel setup` and `update` build and load the daemon from Keel's copy. The Claude Code
+  SessionStart `bootstrap.sh` stays as a repair path; `keel hook event` repairs too only if Codex
+  hooks can reach `launchctl` (not verified), else the doctor says to run `keel setup`.
+- Out of this work ("Later"): Codex transcripts on cards and their backup, waiting/stop notices for
+  Codex sessions.
+
+### 6. Smaller fixes
+
+- `agents.mjs`: the built-in fallback is the one app present when only one is; `claude` only when
+  both or neither.
+- `keel setup doctor` and `init`: app checks from each present app; no Claude Code check on a Mac
+  without it, and `init` no longer creates `~/.claude/settings.json` there.
+- `keel session restart --stop-shells` without `CLAUDE_PID`: from the Codex record.
+
+## Decided (reversible; told to the user)
+
+- **The master's app is a choice** (user): Settings → Master gets App (Claude Code, Codex, room for
+  more) beside Device, per project. Stage 2: its turns (requests, schedule) come through
+  keel-messaging's delivery (`codex queue` for Codex) instead of the Claude Code module, and auto
+  sessions reach it by `keel-messaging send` (no Remote Control in Codex).
+- **keel-messaging treats the master like any session** (user): `ask-master` is gone (keel-messaging
+  0.2.0); the 20-minute fallback is `send --wait-reply`, for any target.
+- **Claude Code's hooks become trampolines** (above), not two dependency installs.
+- **One version per Mac** of each Keel plugin.
+- **Rollback in stage 1:** remove the `current` pointers; every lookup falls back to today's.
+
+## Open decisions (in the user's Inbox)
+
+- The guard for a new marketplace (section 2).
+- (asked in stage 2, when it matters) Retire `ks-suite` once the Claude Code adapter
+  installs from the list (it is only a `dependencies` list and puts back a plugin switched off
+  here), or keep it and have the doctor flag differences.
+## Steps
+
+Stage 1:
+1. The list at the entry's top level, synced as `projects/<id>.plugins`; the readers with
+   fallback; the profile checks; the seed; `keel setup sync` and its four triggers. Contract in
+   `docs/project-layers-contract.md`.
+2. Keel's copy: clones, versioned copies, `current`, deps by lock hash, cleanup; the dev marker and
+   the `plugins.json` migration; `keel root`, shims and the twins with the Claude Code fallback;
+   keel-board's third build mode, same release; fixture test.
+3. Claude Code's hooks as trampolines.
+4. `codex-setup.mjs` from the list; Claude Code's installs user-wide and switched per project
+   (migration from local scope); `agents.mjs`; doctor/init per app; `keel setup update` and the
+   first install with no `claude`; `/keel:setup` to the stash.
+5. Tests: `npm run test:codex` gains a run with no `~/.claude` (fake `HOME`): first install, a hook,
+   a ticket start, `keel setup update` from a local clone; a Claude Code run without `codex`; an
+   upgrade run from today's layout (shims, registry, keel-board's self-update).
+
+Stage 2: app adapters; the master's app choice; both apps' marketplaces on Keel's clone (if Claude
+Code allows a versioned cache from it); drop the fallbacks; `ks-suite`.
+
+Versions: keel minor, keel-board minor per stage (no data format raise: new optional fields only).
+
+## Later
+
+Codex transcripts and backup on the board; Codex notices; `ks-karmasuite`'s Codex
+form (its skills, format/lint hooks, Neon guard) — KarmaSuite's own repo.
+
+## Not verified
+
+Whether Codex hooks run inside its sandbox (decides if `keel hook event` can call `launchctl`);
+whether the daemon's `git fetch` of a private marketplace works over SSH or must use HTTPS.

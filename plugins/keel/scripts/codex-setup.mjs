@@ -41,7 +41,7 @@ import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 import { fileURLToPath } from 'node:url'
-import { configDir } from './lib/keel-home.mjs'
+import { configDir, pluginDir } from './lib/keel-home.mjs'
 
 const SCRIPTS = dirname(fileURLToPath(import.meta.url))
 const KEEL = dirname(SCRIPTS)
@@ -73,7 +73,7 @@ function write(p, text) {
 }
 /**
  * The programs a rules text allows to run outside the sandbox: the first word of each prefix_rule with
- * decision="allow". Codex matches a program by its name at ANY path, so `./keel-messaging ask-master …` or
+ * decision="allow". Codex matches a program by its name at ANY path, so `./keel-messaging send …` or
  * `/tmp/x/keel time` would run unsandboxed under such a rule unless the name is pinned (host_executable).
  */
 export function allowedPrograms(text) {
@@ -423,7 +423,7 @@ function addInbox() {
 
 /** The first executable <name> on PATH (as keel-board's launchd would see it, plus the usual places), or null. */
 const onPath = name => [...(process.env.PATH ?? '').split(':'), '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin'].filter(Boolean).map(d => join(d, name)).find(p => existsSync(p)) ?? null
-/** Whether keel-messaging is installed for Claude Code (so Keel's rules include its ask-master): only then is an ask to the master something to mention. */
+/** Whether keel-messaging is installed for Claude Code (an auto run then asks the master with `keel-messaging send master`): only then is that command something to mention. */
 const messagingOn = () => claudeHasInstalled('keel-messaging', claudeInstalls())
 
 /** The `.git` folders of the main checkouts a Codex ticket works in: this folder's, and each listed project's. Without a permission profile only. */
@@ -537,7 +537,7 @@ export function autoStops(cfg = read(CONFIG) ?? '', rulesDir = join(CODEX_HOME, 
   // Codex takes the strictest decision of every rule that matches. The CLIs themselves also keep a Codex session's files inside its checkout and $TMPDIR.
   const writers = ['slack file download F1', 'linear issue files A-1', 'linear project files P', 'linear document files D', 'linear file download u', 'grain recording transcript r'].filter(c => decision(c) !== 'allow')
   if (staying && writers.length) stops.push(`${writers.map(c => c.split(' ').slice(0, -1).join(' ')).join(', ')} (they can write a file to any path, so Keel's rules make them ask, and no other rules file can lift that: an auto run that needs one waits for you)`)
-  const keel = ['keel session restart', 'keel-board auto status', ...(messagingOn() ? ['keel-messaging ask-master'] : [])].filter(c => decision(c) !== 'allow')
+  const keel = ['keel session restart', 'keel-board auto status', ...(messagingOn() ? ['keel-messaging send master'] : [])].filter(c => decision(c) !== 'allow')
   if (keel.length) stops.push(`${keel.join(', ')}: Keel's rules allow them (keel setup codex)`)
   const inbox = inboxServer(cfg)
   if (!inbox?.approved) stops.push(`the Plannotator Inbox tools (${inbox ? 'each call asks' : "Codex doesn't have them"}): keel setup codex --inbox`)
@@ -799,6 +799,8 @@ function enabledNames(main) {
  * What this Mac's Keel commands need inside a Codex permission profile:
  *   hosts   [{ host, from: [who, …] }]  the `sandbox.hosts` of each plugin switched on in a listed project (keel-plugin.json),
  *                                       and the remote of each knowledge base (git remote get-url origin)
+ *           (folders also takes each such plugin's `sandbox.write`: folders of its own Keel folder its commands write, made
+ *            here when missing, so a profile can name them)
  *   folders [{ path, mode, why }]       each listed project's main checkout: the git common dir's objects, refs and logs (write: a
  *                                       worktree's git add and git commit), once per common dir; and its knowledge.path (after this
  *                                       Mac's override) where it exists, with its `.git` (write; hooks, config and config.worktree
@@ -814,13 +816,21 @@ export function sandboxNeeds() {
   }
   const addFolder = (path, mode, why) => { if (!folders.has(path)) folders.set(path, { path, mode, why }) }
   const declared = new Map()
-  const hostsOf = plugin => {
+  const sandboxOf = plugin => {
     if (!declared.has(plugin)) {
       const root = rootOf(plugin)
-      const list = root ? json(join(root, 'keel-plugin.json'))?.sandbox?.hosts : null
-      declared.set(plugin, Array.isArray(list) ? list : [])
+      const sb = root ? json(join(root, 'keel-plugin.json'))?.sandbox : null
+      declared.set(plugin, { hosts: Array.isArray(sb?.hosts) ? sb.hosts : [], write: Array.isArray(sb?.write) ? sb.write : [] })
     }
     return declared.get(plugin)
+  }
+  /** A `sandbox.write` entry: `data/<sub…>` or `config/<sub…>`, inside the plugin's own Keel folder, never above it. */
+  const addPluginFolder = (plugin, entry) => {
+    const m = typeof entry === 'string' ? /^(data|config)\/([A-Za-z0-9_-][A-Za-z0-9._-]*(?:\/[A-Za-z0-9_-][A-Za-z0-9._-]*)*)$/.exec(entry) : null
+    if (!m) { notes.push(`${plugin} names "${entry}" in sandbox.write, which is not data/<folder> or config/<folder> inside its own Keel folder: left out`); return }
+    const path = join(pluginDir(plugin, m[1], HOME), m[2])
+    try { mkdirSync(path, { recursive: true }) } catch { /* named anyway: the profile may still take it */ }
+    addFolder(path, 'write', `${plugin}: its commands write there (keel-plugin.json sandbox.write)`)
   }
   const mains = new Set()
   const commons = mainCommons()
@@ -832,7 +842,10 @@ export function sandboxNeeds() {
     const label = p.name ?? p.id ?? root
     if (!mains.has(main)) {
       mains.add(main)
-      for (const plugin of enabledNames(main)) for (const h of hostsOf(plugin)) addHost(h, plugin)
+      for (const plugin of enabledNames(main)) {
+        for (const h of sandboxOf(plugin).hosts) addHost(h, plugin)
+        for (const w of sandboxOf(plugin).write) addPluginFolder(plugin, w)
+      }
     }
     let kb = null
     try { kb = JSON.parse(run(join(SCRIPTS, 'keel-project'), ['profile', '--json'], { cwd: root }).stdout)?.profile?.knowledge?.path ?? null } catch { /* no profile */ }
@@ -1027,7 +1040,7 @@ const isSetUp = () => existsSync(RULES) || (read(HOOKS) ?? '').includes('/.local
 /** The `codex:sandbox` doctor line: what Keel's commands need in the person's permission profile, and whether it is there. */
 function sandboxLine(line) {
   const needs = sandboxNeeds()
-  for (const n of needs.notes) line('codex:sandbox', 'warn', false, n, 'fix the plugin\'s keel-plugin.json (sandbox.hosts)')
+  for (const n of needs.notes) line('codex:sandbox', 'warn', false, n, 'fix the plugin\'s keel-plugin.json (sandbox.hosts, sandbox.write)')
   for (const n of needs.skipped) line('codex:sandbox', 'info', true, n)
   if (!needs.hosts.length && !needs.folders.length) return
   const toml = read(CONFIG) ?? ''
