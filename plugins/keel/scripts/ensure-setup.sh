@@ -34,8 +34,13 @@
 # (a project comes onto the list only by `keel project add`, which the launcher
 # runs). Step 2 installs the CLI dependencies into the clone itself, as always.
 # Never fails the session: every step is best effort.
-ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+# ROOT: this script's own plugin folder (its code and rules: Keel's own copy when the hook
+# runs through hooks/run.sh). APP_ROOT: the folder Claude Code loaded, whose
+# scripts/node_modules the keel module reads (step 2 installs those).
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SCRIPTS="$ROOT/scripts"
+APP_ROOT="${CLAUDE_PLUGIN_ROOT:-$ROOT}"
+APP_SCRIPTS="$APP_ROOT/scripts"
 INPUT="$(cat)"
 CWD="$(jq -r '.cwd // empty' <<<"$INPUT" 2>/dev/null)"
 [ -n "$CWD" ] && [ -d "$CWD" ] || CWD="$PWD"
@@ -70,21 +75,22 @@ fi
 # 2. dependencies (an installed plugin's folder ships without node_modules).
 # A clone read in place (directory marketplace) installs into its own scripts/,
 # like `npm ci` there; an installed copy into the data dir, linked in.
-# Keel's own copy is never changed here (keel-copies.mjs gives it its dependencies).
-case "$ROOT" in "$HOME/.claude/plugins/cache/"*) IN_CACHE=1 ;; "$HOME/.keel/plugins/"*/code/*) IN_CACHE=2 ;; *) IN_CACHE=0 ;; esac
-if [ ! -d "$SCRIPTS/node_modules/tsx" ] && [ "$IN_CACHE" = 0 ] && command -v npm >/dev/null 2>&1; then
-  ( cd "$SCRIPTS" && npm ci --no-audit --no-fund >/dev/null 2>&1 )
+# The app's copy (APP_ROOT). Keel's own copy is never changed here (keel-copies.mjs gives it
+# its dependencies).
+case "$APP_ROOT" in "$HOME/.claude/plugins/cache/"*) IN_CACHE=1 ;; "$HOME/.keel/plugins/"*/code/*) IN_CACHE=2 ;; *) IN_CACHE=0 ;; esac
+if [ ! -d "$APP_SCRIPTS/node_modules/tsx" ] && [ "$IN_CACHE" = 0 ] && command -v npm >/dev/null 2>&1; then
+  ( cd "$APP_SCRIPTS" && npm ci --no-audit --no-fund >/dev/null 2>&1 )
 fi
-if [ ! -d "$SCRIPTS/node_modules/tsx" ] && [ "$IN_CACHE" = 1 ] && [ -n "${CLAUDE_PLUGIN_DATA:-}" ] && command -v npm >/dev/null 2>&1; then
+if [ ! -d "$APP_SCRIPTS/node_modules/tsx" ] && [ "$IN_CACHE" = 1 ] && [ -n "${CLAUDE_PLUGIN_DATA:-}" ] && command -v npm >/dev/null 2>&1; then
   DEPS="$CLAUDE_PLUGIN_DATA/deps"
   mkdir -p "$DEPS"
-  if ! cmp -s "$SCRIPTS/package-lock.json" "$DEPS/package-lock.json" || [ ! -d "$DEPS/node_modules/tsx" ]; then
-    cp "$SCRIPTS/package.json" "$SCRIPTS/package-lock.json" "$DEPS/" \
+  if ! cmp -s "$APP_SCRIPTS/package-lock.json" "$DEPS/package-lock.json" || [ ! -d "$DEPS/node_modules/tsx" ]; then
+    cp "$APP_SCRIPTS/package.json" "$APP_SCRIPTS/package-lock.json" "$DEPS/" \
       && ( cd "$DEPS" && npm ci --no-audit --no-fund >"$DEPS/install.log" 2>&1 ) \
       || rm -f "$DEPS/package-lock.json" # retry next session
   fi
-  if [ -d "$DEPS/node_modules/tsx" ] && [ ! -e "$SCRIPTS/node_modules" ]; then
-    ln -s "$DEPS/node_modules" "$SCRIPTS/node_modules" 2>/dev/null
+  if [ -d "$DEPS/node_modules/tsx" ] && [ ! -e "$APP_SCRIPTS/node_modules" ]; then
+    ln -s "$DEPS/node_modules" "$APP_SCRIPTS/node_modules" 2>/dev/null
   fi
 fi
 

@@ -9,7 +9,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/ensure-setup.sh\"",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" keel scripts/ensure-setup.sh",
             "timeout": 300
           }
         ]
@@ -19,7 +19,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/session-title.sh\"",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" keel scripts/session-title.sh",
             "timeout": 5
           }
         ]
@@ -29,7 +29,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/time-log.sh\"",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" keel scripts/time-log.sh",
             "timeout": 5
           }
         ]
@@ -41,7 +41,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/time-log.sh\"",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" keel scripts/time-log.sh",
             "timeout": 5
           }
         ]
@@ -53,7 +53,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/time-log.sh\"",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" keel scripts/time-log.sh",
             "timeout": 5
           }
         ]
@@ -65,7 +65,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/time-log.sh\"",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" keel scripts/time-log.sh",
             "timeout": 5
           }
         ]
@@ -77,7 +77,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/time-log.sh\"",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" keel scripts/time-log.sh",
             "timeout": 5
           }
         ]
@@ -89,7 +89,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/time-log.sh\"",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" keel scripts/time-log.sh",
             "timeout": 5
           }
         ]
@@ -101,7 +101,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/time-log.sh\"",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" keel scripts/time-log.sh",
             "timeout": 5
           }
         ]
@@ -113,7 +113,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/time-log.sh\"",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" keel scripts/time-log.sh",
             "timeout": 5
           }
         ]
@@ -124,7 +124,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/worktree-create.sh\"",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" keel scripts/worktree-create.sh",
             "timeout": 900
           }
         ]

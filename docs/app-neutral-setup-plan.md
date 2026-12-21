@@ -246,7 +246,15 @@ Stage 1:
    by lock hash, cleanup; the dev marker and the `plugins.json` migration; `keel root`, shims and the
    twins with the Claude Code fallback; keel-board's third build mode, same release; fixture test.
    See "Step 3: Keel's own copy" below.
-4. Claude Code's hooks as trampolines.
+4. **Done (keel 2.30.0, keel-board 0.41.0, keel-messaging 0.2.1):** Claude Code's hooks as trampolines.
+   Every command hook runs `"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh" <plugin> <script>`: the script
+   from `KEEL_ROOT_<PLUGIN>`, the dev marker's clone or Keel's copy (`current`, real folder; skipped
+   when older than the plugin Claude Code loaded, so a failed copy update never puts older scripts
+   beside a newer module), else the plugin Claude Code loaded (about 4 ms per hook). Plain bash (no jq, no node, the version read in bash: it runs on every tool call), the
+   same file in keel, keel-board and keel-messaging. Not the CLI plugins' `ensure-deps.sh`, and
+   `ensure-setup.sh` still installs the loaded copy's dependencies (`CLAUDE_PLUGIN_ROOT`), since
+   the keel module reads them there; its code and rules come from its own folder. The modules stay
+   Claude Code's. The doctor's `keel:copy` already warns when Claude Code's version and Keel's differ.
 5. `agents.mjs`; doctor/init per app; `keel setup update` and the
    first install with no `claude`; `/keel:setup` to the stash.
 6. Tests: `npm run test:codex` gains a run with no `~/.claude` (fake `HOME`): first install, a hook,

@@ -120,9 +120,9 @@ phases:
 `
 
 /** Answers git, grep, the file system and the session's figures beneath the plugin; the percent is read at each call. */
-function session(on: On, opts: { auto: boolean; percent: () => number | undefined; id?: () => string }): { prompts: string[]; contexts: Array<string[] | undefined> } {
+function session(on: On, opts: { auto: boolean; percent: () => number | undefined; id?: () => string }): { prompts: string[]; contexts: Array<readonly string[] | undefined> } {
   const prompts: string[] = []
-  const contexts: Array<string[] | undefined> = []
+  const contexts: Array<readonly string[] | undefined> = []
   mock.env(on, { HOME: '/home/u' })
   on('command.register', (_$, e) => ({ value: { command: e.name } }))
   on('process.run', (_$, e) => {
@@ -245,6 +245,6 @@ test('the messages the person sends never carry the note', async ($, on) => {
   await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
 
   expect((await $.tool.call({ tool: 'Bash', command: 'ls' })).context).toEqual([NUDGE_NOTE])
-  await $.prompt.submit({ text: 'the PR is released' })
+  await $.prompt.submit({ text: 'the PR is released' } as never)
   expect(contexts).toEqual([undefined])
 })

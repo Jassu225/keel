@@ -190,7 +190,7 @@ export async function liveRoot(name: string, ctx: RootContext): Promise<string |
     const live: InstalledEntry[] = []
     for (const e of entries) if (e && typeof e.installPath === 'string' && e.installPath && (await fs.isDir(e.installPath))) live.push(e)
     const projectPath =
-      ctx.projectPath !== undefined ? expandHome(ctx.projectPath, ctx.home) : projectPathFromEnvFile(await fs.read(join(ctx.configDir, 'keel.env')), ctx.home)
+      ctx.projectPath !== undefined ? (ctx.projectPath === null ? null : expandHome(ctx.projectPath, ctx.home)) : projectPathFromEnvFile(await fs.read(join(ctx.configDir, 'keel.env')), ctx.home)
     const chosen = chooseInstalled(live, ctx.cwd, projectPath || null)
     if (chosen?.installPath) return chosen.installPath
   }

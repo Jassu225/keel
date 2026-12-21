@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/notify-waiting.sh",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" keel-board scripts/notify-waiting.sh",
             "timeout": 5
           }
         ]
@@ -18,7 +18,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/notify-permission.sh",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" keel-board scripts/notify-permission.sh",
             "timeout": 5
           }
         ]
@@ -30,7 +30,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/notify-elicitation.sh",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" keel-board scripts/notify-elicitation.sh",
             "timeout": 5
           }
         ]
@@ -41,7 +41,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "KEEL_BOARD_HOOK=1 \"${CLAUDE_PLUGIN_ROOT}\"/scripts/bootstrap.sh",
+            "command": "KEEL_BOARD_HOOK=1 \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" keel-board scripts/bootstrap.sh",
             "timeout": 120
           }
         ]
@@ -52,7 +52,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/notify-stop.sh",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" keel-board scripts/notify-stop.sh",
             "timeout": 5
           }
         ]
@@ -63,7 +63,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/session-end.sh",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" keel-board scripts/session-end.sh",
             "timeout": 5
           }
         ]
