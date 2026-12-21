@@ -166,6 +166,19 @@ if . "$SCRIPTS/lib/keel-config.sh" 2>/dev/null && . "$SCRIPTS/lib/project.sh" 2>
 
 }$BROKEN_NOTE"
   fi
+  # This project's shared plugin list is not the one applied on this Mac (docs/app-neutral-setup-plan.md,
+  # "Step 2"): keel-board's daemon applies it within a tick where it runs one that does (its status says
+  # pluginSync); else `keel setup sync` starts here, fully detached. One line either way.
+  if [ "$LISTED" = 1 ] && [ "$TRY" != 1 ] && PID_ID="$(ksp_project_id "$CWD")" \
+    && jq -e --arg id "$PID_ID" '.projects[$id] | (.settings.keelPlugins | type) == "array" and (((.keelPluginsApplied // null) | if type == "array" then [.[] | strings] | sort else null end) != ([.settings.keelPlugins[] | strings] | sort))' "$(ksp_registry_read)" >/dev/null 2>&1; then
+    DSTAT="$(ksp_flow_data_dir)/daemon-status.json"
+    if ! { [ -n "$(find "$DSTAT" -mmin -3 2>/dev/null)" ] && jq -e '.pluginSync == true' "$DSTAT" >/dev/null 2>&1; }; then
+      ( cd / && nohup "$SCRIPTS/keel-setup" sync --project "$PID_ID" --if-changed </dev/null >/dev/null 2>&1 & ) >/dev/null 2>&1
+    fi
+    CTX="${CTX:+$CTX
+
+}Keel: this project's shared plugin list changed and is being applied on this Mac now; this session loads the change at /reload-plugins or its next start. Mention it once only if the user asks about a plugin."
+  fi
   # keel-board is on in this project and this Mac has not synced its settings yet.
   if [ "$LISTED" = 1 ] && SYNC_NOTE="$(ksp_sync_missing "$CWD" 2>/dev/null)"; then
     CTX="${CTX:+$CTX

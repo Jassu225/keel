@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } fro
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { dependsOnKeel, keyProblem, seedFromClaude, withPlugin, withoutPlugin } from './plugin-list-edit.js'
+import { dependsOnKeel, keyProblem, neededBy, seedFromClaude, withDependencies, withPlugin, withoutPlugin } from './plugin-list-edit.js'
 import { SCRIPTS_DIR } from './env.js'
 
 const tmp = (): string => realpathSync(mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'keel-plist-')))
@@ -77,4 +77,18 @@ test('keel project plugins: seed once, add, remove, list --json; the marketplace
   assert.equal(kp('remove', 'ks-karmasuite').status, 1)
   const entry = JSON.parse(readFileSync(join(cfg, 'projects.json'), 'utf8')).projects.p1
   assert.equal(entry.settings.agent, 'codex', 'other settings kept')
+})
+
+test('withDependencies / neededBy: a bundle brings its tracked dependencies; keel never; one it needs can\'t go', () => {
+  const m: Record<string, unknown> = {
+    'ks-suite@karmasuite': { dependencies: ['keel@keel', 'keel-grain@keel', 'ks-karmasuite', 'plannotator@plannotator'] },
+    'ks-karmasuite@karmasuite': { dependencies: ['keel@keel'] },
+    'keel-grain@keel': { dependencies: ['keel'] },
+  }
+  const tracked = (k: string) => k.endsWith('@keel') || k === 'ks-karmasuite@karmasuite'
+  const r = withDependencies(['ks-suite@karmasuite'], (k) => m[k] ?? null, tracked)
+  assert.deepEqual(r.list, ['keel-grain@keel', 'ks-karmasuite@karmasuite', 'ks-suite@karmasuite'])
+  assert.deepEqual(r.added.sort(), ['keel-grain@keel', 'ks-karmasuite@karmasuite'])
+  assert.deepEqual(neededBy(r.list, 'keel-grain', (k) => m[k] ?? null), ['ks-suite@karmasuite'])
+  assert.deepEqual(neededBy(r.list, 'ks-suite', (k) => m[k] ?? null), [])
 })

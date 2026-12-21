@@ -113,3 +113,39 @@ export function withoutPlugin(list: string[], nameOrKey: string): string[] {
   const name = nameOrKey.replace(/@.*$/, '');
   return list.filter((k) => k.replace(/@.*$/, '') !== name);
 }
+
+/** The names a manifest's `dependencies` give, each as `<name>@<marketplace>` (a bare name: the plugin's own marketplace). */
+function depKeys(manifest: unknown, market: string): string[] {
+  const deps = isObj(manifest) && Array.isArray(manifest.dependencies) ? manifest.dependencies : [];
+  return deps.filter((d): d is string => typeof d === 'string').map((d) => (d.includes('@') ? d : `${d}@${market}`));
+}
+
+/**
+ * The list with the tracked dependencies of its plugins added (Claude Code switches a plugin's dependencies on
+ * with it, so a list without them could never be honoured there). `manifestOf(key)` gives a plugin's manifest or
+ * null; `isTracked(key)` whether Keel tracks it. keel and keel-master are never added.
+ */
+export function withDependencies(list: string[], manifestOf: (key: string) => unknown, isTracked: (key: string) => boolean): { list: string[]; added: string[] } {
+  const out = new Set(list);
+  const names = () => new Set([...out].map((k) => k.replace(/@.*$/, '')));
+  const added: string[] = [];
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const key of [...out]) {
+      for (const dep of depKeys(manifestOf(key), key.replace(/^[^@]*@/, ''))) {
+        const name = dep.replace(/@.*$/, '');
+        if (NEVER_LISTED.has(name) || names().has(name) || !isTracked(dep)) continue;
+        out.add(dep);
+        added.push(dep);
+        changed = true;
+      }
+    }
+  }
+  return { list: [...out].sort(), added };
+}
+
+/** The listed plugins whose manifest names plugin `name` as a dependency. */
+export function neededBy(list: string[], name: string, manifestOf: (key: string) => unknown): string[] {
+  const bare = name.replace(/@.*$/, '');
+  return list.filter((k) => k.replace(/@.*$/, '') !== bare && depKeys(manifestOf(k), k.replace(/^[^@]*@/, '')).some((d) => d.replace(/@.*$/, '') === bare));
+}

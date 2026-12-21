@@ -27,6 +27,8 @@ export interface DaemonStatusFile {
   listeners: LiveStatus[];
   /** The plugin jobs of the followed projects (lib/plugin-jobs-runner.ts); absent from an older daemon. */
   jobs?: JobStatus[];
+  /** This daemon applies the projects' shared plugin lists (keel setup sync); absent from an older daemon. */
+  pluginSync?: boolean;
 }
 
 export function writeDaemonStatus(dataDir: string, status: DaemonStatusFile): void {

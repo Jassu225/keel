@@ -1,0 +1,312 @@
+/**
+ * The decisions of `keel setup sync` (docs/app-neutral-setup-plan.md, "Step 2: `keel setup sync`"), with
+ * no I/O: given a project's shared plugin list and what this Mac's apps have, what to do. plugin-sync.ts
+ * reads the state, runs the actions and calls this again between the phases.
+ *
+ * Phase 1 installs (marketplaces, then plugins); phase 2 switches (Claude Code's settings files, Codex's
+ * worktree configs). Nothing is ever uninstalled. A conflict (a listed plugin needs a tracked one that
+ * isn't listed) or a plugin that can't be checked stops the project before anything is done.
+ */
+import { KEEL_MARKET, NEVER_LISTED, dependsOnKeel, keyProblem } from './plugin-list-edit.js';
+
+export interface Manifest {
+  name?: string;
+  dependencies?: unknown;
+}
+
+export interface ClaudeState {
+  /** Marketplace names Claude Code knows (known_marketplaces.json). */
+  markets: Set<string>;
+  /** Whether `key` (`<name>@<marketplace>`) has an install record serving the main checkout `root`. */
+  installedFor: (key: string, root: string) => boolean;
+  /** Every plugin key with an install record serving the main checkout `root`. */
+  installedKeys: (root: string) => string[];
+  /** The `enabledPlugins` of a settings file, or null when the file has none (or can't be read). */
+  enabled: (file: string) => Record<string, unknown> | null;
+}
+
+export interface CodexState {
+  /** Names of the keel-marketplace plugins Codex has installed. */
+  has: Set<string>;
+  /** Whether plugin `name` of the keel marketplace has a Codex manifest (a root plugin.json) here. */
+  hasManifest: (name: string) => boolean;
+  /** Worktrees of the project with Keel's .codex/config.toml: their folder and the `[plugins."<id>"] enabled` values. */
+  worktrees: { dir: string; enabled: Record<string, boolean> }[];
+}
+
+export interface ProjectInput {
+  id: string;
+  /** Main checkouts on this Mac, absolute. */
+  roots: string[];
+  /** Worktree folders of those checkouts (absolute), whose own .claude/settings.local.json may name a plugin. */
+  worktrees: string[];
+  list: string[];
+  /** settings.keelMarketplaces */
+  markets: Record<string, unknown>;
+  /** Plugins never switched off here: the profile's masterPlugins (keel-master never is either). */
+  keep: string[];
+}
+
+export interface MacInput {
+  claude: ClaudeState | null;
+  codex: CodexState | null;
+  /** The Claude Code manifest of `name` from marketplace `market` on this Mac, or null when its copy isn't here. */
+  manifest: (name: string, market: string) => Manifest | null;
+  /** Names of the keel marketplace's plugins (every one is tracked). */
+  keelPlugins: Set<string>;
+}
+
+export type Action =
+  | { app: 'claude'; kind: 'marketplace'; market: string; source: MarketplaceArg }
+  | { app: 'claude'; kind: 'install'; key: string; root: string }
+  | { app: 'codex'; kind: 'install'; name: string }
+  | { app: 'claude'; kind: 'switch'; file: string; set: Record<string, boolean> }
+  | { app: 'codex'; kind: 'switch'; dir: string; set: Record<string, boolean> };
+
+/** What `claude plugin marketplace add` gets: the argument, and an HTTPS form to try when an SSH one fails. */
+export interface MarketplaceArg {
+  arg: string;
+  https: string | null;
+}
+
+export interface Plan {
+  /** Why nothing is done for the project (a bad list, a conflict, a plugin that can't be checked yet). */
+  problems: string[];
+  /** Things left out on purpose, said once. */
+  notes: string[];
+  actions: Action[];
+  /** Keys a switch action turns from true to false. */
+  turnsOff: string[];
+}
+
+const nameOf = (key: string) => key.replace(/@.*$/, '');
+const marketOf = (key: string) => key.replace(/^[^@]*@/, '');
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const KEEL_KEY = `keel@${KEEL_MARKET}`;
+
+/**
+ * The argument for `claude plugin marketplace add` from a stored source (Claude Code's own shape), or null
+ * for one Keel doesn't add without a person: only git and github sources (never a directory: a path on
+ * another Mac).
+ */
+export function marketplaceArg(source: unknown): MarketplaceArg | null {
+  if (!isObj(source)) return null;
+  if (source.source === 'github' && typeof source.repo === 'string' && /^[\w.-]+\/[\w.-]+$/.test(source.repo)) {
+    return { arg: source.repo, https: null };
+  }
+  if (source.source === 'git' && typeof source.url === 'string' && source.url) {
+    const url = source.url;
+    if (/^https:\/\//.test(url)) return { arg: url, https: null };
+    const ssh = /^(?:ssh:\/\/)?git@github\.com[:/]([\w.-]+)\/([\w.-]+?)(?:\.git)?$/.exec(url);
+    if (ssh) return { arg: url, https: `https://github.com/${ssh[1]}/${ssh[2]}.git` };
+    if (/^(?:ssh:\/\/)?[\w.-]+@[\w.-]+[:/]/.test(url)) return { arg: url, https: null };
+    return null;
+  }
+  return null;
+}
+
+/** Marketplaces the list needs that Claude Code lacks: phase 0, before the plugins can be read. */
+export function marketplaceActions(p: ProjectInput, mac: MacInput): { actions: Action[]; problems: string[] } {
+  const actions: Action[] = [];
+  const problems: string[] = [];
+  if (!mac.claude) return { actions, problems };
+  const needed = new Set(p.list.map(marketOf));
+  for (const market of [...needed].sort()) {
+    if (mac.claude.markets.has(market)) continue; // a name this Mac knows is never re-pointed
+    const source = market === KEEL_MARKET ? { source: 'git', url: 'https://github.com/Jassu225/keel.git' } : p.markets[market];
+    const arg = marketplaceArg(source);
+    if (!arg) problems.push(`marketplace ${market}: the list has no git or GitHub source for it, so it can't be added here`);
+    else actions.push({ app: 'claude', kind: 'marketplace', market, source: arg });
+  }
+  return { actions, problems };
+}
+
+/** Whether plugin key `key` is one Keel tracks on this Mac: the keel marketplace's, or one whose manifest depends on keel. */
+function tracked(key: string, mac: MacInput): boolean {
+  const name = nameOf(key);
+  if (marketOf(key) === KEEL_MARKET) return true;
+  return dependsOnKeel(mac.manifest(name, marketOf(key)));
+}
+
+/** One thing wrong with the list here. `missing`: its plugin or manifest isn't in this Mac's marketplace copy (a refresh may fix it). */
+export interface ListIssue {
+  key: string;
+  text: string;
+  missing: boolean;
+}
+
+/** The entries that aren't `<plugin>@<marketplace>` (or are keel or keel-master): checked before anything else. */
+export function badEntries(p: ProjectInput): string[] {
+  return p.list.map(keyProblem).filter((x): x is string => !!x);
+}
+
+/** The list's checks: entries, scope, dependencies. Issues stop the project. */
+export function listIssues(p: ProjectInput, mac: MacInput): ListIssue[] {
+  const issues: ListIssue[] = [];
+  const listedNames = new Set(p.list.map(nameOf));
+  for (const key of p.list) {
+    const bad = keyProblem(key);
+    if (bad) {
+      issues.push({ key, text: bad, missing: false });
+      continue;
+    }
+    const name = nameOf(key);
+    const market = marketOf(key);
+    if (market === KEEL_MARKET && !mac.keelPlugins.has(name)) {
+      issues.push({ key, text: `${key}: the keel marketplace here has no plugin ${name} (an older copy?)`, missing: true });
+      continue;
+    }
+    const manifest = mac.manifest(name, market);
+    if (!manifest) {
+      // Without Claude Code, only the keel marketplace is read; another marketplace's plugin has no Codex form yet.
+      if (market !== KEEL_MARKET && !mac.claude) continue;
+      issues.push({ key, text: `${key}: its manifest isn't on this Mac, so what it needs can't be checked`, missing: true });
+      continue;
+    }
+    if (market !== KEEL_MARKET && !dependsOnKeel(manifest)) {
+      issues.push({ key, text: `${key}: it does not depend on keel, so Keel does not install it (it stays each Mac's own)`, missing: false });
+      continue;
+    }
+    const deps = Array.isArray(manifest.dependencies) ? manifest.dependencies.filter((d): d is string => typeof d === 'string') : [];
+    for (const dep of deps) {
+      const dn = nameOf(dep);
+      if (NEVER_LISTED.has(dn) || listedNames.has(dn)) continue;
+      const depKey = dep.includes('@') ? dep : `${dn}@${market}`;
+      if (tracked(depKey, mac)) issues.push({ key, text: `${key} needs ${dn}, which is not on the list: Claude Code would switch it on anyway (add it, or take ${name} off)`, missing: false });
+    }
+  }
+  return issues;
+}
+export const listProblems = (p: ProjectInput, mac: MacInput): string[] => listIssues(p, mac).map((i) => i.text);
+
+/** Phase 1: the installs each app lacks. */
+export function installActions(p: ProjectInput, mac: MacInput): Plan {
+  const plan: Plan = { problems: listProblems(p, mac), notes: [], actions: [], turnsOff: [] };
+  if (plan.problems.length) return plan;
+  if (mac.claude) {
+    for (const root of p.roots) {
+      for (const key of [KEEL_KEY, ...p.list]) {
+        if (!mac.claude.installedFor(key, root)) plan.actions.push({ app: 'claude', kind: 'install', key, root });
+      }
+    }
+  }
+  if (mac.codex) {
+    for (const key of p.list) {
+      const name = nameOf(key);
+      if (marketOf(key) !== KEEL_MARKET) {
+        plan.notes.push(`${key}: Codex gets only the keel marketplace's plugins for now`);
+        continue;
+      }
+      if (!mac.codex.hasManifest(name)) continue; // no Codex form (yet): nothing to install there
+      if (!mac.codex.has.has(name)) plan.actions.push({ app: 'codex', kind: 'install', name });
+    }
+  }
+  return plan;
+}
+
+const join = (dir: string, ...parts: string[]) => [dir.replace(/\/+$/, ''), ...parts].join('/');
+
+/** Phase 2: the switches that differ from the list. Run after phase 1 has nothing left to do. */
+export function switchActions(p: ProjectInput, mac: MacInput): Plan {
+  const plan: Plan = { problems: listProblems(p, mac), notes: [], actions: [], turnsOff: [] };
+  if (plan.problems.length) return plan;
+  const listed = new Set(p.list);
+  const keep = new Set(['keel-master', ...p.keep]);
+  const want = (key: string): boolean | undefined => {
+    if (key === KEEL_KEY || listed.has(key)) return true;
+    if (keep.has(nameOf(key))) return undefined;
+    return tracked(key, mac) ? false : undefined;
+  };
+  const off = new Set<string>();
+  if (mac.claude) {
+    const claude = mac.claude;
+    const files: { file: string; root: string | null }[] = [
+      ...p.roots.map((root) => ({ file: join(root, '.claude', 'settings.local.json'), root })),
+      ...p.worktrees.map((dir) => ({ file: join(dir, '.claude', 'settings.local.json'), root: null })),
+    ];
+    for (const { file, root } of files) {
+      const now = claude.enabled(file) ?? {};
+      const set: Record<string, boolean> = {};
+      if (root) {
+        // The checkout's file: every listed plugin and keel on; a tracked plugin it names, or one installed for it, off.
+        for (const key of [KEEL_KEY, ...p.list]) if (now[key] !== true) set[key] = true;
+        // A tracked plugin the file names, or one installed for this checkout (a user-scope `true` would win otherwise), off.
+        const candidates = new Set([...Object.keys(now), ...claude.installedKeys(root)]);
+        for (const key of candidates) {
+          const w = want(key);
+          if (w === false && now[key] !== false) set[key] = false;
+        }
+      } else {
+        // A worktree's own file: only the tracked plugins it already names get the list's value.
+        for (const key of Object.keys(now)) {
+          const w = want(key);
+          if (w !== undefined && now[key] !== w) set[key] = w;
+        }
+      }
+      for (const [k, v] of Object.entries(set)) if (v === false && now[k] !== false) off.add(k);
+      if (Object.keys(set).length) plan.actions.push({ app: 'claude', kind: 'switch', file, set });
+    }
+  }
+  if (mac.codex) {
+    for (const wt of mac.codex.worktrees) {
+      const set: Record<string, boolean> = {};
+      const ids = new Set([...Object.keys(wt.enabled), ...p.list.filter((k) => marketOf(k) === KEEL_MARKET && mac.codex!.has.has(nameOf(k))), KEEL_KEY]);
+      for (const id of ids) {
+        if (marketOf(id) !== KEEL_MARKET) continue;
+        const w = want(id);
+        if (w === undefined) continue;
+        if (w && !mac.codex.has.has(nameOf(id)) && id !== KEEL_KEY) continue; // not in Codex: switching it on would only warn
+        if (wt.enabled[id] !== w) set[id] = w;
+      }
+      for (const [k, v] of Object.entries(set)) if (v === false && wt.enabled[k] === true) off.add(k);
+      if (Object.keys(set).length) plan.actions.push({ app: 'codex', kind: 'switch', dir: wt.dir, set });
+    }
+  }
+  plan.turnsOff = [...off].sort();
+  return plan;
+}
+
+/** A short stable hash of a list (and its marketplaces), for the attempts file. */
+export function listStamp(list: string[], markets: Record<string, unknown>): string {
+  const text = JSON.stringify([[...list].sort(), Object.keys(markets).sort().map((k) => [k, markets[k]])]);
+  let h = 5381;
+  for (let i = 0; i < text.length; i++) h = ((h << 5) + h + text.charCodeAt(i)) >>> 0;
+  return h.toString(16).padStart(8, '0');
+}
+
+/** Whether two lists hold the same entries. */
+export function sameList(a: unknown, b: unknown): boolean {
+  if (!Array.isArray(a) || !Array.isArray(b)) return false;
+  const x = [...a].sort();
+  const y = [...b].sort();
+  return x.length === y.length && x.every((v, i) => v === y[i]);
+}
+
+export const BACKOFF_FIRST_MS = 15 * 60_000;
+export const BACKOFF_MAX_MS = 6 * 60 * 60_000;
+
+export interface Attempt {
+  stamp: string;
+  /** The list tried (sorted): keel-board's daemon compares it with the list now, so a new list runs at once. */
+  list?: string[];
+  ok: boolean;
+  at: number;
+  failures: number;
+  nextTryAt: number;
+  /** The stamp a notice was last raised for, so one list gets one notice. */
+  noticed?: string;
+  problems?: string[];
+}
+
+/** The attempt record after a run: a failure backs off (15 min doubling to 6 h), a new list starts over. */
+export function nextAttempt(prev: Attempt | undefined, stamp: string, ok: boolean, now: number, problems: string[] = []): Attempt {
+  if (ok) return { stamp, ok, at: now, failures: 0, nextTryAt: 0 };
+  const failures = prev && prev.stamp === stamp && !prev.ok ? prev.failures + 1 : 1;
+  const wait = Math.min(BACKOFF_FIRST_MS * 2 ** (failures - 1), BACKOFF_MAX_MS);
+  return { stamp, ok, at: now, failures, nextTryAt: now + wait, noticed: prev?.stamp === stamp ? prev.noticed : undefined, problems };
+}
+
+/** Whether a run for this list may start now: a new list always; the same failed list only once its wait is over. */
+export function mayTry(prev: Attempt | undefined, stamp: string, now: number): boolean {
+  return !prev || prev.stamp !== stamp || prev.ok || now >= prev.nextTryAt;
+}

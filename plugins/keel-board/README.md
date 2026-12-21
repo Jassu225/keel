@@ -693,6 +693,22 @@ and `meta/settings.projectSettings[<id>]`. The design is in
   `profileVersions` collection (PocketBase migration `1700000008_profiles.js`).
   Saved versions past the newest 10 are the one delete this adds.
 
+### Shared plugin lists applied here (`src/lib/plugin-sync.ts`, 0.39.0)
+
+A project's shared plugin list (`settings.keelPlugins`, synced with the rest of
+its settings) is applied on each Mac by keel's `keel setup sync`
+(docs/app-neutral-setup-plan.md, "Step 2"). The daemon's `pluginSync` job runs
+it: on any tick where a project's list in `projects.json` differs from the one
+applied here (`keelPluginsApplied`), unless that same list failed and is
+waiting its turn (keel's `plugin-sync.json`), and as a full pass at start and
+every 15 min. One run at a time, a child process through the login shell (5 min
+cap, git never prompts). A failure or conflict is an Errors entry
+(`plugin-sync:<project>`) with one notice per list; a plugin it switched off is
+a notice. Exit 3 (another update holds the lock) waits for the next tick; exit 2
+(a keel without `sync`) stops asking until the daemon restarts.
+`daemon-status.json` says `pluginSync: true`, so keel's SessionStart hook leaves
+the work to the daemon. Nothing in the store changes.
+
 ### Plugin jobs (`src/lib/plugin-jobs.ts`, `plugin-jobs-runner.ts`)
 
 Any plugin switched on in a project can give the daemon jobs, in a

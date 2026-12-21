@@ -9,16 +9,20 @@
 //   worktree <dir>          write <dir>/.codex/config.toml (switches Keel on there)
 //   name <session> <name>   give a session that name, the one `codex queue --thread` takes
 //   ready <dir>             exit 0 when a Codex session in <dir> would get Keel, else 1 and why
+//   sync-state [<dir>…]     for keel setup sync: JSON of what Codex has, and each worktree's switches
+//   sync-add <plugin>       for keel setup sync: install a keel plugin in Codex, switched off for the user
+//   sync-switch <dir> <id>=true|false…   for keel setup sync: patch only those [plugins] tables of a worktree's Keel config
 //   autostops               one line, "an auto run will stop at: …", when a Codex auto run would stop on a
 //                           question (rules, writable roots, the Inbox's approval); nothing when it wouldn't
 //
 // What is Keel's in Codex (docs/codex-v1-plan.md):
 //   - the plugins keel and each other plugin Codex's keel list offers (codex plugin list
-//     --json --available -m keel) that Claude Code has installed, installed and OFF for the
+//     --json --available -m keel) that a project's shared list names (a project without a list:
+//     that Claude Code has installed), installed and OFF for the
 //     user: a worktree's own .codex/config.toml switches on those that are on for Claude Code
 //     in the project, and writes the stdio MCP servers their .mcp.json starts from their own
 //     folder. `codex plugin add` switches a plugin on each time, so it is switched off again
-//     after every add. A plugin Claude Code no longer has installed is removed from Codex.
+//     after every add. A plugin no project uses any more is removed from Codex.
 //   - ~/.codex/hooks.json: codex/hooks.json's entries, added after what is there and never
 //     rewritten. Codex ties its approval to an entry's place and to every field of it.
 //     Approving is the person's (`/hooks` in Codex); nothing here does it for them.
@@ -281,18 +285,42 @@ function offered(installs) {
   return names
 }
 /**
- * The plugins Codex should have: keel, and each one its keel list offers that Claude Code has installed.
- * name → its version here. When Claude Code's list can't be read (installs null): keel and what Codex has
- * installed already, so nothing is dropped or removed on a bad read.
+ * The keel-marketplace plugins the projects' shared lists name, as this Mac applied them (`keelPluginsApplied`
+ * in projects.json, written by keel setup sync; docs/app-neutral-setup-plan.md "Step 2"): a list edited on
+ * another Mac removes nothing here before it is applied. `names`, and `all` when every project has an applied
+ * list (then Claude Code's installs say nothing any more). A project without one counts as Claude Code's installs.
  */
-function wanted(installs) {
-  const has = installs ? null : new Set(codexInstalledNames() ?? [])
-  return Object.fromEntries([...offered(installs)].filter(n => n === 'keel' || (installs ? claudeHasInstalled(n, installs) : has.has(n))).map(n => [n, rootOf(n)]).filter(([, r]) => r && existsSync(join(r, 'plugin.json'))).map(([n, r]) => [n, version(r)]))
+export function listedForCodex(file = join(configDir(process.env, HOME), 'projects.json')) {
+  const projects = json(file)?.projects
+  const names = new Set()
+  let all = true, any = false
+  for (const p of Object.values(projects && typeof projects === 'object' ? projects : {})) {
+    const list = p?.keelPluginsApplied
+    if (!Array.isArray(list)) { all = false; continue }
+    any = true
+    for (const k of list) if (typeof k === 'string' && k.endsWith('@keel')) names.add(k.replace(/@.*$/, ''))
+  }
+  return { names, all: any && all, any }
 }
-/** Keel plugins Codex has (any marketplace "keel") that Claude Code no longer has installed. Never keel itself; none when Claude Code's list can't be read. */
-function staleInCodex(installs) {
-  if (!installs) return []
-  return (codexInstalledNames() ?? []).filter(n => n !== 'keel' && !claudeHasInstalled(n, installs))
+/** Whether Codex should have plugin <name>: keel; one a shared list names; else (a project without a list) one Claude Code has installed. */
+function isWanted(name, installs, listed, has) {
+  if (name === 'keel' || listed.names.has(name)) return true
+  if (listed.all) return false
+  return installs ? claudeHasInstalled(name, installs) : has.has(name)
+}
+/**
+ * The plugins Codex should have: keel, each one its keel list offers that a project's shared list names, and
+ * (for a project without a list) each one Claude Code has installed. name → its version here. When Claude Code's
+ * list can't be read (installs null): what Codex has installed already counts, so nothing is dropped on a bad read.
+ */
+function wanted(installs, listed = listedForCodex()) {
+  const has = installs ? null : new Set(codexInstalledNames() ?? [])
+  return Object.fromEntries([...offered(installs)].filter(n => isWanted(n, installs, listed, has)).map(n => [n, rootOf(n)]).filter(([, r]) => r && existsSync(join(r, 'plugin.json'))).map(([n, r]) => [n, version(r)]))
+}
+/** Keel plugins Codex has (any marketplace "keel") that no project wants any more. Never keel itself; none when that can't be told (no list, and Claude Code's installs unreadable). */
+function staleInCodex(installs, listed = listedForCodex()) {
+  if (!installs && !listed.all) return []
+  return (codexInstalledNames() ?? []).filter(n => !isWanted(n, installs, listed, new Set()))
 }
 /** The first line of a rules file Keel wrote; a file without it is the person's and is never removed. */
 const OURS = '# Written by `keel setup codex`'
@@ -306,8 +334,9 @@ function messagingRulesChange(want, installs) {
     const text = renderRules(read(join(rootOf('keel-messaging'), 'codex', 'keel-messaging.rules')))
     return text && read(MESSAGING_RULES) !== text ? { say: `write ${tilde(MESSAGING_RULES)}: which keel-messaging commands run without a question, and which ask`, do: () => write(MESSAGING_RULES, text) } : null
   }
-  if (!installs || claudeHasInstalled('keel-messaging', installs) || !(read(MESSAGING_RULES) ?? '').startsWith(OURS)) return null
-  return { say: `remove ${tilde(MESSAGING_RULES)}: keel-messaging is not installed for Claude Code`, do: () => unlinkSync(MESSAGING_RULES) }
+  const listed = listedForCodex()
+  if ((!installs && !listed.all) || isWanted('keel-messaging', installs, listed, new Set()) || !(read(MESSAGING_RULES) ?? '').startsWith(OURS)) return null
+  return { say: `remove ${tilde(MESSAGING_RULES)}: no project uses keel-messaging`, do: () => unlinkSync(MESSAGING_RULES) }
 }
 /** What Codex has: name → { version, enabled }, from `codex plugin list --json` when it knows it, else its cache. */
 function codexHas(name) {
@@ -425,7 +454,7 @@ function addInbox() {
 /** The first executable <name> on PATH (as keel-board's launchd would see it, plus the usual places), or null. */
 const onPath = name => [...(process.env.PATH ?? '').split(':'), '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin'].filter(Boolean).map(d => join(d, name)).find(p => existsSync(p)) ?? null
 /** Whether keel-messaging is installed for Claude Code (an auto run then asks the master with `keel-messaging send master`): only then is that command something to mention. */
-const messagingOn = () => claudeHasInstalled('keel-messaging', claudeInstalls())
+const messagingOn = () => isWanted('keel-messaging', claudeInstalls(), listedForCodex(), new Set(codexInstalledNames() ?? []))
 
 /** The `.git` folders of the main checkouts a Codex ticket works in: this folder's, and each listed project's. Without a permission profile only. */
 function mainGitDirs() {
@@ -965,7 +994,7 @@ function changes() {
     else if (has.version && isStale(name, v, from)) list.push({ say: `copy ${name} into Codex again: it changed in ${tilde(from)}`, do: () => updatePlugin(name) })
     else if (has.enabled) list.push({ say: `switch ${name} off for Codex as a whole (a Keel worktree switches it on for itself)`, do: () => switchOff(`${name}@keel`) })
   }
-  if (listNow !== null && !moved) for (const name of staleInCodex(installs)) list.push({ say: `remove the plugin ${name} from Codex: it is not installed for Claude Code`, do: () => removePlugin(name) })
+  if (listNow !== null && !moved) for (const name of staleInCodex(installs)) list.push({ say: `remove the plugin ${name} from Codex: no project uses it (its shared list, or Claude Code's installs)`, do: () => removePlugin(name) })
   const hooks = withKeelHooks(parsed, ours)
   if (hooks.added.length) list.push({ say: `add Keel's hooks to ${tilde(HOOKS)}, after what is there (${[...new Set(hooks.added)].join(', ')})`, do: () => write(HOOKS, JSON.stringify(hooks.hooks, null, 2) + '\n') })
   const rules = renderRules(read(join(KEEL, 'codex', 'keel.rules')))
@@ -1115,7 +1144,7 @@ function update() {
     } catch (e) { console.log(e.message); code = 1 }
   }
   for (const name of staleInCodex(installs)) {
-    try { removePlugin(name); console.log(`Codex: removed ${name}: it is not installed for Claude Code`) } catch (e) { console.log(e.message); code = 1 }
+    try { removePlugin(name); console.log(`Codex: removed ${name}: no project uses it`) } catch (e) { console.log(e.message); code = 1 }
   }
   const rules = renderRules(read(join(KEEL, 'codex', 'keel.rules')))
   if (existsSync(RULES) && read(RULES) !== rules) { write(RULES, rules); console.log('Codex: keel.rules rewritten') }
@@ -1280,11 +1309,43 @@ async function ready(arg) {
   return 0
 }
 
+// ── for keel setup sync (plugin-sync.ts) ──
+
+/** What sync needs of Codex, as JSON: whether it is here and set up for Keel, the keel plugins it has, those with a Codex form, and each given worktree's switches (only where the config is Keel's). */
+function syncState(dirs) {
+  const here = installed(), setUp = here && isSetUp()
+  const out = { codex: here, setUp, has: null, manifests: [], worktrees: {} }
+  if (!setUp) return out
+  out.has = codexInstalledNames()
+  out.manifests = [...offered(claudeInstalls())].filter(n => { const r = rootOf(n); return r && existsSync(join(r, 'plugin.json')) })
+  for (const d of dirs) {
+    const text = read(join(d, '.codex', 'config.toml'))
+    if (text === null || !text.startsWith(MARK)) continue
+    const on = {}
+    for (const line of text.split('\n')) { const m = /^\[plugins\."([^"]+)"\]$/.exec(line.replace(/#.*$/, '').trim()); if (m) on[m[1]] = pluginEnabled(text, m[1]) === true }
+    out.worktrees[d] = on
+  }
+  return out
+}
+/** Patch only the [plugins."<id>"] tables of a worktree's Keel config (`<id>=true|false` each); the rest, its MCP servers and their env_vars, stays as the launcher wrote it. */
+function syncSwitch(dir, sets) {
+  const file = join(dir, '.codex', 'config.toml')
+  let text = read(file)
+  if (text === null || !text.startsWith(MARK)) { console.error(`keel: ${tilde(file)} is not Keel's: left alone`); return 1 }
+  for (const s of sets) {
+    const m = /^([\w.-]+@[\w.-]+)=(true|false)$/.exec(s)
+    if (!m) { console.error(`keel: not <id>=true|false: ${s}`); return 2 }
+    text = withPluginEnabled(text, m[1], m[2] === 'true')
+  }
+  write(file, text)
+  return 0
+}
+
 const [, me, cmd, arg, arg2] = process.argv
 if (me && existsSync(me) && realpathSync(me) === fileURLToPath(import.meta.url)) {
   try {
-    const commands = { autostops: () => { const l = autoStopsLine(); if (l) console.log(l); return 0 }, setup, doctor, update, able, worktree: () => worktree(arg ?? '.'), ready: () => ready(arg ?? '.'), name: () => name(arg, arg2) }
-    if (!commands[cmd]) { console.error('usage: codex-setup.mjs setup|doctor|update|able|autostops|worktree <dir>|ready <dir>|name <session> <name>'); process.exit(2) }
+    const commands = { autostops: () => { const l = autoStopsLine(); if (l) console.log(l); return 0 }, setup, doctor, update, able, worktree: () => worktree(arg ?? '.'), ready: () => ready(arg ?? '.'), name: () => name(arg, arg2), 'sync-state': () => { console.log(JSON.stringify(syncState(process.argv.slice(3)))); return 0 }, 'sync-add': () => { if (!arg) return 2; updatePlugin(arg); return 0 }, 'sync-switch': () => syncSwitch(arg, process.argv.slice(4)) }
+    if (!commands[cmd]) { console.error('usage: codex-setup.mjs setup|doctor|update|able|autostops|worktree <dir>|ready <dir>|name <session> <name>|sync-state [<dir>…]|sync-add <plugin>|sync-switch <dir> <id>=true|false…'); process.exit(2) }
     process.exit(await commands[cmd]())
   } catch (e) { console.error(`keel: ${e.message}`); process.exit(1) }
 }

@@ -62,7 +62,7 @@ import { checkOverrideKey, convertLegacyProfile, parseReplace, parseSyncWrite, p
 import { AGENTS, DEFAULT_AGENT, agentName, badAgent, isAgent } from './lib/agents.mjs';
 import { brokenProfiles, findProfile, legacyProfile, profileFileProblem } from './lib/profile.js';
 import { moveProjectLogs, renameSessionCache, timeLogDir } from './lib/time-log-files.js';
-import { KEEL_MARKET, keyProblem, seedFromClaude, withPlugin, withoutPlugin } from './lib/plugin-list-edit.js';
+import { KEEL_MARKET, dependsOnKeel, keyProblem, neededBy, seedFromClaude, withDependencies, withPlugin, withoutPlugin } from './lib/plugin-list-edit.js';
 import { livePluginRoot, pluginsOn } from './lib/plugin-refs.js';
 import {
   planAdd,
@@ -721,6 +721,30 @@ program
       const settings = isObject(project.settings) ? project.settings : {};
       const list = Array.isArray(settings.keelPlugins) ? (settings.keelPlugins as unknown[]).filter((x): x is string => typeof x === 'string') : null;
       const markets = isObject(settings.keelMarketplaces) ? settings.keelMarketplaces : {};
+      /** A listed plugin's manifest, from its folder on this Mac; null when it isn't here. */
+      const manifestOf = (key: string): unknown => {
+        const dir = livePluginRoot(key.replace(/@.*$/, ''), root);
+        if (!dir) return null;
+        try {
+          return JSON.parse(readFileSync(path.join(dir, '.claude-plugin', 'plugin.json'), 'utf8'));
+        } catch {
+          return null;
+        }
+      };
+      const isTracked = (key: string): boolean => key.endsWith(`@${KEEL_MARKET}`) || dependsOnKeel(manifestOf(key));
+      /** Tracked plugins Claude Code switches on in this checkout now. */
+      const trackedOnHere = (dir: string): string[] => {
+        const on = new Set<string>();
+        for (const f of ['settings.json', 'settings.local.json']) {
+          try {
+            const ep = JSON.parse(readFileSync(path.join(dir, '.claude', f), 'utf8'))?.enabledPlugins;
+            if (isObject(ep)) for (const [k, v] of Object.entries(ep)) if (v === true) on.add(k); else on.delete(k);
+          } catch {
+            /* no file */
+          }
+        }
+        return [...on].filter((k) => !/^(keel|keel-master)@/.test(k) && isTracked(k)).sort();
+      };
       const write = (next: string[], addMarkets: Record<string, unknown> = {}) =>
         updateProject(project.id, (e) => {
           const st: Record<string, unknown> = { ...(isObject(e.settings) ? e.settings : {}) };
@@ -748,12 +772,18 @@ program
           const bad = keyProblem(plugin);
           if (bad) fail(bad, 1);
           const market = plugin.replace(/^[^@]*@/, '');
+          if (market !== KEEL_MARKET) {
+            const m = manifestOf(plugin);
+            if (m && !dependsOnKeel(m)) fail(`${plugin} does not depend on keel, so it is not on a project's shared list (it stays each Mac's own)`, 1);
+          }
+          const closed = withDependencies(withPlugin(list ?? [], plugin), manifestOf, isTracked);
           if (market !== KEEL_MARKET && !isObject(markets[market])) {
             const src = knownMarketplaceSource(market);
             if (!src) fail(`marketplace ${market} is not in this list and Claude Code here does not say where it comes from; add it there first (claude plugin marketplace add …), then try again`, 1);
-            write(withPlugin(list ?? [], plugin), { [market]: src });
-          } else write(withPlugin(list ?? [], plugin));
+            write(closed.list, { [market]: src });
+          } else write(closed.list);
           console.log(`${plugin} is on in ${project.id}, on every Mac that shares its board.`);
+          if (closed.added.length) console.log(`  with what it needs: ${closed.added.join(', ')}`);
           return;
         }
         case 'remove': {
@@ -761,17 +791,24 @@ program
           if (!list) fail(`${project.id} has no shared plugin list; nothing to remove`, 1);
           const next = withoutPlugin(list, plugin);
           if (next.length === list.length) fail(`${plugin} is not on the list of ${project.id}`, 1);
+          const needs = neededBy(next, plugin, manifestOf);
+          if (needs.length) fail(`${needs.join(', ')} ${needs.length > 1 ? 'need' : 'needs'} ${plugin.replace(/@.*$/, '')}: take ${needs.length > 1 ? 'them' : 'it'} off first`, 1);
           write(next);
-          console.log(`${plugin.replace(/@.*$/, '')} is off in ${project.id}, on every Mac that shares its board.`);
+          console.log(`${plugin.replace(/@.*$/, '')} goes off in ${project.id}, on every Mac that shares its board (each Mac switches it off; nothing is uninstalled).`);
           return;
         }
         case 'seed': {
           if (list) fail(`${project.id} has a shared plugin list already; change it with add and remove`, 1);
           const seed = seedFromClaude(root, { pluginRoot: (name) => livePluginRoot(name, root) });
-          write(seed.plugins, seed.marketplaces);
-          if (o.json) return console.log(JSON.stringify({ project: project.id, ...seed }, null, 2));
-          console.log(`The shared plugin list of ${project.id} starts as: ${seed.plugins.length ? seed.plugins.join(', ') : 'nothing (only keel)'}.`);
+          const closed = withDependencies(seed.plugins, manifestOf, isTracked);
+          write(closed.list, seed.marketplaces);
+          if (o.json) return console.log(JSON.stringify({ project: project.id, ...seed, plugins: closed.list, added: closed.added }, null, 2));
+          console.log(`The shared plugin list of ${project.id} starts as: ${closed.list.length ? closed.list.join(', ') : 'nothing (only keel)'}.`);
+          if (closed.added.length) console.log(`  added, as plugins on it need them: ${closed.added.join(', ')}`);
           for (const s of seed.skipped) console.log(`  left out: ${s.key}: ${s.why}`);
+          const offHere = trackedOnHere(root).filter((k) => !closed.list.includes(k));
+          if (offHere.length) console.log(`  goes off (on here now, not on the list): ${offHere.join(', ')}`);
+          console.log('Every Mac sharing the board applies it (keel setup sync; keel-board does it by itself).');
           return;
         }
         default:

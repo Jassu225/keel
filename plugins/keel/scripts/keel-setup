@@ -49,6 +49,15 @@
 #                                  --check only looks. Exit 0 updated / current /
 #                                  available, 1 refused or failed, 2 usage, 3 another
 #                                  update is running. Log: ~/.keel/config/update.log
+#   keel setup sync [--project <id|folder>] [--if-changed] [--auto] [--dry-run] [--json]   apply each
+#                                  project's shared plugin list (settings.keelPlugins) in every
+#                                  app here: installs, then switches, then keelPluginsApplied
+#                                  (plugin-sync.ts; docs/app-neutral-setup-plan.md "Step 2").
+#                                  --if-changed: only lists not applied here yet (quick when
+#                                  none); with --auto too, a failed list waits its turn. --dry-run
+#                                  says what it would do, changing nothing. Takes
+#                                  update.lock (or runs under it: KEEL_UPDATE_LOCK_PID). Exit 0,
+#                                  1 failed or conflict, 2 usage, 3 another run holds the lock
 #   keel setup shims                 quiet: rewrite the ~/.local/bin shims, prune the registry,
 #                                  move Keel's files into ~/.keel (once; apply does too)
 #   keel setup deps                  install the keel CLI dependencies (npm) for the copy the
@@ -686,6 +695,7 @@ doctor() {
   if [ -n "$proj" ] && [ -d "$proj" ]; then check config:KEEL_PROJECT_ROOT_PATH error 1 "project: $proj ($(ksc_source KEEL_PROJECT_ROOT_PATH))"
   else check config:KEEL_PROJECT_ROOT_PATH error 0 "KEEL_PROJECT_ROOT_PATH is not set" "keel config set keel.KEEL_PROJECT_ROOT_PATH <karmasuite checkout>"; fi
   projects_check "$proj"
+  plugins_applied_check
   local k ns src
   for k in LINEAR_API_KEY:error SLACK_TOKEN:warn GRAIN_API_TOKEN:info; do
     lvl="${k#*:}"; k="${k%%:*}"; ns="$(ksc_ns "$k")"; src="$(ksc_source "$k")"
@@ -919,6 +929,38 @@ update_codex() { # keel-root
   have node && [ -f "$dir/scripts/codex-setup.mjs" ] || return 0
   out="$(node "$dir/scripts/codex-setup.mjs" update </dev/null 2>&1)" || ulog "Codex's copy of Keel was not brought level (keel setup doctor)"
   [ -z "$out" ] || while IFS= read -r line; do ulog "$line"; done <<<"$out"
+}
+# Each project's shared plugin list, applied here by the NEW copy, under this run's lock. Never
+# fails the update; a copy without `sync` (exit 2) is skipped.
+update_sync() { # keel-root
+  local dir="${1:-$KEEL_ROOT_DIR}" out rc line
+  [ -x "$dir/scripts/keel-setup" ] || return 0
+  out="$(KEEL_UPDATE_LOCK_PID=$$ "$dir/scripts/keel-setup" sync --auto </dev/null 2>&1)"; rc=$?
+  [ "$rc" = 2 ] && return 0
+  [ -z "$out" ] || while IFS= read -r line; do ulog "$line"; done <<<"$out"
+  [ "$rc" = 0 ] || ulog "a project's shared plugin list was not applied here (keel setup sync; keel setup doctor)"
+}
+
+# Each listed project whose shared plugin list is not the one applied on this Mac, and why the last try failed.
+plugins_applied_check() {
+  local file rows id name why
+  file="$(ksc_dir)/projects.json"
+  [ -f "$file" ] && have jq || return 0
+  rows="$(jq -r '(.projects // {}) | to_entries[] | .value | select((.settings.keelPlugins | type) == "array")
+    | [.id, (.name // .id), (if ((.keelPluginsApplied // null) | if type == "array" then [.[] | strings] | sort else null end) == ([.settings.keelPlugins[] | strings] | sort) then "ok" else "differs" end),
+       ([(.roots // [])[] | strings | sub("^(~|\\$HOME|\\$\\{HOME\\})(?=/|$)"; $home)] | join("\u001f"))] | @tsv' --arg home "$HOME" "$file" 2>/dev/null)"
+  [ -n "$rows" ] || return 0
+  local roots r here
+  while IFS=$'\t' read -r id name why roots; do
+    # Another Mac's project (no checkout here) has nothing to apply on this one.
+    here=0; while IFS= read -r r; do [ -n "$r" ] && [ -d "$r" ] && here=1; done <<<"$(printf '%s' "$roots" | tr '\037' '\n')"
+    [ "$here" = 1 ] || continue
+    if [ "$why" = ok ]; then check "plugins:applied:$id" warn 1 "$name: its shared plugin list is applied on this Mac"
+    else
+      local last; last="$(jq -r --arg id "$id" '.[$id].problems // [] | first // empty' "$(kh_plugin_dir keel data)/plugin-sync.json" 2>/dev/null)"
+      check "plugins:applied:$id" warn 0 "$name: its shared plugin list is not applied on this Mac yet${last:+ (last try: $last)}" "keel setup sync --project $id"
+    fi
+  done <<<"$rows"
 }
 
 # ── status line (optional) ──────────────────────────────────────────────────
@@ -1754,6 +1796,7 @@ update_cmd() {
     # failed until then. Same step, same data dir as the hook would use.
     update_deps "$new" "$proj"
     update_codex "$new"
+    update_sync "$new"
     # Once per Mac: the KEEL_PROJECT_ROOT_PATH checkout comes onto the project
     # list (after the dependencies: the import runs keel project). The hooks do
     # the same when they first run, so a failure here only delays it.
@@ -1778,6 +1821,7 @@ update_cmd() {
     local here; here="$(cd "${proj:-$PWD}" 2>/dev/null; ksr_live_root keel 2>/dev/null)"
     update_deps "$here" "$proj"
     update_codex "$here"
+    update_sync "$here"
   fi
   update_report "$by" "$restarted"
   case "$U_STATE" in updated|current|available) return 0 ;; *) return 1 ;; esac
@@ -2482,6 +2526,75 @@ memory_cmd() {
   esac
 }
 
+# ── keel setup sync: each project's shared plugin list, applied here (plugin-sync.ts) ──
+
+# 0 when a listed project (that one, by id or a folder in it, when given) has a list that is not the one
+# applied here. Read with jq, before any lock: a session start with nothing to do costs no node start.
+sync_differs() { # [id|folder]
+  local file want=""
+  file="$(ksc_dir)/projects.json"
+  [ -f "$file" ] || return 1
+  if [ -n "$1" ] && [ -d "$1" ]; then want="$(cd "$1" 2>/dev/null && pwd -P)"; fi
+  jq -e --arg only "$1" --arg want "$want" --arg home "$HOME" '
+    [(.projects // {}) | to_entries[] | .value
+      | select((.settings.keelPlugins | type) == "array")
+      | select($only == "" or .id == $only or ($want != "" and any((.roots // [])[];
+          (sub("^(~|\\$HOME|\\$\\{HOME\\})(?=/|$)"; $home)) as $r | $want == $r or ($want | startswith($r + "/")))))
+      | select(((.keelPluginsApplied // null) | if type == "array" then [.[] | strings] | sort else null end) != ([.settings.keelPlugins[] | strings] | sort))]
+    | length > 0' "$file" >/dev/null 2>&1
+}
+sync_cmd() {
+  local a ifc=0 proj="" next=0 json=0 dry=0
+  for a in "$@"; do
+    if [ "$next" = 1 ]; then proj="$a"; next=0; continue; fi
+    case "$a" in
+      --if-changed) ifc=1 ;; --project) next=1 ;; --json) json=1 ;; --auto) ;;
+      --dry-run) dry=1 ;;
+      *) echo "keel setup sync: unknown option $a (usage: keel setup sync [--project <id|folder>] [--if-changed] [--auto] [--dry-run] [--json])" >&2; return 2 ;;
+    esac
+  done
+  [ "$next" = 1 ] && { echo "keel setup sync: --project needs a project id or folder" >&2; return 2; }
+  # A folder (a worktree too) → its project's id; a folder in no listed project has nothing to do.
+  if [ -n "$proj" ] && [ -d "$proj" ]; then
+    local pid; pid="$(ksp_project_id "$proj" 2>/dev/null)" || pid=""
+    if [ -z "$pid" ]; then [ "$json" = 1 ] && echo '{"state":"ok","projects":[]}'; return 0; fi
+    local i rest=() skip=0
+    for a in "$@"; do
+      if [ "$skip" = 1 ]; then rest+=("$pid"); skip=0; continue; fi
+      [ "$a" = --project ] && skip=1
+      rest+=("$a")
+    done
+    set -- "${rest[@]}"; proj="$pid"
+  fi
+  if [ "$ifc" = 1 ] && ! sync_differs "$proj"; then
+    [ "$json" = 1 ] && echo '{"state":"ok","projects":[]}'
+    return 0
+  fi
+  have node || { echo "keel setup sync needs node: keel setup tools" >&2; return 1; }
+  # A dry run reads only: no lock.
+  [ "$dry" = 1 ] && { node --import "$SCRIPT_DIR/node_modules/tsx/dist/loader.mjs" "$SCRIPT_DIR/plugin-sync.ts" "$@"; return; }
+  local cfg; cfg="$(ksc_dir)"
+  U_LOG="$cfg/update.log" U_LOCK="$cfg/update.lock"
+  if [ -n "${KEEL_UPDATE_LOCK_PID:-}" ] && [ "$(cat "$U_LOCK/pid" 2>/dev/null)" = "${KEEL_UPDATE_LOCK_PID:-}" ]; then
+    : # keel setup update holds it and runs this
+  else
+    mkdir -p "$cfg" 2>/dev/null
+    if ! { [ -d "$cfg" ] && [ -w "$cfg" ]; }; then
+      echo "keel setup sync: $cfg can't be written here (a sandboxed shell?): run it in a terminal" >&2
+      [ "$json" = 1 ] && jq -nc --arg r "$cfg can't be written here" '{state:"failed", reason:$r, projects:[]}'
+      return 1
+    fi
+    if ! update_lock; then
+      local why; why="another Keel update or sync is running (pid $(cat "$U_LOCK/pid" 2>/dev/null || echo '?'))"
+      echo "keel setup sync: $why" >&2
+      [ "$json" = 1 ] && jq -nc --arg r "$why" '{state:"busy", reason:$r, projects:[]}'
+      return 3
+    fi
+    trap update_unlock EXIT
+  fi
+  node --import "$SCRIPT_DIR/node_modules/tsx/dist/loader.mjs" "$SCRIPT_DIR/plugin-sync.ts" "$@"
+}
+
 sub="${1:-doctor}"; [ $# -gt 0 ] && shift
 case "$sub" in
   doctor) doctor "$@" ;;
@@ -2494,6 +2607,7 @@ case "$sub" in
   remote-control) remote_control_settings "$@" ;;
   update) update_cmd "$@" ;;
   shims) shims_refresh ;;
+  sync) sync_cmd "$@" ;;
   deps) deps_cmd "$@" ;;
   memory) memory_cmd "$@" ;;
   codex) have node || { echo "keel setup codex needs node: keel setup tools" >&2; exit 1; }; node "$SCRIPT_DIR/codex-setup.mjs" setup "$@" ;;

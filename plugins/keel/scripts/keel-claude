@@ -124,6 +124,13 @@ if [ "${KEEL_TRY:-}" = 1 ]; then
   done
   ktg_check "$PWD" "keel-claude (try mode)" || exit 1
 fi
+# This project's shared plugin list, applied here before the app starts (keel setup sync; quick when it
+# is applied already; a list that failed waits its turn). A failure is one line; the session starts anyway.
+ks_sync_list() {
+  "$SCRIPT_DIR/keel-setup" sync --project "$PWD" --if-changed </dev/null >&2 \
+    || echo "keel: this project's shared plugin list was not applied here (keel setup sync to see why); starting anyway" >&2
+}
+[ -n "$TRY" ] || ks_sync_list
 if [ -n "$TRY" ] || enabled keel; then
   # Installed: only the on-demand plugins need anything. Each loads from the
   # marketplace's copy of the repo (same folder on every machine's kind of

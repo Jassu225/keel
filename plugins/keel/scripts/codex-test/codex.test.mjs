@@ -226,7 +226,7 @@ test('Keel in Codex', { skip }, async t => {
     assert.match(keel('update').stdout, /Codex's keel-browser: not installed/)
     // `keel setup update` removes one too, with no question.
     put(installed, JSON.stringify({ version: 2, plugins: Object.fromEntries(optional.filter(n => n !== 'keel-grain').map(entry)) }))
-    assert.match(keel('update').stdout, /Codex: removed keel-grain: it is not installed for Claude Code/)
+    assert.match(keel('update').stdout, /Codex: removed keel-grain: no project uses it/)
     assert.deepEqual(JSON.parse(execFileSync('codex', ['plugin', 'list', '--json', '-m', 'keel'], { env, encoding: 'utf8' })).installed.map(p => p.name).sort(), ['keel', ...optional.filter(n => n !== 'keel-grain')].sort())
     put(installed, was)
     assert.match(keel('update').stdout, /Codex's keel-grain: not installed/)

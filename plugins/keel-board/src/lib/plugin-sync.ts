@@ -1,0 +1,76 @@
+// lib/plugin-sync.ts — when the daemon runs keel's `keel setup sync` (docs/app-neutral-setup-plan.md,
+// "Step 2: `keel setup sync`"), and what it makes of the answer. The work is keel's; this only decides
+// and reads.
+//
+// A project whose shared list (`settings.keelPlugins` in projects.json, where a list pulled from the store
+// lands) is not the one applied on this Mac (`keelPluginsApplied`) is due, unless keel's attempts file
+// (`<keel data>/plugin-sync.json`) says this same list failed and its wait is not over. A full pass runs at
+// start and every 15 minutes anyway, against hand changes.
+
+import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+
+export const PLUGIN_SYNC_FULL_MS = 15 * 60_000;
+/** Plenty for a marketplace clone and a few installs; the run is killed after it. */
+export const PLUGIN_SYNC_TIMEOUT_MS = 5 * 60_000;
+
+type Json = Record<string, unknown>;
+const isObj = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
+const strings = (v: unknown): string[] | null => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').sort() : null);
+const same = (a: string[] | null, b: string[] | null) => !!a && !!b && a.length === b.length && a.every((x, i) => x === b[i]);
+
+/** Whether any project has a shared list (else a full pass has nothing to do). */
+export function anyListed(registry: unknown): boolean {
+  const projects = isObj(registry) && isObj(registry.projects) ? registry.projects : {};
+  return Object.values(projects).some((p) => isObj(p) && isObj(p.settings) && Array.isArray(p.settings.keelPlugins));
+}
+
+const expandHome = (p: string, home: string) => p.replace(/^(~|\$HOME|\$\{HOME\})(?=\/|$)/, home);
+/** Whether one of the project's checkouts is on this Mac (another Mac's project has nothing to apply here). */
+export const hasCheckoutHere = (p: Json, home = homedir(), exists: (p: string) => boolean = existsSync): boolean =>
+  Array.isArray(p.roots) && p.roots.some((r) => typeof r === 'string' && exists(expandHome(r, home)));
+
+/** The ids of the projects whose list is due here now (projects.json and the attempts file, both parsed; null when unreadable). */
+export function projectsDue(registry: unknown, attempts: unknown, now: number, here: (p: Json) => boolean = (p) => hasCheckoutHere(p)): string[] {
+  const projects = isObj(registry) && isObj(registry.projects) ? registry.projects : {};
+  const tries = isObj(attempts) ? attempts : {};
+  const due: string[] = [];
+  for (const [id, p] of Object.entries(projects)) {
+    if (!isObj(p) || !isObj(p.settings)) continue;
+    const list = strings(p.settings.keelPlugins);
+    if (!list || same(list, strings(p.keelPluginsApplied)) || !here(p)) continue;
+    const t = tries[id];
+    if (isObj(t) && t.ok === false && same(list, strings(t.list)) && typeof t.nextTryAt === 'number' && now < t.nextTryAt) continue;
+    due.push(id);
+  }
+  return due;
+}
+
+export interface SyncProjectOutcome {
+  id: string;
+  name: string;
+  state: 'applied' | 'unchanged' | 'failed' | 'conflict' | 'waiting';
+  did: string[];
+  problems: string[];
+  turnedOff: string[];
+  notice: boolean;
+}
+
+/** The projects of `keel setup sync --json`'s last JSON line, or null when there is none. */
+export function parseSyncOutput(stdout: string): { state: string; reason?: string; projects: SyncProjectOutcome[] } | null {
+  const lines = stdout.trim().split('\n').reverse();
+  for (const line of lines) {
+    try {
+      const j = JSON.parse(line);
+      if (isObj(j) && typeof j.state === 'string' && Array.isArray(j.projects)) {
+        return { state: j.state, reason: typeof j.reason === 'string' ? j.reason : undefined, projects: j.projects.filter(isObj) as unknown as SyncProjectOutcome[] };
+      }
+    } catch {
+      /* a line for a person */
+    }
+  }
+  return null;
+}
+
+/** The problem key of a project's list on the Errors page. */
+export const syncProblemKey = (id: string) => `plugin-sync:${id}`;

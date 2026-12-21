@@ -233,7 +233,7 @@ Stage 1:
    No per-Mac off (the user: everyone follows the list). **Readers follow the list only as this
    Mac applied it** (`keelPluginsApplied`, the entry's own, never synced), so a Mac never acts on a
    list its apps don't match yet; until then, Claude Code's switches, as before.
-2. **Next: the daemon enforces the list (user, 2026-12-21: "the daemon has to ensure the shared
+2. **Done (keel 2.28.0, keel-board 0.39.0): the daemon enforces the list (user, 2026-12-21: "the daemon has to ensure the shared
    list is honoured in every project and every worktree where Keel is enabled").** `keel setup
    sync` (one function, idempotent, under `update.lock`): for every listed project and each of its
    worktrees, in every app present, install, switch on or off, and write the plugin settings; then
@@ -241,6 +241,7 @@ Stage 1:
    settings listener), and on a timer as a backstop; the launchers before a session starts; the
    SessionStart hook as a check. Claude Code: installs for the user, switches in the checkout's
    `.claude/settings.local.json` (its worktrees read it); Codex: each worktree's `.codex/config.toml`.
+   **Step 2 design (2026-12-21):** see "Step 2: `keel setup sync`" below.
 3. Keel's copy: clones, versioned copies, `current`, deps by lock hash, cleanup; the dev marker and
    the `plugins.json` migration; `keel root`, shims and the twins with the Claude Code fallback;
    keel-board's third build mode, same release; fixture test.
@@ -250,6 +251,97 @@ Stage 1:
 6. Tests: `npm run test:codex` gains a run with no `~/.claude` (fake `HOME`): first install, a hook,
    a ticket start, `keel setup update` from a local clone; a Claude Code run without `codex`; an
    upgrade run from today's layout (shims, registry, keel-board's self-update).
+
+## Step 2: `keel setup sync`
+
+Written 2026-12-21 before building, revised after a Fable review against the code (13 findings,
+all taken); built the same day as written here, except: the applied list is written in-process
+through `updateProject` (plugin-sync.ts is TypeScript), so no `keel project applied-write`. After an
+Opus review of the code (10 findings, all fixed): a plugin missing from this Mac's marketplace copy
+gets one refresh before it counts as missing; a failed phase 1 puts back what `claude plugin install`
+switched on by itself; Codex's `wanted()`/`staleInCodex()` follow `keelPluginsApplied`, not the raw
+list (nothing is removed from Codex before the list is applied here); masterPlugins declared in a
+listed plugin's `keel-plugin.json` are kept too; a project with no checkout here is skipped; the
+daemon kills the whole run at its 5 min cap; `--dry-run` added. One idempotent pass, `plugins/keel/scripts/plugin-sync.ts`, its decisions in a pure
+planner (`lib/plugin-sync-plan.ts`: the list, what each app has, the files → actions), so the tests
+need no app. `keel setup sync [--project <id|folder>] [--if-changed] [--json]`.
+
+**Locks.** `--if-changed` compares the list with the applied one before any lock (nothing to do →
+exit 0 at once). The run takes `update.lock`, or runs under it when the caller holds it
+(`KEEL_UPDATE_LOCK_PID`, as `keel setup update` hands the new copy's `shims`), else exit 3 (busy;
+a lock folder that can't be made says so, not "busy"). The registry lock is taken only for the
+one write at the end, through `updateProject` (internal `keel project applied-write`); it is never
+held across installs (it breaks after 30 s).
+
+Per listed project (`settings.keelPlugins` present; without one, nothing, as today):
+
+1. **Check the list.** Each entry valid (`keyProblem`); scope re-checked on this Mac: a listed
+   plugin of another marketplace must declare a dependency on keel in its manifest here, else it
+   is not installed. Closed under dependencies, by name, `keel` and `keel-master` left out: a
+   listed plugin naming a tracked plugin that isn't listed is a conflict (reported; this Mac keeps
+   what it had), since Claude Code switches a plugin's dependencies on with it (`ks-suite`).
+   `keel project plugins add` and `seed` add the tracked dependencies; `remove` refuses one a
+   listed plugin needs; `add` refuses a non-keel plugin that doesn't depend on keel; `seed` and
+   `remove` print what goes off.
+2. **Phase 1, installs** (nothing switched yet):
+   - Claude Code (where `claude` is on PATH): a listed plugin's marketplace unknown here →
+     `claude plugin marketplace add` from `settings.keelMarketplaces` (only `git`/`github` sources;
+     an SSH URL that fails is retried as `https://github.com/<owner>/<repo>`; the registered name
+     must be the listed one; a name this Mac knows is never re-pointed); a listed plugin with no
+     install record serving the main checkout (`_installed_for`'s rule) → `claude plugin install
+     --scope local <key>` there, after one marketplace refresh when it isn't offered. **Local
+     scope stays in step 2:** the move to user-wide installs is step 3's migration, which needs the
+     person's yes.
+   - Codex (where Keel is set up for it, `isSetUp`): a listed `@keel` plugin with a Codex
+     manifest that Codex lacks → `addPlugin` (installed, off for the user). Other marketplaces
+     have no Codex form yet: skipped, said once.
+   - Any failure → stop here: no switch written, `keelPluginsApplied` kept as it was.
+3. **Phase 2, switches:**
+   - Claude Code, each root's `.claude/settings.local.json` and each worktree's own one that names
+     a tracked plugin: `enabledPlugins` listed → `true`, `keel@keel` → `true`, a tracked plugin
+     not listed → `false` only where the file already names it or it is installed for that root;
+     never `keel-master` or a profile's `masterPlugins`. Written only when a value differs,
+     re-read just before an atomic rename, nothing else of the file touched.
+   - Codex, each worktree (`git worktree list` of each root) with Keel's `.codex/config.toml`: only
+     its `[plugins."…@keel"]` tables patched to the list (`withPluginEnabled`, the list passed in,
+     not read through `pluginsOn`); the launcher keeps writing the whole file (its `env_vars` are
+     the session's). `wanted()`/`staleInCodex()` follow the lists in the same release (union over
+     projects; Claude Code's installs only while no project has a list); removing a plugin from
+     Codex stays `keel setup codex`'s question; sync never uninstalls anywhere.
+4. **Applied.** `keelPluginsApplied` = the list. A first application that turns something off
+   that was on here raises a notice. **Never removed** on a failure or conflict: falling back to
+   Claude Code's switches would be worse (on a Mac without Claude Code only `keel`; a user-scope
+   `true` beats the new `false`; a recurring failure would make the published sources flap).
+5. **Attempts.** `<keel data>/plugin-sync.json` keeps per project the list hash, result and time
+   of the last attempt: a failed list is retried with backoff (15 min doubling to 6 h; a new list
+   at once), and one notice per list, not per try.
+
+Plugin settings (`settings.plugins.<plugin>`) are already read from the entry: nothing to write.
+
+**When it runs:**
+- keel-board's daemon: its `projects` job already re-reads `projects.json` every tick, which is
+  where a list pulled from the store lands (profile-sync's `sync-write`); a project whose list
+  differs from the applied one (and is not backing off) starts a sync, and a full pass runs at
+  start and every 15 min against hand changes. An async spawn through the login shell with
+  `childEnv()`, `GIT_TERMINAL_PROMPT=0` and SSH in batch mode, 5 min timeout; exit 3 → next tick,
+  exit 2 → this keel has no `sync` (an older keel); a failure on the Errors page and as a notice.
+- `keel setup update`: last, under its own lock, after `update_deps`.
+- The launchers (`keel-claude`, `keel-codex`: `keel start`, `keel session start`, restarts, the
+  master): `keel setup sync --project <checkout> --if-changed` before the app starts; a failure or
+  busy is one warning line and the session starts anyway.
+- The keel SessionStart hook (Claude Code; Codex's `keel hook event`): the cheap check only; when
+  the lists differ, one line, and the sync is started fully detached (as `keel-hook`'s background
+  jobs) only where no keel-board daemon runs (which takes it within a tick).
+- `keel setup doctor`: `plugins:applied` warns while a listed project's applied list differs.
+
+**Turning it on:** a project has no list until a person runs `keel project plugins seed` there,
+once, on any Mac (decided: the daemon never seeds); every Mac's daemon then applies it.
+
+**Trust** (beside "No free text" in the keel-board notes): marketplace sources in the list are
+added without asking, so whoever holds the store key can make every Mac run a plugin's code outside
+the sandbox. The user's choice for one person's Macs and one store; only `git`/`github` sources.
+
+Versions: keel 2.28.0, keel-board 0.39.0; no data format raise (no new store field).
 
 Stage 2: app adapters; the master's app choice; both apps' marketplaces on Keel's clone (if Claude
 Code allows a versioned cache from it); drop the fallbacks; `ks-suite`.

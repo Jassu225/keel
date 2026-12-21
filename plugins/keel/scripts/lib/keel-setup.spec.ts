@@ -361,7 +361,8 @@ function pluginDir(dir: string, name: string, version: string) {
 }
 /** Stubs for the copy's own keel-setup (shims) and keel-board (restart): they log their folder. */
 function stubCommands(home: string, keel: string | null, flow: string | null) {
-  if (keel) exe(join(keel, 'scripts', 'keel-setup'), `#!/bin/bash\nprintf '%s|%s\\n' "$(cd "$(dirname "$0")/.." && pwd)" "$*" >> "${home}/shims-calls"\n`)
+  // `sync` (the shared plugin lists, run last by update) is logged apart, with whether it runs under the update's lock.
+  if (keel) exe(join(keel, 'scripts', 'keel-setup'), `#!/bin/bash\nif [ "$1" = sync ]; then printf '%s|%s|%s\\n' "$(cd "$(dirname "$0")/.." && pwd)" "$*" "\${KEEL_UPDATE_LOCK_PID:+locked}" >> "${home}/sync-calls"; exit 0; fi\nprintf '%s|%s\\n' "$(cd "$(dirname "$0")/.." && pwd)" "$*" >> "${home}/shims-calls"\n`)
   if (flow) {
     exe(
       join(flow, 'bin', 'keel-board'),
@@ -488,6 +489,8 @@ test('update (installed): marketplace refresh, then one claude call per out-of-d
   assert.ok(!r.stdout.includes('plugin marketplace'), 'stdout holds only the JSON')
   // The NEW copies ran: keel 1.0.7's keel-setup shims, keel-board 0.3.0's update --no-fetch (no browser).
   assert.deepEqual(lines(join(f.home, 'shims-calls')), [`${join(f.cache, 'keel', '1.0.7')}|shims`])
+  // Last, the new copy applies the shared plugin lists, under this run's lock.
+  assert.deepEqual(lines(join(f.home, 'sync-calls')), [`${join(f.cache, 'keel', '1.0.7')}|sync --auto|locked`])
   assert.deepEqual(lines(join(f.home, 'flow-calls')), [`${join(f.cache, 'keel-board', '0.3.0')}|${f.proj}|update --no-fetch|NB=1`])
   assert.equal(out.restarted, true)
   assert.ok(!existsSync(join(f.home, '.keel', 'config', 'update.lock')), 'the lock is released')
@@ -512,7 +515,8 @@ test('update with nothing new installs the dependencies an update cut off half w
   assert.ok(existsSync(join(keel, 'scripts', 'node_modules', 'tsx')))
   assert.match(readFileSync(r.out!.log, 'utf8'), /CLI dependencies missing \(keel\): installing them/)
   runUpdate(f.home, f.bin, ['--json'])
-  assert.deepEqual(lines(join(f.home, 'deps-calls')), ['deps'], 'once: nothing is missing the second time')
+  assert.deepEqual(lines(join(f.home, 'deps-calls')).filter((l) => !l.startsWith('sync ')), ['deps'], 'once: nothing is missing the second time')
+  assert.deepEqual(lines(join(f.home, 'deps-calls')).filter((l) => l.startsWith('sync ')), ['sync --auto', 'sync --auto'], 'each update ends with the shared plugin lists')
 })
 
 test('update --check: only the marketplace refresh; reports what is available, installs nothing', () => {

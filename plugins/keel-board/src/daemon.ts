@@ -221,7 +221,8 @@ import {
   readInboxRegistry,
   type ThreadSummary,
 } from './lib/inbox.js';
-import { boardFiles } from './lib/keel-home.mjs';
+import { boardFiles, pluginDir } from './lib/keel-home.mjs';
+import { PLUGIN_SYNC_FULL_MS, PLUGIN_SYNC_TIMEOUT_MS, anyListed, parseSyncOutput, projectsDue, syncProblemKey } from './lib/plugin-sync.js';
 import { readClaudeAccount } from './lib/claude-account.js';
 
 const cfg = loadConfig();
@@ -564,6 +565,108 @@ function findKsSetup(): string | null {
     ksPluginRoot('keel');
   const bin = keel ? join(keel, 'scripts', 'keel-setup') : null;
   return bin && existsSync(bin) ? bin : null;
+}
+
+// ── keel setup sync: each project's shared plugin list, applied on this Mac (lib/plugin-sync.ts) ──
+
+let pluginSyncRunning = false;
+/** When the next full pass is due (0: the first tick). */
+let pluginSyncFullAt = 0;
+/** This keel has no `keel setup sync` (exit 2): not asked again until the daemon restarts (an update restarts it). */
+let pluginSyncMissing = false;
+/** After a busy answer (another update or sync holds the lock), no new run before this. */
+let pluginSyncBusyUntil = 0;
+const readJsonFile = (file: string): unknown => {
+  try {
+    return JSON.parse(readFileSync(file, 'utf8'));
+  } catch {
+    return null;
+  }
+};
+
+/** On the clock: a list not applied here yet (or a full pass every 15 min) → `keel setup sync`, one run at a time, never blocking the tick. */
+function pluginSyncTick(): void {
+  if (tryMode() || pluginSyncRunning || pluginSyncMissing) return;
+  const now = Date.now();
+  if (now < pluginSyncBusyUntil) return;
+  const registry = readJsonFile(REGISTRY_FILE);
+  if (!anyListed(registry)) return;
+  const full = now >= pluginSyncFullAt;
+  const due = full ? [] : projectsDue(registry, readJsonFile(join(pluginDir('keel', 'data'), 'plugin-sync.json')), now);
+  if (!full && !due.length) return;
+  const ksSetup = findKsSetup();
+  if (!ksSetup) return;
+  if (full) pluginSyncFullAt = now + PLUGIN_SYNC_FULL_MS;
+  pluginSyncRunning = true;
+  let stdout = '';
+  let stderr = '';
+  let done = false;
+  const finish = (code: number, err?: string) => {
+    if (done) return;
+    done = true;
+    clearTimeout(timer);
+    pluginSyncRunning = false;
+    if (code === 2) {
+      pluginSyncMissing = true;
+      log('plugins: this keel has no `keel setup sync` (an older keel): the shared plugin lists are not applied here until it updates');
+      return;
+    }
+    if (code === 3) {
+      // Another update or sync holds the lock: again in a minute, the full pass too when this was one.
+      pluginSyncBusyUntil = Date.now() + 60_000;
+      if (full) pluginSyncFullAt = 0;
+      return;
+    }
+    const out = parseSyncOutput(stdout);
+    if (!out) {
+      log(`plugins: keel setup sync gave no answer (exit ${code})${err ? `: ${err}` : ''} ${stderr.trim().split('\n').slice(-2).join(' ')}`);
+      return;
+    }
+    for (const p of out.projects) {
+      const key = syncProblemKey(p.id);
+      if (p.state === 'applied' || p.state === 'unchanged') {
+        problemSolved(key, true);
+        if (p.state === 'applied') log(`plugins: ${p.name}: its shared list applied (${p.did.join('; ')})`);
+        if (p.turnedOff.length) notify(`keel-board-plugin-sync-${p.id}`, `Plugins switched off in ${p.name}`, `Its shared plugin list turned off ${p.turnedOff.map((k) => k.replace(/@.*$/, '')).join(', ')} on this Mac. Sessions pick it up at /reload-plugins.`);
+      } else if (p.state === 'failed' || p.state === 'conflict') {
+        const was = openProblems.has(key);
+        const what = p.state === 'conflict' ? 'can’t be applied' : 'was not applied';
+        problem(key, `Shared plugin list of ${p.name}`, `${what}: ${p.problems.join('; ')}`);
+        if (was && p.notice) notify(`keel-board-problem-${key}`, `Shared plugin list of ${p.name} ${what}`, `${p.problems[0] ?? ''} See the board's Errors page.`);
+      }
+    }
+  };
+  let timer: ReturnType<typeof setTimeout>;
+  try {
+    const argv = ['sync', '--json', '--auto', ...(full ? [] : ['--if-changed'])];
+    // Its own process group: at the timeout the whole run stops (keel-setup's lock is let go by its trap, and
+    // the node under it must not go on without it).
+    const child = spawn('/bin/zsh', ['-c', `${LOGIN_PRELUDE} exec "$0" "$@"`, ksSetup, ...argv], {
+      cwd: homedir(),
+      detached: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...childEnv(), GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND || 'ssh -o BatchMode=yes' },
+    });
+    child.stdout?.on('data', (b: Buffer) => {
+      stdout = (stdout + b.toString()).slice(-64_000);
+    });
+    child.stderr?.on('data', (b: Buffer) => {
+      stderr = (stderr + b.toString()).slice(-8_000);
+    });
+    child.on('error', (e) => finish(1, e.message));
+    child.on('close', (code, signal) => finish(code ?? 1, signal ? `killed by ${signal}` : undefined));
+    timer = setTimeout(() => {
+      try {
+        if (child.pid) process.kill(-child.pid, 'SIGTERM');
+      } catch {
+        child.kill('SIGTERM');
+      }
+    }, PLUGIN_SYNC_TIMEOUT_MS);
+    timer.unref();
+  } catch (e) {
+    timer = setTimeout(() => undefined, 0);
+    finish(1, (e as Error)?.message);
+  }
 }
 
 /** The installed version now of each named plugin (null: not found). */
@@ -912,6 +1015,8 @@ function saveDaemonStatus(): void {
       power: power?.status() ?? null,
       listeners: mirror.status(),
       ...(pluginJobs ? { jobs: pluginJobs.status() } : {}),
+      // keel's SessionStart hook leaves a project's list to this daemon when it says so.
+      pluginSync: !tryMode() && !pluginSyncMissing,
     });
   } catch (e) {
     log('status: daemon-status.json not written', (e as Error)?.message);
@@ -1448,6 +1553,7 @@ const JOB_TITLES: Record<string, string> = {
   projects: 'Followed projects (registry check)',
   projectSources: 'Project sources (profile)',
   projectPlugins: 'Project plugins (switched on)',
+  pluginSync: 'Shared plugin lists (keel setup sync)',
   'projects-list': 'Followed projects (keel project list)',
   'project-reid': 'Project id realign (keel project reid)',
 };
@@ -3317,6 +3423,11 @@ function startWatchers(): void {
 
       // Each followed project's switched-on plugins onto this device's record (every minute; a write only on a change, no store read).
       projectPlugins: { every: PROJECT_PLUGINS_MS, run: publishProjectPlugins },
+
+      // Each project's shared plugin list, applied on this Mac by keel's `keel setup sync`: a list
+      // pulled from the store lands in projects.json, so a tick sees it; a full pass every 15 min
+      // (lib/plugin-sync.ts). A child process; the tick only starts it.
+      pluginSync: { every: TICK_MS, run: pluginSyncTick },
     },
     (name, e) => {
       log(`${name} failed`, (e as Error)?.message);
