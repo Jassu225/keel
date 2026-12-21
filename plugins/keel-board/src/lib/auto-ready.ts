@@ -11,6 +11,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { childEnv } from './child-env.js';
 import { ksScriptsDir } from './master.js';
 
 export type AutoReady = { ok: true } | { ok: false; reason: string };
@@ -51,7 +52,7 @@ function readyVerdict(status: number | null, stderr: string): AutoReady {
 export const keelAutoReady: AutoReadyCheck = (dir, app) => {
   const cmd = readyCommand(dir, app);
   if (!cmd) return { ok: false, reason: AUTO_READY_TOO_OLD };
-  const r = spawnSync(cmd.file, cmd.args, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: READY_TIMEOUT_MS });
+  const r = spawnSync(cmd.file, cmd.args, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: READY_TIMEOUT_MS, env: childEnv() });
   return readyVerdict(r.status, r.stderr ?? '');
 };
 
@@ -68,7 +69,7 @@ export const keelAutoReadyAsync: AutoReadyCheckAsync = (dir, app) =>
       clearTimeout(timer);
       resolve(v);
     };
-    const child = spawn(cmd.file, cmd.args, { cwd: dir, stdio: ['ignore', 'ignore', 'pipe'] });
+    const child = spawn(cmd.file, cmd.args, { cwd: dir, stdio: ['ignore', 'ignore', 'pipe'], env: childEnv() });
     const timer = setTimeout(() => {
       child.kill('SIGKILL');
       done({ ok: false, reason: `${AUTO_READY_TOO_OLD} (keel auto-ready did not answer in ${READY_TIMEOUT_MS / 1000} s)` });

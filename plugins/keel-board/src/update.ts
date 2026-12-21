@@ -22,6 +22,7 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { childEnv } from './lib/child-env.js';
 import { dataDir } from './lib/config.js';
 import { firstTrackedRoot } from './lib/projects.js';
 import { ksPluginRoot, liveRoot, rootContext, type RootContext } from './lib/ksroot.js';
@@ -94,8 +95,8 @@ function run(s: Step): RunResult {
   // keel setup updates every plugin in every worktree: give it longer.
   const timeout = (s.ksSetup ? 30 : 10) * 60_000;
   const r = s.login
-    ? spawnSync('/bin/zsh', ['-c', `${LOGIN_PRELUDE} exec "$0" "$@"`, s.cmd, ...s.args], { cwd: s.cwd, encoding: 'utf8', timeout })
-    : spawnSync(s.cmd, s.args, { cwd: s.cwd, encoding: 'utf8', timeout });
+    ? spawnSync('/bin/zsh', ['-c', `${LOGIN_PRELUDE} exec "$0" "$@"`, s.cmd, ...s.args], { cwd: s.cwd, encoding: 'utf8', timeout, env: childEnv() })
+    : spawnSync(s.cmd, s.args, { cwd: s.cwd, encoding: 'utf8', timeout, env: childEnv() });
   const out = `${r.stdout ?? ''}${r.stderr ?? ''}${r.error ? r.error.message : ''}`;
   if (out.trim()) process.stdout.write(out.endsWith('\n') ? out : `${out}\n`);
   return { code: r.status ?? 1, out, stdout: r.stdout ?? '' };
@@ -126,7 +127,7 @@ function newRoot(plan: Parameters<Parameters<typeof runUpdate>[0]['newRoot']>[0]
 }
 
 function bootstrap(root: string): RunResult {
-  const env: NodeJS.ProcessEnv = { ...plistOptions(), ...process.env, KEEL_BOARD_NO_RESTART: '1' };
+  const env: NodeJS.ProcessEnv = { ...plistOptions(), ...childEnv(), KEEL_BOARD_NO_RESTART: '1' };
   if (projectPath && !env.CLAUDE_PLUGIN_OPTION_project_path) env.CLAUDE_PLUGIN_OPTION_project_path = projectPath;
   delete env.KEEL_BOARD_HOOK;
   const r = spawnSync(join(root, 'scripts', 'bootstrap.sh'), [], { env, encoding: 'utf8', timeout: 20 * 60_000 });
@@ -150,7 +151,7 @@ function restartBoard(root: string): RunResult | null {
   const bin = join(root, 'bin', 'keel-board');
   const closed = run({ label: 'close board', cmd: bin, args: ['close'], cwd: home });
   if (closed.code !== 0) return closed;
-  const env = { ...process.env, KEEL_BOARD_NO_BROWSER: '1' };
+  const env = { ...childEnv(), KEEL_BOARD_NO_BROWSER: '1' };
   const r = spawnSync(bin, ['open'], { env, encoding: 'utf8', timeout: 20 * 60_000 });
   const out = `${r.stdout ?? ''}${r.stderr ?? ''}`;
   if (out.trim()) process.stdout.write(out.endsWith('\n') ? out : `${out}\n`);

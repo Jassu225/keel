@@ -6,6 +6,7 @@
 // present in the real environment win (so userConfig / launchd plist override
 // the file). Supports KEY=VALUE, optional quotes, and # comments.
 import { readFileSync } from 'node:fs';
+import { noteLoaded } from './child-env.js';
 import { expandHome, loadKsLayer } from './ksconfig.js';
 
 export function loadEnvFile(path: string): void {
@@ -29,6 +30,7 @@ export function loadEnvFile(path: string): void {
     ) {
       val = val.slice(1, -1);
     }
+    noteLoaded(key);
     process.env[key] = expandHome(val);
   }
 }

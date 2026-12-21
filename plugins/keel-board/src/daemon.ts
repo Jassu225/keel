@@ -31,6 +31,7 @@ import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
 import { loadConfig } from './lib/config.js';
+import { childEnv } from './lib/child-env.js';
 import { daemonGates, tryBackupAllowed, tryMode, tryModeLogLine, tryStoreRefusal } from './lib/trymode.js';
 import { createProvider } from './lib/db/index.js';
 import { startOutboxFlusher } from './lib/db/outbox-flusher.js';
@@ -204,7 +205,7 @@ import { startPowerWatch, type PowerWatch } from './lib/power.js';
 import { writeDaemonStatus } from './lib/daemon-status.js';
 import { liveSources } from './lib/live-sources.js';
 import { deadProblemKeys, openErrors, recordError, resolveError } from './lib/errors-log.js';
-import { DeviceCommandQueue, refusal, runCommand, type CommandContext, type Step, type StepResult } from './lib/device-commands.js';
+import { DeviceCommandQueue, refusal, runCommand, stepEnv, type CommandContext, type Step, type StepResult } from './lib/device-commands.js';
 import { fetchLinearFacts, type LinearFacts } from './lib/linear-sync.js';
 import { PluginJobRunner } from './lib/plugin-jobs-runner.js';
 import { RecordFeeds } from './lib/plugin-record-handover.js';
@@ -637,6 +638,7 @@ function releaseTick(): void {
     const child = spawn('/bin/zsh', ['-c', `${LOGIN_PRELUDE} exec "$0" "$@"`, ksSetup, 'update', '--check', '--json', '--auto'], {
       cwd: checkoutDir() ?? homedir(),
       stdio: ['ignore', 'pipe', 'pipe'],
+      env: childEnv(),
     });
     child.stdout?.on('data', (b: Buffer) => {
       stdout = (stdout + b.toString()).slice(-64_000);
@@ -665,7 +667,7 @@ function launchUpdate(): void {
     const child = spawn(process.execPath, [script, '--auto'], {
       detached: true,
       stdio: ['ignore', out, out],
-      env: { ...process.env, KEEL_BOARD_DATA: DATA_DIR },
+      env: { ...childEnv(), KEEL_BOARD_DATA: DATA_DIR },
     });
     child.unref();
     // Recorded now, so the next tick doesn't start a second one before it writes its own.
@@ -2624,7 +2626,7 @@ function confirmProject(id: string): void {
 function runKsProject(args: string[], cwd: string): { ok: true } | { ok: false; error: string } {
   const bin = findKsProject();
   if (!bin) return { ok: false, error: "the keel plugin's scripts/keel-project was not found" };
-  const r = spawnSync('/bin/zsh', ['-c', `${LOGIN_PRELUDE} exec "$0" "$@"`, bin, ...args], { cwd, encoding: 'utf8', timeout: 30_000 });
+  const r = spawnSync('/bin/zsh', ['-c', `${LOGIN_PRELUDE} exec "$0" "$@"`, bin, ...args], { cwd, encoding: 'utf8', timeout: 30_000, env: childEnv() });
   if (r.status === 0) return { ok: true };
   const text = `${r.stderr ?? ''}${r.stdout ?? ''}`.trim() || r.error?.message || `exit ${r.status ?? 'signal'}`;
   return { ok: false, error: text.split('\n').slice(-2).join(' ') };
@@ -3587,6 +3589,7 @@ function startBackupSweep(c: ProjectContext, sinceHours: number, today: string):
   const child = spawn(process.execPath, [script, '--since-hours', String(sinceHours), '--trigger', 'daily', '--project', c.id], {
     cwd: c.roots[0]?.root,
     stdio: ['ignore', 'pipe', 'pipe'],
+    env: childEnv(),
   });
   let tail = '';
   const keep = (d: Buffer): void => {
@@ -4521,7 +4524,7 @@ function execCommandStep(step: Step): Promise<StepResult> {
         cwd: step.cwd ?? checkoutDir() ?? homedir(),
         stdio: ['ignore', 'pipe', 'pipe'],
         // step.env: try mode's variables on the steps that open a session (lib/device-commands.ts tryCarry).
-        env: { ...process.env, ...(step.env ?? {}), KEEL_BOARD_NODE_DIR: dirname(process.execPath), KEEL_COMMAND: '1' },
+        env: stepEnv(step, dirname(process.execPath)),
       });
     } catch (e) {
       resolve({ code: 127, output: `failed to start: ${(e as Error)?.message}` });

@@ -119,6 +119,7 @@ export function expandHome(v: string, home = homedir()): string {
  *   3. the legacy files scripts/.env and the plugin's .config (read only)
  */
 export function loadEnv(): void {
+  const before = new Set(Object.keys(process.env));
   try {
     Object.assign(process.env, storeValues(process.env));
     // A plain value set in the real environment as ~/… or $HOME/… too.
@@ -138,6 +139,22 @@ export function loadEnv(): void {
     // which corrupts every `--json` output when piped into jq.
     quiet: true,
   });
+  for (const name of Object.keys(process.env)) if (!before.has(name)) loadedNames.add(name);
+}
+
+/** The names loadEnv put into process.env (not ones the real environment already had). */
+const loadedNames = new Set<string>();
+
+/**
+ * `base` (default: the process environment) without what loadEnv loaded into it: the tokens and
+ * settings this process fetched from the Keychain and the config files for its own use. A child
+ * that starts a session or an agent must not hold them (a sandbox hides files, not environment
+ * variables); a Keel CLI in it loads its own. What the caller's environment already had stays.
+ */
+export function envWithoutLoaded(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = {};
+  for (const [k, v] of Object.entries(base)) if (!loadedNames.has(k)) out[k] = v;
+  return out;
 }
 
 /**

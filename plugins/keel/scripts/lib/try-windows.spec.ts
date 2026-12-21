@@ -42,7 +42,7 @@ exit 1
 const STUB_OPEN = `#!/bin/bash
 n=$(ls "$STUB_DIR" | wc -l | tr -d ' ')
 printf '%s\\0' open "$@" > "$STUB_DIR/call-$n-open"
-env | grep -E '^(CLAUDE|CODEX_|KEEL_|TMUX|NO_COLOR|TERM=|COLORTERM|PAGER)' | cut -d= -f1 | sort > "$STUB_DIR/../open-env"
+env | grep -E '^(CLAUDE|CODEX_|KEEL_|TMUX|NO_COLOR|TERM=|COLORTERM|PAGER|SLACK_TOKEN|LINEAR_API_KEY|POCKETBASE_|FIRESTORE_|GCS_|GIT_SSH_COMMAND|[A-Za-z_]*[Pp][Rr][Oo][Xx][Yy])' | cut -d= -f1 | sort > "$STUB_DIR/../open-env"
 [ -z "\${STUB_NO_WINDOW:-}" ] || exit 1
 : > "$STUB_DIR/../in-window" # from here on pid 4242 has been ended by the window
 while [ $# -gt 0 ] && [ "$1" != -e ]; do shift; done
@@ -582,6 +582,17 @@ test("a window opened from a session does not get that session's variables", () 
   })
   assert.equal(r.status, 0, r.stderr + r.stdout)
   assert.equal(readFileSync(join(f.base, 'open-env'), 'utf8').trim(), 'CLAUDE_CONFIG_DIR')
+})
+
+test("a window opened from a session gets none of Keel's tokens and no Codex proxy left over", () => {
+  const f = fixture()
+  const r = f.run('claude-keel-start', [f.repo], {
+    ...GHOSTTY(f), SLACK_TOKEN: 'fake', LINEAR_API_KEY: 'fake', POCKETBASE_ADMIN_PASSWORD: 'fake', FIRESTORE_CREDENTIALS: '/fake', GCS_CREDENTIALS: '/fake',
+    HTTPS_PROXY: 'http://127.0.0.1:50885', all_proxy: 'socks5h://127.0.0.1:50886', NODE_USE_ENV_PROXY: '1',
+    GIT_SSH_COMMAND: "CODEX_PROXY_GIT_SSH_COMMAND=1 ssh -o ProxyCommand='nc -X 5 -x 127.0.0.1:50886 %h %p'",
+  })
+  assert.equal(r.status, 0, r.stderr + r.stdout)
+  assert.equal(readFileSync(join(f.base, 'open-env'), 'utf8').trim(), '')
 })
 
 // ── auto-mode: --local-plugin, and what a restart adds by itself ─────────────────

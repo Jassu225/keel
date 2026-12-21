@@ -37,7 +37,7 @@ import { execFileSync, spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 
-import { loadEnv, SCRIPTS_DIR } from './lib/env.js';
+import { envWithoutLoaded, loadEnv, SCRIPTS_DIR } from './lib/env.js';
 import { resolveCommandRef } from './lib/plugin-refs.js';
 import { findProfile } from './lib/profile.js';
 import { nextStoreUnit, storeCardUnits } from './lib/flow-projects.js';
@@ -261,13 +261,14 @@ async function main(): Promise<void> {
         // plugin declares in its keel-plugin.json; run as that file, no shell.
         const command = resolveCommandRef(s.start, root);
         if (!command) fail(`the profile's source ${s.name ?? '?'} starts with ${s.start}, which does not resolve here (its plugin is not switched on in this project, or does not declare that command).`);
-        const res = spawnSync(command, [args.words, ...extra], { cwd: root, stdio: 'inherit', env: process.env });
+        // A source's own start command loads the config it needs itself: it gets none of the tokens loadEnv fetched for this process.
+        const res = spawnSync(command, [args.words, ...extra], { cwd: root, stdio: 'inherit', env: envWithoutLoaded() });
         process.exit(res.status ?? 1);
       }
       const res = spawnSync('bash', ['-c', `${legacyStartCommand(s.start)} "$@"`, '--', args.words, ...extra], {
         cwd: root,
         stdio: 'inherit',
-        env: { ...process.env, KEEL_PROFILE_DIR: profile?.dir ?? '' },
+        env: { ...envWithoutLoaded(), KEEL_PROFILE_DIR: profile?.dir ?? '' },
       });
       process.exit(res.status ?? 1);
     }

@@ -12,6 +12,7 @@
 // the daemon down) the CLI (`transcript-backup --runs`) produces it: the run
 // status rules live in one place, the daemon's code, not here as well.
 import { execFile } from 'node:child_process';
+import { childEnv } from '@/lib/child-env';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { NextResponse } from 'next/server';
@@ -28,7 +29,7 @@ export async function GET(): Promise<NextResponse> {
     return NextResponse.json({ ok: false, runs: [], error: `backup script not found at ${script}` });
   }
   const payload = await new Promise<{ ok: boolean; runs: unknown[]; lastSweepAt?: string | null; error?: string }>((resolve) => {
-    execFile(process.execPath, [script, '--runs'], { timeout: 30_000, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => {
+    execFile(process.execPath, [script, '--runs'], { timeout: 30_000, maxBuffer: 16 * 1024 * 1024, env: childEnv() }, (err, stdout, stderr) => {
       try {
         const lines = stdout.trim().split('\n');
         const parsed = JSON.parse(lines[lines.length - 1]) as { runs?: unknown[]; lastSweepAt?: string | null };

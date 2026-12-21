@@ -18,6 +18,7 @@
 import { accessSync, constants, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { childEnv } from './child-env.js';
 import { expandHome } from './ksconfig.js';
 import { chooseInstalled, fromRegistry, realFs, type RootFs } from './ksroot.js';
 import { compareSemver } from './versioning.js';
@@ -826,10 +827,10 @@ export function stdinObject(job: ProjectJob, i: Omit<StdinInput, 'job' | 'plugin
 /** Env names that carry the store's keys: a job never gets them from the daemon. */
 const SECRET_ENV = /^(FIRESTORE_|FIREBASE_|GOOGLE_APPLICATION_CREDENTIALS$|GCP_|POCKETBASE_|PB_|DB_PROVIDER$)/;
 
-/** The daemon's environment without the store's keys, with `KEEL_PLUGIN_ROOT` and TMPDIR. */
+/** The daemon's environment without the store's keys and without what the daemon loaded for itself (lib/child-env.ts), with `KEEL_PLUGIN_ROOT` and TMPDIR. */
 export function jobEnv(base: NodeJS.ProcessEnv, pluginRoot: string): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
-  for (const [k, v] of Object.entries(base)) if (!SECRET_ENV.test(k)) env[k] = v;
+  for (const [k, v] of Object.entries(childEnv(base))) if (!SECRET_ENV.test(k)) env[k] = v;
   env.KEEL_PLUGIN_ROOT = pluginRoot;
   env.GIT_TERMINAL_PROMPT = '0';
   if (base.TMPDIR) env.TMPDIR = base.TMPDIR;

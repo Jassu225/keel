@@ -9,6 +9,7 @@
 // environment). The project id is passed as an environment variable, never
 // interpolated into the command line, and must be one this Mac follows.
 import { execFile } from 'node:child_process';
+import { childEnv } from '@/lib/child-env';
 import { NextResponse } from 'next/server';
 import { boardDataDir } from '@/lib/boardConfig';
 import { liveRoot, rootContext } from '@/lib/ksroot';
@@ -42,7 +43,7 @@ export async function POST(req: Request): Promise<NextResponse> {
     execFile(
       '/bin/zsh',
       ['-c', `${PRELUDE}"$KEEL_PROJECT_SCRIPT" set "$KEEL_PROJECT_ID" board off`],
-      { cwd: projectRoot(dataDir, id), env: { ...process.env, KEEL_PROJECT_ID: id, KEEL_PROJECT_SCRIPT: `${keel}/scripts/keel-project` }, timeout: 30_000, maxBuffer: 1024 * 1024 },
+      { cwd: projectRoot(dataDir, id), env: { ...childEnv(), KEEL_PROJECT_ID: id, KEEL_PROJECT_SCRIPT: `${keel}/scripts/keel-project` }, timeout: 30_000, maxBuffer: 1024 * 1024 },
       (err, stdout, stderr) => {
         const output = `${stdout}${stderr}`.trim();
         if (!err) return resolve({ code: 0, output });

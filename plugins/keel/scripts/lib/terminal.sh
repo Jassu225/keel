@@ -21,12 +21,18 @@
 # From a Codex session, CODEX_* too (CODEX_HOME stays), and what Codex sets for the
 # commands it runs so that they print plain text: with NO_COLOR every window of the new
 # app, and the Codex in it, would have no colours.
+# Also out, from any caller: Keel's tokens (the keel-board daemon loads them into its own
+# environment and hands them on to what it starts) and a Codex proxy left over from the
+# session that opened the window, whose proxy dies with it (lib/session-env.sh).
+# Terminal.app inherits nothing from the caller (`do script` runs in Terminal's own shell),
+# so only the Ghostty path needs this; keel-claude and keel-codex clean again at their top.
 #
 # `open` and `osascript` are blocked in the Bash sandbox: a script using this
 # must be in the sandbox's excludedCommands (keel setup claude-settings).
 
 _KS_TERM_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$_KS_TERM_DIR/try-guard.sh"
+. "$_KS_TERM_DIR/session-env.sh"
 
 # The pid of the app in front, or nothing.
 ks_front_pid() { lsappinfo info -only pid "$(lsappinfo front 2>/dev/null)" 2>/dev/null | sed -n 's/.*=\([0-9][0-9]*\).*/\1/p'; }
@@ -63,6 +69,8 @@ ks_open_terminal() {
     if [ -n "${CODEX_THREAD_ID:-}${CODEX_CI:-}" ]; then
       for v in NO_COLOR TERM COLORTERM LANG LC_CTYPE LC_ALL PAGER GIT_PAGER GH_PAGER; do clean+=(-u "$v"); done
     fi
+    kse_unset_args --window
+    clean+=(${KSE_UNSET[@]+"${KSE_UNSET[@]}"})
     local front=""
     [ -z "${KS_WINDOW_BG:-}" ] || front="$(ks_front_pid)"
     env ${clean[@]+"${clean[@]}"} open -na "$app" --args --window-save-state=never --quit-after-last-window-closed=true -e "$@" >/dev/null 2>&1 \

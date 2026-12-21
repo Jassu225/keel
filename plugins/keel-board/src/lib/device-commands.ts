@@ -22,6 +22,7 @@
 import { realpathSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import type { DeviceCommandDoc, DeviceCommandName, DeviceCommandStatus, DeviceStore } from './db/types.js';
+import { childEnv } from './child-env.js';
 import { isProjectId } from './projects.js';
 import { tryMode } from './trymode.js';
 
@@ -224,6 +225,16 @@ export interface Step {
   cwd?: string;
   /** Extra environment for the program (try mode: the variables a new window must carry; the scripts also put them into the window's command). */
   env?: Record<string, string>;
+}
+
+/**
+ * The environment a step's process gets: the daemon's without what it loaded for itself (tokens, store
+ * settings: lib/child-env.ts), since a step opens Claude Code and Codex sessions and a session's commands
+ * could read them; `step.env` (try mode's variables) on top. The step's own Keel scripts fetch the tokens
+ * they need themselves.
+ */
+export function stepEnv(step: Pick<Step, 'env'>, nodeDir: string, base: NodeJS.ProcessEnv = childEnv()): NodeJS.ProcessEnv {
+  return { ...base, ...(step.env ?? {}), KEEL_BOARD_NODE_DIR: nodeDir, KEEL_COMMAND: '1' };
 }
 
 export interface StepResult {

@@ -3,6 +3,7 @@
 // wins), then the shared Keel store (Keychain + ~/.keel/config, lib/ksconfig.ts)
 // for anything still missing, so tokens are set once for every Keel plugin.
 import { readFileSync } from 'node:fs';
+import { noteLoaded } from './child-env';
 import { expandHome, loadKsLayer } from './ksconfig';
 
 export function loadEnvFile(path: string): void {
@@ -22,6 +23,7 @@ export function loadEnvFile(path: string): void {
     let val = t.slice(eq + 1).trim();
     if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'")))
       val = val.slice(1, -1);
+    noteLoaded(key);
     process.env[key] = expandHome(val);
   }
 }

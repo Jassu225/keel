@@ -36,7 +36,15 @@
 # share the board: B:KAR-123; lib/peer-name.sh), and --rc when the config key
 # keel.KEEL_REMOTE_CONTROL is 1 (`keel setup remote-control`) unless the caller
 # already passes --rc / --remote-control.
+#
+# The session starts without Keel's tokens and without a leftover Codex proxy in its
+# environment, whatever started this launcher (a terminal, the keel-board daemon, a restart
+# from Codex): lib/session-env.sh, first thing, before anything else here runs. The Keel
+# CLIs fetch their tokens themselves; the exception is the legacy clone launch below, which
+# exports the old scripts/.env on purpose.
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+. "$SCRIPT_DIR/lib/session-env.sh" || exit 1
+kse_clean
 PLUGIN_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 . "$SCRIPT_DIR/lib/keel-config.sh"
 . "$SCRIPT_DIR/lib/keel-root.sh"

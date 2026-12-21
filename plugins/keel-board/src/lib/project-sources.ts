@@ -9,6 +9,7 @@
 import { execFile, execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { childEnv } from './child-env.js';
 import type { ProjectDoc } from './db/types.js';
 import { ksScriptsDir } from './master.js';
 
@@ -56,7 +57,7 @@ export function defaultProjectContextRunner(scriptsDir: () => string | null = ks
     const bin = dir ? join(dir, 'project-context') : null;
     if (!bin || !existsSync(bin)) return null;
     try {
-      return execFileSync('/bin/zsh', ['-c', `${LOGIN_PRELUDE} exec "$0" "$@"`, bin, cwd], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 15_000 });
+      return execFileSync('/bin/zsh', ['-c', `${LOGIN_PRELUDE} exec "$0" "$@"`, bin, cwd], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 15_000, env: childEnv() });
     } catch {
       return null;
     }
@@ -73,7 +74,7 @@ export function defaultProjectContextRunnerAsync(scriptsDir: () => string | null
       const dir = scriptsDir();
       const bin = dir ? join(dir, 'project-context') : null;
       if (!bin || !existsSync(bin)) return resolve(null);
-      execFile('/bin/zsh', ['-c', `${LOGIN_PRELUDE} exec "$0" "$@"`, bin, cwd], { cwd, encoding: 'utf8', timeout: 15_000 }, (err, stdout) => resolve(err ? null : stdout));
+      execFile('/bin/zsh', ['-c', `${LOGIN_PRELUDE} exec "$0" "$@"`, bin, cwd], { cwd, encoding: 'utf8', timeout: 15_000, env: childEnv() }, (err, stdout) => resolve(err ? null : stdout));
     });
 }
 

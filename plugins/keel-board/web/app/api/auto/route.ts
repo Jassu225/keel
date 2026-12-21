@@ -15,6 +15,7 @@
 // workflow/…/<unit>/). The route is behind the board's localhost / same-origin guard
 // (web/proxy.ts) like every other.
 import { execFile } from 'node:child_process';
+import { childEnv } from '@/lib/child-env';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
@@ -35,7 +36,7 @@ function runLocal(dataDir: string, path: string, unit: string, on: boolean): Pro
     execFile(
       process.execPath, // the board's own node
       [autoScript(dataDir), '--path', path, '--unit', unit, '--by', 'board', on ? 'on' : 'off'],
-      { timeout: 30_000, maxBuffer: 1024 * 1024 },
+      { timeout: 30_000, maxBuffer: 1024 * 1024, env: childEnv() },
       (err, stdout, stderr) => {
         const output = `${stdout}${stderr}`.trim();
         if (!err) return resolve({ code: 0, output });

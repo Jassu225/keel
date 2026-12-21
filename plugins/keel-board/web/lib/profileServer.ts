@@ -15,6 +15,7 @@
 // sends is ever part of a command line that is parsed.
 import { liveRoot, rootContext } from './ksroot';
 import { spawn } from 'node:child_process';
+import { childEnv } from './child-env';
 import { readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { SHELL } from './shellrun';
@@ -47,7 +48,7 @@ export function spawnRunner(cwd: string, timeoutMs = 30_000): Runner {
       // dummy name; "$@" is the script and its arguments, passed on whole.
       const keel = liveRoot('keel', rootContext());
       if (!keel) return resolve({ code: 1, stdout: '', stderr: 'keel project: the keel plugin was not found on this Mac\n' });
-      const child = spawn(SHELL, ['-c', `${PRELUDE}exec "$@"`, 'keel', `${keel}/scripts/keel-project`, ...args], { cwd, env: process.env, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
+      const child = spawn(SHELL, ['-c', `${PRELUDE}exec "$@"`, 'keel', `${keel}/scripts/keel-project`, ...args], { cwd, env: childEnv(), stdio: ['pipe', 'pipe', 'pipe'], detached: true });
       let stdout = '';
       let stderr = '';
       let settled = false;

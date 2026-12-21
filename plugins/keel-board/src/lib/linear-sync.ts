@@ -12,6 +12,7 @@
 import { execFile } from 'node:child_process';
 import { dirname } from 'node:path';
 import { resolveBinary } from './archive-core.js';
+import { childEnv } from './child-env.js';
 
 /** What Linear says about one issue, as the card shows it. */
 export interface LinearFacts {
@@ -50,7 +51,14 @@ export async function fetchLinearFacts(identifiers: string[], opts: { cwd?: stri
   if (!linearBin) throw new Error('linear CLI not found (the keel-linear plugin puts it on PATH)');
 
   // The wrapper runs `npx tsx`: give it the daemon's own node on PATH.
-  const env = { ...process.env, PATH: `${dirname(process.execPath)}:${process.env.PATH ?? '/usr/bin:/bin'}` };
+  // LINEAR_API_KEY stays when this process has it: the `linear` CLI (Keel's own, not an agent) reads
+  // the Keychain and Keel's config files itself but not keel-board's own .env, so a key kept only
+  // there (loaded into process.env, hence dropped by childEnv) would otherwise leave the ribbon blank.
+  const env = {
+    ...childEnv(),
+    ...(process.env.LINEAR_API_KEY ? { LINEAR_API_KEY: process.env.LINEAR_API_KEY } : {}),
+    PATH: `${dirname(process.execPath)}:${process.env.PATH ?? '/usr/bin:/bin'}`,
+  };
   const stdout = await new Promise<string>((resolve, reject) => {
     execFile(
       linearBin!,

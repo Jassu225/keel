@@ -20,6 +20,7 @@
 // daemon's end-of-day sweep runs) so there is one implementation of the upload
 // rules, not two.
 import { execFile } from 'node:child_process';
+import { childEnv } from '@/lib/child-env';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { NextResponse } from 'next/server';
@@ -88,7 +89,7 @@ async function readStatus(): Promise<StatusPayload> {
     execFile(
       process.execPath,
       [script, '--status'],
-      { timeout: 120_000, maxBuffer: 16 * 1024 * 1024 },
+      { timeout: 120_000, maxBuffer: 16 * 1024 * 1024, env: childEnv() },
       (err, stdout, stderr) => {
         if (!stdout) {
           resolve({ ok: false, units: [], lastSweepAt: null, error: stderr.trim() || err?.message || 'no output' });

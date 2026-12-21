@@ -11,6 +11,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { noteLoaded } from './child-env.js';
 import { configFile } from './keel-home.mjs';
 
 export interface KsKey {
@@ -108,7 +109,9 @@ export function loadKsLayer(): void {
   if (loaded) return;
   loaded = true;
   try {
-    Object.assign(process.env, storeValues(process.env));
+    const values = storeValues(process.env);
+    for (const name of Object.keys(values)) noteLoaded(name);
+    Object.assign(process.env, values);
   } catch {
     // no store: nothing to add
   }

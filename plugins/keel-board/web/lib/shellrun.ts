@@ -6,6 +6,7 @@
 // /api/run-command does (a login shell would also work, but a non-login one
 // keeps the output clean of prompts and motd).
 import { spawn } from 'node:child_process';
+import { childEnv } from './child-env';
 
 export const SHELL = '/bin/zsh';
 
@@ -48,7 +49,7 @@ export function runShell(command: string, timeoutMs: number): Promise<ShellResul
   return new Promise((resolve) => {
     // Its own process group: a timeout kills what the shell started too (a grandchild that holds the pipes open would
     // keep 'close' from ever coming, and the caller waiting on it).
-    const child = spawn(SHELL, shellArgs(command), { env: process.env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+    const child = spawn(SHELL, shellArgs(command), { env: childEnv(), stdio: ['ignore', 'pipe', 'pipe'], detached: true });
     let stdout = '';
     let stderr = '';
     let settled = false;

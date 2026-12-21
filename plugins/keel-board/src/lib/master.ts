@@ -36,6 +36,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { launchOutcome, type EventOutcome } from './master-events.js';
+import { childEnv } from './child-env.js';
 import { ksPluginRoot, liveRoot, rootContext } from './ksroot.js';
 import { boardFiles } from './keel-home.mjs';
 
@@ -728,7 +729,7 @@ export function runMasterCommand(
       // KEEL_MASTER_DIR: the scripts use the project's master dir instead of
       // resolving the data dir again under launchd's environment. Set only for
       // these two commands, not in the daemon's own env.
-      env: { ...process.env, KEEL_BOARD_NODE_DIR: dirname(process.execPath), KEEL_MASTER_DIR: masterDirPath },
+      env: { ...childEnv(), KEEL_BOARD_NODE_DIR: dirname(process.execPath), KEEL_MASTER_DIR: masterDirPath },
     });
     child.on('error', (e: Error) => {
       log(`master: ${cmd.join(' ')} failed to spawn:`, e.message);

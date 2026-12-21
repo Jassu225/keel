@@ -1705,6 +1705,28 @@ A master Claude session (the `keel-master` plugin, started by `keel master start
 - **The page:** (Desk) Next up, then Overdue, Hot, Quick replies, Due today, Later, and Worth knowing (folded); nearest due first in each, except Overdue, which shows the most recently due first (Next up is its top card). The sidebar has the selected project's **master card** (on every project, not only one), the session roll call and today's counts. The card shows the project's master (status, where it runs, session, start, and where Briefing applies the last and next run) with **Brief me now** (only where Briefing applies to the project: Briefing on and at least one profile source; disabled while no master runs), **Restart master**, a **Stop / Start** switch (**Stop** asks to confirm and writes `stopped: true`; **Start** while stopped writes `stopped: false`, and while the master is down asks the daemon to launch it right away, Briefing on or off) and Open in Claude. A project with no master shows "No master — pick a device in Settings → Masters". One viewer window per project, opened by `keel master start --project <id>` when none is open, always shows it and reattaches after every restart.
 - **The master:** one per project, on the device chosen in Settings → **Masters** (see [One master per project](#one-master-per-project)); only that device's daemon runs the project's Briefing schedule (where Briefing applies: on, and the project names a source) and starts it on Start (never on its own; a master gone is marked stopped). It is woken by request files in that project's `<dataDir>/master/<projectId>/requests/` (daemon at each slot, the board's buttons); its mod submits them as turns when it's idle. A board on another device sends Brief me / Restart as a `masterRequests` doc that the master device's daemon turns into a request file (requests older than 15 min are dropped), and reads the master's status from `devices/<master>.masters[projectId]`. While the master device is asleep or offline, Brief me is disabled ("master device <name> is offline"). The daemon starts it when it's down (unless it is stopped) and hard-restarts it when a request sits unanswered for 15 min with no heartbeat for 5 (the launch commands' output goes to `<dataDir>/master/<projectId>/launch.log`). A master counts as running while its process lives (found by pid, or by session id before the pid is recorded) or, for its first 3 minutes, while it is still starting: nothing starts a second one beside it. It restarts itself with a handoff (`/keel-master:restart`) past 70% context. **Master handoffs move with the master:** every device's daemon uploads the `*.md` files of each followed project's `<dataDir>/master/<projectId>/handoffs/` to the store (`masterHandoffs/<projectId>__<file>`; files over 512 KB and ones modified in the last 30 s are skipped; the newest 10 per project are kept, older docs deleted), and the project's master device's daemon writes the stored ones it lacks into its own folder (same name and mtime; a local file is never overwritten or deleted), when it becomes the master device and on each listener change. Firestore only (`src/lib/master-handoffs.ts`, no schema version change). Each start, restart and request is kept in the store (`master_events`) and listed in the [Activity Log](#activity-log-activity) with the briefing runs (and older log-in and log-off runs). The Desk's master card shows the selected project's own last run. See `plugins/keel-master/README.md`.
 
+## Children get no token the daemon loaded
+
+The daemon and the board's server load `<dataDir>/.env` and the Keel store
+(Keychain tokens, `~/.keel/config`) into their own environment. Their children
+used to inherit all of it, the sessions that device commands, the master and
+the board's actions open included, and a session's commands can read its
+environment. `src/lib/child-env.ts` (twin: `web/lib/child-env.ts`, kept
+identical by a test) records every name `lib/envfile.ts` and `lib/ksconfig.ts`
+set (never one the real environment already had), and every spawn passes
+`childEnv()`: the daemon's jobs and device commands (`stepEnv`), the master,
+update, the board's actions and plugin jobs (`jobEnv`, on top of its own
+filter). The daemon's own environment is unchanged. A child script that needs
+a token loads it itself (`loadDataEnv`, the Keel CLIs' Keychain lookup); a
+system tool (git, ps, lsof, tar, zstd, open) keeps the plain environment.
+`scripts/bootstrap.sh` also drops a leftover Codex proxy before it starts the
+board server, through keel's `lib/session-env.sh` when that is installed.
+
+A token kept only in keel-board's own `.env` is therefore no longer passed to
+sessions or plugin jobs (only the `linear` CLI of the Linear ribbon still gets
+`LINEAR_API_KEY`, since it cannot read this `.env`): move it to the Keychain with
+`keel config import-legacy --keel-board-env <dataDir>/.env`.
+
 ## Development
 
 ```bash

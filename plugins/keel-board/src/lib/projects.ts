@@ -13,6 +13,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { childEnv } from './child-env.js';
 import { expandHome } from './ksconfig.js';
 import { ksPluginRoot } from './ksroot.js';
 import { configDir } from './keel-home.mjs';
@@ -189,6 +190,7 @@ export function defaultKsProjectRunner(): KsProjectRunner {
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'ignore'],
         timeout: 20_000,
+        env: childEnv(),
       });
     } catch {
       return null;
@@ -262,7 +264,7 @@ function capture(cmd: string, args: string[], cwd: string, timeoutMs: number): P
     let out = '';
     let child;
     try {
-      child = spawn(cmd, args, { cwd, stdio: ['ignore', 'pipe', 'ignore'], timeout: timeoutMs });
+      child = spawn(cmd, args, { cwd, stdio: ['ignore', 'pipe', 'ignore'], timeout: timeoutMs, env: childEnv() });
     } catch {
       resolve(null);
       return;
@@ -313,7 +315,7 @@ export function defaultKsProjectRun(timeoutMs = 30_000): KsProjectRun {
       let err = '';
       let child;
       try {
-        child = spawn('/bin/zsh', ['-c', `${LOGIN_PRELUDE} exec "$0" "$@"`, bin, ...args], { cwd, stdio: ['pipe', 'pipe', 'pipe'], timeout: timeoutMs });
+        child = spawn('/bin/zsh', ['-c', `${LOGIN_PRELUDE} exec "$0" "$@"`, bin, ...args], { cwd, stdio: ['pipe', 'pipe', 'pipe'], timeout: timeoutMs, env: childEnv() });
       } catch (e) {
         return resolve({ code: null, stdout: '', stderr: '', error: (e as Error)?.message ?? String(e) });
       }

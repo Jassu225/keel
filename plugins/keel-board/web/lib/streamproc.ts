@@ -6,6 +6,7 @@
 //   { type: 'stdout' | 'stderr', data: string }
 //   { type: 'exit', code: number }
 import { spawn } from 'node:child_process';
+import { childEnv } from './child-env';
 import { NextResponse } from 'next/server';
 
 export interface StreamProcOpts {
@@ -45,7 +46,7 @@ export function streamProcess(opts: StreamProcOpts): NextResponse {
 
       const child = spawn(opts.command, opts.args, {
         cwd: opts.cwd,
-        env: process.env,
+        env: childEnv(),
         stdio: ['ignore', 'pipe', 'pipe'],
       });
 

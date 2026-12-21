@@ -4,7 +4,7 @@ import chalk from 'chalk';
 import { execSync, spawn, spawnSync, type SpawnSyncReturns } from 'child_process';
 import { DEFAULT_AGENT, agentName } from './agents.mjs';
 import * as readline from 'readline';
-import { SCRIPTS_DIR } from './env.js';
+import { envWithoutLoaded, SCRIPTS_DIR } from './env.js';
 import { livePluginRoot } from './plugin-refs.js';
 import { flowDataDir, resolveProject, type ResolveOptions } from './project.js';
 
@@ -51,6 +51,7 @@ export function resolveWorktreePath(worktreeName: string): string | null {
     cwd: targetDir,
     encoding: 'utf-8',
     stdio: ['ignore', 'pipe', 'ignore'],
+    env: envWithoutLoaded(),
   });
   const out = (res.stdout || '').trim();
   return res.status === 0 && out ? out : null;
@@ -380,7 +381,7 @@ function launchSession(worktreePath: string, workflowRelPath: string, auto = fal
   const launch = autoLaunch(auto, app);
   const claude = spawn(launcher, app === 'codex' ? [...agentArgs, initialPrompt] : [...launch.args, initialPrompt, ...agentArgs], {
     stdio: 'inherit',
-    env: { ...process.env, ...launch.env },
+    env: { ...envWithoutLoaded(), ...launch.env },
   });
 
   claude.on('error', (err) => {
@@ -446,6 +447,8 @@ export async function createWorktreeAndLaunchClaude(
         encoding: 'utf-8',
         stdio: ['inherit', 'pipe', 'inherit'],
         cwd: targetDir,
+        // create-worktree runs the plugins' worktree-setup events: no token this process loaded.
+        env: envWithoutLoaded(),
       });
     } catch (e) {
       // create-worktree prints WORKTREE_PATH= as soon as the worktree exists.

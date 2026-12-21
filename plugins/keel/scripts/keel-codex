@@ -13,6 +13,10 @@
 # every session. A `-c` also keeps a session off Codex's shared server, so once Keel moves
 # there (docs/codex-support.md, the phone), they have to go into the user's config.
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# No Keel token and no leftover Codex proxy reaches the session, whatever started this
+# launcher; first thing, before codex-setup.mjs and the rest (lib/session-env.sh).
+. "$SCRIPT_DIR/lib/session-env.sh" || exit 1
+kse_clean
 ARGS=()
 for a in "$@"; do
   # A skill is `/<plugin>:name` in Claude Code and `$<plugin>:name` in Codex.

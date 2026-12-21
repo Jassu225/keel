@@ -24,6 +24,7 @@ import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { childEnv } from './child-env.js';
 import { expandHome } from './ksconfig.js';
 import { configDir } from './keel-home.mjs';
 
@@ -295,6 +296,7 @@ export function ksPluginRoot(name: string): string | null {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore'],
       timeout: 20_000,
+      env: childEnv(),
     });
     return fromPluginList(name, out);
   } catch {

@@ -7,6 +7,7 @@
 // log file instead; the response tails the file. When the board goes down the
 // stream simply ends, with no `exit` line: the page reads that as "restarting".
 import { spawn } from 'node:child_process';
+import { childEnv } from './child-env';
 import { closeSync, mkdirSync, openSync, readSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { NextResponse } from 'next/server';
@@ -41,7 +42,7 @@ export function streamDetached(opts: DetachedOpts): { response: NextResponse; pi
   const fd = openSync(opts.logFile, 'w');
   const child = spawn(opts.command, opts.args, {
     cwd: opts.cwd,
-    env: opts.env ?? process.env,
+    env: childEnv(opts.env ?? process.env),
     detached: true,
     stdio: ['ignore', fd, fd],
   });

@@ -22,6 +22,7 @@
 // is set when step 1 archived the worktree, so a command that backs up on its
 // own (keel worktree remove) skips a second upload.
 import { spawn, type SpawnOptions } from 'node:child_process';
+import { childEnv } from '@/lib/child-env';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { NextResponse } from 'next/server';
@@ -155,7 +156,7 @@ export async function POST(req: Request): Promise<Response> {
             send,
             process.execPath, // the board's own node
             [archiveScript, '--worktree', worktree, '--identifier', identifier, ...(cwd ? ['--project', projectId] : []), '--force'],
-            { cwd, env: process.env },
+            { cwd, env: childEnv() },
             600_000, // compressing a long transcript can take minutes
           );
           if (code !== 0) {
@@ -178,7 +179,7 @@ export async function POST(req: Request): Promise<Response> {
           {
             cwd,
             env: {
-              ...process.env,
+              ...childEnv(),
               KEEL_CMD: command,
               KEEL_WORKTREE: worktree,
               KEEL_IDENTIFIER: identifier,

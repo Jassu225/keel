@@ -586,6 +586,20 @@ JOB_DOWN=0
 # The board step 2d stopped, again, from the new folder (no browser tab; not this session's to stop).
 # `keel-board start` opens it itself.
 if [ "$BOARD_STOPPED" = 1 ] && [ -z "${KEEL_BOARD_OPENS:-}" ]; then
-  KEEL_BOARD_DATA="$DATA_DIR" KEEL_BOARD_NO_BROWSER=1 nohup env -u CLAUDE_PID "$PLUGIN_ROOT/bin/keel-board" open >/dev/null 2>&1 </dev/null &
+  # The board server keeps this shell's environment for good, and a Codex session's
+  # proxy variables die with that session: drop them (keel's lib/session-env.sh, found
+  # through `keel root keel`; its tokens are the board's own to load, so only the proxy
+  # part). An older keel without the file, or no keel: skipped silently.
+  BOARD_UNSET=()
+  _KS_ROOT=""
+  if command -v keel >/dev/null 2>&1; then _KS_ROOT="$(keel root keel 2>/dev/null)" || _KS_ROOT=""; fi
+  [ -n "$_KS_ROOT" ] || _KS_ROOT="${KEEL_ROOT_KEEL:-}"
+  if [ -n "$_KS_ROOT" ] && [ -f "$_KS_ROOT/scripts/lib/session-env.sh" ]; then
+    # shellcheck disable=SC1091
+    if . "$_KS_ROOT/scripts/lib/session-env.sh" 2>/dev/null && kse_unset_args --no-secrets 2>/dev/null; then
+      BOARD_UNSET=(${KSE_UNSET[@]+"${KSE_UNSET[@]}"})
+    fi
+  fi
+  KEEL_BOARD_DATA="$DATA_DIR" KEEL_BOARD_NO_BROWSER=1 nohup env -u CLAUDE_PID ${BOARD_UNSET[@]+"${BOARD_UNSET[@]}"} "$PLUGIN_ROOT/bin/keel-board" open >/dev/null 2>&1 </dev/null &
 fi
 exit 0
