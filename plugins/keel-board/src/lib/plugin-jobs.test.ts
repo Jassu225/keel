@@ -8,7 +8,9 @@ import {
   LockSet,
   decide,
   discoverProject,
+  claudePluginKeys,
   enabledPluginKeys,
+  listedPluginKeys,
   fillPlaceholders,
   findPluginFolder,
   giveBack,
@@ -176,6 +178,20 @@ test('enabledPluginKeys: true in any of the three settings files; false does not
   json(join(w.project, '.claude', 'settings.json'), { enabledPlugins: { 'a@m': true, 'off@m': false } });
   json(join(w.claudeDir, 'settings.json'), { enabledPlugins: { 'c@m': true, 'not a key': true } });
   assert.deepEqual(enabledPluginKeys(w.project, w.loc), ['a@m', 'b@m', 'c@m']);
+});
+
+test('enabledPluginKeys: once this Mac applied the shared list (keelPluginsApplied) it alone counts; a shared list not applied here changes nothing; claudePluginKeys still says what Claude Code loads', () => {
+  const w = world({});
+  json(join(w.project, '.claude', 'settings.local.json'), { enabledPlugins: { 'claude-only@m': true } });
+  const entry = (more: Record<string, unknown>) => json(join(w.loc.configDir, 'projects.json'), { v: 1, projects: { p: { id: 'p', name: 'p', roots: [w.project], ...more } } });
+  entry({ settings: { agent: 'codex', keelPlugins: ['keel-linear@keel'] } });
+  assert.equal(listedPluginKeys(w.project, w.loc), null, 'shared, not applied here');
+  assert.deepEqual(enabledPluginKeys(w.project, w.loc), ['claude-only@m']);
+  entry({ keelPluginsApplied: ['keel-linear@keel', 'bare', 'ks-karmasuite@karmasuite', '../x@y', 7, 'bare'] });
+  assert.deepEqual(enabledPluginKeys(w.project, w.loc), ['bare@keel', 'keel-linear@keel', 'ks-karmasuite@karmasuite']);
+  assert.deepEqual(claudePluginKeys(w.project, w.loc), ['claude-only@m']);
+  entry({ keelPluginsApplied: [] });
+  assert.deepEqual(enabledPluginKeys(w.project, w.loc), [], 'an applied empty list: nothing on');
 });
 
 test('findPluginFolder: a directory marketplace in place; else the installed entry for the project', () => {

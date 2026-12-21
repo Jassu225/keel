@@ -21,7 +21,9 @@ import { test } from 'node:test'
 import yaml from 'yaml'
 
 import { SCRIPTS_DIR } from './env.js'
-import { pluginOn, resolvePromptRef } from './plugin-refs.js'
+import { listedPlugins, pluginOn, pluginsOn, resolvePromptRef } from './plugin-refs.js'
+// @ts-expect-error a plain-Node module without types
+import { pluginsOn as mjsPluginsOn } from './plugin-list.mjs'
 import { profileFor } from './profile.js'
 import { sourceRefusal } from './source-guard.js'
 import { planAdd, planSetProfile, readRegistry, resolveProject, writeRegistry, type Registry } from './project.js'
@@ -2824,6 +2826,46 @@ test('create-worktree, legacy profile: the inline before and setup run and the p
   const plain = f.run('create-worktree', ['mine-1'], { cwd: mine, env: { ...p.env, KEEL_TEST_LOG: log } })
   assert.equal(plain.status, 0, plain.err)
   assert.equal(existsSync(log), false)
+})
+
+test('the shared plugin list counts on a Mac only as that Mac applied it (keelPluginsApplied), in every twin; until then, Claude Code\'s switches', () => {
+  const f = fixture()
+  const kar = workflowRepo(f, 'kar')
+  f.add(kar)
+  f.imported()
+  switchOn(kar, 'claude-only')
+  const karWt = f.worktree(kar, 'kar-wt')
+  const sh = (cmd: string) => f.sh(cmd, { env: f.env() })
+  const ts = (name: string) => pluginOn(name, kar, { home: f.home, env: f.env() })
+  const mjs = () => mjsPluginsOn(kar, { ...f.env(), HOME: f.home })
+  // Nothing applied: Claude Code's switches, as before.
+  assert.equal(sh(`ksp_plugins_on "${kar}"`).out, ['claude-only', 'keel'].join('\n'))
+  assert.equal(ts('claude-only'), true)
+  assert.deepEqual(mjs(), ['claude-only', 'keel'])
+  // A shared list this Mac has not applied yet changes nothing here.
+  setProfile(f, kar, undefined, { settings: { agent: 'codex', keelPlugins: ['keel-linear@keel'] } })
+  assert.equal(sh(`ksp_plugins_on "${kar}"`).out, ['claude-only', 'keel'].join('\n'))
+  assert.equal(ts('keel-linear'), false)
+  assert.equal(listedPlugins(kar, { home: f.home, env: f.env() }), null)
+  // Applied: only what it names (keel always); a bad entry is skipped; the Claude Code switch no longer counts.
+  setProfile(f, kar, undefined, { keelPluginsApplied: ['keel-linear@keel', 'ks-karmasuite@karmasuite', 'bare-name', '../evil@x', 42] })
+  for (const dir of [kar, karWt]) assert.equal(sh(`ksp_plugins_on "${dir}"`).out, ['bare-name', 'keel', 'keel-linear', 'ks-karmasuite'].join('\n'), dir)
+  assert.deepEqual(pluginsOn(kar, { home: f.home, env: f.env() }), ['bare-name', 'keel', 'keel-linear', 'ks-karmasuite'])
+  assert.deepEqual(mjs(), ['bare-name', 'keel', 'keel-linear', 'ks-karmasuite'], 'lib/plugin-list.mjs, the Node twin')
+  assert.deepEqual(listedPlugins(kar, { home: f.home, env: f.env() }), ['keel-linear@keel', 'ks-karmasuite@karmasuite', 'bare-name'])
+  for (const [name, want] of [['keel-linear', true], ['ks-karmasuite', true], ['keel', true], ['claude-only', false], ['evil', false]] as const) {
+    assert.equal(sh(`ksp_plugin_on "${name}" "${karWt}"`).status === 0, want, `ksp_plugin_on ${name}`)
+    assert.equal(ts(name), want, `pluginOn ${name}`)
+  }
+  // An empty applied list: only keel.
+  setProfile(f, kar, undefined, { keelPluginsApplied: [] })
+  assert.equal(sh(`ksp_plugins_on "${kar}"`).out, 'keel')
+  assert.deepEqual(pluginsOn(kar, { home: f.home, env: f.env() }), ['keel'])
+  assert.equal(sh(`ksp_plugin_on keel-linear "${kar}"`).status, 1)
+  // Not a list (a string): as if nothing were applied.
+  setProfile(f, kar, undefined, { keelPluginsApplied: 'keel-linear@keel' })
+  assert.equal(sh(`ksp_plugins_on "${kar}"`).out, ['claude-only', 'keel'].join('\n'))
+  assert.equal(listedPlugins(kar, { home: f.home, env: f.env() }), null)
 })
 
 test('events helpers: ksp_plugins_on lists them in name order; ksp_event_script says no (1) for nothing declared and refuses (2) one that cannot run', () => {

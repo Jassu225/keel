@@ -42,6 +42,7 @@ import { dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 import { fileURLToPath } from 'node:url'
 import { configDir, pluginDir } from './lib/keel-home.mjs'
+import { pluginsOn } from './lib/plugin-list.mjs'
 
 const SCRIPTS = dirname(fileURLToPath(import.meta.url))
 const KEEL = dirname(SCRIPTS)
@@ -562,7 +563,7 @@ function autoProjects() {
   return Object.values(reg).filter(p => {
     const agent = (typeof p?.overrides?.agent === 'string' && p.overrides.agent.trim()) || (typeof p?.settings?.agent === 'string' && p.settings.agent.trim()) || 'claude'
     const mine = !!here && (p?.roots ?? []).some(r => sameDir(expandHome(r), here))
-    const messaging = mine && ['settings.local.json', 'settings.json'].some(f => Object.entries(json(join(here, '.claude', f))?.enabledPlugins ?? {}).some(([k, v]) => k.replace(/@.*$/, '') === 'keel-messaging' && v === true))
+    const messaging = mine && pluginsOn(here).includes('keel-messaging')
     return agent === 'codex' || messaging
   })
 }
@@ -790,10 +791,9 @@ export function planSandbox(toml, { folders = [], hosts = [] } = {}, { home = HO
   return { plain: true, name: p.name, add, kept, skipped, toml: lines.join('\n') }
 }
 
-/** Plugin names switched on in a main checkout (or user-wide) for Claude Code, plus keel itself. */
+/** Plugin names switched on in the project at a main checkout (its shared list, else Claude Code's switches: lib/plugin-list.mjs), keel always. */
 function enabledNames(main) {
-  const files = [join(main, '.claude', 'settings.local.json'), join(main, '.claude', 'settings.json'), join(process.env.CLAUDE_CONFIG_DIR || join(HOME, '.claude'), 'settings.json')]
-  return new Set(['keel', ...files.flatMap(f => Object.entries(json(f)?.enabledPlugins ?? {}).filter(([, v]) => v === true).map(([k]) => k.replace(/@.*$/, '')))])
+  return new Set(pluginsOn(main))
 }
 /**
  * What this Mac's Keel commands need inside a Codex permission profile:
@@ -1234,13 +1234,13 @@ function worktree(arg) {
   const now = read(file)
   if (now !== null && !now.startsWith(MARK)) { console.error(`keel: ${tilde(file)} is there and not Keel's, so it was left alone. Move it away, or start with --app claude.`); return 1 }
   const main = mainOf(dir)
-  // Switched on for Claude Code in the project: true in any of its settings files or the user's (lib/project.sh ksp_plugin_on).
-  const settingsFiles = [join(main, '.claude', 'settings.local.json'), join(main, '.claude', 'settings.json'), join(process.env.CLAUDE_CONFIG_DIR || join(HOME, '.claude'), 'settings.json')]
-  const on = id => { const name = id.replace(/@.*$/, ''); return settingsFiles.some(f => Object.entries(json(f)?.enabledPlugins ?? {}).some(([k, v]) => k.replace(/@.*$/, '') === name && v === true)) }
+  // Switched on in the project: its shared list, else Claude Code's switches (lib/plugin-list.mjs, the twin of lib/project.sh ksp_plugin_on).
+  const onNames = new Set(pluginsOn(main))
+  const on = id => onNames.has(id.replace(/@.*$/, ''))
   let kb = null
   try { kb = JSON.parse(run(join(SCRIPTS, 'keel-project'), ['profile', '--json'], { cwd: dir }).stdout)?.profile?.knowledge?.path ?? null } catch { /* no profile */ }
   if (kb) kb = expandHome(kb)
-  // Keel, and each plugin Codex has (or should) that is switched on for Claude Code in this project. When Claude Code's list of installs can't be read, wanted() keeps what Codex has.
+  // Keel, and each plugin Codex has (or should) that is switched on in this project. When Claude Code's list of installs can't be read, wanted() keeps what Codex has.
   const plugins = Object.keys(wanted(claudeInstalls())).filter(n => n === 'keel' || on(n))
   const seen = new Set()
   const mcp = plugins.flatMap(n => { const root = rootOf(n); return root ? mcpTables(n, root, dir, process.env, seen) : [] })

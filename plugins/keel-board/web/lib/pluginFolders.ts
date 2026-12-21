@@ -40,8 +40,31 @@ function readJson(fs: RootFs, path: string): unknown {
   }
 }
 
-/** `<name>@<marketplace>` keys any settings file of the project sets to `true`, sorted (twin of plugin-jobs.ts enabledPluginKeys). */
+const LISTED_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*(@[A-Za-z0-9._-]+)?$/;
+const expandHome = (v: string, home: string): string => v.replace(/^(?:~|\$HOME|\$\{HOME\})(?=\/|$)/, home);
+
+/** The project's shared plugin list as this Mac applied it (`keelPluginsApplied`), as `<name>@<marketplace>` keys, or null until then (twin of plugin-jobs.ts listedPluginKeys). */
+export function listedPluginKeys(root: string, loc: Locations, fs: RootFs = realFs): string[] | null {
+  const reg = readJson(fs, join(loc.configDir, 'projects.json'));
+  const projects = isObject(reg) && isObject(reg.projects) ? reg.projects : null;
+  if (!projects) return null;
+  const real = (p: string): string => fs.realpath?.(p) ?? p;
+  const want = real(root);
+  for (const e of Object.values(projects)) {
+    if (!isObject(e)) continue;
+    const roots = Array.isArray(e.roots) ? e.roots : [];
+    if (!roots.some((r) => typeof r === 'string' && real(expandHome(r, loc.home)) === want)) continue;
+    const list = e.keelPluginsApplied;
+    if (!Array.isArray(list)) return null;
+    return [...new Set(list.filter((x): x is string => typeof x === 'string' && LISTED_RE.test(x)).map((x) => (x.includes('@') ? x : `${x}@keel`)))].sort();
+  }
+  return null;
+}
+
+/** `<name>@<marketplace>` keys switched on in the project: its shared list as this Mac applied it, else any settings file of the project that sets one to `true`, sorted (twin of plugin-jobs.ts enabledPluginKeys). */
 export function enabledPluginKeys(root: string, loc: Locations, fs: RootFs = realFs): string[] {
+  const listed = listedPluginKeys(root, loc, fs);
+  if (listed) return listed;
   const on = new Set<string>();
   for (const f of [join(root, '.claude', 'settings.local.json'), join(root, '.claude', 'settings.json'), join(loc.claudeDir, 'settings.json')]) {
     const ep = readJson(fs, f);

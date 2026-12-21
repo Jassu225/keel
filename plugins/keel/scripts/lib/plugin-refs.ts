@@ -6,7 +6,10 @@
  *   command       `<plugin>:<name>`, a `commands.<name>` entry of the plugin's keel-plugin.json
  *
  * A reference names a plugin, never a path on this Mac, and a plugin only counts
- * where it is switched on: any of `<root>/.claude/settings.local.json`,
+ * where it is switched on: the project's shared plugin list names it, as this Mac
+ * applied it (its entry's `keelPluginsApplied`, `<name>@<marketplace>` each, this Mac's
+ * own, written once every app here matches the shared `settings.keelPlugins`;
+ * docs/app-neutral-setup-plan.md, section 2), or, until then, any of `<root>/.claude/settings.local.json`,
  * `<root>/.claude/settings.json` and `~/.claude/settings.json` sets
  * `enabledPlugins["<name>@<marketplace>"]` to true. `keel` counts as switched on
  * wherever keel's own code runs.
@@ -21,10 +24,13 @@ import { homedir } from 'os';
 import * as path from 'path';
 
 import { SCRIPTS_DIR } from './env.js';
+import { findByRoot, readRegistry, registryPath } from './project.js';
 
 export interface RefOptions {
   home?: string;
   env?: NodeJS.ProcessEnv;
+  /** projects.json to read the shared plugin list from. Default: KEEL_CONFIG_DIR of `env`, else this Mac's. */
+  registryFile?: string;
   /** The folder of plugin `name`, or null. Default: the live `keel root` lookup, run from `root`. */
   pluginRoot?: (name: string, root: string) => string | null;
 }
@@ -48,9 +54,35 @@ function settingsFiles(root: string, opts: RefOptions): string[] {
   ];
 }
 
+const LISTED_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*(@[A-Za-z0-9._-]+)?$/;
+
+/**
+ * The project's shared plugin list as this Mac applied it, `<name>@<marketplace>` entries (its
+ * entry's `keelPluginsApplied`, this Mac's own), for the main checkout `root`; null until this Mac
+ * applied one, or when the folder is in no listed project. lib/project.sh `_ksp_listed_plugins` is the twin.
+ */
+export function listedPlugins(root: string, opts: RefOptions = {}): string[] | null {
+  const env = opts.env ?? process.env;
+  const file = opts.registryFile ?? (env.KEEL_CONFIG_DIR ? path.join(env.KEEL_CONFIG_DIR, 'projects.json') : registryPath());
+  let entry;
+  try {
+    entry = findByRoot(readRegistry(file), root, opts.home ?? homedir());
+  } catch {
+    return null;
+  }
+  const list = (entry as { keelPluginsApplied?: unknown } | null)?.keelPluginsApplied;
+  if (!Array.isArray(list)) return null;
+  return list.filter((x): x is string => typeof x === 'string' && LISTED_RE.test(x));
+}
+
 /** The names of the plugins switched on for the project at `root`, `keel` always, sorted. */
 export function pluginsOn(root: string, opts: RefOptions = {}): string[] {
   const on = new Set<string>(['keel']);
+  const listed = listedPlugins(root, opts);
+  if (listed) {
+    for (const k of listed) on.add(k.replace(/@.*$/, ''));
+    return [...on].sort();
+  }
   for (const file of settingsFiles(root, opts)) {
     let data: unknown;
     try {

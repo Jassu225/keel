@@ -312,15 +312,38 @@ ksp_profile_kind() {
 # A profile of the new shape names plugin files as `<plugin>:<path>` (lib/plugin-refs.ts
 # is the TypeScript twin; project-sh.spec.ts keeps them equal).
 
+# The plugins this Mac has brought in line with the project's shared list
+# (docs/app-neutral-setup-plan.md, section 2): the entry's `keelPluginsApplied`, each
+# `<plugin>@<marketplace>`, this Mac's own (never synced), written only once every
+# app here matches the shared `settings.keelPlugins`. Prints the plugin names of the
+# main checkout $1's project, one per line (none for an empty list); exit 1 when
+# there is none yet, or the folder is in no listed project: then Claude Code's
+# switches are read, as before. lib/plugin-refs.ts listedPlugins is the twin.
+_ksp_listed_plugins() {
+  local file entry id
+  file="$(ksp_registry_read)"
+  [ -s "$file" ] || return 1
+  entry="$(_ksp_entry "$1" "$file")" || return 1
+  id="$(printf '%s' "$entry" | cut -f2)"
+  jq -e --arg id "$id" '.projects[$id].keelPluginsApplied | type == "array"' "$file" >/dev/null 2>&1 || return 1
+  jq -r --arg id "$id" '.projects[$id].keelPluginsApplied[] | strings | select(test("^[A-Za-z0-9][A-Za-z0-9._-]*(@[A-Za-z0-9._-]+)?$")) | sub("@.*$"; "")' "$file" 2>/dev/null
+  return 0
+}
+
 # Whether plugin $1 is switched on in the project the folder $2 (default: the
-# current one) is in: any of <main checkout>/.claude/settings.local.json,
+# current one) is in. Once this Mac applied the shared plugin list
+# (_ksp_listed_plugins): whether it names it. Without one: any of <main checkout>/.claude/settings.local.json,
 # <main checkout>/.claude/settings.json and ~/.claude/settings.json sets
 # enabledPlugins["$1@<marketplace>"] to true. `keel` always is.
 ksp_plugin_on() {
-  local name="$1" root f
+  local name="$1" root f listed
   [ -n "$name" ] || return 1
   [ "$name" = keel ] && return 0
   root="$(ksp_main_root "${2:-$PWD}")" || return 1
+  if listed="$(_ksp_listed_plugins "$root")"; then
+    printf '%s\n' "$listed" | grep -qxF -- "$name"
+    return
+  fi
   for f in "$root/.claude/settings.local.json" "$root/.claude/settings.json" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"; do
     [ -r "$f" ] || continue
     if jq -e --arg n "$name" '[.enabledPlugins? | objects | to_entries[] | select((.key | sub("@.*$"; "")) == $n and .value == true)] | length > 0' "$f" >/dev/null 2>&1; then
@@ -382,11 +405,16 @@ ksp_ref_file() {
 # a project whose profile has the new shape.
 
 # The names of the plugins switched on in the project the folder $1 (default: the
-# current one) is in, one per line, `keel` always, in code-unit order (the order
+# current one) is in (the shared list as this Mac applied it, else Claude Code's
+# switches, as ksp_plugin_on), one per line, `keel` always, in code-unit order (the order
 # events run in; pluginsOn in lib/plugin-refs.ts is the twin).
 ksp_plugins_on() {
-  local root f
+  local root f listed
   root="$(ksp_main_root "${1:-$PWD}")" || return 1
+  if listed="$(_ksp_listed_plugins "$root")"; then
+    { echo keel; [ -n "$listed" ] && printf '%s\n' "$listed"; } | LC_ALL=C sort -u
+    return 0
+  fi
   {
     echo keel
     for f in "$root/.claude/settings.local.json" "$root/.claude/settings.json" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"; do

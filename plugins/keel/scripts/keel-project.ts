@@ -19,6 +19,8 @@
  *   keel project profile replace [--project <id>]   the whole keelProfile from the JSON object on stdin (refused when it brings a problem)
  *   keel project override set <key> <value> | unset <key> | list [--json]   this Mac's own values:
  *                                             worktree.dir, knowledge.path, plugins.<plugin>.<key…>
+ *   keel project plugins [list|add <plugin>@<marketplace>|remove <plugin>|seed] [--json]   the shared plugin
+ *                                             list, settings.keelPlugins (docs/app-neutral-setup-plan.md)
  *   keel project sync-write         INTERNAL (keel-board's daemon): JSON on stdin {id, keelProfile?,
  *                                             keelProfileUpdatedAt?, keelProfileUpdatedBy?, settings?,
  *                                             expectKeelProfile?} merged into that entry; prints the entry.
@@ -46,6 +48,7 @@
  */
 import { Command } from 'commander';
 import { readFileSync, realpathSync } from 'fs';
+import { homedir } from 'os';
 import * as path from 'path';
 import { createInterface } from 'readline';
 import { isDeepStrictEqual } from 'util';
@@ -59,6 +62,8 @@ import { checkOverrideKey, convertLegacyProfile, parseReplace, parseSyncWrite, p
 import { AGENTS, DEFAULT_AGENT, agentName, badAgent, isAgent } from './lib/agents.mjs';
 import { brokenProfiles, findProfile, legacyProfile, profileFileProblem } from './lib/profile.js';
 import { moveProjectLogs, renameSessionCache, timeLogDir } from './lib/time-log-files.js';
+import { KEEL_MARKET, keyProblem, seedFromClaude, withPlugin, withoutPlugin } from './lib/plugin-list-edit.js';
+import { livePluginRoot, pluginsOn } from './lib/plugin-refs.js';
 import {
   planAdd,
   planImportLegacy,
@@ -702,6 +707,88 @@ program
       console.log(unset ? `The default agent is not set any more ${what}.` : `New work starts in ${agentName(value)} ${what}. Another one for one ticket: keel start … --app <agent>.`);
     }),
   );
+
+program
+  .command('plugins [action] [plugin]')
+  .description(
+    "The project's shared plugin list (settings.keelPlugins, synced to every Mac and app): list (default), add <plugin>@<marketplace>, remove <plugin>, seed (start it from Claude Code's switches here; only when there is none)",
+  )
+  .option('--json', 'the list, as JSON')
+  .option('--project <id>', 'the project (default: the one this folder is in)')
+  .action((action: string | undefined, plugin: string | undefined, o: { json?: boolean; project?: string }) =>
+    run(() => {
+      const { project, root } = target(o.project);
+      const settings = isObject(project.settings) ? project.settings : {};
+      const list = Array.isArray(settings.keelPlugins) ? (settings.keelPlugins as unknown[]).filter((x): x is string => typeof x === 'string') : null;
+      const markets = isObject(settings.keelMarketplaces) ? settings.keelMarketplaces : {};
+      const write = (next: string[], addMarkets: Record<string, unknown> = {}) =>
+        updateProject(project.id, (e) => {
+          const st: Record<string, unknown> = { ...(isObject(e.settings) ? e.settings : {}) };
+          st.keelPlugins = next;
+          const m = { ...(isObject(st.keelMarketplaces) ? st.keelMarketplaces : {}), ...addMarkets };
+          const used = new Set(next.map((k) => k.replace(/^[^@]*@/, '')));
+          for (const k of Object.keys(m)) if (!used.has(k)) delete m[k];
+          if (Object.keys(m).length) st.keelMarketplaces = m;
+          else delete st.keelMarketplaces;
+          e.settings = st;
+        });
+      switch (action ?? 'list') {
+        case 'list': {
+          const appliedRaw = (project as { keelPluginsApplied?: unknown }).keelPluginsApplied;
+          const applied = Array.isArray(appliedRaw) ? appliedRaw.filter((x): x is string => typeof x === 'string') : null;
+          const on = pluginsOn(root).filter((n) => n !== 'keel');
+          if (o.json) return console.log(JSON.stringify({ project: project.id, plugins: list, marketplaces: markets, applied, on }, null, 2));
+          console.log(`Shared list of ${project.id}: ${list ? (list.length ? list.join(', ') : 'empty') : 'none yet (start one: keel project plugins seed)'}`);
+          console.log(`Applied on this Mac: ${applied ? (applied.length ? applied.join(', ') : 'empty') : "not yet: Claude Code's switches decide here"}`);
+          console.log(`On here now (keel always): ${on.length ? on.join(', ') : 'only keel'}`);
+          return;
+        }
+        case 'add': {
+          if (!plugin) fail('usage: keel project plugins add <plugin>@<marketplace>', 1);
+          const bad = keyProblem(plugin);
+          if (bad) fail(bad, 1);
+          const market = plugin.replace(/^[^@]*@/, '');
+          if (market !== KEEL_MARKET && !isObject(markets[market])) {
+            const src = knownMarketplaceSource(market);
+            if (!src) fail(`marketplace ${market} is not in this list and Claude Code here does not say where it comes from; add it there first (claude plugin marketplace add …), then try again`, 1);
+            write(withPlugin(list ?? [], plugin), { [market]: src });
+          } else write(withPlugin(list ?? [], plugin));
+          console.log(`${plugin} is on in ${project.id}, on every Mac that shares its board.`);
+          return;
+        }
+        case 'remove': {
+          if (!plugin) fail('usage: keel project plugins remove <plugin>', 1);
+          if (!list) fail(`${project.id} has no shared plugin list; nothing to remove`, 1);
+          const next = withoutPlugin(list, plugin);
+          if (next.length === list.length) fail(`${plugin} is not on the list of ${project.id}`, 1);
+          write(next);
+          console.log(`${plugin.replace(/@.*$/, '')} is off in ${project.id}, on every Mac that shares its board.`);
+          return;
+        }
+        case 'seed': {
+          if (list) fail(`${project.id} has a shared plugin list already; change it with add and remove`, 1);
+          const seed = seedFromClaude(root, { pluginRoot: (name) => livePluginRoot(name, root) });
+          write(seed.plugins, seed.marketplaces);
+          if (o.json) return console.log(JSON.stringify({ project: project.id, ...seed }, null, 2));
+          console.log(`The shared plugin list of ${project.id} starts as: ${seed.plugins.length ? seed.plugins.join(', ') : 'nothing (only keel)'}.`);
+          for (const s of seed.skipped) console.log(`  left out: ${s.key}: ${s.why}`);
+          return;
+        }
+        default:
+          fail(`unknown action ${action}: list, add, remove or seed`, 1);
+      }
+    }),
+  );
+
+/** Where Claude Code says marketplace `name` comes from, or null. */
+function knownMarketplaceSource(name: string): Record<string, unknown> | null {
+  try {
+    const known = JSON.parse(readFileSync(path.join(process.env.CLAUDE_CONFIG_DIR || path.join(homedir(), '.claude'), 'plugins', 'known_marketplaces.json'), 'utf8'));
+    return isObject(known?.[name]?.source) ? known[name].source : null;
+  } catch {
+    return null;
+  }
+}
 
 const overrideCmd = program.command('override').description("This Mac's own values for a project (never shared): worktree.dir, knowledge.path, agent, plugins.<plugin>.<key…>");
 

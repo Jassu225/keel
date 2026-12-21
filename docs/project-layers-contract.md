@@ -15,6 +15,9 @@ These fields stay exactly as today: `id`, `name`, `roots`, `remotes`, `board`,
 | `keelProfileUpdatedAt` | ISO string: the store's server time of the version in the file | the daemon only |
 | `keelProfileUpdatedBy` | device id | the daemon only |
 | `settings` | object: a copy of the store's `meta/settings.projectSettings[<id>]` | the daemon (from the store); by hand (pushed back) |
+| `settings.keelPlugins` | string[]: the shared plugin list, `<plugin>@<marketplace>` each, only plugins Keel tracks (the keel marketplace's, and others whose manifest depends on keel); absent = none yet (docs/app-neutral-setup-plan.md, section 2) | `keel project plugins`, by hand; synced as part of `settings` |
+| `keelPluginsApplied` | string[]: the shared list as this Mac last brought every app in line with it; this Mac's own, never synced; what Keel's readers follow (absent = Claude Code's switches) | `keel setup sync` only |
+| `settings.keelMarketplaces` | `{ <marketplace>: <source> }`: where each non-keel marketplace of the list comes from (Claude Code's `known_marketplaces.json` `source` shape) | `keel project plugins` |
 | `overrides` | `Record<string, string>`, dotted keys: `worktree.dir`, `knowledge.path`, `plugins.<plugin>.<key…>` | `keel project`, by hand |
 
 `profile` (the string) and `keelProfile` (the object) are different keys on
@@ -94,11 +97,17 @@ Any other key is a problem (section 4), including the following:
 inside the plugin. It runs with no extra arguments beyond what keel passes
 today (for `start`: the item).
 
-**Switched on in the project:** a plugin is switched on when any of these
-settings files sets `enabledPlugins["<name>@<marketplace>"]` to `true`:
+**Switched on in the project:** once this Mac applied the project's shared plugin
+list (`keelPluginsApplied`, section 1), exactly the plugins it names. Until then: a plugin is switched on when any of these settings files sets
+`enabledPlugins["<name>@<marketplace>"]` to `true`:
 - `<root>/.claude/settings.local.json`;
 - `<root>/.claude/settings.json`;
 - `~/.claude/settings.json`.
+
+The readers, kept equal by `lib/project-sh.spec.ts`: `ksp_plugin_on`/`ksp_plugins_on`
+(`lib/project.sh`), `pluginsOn` (`lib/plugin-refs.ts`), `lib/plugin-list.mjs` (codex-setup,
+auto-ready), keel-board's `enabledPluginKeys` (`src/lib/plugin-jobs.ts`, `web/lib/pluginFolders.ts`).
+What a Claude Code session loads is another question: keel-board `claudePluginKeys`.
 
 `keel` counts as switched on wherever keel's own hooks run.
 

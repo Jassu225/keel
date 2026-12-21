@@ -4,14 +4,14 @@
 // Claude Code: `enabledPlugins` in the settings files of the project's main checkout
 // (a worktree reads its main checkout's .claude/settings.local.json), plus the session's
 // own folder's file when a worktree has one, plus ~/.claude/settings.json
-// (plugin-jobs.ts enabledPluginKeys). Codex: `[plugins."<name>@<market>"]` with
+// (plugin-jobs.ts claudePluginKeys: what Claude Code loads, not the project's shared list). Codex: `[plugins."<name>@<market>"]` with
 // `enabled = true` in the worktree's own .codex/config.toml.
 //
 // Runs every 15 s tick for every session, so nothing is spawned or re-read: each answer is
 // cached against the size and mtime of the files it came from.
 import { statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { enabledPluginKeys, type Locations } from './plugin-jobs.js';
+import { claudePluginKeys, type Locations } from './plugin-jobs.js';
 import { realFs, type RootFs } from './ksroot.js';
 
 /** The plugin names of `name@marketplace` keys, sorted, once each. */
@@ -93,7 +93,7 @@ export class SessionPlugins {
       ...roots.flatMap((r) => [join(r, '.claude', 'settings.local.json'), join(r, '.claude', 'settings.json')]),
       join(this.loc.claudeDir, 'settings.json'),
     ];
-    return this.cached(`claude:${roots.join('\n')}`, files, () => pluginNames(roots.flatMap((r) => enabledPluginKeys(r, this.loc, this.fs))));
+    return this.cached(`claude:${roots.join('\n')}`, files, () => pluginNames(roots.flatMap((r) => claudePluginKeys(r, this.loc, this.fs))));
   }
 
   /** A Codex session's plugins, from the nearest `.codex/config.toml` at or above its folder. */

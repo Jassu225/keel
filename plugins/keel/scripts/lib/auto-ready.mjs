@@ -21,6 +21,7 @@ import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DEFAULT_AGENT, agentName, appOf, isAgent, stateFileOf } from './agents.mjs'
+import { pluginsOn } from './plugin-list.mjs'
 
 const SCRIPTS = dirname(dirname(fileURLToPath(import.meta.url)))
 const PLUGIN = 'keel-messaging'
@@ -79,11 +80,9 @@ function projectIdOf(dir) {
   return id || null
 }
 
-/** keel-messaging is switched on for Claude Code in the project: true in any of its settings files or the user's (lib/project.sh ksp_plugin_on). */
+/** keel-messaging is switched on in the project: its shared list, else Claude Code's switches (lib/plugin-list.mjs). */
 function messagingOn(dir, env) {
-  const main = mainOf(dir)
-  const files = [join(main, '.claude', 'settings.local.json'), join(main, '.claude', 'settings.json'), join(env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'settings.json')]
-  return files.some(f => Object.entries(json(f)?.enabledPlugins ?? {}).some(([k, v]) => k.replace(/@.*$/, '') === PLUGIN && v === true))
+  return pluginsOn(mainOf(dir), env).includes(PLUGIN)
 }
 
 /** keel-board's device list from its daemon's cache, or null. */

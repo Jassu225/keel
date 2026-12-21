@@ -273,11 +273,12 @@ export function defaultLocations(env: NodeJS.ProcessEnv = process.env, home = ho
 }
 
 /**
- * `<name>@<marketplace>` keys switched on in a project: any of its settings files
+ * `<name>@<marketplace>` keys Claude Code switches on in a project: any of its settings files
  * sets one to `true` (`<root>/.claude/settings.local.json`, `<root>/.claude/settings.json`,
- * `~/.claude/settings.json`). Sorted, so "first in key order" is stable.
+ * `~/.claude/settings.json`). Sorted. What a Claude Code session there loads (lib/session-plugins.ts);
+ * what the project has on is enabledPluginKeys.
  */
-export function enabledPluginKeys(root: string, loc: Locations, fs: RootFs = realFs): string[] {
+export function claudePluginKeys(root: string, loc: Locations, fs: RootFs = realFs): string[] {
   const on = new Set<string>();
   for (const f of [join(root, '.claude', 'settings.local.json'), join(root, '.claude', 'settings.json'), join(loc.claudeDir, 'settings.json')]) {
     const ep = asRecord(asRecord(readJson(fs, f))?.enabledPlugins);
@@ -285,6 +286,39 @@ export function enabledPluginKeys(root: string, loc: Locations, fs: RootFs = rea
     for (const [k, v] of Object.entries(ep)) if (v === true && /^[^@\s]+@[^@\s]+$/.test(k)) on.add(k);
   }
   return [...on].sort();
+}
+
+const LISTED_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*(@[A-Za-z0-9._-]+)?$/;
+
+/**
+ * The project's shared plugin list as this Mac applied it (its projects.json entry's
+ * `keelPluginsApplied`, this Mac's own, written once every app here matches the shared
+ * `settings.keelPlugins`; docs/app-neutral-setup-plan.md, section 2) for the main checkout `root`,
+ * as `<name>@<marketplace>` keys (a bare name is the keel marketplace's); null until then.
+ */
+export function listedPluginKeys(root: string, loc: Locations, fs: RootFs = realFs): string[] | null {
+  const projects = asRecord(asRecord(readJson(fs, join(loc.configDir, 'projects.json')))?.projects);
+  if (!projects) return null;
+  const real = (p: string): string => fs.realpath?.(p) ?? p;
+  const want = real(root);
+  for (const e of Object.values(projects)) {
+    const entry = asRecord(e);
+    const roots = Array.isArray(entry?.roots) ? entry.roots : [];
+    if (!roots.some((r) => typeof r === 'string' && real(expandHome(r, loc.home)) === want)) continue;
+    const list = entry?.keelPluginsApplied;
+    if (!Array.isArray(list)) return null;
+    return [...new Set(list.filter((x): x is string => typeof x === 'string' && LISTED_RE.test(x)).map((x) => (x.includes('@') ? x : `${x}@keel`)))].sort();
+  }
+  return null;
+}
+
+/**
+ * `<name>@<marketplace>` keys switched on in a project: its shared list as this Mac applied it
+ * (keel's lib/plugin-refs.ts pluginsOn and lib/project.sh ksp_plugins_on read the same), else
+ * Claude Code's switches (claudePluginKeys). Sorted, so "first in key order" is stable.
+ */
+export function enabledPluginKeys(root: string, loc: Locations, fs: RootFs = realFs): string[] {
+  return listedPluginKeys(root, loc, fs) ?? claudePluginKeys(root, loc, fs);
 }
 
 /**

@@ -113,10 +113,9 @@ app, every resolver would read two apps' files, and a third app adds a third.
 **One shared record per project, followed by every Mac and every app.** Keel checks and fixes
 each Mac against it: when a daemon starts, when a session starts, and at each update.
 
-- In `projects.json`, at the entry's top level (not in `keelProfile`): `plugins: ["keel-board@keel",
-  "keel-linear@keel", …, "ks-karmasuite@karmasuite"]`, synced as its own optional fields
-  `projects/<id>.plugins` + `pluginsUpdatedAt` (merge-written; older code keeps unknown entry keys
-  and ignores them, so no data format raise). Not in `keelProfile`: every released copy refuses a
+- In `projects.json`, in the entry's `settings` (not in `keelProfile`): `keelPlugins: ["keel-board@keel",
+  "keel-linear@keel", …, "ks-karmasuite@karmasuite"]` and `keelMarketplaces`, synced with the rest of
+  `settings` (top-level keys merge-written; older code keeps them, so no data format raise). Not in `keelProfile`: every released copy refuses a
   profile with an unknown key (`profile-check.ts`, `profile-shape.ts`), so older Macs would stop
   receiving profile edits; and a `keelProfile` makes a legacy project "new shape".
 - `keel` is always on and never listed; `keel-master` is never listed.
@@ -226,17 +225,29 @@ approved only while they remain the one fixed command.
 ## Steps
 
 Stage 1:
-1. The list at the entry's top level, synced as `projects/<id>.plugins`; the readers with
-   fallback; the profile checks; the seed; `keel setup sync` and its four triggers. Contract in
-   `docs/project-layers-contract.md`.
-2. Keel's copy: clones, versioned copies, `current`, deps by lock hash, cleanup; the dev marker and
+1. **Done (keel 2.27.0, keel-board 0.38.0):** the list as `settings.keelPlugins` (with
+   `settings.keelMarketplaces`), synced by the existing settings sync (merge writes, so older
+   devices keep it: no data format raise), not a new store field; the readers with fallback (shell,
+   TS, Node, keel-board's daemon and board; `claudePluginKeys` kept for what a Claude Code session
+   loads); the profile checks follow through `pluginOn`; `keel project plugins list|add|remove|seed`.
+   No per-Mac off (the user: everyone follows the list). **Readers follow the list only as this
+   Mac applied it** (`keelPluginsApplied`, the entry's own, never synced), so a Mac never acts on a
+   list its apps don't match yet; until then, Claude Code's switches, as before.
+2. **Next: the daemon enforces the list (user, 2026-12-21: "the daemon has to ensure the shared
+   list is honoured in every project and every worktree where Keel is enabled").** `keel setup
+   sync` (one function, idempotent, under `update.lock`): for every listed project and each of its
+   worktrees, in every app present, install, switch on or off, and write the plugin settings; then
+   `keelPluginsApplied`. keel-board's daemon runs it at start, on a change of the list (its
+   settings listener), and on a timer as a backstop; the launchers before a session starts; the
+   SessionStart hook as a check. Claude Code: installs for the user, switches in the checkout's
+   `.claude/settings.local.json` (its worktrees read it); Codex: each worktree's `.codex/config.toml`.
+3. Keel's copy: clones, versioned copies, `current`, deps by lock hash, cleanup; the dev marker and
    the `plugins.json` migration; `keel root`, shims and the twins with the Claude Code fallback;
    keel-board's third build mode, same release; fixture test.
-3. Claude Code's hooks as trampolines.
-4. `codex-setup.mjs` from the list; Claude Code's installs user-wide and switched per project
-   (migration from local scope); `agents.mjs`; doctor/init per app; `keel setup update` and the
+4. Claude Code's hooks as trampolines.
+5. `agents.mjs`; doctor/init per app; `keel setup update` and the
    first install with no `claude`; `/keel:setup` to the stash.
-5. Tests: `npm run test:codex` gains a run with no `~/.claude` (fake `HOME`): first install, a hook,
+6. Tests: `npm run test:codex` gains a run with no `~/.claude` (fake `HOME`): first install, a hook,
    a ticket start, `keel setup update` from a local clone; a Claude Code run without `codex`; an
    upgrade run from today's layout (shims, registry, keel-board's self-update).
 

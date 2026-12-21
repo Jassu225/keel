@@ -1,0 +1,80 @@
+// Run: node --import tsx --test lib/plugin-list-edit.spec.ts
+// The shared plugin list's pure part (lib/plugin-list-edit.ts) and `keel project plugins` end to end, in a throwaway HOME.
+import assert from 'node:assert/strict'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { dependsOnKeel, keyProblem, seedFromClaude, withPlugin, withoutPlugin } from './plugin-list-edit.js'
+import { SCRIPTS_DIR } from './env.js'
+
+const tmp = (): string => realpathSync(mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'keel-plist-')))
+const put = (p: string, v: unknown) => { mkdirSync(join(p, '..'), { recursive: true }); writeFileSync(p, typeof v === 'string' ? v : JSON.stringify(v)) }
+
+test('keyProblem and dependsOnKeel', () => {
+  assert.equal(keyProblem('keel-linear@keel'), null)
+  assert.equal(keyProblem('ks-karmasuite@karmasuite'), null)
+  assert.match(keyProblem('keel@keel')!, /always on/)
+  assert.match(keyProblem('keel-master@keel')!, /launcher/)
+  for (const bad of ['bare', '@x', 'a@', 'a@b@c', '../x@y']) assert.match(keyProblem(bad)!, /not <plugin>@<marketplace>/, bad)
+  assert.equal(dependsOnKeel({ dependencies: ['keel@keel'] }), true)
+  assert.equal(dependsOnKeel({ dependencies: ['keel'] }), true)
+  assert.equal(dependsOnKeel({ dependencies: ['other@keel'] }), false)
+  assert.equal(dependsOnKeel({}), false)
+})
+
+test('withPlugin / withoutPlugin: one entry per plugin name, sorted', () => {
+  assert.deepEqual(withPlugin(['b@keel', 'a@x'], 'a@y'), ['a@y', 'b@keel'])
+  assert.deepEqual(withoutPlugin(['b@keel', 'a@x'], 'a'), ['b@keel'])
+  assert.deepEqual(withoutPlugin(['b@keel'], 'b@other'), [], 'by name, whatever the marketplace')
+})
+
+test('seedFromClaude: project-scope switches only, Keel tracked plugins only, the marketplace source recorded', () => {
+  const home = tmp(), root = tmp(), plugins = tmp()
+  put(join(root, '.claude', 'settings.json'), { enabledPlugins: { 'keel-slack@keel': true, 'keel-grain@keel': true } })
+  put(join(root, '.claude', 'settings.local.json'), { enabledPlugins: { 'keel@keel': true, 'keel-board@keel': true, 'keel-grain@keel': false, 'ks-karmasuite@karmasuite': true, 'neon@other': true, 'lost@karmasuite': true, 'keel-master@keel': true, 'nokey': true } })
+  put(join(home, '.claude', 'settings.json'), { enabledPlugins: { 'caveman@caveman': true } })
+  put(join(home, '.claude', 'plugins', 'known_marketplaces.json'), { karmasuite: { source: { source: 'git', url: 'git@github.com:example/ks.git' } } })
+  put(join(plugins, 'ks-karmasuite', '.claude-plugin', 'plugin.json'), { name: 'ks-karmasuite', dependencies: ['keel@keel'] })
+  put(join(plugins, 'neon', '.claude-plugin', 'plugin.json'), { name: 'neon' })
+  const pluginRoot = (n: string) => (['ks-karmasuite', 'neon'].includes(n) ? join(plugins, n) : null)
+  const seed = seedFromClaude(root, { home, env: {}, pluginRoot })
+  assert.deepEqual(seed.plugins, ['keel-board@keel', 'keel-slack@keel', 'ks-karmasuite@karmasuite'], 'settings.local.json wins (grain off); keel and keel-master never; caveman (user scope) never')
+  assert.deepEqual(seed.marketplaces, { karmasuite: { source: 'git', url: 'git@github.com:example/ks.git' } })
+  const why = Object.fromEntries(seed.skipped.map((s) => [s.key, s.why]))
+  assert.match(why['neon@other'], /does not depend on keel/)
+  assert.match(why['lost@karmasuite'], /folder was not found/)
+  assert.match(why.nokey, /not <plugin>@<marketplace>/)
+})
+
+test('keel project plugins: seed once, add, remove, list --json; the marketplace map follows the list', () => {
+  const home = tmp(), cfg = join(home, '.keel', 'config'), root = tmp()
+  execFileSync('git', ['init', '-q', '-b', 'main', root])
+  put(join(cfg, 'projects.json'), { v: 1, projects: { p1: { id: 'p1', name: 'p1', remotes: [], roots: [root], settings: { agent: 'codex' } } } })
+  put(join(root, '.claude', 'settings.local.json'), { enabledPlugins: { 'keel-linear@keel': true } })
+  put(join(home, '.claude', 'plugins', 'known_marketplaces.json'), { karmasuite: { source: { source: 'github', repo: 'example/ks' } } })
+  const env = { ...process.env, HOME: home, KEEL_CONFIG_DIR: cfg, CLAUDE_CONFIG_DIR: join(home, '.claude'), KEEL_BOARD_DATA: join(home, 'board') }
+  const kp = (...a: string[]) => spawnSync(join(SCRIPTS_DIR, 'keel-project'), ['plugins', ...a], { cwd: root, env, encoding: 'utf8' })
+  const listed = () => JSON.parse(kp('--json').stdout)
+  assert.equal(listed().plugins, null)
+  assert.match(kp().stdout, /Shared list of p1: none yet/)
+  const seeded = kp('seed')
+  assert.equal(seeded.status, 0, seeded.stderr)
+  assert.deepEqual(listed().plugins, ['keel-linear@keel'])
+  assert.equal(kp('seed').status, 1, 'once only')
+  assert.equal(kp('add', 'ks-karmasuite@karmasuite').status, 0)
+  const l = listed()
+  assert.deepEqual(l.plugins, ['keel-linear@keel', 'ks-karmasuite@karmasuite'])
+  assert.deepEqual(l.marketplaces, { karmasuite: { source: 'github', repo: 'example/ks' } })
+  assert.equal(l.applied, null, 'nothing applied on this Mac yet')
+  assert.deepEqual(l.on, ['keel-linear'], 'so Claude Code\'s switches still decide here, not the shared list')
+  assert.match(kp().stdout, /Applied on this Mac: not yet/)
+  assert.equal(kp('add', 'x@nowhere').status, 1, 'a marketplace nobody knows')
+  assert.equal(kp('add', 'keel@keel').status, 1)
+  assert.equal(kp('remove', 'ks-karmasuite').status, 0)
+  assert.deepEqual(listed().marketplaces, {}, 'no plugin of karmasuite left: its source goes too')
+  assert.equal(kp('remove', 'ks-karmasuite').status, 1)
+  const entry = JSON.parse(readFileSync(join(cfg, 'projects.json'), 'utf8')).projects.p1
+  assert.equal(entry.settings.agent, 'codex', 'other settings kept')
+})
