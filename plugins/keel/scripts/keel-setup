@@ -1417,15 +1417,23 @@ U_ANY=0 U_REFRESHED=" " U_REFRESH_ERR="" U_DEP_CHANGED=0
 U_CLAUDE="${KEEL_CLAUDE_BIN:-claude}"
 
 ulog() { # a line for the person (stderr with --json) and update.log
-  printf '[%s] [keel setup update] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >>"$U_LOG" 2>/dev/null
+  printf '[%s] [keel setup update] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" 2>/dev/null >>"$U_LOG"
   if [ "$U_JSON" = 1 ]; then printf '%s\n' "$*" >&2; else printf '%s\n' "$*"; fi
 }
 ulog_out() { # a command's output: update.log only, indented
-  [ -n "$1" ] && printf '%s\n' "$1" | sed 's/^/    /' >>"$U_LOG" 2>/dev/null
+  [ -n "$1" ] && printf '%s\n' "$1" | sed 's/^/    /' 2>/dev/null >>"$U_LOG"
   return 0
 }
 u_tail() { printf '%s' "$1" | tail -3 | tr '\n' ' ' | sed 's/ *$//' | cut -c1-300; }
 u_fail() { U_FAILS="${U_FAILS:+$U_FAILS; }$*"; }
+# What a network failure really was, when the output shows it: a proxy in this shell's environment (HTTPS_PROXY,
+# ALL_PROXY: a sandboxed session's, or one that ended) on a local port nobody listens on. Else nothing.
+u_net_hint() { # command output
+  local port
+  port="$(printf '%s' "$1" | sed -n -E "s/.*(Failed to connect to|connect to) (127\.0\.0\.1|localhost) port ([0-9]+).*/\3/p" | head -1)"
+  [ -n "$port" ] || return 0
+  printf " (not GitHub: this shell's proxy setting (HTTPS_PROXY/ALL_PROXY) points at port %s on this Mac, where nothing listens; it comes from a sandboxed or ended session. Run keel setup update in a plain terminal, or leave it to keel-board's daemon)" "$port"
+}
 
 # Take update.lock. 1 = held by a live run (its pid alive and under 2 h old).
 update_lock() {
@@ -1468,7 +1476,7 @@ refresh_marketplace() { # marketplace
   out="$(cd "${proj:-$HOME}" 2>/dev/null; "$U_CLAUDE" plugin marketplace update "$mk" </dev/null 2>&1)"; rc=$?
   ulog_out "$out"
   if [ "$rc" != 0 ]; then
-    U_REFRESH_ERR="claude plugin marketplace update $mk failed (exit $rc)${out:+: $(u_tail "$out")}"; return 1
+    U_REFRESH_ERR="claude plugin marketplace update $mk failed (exit $rc)${out:+: $(u_tail "$out")}$(u_net_hint "$out")"; return 1
   fi
   U_REFRESHED="$U_REFRESHED$mk "
 }
@@ -1700,7 +1708,7 @@ update_clone() { # root check(0|1)
     ulog "fetching $up in $repo"
     out="$(git -C "$repo" fetch --quiet </dev/null 2>&1)"; rc=$?
     ulog_out "$out"
-    if [ "$rc" != 0 ]; then U_STATE=failed U_REASON="git fetch failed (exit $rc)${out:+: $(u_tail "$out")}"; return; fi
+    if [ "$rc" != 0 ]; then U_STATE=failed U_REASON="git fetch failed (exit $rc)${out:+: $(u_tail "$out")}$(u_net_hint "$out")"; return; fi
     for p in ${plugs[@]+"${plugs[@]}"}; do
       f="$(plugin_version "$repo/plugins/$p")"
       t="$(git -C "$repo" show "$up:plugins/$p/.claude-plugin/plugin.json" 2>/dev/null | jq -r '.version // empty' 2>/dev/null)"
@@ -1717,7 +1725,7 @@ update_clone() { # root check(0|1)
   ulog "git pull --ff-only in $repo ($up)"
   out="$(git -C "$repo" pull --ff-only </dev/null 2>&1)"; rc=$?
   ulog_out "$out"
-  if [ "$rc" != 0 ]; then U_STATE=failed U_REASON="git pull --ff-only failed (exit $rc)${out:+: $(u_tail "$out")}"; return; fi
+  if [ "$rc" != 0 ]; then U_STATE=failed U_REASON="git pull --ff-only failed (exit $rc)${out:+: $(u_tail "$out")}$(u_net_hint "$out")"; return; fi
   head1="$(git -C "$repo" rev-parse HEAD 2>/dev/null)"
   for p in ${plugs[@]+"${plugs[@]}"}; do
     t="$(plugin_version "$repo/plugins/$p")"
@@ -1762,6 +1770,11 @@ update_cmd() {
   local cfg; cfg="$(ksc_dir)"
   mkdir -p "$cfg" 2>/dev/null
   U_LOG="$cfg/update.log" U_LOCK="$cfg/update.lock"
+  # A shell that can't write there (a sandboxed one) would read every lock as taken or stale: say what it is.
+  if ! { [ -d "$cfg" ] && [ -w "$cfg" ]; }; then
+    U_STATE=failed U_REASON="$cfg can't be written from this shell (a sandboxed session's?): run keel setup update in a plain terminal, or leave it to keel-board's daemon"
+    update_report "$by" false; return 1
+  fi
   if ! update_lock; then
     U_STATE=busy U_REASON="another update is running (pid $(cat "$U_LOCK/pid" 2>/dev/null || echo '?'), started $(cat "$U_LOCK/startedAt" 2>/dev/null || echo '?'))"
     ulog "$U_REASON"
