@@ -19,6 +19,18 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
 
 ## Keel (updates and guards)
 
+- **Other plugins a project needs or wants, tracked and synced like Keel's.**
+  App-neutral setup (docs/app-neutral-setup-plan.md) syncs only Keel's plugins
+  and plugins that depend on Keel. Keel already depends on or recommends some
+  outside plugins (Plannotator today; others a project's profile may need), and
+  a person may want more synced per project (Neon, caveman, …). Two layers to
+  design: what **Keel requires or recommends** (declared by Keel or a
+  project's profile plugin, enforced) and what **the person adds** (their own
+  per-project list, with a UI on the board's Settings), both kept in sync on
+  every Mac and app like the Keel list; and how the two combine (which wins
+  when one requires what the other removes; whether a recommendation installs
+  or only offers). Asked by the user on 2026-12-21.
+
 - **A phase appended to `state.yaml` can land inside `time_spent:`** (bug,
   reported 2026-12-21 by karmasuite-master on Mac B, keel 2.25.2, workflow v2,
   KAR-13750). `keel start` writes the file with `phases:` last; the time

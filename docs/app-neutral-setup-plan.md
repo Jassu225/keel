@@ -2,8 +2,7 @@
 
 Proposed 2026-12-21 (user's direction, memory `project-codex-independent`). Revised the same
 day after a Fable review that checked it against the code, and after the user's answers (Inbox
-thread "App-neutral setup"). Draft: one decision is still open (the guard in section 2); nothing
-is built.
+thread "App-neutral setup"). Every decision for stage 1 is made; nothing is built yet.
 
 Supersedes two decisions of `docs/keel-setup-plan.md` (2026-12-18): "Nothing new is stored"
 (Claude Code's `enabledPlugins` as the record) and "Claude Code is required; a Mac with Codex
@@ -109,7 +108,7 @@ Plannotator has one program in `~/.local/bin` and a thin hookup per app, install
 Why not **A** (teach every resolver both apps' caches): keel-board and keel-master belong to no
 app, every resolver would read two apps' files, and a third app adds a third.
 
-### 2. A project's plugins are a Keel setting (user, 2026-12-21; the guard still open)
+### 2. A project's plugins are a Keel setting (user, 2026-12-21)
 
 **One shared record per project, followed by every Mac and every app.** Keel checks and fixes
 each Mac against it: when a daemon starts, when a session starts, and at each update.
@@ -130,11 +129,15 @@ each Mac against it: when a daemon starts, when a session starts, and at each up
   SessionStart hook of a session opened by hand (switches fixed at once; a newly installed plugin
   loads at the next session or `/reload-plugins`). The hook path stays fast: it compares a stamp
   of the record with the last one applied and only then runs the fix.
+- **Scope (user, 2026-12-21):** only Keel's marketplace plugins and plugins of other marketplaces
+  that declare a dependency on Keel (today `ks-karmasuite`, and the `ks-suite` bundle until stage 2
+  settles it). Everything else (Plannotator, Neon, caveman, …) stays each Mac's own; Keel never
+  installs, removes or switches it. A tracked plugin's marketplace is stored in the record and added
+  on a Mac that lacks it, without asking. Outside plugins Keel or a person wants synced: backlog.
 - **Trust:** being on gates code outside the sandbox (rules, `sources[].start`,
   `events.worktree-setup`, daemon jobs, `masterPlugins`), so the shared store now decides what
-  runs on every Mac (the user's choice: one person's Macs, one store). **Open:** whether a plugin
-  from a marketplace this Mac has never used waits for one yes on that Mac (recommended) or follows
-  too.
+  runs on every Mac (the user's choice: one person's Macs, one store); whoever holds the store key
+  can list any plugin that declares a dependency on Keel.
 - **Two questions, two readers.** *Wanted and armed here* (rules, sources, events, jobs,
   `devices/<id>.projectPlugins`): `ksp_plugins_on` (shell), `pluginsOn` (keel TS), keel-board's
   `enabledPluginKeys` and its web twin, all reading the entry, falling back to Claude Code's
@@ -217,7 +220,6 @@ approved only while they remain the one fixed command.
 
 ## Open decisions (in the user's Inbox)
 
-- The guard for a new marketplace (section 2).
 - (asked in stage 2, when it matters) Retire `ks-suite` once the Claude Code adapter
   installs from the list (it is only a `dependencies` list and puts back a plugin switched off
   here), or keep it and have the doctor flag differences.
