@@ -21,6 +21,9 @@ device sends Brief me / Restart / Stop as a `masterRequests` doc or a settings
 change in the store, which that daemon turns into a file in `requests/`, so the
 mod sees no difference (keel-board README, "Several devices").
 
+- **The app.** Claude Code, or Codex when the board's Settings → Master says so (keel 2.36.0). In Codex there is
+  no Remote Control, the project's own master-only plugins don't load, and the keel-board daemon does what
+  `hooks/register.ts` does in Claude Code (`plugins/keel-board/docs/briefing.md`, "A master in Codex").
 - **Names.** Claude's peer name and the Remote Control name are
   `<project name>-master` (the project's name in `~/.keel/config/projects.json`),
   for example `karmasuite-master` and `agent-works-master`. `keel-board peers`

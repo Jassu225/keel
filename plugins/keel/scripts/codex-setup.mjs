@@ -10,6 +10,7 @@
 //   name <session> <name>   give a session that name, the one `codex queue --thread` takes
 //   ready <dir>             exit 0 when a Codex session in <dir> would get Keel, else 1 and why
 //   sync-state [<dir>…]     for keel setup sync: JSON of what Codex has, and each worktree's switches
+//   master-plugin           for keel master start: keel-master in Codex, switched off for the user
 //   sync-add <plugin>       for keel setup sync: install a keel plugin in Codex, switched off for the user
 //   sync-switch <dir> <id>=true|false…   for keel setup sync: patch only those [plugins] tables of a worktree's Keel config
 //   autostops               one line, "an auto run will stop at: …", when a Codex auto run would stop on a
@@ -46,7 +47,7 @@ import { dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 import { fileURLToPath } from 'node:url'
 import { appBin } from './lib/apps.mjs'
-import { configDir, pluginDir } from './lib/keel-home.mjs'
+import { boardDataDir, boardFiles, configDir, pluginDir } from './lib/keel-home.mjs'
 import { pluginsOn } from './lib/plugin-list.mjs'
 
 const SCRIPTS = dirname(fileURLToPath(import.meta.url))
@@ -303,8 +304,14 @@ export function listedForCodex(file = join(configDir(process.env, HOME), 'projec
   }
   return { names, all: any && all, any }
 }
-/** Whether Codex should have plugin <name>: keel; one a shared list names; else (a project without a list) one Claude Code has installed. */
+/** Whether a project's master on this Mac runs (or last ran) in Codex: its session.json says so. */
+function codexMasterHere() {
+  const root = boardFiles(boardDataDir()).master
+  try { return readdirSync(root).some(id => json(join(root, id, 'session.json'))?.app === 'codex') } catch { return false }
+}
+/** Whether Codex should have plugin <name>: keel; keel-master while a master here runs in Codex (it is on no list, and never installed in Claude Code); one a shared list names; else (a project without a list) one Claude Code has installed. */
 function isWanted(name, installs, listed, has) {
+  if (name === 'keel-master') return codexMasterHere()
   if (name === 'keel' || listed.names.has(name)) return true
   if (listed.all) return false
   return installs ? claudeHasInstalled(name, installs) : has.has(name)
@@ -338,6 +345,15 @@ function messagingRulesChange(want, installs) {
   const listed = listedForCodex()
   if ((!installs && !listed.all) || isWanted('keel-messaging', installs, listed, new Set()) || !(read(MESSAGING_RULES) ?? '').startsWith(OURS)) return null
   return { say: `remove ${tilde(MESSAGING_RULES)}: no project uses keel-messaging`, do: () => unlinkSync(MESSAGING_RULES) }
+}
+/** keel-master in Codex at this Keel's version, off for the user: keel master start --app codex, before its first start. */
+function masterPlugin() {
+  const v = version(rootOf('keel-master') ?? ''), has = codexHas('keel-master')
+  if (has?.version && has.version === v) { if (has.enabled) switchOff('keel-master@keel'); return 0 }
+  try { updatePlugin('keel-master') } catch (e) { console.error(`keel: ${e.message}`); return 1 }
+  if (codexHas('keel-master')) return 0
+  console.error("keel: Codex's plugin list has no keel-master: keel setup update")
+  return 1
 }
 /** What Codex has: name → { version, enabled }, from `codex plugin list --json` when it knows it, else its cache. */
 function codexHas(name) {
@@ -1353,8 +1369,8 @@ function syncSwitch(dir, sets) {
 const [, me, cmd, arg, arg2] = process.argv
 if (me && existsSync(me) && realpathSync(me) === fileURLToPath(import.meta.url)) {
   try {
-    const commands = { autostops: () => { const l = autoStopsLine(); if (l) console.log(l); return 0 }, setup, doctor, update, able, worktree: () => worktree(arg ?? '.'), ready: () => ready(arg ?? '.'), name: () => name(arg, arg2), 'sync-state': () => { console.log(JSON.stringify(syncState(process.argv.slice(3)))); return 0 }, 'sync-add': () => { if (!arg) return 2; updatePlugin(arg); return 0 }, 'sync-switch': () => syncSwitch(arg, process.argv.slice(4)) }
-    if (!commands[cmd]) { console.error('usage: codex-setup.mjs setup|doctor|update|able|autostops|worktree <dir>|ready <dir>|name <session> <name>|sync-state [<dir>…]|sync-add <plugin>|sync-switch <dir> <id>=true|false…'); process.exit(2) }
+    const commands = { autostops: () => { const l = autoStopsLine(); if (l) console.log(l); return 0 }, setup, doctor, update, able, worktree: () => worktree(arg ?? '.'), ready: () => ready(arg ?? '.'), 'master-plugin': masterPlugin, name: () => name(arg, arg2), 'sync-state': () => { console.log(JSON.stringify(syncState(process.argv.slice(3)))); return 0 }, 'sync-add': () => { if (!arg) return 2; updatePlugin(arg); return 0 }, 'sync-switch': () => syncSwitch(arg, process.argv.slice(4)) }
+    if (!commands[cmd]) { console.error('usage: codex-setup.mjs setup|doctor|update|able|autostops|worktree <dir>|ready <dir>|master-plugin|name <session> <name>|sync-state [<dir>…]|sync-add <plugin>|sync-switch <dir> <id>=true|false…'); process.exit(2) }
     process.exit(await commands[cmd]())
   } catch (e) { console.error(`keel: ${e.message}`); process.exit(1) }
 }

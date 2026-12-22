@@ -16,7 +16,11 @@ prefix_rule(pattern=["keel", "session", "restart"], decision="allow")
 # also refuses them, and a unit other than the checkout's own, when run from Codex (a flag later in the line is not a prefix).
 prefix_rule(pattern=["keel", "session", "restart", ["--master", "--stop", "--force", "--handoff", "--project", "--apply", "--apply-master"]], decision="prompt",
   match=["keel session restart --master --stop", "keel session restart --apply 1 /x p codex"], not_match=["keel session restart --rc", "keel session restart"])
-prefix_rule(pattern=["keel", ["start", "worktree", "config", "master"]], decision="prompt")
+prefix_rule(pattern=["keel", ["start", "worktree", "config"]], decision="prompt")
+# `keel master restart` and `stop` have no rule on purpose: they run inside the sandbox, where only a master's own session can
+# write the file that asks keel-board's daemon for it. An allow rule here would let any session ask.
+prefix_rule(pattern=["keel", "master", "start"], decision="prompt",
+  match=["keel master start --project x"], not_match=["keel master restart --handoff /x.md", "keel master stop --handoff /x.md"])
 prefix_rule(pattern=["keel", "session", "start"], decision="prompt")
 
 # A message arrives in the other session as if the person had typed it, so they see it first.
@@ -24,6 +28,10 @@ prefix_rule(pattern=["codex", "queue"], decision="prompt")
 
 prefix_rule(pattern=["keel-board", ["status", "devices", "device-id", "peers", "commands", "session", "master-address", "backup-enabled"]], decision="allow")
 prefix_rule(pattern=["keel-board", "desk", "show"], decision="allow")
+# A master's Briefing runs with nobody there to answer. `add`, `evidence` and `run` write to the Desk: in Codex the command
+# itself refuses them outside a master's session (briefing-cli.ts). Never `daily`: it takes and prints any JSON file.
+prefix_rule(pattern=["keel-board", "briefing", ["context", "find", "add", "evidence", "run"]], decision="allow",
+  match=["keel-board briefing context --json", "keel-board briefing run start --trigger schedule"], not_match=["keel-board backup", "keel-board briefing daily set 2026-01-01 --part log-in /x.json"])
 prefix_rule(pattern=["keel-board", "auto", "status"], decision="allow",
   match=["keel-board auto status"], not_match=["keel-board auto on", "keel-board auto off"])
 prefix_rule(pattern=["keel-board", ["device-run", "backup", "restore", "archive", "start", "stop", "restart", "update"]], decision="prompt",

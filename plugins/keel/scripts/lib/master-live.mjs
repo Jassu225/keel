@@ -10,7 +10,9 @@
 //           one: the session was resumed). Busy or idle is the module's heartbeat.json.
 //   codex   keel's live record of the thread, <keel data>/codex-sessions/<id>.live.json: the pid,
 //           still the process that started then, in the master's folder. Busy or idle is its
-//           `status`, so a Codex master needs no heartbeat.
+//           `status`, so a Codex master needs no heartbeat. A turn that fails (an API error, the
+//           usage limit) runs no Stop hook, so a record saying busy is checked against the end of
+//           the session's own log (`log`), where Codex writes that the turn is over.
 // An app this copy doesn't know: null (it can't say).
 //
 // The same file, byte for byte, is in
@@ -19,7 +21,7 @@
 //
 // Plain ESM, Node built-ins only: `node` runs it with no build step.
 import { execFileSync } from 'node:child_process';
-import { readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { closeSync, fstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { pluginDir } from './keel-home.mjs';
@@ -29,7 +31,7 @@ import { pluginDir } from './keel-home.mjs';
 /** @typedef {{ sessionId: string, at: string, busy: boolean }} Beat */
 /**
  * For tests: the folders, and what `ps` would say.
- * @typedef {{ claudeSessions?: string, codexSessions?: string, isClaude?: (pid: number) => boolean, startOf?: (pid: number) => string | null | undefined }} MasterDeps
+ * @typedef {{ claudeSessions?: string, codexSessions?: string, isClaude?: (pid: number) => boolean, startOf?: (pid: number) => string | null | undefined, now?: number }} MasterDeps
  */
 
 /** How often a Codex master's beat moves (the module's heartbeat does every 30 s). */
@@ -103,6 +105,28 @@ function claudeMaster(session, deps) {
   return null;
 }
 
+/** How long a record must have said busy before the log is asked: a new turn's start is in there by then. */
+const TURN_SETTLE_MS = 30_000;
+const LOG_TAIL = 256 * 1024;
+
+/** Whether the last thing a Codex session's log says about turns is that one ended. @param {unknown} path */
+function turnOver(path) {
+  if (typeof path !== 'string' || !path.endsWith('.jsonl')) return false;
+  let fd;
+  try {
+    fd = openSync(/* turbopackIgnore: true */ path, 'r');
+    const size = fstatSync(fd).size;
+    const buf = Buffer.alloc(Math.min(size, LOG_TAIL));
+    readSync(fd, buf, 0, buf.length, size - buf.length);
+    const turns = buf.toString('utf8').match(/"type":"event_msg","payload":\{"type":"(?:task_started|task_complete|turn_aborted)"/g);
+    return !!turns && !turns[turns.length - 1]?.includes('task_started');
+  } catch {
+    return false;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
 /** @param {MasterRecord} session @param {MasterDeps} deps @returns {MasterProcess | null} */
 function codexMaster(session, deps) {
   if (!/^[\w-]+$/.test(session.sessionId)) return null;
@@ -115,7 +139,8 @@ function codexMaster(session, deps) {
   const started = (deps.startOf ?? startOf)(r.pid);
   // ps could not say: the record is trusted, as keel-board's list of Codex sessions does.
   if (started !== undefined && (started === null || squash(started) !== squash(r.procStart))) return null;
-  return { pid: r.pid, busy: r.status === 'busy' ? true : r.status === 'idle' ? false : null };
+  if (r.status === 'busy') return { pid: r.pid, busy: !((deps.now ?? Date.now()) - Date.parse(r.statusAt) > TURN_SETTLE_MS && turnOver(r.log)) };
+  return { pid: r.pid, busy: r.status === 'idle' ? false : null };
 }
 
 /**

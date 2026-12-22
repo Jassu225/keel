@@ -15,6 +15,7 @@
 // POST { projectId, removeCommand?, agent?, gcsArchive?, reminders?, transcriptBackup?, briefing? } → persist
 //      (briefing names/halfTime need no project; everything else does: 400 without one)
 // POST { action: 'masterDevice', projectId, deviceId: string | null }   → meta/settings.masters[projectId].deviceId
+// POST { action: 'masterApp', projectId, app: 'claude' | 'codex' }      → .app, from the master's next start on
 // POST { action: 'masterStop', projectId, stopped: boolean }            → .stopped, and .stoppedAt (now, or null)
 //   Settings → Masters and the Desk master card; store-only, one action per request
 //   (the same code as /api/devices' changes: lib/devicesdb.ts). 409 before the device backfill.
@@ -273,7 +274,7 @@ export async function POST(req: Request): Promise<NextResponse> {
   }
   // A master action (Settings → Masters, the Desk master card): store-only, not a settings block.
   const action = (body as { action?: unknown }).action;
-  if (action === 'masterDevice' || action === 'masterStop') {
+  if (action === 'masterDevice' || action === 'masterStop' || action === 'masterApp') {
     const readOnly = queuedWriteRefusal();
     if (readOnly) return readOnly;
     try {

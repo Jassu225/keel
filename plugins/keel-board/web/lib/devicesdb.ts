@@ -21,7 +21,8 @@
 // `data` (pb_migrations/1700000007_devices.js), read-modify-write of `data`.
 import type PocketBase from 'pocketbase';
 import { outboxEntries, overlay } from './outbox';
-import { isProjectId, masterSettingOf } from './projects';
+import { AGENTS, agentInfo } from './agents';
+import { isProjectId, masterApps, masterSettingOf } from './projects';
 import { legacyMasterProject } from './masterFiles';
 import { followsProject } from './masterView';
 import { adminFirestore, fsRead, fsWrite, getProjectDoc, pbClient, pbMergeData, pbMergeLocked, pbWriteGate, plainData, serverConfig, settingsLockPath, SETTINGS_PATH, type PbRows, type ServerConfig } from './serverdb';
@@ -42,6 +43,8 @@ export type DevicesChange =
   | { action: 'forget'; deviceId: string; forgotten: boolean }
   /** The device that runs a project's master; null = the project has none. */
   | { action: 'masterDevice'; projectId: string; deviceId: string | null }
+  /** The app a project's master runs in, from its next start on. */
+  | { action: 'masterApp'; projectId: string; app: string }
   /** Stop a project's master (no restarts, no scheduled runs) or start it again. */
   | { action: 'masterStop'; projectId: string; stopped: boolean };
 
@@ -180,7 +183,7 @@ export function planDevicesChanges(state: DevicesState, changes: DevicesChange[]
   let legacyDeviceWrite: string | null = null;
 
   for (const c of changes) {
-    if (c.action === 'masterDevice' || c.action === 'masterStop') {
+    if (c.action === 'masterDevice' || c.action === 'masterStop' || c.action === 'masterApp') {
       // The board seeds `masters` only as the daemon does (lib/master-device mastersFillIn): while the old master is on another
       // device and no masterProjectId says which project it is, that device's daemon decides it on its first 0.15 start.
       if (!stored && legacyDevice && !settings.masterProjectId && legacyDevice !== state.self) {
@@ -208,10 +211,17 @@ export function planDevicesChanges(state: DevicesState, changes: DevicesChange[]
             ? { deviceId: null, stopped: false, stoppedAt: null }
             : c.deviceId === entryOf(c.projectId).deviceId
               ? { ...cur, deviceId: c.deviceId }
-              : { deviceId: c.deviceId, stopped: true, stoppedAt: new Date(now).toISOString() };
+              : { ...(cur.app ? { app: cur.app } : {}), deviceId: c.deviceId, stopped: true, stoppedAt: new Date(now).toISOString() };
         // The old single master's device, for a device still on 0.14 (it supervises masterDeviceId); not when the project is left with none.
         const legacyOf = settings.masterProjectId || (legacyDevice ? legacyProject : null);
         if (c.deviceId !== null && legacyOf === c.projectId && c.deviceId !== legacyDevice) legacyDeviceWrite = c.deviceId;
+      } else if (c.action === 'masterApp') {
+        if (!cur.deviceId) throw new DevicesError('This project has no master: pick a device first.', 409);
+        // Only an app the device says it has: an older one would ignore the setting and start Claude Code.
+        const { offered } = masterApps(byId.get(cur.deviceId), null);
+        if (!offered.includes(c.app)) throw new DevicesError(`${nameOf(cur.deviceId)} can't run a master in ${agentInfo(c.app).name}.`, 409);
+        if (stored && cur.app === c.app) continue;
+        masters[c.projectId] = { ...cur, app: c.app };
       } else {
         if (!cur.deviceId) throw new DevicesError('This project has no master: pick a device first.', 409);
         // Already so: nothing to write (while `masters` is absent it is written all the same, so the press takes effect).
@@ -304,7 +314,7 @@ export async function applyDevicesChanges(changes: DevicesChange[], now: number 
   }
   const knownProjects = new Set<string>();
   for (const c of changes) {
-    if ((c.action === 'masterDevice' || c.action === 'masterStop') && !knownProjects.has(c.projectId) && (await getProjectDoc(c.projectId))) {
+    if ((c.action === 'masterDevice' || c.action === 'masterStop' || c.action === 'masterApp') && !knownProjects.has(c.projectId) && (await getProjectDoc(c.projectId))) {
       knownProjects.add(c.projectId);
     }
   }
@@ -325,6 +335,11 @@ export function parseChanges(body: unknown): DevicesChange[] {
         throw new DevicesError('masterDevice: deviceId must be a device id or null', 400);
       }
       return { action: 'masterDevice', projectId: c.projectId, deviceId: c.deviceId === null ? null : (c.deviceId as string).trim() };
+    }
+    if (c?.action === 'masterApp') {
+      if (!isProjectId(c.projectId)) throw new DevicesError('masterApp: projectId must be a project id', 400);
+      if (typeof c.app !== 'string' || !AGENTS.some((a) => a.id === c.app)) throw new DevicesError(`masterApp: app must be one of: ${AGENTS.map((a) => a.id).join(', ')}`, 400);
+      return { action: 'masterApp', projectId: c.projectId, app: c.app };
     }
     if (c?.action === 'masterStop') {
       if (!isProjectId(c.projectId)) throw new DevicesError('masterStop: projectId must be a project id', 400);

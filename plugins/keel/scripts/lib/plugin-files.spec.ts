@@ -63,6 +63,22 @@ for (const s of ['project-manager', 'create_plan', 'implement-plan']) {
   })
 }
 
+// The master's run unattended (a Briefing at 06:00), so none may depend on the agent noticing a cut.
+test("every keel-master skill fits in what Codex reads when a message names it, and each reference is there and used", { skip }, () => {
+  const root = join(REPO, 'plugins/keel-master/skills')
+  for (const s of readdirSync(root)) {
+    const dir = join(root, s), refDir = join(dir, 'references')
+    const text = readFileSync(join(dir, 'SKILL.md'), 'utf8')
+    const refs = existsSync(refDir) ? readdirSync(refDir).filter((f) => f.endsWith('.md')).map((f) => `references/${f}`) : []
+    // Only SKILL.md arrives with the message; a reference is a file the agent opens itself.
+    assert.ok(Buffer.byteLength(text) <= 8000, s)
+    // A reference may send the reader on to another one.
+    const all = [text, ...refs.map((f) => readFileSync(join(dir, f), 'utf8'))].join('\n')
+    for (const f of refs) assert.ok(all.replaceAll(`# ${f}`, '').includes(f.replace('references/', '')), `${s}/${f} is never read`)
+    for (const f of new Set(text.match(/references\/[\w-]+\.md/g))) assert.ok(refs.includes(f), `${s}/${f} is missing`)
+  }
+})
+
 test('rules/codex.md says any skill may arrive cut off at 8,000 bytes, without naming one', () => {
   const rule = readFileSync(join(KEEL, 'rules/codex.md'), 'utf8').match(/^- \*\*Long skills arrive cut off:.*$/m)?.[0] ?? ''
   assert.match(rule, /8,000 bytes/)

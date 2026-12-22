@@ -5,7 +5,8 @@
 // No dependencies, like agents.mjs.
 //
 // The question is whether the session can reach the project's master by some route.
-//   Claude Code: yes (Remote Control, as before).
+//   Claude Code: yes (Remote Control), unless the project's master runs in Codex: then it needs
+//   the same route as a Codex session, below.
 //   Codex: has no Remote Control. It reaches the master over the message board, which needs
 //   keel-messaging switched on in the project on both sides: for Claude Code here (what
 //   `codex-setup.mjs worktree` copies into the checkout's Codex config), and in the project on
@@ -38,10 +39,12 @@ const PLUGIN = 'keel-messaging'
  * @returns {{ ok: true, warnings: string[] } | { ok: false, reason: string }}
  */
 export function decide({ app, project, messagingHere, devices, inboxMcp = null, claudeHere = true }) {
-  if (app === DEFAULT_AGENT) return { ok: true, warnings: [] }
+  const codexMaster = Array.isArray(devices?.devices) && !!project && devices.devices.some(d => Array.isArray(d?.masterProjects) && d.masterProjects.includes(project) && d.masters?.[project]?.session?.app === 'codex')
+  if (app === DEFAULT_AGENT && !codexMaster) return { ok: true, warnings: [] }
   const name = agentName(app)
   const refuse = (what, fix) => ({ ok: false, reason: `Auto-mode in ${name} needs a route to the project's master, and ${what}. ${fix}`.trim() })
-  const useClaude = claudeHere ? `Or start with --app ${DEFAULT_AGENT}.` : ''
+  // Another app is a way out only where the master has Remote Control.
+  const useClaude = codexMaster ? '(The master runs in Codex, which has no Remote Control.)' : claudeHere ? `Or start with --app ${DEFAULT_AGENT}.` : ''
   if (!project) return refuse("this folder isn't in a project Keel works in", `Add it with keel project add. ${useClaude}`)
   if (!messagingHere) {
     return refuse(`${name} reaches it through ${PLUGIN}, which isn't switched on in this project`, `Install ${PLUGIN} in the project and switch it on (keel setup), then try again. ${useClaude}`)
@@ -59,7 +62,7 @@ export function decide({ app, project, messagingHere, devices, inboxMcp = null, 
   } else if (!plugins.includes(PLUGIN)) {
     return refuse(`${PLUGIN} isn't switched on in this project on ${label}, which runs the master`, `Install ${PLUGIN} there too. ${useClaude}`)
   }
-  const warnings = inboxMcp === false
+  const warnings = app !== DEFAULT_AGENT && inboxMcp === false
     ? [`${name} has no Plannotator Inbox tool: the auto run's report and the 20-minute fallback go to the Inbox. Add it with keel setup codex.`]
     : []
   return { ok: true, warnings }
@@ -108,7 +111,7 @@ function inboxMcpOf(env) {
  * @param {NodeJS.ProcessEnv} [env]
  */
 export function autoReadyFor(app, dir, env = process.env) {
-  if (app === DEFAULT_AGENT) return decide({ app })
+  if (app === DEFAULT_AGENT) return decide({ app, project: projectIdOf(dir), messagingHere: messagingOn(dir, env), devices: devicesOf(dir) })
   return decide({ app, project: projectIdOf(dir), messagingHere: messagingOn(dir, env), devices: devicesOf(dir), inboxMcp: inboxMcpOf(env), claudeHere: appBin('claude', env) !== null })
 }
 

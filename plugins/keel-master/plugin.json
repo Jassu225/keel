@@ -1,0 +1,11 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "keel-master",
+  "version": "0.9.0",
+  "description": "The keel-board master session: reads Slack and Grain into the Desk board on a schedule and wakes itself on requests from the keel-board daemon and board",
+  "extensions": {
+    "com.openai": {
+      "hooks": {}
+    }
+  }
+}

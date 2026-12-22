@@ -29,7 +29,7 @@ import {
 import { homedir } from 'node:os';
 import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { spawn, spawnSync } from 'node:child_process';
+import { execFile, spawn, spawnSync } from 'node:child_process';
 import { loadConfig } from './lib/config.js';
 import { childEnv } from './lib/child-env.js';
 import { daemonGates, tryBackupAllowed, tryMode, tryModeLogLine, tryStoreRefusal } from './lib/trymode.js';
@@ -92,6 +92,8 @@ import {
   type DaemonState,
 } from './lib/master.js';
 import { masterApp, masterBeat, masterProcess, type MasterProcess } from './lib/master-live.mjs';
+import { deliverRequest, takeAsk, tellAskFailed } from './lib/master-codex.js';
+import type { Trigger as MasterTrigger } from './lib/master.js';
 import { effectiveMasterProject, fillMastersOnce, isMasterDevice, masterStopChange, mastersFillIn, MasterRequestQueue, mastersOnDevice, requestProject, unfollowedMasters } from './lib/master-device.js';
 import { masterEvent, recordMasterEvent, scheduleRequestEvent } from './lib/master-events.js';
 import { autoMessage, statePathProblem, writeAutoAsync } from './lib/auto-state.js';
@@ -2857,6 +2859,7 @@ async function publishProjectPlugins(): Promise<void> {
   if (publishingPlugins || !deviceWritesOpen() || contexts.length === 0) return;
   publishingPlugins = true;
   try {
+    await publishApps();
     const loc = pluginLocations();
     const found = new Map<string, string[]>();
     for (const c of contexts) {
@@ -2872,6 +2875,22 @@ async function publishProjectPlugins(): Promise<void> {
   } finally {
     publishingPlugins = false;
   }
+}
+
+/** What this daemon last wrote to `devices/<self>.apps` ('' before its first write). */
+let appsWritten = '';
+/** The apps this Mac has (keel's lib/apps.mjs, the one answer) onto its record: what Settings → Master offers. Written only when they changed. */
+async function publishApps(): Promise<void> {
+  const scripts = ksScriptsDir();
+  if (!scripts) return;
+  const out = await new Promise<string | null>((done) =>
+    execFile(process.execPath, [join(scripts, 'lib', 'apps.mjs'), 'present'], { env: childEnv(), timeout: 10_000 }, (e, stdout) => done(e ? null : stdout)),
+  );
+  if (out === null) return;
+  const apps = out.split('\n').filter(Boolean);
+  if (apps.join() === appsWritten) return;
+  await devicesStore.mergeDevice(SELF.deviceId, { apps }, { replace: ['apps'] });
+  appsWritten = apps.join();
 }
 
 let syncingPrefixes = false;
@@ -4095,6 +4114,32 @@ function superviseMaster(projectId: string): void {
     Object.assign(state, next);
     saveMasterState(projectId);
   }
+
+  // A Codex master: the daemon gives it its requests and runs the restart or stop it asks for (lib/master-codex.ts).
+  const ask = takeAsk(dir, projectId, session, now);
+  if (ask && 'error' in ask) {
+    log(`master ${projectId}: refused: ${ask.error}`);
+    void recordEvent(masterEvent({ kind: 'request', reason: 'asked by the master', by: 'daemon', result: 'dropped', detail: ask.error }), projectId, log);
+    if (!ask.stranger) void tellAskFailed(session!, ask.error, { log });
+  } else if (ask) {
+    log(`master ${projectId}: ${ask.what} asked by the master itself → ${ask.cmd.join(' ')}`);
+    state.lastActionAt = new Date(now).toISOString();
+    state.lastAction = ask.what === 'restart' ? 'restart' : state.lastAction;
+    saveMasterState(projectId);
+    const ev = masterEvent({ kind: ask.what === 'restart' ? 'restart' : 'request', trigger: ask.what, reason: 'asked by the master', by: 'daemon' });
+    const recorded = recordEvent(ev, projectId, log);
+    runMasterCommand(ask.cmd, dir, log, (outcome) => {
+      void recorded.then(() => recordEvent({ ...ev, ...outcome }, projectId, log));
+      if (outcome.result === 'failed') void tellAskFailed(session!, `the command failed; the end of ${join(dir, 'launch.log')} says why`, { log });
+    });
+    return;
+  }
+  void deliverRequest(dir, session, proc, { now, log }).then(
+    (r) => {
+      if (r?.error) void recordEvent(masterEvent({ kind: 'request', trigger: r.trigger as MasterTrigger, reason: 'not delivered to the Codex master', by: 'daemon', result: 'failed', detail: r.error }), projectId, log);
+    },
+    (e) => log(`master ${projectId}: request not delivered:`, (e as Error)?.message),
+  );
 
   const press = takeStartRequest(dir);
   // A press on another device's board (masterRequests) names that device.

@@ -99,8 +99,22 @@ function readJson(path: string | undefined): unknown {
   try {
     return JSON.parse(raw);
   } catch (e) {
-    throw new InputError(`${path === '-' ? 'stdin' : path}: not JSON (${(e as Error).message})`);
+    // Where, never what: the parser's message quotes the file, and Codex's rules let this command read any file.
+    const at = /position \d+(?: \(line \d+ column \d+\))?/.exec((e as Error).message)?.[0];
+    throw new InputError(`${path === '-' ? 'stdin' : path}: not JSON${at ? ` (${at})` : ''}`);
   }
+}
+
+/**
+ * In a Codex session, only a project's master writes the Briefing: Keel's Codex rules let these commands run with no
+ * question, in every session on the Mac. The launcher sets KEEL_MASTER_LAUNCH; a session that sets it itself on the
+ * command line no longer matches the rule.
+ */
+function refuseCodexWrite(cmd: string, sub: string | undefined): void {
+  const inCodex = !!process.env.CODEX_THREAD_ID && !process.env.CLAUDE_PID;
+  const writes = cmd === 'add' || cmd === 'evidence' || cmd === 'run' || (cmd === 'daily' && sub === 'set');
+  if (inCodex && writes && !process.env.KEEL_MASTER_LAUNCH)
+    throw new InputError(`briefing ${cmd}: in Codex only the project's master writes to the Desk; the person adds items on the board (+ Add)`);
 }
 
 function count(flags: Map<string, string>, name: string): number {
@@ -147,6 +161,7 @@ async function main(): Promise<void> {
     process.exit(cmd ? 0 : 2);
   }
 
+  refuseCodexWrite(cmd, rest[0]);
   const provider = createProvider(loadConfig());
   // The collections are flat (no project key in the store); an item carries its
   // `projectId`, and add / context / find work on the current folder's project.

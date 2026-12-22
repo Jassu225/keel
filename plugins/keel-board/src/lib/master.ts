@@ -76,6 +76,8 @@ export interface MasterSession {
   cwd: string;
   startedAt: string;
   handoff: string | null;
+  /** Codex: the launcher's id for this start, also in the session's environment (keel's codex-master.mjs). */
+  launch?: string;
 }
 
 export interface Heartbeat {
@@ -324,6 +326,7 @@ export function readSession(dir: string): MasterSession | null {
     cwd: typeof raw.cwd === 'string' ? raw.cwd : '',
     startedAt: typeof raw.startedAt === 'string' ? raw.startedAt : '',
     handoff: typeof raw.handoff === 'string' ? raw.handoff : null,
+    ...(typeof raw.launch === 'string' && raw.launch ? { launch: raw.launch } : {}),
   };
 }
 
@@ -656,7 +659,7 @@ export function ksScriptsDir(): string | null {
 
 // The user's shell setup, for PATH (jq, node, claude live in Homebrew and
 // ~/.local, which launchd's PATH lacks) — the same prelude lib/notify uses.
-const LOGIN_PRELUDE =
+export const LOGIN_PRELUDE =
   '{ [ -f "$HOME/.zprofile" ] && source "$HOME/.zprofile"; ' +
   '[ -f "$HOME/.zshrc" ] && source "$HOME/.zshrc"; } 2>/dev/null;';
 

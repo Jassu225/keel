@@ -19,9 +19,10 @@ import { LayerBadge } from '@/components/LayerBadge';
 import { AgentSettings } from '@/components/AgentSettings';
 import { ProfileSettings } from '@/components/ProfileSettings';
 import { ProjectsSettings } from '@/components/ProjectsSettings';
-import { setMasterDevice, setMasterStopped } from '@/lib/masterActions';
+import { agentInfo } from '@/lib/agents';
+import { setMasterApp, setMasterDevice, setMasterStopped } from '@/lib/masterActions';
 import { followsProject, masterView } from '@/lib/masterView';
-import { colourOf, effectiveMasterProject, masterSettingOf } from '@/lib/projects';
+import { colourOf, effectiveMasterProject, masterApps, masterSettingOf } from '@/lib/projects';
 import { BRIEFING_SOURCES, DEFAULT_READ_FROM, parseReadFrom } from '@/lib/desk';
 import { useSelectedProject } from '@/lib/selectedProject';
 import { projectBlock } from '@/lib/projectSettings';
@@ -419,7 +420,7 @@ function MastersSection({ projectId }: { projectId: string }) {
         Master <LayerBadge layer="store" />
       </h2>
       <p className="mt-1 text-xs text-slate-400">
-        The project&apos;s master: a long-running Claude session in its checkout that does
+        The project&apos;s master: a long-running agent session in its checkout that does
         what you ask of it (start a ticket, plan and split a job into sessions, on any device) and, where{' '}
         <a href="#briefing-settings" className="text-indigo-400 hover:text-indigo-300">
           Briefing
@@ -460,6 +461,10 @@ function MastersSection({ projectId }: { projectId: string }) {
             const currentGone = !!setting.deviceId && (!current || current.forgotten === true);
             const masterStale = !!current && isDeviceStale(current, now, MASTER_STALE_WARN_MS);
             const rowBusy = busy === p.uid;
+            const apps = masterApps(current, setting.app);
+            const running = shownState === 'live' || shownState === 'busy' || shownState === 'starting' || shownState === 'stale';
+            // The app of the master running now (its published record; absent: Claude Code), which a change here doesn't touch.
+            const runningApp = running ? agentInfo((here && here.state !== 'none' ? here : view.status)?.session?.app).id : null;
             return (
               <li key={p.uid} className="rounded-sm border border-slate-800 bg-slate-950/40 p-3">
                 <div className="flex flex-wrap items-center gap-3">
@@ -491,6 +496,25 @@ function MastersSection({ projectId }: { projectId: string }) {
                       </option>
                     ))}
                   </select>
+                  {setting.deviceId && (
+                    <select
+                      aria-label={`App the ${p.name} master runs in`}
+                      value={apps.next}
+                      disabled={rowBusy || apps.offered.length < 2}
+                      title={apps.offered.length < 2 ? `The only app a master can run in on ${deviceLabel(current, setting.deviceId)}` : 'The app it runs in, from its next start on'}
+                      onChange={(e) => {
+                        const app = e.target.value;
+                        void act(p.uid, () => setMasterApp(p.uid, app));
+                      }}
+                      className="rounded-sm border border-slate-700 bg-slate-800 px-2 py-1 text-sm text-slate-100 focus:border-indigo-500 focus:outline-hidden disabled:opacity-50"
+                    >
+                      {apps.offered.map((id) => (
+                        <option key={id} value={id}>
+                          {agentInfo(id).name}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                   <span className={`flex items-center gap-1.5 text-xs ${l.cls.split(' ').find((c) => c.startsWith('text-')) ?? ''}`}>
                     <span className={`h-2 w-2 rounded-full ${l.dot}`} aria-hidden="true" />
                     {shownState === 'live' ? 'live · idle' : shownState === 'busy' ? 'live · busy' : l.text}
@@ -526,6 +550,17 @@ function MastersSection({ projectId }: { projectId: string }) {
                     {setting.stopped ? 'Start' : 'Stop'}
                   </button>
                 </div>
+                {apps.next === 'codex' && (
+                  <p className="mt-2 text-[11px] text-slate-500">
+                    In Codex the master has no Remote Control: you can&apos;t reach it from your phone, and other sessions
+                    reach it only with keel-messaging on in this project. The project&apos;s own master-only plugins don&apos;t load there.
+                  </p>
+                )}
+                {runningApp && runningApp !== apps.next && (
+                  <p role="status" className="mt-2 text-[11px] text-amber-300">
+                    The master running now is in {agentInfo(runningApp).name}: restart it to change to {agentInfo(apps.next).name}.
+                  </p>
+                )}
                 {masterStale && !setting.stopped && (
                   <p role="alert" className="mt-2 text-[11px] text-amber-300">
                     {deviceLabel(current, current!.deviceId)} was last seen {agoText(current?.lastSeenAt, now)}: this

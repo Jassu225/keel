@@ -2,6 +2,7 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { DevicesError, parseChanges, planDevicesChanges, type DevicesChange, type DevicesState, type Merge } from '@/lib/devicesdb';
+import { masterApps } from '@/lib/projects';
 import type { DeviceDoc, SettingsDoc } from '@/lib/types';
 
 const bad = (change: unknown, status = 400): void =>
@@ -153,4 +154,39 @@ test('moving the old master’s project also writes masterDeviceId, so a device 
   // `masters` already there (format 4): the old fields are still kept in step for a device on 0.14.
   const four = stateOf({ masterDeviceId: 'dev-a', masterProjectId: KARMA, masters: { [KARMA]: { deviceId: 'dev-a', stopped: false, stoppedAt: null } } }, undefined, 'dev-a');
   assert.equal(settingsMerge(plan(four, [{ action: 'masterDevice', projectId: KARMA, deviceId: 'dev-b' }])).masterDeviceId, 'dev-b');
+});
+
+// ── the app a master runs in ─────────────────────────────────────────────────
+
+const mastersIn = (m: Merge[]) => (m.find((x) => x.path === 'meta/settings')?.data as { masters?: Record<string, unknown> } | undefined)?.masters;
+const both = [dev('dev-a', { apps: ['claude', 'codex'] }), dev('dev-b')];
+const on = (deviceId: string, over = {}) => ({ masters: { [KARMA]: { deviceId, stopped: false, stoppedAt: null, ...over } } });
+
+test('masterApp: an app of the list only', () => {
+  assert.deepEqual(parseChanges({ changes: [{ action: 'masterApp', projectId: KARMA, app: 'codex' }] }), [{ action: 'masterApp', projectId: KARMA, app: 'codex' }]);
+  bad({ action: 'masterApp', projectId: KARMA, app: 'other' });
+  bad({ action: 'masterApp', projectId: 'a/b', app: 'codex' });
+  bad({ action: 'masterApp', projectId: KARMA });
+});
+
+test('masterApp: written beside the rest of the entry; only an app the device says it has', () => {
+  const change: DevicesChange[] = [{ action: 'masterApp', projectId: KARMA, app: 'codex' }];
+  assert.deepEqual(mastersIn(plan(stateOf(on('dev-a'), both), change)), { [KARMA]: { deviceId: 'dev-a', stopped: false, stoppedAt: null, app: 'codex' } });
+  assert.deepEqual(plan(stateOf(on('dev-a', { app: 'codex' }), both), change), [], 'already so');
+  // dev-b publishes no apps (an older device): it would start Claude Code whatever the setting says.
+  assert.throws(() => plan(stateOf(on('dev-b'), both), change), (e: unknown) => e instanceof DevicesError && e.status === 409);
+});
+
+test('a stop and a change of device keep the app', () => {
+  const s = stateOf(on('dev-a', { app: 'codex' }), both);
+  const app = (m: Merge[]) => (mastersIn(m)?.[KARMA] as { app?: string }).app;
+  assert.equal(app(plan(s, [{ action: 'masterStop', projectId: KARMA, stopped: true }])), 'codex');
+  assert.equal(app(plan(s, [{ action: 'masterDevice', projectId: KARMA, deviceId: 'dev-b' }])), 'codex');
+});
+
+test('what Settings offers and what the next start uses', () => {
+  assert.deepEqual(masterApps({ apps: ['claude', 'codex'] }, 'codex'), { offered: ['claude', 'codex'], next: 'codex' });
+  assert.deepEqual(masterApps({ apps: ['claude', 'codex'] }, undefined), { offered: ['claude', 'codex'], next: 'claude' });
+  assert.deepEqual(masterApps({ apps: ['codex'] }, 'claude'), { offered: ['codex'], next: 'codex' });
+  assert.deepEqual(masterApps({}, 'codex'), { offered: ['claude'], next: 'claude' });
 });

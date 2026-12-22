@@ -833,7 +833,28 @@ setting (`masters[<project>].app`, `devices/<id>.apps`) comes with 9b.
 - Busy or idle comes from the heartbeat for Claude Code and from the live record for Codex, so a Codex
   master needs no heartbeat.
 
-**9b, the Codex master:**
+**9b, the Codex master.** **Built 2026-12-22** (keel 2.36.0, keel-board 0.44.0, keel-master 0.9.0), tested
+with the real Codex and a fake model (`codex-test/codex-master.test.mjs`). `scripts/codex-master.mjs` is the
+hooks' side, `keel-board/src/lib/master-codex.ts` the daemon's. Different from the text below:
+- **A restart or stop needs no Codex rule.** `keel master restart` in Codex writes `.ask.json` into the handoffs
+  folder and the daemon takes it on its next tick. The command has no rule at all, so it runs inside the sandbox,
+  where only the master's session can write that folder. An allow rule would have run it outside, for any session.
+- **The launcher reads the app itself**, from the settings file the daemon already mirrors `masters` into; the
+  daemon passes no `--app`, which an older keel would refuse.
+- **Between two requests the daemon waits 90 s:** Codex says idle until it takes a queued message. It then checks
+  that a turn began (`codex-queue.json`): Codex also accepts a message for a thread its window has left (`/new`),
+  and that request is reported as not delivered on the Activity Log.
+- **A failed turn (API error, usage limit) runs no Stop hook,** so a record that says busy is checked against the
+  end of the session's log (`master-live.mjs`); else the master would count as busy for good.
+- **An ask that fails is told to the master** as a message, and is on the Activity Log. It carries the launch id, so
+  an older window still open can't have the running master restarted; that window is told to do nothing.
+- **Every restart first asks `keel master start --check`,** so a master that can't start never costs the running one.
+- **The Briefing's rule names its subcommands,** without `daily` (it takes and prints any JSON file), and in Codex the
+  writing ones refuse a session that isn't a master.
+- **The 70 % nudge comes only at the end of a turn**, never in the middle of a Briefing.
+- **The board doesn't check a Codex master's preconditions beforehand.** The launcher does, before it writes
+  anything; the start then fails, and the reason is in the master's `launch.log`.
+
 
 | Need | Claude Code (stays) | Codex |
 |---|---|---|
@@ -869,11 +890,32 @@ setting (`masters[<project>].app`, `devices/<id>.apps`) comes with 9b.
 - The board won't start a Codex master while its preconditions fail (no keel in Codex, hooks not
   approved, folder not trusted); it says which.
 
-To check with the real Codex and the fake model, before the details are written: does a queued
-`$keel-master:briefing schedule 06:00` open the skill; do hooks see the launcher's environment; how much
-context may a SessionStart hook add, and does it survive a compaction; does `-c` add one writable
-folder to a named permission profile; does a `-c` plugin survive `/new`; is the whole Briefing skill
-(18 KB) read. Codex 0.179 calls `-c` deprecated in its help: look for its successor then.
+**Checked 2026-12-22** (Codex 0.179.0 with a fake model, a throwaway home; threads driven through
+`codex app-server`, since this sandbox has no terminal to give the full-screen app):
+
+| Question | Answer |
+|---|---|
+| Does a queued `$keel-master:<skill> …` open the skill? | Yes. An idle thread took it after about 10 s. Two queued during a running turn ran after it, in order, each as its own turn. |
+| Do hooks see the launcher's environment? | Yes, in every event. |
+| How much may a SessionStart hook add? | About 80,000 characters with `additionalContextLimit: 20000` (60,018 arrived whole; of 100,018 the middle was cut). The Keel rules, the Codex page and `instructions.md` are 32,000 together. |
+| Does it survive a compaction? | Yes: SessionStart runs again with `source: "compact"`, and the context is there once. |
+| A second thread of the same process (what `/new` starts)? | It has the `-c` plugin, runs SessionStart with `source: "startup"`, and carries the same launch id. |
+| One more writable folder for one session? | `--add-dir <folder>` adds it, with a named permission profile too. The `-c permissions={…}` table form also works; the dotted form fails the start when the key is a path. |
+| Is the whole Briefing skill read? | No: 8,160 of 18,143 characters, cut in mid-sentence. The other master skills are under the limit. |
+| What follows `-c`? | `-p <name>`, a file `~/.codex/<name>.config.toml` over the user's config; a plugin switched on there works. |
+
+What follows from it:
+- **The writable folder is `--add-dir`**, not `-c`: its own flag, not deprecated.
+- **The plugin stays on `-c`**, like the status line: a session takes one `-p`, and that is the
+  person's. When Codex drops `-c`, both move together.
+- **The Briefing skill is split**: `SKILL.md` under 8,000 bytes with the order of the steps, the rest in
+  `references/`, read when a step needs it. `rules/codex.md` already says to read a long skill's file, but
+  a 06:00 run must not depend on that.
+- **Every thread with the launch id takes over the master's record**, the newest wins.
+- **The daemon queues one request at a time all the same**: `stop` first, and nothing after it.
+
+Not checked: `/new` typed in the full-screen app, and a real write into the `--add-dir` folder (Codex's
+sandbox can't start inside this one). Both belong to the real try on this Mac.
 
 ### Step 10: the Claude Code fallbacks go
 

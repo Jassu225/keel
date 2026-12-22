@@ -196,11 +196,22 @@ export function masterSettingOf(
       deviceId: typeof m.deviceId === 'string' && m.deviceId ? m.deviceId : null,
       stopped: m.stopped === true,
       stoppedAt: typeof m.stoppedAt === 'string' ? m.stoppedAt : null,
+      ...(typeof m.app === 'string' && m.app ? { app: m.app } : {}),
     };
   }
   const legacyDevice = typeof settings.masterDeviceId === 'string' && settings.masterDeviceId ? settings.masterDeviceId : null;
   const legacyProject = settings.masterProjectId || legacyProjectId || null;
   return legacyDevice && legacyProject === projectId ? { deviceId: legacyDevice, stopped: false, stoppedAt: null } : NO_MASTER;
+}
+
+/**
+ * The apps Settings → Master offers for a master on this device, and the one its next start uses: the setting, when
+ * the device has that app; else the one app it has; else Claude Code (keel's claude-keel-master decides the same way).
+ */
+export function masterApps(device: { apps?: string[] | null } | null | undefined, app: string | null | undefined): { offered: string[]; next: string } {
+  const has = Array.isArray(device?.apps) ? device.apps.filter((a) => a === 'claude' || a === 'codex') : [];
+  const offered = has.length ? has : ['claude'];
+  return { offered, next: app && offered.includes(app) ? app : offered.length === 1 ? offered[0]! : 'claude' };
 }
 
 // ── filters ─────────────────────────────────────────────────────────────────

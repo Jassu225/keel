@@ -94,8 +94,8 @@ LOG="$HOME/Library/Logs/claude-keel-restart.log"
 
 # Called from a Codex session (CODEX_THREAD_ID is in its shells; CLAUDE_PID only in Claude's own). Keel's Codex rules let
 # `keel session restart` run with no question, so what a Codex session may do with it is decided here, not by the rules
-# (a prefix rule can't look at a flag that comes later): its own session, and nothing else. The master is Claude Code's, never
-# a Codex session; the --apply stages are only run by the new window, which Keel starts without CODEX_* in its environment.
+# (a prefix rule can't look at a flag that comes later): its own session, and nothing else (a master in Codex asks the daemon,
+# below); the --apply stages are only run by the new window, which Keel starts without CODEX_* in its environment.
 IN_CODEX=""
 [ -z "${CODEX_THREAD_ID:-}" ] || [ -n "${CLAUDE_PID:-}" ] || IN_CODEX=1
 codex_refuse() { echo "keel session restart: $1 is not for a Codex session: $2" >&2; exit 2; }
@@ -197,7 +197,26 @@ if [ -n "$CODEX_SESSION" ]; then
   fi
 fi
 if [ -n "$MASTER" ] && [ -n "$IN_CODEX" ]; then
-  codex_refuse "--master" "a project's master is a Claude Code session; restart or stop it from the master's own session or the board"
+  # A master in Codex asks keel-board's daemon, which looks once a minute (lib/master-codex.ts takeAsk): the sandbox may
+  # hide this session's own process, and opens no window. The ask goes into the master's handoffs folder, which only
+  # the master's session can write in its sandbox. So no Codex rule may take this command out of the sandbox.
+  [ -n "${KEEL_MASTER_LAUNCH:-}" ] || codex_refuse "--master" "this session is not a project's master; restart or stop a master from its own session or the board"
+  [ -z "$FORCE$PROJECT_ARG" ] || codex_refuse "--master with --force or --project" "a master in Codex asks for itself, with a handoff"
+  HDIR="${KEEL_MASTER_HANDOFFS:-/nonexistent}"
+  HNAME="$(basename "${HANDOFF:-}")"
+  { [[ "$HNAME" == *.md ]] && [ -f "$HDIR/$HNAME" ]; } || {
+    echo "keel master restart: pass --handoff <file>, a handoff you wrote into $HDIR" >&2
+    exit 1
+  }
+  WHAT=restart; [ -z "$STOP" ] || WHAT=stop
+  [ -z "$DRY" ] || { echo "(dry run: would ask keel-board's daemon to $WHAT this master, handoff $HNAME)"; exit 0; }
+  ASK="$HDIR/.ask.json"
+  jq -n --arg w "$WHAT" --arg l "$KEEL_MASTER_LAUNCH" --arg h "$HNAME" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{v: 1, what: $w, launch: $l, handoff: $h, at: $at}' >"$ASK.tmp" && mv "$ASK.tmp" "$ASK" || {
+    echo "keel master $WHAT: could not write $ASK" >&2
+    exit 1
+  }
+  echo "Asked keel-board's daemon to $WHAT this master (within about a minute; it needs keel-board running). Do nothing more; if it can't, you get a message here saying why."
+  exit 0
 fi
 if [ -n "$STOP_SHELLS" ]; then
   if [ -n "$IN_CODEX" ]; then
@@ -301,6 +320,12 @@ if [ -n "$MASTER" ]; then
       echo "Write one into the master handoffs folder and pass --handoff <file>, or use --force." >&2
       exit 1
     }
+  fi
+
+  # A master that could not start must not cost the one that runs: asked before a window opens and ends it.
+  if [ -z "$STOP$DRY" ] && ! "$SCRIPT_DIR/claude-keel-master" --check --project "$PROJECT_ID"; then
+    echo "keel session restart: a new master can't start (above); nothing was ended" >&2
+    exit 1
   fi
 
   if [ -n "$PID" ]; then WHAT="session pid $PID"; else WHAT="no live session"; fi

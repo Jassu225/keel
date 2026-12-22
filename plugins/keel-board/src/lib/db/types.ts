@@ -148,6 +148,8 @@ export interface DeviceDoc {
    * plugin tabs; `keel-board devices --json` carries it.
    */
   projectPlugins?: Record<string, string[]> | null;
+  /** The apps this device can run a master in (`claude`, `codex`). Absent: an older device, which starts Claude Code whatever the setting says. */
+  apps?: string[] | null;
   /** Set by Settings → Devices' Forget: its cards show as removed cards. */
   forgotten?: boolean;
   /**
@@ -256,6 +258,11 @@ export interface MasterSetting {
   stopped: boolean;
   /** When it was stopped (ISO); null while not stopped. */
   stoppedAt: string | null;
+  /**
+   * The app it runs in (`claude`, `codex`), from its next start on. Absent, or an app its device doesn't have: the
+   * one app the device has, else Claude Code. Older code leaves it as it is (every write of `masters` merges).
+   */
+  app?: string | null;
 }
 
 /** `masterRequests/{uid}`: a board on another device asking a project's master device's daemon for a pass. */

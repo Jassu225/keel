@@ -12,6 +12,10 @@
 # it: Codex ignores both in a project's config, and in the user's they would be there for
 # every session. A `-c` also keeps a session off Codex's shared server, so once Keel moves
 # there (docs/codex-support.md, the phone), they have to go into the user's config.
+#
+# A project's master (keel master start --app codex, which exports KEEL_MASTER_LAUNCH): keel-master
+# is switched on for this session only, and its handoffs folder is the one place outside the checkout
+# it may write (--add-dir). Never the whole master folder: requests/ there holds prompts other masters run.
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 # No Keel token and no leftover Codex proxy reaches the session, whatever started this
 # launcher; first thing, before codex-setup.mjs and the rest (lib/session-env.sh).
@@ -44,8 +48,16 @@ node "$SCRIPT_DIR/codex-setup.mjs" worktree . || exit 1
 node "$SCRIPT_DIR/codex-setup.mjs" ready . || exit 1
 # Not a Claude session's child, whatever terminal this was typed in.
 unset CLAUDE_PID CLAUDE_CODE_SESSION_ID CLAUDECODE
+MASTER=()
+if [ -n "${KEEL_MASTER_LAUNCH:-}" ]; then
+  [ -d "${KEEL_MASTER_HANDOFFS:-}" ] || { echo "keel: the master's handoffs folder is missing (${KEEL_MASTER_HANDOFFS:-not set}); start it with keel master start" >&2; exit 1; }
+  # The table form: the dotted one (plugins."keel-master@keel".enabled=true) does nothing, silently.
+  # Nobody is there to answer the "Update available" screen, which would hold the first turn.
+  MASTER=(-c 'plugins={"keel-master@keel"={enabled=true}}' -c check_for_update_on_startup=false --add-dir "$KEEL_MASTER_HANDOFFS")
+fi
 SERVER="$SCRIPT_DIR/keel"; SERVER="${SERVER//\\/\\\\}"; SERVER="${SERVER//\"/\\\"}"
 exec "$(keel_app_bin codex || echo codex)" --no-daemon \
   -c "mcp_servers.keel_statusline={command=\"$SERVER\",args=[\"codex-statusline\"]}" \
   -c 'tui.status_line_provider={server="keel_statusline",tool="statusline"}' \
+  ${MASTER[@]+"${MASTER[@]}"} \
   ${ARGS[@]+"${ARGS[@]}"}

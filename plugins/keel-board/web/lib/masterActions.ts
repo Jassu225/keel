@@ -19,6 +19,9 @@ async function post(body: Record<string, unknown>): Promise<void> {
 export const setMasterDevice = (projectId: string, deviceId: string | null): Promise<void> =>
   post({ action: 'masterDevice', projectId, deviceId });
 
+/** The app the project's master runs in, from its next start on. */
+export const setMasterApp = (projectId: string, app: string): Promise<void> => post({ action: 'masterApp', projectId, app });
+
 /** Stop the project's master (no restarts, no scheduled runs), or start it again. */
 export const setMasterStopped = (projectId: string, stopped: boolean): Promise<void> =>
   post({ action: 'masterStop', projectId, stopped });

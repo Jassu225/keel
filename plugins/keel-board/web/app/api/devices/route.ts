@@ -13,9 +13,11 @@
 //                                                               // not be forgotten and follow the project (409 else); while the
 //                                                               // store has no `masters` and the old master is on another device
 //                                                               // with no masterProjectId: 409 (its daemon carries it over first)
+//        { action: 'masterApp', projectId, app },               // meta/settings.masters[projectId].app: one the master's
+//                                                               // device has (409 else)
 //        { action: 'masterStop', projectId, stopped: boolean } ] } // meta/settings.masters[projectId].stopped / stoppedAt
 //                                                               // (409 for a project with no master)
-//   (POST /api/settings takes the two master actions alone, one per request, and runs the same code.)
+//   (POST /api/settings takes the three master actions alone, one per request, and runs the same code.)
 //   Every change is checked first; then all are written (merges), or none. A
 //   device taken back onto a label another device holds gives it up (null).
 //   409 before the device backfill (no meta/settings).

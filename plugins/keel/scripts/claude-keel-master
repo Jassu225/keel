@@ -4,11 +4,13 @@
 # Every project can have its own master: one session per project, on the device
 # the project's master is assigned to.
 #
-#   keel master start [--project <id>] [--dry-run]
+#   keel master start [--project <id>] [--app claude|codex] [--dry-run]
 #
 #   --project   the project (its id in ~/.keel/config/projects.json). Without it:
 #               $KEEL_MASTER_PROJECT (inside a master session), else the project of
 #               the folder this runs in (the one `keel project id` prints)
+#   --app       the app it runs in. Without it: the project's setting (keel-board Settings → Master),
+#               else the one app this Mac has, else Claude Code
 #   --dry-run   print the project and what it would start and write, start nothing
 #   --here      (internal: keel master restart's new window) run in this terminal
 #   --pane <p>, --detached, --no-viewer: accepted and ignored (older callers)
@@ -31,6 +33,11 @@
 # previous session.json: the handoff the new master resumes from. <dataDir> is
 # keel-board's data dir (lib/keel-home.sh, honouring
 # KEEL_BOARD_DATA).
+#
+# In Codex (--app codex) it runs keel-codex instead: keel-master is installed in Codex when it
+# is missing (off for the user) and switched on for this session only, there is no Remote
+# Control, and session.json holds a launch id (`launch`, and `sessionId` until Codex has a
+# thread): Keel's SessionStart hook writes the thread's own id and pid (codex-master.mjs).
 #
 # Exports to the session: KEEL_MASTER_DIR (<dataDir>/master/<project id>: the mod
 # is inert without it; an inherited KEEL_MASTER_DIR is kept only when it is this
@@ -59,18 +66,20 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 FIRST_MESSAGE="/keel-master:start"
 
 usage() {
-  echo "usage: keel master start [--project <id>] [--dry-run]" >&2
+  echo "usage: keel master start [--project <id>] [--app claude|codex] [--dry-run]" >&2
   exit 2
 }
 
-PROJECT_ID="" HERE="" DRY=""
+PROJECT_ID="" HERE="" DRY="" APP="" CHECK=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --project) PROJECT_ID="${2-}"; [ -n "$PROJECT_ID" ] || usage; shift 2 ;;
+    --app) APP="${2-}"; [ -n "$APP" ] || usage; shift 2 ;;
     --here) HERE=1; shift ;;
     --detached | --no-viewer) shift ;; # older callers
     --pane) [ $# -ge 2 ] || usage; shift 2 ;; # older callers
     --dry-run) DRY=1; shift ;;
+    --check) CHECK=1; shift ;; # only: could a master start here? (keel master restart asks before it ends the old one)
     *) usage ;;
   esac
 done
@@ -81,23 +90,39 @@ done
 . "$SCRIPT_DIR/lib/terminal.sh"
 . "$SCRIPT_DIR/lib/apps.sh"
 
-# The master runs in Claude Code only (until it can run in another app: docs/app-neutral-setup-plan.md).
-if ! keel_app_present claude; then
-  echo "keel master start: the master runs in Claude Code, which is not installed on this Mac: pick another device for it (keel-board Settings → Master)" >&2
+# The app: --app, else the project's setting (Settings → Master, which keel-board's daemon keeps in its settings file),
+# else the one app this Mac has, else Claude Code. A setting this Mac has no app for counts as none.
+. "$SCRIPT_DIR/lib/keel-root.sh"
+KMP_WHO="keel master start"
+kmp_pick_id "$PROJECT_ID" || exit 1
+PROJECT_ID="$KMP_ID"
+if [ -z "$APP" ]; then
+  APP="$(jq -r --arg id "$PROJECT_ID" '.masters[$id].app // empty | strings' "$(kh_board_file "$(kh_board_data)" settings)" 2>/dev/null || true)"
+  case "$APP" in (claude | codex) keel_app_present "$APP" || APP="" ;; (*) APP="" ;; esac
+fi
+if [ -z "$APP" ]; then
+  APP=claude
+  if ! keel_app_present claude && keel_app_present codex; then APP=codex; fi
+fi
+case "$APP" in
+  claude) APP_NAME="Claude Code" ;;
+  codex) APP_NAME="Codex" ;;
+  *) echo "keel master start: a master can't run in \"$APP\": claude or codex" >&2; exit 2 ;;
+esac
+if ! keel_app_present "$APP"; then
+  echo "keel master start: this master runs in $APP_NAME, which is not installed on this Mac: pick another device or app for it (keel-board Settings → Master)" >&2
   exit 1
 fi
 
 # The project: --project, else the master session's own ($KEEL_MASTER_PROJECT),
 # else the one this folder is in; its name and first existing root come from the
 # list (lib/master-project.sh).
-KMP_WHO="keel master start"
-kmp_pick_id "$PROJECT_ID" || exit 1
-PROJECT_ID="$KMP_ID"
 kmp_resolve "$PROJECT_ID" || exit 1
 PROJECT="$KMP_ROOT" PROJECT_NAME="$KMP_NAME"
 # `<name>-master`: the peer name and the Remote Control name.
 NAME="$KMP_SAFE_NAME-master"
 
+if [ "$APP" = claude ]; then
 # A master needs the plugins keel-master depends on (keel, keel-board) installed
 # in its project: keel-claude switches keel-master on only there (without them
 # the master starts with no /keel-master:start). Not installed: refuse, the
@@ -136,10 +161,19 @@ if [ ${#_missing[@]} -gt 0 ]; then
   for _p in "${_missing[@]}"; do echo "  missing: $_p@keel" >&2; done
   exit 1
 fi
+fi
+
+# Codex: the plugin is there (installed off for the user), and Codex would load Keel. Asked
+# before anything is written, so a master that can't start leaves the old record alone.
+if [ "$APP" = codex ] && [ -z "$DRY" ]; then
+  node "$SCRIPT_DIR/codex-setup.mjs" able || exit 1
+  node "$SCRIPT_DIR/codex-setup.mjs" master-plugin || { echo "keel master start: keel-master could not be installed in Codex" >&2; exit 1; }
+  node "$SCRIPT_DIR/codex-setup.mjs" worktree "$PROJECT" && node "$SCRIPT_DIR/codex-setup.mjs" ready "$PROJECT" || exit 1
+fi
+[ -z "$CHECK" ] || exit 0
 
 # This project's folder under keel-board's data dir (KEEL_MASTER_DIR when it is
 # this project's: the keel-board daemon and keel session restart set it).
-. "$SCRIPT_DIR/lib/keel-root.sh"
 MASTER_DIR="$(kmp_master_dir "$PROJECT_ID")" || exit 1
 SESSION_FILE="$MASTER_DIR/session.json"
 HANDOFFS="$MASTER_DIR/handoffs"
@@ -167,6 +201,7 @@ fi
 PREV_HANDOFF="$(jq -r '.handoff // empty' "$SESSION_FILE" 2>/dev/null || true)"
 
 SESSION_ID="$(uuidgen | tr '[:upper:]' '[:lower:]')"
+RULE_FILES=()
 # The project's own master-only plugins (its profile's master.plugins), loaded
 # like keel-master: --plugin-dir from their marketplace's copy, never installed.
 # And its master-only rules (master.rules, files of the profile plugin): appended
@@ -182,26 +217,41 @@ while IFS= read -r _p; do
     echo "keel master start: master.plugins names $_p, which no plugin switched on in this project declares in its keel-plugin.json \"masterPlugins\"; not loaded" >&2
     continue
   fi
+  if [ "$APP" != claude ]; then
+    echo "keel master start: $_p (master.plugins) loads in Claude Code only; this master runs without it" >&2
+    continue
+  fi
   MASTER_ARGS+=(--local-plugin "$_p")
 done < <(ksp_profile_get '.master.plugins' "$PROJECT" 2>/dev/null | jq -r '.[]? | strings' 2>/dev/null)
 if [ "$PROFILE_KIND" = new ]; then
   # The new shape: each entry is a reference <plugin>:<path>.md (ksp_ref_file).
   while IFS= read -r _r; do
     [ -n "$_r" ] || continue
-    if _f="$(ksp_ref_file "$_r" "$PROJECT")"; then MASTER_ARGS+=(--append-rules "$_f")
+    if _f="$(ksp_ref_file "$_r" "$PROJECT")"; then RULE_FILES+=("$_f")
     else echo "keel master start: master.rules names $_r, which does not resolve (its plugin is not switched on in this project, or the file is missing); not appended" >&2; fi
   done < <(ksp_profile_get '.master.rules' "$PROJECT" 2>/dev/null | jq -r '.[]? | strings' 2>/dev/null)
 else
   _PROFILE_DIR="$(ksp_profile_dir "$PROJECT" 2>/dev/null || true)"
   while IFS= read -r _r; do
     [ -n "$_r" ] && [ -n "$_PROFILE_DIR" ] || continue
-    if [ -f "$_PROFILE_DIR/$_r" ]; then MASTER_ARGS+=(--append-rules "$_PROFILE_DIR/$_r")
+    if [ -f "$_PROFILE_DIR/$_r" ]; then RULE_FILES+=("$_PROFILE_DIR/$_r")
     else echo "keel master start: master.rules names $_r, not found in $_PROFILE_DIR; not appended" >&2; fi
   done < <(ksp_profile_get '.master.rules' "$PROJECT" 2>/dev/null | jq -r '.[]? | strings' 2>/dev/null)
 fi
-ARGS=("$SCRIPT_DIR/keel-claude" "${MASTER_ARGS[@]}" --name "$NAME" --session-id "$SESSION_ID" --remote-control "$NAME" "$FIRST_MESSAGE")
+LAUNCH=() RULES=""
+if [ "$APP" = claude ]; then
+  for _f in ${RULE_FILES[@]+"${RULE_FILES[@]}"}; do MASTER_ARGS+=(--append-rules "$_f"); done
+  ARGS=("$SCRIPT_DIR/keel-claude" "${MASTER_ARGS[@]}" --name "$NAME" --session-id "$SESSION_ID" --remote-control "$NAME" "$FIRST_MESSAGE")
+else
+  # One path per line: the SessionStart hook reads the files (codex-master.mjs).
+  for _f in ${RULE_FILES[@]+"${RULE_FILES[@]}"}; do RULES="$RULES$_f"$'\n'; done
+  LAUNCH=("KEEL_MASTER_LAUNCH=$SESSION_ID" "KEEL_MASTER_RULES=$RULES")
+  # A window gets no KEEL_*: a clone in use (KEEL_ROOT_<NAME>) is handed on, for the hooks.
+  for _v in $(compgen -e KEEL_ROOT_ || true); do LAUNCH+=("$_v=${!_v}"); done
+  ARGS=("$SCRIPT_DIR/keel-codex" "$FIRST_MESSAGE")
+fi
 CMD=(env "KEEL_MASTER_DIR=$MASTER_DIR" "KEEL_MASTER_HANDOFFS=$HANDOFFS" "KEEL_MASTER_PROJECT=$PROJECT_ID"
-  "KEEL_MASTER_PROJECT_NAME=$PROJECT_NAME" "KEEL_MASTER_NAME=$NAME" "${ARGS[@]}")
+  "KEEL_MASTER_PROJECT_NAME=$PROJECT_NAME" "KEEL_MASTER_NAME=$NAME" ${LAUNCH[@]+"${LAUNCH[@]}"} "${ARGS[@]}")
 
 # Where it runs: this terminal when there is one, else a new window.
 [ -n "$HERE" ] || { [ -t 0 ] && [ -t 1 ] && HERE=1; } || true
@@ -209,6 +259,7 @@ CMD=(env "KEEL_MASTER_DIR=$MASTER_DIR" "KEEL_MASTER_HANDOFFS=$HANDOFFS" "KEEL_MA
 if [ -n "$DRY" ]; then
   echo "keel master start (dry run): would start $NAME ($([ -n "$HERE" ] && echo "in this terminal" || echo "in a new window")) in $PROJECT"
   echo "  project:     $PROJECT_NAME ($PROJECT_ID)"
+  echo "  app:         $APP_NAME"
   echo "  session id:  $SESSION_ID"
   echo "  session.json: $SESSION_FILE (handoff: ${PREV_HANDOFF:-none})"
   echo "  handoffs:    $HANDOFFS"
@@ -216,13 +267,13 @@ if [ -n "$DRY" ]; then
   exit 0
 fi
 
-# session.json names the new session before Claude starts. tmuxPane stays in the
+# session.json names the new session before the app starts. tmuxPane stays in the
 # file (null) for a keel-board or keel-master that still reads it.
 mkdir -p "$MASTER_DIR" "$HANDOFFS"
 TMP="$SESSION_FILE.tmp.$$"
-jq -n --arg sid "$SESSION_ID" --arg cwd "$PROJECT" --arg handoff "$PREV_HANDOFF" \
+jq -n --arg sid "$SESSION_ID" --arg app "$APP" --arg cwd "$PROJECT" --arg handoff "$PREV_HANDOFF" \
   --arg at "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" \
-  '{v: 1, app: "claude", sessionId: $sid, pid: null, tmuxPane: null, cwd: $cwd,
+  '{v: 1, app: $app, sessionId: $sid} + (if $app == "claude" then {} else {launch: $sid} end) + {pid: null, tmuxPane: null, cwd: $cwd,
     startedAt: $at, handoff: (if $handoff == "" then null else $handoff end)}' >"$TMP"
 [ ! -f "$SESSION_FILE" ] || cp "$SESSION_FILE" "$SESSION_FILE.prev"
 mv "$TMP" "$SESSION_FILE"

@@ -2,7 +2,7 @@
 // (FAKE_CMD, default `echo hi`) and then says "done". With FAKE_EDIT ({file, from, to}) it
 // edits that file at the first request, as an agent's own work would. FAKE_TOKENS ("<1st>,<2nd>,…")
 // is the total_tokens each response reports (default 15; the last figure goes on): the fill a session's log shows. FAKE_CALLS
-// (default 1) is how many commands it asks for before it says "done". FAKE_CODE_MODE=1 asks through code mode's `exec`. Writes each request's body to
+// (default 1) is how many commands it asks for before it says "done". FAKE_CODE_MODE=1 asks through code mode's `exec`. FAKE_FAIL=<n>: the n-th request and every later one is answered 400. Writes each request's body to
 // <dir>/req-<n>.json. Started by codex.test.mjs; prints its port.
 import http from 'node:http'
 import { readFileSync, writeFileSync } from 'node:fs'
@@ -15,6 +15,7 @@ const server = http.createServer((req, res) => {
     if (!req.url.includes('/responses')) { res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"data":[],"models":[]}'); return }
     const k = ++n
     writeFileSync(`${dir}/req-${k}.json`, body)
+    if (process.env.FAKE_FAIL && k >= Number(process.env.FAKE_FAIL)) { res.writeHead(400, { 'content-type': 'application/json' }); res.end('{"error":{"message":"no","type":"invalid_request_error"}}'); return }
     const edit = JSON.parse(process.env.FAKE_EDIT || 'null')
     if (k === 1 && edit) writeFileSync(edit.file, readFileSync(edit.file, 'utf8').replace(edit.from, edit.to))
     const ran = (JSON.parse(body).input ?? []).filter(i => /call_output/.test(i.type ?? '')).length >= Number(process.env.FAKE_CALLS || 1)

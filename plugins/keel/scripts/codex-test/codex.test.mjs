@@ -159,7 +159,8 @@ test('Keel in Codex', { skip }, async t => {
     const installed = join(home, '.claude/plugins/installed_plugins.json'), settings = join(main, '.claude/settings.local.json'), file = join(wt, '.codex/config.toml')
     // Codex offers every plugin of the list; only what Claude Code has installed is installed (off).
     const offered = JSON.parse(execFileSync('codex', ['plugin', 'list', '--json', '--available', '-m', 'keel'], { env, encoding: 'utf8' }))
-    assert.deepEqual([...offered.installed, ...offered.available].map(p => p.name).sort(), ['keel', ...optional].sort())
+    // keel-master too: only a master that runs in Codex installs it (codex-master.test.mjs).
+    assert.deepEqual([...offered.installed, ...offered.available].map(p => p.name).sort(), ['keel', 'keel-master', ...optional].sort())
     put(installed, JSON.stringify({ version: 2, plugins: Object.fromEntries(optional.map(entry)) }))
     const all = readFileSync(installed, 'utf8')
     const r = keel('setup', '--yes')
@@ -360,7 +361,7 @@ test('Keel in Codex', { skip }, async t => {
 
   await t.test('the status line: Codex takes it from the command line, hides its tool from the model, and gets the figures', async () => {
     assert.doesNotMatch(readFileSync(config, 'utf8'), /statusline|status_line/)
-    const flags = readFileSync(join(SCRIPTS, 'keel-codex'), 'utf8').match(/-c .*/g).map(l => l.replace(/ \\$/, '')).join(' ')
+    const flags = readFileSync(join(SCRIPTS, 'keel-codex'), 'utf8').match(/^ +-c .*/gm).map(l => l.replace(/ \\$/, '')).join(' ')
     const words0 = execFileSync('/bin/bash', ['-c', `SERVER="${join(SCRIPTS, 'keel')}"; printf '%s\\n' ${flags}`], { encoding: 'utf8' }).trim().split('\n')
     const server = await new Promise((done, fail) => {
       const p = spawn('codex', [...words0, 'app-server', '--stdio'], { env, cwd: wt, stdio: ['pipe', 'pipe', 'ignore'] })

@@ -277,6 +277,8 @@ export function masterAddress(rows: readonly PeerRow[], project: { id: string; n
   let why: string | null = null;
   if (!master.address && best.unreachable === 'other account')
     why = `${master.peer} on ${master.device} is signed in to another Claude account, which Remote Control can't reach`;
+  else if (!master.address && best.unreachable === 'other app')
+    why = `${master.peer} on ${master.device} runs in ${best.session.app === 'codex' ? 'Codex' : best.session.app}, which has no Remote Control`;
   else if (!master.address) why = `${master.peer} on ${master.device} has no Remote Control address`;
   else if (!master.fresh) why = `${master.peer} is on ${master.device}, which is not current (${master.state})`;
   // The asker's own side. Codex has no Remote Control. A Claude Code session needs a Remote Control address of its own

@@ -107,6 +107,8 @@ export interface DeviceDoc {
   masters?: Record<string, DeviceMasterStatus> | null;
   /** The Keel plugins switched on in each project on this device, by project id (names): its daemon publishes them. A plugin's board page shows a tab only when its plugin is in the selected project's list on the board's own device. */
   projectPlugins?: Record<string, string[]> | null;
+  /** The apps it can run a master in (its daemon publishes them); absent: an older device, Claude Code only. */
+  apps?: string[] | null;
   forgotten?: boolean;
   /** The data format its code writes (src/lib/versioning.ts SCHEMA_VERSION). */
   schemaVersion?: number;
@@ -122,6 +124,8 @@ export interface MasterSetting {
   /** Stopped from the board: no restarts, no scheduled runs, until it is started again. */
   stopped: boolean;
   stoppedAt: string | null;
+  /** The app it runs in from its next start on (src/lib/db/types.ts MasterSetting); absent: its device's default. */
+  app?: string | null;
 }
 
 /** `meta/settings`: the settings every device shares, and the master of each project. */

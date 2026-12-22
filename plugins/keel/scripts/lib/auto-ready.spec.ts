@@ -17,6 +17,18 @@ test('Claude Code is ready whatever else is true', () => {
   assert.deepEqual(decide({ app: 'claude', project: null, messagingHere: false, devices: null }), { ok: true, warnings: [] })
 })
 
+test('Claude Code needs keel-messaging too when the running master is in Codex', () => {
+  const inCodex = (over: object = {}) => ({ devices: [device({ masters: { p1: { session: { app: 'codex' } } }, ...over })] })
+  const claude = (over: object = {}) => decide(facts({ app: 'claude', devices: inCodex(), ...over })) as { ok: boolean; reason?: string }
+  assert.deepEqual(claude(), { ok: true, warnings: [] })
+  const r = claude({ messagingHere: false })
+  assert.equal(r.ok, false)
+  assert.match(r.reason!, /Claude Code reaches it through keel-messaging.*master runs in Codex/s)
+  assert.doesNotMatch(r.reason!, /--app claude/, 'that is what was asked for')
+  assert.equal(claude({ devices: inCodex({ projectPlugins: { p1: ['keel'] } }) }).ok, false)
+  assert.equal(claude({ messagingHere: false, devices: { devices: [device({ masters: { p1: { session: { app: 'claude' } } } })] } }).ok, true)
+})
+
 test('Codex needs keel-messaging here and on the master\'s Mac, in the project', () => {
   assert.deepEqual(decide(facts()), { ok: true, warnings: [] })
   const no = (over: object, re: RegExp) => {

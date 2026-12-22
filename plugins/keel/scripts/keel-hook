@@ -61,6 +61,12 @@
 #                    stop_hook_active, never for a subagent), and always to stderr. No macOS
 #                    notice: plugins/keel has no notifier.
 #
+#   SessionStart, PostToolUse, Stop
+#                    a project's master (KEEL_MASTER_LAUNCH, set by keel master start --app codex;
+#                    codex-master.mjs): its instructions join SessionStart's context, the thread
+#                    takes over the master's session.json, it is named $KEEL_MASTER_NAME, and once
+#                    its fill is at 70 % it is told to hand off and restart
+#
 # ~/.codex/hooks.json is for every Codex session on the Mac, so this does nothing
 # unless the session's checkout switches Keel on: `[plugins."keel@keel"]` with
 # `enabled = true` in its .codex/config.toml (written by `--app codex`).
@@ -71,13 +77,13 @@ trap 'exit 0' EXIT
 SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 [ "${1-}" = event ] || exit 0
 INPUT="$(cat)"
-IFS=$'\037' read -r EVENT SESSION CWD AGENT LOG KIND ACTIVE < <(jq -r '
+IFS=$'\037' read -r EVENT SESSION CWD AGENT LOG KIND ACTIVE SOURCE < <(jq -r '
   def kind: if . == null then "" elif . == "create_plan" then "plan" else "implement" end;
   [ .hook_event_name, .session_id, .cwd, .agent_id, .transcript_path,
     (if .hook_event_name == "UserPromptSubmit" then ((.prompt // "") | capture("\\$keel:(?<s>create_plan|implement-plan)(?![A-Za-z0-9_-])").s)? // null
      elif .hook_event_name == "PreToolUse" and .tool_name == "Bash" then ((.tool_input.command? // "" | strings) | (capture("(^|[/\\s\"\u0027])(?<s>create_plan|implement-plan)/SKILL\\.md") // capture("(^|[;&|\\s])cd [^;&|\n]*/(?<s>create_plan|implement-plan)/?[\"\u0027]?\\s*(&&|;|\n)(.|\n)*SKILL\\.md")).s)? // null
      else null end | kind),
-    (.stop_hook_active // false)
+    (.stop_hook_active // false), .source
   ] | map(. // "" | tostring | gsub("[\n\u001f]"; " ")) | join("\u001f")' <<<"$INPUT" 2>/dev/null)
 [ -n "$EVENT" ] && [ -n "$CWD" ] && [ -d "$CWD" ] || exit 0
 [[ "$SESSION" =~ ^[A-Za-z0-9_-]+$ ]] || exit 0
@@ -140,12 +146,27 @@ nudge_wanted() { # state.yaml
     END { flush(); exit (on && !open) ? 0 : 1 }
   ' "$1" 2>/dev/null
 }
-if { [ "$EVENT" = PostToolUse ] || [ "$EVENT" = Stop ]; } && [ -z "$AGENT" ] && [ "$ACTIVE" != true ] && [ -f "$LOG" ]; then
+# The session's fill, as its log has it (the last token_count; its info is null before the first response).
+fill_percent() { tail -n 400 "$LOG" 2>/dev/null | grep -F '"type":"token_count"' | tail -1 | jq -r '.payload.info // empty | select((.model_context_window // 0) > 0) | (100 * .last_token_usage.total_tokens / .model_context_window | floor)' 2>/dev/null; }
+# The master's own nudge, at the fill keel-master's module uses in Claude Code (CONTEXT_RESTART_PERCENT). Only at a
+# Stop: never in the middle of a Briefing. Once per thread.
+if [ -n "${KEEL_MASTER_LAUNCH:-}" ] && [ "$EVENT" = Stop ] && [ -z "$AGENT" ] && [ "$ACTIVE" != true ] && [ -f "$LOG" ]; then
+  NGIVEN="$(kh_plugin_dir keel data)/codex-sessions/$SESSION.nudged"
+  if [ ! -f "$NGIVEN" ]; then
+    PCT="$(fill_percent)"
+    if [[ "$PCT" =~ ^[0-9]+$ ]] && [ "$PCT" -ge 70 ]; then
+      mkdir -p "$(dirname "$NGIVEN")" && : >"$NGIVEN"
+      NUDGED=stop
+      with_guard "Keel: your context is $PCT% full. Follow the skill \$keel-master:restart now (context $PCT%): write the handoff, then restart."
+      jq -n --arg r "$MERGED" '{decision: "block", reason: $r}'
+    fi
+  fi
+fi
+if { [ "$EVENT" = PostToolUse ] || [ "$EVENT" = Stop ]; } && [ -z "${KEEL_MASTER_LAUNCH:-}" ] && [ -z "$AGENT" ] && [ "$ACTIVE" != true ] && [ -f "$LOG" ]; then
   NSTATE="$(cut -f2 "$(kh_time_dir)/.sessions/$SESSION" 2>/dev/null)"
   NGIVEN="$(kh_plugin_dir keel data)/codex-sessions/$SESSION.nudged"
   if [ -n "$NSTATE" ] && [ -f "$NSTATE" ] && [ ! -f "$NGIVEN" ] && nudge_wanted "$NSTATE"; then
-    # The fill, as the log has it (the last token_count; its info is null before the first response).
-    PCT="$(tail -n 400 "$LOG" 2>/dev/null | grep -F '"type":"token_count"' | tail -1 | jq -r '.payload.info // empty | select((.model_context_window // 0) > 0) | (100 * .last_token_usage.total_tokens / .model_context_window | floor)' 2>/dev/null)"
+    PCT="$(fill_percent)"
     THRESHOLD="$(sed -n 's/^export const THRESHOLD_PERCENT = \([0-9][0-9]*\).*/\1/p' "$SCRIPTS/../hooks/auto/nudge.ts" 2>/dev/null)"
     if [[ "$PCT" =~ ^[0-9]+$ ]] && [ "$PCT" -ge "${THRESHOLD:-50}" ]; then
       NOTE="$(node --import "$SCRIPTS/node_modules/tsx/dist/loader.mjs" "$SCRIPTS/auto-nudge.ts" "$NSTATE" "$PCT" 2>/dev/null)"
@@ -207,7 +228,8 @@ case "$EVENT" in
     if [ -z "$AGENT" ] && [ ! -f "$NAMED" ]; then
       (
         . "$SCRIPTS/lib/keel-config.sh" && . "$SCRIPTS/lib/peer-name.sh" || exit
-        NAME="$(ks_peer_name_in "$CWD")"
+        NAME="${KEEL_MASTER_LAUNCH:+${KEEL_MASTER_NAME:-}}"
+        [ -n "$NAME" ] || NAME="$(ks_peer_name_in "$CWD")"
         [ -n "$NAME" ] && node "$SCRIPTS/codex-setup.mjs" name "$SESSION" "$NAME" && mkdir -p "$(dirname "$NAMED")" && printf '%s\n' "$NAME" >"$NAMED"
       ) </dev/null >/dev/null 2>&1 &
     fi ;;
@@ -222,8 +244,11 @@ case "$EVENT" in
       MR="$(ksr_live_root keel-messaging 2>/dev/null)/rules/messaging.md"
       [ -f "$MR" ] && MSG="$(cat "$MR")"
     fi
-    jq -n --rawfile page "$SCRIPTS/../rules/codex.md" --arg m "$MSG" --arg c "$CTX" --arg g "$ALL" \
-      '{hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: ($page + (if $m == "" then "" else "\n\n" + $m end) + (if $c == "" then "" else "\n\n" + $c end) + (if $g == "" then "" else "\n\n" + $g end))}}'
+    # The master's instructions, last (codex-master.mjs).
+    MASTER=""
+    [ -z "${KEEL_MASTER_LAUNCH:-}" ] || MASTER="$(node "$SCRIPTS/codex-master.mjs" context "$CWD" 2>/dev/null)"
+    jq -n --rawfile page "$SCRIPTS/../rules/codex.md" --arg m "$MSG" --arg c "$CTX" --arg g "$ALL" --arg ma "$MASTER" \
+      '{hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: ($page + (if $m == "" then "" else "\n\n" + $m end) + (if $c == "" then "" else "\n\n" + $c end) + (if $ma == "" then "" else "\n\n" + $ma end) + (if $g == "" then "" else "\n\n" + $g end))}}'
     GUARD_USED=1
     # *.json covers the live records too
     find "$(dirname "$SEEN")" \( -name '*.json' -o -name '*.name' -o -name '*.nudged' \) -mtime +30 -delete 2>/dev/null ;;
@@ -253,23 +278,30 @@ live_record() {
     (SessionEnd) rm -f "$LIVE"; return 0 ;;
     (*) return 0 ;;
   esac
+  # A compaction runs SessionStart again, often in the middle of a turn: nothing began or ended.
+  [ "$EVENT" != SessionStart ] || [ "$SOURCE" != compact ] || [ ! -f "$LIVE" ] || return 0
   # SessionStart always looks again: a resumed session runs in a new process.
   [ "$EVENT" = SessionStart ] || [ ! -f "$LIVE" ] || IFS=$'\037' read -r cur old < <(jq -r '[.status, (.name // "")] | join("\u001f")' "$LIVE" 2>/dev/null)
   name="$(tail -n 2000 "${CODEX_HOME:-$HOME/.codex}/session_index.jsonl" 2>/dev/null | grep -F "\"id\":\"$SESSION\"" | tail -1 | jq -r '.thread_name // empty' 2>/dev/null)"
   [ -n "$name" ] || name="$(head -1 "$NAMED" 2>/dev/null)"
-  [ "$cur" != "$want" ] || [ "$old" != "$name" ] || return 0
+  # A turn's start always moves statusAt: after a turn that failed (no Stop) the record still says busy.
+  [ "$cur" != "$want" ] || [ "$old" != "$name" ] || [ "$EVENT" = UserPromptSubmit ] || return 0
   now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   mkdir -p "$(dirname "$LIVE")" || return 0
   if [ -n "$cur" ]; then
-    jq -c --arg s "$want" --arg at "$now" --arg n "$name" 'if .status != $s then .status = $s | .statusAt = $at else . end | .name = (if $n == "" then null else $n end)' "$LIVE" >"$tmp" 2>/dev/null && mv -f "$tmp" "$LIVE"
+    jq -c --arg s "$want" --arg at "$now" --arg n "$name" 'if .status != $s or $s == "busy" then .status = $s | .statusAt = $at else . end | .name = (if $n == "" then null else $n end)' "$LIVE" >"$tmp" 2>/dev/null && mv -f "$tmp" "$LIVE"
   else
     IFS=$'\t' read -r pid pstart < <(codex_proc)
     [ -n "$pid" ] || { rm -f "$LIVE"; return 0; } # none found: no record, and an old one isn't this process
-    jq -nc --arg id "$SESSION" --argjson pid "$pid" --arg ps "$pstart" --arg cwd "$CWD" --arg now "$now" --arg s "$want" --arg n "$name" \
-      '{sessionId: $id, pid: $pid, procStart: $ps, cwd: $cwd, startedAt: $now, status: $s, statusAt: $now, name: (if $n == "" then null else $n end)}' >"$tmp" 2>/dev/null && mv -f "$tmp" "$LIVE"
+    jq -nc --arg id "$SESSION" --argjson pid "$pid" --arg ps "$pstart" --arg cwd "$CWD" --arg now "$now" --arg s "$want" --arg n "$name" --arg log "$LOG" \
+      '{sessionId: $id, pid: $pid, procStart: $ps, cwd: $cwd, log: $log, startedAt: $now, status: $s, statusAt: $now, name: (if $n == "" then null else $n end)}' >"$tmp" 2>/dev/null && mv -f "$tmp" "$LIVE"
   fi
   rm -f "$tmp"
 }
 # Not a subagent's events: its Stop would say the session is idle while it still works.
 [ -n "$AGENT" ] || [ -n "$NUDGED" ] || live_record
+# After the live record: the master's session.json takes the pid from it.
+case "$EVENT" in
+  (SessionStart | UserPromptSubmit) [ -n "$AGENT" ] || [ -z "${KEEL_MASTER_LAUNCH:-}" ] || node "$SCRIPTS/codex-master.mjs" claim "$SESSION" >/dev/null 2>&1 ;;
+esac
 exit 0
