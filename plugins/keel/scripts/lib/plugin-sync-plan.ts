@@ -7,7 +7,10 @@
  * worktree configs). Nothing is ever uninstalled. A conflict (a listed plugin needs a tracked one that
  * isn't listed) or a plugin that can't be checked stops the project before anything is done.
  */
+import { marketplaceArg } from './market-source.mjs';
 import { KEEL_MARKET, NEVER_LISTED, dependsOnKeel, keyProblem } from './plugin-list-edit.js';
+
+export { marketplaceArg };
 
 export interface Manifest {
   name?: string;
@@ -84,27 +87,6 @@ const marketOf = (key: string) => key.replace(/^[^@]*@/, '');
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const KEEL_KEY = `keel@${KEEL_MARKET}`;
 
-/**
- * The argument for `claude plugin marketplace add` from a stored source (Claude Code's own shape), or null
- * for one Keel doesn't add without a person: only git and github sources (never a directory: a path on
- * another Mac).
- */
-export function marketplaceArg(source: unknown): MarketplaceArg | null {
-  if (!isObj(source)) return null;
-  if (source.source === 'github' && typeof source.repo === 'string' && /^[\w.-]+\/[\w.-]+$/.test(source.repo)) {
-    return { arg: source.repo, https: null };
-  }
-  if (source.source === 'git' && typeof source.url === 'string' && source.url) {
-    const url = source.url;
-    if (/^https:\/\//.test(url)) return { arg: url, https: null };
-    const ssh = /^(?:ssh:\/\/)?git@github\.com[:/]([\w.-]+)\/([\w.-]+?)(?:\.git)?$/.exec(url);
-    if (ssh) return { arg: url, https: `https://github.com/${ssh[1]}/${ssh[2]}.git` };
-    if (/^(?:ssh:\/\/)?[\w.-]+@[\w.-]+[:/]/.test(url)) return { arg: url, https: null };
-    return null;
-  }
-  return null;
-}
-
 /** Marketplaces the list needs that Claude Code lacks: phase 0, before the plugins can be read. */
 export function marketplaceActions(p: ProjectInput, mac: MacInput): { actions: Action[]; problems: string[] } {
   const actions: Action[] = [];
@@ -159,7 +141,8 @@ export function listIssues(p: ProjectInput, mac: MacInput): ListIssue[] {
     }
     const manifest = mac.manifest(name, market);
     if (!manifest) {
-      // Without Claude Code, only the keel marketplace is read; another marketplace's plugin has no Codex form yet.
+      // Without Claude Code, another marketplace's plugin is Keel's own copy or nothing: no copy (its repository can't be
+      // read here, say) must not keep the rest of the list off; plugin-sync.ts says why in a note.
       if (market !== KEEL_MARKET && !mac.claude) continue;
       issues.push({ key, text: `${key}: its manifest isn't on this Mac, so what it needs can't be checked`, missing: true });
       continue;
@@ -168,6 +151,8 @@ export function listIssues(p: ProjectInput, mac: MacInput): ListIssue[] {
       issues.push({ key, text: `${key}: it does not depend on keel, so Keel does not install it (it stays each Mac's own)`, missing: false });
       continue;
     }
+    // Claude Code switches a plugin's dependencies on with it; nothing else does.
+    if (market !== KEEL_MARKET && !mac.claude) continue;
     const deps = Array.isArray(manifest.dependencies) ? manifest.dependencies.filter((d): d is string => typeof d === 'string') : [];
     for (const dep of deps) {
       const dn = nameOf(dep);
@@ -195,7 +180,7 @@ export function installActions(p: ProjectInput, mac: MacInput): Plan {
     for (const key of p.list) {
       const name = nameOf(key);
       if (marketOf(key) !== KEEL_MARKET) {
-        plan.notes.push(`${key}: Codex gets only the keel marketplace's plugins for now`);
+        plan.notes.push(`${key}: not installed in Codex, which gets the keel marketplace's plugins; Keel runs its rules, worktree setup and jobs`);
         continue;
       }
       if (!mac.codex.hasManifest(name)) continue; // no Codex form (yet): nothing to install there

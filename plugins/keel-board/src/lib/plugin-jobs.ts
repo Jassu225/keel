@@ -326,7 +326,8 @@ export function enabledPluginKeys(root: string, loc: Locations, fs: RootFs = rea
  * the dev marker's clone (<root>/plugins/<name>); a directory marketplace, read in place; Keel's
  * own copy (~/.keel/plugins/<name>/code/current, its real version folder); else the installed
  * entry for that project (lib/ksroot.ts chooseInstalled); else a clone in Keel's plugins.json.
- * Another marketplace keeps the directory / installed / registry steps only.
+ * Another marketplace's plugin: the same without the dev marker, and a copy only when it is that
+ * marketplace's (made on a Mac without Claude Code).
  * (keel-home.mjs devPluginRoot and keelCopyRoot: docs/app-neutral-setup-plan.md, Step 3.)
  */
 export function findPluginFolder(key: string, projectRoot: string, loc: Locations, fs: RootFs = realFs): string | null {
@@ -351,10 +352,8 @@ export function findPluginFolder(key: string, projectRoot: string, loc: Location
       for (const dir of candidates) if (dir && fs.isDir(dir) && declares(dir)) return dir;
     }
   }
-  if (market === KEEL_MARKETPLACE) {
-    const copy = keelCopyRoot(name, loc.home, fs);
-    if (copy) return copy;
-  }
+  const copy = keelCopyRoot(name, loc.home, fs, market);
+  if (copy) return copy;
   const installed = asRecord(readJson(fs, join(loc.claudeDir, 'plugins', 'installed_plugins.json')));
   const listed = asRecord(installed?.plugins)?.[key];
   const entries = (Array.isArray(listed) ? listed : listed ? [listed] : []).filter(

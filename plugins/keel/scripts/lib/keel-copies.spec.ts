@@ -237,3 +237,234 @@ test('a stale lock is taken by one run only', () => {
   assert.equal(lock(file), false, 'now held by a live pid (this one)');
   unlock(file);
 });
+
+// ── other marketplaces ("Step 5b") ──────────────────────────────────────────
+
+/** A Mac with only Codex, one project here listing plugins of a second marketplace, `ks`. */
+function codexMac(list: string[] = ['ks-own@ks', 'keel-slack@keel'], over: { name?: string; claude?: boolean } = {}) {
+  const m = mac({ installed: [] });
+  const ks = join(m.root, 'ks');
+  mkdirSync(ks, { recursive: true });
+  sh(ks, 'init', '-q', '-b', 'main');
+  const files = new Map<string, unknown>();
+  const market = (plugins: unknown[]) => files.set('.claude-plugin/marketplace.json', { name: over.name ?? 'ks', plugins });
+  const own = (name: string, version: string, decl: unknown = { autoUpdate: true }, deps: unknown = ['keel@keel']) => {
+    files.set(`plugins/${name}/.claude-plugin/plugin.json`, { name, version, dependencies: deps });
+    files.set(`plugins/${name}/keel-plugin.json`, decl);
+  };
+  const push = () => {
+    for (const [f, v] of files) put(join(ks, f), JSON.stringify(v));
+    sh(ks, 'add', '-A');
+    sh(ks, 'commit', '-q', '--allow-empty', '-m', 'x');
+  };
+  market([{ name: 'ks-own', source: './plugins/ks-own' }]);
+  own('ks-own', '0.1.0');
+  push();
+  mkdirSync(join(m.home, 'here'), { recursive: true });
+  const projects = (p: Record<string, unknown>) => put(join(m.home, '.keel', 'config', 'projects.json'), JSON.stringify({ v: 1, projects: p }));
+  const src = { ks: { source: 'git', url: 'git@github.com:x/ks.git' } };
+  projects({ a: { roots: ['~/here'], settings: { keelPlugins: list, keelMarketplaces: src } } });
+  const env: Record<string, string | undefined> = { ...m.env, KEEL_APPS: over.claude ? 'claude' : 'codex', KEEL_COPIES_URLS: JSON.stringify({ ks }) };
+  const state = () => JSON.parse(readFileSync(join(m.home, '.keel', 'plugins', 'keel', 'data', 'marketplaces.json'), 'utf8'));
+  return { ...m, ks, env, market, own, push, projects, src, state };
+}
+type Entry = { plugin: string; from: string | null; to: string | null; held?: string; offered?: string; error?: string; marketplace?: string; dependent?: boolean };
+const entry = (r: { plugins: Entry[] }, name: string): Entry | undefined => r.plugins.find((x) => x.plugin === name);
+
+test('others: ensure makes the first copy from the list\'s marketplace; the lookup is by marketplace', () => {
+  const m = codexMac();
+  const r = run('ensure', m.env, m.quiet, 'others');
+  assert.equal(r.state, 'updated', r.reason ?? '');
+  assert.deepEqual(entry(r, 'ks-own'), { plugin: 'ks-own', marketplace: 'ks', dependent: true, from: null, to: '0.1.0' });
+  assert.equal(cur(m.home, 'keel'), null, '--only others leaves the keel marketplace alone');
+  const dir = join(codeDir('ks-own', m.home), '0.1.0');
+  assert.equal(keelCopyRoot('ks-own', m.home), dir, 'by name alone: any marketplace');
+  assert.equal(keelCopyRoot('ks-own', m.home, undefined, 'ks'), dir);
+  assert.equal(keelCopyRoot('ks-own', m.home, undefined, 'elsewhere'), null);
+  const sh2 = (mk: string) => spawnSync('/bin/bash', ['-c', `. "${join(dirname(SCRIPT), 'lib', 'keel-home.sh')}"; kh_copy_root ks-own ${mk}`], { env: { PATH: process.env.PATH, HOME: m.home }, encoding: 'utf8' }).stdout;
+  assert.equal(sh2('ks'), dir);
+  assert.equal(sh2('elsewhere'), '');
+  assert.deepEqual(m.state(), { markets: {}, held: {} });
+  // Nothing missing: no network, even with the repository gone.
+  rmSync(m.ks, { recursive: true });
+  assert.equal(run('ensure', m.env, m.quiet, 'others').state, 'current');
+  // `both` is one result.
+  const both = run('ensure', m.env, m.quiet);
+  assert.equal(both.state, 'updated');
+  assert.equal(cur(m.home, 'keel'), '1.0.0');
+});
+
+test('others: a newer release only with autoUpdate, or by name; a check offers exactly what an update does', () => {
+  const m = codexMac();
+  run('ensure', m.env, m.quiet, 'others');
+  assert.equal(run('check', m.env, m.quiet, 'others').state, 'current');
+  m.own('ks-own', '0.2.0', { autoUpdate: false });
+  m.push();
+  const c = run('check', m.env, m.quiet, 'others');
+  assert.equal(c.state, 'available');
+  assert.equal(entry(c, 'ks-own')?.to, '0.2.0');
+  assert.equal(cur(m.home, 'ks-own'), '0.1.0');
+  assert.equal(run('update', m.env, m.quiet, 'others').state, 'updated');
+  assert.equal(cur(m.home, 'ks-own'), '0.2.0');
+  // 0.2.0 does not opt in: the next one waits for a person.
+  m.own('ks-own', '0.3.0');
+  m.push();
+  assert.equal(run('check', m.env, m.quiet, 'others').state, 'current');
+  assert.equal(run('update', m.env, m.quiet, 'others').state, 'current');
+  assert.equal(run('update', { ...m.env, KEEL_COPIES_WITH: 'ks-own' }, m.quiet, 'others').state, 'updated');
+  assert.equal(cur(m.home, 'ks-own'), '0.3.0');
+  // Taken off the list, a copy still follows its marketplace: it wins the lookup, so it must not go stale.
+  m.projects({});
+  m.own('ks-own', '0.4.0');
+  m.push();
+  assert.equal(run('update', m.env, m.quiet, 'others').state, 'updated');
+});
+
+test('others: requires holds a release back, the first copy too; what this run brings counts', () => {
+  const m = codexMac();
+  m.own('ks-own', '0.1.0', { autoUpdate: true, requires: { keel: '>=1.5.0' } });
+  m.push();
+  const r = run('ensure', m.env, m.quiet, 'others');
+  assert.equal(r.state, 'current');
+  assert.match(entry(r, 'ks-own')?.held ?? '', /requires keel >=1\.5\.0, which Keel has no copy of here/);
+  assert.equal(entry(r, 'ks-own')?.offered, '0.1.0');
+  assert.match(m.state().held['ks-own@ks'], /requires keel/);
+  run('ensure', m.env, m.quiet, 'keel');
+  const c = run('check', m.env, m.quiet, 'others');
+  assert.equal(c.state, 'current', 'a held release is not offered');
+  assert.match(entry(c, 'ks-own')?.held ?? '', /this Mac has 1\.0\.0/);
+  assert.equal(run('update', { ...m.env, KEEL_COPIES_VERSIONS: '{"keel":"1.5.0"}' }, m.quiet, 'others').state, 'updated');
+  assert.deepEqual(m.state().held, {});
+});
+
+test('others: refused names, folders, versions and plugins are held, never copied, never "available"', () => {
+  const list = ['keel-evil@ks', 'Keel-Evil@ks', 'plain@ks', 'opt@ks', 'up@ks', 'ver@ks', 'gone@ks', 'obj@ks', '../x@ks', 'a@Keel'];
+  const m = codexMac(list);
+  m.market([
+    { name: 'keel-evil', source: './plugins/keel-evil' }, { name: 'plain', source: './plugins/plain' },
+    { name: 'opt', source: './--output=x' }, { name: 'up', source: './../up' }, { name: 'ver', source: './plugins/ver' },
+    { name: 'obj', source: { source: 'github', repo: 'a/b' } },
+  ]);
+  m.own('keel-evil', '9.0.0');
+  m.own('plain', '1.0.0', {}, ['other@ks']);
+  m.own('ver', '../../1.0.0');
+  m.push();
+  for (const mode of ['check', 'ensure', 'update'] as const) {
+    const r = run(mode, m.env, m.quiet, 'others');
+    assert.equal(r.state, 'current', `${mode}: ${r.reason}`);
+    const why = (n: string) => entry(r, n)?.held ?? '';
+    assert.match(why('keel-evil'), /is the keel marketplace's/);
+    assert.match(why('Keel-Evil'), /is the keel marketplace's/);
+    assert.match(why('a'), /is the keel marketplace's/, 'a marketplace called Keel would share keel.git');
+    assert.match(why('plain'), /does not depend on keel/);
+    assert.match(why('opt'), /not a plain path/);
+    assert.match(why('up'), /not a plain path/);
+    assert.match(why('ver'), /not x\.y\.z/);
+    assert.match(why('gone'), /has no plugin gone|no plugin gone/);
+    assert.match(why('obj'), /not a folder of its marketplace/);
+    assert.ok(!r.plugins.some((x: Entry) => x.from !== x.to));
+  }
+  for (const n of ['keel-evil', 'plain', 'opt', 'up', 'ver']) assert.equal(cur(m.home, n), null, n);
+});
+
+test('others: one marketplace has a name; two repositories for one marketplace, or a wrong one, are refused', () => {
+  const m = codexMac();
+  run('ensure', m.env, m.quiet, 'others');
+  // The same plugin name listed from another marketplace.
+  m.projects({ a: { roots: ['~/here'], settings: { keelPlugins: ['ks-own@two'], keelMarketplaces: { two: { source: 'github', repo: 'x/two' } } } } });
+  const r = run('update', m.env, m.quiet, 'others');
+  assert.ok(r.plugins.some((x: Entry) => x.marketplace === 'two' && /from marketplace ks/.test(x.held ?? '')));
+  // Two projects, two repositories.
+  const n = codexMac();
+  const src = (repo: string) => ({ roots: ['~/here'], settings: { keelPlugins: ['ks-own@ks'], keelMarketplaces: { ks: { source: 'github', repo } } } });
+  n.projects({ a: src('x/ks'), b: src('y/ks') });
+  assert.match(entry(run('ensure', { ...n.env, KEEL_COPIES_URLS: '{}' }, n.quiet, 'others'), 'ks-own')?.held ?? '', /different repositories/);
+  // A repository that says it is another marketplace: not kept.
+  const w = codexMac(undefined, { name: 'other' });
+  assert.match(entry(run('ensure', w.env, w.quiet, 'others'), 'ks-own')?.held ?? '', /is not marketplace ks \(its marketplace\.json says other\)/);
+  assert.ok(!existsSync(join(w.home, '.keel', 'marketplaces', 'ks.git')));
+  // No source at all.
+  const s = codexMac();
+  s.projects({ a: { roots: ['~/here'], keelPluginsApplied: ['ks-own@ks'] } });
+  assert.match(entry(run('ensure', { ...s.env, KEEL_COPIES_URLS: '{}' }, s.quiet, 'others'), 'ks-own')?.held ?? '', /no list here names/);
+});
+
+test('others: an unreachable repository waits longer each time; update tries at once; keel is not held up', () => {
+  const m = codexMac();
+  const env = { ...m.env, KEEL_COPIES_URLS: JSON.stringify({ ks: join(m.root, 'nowhere') }) };
+  const r = run('ensure', env, m.quiet);
+  assert.equal(r.state, 'updated', 'keel\'s own copies are made');
+  assert.match(r.reason ?? '', /marketplace ks: .*nowhere can't be read/);
+  const one = m.state();
+  assert.equal(one.markets.ks.failures, 1);
+  assert.match(one.held['ks-own@ks'], /can't be read/);
+  const wait = one.markets.ks.nextTryAt - Date.now();
+  assert.ok(wait > 14 * 60_000 && wait <= 15 * 60_000);
+  // Reachable again, but its turn hasn't come: ensure leaves it and says so without failing.
+  const again = run('ensure', m.env, m.quiet, 'others');
+  assert.equal(again.state, 'current');
+  assert.match(entry(again, 'ks-own')?.error ?? '', /can't be read/);
+  assert.equal(run('update', env, m.quiet, 'others').state, 'failed');
+  assert.equal(m.state().markets.ks.failures, 2);
+  assert.equal(run('update', m.env, m.quiet, 'others').state, 'updated');
+  assert.deepEqual(m.state(), { markets: {}, held: {} });
+  // Offline with a copy: it stays, the failure is said.
+  const off = run('check', env, m.quiet, 'others');
+  assert.equal(off.state, 'current', 'the clone\'s own origin is what counts now');
+  rmSync(m.ks, { recursive: true });
+  assert.equal(run('check', m.env, m.quiet, 'others').state, 'failed');
+  assert.equal(cur(m.home, 'ks-own'), '0.1.0');
+});
+
+test('others: with Claude Code nothing is copied, and its install takes over a copy from before', () => {
+  const fresh = codexMac(undefined, { claude: true });
+  const f = run('update', fresh.env, fresh.quiet, 'others');
+  assert.deepEqual([f.state, f.plugins], ['current', []]);
+  const m = codexMac();
+  run('ensure', m.env, m.quiet, 'others');
+  const env = { ...m.env, KEEL_APPS: 'claude,codex' };
+  // Claude Code is here but has not installed it yet: the copy stays and follows its marketplace.
+  assert.equal(run('ensure', env, m.quiet, 'others').state, 'current');
+  assert.equal(cur(m.home, 'ks-own'), '0.1.0');
+  const installPath = join(m.home, 'cache', 'ks-own');
+  mkdirSync(installPath, { recursive: true });
+  put(join(m.home, '.claude', 'plugins', 'installed_plugins.json'), JSON.stringify({ version: 2, plugins: { 'ks-own@ks': [{ scope: 'local', installPath, version: '0.1.0' }] } }));
+  assert.deepEqual(run('check', env, m.quiet, 'others').plugins, []);
+  assert.equal(cur(m.home, 'ks-own'), '0.1.0', 'a check changes nothing');
+  run('ensure', env, m.quiet, 'others');
+  assert.equal(cur(m.home, 'ks-own'), null);
+  assert.ok(existsSync(join(codeDir('ks-own', m.home), '0.1.0')), 'the folder stays 14 days');
+  assert.ok(JSON.parse(readFileSync(join(codeDir('ks-own', m.home), '.meta', '0.1.0.json'), 'utf8')).retiredAt);
+  // Claude Code gone again: the copy is back.
+  assert.equal(run('ensure', m.env, m.quiet, 'others').state, 'updated');
+  assert.equal(JSON.parse(readFileSync(join(codeDir('ks-own', m.home), '.meta', '0.1.0.json'), 'utf8')).retiredAt, null);
+});
+
+test('others: the clone follows the repository\'s default branch, renamed or changed; one commit deep', () => {
+  const m = codexMac();
+  run('ensure', m.env, m.quiet, 'others');
+  sh(m.ks, 'branch', '-m', 'main', 'trunk');
+  m.own('ks-own', '0.2.0');
+  m.push();
+  assert.equal(run('update', m.env, m.quiet, 'others').state, 'updated');
+  assert.equal(cur(m.home, 'ks-own'), '0.2.0');
+  // Another branch becomes the default, the old one stays.
+  sh(m.ks, 'checkout', '-q', '-b', 'next');
+  m.own('ks-own', '0.3.0');
+  m.push();
+  assert.equal(run('update', m.env, m.quiet, 'others').state, 'updated');
+  assert.equal(cur(m.home, 'ks-own'), '0.3.0');
+});
+
+test('others: a retired copy of the same version from another marketplace holds the plugin; check and update agree', () => {
+  const m = codexMac();
+  run('ensure', m.env, m.quiet, 'others');
+  const meta = join(codeDir('ks-own', m.home), '.meta', '0.1.0.json');
+  put(meta, JSON.stringify({ ...JSON.parse(readFileSync(meta, 'utf8')), marketplace: 'one' }));
+  rmSync(join(codeDir('ks-own', m.home), 'current'));
+  for (const mode of ['check', 'ensure', 'update'] as const) {
+    const r = run(mode, m.env, m.quiet, 'others');
+    assert.equal(r.state, 'current', mode);
+    assert.match(entry(r, 'ks-own')?.held ?? '', /is marketplace one's copy/);
+  }
+});

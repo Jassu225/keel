@@ -112,7 +112,8 @@ keel config list
   (`~/.keel/config/dev.json`, `keel setup dev on|off`) → a directory marketplace's
   folder (a clone read in place; stage 1) → Keel's own copy
   (`~/.keel/plugins/<plugin>/code/current`, resolved to its real version folder;
-  `keel-copies.mjs`, `keel setup copies`) → the `installed_plugins.json` entry for the
+  `keel-copies.mjs`, `keel setup copies`; on a Mac without Claude Code also a project's own
+  plugins from another marketplace, `--only others`) → the `installed_plugins.json` entry for the
   cwd's project (a worktree's own), then the KarmaSuite checkout's, then user scope,
   highest version first (an entry whose folder is gone is skipped) → the registry
   `~/.keel/config/plugins.json`, which keeps only clone roots and is no longer written by

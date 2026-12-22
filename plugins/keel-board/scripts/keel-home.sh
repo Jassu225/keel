@@ -47,11 +47,20 @@ kh_dev_plugin_root() {
   printf '%s' "$r/plugins/$1"
 }
 
-# Step 4 of keel root: Keel's copy, code/current resolved to its real <version> folder.
+# The marketplace a copy (code/<version>, its real folder) is from: its .meta/<version>.json, keel when that names none.
+kh_copy_marketplace() {
+  local m
+  m="$(jq -r '.marketplace // empty | strings' "${1%/*}/.meta/${1##*/}.json" 2>/dev/null)" || m=""
+  printf '%s' "${m:-keel}"
+}
+
+# Step 4 of keel root: Keel's copy, code/current resolved to its real <version> folder;
+# kh_copy_root <name> [<marketplace>]: with one, the copy must be that marketplace's.
 kh_copy_root() {
   local d
   d="$(_kh_real "$(kh_code_dir "$1")/current")" || return 1
   [ -n "$d" ] && _kh_declares "$d" "$1" || return 1
+  [ -z "${2:-}" ] || [ "$(kh_copy_marketplace "$d")" = "$2" ] || return 1
   printf '%s' "$d"
 }
 

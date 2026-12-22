@@ -60,6 +60,18 @@ test('discover: a plugin switched on in a project (root `~/proj`, the first that
   assert.deepEqual(p.pages, [{ id: 'messages', title: 'Messages', entry: 'board/messages.tsx' }]);
 });
 
+test("discover: the project's shared list as applied here decides, without any switch of Claude Code", async () => {
+  const s = setup();
+  const m = await load();
+  const applied = (list: unknown): void => put(join(s.d, 'keel', 'projects.json'), JSON.stringify({ v: 1, projects: { 'proj-aaa111': { id: 'proj-aaa111', roots: ['~/proj'], keelPluginsApplied: list } } }));
+  put(join(s.d, 'proj', '.claude', 'settings.local.json'), '{}');
+  applied(['fake@mk', '../x@mk', 7]);
+  assert.deepEqual(m.discover({ home: s.home, env: s.env }).plugins.map((p: { plugin: string }) => p.plugin), ['fake']);
+  put(join(s.d, 'proj', '.claude', 'settings.local.json'), JSON.stringify({ enabledPlugins: { 'fake@mk': true } }));
+  applied([]);
+  assert.deepEqual(m.discover({ home: s.home, env: s.env }).plugins, []);
+});
+
 test('discover: nothing when the plugin is not switched on, or the project list is missing', async () => {
   const s = setup();
   const m = await load();

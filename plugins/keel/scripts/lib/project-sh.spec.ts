@@ -2907,6 +2907,12 @@ test('events helpers: ksp_plugins_on lists them in name order; ksp_event_script 
   const ghost = w.f.sh(`ksp_event_script ghost-p worktree-setup before "${w.kar}"`, { env: w.env })
   assert.equal(ghost.status, 2)
   assert.match(ghost.err, /ghost-p: is switched on in this project, but its folder was not found/)
+  // named by the shared list as applied here, no folder anywhere: a stop too, never a silent skip
+  setProfile(w.f, w.kar, undefined, { keelPluginsApplied: ['aa-p@mkt', 'listed-p@mkt'] })
+  const listed = s('listed-p', 'before')
+  assert.equal(listed.status, 2)
+  assert.match(listed.err, /listed-p: is on this project's shared plugin list, but its folder was not found/)
+  setProfile(w.f, w.kar, undefined, { keelPluginsApplied: undefined })
   switchOn(w.kar, 'zz-p', 'aa-p', 'mm-p')
   chmodSync(join(w.aa.dir, 'scripts', 'a.sh'), 0o644)
   assert.equal(s('aa-p', 'after').status, 2)

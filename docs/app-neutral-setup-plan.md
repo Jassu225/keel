@@ -257,9 +257,9 @@ Stage 1:
    Claude Code's. The doctor's `keel:copy` already warns when Claude Code's version and Keel's differ.
 5. **Done (keel 2.31.0, keel-board 0.41.1):** `agents.mjs`; doctor/init per app; `keel setup update`
    and the first install with no `claude`; `/keel:setup` to the stash. See "Step 5" below.
-5b. Copies from other marketplaces (`ks-karmasuite`), so a Codex-only Mac runs a project
-   plugin's daemon jobs; split out of step 5 (its own review: a private repository, a second
-   clone, `findPluginFolder` by `name@marketplace`).
+5b. **Done (keel 2.32.0, keel-board 0.42.0):** copies from other marketplaces (`ks-karmasuite`), on a
+   Mac without Claude Code, so it runs a project plugin's rules, worktree setup and jobs. See
+   "Step 5b" below.
 6. Tests: `npm run test:codex` gains a run with no `~/.claude` (fake `HOME`): first install, a hook,
    a ticket start, `keel setup update` from a local clone; a Claude Code run without `codex`; an
    upgrade run from today's layout (shims, registry, keel-board's self-update).
@@ -574,6 +574,91 @@ upgrade run (step 6) stays.
 doctor says `keel-board start`); `--stop-shells` in Codex (`session-procs.mjs` finds a session's
 shells by `CLAUDE_PID` in their environment, which Codex's commands don't carry: later); the
 Linear and Slack token checks still assume a project that uses them (older behaviour).
+
+## Step 5b: copies from other marketplaces
+
+Written 2026-12-22 before building, revised after a Fable review against the code (1 blocker, 7
+should-fix, 8 nits; all taken, the first design's "every Mac makes these copies" dropped for the
+review's simpler rule). A project's own plugins (today `ks-karmasuite`, and the `ks-suite` bundle,
+from the private `karmasuite` marketplace) get Keel's own copy **on a Mac without Claude Code**, so a
+Codex-only Mac runs their rules (the profile's prompt files), worktree setup, source commands and daemon jobs.
+Not what is Claude Code's form of such a plugin (its hooks, skills, `.mcp.json`, `bin/`; for
+`ks-karmasuite` the format/lint hooks, the Neon connections and their guard): its Codex form is that
+plugin's own work ("Later"), and the doctor says so. keel 2.32.0, keel-board 0.42.0; no store change.
+
+**1. One source at a time.** Where Claude Code is present, its install serves both apps, as today: no
+copy is started, and one from before (Claude Code was added later) loses its `current` once Claude
+Code has a live install record of that plugin (the folder stays the usual 14 days). So a copy can
+never sit behind Claude Code's install, and `keel setup update` reports one entry per plugin. Without
+Claude Code: the keys of `keelPluginsApplied` and `settings.keelPlugins` whose marketplace isn't
+`keel`, of each project with a checkout here, and every plugin that has such a copy already. Stage 2
+(Claude Code's user-wide installs) decides whether every Mac makes them.
+
+**2. Where a marketplace comes from.** `~/.keel/marketplaces/<mk>.git`, bare, as `keel.git`. Its URL:
+the clone's own `origin` (never re-pointed), else the list's `settings.keelMarketplaces.<mk>`: git and
+GitHub sources only (`lib/market-source.mjs`, which `marketplaceArg` uses too; nothing starting with
+`-`). Two projects naming different repositories: refused, said. The clone's `marketplace.json` must
+name itself `<mk>` (Claude Code's own check), else it is removed and refused. A private repository, in
+this order: HTTPS with the person's git config; HTTPS with only `gh auth git-credential` (github.com,
+`gh` found; the other helpers are left out, so its token is not stored in the Keychain by them); SSH in batch mode. No prompt
+of any kind (`GIT_TERMINAL_PROMPT=0`, an askpass that fails). Trust is the shared list's (Design §2).
+
+**3. Names, since they become folders and arguments.** `~/.keel/plugins/<p>/` is per plugin name:
+- `keel` and `keel-*`, in any case, are the keel marketplace's: refused from any other;
+- `.meta/<version>.json` gains `marketplace` (none = `keel`); a name whose `current`, or whose folder
+  of that version, is another marketplace's is refused;
+- names match the list's `KEY_RE`, a version is `x.y.z` with an optional `[-+.\w]` tail, a `source` is
+  plain segments (none starting with `-` or `.`), and `git archive` gets it after `--`.
+
+**4. `keel-copies --only keel|others`** (default both). For `others` one function decides, for `check`,
+`ensure` and `update` alike, so a check never offers what an update won't do (keel-board would rebuild
+and restart every hour):
+- a plugin with no copy gets one; a newer release only when the copy in use says `"autoUpdate": true`
+  or `--with <plugin>` names it (a person asking);
+- **held** (`from == to`, with why): it doesn't depend on keel, a refused name or path, not in the
+  marketplace, no usable source, or the offered release's `requires` isn't met: checked against
+  `KEEL_COPIES_VERSIONS` (what this update run reported), else Keel's copy, else the dev clone;
+- `ensure` makes only what has no copy, and fetches a missing clone over the network (nothing else
+  could: a Codex-only Mac has no other clone). A failed fetch waits 15 min doubling to 6 h; the attempt
+  is written before it starts, since keel-board's daemon kills a sync after 5 min: a run's network calls have 4 min together (`update`
+  8). `update` always tries. Only the newest commit of the default branch is fetched;
+- `~/.keel/plugins/keel/data/marketplaces.json` keeps the attempts and each held plugin's reason, for
+  the doctor and `keel setup sync`.
+
+**5. Lookup.** `keelCopyRoot(name, home, fs, market)` / `kh_copy_root <name> [<market>]`: with a
+market, the copy must be that marketplace's. The three `findPluginFolder` twins ask with the key's
+marketplace. The name-only lookups (`keel root`, the shims) already take any copy; their text and
+the shim revision stay.
+
+**6. When.** `update_dependents` (every mode; never after a Keel update that failed) runs `update
+--only others`, then with Claude Code today's update of its installs. `keel setup sync` runs `ensure
+--only others` before it reads the lists, whatever way keel itself runs. A Mac updated from 2.31.0,
+whose list already counts as applied, gets them in that same update (its sync runs without
+`--if-changed`), else at the daemon's next 15-minute pass or hourly check.
+
+**7. `keel setup sync` without Claude Code** still applies a list whose other-marketplace plugin has no
+copy (one unreachable repository must not keep keel-linear and the rest off), with a note saying why.
+`masterPluginsOf` reads the copy. **Worktree setup is never skipped quietly:** a plugin the applied
+list names whose folder isn't found makes `ksp_event_script` stop, as one switched on in the
+project's own settings does.
+
+**8. `keel project plugins add <p>@<mk> --from <git URL or owner/repo>`** for a marketplace the list
+doesn't name yet: `--from`, else Claude Code's source, else another project's here, else Keel's own
+clone's origin.
+
+**9. Doctor, without Claude Code.** `plugins:other:<id>`: per plugin its copy's version, or why there is
+none (fix: `gh auth login`, then `keel setup copies update --only others`). A copy that holds
+parts only Claude Code runs (`hooks/hooks.json`, `.mcp.json`, `skills/`, and no Codex manifest) keeps it a
+warning that names them.
+
+**Tests:** `keel-copies.spec.ts` (a second local repository: first copy, `autoUpdate`, `requires`,
+names, paths, a wrong marketplace name, back-off, check and update agreeing, Claude Code taking over),
+`market-source`, `keel-home.spec.ts` (the market argument, both twins), `plugin-jobs`, `project-sh.spec.ts`,
+`plugin-list-edit.spec.ts` (`--from`), and `first-install.spec.ts`, Codex only: list → sync → copy → its
+worktree setup found, update to a newer release, the doctor.
+
+**Not in 5b:** `ks-master` and other `masterPlugins` (the master is Claude Code's until stage 2);
+legacy profiles found through Claude Code's marketplaces; removing a copy no list names any more.
 
 ## Later
 

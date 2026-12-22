@@ -204,9 +204,21 @@ function worktreesOf(root: string): string[] {
     .filter((d) => real(d) !== real(root) && existsSync(d));
 }
 
+/** A plugin of another marketplace: its folder in Claude Code's copy of that marketplace, else (no Claude Code) Keel's own copy. */
+function otherPluginDir(name: string, market: string): string | null {
+  return CLAUDE ? (marketPlugins(marketDir(market)).get(name) ?? null) : keelCopyRoot(name, HOME, undefined, market);
+}
+/** Without Claude Code: why a listed plugin of another marketplace has no copy here (keel-copies wrote it), or null when it has one. */
+function noCopyNote(key: string): string | null {
+  const market = key.replace(/^[^@]*@/, '');
+  if (CLAUDE || market === KEEL_MARKET || otherPluginDir(key.replace(/@.*$/, ''), market)) return null;
+  const held = (json(path.join(pluginDir('keel', 'data', HOME), 'marketplaces.json')) as { held?: Record<string, unknown> } | null)?.held?.[key];
+  return `${key}: Keel has no copy of it, so its rules, worktree setup and jobs are missing here${typeof held === 'string' ? `: ${held}` : ''}`;
+}
+
 /** The keel-plugin.json `masterPlugins` of plugin `name` of `market` here (master-only plugins it allows): never switched off. */
 function masterPluginsOf(name: string, market: string): string[] {
-  const dir = (market === KEEL_MARKET ? keelPluginFolders() : marketPlugins(CLAUDE ? marketDir(market) : null)).get(name);
+  const dir = market === KEEL_MARKET ? keelPluginFolders().get(name) : otherPluginDir(name, market);
   const m = dir ? (json(path.join(dir, 'keel-plugin.json')) as { masterPlugins?: unknown } | null)?.masterPlugins : null;
   return Array.isArray(m) ? m.filter((x): x is string => typeof x === 'string') : [];
 }
@@ -214,15 +226,12 @@ function masterPluginsOf(name: string, market: string): string[] {
 function macInput(dirs: string[]): MacInput {
   const claude = claudeState();
   const keelPlugins = keelPluginFolders();
-  const cache = new Map<string, Map<string, string>>();
   return {
     claude,
     codex: codexState(dirs),
     keelPlugins: new Set(keelPlugins.keys()),
     manifest: (name, market): Manifest | null => {
-      let folders = market === KEEL_MARKET ? keelPlugins : cache.get(market);
-      if (!folders) cache.set(market, (folders = marketPlugins(marketDir(market))));
-      const dir = folders.get(name);
+      const dir = market === KEEL_MARKET ? keelPlugins.get(name) : otherPluginDir(name, market);
       const m = dir ? json(path.join(dir, '.claude-plugin', 'plugin.json')) : null;
       return isObj(m) ? (m as Manifest) : null;
     },
@@ -411,7 +420,7 @@ function syncProject(e: ProjectEntry): Omit<Outcome, 'notice' | 'id' | 'name'> {
     p.keep = [...new Set([...p.keep, ...p.list.flatMap((k) => masterPluginsOf(k.replace(/@.*$/, ''), k.replace(/^[^@]*@/, '')))])];
     // Phase 1: installs.
     const first = installActions(p, mac);
-    notes.push(...first.notes);
+    notes.push(...first.notes.filter((n) => !p.list.some((k) => n.startsWith(`${k}:`) && noCopyNote(k))), ...p.list.map(noCopyNote).filter((n): n is string => !!n));
     installing = true;
     step(first.actions);
     if (first.actions.length && DRY && mac.claude) {

@@ -1,6 +1,6 @@
 // Plugin jobs, the pure part (lib/plugin-jobs.ts). Fake plugins in throwaway folders; nothing here names a real project.
 import { strict as assert } from 'node:assert';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
@@ -632,3 +632,14 @@ for (const c of fixtureCases.filter((x) => !x.env)) {
     }
   });
 }
+
+test("findPluginFolder: another marketplace's plugin from Keel's own copy, only when the copy is that marketplace's", () => {
+  const w = world({ p1: {} });
+  const code = join(w.loc.home, '.keel', 'plugins', 'own', 'code');
+  json(join(code, '1.0.0', '.claude-plugin', 'plugin.json'), { name: 'own', version: '1.0.0' });
+  json(join(code, '.meta', '1.0.0.json'), { version: '1.0.0', marketplace: 'ks' });
+  symlinkSync('1.0.0', join(code, 'current'));
+  assert.equal(findPluginFolder('own@ks', w.project, w.loc), realpathSync(join(code, '1.0.0')));
+  assert.equal(findPluginFolder('own@two', w.project, w.loc), null);
+  assert.equal(findPluginFolder('own@keel', w.project, w.loc), null);
+});

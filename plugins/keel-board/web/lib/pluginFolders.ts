@@ -75,7 +75,7 @@ export function enabledPluginKeys(root: string, loc: Locations, fs: RootFs = rea
   return [...on].sort();
 }
 
-/** The folder of `<plugin>@<marketplace>` as Claude Code loads it for the project; for `<name>@keel` the dev marker's clone first and Keel's own copy after a directory marketplace (twin of plugin-jobs.ts findPluginFolder). */
+/** The folder of `<plugin>@<marketplace>` as Claude Code loads it for the project; for `<name>@keel` the dev marker's clone first and, for any, Keel's own copy of that marketplace's plugin after a directory marketplace (twin of plugin-jobs.ts findPluginFolder). */
 export function findPluginFolder(key: string, projectRoot: string, loc: Locations, fs: RootFs = realFs): string | null {
   const at = key.indexOf('@');
   const name = key.slice(0, at);
@@ -101,10 +101,8 @@ export function findPluginFolder(key: string, projectRoot: string, loc: Location
       for (const dir of candidates) if (dir && fs.isDir(dir) && declares(dir)) return dir;
     }
   }
-  if (market === KEEL_MARKETPLACE) {
-    const copy = keelCopyRoot(name, loc.home, fs);
-    if (copy) return copy;
-  }
+  const copy = keelCopyRoot(name, loc.home, fs, market);
+  if (copy) return copy;
   const installed = readJson(fs, join(loc.claudeDir, 'plugins', 'installed_plugins.json'));
   const listed = isObject(installed) && isObject(installed.plugins) ? installed.plugins[key] : undefined;
   const entries = (Array.isArray(listed) ? listed : listed ? [listed] : []).filter(

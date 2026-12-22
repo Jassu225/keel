@@ -82,7 +82,9 @@ function compareVersions(a, b) {
 
 // ── which plugins are on, and where they are (twin of web/lib/pluginFolders.ts) ──
 
-/** Every project on this Mac as { id, root }: the first root that exists, `~` expanded. */
+/** Every project on this Mac as { id, root, listed }: the first root that exists, `~` expanded; `listed`: its shared plugin
+ * list as this Mac applied it (`keelPluginsApplied`) as `<name>@<marketplace>` keys, or null until then (twin of
+ * web/lib/pluginFolders.ts listedPluginKeys). */
 export function projectRoots(cfgDir, home) {
   const reg = readJson(join(cfgDir, 'projects.json'));
   const projects = isObject(reg) && isObject(reg.projects) ? reg.projects : {};
@@ -90,7 +92,11 @@ export function projectRoots(cfgDir, home) {
   for (const [id, e] of Object.entries(projects)) {
     if (!isObject(e) || !Array.isArray(e.roots)) continue;
     const root = e.roots.filter((r) => typeof r === 'string').map((r) => expandHome(r, home)).find((r) => isDir(r));
-    if (root) out.push({ id, root });
+    const list = e.keelPluginsApplied;
+    const listed = Array.isArray(list)
+      ? [...new Set(list.filter((x) => typeof x === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]*(@[A-Za-z0-9._-]+)?$/.test(x)).map((x) => (x.includes('@') ? x : `${x}@keel`)))].sort()
+      : null;
+    if (root) out.push({ id, root, listed });
   }
   return out;
 }
@@ -127,7 +133,7 @@ function chooseInstalled(entries, cwd) {
   return newest(wide.length ? wide : live);
 }
 
-/** The folder of `<plugin>@<marketplace>` as Claude Code loads it for the project at `projectRoot`; for `<name>@keel` the dev marker's clone first and Keel's own copy after a directory marketplace. */
+/** The folder of `<plugin>@<marketplace>` as Claude Code loads it for the project at `projectRoot`; for `<name>@keel` the dev marker's clone first and, for any, Keel's own copy of that marketplace's plugin after a directory marketplace. */
 export function findPluginFolder(key, projectRoot, claudeDir, cfgDir, home = homedir()) {
   const at = key.indexOf('@');
   const name = key.slice(0, at);
@@ -153,10 +159,8 @@ export function findPluginFolder(key, projectRoot, claudeDir, cfgDir, home = hom
       for (const dir of candidates) if (dir && isDir(dir) && declares(dir)) return dir;
     }
   }
-  if (market === 'keel') {
-    const copy = keelCopyRoot(name, home, fs);
-    if (copy) return copy;
-  }
+  const copy = keelCopyRoot(name, home, fs, market);
+  if (copy) return copy;
   const installed = readJson(join(claudeDir, 'plugins', 'installed_plugins.json'));
   const listed = isObject(installed) && isObject(installed.plugins) ? installed.plugins[key] : undefined;
   const entries = (Array.isArray(listed) ? listed : listed ? [listed] : []).filter((e) => isObject(e) && typeof e.installPath === 'string');
@@ -255,8 +259,8 @@ export function discover({ home, env } = {}) {
   const claudeDir = environment.CLAUDE_CONFIG_DIR || join(homeDir, '.claude');
   /** plugin name → { folder, version, projects } for the highest version found. */
   const found = new Map();
-  for (const { id, root } of projectRoots(cfgDir, homeDir)) {
-    for (const key of enabledPluginKeys(root, claudeDir)) {
+  for (const { id, root, listed } of projectRoots(cfgDir, homeDir)) {
+    for (const key of listed ?? enabledPluginKeys(root, claudeDir)) {
       const name = key.slice(0, key.indexOf('@'));
       const folder = findPluginFolder(key, root, claudeDir, cfgDir, homeDir);
       if (!folder || !existsSync(join(folder, 'keel-plugin.json'))) continue;

@@ -1,9 +1,10 @@
 // The plugins switched on in a project and their files (lib/pluginFolders.ts): the picker's choices, the read-only view, setup events.
 import { strict as assert } from 'node:assert';
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { enabledPluginKeys, findPluginFolder, listMarkdownFiles, promptChoices, readPromptFile, switchedOnPlugins, worktreeSetupEvents, type Locations } from '@/lib/pluginFolders';
 import { fixtureCases, layOut } from './keelRootFixture';
 
@@ -112,3 +113,20 @@ for (const c of fixtureCases.filter((x) => !x.env)) {
     }
   });
 }
+
+test("findPluginFolder and its plugin-pages twin: another marketplace's plugin from Keel's own copy, only when the copy is that marketplace's", async () => {
+  const s = setup();
+  const code = join(s.d, '.keel', 'plugins', 'own', 'code');
+  put(join(code, '1.0.0', '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'own', version: '1.0.0' }));
+  put(join(code, '.meta', '1.0.0.json'), JSON.stringify({ version: '1.0.0', marketplace: 'ks' }));
+  symlinkSync('1.0.0', join(code, 'current'));
+  const pages = await import(pathToFileURL(join(process.cwd(), '..', 'scripts', 'plugin-pages.mjs')).href);
+  for (const find of [
+    (k: string) => findPluginFolder(k, s.root, s.loc),
+    (k: string) => pages.findPluginFolder(k, s.root, s.loc.claudeDir, s.loc.configDir, s.d),
+  ]) {
+    assert.equal(find('own@ks'), realpathSync(join(code, '1.0.0')));
+    assert.equal(find('own@two'), null);
+    assert.equal(find('own@keel'), null);
+  }
+});

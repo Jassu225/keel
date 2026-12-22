@@ -47,10 +47,12 @@
  * docs/ks-flow-multi-project-spec.md (8.10).
  */
 import { Command } from 'commander';
+import { spawnSync } from 'child_process';
 import { readFileSync, realpathSync } from 'fs';
 import { homedir } from 'os';
 import * as path from 'path';
 import { createInterface } from 'readline';
+import { fileURLToPath } from 'url';
 import { isDeepStrictEqual } from 'util';
 
 import { loadEnv } from './lib/env.js';
@@ -59,10 +61,13 @@ import { askPrefix, askStore, clashFor, decidePrefix, saveToStore } from './lib/
 import { normalizePrefix, prefixConflict, prefixProblem } from './lib/unit-prefix.js';
 import { checkProfile } from './lib/profile-check.js';
 import { checkOverrideKey, convertLegacyProfile, parseReplace, parseSyncWrite, parseValue, setAt, unsetAt } from './lib/profile-edit.js';
+import { appsPresent } from './lib/apps.mjs';
 import { AGENTS, DEFAULT_AGENT, agentName, badAgent, isAgent } from './lib/agents.mjs';
 import { brokenProfiles, findProfile, legacyProfile, profileFileProblem } from './lib/profile.js';
 import { moveProjectLogs, renameSessionCache, timeLogDir } from './lib/time-log-files.js';
 import { KEEL_MARKET, dependsOnKeel, keyProblem, neededBy, seedFromClaude, withDependencies, withPlugin, withoutPlugin } from './lib/plugin-list-edit.js';
+import { marketplacesDir } from './lib/keel-home.mjs';
+import { cloneUrl, repoKey, sourceFromText } from './lib/market-source.mjs';
 import { livePluginRoot, pluginsOn } from './lib/plugin-refs.js';
 import {
   planAdd,
@@ -711,11 +716,12 @@ program
 program
   .command('plugins [action] [plugin]')
   .description(
-    "The project's shared plugin list (settings.keelPlugins, synced to every Mac and app): list (default), add <plugin>@<marketplace>, remove <plugin>, seed (start it from Claude Code's switches here; only when there is none)",
+    "The project's shared plugin list (settings.keelPlugins, synced to every Mac and app): list (default), add <plugin>@<marketplace> [--from <git URL or owner/repo>], remove <plugin>, seed (start it from Claude Code's switches here; only when there is none)",
   )
   .option('--json', 'the list, as JSON')
+  .option('--from <source>', 'add: where the plugin\'s marketplace comes from (a git URL or owner/repo), when the list does not name it yet')
   .option('--project <id>', 'the project (default: the one this folder is in)')
-  .action((action: string | undefined, plugin: string | undefined, o: { json?: boolean; project?: string }) =>
+  .action((action: string | undefined, plugin: string | undefined, o: { json?: boolean; project?: string; from?: string }) =>
     run(() => {
       const { project, root } = target(o.project);
       const settings = isObject(project.settings) ? project.settings : {};
@@ -777,13 +783,31 @@ program
             if (m && !dependsOnKeel(m)) fail(`${plugin} does not depend on keel, so it is not on a project's shared list (it stays each Mac's own)`, 1);
           }
           const closed = withDependencies(withPlugin(list ?? [], plugin), manifestOf, isTracked);
+          const typed = o.from === undefined ? null : sourceFromText(o.from);
+          if (o.from !== undefined && market === KEEL_MARKET) fail('--from is for another marketplace; the keel one is known', 1);
+          if (o.from !== undefined && !typed) fail(`"${o.from}" is not a git URL (https:// or user@host:…) or owner/repo`, 1);
+          const listedUrl = cloneUrl(markets[market]);
+          if (typed && isObject(markets[market]) && repoKey(listedUrl ?? '') !== repoKey(cloneUrl(typed) ?? '')) {
+            fail(`this list has marketplace ${market} from ${listedUrl ?? 'another place'} already; every Mac follows that one`, 1);
+          }
           if (market !== KEEL_MARKET && !isObject(markets[market])) {
-            const src = knownMarketplaceSource(market);
-            if (!src) fail(`marketplace ${market} is not in this list and Claude Code here does not say where it comes from; add it there first (claude plugin marketplace add …), then try again`, 1);
+            const src = typed ?? knownMarketplaceSource(market) ?? listedMarketplaceSource(market) ?? keelCloneSource(market);
+            if (!src) fail(`nothing here says where marketplace ${market} comes from; add --from <git URL or owner/repo>`, 1);
             write(closed.list, { [market]: src });
           } else write(closed.list);
           console.log(`${plugin} is on in ${project.id}, on every Mac that shares its board.`);
-          if (closed.added.length) console.log(`  with what it needs: ${closed.added.join(', ')}`);
+          let added = closed.added;
+          if (market !== KEEL_MARKET && !manifestOf(plugin)) {
+            // Not on this Mac yet, so what it needs isn't known. Without Claude Code Keel copies it now; a list without
+            // its dependencies would be refused on the Macs with Claude Code (lib/plugin-sync-plan.ts listIssues).
+            if (!appsPresent().includes('claude') && process.env.KEEL_TRY !== '1') spawnSync(process.execPath, [fileURLToPath(new URL('keel-copies.mjs', import.meta.url)), 'update', '--only', 'others'], { stdio: ['ignore', 'ignore', 'inherit'] });
+            if (manifestOf(plugin)) {
+              const again = withDependencies(closed.list, manifestOf, isTracked);
+              if (again.added.length) write(again.list);
+              added = again.added;
+            } else console.log(`  its files are not on this Mac yet, so the plugins it needs could not be checked: once they are, run this again (keel setup doctor says why)`);
+          }
+          if (added.length) console.log(`  with what it needs: ${added.join(', ')}`);
           return;
         }
         case 'remove': {
@@ -825,6 +849,21 @@ function knownMarketplaceSource(name: string): Record<string, unknown> | null {
   } catch {
     return null;
   }
+}
+
+/** Where another project on this Mac says marketplace `name` comes from, or null. */
+function listedMarketplaceSource(name: string): Record<string, unknown> | null {
+  for (const e of Object.values(readRegistry().projects)) {
+    const src = isObject(e.settings) && isObject(e.settings.keelMarketplaces) ? e.settings.keelMarketplaces[name] : null;
+    if (isObject(src) && cloneUrl(src)) return src;
+  }
+  return null;
+}
+
+/** The repository Keel's own clone of marketplace `name` follows, or null (docs/app-neutral-setup-plan.md, "Step 5b"). */
+function keelCloneSource(name: string): Record<string, unknown> | null {
+  const r = spawnSync('git', ['remote', 'get-url', 'origin'], { cwd: path.join(marketplacesDir(), `${name}.git`), encoding: 'utf8' });
+  return r.status === 0 ? sourceFromText(r.stdout.trim()) : null;
 }
 
 const overrideCmd = program.command('override').description("This Mac's own values for a project (never shared): worktree.dir, knowledge.path, agent, plugins.<plugin>.<key…>");

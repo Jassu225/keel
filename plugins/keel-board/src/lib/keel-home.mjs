@@ -154,13 +154,26 @@ export function devPluginRoot(name, env = process.env, home = homeOf(env), fs = 
   return fs.isDir(dir) && declares(fs, dir, name) ? dir : null;
 }
 
+/** The marketplace a copy (`code/<version>`, its real folder) is from: its `.meta/<version>.json`, `keel` when that names none.
+ * @param {string} dir @param {HomeFs} [fs] @returns {string} */
+export function copyMarketplace(dir, fs = realHomeFs) {
+  try {
+    const mk = JSON.parse(fs.read(join(dirname(dir), '.meta', `${basename(dir)}.json`)) ?? 'null')?.marketplace;
+    return typeof mk === 'string' && mk ? mk : 'keel';
+  } catch {
+    return 'keel';
+  }
+}
+
 /** Step 4 of `keel root`: Keel's copy, `code/current` resolved to its real <version> folder (a running
- * process never sees the pointer move under it), when it declares <name>; else null.
- * @param {string} name @param {string} [home] @param {HomeFs} [fs] */
-export function keelCopyRoot(name, home = homedir(), fs = realHomeFs) {
+ * process never sees the pointer move under it), when it declares <name> and, with `market`, is that
+ * marketplace's (a plugin's folder is per name: one marketplace has it); else null.
+ * @param {string} name @param {string} [home] @param {HomeFs} [fs] @param {string | null} [market] */
+export function keelCopyRoot(name, home = homedir(), fs = realHomeFs, market = null) {
   const cur = join(codeDir(name, home), 'current');
   const dir = fs.realpath ? fs.realpath(cur) : null;
-  return dir && fs.isDir(dir) && declares(fs, dir, name) ? dir : null;
+  if (!dir || !fs.isDir(dir) || !declares(fs, dir, name)) return null;
+  return market === null || copyMarketplace(dir, fs) === market ? dir : null;
 }
 
 /** Whether a folder is (in) one of Keel's copies: ~/.keel/plugins/<plugin>/code/<version>, by its

@@ -56,7 +56,9 @@
 #                                  every Keel command runs that clone's plugins (keel root
 #                                  step 2). `off` makes Keel's own copy first.
 #   keel setup copies [status|ensure|update] [--json]   Keel's own copy of its plugins
-#                                  (keel-copies.mjs; docs/app-neutral-setup-plan.md "Step 3")
+#                                  (keel-copies.mjs; docs/app-neutral-setup-plan.md "Step 3");
+#                                  without Claude Code also the plugins a project lists from
+#                                  another marketplace ("Step 5b"; --only keel|others: one part)
 #   keel setup sync [--project <id|folder>] [--if-changed] [--auto] [--dry-run] [--json]   apply each
 #                                  project's shared plugin list (settings.keelPlugins) in every
 #                                  app here: installs, then switches, then keelPluginsApplied
@@ -997,6 +999,34 @@ update_sync() { # keel-root
 }
 
 # Each listed project whose shared plugin list is not the one applied on this Mac, and why the last try failed.
+# plugins:other:<id>, without Claude Code: each plugin the project lists from another marketplace, by
+# Keel's own copy of it, or why there is none (keel-copies.mjs wrote it). A copy with parts only
+# Claude Code runs stays a warning that names them: a guard among them guards nothing here.
+other_plugins_check() { # project id, name, "<plugin>@<marketplace>, …"
+  local k n mk c why v ok="" bad="" part="" l
+  while IFS= read -r k; do
+    [ -n "$k" ] || continue
+    n="${k%%@*}" mk="${k#*@}"
+    if c="$(kh_copy_root "$n" "$mk" 2>/dev/null)"; then
+      v="$(plugin_version "$c")"; ok="${ok:+$ok, }$n $v"
+      [ -f "$c/plugin.json" ] && continue
+      l=""
+      [ -f "$c/hooks/hooks.json" ] && l="its hooks"
+      [ -f "$c/.mcp.json" ] && l="${l:+$l, }its MCP servers"
+      [ -d "$c/skills" ] && l="${l:+$l, }its skills"
+      [ -z "$l" ] || part="${part:+$part; }$n: $l"
+    else
+      why="$(jq -r --arg k "$k" '.held[$k] // empty' "$(kh_plugin_dir keel data)/marketplaces.json" 2>/dev/null)"
+      bad="${bad:+$bad; }$n${why:+: $why}"
+    fi
+  done <<<"$(printf '%s' "$3" | sed 's/, */\
+/g')"
+  if [ -n "$bad" ]; then
+    check "plugins:other:$1" warn 0 "$2: Keel has no copy of ${bad}. Its rules, worktree setup and jobs are missing here${ok:+ (copied: $ok)}" "keel setup copies update --only others   (a private repository: gh auth login first)"
+  elif [ -n "$part" ]; then
+    check "plugins:other:$1" warn 0 "$2: $ok (Keel's own copy: rules, worktree setup, jobs). Only Claude Code runs the rest, so on this Mac these don't: $part"
+  else check "plugins:other:$1" warn 1 "$2: $ok (Keel's own copy)"; fi
+}
 plugins_applied_check() {
   local file rows id name why
   file="$(ksc_dir)/projects.json"
@@ -1019,10 +1049,8 @@ plugins_applied_check() {
       else check "plugins:list:$id" warn 0 "$name has no shared plugin list, so no Keel plugin is set up for it here beyond keel" "cd <its checkout> && keel project plugins add <plugin>@keel   (or seed it on a Mac with Claude Code)"; fi
       continue
     fi
-    # Other marketplaces' plugins (a project's own) need Claude Code until Keel copies them (step 5b).
-    if [ -n "$others" ] && ! has_claude; then
-      check "plugins:other:$id" warn 0 "$name lists $others, which can't run on this Mac yet: without Claude Code, Keel sets up only its own marketplace's plugins (their jobs, rules and worktree setup are skipped here)"
-    fi
+    # Other marketplaces' plugins (a project's own): without Claude Code, Keel's own copies.
+    if [ -n "$others" ] && ! has_claude; then other_plugins_check "$id" "$name" "$others"; fi
     if [ "$why" = ok ]; then check "plugins:applied:$id" warn 1 "$name: its shared plugin list is applied on this Mac"
     else
       local last; last="$(jq -r --arg id "$id" '.[$id].problems // [] | first // empty' "$(kh_plugin_dir keel data)/plugin-sync.json" 2>/dev/null)"
@@ -1736,17 +1764,42 @@ dep_held_why() {
   return 0
 }
 
+# Keel's own copies of them, on a Mac without Claude Code (keel-copies.mjs, "Step 5b"): the same
+# entries, `dependent`, `held` and `offered` included. Where Claude Code is, its installs are
+# the ones used and this only hands a copy from before over to them.
+update_dependent_copies() { # check(0|1)
+  local check="$1" j e p f t cs cr versions
+  [ "${KEEL_TRY:-}" = 1 ] && return 0
+  versions="$(printf '%s' "$U_PLUG" | jq -sc 'map(select(.to != null) | {(.plugin): .to}) | add // {}' 2>/dev/null)"
+  if [ "$check" = 1 ]; then j="$(KEEL_COPIES_VERSIONS="$versions" copies_run update --check --only others)"
+  else j="$(KEEL_COPIES_VERSIONS="$versions" copies_run update --only others)"; fi
+  cs="$(jq -r '.state // "failed"' <<<"$j" 2>/dev/null)" cr="$(jq -r '.reason // empty' <<<"$j" 2>/dev/null)"
+  if [ "$cs" = busy ]; then ulog "Keel's copies from other marketplaces: another run is going"; return 0; fi
+  case "$cs" in (updated|current|available|failed) ;; (*) cs=failed cr="Keel's copies from other marketplaces: keel-copies.mjs gave no answer" ;; esac
+  while IFS= read -r e; do
+    [ -n "$e" ] || continue
+    IFS=$'\037' read -r p f t <<<"$(jq -r '[.plugin, (.from // ""), (.to // "")] | join("\u001f")' <<<"$e")"
+    u_plug "$p" "$f" "$t" "$(jq -c 'del(.plugin, .from, .to)' <<<"$e")"
+    if [ "$f" != "$t" ]; then
+      U_ANY=1; ulog "$p: ${f:-(none)} → $t$([ "$check" = 1 ] && echo ' available')"
+      [ "$check" = 1 ] || U_CHANGED=1
+    fi
+  done < <(jq -c '.plugins[]?' <<<"$j" 2>/dev/null)
+  [ -z "$cr" ] || u_fail "$cr"
+  return 0
+}
+
 update_dependents() { # check(0|1)
-  local check="$1" deps p mk latest from why changed0="$U_CHANGED"
-  deps="$(dependent_plugins)"
-  [ -n "$deps" ] || return 0
-  # No Claude Code on this Mac: its installs are not there to update (another marketplace's
-  # copies: docs/app-neutral-setup-plan.md, step 5b).
-  has_claude || return 0
-  if ! command -v "$U_CLAUDE" >/dev/null 2>&1; then
-    ulog "the plugins that build on Keel ($(printf '%s' "$deps" | paste -sd ',' - | sed 's/,/, /g')) are not updated: claude is not on PATH"; return 0
+  local check="$1" deps p mk latest from why changed0="$U_CHANGED" any0="$U_ANY" reason0="$U_REASON"
+  U_CHANGED=0 U_ANY=0 U_FAILS=""
+  update_dependent_copies "$check"
+  deps=""
+  if has_claude; then
+    deps="$(dependent_plugins)"
+    if [ -n "$deps" ] && ! command -v "$U_CLAUDE" >/dev/null 2>&1; then
+      ulog "the plugins that build on Keel ($(printf '%s' "$deps" | paste -sd ',' - | sed 's/,/, /g')) are not updated: claude is not on PATH"; deps=""
+    fi
   fi
-  U_CHANGED=0
   for p in $deps; do
     mk="$(plugin_marketplace "$p")"
     if [ "$(jq -r --arg m "$mk" '.[$m].source.source // empty' "$(claude_plugins_dir)/known_marketplaces.json" 2>/dev/null)" = directory ]; then
@@ -1769,9 +1822,11 @@ update_dependents() { # check(0|1)
   U_DEP_CHANGED="$U_CHANGED" U_CHANGED="$changed0"
   if [ "$check" = 1 ]; then
     if [ "$U_ANY" = 1 ] && [ "$U_STATE" = current ]; then U_STATE=available; fi
+    [ "$any0" = 1 ] && U_ANY=1
     # A check that found something stays "available" (the update still runs); the failure is its reason.
     if [ -n "$U_FAILS" ]; then
-      if [ "$U_STATE" = available ]; then U_REASON="$U_FAILS"; else U_STATE=failed U_REASON="$U_FAILS"; fi
+      U_REASON="${reason0:+$reason0; }$U_FAILS"
+      [ "$U_STATE" = available ] || U_STATE=failed
     fi
   else
     if [ "$U_DEP_CHANGED" = 1 ] && [ "$U_STATE" = current ]; then U_STATE=updated; fi
@@ -1779,7 +1834,8 @@ update_dependents() { # check(0|1)
     # rebuilt and restarted); the failure is its reason, and the next check finds
     # the plugin still behind. With nothing of Keel's changed, it is a failure.
     if [ -n "$U_FAILS" ]; then
-      if [ "$changed0" = 1 ]; then U_REASON="$U_FAILS"; else U_STATE=failed U_REASON="$U_FAILS"; fi
+      U_REASON="${reason0:+$reason0; }$U_FAILS"
+      [ "$changed0" = 1 ] || U_STATE=failed
     fi
   fi
   return 0
@@ -1850,8 +1906,16 @@ copies_ensure() {
   [ "${KEEL_TRY:-}" = 1 ] && return 1
   kh_dev_root >/dev/null 2>&1 && return 1
   [ -n "$(jq -r --arg m "$MARKETPLACE" '.[$m] | objects | select(.source.source? == "directory") | 1' "$(claude_plugins_dir)/known_marketplaces.json" 2>/dev/null)" ] && return 1
-  copies_run ensure >/dev/null
+  copies_run ensure --only keel >/dev/null
   kh_copy_root keel >/dev/null 2>&1
+}
+# The plugins the projects here list from other marketplaces, on a Mac without Claude Code
+# (docs/app-neutral-setup-plan.md "Step 5b"), however keel itself runs. Goes to the network only for
+# one it has no copy of. Never fails its caller: the doctor and the sync's notes say what is missing.
+other_copies_ensure() {
+  [ "${KEEL_TRY:-}" = 1 ] && return 0
+  copies_run ensure --only others >/dev/null
+  return 0
 }
 # The registry from before Keel's copy: an entry goes once its plugin has a
 # `current` (or lies in the dev marker's clone); a `keel` directory marketplace
@@ -1910,7 +1974,7 @@ copies_cmd() {
   local sub="${1:-status}"; shift 2>/dev/null
   case "$sub" in
     status|ensure|update) node "$KEEL_COPIES" "$sub" "$@" ;;
-    *) echo "usage: keel setup copies [status|ensure|update [--check]] [--json]" >&2; return 2 ;;
+    *) echo "usage: keel setup copies [status|ensure|update [--check]] [--only keel|others] [--with <plugin,…>] [--json]" >&2; return 2 ;;
   esac
 }
 
@@ -1920,7 +1984,7 @@ copies_cmd() {
 update_keel() { # check(0|1)
   local check="$1" j cs cr p f t
   ulog "Keel's own copy: keel-copies update$([ "$check" = 1 ] && echo ' --check')"
-  if [ "$check" = 1 ]; then j="$(copies_run update --check)"; else j="$(copies_run update)"; fi
+  if [ "$check" = 1 ]; then j="$(copies_run update --check --only keel)"; else j="$(copies_run update --only keel)"; fi
   cs="$(jq -r '.state // "failed"' <<<"$j" 2>/dev/null)"; [ -n "$cs" ] || cs=failed
   cr="$(jq -r '.reason // empty' <<<"$j" 2>/dev/null)"
   if [ "$cs" = busy ]; then U_STATE=busy U_REASON="${cr:-another keel-copies run is going}"; return; fi
@@ -2064,6 +2128,7 @@ update_cmd() {
     esac
   fi
   # Then the plugins that build on Keel, never past a Keel update that failed or was refused.
+  local keel_state="$U_STATE"
   case "$U_STATE" in (updated|current|available) update_dependents "$check" ;; esac
 
   if [ "$check" = 0 ] && [ "$U_CHANGED" = 1 ]; then
@@ -2104,8 +2169,9 @@ update_cmd() {
   fi
   # Nothing new, but an earlier update may have been cut off between the new copy
   # and its dependencies (every Keel command that needs them then fails), or Keel's
-  # own copy was never made (a failed first try waits for no release).
-  if [ "$check" = 0 ] && [ "$U_CHANGED" != 1 ] && [ "$U_STATE" = current ]; then
+  # own copy was never made (a failed first try waits for no release). By Keel's own part: a
+  # project's plugin whose repository can't be read must not keep these from being repaired.
+  if [ "$check" = 0 ] && [ "$U_CHANGED" != 1 ] && [ "$keel_state" = current ]; then
     if [ "$U_MODE" = marketplace ]; then
       copies_ensure && { out="$(write_shims ksr_live_root 2>&1)"; ulog "Keel's own copy made: the shims run it now"; }
     fi
@@ -2995,6 +3061,8 @@ sync_cmd() {
   fi
   # A listed plugin needs Keel's copy before Codex can install it: from the clone as it is, no network.
   kh_copy_root keel >/dev/null 2>&1 && { copies_ensure || true; }
+  # Another marketplace's, without Claude Code: from its repository when there is no copy yet.
+  other_copies_ensure
   node --import "$SCRIPT_DIR/node_modules/tsx/dist/loader.mjs" "$SCRIPT_DIR/plugin-sync.ts" "$@"
 }
 

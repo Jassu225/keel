@@ -110,6 +110,78 @@ test('a project, then keel setup update takes Keel\'s copy (keel mode)', { timeo
   assert.ok(!existsSync(join(home, '.claude')), 'nothing of Claude Code written');
 });
 
+test('a project\'s own plugin from another marketplace, without Claude Code: listed, copied, run, updated', { timeout: 900_000 }, () => {
+  const proj = join(home, 'work/proj');
+  const keel = (args: string[], extra: Record<string, string> = {}) => run(join(home, '.local/bin/keel'), args, { cwd: proj, extra: { KEEL_COPIES_URLS: JSON.stringify({ ks: ks }), ...extra } });
+  const ks = join(T, 'ks');
+  const put = (f: string, text: string) => {
+    mkdirSync(dirname(join(ks, f)), { recursive: true });
+    writeFileSync(join(ks, f), text);
+  };
+  const release = (version: string, requires: Record<string, string>) => {
+    put('.claude-plugin/marketplace.json', JSON.stringify({ name: 'ks', plugins: [{ name: 'ks-own', source: './plugins/ks-own' }] }));
+    put('plugins/ks-own/.claude-plugin/plugin.json', JSON.stringify({ name: 'ks-own', version, dependencies: ['keel@keel'] }));
+    put('plugins/ks-own/keel-plugin.json', JSON.stringify({ autoUpdate: true, requires, events: { 'worktree-setup': { before: 'scripts/b.sh' } } }));
+    put('plugins/ks-own/hooks/hooks.json', '{}');
+    put('plugins/ks-own/scripts/b.sh', '#!/bin/bash\n');
+    chmodSync(join(ks, 'plugins/ks-own/scripts/b.sh'), 0o755);
+    execFileSync('git', ['add', '-A'], { cwd: ks });
+    execFileSync('git', ['commit', '-qm', version], { cwd: ks, env: { ...process.env, ...GIT_ID } });
+  };
+  mkdirSync(ks);
+  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: ks });
+  release('0.1.0', { keel: '>=2.0.0' });
+  const other = () => (JSON.parse(keel(['setup', 'doctor', '--json']).stdout) as { checks: { id: string; ok: boolean; message: string; fix: string | null }[] }).checks.find((c) => c.id.startsWith('plugins:other:'));
+  const applied = () => (Object.values(JSON.parse(readFileSync(join(home, '.keel/config/projects.json'), 'utf8')).projects)[0] as { keelPluginsApplied?: string[] }).keelPluginsApplied;
+
+  assert.equal(keel(['project', 'plugins', 'seed']).status, 0);
+  const add = keel(['project', 'plugins', 'add', 'ks-own@ks', '--from', 'x/ks'], { KEEL_COPIES_URLS: JSON.stringify({ ks: join(T, 'nowhere') }) });
+  assert.equal(add.status, 0, add.stderr);
+  assert.match(add.stdout, /not on this Mac yet, so the plugins it needs could not be checked/);
+  // Its repository can't be read: the list is applied, the note and the doctor say what is missing.
+  const bad = keel(['setup', 'sync', '--json'], { KEEL_COPIES_URLS: JSON.stringify({ ks: join(T, 'nowhere') }) });
+  assert.equal(bad.status, 0, `${bad.stdout}\n${bad.stderr}`);
+  assert.deepEqual(applied(), ['ks-own@ks']);
+  assert.match(bad.stdout, /Keel has no copy of it.*can't be read/);
+  const lost = other();
+  assert.equal(lost?.ok, false);
+  assert.match(lost?.message ?? '', /no copy of ks-own: .*can't be read/);
+  // An update tries again at once, and brings it.
+  const u = keel(['setup', 'update', '--json', '--no-restart']);
+  const j = JSON.parse(u.stdout.trim().split('\n').pop() ?? '{}') as { state: string; plugins: { plugin: string; from: string | null; to: string; dependent?: boolean }[] };
+  assert.equal(j.state, 'updated', u.stderr);
+  assert.deepEqual(j.plugins.filter((p) => p.plugin === 'ks-own').map((p) => [p.from, p.to, p.dependent]), [[null, '0.1.0', true]]);
+  const had = other();
+  assert.match(had?.message ?? '', /ks-own 0\.1\.0 .*these don't: ks-own: its hooks/);
+  // Its worktree setup is found, through the shell a worktree is made with.
+  const lib = join(home, '.keel/plugins/keel/code/current/scripts/lib/project.sh');
+  const ev = run('/bin/bash', ['-c', `. "${lib}"; ksp_event_script ks-own worktree-setup before "${proj}"`], { cwd: proj });
+  assert.equal(ev.status, 0, ev.stderr);
+  assert.match(ev.stdout, /plugins\/ks-own\/code\/0\.1\.0\/scripts\/b\.sh\n$/);
+  // A release that needs a newer Keel is held: the check offers nothing, so keel-board doesn't loop.
+  release('0.2.0', { keel: '>=99.0.0' });
+  const held = JSON.parse(keel(['setup', 'update', '--check', '--json']).stdout.trim().split('\n').pop() ?? '{}') as { state: string; plugins: { plugin: string; from: string; to: string; held?: string; offered?: string }[] };
+  assert.equal(held.state, 'current');
+  assert.deepEqual(held.plugins.filter((p) => p.plugin === 'ks-own').map((p) => [p.from, p.to, p.offered]), [['0.1.0', '0.1.0', '0.2.0']]);
+  release('0.3.0', { keel: '>=2.0.0' });
+  const again = JSON.parse(keel(['setup', 'update', '--json', '--no-restart']).stdout.trim().split('\n').pop() ?? '{}') as { state: string };
+  assert.equal(again.state, 'updated');
+  assert.equal(readlinkSync(join(home, '.keel/plugins/ks-own/code/current')), '0.3.0');
+  // The next sync makes nothing and says nothing of it.
+  const s = keel(['setup', 'sync', '--json']);
+  assert.equal(s.status, 0, s.stderr);
+  assert.doesNotMatch(s.stdout, /no copy/);
+  // A bundle: copied when it is added, so what it needs comes onto the list too.
+  put('.claude-plugin/marketplace.json', JSON.stringify({ name: 'ks', plugins: [{ name: 'ks-own', source: './plugins/ks-own' }, { name: 'ks-all', source: './plugins/ks-all' }] }));
+  put('plugins/ks-all/.claude-plugin/plugin.json', JSON.stringify({ name: 'ks-all', version: '1.0.0', dependencies: ['keel@keel', 'keel-linear@keel', 'ks-own'] }));
+  execFileSync('git', ['add', '-A'], { cwd: ks });
+  execFileSync('git', ['commit', '-qm', 'bundle'], { cwd: ks, env: { ...process.env, ...GIT_ID } });
+  const all = keel(['project', 'plugins', 'add', 'ks-all@ks']);
+  assert.match(all.stdout, /with what it needs: keel-linear@keel/, all.stderr);
+  assert.deepEqual(JSON.parse(keel(['project', 'plugins', '--json']).stdout).plugins, ['keel-linear@keel', 'ks-all@ks', 'ks-own@ks']);
+  assert.ok(!existsSync(join(home, '.claude')), 'nothing of Claude Code written');
+});
+
 test('with only Claude Code: no Codex check; the built-in agent is Claude Code', { timeout: 300_000 }, () => {
   const d = run(join(home, '.local/bin/keel'), ['setup', 'doctor', '--json'], { extra: { KEEL_APPS: 'claude' } });
   const doc = JSON.parse(d.stdout) as { checks: { id: string; message: string }[] };

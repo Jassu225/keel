@@ -228,6 +228,15 @@ is out. A plugin that sets `"autoUpdate": true` rides along:
   Errors page, until the named plugin is updated. For `keel-board` the version
   that counts is the daemon's running code.
 - Off: leave `autoUpdate` out or set it `false`. There is no per-Mac switch.
+- **On a Mac without Claude Code** there is no install record. Keel makes its own
+  copy of each plugin a project's shared list names (`keel project plugins add
+  my-plugin@my-market --from owner/repo`) from the marketplace's repository, the
+  first one without `autoUpdate`; after that the same two rules hold. The plugin
+  must depend on `keel`, be a folder of its marketplace's repository (a plain
+  path), have an `x.y.z` version, and not be named `keel` or `keel-…`; `git` or `gh`
+  there must be able to read a private repository. Keel runs its prompt files,
+  `commands`, `events` and `jobs`. Its Claude Code hooks, skills and
+  MCP servers don't run there: `keel setup doctor` names them.
 
 ## Master-only plugins: `masterPlugins`
 

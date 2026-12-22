@@ -3,9 +3,10 @@
 // (docs/app-neutral-setup-plan.md, "Step 3: Keel's own copy").
 //
 //   ~/.keel/marketplaces/keel.git            a bare clone of the keel marketplace, Keel's alone
+//   ~/.keel/marketplaces/<mk>.git            the same for another marketplace ("Step 5b", below)
 //   ~/.keel/plugins/<p>/code/<version>/      one copy per release (git archive), never changed
 //   ~/.keel/plugins/<p>/code/current         → <version>, moved per plugin, only upward
-//   ~/.keel/plugins/<p>/code/.meta/<v>.json  { version, commit, madeAt, retiredAt }
+//   ~/.keel/plugins/<p>/code/.meta/<v>.json  { version, commit, madeAt, retiredAt, marketplace? (none: keel) }
 //   ~/.keel/plugins/<p>/deps/<hash>/         npm ci once per scripts/package-lock.json
 //
 // Commands (exit 0 done, 1 failed, 2 usage, 3 another run holds the lock):
@@ -17,11 +18,20 @@
 //                            those as well, by name (a first install asks for keel-board)
 //   deps <copy folder>       the copy's CLI dependencies (scripts/node_modules → deps/<hash>)
 //   status [--json]          each plugin's current version and copies
+//   --only keel|others       (ensure, update) the keel marketplace's plugins, or the other marketplaces'
 //
 // Wanted: keel, and each other plugin of the keel marketplace that Claude Code has an
 // install record of here, that a listed project's keelPluginsApplied names, or that the shared list of
 // a project with a checkout here names, and those asked for with --with (keel-master: never, in stage 1).
-// Node built-ins only: it runs before any npm ci. KEEL_NPM_BIN and KEEL_COPIES_URL are for tests.
+//
+// Other marketplaces ("Step 5b: copies from other marketplaces"), only on a Mac without Claude Code, whose
+// own install serves both apps where it is: the plugins that depend on keel and that a project here lists,
+// from the source its list names (settings.keelMarketplaces). `ensure` goes to the network for these when it
+// must, waiting longer after each failure (data/marketplaces.json, which also says why a plugin is held).
+//
+// Node built-ins only: it runs before any npm ci. KEEL_NPM_BIN, KEEL_COPIES_URL and KEEL_COPIES_URLS
+// ({ "<marketplace>": "<url>" }) are for tests. KEEL_COPIES_VERSIONS ({ "<plugin>": "x.y.z" }): what
+// this `keel setup update` run brings, for a plugin's `requires`.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
@@ -30,7 +40,9 @@ import {
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { codeDir, configDir, depsDir, marketplacesDir, pluginDir } from './lib/keel-home.mjs';
+import { appsPresent, extraDirs } from './lib/apps.mjs';
+import { codeDir, configDir, copyMarketplace, depsDir, devPluginRoot, marketplacesDir, pluginDir } from './lib/keel-home.mjs';
+import { cloneUrl, repoKey, urlTries, withoutSignIn } from './lib/market-source.mjs';
 
 export const MARKETPLACE = 'keel';
 export const DEFAULT_URL = 'https://github.com/Jassu225/keel.git';
@@ -41,7 +53,15 @@ export const NEVER = new Set(['keel-master']);
 /** Plugins every Mac gets. */
 export const ALWAYS = new Set(['keel']);
 
-const GIT_ENV = { GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: 'ssh -o BatchMode=yes -o ConnectTimeout=20' };
+// No prompt of any kind: nobody watches most runs.
+const GIT_ENV = { GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '/usr/bin/false', GCM_INTERACTIVE: 'never', GIT_SSH_COMMAND: 'ssh -o BatchMode=yes -o ConnectTimeout=20' };
+
+/** `<plugin>@<marketplace>`, as the shared list has it (lib/plugin-list-edit.ts KEY_RE). */
+const KEY_RE = /^([A-Za-z0-9][A-Za-z0-9._-]*)@([A-Za-z0-9][A-Za-z0-9._-]*)$/;
+/** A version that can be a folder name. */
+const VERSION_RE = /^\d+\.\d+\.\d+(?:[-+.][\w.+-]*)?$/;
+/** A plugin's folder in its repository: plain segments, none that git could read as an option. */
+const PATH_RE = /^[A-Za-z0-9_][\w.-]*(?:\/[A-Za-z0-9_][\w.-]*)*$/;
 
 /** @param {string} p */
 const readJson = (p) => {
@@ -94,6 +114,7 @@ export function paths(env = process.env) {
     config: configDir(env, home),
     clone: join(marketplacesDir(home), `${MARKETPLACE}.git`),
     lock: join(pluginDir('keel', 'data', home), 'copies.lock'),
+    markets: join(pluginDir('keel', 'data', home), 'marketplaces.json'),
   };
 }
 
@@ -213,32 +234,46 @@ function fetchClone(p, log) {
   return { ok: false, reason: `git fetch failed: ${f.err.split('\n').slice(-2).join(' ')}` };
 }
 
-/** What the clone's HEAD offers: { commit, plugins: [{ name, path, version }] }. */
+/**
+ * What the clone's HEAD offers: { commit, name, plugins: [{ name, path, version, manifest }], bad }.
+ * `bad`: a listed plugin that can't be copied, and why.
+ */
 export function offered(clone) {
   const c = git(['rev-parse', 'HEAD'], { cwd: clone });
   if (!c.ok) return null;
   const listing = git(['show', 'HEAD:.claude-plugin/marketplace.json'], { cwd: clone });
-  let list = [];
+  let j;
   try {
-    list = JSON.parse(listing.text).plugins ?? [];
+    j = JSON.parse(listing.text);
   } catch {
     return null;
   }
   const plugins = [];
-  for (const e of list) {
+  /** @type {Record<string, string>} */
+  const bad = {};
+  for (const e of Array.isArray(j?.plugins) ? j.plugins : []) {
     if (typeof e?.name !== 'string') continue;
-    const path = (typeof e.source === 'string' ? e.source : `./plugins/${e.name}`).replace(/^\.\//, '').replace(/\/+$/, '');
-    const pj = git(['show', `HEAD:${path}/.claude-plugin/plugin.json`], { cwd: clone });
-    let version = null;
+    if (e.source !== undefined && typeof e.source !== 'string') {
+      bad[e.name] = 'it is not a folder of its marketplace';
+      continue;
+    }
+    const path = (e.source ?? `./plugins/${e.name}`).replace(/^\.\/?/, '').replace(/\/+$/, '');
+    if (path && !PATH_RE.test(path)) {
+      bad[e.name] = `its folder ${JSON.stringify(e.source)} is not a plain path`;
+      continue;
+    }
+    const pj = git(['show', `HEAD:${path ? `${path}/` : ''}.claude-plugin/plugin.json`], { cwd: clone });
+    let manifest = null;
     try {
-      const j = JSON.parse(pj.text);
-      if (j.name === e.name) version = typeof j.version === 'string' ? j.version : null;
+      manifest = JSON.parse(pj.text);
     } catch {
       // not a plugin folder at this commit
     }
-    if (version) plugins.push({ name: e.name, path, version });
+    if (manifest?.name !== e.name || typeof manifest.version !== 'string') bad[e.name] = 'it has no plugin.json with its name and a version';
+    else if (!VERSION_RE.test(manifest.version)) bad[e.name] = `its version ${JSON.stringify(manifest.version)} is not x.y.z`;
+    else plugins.push({ name: e.name, path, version: manifest.version, manifest });
   }
-  return { commit: c.text, plugins };
+  return { commit: c.text, name: typeof j?.name === 'string' ? j.name : null, plugins, bad };
 }
 
 /** The version `current` points to, or null. @param {string} plugin @param {string} home */
@@ -251,28 +286,33 @@ export function currentVersion(plugin, home) {
   }
 }
 
-/** Make code/<version> from the clone (reused when there). */
-function makeCopy(p, plugin, log) {
+/** Make code/<version> from the marketplace's clone (reused when there and that marketplace's). */
+function makeCopy(p, plugin, log, clone = p.clone, marketplace = MARKETPLACE) {
   const dir = codeDir(plugin.name, p.home);
   const dest = join(dir, plugin.version);
-  if (isDir(dest)) return { ok: true, dir: dest };
+  if (isDir(dest)) {
+    const mk = copyMarketplace(dest);
+    return mk === marketplace ? { ok: true, dir: dest } : { ok: false, reason: `${dest} is marketplace ${mk}'s` };
+  }
   mkdirSync(dir, { recursive: true });
   const tmp = join(dir, `.tmp-${plugin.version}-${process.pid}`);
   rmSync(tmp, { recursive: true, force: true });
   mkdirSync(tmp, { recursive: true });
-  const a = git(['archive', '--format=tar', 'HEAD', plugin.path], { cwd: p.clone, maxBuffer: 512 * 1024 * 1024 });
+  const a = git(['archive', '--format=tar', 'HEAD', ...(plugin.path ? ['--', plugin.path] : [])], { cwd: clone, maxBuffer: 512 * 1024 * 1024 });
   if (!a.ok) {
     rmSync(tmp, { recursive: true, force: true });
     return { ok: false, reason: `git archive ${plugin.path} failed: ${a.err}` };
   }
-  const strip = plugin.path.split('/').length;
+  const strip = plugin.path ? plugin.path.split('/').length : 0;
   const t = spawnSync('tar', ['-x', '-f', '-', '-C', tmp, `--strip-components=${strip}`], { input: a.out, stdio: ['pipe', 'ignore', 'pipe'] });
   if (t.status !== 0) {
     rmSync(tmp, { recursive: true, force: true });
     return { ok: false, reason: `tar failed: ${(t.stderr ?? '').toString()}` };
   }
-  const commit = git(['rev-parse', 'HEAD'], { cwd: p.clone }).text;
-  writeJson(join(dir, '.meta', `${plugin.version}.json`), { version: plugin.version, commit, madeAt: new Date().toISOString(), retiredAt: null });
+  const commit = git(['rev-parse', 'HEAD'], { cwd: clone }).text;
+  writeJson(join(dir, '.meta', `${plugin.version}.json`), {
+    version: plugin.version, commit, madeAt: new Date().toISOString(), retiredAt: null, ...(marketplace === MARKETPLACE ? {} : { marketplace }),
+  });
   renameSync(tmp, dest);
   log(`${plugin.name} ${plugin.version}: copy made`);
   return { ok: true, dir: dest, made: true };
@@ -341,10 +381,28 @@ export function setCurrent(plugin, version, home, now = new Date()) {
   }
 }
 
+/** Take `current` away (Claude Code's install serves the plugin now); the folder stays the usual 14 days. */
+export function dropCurrent(plugin, home, now = new Date()) {
+  const dir = codeDir(plugin, home);
+  const version = currentVersion(plugin, home);
+  rmSync(join(dir, 'current'), { force: true });
+  if (!version) return;
+  const meta = join(dir, '.meta', `${version}.json`);
+  writeJson(meta, { ...(readJson(meta) ?? { version }), retiredAt: now.toISOString() });
+}
+
 /** Remove copies retired over 14 days ago, deps no kept copy links to, and stale temp folders. */
 export function cleanup(home, now = Date.now(), log = () => {}) {
   const pluginsDir = join(home, '.keel', 'plugins');
   let names = [];
+  try {
+    for (const f of readdirSync(marketplacesDir(home))) {
+      const full = join(marketplacesDir(home), f);
+      if (/\.git\.tmp-\d+$/.test(f) && now - lstatSync(full).mtimeMs > TMP_MS) rmSync(full, { recursive: true, force: true });
+    }
+  } catch {
+    // none
+  }
   try {
     names = readdirSync(pluginsDir);
   } catch {
@@ -476,18 +534,24 @@ export function unlock(file) {
  * state updated (a pointer moved), current, available (--check), failed (nothing moved and something
  * failed), busy.
  * @param {'ensure' | 'update' | 'check'} mode
+ * @param {'both' | 'keel' | 'others'} [only] the keel marketplace's plugins, the other marketplaces', or both
  */
-export function run(mode, env = process.env, log = (/** @type {string} */ m) => process.stderr.write(`keel-copies: ${m}\n`)) {
+export function run(mode, env = process.env, log = (/** @type {string} */ m) => process.stderr.write(`keel-copies: ${m}\n`), only = 'both') {
   const p = paths(env);
   if (!lock(p.lock)) return { state: 'busy', plugins: [], reason: 'another keel-copies run holds the lock' };
   try {
-    return runLocked(mode, p, env, log);
+    const parts = [];
+    if (only !== 'others') parts.push(runKeel(mode, p, env, log));
+    if (only !== 'keel') parts.push(runOthers(mode, p, env, log));
+    if (mode === 'update') cleanup(p.home, Date.now(), log);
+    const first = ['updated', 'failed', 'available', 'current'].find((s) => parts.some((x) => x.state === s)) ?? 'current';
+    return { state: first, plugins: parts.flatMap((x) => x.plugins), reason: parts.map((x) => x.reason).filter(Boolean).join('; ') || null };
   } finally {
     unlock(p.lock);
   }
 }
 
-function runLocked(mode, p, env, log) {
+function runKeel(mode, p, env, log) {
   const c = ensureClone(p, env, log, mode === 'ensure');
   if (!c.ok) return { state: 'failed', plugins: [], reason: c.reason };
   let fetchErr = null;
@@ -547,9 +611,326 @@ function runLocked(mode, p, env, log) {
     log(`${pl.name}: current ${from ?? '(none)'} → ${pl.version}`);
     out.push({ plugin: pl.name, from, to: pl.version });
   }
-  if (mode === 'update') cleanup(p.home, Date.now(), log);
   const reason = errors.length ? errors.join('; ') : null;
   if (mode === 'check') return { state: errors.length && !newer ? 'failed' : newer ? 'available' : 'current', plugins: out, reason };
+  return { state: moved ? 'updated' : errors.length ? 'failed' : 'current', plugins: out, reason };
+}
+
+// ── other marketplaces ("Step 5b") ──────────────────────────────────────────
+
+/** How long one run's network calls may take together: keel-board's daemon ends a sync after 5 min and a check
+ * after 10. Not less: a repository with recordings in it is tens of MB, and a try cut off starts from zero. */
+const NET_MS = { ensure: 240_000, update: 480_000, check: 480_000 };
+const BACKOFF_FIRST_MS = 15 * 60_000;
+const BACKOFF_MAX_MS = 6 * 3600_000;
+
+/** Every copy in use that is another marketplace's: [{ name, marketplace, version }]. @param {string} home */
+export function otherCopies(home) {
+  const out = [];
+  let names = [];
+  try {
+    names = readdirSync(join(home, '.keel', 'plugins'));
+  } catch {
+    // none
+  }
+  for (const name of names) {
+    const version = currentVersion(name, home);
+    if (!version) continue;
+    const marketplace = copyMarketplace(join(codeDir(name, home), version));
+    if (marketplace !== MARKETPLACE) out.push({ name, marketplace, version });
+  }
+  return out;
+}
+
+/**
+ * The other marketplaces' plugins the projects with a checkout here list (applied or shared), and the sources
+ * their lists name: marketplace → { names, sources }.
+ * @param {string} config @param {string} home @returns {Map<string, { names: Set<string>, sources: unknown[] }>}
+ */
+export function listedOthers(config, home) {
+  const out = new Map();
+  for (const e of Object.values(readJson(join(config, 'projects.json'))?.projects ?? {})) {
+    if (!Array.isArray(e?.roots) || !e.roots.some((r) => typeof r === 'string' && isDir(expandRoot(r, home)))) continue;
+    const list = (/** @type {unknown} */ v) => (Array.isArray(v) ? v : []);
+    for (const k of [...list(e.keelPluginsApplied), ...list(e.settings?.keelPlugins)]) {
+      const m = typeof k === 'string' ? KEY_RE.exec(k) : null;
+      if (!m || m[2] === MARKETPLACE) continue;
+      if (!out.has(m[2])) out.set(m[2], { names: new Set(), sources: [] });
+      const o = out.get(m[2]);
+      o.names.add(m[1]);
+      const src = e.settings?.keelMarketplaces?.[m[2]];
+      if (src && !o.sources.includes(src)) o.sources.push(src);
+    }
+  }
+  return out;
+}
+
+/** `<plugin>@<marketplace>` of each Claude Code install record whose folder is there. @param {string} claude */
+function claudeLive(claude) {
+  const out = new Set();
+  for (const [key, v] of Object.entries(readJson(join(claude, 'plugins', 'installed_plugins.json'))?.plugins ?? {})) {
+    if ([v].flat().some((e) => typeof e?.installPath === 'string' && isDir(e.installPath))) out.add(key);
+  }
+  return out;
+}
+
+/** Whether a plugin's manifest says it depends on keel (lib/plugin-list-edit.ts dependsOnKeel). */
+const dependsOnKeel = (manifest) => Array.isArray(manifest?.dependencies) && manifest.dependencies.some((d) => d === 'keel' || d === `keel@${MARKETPLACE}`);
+
+/** Why a name can't have a copy from marketplace `mk`, or null: ~/.keel/plugins/<name> is one marketplace's. */
+function nameTaken(name, mk, home) {
+  if (/^keel($|-)/i.test(name) || mk.toLowerCase() === MARKETPLACE) return `the name ${name} is the keel marketplace's`;
+  let there = null;
+  try {
+    there = readdirSync(join(home, '.keel', 'plugins')).find((n) => n.toLowerCase() === name.toLowerCase()) ?? null;
+  } catch {
+    // none
+  }
+  if (!there) return null;
+  if (there !== name && isDir(codeDir(there, home))) return `Keel has a copy of ${there} already (the same folder here)`;
+  const v = currentVersion(name, home);
+  const owner = v ? copyMarketplace(join(codeDir(name, home), v)) : mk;
+  return owner === mk ? null : `Keel's copy of ${name} is from marketplace ${owner} (to change over, remove ${codeDir(name, home)})`;
+}
+
+/** Why the offered release's `requires` holds it back, or null (as keel setup's dep_held_why). */
+function requiresHeld(requires, versionOf) {
+  if (requires === undefined || requires === null) return null;
+  if (typeof requires !== 'object' || Array.isArray(requires)) return '"requires" in its keel-plugin.json is not an object';
+  for (const [n, spec] of Object.entries(requires)) {
+    const min = /^>=\s*(\d+\.\d+\.\d+)$/.exec(String(spec).trim());
+    if (!min) return `it requires ${n} "${spec}", and only ">=x.y.z" is understood`;
+    const have = versionOf(n);
+    if (!have) return `it requires ${n} ${spec}, which Keel has no copy of here`;
+    if (compareVersions(have, min[1]) < 0) return `it requires ${n} ${spec}, and this Mac has ${have}`;
+  }
+  return null;
+}
+
+/** The gh command, or null. @param {Record<string, string | undefined>} env @param {string} home */
+function ghBin(env, home) {
+  return [...(env.PATH ?? '').split(':'), ...extraDirs(home)].filter(Boolean).map((d) => join(d, 'gh')).find((f) => existsSync(f)) ?? null;
+}
+
+/** What went wrong, from git's messages: for SSH the last line is only advice. No sign-in from a URL in it. @param {string} err */
+function whyFailed(err) {
+  const lines = err.split('\n').map((l) => l.trim()).filter(Boolean);
+  const line = lines.find((l) => /permission denied|could not resolve|timed out|repository not found|authentication failed|could not read Username/i.test(l)) ?? lines.find((l) => /^(fatal|error):/i.test(l)) ?? lines.at(-1);
+  return withoutSignIn(line ?? 'failed, or took too long');
+}
+
+/**
+ * Clone `url` into `clone`, or fetch into it when `there`; each way in turn, until `deadline`. Only the newest
+ * commit of the repository's default branch, into the clone's own branch whatever that one is called now.
+ * { ok } or { ok: false, reason }.
+ */
+function reach(clone, there, url, p, env, log, deadline) {
+  const whys = [];
+  const branch = there ? git(['symbolic-ref', 'HEAD'], { cwd: clone }).text : '';
+  const tmp = `${clone}.tmp-${process.pid}`;
+  for (const t of urlTries(url, ghBin(env, p.home))) {
+    if (!there) {
+      mkdirSync(dirname(clone), { recursive: true });
+      rmSync(tmp, { recursive: true, force: true });
+    }
+    const timeout = deadline - Date.now();
+    if (timeout < 1000) {
+      whys.push(`${t.how}: no time left in this run`);
+      break;
+    }
+    log(`${there ? 'fetching' : 'cloning'} ${withoutSignIn(t.url)} (${t.how})`);
+    const r = there
+      ? git([...t.args, 'fetch', '--quiet', '--depth', '1', '--no-tags', '--', t.url, `+HEAD:${branch}`], { cwd: clone, timeout })
+      : git([...t.args, 'clone', '--bare', '--quiet', '--depth', '1', '--', t.url, tmp], { timeout });
+    if (r.ok) {
+      if (!there) {
+        git(['remote', 'set-url', 'origin', url], { cwd: tmp });
+        rmSync(clone, { recursive: true, force: true });
+        renameSync(tmp, clone);
+      }
+      return { ok: true };
+    }
+    whys.push(`${t.how}: ${whyFailed(r.err)}`);
+  }
+  rmSync(tmp, { recursive: true, force: true });
+  return { ok: false, reason: `${withoutSignIn(url)} can't be read (${whys.join('; ')})` };
+}
+
+/**
+ * The other marketplaces' plugins. One function decides for check, ensure and update: a check must never
+ * offer what an update won't do (keel-board would rebuild and restart every hour). A plugin left as it is on
+ * purpose has `held` (why) and from === to.
+ */
+function runOthers(mode, p, env, log) {
+  const claude = appsPresent(env).includes('claude');
+  const listed = claude ? new Map() : listedOthers(p.config, p.home);
+  const live = claude ? claudeLive(p.claude) : new Set();
+  for (const c of otherCopies(p.home)) {
+    if (live.has(`${c.name}@${c.marketplace}`)) {
+      if (mode === 'check') continue;
+      dropCurrent(c.name, p.home);
+      log(`${c.name}: Claude Code has it installed and serves it now; Keel's copy is not used any more`);
+      continue;
+    }
+    if (!listed.has(c.marketplace)) listed.set(c.marketplace, { names: new Set(), sources: [] });
+    listed.get(c.marketplace).names.add(c.name);
+  }
+  const was = readJson(p.markets) ?? {};
+  const state = { markets: { ...was.markets }, held: /** @type {Record<string, string>} */ ({}) };
+  const save = () => {
+    if (listed.size || existsSync(p.markets)) writeJson(p.markets, state);
+  };
+  const asked = new Set((env.KEEL_COPIES_WITH ?? '').split(',').map((x) => x.trim()).filter(Boolean));
+  let brings = {};
+  let urls = {};
+  try {
+    brings = JSON.parse(env.KEEL_COPIES_VERSIONS || '{}') ?? {};
+    urls = JSON.parse(env.KEEL_COPIES_URLS || '{}') ?? {};
+  } catch {
+    // not JSON: neither
+  }
+  const versionOf = (/** @type {string} */ n) => {
+    if (typeof brings[n] === 'string') return brings[n];
+    const dev = devPluginRoot(n, env, p.home);
+    return dev ? (readJson(join(dev, '.claude-plugin', 'plugin.json'))?.version ?? null) : currentVersion(n, p.home);
+  };
+  const out = [];
+  const errors = [];
+  let moved = false;
+  let newer = false;
+  const deadline = Date.now() + NET_MS[mode];
+  for (const [mk, { names, sources }] of [...listed].sort(([a], [b]) => (a < b ? -1 : 1))) {
+    const add = (/** @type {string} */ name, /** @type {object} */ more = {}) => {
+      const from = currentVersion(name, p.home);
+      out.push({ plugin: name, marketplace: mk, dependent: true, from, to: from, ...more });
+    };
+    const hold = (/** @type {string} */ name, /** @type {string} */ why, /** @type {string | undefined} */ offer = undefined) => {
+      state.held[`${name}@${mk}`] = why;
+      log(`${name}@${mk}: ${offer ? `${offer} ` : ''}held back: ${why}`);
+      add(name, { held: why, ...(offer ? { offered: offer } : {}) });
+    };
+    const want = [...names].sort().filter((n) => {
+      const why = nameTaken(n, mk, p.home);
+      if (why) hold(n, why);
+      return !why;
+    });
+    const missing = want.filter((n) => !currentVersion(n, p.home));
+    // `ensure` looks only at what has no copy: why an update held one back stays as it was recorded.
+    if (mode === 'ensure') for (const n of want) if (!missing.includes(n) && was.held?.[`${n}@${mk}`]) state.held[`${n}@${mk}`] = was.held[`${n}@${mk}`];
+    if (!want.length || (mode === 'ensure' && !missing.length)) continue;
+
+    const clone = join(marketplacesDir(p.home), `${mk}.git`);
+    const there = git(['rev-parse', '--verify', '-q', 'HEAD'], { cwd: clone }).ok;
+    let url = there ? git(['remote', 'get-url', 'origin'], { cwd: clone }).text : '';
+    if (!url) {
+      const from = urls[mk] ? [urls[mk]] : sources.map(cloneUrl).filter(Boolean);
+      if (new Set(from.map(repoKey)).size > 1) {
+        for (const n of want) hold(n, `the projects here name different repositories for marketplace ${mk} (${from.map(withoutSignIn).join(', ')})`);
+        continue;
+      }
+      url = from[0] ?? '';
+    }
+    if (!url) {
+      for (const n of want) hold(n, `no list here names a git or GitHub source for marketplace ${mk}`);
+      continue;
+    }
+
+    let head = there ? offered(clone) : null;
+    const needNet = mode !== 'ensure' || !head || missing.some((n) => !head?.plugins.some((x) => x.name === n) && !head?.bad[n]);
+    const prev = state.markets[mk];
+    let failed = null;
+    if (needNet && mode === 'ensure' && prev && Date.now() < prev.nextTryAt) failed = prev.reason;
+    else if (needNet) {
+      // Written before the try: a run that is ended half-way waits its turn too.
+      const failures = (prev?.failures ?? 0) + 1;
+      const wait = Math.min(BACKOFF_FIRST_MS * 2 ** (failures - 1), BACKOFF_MAX_MS);
+      state.markets[mk] = { failures, nextTryAt: Date.now() + wait, reason: `the last try to read ${withoutSignIn(url)} did not finish` };
+      save();
+      const r = reach(clone, there, url, p, env, log, deadline);
+      if (r.ok) {
+        delete state.markets[mk];
+        head = offered(clone);
+        if (head?.name !== mk) {
+          const why = `${withoutSignIn(url)} is not marketplace ${mk} (its marketplace.json ${head?.name ? `says ${head.name}` : "can't be read"})`;
+          if (!there) rmSync(clone, { recursive: true, force: true });
+          if (mode === 'ensure') state.markets[mk] = { failures, nextTryAt: Date.now() + wait, reason: why };
+          for (const n of want) hold(n, why);
+          continue;
+        }
+      } else {
+        failed = r.reason;
+        state.markets[mk].reason = failed;
+        errors.push(`marketplace ${mk}: ${failed}`);
+      }
+    }
+    if (!head) {
+      for (const n of want) {
+        state.held[`${n}@${mk}`] = failed ?? 'its marketplace could not be read';
+        add(n, { error: failed });
+      }
+      continue;
+    }
+    if (head.name !== mk) {
+      for (const n of want) hold(n, `${withoutSignIn(url)} is not marketplace ${mk}`);
+      continue;
+    }
+
+    for (const n of mode === 'ensure' ? missing : want) {
+      const from = currentVersion(n, p.home);
+      const pl = head.plugins.find((x) => x.name === n);
+      if (!pl) {
+        hold(n, head.bad[n] ?? failed ?? `marketplace ${mk} has no plugin ${n}`);
+        continue;
+      }
+      if (!dependsOnKeel(pl.manifest)) {
+        hold(n, 'it does not depend on keel');
+        continue;
+      }
+      const opted = asked.has(n) || (from && readJson(join(codeDir(n, p.home), from, 'keel-plugin.json'))?.autoUpdate === true);
+      const up = !from || (opted && compareVersions(pl.version, from) > 0);
+      if (!up) {
+        add(n);
+        continue;
+      }
+      // A retired copy of this version may be another marketplace's: makeCopy would refuse it.
+      const kept = join(codeDir(n, p.home), pl.version);
+      if (isDir(kept) && copyMarketplace(kept) !== mk) {
+        hold(n, `${kept} is marketplace ${copyMarketplace(kept)}'s copy (it goes 14 days after it was last used)`, pl.version);
+        continue;
+      }
+      let decl = null;
+      try {
+        decl = JSON.parse(git(['show', `HEAD:${pl.path ? `${pl.path}/` : ''}keel-plugin.json`], { cwd: clone }).text);
+      } catch {
+        // none: it requires nothing
+      }
+      const why = requiresHeld(decl?.requires, versionOf);
+      if (why) {
+        hold(n, why, pl.version);
+        continue;
+      }
+      if (mode === 'check') {
+        newer = true;
+        add(n, { to: pl.version });
+        continue;
+      }
+      const made = makeCopy(p, pl, log, clone, mk);
+      const deps = made.ok ? ensureDeps(made.dir, n, p.home, log, env) : made;
+      if (!deps.ok) {
+        errors.push(`${n}: ${deps.reason}`);
+        state.held[`${n}@${mk}`] = deps.reason;
+        add(n, { error: deps.reason });
+        continue;
+      }
+      add(n, { to: pl.version });
+      setCurrent(n, pl.version, p.home);
+      moved = true;
+      log(`${n}: current ${from ?? '(none)'} → ${pl.version} (marketplace ${mk})`);
+    }
+  }
+  save();
+  const reason = errors.length ? errors.join('; ') : null;
+  if (mode === 'check') return { state: newer ? 'available' : errors.length ? 'failed' : 'current', plugins: out, reason };
   return { state: moved ? 'updated' : errors.length ? 'failed' : 'current', plugins: out, reason };
 }
 
@@ -579,7 +960,9 @@ export function status(env = process.env) {
   for (const n of names.sort()) {
     const dir = codeDir(n, home);
     if (!isDir(dir)) continue;
-    out.push({ plugin: n, current: currentVersion(n, home), copies: readdirSync(dir).filter((v) => !v.startsWith('.') && v !== 'current').sort(compareVersions) });
+    const current = currentVersion(n, home);
+    const mk = current ? copyMarketplace(join(dir, current)) : MARKETPLACE;
+    out.push({ plugin: n, ...(mk === MARKETPLACE ? {} : { marketplace: mk }), current, copies: readdirSync(dir).filter((v) => !v.startsWith('.') && v !== 'current').sort(compareVersions) });
   }
   return out;
 }
@@ -591,10 +974,16 @@ function main(argv) {
     const mode = cmd === 'update' && rest.includes('--check') ? 'check' : cmd;
     const w = rest.indexOf('--with');
     const env = w >= 0 && rest[w + 1] ? { ...process.env, KEEL_COPIES_WITH: [process.env.KEEL_COPIES_WITH, rest[w + 1]].filter(Boolean).join(',') } : process.env;
-    const r = run(/** @type {any} */ (mode), env);
+    const o = rest.indexOf('--only');
+    const only = o >= 0 ? rest[o + 1] : 'both';
+    if (!['both', 'keel', 'others'].includes(only)) {
+      process.stderr.write('keel-copies: --only takes keel or others\n');
+      return 2;
+    }
+    const r = run(/** @type {any} */ (mode), env, undefined, /** @type {any} */ (only));
     if (json) process.stdout.write(`${JSON.stringify(r)}\n`);
     else {
-      for (const x of r.plugins) process.stdout.write(`${x.plugin}: ${x.from ?? '(none)'}${x.to !== x.from ? ` → ${x.to}` : ''}${x.error ? ` (${x.error})` : ''}\n`);
+      for (const x of r.plugins) process.stdout.write(`${x.plugin}: ${x.from ?? '(none)'}${x.to !== x.from ? ` → ${x.to}` : ''}${x.error ?? x.held ? ` (${x.error ?? `held back: ${x.held}`})` : ''}\n`);
       process.stdout.write(`${r.state}${r.reason ? `: ${r.reason}` : ''}\n`);
     }
     return r.state === 'busy' ? 3 : r.state === 'failed' ? 1 : 0;
@@ -606,10 +995,10 @@ function main(argv) {
   }
   if (cmd === 'status') {
     const s = status();
-    process.stdout.write(json ? `${JSON.stringify(s)}\n` : s.map((x) => `${x.plugin}: ${x.current ?? '(no current)'} [${x.copies.join(', ')}]`).join('\n') + (s.length ? '\n' : ''));
+    process.stdout.write(json ? `${JSON.stringify(s)}\n` : s.map((x) => `${x.plugin}${x.marketplace ? `@${x.marketplace}` : ''}: ${x.current ?? '(no current)'} [${x.copies.join(', ')}]`).join('\n') + (s.length ? '\n' : ''));
     return 0;
   }
-  process.stderr.write('usage: keel-copies.mjs ensure|update [--check] [--with <plugin,…>] [--json] | deps <copy folder> | status [--json]\n');
+  process.stderr.write('usage: keel-copies.mjs ensure|update [--check] [--only keel|others] [--with <plugin,…>] [--json] | deps <copy folder> | status [--json]\n');
   return 2;
 }
 

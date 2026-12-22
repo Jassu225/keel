@@ -437,11 +437,15 @@ ksp_event_script() {
   local plugin="$1" event="$2" phase="$3" root folder real_folder rel target
   root="$(ksp_main_root "${4:-$PWD}")" || return 1
   ksp_plugin_on "$plugin" "$root" || return 1
-  # A plugin switched on in the project's own settings must be found: stop (2).
+  # A plugin the project's shared list names (as applied here), or one switched on in
+  # the project's own settings, must be found: stop (2).
   # One switched on only user-wide (often an inline or built-in one) with no
   # folder on this Mac declares nothing: warn and skip (1).
   if ! folder="$(_ksp_plugin_folder "$plugin" "$root" 2>/dev/null)"; then
     local sf
+    if _ksp_listed_plugins "$root" >/dev/null; then
+      echo "$plugin: is on this project's shared plugin list, but its folder was not found on this Mac (keel setup doctor says why)" >&2; return 2
+    fi
     for sf in "$root/.claude/settings.local.json" "$root/.claude/settings.json"; do
       [ -f "$sf" ] || continue
       if jq -e --arg p "$plugin" \
