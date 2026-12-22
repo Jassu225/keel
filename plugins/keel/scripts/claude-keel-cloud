@@ -1,0 +1,71 @@
+#!/bin/bash
+# keel session start --cloud — start a Claude Code cloud session, print its link, and return.
+#
+#   keel session start --cloud "<task>" [--name <name>] [--dir <checkout>]
+#
+# `claude --cloud "<task>"` needs a terminal, only to say that it started the session. It gets
+# one nobody sees (macOS's script(1)), so no window opens and nothing is left to close: the
+# session itself runs on claude.ai. None of Keel's own options reach it (rules, Remote Control,
+# plugins): they are for a session on this Mac.
+#
+# Prints the session's link and exits 0; with no link after 90 s (KEEL_CLOUD_WAIT), or when
+# Claude ends without one, prints what Claude said and exits 1. Runs Claude with its sign-in,
+# so a sandboxed agent needs it in the sandbox's excludedCommands (`keel session start` is).
+set -uo pipefail
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+. "$SCRIPT_DIR/lib/apps.sh"
+. "$SCRIPT_DIR/lib/session-env.sh"
+usage() { echo 'usage: keel session start --cloud "<task>" [--name <name>] [--dir <checkout>]' >&2; exit 2; }
+
+TASK="" NAME="" DIR="."
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --cloud) TASK="${2-}"; [ $# -ge 2 ] || usage; shift 2 ;;
+    -n | --name) NAME="${2-}"; [ -n "$NAME" ] || usage; shift 2 ;;
+    --dir) DIR="${2-}"; [ -n "$DIR" ] || usage; shift 2 ;;
+    *) echo "keel session start --cloud: $1 does not go with it" >&2; usage ;;
+  esac
+done
+# A task that starts with - would be read as one of Claude's options.
+case "$TASK" in ("" | -*) usage ;; esac
+cd "$DIR" 2>/dev/null || { echo "keel session start --cloud: no such folder: $DIR" >&2; exit 1; }
+CLAUDE="$(keel_app_bin claude)" || { echo "keel session start --cloud: Claude Code is not installed on this Mac" >&2; exit 1; }
+
+# Not another session's child, and none of Keel's tokens.
+for v in $(compgen -e); do
+  case "$v" in CLAUDE_CONFIG_DIR) ;; CLAUDE* | KEEL_MASTER_* | TMUX*) unset "$v" ;; esac
+done
+kse_clean
+
+T="$(mktemp -d "${TMPDIR:-/tmp}/keel-cloud.XXXXXX")" || exit 1
+PID="" HOLD=""
+finish() { kill $PID $HOLD 2>/dev/null; rm -rf "$T"; }
+trap finish EXIT
+trap 'exit 130' INT TERM HUP
+# Input that never ends and never says anything: at its end Claude would see a Ctrl-D. A pipe that a
+# sleep holds open: script refuses a fifo ("tcgetattr/ioctl: Operation not supported on socket").
+# The sleep is not this shell's own child, and script is disowned: else bash says "Terminated" for each.
+exec 3< <(sh -c 'sleep "$1" 2>/dev/null & echo $!' sh $((${KEEL_CLOUD_WAIT:-90} + 30)))
+read -r HOLD <&3 || exit 1
+ARGS=(--cloud "$TASK")
+[ -z "$NAME" ] || ARGS=(-n "$NAME" "${ARGS[@]}")
+# Wide, so that the link stays on one line.
+script -q "$T/out" /bin/sh -c 'stty cols 400 rows 50 2>/dev/null; exec "$@"' sh "$CLAUDE" "${ARGS[@]}" <&3 >/dev/null 2>"$T/err" &
+PID=$!
+disown "$PID"
+
+said() { LC_ALL=C sed -E $'s/\x1b\\[[0-9;?]*[ -\\/]*[@-~]//g; s/\x1b\\][^\x07]*\x07//g' "$T/out" 2>/dev/null | tr '\r' '\n' | LC_ALL=C tr -d '\000-\010\013-\037'; }
+link() { said | grep -oE 'https://claude\.ai/code/session_[A-Za-z0-9]+' | head -1; }
+END=$((SECONDS + ${KEEL_CLOUD_WAIT:-90})) ENDED="" SEEN=""
+while [ $SECONDS -lt "$END" ]; do
+  kill -0 "$PID" 2>/dev/null || { ENDED=1; break; }
+  # The link is there: Claude ends by itself a moment later; one that doesn't is ended after 10 s.
+  if [ -z "$SEEN" ] && [ -n "$(link)" ]; then SEEN=1; [ "$END" -lt $((SECONDS + 10)) ] || END=$((SECONDS + 10)); fi
+  sleep 0.5
+done
+LINK="$(link)"
+if [ -n "$LINK" ]; then echo "Cloud session${NAME:+ \"$NAME\"}: $LINK"; exit 0; fi
+if [ -n "$ENDED" ]; then echo "keel session start --cloud: Claude Code ended without starting a cloud session. It said:" >&2
+else echo "keel session start --cloud: no cloud session after ${KEEL_CLOUD_WAIT:-90} s (look on claude.ai/code before you try again). Claude Code said:" >&2; fi
+{ said; cat "$T/err"; } | grep -v '^[[:space:]]*$' | tail -15 >&2
+exit 1

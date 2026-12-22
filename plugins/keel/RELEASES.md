@@ -4,6 +4,7 @@ The entries below 2026-12-01 are kept as they were written, under the old names 
 
 ## 2026-12-22
 
+- **A cloud session without a window (keel 2.38.0):** `keel session start --cloud "<task>" [--name <name>] [--dir <checkout>]` starts a Claude Code cloud session and prints its link; nothing is left open.
 - **A Codex master has the project's own master skills (keel 2.37.0, keel-board 0.44.2):** the skills of the plugins in the profile's `master.plugins` are told to it at the start (name, description, file), since Codex can't load a plugin folder for one session; their hooks and MCP servers still run in Claude Code only. On a Mac without Claude Code, Keel copies such a plugin when it depends on keel and a listed plugin declares it.
 - **A Codex master's restart doesn't wait for an approval (keel 2.36.1, keel-board 0.44.1):** it asked to run `keel master restart` outside the sandbox and waited for an answer. Its instructions now say not to, and Keel's hook turns such a request down with the reason. Settings → Master names the project's own master plugins that won't load in Codex, and says nothing where there are none.
 - **A project's master can run in Codex (keel 2.36.0, keel-board 0.44.0, keel-master 0.9.0):** Settings → Master has an App beside the device; a change counts from the master's next start. Claude Code stays the default wherever it is installed.
