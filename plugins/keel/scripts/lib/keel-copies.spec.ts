@@ -74,12 +74,17 @@ const cur = (home: string, p: string): string | null => {
   }
 };
 
-test('wantedPlugins: keel, installed or named ones, those with a copy; never keel-master', () => {
+test('wantedPlugins: keel, installed or named ones, those with a copy; keel-master exactly where keel-board is', () => {
   assert.deepEqual(
     wantedPlugins(['keel', 'keel-board', 'keel-slack', 'keel-master', 'keel-grain', 'keel-linear'], new Set(['keel-master', 'keel-slack']), new Set(['keel-grain']), new Set()),
     ['keel', 'keel-slack', 'keel-grain'],
   );
   assert.deepEqual(wantedPlugins(['keel', 'keel-linear'], new Set(), new Set(), new Set(['keel-linear'])), ['keel', 'keel-linear']);
+  const all = ['keel', 'keel-master', 'keel-board'];
+  assert.deepEqual(wantedPlugins(all, new Set(['keel-board']), new Set(), new Set()), all, 'keel-board installed');
+  assert.deepEqual(wantedPlugins(all, new Set(), new Set(['keel-board']), new Set()), all, 'keel-board listed');
+  assert.deepEqual(wantedPlugins(all, new Set(), new Set(['keel-master']), new Set()), ['keel'], 'a list naming keel-master brings nothing');
+  assert.deepEqual(wantedPlugins(all, new Set(), new Set(), new Set(['keel-master'])), ['keel', 'keel-master'], 'a copy, once made, is kept up to date');
 });
 
 test('appliedPlugins: applied lists everywhere; a shared list only where the project has a checkout here', () => {
@@ -106,7 +111,7 @@ test('--with names a plugin to copy (a first install asks for keel-board)', () =
   const r = run('ensure', { ...m.env, KEEL_COPIES_WITH: 'keel-board' }, m.quiet);
   assert.equal(r.state, 'updated', r.reason ?? '');
   assert.equal(cur(m.home, 'keel-board'), '0.1.0');
-  assert.equal(cur(m.home, 'keel-master'), null, 'never keel-master, even asked');
+  assert.equal(cur(m.home, 'keel-master'), '0.2.0', 'keel-master comes with keel-board');
 });
 
 test('ensure: the first copies from Claude Code\'s clone, with their dependencies, then current', () => {

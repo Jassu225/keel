@@ -788,6 +788,12 @@ move. keel minor; no store change.
 
 ### Step 8: `keel-master` from Keel's own copy
 
+**Built 2026-12-22** (keel 2.34.0). The check below passed with Claude Code 2.1.355: after the link moved,
+`/reload-plugins` loaded the new version's hooks, skills and module, and `$.fs.stat` in a module follows the
+link. `ksr_on_demand_root` (`lib/keel-root.sh`) picks the folder: the dev marker's clone, a directory
+marketplace, the link, then Claude Code's clone. The launcher exports `KEEL_ROOT_KEEL_MASTER` with whichever
+it loaded, so a master from the clone notices a release too.
+
 - `keel-copies` copies `keel-master` wherever it copies keel-board. The launcher passes
   `--plugin-dir ~/.keel/plugins/keel-master/code/current`, the link itself (from `keel-home.*`), and
   exports `KEEL_ROOT_KEEL_MASTER` with the same link: `hooks/reload/installed.ts` doesn't know Keel's

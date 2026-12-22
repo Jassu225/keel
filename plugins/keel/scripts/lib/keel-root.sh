@@ -130,9 +130,9 @@ ks_root() {
 # refreshes. The keel marketplace first, then every other known one (a
 # project's own master-only plugin, named in its profile's master.plugins, comes
 # from the project's marketplace). The path is the marketplace.json entry's
-# `source`, else plugins/<name>; the folder must declare <name>. The on-demand
-# plugins (keel-master and those) load from here with --plugin-dir, so they need
-# no install on any machine.
+# `source`, else plugins/<name>; the folder must declare <name>. A project's own
+# master-only plugins load from here with --plugin-dir, so they need no install on
+# any machine; keel-master only while Keel has no copy of it (ksr_on_demand_root).
 ksr_marketplace_root() {
   local km d src c
   km="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/known_marketplaces.json"
@@ -148,6 +148,25 @@ ksr_marketplace_root() {
   done < <(jq -r '(.keel | objects | (.installLocation // .source.path) // empty),
       (to_entries[] | select(.key != "keel") | .value | objects | (.installLocation // .source.path) // empty)' "$km" 2>/dev/null)
   return 1
+}
+
+# The folder an on-demand plugin (keel-master, a project's master-only plugins) loads
+# from with --plugin-dir, never an install: the dev marker's clone, a `keel` directory
+# marketplace, Keel's own copy as its `current` link (never the version folder behind
+# it: /reload-plugins in a running session then follows the link to a new release;
+# docs/app-neutral-setup-plan.md, "Step 8"), else its marketplace's copy of the repo
+# (another marketplace's plugin, or no copy yet). Try mode: the last one only.
+ksr_on_demand_root() {
+  local km cur
+  if [ "${KEEL_TRY:-}" != 1 ]; then
+    kh_dev_plugin_root "$1" && return 0
+    km="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/known_marketplaces.json"
+    if ! jq -e '.keel | objects | .source.source? == "directory"' "$km" >/dev/null 2>&1; then
+      cur="$(kh_code_dir "$1")/current"
+      if kh_copy_root "$1" keel >/dev/null; then printf '%s' "$cur"; return 0; fi
+    fi
+  fi
+  ksr_marketplace_root "$1"
 }
 
 # Record <name> → <root> in the registry as a local (clone) root. A root under

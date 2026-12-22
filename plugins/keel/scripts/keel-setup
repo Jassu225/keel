@@ -738,12 +738,13 @@ doctor() {
     else check "plugin:$p" "$lvl" 0 "$p not found" "$(plugin_fix "$p")"; fi
   done
   # keel-master is on demand and never installed: its launcher loads it with
-  # --plugin-dir from the marketplace's copy of the repo. An install of it
+  # --plugin-dir from Keel's own copy, or the marketplace's copy of the repo while
+  # there is none (ksr_on_demand_root). An install of it
   # (any scope) blocks that copy, and enabling it via settings made Claude
   # Code install it user-wide.
   local ip; ip="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/installed_plugins.json"
   has_claude && for p in keel-master; do
-    if root="$(ksr_marketplace_root "$p")"; then check "plugin:$p" info 1 "$p loads on demand from $root"
+    if root="$(ksr_on_demand_root "$p")"; then check "plugin:$p" info 1 "$p loads on demand from $root"
     else check "plugin:$p" info 0 "$p is not in the $MARKETPLACE marketplace's folder" "claude plugin marketplace update $MARKETPLACE"; fi
     local where; where="$(jq -r --arg id "$p@$MARKETPLACE" '(.plugins[$id] // [])[] | "\(.scope)\(if .projectPath then " " + .projectPath else "" end)"' "$ip" 2>/dev/null | paste -sd ';' -)"
     [ -z "$where" ] || check "plugin:$p:installed" warn 0 \

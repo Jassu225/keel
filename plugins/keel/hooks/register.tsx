@@ -727,7 +727,7 @@ async function showReloadNotice($: EngineInterface, target: string): Promise<voi
 async function startAutoReload($: EngineInterface, cwd: string): Promise<void> {
   rootCtx = await rootContextOf($, cwd)
   // keel-board always (as before); keel-master in a master session (loaded with
-  // --plugin-dir, never switched on); the per-project plugins only where a
+  // --plugin-dir, never switched on; found through the launcher's KEEL_ROOT_KEEL_MASTER); the per-project plugins only where a
   // settings file of this folder switches them on.
   const perProject = await switchedOn(SWITCHED_PLUGINS, rootCtx).catch(() => [] as string[])
   reloadNames = ['keel', 'keel-board', ...((await $.env.get('KEEL_MASTER_DIR')) ? ['keel-master'] : []), ...perProject]

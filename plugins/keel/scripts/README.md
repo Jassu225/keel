@@ -148,8 +148,10 @@ keel config list
   user-wide), the old `--plugin-dir` launch before. An on-demand plugin
   (keel-master, and a project's own master-only plugins from its profile's
   `master.plugins`) is never installed: it loads for that session with
-  `--plugin-dir` from its marketplace's copy of the repo (`ksr_marketplace_root`:
-  keel's marketplace first, then any other known one). It names the session (`--name`) after the workflow
+  `--plugin-dir` (`ksr_on_demand_root`): keel-master from Keel's own copy, through its
+  `current` link, so a running master reloads itself onto a new release; a project's own
+  one, and keel-master while there is no copy yet, from its marketplace's copy of the repo
+  (`ksr_marketplace_root`: keel's marketplace first, then any other known one). It names the session (`--name`) after the workflow
   unit, prefixed with this Mac's keel-board device label once 2+ Macs share the
   board (`B:KAR-123`, or `B:<folder>` with no unit; `lib/peer-name.sh` reads
   `<keel-board dataDir>/device.json`), unless the caller passes `--name` (taken as

@@ -16,7 +16,7 @@ import assert from 'node:assert/strict'
 import { execFile, execFileSync, spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import yaml from 'yaml'
 
@@ -973,6 +973,63 @@ test('keel-claude: --append-rules files join the Keel rules in one system-prompt
   assert.ok(joined.indexOf('MASTER ONLY RULE') > 0, 'after the Keel rules')
   // Outside a project on the list there are no Keel rules: the file is passed as it is.
   assert.equal(read(launch(f, unlisted, {}, ['--append-rules', extra])), 'MASTER ONLY RULE')
+})
+
+test('keel-claude: keel-master loads from Keel\'s copy through its link, else from the marketplace\'s; a project\'s own one always from its marketplace', () => {
+  const f = fixture()
+  const kar = f.repo('kar')
+  const put = (p: string, v: unknown) => {
+    mkdirSync(dirname(p), { recursive: true })
+    writeFileSync(p, JSON.stringify(v))
+  }
+  const plug = (dir: string, name: string) => put(join(dir, '.claude-plugin', 'plugin.json'), { name, version: '1.0.0' })
+  const market = (name: string, plugin: string) => {
+    const dir = join(f.home, '.claude', 'plugins', 'marketplaces', name)
+    put(join(dir, '.claude-plugin', 'marketplace.json'), { name, plugins: [{ name: plugin, source: `./plugins/${plugin}` }] })
+    plug(join(dir, 'plugins', plugin), plugin)
+    return { dir, plugin: join(dir, 'plugins', plugin) }
+  }
+  const keel = market('keel', 'keel-master')
+  const other = market('other', 'x-master')
+  const known = (keelSource: string) =>
+    put(join(f.home, '.claude', 'plugins', 'known_marketplaces.json'), {
+      keel: { source: { source: keelSource }, installLocation: keel.dir },
+      other: { source: { source: 'github' }, installLocation: other.dir },
+    })
+  known('github')
+  put(join(f.home, '.claude', 'settings.json'), { enabledPlugins: { 'keel@keel': true } })
+  const bin = join(f.base, 'bin')
+  mkdirSync(bin, { recursive: true })
+  writeFileSync(join(bin, 'claude'), '#!/bin/bash\nprintf \'%s\\n\' "$@" "master=$KEEL_ROOT_KEEL_MASTER"\n', { mode: 0o755 })
+  const go = (more: Record<string, string> = {}) => {
+    const r = f.run('keel-claude', ['--local-plugin', 'keel-master', '--local-plugin', 'x-master', 'hi'], { cwd: kar, env: { ...more, PATH: `${bin}:${process.env.PATH ?? ''}` } })
+    assert.equal(r.status, 0, r.err)
+    const out = r.out.split('\n')
+    return { dirs: out.filter((_, i) => out[i - 1] === '--plugin-dir'), root: out.find((l) => l.startsWith('master='))?.slice(7), out: r.out }
+  }
+
+  // No copy yet: the marketplace's.
+  const before = go()
+  assert.deepEqual(before.dirs, [keel.plugin, other.plugin])
+  assert.equal(before.root, keel.plugin)
+  assert.match(before.out, /"keel-master@inline":true/)
+
+  // Keel's copy: the link itself, for the session too, whatever the starting session had.
+  const code = join(f.home, '.keel', 'plugins', 'keel-master', 'code')
+  plug(join(code, '1.0.0'), 'keel-master')
+  symlinkSync('1.0.0', join(code, 'current'))
+  const copy = go({ KEEL_ROOT_KEEL_MASTER: '/elsewhere' })
+  assert.deepEqual(copy.dirs, [join(code, 'current'), other.plugin])
+  assert.equal(copy.root, join(code, 'current'))
+
+  // A `keel` directory marketplace and the dev marker's clone come before the copy.
+  known('directory')
+  assert.deepEqual(go().dirs, [keel.plugin, other.plugin])
+  known('github')
+  const clone = join(f.base, 'clone')
+  plug(join(clone, 'plugins', 'keel-master'), 'keel-master')
+  put(join(f.cfg, 'dev.json'), { root: clone })
+  assert.deepEqual(go().dirs, [join(clone, 'plugins', 'keel-master'), other.plugin])
 })
 
 test('keel-claude: --rc never takes the prompt as its name when nothing else is passed', () => {

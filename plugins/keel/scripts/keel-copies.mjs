@@ -22,7 +22,7 @@
 //
 // Wanted: keel, and each other plugin of the keel marketplace that Claude Code has an
 // install record of here, that a listed project's keelPluginsApplied names, or that the shared list of
-// a project with a checkout here names, and those asked for with --with (keel-master: never, in stage 1).
+// a project with a checkout here names, and those asked for with --with; keel-master wherever keel-board is.
 //
 // Other marketplaces ("Step 5b: copies from other marketplaces"), only on a Mac without Claude Code, whose
 // own install serves both apps where it is: the plugins that depend on keel and that a project here lists,
@@ -48,8 +48,11 @@ export const MARKETPLACE = 'keel';
 export const DEFAULT_URL = 'https://github.com/Jassu225/keel.git';
 export const RETAIN_MS = 14 * 24 * 3600 * 1000;
 export const TMP_MS = 24 * 3600 * 1000;
-/** Plugins never copied in stage 1 (the master loads from Claude Code's marketplace clone). */
-export const NEVER = new Set(['keel-master']);
+/**
+ * Plugins copied exactly where another one is (docs/app-neutral-setup-plan.md, "Step 8"): keel-master is never
+ * installed or listed, its launcher loads it from its copy, and a master needs keel-board.
+ */
+export const WITH = new Map([['keel-master', 'keel-board']]);
 /** Plugins every Mac gets. */
 export const ALWAYS = new Set(['keel']);
 
@@ -164,7 +167,11 @@ export function appliedPlugins(config, home = homedir()) {
  * @param {Set<string>} haveCopy plugins that already have a `current`
  */
 export function wantedPlugins(offered, installed, applied, haveCopy) {
-  return offered.filter((p) => !NEVER.has(p) && (ALWAYS.has(p) || installed.has(p) || applied.has(p) || haveCopy.has(p)));
+  const own = (/** @type {string} */ p) => ALWAYS.has(p) || installed.has(p) || applied.has(p) || haveCopy.has(p);
+  return offered.filter((p) => {
+    const other = WITH.get(p);
+    return other ? haveCopy.has(p) || (offered.includes(other) && own(other)) : own(p);
+  });
 }
 
 /** Run git; { ok, out }. @param {string[]} args @param {{ cwd?: string, input?: Buffer, maxBuffer?: number, timeout?: number }} [o] */

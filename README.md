@@ -70,7 +70,7 @@ marketplaces `https://github.com/Jassu225/keel` then `https://github.com/karmasu
 (`claude plugin marketplace add`), then
 `claude plugin install --scope local ks-suite@karmasuite`.
 
-`keel-master` is not installed: `keel master start` loads it for its own session from the marketplace's copy of this repo.
+`keel-master` is not installed: `keel master start` loads it for its own session from Keel's own copy (`~/.keel/plugins/keel-master/code/current`; the marketplace's copy of this repo while there is none).
 
 Then, in a terminal: `keel setup apply` (it says what is left; `keel setup doctor` checks).
 

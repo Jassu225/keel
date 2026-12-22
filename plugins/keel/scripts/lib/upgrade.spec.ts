@@ -16,6 +16,8 @@ const OLD = '9571a46'; // keel 2.28.1, keel-board 0.39.0: the last release befor
 const OLD_KEEL = '2.28.1';
 const OLD_BOARD = '0.39.0';
 const PLUGINS = ['keel', 'keel-board', 'keel-linear'];
+/** What Keel has a copy of afterwards: keel-master too, never installed, copied where keel-board is. */
+const COPIED = [...PLUGINS, 'keel-master'];
 
 const T = realpathSync(mkdtempSync(join(tmpdir(), 'keel-upgrade-')));
 after(() => rmSync(T, { recursive: true, force: true }));
@@ -168,7 +170,7 @@ test('its daemon\'s own update takes it to Keel\'s copies: plugins, shims, regis
   assert.deepEqual([state.state, state.from, state.to, state.reason], ['ok', OLD_BOARD, now('keel-board'), null]);
   // A copy of each plugin Claude Code has here, and no other's.
   for (const p of PLUGINS) assert.equal(readlinkSync(join(home, '.keel/plugins', p, 'code/current')), now(p), p);
-  assert.deepEqual(readdirSync(join(home, '.keel/plugins')).filter((p) => existsSync(join(home, '.keel/plugins', p, 'code'))).sort(), [...PLUGINS].sort());
+  assert.deepEqual(readdirSync(join(home, '.keel/plugins')).filter((p) => existsSync(join(home, '.keel/plugins', p, 'code'))).sort(), [...COPIED].sort());
   // Claude Code's installs moved too, the worktree's record with them.
   const records = json(join(claudePlugins, 'installed_plugins.json')).plugins as Record<string, { version: string; projectPath: string }[]>;
   for (const p of PLUGINS) assert.deepEqual([...new Set(records[`${p}@keel`].map((r) => r.version))], [now(p)], p);
@@ -227,7 +229,7 @@ test('from then on it updates its copies: nothing new is current; a new release 
   assert.equal(readlinkSync(join(home, '.keel/plugins/keel-linear/code/current')), next);
   const doc = JSON.parse(run(shim('keel'), ['setup', 'doctor', '--json']).stdout) as { checks: { id: string; ok: boolean; message: string }[] };
   const copies = doc.checks.filter((c) => c.id.startsWith('keel:copy'));
-  assert.deepEqual(copies.map((c) => [c.id, c.ok]).sort(), PLUGINS.map((p) => [`keel:copy:${p}`, true]).sort(), JSON.stringify(copies));
+  assert.deepEqual(copies.map((c) => [c.id, c.ok]).sort(), COPIED.map((p) => [`keel:copy:${p}`, true]).sort(), JSON.stringify(copies));
   assert.ok(!doc.checks.some((c) => c.id.startsWith('codex')), 'no Codex check without Codex');
 });
 

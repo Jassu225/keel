@@ -15,8 +15,9 @@
 # project on the list, lib/project.sh), the task
 # list (the worktree's settings.local.json) and the tokens (Keychain) come
 # from the plugin system; an on-demand plugin (keel-master) loads for
-# this session only with --plugin-dir, from the keel marketplace's copy
-# of the repo (a clone: its own folder). It is never installed: enabling one
+# this session only with --plugin-dir, from Keel's own copy (its `current` link),
+# or, for a project's own one, its marketplace's copy of the repo (a clone: its own
+# folder; ksr_on_demand_root). It is never installed: enabling one
 # with --settings made Claude Code install it user-wide on every launch, and an
 # installed-but-off copy of the same name blocks the --plugin-dir one.
 #
@@ -137,17 +138,19 @@ ks_sync_list() {
 }
 [ -n "$TRY" ] || ks_sync_list
 if [ -n "$TRY" ] || enabled keel; then
-  # Installed: only the on-demand plugins need anything. Each loads from the
-  # marketplace's copy of the repo (same folder on every machine's kind of
-  # install), whatever is or isn't installed.
+  # Installed: only the on-demand plugins need anything. Each loads from Keel's
+  # own copy or its marketplace's copy of the repo (ksr_on_demand_root), whatever
+  # is or isn't installed. KEEL_ROOT_<NAME> tells the session's keel module that
+  # folder, so it sees a new release there and reloads (hooks/reload/installed.ts).
   # A --plugin-dir plugin is `<name>@inline`, and with "defaultEnabled": false it
   # loads switched off: switch it on by that id for this session (an inline id
   # has no marketplace, so Claude Code never installs it).
   SESSION_PLUGINS="{}"
   for p in "${ON_DEMAND[@]}"; do
     [ -n "$TRY" ] && case "$p" in keel | keel-board) continue ;; esac # already loaded, from this clone
-    if root="$(ksr_marketplace_root "$p")" || root="$(ks_root "$p")"; then
+    if root="$(ksr_on_demand_root "$p")" || root="$(ks_root "$p")"; then
       ARGS+=(--plugin-dir "$root")
+      [ -n "$TRY" ] || export "KEEL_ROOT_$(printf '%s' "$p" | tr 'a-z-' 'A-Z_' | tr -cd 'A-Z0-9_')=$root"
       SESSION_PLUGINS="$(jq -c --arg id "$p@inline" '.[$id] = true' <<<"$SESSION_PLUGINS")"
       _iid="$(installed "$p")" && echo "keel-claude: $p is also installed; that copy can stop this one loading: claude plugin uninstall $_iid (in the folder it was installed for)" >&2
     else
