@@ -25,11 +25,11 @@
 // The daemon starts it detached (its own session), so the restart can't kill it.
 // Every outcome is written to <dataDir>/update-state.json; the daemon reads it
 // and sends the notice.
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, relative, sep } from 'node:path';
+import { basename, join, relative, sep } from 'node:path';
 import { cacheRelative, cloneState, isMarketplaceCopy, pluginVersion, type Git } from './build-info.js';
-import { isKeelCopy } from './keel-home.mjs';
+import { codeDir, isKeelCopy, keelCopyRoot } from './keel-home.mjs';
 import { compareSemver, type UpdateState } from './versioning.js';
 
 export interface Step {
@@ -156,6 +156,21 @@ export function newestCachedRoot(marketplace: string, plugin = 'keel-board', hom
     if (v && (!best || compareSemver(v, best.v) > 0)) best = { root, v };
   }
   return best?.root ?? null;
+}
+
+/**
+ * The release a person went back from (`keel setup copies use`: .meta/hold.json), while Keel's copy is
+ * still where they put it; else null. Twin of heldFrom in keel's keel-copies.mjs and kb_held in newer-build.sh.
+ */
+export function heldRelease(plugin = 'keel-board', home = homedir()): string | null {
+  const copy = keelCopyRoot(plugin, home);
+  if (!copy) return null;
+  try {
+    const h = JSON.parse(readFileSync(join(codeDir(plugin, home), '.meta', 'hold.json'), 'utf8')) as { version?: unknown; left?: unknown } | null;
+    return typeof h?.left === 'string' && h.version === basename(copy) ? h.left : null;
+  } catch {
+    return null;
+  }
 }
 
 export interface RunResult {

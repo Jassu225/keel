@@ -16,7 +16,7 @@ These fields stay exactly as today: `id`, `name`, `roots`, `remotes`, `board`,
 | `keelProfileUpdatedBy` | device id | the daemon only |
 | `settings` | object: a copy of the store's `meta/settings.projectSettings[<id>]` | the daemon (from the store); by hand (pushed back) |
 | `settings.keelPlugins` | string[]: the shared plugin list, `<plugin>@<marketplace>` each, only plugins Keel tracks (the keel marketplace's, and others whose manifest depends on keel); absent = none yet (docs/app-neutral-setup-plan.md, section 2) | `keel project plugins`, by hand; synced as part of `settings` |
-| `keelPluginsApplied` | string[]: the shared list as this Mac last brought every app in line with it; this Mac's own, never synced; what Keel's readers follow (absent = Claude Code's switches) | `keel setup sync` only |
+| `keelPluginsApplied` | string[]: the shared list as this Mac last brought every app in line with it; this Mac's own, never synced; what Keel's readers follow (absent = only `keel` is on) | `keel setup sync` only |
 | `settings.keelMarketplaces` | `{ <marketplace>: <source> }`: where each non-keel marketplace of the list comes from (Claude Code's `known_marketplaces.json` `source` shape) | `keel project plugins` |
 | `overrides` | `Record<string, string>`, dotted keys: `worktree.dir`, `knowledge.path`, `plugins.<plugin>.<key…>` | `keel project`, by hand |
 
@@ -97,12 +97,12 @@ Any other key is a problem (section 4), including the following:
 inside the plugin. It runs with no extra arguments beyond what keel passes
 today (for `start`: the item).
 
-**Switched on in the project:** once this Mac applied the project's shared plugin
-list (`keelPluginsApplied`, section 1), exactly the plugins it names. Until then: a plugin is switched on when any of these settings files sets
-`enabledPlugins["<name>@<marketplace>"]` to `true`:
-- `<root>/.claude/settings.local.json`;
-- `<root>/.claude/settings.json`;
-- `~/.claude/settings.json`.
+**Switched on in the project:** the plugins its shared list names, as this Mac last
+applied it (`keelPluginsApplied`, section 1), and `keel` always; nothing else. No list,
+or one not applied yet: only `keel`. Claude Code's `enabledPlugins` is never read for
+this (since keel 2.39.0). While a list is there and not applied, `keel start` and
+`create-worktree` stop and say to run `keel setup sync` (`ksp_list_unapplied`,
+`unappliedList`).
 
 The readers, kept equal by `lib/project-sh.spec.ts`: `ksp_plugin_on`/`ksp_plugins_on`
 (`lib/project.sh`), `pluginsOn` (`lib/plugin-refs.ts`), `lib/plugin-list.mjs` (codex-setup,
@@ -213,11 +213,9 @@ name → `">=x.y.z"`) are about the plugin's own updates (`docs/keel-plugins.md`
 - `meta/settings.releases` (the cross-Mac announce) stays Keel's plugins only.
 
 **Events that cannot run are failures.** `ksp_event_script` returns 1 only for
-"no such event declared": not switched on, no `keel-plugin.json`, no entry, or
-a plugin switched on only user-wide (`~/.claude/settings.json`, often an inline or
-built-in one) with no folder on this Mac, which also prints a warning. It returns
-2, with the reason on stderr, when a plugin switched on in the project's own
-settings has no folder on this Mac, its folder cannot be entered, its `keel-plugin.json` is not one JSON
+"no such event declared": not switched on, no `keel-plugin.json` or no entry. It returns
+2, with the reason on stderr, when a plugin switched on in the project has no
+folder on this Mac, its folder cannot be entered, its `keel-plugin.json` is not one JSON
 object, or the declared script cannot be run. `create-worktree` stops on a 2,
 like a failing step.
 

@@ -22,11 +22,24 @@
 # hands over to it. Otherwise exit 1. A Keel copy is never under the cache, so it never hands over:
 # no loop. Defaults: $PLUGIN_ROOT and $DATA_DIR of the caller.
 # Sourced by bootstrap.sh and bin/keel-board (both have sourced keel-home.sh first).
+#
+# A rollback (`keel setup copies use keel-board <version>`, code/.meta/hold.json) turns both round
+# until a release newer than the one left: a build of a version up to the one left never wins over
+# Keel's copy, and every other copy up to it (Claude Code's cache, Keel's own of the version left)
+# hands over to Keel's copy, though that one is older.
+_kb_le() { [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -1)" = "$1" ]; } # version $1 <= $2
+kb_held() { # → the version a person went back from, while Keel's copy is where they put it
+  type kh_copy_root >/dev/null 2>&1 || return 1
+  local c left
+  c="$(kh_copy_root keel-board)" || return 1
+  left="$(jq -r --arg v "${c##*/}" 'select(.version == $v) | .left // empty' "${c%/*}/.meta/hold.json" 2>/dev/null)" || return 1
+  [ -n "$left" ] && printf '%s' "$left"
+}
 kb_keel_copy_root() {
   [ -z "${KEEL_BOARD_ALLOW_OLDER:-}" ] || return 1
   type kh_copy_root >/dev/null 2>&1 || return 1
   local v="$1" root="${2:-${PLUGIN_ROOT:-}}" data="${3:-${DATA_DIR:-}}"
-  local base b rc under=0 dr copy cv
+  local base b rc under=0 dr copy cv left
   [ -n "$v" ] && [ -n "$root" ] || return 1
   for base in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/cache" "$HOME/.claude/plugins/cache"; do
     rc="$(cd "$base" 2>/dev/null && pwd -P)" || rc=""
@@ -35,6 +48,9 @@ kb_keel_copy_root() {
       case "$root/" in "$b"/*) under=1 ;; esac
     done
   done
+  copy="$(kh_copy_root keel-board)" || return 1
+  left="$(kb_held)" || left=""
+  if [ -n "$left" ] && [ "$root" != "$copy" ]; then case "$root/" in "${copy%/*}"/*) under=1 ;; esac; fi
   [ "$under" = 1 ] || return 1
   # Keel's dev marker, then keel-board's own (a marker whose clone is gone doesn't count).
   if kh_dev_root >/dev/null 2>&1; then return 1; fi
@@ -42,16 +58,15 @@ kb_keel_copy_root() {
     dr="$(jq -r '.root // empty' "$data/dev-mode.json" 2>/dev/null)" || dr=""
     if [ -n "$dr" ] && [ -x "$dr/bin/keel-board" ]; then return 1; fi
   fi
-  copy="$(kh_copy_root keel-board)" || return 1
   [ -x "$copy/bin/keel-board" ] && [ -x "$copy/scripts/bootstrap.sh" ] || return 1
   cv="$(jq -r '.version // empty' "$copy/.claude-plugin/plugin.json" 2>/dev/null)" || cv=""
   [ -n "$cv" ] || return 1
-  [ "$(printf '%s\n%s\n' "$v" "$cv" | sort -V | head -1)" = "$v" ] || return 1
+  _kb_le "$v" "$cv" || { [ -n "$left" ] && _kb_le "$v" "$left"; } || return 1
   printf '%s' "$copy"
 }
 kb_newer_root() {
   [ -z "${KEEL_BOARD_ALLOW_OLDER:-}" ] || return 1
-  local bv br rv
+  local bv br rv left
   bv="$(jq -r '.version // empty' "$1" 2>/dev/null)"
   br="$(jq -r '.pluginRoot // empty' "$1" 2>/dev/null)"
   [ -n "$bv" ] && [ -n "$2" ] && [ "$bv" != "$2" ] || return 1
@@ -59,6 +74,7 @@ kb_newer_root() {
   # The folder must still be that version (a clone may have moved on or back).
   rv="$(jq -r '.version // empty' "$br/.claude-plugin/plugin.json" 2>/dev/null)"
   [ "$rv" = "$bv" ] || return 1
-  [ "$(printf '%s\n%s\n' "$2" "$bv" | sort -V | head -1)" = "$2" ] || return 1
+  _kb_le "$2" "$bv" || return 1
+  if left="$(kb_held)" && _kb_le "$bv" "$left" && [ "$br" != "$(kh_copy_root keel-board)" ]; then return 1; fi
   printf '%s' "$br"
 }

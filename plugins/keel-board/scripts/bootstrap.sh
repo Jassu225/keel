@@ -50,25 +50,6 @@ PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 for t in node jq git; do
   command -v "$t" >/dev/null 2>&1 || { echo "[keel-board] $t not found on PATH — keel-board is not set up (brew install $t, then keel setup apply in a terminal)" >&2; exit 0; }
 done
-# The Keel registry is no longer written here (docs/app-neutral-setup-plan.md, Step 3):
-# `keel root` finds a clone by the dev marker or a directory marketplace, and Keel's own
-# copy (~/.keel/plugins/keel-board/code/current) by itself. Try mode alone still records
-# its clone, in its own config folder's plugins.json (its lookup reads it); never a
-# plugin-cache folder or a Keel copy.
-if [ "$TRY" = 1 ] && [ -n "${KEEL_CONFIG_DIR:-}" ] && ! kh_is_copy "$PLUGIN_ROOT"; then
-  case "$PLUGIN_ROOT" in
-    "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/cache/"*|"$HOME/.claude/plugins/cache/"*) ;;
-    *)
-      KEEL_REG="$(kh_config_dir)/plugins.json"
-      if mkdir -p "$(dirname "$KEEL_REG")" 2>/dev/null; then
-        { [ -s "$KEEL_REG" ] && cat "$KEEL_REG" || echo '{}'; } 2>/dev/null \
-          | jq --arg r "$PLUGIN_ROOT" --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-              '.["keel-board"] = {root: $r, mode: "local", seenAt: $t}' >"$KEEL_REG.tmp.$$" 2>/dev/null \
-          && mv "$KEEL_REG.tmp.$$" "$KEEL_REG" 2>/dev/null || rm -f "$KEEL_REG.tmp.$$" 2>/dev/null
-      fi
-      ;;
-  esac
-fi
 
 # A path stored as ~/…, $HOME/… or ${HOME}/… (the same on every machine): the
 # home folder put in (as lib/keel-config.sh ksc_expand_home does).
@@ -249,6 +230,7 @@ version_line() {
          else "behind on the data format (schema \(.schemaVersion) → \(.storeSchemaVersion))" end)
       + (if .schemaBehind then "; its board is read-only" else "" end)
       + (if .dev then ": run `keel-board update` (dev build: \(.devReason // "not a release"))"
+         elif .heldFrom then ": held by `keel setup copies use` until a release newer than \(.heldFrom)"
          elif failed then ": run `keel-board update` (\(.update.reason // "see update.log"))"
          else ": it is updating itself (keel-board update)" end)
     elif ((.release.state // "") == "available") and (newrel | length > 0) then
@@ -355,6 +337,9 @@ fi
 # dev marker). A Keel copy isn't under the cache, so it never hands over: no loop.
 if [ "$TRY" = 0 ] && KEEL_COPY="$(kb_keel_copy_root "$PLUGIN_VERSION" "$PLUGIN_ROOT" "$DATA_DIR")"; then
   echo "[keel-board] Keel's own copy of keel-board is $(jq -r '.version' "$KEEL_COPY/.claude-plugin/plugin.json"), not older than this copy ($PLUGIN_VERSION): handing over to $KEEL_COPY" >&2
+  # Held there by a person: it builds itself, whatever built last. A keel-board from before 0.45
+  # doesn't know holds and would hand back to this copy, for ever.
+  if kb_held >/dev/null; then export KEEL_BOARD_ALLOW_OLDER=1; fi
   trap - EXIT
   exec "$KEEL_COPY/scripts/bootstrap.sh"
 fi

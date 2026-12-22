@@ -34,7 +34,7 @@ export function sourcePluginProblem(name: string, root: string, refs: RefOptions
   const plugin = SOURCE_PLUGINS[name];
   if (!plugin) return null;
   if (!pluginFolder(plugin, root, refs)) return `${name} needs the ${plugin} plugin, which is not installed for this project (in the checkout: keel project plugins add ${plugin}@keel, after keel project plugins seed if it has no plugin list yet, then keel setup sync)`;
-  if (!pluginOn(plugin, root, refs)) return `${name} needs the ${plugin} plugin switched on in this project (enabledPlugins in its .claude/settings.local.json)`;
+  if (!pluginOn(plugin, root, refs)) return `${name} needs the ${plugin} plugin switched on in this project (keel project plugins add ${plugin}@keel, then keel setup sync)`;
   return null;
 }
 

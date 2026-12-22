@@ -31,7 +31,7 @@ function world() {
   json(join(mk, '.claude-plugin', 'marketplace.json'), { name: 'mk', plugins: [{ name: 'my-plugin', source: './plugins/my-plugin' }] });
   json(join(mk, 'plugins', 'my-plugin', '.claude-plugin', 'plugin.json'), { name: 'my-plugin', version: '1.0.0' });
   json(join(mk, 'plugins', 'my-plugin', 'keel-plugin.json'), { data: { collections: ['notes'] } });
-  json(join(project, '.claude', 'settings.local.json'), { enabledPlugins: { 'my-plugin@mk': true } });
+  json(join(base, 'cfg', 'projects.json'), { v: 1, projects: { 'demo-aaaaaa': { id: 'demo-aaaaaa', name: 'demo', roots: [project], keelPluginsApplied: ['my-plugin@mk'] } } });
   json(join(data, 'tracked.json'), { [join(project, '.git')]: { id: 'demo-aaaaaa', name: 'demo', root: project, backup: true } });
   return (args: string[], input = '') =>
     spawnSync(process.execPath, ['--import', TSX, join(SRC, 'data-cli.ts'), ...args], {

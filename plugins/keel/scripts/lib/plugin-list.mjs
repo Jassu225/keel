@@ -3,9 +3,8 @@
 // lib/project.sh ksp_plugins_on (lib/project-sh.spec.ts keeps the three equal):
 //   the project's shared plugin list as this Mac applied it, its entry's `keelPluginsApplied`
 //   (`<name>@<marketplace>` each, this Mac's own, written once every app here matches the shared
-//   `settings.keelPlugins`; docs/app-neutral-setup-plan.md, section 2), when there is one; else Claude Code's switches, any of
-//   <main>/.claude/settings.local.json, <main>/.claude/settings.json and ~/.claude/settings.json setting
-//   enabledPlugins["<name>@<marketplace>"] to true. `keel` always counts.
+//   `settings.keelPlugins`; docs/app-neutral-setup-plan.md, section 2). `keel` always counts; a project
+//   without a list has only keel. Claude Code's own switches are never read ("Step 10").
 import { readFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -30,16 +29,6 @@ export function listedPlugins(main, env = process.env) {
 /** The names switched on in the project at the main checkout `main`, `keel` always, sorted. */
 export function pluginsOn(main, env = process.env) {
   const on = new Set(['keel'])
-  const listed = listedPlugins(main, env)
-  if (listed) {
-    for (const k of listed) on.add(k.replace(/@.*$/, ''))
-    return [...on].sort()
-  }
-  const files = [join(main, '.claude', 'settings.local.json'), join(main, '.claude', 'settings.json'), join(env.CLAUDE_CONFIG_DIR || join(env.HOME || homedir(), '.claude'), 'settings.json')]
-  for (const f of files) {
-    const ep = json(f)?.enabledPlugins
-    if (!ep || typeof ep !== 'object' || Array.isArray(ep)) continue
-    for (const [k, v] of Object.entries(ep)) if (v === true) on.add(k.replace(/@.*$/, ''))
-  }
+  for (const k of listedPlugins(main, env) ?? []) on.add(k.replace(/@.*$/, ''))
   return [...on].sort()
 }

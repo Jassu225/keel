@@ -238,13 +238,11 @@ test('sandboxNeeds: objects, refs and logs of each main checkout, once per git c
 
 test('sandboxNeeds: a plugin\'s sandbox.write folders inside its own Keel folder, made when missing; anything else is a note', () => {
   const proj = tmp(), plugin = tmp()
-  mkdirSync(join(proj, '.claude'))
-  writeFileSync(join(proj, '.claude', 'settings.local.json'), JSON.stringify({ enabledPlugins: { 'fake-writer@keel': true } }))
   writeFileSync(join(plugin, 'keel-plugin.json'), JSON.stringify({ sandbox: { hosts: ['api.example.com'], write: ['data/waits', 'config/x/y', '../escape', 'data/../up', '/abs', 'other/z'] } }))
   const was = process.env.KEEL_ROOT_FAKE_WRITER
   process.env.KEEL_ROOT_FAKE_WRITER = plugin
   try {
-    withProjects({ w: { name: 'W', roots: [proj] } }, () => {
+    withProjects({ w: { name: 'W', roots: [proj], keelPluginsApplied: ['fake-writer@keel'] } }, () => {
       const needs = m.sandboxNeeds()
       const mine = needs.folders.filter((f: { why: string }) => /^fake-writer:/.test(f.why))
       const base = join(HOME, '.keel', 'plugins', 'fake-writer')
@@ -431,8 +429,7 @@ function mac(profile: string) {
   mkdirSync(kb, { recursive: true })
   git(project, 'init', '-q', '-b', 'main'); git(project, 'commit', '-q', '--allow-empty', '-m', 'one')
   git(kb, 'init', '-q', '-b', 'main'); git(kb, 'remote', 'add', 'origin', 'git@git.example.org:org/kb.git')
-  writeFileSync(join(project, '.claude', 'settings.local.json'), JSON.stringify({ enabledPlugins: { 'keel-linear@keel': true } }))
-  writeFileSync(join(cfg, 'projects.json'), JSON.stringify({ v: 1, projects: { app: { id: 'app', name: 'App', roots: [project], remotes: [], keelProfile: { knowledge: { path: '~/git/kb' } } } } }))
+  writeFileSync(join(cfg, 'projects.json'), JSON.stringify({ v: 1, projects: { app: { id: 'app', name: 'App', roots: [project], remotes: [], keelPluginsApplied: ['keel-linear@keel'], keelProfile: { knowledge: { path: '~/git/kb' } } } } }))
   writeFileSync(join(codexHome, 'hooks.json'), readFileSync(join(KEEL, 'codex', 'hooks.json')))
   writeFileSync(join(codexHome, 'rules', 'keel.rules'), m.renderRules(readFileSync(join(KEEL, 'codex', 'keel.rules'), 'utf8'), home))
   const clone = realpathSync(join(KEEL, '..', '..'))

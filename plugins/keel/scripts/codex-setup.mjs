@@ -289,17 +289,18 @@ function offered(installs) {
 /**
  * The keel-marketplace plugins the projects' shared lists name, as this Mac applied them (`keelPluginsApplied`
  * in projects.json, written by keel setup sync; docs/app-neutral-setup-plan.md "Step 2"): a list edited on
- * another Mac removes nothing here before it is applied. `names`, and `all` when every project has an applied
- * list (then Claude Code's installs say nothing any more). A project without one counts as Claude Code's installs.
+ * another Mac removes nothing here before it is applied. A project without a list has only keel. `names`, and
+ * `all` when no project here has a list still to be applied (then Claude Code's installs say nothing any more;
+ * they count while one has, and on a Mac with no project yet).
  */
 export function listedForCodex(file = join(configDir(process.env, HOME), 'projects.json')) {
   const projects = json(file)?.projects
   const names = new Set()
   let all = true, any = false
   for (const p of Object.values(projects && typeof projects === 'object' ? projects : {})) {
-    const list = p?.keelPluginsApplied
-    if (!Array.isArray(list)) { all = false; continue }
     any = true
+    const list = p?.keelPluginsApplied
+    if (!Array.isArray(list)) { if (p?.settings?.keelPlugins?.length > 0) all = false; continue }
     for (const k of list) if (typeof k === 'string' && k.endsWith('@keel')) names.add(k.replace(/@.*$/, ''))
   }
   return { names, all: any && all, any }
@@ -309,7 +310,7 @@ function codexMasterHere() {
   const root = boardFiles(boardDataDir()).master
   try { return readdirSync(root).some(id => json(join(root, id, 'session.json'))?.app === 'codex') } catch { return false }
 }
-/** Whether Codex should have plugin <name>: keel; keel-master while a master here runs in Codex (it is on no list, and never installed in Claude Code); one a shared list names; else (a project without a list) one Claude Code has installed. */
+/** Whether Codex should have plugin <name>: keel; keel-master while a master here runs in Codex (it is on no list, and never installed in Claude Code); one a shared list names; else, while a list here is still to be applied, one Claude Code has installed. */
 function isWanted(name, installs, listed, has) {
   if (name === 'keel-master') return codexMasterHere()
   if (name === 'keel' || listed.names.has(name)) return true
@@ -318,7 +319,7 @@ function isWanted(name, installs, listed, has) {
 }
 /**
  * The plugins Codex should have: keel, each one its keel list offers that a project's shared list names, and
- * (for a project without a list) each one Claude Code has installed. name → its version here. When Claude Code's
+ * (while a list here is still to be applied, or with no project yet) each one Claude Code has installed. name → its version here. When Claude Code's
  * list can't be read (installs null): what Codex has installed already counts, so nothing is dropped on a bad read.
  */
 function wanted(installs, listed = listedForCodex()) {
@@ -837,7 +838,7 @@ export function planSandbox(toml, { folders = [], hosts = [] } = {}, { home = HO
   return { plain: true, name: p.name, add, kept, skipped, toml: lines.join('\n') }
 }
 
-/** Plugin names switched on in the project at a main checkout (its shared list, else Claude Code's switches: lib/plugin-list.mjs), keel always. */
+/** Plugin names switched on in the project at a main checkout (its shared list as applied here: lib/plugin-list.mjs), keel always. */
 function enabledNames(main) {
   return new Set(pluginsOn(main))
 }
@@ -1288,7 +1289,7 @@ function worktree(arg) {
   const now = read(file)
   if (now !== null && !now.startsWith(MARK)) { console.error(`keel: ${tilde(file)} is there and not Keel's, so it was left alone. Move it away${inClaude(', or start')}`); return 1 }
   const main = mainOf(dir)
-  // Switched on in the project: its shared list, else Claude Code's switches (lib/plugin-list.mjs, the twin of lib/project.sh ksp_plugin_on).
+  // Switched on in the project: its shared list as applied here (lib/plugin-list.mjs, the twin of lib/project.sh ksp_plugin_on).
   const onNames = new Set(pluginsOn(main))
   const on = id => onNames.has(id.replace(/@.*$/, ''))
   let kb = null

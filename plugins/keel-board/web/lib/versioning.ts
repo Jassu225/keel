@@ -88,6 +88,8 @@ export function versionNotices(input: {
     const inProgress = local.update?.state === 'running' || local.update?.state === 'busy';
     const how = local.dev
       ? `run keel-board update (dev build: ${local.devReason ?? 'not a release'})`
+      : local.heldFrom
+        ? `held by keel setup copies use until a release newer than ${local.heldFrom}`
       : fail
         ? `run keel-board update (${fail})`
         : inProgress

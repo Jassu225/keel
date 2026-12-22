@@ -38,7 +38,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 import { envWithoutLoaded, loadEnv, SCRIPTS_DIR } from './lib/env.js';
-import { resolveCommandRef } from './lib/plugin-refs.js';
+import { resolveCommandRef, unappliedList } from './lib/plugin-refs.js';
 import { findProfile } from './lib/profile.js';
 import { nextStoreUnit, storeCardUnits } from './lib/flow-projects.js';
 import { planSetPrefix, readRegistry, resolveProject, writeRegistry } from './lib/project.js';
@@ -241,6 +241,9 @@ async function main(): Promise<void> {
     return;
   }
   if (!args.words && !args.backlog) fail(`say what to work on.\n\n${USAGE}`, 2);
+
+  const unapplied = unappliedList(root);
+  if (unapplied) fail(unapplied);
 
   // 2. Where the item comes from. A source of the profile that recognises it and
   // starts its own items takes over from here.

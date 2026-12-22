@@ -925,6 +925,23 @@ sandbox can't start inside this one). Both belong to the real try on this Mac.
 
 ### Step 10: the Claude Code fallbacks go
 
+**Built 2026-12-22** (keel 2.39.0, keel-board 0.45.0, keel-messaging 0.2.3). Where it differs from the text below:
+- **The last step of the lookup** is the plugin the resolver itself sits in, or the one beside it, when its
+  manifest has the name: that is the "sibling folder". The shim has no such step, and neither has the board's page builder.
+- **`keel setup update` on a Mac with no copy yet** still starts from Claude Code's install (`update_root`):
+  without it, a Mac that skipped releases would take the clone or folder it was run from for a clone to pull.
+- **keel-board's daemon and its updater** keep the newest cached keel (`newestCachedRoot`) as their last resort,
+  for the same Mac: they must be able to run the update that makes the copies.
+- **`keel project add` seeds a list only for a project new everywhere.** One that the board's store has, or may
+  have, waits for the board to bring its list.
+- **A rollback of `keel` to before 2.39.0** can't be held: that keel's own update doesn't know holds. The command says so.
+- **A rollback of keel-board** needed more than the pointer: `newer-build.sh` lets the newest build win, and the
+  daemon updates itself when the store's version is ahead. Both now read the hold (`kb_held`, `heldRelease`).
+- **First copies are made without a release:** the SessionStart hook starts `keel setup shims` where there are none,
+  and `keel setup sync` (the daemon's, every 15 min) makes them too.
+- **Hooks after a rollback:** the trampoline runs whichever is newer, Keel's copy or the plugin Claude Code
+  loaded, so a session's hook scripts stay Claude Code's until its install is changed too.
+
 Released once both Macs have moved and run step 8. Releases reach every Mac within the hour, so nothing
 here may rely on that order: each change checks this Mac for itself.
 - **Lookup of a `keel*` plugin:** `KEEL_ROOT_<NAME>`, the dev marker, Keel's copy, the sibling folder (a

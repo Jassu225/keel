@@ -77,8 +77,9 @@ function world(plugins: Record<string, { jobs?: unknown; scripts?: string[]; dat
   return { root, home, claudeDir, mkDir, project, loc };
 }
 
-const on = (project: string, keys: string[], file = 'settings.local.json'): void =>
-  json(join(project, '.claude', file), { enabledPlugins: Object.fromEntries(keys.map((k) => [k, true])) });
+/** The project's shared plugin list as this Mac applied it (world's config folder). */
+const on = (project: string, keys: string[]): void =>
+  json(join(dirname(project), 'home', '.config', 'keel', 'projects.json'), { v: 1, projects: { p: { id: 'p', name: 'p', roots: [project], keelPluginsApplied: keys } } });
 
 const JOB = { name: 'push', enabled: true, run: 'scripts/push.sh', on: { start: true } };
 
@@ -173,21 +174,22 @@ test('parseJobs: a script that is not executable, or that is a link out of the p
   assert.deepEqual(parseJobs('p1', folder, [{ ...JOB, enabled: false, run: 'scripts/none.sh' }]).problems, []);
 });
 
-test('enabledPluginKeys: true in any of the three settings files; false does not count; sorted', () => {
+test('claudePluginKeys: true in any of the three settings files; false does not count; sorted', () => {
   const w = world({});
   json(join(w.project, '.claude', 'settings.local.json'), { enabledPlugins: { 'b@m': true, 'off@m': false } });
   json(join(w.project, '.claude', 'settings.json'), { enabledPlugins: { 'a@m': true, 'off@m': false } });
   json(join(w.claudeDir, 'settings.json'), { enabledPlugins: { 'c@m': true, 'not a key': true } });
-  assert.deepEqual(enabledPluginKeys(w.project, w.loc), ['a@m', 'b@m', 'c@m']);
+  assert.deepEqual(claudePluginKeys(w.project, w.loc), ['a@m', 'b@m', 'c@m']);
+  assert.deepEqual(enabledPluginKeys(w.project, w.loc), [], 'no list: only keel is on in the project');
 });
 
-test('enabledPluginKeys: once this Mac applied the shared list (keelPluginsApplied) it alone counts; a shared list not applied here changes nothing; claudePluginKeys still says what Claude Code loads', () => {
+test('enabledPluginKeys: the shared list as this Mac applied it (keelPluginsApplied), nothing else; claudePluginKeys says what Claude Code loads', () => {
   const w = world({});
   json(join(w.project, '.claude', 'settings.local.json'), { enabledPlugins: { 'claude-only@m': true } });
   const entry = (more: Record<string, unknown>) => json(join(w.loc.configDir, 'projects.json'), { v: 1, projects: { p: { id: 'p', name: 'p', roots: [w.project], ...more } } });
   entry({ settings: { agent: 'codex', keelPlugins: ['keel-linear@keel'] } });
   assert.equal(listedPluginKeys(w.project, w.loc), null, 'shared, not applied here');
-  assert.deepEqual(enabledPluginKeys(w.project, w.loc), ['claude-only@m']);
+  assert.deepEqual(enabledPluginKeys(w.project, w.loc), []);
   entry({ keelPluginsApplied: ['keel-linear@keel', 'bare', 'ks-karmasuite@karmasuite', '../x@y', 7, 'bare'] });
   assert.deepEqual(enabledPluginKeys(w.project, w.loc), ['bare@keel', 'keel-linear@keel', 'ks-karmasuite@karmasuite']);
   assert.deepEqual(claudePluginKeys(w.project, w.loc), ['claude-only@m']);
@@ -619,14 +621,14 @@ test('decide: a backlog goes out MAX_RECORDS_PER_RUN at a time', () => {
   assert.equal(new Set([...d1.records, ...d2.records].map((r) => r.uid)).size, MAX_RECORDS_PER_RUN + 5);
 });
 
-// The shared fixture (plugins/keel/scripts/lib/fixtures/keel-root.json): key <plugin>@keel, projectRoot = cwd.
+// The shared fixture (plugins/keel/scripts/lib/fixtures/keel-root.json): key <plugin>@<marketplace>, projectRoot = cwd.
 // KEEL_ROOT_<NAME> is the shell's and liveRoot's; Claude Code's own view (findPluginFolder) has no such override.
 for (const c of fixtureCases.filter((x) => !x.env)) {
   test(`findPluginFolder fixture: ${c.name}`, () => {
     const l = layOut(c);
     try {
       const loc: Locations = { home: l.home, claudeDir: join(l.home, '.claude'), configDir: join(l.home, '.keel', 'config') };
-      assert.equal(findPluginFolder(`${c.plugin}@keel`, l.cwd, loc), l.want);
+      assert.equal(findPluginFolder(`${c.plugin}@${c.marketplace ?? 'keel'}`, l.cwd, loc), l.want);
     } finally {
       l.cleanup();
     }

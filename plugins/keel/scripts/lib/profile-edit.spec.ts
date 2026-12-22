@@ -34,10 +34,12 @@ function world() {
   put(keel, 'keel-plugin.json', JSON.stringify({ commands: { 'start-ticket': 'scripts/keel-start-ticket', start: 'scripts/keel-start' } }))
   put(keel, 'scripts/keel-start-ticket', '#!/bin/bash\n', 0o755)
   put(keel, 'scripts/keel-start', '#!/bin/bash\n', 0o755)
-  put(root, '.claude/settings.local.json', JSON.stringify({ enabledPlugins: { 'leg-plugin@mkt': true } }))
+  mkdirSync(root, { recursive: true })
+  const applied = (...keys: string[]) => put(base, 'cfg/projects.json', JSON.stringify({ v: 1, projects: { p: { id: 'p', name: 'p', roots: [root], remotes: [], keelPluginsApplied: keys } } }))
+  applied('leg-plugin@mkt')
   const folders: Record<string, string> = { 'leg-plugin': plugin, keel }
-  const opts = { home, env: {}, pluginRoot: (name: string) => folders[name] ?? null }
-  return { base, root, plugin, keel, opts, folders }
+  const opts = { home, env: { KEEL_CONFIG_DIR: join(base, 'cfg') }, pluginRoot: (name: string) => folders[name] ?? null }
+  return { base, root, plugin, keel, opts, folders, applied }
 }
 
 const legacy = () => ({
@@ -96,7 +98,7 @@ test('convertLegacyProfile: a bare start names a declared command, by its name o
   put(w.plugin, 'keel-plugin.json', JSON.stringify({ commands: { 'leg-start': 'scripts/s.sh' } }))
   const own = convertLegacyProfile({ sources: [{ name: 's', start: 'leg-start' }] }, w.plugin, w.root, w.opts)
   assert.equal((own.profile.sources?.[0] as { start: string }).start, 'leg-plugin:leg-start', 'switched on: found')
-  put(w.root, '.claude/settings.local.json', JSON.stringify({ enabledPlugins: { 'leg-plugin@mkt': false } }))
+  w.applied()
   const off = convertLegacyProfile({ sources: [{ name: 's', start: 'leg-start' }] }, w.plugin, w.root, w.opts)
   assert.match(off.problems.join('\n'), /no plugin switched on in this project declares a command "leg-start"/)
 })

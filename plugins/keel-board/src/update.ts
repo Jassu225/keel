@@ -78,7 +78,8 @@ function checkoutContext(): RootContext {
 
 /** keel's scripts/keel-setup, or null (keel not found, or no keel setup there). */
 function findKsSetup(): string | null {
-  const keel = liveRoot('keel', checkoutContext()) ?? ksPluginRoot('keel');
+  // Without a copy of Keel's own yet: Claude Code's newest one, whose keel setup makes it.
+  const keel = liveRoot('keel', checkoutContext()) ?? newestCachedRoot('keel', 'keel', home);
   const bin = keel ? join(keel, 'scripts', 'keel-setup') : null;
   return bin && existsSync(bin) ? bin : null;
 }
@@ -124,8 +125,7 @@ function newRoot(plan: Parameters<Parameters<typeof runUpdate>[0]['newRoot']>[0]
   if (plan.mode === 'clone') return pluginRoot;
   // Keel's own copy: `current` read again after keel setup moved it (its real version folder), else the old root.
   if (plan.mode === 'keel') return keelCopyRoot('keel-board', home) ?? pluginRoot;
-  // The installed copy the KarmaSuite checkout now loads (read fresh from Claude
-  // Code's records, never spawning claude), else the newest in the cache.
+  // Keel's own copy when the update made one, else the newest in Claude Code's cache.
   return liveRoot('keel-board', checkoutContext()) ?? newestCachedRoot(plan.marketplace, 'keel-board', home);
 }
 

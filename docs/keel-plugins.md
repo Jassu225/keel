@@ -2,9 +2,12 @@
 
 Any Claude Code plugin can extend Keel. It needs no change to Keel itself and
 can live in any marketplace. Put a `keel-plugin.json` at the plugin's root. Keel
-reads it in every project where the plugin is **switched on**: its
-`enabledPlugins` entry is `true` in the project's `.claude/settings.local.json`
-or `.claude/settings.json`, or in `~/.claude/settings.json`.
+reads it in every project where the plugin is **switched on**: the project's
+shared plugin list names it (`keel project plugins add <plugin>@<marketplace>`,
+`--from <repo>` for a new marketplace) and this Mac has applied the list
+(`keel setup sync`, which keel-board's daemon runs by itself). Your plugin must
+depend on `keel` to be on a list. A plugin switched on only in Claude Code's own
+settings loads there, but Keel doesn't read its `keel-plugin.json`.
 
 A plugin can give Keel seven things:
 
@@ -168,9 +171,8 @@ How the scripts run:
 - **Output:** stdout goes to stderr, because `create-worktree` keeps its own
   stdout for the worktree path.
 
-A plugin that is switched on in the project's own settings but missing on this
-Mac stops the worktree. One switched on only user-wide is skipped, with a
-warning.
+A plugin on the project's list but missing on this Mac stops the worktree. So
+does a list this Mac has not applied yet (`keel setup sync`).
 
 ## Commands: `commands`
 

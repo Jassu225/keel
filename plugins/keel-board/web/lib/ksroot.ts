@@ -5,12 +5,12 @@
 // (web can't import src/; src/lib/ksroot.test.ts checks the two agree). Keep
 // both in step with the keel plugin's lib/keel-root.sh (ksr_live_root):
 //   1. KEEL_ROOT_<NAME>  2. the dev marker's <root>/plugins/<name>
-//   3. a directory keel marketplace's plugins/<name>
+//   3. another marketplace's plugin only: a directory marketplace's plugins/<name>
 //   4. Keel's own copy (~/.keel/plugins/<name>/code/current, its real version folder)
-//   5. the chosen installed_plugins.json entry (cwd's, the KarmaSuite checkout's,
-//      user/managed, highest version; installPath must exist)
-//   6. the registry, mode "local" only  7. the sibling folder
-// Steps 2 and 4 are keel-home.mjs's devPluginRoot and keelCopyRoot (docs/app-neutral-setup-plan.md, Step 3).
+//   5. another marketplace's plugin only: the chosen installed_plugins.json entry (cwd's, the
+//      KarmaSuite checkout's, user/managed, highest version; installPath must exist)
+//   6. the sibling folder
+// Steps 2 and 4 are keel-home.mjs's devPluginRoot and keelCopyRoot (docs/app-neutral-setup-plan.md, Steps 3 and 10).
 import { readFileSync, realpathSync, statSync, existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -18,6 +18,9 @@ import { expandHome } from './ksconfig';
 import { configDir, devPluginRoot, keelCopyRoot } from './keel-home.mjs';
 
 export const KEEL_MARKETPLACE = 'keel';
+
+/** Keel's own plugins, by name: no other marketplace may have such a name (keel-copies.mjs), and they never come from Claude Code's records. */
+export const isKeelPlugin = (name: string): boolean => /^keel($|-)/.test(name);
 
 export interface RootFs {
   read(path: string): string | null;
@@ -155,42 +158,41 @@ export function liveRoot(name: string, ctx: RootContext): string | null {
   const dev = devPluginRoot(name, { ...ctx.env, KEEL_CONFIG_DIR: ctx.configDir }, ctx.home, fs);
   if (dev) return dev;
 
-  const markets = readJson<Record<string, { source?: { source?: string; path?: string }; installLocation?: string }>>(
-    fs,
-    join(claudeDir, 'plugins', 'known_marketplaces.json'),
-  );
-  const market = markets?.[KEEL_MARKETPLACE];
-  if (market?.source?.source === 'directory') {
-    const location = market.installLocation || market.source.path;
-    if (location) {
-      const dir = join(location, 'plugins', name);
-      if (fs.isDir(dir) && declaresName(fs, dir, name)) return dir;
+  const own = isKeelPlugin(name);
+  if (!own) {
+    const markets = readJson<Record<string, { source?: { source?: string; path?: string }; installLocation?: string } | null>>(
+      fs,
+      join(claudeDir, 'plugins', 'known_marketplaces.json'),
+    );
+    for (const market of Object.values(markets ?? {})) {
+      if (market?.source?.source !== 'directory') continue;
+      const location = market.installLocation || market.source.path;
+      const dir = location ? join(location, 'plugins', name) : null;
+      if (dir && fs.isDir(dir) && declaresName(fs, dir, name)) return dir;
     }
   }
 
   const copy = keelCopyRoot(name, ctx.home, fs);
   if (copy) return copy;
 
-  const installed = readJson<{ plugins?: Record<string, InstalledEntry[] | InstalledEntry> }>(
-    fs,
-    join(claudeDir, 'plugins', 'installed_plugins.json'),
-  );
-  const listed = installed?.plugins?.[`${name}@${KEEL_MARKETPLACE}`];
-  const entries = (Array.isArray(listed) ? listed : listed ? [listed] : []).filter(
-    (e): e is InstalledEntry => !!e && typeof e === 'object' && typeof e.installPath === 'string',
-  );
-  if (entries.length) {
-    const projectPath =
-      ctx.projectPath !== undefined
-        ? ctx.projectPath
-        : projectPathFromEnvFile(fs.read(join(ctx.configDir, 'keel.env')), ctx.home);
-    const chosen = chooseInstalled(entries, ctx.cwd, projectPath || null, fs);
-    if (chosen?.installPath) return chosen.installPath;
+  if (!own) {
+    const installed = readJson<{ plugins?: Record<string, InstalledEntry[] | InstalledEntry> }>(
+      fs,
+      join(claudeDir, 'plugins', 'installed_plugins.json'),
+    );
+    const entries = Object.entries(installed?.plugins ?? {})
+      .filter(([key]) => key.startsWith(`${name}@`))
+      .flatMap(([, v]) => v)
+      .filter((e): e is InstalledEntry => !!e && typeof e === 'object' && typeof e.installPath === 'string');
+    if (entries.length) {
+      const projectPath =
+        ctx.projectPath !== undefined
+          ? ctx.projectPath
+          : projectPathFromEnvFile(fs.read(join(ctx.configDir, 'keel.env')), ctx.home);
+      const chosen = chooseInstalled(entries, ctx.cwd, projectPath || null, fs);
+      if (chosen?.installPath) return chosen.installPath;
+    }
   }
-
-  const reg = readJson<Record<string, { root?: string; mode?: string }>>(fs, join(ctx.configDir, 'plugins.json'));
-  const rec = reg?.[name];
-  if (rec?.mode === 'local' && rec.root && fs.isDir(rec.root)) return rec.root;
 
   if (ctx.pluginsDir) {
     const dir = join(ctx.pluginsDir, name);

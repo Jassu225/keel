@@ -7,6 +7,7 @@
 //   ~/.keel/plugins/<p>/code/<version>/      one copy per release (git archive), never changed
 //   ~/.keel/plugins/<p>/code/current         → <version>, moved per plugin, only upward
 //   ~/.keel/plugins/<p>/code/.meta/<v>.json  { version, commit, madeAt, retiredAt, marketplace? (none: keel) }
+//   ~/.keel/plugins/<p>/code/.meta/hold.json { version, left, at }: a person's `use`, until a release after `left`
 //   ~/.keel/plugins/<p>/deps/<hash>/         npm ci once per scripts/package-lock.json
 //
 // Commands (exit 0 done, 1 failed, 2 usage, 3 another run holds the lock):
@@ -17,7 +18,9 @@
 //                            (--check: fetch and compare only); --with <plugin,…> (ensure too):
 //                            those as well, by name (a first install asks for keel-board)
 //   deps <copy folder>       the copy's CLI dependencies (scripts/node_modules → deps/<hash>)
-//   status [--json]          each plugin's current version and copies
+//   use <plugin> <version>   point `current` at a copy that is still here, older or newer (a rollback):
+//                            held there until a release newer than the one left (.meta/hold.json)
+//   status [--json]          each plugin's current version and copies, and what holds it
 //   --only keel|others       (ensure, update) the keel marketplace's plugins, or the other marketplaces'
 //
 // Wanted: keel, and each other plugin of the keel marketplace that Claude Code has an
@@ -388,6 +391,63 @@ export function setCurrent(plugin, version, home, now = new Date()) {
   }
 }
 
+/** @param {string} plugin @param {string} home */
+const holdFile = (plugin, home) => join(codeDir(plugin, home), '.meta', 'hold.json');
+
+/**
+ * The release a person went back from (`use`), or null: until a newer one is out, no update moves the
+ * plugin. A hold counts only while `current` is where the person put it.
+ * @param {string} plugin @param {string} home @returns {string | null}
+ */
+export function heldFrom(plugin, home) {
+  const h = readJson(holdFile(plugin, home));
+  return typeof h?.left === 'string' && h.version === currentVersion(plugin, home) ? h.left : null;
+}
+
+/** Whether a release is one to move to: newer than the current version, and than the one a person left. */
+const isNewer = (/** @type {string} */ plugin, /** @type {string} */ version, /** @type {string} */ from, /** @type {string} */ home) =>
+  compareVersions(version, from) > 0 && compareVersions(version, heldFrom(plugin, home) ?? from) > 0;
+
+/** The first releases that know a hold: an older keel moves every plugin on again; an older keel-board tries to update every hour. */
+export const HOLD_SINCE = { keel: '2.39.0', 'keel-board': '0.45.0' };
+
+/**
+ * `use`: point a plugin at a copy that is still here.
+ * @param {string} plugin @param {string} version
+ * @returns {{ ok: true, from: string, to: string, held: string | null, warning?: string } | { ok: false, busy?: boolean, reason: string }}
+ */
+export function use(plugin, version, env = process.env, log = () => {}) {
+  const p = paths(env);
+  if (!KEY_RE.test(`${plugin}@x`)) return { ok: false, reason: `${JSON.stringify(plugin)} is not a plugin's name` };
+  if (!VERSION_RE.test(version)) return { ok: false, reason: `${JSON.stringify(version)} is not a version (x.y.z)` };
+  if (!lock(p.lock)) return { ok: false, busy: true, reason: 'another keel-copies run holds the lock' };
+  try {
+    const from = currentVersion(plugin, p.home);
+    if (!from) return { ok: false, reason: `Keel has no copy of ${plugin} in use here` };
+    const dir = join(codeDir(plugin, p.home), version);
+    const kept = status(env).find((x) => x.plugin === plugin)?.copies ?? [];
+    if (!kept.includes(version)) return { ok: false, reason: `no copy of ${plugin} ${version} here (there are: ${kept.join(', ')}); one is kept 14 days after it was last used` };
+    const [mine, theirs] = [join(codeDir(plugin, p.home), from), dir].map((d) => copyMarketplace(d));
+    if (mine !== theirs) return { ok: false, reason: `${plugin} ${version} is marketplace ${theirs}'s copy, and the one in use is ${mine}'s` };
+    const deps = ensureDeps(dir, plugin, p.home, log, env);
+    if (!deps.ok) return { ok: false, reason: deps.reason ?? 'its dependencies could not be installed' };
+    // Going back twice: still held from the newest one left.
+    const was = heldFrom(plugin, p.home);
+    const newest = was && compareVersions(was, from) > 0 ? was : from;
+    const held = compareVersions(version, newest) < 0 ? newest : null;
+    if (version !== from) setCurrent(plugin, version, p.home);
+    if (held) writeJson(holdFile(plugin, p.home), { version, left: held, at: new Date().toISOString() });
+    else rmSync(holdFile(plugin, p.home), { force: true });
+    const forgets = held && HOLD_SINCE[plugin] && compareVersions(version, HOLD_SINCE[plugin]) < 0;
+    const warning = plugin === 'keel'
+      ? `keel ${version} does not know this hold: its own next update (keel-board's daemon runs one within the hour) moves every plugin to the newest release again`
+      : `keel-board ${version} does not know this hold: where another Mac runs a newer one, it tries to update, and restarts, every hour`;
+    return { ok: true, from, to: version, held, ...(forgets ? { warning } : {}) };
+  } finally {
+    unlock(p.lock);
+  }
+}
+
 /** Take `current` away (Claude Code's install serves the plugin now); the folder stays the usual 14 days. */
 export function dropCurrent(plugin, home, now = new Date()) {
   const dir = codeDir(plugin, home);
@@ -426,6 +486,7 @@ export function cleanup(home, now = Date.now(), log = () => {}) {
     const dir = codeDir(plugin, home);
     if (!isDir(dir)) continue;
     const cur = currentVersion(plugin, home);
+    const left = heldFrom(plugin, home); // the way out of a hold
     const kept = new Set();
     for (const v of readdirSync(dir)) {
       const full = join(dir, v);
@@ -436,7 +497,7 @@ export function cleanup(home, now = Date.now(), log = () => {}) {
       if (v === 'current' || v === '.meta') continue;
       const m = readJson(join(dir, '.meta', `${v}.json`));
       const retired = m?.retiredAt ? Date.parse(m.retiredAt) : NaN;
-      if (v !== cur && Number.isFinite(retired) && now - retired > RETAIN_MS) {
+      if (v !== cur && v !== left && Number.isFinite(retired) && now - retired > RETAIN_MS) {
         log(`${plugin} ${v}: removed (retired ${m.retiredAt})`);
         rmSync(full, { recursive: true, force: true });
         rmSync(join(dir, '.meta', `${v}.json`), { force: true });
@@ -596,7 +657,7 @@ function runKeel(mode, p, env, log) {
   const errors = fetchErr ? [fetchErr] : [];
   for (const pl of list) {
     const from = currentVersion(pl.name, p.home);
-    const up = !from || compareVersions(pl.version, from) > 0;
+    const up = !from || isNewer(pl.name, pl.version, from, p.home);
     if (mode === 'check') {
       if (up) newer = true;
       out.push({ plugin: pl.name, from, to: up ? pl.version : from });
@@ -899,7 +960,7 @@ function runOthers(mode, p, env, log) {
         continue;
       }
       const opted = asked.has(n) || (from && readJson(join(codeDir(n, p.home), from, 'keel-plugin.json'))?.autoUpdate === true);
-      const up = !from || (opted && compareVersions(pl.version, from) > 0);
+      const up = !from || (opted && isNewer(n, pl.version, from, p.home));
       if (!up) {
         add(n);
         continue;
@@ -981,7 +1042,8 @@ export function status(env = process.env) {
     if (!isDir(dir)) continue;
     const current = currentVersion(n, home);
     const mk = current ? copyMarketplace(join(dir, current)) : MARKETPLACE;
-    out.push({ plugin: n, ...(mk === MARKETPLACE ? {} : { marketplace: mk }), current, copies: readdirSync(dir).filter((v) => !v.startsWith('.') && v !== 'current').sort(compareVersions) });
+    const held = heldFrom(n, home);
+    out.push({ plugin: n, ...(mk === MARKETPLACE ? {} : { marketplace: mk }), current, ...(held ? { heldFrom: held } : {}), copies: readdirSync(dir).filter((v) => !v.startsWith('.') && v !== 'current').sort(compareVersions) });
   }
   return out;
 }
@@ -1012,12 +1074,27 @@ function main(argv) {
     if (!r.ok) process.stderr.write(`keel-copies: ${r.reason}\n`);
     return r.ok ? 0 : r.busy ? 3 : 1;
   }
+  if (cmd === 'use') {
+    const [plugin, version, ...more] = rest.filter((a) => a !== '--json');
+    if (!plugin || !version || more.length) {
+      process.stderr.write('usage: keel-copies.mjs use <plugin> <version> [--json]\n');
+      return 2;
+    }
+    const r = use(plugin, version, process.env, (m) => process.stderr.write(`keel-copies: ${m}\n`));
+    if (json) process.stdout.write(`${JSON.stringify(r)}\n`);
+    else if (!r.ok) process.stderr.write(`keel-copies: ${r.reason}\n`);
+    else {
+      process.stdout.write(`${plugin}: ${r.from === r.to ? `on ${r.to} already` : `${r.from} → ${r.to}`}${r.held ? `, held until a release newer than ${r.held}` : ''}\n`);
+      if (r.warning) process.stdout.write(`warning: ${r.warning}\n`);
+    }
+    return r.ok ? 0 : r.busy ? 3 : 1;
+  }
   if (cmd === 'status') {
     const s = status();
-    process.stdout.write(json ? `${JSON.stringify(s)}\n` : s.map((x) => `${x.plugin}${x.marketplace ? `@${x.marketplace}` : ''}: ${x.current ?? '(no current)'} [${x.copies.join(', ')}]`).join('\n') + (s.length ? '\n' : ''));
+    process.stdout.write(json ? `${JSON.stringify(s)}\n` : s.map((x) => `${x.plugin}${x.marketplace ? `@${x.marketplace}` : ''}: ${x.current ?? '(no current)'} [${x.copies.join(', ')}]${x.heldFrom ? ` held until a release newer than ${x.heldFrom}` : ''}`).join('\n') + (s.length ? '\n' : ''));
     return 0;
   }
-  process.stderr.write('usage: keel-copies.mjs ensure|update [--check] [--only keel|others] [--with <plugin,…>] [--json] | deps <copy folder> | status [--json]\n');
+  process.stderr.write('usage: keel-copies.mjs ensure|update [--check] [--only keel|others] [--with <plugin,…>] [--json] | use <plugin> <version> [--json] | deps <copy folder> | status [--json]\n');
   return 2;
 }
 

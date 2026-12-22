@@ -122,7 +122,7 @@ import { bucketRoot, unitStatuses } from './lib/transcript-archive.js';
 import { writeBackupStatus, type BackupStatusFile } from './lib/backup-status.js';
 import { notify, terminalNotifierAvailable } from './lib/notify.js';
 import { ksPluginRoot, liveRoot, rootContext } from './lib/ksroot.js';
-import { parseKsSetup } from './lib/update.js';
+import { heldRelease, newestCachedRoot, parseKsSetup } from './lib/update.js';
 import { cloneState, detectBuild, realGit } from './lib/build-info.js';
 import { announcePatch, marketplaceVersions, newerAnnounced } from './lib/release-announce.js';
 import {
@@ -457,6 +457,7 @@ function versionTick(settings: SettingsDoc | null, read: boolean = settingsRead)
     mode: BUILD.mode,
     update: readUpdateState(DATA_DIR),
     release: readReleaseCheck(DATA_DIR),
+    held: heldRelease(),
     now: Date.now(),
     alive: pidAlive,
     settingsRead: read,
@@ -564,7 +565,9 @@ function findKsSetup(): string | null {
   const cwd = checkoutDir();
   const keel =
     liveRoot('keel', { ...ctx, cwd: cwd ?? ctx.cwd, projectPath: process.env.KEEL_PROJECT_ROOT_PATH || cwd || undefined }) ??
-    ksPluginRoot('keel');
+    ksPluginRoot('keel') ??
+    // Keel has no copy yet (making it failed): Claude Code's newest one, whose keel setup tries again.
+    newestCachedRoot('keel', 'keel', homedir());
   const bin = keel ? join(keel, 'scripts', 'keel-setup') : null;
   return bin && existsSync(bin) ? bin : null;
 }
@@ -2847,12 +2850,11 @@ let publishingPlugins = false;
 /** The signature of the `devices/<self>.projectPlugins` map this daemon last wrote ('' before its first write). */
 let projectPluginsWritten = '';
 /**
- * Each followed project's switched-on Keel plugins (the names under `enabledPlugins` in its checkout's
- * settings files, lib/plugin-jobs.ts) onto THIS device's record, `devices/<self>.projectPlugins`
- * (`{ <projectId>: [names] }`, replaced whole like `masters`), only when the map changed. Three small JSON
- * files per project and no store read, so it runs on the plugin rediscovery's cadence. The list is what this
- * Mac's settings switch on (`~/.claude/settings.json` and the checkout's `settings.local.json` are per Mac),
- * so it belongs to the device, not to the project's shared row. The board shows a tab for each plugin that
+ * Each followed project's switched-on Keel plugins (its shared list as this Mac applied it,
+ * lib/plugin-jobs.ts) onto THIS device's record, `devices/<self>.projectPlugins`
+ * (`{ <projectId>: [names] }`, replaced whole like `masters`), only when the map changed. One small JSON
+ * file and no store read, so it runs on the plugin rediscovery's cadence. The list is what this Mac applied
+ * (`keelPluginsApplied`, per Mac), so it belongs to the device, not to the project's shared row. The board shows a tab for each plugin that
  * has a page, from its own device's entry; other tools read it through `keel-board devices --json`.
  */
 async function publishProjectPlugins(): Promise<void> {

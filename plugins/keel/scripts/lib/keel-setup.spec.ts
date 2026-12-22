@@ -258,6 +258,10 @@ test('keel-board:version: behind on the release → a warning naming both versio
   assert.equal(version?.ok, false)
   assert.equal(version?.message, "keel-board 1.4.2 on this device is behind the store's 1.5.0; it updates itself")
   assert.equal(version?.fix, 'keel-board update')
+  // Behind because a person went back.
+  const held = deviceDoctor('pocketbase', null, { ...VERSION_BASE, storeVersion: '1.5.0', versionBehind: true, heldFrom: '1.5.0' }).version
+  assert.match(held?.message ?? '', /behind the store's 1\.5\.0; held by keel setup copies use until a release newer than 1\.5\.0/)
+  assert.equal(held?.fix, 'keel setup copies use keel-board 1.5.0, then keel-board restart')
 })
 
 test('keel-board:version: behind on the data format → an error: read-only, with the failed update', () => {
@@ -658,14 +662,10 @@ function withDependent(
   data.plugins[`${p}@karmasuite`] = [{ scope: 'local', projectPath: f.proj, installPath: installed, version: '0.11.1' }]
   writeFileSync(ip, JSON.stringify(data))
   execFileSync('git', ['init', '-q', f.proj])
-  mkdirSync(join(f.proj, '.claude'), { recursive: true })
-  if (opts.switchedOn !== false) {
-    writeFileSync(join(f.proj, '.claude', 'settings.local.json'), JSON.stringify({ enabledPlugins: { [`${p}@karmasuite`]: true, 'keel@keel': true } }))
-  }
   mkdirSync(join(f.home, '.config', 'keel'), { recursive: true })
   writeFileSync(
     join(f.home, '.config', 'keel', 'projects.json'),
-    JSON.stringify({ v: 1, legacyImported: '2026-12-01T00:00:00.000Z', projects: { ks: { id: 'ks', name: 'karmasuite', roots: [f.proj] } } }),
+    JSON.stringify({ v: 1, legacyImported: '2026-12-01T00:00:00.000Z', projects: { ks: { id: 'ks', name: 'karmasuite', roots: [f.proj], keelPluginsApplied: opts.switchedOn === false ? [] : [`${p}@karmasuite`] } } }),
   )
   return { ip }
 }
@@ -1033,7 +1033,12 @@ test('doctor: a project that runs Keel in Claude Code and Codex is told to switc
     mkdirSync(join(dir, '.codex'), { recursive: true })
     writeFileSync(join(dir, '.codex', 'config.toml'), '[plugins."keel@keel"]\nenabled = true\n' + (messaging ? '\n[plugins."keel-messaging@keel"]\nenabled = true\n' : ''))
   }
-  const switchOn = (dir: string) => { mkdirSync(join(dir, '.claude'), { recursive: true }); writeFileSync(join(dir, '.claude', 'settings.local.json'), JSON.stringify({ enabledPlugins: { 'keel-messaging@keel': true } })) }
+  /** keel-messaging on every listed project's plugin list, applied here (the first project is the one looked at). */
+  const switchOn = (file: string) => {
+    const reg = JSON.parse(readFileSync(file, 'utf8')) as { projects: Record<string, object> }
+    for (const e of Object.values(reg.projects)) Object.assign(e, { settings: { keelPlugins: ['keel-messaging@keel'] }, keelPluginsApplied: ['keel-messaging@keel'] })
+    writeFileSync(file, JSON.stringify(reg))
+  }
   const installed = (home: string, dir: string) => {
     mkdirSync(join(home, '.claude', 'plugins'), { recursive: true })
     writeFileSync(join(home, '.claude', 'plugins', 'installed_plugins.json'),
@@ -1049,19 +1054,22 @@ test('doctor: a project that runs Keel in Claude Code and Codex is told to switc
   assert.match(both()?.fix ?? '', /^cd ".*", then keel project plugins seed \(when it has no list yet\), then keel project plugins add keel-messaging@keel, then keel setup sync/)
   assert.equal(other(), undefined, 'Claude Code alone: nothing to say')
 
-  // Installed for that checkout (its path with a trailing slash) but not switched on: switch it on.
-  d = multiDoctor({ codex: true, projects, prepare: ({ home, dirs }) => { codexOn(dirs[0]); installed(home, dirs[0]) } })
-  assert.match(both()?.message ?? '', /not switched on/)
-  assert.match(both()?.fix ?? '', /enabledPlugins "keel-messaging@keel": true/)
+  // Installed for that checkout and on for Claude Code alone: still not on in the project, the same line.
+  d = multiDoctor({ codex: true, projects, prepare: ({ home, dirs }) => {
+    codexOn(dirs[0]); installed(home, dirs[0])
+    mkdirSync(join(dirs[0], '.claude'), { recursive: true })
+    writeFileSync(join(dirs[0], '.claude', 'settings.local.json'), JSON.stringify({ enabledPlugins: { 'keel-messaging@keel': true } }))
+  } })
+  assert.match(both()?.fix ?? '', /keel project plugins add keel-messaging@keel, then keel setup sync/)
 
-  // On for Claude Code, but the Codex worktree's config is from before: restart that session.
-  d = multiDoctor({ codex: true, projects, prepare: ({ dirs }) => { codexOn(dirs[0]); switchOn(dirs[0]) } })
+  // On in the project, but the Codex worktree's config is from before: restart that session.
+  d = multiDoctor({ codex: true, projects, prepare: ({ dirs, file }) => { codexOn(dirs[0]); switchOn(file) } })
   assert.equal(both()?.ok, false)
   assert.match(both()?.message ?? '', /not yet for Codex in /)
   assert.match(both()?.fix ?? '', /restart the Codex session/)
 
   // On in both: fine.
-  d = multiDoctor({ codex: true, projects, prepare: ({ dirs }) => { codexOn(dirs[0], true); switchOn(dirs[0]) } })
+  d = multiDoctor({ codex: true, projects, prepare: ({ dirs, file }) => { codexOn(dirs[0], true); switchOn(file) } })
   assert.equal(both()?.ok, true)
 
   // A project whose default agent on this Mac is Codex counts too, with no Codex worktree yet;

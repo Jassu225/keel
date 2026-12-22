@@ -37,7 +37,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { launchOutcome, type EventOutcome } from './master-events.js';
 import { childEnv } from './child-env.js';
-import { ksPluginRoot, liveRoot, rootContext } from './ksroot.js';
+import { liveRoot, rootContext } from './ksroot.js';
+import { newestCachedRoot } from './update.js';
 import { boardFiles } from './keel-home.mjs';
 import { masterApp, masterBeat, masterProcess } from './master-live.mjs';
 
@@ -624,32 +625,26 @@ export function endMasterSession(session: MasterSession | null, pid: number | nu
 
 // ── processes ──────────────────────────────────────────────────────────────
 
-let scriptsDirCache: string | null = null;
-
 /**
  * The keel plugin's scripts/, where keel master start and keel session restart live.
  * KEEL_SCRIPTS_DIR overrides; else the keel plugin's live folder (lib/ksroot.ts
- * liveRoot: the registry and Claude Code's plugin files, read again on every
- * call, so an update reaches the next command without a daemon restart: a cached
- * folder kept running the keel version installed when the daemon started, since
- * an old version's folder stays on disk); else `claude plugin list` (slow, so
- * its answer is cached); else walk up from this file to a dir holding
- * keel/scripts (running from the repo). Never PATH: the scripts' old names left
- * it in keel 2.15. A miss is not cached: the next action looks again.
+ * liveRoot, read again on every call, so an update reaches the next command
+ * without a daemon restart: a cached folder kept running the keel version there
+ * when the daemon started, since an old version's folder stays on disk); else walk
+ * up from this file to a dir holding keel/scripts (running from the repo). Never
+ * PATH: the scripts' old names left it in keel 2.15.
  */
 export function ksScriptsDir(): string | null {
   const has = (d: string) => existsSync(join(d, MASTER_START_SCRIPT));
   const env = process.env.KEEL_SCRIPTS_DIR;
   if (env && has(env)) return env;
-  const live = liveRoot('keel', rootContext());
+  // No copy yet (making it failed): Claude Code's newest one, whose keel setup makes it.
+  const live = liveRoot('keel', rootContext()) ?? newestCachedRoot('keel', 'keel');
   if (live && has(join(live, 'scripts'))) return join(live, 'scripts');
-  if (scriptsDirCache && has(scriptsDirCache)) return scriptsDirCache;
-  const ksRoot = ksPluginRoot('keel');
-  if (ksRoot && has(join(ksRoot, 'scripts'))) return (scriptsDirCache = join(ksRoot, 'scripts'));
   let dir = dirname(fileURLToPath(import.meta.url));
   for (let i = 0; i < 8; i++) {
     const cand = join(dir, 'keel', 'scripts');
-    if (has(cand)) return (scriptsDirCache = cand);
+    if (has(cand)) return cand;
     const up = dirname(dir);
     if (up === dir) break;
     dir = up;

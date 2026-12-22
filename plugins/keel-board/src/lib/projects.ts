@@ -16,6 +16,7 @@ import { join } from 'node:path';
 import { childEnv } from './child-env.js';
 import { expandHome } from './ksconfig.js';
 import { ksPluginRoot } from './ksroot.js';
+import { newestCachedRoot } from './update.js';
 import { configDir } from './keel-home.mjs';
 
 // ── project ids and card ids ────────────────────────────────────────────────
@@ -174,7 +175,7 @@ export function findKsProject(): string | null {
   const dir = process.env.KEEL_SCRIPTS_DIR;
   const fromEnv = dir ? join(dir, 'keel-project') : null;
   if (fromEnv && existsSync(fromEnv)) return fromEnv;
-  const root = ksPluginRoot('keel');
+  const root = ksPluginRoot('keel') ?? newestCachedRoot('keel', 'keel'); // no copy yet
   const bin = root ? join(root, 'scripts', 'keel-project') : null;
   return bin && existsSync(bin) ? bin : null;
 }

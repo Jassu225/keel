@@ -286,6 +286,18 @@ test('decideVersion: behind on version → banner state, one notice, auto-update
   assert.equal(d4.notice, null);
 });
 
+test('decideVersion: behind because a person went back → no update, one notice that says so; a store past the release left updates', () => {
+  const now = Date.parse(AT);
+  const ask = (storeVersion: string, prev = status()) => decideVersion({ prev, settings: { version: storeVersion, schemaVersion: 1 }, code: release('1.4.2'), mode: 'keel', update: null, held: '1.5.0', now, alive: () => false });
+  const d = ask('1.5.0');
+  assert.equal(d.launchUpdate, false);
+  assert.match(d.notice ?? '', /is behind \(1\.4\.2 → 1\.5\.0\): held by `keel setup copies use` until a release newer than 1\.5\.0/);
+  assert.equal(ask('1.5.0', d.status).notice, null);
+  const past = ask('1.6.0', d.status);
+  assert.equal(past.launchUpdate, true);
+  assert.equal(past.status.heldFrom, null);
+});
+
 test('decideVersion: a dev build never auto-updates; it says why', () => {
   const dev = { ...release('1.4.2'), dev: true, devReason: 'on branch feat/x, not main' };
   const d = decideVersion({ prev: status(), settings: { version: '1.5.0', schemaVersion: 1 }, code: dev, mode: 'clone', update: null, now: Date.parse(AT), alive: () => false });

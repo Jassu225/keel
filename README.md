@@ -141,7 +141,7 @@ stay in Claude Code's folder.
 | Tokens (Linear, Slack, Grain, backup key) | macOS Keychain, service `keel.<tool>` | the CLIs, the keel-board daemon and board |
 | Plain settings (project path, …) | `~/.keel/config/keel.env`, a plugin's own in `~/.keel/plugins/<plugin>/config/` | the same, plus hooks and launchers |
 | keel-board store settings | `~/.keel/plugins/keel-board/config/.env` | keel-board |
-| Plugin folders | found live from Claude Code's `known_marketplaces.json` and `installed_plugins.json`; `~/.keel/config/plugins.json` records only clones | `keel root`, the `~/.local/bin` shims, keel-board |
+| Plugin folders | Keel's: its own copies, `~/.keel/plugins/<plugin>/code/current` (a clone: the dev marker, `~/.keel/config/dev.json`); a project's own plugins: Claude Code's `known_marketplaces.json` and `installed_plugins.json` | `keel root`, the `~/.local/bin` shims, keel-board |
 
 `keel config` (and the `/keel:config` skill) reads and changes them; tokens are
 typed with hidden input (`keel config secret linear.LINEAR_API_KEY`), never in

@@ -115,7 +115,6 @@ test('the spawn sites pass childEnv', () => {
     'src/update.ts': 4,
     'src/lib/projects.ts': 3,
     'src/lib/project-sources.ts': 2,
-    'src/lib/ksroot.ts': 1,
     'src/lib/auto-ready.ts': 2,
     'src/lib/linear-sync.ts': 1,
     'web/lib/shellrun.ts': 1,

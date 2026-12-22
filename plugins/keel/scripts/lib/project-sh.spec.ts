@@ -21,12 +21,12 @@ import { test } from 'node:test'
 import yaml from 'yaml'
 
 import { SCRIPTS_DIR } from './env.js'
-import { listedPlugins, pluginOn, pluginsOn, resolvePromptRef } from './plugin-refs.js'
+import { listedPlugins, pluginOn, pluginsOn, resolvePromptRef, unappliedList } from './plugin-refs.js'
 // @ts-expect-error a plain-Node module without types
 import { pluginsOn as mjsPluginsOn } from './plugin-list.mjs'
 import { profileFor } from './profile.js'
 import { sourceRefusal } from './source-guard.js'
-import { planAdd, planSetProfile, readRegistry, resolveProject, writeRegistry, type Registry } from './project.js'
+import { findByRoot, planAdd, planSetProfile, readRegistry, resolveProject, writeRegistry, type Registry } from './project.js'
 
 function git(cwd: string, ...args: string[]) {
   return execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], {
@@ -1022,9 +1022,9 @@ test('keel-claude: keel-master loads from Keel\'s copy through its link, else fr
   assert.deepEqual(copy.dirs, [join(code, 'current'), other.plugin])
   assert.equal(copy.root, join(code, 'current'))
 
-  // A `keel` directory marketplace and the dev marker's clone come before the copy.
+  // A `keel` directory marketplace is not looked at; the dev marker's clone comes before the copy.
   known('directory')
-  assert.deepEqual(go().dirs, [keel.plugin, other.plugin])
+  assert.deepEqual(go().dirs, [join(code, 'current'), other.plugin])
   known('github')
   const clone = join(f.base, 'clone')
   plug(join(clone, 'plugins', 'keel-master'), 'keel-master')
@@ -2035,11 +2035,14 @@ function fakePlugin(f: ReturnType<typeof fixture>, name: string, files: Record<s
   return { dir, env: { [`KEEL_ROOT_${name.toUpperCase().replace(/-/g, '_')}`]: dir } }
 }
 
-/** Switch plugins on in the checkout's settings.local.json. */
+/** Switch plugins on in the project of `checkout` (added before): its shared list as this Mac applied it. */
 function switchOn(checkout: string, ...names: string[]) {
-  mkdirSync(join(checkout, '.claude'), { recursive: true })
-  const enabledPlugins = Object.fromEntries(names.map((n) => [`${n}@mkt`, true]))
-  writeFileSync(join(checkout, '.claude', 'settings.local.json'), JSON.stringify({ enabledPlugins }))
+  const file = join(dirname(checkout), 'home', '.config', 'keel', 'projects.json')
+  const reg = readRegistry(file)
+  const entry = findByRoot(reg, checkout, join(dirname(checkout), 'home'))
+  assert.ok(entry, `switchOn: ${checkout} is not on the list yet`)
+  Object.assign(entry, { keelPluginsApplied: names.map((n) => `${n}@mkt`) })
+  writeRegistry(reg, file)
 }
 
 test('new shape: ksp_profile_kind/json/get read the entry\'s keelProfile, with the overrides on top; the legacy helpers stay legacy', () => {
@@ -2122,14 +2125,14 @@ test('new shape: ksp_plugin_on and ksp_ref_file answer as the TypeScript referen
   symlinkSync(join(rp.dir, 'rules', 'a.md'), join(rp.dir, 'alias.md'))
   const env = { ...rp.env, ...off.env }
   switchOn(kar, 'rp', 'gone')
-  // user-level settings count too
+  // what Claude Code has on says nothing
   mkdirSync(join(f.home, '.claude'), { recursive: true })
-  writeFileSync(join(f.home, '.claude', 'settings.json'), JSON.stringify({ enabledPlugins: { 'user-one@mkt': true, 'off@mkt': false } }))
+  writeFileSync(join(f.home, '.claude', 'settings.json'), JSON.stringify({ enabledPlugins: { 'user-one@mkt': true, 'off@mkt': true } }))
   const karWt = f.worktree(kar, 'kar-wt')
 
-  for (const [name, want] of [['rp', true], ['gone', true], ['user-one', true], ['off', false], ['keel', true], ['unknown', false]] as const) {
+  for (const [name, want] of [['rp', true], ['gone', true], ['user-one', false], ['off', false], ['keel', true], ['unknown', false]] as const) {
     for (const dir of [kar, karWt]) assert.equal(f.sh(`ksp_plugin_on "${name}" "${dir}"`, { env }).status === 0, want, `ksp_plugin_on ${name} in ${dir}`)
-    assert.equal(pluginOn(name, kar, { home: f.home, env: {} }), want, `pluginOn ${name}`)
+    assert.equal(pluginOn(name, kar, { home: f.home, env: f.env() }), want, `pluginOn ${name}`)
   }
 
   const refs = [
@@ -2288,7 +2291,7 @@ test('new shape: keel-start runs a source\'s <plugin>:<command> as the plugin\'s
     assert.match(bad.err, /does not resolve here/, start_)
   }
   setProfile(f, kar, { sources: [{ name: 'tracker', recognises, start: 'rp:go' }] })
-  writeFileSync(join(kar, '.claude', 'settings.local.json'), '{}')
+  switchOn(kar)
   assert.equal(start(f, kar, ['KAR-12'], rp.env).status, 1)
   assert.equal(existsSync(started), false)
 })
@@ -2500,7 +2503,7 @@ test('keel-project profile import: refuses a source `use` without its file, setu
   assert.match(r3.err, /sources\[0\]\.start: no plugin switched on in this project declares a command "some-tool"/)
 
   const off = legacyWorld()
-  writeFileSync(join(off.kar, '.claude', 'settings.local.json'), JSON.stringify({ enabledPlugins: {} }))
+  switchOn(off.kar)
   const r4 = off.f.run('keel-project', ['profile', 'import'], { cwd: off.kar, env: off.env })
   assert.equal(r4.status, 1)
   assert.match(r4.err, /plugin ks-kar is not switched on in this project/)
@@ -2885,27 +2888,43 @@ test('create-worktree, legacy profile: the inline before and setup run and the p
   assert.equal(existsSync(log), false)
 })
 
-test('the shared plugin list counts on a Mac only as that Mac applied it (keelPluginsApplied), in every twin; until then, Claude Code\'s switches', () => {
+test('the shared plugin list counts on a Mac only as that Mac applied it (keelPluginsApplied), in every twin; until then only keel is on, whatever Claude Code has on', () => {
   const f = fixture()
   const kar = workflowRepo(f, 'kar')
   f.add(kar)
   f.imported()
-  switchOn(kar, 'claude-only')
+  mkdirSync(join(kar, '.claude'), { recursive: true })
+  writeFileSync(join(kar, '.claude', 'settings.local.json'), JSON.stringify({ enabledPlugins: { 'claude-only@mkt': true } }))
   const karWt = f.worktree(kar, 'kar-wt')
   const sh = (cmd: string) => f.sh(cmd, { env: f.env() })
   const ts = (name: string) => pluginOn(name, kar, { home: f.home, env: f.env() })
   const mjs = () => mjsPluginsOn(kar, { ...f.env(), HOME: f.home })
-  // Nothing applied: Claude Code's switches, as before.
-  assert.equal(sh(`ksp_plugins_on "${kar}"`).out, ['claude-only', 'keel'].join('\n'))
-  assert.equal(ts('claude-only'), true)
-  assert.deepEqual(mjs(), ['claude-only', 'keel'])
-  // A shared list this Mac has not applied yet changes nothing here.
+  // No list: only keel.
+  assert.equal(sh(`ksp_plugins_on "${kar}"`).out, 'keel')
+  assert.equal(ts('claude-only'), false)
+  assert.deepEqual(mjs(), ['keel'])
+  const unapplied = () => [sh(`ksp_list_unapplied "${karWt}"`), unappliedList(kar, { home: f.home, env: f.env() })] as const
+  assert.equal(unapplied()[0].status, 1)
+  assert.equal(unapplied()[1], null)
+  // A shared list this Mac has not applied yet: nothing on by it, and the commands that would need it stop and say so.
   setProfile(f, kar, undefined, { settings: { agent: 'codex', keelPlugins: ['keel-linear@keel'] } })
-  assert.equal(sh(`ksp_plugins_on "${kar}"`).out, ['claude-only', 'keel'].join('\n'))
+  assert.equal(sh(`ksp_plugins_on "${kar}"`).out, 'keel')
+  assert.match(unapplied()[1] ?? '', /not applied on this Mac yet.*Run `keel setup sync`/)
+  assert.equal(unapplied()[0].out, unapplied()[1], 'both twins say the same')
+  assert.equal(f.sh(`ksp_list_unapplied "${kar}"`, { env: { ...f.env(), KEEL_TRY: '1' } }).status, 1, 'nothing applies a list in try mode')
+  const stopped = f.run('create-worktree', ['kar-9'], { cwd: kar })
+  assert.equal(stopped.status, 1)
+  assert.match(stopped.err + stopped.out, /Run `keel setup sync`/)
+  const started = f.run('keel-start', ['Add a toggle', '--no-launch'], { cwd: kar })
+  assert.equal(started.status, 1)
+  assert.match(started.err, /Run `keel setup sync`/)
+  assert.equal(existsSync(join(kar, 'workflow', 'me')), false, 'nothing was made')
   assert.equal(ts('keel-linear'), false)
   assert.equal(listedPlugins(kar, { home: f.home, env: f.env() }), null)
   // Applied: only what it names (keel always); a bad entry is skipped; the Claude Code switch no longer counts.
   setProfile(f, kar, undefined, { keelPluginsApplied: ['keel-linear@keel', 'ks-karmasuite@karmasuite', 'bare-name', '../evil@x', 42] })
+  assert.equal(unapplied()[1], null)
+  assert.equal(unapplied()[0].status, 1)
   for (const dir of [kar, karWt]) assert.equal(sh(`ksp_plugins_on "${dir}"`).out, ['bare-name', 'keel', 'keel-linear', 'ks-karmasuite'].join('\n'), dir)
   assert.deepEqual(pluginsOn(kar, { home: f.home, env: f.env() }), ['bare-name', 'keel', 'keel-linear', 'ks-karmasuite'])
   assert.deepEqual(mjs(), ['bare-name', 'keel', 'keel-linear', 'ks-karmasuite'], 'lib/plugin-list.mjs, the Node twin')
@@ -2921,15 +2940,13 @@ test('the shared plugin list counts on a Mac only as that Mac applied it (keelPl
   assert.equal(sh(`ksp_plugin_on keel-linear "${kar}"`).status, 1)
   // Not a list (a string): as if nothing were applied.
   setProfile(f, kar, undefined, { keelPluginsApplied: 'keel-linear@keel' })
-  assert.equal(sh(`ksp_plugins_on "${kar}"`).out, ['claude-only', 'keel'].join('\n'))
+  assert.equal(sh(`ksp_plugins_on "${kar}"`).out, 'keel')
   assert.equal(listedPlugins(kar, { home: f.home, env: f.env() }), null)
 })
 
 test('events helpers: ksp_plugins_on lists them in name order; ksp_event_script says no (1) for nothing declared and refuses (2) one that cannot run', () => {
   const w = eventWorld()
-  mkdirSync(join(w.f.home, '.claude'), { recursive: true })
-  writeFileSync(join(w.f.home, '.claude', 'settings.json'), JSON.stringify({ enabledPlugins: { 'user-p@mkt': true, 'aa-p@mkt': true, 'gone-p@mkt': false } }))
-  assert.equal(w.f.sh(`ksp_plugins_on "${w.kar}"`, { env: w.env }).out, ['aa-p', 'keel', 'mm-p', 'user-p', 'zz-p'].join('\n'))
+  assert.equal(w.f.sh(`ksp_plugins_on "${w.kar}"`, { env: w.env }).out, ['aa-p', 'keel', 'mm-p', 'zz-p'].join('\n'))
   const s = (plugin: string, phase: string) => w.f.sh(`ksp_event_script ${plugin} worktree-setup ${phase} "${w.kar}"`, { env: w.env })
   assert.equal(s('aa-p', 'before').out, `${w.aa.dir}\t${join(w.aa.dir, 'scripts', 'b.sh')}`)
   assert.equal(s('mm-p', 'before').status, 1, 'declares nothing')
@@ -2937,10 +2954,6 @@ test('events helpers: ksp_plugins_on lists them in name order; ksp_event_script 
   assert.equal(s('off-p', 'before').status, 1, 'not switched on')
   assert.equal(s('nobody', 'before').status, 1, 'not switched on')
   assert.equal(s('aa-p', 'during').status, 1, 'no such phase')
-  // switched on but its folder is not found (user-p is in the user's settings, no folder): 1, a skip with a warning
-  const lost = s('user-p', 'before')
-  assert.equal(lost.status, 1)
-  assert.match(lost.err, /user-p: is switched on user-wide, but its folder was not found on this Mac; its events are skipped/)
   // a keel-plugin.json that does not parse, or is not an object: 2
   const manifest = join(w.aa.dir, 'keel-plugin.json')
   const good = readFileSync(manifest, 'utf8')
@@ -2956,20 +2969,14 @@ test('events helpers: ksp_plugins_on lists them in name order; ksp_event_script 
   writeFileSync(file, 'x')
   switchOn(w.kar, 'zz-p', 'aa-p', 'mm-p', 'a-file')
   const notDir = w.f.sh(`ksp_event_script a-file worktree-setup before "${w.kar}"`, { env: { ...w.env, KEEL_ROOT_A_FILE: file } })
-  // switched on in the project's own settings, and a file where its folder should be: 2, a stop
+  // on the list, and a file where its folder should be: 2, a stop
   assert.equal(notDir.status, 2)
   assert.match(notDir.err, /a-file: /)
-  // switched on in the project's own settings, no folder anywhere: 2, a stop
+  // on the list, no folder anywhere: 2, a stop, never a silent skip
   switchOn(w.kar, 'zz-p', 'aa-p', 'mm-p', 'ghost-p')
   const ghost = w.f.sh(`ksp_event_script ghost-p worktree-setup before "${w.kar}"`, { env: w.env })
   assert.equal(ghost.status, 2)
-  assert.match(ghost.err, /ghost-p: is switched on in this project, but its folder was not found/)
-  // named by the shared list as applied here, no folder anywhere: a stop too, never a silent skip
-  setProfile(w.f, w.kar, undefined, { keelPluginsApplied: ['aa-p@mkt', 'listed-p@mkt'] })
-  const listed = s('listed-p', 'before')
-  assert.equal(listed.status, 2)
-  assert.match(listed.err, /listed-p: is on this project's shared plugin list, but its folder was not found/)
-  setProfile(w.f, w.kar, undefined, { keelPluginsApplied: undefined })
+  assert.match(ghost.err, /ghost-p: is on this project's shared plugin list, but its folder was not found/)
   switchOn(w.kar, 'zz-p', 'aa-p', 'mm-p')
   chmodSync(join(w.aa.dir, 'scripts', 'a.sh'), 0o644)
   assert.equal(s('aa-p', 'after').status, 2)
@@ -3129,6 +3136,25 @@ test('keel-project profile set|unset|replace: the references are checked before 
   const rep = f.run('keel-project', ['profile', 'replace'], { cwd: kar, env: rp.env, input: JSON.stringify({ ticketPrefixes: ['Z'] }) })
   assert.equal(rep.status, 0, rep.err)
   assert.deepEqual(readRegistry(f.file).projects[id].keelProfile, { ticketPrefixes: ['Z'] })
+})
+
+test('never silent: a project just joined here (no list, no profile) stops create-worktree until the sync brings them; not where keel-board never ran, or its board is off', () => {
+  const f = fixture()
+  const kar = workflowRepo(f, 'kar')
+  f.add(kar)
+  f.imported()
+  const { dir, env } = boardData(f)
+  writeFileSync(join(dir, 'projects-sync.json'), JSON.stringify({ lastSyncAt: 'x', projects: {} }))
+  assert.equal(f.sh(`ksp_sync_stops "${kar}"`, { env }).status, 1, 'keel-board never ran here')
+  mkdirSync(join(dir, 'daemon'), { recursive: true })
+  writeFileSync(join(dir, 'daemon', 'build.json'), '{"version":"0.45.0"}')
+  assert.match(f.sh(`ksp_sync_stops "${kar}"`, { env }).out, /hasn't synced project settings yet/)
+  assert.equal(f.run('create-worktree', ['kar-1'], { cwd: kar, env }).status, 1)
+  assert.equal(existsSync(join(f.base, 'kar-worktree', 'kar-1')), false)
+  const reg = JSON.parse(readFileSync(f.file, 'utf8'))
+  reg.projects[f.id(kar)].board = false
+  writeFileSync(f.file, JSON.stringify(reg))
+  assert.equal(f.sh(`ksp_sync_stops "${kar}"`, { env }).status, 1, 'its board is off')
 })
 
 test('never silent: keel-board on, no profile and this Mac not synced → create-worktree stops and the session says so; synced, or a profile, or keel-board off → nothing', () => {

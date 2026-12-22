@@ -56,6 +56,7 @@
 #                                  every Keel command runs that clone's plugins (keel root
 #                                  step 2). `off` makes Keel's own copy first.
 #   keel setup copies [status|ensure|update] [--json]   Keel's own copy of its plugins
+#   keel setup copies use <plugin> <version>   go back to a copy still here, until a newer release than the one left
 #                                  (keel-copies.mjs; docs/app-neutral-setup-plan.md "Step 3");
 #                                  without Claude Code also the plugins a project lists from
 #                                  another marketplace ("Step 5b"; --only keel|others: one part)
@@ -284,12 +285,14 @@ version_check() { # data-dir
   row="$(jq -r '
     def failed: ((.update.state // "") as $s | $s == "failed" or $s == "refused");
     def why: if .dev then "dev build: \(.devReason // "not a release")"
+             elif .heldFrom then "held by keel setup copies use until a release newer than \(.heldFrom)"
              elif failed then "the last update failed: \(.update.reason // "see update.log")"
              else "it updates itself" end;
+    def fix: if .heldFrom then "keel setup copies use keel-board \(.heldFrom), then keel-board restart" else "keel-board update" end;
     if .schemaBehind then
-      ["error", 0, "keel-board \(.version) on this device is behind the store'"'"'s data format (schema \(.schemaVersion) < \(.storeSchemaVersion)): its board is read-only and its store writes are off; \(why)", "keel-board update"]
+      ["error", 0, "keel-board \(.version) on this device is behind the store'"'"'s data format (schema \(.schemaVersion) < \(.storeSchemaVersion)): its board is read-only and its store writes are off; \(why)", fix]
     elif .versionBehind then
-      ["warn", 0, "keel-board \(.version) on this device is behind the store'"'"'s \(.storeVersion); \(why)", "keel-board update"]
+      ["warn", 0, "keel-board \(.version) on this device is behind the store'"'"'s \(.storeVersion); \(why)", fix]
     elif failed then
       ["warn", 0, "keel-board \(.version): the last update failed: \(.update.reason // "see update.log")", "keel-board update"]
     else
@@ -569,7 +572,7 @@ source_plugins_check() { # checkout, profile JSON
       local how; how="$(list_fix "$proj" "keel-$src@$MARKETPLACE")"
       check "plugin:keel-$src" error 0 "the profile of $proj names $src, but keel-$src is not installed, so the project has no $src source" "$how (or take $src out of the profile's sources)"
     elif ! ksp_plugin_on "keel-$src" "$proj"; then
-      local how="switch it on in $proj/.claude/settings.local.json (enabledPlugins \"keel-$src@$MARKETPLACE\": true)"
+      local how="cd $proj && keel project plugins add keel-$src@$MARKETPLACE && keel setup sync"
       has_claude || how="$(list_fix "$proj" "keel-$src@$MARKETPLACE")"
       check "plugin:keel-$src" error 0 "the profile of $proj names $src, but keel-$src is not switched on there, so the project has no $src source" "$how, or take $src out of the profile's sources"
     else
@@ -731,7 +734,7 @@ doctor() {
   local p root
   for p in keel:error keel-board:warn keel-browser:warn; do
     lvl="${p#*:}"; p="${p%%:*}"
-    if root="$(ks_root "$p")"; then check "plugin:$p" "$lvl" 1 "$p at $root"
+    if root="$(ksr_live_root "$p")"; then check "plugin:$p" "$lvl" 1 "$p at $root"
     elif [ "$p" != keel ] && { ! has_claude || kh_copy_root keel >/dev/null 2>&1; }; then
       # Keel's copy has a plugin once a project's shared list names it (keel setup sync).
       check "plugin:$p" info 1 "$p is not on this Mac (a project's shared plugin list brings it)"
@@ -802,7 +805,7 @@ doctor() {
   # whole folder (gitignored files included) into ~/.claude/plugins/cache.
   local leaks=() lf
   for p in "${KEEL_PLUGINS[@]}"; do
-    root="$(ks_root "$p" 2>/dev/null)" || continue
+    root="$(ksr_live_root "$p" 2>/dev/null)" || continue
     while IFS= read -r lf; do leaks+=("$lf"); done < <(find "$root" -maxdepth 3 -name '.env*' ! -name '*.example' -not -path '*/node_modules/*' 2>/dev/null)
   done
   while IFS= read -r lf; do leaks+=("$lf"); done < <(find "$HOME/.claude/plugins/cache/$MARKETPLACE" -name '.env*' ! -name '*.example' -not -path '*/node_modules/*' 2>/dev/null)
@@ -853,7 +856,7 @@ doctor() {
     elif [ "$kball" -gt 0 ]; then check claude:sandbox warn 1 "Claude's sandbox can write the knowledge base of each project that has one"; fi
   fi
 
-  local flow; flow="$(ks_root keel-board 2>/dev/null)"
+  local flow; flow="$(ksr_live_root keel-board 2>/dev/null)"
   if [ -n "$flow" ]; then
     # One data folder per Mac, whatever projects it follows (the daemon writes tracked.json there).
     local dd; dd="$(kh_board_data)"
@@ -937,15 +940,6 @@ _codex_worktrees() { # checkout → each of its checkouts and worktrees that swi
     kcx_config_on "$wt/.codex/config.toml" && printf '%s\n' "$wt"
   done < <(git -C "$1" worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p')
 }
-_installed_for() { # checkout, plugin → 0 when Claude Code has it installed for that checkout (user or managed scope, or there)
-  local e p
-  while IFS= read -r e; do
-    case "$(jq -r '.scope // empty' <<<"$e")" in (user | managed) return 0 ;; esac
-    p="$(jq -r '.projectPath // empty | rtrimstr("/")' <<<"$e")"
-    [ -n "$p" ] && [ "$p" = "${1%/}" ] && return 0
-  done < <(ip_entries "$2")
-  return 1
-}
 _have_codex() { keel_app_present codex; }
 messaging_check() {
   # Messages between the two apps' sessions: only where both are.
@@ -966,11 +960,11 @@ messaging_check() {
     fi
     [ -n "$both" ] || continue
     if ksp_plugin_on keel-messaging "$main"; then
-      # On for Claude Code; a Codex worktree gets it only when its config was written since (at its session's start).
+      # On in the project; a Codex worktree gets it only when its config was written since (at its session's start).
       stale=""
       while IFS= read -r wt; do [ -n "$wt" ] && ! kcx_messaging_on "$wt" && stale="${stale:+$stale, }$wt"; done <<<"$wts"
       if [ -n "$stale" ]; then
-        check "messaging:$id" warn 0 "$name: keel-messaging is on for Claude Code, but not yet for Codex in $stale, so the Codex sessions there can't message the others" \
+        check "messaging:$id" warn 0 "$name: keel-messaging is on, but not yet for Codex in $stale, so the Codex sessions there can't message the others" \
           "restart the Codex session in each (its .codex/config.toml is rewritten when it starts)"
       else
         check "messaging:$id" info 1 "$name runs Keel in Claude Code and Codex, and keel-messaging is on in both: their sessions can message each other"
@@ -978,11 +972,8 @@ messaging_check() {
     elif jq -e --arg id "$id" '.projects[$id].settings.keelPlugins | type == "array"' "$(ksp_registry)" >/dev/null 2>&1; then
       check "messaging:$id" warn 0 "$name runs Keel in Claude Code and Codex ($both), but its shared plugin list has no keel-messaging, so their sessions can't message each other" \
         "cd \"$main\" && keel project plugins add keel-messaging@$MARKETPLACE   (keel setup sync applies it; then restart the project's sessions)"
-    elif _installed_for "$main" keel-messaging; then
-      check "messaging:$id" warn 0 "$name runs Keel in Claude Code and Codex ($both), but keel-messaging is not switched on there, so their sessions can't message each other" \
-        "switch it on in \"$main/.claude/settings.local.json\" (enabledPlugins \"keel-messaging@$MARKETPLACE\": true), run /reload-plugins, then keel setup codex --yes, and restart the project's Codex sessions"
     else
-      check "messaging:$id" warn 0 "$name runs Keel in Claude Code and Codex ($both), but keel-messaging is not installed there, so their sessions can't message each other" \
+      check "messaging:$id" warn 0 "$name runs Keel in Claude Code and Codex ($both), but it has no shared plugin list with keel-messaging, so their sessions can't message each other" \
         "$(list_fix "$main" "keel-messaging@$MARKETPLACE")   (then /reload-plugins, keel setup apply --yes, keel setup codex --yes, and restart the project's Codex sessions)"
     fi
   done < <(_projects_with_roots)
@@ -1076,8 +1067,8 @@ plugins_applied_check() {
     here=0; while IFS= read -r r; do [ -n "$r" ] && [ -d "$r" ] && here=1; done <<<"$(printf '%s' "$roots" | tr '\037' '\n')"
     [ "$here" = 1 ] || continue
     if [ "$why" = none ]; then
-      # No shared list: Claude Code's own switches still decide where it is; elsewhere nothing installs a plugin.
-      if has_claude; then check "plugins:list:$id" warn 0 "$name has no shared plugin list: this Mac follows Claude Code's switches in it" "cd <its checkout> && keel project plugins seed"
+      # No shared list: only keel is on.
+      if has_claude; then check "plugins:list:$id" warn 0 "$name has no shared plugin list, so Keel counts only keel as on there, whatever Claude Code has switched on" "cd <its checkout> && keel project plugins seed && keel setup sync"
       else check "plugins:list:$id" warn 0 "$name has no shared plugin list, so no Keel plugin is set up for it here beyond keel" "cd <its checkout> && keel project plugins add <plugin>@keel   (or seed it on a Mac with Claude Code)"; fi
       continue
     fi
@@ -1463,6 +1454,14 @@ installed_root() {
     | .[].installPath' 2>/dev/null)
   return 0
 }
+# The folder an update works from: the one the Keel commands run (KEEL_ROOT_*, the dev
+# marker, Keel's own copy), or, on a Mac where Keel has no copy of <plugin> yet, Claude
+# Code's install, whose keel setup makes the first one.
+update_root() { # plugin
+  local v r; v="KEEL_ROOT_$(printf '%s' "$1" | tr 'a-z-' 'A-Z_')"
+  if [ -z "${!v:-}" ] && ! ksr_shim_ready "$1" && r="$(installed_root "$1")" && [ -n "$r" ]; then printf '%s' "$r"; return 0; fi
+  ksr_live_root "$1"
+}
 marketplace_dir() { jq -r --arg m "${1:-$MARKETPLACE}" '.[$m].installLocation // empty' "$(claude_plugins_dir)/known_marketplaces.json" 2>/dev/null; }
 # plugin → the version the marketplace offers (as of its last refresh): the
 # plugin.json in its source folder (what an install records), else the version
@@ -1505,7 +1504,7 @@ versions() {
       '{plugin:$p, commands:{version:$c, root:$cr}, claude:{version:$l, root:$lr}, marketplace:$m, state:$s, fix:(if $f=="" then null else $f end)}')")
   done
   # keel-board's daemon and the shared store (version-status.json, written by the daemon).
-  local flow; flow="$(ks_root keel-board 2>/dev/null || true)"
+  local flow; flow="$(ksr_live_root keel-board 2>/dev/null || true)"
   dd=""; [ -n "$flow" ] && dd="$(kh_board_data)"
   vs='null'; [ -n "$dd" ] && [ -f "$dd/version-status.json" ] && vs="$(jq -c '{daemon:.version, store:.storeVersion, schema:.schemaVersion, storeSchema:.storeSchemaVersion, dev:.dev, devReason:.devReason, behind:(.versionBehind or .schemaBehind), update:.update.state}' "$dd/version-status.json" 2>/dev/null || echo null)"
   local mdate; mdate="$(jq -r --arg m "$MARKETPLACE" '.[$m].lastUpdated // empty' "$(claude_plugins_dir)/known_marketplaces.json" 2>/dev/null)"
@@ -1892,18 +1891,21 @@ copy_write_covered() {
 # of it), the dev marker, and no sandbox write allowance over the code Keel runs
 # outside the sandbox.
 copy_check() {
-  local d p c v iv any=0 f e ex
+  local d p c v iv any=0 f e ex held
   if d="$(kh_dev_root 2>/dev/null)"; then check keel:dev info 1 "dev marker on: the Keel commands run the plugins of $d (keel setup dev off)"; fi
   for p in "${KEEL_PLUGINS[@]}"; do
     c="$(kh_copy_root "$p" 2>/dev/null)" || continue
     any=1; v="$(plugin_version "$c")"
     iv="$(plugin_version "$(installed_root "$p" 2>/dev/null)" 2>/dev/null)"
-    if [ -n "$iv" ] && [ "$iv" != "$v" ]; then
+    held="$(jq -r --arg v "$v" 'select(.version == $v) | .left // empty' "${c%/*}/.meta/hold.json" 2>/dev/null)"
+    if [ -n "$held" ]; then
+      check "keel:copy:$p" info 1 "$p $v (Keel's own copy), held by keel setup copies use until a release newer than $held (keel setup copies use $p $held ends it)"
+    elif [ -n "$iv" ] && [ "$iv" != "$v" ]; then
       check "keel:copy:$p" warn 0 "$p: Keel runs $v, Claude Code loads $iv" "keel setup update"
     else check "keel:copy:$p" info 1 "$p $v (Keel's own copy)"; fi
   done
   if [ "$any" = 0 ] && [ -z "$d" ] && [ "$(load_mode)" != dev-marketplace ]; then
-    check keel:copy warn 0 "Keel's own copy of its plugins is not made yet (the commands find them through Claude Code)" "keel setup copies ensure"
+    check keel:copy warn 0 "Keel's own copy of its plugins is not made yet (only commands written before keel 2.39 still work, through Claude Code)" "keel setup copies ensure"
   fi
   # A write allowance that covers ~/.keel/plugins/*/code, deps or ~/.keel/marketplaces.
   for f in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json" "$(setup_project_root 2>/dev/null)/.claude/settings.local.json"; do
@@ -2006,7 +2008,14 @@ copies_cmd() {
   local sub="${1:-status}"; shift 2>/dev/null
   case "$sub" in
     status|ensure|update) node "$KEEL_COPIES" "$sub" "$@" ;;
-    *) echo "usage: keel setup copies [status|ensure|update [--check]] [--only keel|others] [--with <plugin,…>] [--json]" >&2; return 2 ;;
+    use)
+      node "$KEEL_COPIES" use "$@" || return
+      kh_dev_root >/dev/null 2>&1 && say "the dev marker is on: the Keel commands run your clone, not this copy (keel setup dev off)" >&2
+      # The daemon and the board run from keel-board's copy: a new one only after a restart.
+      # An older copy gives way to a newer build unless told not to, this once.
+      [ "${1:-}" = keel-board ] && say "to run it: KEEL_BOARD_ALLOW_OLDER=1 keel-board restart" >&2
+      return 0 ;;
+    *) echo "usage: keel setup copies use <plugin> <version> | [status|ensure|update [--check]] [--only keel|others] [--with <plugin,…>] [--json]" >&2; return 2 ;;
   esac
 }
 
@@ -2146,7 +2155,7 @@ update_cmd() {
   trap update_unlock EXIT
   ulog "start ($by$([ "$check" = 1 ] && echo ', check only'))"
   local root proj
-  root="$(ksr_live_root keel 2>/dev/null)" || root="$KEEL_ROOT_DIR"
+  root="$(update_root keel 2>/dev/null)" || root="$KEEL_ROOT_DIR"
   proj="$(setup_project_root 2>/dev/null || true)"
   # Decided by the path, before any git call (a home folder inside a dotfiles
   # work tree would make Keel's copy look like a clone).
@@ -2166,7 +2175,7 @@ update_cmd() {
   if [ "$check" = 0 ] && [ "$U_CHANGED" = 1 ]; then
     # The shims as the NEW copy writes them (its keel setup, not this one).
     local new out rc
-    new="$(cd "${proj:-$PWD}" 2>/dev/null; ksr_live_root keel 2>/dev/null)" || new=""
+    new="$(cd "${proj:-$PWD}" 2>/dev/null; update_root keel 2>/dev/null)" || new=""
     if [ -n "$new" ] && [ -x "$new/scripts/keel-setup" ]; then
       out="$(cd "${proj:-$PWD}" 2>/dev/null; "$new/scripts/keel-setup" shims </dev/null 2>&1)"; rc=$?
     else
@@ -2186,7 +2195,7 @@ update_cmd() {
     # the same when they first run, so a failure here only delays it.
     ksp_import_legacy force || ulog "the project list was not written: a new Claude session tries again (keel setup doctor)"
     if [ "$restart" = 1 ] && [ "$U_FLOW_CHANGED" = 1 ]; then
-      local flow; flow="$(cd "${proj:-$PWD}" 2>/dev/null; ksr_live_root keel-board 2>/dev/null)" || flow=""
+      local flow; flow="$(cd "${proj:-$PWD}" 2>/dev/null; update_root keel-board 2>/dev/null)" || flow=""
       if [ -n "$flow" ] && [ -x "$flow/bin/keel-board" ]; then
         ulog "restarting keel-board: keel-board update --no-fetch"
         out="$(cd "${proj:-$PWD}" 2>/dev/null; KEEL_BOARD_NO_BROWSER=1 "$flow/bin/keel-board" update --no-fetch </dev/null 2>&1)"; rc=$?
@@ -2204,10 +2213,12 @@ update_cmd() {
   # own copy was never made (a failed first try waits for no release). By Keel's own part: a
   # project's plugin whose repository can't be read must not keep these from being repaired.
   if [ "$check" = 0 ] && [ "$U_CHANGED" != 1 ] && [ "$keel_state" = current ]; then
+    # A clone from before the dev marker gets it here too: a hand-made `git pull` left nothing to update.
+    out="$(registry_migrate 2>&1)"; [ -n "$out" ] && ulog_out "$out"
     if [ "$U_MODE" = marketplace ]; then
       copies_ensure && { out="$(write_shims ksr_live_root 2>&1)"; ulog "Keel's own copy made: the shims run it now"; }
     fi
-    local here; here="$(cd "${proj:-$PWD}" 2>/dev/null; ksr_live_root keel 2>/dev/null)"
+    local here; here="$(cd "${proj:-$PWD}" 2>/dev/null; update_root keel 2>/dev/null)"
     update_deps "$here" "$proj"
     update_codex "$here"
     update_sync "$here"
@@ -2249,7 +2260,7 @@ write_shim() { # plugin cmd: a self-contained shim (lib/keel-root.sh ksr_write_s
   # finds the plugin's current folder on every run, never a baked-in versioned one
   ksr_write_shim "$1" "$2" "$LOCAL_BIN"
 }
-write_shims() { # resolver (ks_root, or ksr_live_root: never spawns claude)
+write_shims() { # resolver (ksr_live_root)
   local s plug cmd root
   mkdir -p "$LOCAL_BIN"
   for s in "${SHIMS[@]}"; do
@@ -2264,6 +2275,9 @@ write_shims() { # resolver (ks_root, or ksr_live_root: never spawns claude)
       esac
       continue
     fi
+    # No copy of it yet (a clone run by its path, a copy that couldn't be made): the shim
+    # that is there, which may still find Claude Code's install, stays.
+    if ! ksr_shim_ready "$plug" && [ -e "$LOCAL_BIN/$cmd" ]; then continue; fi
     write_shim "$plug" "$cmd"
   done
   for cmd in "${RETIRED_SHIMS[@]}"; do
@@ -2310,8 +2324,8 @@ shims_refresh() {
   local reg tmp
   home_move
   # Keel's own copy, made here the first time (keel 2.29.0: a keel from before runs
-  # the NEW copy's `shims` after its update), before any shim is written; no copy →
-  # the shims keep today's lookup. Then the registry from before it.
+  # the NEW copy's `shims` after its update), before any shim is written; no copy → the
+  # shims there stay as they are (write_shims). Then the registry from before it.
   copies_ensure
   registry_migrate
   reg="$(ksr_registry)"
@@ -2370,7 +2384,7 @@ apply_projects() {
 # `keel project add` joins the project's id. Asked only while no store is chosen here.
 apply_store() { # first(0|1)
   local dd envf key gcp
-  ks_root keel-board >/dev/null 2>&1 || return 0
+  ksr_live_root keel-board >/dev/null 2>&1 || return 0
   # A board already running here chose its store (perhaps through its plugin options): never asked.
   launchctl print "gui/$(id -u)/com.keel.board" >/dev/null 2>&1 && return 0
   dd="$(kh_board_data)"; envf="$(kh_board_file "$dd" env)"
@@ -2461,12 +2475,12 @@ apply() {
   local p root
   # The folder each plugin runs from now (lib/keel-root.sh).
   for p in "${KEEL_PLUGINS[@]}"; do
-    root="$(ks_root "$p" 2>/dev/null)" || continue
+    root="$(ksr_live_root "$p" 2>/dev/null)" || continue
     say "  $p → $root ($(plugin_version "$root"))"
   done
 
   say "== commands on PATH ($LOCAL_BIN)"
-  write_shims ks_root
+  write_shims ksr_live_root
   say "  shims written"
   add_path_line
 
@@ -2755,7 +2769,7 @@ store() {
     case "$1" in --project) shift; gcp="${1:-}" ;; --credentials) shift; cred="${1:-}" ;; esac
     shift
   done
-  local dd; ks_root keel-board >/dev/null || { say "keel-board plugin not found"; return 1; }
+  local dd; ksr_live_root keel-board >/dev/null || { say "keel-board plugin not found"; return 1; }
   dd="$(kh_board_data)"
   local envf; envf="$(kh_board_file "$dd" env)"
   mkdir -p "$dd" "$(dirname "$envf")"; touch "$envf"
@@ -3092,8 +3106,9 @@ sync_lock() { # who, json(0|1)
 }
 # Keel's copies a sync (or the move) reads before plugin-sync.ts runs.
 sync_copies() {
-  # A listed plugin needs Keel's copy before Codex can install it: from the clone as it is, no network.
-  kh_copy_root keel >/dev/null 2>&1 && { copies_ensure || true; }
+  # Keel's own copies, the first ones too (a Mac whose first try failed finds no Keel plugin without
+  # them), and a listed plugin's before Codex can install it: from the clone as it is, no network.
+  copies_ensure || true
   # Another marketplace's, without Claude Code: from its repository when there is no copy yet.
   other_copies_ensure
 }

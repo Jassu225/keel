@@ -1,12 +1,12 @@
 // Run: node --import tsx --test lib/keel-root.spec.ts
-// lib/keel-root.sh: ksr_live_root's order KEEL_ROOT_<NAME> > directory marketplace >
-// installed_plugins.json entry (cwd's, the KarmaSuite checkout's, user/managed, rest by
-// version; gone folders skipped) > registry `mode: local` > sibling; ks_root adds
-// `claude plugin list --json`. Plus ks_register_root and the v2 shims. Every case
+// lib/keel-root.sh: ksr_live_root's order KEEL_ROOT_<NAME> > the dev marker > Keel's own copy >
+// sibling; for another marketplace's plugin (`ks-zz` here) also a directory marketplace before the
+// copy and its installed_plugins.json entry after it (cwd's, the KarmaSuite checkout's, user/managed,
+// rest by version; gone folders skipped). Never `claude`. Plus the shims. Every case
 // runs with a throwaway HOME.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
@@ -113,27 +113,13 @@ test('a directory-marketplace folder declaring another name is skipped', () => {
   assert.equal(ksRoot('ks-zz', f.home).out, inst)
 })
 
-test('a plugin of another marketplace is found too (a profile plugin); keel\'s own entry comes first', () => {
+test('a plugin of another marketplace is found too (a profile plugin)', () => {
   const f = fixture()
   // ks-karmasuite lives in the karmasuite marketplace, a directory one here.
   const ksk = f.mk('ks-clone')
   const profile = f.plugin(join(ksk, 'plugins', 'ks-zz-profile'), 'ks-zz-profile')
   f.directoryMarketplace(ksk, 'karmasuite')
   assert.equal(ksRoot('ks-zz-profile', f.home).out, profile)
-  // Installed from two marketplaces: <name>@keel wins over a higher version elsewhere.
-  const ours = f.plugin(f.mk('cache', 'keel', 'ks-zz', '1.0.0'), 'ks-zz')
-  const theirs = f.plugin(f.mk('cache', 'other', 'ks-zz', '9.0.0'), 'ks-zz')
-  writeFileSync(
-    join(f.home, '.claude', 'plugins', 'installed_plugins.json'),
-    JSON.stringify({
-      version: 2,
-      plugins: {
-        'ks-zz@other': [{ scope: 'user', installPath: theirs, version: '9.0.0' }],
-        'ks-zz@keel': [{ scope: 'user', installPath: ours, version: '1.0.0' }],
-      },
-    }),
-  )
-  assert.equal(ksRoot('ks-zz', f.home).out, ours)
 })
 
 test("the cwd's entry beats the KarmaSuite checkout's; elsewhere the checkout's wins", () => {
@@ -196,18 +182,30 @@ test("user scope beats other projects' entries; then the highest version", () =>
   assert.equal(ksRoot('ks-zz', f.home).out, user)
 })
 
-test('registry: a local entry is used, a marketplace-mode entry is ignored', () => {
+test("a Keel plugin never comes from Claude Code's records, nor any plugin from the old registry; `claude` is never started", () => {
   const f = fixture()
-  const local = f.mk('clone-zz')
-  const cached = f.mk('.claude', 'plugins', 'cache', 'keel', 'ks-zz', '1.0.0')
-  f.registry({ 'ks-zz': { root: cached, mode: 'marketplace' } })
-  assert.equal(ksRoot('ks-zz', f.home).code, 1)
-  f.registry({ 'ks-zz': { root: local, mode: 'local' } })
-  assert.equal(ksRoot('ks-zz', f.home).out, local)
-  // an installed entry comes first
-  const inst = f.plugin(f.mk('inst'), 'ks-zz')
-  f.installed('ks-zz', [{ scope: 'user', installPath: inst }])
-  assert.equal(ksRoot('ks-zz', f.home).out, inst)
+  const inst = f.plugin(f.mk('.claude', 'plugins', 'cache', 'keel', 'keel-zz', '1.0.0'), 'keel-zz')
+  f.installed('keel-zz', [{ scope: 'user', installPath: inst, version: '1.0.0' }])
+  f.directoryMarketplace(f.mk('clone'))
+  f.plugin(join(f.home, 'clone', 'plugins', 'keel-zz'), 'keel-zz')
+  f.registry({ 'keel-zz': { root: inst, mode: 'local' }, 'ks-zz': { root: inst, mode: 'local' } })
+  const bin = f.claude(JSON.stringify([{ id: 'keel-zz@keel', installPath: inst }, { id: 'ks-zz@other', installPath: inst }]))
+  for (const n of ['keel-zz', 'ks-zz']) assert.equal(ksRoot(n, f.home, { path: `${bin}:${BASE_PATH}` }).code, 1, n)
+  assert.equal(f.claudeCalled(), false)
+  // Keel's copy, once it is there
+  const copy = f.plugin(f.mk('.keel', 'plugins', 'keel-zz', 'code', '1.0.1'), 'keel-zz')
+  symlinkSync('1.0.1', join(copy, '..', 'current'))
+  assert.equal(ksRoot('keel-zz', f.home).out, copy)
+})
+
+test("keel loaded by Claude Code before Keel has a copy finds itself, and nothing else of Keel's", () => {
+  const f = fixture()
+  const cached = f.plugin(f.mk('.claude', 'plugins', 'cache', 'keel', 'keel', '2.0.0'), 'keel')
+  mkdirSync(join(cached, 'scripts'))
+  cpSync(join(SCRIPTS_DIR, 'lib'), join(cached, 'scripts', 'lib'), { recursive: true })
+  const root = (n: string) => sh(`. "${cached}/scripts/lib/keel-root.sh"; ks_root "$1"`, [n], f.home)
+  assert.equal(root('keel').out, cached)
+  assert.equal(root('keel-board').code, 1)
 })
 
 test('a sibling plugin folder is found in a clone', () => {
@@ -215,39 +213,9 @@ test('a sibling plugin folder is found in a clone', () => {
   assert.equal(ksRoot('keel-board', f.home).out, join(CLONE_PLUGINS, 'keel-board'))
 })
 
-test('ks_root only: claude plugin list (readFromFolder beats installPath, newest wins)', () => {
-  const f = fixture()
-  const src = f.mk('src')
-  const cache = f.mk('cache')
-  const bin = f.claude(
-    JSON.stringify([
-      { id: 'ks-zz@old', installPath: cache, lastUpdated: '2026-01-01' },
-      { id: 'ks-zz@karmasuite', installPath: cache, readFromFolder: src, lastUpdated: '2026-02-01' },
-      { id: 'other@karmasuite', installPath: cache, lastUpdated: '2026-03-01' },
-    ]),
-  )
-  assert.equal(ksRoot('ks-zz', f.home, { path: `${bin}:${BASE_PATH}` }).out, src)
-  // ksr_live_root never asks claude
-  assert.equal(sh(`. "${LIB}"; ksr_live_root ks-zz`, [], f.home, { path: `${bin}:${BASE_PATH}` }).code, 1)
-})
-
 test('unknown everywhere → exit 1', () => {
   const f = fixture()
-  assert.equal(ksRoot('ks-zz', f.home, { env: { KEEL_CLAUDE_BIN: '/usr/bin/false' } }).code, 1)
-})
-
-test('ks_register_root: records a clone, never a cache folder, drops marketplace entries', () => {
-  const f = fixture()
-  const clone = f.mk('clone', 'ks')
-  const cached = f.mk('.claude', 'plugins', 'cache', 'keel', 'keel', '1.0.6')
-  f.registry({ 'keel-board': { root: cached, mode: 'marketplace' }, other: { root: '/x', mode: 'local' } })
-  sh(`. "${LIB}"; ks_register_root keel "$1"`, [cached], f.home)
-  let reg = JSON.parse(readFileSync(join(f.config, 'plugins.json'), 'utf8'))
-  assert.deepEqual(Object.keys(reg), ['other'])
-  sh(`. "${LIB}"; ks_register_root keel "$1"`, [clone], f.home)
-  reg = JSON.parse(readFileSync(join(f.config, 'plugins.json'), 'utf8'))
-  assert.equal(reg.keel.root, clone)
-  assert.equal(reg.keel.mode, 'local')
+  assert.equal(ksRoot('ks-zz', f.home).code, 1)
 })
 
 test('v2 shim: resolves with no claude on PATH, follows an update, exit 127 when not found', () => {
@@ -270,7 +238,8 @@ test('v2 shim: resolves with no claude on PATH, follows an update, exit 127 when
   f.installed('ks-zz', [])
   const r = run()
   assert.equal(r.status, 127)
-  assert.match(r.stderr, /run keel setup/)
+  assert.match(r.stderr, /run keel setup copies ensure/)
+  assert.doesNotMatch(r.stderr, /keel:setup/)
 })
 
 test("the shim hands the caller's stdin to the command, not its folder list (keel-config secret's prompt)", () => {
@@ -313,7 +282,7 @@ test('a v3 shim resolves in under 30 ms', () => {
   assert.ok(overhead < 30, `shim resolution took ${overhead.toFixed(1)} ms`)
 })
 
-test('ensure-setup.sh rewrites v1 and v2 shims once (ksr_upgrade_shims)', () => {
+test('ensure-setup.sh rewrites older shims once, each only when Keel has a copy of its plugin (ksr_upgrade_shims)', () => {
   const f = fixture()
   const bin = f.mk('.local', 'bin')
   const old = (plug: string, cmd: string) =>
@@ -330,6 +299,15 @@ test('ensure-setup.sh rewrites v1 and v2 shims once (ksr_upgrade_shims)', () => 
   // A v2 shim (the command inherited its folder list as stdin): rewritten too.
   writeFileSync(join(bin, 'keel-config'), '#!/bin/bash\n# keel-shim v2\nn=keel c=keel-config\nwhile IFS= read -r r; do :; done < <(true)\n', { mode: 0o755 })
   writeFileSync(join(bin, 'unrelated'), '#!/bin/sh\necho mine\n', { mode: 0o755 })
+  // linear: its plugin has no copy here, so its shim, which still finds Claude Code's install, stays.
+  old('keel-linear', 'linear')
+  const linear = readFileSync(join(bin, 'linear'), 'utf8')
+  // A keel from 2.29 to 2.38 wrote this one.
+  writeFileSync(join(bin, 'keel-messaging'), '#!/bin/bash\n# keel-shim v4\n# keel-shim-rev 5\nn=keel-board c=keel-messaging\n', { mode: 0o755 })
+  for (const p of ['keel', 'keel-board']) {
+    f.plugin(f.mk('.keel', 'plugins', p, 'code', '9.0.0'), p)
+    symlinkSync('9.0.0', join(f.home, '.keel', 'plugins', p, 'code', 'current'))
+  }
   const r = spawnSync('bash', [join(SCRIPTS_DIR, 'ensure-setup.sh')], {
     encoding: 'utf8',
     input: '{}',
@@ -340,7 +318,10 @@ test('ensure-setup.sh rewrites v1 and v2 shims once (ksr_upgrade_shims)', () => 
   assert.equal(r.status, 0)
   const keelShim = readFileSync(join(bin, 'keel'), 'utf8')
   assert.match(keelShim, /^# keel-shim v4$/m)
-  assert.match(keelShim, /^# keel-shim-rev 5$/m, 'revision 5, beside the v4 line a keel from before looks for')
+  assert.match(keelShim, /^# keel-shim-rev 5$/m, 'the lines a keel from before looks for stay')
+  assert.match(keelShim, /^# keel-shim-rev 6$/m)
+  assert.equal(readFileSync(join(bin, 'linear'), 'utf8'), linear, 'no copy: left as it is')
+  assert.match(readFileSync(join(bin, 'keel-messaging'), 'utf8'), /^# keel-shim-rev 6$/m)
   assert.match(keelShim, /^n=keel c=keel$/m)
   assert.match(readFileSync(join(bin, 'keel-board'), 'utf8'), /^n=keel-board c=keel-board$/m)
   const v2 = readFileSync(join(bin, 'keel-config'), 'utf8')
@@ -348,7 +329,6 @@ test('ensure-setup.sh rewrites v1 and v2 shims once (ksr_upgrade_shims)', () => 
   assert.match(v2, /^n=keel c=keel-config$/m)
   assert.match(v2, /done 3< <\(jq/)
   assert.equal(readFileSync(join(bin, 'unrelated'), 'utf8'), '#!/bin/sh\necho mine\n')
-  // the hook no longer records its folder (keel root finds a clone by the dev marker)
   assert.ok(!existsSync(join(f.config, 'plugins.json')))
 })
 
@@ -357,6 +337,8 @@ test('ensure-setup.sh rewrites v1 and v2 shims once (ksr_upgrade_shims)', () => 
 interface RootCase {
   name: string
   plugin: string
+  /** Default keel (the findPluginFolder twins' key). */
+  marketplace?: string
   cwd: string
   env?: Record<string, string>
   plugins?: Record<string, string>
@@ -394,7 +376,7 @@ for (const c of CASES) {
     const want = c.expect === null ? null : join(home, c.expect)
     const r = spawnSync('bash', ['-c', `. "${LIB}"; ksr_live_root "$1"`, 'x', c.plugin], { cwd: join(home, c.cwd), env, encoding: 'utf8' })
     // ksr_live_root's last step is this clone's sibling folder, which the shim never uses.
-    assert.equal(r.status === 0 ? r.stdout : null, want ?? join(CLONE_PLUGINS, c.plugin))
+    assert.equal(r.status === 0 ? r.stdout : null, want ?? (existsSync(join(CLONE_PLUGINS, c.plugin)) ? join(CLONE_PLUGINS, c.plugin) : null))
     const bin = join(home, 'bin')
     const w = spawnSync('bash', ['-c', `. "${LIB}"; ksr_write_shim "$1" "$1" "$2"`, 'x', c.plugin, bin], { env, encoding: 'utf8' })
     assert.equal(w.status, 0, w.stderr)

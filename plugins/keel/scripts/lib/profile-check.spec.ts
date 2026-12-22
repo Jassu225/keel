@@ -99,6 +99,14 @@ test('rules, master.rules and sources[].start: the reference forms', () => {
   )
 })
 
+/** The project's shared plugin list as this Mac applied it; returns the Keel config folder. */
+function applied(base: string, root: string, keys: string[]): string {
+  const cfg = join(base, 'cfg')
+  mkdirSync(cfg, { recursive: true })
+  writeFileSync(join(cfg, 'projects.json'), JSON.stringify({ v: 1, projects: { p: { id: 'p', name: 'p', roots: [root], remotes: [], keelPluginsApplied: keys } } }))
+  return cfg
+}
+
 test('resolveRefs: each reference must resolve; without it they are not looked up', () => {
   const base = realpathSync(mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'keel-profile-check-')))
   const root = join(base, 'project')
@@ -109,8 +117,8 @@ test('resolveRefs: each reference must resolve; without it they are not looked u
   writeFileSync(join(pluginDir, 'go'), '#!/bin/bash\n')
   chmodSync(join(pluginDir, 'go'), 0o755)
   writeFileSync(join(pluginDir, 'keel-plugin.json'), JSON.stringify({ commands: { go: 'go' } }))
-  writeFileSync(join(root, '.claude', 'settings.local.json'), JSON.stringify({ enabledPlugins: { 'rp@mkt': true } }))
-  const refs = { home: join(base, 'home'), env: {} as NodeJS.ProcessEnv, pluginRoot: (n: string) => (n === 'rp' ? pluginDir : null) }
+  const cfg = applied(base, root, ['rp@mkt'])
+  const refs = { home: join(base, 'home'), env: { KEEL_CONFIG_DIR: cfg } as NodeJS.ProcessEnv, pluginRoot: (n: string) => (n === 'rp' ? pluginDir : null) }
   const profile = {
     rules: ['rp:rules/a.md', 'rp:rules/missing.md', 'off:rules/a.md'],
     master: { rules: ['rp:rules/a.md', 'rp:nothing.md'] },
@@ -140,9 +148,9 @@ test('resolveRefs: master.plugins entries must be declared in the "masterPlugins
   writeFileSync(join(declaring, 'keel-plugin.json'), JSON.stringify({ masterPlugins: ['wanted', 'also', 7, ''] }))
   writeFileSync(join(off, 'keel-plugin.json'), JSON.stringify({ masterPlugins: ['from-off'] }))
   writeFileSync(join(plain, 'keel-plugin.json'), '{ not json')
-  writeFileSync(join(root, '.claude', 'settings.local.json'), JSON.stringify({ enabledPlugins: { 'dp@mkt': true, 'plain@mkt': true } }))
+  const cfg = applied(base, root, ['dp@mkt', 'plain@mkt'])
   const folders: Record<string, string> = { dp: declaring, offp: off, plain }
-  const refs = { home: join(base, 'home'), env: {} as NodeJS.ProcessEnv, pluginRoot: (n: string) => folders[n] ?? null }
+  const refs = { home: join(base, 'home'), env: { KEEL_CONFIG_DIR: cfg } as NodeJS.ProcessEnv, pluginRoot: (n: string) => folders[n] ?? null }
   const profile = { master: { plugins: ['wanted', 'stranger', 'from-off', 'keel-master', 'also'] } }
   assert.deepEqual(checkProfile(profile, { root, resolveRefs: false }, refs), [], 'not looked up without resolveRefs')
   const problems = checkProfile(profile, { root, resolveRefs: true }, refs)
@@ -164,9 +172,9 @@ test('resolveRefs: linear, slack and grain are valid sources only while their Ke
     folders[n] = join(base, 'plugins', n)
     mkdirSync(folders[n], { recursive: true })
   }
-  // keel-linear installed and on; keel-slack installed but off; keel-grain not installed (on in settings).
-  writeFileSync(join(root, '.claude', 'settings.local.json'), JSON.stringify({ enabledPlugins: { 'keel-linear@keel': true, 'keel-grain@keel': true } }))
-  const refs = { home: join(base, 'home'), env: {} as NodeJS.ProcessEnv, pluginRoot: (n: string) => folders[n] ?? null }
+  // keel-linear installed and on; keel-slack installed but off; keel-grain not installed (on the list).
+  const cfg = applied(base, root, ['keel-linear@keel', 'keel-grain@keel'])
+  const refs = { home: join(base, 'home'), env: { KEEL_CONFIG_DIR: cfg } as NodeJS.ProcessEnv, pluginRoot: (n: string) => folders[n] ?? null }
   const profile = { sources: [{ name: 'linear' }, { name: 'slack' }, { name: 'grain' }, { name: 'vercel' }] }
   assert.deepEqual(checkProfile(profile, { root, resolveRefs: false }, refs), [], 'not looked up without resolveRefs')
   const problems = checkProfile(profile, { root, resolveRefs: true }, refs)

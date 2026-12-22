@@ -30,8 +30,8 @@ export default function Page() { return null; }
 function setup(pages: unknown[] = [{ id: 'messages', title: 'Messages', entry: 'board/messages.tsx' }]) {
   const d = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'keel-board-pp-'));
   const env = { HOME: d, KEEL_CONFIG_DIR: join(d, 'keel'), CLAUDE_CONFIG_DIR: join(d, 'claude') };
-  put(join(d, 'keel', 'projects.json'), JSON.stringify({ v: 1, projects: { 'proj-aaa111': { id: 'proj-aaa111', roots: ['~/missing', '~/proj'] } } }));
-  put(join(d, 'proj', '.claude', 'settings.local.json'), JSON.stringify({ enabledPlugins: { 'fake@mk': true, 'off@mk': false } }));
+  put(join(d, 'keel', 'projects.json'), JSON.stringify({ v: 1, projects: { 'proj-aaa111': { id: 'proj-aaa111', roots: ['~/missing', '~/proj'], keelPluginsApplied: ['fake@mk'] } } }));
+  mkdirSync(join(d, 'proj'), { recursive: true });
   const mk = join(d, 'mk');
   put(join(d, 'claude', 'plugins', 'known_marketplaces.json'), JSON.stringify({ mk: { source: { source: 'directory', path: mk }, installLocation: mk } }));
   put(join(mk, '.claude-plugin', 'marketplace.json'), JSON.stringify({ plugins: [{ name: 'fake', source: './plugins/fake' }] }));
@@ -72,10 +72,11 @@ test("discover: the project's shared list as applied here decides, without any s
   assert.deepEqual(m.discover({ home: s.home, env: s.env }).plugins, []);
 });
 
-test('discover: nothing when the plugin is not switched on, or the project list is missing', async () => {
+test('discover: nothing when the project has no applied list (whatever Claude Code has on), or the project list is missing', async () => {
   const s = setup();
   const m = await load();
-  put(join(s.d, 'proj', '.claude', 'settings.local.json'), JSON.stringify({ enabledPlugins: { 'fake@mk': false } }));
+  put(join(s.d, 'proj', '.claude', 'settings.local.json'), JSON.stringify({ enabledPlugins: { 'fake@mk': true } }));
+  put(join(s.d, 'keel', 'projects.json'), JSON.stringify({ projects: { 'proj-aaa111': { roots: ['~/proj'] } } }));
   assert.deepEqual(m.discover({ home: s.home, env: s.env }).plugins, []);
   assert.deepEqual(m.discover({ home: s.home, env: { ...s.env, KEEL_CONFIG_DIR: join(s.d, 'nowhere') } }).plugins, []);
 });
@@ -88,11 +89,11 @@ test('discover: the highest version wins when two projects load different folder
   put(join(cache, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'fake', version: '1.0.0' }));
   put(join(cache, 'keel-plugin.json'), JSON.stringify({ board: { pages: [{ id: 'old', title: 'Old', entry: 'board/old.tsx' }] } }));
   put(join(cache, 'board', 'old.tsx'), PAGE);
-  put(join(s.d, 'proj2', '.claude', 'settings.local.json'), JSON.stringify({ enabledPlugins: { 'fake@other': true } }));
+  mkdirSync(join(s.d, 'proj2'), { recursive: true });
   put(join(s.d, 'claude', 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins: { 'fake@other': [{ scope: 'local', projectPath: join(s.d, 'proj2'), installPath: cache, version: '1.0.0' }] } }));
   put(
     join(s.d, 'keel', 'projects.json'),
-    JSON.stringify({ projects: { 'proj-aaa111': { roots: [join(s.d, 'proj')] }, 'proj-bbb222': { roots: [join(s.d, 'proj2')] } } }),
+    JSON.stringify({ projects: { 'proj-aaa111': { roots: [join(s.d, 'proj')], keelPluginsApplied: ['fake@mk'] }, 'proj-bbb222': { roots: [join(s.d, 'proj2')], keelPluginsApplied: ['fake@other'] } } }),
   );
   const [p] = m.discover({ home: s.home, env: s.env }).plugins;
   assert.equal(p.version, '1.2.0');
@@ -318,14 +319,14 @@ test('the command line: list, hash, sync --out, culprits (exit 3 with no pages),
   assert.equal(run('nonsense').status, 1);
 });
 
-// The shared fixture (plugins/keel/scripts/lib/fixtures/keel-root.json): key <plugin>@keel, projectRoot = cwd.
+// The shared fixture (plugins/keel/scripts/lib/fixtures/keel-root.json): key <plugin>@<marketplace>, projectRoot = cwd.
 // KEEL_ROOT_<NAME> is the shell's and liveRoot's; Claude Code's own view (findPluginFolder) has no such override.
 for (const c of fixtureCases.filter((x) => !x.env)) {
   test(`plugin-pages findPluginFolder fixture: ${c.name}`, async () => {
     const l = layOut(c);
     try {
       const { findPluginFolder } = await load();
-      assert.equal(findPluginFolder(`${c.plugin}@keel`, l.cwd, join(l.home, '.claude'), join(l.home, '.keel', 'config'), l.home), l.want);
+      assert.equal(findPluginFolder(`${c.plugin}@${c.marketplace ?? 'keel'}`, l.cwd, join(l.home, '.claude'), join(l.home, '.keel', 'config'), l.home), l.want);
     } finally {
       l.cleanup();
     }

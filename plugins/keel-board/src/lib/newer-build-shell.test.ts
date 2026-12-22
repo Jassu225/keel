@@ -3,10 +3,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { heldRelease } from './update.js';
 
 const FLOW = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const LIB = join(FLOW, 'scripts', 'newer-build.sh');
@@ -165,4 +166,85 @@ test("kb_keel_copy_root: a cache copy hands over to Keel's copy (>= its version)
   const alt = folder(join(other, 'plugins', 'cache', 'keel', 'keel-board', '0.38.0'), '0.38.0');
   assert.equal(ask('0.38.0', alt, { CLAUDE_CONFIG_DIR: other }).status, 0);
   assert.equal(ask('0.38.0', alt).status, 1, 'not under this Mac\'s cache without CLAUDE_CONFIG_DIR');
+});
+
+// A rollback (keel setup copies use, .meta/hold.json): Keel's copy wins up to the version left.
+test('a held rollback: no newer build or copy up to the one left wins over Keel\'s copy; a newer release does', () => {
+  const home = realpathSync(mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'keel-board-held-')));
+  const data = join(home, 'data');
+  mkdirSync(data, { recursive: true });
+  const folder = (dir: string, version: string): string => {
+    for (const d of ['.claude-plugin', 'bin', 'scripts']) mkdirSync(join(dir, d), { recursive: true });
+    writeFileSync(join(dir, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'keel-board', version }));
+    for (const f of ['bin/keel-board', 'scripts/bootstrap.sh']) {
+      writeFileSync(join(dir, f), '#!/bin/bash\n');
+      chmodSync(join(dir, f), 0o755);
+    }
+    return dir;
+  };
+  const code = join(home, '.keel', 'plugins', 'keel-board', 'code');
+  const held = folder(join(code, '0.45.0'), '0.45.0');
+  const left = folder(join(code, '0.46.0'), '0.46.0');
+  symlinkSync('0.45.0', join(code, 'current'));
+  const cache = (v: string): string => folder(join(home, '.claude', 'plugins', 'cache', 'keel', 'keel-board', v), v);
+  const sh = (call: string, ...args: string[]): { status: number | null; out: string } => {
+    const r = spawnSync('/bin/bash', ['-uc', `. "${FLOW}/scripts/keel-home.sh"; . "${LIB}"; ${call} "$@"`, 'x', ...args], { encoding: 'utf8', env: { PATH: process.env.PATH ?? '', HOME: home } });
+    return { status: r.status, out: r.stdout };
+  };
+  const build = join(data, 'build.json');
+  const built = (version: string, pluginRoot: string) => writeFileSync(build, JSON.stringify({ version, pluginRoot }));
+  const hold = (h: string) => { mkdirSync(join(code, '.meta'), { recursive: true }); writeFileSync(join(code, '.meta', 'hold.json'), h); };
+  built('0.46.0', left);
+  assert.equal(sh('kb_newer_root', build, '0.45.0').out, left, 'no hold: the newer build wins');
+
+  hold(JSON.stringify({ version: '0.45.0', left: '0.46.0' }));
+  assert.equal(heldRelease('keel-board', home), '0.46.0');
+  assert.equal(sh('kb_newer_root', build, '0.45.0').status, 1, 'the held copy builds itself');
+  assert.deepEqual(sh('kb_keel_copy_root', '0.46.0', cache('0.46.0'), data), { status: 0, out: held }, "Claude Code's newer copy hands over");
+  assert.deepEqual(sh('kb_keel_copy_root', '0.46.0', left, data), { status: 0, out: held }, 'the copy left too');
+  assert.equal(sh('kb_keel_copy_root', '0.45.0', held, data).status, 1, 'the held copy never hands over: no loop');
+  built('0.45.0', held);
+  assert.equal(sh('kb_newer_root', build, '0.44.0').out, held, 'an older copy still hands over to it');
+  // A release newer than the one left.
+  const next = cache('0.47.0');
+  assert.equal(sh('kb_keel_copy_root', '0.47.0', next, data).status, 1);
+  built('0.47.0', next);
+  assert.equal(sh('kb_newer_root', build, '0.45.0').out, next);
+  // Not a hold: another version's, or not JSON.
+  for (const h of [JSON.stringify({ version: '0.44.0', left: '0.46.0' }), 'garbage', 'null']) {
+    hold(h);
+    assert.equal(heldRelease('keel-board', home), null, h);
+    assert.equal(sh('kb_keel_copy_root', '0.46.0', cache('0.46.0'), data).status, 1, h);
+  }
+});
+
+test('bootstrap.sh and keel-board open: a held keel-board that knows no holds (before 0.45) builds itself, never handed back and forth', () => {
+  const w = wiring('99.0.0');
+  const home = join(w.data, '..');
+  const mine = JSON.parse(readFileSync(join(FLOW, '.claude-plugin', 'plugin.json'), 'utf8')).version as string;
+  // This release as Claude Code's cache has it, and as what built last.
+  const cache = join(home, '.claude', 'plugins', 'cache', 'keel', 'keel-board', mine);
+  for (const d of ['.claude-plugin', 'bin', 'scripts', 'src', 'launchd', 'hooks']) cpSync(join(FLOW, d), join(cache, d), { recursive: true, filter: (f) => !f.includes('node_modules') });
+  const build = JSON.stringify({ version: mine, pluginRoot: cache });
+  writeFileSync(join(w.data, 'daemon', 'build.json'), build);
+  writeFileSync(join(w.data, 'web', '.keel-board-build.json'), build);
+  // The one a person went back to, as 0.44.2 acts: back to the newer build, unless told not to.
+  const code = join(home, '.keel', 'plugins', 'keel-board', 'code');
+  const held = copy(code, '0.44.2', '0.44.2');
+  const log = join(home, 'held');
+  for (const [f, what] of [['scripts/bootstrap.sh', 'bootstrap'], ['bin/keel-board', 'cli']]) {
+    mkdirSync(dirname(join(held, f)), { recursive: true });
+    writeFileSync(join(held, f), `#!/bin/bash\nif [ -n "\${KEEL_BOARD_ALLOW_OLDER:-}" ]; then echo "built ${what}" >>"${log}"; exit 0; fi\necho back >>"${log}"; exec "${join(cache, f)}" "$@"\n`);
+    chmodSync(join(held, f), 0o755);
+  }
+  symlinkSync('0.44.2', join(code, 'current'));
+  mkdirSync(join(code, '.meta'));
+  writeFileSync(join(code, '.meta', 'hold.json'), JSON.stringify({ version: '0.44.2', left: mine }));
+  const b = w.run(join(cache, 'scripts', 'bootstrap.sh'), []);
+  assert.equal(b.status, 0, b.stderr);
+  // From the held one: it hands to what built last, once, and is sent back to build itself.
+  assert.equal(w.run(join(held, 'scripts', 'bootstrap.sh'), []).status, 0);
+  const o = w.run(join(held, 'bin', 'keel-board'), ['open']);
+  assert.equal(o.status, 0, o.stderr);
+  assert.deepEqual(readFileSync(log, 'utf8').trim().split('\n'), ['built bootstrap', 'back', 'built bootstrap', 'back', 'built cli']);
 });

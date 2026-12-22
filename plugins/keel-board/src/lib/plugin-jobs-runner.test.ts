@@ -47,6 +47,10 @@ interface Fixture {
 const ok = (stdout = ''): ExecResult => ({ code: 0, signal: null, stdout, stderr: '', timedOut: false });
 const fail = (stderr = 'boom', code = 1): ExecResult => ({ code, signal: null, stdout: '', stderr, timedOut: false });
 
+/** The project's shared plugin list as this Mac applied it. */
+const applied = (home: string, project: string, keys: string[]): void =>
+  json(join(home, '.config', 'keel', 'projects.json'), { v: 1, projects: { 'proj-1': { id: 'proj-1', name: 'proj', roots: [project], keelPluginsApplied: keys } } });
+
 /** One project with one plugin `fp` whose jobs are given; `exec` answers from `results` (then ok). */
 function fixture(jobs: unknown[], more: Record<string, unknown[]> = {}): Fixture {
   const root = tmp();
@@ -65,7 +69,8 @@ function fixture(jobs: unknown[], more: Record<string, unknown[]> = {}): Fixture
   const project = join(root, 'proj');
   const watched = join(root, 'watched');
   mkdirSync(watched, { recursive: true });
-  json(join(project, '.claude', 'settings.local.json'), { enabledPlugins: Object.fromEntries(Object.keys(plugins).map((n) => [`${n}@mk`, true])) });
+  mkdirSync(project, { recursive: true });
+  applied(home, project, Object.keys(plugins).map((n) => `${n}@mk`));
   const dataDir = join(root, 'data');
   const registry = JSON.stringify({ v: 1, projects: { 'proj-1': { id: 'proj-1', name: 'proj', roots: [project], settings: { plugins: { fp: { dir: watched } } } } } });
   const f: Fixture = {
@@ -402,7 +407,7 @@ test('plugins that left or jobs switched off close their open problems; the daem
   const open = ['job:fp/push:proj-1', 'job:fp/push:proj-1:refused', 'job:gone/x:proj-1', 'job:linear'];
   assert.deepEqual(deadProblemKeys(open, { jobs: ['linear', ...r.jobIds()], listeners: [] }), ['job:gone/x:proj-1']);
   // the plugin is switched off
-  json(join(f.project, '.claude', 'settings.local.json'), { enabledPlugins: {} });
+  applied(join(f.root, 'home'), f.project, []);
   r.reload();
   assert.deepEqual(r.jobIds(), []);
   assert.ok(f.solved.includes('job:fp/push:proj-1'));

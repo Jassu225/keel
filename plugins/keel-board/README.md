@@ -81,10 +81,10 @@ the Slack and Linear tokens in the Keychain (`keel config secret …`).
 The daemon, the store and the board are self-bootstrapping — no build step.
 On a session start `bootstrap.sh` builds the daemon into the data dir,
 and registers the always-on launchd agent. It records no folder (only deprecated try mode still does): `keel root` finds
-keel-board live (the dev marker's clone, a directory marketplace, Keel's own copy in
-`~/.keel/plugins/keel-board/code/current`, then Claude Code's installs). A Claude Code
+keel-board live (the dev marker's clone, then Keel's own copy in
+`~/.keel/plugins/keel-board/code/current`). A Claude Code
 cache copy whose version is not newer than Keel's own copy hands the build over to that
-copy (`scripts/newer-build.sh kb_keel_copy_root`), so the daemon runs from one folder per
+copy (`scripts/newer-build.sh kb_keel_copy_root`; while a rollback by `keel setup copies use` holds, a newer one up to the version left does too), so the daemon runs from one folder per
 release (keel-board 0.40.0; `docs/app-neutral-setup-plan.md`, "Step 3"). It tracks `project_path`, else
 `KEEL_PROJECT_ROOT_PATH`, else the one project already set up. PocketBase is only
 downloaded and started when it is the store. `keel setup store` picks the store
@@ -766,9 +766,9 @@ What a plugin may use is in `docs/keel-plugins.md`, "Data" and "Board pages".
   snapshot is a baseline (nothing old is replayed); each record is handed to the job
   once per Mac (`jobs-state.json`), gathered for 1.5 s, at most 100 a run.
 - **`devices/<id>.projectPlugins`:** the plugins switched on in each project this Mac
-  follows (`{ <projectId>: [names] }`), from this Mac's own settings files, checked every
+  follows (`{ <projectId>: [names] }`), from its plugin list as this Mac applied it, checked every
   60 s (no store read), written whole to this device's record only when the map changed.
-  Per Mac, so Macs whose settings differ never overwrite each other. The board shows a
+  Per Mac, so Macs that applied different lists never overwrite each other. The board shows a
   plugin's tabs only where its own device lists it; `keel-board devices --json` carries
   it per device (`projectPlugins`), next to each device's `sessions`.
 - **Record feeds on PocketBase:** Node has no global `EventSource`, so the PocketBase

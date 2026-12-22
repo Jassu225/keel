@@ -7,7 +7,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSy
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { appliedPlugins, cleanup, lock, run, unlock, wantedPlugins } from '../keel-copies.mjs';
+import { appliedPlugins, cleanup, lock, run, status, unlock, use, wantedPlugins } from '../keel-copies.mjs';
 import { codeDir, depsDir, keelCopyRoot } from './keel-home.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'keel-copies.mjs');
@@ -154,6 +154,70 @@ test('applied lists bring a plugin in; update moves pointers upward and retires 
   m.bump('keel', '1.0.0');
   assert.equal(run('update', m.env, m.quiet).state, 'current');
   assert.equal(cur(m.home, 'keel'), '1.1.0');
+});
+
+test('use: back to a kept copy, held until a release newer than the one left; the one left ends the hold', () => {
+  const m = mac({ installed: ['keel', 'keel-slack'] });
+  run('ensure', m.env, m.quiet);
+  m.bump('keel', '2.40.0');
+  run('update', m.env, m.quiet);
+  m.bump('keel', '2.41.0');
+  run('update', m.env, m.quiet);
+  const holds = () => status(m.env).find((x: { plugin: string }) => x.plugin === 'keel')?.heldFrom;
+
+  assert.deepEqual(use('keel', '2.40.0', m.env), { ok: true, from: '2.41.0', to: '2.40.0', held: '2.41.0' });
+  assert.equal(cur(m.home, 'keel'), '2.40.0');
+  const meta = (v: string) => JSON.parse(readFileSync(join(codeDir('keel', m.home), '.meta', `${v}.json`), 'utf8'));
+  assert.equal(meta('2.40.0').retiredAt, null, 'in use again: never cleaned up');
+  assert.ok(meta('2.41.0').retiredAt);
+  // The release left is not taken again; check, update and ensure agree. Other plugins still move.
+  m.bump('keel-slack', '0.6.0');
+  assert.deepEqual(run('check', m.env, m.quiet).plugins.find((x: { plugin: string }) => x.plugin === 'keel'), { plugin: 'keel', from: '2.40.0', to: '2.40.0' });
+  assert.equal(run('update', m.env, m.quiet).state, 'updated');
+  assert.equal(cur(m.home, 'keel-slack'), '0.6.0');
+  assert.equal(cur(m.home, 'keel'), '2.40.0');
+  assert.equal(run('update', m.env, m.quiet).state, 'current');
+  assert.equal(run('ensure', m.env, m.quiet).state, 'current');
+
+  // Further back: still held from the newest one left; a keel that doesn't know holds is said so.
+  const back = use('keel', '1.0.0', m.env);
+  assert.equal(back.ok && back.held, '2.41.0');
+  assert.match((back.ok && back.warning) || '', /does not know this hold/);
+  // However long the hold lasts, the one left stays: it is the way out.
+  cleanup(m.home, Date.now() + 90 * 24 * 3600 * 1000);
+  assert.ok(existsSync(join(codeDir('keel', m.home), '2.41.0')));
+  assert.equal(existsSync(join(codeDir('keel', m.home), '2.40.0')), false);
+  // Forward to the one left: no hold any more.
+  assert.equal(holds(), '2.41.0');
+  assert.deepEqual(use('keel', '2.41.0', m.env), { ok: true, from: '1.0.0', to: '2.41.0', held: null });
+  assert.equal(holds(), undefined);
+
+  // A newer release ends a hold by itself, and an old hold file says nothing then.
+  use('keel', '1.0.0', m.env);
+  m.bump('keel', '2.42.0');
+  assert.equal(run('check', m.env, m.quiet).state, 'available');
+  run('update', m.env, m.quiet);
+  assert.equal(cur(m.home, 'keel'), '2.42.0');
+  assert.equal(holds(), undefined);
+  m.bump('keel', '2.43.0');
+  run('update', m.env, m.quiet);
+  assert.equal(cur(m.home, 'keel'), '2.43.0');
+});
+
+test('use: refuses what is not a kept copy, and changes nothing', () => {
+  const m = mac({ installed: ['keel'] });
+  run('ensure', m.env, m.quiet);
+  const why = (p: string, v: string) => { const r = use(p, v, m.env); return r.ok ? '' : r.reason; };
+  assert.match(why('keel', '0.9.0'), /no copy of keel 0\.9\.0 here \(there are: 1\.0\.0\)/);
+  assert.match(why('keel-slack', '0.5.0'), /no copy of keel-slack in use/);
+  assert.match(why('../keel', '1.0.0'), /not a plugin's name/);
+  assert.match(why('keel', 'current'), /not a version/);
+  assert.match(why('keel', '../1.0.0'), /not a version/);
+  assert.equal(cur(m.home, 'keel'), '1.0.0');
+  assert.deepEqual(use('keel', '1.0.0', m.env), { ok: true, from: '1.0.0', to: '1.0.0', held: null });
+  assert.equal(existsSync(join(codeDir('keel', m.home), '.meta', 'hold.json')), false);
+  const cli = spawnSync(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), '..', 'keel-copies.mjs'), 'use', 'keel'], { env: m.env, encoding: 'utf8' });
+  assert.equal(cli.status, 2);
 });
 
 test('a failed npm ci holds back only its own plugin', () => {
@@ -311,6 +375,12 @@ test('others: a newer release only with autoUpdate, or by name; a check offers e
   assert.equal(cur(m.home, 'ks-own'), '0.1.0');
   assert.equal(run('update', m.env, m.quiet, 'others').state, 'updated');
   assert.equal(cur(m.home, 'ks-own'), '0.2.0');
+  // Rolled back: the release left is not offered again.
+  assert.equal(use('ks-own', '0.1.0', m.env).ok, true);
+  assert.equal(run('check', m.env, m.quiet, 'others').state, 'current');
+  assert.equal(run('update', { ...m.env, KEEL_COPIES_WITH: 'ks-own' }, m.quiet, 'others').state, 'current');
+  assert.equal(cur(m.home, 'ks-own'), '0.1.0');
+  assert.equal(use('ks-own', '0.2.0', m.env).ok, true);
   // 0.2.0 does not opt in: the next one waits for a person.
   m.own('ks-own', '0.3.0');
   m.push();

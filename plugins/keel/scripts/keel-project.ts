@@ -65,7 +65,7 @@ import { appsPresent } from './lib/apps.mjs';
 import { AGENTS, DEFAULT_AGENT, agentName, badAgent, isAgent } from './lib/agents.mjs';
 import { brokenProfiles, findProfile, legacyProfile, profileFileProblem } from './lib/profile.js';
 import { moveProjectLogs, renameSessionCache, timeLogDir } from './lib/time-log-files.js';
-import { KEEL_MARKET, dependsOnKeel, keyProblem, neededBy, seedFromClaude, withDependencies, withPlugin, withoutPlugin } from './lib/plugin-list-edit.js';
+import { KEEL_MARKET, dependsOnKeel, keyProblem, neededBy, seedFromClaude, type Seed, withDependencies, withPlugin, withoutPlugin } from './lib/plugin-list-edit.js';
 import { marketplacesDir } from './lib/keel-home.mjs';
 import { cloneUrl, repoKey, sourceFromText } from './lib/market-source.mjs';
 import { livePluginRoot, pluginsOn } from './lib/plugin-refs.js';
@@ -196,6 +196,29 @@ function describe(p: ProjectEntry): string {
   return lines.join('\n');
 }
 
+/** Reading plugins' manifests from their folders on this Mac, as the project at `root` finds them. */
+function manifestsOf(root: string): { manifestOf: (key: string) => unknown; isTracked: (key: string) => boolean } {
+  /** A plugin's manifest; null when it isn't here. */
+  const manifestOf = (key: string): unknown => {
+    const dir = livePluginRoot(key.replace(/@.*$/, ''), root);
+    if (!dir) return null;
+    try {
+      return JSON.parse(readFileSync(path.join(dir, '.claude-plugin', 'plugin.json'), 'utf8'));
+    } catch {
+      return null;
+    }
+  };
+  return { manifestOf, isTracked: (key) => key.endsWith(`@${KEEL_MARKET}`) || dependsOnKeel(manifestOf(key)) };
+}
+
+/** What a project's shared plugin list starts as: the Keel plugins Claude Code has on in the checkout at `root`, with what they need. */
+function firstList(root: string): Seed & { added: string[] } {
+  const { manifestOf, isTracked } = manifestsOf(root);
+  const seed = seedFromClaude(root, { pluginRoot: (name) => livePluginRoot(name, root) });
+  const closed = withDependencies(seed.plugins, manifestOf, isTracked);
+  return { ...seed, plugins: closed.list, added: closed.added };
+}
+
 const program = new Command();
 program.name('keel-project').description('The projects the Keel plugins work in on this Mac').enablePositionalOptions();
 
@@ -219,18 +242,28 @@ program
       // A new project on a Mac with keel-board: the board's store may know it already
       // (another Mac added it). Join that id instead of making a second one.
       let storeNote = '';
+      let storeAsked = true;
       if (result.outcome === 'added' && o.id === undefined) {
         const found = findStoreProject(result.project.remotes);
         if (found.kind === 'row') {
           result = planAdd(cwd, { name: o.name ?? (found.name || undefined), id: found.id, ...switches });
           storeNote = `The board's store has this project already ("${found.name || found.id}"): joining it with its id ${found.id}.`;
         } else if (found.kind === 'unavailable') {
+          storeAsked = false;
           storeNote =
             "The board's store could not be asked; the daemon realigns the id later (keel project reid). " +
             `(${found.reason})`;
         }
       }
       const { outcome, project, root } = result;
+      // A project's plugin list decides what is on in it, so a new one starts with what Claude Code has on here.
+      // Not for a project another Mac may have a list for: that one arrives through the board's store.
+      const isNew = outcome === 'added' && o.id === undefined && !storeNote;
+      const settings = isObject(project.settings) ? project.settings : {};
+      const first = isNew && !Array.isArray(settings.keelPlugins) ? firstList(root) : null;
+      if (first?.plugins.length) {
+        project.settings = { ...settings, keelPlugins: first.plugins, ...(Object.keys(first.marketplaces).length ? { keelMarketplaces: first.marketplaces } : {}) };
+      }
       // The unit prefix: kept when nothing clashes, asked when something does.
       let prefixNote = '';
       let prefixToStore: string | null = null;
@@ -293,6 +326,18 @@ program
             ? '  - its cards and session records go to the keel-board board store set up on this Mac;'
             : '  - nothing goes to the keel-board board;',
         );
+        if (first) {
+          console.log(`  - these Keel plugins are on, beside keel (its shared plugin list): ${first.plugins.length ? first.plugins.join(', ') : 'none yet (keel project plugins add <plugin>@keel)'};`);
+          for (const s of first.skipped) console.log(`      left out: ${s.key}: ${s.why}`);
+        } else if (!Array.isArray(settings.keelPlugins)) {
+          console.log(
+            outcome === 'joined'
+              ? '  - only keel is on: this project has no shared plugin list yet (keel project plugins seed);'
+              : storeAsked
+              ? "  - the plugins of its shared list are on, once keel-board has brought the list to this Mac;"
+              : "  - only keel is on, until its shared list arrives through the board (new to the board too: keel project plugins seed);",
+          );
+        }
         const bucket = process.env.GCS_BUCKET;
         console.log(
           project.backup
@@ -316,6 +361,7 @@ program
       if (o.json) console.log(JSON.stringify(project, null, 2));
       else {
         console.log(`Added. Undo with: keel project remove${outcome === 'joined' ? '' : ' ' + project.id}`);
+        if (first?.plugins.length) console.log('Its plugin list still has to be applied on this Mac: keel setup sync (keel-board does it by itself, within a minute).');
       }
     }),
   );
@@ -727,17 +773,7 @@ program
       const settings = isObject(project.settings) ? project.settings : {};
       const list = Array.isArray(settings.keelPlugins) ? (settings.keelPlugins as unknown[]).filter((x): x is string => typeof x === 'string') : null;
       const markets = isObject(settings.keelMarketplaces) ? settings.keelMarketplaces : {};
-      /** A listed plugin's manifest, from its folder on this Mac; null when it isn't here. */
-      const manifestOf = (key: string): unknown => {
-        const dir = livePluginRoot(key.replace(/@.*$/, ''), root);
-        if (!dir) return null;
-        try {
-          return JSON.parse(readFileSync(path.join(dir, '.claude-plugin', 'plugin.json'), 'utf8'));
-        } catch {
-          return null;
-        }
-      };
-      const isTracked = (key: string): boolean => key.endsWith(`@${KEEL_MARKET}`) || dependsOnKeel(manifestOf(key));
+      const { manifestOf, isTracked } = manifestsOf(root);
       /** Tracked plugins Claude Code switches on in this checkout now. */
       const trackedOnHere = (dir: string): string[] => {
         const on = new Set<string>();
@@ -769,7 +805,7 @@ program
           const on = pluginsOn(root).filter((n) => n !== 'keel');
           if (o.json) return console.log(JSON.stringify({ project: project.id, plugins: list, marketplaces: markets, applied, on }, null, 2));
           console.log(`Shared list of ${project.id}: ${list ? (list.length ? list.join(', ') : 'empty') : 'none yet (start one: keel project plugins seed)'}`);
-          console.log(`Applied on this Mac: ${applied ? (applied.length ? applied.join(', ') : 'empty') : "not yet: Claude Code's switches decide here"}`);
+          console.log(`Applied on this Mac: ${applied ? (applied.length ? applied.join(', ') : 'empty') : 'not yet, so only keel is on here (keel setup sync applies it)'}`);
           console.log(`On here now (keel always): ${on.length ? on.join(', ') : 'only keel'}`);
           return;
         }
@@ -823,14 +859,13 @@ program
         }
         case 'seed': {
           if (list) fail(`${project.id} has a shared plugin list already; change it with add and remove`, 1);
-          const seed = seedFromClaude(root, { pluginRoot: (name) => livePluginRoot(name, root) });
-          const closed = withDependencies(seed.plugins, manifestOf, isTracked);
-          write(closed.list, seed.marketplaces);
-          if (o.json) return console.log(JSON.stringify({ project: project.id, ...seed, plugins: closed.list, added: closed.added }, null, 2));
-          console.log(`The shared plugin list of ${project.id} starts as: ${closed.list.length ? closed.list.join(', ') : 'nothing (only keel)'}.`);
-          if (closed.added.length) console.log(`  added, as plugins on it need them: ${closed.added.join(', ')}`);
+          const seed = firstList(root);
+          write(seed.plugins, seed.marketplaces);
+          if (o.json) return console.log(JSON.stringify({ project: project.id, ...seed }, null, 2));
+          console.log(`The shared plugin list of ${project.id} starts as: ${seed.plugins.length ? seed.plugins.join(', ') : 'nothing (only keel)'}.`);
+          if (seed.added.length) console.log(`  added, as plugins on it need them: ${seed.added.join(', ')}`);
           for (const s of seed.skipped) console.log(`  left out: ${s.key}: ${s.why}`);
-          const offHere = trackedOnHere(root).filter((k) => !closed.list.includes(k));
+          const offHere = trackedOnHere(root).filter((k) => !seed.plugins.includes(k));
           if (offHere.length) console.log(`  goes off (on here now, not on the list): ${offHere.join(', ')}`);
           console.log('Every Mac sharing the board applies it (keel setup sync; keel-board does it by itself).');
           return;

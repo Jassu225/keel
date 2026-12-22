@@ -48,7 +48,13 @@ function setup(rows, extra = {}) {
   mkdirSync(home)
   return { dir, home }
 }
-const enable = (box) => writeFileSync(join(box.dir, 'proj', '.claude', 'settings.local.json'), JSON.stringify({ enabledPlugins: { 'keel-messaging@keel': true } }))
+/** keel-messaging on the project's shared plugin list as this Mac applied it (`keel project show --json`). */
+const enable = (box) => {
+  const f = join(box.dir, 'responses.json')
+  const all = JSON.parse(readFileSync(f, 'utf8'))
+  all['keel project'].stdout = JSON.stringify({ ...JSON.parse(all['keel project'].stdout), keelPluginsApplied: ['keel-messaging@keel'] })
+  writeFileSync(f, JSON.stringify(all))
+}
 
 function cli(box, args, env = {}, input) {
   const r = spawnSync('node', [MAIN, ...args], {

@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import { parseRef, pluginOn, pluginsOn, resolveCommandRef, resolvePromptRef } from './plugin-refs.js'
+import { parseRef, pluginOn, pluginsOn, resolveCommandRef, resolvePromptRef, unappliedList } from './plugin-refs.js'
 
 function fixture() {
   const base = realpathSync(mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'keel-plugin-refs-')))
@@ -19,8 +19,12 @@ function fixture() {
   const folders: Record<string, string> = {}
   const opts = {
     home,
-    env: { HOME: home } as NodeJS.ProcessEnv,
+    env: { HOME: home, KEEL_CONFIG_DIR: join(home, 'cfg') } as NodeJS.ProcessEnv,
     pluginRoot: (name: string) => folders[name] ?? null,
+  }
+  const put = (more: Record<string, unknown>) => {
+    mkdirSync(join(home, 'cfg'), { recursive: true })
+    writeFileSync(join(home, 'cfg', 'projects.json'), JSON.stringify({ v: 1, projects: { p: { id: 'p', name: 'p', roots: [root], remotes: [], ...more } } }))
   }
   return {
     base,
@@ -40,45 +44,39 @@ function fixture() {
       folders[name] = dir
       return dir
     },
-    /** Settings that switch plugins on (or off) in one of the three files. */
-    switchOn(where: 'local' | 'project' | 'user', enabled: Record<string, boolean>) {
-      const file =
-        where === 'local'
-          ? join(root, '.claude', 'settings.local.json')
-          : where === 'project'
-            ? join(root, '.claude', 'settings.json')
-            : join(home, '.claude', 'settings.json')
-      writeFileSync(file, JSON.stringify({ enabledPlugins: enabled }))
+    /** The project's shared plugin list as this Mac applied it: the ones set to true. */
+    switchOn(enabled: Record<string, boolean>) {
+      put({ keelPluginsApplied: Object.keys(enabled).filter((k) => enabled[k]) })
     },
+    /** The project's entry in projects.json. */
+    entry: (more: Record<string, unknown>) => put(more),
   }
 }
 
-test('pluginsOn: any of the three settings files sets it to true; keel always counts', () => {
+test("pluginsOn: the shared list as this Mac applied it; keel always counts; Claude Code's switches never do", () => {
   const f = fixture()
-  assert.deepEqual(pluginsOn(f.root, f.opts), ['keel'])
-  f.switchOn('local', { 'a@mkt': true, 'b@mkt': false })
-  f.switchOn('project', { 'c@other': true })
-  f.switchOn('user', { 'd@mkt': true, 'b@mkt': true })
-  assert.deepEqual(pluginsOn(f.root, f.opts), ['a', 'b', 'c', 'd', 'keel'])
+  writeFileSync(join(f.root, '.claude', 'settings.local.json'), JSON.stringify({ enabledPlugins: { 'claude-only@mkt': true } }))
+  writeFileSync(join(f.home, '.claude', 'settings.json'), JSON.stringify({ enabledPlugins: { 'user-only@mkt': true } }))
+  assert.deepEqual(pluginsOn(f.root, f.opts), ['keel'], 'no project list')
+  f.entry({})
+  assert.deepEqual(pluginsOn(f.root, f.opts), ['keel'], 'no plugin list')
+  f.switchOn({ 'c@other': true, 'a@mkt': true, 'b@mkt': false })
+  assert.deepEqual(pluginsOn(f.root, f.opts), ['a', 'c', 'keel'])
   assert.equal(pluginOn('a', f.root, f.opts), true)
   assert.equal(pluginOn('keel', f.root, f.opts), true)
-  assert.equal(pluginOn('nope', f.root, f.opts), false)
+  assert.equal(pluginOn('b', f.root, f.opts), false)
 })
 
-test('pluginsOn: a broken or odd settings file switches nothing on, and a false is not a switch', () => {
+test('unappliedList: a shared list never applied here, unless it is empty; not in try mode', () => {
   const f = fixture()
-  writeFileSync(join(f.root, '.claude', 'settings.local.json'), 'not json')
-  writeFileSync(join(f.root, '.claude', 'settings.json'), JSON.stringify({ enabledPlugins: ['a@mkt'] }))
-  writeFileSync(join(f.home, '.claude', 'settings.json'), JSON.stringify({ enabledPlugins: { 'a@mkt': 'true', 'b@mkt': false } }))
-  assert.deepEqual(pluginsOn(f.root, f.opts), ['keel'])
-})
-
-test('pluginsOn: CLAUDE_CONFIG_DIR moves the user settings file', () => {
-  const f = fixture()
-  const cfg = join(f.base, 'cfg')
-  mkdirSync(cfg)
-  writeFileSync(join(cfg, 'settings.json'), JSON.stringify({ enabledPlugins: { 'x@mkt': true } }))
-  assert.deepEqual(pluginsOn(f.root, { ...f.opts, env: { CLAUDE_CONFIG_DIR: cfg } }), ['keel', 'x'])
+  assert.equal(unappliedList(f.root, f.opts), null, 'no project')
+  f.entry({ settings: { keelPlugins: ['a@mkt'] } })
+  assert.match(unappliedList(f.root, f.opts) ?? '', /Run `keel setup sync`/)
+  assert.equal(unappliedList(f.root, { ...f.opts, env: { ...f.opts.env, KEEL_TRY: '1' } }), null)
+  f.entry({ settings: { keelPlugins: ['a@mkt'] }, keelPluginsApplied: [] })
+  assert.equal(unappliedList(f.root, f.opts), null, 'applied once: the change since is on its way')
+  f.entry({ settings: { keelPlugins: [] } })
+  assert.equal(unappliedList(f.root, f.opts), null, 'an empty list: only keel either way')
 })
 
 test('parseRef: <plugin>:<rest>', () => {
@@ -90,7 +88,7 @@ test('parseRef: <plugin>:<rest>', () => {
 test('resolvePromptRef: a .md file inside a plugin that is switched on and found', () => {
   const f = fixture()
   const dir = f.plugin('rp', { 'rules/a.md': '# A\n', 'rules/not-md.txt': 'x', 'top.md': 'top\n' })
-  f.switchOn('local', { 'rp@mkt': true })
+  f.switchOn({ 'rp@mkt': true })
   assert.equal(resolvePromptRef('rp:rules/a.md', f.root, f.opts), join(dir, 'rules', 'a.md'))
   assert.equal(resolvePromptRef('rp:top.md', f.root, f.opts), join(dir, 'top.md'))
   assert.equal(resolvePromptRef('rp:rules/missing.md', f.root, f.opts), null, 'no such file')
@@ -107,11 +105,11 @@ test('resolvePromptRef: the plugin must be switched on in the project, and found
   const f = fixture()
   f.plugin('rp', { 'a.md': 'a' })
   assert.equal(resolvePromptRef('rp:a.md', f.root, f.opts), null, 'not switched on')
-  f.switchOn('local', { 'rp@mkt': false })
+  f.switchOn({ 'rp@mkt': false })
   assert.equal(resolvePromptRef('rp:a.md', f.root, f.opts), null, 'switched off')
-  f.switchOn('local', { 'rp@mkt': true })
+  f.switchOn({ 'rp@mkt': true })
   assert.ok(resolvePromptRef('rp:a.md', f.root, f.opts))
-  f.switchOn('local', { 'gone@mkt': true })
+  f.switchOn({ 'gone@mkt': true })
   assert.equal(resolvePromptRef('gone:a.md', f.root, f.opts), null, 'on, but its folder is not found')
   // keel itself counts as switched on
   const keel = f.plugin('keel', { 'rules/k.md': 'k' })
@@ -121,7 +119,7 @@ test('resolvePromptRef: the plugin must be switched on in the project, and found
 test('resolvePromptRef: a symlink leading out of the plugin does not resolve; one inside does', () => {
   const f = fixture()
   const dir = f.plugin('rp', { 'real.md': 'real' })
-  f.switchOn('local', { 'rp@mkt': true })
+  f.switchOn({ 'rp@mkt': true })
   writeFileSync(join(f.base, 'outside.md'), 'secret')
   symlinkSync(join(f.base, 'outside.md'), join(dir, 'leak.md'))
   mkdirSync(join(dir, 'sub'))
@@ -141,7 +139,7 @@ test('resolveCommandRef: a command the plugin declares, executable, inside the p
     'scripts/go': { body: '#!/bin/bash\necho hi\n', mode: 0o755 },
     'scripts/plain': { body: 'x', mode: 0o644 },
   })
-  f.switchOn('local', { 'cp@mkt': true })
+  f.switchOn({ 'cp@mkt': true })
   writeFileSync(join(f.base, 'bad-script'), '#!/bin/bash\n', { mode: 0o755 })
   symlinkSync(join(f.base, 'bad-script'), join(dir, 'scripts', 'leak'))
   assert.equal(resolveCommandRef('cp:go', f.root, f.opts), join(dir, 'scripts', 'go'))
@@ -159,13 +157,13 @@ test('resolveCommandRef: needs the plugin switched on and a keel-plugin.json', (
   const f = fixture()
   f.plugin('cp', { 'keel-plugin.json': JSON.stringify({ commands: { go: 'go' } }), go: { body: '#!/bin/bash\n', mode: 0o755 } })
   assert.equal(resolveCommandRef('cp:go', f.root, f.opts), null, 'not switched on')
-  f.switchOn('local', { 'cp@mkt': true })
+  f.switchOn({ 'cp@mkt': true })
   assert.ok(resolveCommandRef('cp:go', f.root, f.opts))
   f.plugin('bare', { go: { body: '#!/bin/bash\n', mode: 0o755 } })
-  f.switchOn('local', { 'cp@mkt': true, 'bare@mkt': true })
+  f.switchOn({ 'cp@mkt': true, 'bare@mkt': true })
   assert.equal(resolveCommandRef('bare:go', f.root, f.opts), null, 'no keel-plugin.json')
   f.plugin('broken', { 'keel-plugin.json': 'nope' })
-  f.switchOn('local', { 'broken@mkt': true })
+  f.switchOn({ 'broken@mkt': true })
   assert.equal(resolveCommandRef('broken:go', f.root, f.opts), null, 'broken keel-plugin.json')
 })
 
@@ -174,7 +172,7 @@ test("the folder is found the way keel-root finds it (KEEL_ROOT_<NAME>), from th
   const dir = join(f.base, 'somewhere', 'my-plugin')
   mkdirSync(join(dir, 'rules'), { recursive: true })
   writeFileSync(join(dir, 'rules', 'a.md'), 'a')
-  f.switchOn('local', { 'my-plugin@mkt': true })
+  f.switchOn({ 'my-plugin@mkt': true })
   const env = { HOME: f.home, PATH: process.env.PATH ?? '', KEEL_ROOT_MY_PLUGIN: dir, KEEL_CONFIG_DIR: join(f.home, 'cfg') }
   assert.equal(resolvePromptRef('my-plugin:rules/a.md', f.root, { home: f.home, env }), join(dir, 'rules', 'a.md'))
   assert.equal(resolvePromptRef('my-plugin:rules/a.md', f.root, { home: f.home, env: { ...env, KEEL_ROOT_MY_PLUGIN: join(f.base, 'nope') } }), null)

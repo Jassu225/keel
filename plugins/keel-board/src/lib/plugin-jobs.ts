@@ -20,7 +20,7 @@ import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { childEnv } from './child-env.js';
 import { expandHome } from './ksconfig.js';
-import { chooseInstalled, fromRegistry, KEEL_MARKETPLACE, realFs, type RootFs } from './ksroot.js';
+import { chooseInstalled, KEEL_MARKETPLACE, realFs, type RootFs } from './ksroot.js';
 import { compareSemver } from './versioning.js';
 import { configDir, devPluginRoot, keelCopyRoot } from './keel-home.mjs';
 import type { PluginRecordDoc } from './db/types.js';
@@ -260,7 +260,7 @@ export interface Locations {
   home: string;
   /** Claude Code's config folder. */
   claudeDir: string;
-  /** The Keel config folder (plugins.json: clones). */
+  /** The Keel config folder (projects.json, dev.json). */
   configDir: string;
 }
 
@@ -314,21 +314,21 @@ export function listedPluginKeys(root: string, loc: Locations, fs: RootFs = real
 
 /**
  * `<name>@<marketplace>` keys switched on in a project: its shared list as this Mac applied it
- * (keel's lib/plugin-refs.ts pluginsOn and lib/project.sh ksp_plugins_on read the same), else
- * Claude Code's switches (claudePluginKeys). Sorted, so "first in key order" is stable.
+ * (keel's lib/plugin-refs.ts pluginsOn and lib/project.sh ksp_plugins_on read the same), none
+ * without one (only keel is on there; docs/app-neutral-setup-plan.md, Step 10). Sorted, so "first in
+ * key order" is stable.
  */
 export function enabledPluginKeys(root: string, loc: Locations, fs: RootFs = realFs): string[] {
-  return listedPluginKeys(root, loc, fs) ?? claudePluginKeys(root, loc, fs);
+  return listedPluginKeys(root, loc, fs) ?? [];
 }
 
 /**
- * The folder of `<plugin>@<marketplace>` as Claude Code loads it for a project. For `<name>@keel`:
- * the dev marker's clone (<root>/plugins/<name>); a directory marketplace, read in place; Keel's
- * own copy (~/.keel/plugins/<name>/code/current, its real version folder); else the installed
- * entry for that project (lib/ksroot.ts chooseInstalled); else a clone in Keel's plugins.json.
- * Another marketplace's plugin: the same without the dev marker, and a copy only when it is that
- * marketplace's (made on a Mac without Claude Code).
- * (keel-home.mjs devPluginRoot and keelCopyRoot: docs/app-neutral-setup-plan.md, Step 3.)
+ * The folder `<plugin>@<marketplace>` runs from for a project. For `<name>@keel`: the dev marker's
+ * clone (<root>/plugins/<name>), else Keel's own copy (~/.keel/plugins/<name>/code/current, its real
+ * version folder), never Claude Code's records. Another marketplace's plugin: a directory marketplace,
+ * read in place; Keel's copy when it is that marketplace's (made on a Mac without Claude Code); else
+ * the installed entry for that project (lib/ksroot.ts chooseInstalled).
+ * (keel-home.mjs devPluginRoot and keelCopyRoot: docs/app-neutral-setup-plan.md, Steps 3 and 10.)
  */
 export function findPluginFolder(key: string, projectRoot: string, loc: Locations, fs: RootFs = realFs): string | null {
   const at = key.indexOf('@');
@@ -337,8 +337,7 @@ export function findPluginFolder(key: string, projectRoot: string, loc: Location
   const declares = (dir: string): boolean => asRecord(readJson(fs, join(dir, '.claude-plugin', 'plugin.json')))?.name === name;
 
   if (market === KEEL_MARKETPLACE) {
-    const dev = devPluginRoot(name, { KEEL_CONFIG_DIR: loc.configDir }, loc.home, fs);
-    if (dev) return dev;
+    return devPluginRoot(name, { KEEL_CONFIG_DIR: loc.configDir }, loc.home, fs) ?? keelCopyRoot(name, loc.home, fs, market);
   }
   const markets = asRecord(readJson(fs, join(loc.claudeDir, 'plugins', 'known_marketplaces.json')));
   const m = asRecord(markets?.[market]);
@@ -363,7 +362,7 @@ export function findPluginFolder(key: string, projectRoot: string, loc: Location
     const chosen = chooseInstalled(entries, projectRoot, null, fs);
     if (chosen?.installPath) return chosen.installPath;
   }
-  return fromRegistry(name, join(loc.configDir, 'plugins.json'));
+  return null;
 }
 
 /** The version of plugin `name` as a project at `projectRoot` loads it (the key it is switched on under, else `<name>@keel`); null when not found. */

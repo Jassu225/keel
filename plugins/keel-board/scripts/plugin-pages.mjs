@@ -83,8 +83,8 @@ function compareVersions(a, b) {
 // ── which plugins are on, and where they are (twin of web/lib/pluginFolders.ts) ──
 
 /** Every project on this Mac as { id, root, listed }: the first root that exists, `~` expanded; `listed`: its shared plugin
- * list as this Mac applied it (`keelPluginsApplied`) as `<name>@<marketplace>` keys, or null until then (twin of
- * web/lib/pluginFolders.ts listedPluginKeys). */
+ * list as this Mac applied it (`keelPluginsApplied`) as `<name>@<marketplace>` keys, or null until then: only keel is on
+ * there (twin of web/lib/pluginFolders.ts listedPluginKeys). */
 export function projectRoots(cfgDir, home) {
   const reg = readJson(join(cfgDir, 'projects.json'));
   const projects = isObject(reg) && isObject(reg.projects) ? reg.projects : {};
@@ -99,18 +99,6 @@ export function projectRoots(cfgDir, home) {
     if (root) out.push({ id, root, listed });
   }
   return out;
-}
-
-/** `<name>@<marketplace>` keys any settings file of the project sets to `true`, sorted. */
-export function enabledPluginKeys(root, claudeDir) {
-  const on = new Set();
-  for (const f of [join(root, '.claude', 'settings.local.json'), join(root, '.claude', 'settings.json'), join(claudeDir, 'settings.json')]) {
-    const j = readJson(f);
-    const enabled = isObject(j) && isObject(j.enabledPlugins) ? j.enabledPlugins : null;
-    if (!enabled) continue;
-    for (const [k, v] of Object.entries(enabled)) if (v === true && /^[^@\s]+@[^@\s]+$/.test(k)) on.add(k);
-  }
-  return [...on].sort();
 }
 
 /** The installed entry Claude Code uses for a project (lib/ksroot.ts chooseInstalled). */
@@ -133,7 +121,7 @@ function chooseInstalled(entries, cwd) {
   return newest(wide.length ? wide : live);
 }
 
-/** The folder of `<plugin>@<marketplace>` as Claude Code loads it for the project at `projectRoot`; for `<name>@keel` the dev marker's clone first and, for any, Keel's own copy of that marketplace's plugin after a directory marketplace. */
+/** The folder `<plugin>@<marketplace>` runs from for the project at `projectRoot`: `<name>@keel` from the dev marker's clone or Keel's own copy only; another marketplace's from a directory marketplace, Keel's copy of it or Claude Code's records. */
 export function findPluginFolder(key, projectRoot, claudeDir, cfgDir, home = homedir()) {
   const at = key.indexOf('@');
   const name = key.slice(0, at);
@@ -143,10 +131,7 @@ export function findPluginFolder(key, projectRoot, claudeDir, cfgDir, home = hom
     return isObject(j) && j.name === name;
   };
   const fs = { read: (p) => { try { return readFileSync(p, 'utf8'); } catch { return null; } }, isDir, realpath: real };
-  if (market === 'keel') {
-    const dev = devPluginRoot(name, { KEEL_CONFIG_DIR: cfgDir }, home, fs);
-    if (dev) return dev;
-  }
+  if (market === 'keel') return devPluginRoot(name, { KEEL_CONFIG_DIR: cfgDir }, home, fs) ?? keelCopyRoot(name, home, fs, market);
   const markets = readJson(join(claudeDir, 'plugins', 'known_marketplaces.json'));
   const m = isObject(markets) && isObject(markets[market]) ? markets[market] : null;
   const src = m && isObject(m.source) ? m.source : null;
@@ -168,9 +153,7 @@ export function findPluginFolder(key, projectRoot, claudeDir, cfgDir, home = hom
     const chosen = chooseInstalled(entries, projectRoot);
     if (chosen?.installPath) return chosen.installPath;
   }
-  const reg = readJson(join(cfgDir, 'plugins.json'));
-  const rec = isObject(reg) && isObject(reg[name]) ? reg[name] : null;
-  return rec && rec.mode === 'local' && typeof rec.root === 'string' && isDir(rec.root) ? rec.root : null;
+  return null;
 }
 
 // ── a plugin's pages ────────────────────────────────────────────────────────
@@ -260,7 +243,7 @@ export function discover({ home, env } = {}) {
   /** plugin name → { folder, version, projects } for the highest version found. */
   const found = new Map();
   for (const { id, root, listed } of projectRoots(cfgDir, homeDir)) {
-    for (const key of listed ?? enabledPluginKeys(root, claudeDir)) {
+    for (const key of listed ?? []) {
       const name = key.slice(0, key.indexOf('@'));
       const folder = findPluginFolder(key, root, claudeDir, cfgDir, homeDir);
       if (!folder || !existsSync(join(folder, 'keel-plugin.json'))) continue;

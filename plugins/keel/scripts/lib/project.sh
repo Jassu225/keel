@@ -317,8 +317,8 @@ ksp_profile_kind() {
 # `<plugin>@<marketplace>`, this Mac's own (never synced), written only once every
 # app here matches the shared `settings.keelPlugins`. Prints the plugin names of the
 # main checkout $1's project, one per line (none for an empty list); exit 1 when
-# there is none yet, or the folder is in no listed project: then Claude Code's
-# switches are read, as before. lib/plugin-refs.ts listedPlugins is the twin.
+# there is none yet, or the folder is in no listed project: then only keel is on.
+# lib/plugin-refs.ts listedPlugins is the twin.
 _ksp_listed_plugins() {
   local file entry id
   file="$(ksp_registry_read)"
@@ -331,26 +331,32 @@ _ksp_listed_plugins() {
 }
 
 # Whether plugin $1 is switched on in the project the folder $2 (default: the
-# current one) is in. Once this Mac applied the shared plugin list
-# (_ksp_listed_plugins): whether it names it. Without one: any of <main checkout>/.claude/settings.local.json,
-# <main checkout>/.claude/settings.json and ~/.claude/settings.json sets
-# enabledPlugins["$1@<marketplace>"] to true. `keel` always is.
+# current one) is in: whether the shared plugin list, as this Mac applied it
+# (_ksp_listed_plugins), names it. `keel` always is; a project without a list has only
+# keel. Claude Code's own switches are never read (docs/app-neutral-setup-plan.md, "Step 10").
 ksp_plugin_on() {
-  local name="$1" root f listed
+  local name="$1" root
   [ -n "$name" ] || return 1
   [ "$name" = keel ] && return 0
   root="$(ksp_main_root "${2:-$PWD}")" || return 1
-  if listed="$(_ksp_listed_plugins "$root")"; then
-    printf '%s\n' "$listed" | grep -qxF -- "$name"
-    return
-  fi
-  for f in "$root/.claude/settings.local.json" "$root/.claude/settings.json" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"; do
-    [ -r "$f" ] || continue
-    if jq -e --arg n "$name" '[.enabledPlugins? | objects | to_entries[] | select((.key | sub("@.*$"; "")) == $n and .value == true)] | length > 0' "$f" >/dev/null 2>&1; then
-      return 0
-    fi
-  done
-  return 1
+  _ksp_listed_plugins "$root" | grep -qxF -- "$name"
+}
+
+# Whether the project the folder $1 (default: the current one) is in has a shared
+# plugin list this Mac never applied: exit 0, printing what to do. Such a project is
+# not one with only keel: `keel start` (lib/plugin-refs.ts unappliedList, the twin) and
+# create-worktree stop, so nothing is made without its rules and setup. Never in try
+# mode, where nothing applies a list.
+ksp_list_unapplied() {
+  local file root entry id
+  [ "${KEEL_TRY:-}" != 1 ] || return 1
+  file="$(ksp_registry_read)"
+  [ -s "$file" ] || return 1
+  root="$(ksp_main_root "${1:-$PWD}")" || return 1
+  entry="$(_ksp_entry "$root" "$file")" || return 1
+  id="$(printf '%s' "$entry" | cut -f2)"
+  jq -e --arg id "$id" '.projects[$id] | (.settings.keelPlugins? | type == "array" and length > 0) and (.keelPluginsApplied | type) != "array"' "$file" >/dev/null 2>&1 || return 1
+  printf "This project's shared plugin list is not applied on this Mac yet, so its rules and setup would be missing. Run \`keel setup sync\`, then try again.\n"
 }
 
 # The real path of a file, symlinks followed (macOS bash 3.2, no realpath needed).
@@ -405,23 +411,13 @@ ksp_ref_file() {
 # a project whose profile has the new shape.
 
 # The names of the plugins switched on in the project the folder $1 (default: the
-# current one) is in (the shared list as this Mac applied it, else Claude Code's
-# switches, as ksp_plugin_on), one per line, `keel` always, in code-unit order (the order
-# events run in; pluginsOn in lib/plugin-refs.ts is the twin).
+# current one) is in (the shared list as this Mac applied it, as ksp_plugin_on),
+# one per line, `keel` always, in code-unit order (the order events run in; pluginsOn
+# in lib/plugin-refs.ts is the twin).
 ksp_plugins_on() {
-  local root f listed
+  local root
   root="$(ksp_main_root "${1:-$PWD}")" || return 1
-  if listed="$(_ksp_listed_plugins "$root")"; then
-    { echo keel; [ -n "$listed" ] && printf '%s\n' "$listed"; } | LC_ALL=C sort -u
-    return 0
-  fi
-  {
-    echo keel
-    for f in "$root/.claude/settings.local.json" "$root/.claude/settings.json" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"; do
-      [ -r "$f" ] || continue
-      jq -r '.enabledPlugins? | objects | to_entries[] | select(.value == true) | .key | sub("@.*$"; "")' "$f" 2>/dev/null
-    done
-  } | LC_ALL=C sort -u
+  { echo keel; _ksp_listed_plugins "$root"; } | LC_ALL=C sort -u
 }
 
 # The script plugin $1 declares for `events.$2.$3` ($3: before or after), for the
@@ -437,24 +433,9 @@ ksp_event_script() {
   local plugin="$1" event="$2" phase="$3" root folder real_folder rel target
   root="$(ksp_main_root "${4:-$PWD}")" || return 1
   ksp_plugin_on "$plugin" "$root" || return 1
-  # A plugin the project's shared list names (as applied here), or one switched on in
-  # the project's own settings, must be found: stop (2).
-  # One switched on only user-wide (often an inline or built-in one) with no
-  # folder on this Mac declares nothing: warn and skip (1).
+  # A plugin the project's shared list names (as applied here) must be found: stop (2).
   if ! folder="$(_ksp_plugin_folder "$plugin" "$root" 2>/dev/null)"; then
-    local sf
-    if _ksp_listed_plugins "$root" >/dev/null; then
-      echo "$plugin: is on this project's shared plugin list, but its folder was not found on this Mac (keel setup doctor says why)" >&2; return 2
-    fi
-    for sf in "$root/.claude/settings.local.json" "$root/.claude/settings.json"; do
-      [ -f "$sf" ] || continue
-      if jq -e --arg p "$plugin" \
-        '[(.enabledPlugins? // {}) | objects | to_entries[] | select(.value == true and (.key | split("@")[0]) == $p)] | length > 0' \
-        "$sf" >/dev/null 2>&1; then
-        echo "$plugin: is switched on in this project, but its folder was not found on this Mac" >&2; return 2
-      fi
-    done
-    echo "$plugin: is switched on user-wide, but its folder was not found on this Mac; its events are skipped" >&2; return 1
+    echo "$plugin: is on this project's shared plugin list, but its folder was not found on this Mac (keel setup doctor says why)" >&2; return 2
   fi
   real_folder="$(cd -P "$folder" 2>/dev/null && pwd -P)" || { echo "$plugin: its folder $folder cannot be entered" >&2; return 2; }
   [ -f "$real_folder/keel-plugin.json" ] || return 1
@@ -575,15 +556,18 @@ KSP_SYNC_MESSAGE="Keel: this Mac hasn't synced project settings yet; run \`keel-
 ksp_sync_file() { printf '%s/projects-sync.json\n' "$(ksp_flow_data_dir)"; }
 
 # Exit 0, printing KSP_SYNC_MESSAGE, when the project the folder $1 (default: the
-# current one) is in has keel-board switched on, has no effective profile (of either
+# current one) is in is one keel-board serves, has no effective profile (of either
 # shape), and keel-board's daemon has not yet synced this Mac's project list
 # (projects-sync.json is missing, unreadable, or does not list the project's id).
 # Exit 1, saying nothing, in every other case: a project that was synced and has
-# no profile may have none.
+# no profile may have none. keel-board serves it when its applied list names keel-board;
+# with no list applied (one just joined on this Mac has none until this very sync brings it),
+# when its board switch is on and keel-board has run here (its daemon's build is there).
 ksp_sync_missing() {
   local dir="${1:-$PWD}" root id f
   root="$(ksp_project_root "$dir")" || return 1
-  ksp_plugin_on keel-board "$root" || return 1
+  if _ksp_listed_plugins "$(ksp_main_root "$root")" >/dev/null; then ksp_plugin_on keel-board "$root" || return 1
+  else ksp_switch board "$root" && [ -s "$(ksp_flow_data_dir)/daemon/build.json" ] || return 1; fi
   ksp_profile_kind "$dir" >/dev/null 2>&1 && return 1
   id="$(ksp_project_id "$dir")" || return 1
   f="$(ksp_sync_file)"

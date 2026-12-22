@@ -18,7 +18,7 @@ export interface Locations {
   home: string;
   /** Claude Code's config folder. */
   claudeDir: string;
-  /** The Keel config folder (plugins.json: clones). */
+  /** The Keel config folder (projects.json, dev.json). */
   configDir: string;
 }
 
@@ -61,21 +61,12 @@ export function listedPluginKeys(root: string, loc: Locations, fs: RootFs = real
   return null;
 }
 
-/** `<name>@<marketplace>` keys switched on in the project: its shared list as this Mac applied it, else any settings file of the project that sets one to `true`, sorted (twin of plugin-jobs.ts enabledPluginKeys). */
+/** `<name>@<marketplace>` keys switched on in the project: its shared list as this Mac applied it, none without one, sorted (twin of plugin-jobs.ts enabledPluginKeys). */
 export function enabledPluginKeys(root: string, loc: Locations, fs: RootFs = realFs): string[] {
-  const listed = listedPluginKeys(root, loc, fs);
-  if (listed) return listed;
-  const on = new Set<string>();
-  for (const f of [join(root, '.claude', 'settings.local.json'), join(root, '.claude', 'settings.json'), join(loc.claudeDir, 'settings.json')]) {
-    const ep = readJson(fs, f);
-    const enabled = isObject(ep) && isObject(ep.enabledPlugins) ? ep.enabledPlugins : null;
-    if (!enabled) continue;
-    for (const [k, v] of Object.entries(enabled)) if (v === true && /^[^@\s]+@[^@\s]+$/.test(k)) on.add(k);
-  }
-  return [...on].sort();
+  return listedPluginKeys(root, loc, fs) ?? [];
 }
 
-/** The folder of `<plugin>@<marketplace>` as Claude Code loads it for the project; for `<name>@keel` the dev marker's clone first and, for any, Keel's own copy of that marketplace's plugin after a directory marketplace (twin of plugin-jobs.ts findPluginFolder). */
+/** The folder `<plugin>@<marketplace>` runs from for the project: `<name>@keel` from the dev marker's clone or Keel's own copy only; another marketplace's from a directory marketplace, Keel's copy of it or Claude Code's records (twin of plugin-jobs.ts findPluginFolder). */
 export function findPluginFolder(key: string, projectRoot: string, loc: Locations, fs: RootFs = realFs): string | null {
   const at = key.indexOf('@');
   const name = key.slice(0, at);
@@ -86,8 +77,7 @@ export function findPluginFolder(key: string, projectRoot: string, loc: Location
   };
 
   if (market === KEEL_MARKETPLACE) {
-    const dev = devPluginRoot(name, { KEEL_CONFIG_DIR: loc.configDir }, loc.home, fs);
-    if (dev) return dev;
+    return devPluginRoot(name, { KEEL_CONFIG_DIR: loc.configDir }, loc.home, fs) ?? keelCopyRoot(name, loc.home, fs, market);
   }
   const markets = readJson(fs, join(loc.claudeDir, 'plugins', 'known_marketplaces.json'));
   const m = isObject(markets) && isObject(markets[market]) ? markets[market] : null;
@@ -112,9 +102,7 @@ export function findPluginFolder(key: string, projectRoot: string, loc: Location
     const chosen = chooseInstalled(entries, projectRoot, null, fs);
     if (chosen?.installPath) return chosen.installPath;
   }
-  const reg = readJson(fs, join(loc.configDir, 'plugins.json'));
-  const rec = isObject(reg) && isObject(reg[name]) ? reg[name] : null;
-  return rec && rec.mode === 'local' && typeof rec.root === 'string' && fs.isDir(rec.root) ? rec.root : null;
+  return null;
 }
 
 export interface SwitchedOnPlugin {

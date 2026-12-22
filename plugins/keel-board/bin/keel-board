@@ -153,6 +153,9 @@ case "$cmd" in
     # cache copy (scripts/newer-build.sh kb_keel_copy_root; not under either dev marker).
     if [ "$TRY" = 0 ] && KEEL_COPY="$(kb_keel_copy_root "$(jq -r '.version // empty' "$PLUGIN_ROOT/.claude-plugin/plugin.json" 2>/dev/null)" "$PLUGIN_ROOT" "$DATA_DIR")"; then
       echo "[keel-board] Keel's own copy of keel-board is not older than this copy: handing over to $KEEL_COPY" >&2
+      # Held there by a person: it builds itself, whatever built last. A keel-board from before 0.45
+      # doesn't know holds and would hand back to this copy, for ever.
+      if kb_held >/dev/null; then export KEEL_BOARD_ALLOW_OLDER=1; fi
       exec "$KEEL_COPY/bin/keel-board" open
     fi
     # Rebuild when missing OR when the bundled board source changed — otherwise

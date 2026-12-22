@@ -1,39 +1,36 @@
 // lib/ksroot.ts — find a Keel plugin's folder from the daemon (launchd: no
 // plugin env, bare PATH), in the same order as the keel plugin's lib/keel-root.sh
-// (ksr_live_root). The folder is derived from Claude Code's own records each
-// time, never from a remembered versioned cache folder (those go stale on update):
+// (ksr_live_root). The folder is looked up each time, never remembered as a versioned
+// folder (those go stale on update):
 //   1. KEEL_ROOT_<NAME> (upper-cased, - → _)
 //   2. the dev marker (<config folder>/dev.json { root }): <root>/plugins/<name>, its plugin.json
 //      must name <name> (keel-home.mjs devPluginRoot)
-//   3. a directory marketplace: known_marketplaces.json's keel entry with
-//      source.source == "directory" → <installLocation>/plugins/<name> (its
-//      plugin.json must name <name>); Claude Code reads it in place, so stale
-//      cache entries in installed_plugins.json don't count
+//   3. another marketplace's plugin only: a directory marketplace in known_marketplaces.json →
+//      <installLocation>/plugins/<name> (its plugin.json must name <name>); Claude Code reads it in place
 //   4. Keel's own copy: ~/.keel/plugins/<name>/code/current resolved to its real <version> folder
 //      (a running process never sees the pointer move), its plugin.json must name <name>
 //      (keel-home.mjs keelCopyRoot)
-//   5. the chosen installed_plugins.json (v2) entry of <name>@keel, skipping
-//      entries whose installPath is gone: the local/project entry whose
-//      projectPath contains cwd (longest), then the KarmaSuite checkout's entry
+//   5. another marketplace's plugin only: the chosen installed_plugins.json (v2) entry of
+//      <name>@<marketplace>, skipping entries whose installPath is gone: the local/project entry
+//      whose projectPath contains cwd (longest), then the KarmaSuite checkout's entry
 //      (projectPath == KEEL_PROJECT_ROOT_PATH, env or ${KEEL_CONFIG_DIR}/keel.env),
 //      then a user/managed entry, then the highest version
-//   6. the registry <config folder>/plugins.json (lib/keel-home.mjs), entries with
-//      mode "local" (a clone) only
-//   7. the sibling folder next to this plugin (a clone: plugins/<name>; its
+//   6. the sibling folder next to this plugin (a clone: plugins/<name>; its
 //      plugin.json must name <name>)
-//   8. (ksPluginRoot only) `claude plugin list --json` through the login shell
-// Steps 1–7 are liveRoot, a pure function of its context (and fs reader);
-// web/lib/ksroot.ts carries a twin (ksroot.test.ts checks they agree).
-import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+// A plugin named keel or keel-* never comes from Claude Code's records (docs/app-neutral-setup-plan.md,
+// "Step 10"), and `claude` is never started. liveRoot is a pure function of its context (and fs
+// reader); web/lib/ksroot.ts carries a twin (ksroot.test.ts checks they agree).
+import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { childEnv } from './child-env.js';
 import { expandHome } from './ksconfig.js';
 import { configDir, devPluginRoot, keelCopyRoot } from './keel-home.mjs';
 
 export const KEEL_MARKETPLACE = 'keel';
+
+/** Keel's own plugins, by name: no other marketplace may have such a name (keel-copies.mjs), and they never come from Claude Code's records. */
+export const isKeelPlugin = (name: string): boolean => /^keel($|-)/.test(name);
 
 /** File access liveRoot needs; tests pass an in-memory one. */
 export interface RootFs {
@@ -70,7 +67,7 @@ export const realFs: RootFs = {
 
 export interface RootContext {
   home: string;
-  /** The Keel config folder (registry, keel.env; lib/keel-home.mjs configDir). */
+  /** The Keel config folder (dev.json, keel.env; lib/keel-home.mjs configDir). */
   configDir: string;
   cwd: string;
   /** The KarmaSuite checkout (KEEL_PROJECT_ROOT_PATH); undefined → read <configDir>/keel.env. */
@@ -143,7 +140,7 @@ function newest(entries: InstalledEntry[]): InstalledEntry | undefined {
   return [...entries].sort((a, b) => compareVersions(String(b.version ?? '0'), String(a.version ?? '0')))[0];
 }
 
-/** Pick the installed entry a session in `cwd` loads (see the header, step 3). */
+/** Pick the installed entry a session in `cwd` loads (see the header, step 5). */
 export function chooseInstalled(
   entries: InstalledEntry[],
   cwd: string,
@@ -172,7 +169,7 @@ export function chooseInstalled(
   return newest(live) ?? null;
 }
 
-/** A Keel plugin's current folder (steps 1–7 of the header), or null. Never spawns. */
+/** A Keel plugin's current folder (see the header), or null. */
 export function liveRoot(name: string, ctx: RootContext): string | null {
   const fs = ctx.fs ?? realFs;
   const claudeDir = ctx.claudeDir || join(ctx.home, '.claude');
@@ -185,17 +182,18 @@ export function liveRoot(name: string, ctx: RootContext): string | null {
   const dev = devPluginRoot(name, { ...ctx.env, KEEL_CONFIG_DIR: ctx.configDir }, ctx.home, fs);
   if (dev) return dev;
 
-  // 3. a directory marketplace, read in place
-  const markets = readJson<Record<string, { source?: { source?: string; path?: string }; installLocation?: string }>>(
-    fs,
-    join(claudeDir, 'plugins', 'known_marketplaces.json'),
-  );
-  const market = markets?.[KEEL_MARKETPLACE];
-  if (market?.source?.source === 'directory') {
-    const location = market.installLocation || market.source.path;
-    if (location) {
-      const dir = join(location, 'plugins', name);
-      if (fs.isDir(dir) && declaresName(fs, dir, name)) return dir;
+  // 3. another marketplace's plugin: a directory marketplace, read in place
+  const own = isKeelPlugin(name);
+  if (!own) {
+    const markets = readJson<Record<string, { source?: { source?: string; path?: string }; installLocation?: string } | null>>(
+      fs,
+      join(claudeDir, 'plugins', 'known_marketplaces.json'),
+    );
+    for (const market of Object.values(markets ?? {})) {
+      if (market?.source?.source !== 'directory') continue;
+      const location = market.installLocation || market.source.path;
+      const dir = location ? join(location, 'plugins', name) : null;
+      if (dir && fs.isDir(dir) && declaresName(fs, dir, name)) return dir;
     }
   }
 
@@ -203,30 +201,27 @@ export function liveRoot(name: string, ctx: RootContext): string | null {
   const copy = keelCopyRoot(name, ctx.home, fs);
   if (copy) return copy;
 
-  // 5. the installed entry this cwd / the KarmaSuite checkout loads
-  const installed = readJson<{ plugins?: Record<string, InstalledEntry[] | InstalledEntry> }>(
-    fs,
-    join(claudeDir, 'plugins', 'installed_plugins.json'),
-  );
-  const listed = installed?.plugins?.[`${name}@${KEEL_MARKETPLACE}`];
-  const entries = (Array.isArray(listed) ? listed : listed ? [listed] : []).filter(
-    (e): e is InstalledEntry => !!e && typeof e === 'object' && typeof e.installPath === 'string',
-  );
-  if (entries.length) {
-    const projectPath =
-      ctx.projectPath !== undefined
-        ? ctx.projectPath
-        : projectPathFromEnvFile(fs.read(join(ctx.configDir, 'keel.env')), ctx.home);
-    const chosen = chooseInstalled(entries, ctx.cwd, projectPath || null, fs);
-    if (chosen?.installPath) return chosen.installPath;
+  // 5. another marketplace's plugin: the installed entry this cwd / the KarmaSuite checkout loads
+  if (!own) {
+    const installed = readJson<{ plugins?: Record<string, InstalledEntry[] | InstalledEntry> }>(
+      fs,
+      join(claudeDir, 'plugins', 'installed_plugins.json'),
+    );
+    const entries = Object.entries(installed?.plugins ?? {})
+      .filter(([key]) => key.startsWith(`${name}@`))
+      .flatMap(([, v]) => v)
+      .filter((e): e is InstalledEntry => !!e && typeof e === 'object' && typeof e.installPath === 'string');
+    if (entries.length) {
+      const projectPath =
+        ctx.projectPath !== undefined
+          ? ctx.projectPath
+          : projectPathFromEnvFile(fs.read(join(ctx.configDir, 'keel.env')), ctx.home);
+      const chosen = chooseInstalled(entries, ctx.cwd, projectPath || null, fs);
+      if (chosen?.installPath) return chosen.installPath;
+    }
   }
 
-  // 6. the registry, clones only
-  const reg = readJson<Record<string, { root?: string; mode?: string }>>(fs, join(ctx.configDir, 'plugins.json'));
-  const rec = reg?.[name];
-  if (rec?.mode === 'local' && rec.root && fs.isDir(rec.root)) return rec.root;
-
-  // 7. the sibling folder
+  // 6. the sibling folder
   if (ctx.pluginsDir) {
     const dir = join(ctx.pluginsDir, name);
     if (fs.isDir(dir) && declaresName(fs, dir, name)) return dir;
@@ -260,59 +255,7 @@ export function rootContext(): RootContext {
   };
 }
 
-export function registryPath(): string {
-  return join(configDir(), 'plugins.json');
-}
-
-/** The registry's root for <name>, clones (mode "local") only. */
-export function fromRegistry(name: string, file = registryPath()): string | null {
-  try {
-    const reg = JSON.parse(readFileSync(file, 'utf8')) as Record<string, { root?: string; mode?: string }>;
-    const rec = reg[name];
-    return rec?.mode === 'local' && rec.root && existsSync(rec.root) ? rec.root : null;
-  } catch {
-    return null;
-  }
-}
-
-interface ListedPlugin {
-  id?: string;
-  readFromFolder?: string;
-  installPath?: string;
-  lastUpdated?: string;
-}
-
-/** The newest `<name>@<any marketplace>` in `claude plugin list --json` output. */
-export function fromPluginList(name: string, json: string): string | null {
-  try {
-    const list = JSON.parse(json) as ListedPlugin[];
-    const hits = list
-      .filter((p) => (p.id ?? '').startsWith(`${name}@`))
-      .sort((a, b) => (a.lastUpdated ?? '').localeCompare(b.lastUpdated ?? ''));
-    const p = hits[hits.length - 1];
-    const root = p?.readFromFolder || p?.installPath;
-    return root && existsSync(root) ? root : null;
-  } catch {
-    return null;
-  }
-}
-
-const LOGIN_PRELUDE =
-  '{ [ -f "$HOME/.zprofile" ] && source "$HOME/.zprofile"; ' +
-  '[ -f "$HOME/.zshrc" ] && source "$HOME/.zshrc"; } 2>/dev/null;';
-
+/** A Keel plugin's current folder as this process sees it, or null. */
 export function ksPluginRoot(name: string): string | null {
-  const live = liveRoot(name, rootContext());
-  if (live) return live;
-  try {
-    const out = execFileSync('/bin/zsh', ['-c', `${LOGIN_PRELUDE} claude plugin list --json`], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-      timeout: 20_000,
-      env: childEnv(),
-    });
-    return fromPluginList(name, out);
-  } catch {
-    return null;
-  }
+  return liveRoot(name, rootContext());
 }

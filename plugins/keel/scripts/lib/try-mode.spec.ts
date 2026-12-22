@@ -4,7 +4,7 @@
 // runs the real scripts in a throwaway HOME and config folder.
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -30,6 +30,14 @@ function fixture() {
   // An old (v2) shim, which the hook rewrites once outside try mode.
   const shim = join(home, '.local', 'bin', 'keel')
   writeFileSync(shim, '#!/bin/bash\n# keel-shim v2\nn=keel c=keel\nexit 0\n', { mode: 0o755 })
+  // Keel's own copy: without one the hook leaves the old shim.
+  const code = join(home, '.keel-copy', '1.0.0')
+  mkdirSync(join(code, '.claude-plugin'), { recursive: true })
+  writeFileSync(join(code, '.claude-plugin', 'plugin.json'), '{"name":"keel"}')
+  const withCopy = () => {
+    mkdirSync(join(home, '.keel', 'plugins', 'keel', 'code'), { recursive: true })
+    symlinkSync(code, join(home, '.keel', 'plugins', 'keel', 'code', 'current'))
+  }
   const run = (more: Record<string, string>) =>
     spawnSync(join(SCRIPTS_DIR, 'ensure-setup.sh'), [], {
       cwd: repo,
@@ -47,11 +55,12 @@ function fixture() {
         ...more,
       },
     })
-  return { home, cfg, repo, shim, run }
+  return { home, cfg, repo, shim, run, withCopy }
 }
 
 test('ensure-setup.sh outside try mode: rewrites the old shim and imports the legacy checkout (control)', () => {
   const f = fixture()
+  f.withCopy()
   const r = f.run({})
   assert.equal(r.status, 0, r.stderr)
   assert.match(readFileSync(f.shim, 'utf8'), /# keel-shim v4/, 'the old shim is rewritten')
@@ -59,7 +68,7 @@ test('ensure-setup.sh outside try mode: rewrites the old shim and imports the le
   assert.match(readFileSync(join(f.cfg, 'projects.json'), 'utf8'), /legacyImported/)
 })
 
-test('ensure-setup.sh with KEEL_TRY=1: no shim rewrite, no legacy import, the registry only in the try config', () => {
+test('ensure-setup.sh with KEEL_TRY=1: no shim rewrite, no legacy import, nothing written', () => {
   const f = fixture()
   const before = readFileSync(f.shim, 'utf8')
   const r = f.run({ KEEL_TRY: '1' })
@@ -67,8 +76,7 @@ test('ensure-setup.sh with KEEL_TRY=1: no shim rewrite, no legacy import, the re
   assert.equal(readFileSync(f.shim, 'utf8'), before, 'the shim is untouched')
   assert.ok(!existsSync(join(f.cfg, 'projects.json')), 'nothing imported onto the list')
   assert.ok(!existsSync(join(f.cfg, 'projects.import-failed')))
-  // The only write is the clone's own entry in the try config's registry.
-  assert.deepEqual(JSON.parse(readFileSync(join(f.cfg, 'plugins.json'), 'utf8')).keel.root, PLUGIN_ROOT)
+  assert.ok(!existsSync(join(f.cfg, 'plugins.json')), 'the registry from before keel 2.39 is no longer written')
   assert.ok(!existsSync(join(f.home, '.config', 'keel')), 'the normal config folder is never created')
   assert.ok(!existsSync(join(f.home, '.keel')), 'nor is ~/.keel')
 })

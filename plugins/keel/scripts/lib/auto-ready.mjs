@@ -85,7 +85,7 @@ function projectIdOf(dir) {
   return id || null
 }
 
-/** keel-messaging is switched on in the project: its shared list, else Claude Code's switches (lib/plugin-list.mjs). */
+/** keel-messaging is switched on in the project: its shared list as applied here (lib/plugin-list.mjs). */
 function messagingOn(dir, env) {
   return pluginsOn(mainOf(dir), env).includes(PLUGIN)
 }

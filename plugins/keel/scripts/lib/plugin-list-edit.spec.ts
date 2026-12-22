@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { dependsOnKeel, keyProblem, neededBy, seedFromClaude, withDependencies, withPlugin, withoutPlugin } from './plugin-list-edit.js'
 import { SCRIPTS_DIR } from './env.js'
@@ -68,8 +68,8 @@ test('keel project plugins: seed once, add, remove, list --json; the marketplace
   assert.deepEqual(l.plugins, ['keel-linear@keel', 'ks-karmasuite@karmasuite'])
   assert.deepEqual(l.marketplaces, { karmasuite: { source: 'github', repo: 'example/ks' } })
   assert.equal(l.applied, null, 'nothing applied on this Mac yet')
-  assert.deepEqual(l.on, ['keel-linear'], 'so Claude Code\'s switches still decide here, not the shared list')
-  assert.match(kp().stdout, /Applied on this Mac: not yet/)
+  assert.deepEqual(l.on, [], 'so only keel is on here')
+  assert.match(kp().stdout, /Applied on this Mac: not yet, so only keel is on here/)
   assert.equal(kp('add', 'x@nowhere').status, 1, 'a marketplace nobody knows')
   // --from names a new marketplace; a different repository for one the list has is refused, the same one is fine.
   assert.equal(kp('add', 'x@nowhere', '--from', '-u@host:/x').status, 1)
@@ -85,6 +85,38 @@ test('keel project plugins: seed once, add, remove, list --json; the marketplace
   assert.equal(kp('remove', 'ks-karmasuite').status, 1)
   const entry = JSON.parse(readFileSync(join(cfg, 'projects.json'), 'utf8')).projects.p1
   assert.equal(entry.settings.agent, 'codex', 'other settings kept')
+})
+
+test("keel project add: a new project's list starts with what Claude Code has on there, shown before the yes; nothing on: no list; a known id: the list comes from the board", () => {
+  const home = tmp(), cfg = join(home, '.keel', 'config')
+  const repo = (enabled?: Record<string, boolean>) => {
+    const root = tmp()
+    execFileSync('git', ['init', '-q', '-b', 'main', root])
+    if (enabled) put(join(root, '.claude', 'settings.local.json'), { enabledPlugins: enabled })
+    return root
+  }
+  // No keel-board on this PATH answers, so no store is asked.
+  const env = { ...process.env, HOME: home, KEEL_CONFIG_DIR: cfg, CLAUDE_CONFIG_DIR: join(home, '.claude'), KEEL_BOARD_DATA: join(home, 'board'), KEEL_ROOT_KEEL_BOARD: '', PATH: `${dirname(process.execPath)}:/usr/bin:/bin` }
+  const add = (cwd: string, ...a: string[]) => spawnSync(join(SCRIPTS_DIR, 'keel-project'), ['add', ...a], { cwd, env, encoding: 'utf8' })
+  const entries = () => Object.values(JSON.parse(readFileSync(join(cfg, 'projects.json'), 'utf8')).projects) as { id: string; settings?: { keelPlugins?: string[] }; keelPluginsApplied?: string[] }[]
+
+  const one = add(repo({ 'keel@keel': true, 'keel-linear@keel': true, 'keel-grain@keel': false, 'neon@other': true }), '--prefix', 'ONE', '--yes')
+  assert.equal(one.status, 0, one.stderr)
+  assert.match(one.stdout, /these Keel plugins are on, beside keel \(its shared plugin list\): keel-linear@keel/)
+  assert.match(one.stdout, /left out: neon@other/)
+  assert.match(one.stdout, /keel setup sync/)
+  assert.deepEqual(entries()[0].settings?.keelPlugins, ['keel-linear@keel'])
+  assert.equal(entries()[0].keelPluginsApplied, undefined, 'only keel setup sync says it is applied')
+
+  const two = add(repo({ 'keel@keel': true }), '--prefix', 'TWO', '--yes')
+  assert.equal(two.status, 0, two.stderr)
+  assert.match(two.stdout, /none yet \(keel project plugins add/)
+  assert.equal(entries()[1].settings, undefined, 'nothing on: no list to apply')
+
+  const three = add(repo({ 'keel-linear@keel': true }), '--id', 'from-elsewhere', '--prefix', 'THR', '--yes')
+  assert.equal(three.status, 0, three.stderr)
+  assert.equal(entries().find((e) => e.id === 'from-elsewhere')?.settings, undefined)
+  assert.match(three.stdout, /once keel-board has brought the list to this Mac/)
 })
 
 test('withDependencies / neededBy: a bundle brings its tracked dependencies; keel never; one it needs can\'t go', () => {

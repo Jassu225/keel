@@ -8,6 +8,8 @@ import { fileURLToPath } from 'node:url';
 export interface FixtureCase {
   name: string;
   plugin: string;
+  /** Default keel. */
+  marketplace?: string;
   cwd: string;
   env?: Record<string, string>;
   plugins?: Record<string, string>;

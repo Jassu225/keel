@@ -8,9 +8,8 @@
 // reachable, 3 use the SendMessage tool (nothing was sent).
 import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { existsSync, readFileSync, realpathSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { basename, join } from 'node:path'
+import { readFileSync, realpathSync } from 'node:fs'
+import { basename } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { dataDir, inboxRoot } from './lib/paths.mjs'
 import { appOf, askerRow, findTarget, label, routesTo, targetId, withRoutes } from './lib/routes.mjs'
@@ -60,22 +59,9 @@ function projectInfo() {
   } catch {
     return null
   }
-  const expand = (d) => (d.startsWith('~/') ? join(homedir(), d.slice(2)) : d)
-  const root = (p.roots ?? []).map(expand).find((d) => existsSync(d)) ?? null
-  return { id: p.id ?? null, name: p.name ?? null, messaging: root ? pluginOn(root, 'keel-messaging') : false }
-}
-
-/** The same rule keel-board uses: a settings file of the project (or the user) sets `<plugin>@…` to true. */
-function pluginOn(root, plugin) {
-  const files = [join(root, '.claude', 'settings.local.json'), join(root, '.claude', 'settings.json'), join(homedir(), '.claude', 'settings.json')]
-  return files.some((f) => {
-    try {
-      const ep = JSON.parse(readFileSync(f, 'utf8')).enabledPlugins ?? {}
-      return Object.entries(ep).some(([k, v]) => v === true && k.startsWith(`${plugin}@`))
-    } catch {
-      return false
-    }
-  })
+  // The rule every Keel reader uses: the project's shared plugin list as this Mac applied it names the plugin.
+  const on = Array.isArray(p.keelPluginsApplied) && p.keelPluginsApplied.some((k) => typeof k === 'string' && k.replace(/@.*$/, '') === 'keel-messaging')
+  return { id: p.id ?? null, name: p.name ?? null, messaging: on }
 }
 
 /** What is known of this Mac when no session row is the asker (a plain terminal). */

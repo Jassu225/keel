@@ -71,9 +71,9 @@ const put = (p: string, text: string, mode = 0o644) => { mkdirSync(dirname(p), {
 mkdirSync(repo, { recursive: true })
 const env: NodeJS.ProcessEnv = { HOME: home, PATH: process.env.PATH, TMPDIR: process.env.TMPDIR, KEEL_ROOT_KEEL_BOARD: board, CODEX_HOME: join(home, '.codex') }
 for (const a of [['init', '-q'], ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'x']]) execFileSync('git', a, { cwd: repo, env })
-put(join(home, '.keel/config/projects.json'), JSON.stringify({ v: 1, projects: { 'trial-abc': { id: 'trial-abc', name: 'trial', roots: [repo], remotes: [] } } }))
+const list = (...keelPluginsApplied: string[]) => put(join(home, '.keel/config/projects.json'), JSON.stringify({ v: 1, projects: { 'trial-abc': { id: 'trial-abc', name: 'trial', roots: [repo], remotes: [], keelPluginsApplied } } }))
+list()
 const devices = (d: object) => put(join(board, 'bin/keel-board'), `#!/bin/bash\n[ "$1 $2 $3" = "devices --json --cache" ] || exit 2\ncat <<'JSON'\n${JSON.stringify({ source: 'cache', devices: [d] })}\nJSON\n`, 0o755)
-const claudeSettings = (plugins: object) => put(join(repo, '.claude/settings.local.json'), JSON.stringify({ enabledPlugins: plugins }))
 const ready = (...a: string[]) => spawnSync(join(SCRIPTS, 'keel'), ['auto-ready', repo, ...a], { env, encoding: 'utf8' })
 
 test('keel auto-ready: Claude Code yes; Codex only with keel-messaging on both sides', () => {
@@ -84,7 +84,7 @@ test('keel auto-ready: Claude Code yes; Codex only with keel-messaging on both s
   assert.equal(refused.status, 1)
   assert.match(refused.stderr, /keel-messaging, which isn't switched on in this project/)
 
-  claudeSettings({ 'keel-messaging@keel': true })
+  list('keel-messaging@keel')
   devices({ label: 'B', self: false, masterProjects: ['trial-abc'], projectPlugins: { 'trial-abc': ['keel'] } })
   assert.match(ready('--app', 'codex').stderr, /isn't switched on in this project on B/)
 

@@ -11,7 +11,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 
 import { SCRIPTS_DIR } from './env.js'
-import { planAdd, writeRegistry } from './project.js'
+import { findByRoot, planAdd, readRegistry, writeRegistry } from './project.js'
 import { OUTSIDE_PROFILE_FLAG, sourceNames, sourceRefusal } from './source-guard.js'
 
 function git(cwd: string, ...args: string[]) {
@@ -49,8 +49,12 @@ function fixture() {
   const loose = repo('loose', 'git@github.com:acme/kar.git')
   for (const dir of [kar, mine, other]) writeRegistry(planAdd(dir, { file, home }).registry, file)
   // kar switches on the plugins of the sources it names (linear and slack count only while they are on).
-  mkdirSync(join(kar, '.claude'), { recursive: true })
-  writeFileSync(join(kar, '.claude', 'settings.local.json'), JSON.stringify({ enabledPlugins: { 'keel-slack@keel': true, 'keel-linear@keel': true } }))
+  const applied = (...keys: string[]) => {
+    const reg = readRegistry(file)
+    Object.assign(findByRoot(reg, kar, home)!, { keelPluginsApplied: keys })
+    writeRegistry(reg, file)
+  }
+  applied('keel-slack@keel', 'keel-linear@keel')
   const karProfile = profile('ks-kar', {
     project: { remotes: ['github.com/acme/kar'] },
     sources: [{ name: 'slack', use: 'chat', can: ['context'] }, 'linear'],
@@ -79,7 +83,7 @@ function fixture() {
     )
     return { status: r.status, out: r.stdout, err: r.stderr }
   }
-  return { base, home, file, kar, mine, other, loose, karProfile, env, opts: { file, home, env }, cli }
+  return { applied, base, home, file, kar, mine, other, loose, karProfile, env, opts: { file, home, env }, cli }
 }
 
 test('sourceNames: a name, or an entry with a name', () => {
@@ -97,11 +101,11 @@ test('sourceRefusal: only what the project names; anything outside the list', ()
   git(f.kar, 'worktree', 'add', '-q', '-b', 'wt', join(f.base, 'kar-wt'))
   assert.equal(sourceRefusal('slack', join(f.base, 'kar-wt'), f.opts), null)
   // Named, but its plugin is not switched on in the project: not a source.
-  writeFileSync(join(f.kar, '.claude', 'settings.local.json'), JSON.stringify({ enabledPlugins: { 'keel-linear@keel': true } }))
+  f.applied('keel-linear@keel')
   assert.match(sourceRefusal('slack', f.kar, f.opts) ?? '', /names slack in its profile, but the keel-slack plugin is not switched on there/)
   assert.match(sourceRefusal('grain', f.kar, f.opts) ?? '', /does not use grain\. Its sources are: its backlog file, what you say, linear\./)
   assert.equal(sourceRefusal('linear', f.kar, f.opts), null)
-  writeFileSync(join(f.kar, '.claude', 'settings.local.json'), JSON.stringify({ enabledPlugins: { 'keel-slack@keel': true, 'keel-linear@keel': true } }))
+  f.applied('keel-slack@keel', 'keel-linear@keel')
   // On the list with no profile, and with a profile that names other sources.
   for (const dir of [f.mine, f.other]) {
     for (const source of ['slack', 'linear', 'grain']) {

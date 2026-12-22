@@ -14,14 +14,16 @@ const put = (file: string, text: string): void => {
   writeFileSync(file, text);
 };
 
-/** A project at <d>/proj with plugins `alpha@mk` (a directory marketplace) and `off@mk` (not switched on), Claude config at <d>/claude. */
+/** A project at <d>/proj with plugins `alpha@mk` (a directory marketplace) on its applied list and `off@mk` (not on it), Claude config at <d>/claude. */
 function setup() {
   const d = tmp();
   const loc: Locations = { home: d, claudeDir: join(d, 'claude'), configDir: join(d, 'keel') };
   const root = join(d, 'proj');
   const mk = join(d, 'mk');
-  put(join(root, '.claude', 'settings.local.json'), JSON.stringify({ enabledPlugins: { 'alpha@mk': true, 'off@mk': false } }));
-  put(join(loc.claudeDir, 'settings.json'), JSON.stringify({ enabledPlugins: { 'beta@mk': true } }));
+  mkdirSync(root, { recursive: true });
+  put(join(loc.configDir, 'projects.json'), JSON.stringify({ v: 1, projects: { p: { id: 'p', name: 'p', roots: ['~/proj'], keelPluginsApplied: ['beta@mk', 'alpha@mk'] } } }));
+  // What Claude Code has on says nothing.
+  put(join(root, '.claude', 'settings.local.json'), JSON.stringify({ enabledPlugins: { 'off@mk': true } }));
   put(join(loc.claudeDir, 'plugins', 'known_marketplaces.json'), JSON.stringify({ mk: { source: { source: 'directory', path: mk }, installLocation: mk } }));
   put(join(mk, '.claude-plugin', 'marketplace.json'), JSON.stringify({ plugins: [{ name: 'alpha', source: './plugins/alpha' }, { name: 'beta', source: './plugins/beta' }] }));
   for (const n of ['alpha', 'beta', 'off']) put(join(mk, 'plugins', n, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: n }));
@@ -38,9 +40,10 @@ function setup() {
   return { d, loc, root, a, mk };
 }
 
-test('enabledPluginKeys: any settings file, true only, sorted', () => {
+test('enabledPluginKeys: the shared list as applied here, sorted; none without one', () => {
   const s = setup();
   assert.deepEqual(enabledPluginKeys(s.root, s.loc), ['alpha@mk', 'beta@mk']);
+  assert.deepEqual(enabledPluginKeys(s.mk, s.loc), []);
 });
 
 test('switchedOnPlugins: names and folders; keel is always on', () => {
@@ -100,14 +103,14 @@ test('worktreeSetupEvents: each plugin’s before and after, name order; plugins
   ]);
 });
 
-// The shared fixture (plugins/keel/scripts/lib/fixtures/keel-root.json): key <plugin>@keel, projectRoot = cwd.
+// The shared fixture (plugins/keel/scripts/lib/fixtures/keel-root.json): key <plugin>@<marketplace>, projectRoot = cwd.
 // KEEL_ROOT_<NAME> is the shell's and liveRoot's; Claude Code's own view (findPluginFolder) has no such override.
 for (const c of fixtureCases.filter((x) => !x.env)) {
   test(`findPluginFolder fixture: ${c.name}`, () => {
     const l = layOut(c);
     try {
       const loc: Locations = { home: l.home, claudeDir: join(l.home, '.claude'), configDir: join(l.home, '.keel', 'config') };
-      assert.equal(findPluginFolder(`${c.plugin}@keel`, l.cwd, loc), l.want);
+      assert.equal(findPluginFolder(`${c.plugin}@${c.marketplace ?? 'keel'}`, l.cwd, loc), l.want);
     } finally {
       l.cleanup();
     }

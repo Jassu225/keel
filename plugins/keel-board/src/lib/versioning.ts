@@ -417,6 +417,8 @@ export interface VersionStatus {
   update: UpdateState | null;
   /** The daemon's last release check (`keel setup update --check`); null: none, out of date, or a dev build. */
   release: ReleaseStatus | null;
+  /** Behind on purpose: the release a person went back from (keel setup copies use); absent from an older daemon's file. */
+  heldFrom?: string | null;
   /** The notice last sent for this state (so a restart doesn't repeat it). */
   notified?: string | null;
   updatedAt: string;
@@ -541,6 +543,7 @@ export function behindMessage(
   s: Pick<VersionStatus, 'deviceName' | 'version' | 'storeVersion' | 'schemaVersion' | 'storeSchemaVersion' | 'versionBehind' | 'schemaBehind' | 'dev' | 'devReason' | 'update'> & {
     needsProjectMove?: boolean;
     release?: ReleaseStatus | null;
+    heldFrom?: string | null;
   },
   willUpdate: boolean,
 ): string | null {
@@ -566,6 +569,7 @@ export function behindMessage(
     : `is behind on the data format (schema ${s.schemaVersion} → ${s.storeSchemaVersion})`;
   const ro = s.schemaBehind ? '; its board is read-only' : '';
   if (updating) return `keel-board on ${s.deviceName} ${what}${ro}: updating`;
+  if (s.heldFrom) return `keel-board on ${s.deviceName} ${what}${ro}: held by \`keel setup copies use\` until a release newer than ${s.heldFrom}`;
   const reason = s.dev
     ? `dev build: ${s.devReason ?? 'not a release'}`
     : (failed ?? (s.update?.state === 'ok' ? 'the last update did not bring it up to date' : 'update by hand'));
@@ -589,6 +593,8 @@ export function decideVersion(input: {
   update: UpdateState | null;
   /** The daemon's last release check (release-check.json); absent: none. */
   release?: ReleaseCheck | null;
+  /** The release a person went back from on this Mac (heldRelease): up to it, an update would move nothing. */
+  held?: string | null;
   now: number;
   alive: (pid: number) => boolean;
   /**
@@ -611,7 +617,8 @@ export function decideVersion(input: {
         needsProjectMove: prev.needsProjectMove ?? false,
       };
   // Behind the store, or a new release the check found.
-  const behind = st.versionBehind || st.schemaBehind || (release?.state === 'available' && newInRelease(release).length > 0);
+  const held = input.held && (st.versionBehind || st.schemaBehind) && (!st.storeVersion || compareSemver(st.storeVersion, input.held) <= 0) ? input.held : null;
+  const behind = (!held && (st.versionBehind || st.schemaBehind)) || (release?.state === 'available' && newInRelease(release).length > 0);
   // A dev build never updates itself; nor does a folder that is neither a clone nor an install.
   const canAuto = behind && !code.dev && mode !== 'unknown';
   const running = updateRunning(update, alive);
@@ -631,6 +638,7 @@ export function decideVersion(input: {
     readOnlyWhy: readOnlyWhyOf(st.schemaBehind, st.needsProjectMove, unread),
     update,
     release,
+    heldFrom: held,
     updatedAt: new Date(now).toISOString(),
   };
   const msg = behindMessage(status, launchUpdate || running);

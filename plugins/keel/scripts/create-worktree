@@ -128,6 +128,11 @@ if [[ "${1:-}" == "--print-path" ]]; then
     exit 0
 fi
 
+# A plugin list this Mac has not applied yet: the worktree would miss its plugins' setup.
+if LIST_MESSAGE="$(ksp_list_unapplied "$MAIN_REPO_DIR" 2>/dev/null)"; then
+    error "$LIST_MESSAGE"
+    exit 1
+fi
 # Never silent: a Mac whose keel-board has synced projects but not this one makes no
 # worktree (projects-sync.json is there and lacks the project). With the file missing
 # altogether (a keel-board too old to write it, or not started) the worktree is made,

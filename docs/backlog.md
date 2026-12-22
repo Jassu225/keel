@@ -41,6 +41,23 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
 
 ## Keel (updates and guards)
 
+- **Cloud sessions for Codex too.** `keel session start --cloud` (keel 2.38.0)
+  starts a Claude Code cloud session only. Codex has cloud sessions as well, but
+  codex-cli 0.179.0 has no command that starts one (`codex cloud`:
+  "unrecognized subcommand", checked 2026-12-22), and OpenAI's docs found that
+  day name only the web, the desktop app, the IDE and GitHub comments. To do:
+  - Check again after Codex updates; once its CLI can start one, add
+    `--app codex` to `keel session start --cloud`.
+  - KarmaSuite's `pr-review` (`ks-master`, KS repo) from a Codex master, on a
+    Mac without Claude Code. Two routes to try: a `@codex review` comment on the
+    PR, which Codex answers with a review in its cloud (Code review must be on
+    for the repository; find out whether it can comment only P0 and P-critical
+    findings and approve the PR, as the skill does), or `codex review` on the
+    Mac, in a checkout of its own.
+  - Untested until then: `pr-review` from a Codex master on a Mac that has
+    Claude Code (Codex may ask to approve the command).
+  Asked by the user on 2026-12-22.
+
 - **Other plugins a project needs or wants, tracked and synced like Keel's.**
   App-neutral setup (docs/app-neutral-setup-plan.md) syncs only Keel's plugins
   and plugins that depend on Keel. Keel already depends on or recommends some

@@ -9,9 +9,8 @@
  * where it is switched on: the project's shared plugin list names it, as this Mac
  * applied it (its entry's `keelPluginsApplied`, `<name>@<marketplace>` each, this Mac's
  * own, written once every app here matches the shared `settings.keelPlugins`;
- * docs/app-neutral-setup-plan.md, section 2), or, until then, any of `<root>/.claude/settings.local.json`,
- * `<root>/.claude/settings.json` and `~/.claude/settings.json` sets
- * `enabledPlugins["<name>@<marketplace>"]` to true. `keel` counts as switched on
+ * docs/app-neutral-setup-plan.md, section 2). A project without a list has only `keel`;
+ * Claude Code's own switches are never read ("Step 10"). `keel` counts as switched on
  * wherever keel's own code runs.
  *
  * Hooks do the same with jq (lib/project.sh: ksp_plugin_on, ksp_ref_file); the two
@@ -44,16 +43,6 @@ export function parseRef(ref: unknown): { plugin: string; rest: string } | null 
   return m ? { plugin: m[1], rest: m[2] } : null;
 }
 
-function settingsFiles(root: string, opts: RefOptions): string[] {
-  const env = opts.env ?? process.env;
-  const home = opts.home ?? homedir();
-  return [
-    path.join(root, '.claude', 'settings.local.json'),
-    path.join(root, '.claude', 'settings.json'),
-    path.join(env.CLAUDE_CONFIG_DIR || path.join(home, '.claude'), 'settings.json'),
-  ];
-}
-
 const LISTED_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*(@[A-Za-z0-9._-]+)?$/;
 
 /**
@@ -78,25 +67,28 @@ export function listedPlugins(root: string, opts: RefOptions = {}): string[] | n
 /** The names of the plugins switched on for the project at `root`, `keel` always, sorted. */
 export function pluginsOn(root: string, opts: RefOptions = {}): string[] {
   const on = new Set<string>(['keel']);
-  const listed = listedPlugins(root, opts);
-  if (listed) {
-    for (const k of listed) on.add(k.replace(/@.*$/, ''));
-    return [...on].sort();
-  }
-  for (const file of settingsFiles(root, opts)) {
-    let data: unknown;
-    try {
-      data = JSON.parse(readFileSync(file, 'utf8'));
-    } catch {
-      continue; // missing or not JSON: switches nothing on
-    }
-    const enabled = (data as { enabledPlugins?: unknown } | null)?.enabledPlugins;
-    if (!enabled || typeof enabled !== 'object' || Array.isArray(enabled)) continue;
-    for (const [key, value] of Object.entries(enabled)) {
-      if (value === true) on.add(key.replace(/@.*$/, ''));
-    }
-  }
+  for (const k of listedPlugins(root, opts) ?? []) on.add(k.replace(/@.*$/, ''));
   return [...on].sort();
+}
+
+/**
+ * What to do when the project at `root` has a shared plugin list this Mac never applied, else null.
+ * Such a project is not one with only keel: `keel start` stops, as create-worktree does
+ * (lib/project.sh ksp_list_unapplied, the twin). Never in try mode, where nothing applies a list.
+ */
+export function unappliedList(root: string, opts: RefOptions = {}): string | null {
+  const env = opts.env ?? process.env;
+  if (env.KEEL_TRY === '1') return null;
+  const file = opts.registryFile ?? (env.KEEL_CONFIG_DIR ? path.join(env.KEEL_CONFIG_DIR, 'projects.json') : registryPath());
+  let entry: { settings?: { keelPlugins?: unknown }; keelPluginsApplied?: unknown } | null;
+  try {
+    entry = findByRoot(readRegistry(file), root, opts.home ?? homedir()) as typeof entry;
+  } catch {
+    return null;
+  }
+  const list = entry?.settings?.keelPlugins;
+  if (!Array.isArray(list) || list.length === 0 || Array.isArray(entry?.keelPluginsApplied)) return null;
+  return "This project's shared plugin list is not applied on this Mac yet, so its rules and setup would be missing. Run `keel setup sync`, then try again.";
 }
 
 /** The sources that have a Keel plugin of their own: one counts for a project only while its plugin is installed and switched on there (scripts/project-context keeps the same list). */
@@ -126,9 +118,8 @@ function liveRoot(name: string, root: string, opts: RefOptions): string | null {
 }
 
 /**
- * Plugin `name`'s folder on this Mac (`ksr_live_root`: directory marketplaces and
- * Claude Code's own install records, never `claude plugin list`, so a plugin that
- * is not here costs nothing), looked up from `cwd`; null when it is not found.
+ * Plugin `name`'s folder on this Mac (`ksr_live_root`, as `keel root` finds it), looked
+ * up from `cwd`; null when it is not found.
  */
 export function livePluginRoot(name: string, cwd: string = process.cwd()): string | null {
   return liveRoot(name, cwd, {});

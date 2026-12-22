@@ -210,6 +210,8 @@ export interface VersionStatus {
   update: UpdateState | null;
   /** The daemon's last release check; null: none, out of date, or a dev build (absent from an older daemon). */
   release?: ReleaseStatus | null;
+  /** Behind on purpose: the release a person went back from (keel setup copies use). */
+  heldFrom?: string | null;
   notified?: string | null;
   updatedAt: string;
 }

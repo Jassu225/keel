@@ -107,6 +107,13 @@ keel config list
   should an install be stopped, finished by every later sync before anything else.
   A plugin you switched on for the user stays on (the doctor names it). Undo: delete
   `claude.installs`; uninstall with `--scope user --keep-data` what should go.
+  **`keel setup copies use <plugin> <version>`** — goes back (or forward) to a copy
+  still here (`keel setup copies status` lists them; one is kept 14 days after it was
+  last used). Held there until a release newer than the one left; naming the one left
+  ends the hold (that copy is kept as long as the hold lasts). After one of keel-board:
+  `KEEL_BOARD_ALLOW_OLDER=1 keel-board restart`. A keel older than 2.39 doesn't know holds
+  and updates everything again within the hour; a keel-board older than 0.45 tries to every hour. Claude Code's own
+  installs stay as they are: a session's hooks run whichever is newer.
   **`keel setup shims`** — quiet: rewrites the
   `~/.local/bin` shims and prunes the registry (what `update` runs from the new
   copy).
@@ -123,19 +130,21 @@ keel config list
   `lib/keel-config.sh` (shell), `lib/env.ts` (TS CLIs).
 - **`keel root <plugin>`** — a Keel plugin's folder, resolved live on every call
   (`lib/keel-root.sh`): `KEEL_ROOT_<NAME>` → the dev marker's clone
-  (`~/.keel/config/dev.json`, `keel setup dev on|off`) → a directory marketplace's
-  folder (a clone read in place; stage 1) → Keel's own copy
+  (`~/.keel/config/dev.json`, `keel setup dev on|off`) → Keel's own copy
   (`~/.keel/plugins/<plugin>/code/current`, resolved to its real version folder;
-  `keel-copies.mjs`, `keel setup copies`; on a Mac without Claude Code also a project's own
-  plugins from another marketplace, `--only others`) → the `installed_plugins.json` entry for the
-  cwd's project (a worktree's own), then the KarmaSuite checkout's, then user scope,
-  highest version first (an entry whose folder is gone is skipped) → the registry
-  `~/.keel/config/plugins.json`, which keeps only clone roots and is no longer written by
-  hooks → the sibling folder → `claude plugin list --json`. Never use `../<plugin>`
+  `keel-copies.mjs`, `keel setup copies`) → the plugin beside the one running the resolver
+  (not in the shim). That is all for a `keel` or `keel-*` plugin: Claude Code's records are
+  never read for one, so without a copy it is not found (`keel setup copies ensure`, or
+  `plugins/keel/init` in a clone). A project's own plugin (`ks-karmasuite`) is looked for in a
+  directory marketplace's folder before its copy (copies only on a Mac without Claude Code,
+  `--only others`), and after it in `installed_plugins.json`: the entry for the cwd's project
+  (a worktree's own), then the KarmaSuite checkout's, then user scope, highest version first
+  (an entry whose folder is gone is skipped). Never use `../<plugin>`
   paths, and never store a versioned plugin-cache or copy path: an update leaves the
-  old folder behind. The `~/.local/bin` shims (`# keel-shim v4` plus `# keel-shim-rev 5`)
+  old folder behind. The `~/.local/bin` shims (`# keel-shim v4` plus `# keel-shim-rev 5` and `6`)
   carry the same resolver inline, with no folder baked in and no `claude` call; the
-  SessionStart hook rewrites older ones. `lib/fixtures/keel-root.json` is the one set of
+  SessionStart hook rewrites older ones, each only once its plugin has a copy (an older shim
+  still finds Claude Code's install). `lib/fixtures/keel-root.json` is the one set of
   cases every twin (shell, shim, keel-board's) runs.
 - **`keel session start [--dir <dir>] [--rc] [--local-plugin <name>]… ["<first message>"] [-- <agent args…>]`**
   — the command to start Claude for KarmaSuite. It runs `keel-claude`; with
@@ -228,7 +237,7 @@ New sessions are the project master's job (keel-master's `delegate`; `rules/keel
   - The window runs `keel-window <dir> <cmd…>` and, once the session ends, is the person's shell in that folder: ending a session never takes the window away. Only when Keel ends the session itself (a restart, `keel master stop`) does it close the window (`session-procs.mjs end`). Closing the window ends the session (the conversation stays in `/resume`).
   - `open` hands the caller's environment to the app, so `CLAUDE*`, `KEEL_*` and `TMUX*` are taken out first (a ticket opened by the master must not act as the master).
 - **`keel session start --cloud "<task>" [--name <name>] [--dir <checkout>]`** (`scripts/claude-keel-cloud`) starts a Claude Code **cloud** session, prints its link and returns. `claude --cloud` needs a terminal just to say it started one: it gets one nobody sees (macOS's `script`), so no window is left to close and no tmux is needed. No link after 90 s, or Claude ending without one: what Claude said, exit 1.
-- **`keel auto-ready <dir> [--app claude|codex]`** (`lib/auto-ready.mjs`): whether a session of that agent can run in auto-mode in that folder, that is, reach the project's master by some route. Claude Code: always. Codex: keel-messaging switched on in the project for Claude Code here and on the Mac that runs the project's master (keel-board's `devices --json --cache`, `projectPlugins`). Exit 0 (warnings, such as no Inbox tool in Codex, on stderr) or 1 with the reason and the fix. keel-board's `writeAuto` runs it only for a ticket whose `app` isn't Claude Code.
+- **`keel auto-ready <dir> [--app claude|codex]`** (`lib/auto-ready.mjs`): whether a session of that agent can run in auto-mode in that folder, that is, reach the project's master by some route. Claude Code: always. Codex: keel-messaging switched on in the project here and on the Mac that runs the project's master (keel-board's `devices --json --cache`, `projectPlugins`). Exit 0 (warnings, such as no Inbox tool in Codex, on stderr) or 1 with the reason and the fix. keel-board's `writeAuto` runs it only for a ticket whose `app` isn't Claude Code.
 - **`keel session restart [<ticket>] [--rc] [--local-plugin <name>]… [--dry-run]`** replaces a ticket's session. `--local-plugin` (repeatable) loads an on-demand plugin in the new session (`keel-master` is the one), as for `keel session start`. When the ticket's live `state.yaml` has `auto.on: true` (auto-mode, "Auto-mode state" below) it adds `--rc` by itself, once, and says so; `--dry-run` prints that too. The ticket defaults to this checkout's unit (`workflow-unit`).
   - It asks keel-board which Claude process works the ticket's worktree (`keel-board session <ticket> --json`; the daemon matches `~/.claude/sessions/<pid>.json` to cards by cwd). It picks the calling session when `$CLAUDE_PID` is one of them, else the newest.
   - It re-checks the pid's start time and command with `ps` before signalling it.

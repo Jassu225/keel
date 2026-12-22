@@ -317,8 +317,8 @@ function world(decl: unknown, on = true) {
   if (decl !== undefined) json(join(dir, 'keel-plugin.json'), decl);
   const project = join(root, 'proj');
   mkdirSync(project, { recursive: true });
-  if (on) json(join(project, '.claude', 'settings.local.json'), { enabledPlugins: { 'my-plugin@mk': true } });
   const loc: Locations = { home, claudeDir, configDir: join(home, '.config', 'keel') };
+  json(join(loc.configDir, 'projects.json'), { v: 1, projects: { p: { id: 'p', name: 'p', roots: [project], keelPluginsApplied: on ? ['my-plugin@mk'] : [] } } });
   return { project, loc };
 }
 
