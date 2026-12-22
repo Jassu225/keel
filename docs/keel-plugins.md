@@ -244,6 +244,12 @@ A profile's `master.plugins` loads a plugin into the project's master session
 only, never anywhere else. The profile can come from the store, so keel loads a
 name only if a plugin switched on in the project lists it in `masterPlugins`.
 
+In Claude Code the master loads the whole plugin. In Codex it gets the plugin's
+skills only: keel tells it each one's name, description and file at the start, so
+its hooks and MCP servers don't run there. For a Mac without Claude Code the plugin
+must depend on keel, be in the same marketplace as the plugin that declares it, and
+have `"autoUpdate": true` in its own `keel-plugin.json` to get newer releases.
+
 ## Jobs: `jobs`
 
 The daemon runs them on each Mac, for each project the plugin is switched on in.

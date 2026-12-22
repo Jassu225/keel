@@ -1047,6 +1047,12 @@ other_plugins_check() { # project id, name, "<plugin>@<marketplace>, …"
     fi
   done <<<"$(printf '%s' "$3" | sed 's/, */\
 /g')"
+  # A master-only plugin of its profile that a listed plugin offers but Keel could not copy (held says why).
+  while IFS= read -r n; do
+    [ -z "$n" ] || kh_copy_root "$n" >/dev/null 2>&1 || {
+      why="$(jq -r --arg n "$n@" '[(.held // {}) | to_entries[] | select(.key | startswith($n)) | .value] | first // empty' "$(kh_plugin_dir keel data)/marketplaces.json" 2>/dev/null)"
+      [ -z "$why" ] || bad="${bad:+$bad; }$n (the master's): $why"; }
+  done <<<"$(jq -r --arg id "$1" '.projects[$id].keelProfile.master.plugins // [] | .[]? | strings' "$(ksc_dir)/projects.json" 2>/dev/null)"
   if [ -n "$bad" ]; then
     check "plugins:other:$1" warn 0 "$2: Keel has no copy of ${bad}. Its rules, worktree setup and jobs are missing here${ok:+ (copied: $ok)}" "keel setup copies update --only others   (a private repository: gh auth login first)"
   elif [ -n "$part" ]; then

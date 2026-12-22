@@ -651,7 +651,8 @@ export function otherCopies(home) {
 
 /**
  * The other marketplaces' plugins the projects with a checkout here list (applied or shared), and the sources
- * their lists name: marketplace → { names, sources }.
+ * their lists name: marketplace → { names, sources }. With them the master-only plugins a project's profile names
+ * (`master.plugins`), once the copy of a listed plugin declares one (`masterPlugins`): from that plugin's marketplace.
  * @param {string} config @param {string} home @returns {Map<string, { names: Set<string>, sources: unknown[] }>}
  */
 export function listedOthers(config, home) {
@@ -667,6 +668,9 @@ export function listedOthers(config, home) {
       o.names.add(m[1]);
       const src = e.settings?.keelMarketplaces?.[m[2]];
       if (src && !o.sources.includes(src)) o.sources.push(src);
+      const version = currentVersion(m[1], home);
+      const declared = version ? list(readJson(join(codeDir(m[1], home), version, 'keel-plugin.json'))?.masterPlugins) : [];
+      for (const n of list(e.keelProfile?.master?.plugins)) if (declared.includes(n) && KEY_RE.test(`${n}@${m[2]}`)) o.names.add(n);
     }
   }
   return out;
@@ -882,7 +886,8 @@ function runOthers(mode, p, env, log) {
       continue;
     }
 
-    for (const n of mode === 'ensure' ? missing : want) {
+    const todo = mode === 'ensure' ? missing : want;
+    for (const n of todo) {
       const from = currentVersion(n, p.home);
       const pl = head.plugins.find((x) => x.name === n);
       if (!pl) {
@@ -933,6 +938,13 @@ function runOthers(mode, p, env, log) {
       setCurrent(n, pl.version, p.home);
       moved = true;
       log(`${n}: current ${from ?? '(none)'} → ${pl.version} (marketplace ${mk})`);
+      // The new copy may declare a master-only plugin a profile here names: that one too, now.
+      for (const x of listedOthers(p.config, p.home).get(mk)?.names ?? []) {
+        if (names.has(x) || todo.includes(x)) continue;
+        const why = nameTaken(x, mk, p.home);
+        if (why) hold(x, why);
+        else todo.push(x);
+      }
     }
   }
   save();

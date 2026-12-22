@@ -201,9 +201,10 @@ fi
 PREV_HANDOFF="$(jq -r '.handoff // empty' "$SESSION_FILE" 2>/dev/null || true)"
 
 SESSION_ID="$(uuidgen | tr '[:upper:]' '[:lower:]')"
-RULE_FILES=()
+RULE_FILES=() PLUGIN_DIRS=""
 # The project's own master-only plugins (its profile's master.plugins), loaded
-# like keel-master: --plugin-dir from their marketplace's copy, never installed.
+# like keel-master: --plugin-dir from their marketplace's copy, never installed. Codex can't
+# load a folder for one session: its master is told their skills instead (codex-master.mjs).
 # And its master-only rules (master.rules, files of the profile plugin): appended
 # to the master's system prompt after the Keel rules (keel-claude --append-rules).
 MASTER_ARGS=(--local-plugin keel-master)
@@ -218,7 +219,8 @@ while IFS= read -r _p; do
     continue
   fi
   if [ "$APP" != claude ]; then
-    echo "keel master start: $_p (master.plugins) loads in Claude Code only; this master runs without it" >&2
+    if _f="$(ksr_on_demand_root "$_p" || ks_root "$_p")"; then PLUGIN_DIRS="$PLUGIN_DIRS$_f"$'\n'
+    else echo "keel master start: $_p (master.plugins) is not on this Mac; this master runs without it" >&2; fi
     continue
   fi
   MASTER_ARGS+=(--local-plugin "$_p")
@@ -243,9 +245,9 @@ if [ "$APP" = claude ]; then
   for _f in ${RULE_FILES[@]+"${RULE_FILES[@]}"}; do MASTER_ARGS+=(--append-rules "$_f"); done
   ARGS=("$SCRIPT_DIR/keel-claude" "${MASTER_ARGS[@]}" --name "$NAME" --session-id "$SESSION_ID" --remote-control "$NAME" "$FIRST_MESSAGE")
 else
-  # One path per line: the SessionStart hook reads the files (codex-master.mjs).
+  # One path per line: the SessionStart hook reads the files and the plugins' skills (codex-master.mjs).
   for _f in ${RULE_FILES[@]+"${RULE_FILES[@]}"}; do RULES="$RULES$_f"$'\n'; done
-  LAUNCH=("KEEL_MASTER_LAUNCH=$SESSION_ID" "KEEL_MASTER_RULES=$RULES")
+  LAUNCH=("KEEL_MASTER_LAUNCH=$SESSION_ID" "KEEL_MASTER_RULES=$RULES" "KEEL_MASTER_PLUGINS=$PLUGIN_DIRS")
   # A window gets no KEEL_*: a clone in use (KEEL_ROOT_<NAME>) is handed on, for the hooks.
   for _v in $(compgen -e KEEL_ROOT_ || true); do LAUNCH+=("$_v=${!_v}"); done
   ARGS=("$SCRIPT_DIR/keel-codex" "$FIRST_MESSAGE")

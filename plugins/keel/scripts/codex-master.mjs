@@ -3,15 +3,16 @@
 // Claude Code's master has keel-master's module for this (plugins/keel-master/hooks/register.ts).
 //
 //   codex-master.mjs context <cwd>       the master's instructions, filled in, with the project's own
-//                                        master rules: what SessionStart adds to the context
+//                                        master rules and its master-only plugins' skills: what
+//                                        SessionStart adds to the context
 //   codex-master.mjs claim <session id>  session.json names this thread and its process
 //
 // Codex picks a thread's id itself, so the launcher (keel master start) writes a launch id into
 // session.json (`launch`) and the environment (KEEL_MASTER_LAUNCH). Every thread of that Codex
 // process carries it, also one /new or a resume starts: the newest to claim the record is the master.
 // A process whose launch id is not in the file is an older master shutting down: it changes nothing.
-import { readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { spawnSync } from 'node:child_process'
 import { pluginDir } from './lib/keel-home.mjs'
@@ -45,13 +46,42 @@ export function fill(template, env, cwd) {
   return Object.entries(values).reduce((t, [k, v]) => t.replaceAll(`{{${k}}}`, () => v ?? ''), template)
 }
 
+/** One field of a SKILL.md's frontmatter, on one line (a value may go on over indented lines). */
+function field(text, name) {
+  const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] ?? ''
+  const v = new RegExp(`^${name}:[ \\t]*(.*(?:\\r?\\n[ \\t]+.*)*)`, 'm').exec(front)?.[1] ?? ''
+  return v.replace(/^[>|][-+]?\s/, '').replace(/\s+/g, ' ').trim().replace(/^(["'])(.*)\1$/, '$2')
+}
+
+/** The skills of the project's own master-only plugins (their folders), the way Codex lists its own; null: none. */
+export function skillsPage(dirs) {
+  const list = dirs.flatMap(dir => {
+    let names = []
+    try { names = readdirSync(join(dir, 'skills')).sort() } catch { /* a plugin without skills */ }
+    const plugin = json(join(dir, '.claude-plugin', 'plugin.json'))?.name ?? basename(dir)
+    return names.flatMap(n => {
+      const file = join(dir, 'skills', n, 'SKILL.md'), text = read(file)
+      return text ? [`- ${plugin}:${field(text, 'name') || n}: ${field(text, 'description')} (file: ${file})`] : []
+    })
+  })
+  return list.length ? `# This project's own master skills
+
+Codex's own skill list doesn't show these. When the user names one (\`/<plugin>:<name>\` or \`$<plugin>:<name>\`) or
+their request matches its description, first read its whole file, then follow it. \`$ARGUMENTS\` in it is what the
+user wrote after the name; a relative path in it starts at the file's folder.
+
+${list.join('\n')}` : null
+}
+
+const lines = v => (v ?? '').split('\n').filter(Boolean)
+
 export function context(cwd, env = process.env) {
   const record = json(join(env.KEEL_MASTER_DIR ?? '', 'session.json'))
   if (record && record.launch !== env.KEEL_MASTER_LAUNCH) return REPLACED
   const r = spawnSync(join(SCRIPTS, 'keel-root'), ['keel-master', '--live'], { encoding: 'utf8', env })
   const template = r.status === 0 ? read(join(r.stdout.trim(), 'instructions.md')) : null
-  const rules = (env.KEEL_MASTER_RULES ?? '').split('\n').filter(Boolean).map(read).filter(Boolean)
-  return [PAGE, template && fill(template, env, cwd), ...rules].filter(Boolean).map(t => t.trim()).join('\n\n')
+  const rules = lines(env.KEEL_MASTER_RULES).map(read)
+  return [PAGE, template && fill(template, env, cwd), skillsPage(lines(env.KEEL_MASTER_PLUGINS)), ...rules].filter(Boolean).map(t => t.trim()).join('\n\n')
 }
 
 /** session.json after this thread took it, or null when it is another launch's (or can't be read). */

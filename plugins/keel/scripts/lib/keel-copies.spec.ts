@@ -325,6 +325,27 @@ test('others: a newer release only with autoUpdate, or by name; a check offers e
   assert.equal(run('update', m.env, m.quiet, 'others').state, 'updated');
 });
 
+test('others: a master-only plugin the profile names comes with the listed plugin that declares it', () => {
+  const m = codexMac(['ks-own@ks']);
+  m.market(['ks-own', 'ks-master', 'ks-other'].map((name) => ({ name, source: `./plugins/${name}` })));
+  m.own('ks-own', '0.1.0', { autoUpdate: true, masterPlugins: ['ks-master'] });
+  m.own('ks-master', '0.1.0');
+  m.own('ks-other', '0.1.0');
+  m.push();
+  const e = { roots: ['~/here'], settings: { keelPlugins: ['ks-own@ks'], keelMarketplaces: m.src } };
+  run('ensure', m.env, m.quiet, 'others');
+  assert.equal(cur(m.home, 'ks-master'), null, 'declared, but no profile names it');
+  // Named in the profile: the next run makes it; ks-other is declared by no listed plugin.
+  m.projects({ a: { ...e, keelProfile: { master: { plugins: ['ks-master', 'ks-other', '../x'] } } } });
+  assert.equal(run('ensure', m.env, m.quiet, 'others').state, 'updated');
+  assert.equal(cur(m.home, 'ks-master'), '0.1.0');
+  assert.equal(cur(m.home, 'ks-other'), null);
+  // A first run makes both.
+  rmSync(join(m.home, '.keel', 'plugins'), { recursive: true });
+  run('ensure', m.env, m.quiet, 'others');
+  assert.deepEqual([cur(m.home, 'ks-own'), cur(m.home, 'ks-master')], ['0.1.0', '0.1.0']);
+});
+
 test('others: requires holds a release back, the first copy too; what this run brings counts', () => {
   const m = codexMac();
   m.own('ks-own', '0.1.0', { autoUpdate: true, requires: { keel: '>=1.5.0' } });

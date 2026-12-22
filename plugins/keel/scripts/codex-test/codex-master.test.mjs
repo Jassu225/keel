@@ -95,6 +95,25 @@ n=$#; exec "${real}" --sandbox danger-full-access "\${@:2:n-2}" exec --skip-git-
     assert.equal(pluginEnabled(readFileSync(config, 'utf8'), 'keel-master@keel'), false, 'off for the user')
   })
 
+  await t.test("the project's own master-only plugin: its skills are told, only when a plugin of the project declares it", async () => {
+    const mk = join(T, 'own'), list = join(home, '.keel/config/projects.json'), was = readFileSync(list, 'utf8')
+    const known = join(home, '.claude/plugins/known_marketplaces.json'), knownWas = readFileSync(known, 'utf8')
+    put(join(mk, '.claude-plugin/marketplace.json'), JSON.stringify({ name: 'own', plugins: ['own-base', 'own-master', 'own-sly'].map(name => ({ name, source: `./plugins/${name}` })) }))
+    for (const n of ['own-base', 'own-master', 'own-sly']) put(join(mk, 'plugins', n, '.claude-plugin/plugin.json'), JSON.stringify({ name: n, version: '1.0.0', dependencies: ['keel@keel'] }))
+    put(join(mk, 'plugins/own-base/keel-plugin.json'), JSON.stringify({ masterPlugins: ['own-master'] }))
+    const skill = n => join(mk, 'plugins', n, 'skills/look/SKILL.md')
+    for (const n of ['own-master', 'own-sly']) put(skill(n), `---\nname: look\ndescription: >-\n  Look at a pull\n  request.\nargument-hint: <link>\n---\n\nSay ${n}.\n`)
+    put(known, JSON.stringify({ ...JSON.parse(knownWas), own: { source: { source: 'directory', path: mk }, installLocation: mk } }))
+    put(list, JSON.stringify({ v: 1, projects: { 'trial-abc': { ...JSON.parse(was).projects['trial-abc'], keelProfile: { v: 1, master: { plugins: ['own-master', 'own-sly'] } }, keelPluginsApplied: ['own-base@own'] } } }))
+    const r = await start({ FAKE_CMD: `cat ${skill('own-master')}` })
+    assert.equal(r.status, 0, r.stderr)
+    const said = texts(r.requests[0]).join('\n')
+    assert.ok(said.includes(`- own-master:look: Look at a pull request. (file: ${skill('own-master')})`), r.stderr)
+    assert.ok(!said.includes('own-sly:look'), 'a plugin nothing in the project declares is never loaded')
+    assert.match(JSON.stringify(r.requests.at(-1).input), /Say own-master/)
+    put(list, was); put(known, knownWas)
+  })
+
   await t.test('past 70 % it is told once to hand off and restart', async () => {
     const r = await start({ FAKE_TOKENS: '75000' })
     assert.equal(r.status, 0, r.stderr)

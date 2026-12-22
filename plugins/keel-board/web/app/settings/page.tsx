@@ -22,7 +22,7 @@ import { ProjectsSettings } from '@/components/ProjectsSettings';
 import { agentInfo } from '@/lib/agents';
 import { setMasterApp, setMasterDevice, setMasterStopped } from '@/lib/masterActions';
 import { followsProject, masterView } from '@/lib/masterView';
-import { colourOf, effectiveMasterProject, masterApps, masterOnlyPlugins, masterSettingOf } from '@/lib/projects';
+import { colourOf, effectiveMasterProject, masterApps, masterSettingOf } from '@/lib/projects';
 import { BRIEFING_SOURCES, DEFAULT_READ_FROM, parseReadFrom } from '@/lib/desk';
 import { useSelectedProject } from '@/lib/selectedProject';
 import { projectBlock } from '@/lib/projectSettings';
@@ -462,7 +462,6 @@ function MastersSection({ projectId }: { projectId: string }) {
             const masterStale = !!current && isDeviceStale(current, now, MASTER_STALE_WARN_MS);
             const rowBusy = busy === p.uid;
             const apps = masterApps(current, setting.app);
-            const ownPlugins = masterOnlyPlugins(p.profile);
             const running = shownState === 'live' || shownState === 'busy' || shownState === 'starting' || shownState === 'stale';
             // The app of the master running now (its published record; absent: Claude Code), which a change here doesn't touch.
             const runningApp = running ? agentInfo((here && here.state !== 'none' ? here : view.status)?.session?.app).id : null;
@@ -555,7 +554,6 @@ function MastersSection({ projectId }: { projectId: string }) {
                   <p className="mt-2 text-[11px] text-slate-500">
                     In Codex the master has no Remote Control: you can&apos;t reach it from your phone, and other sessions
                     reach it only with keel-messaging on in this project.
-                    {ownPlugins.length > 0 && ` This project's own master plugin${ownPlugins.length > 1 ? 's' : ''} (${ownPlugins.join(', ')}) won't load there.`}
                   </p>
                 )}
                 {runningApp && runningApp !== apps.next && (

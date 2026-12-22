@@ -599,7 +599,8 @@ Every field is optional; a script whose part is missing does nothing.
   `"defaultEnabled": false` in the marketplace. Found in any known marketplace
   (`ksr_marketplace_root`: keel's first, then the others; the marketplace.json
   entry's `source`, else `plugins/<name>`). A master started before the field was
-  set picks them up at its next start or restart.
+  set picks them up at its next start or restart. A master in Codex gets their skills only
+  (`codex-master.mjs` lists them in its first context; `KEEL_MASTER_PLUGINS`, their folders).
 - **`master.rules`** are rules only the project's master gets: files of the
   profile plugin (paths relative to its folder, like `rules`), appended to the
   master's system prompt after the Keel rules (`keel master start` passes

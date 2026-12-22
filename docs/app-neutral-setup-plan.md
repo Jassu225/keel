@@ -666,7 +666,7 @@ names, paths, a wrong marketplace name, back-off, check and update agreeing, Cla
 `plugin-list-edit.spec.ts` (`--from`), and `first-install.spec.ts`, Codex only: list → sync → copy → its
 worktree setup found, update to a newer release, the doctor.
 
-**Not in 5b:** `ks-master` and other `masterPlugins` (the master is Claude Code's until stage 2);
+**Not in 5b:** `ks-master` and other `masterPlugins` (done since, keel 2.37.0: step 9, "The project's own master plugins");
 legacy profiles found through Claude Code's marketplaces; removing a copy no list names any more.
 
 ## Stage 2
@@ -800,12 +800,18 @@ it loaded, so a master from the clone notices a release too.
   copy, so without it a release would never reload a running master.
 - Until a copy is there (an older `keel-copies` never makes one), the launcher still takes Claude Code's
   clone, as today. That fallback goes in step 10.
-- A profile's other master-only plugins (`ks-master`) stay with Claude Code's clone: only a Claude Code
-  master can load one.
+- A profile's other master-only plugins (`ks-master`) stay with Claude Code's clone where Claude Code is
+  (a Codex master: step 9, "The project's own master plugins").
 - To check, as in the table above (a toy plugin, a throwaway folder): `/reload-plugins` follows the
   moved link in a running session.
 
 ### Step 9: the master's app
+
+**The project's own master plugins** (keel 2.37.0, built 2026-12-22, after 9b). Codex loads a plugin only
+once installed, and has no key or flag for one more skill folder in one session. So nothing is installed:
+`keel master start` finds each plugin of `master.plugins` (declared by a plugin that is on, as for Claude
+Code) and the SessionStart hook lists its skills, name, description and file, as Codex lists its own. Skills
+only. Without Claude Code, `keel-copies` copies it from the marketplace of the listed plugin that declares it.
 
 **The setting.** `meta/settings.masters[<project>].app`: `claude` or `codex`, optional. Absent: the one
 app the device has, else Claude Code. Settings → Master shows App beside Device. Each daemon publishes
