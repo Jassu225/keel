@@ -65,7 +65,7 @@ keel config list
   **`keel setup update [--check] [--no-restart] [--json] [--auto]`** — brings every
   Keel plugin on this machine (keel, keel-board, keel-master, keel-browser, keel-linear,
   keel-slack, keel-grain, keel-messaging) to the newest release; a project's own plugins (KarmaSuite's
-  ks-suite and ks-karmasuite) are not Keel's and are updated by hand. Installed:
+  ks-karmasuite) are not Keel's and are updated by hand. Installed:
   `claude plugin marketplace update keel`, then
   `claude plugin update` for each out-of-date install entry, run from its own
   folder (the checkout and every worktree; a worktree's own record, which

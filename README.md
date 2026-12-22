@@ -28,7 +28,7 @@ The Activity Log: everything keel-board and the master do in the background (bac
 
 The project and data in these screenshots are made up.
 
-A project's own rules, hooks and commands live in its profile plugin, in its own repo (KarmaSuite's: `ks-karmasuite` and the `ks-suite` bundle, https://github.com/karmasuite/ks).
+A project's own rules, hooks and commands live in its profile plugin, in its own repo (KarmaSuite's: `ks-karmasuite`, https://github.com/karmasuite/ks).
 
 ## Setup
 
@@ -65,10 +65,10 @@ Add `keel-linear`, `keel-slack` or `keel-grain` where the project's profile
 names that source; `keel setup doctor` says when one is missing. Without them,
 keel works on units of work (`keel start`) with no tracker or chat.
 
-In KarmaSuite, install its bundle instead, which brings all of them: add the
-marketplaces `https://github.com/Jassu225/keel` then `https://github.com/karmasuite/ks`
-(`claude plugin marketplace add`), then
-`claude plugin install --scope local ks-suite@karmasuite`.
+A Mac that joins a board where the project already is gets its list from there:
+`keel setup sync` is all it needs. A project's own plugin (KarmaSuite's
+`ks-karmasuite`) goes on the list with the repository it comes from:
+`keel project plugins add ks-karmasuite@karmasuite --from https://github.com/karmasuite/ks`.
 
 `keel-master` is not installed: `keel master start` loads it for its own session from Keel's own copy (`~/.keel/plugins/keel-master/code/current`; the marketplace's copy of this repo while there is none).
 

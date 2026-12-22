@@ -20,8 +20,7 @@ A message takes the first route that works from the sender; `peers` shows it per
 ## Install
 
 - Claude Code: in the project, `keel project plugins add keel-messaging@keel` (after `keel project plugins seed`
-  if it has no plugin list yet), then `keel setup sync`
-  (KarmaSuite's `ks-suite` bundle may bring it). `keel setup apply` writes the
+  if it has no plugin list yet), then `keel setup sync`. `keel setup apply` writes the
   `~/.local/bin/keel-messaging` shim and `keel setup claude-settings` the sandbox exclude;
   both only where the plugin is found on the Mac.
 - Codex: `keel setup codex` installs it, off for the user, only where Claude Code has it

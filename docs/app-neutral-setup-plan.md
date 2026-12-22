@@ -967,6 +967,9 @@ here may rely on that order: each change checks this Mac for itself.
 
 ### Step 11: `ks-suite` goes
 
+**Done 2026-12-23:** both Macs on 2.39.0; `ks-suite` off KarmaSuite's list, switched off
+and uninstalled on both, and gone from the KS repository (`c6a9504`, ks-karmasuite 0.11.6).
+
 Once both Macs have moved (step 7) and a session of each has all its plugins, in this order:
 1. `keel project plugins remove ks-suite@karmasuite`; each daemon applies it (off, nothing else changes:
    every plugin it brought is on the list by name).

@@ -1,8 +1,8 @@
 # keel-linear
 
 Linear for Keel: the `linear` command and `/keel-linear:linear`. Install it in
-a project whose profile names `linear` as a source (KarmaSuite's `ks-suite`
-bundle brings it); keel's `keel start` reads
+a project whose profile names `linear` as a source
+(`keel project plugins add keel-linear@keel`); keel's `keel start` reads
 Linear through it, and the keel status line's Linear pill and keel-board's
 Linear ribbon run `linear issue get` / `linear issue batch-get`. Without it,
 everything in keel that is not a Linear ticket works as before.

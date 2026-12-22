@@ -82,15 +82,6 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
   `phases:`; plus a parse check after every `state.yaml` write. The user asked
   to look into it after the app-neutral setup work.
 
-- **`keel setup update` should update project bundles, and their worktree
-  records.** It brings every Keel plugin up to date, but not a project's bundle
-  (KarmaSuite's `ks-suite`, from the `karmasuite` marketplace), and it lines up
-  a worktree's own install entry only for Keel's plugins, not for a bundle's.
-  On 2026-12-18 Mac B had 10 worktrees whose `ks-suite` entries were still on
-  1.4.0 or 1.4.1 after the checkout moved to 1.4.2. Added at the user's request
-  on 2026-12-18. To decide: update every bundle that names a Keel plugin, or
-  only those a project switches on; Keel must still name no project's bundle
-  itself (CLAUDE.md, "Project profiles live outside this repo").
 - **Check `--out` paths in Claude Code sessions too.** Since keel 2.23.2 the
   `slack`, `linear` and `grain` CLIs refuse an output path (`--out`,
   `--output`, `--dir`) outside the checkout and `$TMPDIR`, but only in a Codex

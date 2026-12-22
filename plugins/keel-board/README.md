@@ -70,7 +70,7 @@ Both gates are in-memory, so a daemon restart does one cold pass, then steady-st
 ## Setup
 
 keel-board depends on the keel plugin (`"dependencies": ["keel"]`) and is set up with
-it: in the KarmaSuite checkout, `claude plugin install --scope local ks-suite@karmasuite` then `keel setup apply` (installed), or
+it: in the project's checkout, `keel project plugins add keel-board@keel` then `keel setup sync` (installed), or
 `plugins/keel/init-dev` (a clone). `./init` here hands over to `keel setup apply`.
 
 Prerequisites (`keel setup doctor` checks them): `node` ≥ 18.17, `npm`, `git`,
@@ -98,16 +98,18 @@ For a new person on a new Mac, from nothing. Each step is safe to re-run.
 
 1. **Tools.** `brew install node jq terminal-notifier zstd` (and `git`,
    Claude Code). Clone the KarmaSuite repo; it is `KEEL_PROJECT_ROOT_PATH` below.
-2. **Plugins, per project.** In the KarmaSuite checkout:
+2. **Keel.** Clone the keel repo anywhere and run its `init`:
 
    ```bash
-   cd <your KarmaSuite checkout>
-   claude plugin marketplace add <path or URL of the keel repo>
-   claude plugin install --scope local ks-suite@karmasuite     # keel, keel-linear/-slack/-grain, keel-board
+   git clone https://github.com/Jassu225/keel
+   keel/plugins/keel/init
    ```
 
+   It runs step 3 and then installs each project's plugins from its shared list
+   (`keel project plugins list`), which a joined board brings with it.
+
    `keel-master` is not installed, on the master device either: its launcher loads it
-   from the marketplace's copy of the repo, so any device can be the master.
+   from Keel's own copy, so any device can be the master.
 
    Nothing is enabled user-wide: the switch lives in the checkout's gitignored
    `.claude/settings.local.json`.
@@ -826,7 +828,7 @@ when another update is running, never from a dev build or while an update
 runs). The answer is kept in `<dataDir>/release-check.json` and shown as
 `release` in `version-status.json`; when it says a newer keel, keel-board,
 keel-master, keel-browser, keel-linear, keel-slack or keel-grain is out, the daemon starts the same update
-(a project's own plugins, such as KarmaSuite's ks-suite, are updated by hand).
+(a project's own plugins, such as KarmaSuite's ks-karmasuite, are updated by hand).
 It also checks at once when an installed version changed since its last check
 (a `keel setup update` run by hand).
 

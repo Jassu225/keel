@@ -235,7 +235,7 @@ the file):
 | `keel` | commands `start-ticket`, `start` | SessionStart rules, time log, status line, phase guards, `/keel:*` |
 | `ks-karmasuite` | `events.worktree-setup` (`before`, `after`); jobs **`memory-push`, `memory-pull`** (its rules files need no declaring) | format and lint on Stop, Neon guard, skills, deploy, Slack templates |
 | `keel-board` | none: its own jobs are the daemon itself | session notices |
-| `keel-linear`, `keel-slack`, `keel-grain`, `keel-browser`, `ks-suite` | none | CLIs, MCP server, skills, the bundle |
+| `keel-linear`, `keel-slack`, `keel-grain`, `keel-browser` | none | CLIs, MCP server, skills |
 
 ## AgentWorks (Mac A only)
 

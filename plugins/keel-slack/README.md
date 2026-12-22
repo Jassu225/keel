@@ -1,8 +1,8 @@
 # keel-slack
 
 Slack for Keel: the `slack` command and `/keel-slack:slack`. Install it in a
-project whose profile names `slack` as a source (KarmaSuite's `ks-suite` bundle
-brings it). The master's Briefing and the Keel rules run `slack` from PATH, and
+project whose profile names `slack` as a source
+(`keel project plugins add keel-slack@keel`). The master's Briefing and the Keel rules run `slack` from PATH, and
 keel's `keel start` asks it for a thread's channel
 name. keel-board's Desk reads Slack itself and does not need it.
 
