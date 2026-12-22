@@ -114,6 +114,16 @@ n=$#; exec "${real}" --sandbox danger-full-access "\${@:2:n-2}" exec --skip-git-
     assert.match(other.stderr, /not a project's master/)
   })
 
+  await t.test('its restart asked to run outside the sandbox: turned down with what to do, no question', async () => {
+    const wrapper = join(bin, 'codex'), was = readFileSync(wrapper, 'utf8')
+    put(wrapper, was.replace('--sandbox danger-full-access', `--sandbox workspace-write -c 'approval_policy="on-request"'`), 0o755)
+    const ask = FAKE_CMD => start({ FAKE_CMD, FAKE_ARGS: JSON.stringify({ sandbox_permissions: 'require_escalated', justification: 'open a window' }) })
+    const out = r => JSON.stringify(r.requests.at(-1).input.find(i => /call_output/.test(i.type ?? '')).output)
+    assert.match(out(await ask(`keel master restart --handoff ${masterDir}/handoffs/h.md`)), /run the same command again without asking for permissions/)
+    assert.doesNotMatch(out(await ask('keel worktree remove x')), /run the same command again/)
+    put(wrapper, was, 0o755)
+  })
+
   await t.test('a turn that fails leaves the live record with the log that says it is over', async () => {
     const r = await start({ FAKE_FAIL: '2', FAKE_CMD: `cat ${home}/.keel/plugins/keel/data/codex-sessions/*.live.json` })
     const said = JSON.stringify(r.requests.at(-1).input.find(i => /call_output/.test(i.type ?? '')).output).replaceAll('\\', '')

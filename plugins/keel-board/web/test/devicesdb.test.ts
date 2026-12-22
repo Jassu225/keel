@@ -2,7 +2,7 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { DevicesError, parseChanges, planDevicesChanges, type DevicesChange, type DevicesState, type Merge } from '@/lib/devicesdb';
-import { masterApps } from '@/lib/projects';
+import { masterApps, masterOnlyPlugins } from '@/lib/projects';
 import type { DeviceDoc, SettingsDoc } from '@/lib/types';
 
 const bad = (change: unknown, status = 400): void =>
@@ -189,4 +189,9 @@ test('what Settings offers and what the next start uses', () => {
   assert.deepEqual(masterApps({ apps: ['claude', 'codex'] }, undefined), { offered: ['claude', 'codex'], next: 'claude' });
   assert.deepEqual(masterApps({ apps: ['codex'] }, 'claude'), { offered: ['codex'], next: 'codex' });
   assert.deepEqual(masterApps({}, 'codex'), { offered: ['claude'], next: 'claude' });
+});
+
+test('the project\'s own master plugins, for the note about Codex: none is said when it has none', () => {
+  assert.deepEqual(masterOnlyPlugins({ master: { plugins: ['ks-master', 'keel-master'] } }), ['ks-master']);
+  for (const p of [undefined, {}, { master: null }, { master: { plugins: 'x' } }]) assert.deepEqual(masterOnlyPlugins(p), []);
 });

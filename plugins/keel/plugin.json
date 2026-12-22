@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "keel",
-  "version": "2.36.0",
+  "version": "2.36.1",
   "description": "Keel: phased development workflows (slash commands, agents, launchers, rules and the status line)",
   "extensions": {
     "com.openai": {

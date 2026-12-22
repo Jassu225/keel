@@ -27,7 +27,10 @@ const PAGE = `# This master runs in Codex
   \`keel-messaging send\`, where that plugin is on in the project.
 - The keel-board daemon puts the wake-ups into this session (\`codex queue\`) when it is idle.
 - A skill the text calls \`/keel-master:<name>\` is \`$keel-master:<name>\`.
-- Outside this checkout you can write only your handoffs folder.`
+- Outside this checkout you can write only your handoffs folder.
+- \`keel master restart\` and \`keel master stop\` run as they are, inside the sandbox: never ask for them to run
+  outside it, nobody may be there to answer. Here they only leave a note in that folder; the daemon ends this
+  session and opens the next window about a minute later. The \`keel-board briefing\` commands need no question either.`
 
 /** For a window that comes up after another master was started: it must not work beside it. */
 const REPLACED = `# This session is not the master any more

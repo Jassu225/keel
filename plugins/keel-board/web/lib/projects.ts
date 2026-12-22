@@ -214,6 +214,12 @@ export function masterApps(device: { apps?: string[] | null } | null | undefined
   return { offered, next: app && offered.includes(app) ? app : offered.length === 1 ? offered[0]! : 'claude' };
 }
 
+/** The project's own master-only plugins (its profile's `master.plugins`), which load in Claude Code only. */
+export function masterOnlyPlugins(profile: Record<string, unknown> | null | undefined): string[] {
+  const list = (profile?.master as { plugins?: unknown } | null | undefined)?.plugins;
+  return Array.isArray(list) ? list.filter((p): p is string => typeof p === 'string' && p !== 'keel-master') : [];
+}
+
 // ── filters ─────────────────────────────────────────────────────────────────
 
 /** Rows of this project; with no project selected, none. A row with no `projectId` belongs to no project. */

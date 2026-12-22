@@ -4,6 +4,7 @@ The entries below 2026-12-01 are kept as they were written, under the old names 
 
 ## 2026-12-22
 
+- **A Codex master's restart doesn't wait for an approval (keel 2.36.1, keel-board 0.44.1):** it asked to run `keel master restart` outside the sandbox and waited for an answer. Its instructions now say not to, and Keel's hook turns such a request down with the reason. Settings → Master names the project's own master plugins that won't load in Codex, and says nothing where there are none.
 - **A project's master can run in Codex (keel 2.36.0, keel-board 0.44.0, keel-master 0.9.0):** Settings → Master has an App beside the device; a change counts from the master's next start. Claude Code stays the default wherever it is installed.
   - **What a Codex master doesn't have:** Remote Control, so you can't reach it from your phone, and other sessions reach it only where keel-messaging is on in the project (`keel auto-ready` refuses auto-mode there without it, for Claude Code tickets too). A project's own master-only plugins don't load; its master rules do.
   - **How it works:** `keel-master` is installed in Codex off for the user and switched on for that session only. keel-board's daemon gives an idle master its Briefing and other requests with `codex queue`, and runs the restart or stop the master asks for.

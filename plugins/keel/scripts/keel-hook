@@ -66,6 +66,8 @@
 #                    codex-master.mjs): its instructions join SessionStart's context, the thread
 #                    takes over the master's session.json, it is named $KEEL_MASTER_NAME, and once
 #                    its fill is at 70 % it is told to hand off and restart
+#   PermissionRequest
+#                    a master's own `keel master restart|stop` never waits for an answer (below)
 #
 # ~/.codex/hooks.json is for every Codex session on the Mac, so this does nothing
 # unless the session's checkout switches Keel on: `[plugins."keel@keel"]` with
@@ -125,6 +127,14 @@ guard_alone() {
       fi ;;
   esac
 }
+
+# A master's own restart or stop asked to run outside the sandbox: turned down with the reason, since nobody may be
+# there to answer (a request from the board at night), and inside is where it works (claude-keel-restart).
+if [ "$EVENT" = PermissionRequest ] && [ -n "${KEEL_MASTER_LAUNCH:-}" ] \
+  && jq -e '.tool_input | (.sandbox_permissions // "") != "" and ((.command // "") | test("^keel master (restart|stop)( |$)"))' <<<"$INPUT" >/dev/null 2>&1; then
+  jq -n '{hookSpecificOutput: {hookEventName: "PermissionRequest", decision: {behavior: "deny", message: "Keel: run the same command again without asking for permissions (no sandbox_permissions). In Codex it only leaves a note in your handoffs folder, which the sandbox allows; the keel-board daemon opens the new window and ends this session."}}}'
+  exit 0
+fi
 
 # ── auto-mode's context nudge (see the header): decided before the event is logged ─────────────
 NUDGED=""
