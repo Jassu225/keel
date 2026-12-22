@@ -331,7 +331,7 @@ not a setting: the master reads it each pass (`slack user me --json`).
   `<dataDir>/master/<projectId>/` (`KEEL_MASTER_DIR`, the "masterDir" below).
   Files straight in `<dataDir>/master/` are an older release's and are no longer
   read or written. `<dataDir>` = the keel-board data dir (`src/lib/datadir.mjs`).
-- **Identity**: `<masterDir>/session.json` — `{ v: 1, sessionId, pid,
+- **Identity**: `<masterDir>/session.json` — `{ v: 1, app, sessionId, pid,
   tmuxPane: null, cwd, startedAt, handoff: string | null }`. `keel master start` writes
   it at launch (it picks the session id and passes `--session-id`); the mod
   fills `pid` once loaded. The daemon and board find the master only through

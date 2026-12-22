@@ -3043,6 +3043,23 @@ test('claude-keel-master: a keelProfile\'s master.plugins loads only what a plug
   assert.match(r.err, /master\.plugins names stranger, which no plugin switched on in this project declares/)
   assert.doesNotMatch(r.err, /names wanted|names keel-master/)
 
+  // A Codex master runs already: never a second one beside it. Its record gone, one starts.
+  mkdirSync(masterDir, { recursive: true })
+  const procStart = 'Mon Dec 1 10:00:00 2026'
+  const bin = join(f.base, 'ps-bin') // ps is blocked in the Bash sandbox
+  mkdirSync(bin)
+  writeFileSync(join(bin, 'ps'), `#!/bin/bash\necho '${procStart}'\n`, { mode: 0o755 })
+  const live = join(f.home, '.keel', 'plugins', 'keel', 'data', 'codex-sessions', 't1.live.json')
+  mkdirSync(dirname(live), { recursive: true })
+  writeFileSync(live, JSON.stringify({ sessionId: 't1', pid: process.pid, procStart, cwd: kar, status: 'idle' }))
+  writeFileSync(join(masterDir, 'session.json'), JSON.stringify({ v: 1, app: 'codex', sessionId: 't1', pid: process.pid, cwd: kar, startedAt: '2026-12-01T00:00:00.000Z', handoff: null }))
+  const again = () => f.run('claude-keel-master', ['--project', f.id(kar), '--dry-run'], { cwd: kar, env: { ...dp.env, KEEL_MASTER_DIR: masterDir, PATH: `${bin}:${process.env.PATH ?? ''}` } })
+  const second = again()
+  assert.equal(second.status, 1, second.out)
+  assert.match(second.err, new RegExp(`a master is already running \\(pid ${process.pid}\\)`))
+  rmSync(live)
+  assert.equal(again().status, 0)
+
   // legacy: the plugin's own profile.json is trusted as it was (no masterPlugins needed)
   const { f: lf, kar: lkar } = withProfile({ master: { plugins: ['legacy-wanted'] } })
   switchOn(lkar, 'keel', 'keel-board')

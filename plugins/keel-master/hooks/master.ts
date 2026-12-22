@@ -4,7 +4,7 @@
 // Files (contract: plugins/keel-board/docs/briefing.md, "The master"), all under
 // <dataDir>/master/<project id>/ (one folder per project: every project can have
 // its own master; docs/master-per-project-plan.md):
-//   session.json      { v: 1, sessionId, pid, tmuxPane, cwd, startedAt, handoff }
+//   session.json      { v: 1, app, sessionId, pid, tmuxPane, cwd, startedAt, handoff }
 //   heartbeat.json    { sessionId, at, busy }
 //   requests/<iso>-<trigger>.json  { v: 1, id, trigger, slot, createdAt, prompt }
 //   done/             requests the mod took (submitted, or dropped as a duplicate)
@@ -19,6 +19,8 @@ const TRIGGERS: readonly string[] = ['schedule', 'button', 'restart', 'catchup',
 
 export interface MasterSession {
   v: 1
+  /** The app it runs in (`claude`, `codex`); absent in a file from before keel 2.35.0: Claude Code. */
+  app?: string
   sessionId: string
   pid: number | null
   tmuxPane: string | null
@@ -59,6 +61,8 @@ export function parseSession(text: string | null | undefined): MasterSession | n
   const raw = parseJson(text)
   if (!isObject(raw) || typeof raw.sessionId !== 'string') return null
   return {
+    // Every field the launcher wrote (`app`, and any this version doesn't know) stays when the file is rewritten.
+    ...raw,
     v: 1,
     sessionId: raw.sessionId,
     pid: typeof raw.pid === 'number' ? raw.pid : null,

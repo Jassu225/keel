@@ -526,6 +526,8 @@ export interface MasterEventDoc {
 /** `<dataDir>/master/session.json` (written by keel master start + its mod). */
 export interface MasterSessionFile {
   v: 1;
+  /** The app it runs in (`claude`, `codex`); absent in a file from before keel 2.35.0: Claude Code. */
+  app?: string;
   sessionId: string;
   pid: number | null;
   tmuxPane: string | null;
@@ -546,7 +548,7 @@ export interface MasterStatus {
   /** none: no session.json · starting: no pid and no process yet, session.json
    * under 3 min old · down: its process is gone · stale: alive but no heartbeat
    * (of this session) for 2 min · busy: a turn is running · live: idle and well.
-   * Alive = the daemon's test: a `claude` process by pid, or by session id. */
+   * Alive = the daemon's test, per app (lib/master-live.mjs). */
   state: 'none' | 'starting' | 'down' | 'stale' | 'busy' | 'live';
   session: MasterSessionFile | null;
   heartbeat: MasterHeartbeatFile | null;

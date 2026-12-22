@@ -818,7 +818,12 @@ board can move a master to another Mac and leave `app` as it was). The launcher 
 the daemon passes `--app`, and a typed `keel master start` reads it from the file the daemon keeps.
 
 **9a, one master record for any app** (its own release, on both Macs before 9b; no change in what a
-Claude Code master does):
+Claude Code master does). **Built 2026-12-22** (keel 2.35.0, keel-board 0.43.0, keel-master 0.8.1):
+`lib/master-live.mjs` (the same file in keel and keel-board's `src/lib` and `web/lib`) answers for the
+daemon, the board and, through `master-pid.mjs`, the launcher and the restart. A Codex master's beat is
+made from its live record, so what reads the heartbeat needs no change. One rule for all four now: the
+recorded pid, else the session id (the launcher and the board didn't look for a resumed session). The
+setting (`masters[<project>].app`, `devices/<id>.apps`) comes with 9b.
 - `session.json` gains `app`, and the module keeps it when it rewrites the file
   (`keel-master/hooks/register.ts`).
 - Whether it lives is asked per app, in one function: Claude Code as today; Codex from the session's

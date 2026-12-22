@@ -5,8 +5,8 @@
 // Every project can have its own master, so every project has its own dir,
 // <dataDir>/master/<projectId>/ (the same dir keel master start and the
 // keel-master mod use, KEEL_MASTER_DIR). Its files:
-//   session.json        { v: 1, sessionId, pid, tmuxPane, cwd, startedAt, handoff } — the launcher writes it, the mod fills pid
-//   heartbeat.json      { sessionId, at, busy } — the mod, every 30 s
+//   session.json        { v: 1, app, sessionId, pid, tmuxPane, cwd, startedAt, handoff } — the launcher writes it, the mod fills pid; whether that master runs is lib/master-live.mjs' answer, per app
+//   heartbeat.json      { sessionId, at, busy } — the mod, every 30 s (Claude Code; a Codex master's beat is made from its live record)
 //   requests/<iso>-<trigger>.json  { v: 1, id, trigger, slot, createdAt, prompt } — the daemon writes `schedule`, `catchup` and `stop` ones
 //   daemon-state.json   { v: 1, slotAt, lastActionAt, lastAction, wasStopped, stopRequestedAt, missedWhileStopped } — the daemon's own memory across restarts
 //   notices.json        { v: 1, items: { <uid>: { hot?, overdue?, lastNag? } } } — the briefing notices the daemon sent
@@ -17,7 +17,7 @@
 // tests (master.test.ts); the rest is file and process I/O for daemon.ts. What
 // the daemon did (starts, restarts, schedule requests) is also kept as history
 // in the store's master_events (lib/master-events.ts) for the Activity Log.
-import { execFileSync, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import {
   closeSync,
@@ -39,6 +39,7 @@ import { launchOutcome, type EventOutcome } from './master-events.js';
 import { childEnv } from './child-env.js';
 import { ksPluginRoot, liveRoot, rootContext } from './ksroot.js';
 import { boardFiles } from './keel-home.mjs';
+import { masterApp, masterBeat, masterProcess } from './master-live.mjs';
 
 // ── the commands the daemon runs (plugins/keel/scripts) ──────────────────────
 // Kept here, in one place: part D owns these scripts and their flags.
@@ -67,6 +68,8 @@ export type Trigger = 'schedule' | 'button' | 'restart' | 'catchup' | 'stop';
 
 export interface MasterSession {
   v: 1;
+  /** The app it runs in (`claude`, `codex`); absent in a file from before keel 2.35.0: Claude Code. */
+  app?: string;
   sessionId: string;
   pid: number | null;
   tmuxPane: string | null;
@@ -314,6 +317,7 @@ export function readSession(dir: string): MasterSession | null {
   if (!isObject(raw) || typeof raw.sessionId !== 'string') return null;
   return {
     v: 1,
+    ...(typeof raw.app === 'string' && raw.app ? { app: raw.app } : {}),
     sessionId: raw.sessionId,
     pid: typeof raw.pid === 'number' ? raw.pid : null,
     tmuxPane: typeof raw.tmuxPane === 'string' ? raw.tmuxPane : null,
@@ -617,20 +621,6 @@ export function endMasterSession(session: MasterSession | null, pid: number | nu
 
 // ── processes ──────────────────────────────────────────────────────────────
 
-/** Whether `pid` is a running Claude process (the same test keel master start
- * uses: `ps` shows a command containing "claude"). */
-export function pidIsClaude(pid: number): boolean {
-  try {
-    const cmd = execFileSync('/bin/ps', ['-p', String(pid), '-o', 'command='], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-    });
-    return cmd.includes('claude');
-  } catch {
-    return false; // ps exits 1 for no such process
-  }
-}
-
 let scriptsDirCache: string | null = null;
 
 /**
@@ -844,27 +834,9 @@ export function masterStatusSig(v: MasterStatusView): string {
 
 const claudeSessionsDir = (): string => join(homedir(), '.claude', 'sessions');
 
-/** The master's live pid: session.json's when it runs `claude`; else the interactive
- * Claude process carrying its session id (~/.claude/sessions/<pid>.json). */
-function livePid(session: MasterSession, isClaude: (pid: number) => boolean): number | null {
-  if (session.pid) return isClaude(session.pid) ? session.pid : null;
-  let names: string[];
-  try {
-    names = readdirSync(claudeSessionsDir()).filter((n) => /^\d+\.json$/.test(n));
-  } catch {
-    return null;
-  }
-  for (const n of names) {
-    const f = readJson(join(claudeSessionsDir(), n));
-    if (isObject(f) && f.kind === 'interactive' && f.sessionId === session.sessionId && typeof f.pid === 'number' && isClaude(f.pid))
-      return f.pid;
-  }
-  return null;
-}
-
 /** Remote Control's session id, from Claude Code's own ~/.claude/sessions/<pid>.json. */
 function bridgeSessionIdOf(session: MasterSession, pid: number | null): string | null {
-  if (!pid) return null;
+  if (!pid || masterApp(session) !== 'claude') return null;
   const f = readJson(join(claudeSessionsDir(), `${pid}.json`));
   if (!isObject(f) || typeof f.bridgeSessionId !== 'string' || !f.bridgeSessionId) return null;
   // The pid may have been reused by another Claude process.
@@ -884,11 +856,12 @@ export function readMasterStatus(
 ): MasterStatusView {
   const now = opts.now ?? Date.now();
   const session = readSession(dir);
-  const heartbeat = readHeartbeat(dir);
+  const proc = masterProcess(session, opts.isClaude ? { isClaude: opts.isClaude } : {});
+  const heartbeat = masterBeat(session, readHeartbeat(dir), proc, now);
   const pending = pendingRequests(dir)
     .map((r) => r.name)
     .sort();
-  const pid = session ? livePid(session, opts.isClaude ?? pidIsClaude) : null;
+  const pid = proc?.pid ?? null;
   return masterStatusOf({
     now,
     session,

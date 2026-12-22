@@ -2,7 +2,6 @@
 // <dataDir>/master/<projectId>/ (docs/briefing.md, "The master"). One master
 // per project; the board finds it only through these, and asks it for a run or
 // a restart by dropping a request file the master's mod picks up.
-import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -26,6 +25,7 @@ import type {
   SettingsDoc,
 } from './types';
 import { boardFiles } from './keel-home.mjs';
+import { masterApp, masterBeat, masterProcess } from './master-live.mjs';
 
 /** No heartbeat for this long while the process lives → 'stale' (it beats every 30 s). */
 const STALE_MS = 2 * 60_000;
@@ -59,43 +59,6 @@ const START_GRACE_MS = 3 * 60_000;
 
 const claudeSessionsDir = (): string => join(homedir(), '.claude', 'sessions');
 
-/** Whether `pid` is a running Claude process: `ps` shows a command containing
- * "claude" — the daemon's test (src/lib/master.ts pidIsClaude), so the board
- * and the daemon agree on whether the master lives (a reused pid fails it). */
-function pidIsClaude(pid: number | null | undefined): boolean {
-  if (!pid || pid <= 0) return false;
-  try {
-    const cmd = execFileSync('/bin/ps', ['-p', String(pid), '-o', 'command='], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-      timeout: 2000,
-    });
-    return cmd.includes('claude');
-  } catch {
-    return false; // ps exits 1 for no such process
-  }
-}
-
-/** The master's live pid: session.json's when it runs `claude`; else (no pid
- * yet — the mod fills it once loaded) the interactive Claude process with its
- * session id in ~/.claude/sessions/<pid>.json, as the daemon's liveSessions
- * match does. Null when neither runs. */
-function livePid(session: MasterSessionFile): number | null {
-  if (session.pid) return pidIsClaude(session.pid) ? session.pid : null;
-  let names: string[];
-  try {
-    names = readdirSync(claudeSessionsDir()).filter((n) => /^\d+\.json$/.test(n));
-  } catch {
-    return null;
-  }
-  for (const n of names) {
-    const f = readJson<{ pid?: number; sessionId?: string; kind?: string }>(join(claudeSessionsDir(), n));
-    if (f?.kind === 'interactive' && f.sessionId === session.sessionId && typeof f.pid === 'number' && pidIsClaude(f.pid))
-      return f.pid;
-  }
-  return null;
-}
-
 /** Pending request files, oldest first (the mod ignores dot-files: our temp
  * names), each with its trigger read from the file — as the daemon does
  * (src/lib/master.ts pendingRequests; the web can't import src, so this is a
@@ -120,7 +83,7 @@ function pendingRequests(projectId: string): { name: string; trigger: string | n
 
 /** Remote Control's session id, from Claude Code's own ~/.claude/sessions/<pid>.json. */
 function bridgeSessionId(session: MasterSessionFile, pid: number | null): string | null {
-  if (!pid) return null;
+  if (!pid || masterApp(session) !== 'claude') return null;
   const f = readJson<{ sessionId?: string; bridgeSessionId?: string }>(join(claudeSessionsDir(), `${pid}.json`));
   if (!f || typeof f.bridgeSessionId !== 'string' || !f.bridgeSessionId) return null;
   // The pid may have been reused by another Claude process.
@@ -160,11 +123,13 @@ export function masterStatus(projectId: string, now = Date.now()): MasterStatus 
     };
   }
   // Liveness as the daemon judges it (src/daemon.ts masterSuperviseTick): the
-  // process, not the heartbeat. A heartbeat counts only when it is this
+  // process (lib/master-live.mjs), not the heartbeat. A heartbeat counts only when it is this
   // session's — a previous master's last beat says nothing about this one.
-  const pid = livePid(session);
+  const proc = masterProcess(session);
+  const pid = proc?.pid ?? null;
   const alive = pid !== null;
-  const beat = heartbeat && heartbeat.sessionId === session.sessionId ? heartbeat : null;
+  const last = masterBeat(session, heartbeat, proc, now);
+  const beat = last && last.sessionId === session.sessionId ? last : null;
   const beatAt = beat?.at ? Date.parse(beat.at) : NaN;
   const heartbeatAgeMs = Number.isFinite(beatAt) ? Math.max(0, now - beatAt) : null;
   const fresh = heartbeatAgeMs != null && heartbeatAgeMs < STALE_MS;

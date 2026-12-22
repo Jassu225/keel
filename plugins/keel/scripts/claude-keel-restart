@@ -104,22 +104,6 @@ squash() { tr -s ' ' <<<"$1" | sed 's/^ //; s/ $//'; }
 # The real path of a folder, empty when it is not there.
 real() { (cd "$1" 2>/dev/null && pwd -P) || true; }
 
-# The live pid of the Claude process running session $1: its
-# ~/.claude/sessions/<pid>.json (kind interactive, that sessionId) whose pid
-# still runs `claude`. Empty when none. (Same lookup in keel master start.)
-pid_for_session() {
-  local sid="$1" f pid
-  [ -n "$sid" ] || return 0
-  for f in "$HOME"/.claude/sessions/*.json; do
-    [ -f "$f" ] || continue
-    pid="$(jq -r --arg sid "$sid" 'select(.kind == "interactive" and .sessionId == $sid) | .pid // empty' "$f" 2>/dev/null || true)"
-    if [ -n "$pid" ] && [[ "$(ps -p "$pid" -o command= 2>/dev/null || true)" == *claude* ]]; then
-      echo "$pid"
-      return 0
-    fi
-  done
-}
-
 # Seconds since an ISO time like 2026-10-31T09:00:00.000Z (a large number when
 # it can't be read, so an unreadable startedAt never counts as recent).
 age_of() {
@@ -258,27 +242,21 @@ if [ -n "$MASTER" ]; then
   export KEEL_MASTER_DIR="$MASTER_DIR"
   SESSION_FILE="$MASTER_DIR/session.json"
   [ -f "$SESSION_FILE" ] || { echo "keel session restart: no master session for $KMP_NAME ($SESSION_FILE); start one with keel master start --project $PROJECT_ID" >&2; exit 1; }
-  PID="$(jq -r '.pid // empty' "$SESSION_FILE")"
-  RECORDED_PID="$PID"
+  RECORDED_PID="$(jq -r '.pid // empty' "$SESSION_FILE")"
   SID="$(jq -r '.sessionId // empty' "$SESSION_FILE")"
   STARTED_AT="$(jq -r '.startedAt // empty' "$SESSION_FILE")"
 
-  # Is the pid still a Claude process? (ps is blocked in the sandbox.)
+  # Does it still run, in the app session.json names (lib/master-live.mjs)? With no pid
+  # there yet (the mod fills it in once Claude has loaded) it is found by its session id,
+  # so a master still starting up is not left running beside the new one. (ps is blocked
+  # in the sandbox.)
   if ! ps -p 1 >/dev/null 2>&1; then
     echo "keel session restart: can't run ps here — sandboxed. Run keel session restart as the first word of the command, nothing chained." >&2
     exit 1
   fi
-  if [ -n "$PID" ] && [[ "$(ps -p "$PID" -o command= 2>/dev/null || true)" != *claude* ]]; then
-    echo "Master pid $PID is not running."
-    PID=""
-  fi
-  # No pid (the mod fills it in once Claude has loaded): find the process by
-  # its session id, so a master still starting up is not left running beside
-  # the new one.
-  if [ -z "$PID" ]; then
-    PID="$(pid_for_session "$SID")"
-    [ -z "$PID" ] || echo "Master session $SID runs as pid $PID."
-  fi
+  PID="$(node "$SCRIPT_DIR/master-pid.mjs" "$SESSION_FILE")"
+  [ -z "$RECORDED_PID" ] || [ "$PID" = "$RECORDED_PID" ] || echo "Master pid $RECORDED_PID is not running."
+  [ -z "$PID" ] || [ "$PID" = "$RECORDED_PID" ] || echo "Master session $SID runs as pid $PID."
   # A master started before masters were per project (keel-board < 0.15) is
   # recorded only in the old <data dir>/master/session.json. If it is still
   # running in this project's checkout, it is the one to replace; its old record

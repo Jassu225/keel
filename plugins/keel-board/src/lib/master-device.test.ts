@@ -2,7 +2,7 @@
 // the master status read ported into lib/master.ts, against the in-memory DocDb.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MemoryDocDb } from './db/docdb.js';
@@ -296,4 +296,35 @@ test('readMasterStatus + writeStartRequest: files in, status out; a remote start
   assert.equal(press?.by, 'board');
   assert.equal(press?.from, 'Laptop B');
   assert.equal(takeStartRequest(dir), null);
+});
+
+test('readMasterStatus: a Codex master is live by its own record, busy or idle from it, with no heartbeat and no Remote Control', () => {
+  const home = mkdtempSync(join(tmpdir(), 'keel-board-codex-master-'));
+  const dir = join(home, 'master');
+  const records = join(home, '.keel/plugins/keel/data/codex-sessions');
+  mkdirSync(dir);
+  mkdirSync(records, { recursive: true });
+  writeFileSync(
+    join(dir, 'session.json'),
+    JSON.stringify({ v: 1, app: 'codex', sessionId: 't1', pid: process.pid, tmuxPane: null, cwd: home, startedAt: ago(3_600_000), handoff: null }),
+  );
+  // An earlier Claude Code master's last beat says nothing of this one.
+  writeFileSync(join(dir, 'heartbeat.json'), JSON.stringify({ sessionId: 'old', at: ago(1000), busy: true }));
+  const procStart = 'Mon Dec 1 10:00:00 2026';
+  writeFileSync(join(home, 'ps'), `#!/bin/bash\necho '${procStart}'\n`, { mode: 0o755 }); // ps is blocked in the Bash sandbox
+  const record = (status: string) => writeFileSync(join(records, 't1.live.json'), JSON.stringify({ sessionId: 't1', pid: process.pid, procStart, cwd: home, status }));
+  const { HOME, PATH } = process.env;
+  Object.assign(process.env, { HOME: home, PATH: `${home}:${PATH}` });
+  try {
+    const read = () => readMasterStatus(dir, { now: NOW, briefing: BRIEFING });
+    record('busy');
+    const busy = read();
+    assert.deepEqual([busy.state, busy.pid, busy.bridgeSessionId, busy.session?.app], ['busy', process.pid, null, 'codex']);
+    record('idle');
+    assert.equal(read().state, 'live');
+    rmSync(join(records, 't1.live.json'));
+    assert.equal(read().state, 'down');
+  } finally {
+    Object.assign(process.env, { HOME, PATH });
+  }
 });

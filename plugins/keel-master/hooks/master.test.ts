@@ -19,6 +19,11 @@ test('the master owns session.json by its session id, or by its pid after /clear
   expect(owns(null, { sessionId: 's1', pid: 42 })).toBe(false)
 })
 
+test('the file keeps what the launcher wrote: its app, and any field this version does not know', () => {
+  const raw = { v: 1, app: 'claude', sessionId: 's1', pid: null, tmuxPane: null, cwd: '/repo', startedAt: '2026-12-22T09:00:00.000Z', handoff: null, later: 'x' }
+  expect(claimed(parseSession(JSON.stringify(raw))!, { sessionId: 's1', pid: 42 })).toEqual({ ...raw, pid: 42 })
+})
+
 test('the pid comes from the Claude sessions file whose sessionId matches', () => {
   expect(pidFromSessionFile('{"pid":17986,"sessionId":"s1"}', 's1')).toBe(17986)
   expect(pidFromSessionFile('{"pid":17986,"sessionId":"other"}', 's1')).toBe(null)

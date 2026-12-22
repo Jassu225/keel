@@ -71,7 +71,6 @@ import {
   masterStarting,
   masterStartCmd,
   pendingRequests,
-  pidIsClaude,
   readDaemonState,
   readHeartbeat,
   readNotices,
@@ -92,6 +91,7 @@ import {
   ksScriptsDir,
   type DaemonState,
 } from './lib/master.js';
+import { masterApp, masterBeat, masterProcess, type MasterProcess } from './lib/master-live.mjs';
 import { effectiveMasterProject, fillMastersOnce, isMasterDevice, masterStopChange, mastersFillIn, MasterRequestQueue, mastersOnDevice, requestProject, unfollowedMasters } from './lib/master-device.js';
 import { masterEvent, recordMasterEvent, scheduleRequestEvent } from './lib/master-events.js';
 import { autoMessage, statePathProblem, writeAutoAsync } from './lib/auto-state.js';
@@ -3977,12 +3977,11 @@ function slotLabel(d: Date): string {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
-/** The master's live Claude process: session.json's pid or session id among the running Claude processes (liveSessions), else its pid running `claude`. */
-function liveMasterPid(session: ReturnType<typeof readSession>): number | null {
+/** The master's live process, in the app session.json names: a Claude Code one among the running Claude processes (liveSessions) by session id or pid; else lib/master-live.mjs' answer. */
+function liveMaster(session: ReturnType<typeof readSession>): MasterProcess | null {
   if (!session) return null;
-  const l = liveSessions.find((x) => x.sessionId === session.sessionId || (session.pid !== null && x.pid === session.pid));
-  if (l) return l.pid;
-  return session.pid !== null && pidIsClaude(session.pid) ? session.pid : null;
+  const l = masterApp(session) === 'claude' ? liveSessions.find((x) => x.sessionId === session.sessionId || (session.pid !== null && x.pid === session.pid)) : undefined;
+  return l ? { pid: l.pid, busy: null } : masterProcess(session);
 }
 
 /**
@@ -4013,7 +4012,8 @@ function superviseMaster(projectId: string): void {
   const dir = masterDirOf(projectId);
   const state = masterStateOf(projectId);
   const session = readSession(dir);
-  const pid = liveMasterPid(session);
+  const proc = liveMaster(session);
+  const pid = proc?.pid ?? null;
   const alive = pid !== null;
   const stopped = masterStopped(projectId);
   const now = Date.now();
@@ -4021,7 +4021,7 @@ function superviseMaster(projectId: string): void {
   const stopAt = state.stopRequestedAt ? Date.parse(state.stopRequestedAt) : NaN;
   const takenAt = state.stopTakenAt ? Date.parse(state.stopTakenAt) : NaN;
   const lastActionMs = state.lastActionAt ? Date.parse(state.lastActionAt) : NaN;
-  const heartbeat = readHeartbeat(dir);
+  const heartbeat = masterBeat(session, readHeartbeat(dir), proc, now);
   const sd = decideStop({
     now,
     stopped,

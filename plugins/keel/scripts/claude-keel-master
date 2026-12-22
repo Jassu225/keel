@@ -26,7 +26,7 @@
 # It runs `keel session start --local-plugin keel-master` in the project's main checkout
 # with Remote Control on, a fresh session id (--session-id) and the first message
 # /keel-master:start. Before Claude starts it writes
-# <dataDir>/master/<project id>/session.json ({ v, sessionId, pid: null,
+# <dataDir>/master/<project id>/session.json ({ v, app: "claude", sessionId, pid: null,
 # tmuxPane: null, cwd, startedAt, handoff }); the mod fills in pid. `handoff` carries over from the
 # previous session.json: the handoff the new master resumes from. <dataDir> is
 # keel-board's data dir (lib/keel-home.sh, honouring
@@ -39,9 +39,9 @@
 # (the id), KEEL_MASTER_PROJECT_NAME (the name) and KEEL_MASTER_NAME (`<safe name>-master`:
 # the peer name and Remote Control name; use it for --from and peer names).
 #
-# Refuses when session.json's pid is still a live Claude process — or, with no
-# pid yet, when its session id is a live one in ~/.claude/sessions/*.json, or
-# session.json is under 3 minutes old (a master still starting): replace a
+# Refuses when the master session.json records still runs, in the app it names
+# (lib/master-live.mjs: Claude Code by its pid or session id, Codex by Keel's live
+# record), or it has no pid yet and is under 3 minutes old (still starting): replace a
 # running master with `keel master restart --project <id>`.
 #
 # Runs ps and open, so a sandboxed agent needs it in the sandbox's
@@ -144,33 +144,12 @@ MASTER_DIR="$(kmp_master_dir "$PROJECT_ID")" || exit 1
 SESSION_FILE="$MASTER_DIR/session.json"
 HANDOFFS="$MASTER_DIR/handoffs"
 
-# The live pid of the Claude process running session $1: its
-# ~/.claude/sessions/<pid>.json (kind interactive, that sessionId) whose pid
-# still runs `claude`. Empty when none. (Same lookup in keel session restart.)
-pid_for_session() {
-  local sid="$1" f pid
-  [ -n "$sid" ] || return 0
-  for f in "$HOME"/.claude/sessions/*.json; do
-    [ -f "$f" ] || continue
-    pid="$(jq -r --arg sid "$sid" 'select(.kind == "interactive" and .sessionId == $sid) | .pid // empty' "$f" 2>/dev/null || true)"
-    if [ -n "$pid" ] && [[ "$(ps -p "$pid" -o command= 2>/dev/null || true)" == *claude* ]]; then
-      echo "$pid"
-      return 0
-    fi
-  done
-}
-
-# A live master already? session.json's pid running `claude`, else (no pid yet:
-# the mod fills it in once loaded) a live process with its session id.
+# A live master already? In whichever app session.json says it runs (lib/master-live.mjs, the
+# same answer keel-board's daemon and board use): never two masters beside each other.
 OLD_PID="$(jq -r '.pid // empty' "$SESSION_FILE" 2>/dev/null || true)"
 OLD_SID="$(jq -r '.sessionId // empty' "$SESSION_FILE" 2>/dev/null || true)"
 OLD_STARTED="$(jq -r '.startedAt // empty' "$SESSION_FILE" 2>/dev/null || true)"
-LIVE_PID=""
-if [ -n "$OLD_PID" ] && [[ "$(ps -p "$OLD_PID" -o command= 2>/dev/null || true)" == *claude* ]]; then
-  LIVE_PID="$OLD_PID"
-elif [ -z "$OLD_PID" ]; then
-  LIVE_PID="$(pid_for_session "$OLD_SID")"
-fi
+LIVE_PID="$(node "$SCRIPT_DIR/master-pid.mjs" "$SESSION_FILE")"
 if [ -n "$LIVE_PID" ]; then
   echo "keel master start: a master is already running (pid $LIVE_PID); use keel master restart --project $PROJECT_ID to replace it" >&2
   exit 1
@@ -243,7 +222,7 @@ mkdir -p "$MASTER_DIR" "$HANDOFFS"
 TMP="$SESSION_FILE.tmp.$$"
 jq -n --arg sid "$SESSION_ID" --arg cwd "$PROJECT" --arg handoff "$PREV_HANDOFF" \
   --arg at "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" \
-  '{v: 1, sessionId: $sid, pid: null, tmuxPane: null, cwd: $cwd,
+  '{v: 1, app: "claude", sessionId: $sid, pid: null, tmuxPane: null, cwd: $cwd,
     startedAt: $at, handoff: (if $handoff == "" then null else $handoff end)}' >"$TMP"
 [ ! -f "$SESSION_FILE" ] || cp "$SESSION_FILE" "$SESSION_FILE.prev"
 mv "$TMP" "$SESSION_FILE"
