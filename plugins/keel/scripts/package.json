@@ -6,7 +6,7 @@
   "scripts": {
     "build": "tsc",
     "test": "node --import tsx --test 'lib/**/*.spec.ts'",
-    "test:codex": "node --test codex-test/codex.test.mjs"
+    "test:codex": "node --import tsx --test codex-test/codex.test.mjs codex-test/codex-only.test.ts"
   },
   "dependencies": {
     "chalk": "^5.3.0",

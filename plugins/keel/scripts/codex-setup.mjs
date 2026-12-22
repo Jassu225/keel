@@ -1261,13 +1261,16 @@ enabled = true
 ${plugins.filter(n => n !== 'keel').map(n => `\n[plugins."${n}@keel"]\nenabled = true\n`).join('')}${mcp.map(m => `\n${m}`).join('')}`
 }
 
+/** The way out of a start in Codex that can't go on: Claude Code, named only where this Mac has it. Ends the sentence. */
+const inClaude = lead => (appBin('claude') ? `${lead} with --app claude.` : lead.startsWith(' ') ? '' : '.')
+
 function worktree(arg) {
   const dir = git(resolve(arg), 'rev-parse', '--show-toplevel')
   if (!dir) { console.error(`keel: ${arg} is not in a git checkout`); return 1 }
   const rel = '.codex/config.toml', file = join(dir, rel)
-  if (git(dir, 'ls-files', '--', rel)) { console.error(`keel: this repository commits its own ${rel}, so Keel can't switch itself on there for Codex. Start with --app claude.`); return 1 }
+  if (git(dir, 'ls-files', '--', rel)) { console.error(`keel: this repository commits its own ${rel}, so Keel can't switch itself on there for Codex.${inClaude(' Start')}`); return 1 }
   const now = read(file)
-  if (now !== null && !now.startsWith(MARK)) { console.error(`keel: ${tilde(file)} is there and not Keel's, so it was left alone. Move it away, or start with --app claude.`); return 1 }
+  if (now !== null && !now.startsWith(MARK)) { console.error(`keel: ${tilde(file)} is there and not Keel's, so it was left alone. Move it away${inClaude(', or start')}`); return 1 }
   const main = mainOf(dir)
   // Switched on in the project: its shared list, else Claude Code's switches (lib/plugin-list.mjs, the twin of lib/project.sh ksp_plugin_on).
   const onNames = new Set(pluginsOn(main))
@@ -1291,8 +1294,8 @@ function worktree(arg) {
 }
 
 function able() {
-  if (!installed()) { console.error('keel: the `codex` command is not on this Mac. Install Codex, then keel setup codex; or start with --app claude.'); return 1 }
-  if (!isSetUp()) { console.error('keel: Codex is not set up for Keel on this Mac: keel setup codex; or start with --app claude.'); return 1 }
+  if (!installed()) { console.error(`keel: the \`codex\` command is not on this Mac. Install Codex, then keel setup codex${inClaude('; or start')}`); return 1 }
+  if (!isSetUp()) { console.error(`keel: Codex is not set up for Keel on this Mac: keel setup codex${inClaude('; or start')}`); return 1 }
   return 0
 }
 
@@ -1300,7 +1303,7 @@ async function ready(arg) {
   const dir = resolve(arg)
   if (able() !== 0) return 1
   const state = await ask(dir)
-  if (!state) { console.error('keel: Codex did not answer, so Keel can\'t tell what it would load. Try again, or start with --app claude.'); return 1 }
+  if (!state) { console.error(`keel: Codex did not answer, so Keel can't tell what it would load. Try again${inClaude(', or start')}`); return 1 }
   if (!state.skills.includes('keel:project-manager')) {
     const main = mainOf(dir)
     const why = isTrusted(read(CONFIG) ?? '', main) ? 'See keel setup doctor.' : `Codex doesn't trust ${tilde(main)} yet, so it ignores the worktree's settings. Run \`codex\` there once and choose to trust it.`

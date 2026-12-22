@@ -6,14 +6,10 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-const SCRIPTS = dirname(dirname(fileURLToPath(import.meta.url)));
-const REPO = dirname(dirname(dirname(SCRIPTS)));
-const GIT_ID = { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
+import { GIT_ID, releaseWorkingTree, REPO, SCRIPTS } from './spec-remote.js';
 
 const T = realpathSync(mkdtempSync(join(tmpdir(), 'keel-first-')));
 const home = join(T, 'home');
@@ -27,17 +23,7 @@ const run = (cmd: string, args: string[], opts: { cwd?: string; input?: string; 
 before(() => {
   mkdirSync(home, { recursive: true });
   mkdirSync(bin, { recursive: true });
-  // The "remote": this working tree as it is (tracked and new files, never what git ignores).
-  const files = execFileSync('git', ['ls-files', '-co', '--exclude-standard', '-z'], { cwd: REPO, encoding: 'utf8' }).split('\0').filter(Boolean);
-  for (const f of files) {
-    if (!existsSync(join(REPO, f))) continue; // deleted in the working tree
-    mkdirSync(dirname(join(remote, f)), { recursive: true });
-    copyFileSync(join(REPO, f), join(remote, f));
-    chmodSync(join(remote, f), statSync(join(REPO, f)).mode & 0o777);
-  }
-  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: remote });
-  execFileSync('git', ['add', '-A'], { cwd: remote });
-  execFileSync('git', ['commit', '-qm', 'snapshot'], { cwd: remote, env: { ...process.env, ...GIT_ID } });
+  releaseWorkingTree(remote);
   // npm ci, without the network: this clone's own dependencies, linked.
   writeFileSync(join(bin, 'npm'), `#!/bin/bash\nln -sfn "${join(SCRIPTS, 'node_modules')}" node_modules\n`);
   // Codex, present and answering nothing much (keel setup codex only lists what it would change).
@@ -108,6 +94,14 @@ test('a project, then keel setup update takes Keel\'s copy (keel mode)', { timeo
   assert.equal(j.mode, 'keel', u.stderr);
   assert.ok(['current', 'updated'].includes(j.state ?? ''), `${j.state}: ${j.reason}`);
   assert.ok(!existsSync(join(home, '.claude')), 'nothing of Claude Code written');
+});
+
+test('a unit of work before keel setup codex: refused, with a way on that this Mac has', { timeout: 300_000 }, () => {
+  // Started for real, with the real Codex: codex-test/codex-only.test.ts.
+  const start = run(join(home, '.local/bin/keel'), ['start', 'Fix the broken thing', '--no-launch'], { cwd: join(home, 'work/proj') });
+  assert.equal(start.status, 1, start.stdout);
+  assert.match(start.stderr, /Codex is not set up for Keel on this Mac: keel setup codex\.$/m);
+  assert.doesNotMatch(start.stderr, /claude/i, 'Claude Code is not here to start in');
 });
 
 test('a project\'s own plugin from another marketplace, without Claude Code: listed, copied, run, updated', { timeout: 900_000 }, () => {

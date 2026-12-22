@@ -260,9 +260,15 @@ Stage 1:
 5b. **Done (keel 2.32.0, keel-board 0.42.0):** copies from other marketplaces (`ks-karmasuite`), on a
    Mac without Claude Code, so it runs a project plugin's rules, worktree setup and jobs. See
    "Step 5b" below.
-6. Tests: `npm run test:codex` gains a run with no `~/.claude` (fake `HOME`): first install, a hook,
-   a ticket start, `keel setup update` from a local clone; a Claude Code run without `codex`; an
-   upgrade run from today's layout (shims, registry, keel-board's self-update).
+6. **Done (keel 2.32.1):** the tests. `lib/upgrade.spec.ts`: a fake Mac set up by the real code of
+   keel 2.28.1 / keel-board 0.39.0 (from git history; skipped in a shallow clone), only Claude Code,
+   brought to the working tree by its own old updater as its daemon starts it (copies, shims, registry,
+   worktree record, daemon rebuilt from Keel's copy), then a session still on the old release (its hooks
+   undo nothing), then a next release in `keel` mode. `codex-test/codex-only.test.ts` (`npm run
+   test:codex`, the real Codex): no `~/.claude`, first install, `keel setup codex`, the shared list, `keel
+   start`, a session with the rules, `keel setup update`. Found and fixed: messages that offered
+   `--app claude` on a Mac without Claude Code. Stubbed, so not covered: launchd, the real `claude`, a
+   terminal window, GitHub.
 
 ## Step 2: `keel setup sync`
 

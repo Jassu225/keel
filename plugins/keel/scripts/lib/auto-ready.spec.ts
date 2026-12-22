@@ -35,6 +35,11 @@ test('Codex needs keel-messaging here and on the master\'s Mac, in the project',
   no({ devices: { devices: [device({ projectPlugins: { other: ['keel-messaging'] } })] } }, /isn't switched on in this project on B|has not published/)
 })
 
+test('without Claude Code on this Mac, it is not offered as the other way out', () => {
+  const r = decide(facts({ messagingHere: false, claudeHere: false })) as { reason: string }
+  assert.match(r.reason, /then try again\.$/)
+})
+
 test('the master on this Mac: its own settings were checked, nothing is published about them', () => {
   assert.equal(decide(facts({ devices: { devices: [device({ self: true, projectPlugins: undefined })] } })).ok, true)
 })

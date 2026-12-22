@@ -21,6 +21,7 @@ import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DEFAULT_AGENT, agentName, appOf, isAgent, stateFileOf } from './agents.mjs'
+import { appBin } from './apps.mjs'
 import { pluginsOn } from './plugin-list.mjs'
 
 const SCRIPTS = dirname(dirname(fileURLToPath(import.meta.url)))
@@ -32,14 +33,15 @@ const PLUGIN = 'keel-messaging'
  *   project        the project's id, or null when the folder is in none
  *   messagingHere  keel-messaging is switched on in this project for Claude Code
  *   devices        keel-board's `devices --json --cache` data, or null when it can't be read
+ *   claudeHere     Claude Code is on this Mac (the other way out; default true)
  *   inboxMcp       the Plannotator Inbox is among Codex's MCP servers (null: not known, no warning)
  * @returns {{ ok: true, warnings: string[] } | { ok: false, reason: string }}
  */
-export function decide({ app, project, messagingHere, devices, inboxMcp = null }) {
+export function decide({ app, project, messagingHere, devices, inboxMcp = null, claudeHere = true }) {
   if (app === DEFAULT_AGENT) return { ok: true, warnings: [] }
   const name = agentName(app)
-  const refuse = (what, fix) => ({ ok: false, reason: `Auto-mode in ${name} needs a route to the project's master, and ${what}. ${fix}` })
-  const useClaude = `Or start with --app ${DEFAULT_AGENT}.`
+  const refuse = (what, fix) => ({ ok: false, reason: `Auto-mode in ${name} needs a route to the project's master, and ${what}. ${fix}`.trim() })
+  const useClaude = claudeHere ? `Or start with --app ${DEFAULT_AGENT}.` : ''
   if (!project) return refuse("this folder isn't in a project Keel works in", `Add it with keel project add. ${useClaude}`)
   if (!messagingHere) {
     return refuse(`${name} reaches it through ${PLUGIN}, which isn't switched on in this project`, `Install ${PLUGIN} in the project and switch it on (keel setup), then try again. ${useClaude}`)
@@ -107,7 +109,7 @@ function inboxMcpOf(env) {
  */
 export function autoReadyFor(app, dir, env = process.env) {
   if (app === DEFAULT_AGENT) return decide({ app })
-  return decide({ app, project: projectIdOf(dir), messagingHere: messagingOn(dir, env), devices: devicesOf(dir), inboxMcp: inboxMcpOf(env) })
+  return decide({ app, project: projectIdOf(dir), messagingHere: messagingOn(dir, env), devices: devicesOf(dir), inboxMcp: inboxMcpOf(env), claudeHere: appBin('claude', env) !== null })
 }
 
 function main(argv) {
