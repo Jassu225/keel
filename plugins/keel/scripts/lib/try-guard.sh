@@ -13,16 +13,22 @@
 #
 # An install would load in a folder F when
 #   - installed_plugins.json (${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/) has an
-#     entry of those plugins with scope user (or managed), or scope local/project
-#     whose projectPath is F, a parent of F, F's main checkout (git common dir),
-#     or one of that repository's worktrees; or
-#   - F's own .claude/settings.json / settings.local.json, or the user settings
-#     (${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json), name one of them in
-#     enabledPlugins as true.
+#     entry of those plugins with scope managed, or scope local/project whose
+#     projectPath is F, a parent of F, F's main checkout (git common dir), or one
+#     of that repository's worktrees; or
+#   - F's own .claude/settings.json / settings.local.json, its main checkout's
+#     settings.local.json (Claude Code reads it in every worktree), or the user
+#     settings (${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json), name one of
+#     them in enabledPlugins as true.
+# An install for the whole user counts unless one of those files switches it off
+# (a Mac that has moved to installs for the whole user has one for every plugin,
+# false in the user settings: it loads only where a file switches it on, which the
+# last point reports).
 #
 # It fails closed: without jq, or with an installed_plugins.json that exists but
 # cannot be read or parsed, it cannot tell, so it refuses (a missing file is fine:
-# nothing is installed).
+# nothing is installed); and with an install for the user beside a settings file
+# that can't be parsed.
 
 KTG_NAMES='^(keel|keel-board)@'
 
@@ -58,7 +64,8 @@ ktg_places() {
 
 # One line per install or switch that would load in <folder>; empty = none.
 ktg_findings() {
-  local folder="$1" places f cfg ip key scope pp c p s hit
+  local folder="$1" places f main cfg ip key scope pp c p s hit off
+  local users=() files=()
   places="$(ktg_places "$folder")" || places="$folder"
   f="$(printf '%s\n' "$places" | sed -n 1p)"
   cfg="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
@@ -67,8 +74,9 @@ ktg_findings() {
     while IFS=$'\037' read -r key scope pp; do
       [ -n "$key" ] || continue
       case "$scope" in
-        user | managed | "")
-          printf '%s is installed at %s scope (%s)\n' "$key" "${scope:-user}" "$ip"
+        user | "") users+=("$key") ;; # below: unless a settings file switches it off
+        managed)
+          printf '%s is installed at managed scope (%s)\n' "$key" "$ip"
           ;;
         *)
           [ -n "$pp" ] || continue
@@ -84,11 +92,24 @@ ktg_findings() {
       esac
     done < <(jq -r --arg re "$KTG_NAMES" "$KTG_INSTALLS" "$ip" 2>/dev/null)
   fi
-  for s in "$f/.claude/settings.json" "$f/.claude/settings.local.json" "$cfg/settings.json"; do
+  # The main checkout's local file, when this folder is one of its worktrees.
+  main="$(cd "$f" && git rev-parse --git-common-dir 2>/dev/null)" && main="$(cd "$f" && cd "$main" 2>/dev/null && pwd -P)" || main=""
+  case "$main" in */.git) main="${main%/.git}" ;; *) main="" ;; esac
+  [ "$main" != "$f" ] || main=""
+  for s in "$f/.claude/settings.json" "$f/.claude/settings.local.json" ${main:+"$main/.claude/settings.local.json"} "$cfg/settings.json"; do
     [ -r "$s" ] || continue
+    files+=("$s")
     while IFS= read -r key; do
       [ -n "$key" ] && printf '%s is enabled in %s\n' "$key" "$s"
     done < <(jq -r --arg re "$KTG_NAMES" '(.enabledPlugins // {}) | to_entries[] | select(.value == true and (.key | test($re))) | .key' "$s" 2>/dev/null)
+  done
+  # bash 3.2 with `set -u`: an empty array is "unbound", hence the ${a[@]+…} forms.
+  for key in ${users[@]+"${users[@]}"}; do
+    off=""
+    for s in ${files[@]+"${files[@]}"}; do
+      jq -e --arg k "$key" '.enabledPlugins[$k] == false' "$s" >/dev/null 2>&1 && off=1
+    done
+    [ -n "$off" ] || printf '%s is installed at user scope (%s)\n' "$key" "$ip"
   done
   return 0
 }

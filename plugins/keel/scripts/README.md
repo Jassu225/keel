@@ -84,8 +84,9 @@ keel config list
   same lock.
   **`keel setup sync [--project <id|folder>] [--if-changed] [--auto] [--json]`** —
   applies each project's shared plugin list (`settings.keelPlugins`, `keel project
-  plugins`) in every app here (`plugin-sync.ts`): Claude Code's missing marketplaces
-  and `--scope local` installs, Codex's missing `@keel` plugins; only when all went
+  plugins`) in every app here (`plugin-sync.ts`, what each app is asked for in
+  `lib/apps/`): Claude Code's missing marketplaces and installs (`--scope local`, or
+  `--scope user` on a Mac that has moved), Codex's missing `@keel` plugins; only when all went
   through, the switches (the checkout's `.claude/settings.local.json`, a worktree's own
   file that names a tracked plugin, each worktree's Keel `.codex/config.toml`), then
   `keelPluginsApplied`. Never uninstalls. A list that asks for a plugin without what it
@@ -93,7 +94,20 @@ keel config list
   or `--if-changed`, waits (15 min doubling to 6 h). `--if-changed` returns at once
   when every list is applied. Run by keel-board's daemon, the launchers and the
   SessionStart hook. Exit 0, 1 failed or conflict, 2 usage, 3 another run holds the
-  lock. **`keel setup shims`** — quiet: rewrites the
+  lock.
+  **`keel setup claude-installs [--yes] [--dry-run] [--json]`** — moves this Mac to
+  installs for the whole user in Claude Code (once, only after a yes; without a
+  terminal and `--yes` it changes nothing; a Mac where Claude Code has no record of
+  a tracked plugin is moved by `sync` itself; refused where Keel doesn't run from
+  its own copy, or `~/.claude/settings.json` is not valid JSON). Backup in
+  `~/.keel/plugins/keel/data/claude-installs-backup/<time>/`, then keel and every
+  listed plugin `--scope user`, each switched off again for the user; no record is
+  removed. `~/.keel/config/apps.json` (this Mac's): `claude.installs` `moving` until
+  every one has a record, then `user`; `claude.switchOff`, the keys to put back
+  should an install be stopped, finished by every later sync before anything else.
+  A plugin you switched on for the user stays on (the doctor names it). Undo: delete
+  `claude.installs`; uninstall with `--scope user --keep-data` what should go.
+  **`keel setup shims`** — quiet: rewrites the
   `~/.local/bin` shims and prunes the registry (what `update` runs from the new
   copy).
   **`keel setup tools [--yes] [name…]`** — installs the missing tools the doctor

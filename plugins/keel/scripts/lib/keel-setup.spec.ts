@@ -497,6 +497,27 @@ test('update (installed): marketplace refresh, then one claude call per out-of-d
   assert.match(readFileSync(out.log, 'utf8'), /\[keel setup update\] done: updated: keel 1\.0\.6 → 1\.0\.7, keel-board 0\.2\.2 → 0\.3\.0/)
 })
 
+test('update (installed): installs for the whole user beside a checkout\'s and a worktree\'s records, all brought level', () => {
+  const f = marketplaceFixture()
+  const file = join(f.pd, 'installed_plugins.json')
+  const ip = JSON.parse(readFileSync(file, 'utf8'))
+  for (const p of ['keel', 'keel-board']) {
+    const e = ip.plugins[`${p}@keel`][0]
+    ip.plugins[`${p}@keel`].push({ scope: 'user', installPath: e.installPath, version: e.version })
+  }
+  writeFileSync(file, JSON.stringify(ip))
+  writeFileSync(join(f.home, 'bump.json'), JSON.stringify({ keel: '1.0.7', 'keel-board': '0.3.0' }))
+  const r = runUpdate(f.home, f.bin, ['--json'])
+  assert.equal(r.status, 0, r.stderr)
+  const calls = lines(join(f.home, 'claude-calls'))
+  for (const p of ['keel', 'keel-board']) assert.ok(calls.includes(`${f.home}|plugin update ${p}@keel --scope user --json`), calls.join('\n'))
+  const after = JSON.parse(readFileSync(file, 'utf8')).plugins
+  for (const [p, v] of [['keel', '1.0.7'], ['keel-board', '0.3.0']]) {
+    for (const e of after[`${p}@keel`]) if (e.projectPath !== f.wt2) assert.equal(e.version, v, `${p} ${e.scope} ${e.projectPath ?? ''}`)
+  }
+  assert.equal(r.out!.state, 'updated')
+})
+
 test('update with nothing new installs the dependencies an update cut off half way left out; --check and a complete copy do not', () => {
   const f = marketplaceFixture()
   const keel = join(f.cache, 'keel', '1.0.6')
@@ -1025,7 +1046,7 @@ test('doctor: a project that runs Keel in Claude Code and Codex is told to switc
   const both = () => d.check(`messaging:${d.ids[0]}`), other = () => d.check(`messaging:${d.ids[1]}`)
   assert.equal(both()?.level, 'warn')
   assert.equal(both()?.ok, false)
-  assert.match(both()?.fix ?? '', /^! cd ".*" && claude plugin install --scope local keel-messaging@keel/)
+  assert.match(both()?.fix ?? '', /^cd ".*", then keel project plugins seed \(when it has no list yet\), then keel project plugins add keel-messaging@keel, then keel setup sync/)
   assert.equal(other(), undefined, 'Claude Code alone: nothing to say')
 
   // Installed for that checkout (its path with a trailing slash) but not switched on: switch it on.

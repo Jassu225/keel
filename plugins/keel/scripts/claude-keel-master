@@ -107,34 +107,33 @@ _ip="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/installed_plugins.json"
 _missing=()
 for _p in keel keel-board; do
   _scope="$(jq -r --arg id "$_p@keel" --arg dir "$PROJECT" \
-    '[(.plugins[$id] // [])[] | select(.scope == "user" or .projectPath == $dir) | .scope] | first // empty' "$_ip" 2>/dev/null || true)"
+    '[(.plugins[$id] // [])[] | select(.scope == "user" or .scope == "managed" or .projectPath == $dir) | .scope] | first // empty' "$_ip" 2>/dev/null || true)"
   if [ -z "$_scope" ]; then _missing+=("$_p"); continue; fi
   # The last settings file that names it decides (user, then project, then local);
   # `has`, not `//`: jq's `//` treats false as missing.
-  _plugin_on() { # → prints true / false / nothing, and sets _where to the deciding scope
-    local f v on="" where=""
-    for f in "user:${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json" "project:$PROJECT/.claude/settings.json" "local:$PROJECT/.claude/settings.local.json"; do
-      v="$(jq -r --arg id "$_p@keel" 'if (.enabledPlugins // {}) | has($id) then .enabledPlugins[$id] | tostring else empty end' "${f#*:}" 2>/dev/null || true)"
-      [ -n "$v" ] && { on="$v"; where="${f%%:*}"; }
+  _plugin_on() { # → prints true / false / nothing
+    local f v on=""
+    for f in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json" "$PROJECT/.claude/settings.json" "$PROJECT/.claude/settings.local.json"; do
+      v="$(jq -r --arg id "$_p@keel" 'if (.enabledPlugins // {}) | has($id) then .enabledPlugins[$id] | tostring else empty end' "$f" 2>/dev/null || true)"
+      [ -n "$v" ] && on="$v"
     done
-    _where="$where"
     printf '%s' "$on"
   }
-  _where=
-  _on="$(_plugin_on)"
-  [ "$_on" = true ] && continue
-  # Switch it on where it is switched off (that file wins), else where it was installed.
-  _en_scope="${_where:-$_scope}"
-  [ -n "${DRY:-}" ] && { echo "keel master start (dry run): would switch on $_p@keel ($_en_scope scope) in $PROJECT"; continue; }
-  echo "keel master start: $_p is installed in $PROJECT but switched off; switching it on ($_en_scope scope)"
-  (cd "$PROJECT" && claude plugin enable --scope "$_en_scope" "$_p@keel") || {
+  [ "$(_plugin_on)" = true ] && continue
+  # Always in the project's local file, the one that wins: any other scope can be
+  # the user's file, which would switch it on in every folder.
+  [ -n "${DRY:-}" ] && { echo "keel master start (dry run): would switch on $_p@keel (local scope) in $PROJECT"; continue; }
+  echo "keel master start: $_p is installed in $PROJECT but switched off; switching it on (local scope)"
+  (cd "$PROJECT" && claude plugin enable --scope local "$_p@keel") || {
     echo "keel master start: could not switch on $_p@keel in $PROJECT" >&2; exit 1; }
   [ "$(_plugin_on)" = true ] || {
-    echo "keel master start: $_p@keel is still switched off in $PROJECT after enabling it ($_en_scope scope); switch it on there: claude plugin enable $_p@keel" >&2; exit 1; }
+    echo "keel master start: $_p@keel is still switched off in $PROJECT after enabling it; switch it on there: claude plugin enable --scope local $_p@keel" >&2; exit 1; }
 done
 if [ ${#_missing[@]} -gt 0 ]; then
   echo "keel master start: ${_missing[*]} not installed in $PROJECT, so it can't run a master; install there first:" >&2
-  for _p in "${_missing[@]}"; do echo "  (in $PROJECT) claude plugin install --scope local $_p@keel" >&2; done
+  echo "  keel setup sync   (it installs what the project's plugin list names; to put one on the list, in $PROJECT:" >&2
+  echo "  keel project plugins seed when it has no list yet, then keel project plugins add <plugin>@keel)" >&2
+  for _p in "${_missing[@]}"; do echo "  missing: $_p@keel" >&2; done
   exit 1
 fi
 

@@ -145,7 +145,7 @@ if . "$SCRIPTS/lib/keel-config.sh" 2>/dev/null && . "$SCRIPTS/lib/project.sh" 2>
       if switched_on keel && ! switched_on "$PROFILE_PLUGIN"; then
         CTX="${CTX:+$CTX
 
-}This project's own plugin, $PROFILE_PLUGIN, is not switched on in this folder, so its skills and its hooks (its guards and checks) are NOT active here. Tell the user once, before any other work: run \`claude plugin install --scope local $PROFILE_PLUGIN@karmasuite\` in this project, then /reload-plugins."
+}This project's own plugin, $PROFILE_PLUGIN, is not switched on in this folder, so its skills and its hooks (its guards and checks) are NOT active here. Tell the user once, before any other work: in this project, run \`keel project plugins add $PROFILE_PLUGIN@karmasuite\` (after \`keel project plugins seed\` if it has no plugin list yet) and \`keel setup sync\`, then /reload-plugins."
       fi
     fi
   fi

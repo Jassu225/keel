@@ -49,34 +49,37 @@ its settings). The clone you typed isn't used again. A project's plugins then
 follow its shared list (`keel project plugins`), which `keel setup sync` applies in
 every app.
 
-**Claude Code by hand** (what `keel setup sync` does for a project with a list),
-**per project**, from inside your project's checkout:
+**A project's plugins**, from inside its checkout:
 
 ```bash
-cd <your checkout>
-claude plugin marketplace add https://github.com/Jassu225/keel
-claude plugin install --scope local keel@keel
-claude plugin install --scope local keel-board@keel      # the board (optional)
-claude plugin install --scope local keel-browser@keel    # browser testing (optional)
-claude plugin install --scope local keel-linear@keel     # Linear: the linear CLI, Linear tickets (optional)
-claude plugin install --scope local keel-slack@keel      # Slack: the slack CLI, the master's Briefing (optional)
-claude plugin install --scope local keel-grain@keel      # Grain: the grain CLI, recording watcher (optional)
+keel project plugins seed                       # once, where the project has no list yet
+keel project plugins add keel-board@keel        # the board (optional)
+keel project plugins add keel-browser@keel      # browser testing (optional)
+keel project plugins add keel-linear@keel       # Linear: the linear CLI, Linear tickets (optional)
+keel project plugins add keel-slack@keel        # Slack: the slack CLI, the master's Briefing (optional)
+keel project plugins add keel-grain@keel        # Grain: the grain CLI, recording watcher (optional)
+keel setup sync                                 # installs what is missing and switches the list on
 ```
 
-Install `keel-linear`, `keel-slack` or `keel-grain` where the project's profile
+Add `keel-linear`, `keel-slack` or `keel-grain` where the project's profile
 names that source; `keel setup doctor` says when one is missing. Without them,
 keel works on units of work (`keel start`) with no tracker or chat.
 
-In KarmaSuite, install its bundle instead, which brings all of them: add this
-marketplace, then `https://github.com/karmasuite/ks`, then
+In KarmaSuite, install its bundle instead, which brings all of them: add the
+marketplaces `https://github.com/Jassu225/keel` then `https://github.com/karmasuite/ks`
+(`claude plugin marketplace add`), then
 `claude plugin install --scope local ks-suite@karmasuite`.
 
 `keel-master` is not installed: `keel master start` loads it for its own session from the marketplace's copy of this repo.
 
 Then, in a terminal: `keel setup apply` (it says what is left; `keel setup doctor` checks).
 
-`--scope local` switches the plugins on only for that checkout, in its own
-gitignored `.claude/settings.local.json`; other repos don't load them, and
+Claude Code installs per checkout, until the Mac moves to installs for the whole
+user (`keel setup claude-installs`, once per Mac, only after your yes; a Mac
+with no Keel install in Claude Code moves by itself): keel and every listed
+plugin is then installed once, switched off for the user, and each project
+switches its own on. Either way the plugins are on only where a checkout's
+gitignored `.claude/settings.local.json` says so; other repos don't load them, and
 nothing is committed. Its worktrees read that file too (Claude Code reads the
 main checkout's `settings.local.json` in every worktree), so nothing is copied
 into them; a worktree's own file holds only its task list. Tokens and other Keel settings never go there
@@ -89,7 +92,7 @@ git clone <this repo> && plugins/keel/init-dev
 ```
 
 `init-dev` loads the clone as the `keel` directory marketplace, installed
-the same per-project way (Claude reads the plugins in place; edits apply on
+the same way (Claude reads the plugins in place; edits apply on
 `/reload-plugins`), installs the CLI dependencies, and runs the same `keel setup apply`
 steps, with the dev marker so every Keel command runs the clone.
 
@@ -295,7 +298,7 @@ mkdir plugins/<name>/commands plugins/<name>/agents
 # Add entry to .claude-plugin/marketplace.json
 # Declare "dependencies": ["keel"] when it needs the keel plugin
 # Dev: /reload-plugins picks it up (the clone is a directory marketplace)
-# Then: claude plugin install <name>@keel
+# Then: keel project plugins add <name>@keel && keel setup sync
 ```
 
 ## Plugging into Keel

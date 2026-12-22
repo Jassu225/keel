@@ -6,6 +6,10 @@
  * Phase 1 installs (marketplaces, then plugins); phase 2 switches (Claude Code's settings files, Codex's
  * worktree configs). Nothing is ever uninstalled. A conflict (a listed plugin needs a tracked one that
  * isn't listed) or a plugin that can't be checked stops the project before anything is done.
+ *
+ * Claude Code installs per checkout (`--scope local`) until the Mac has moved ("Step 7"), then once for
+ * the whole user (`ClaudeState.userScope`): `userKeys` and `mayTurnOn` say what the move installs and
+ * which user switches each install has to put back.
  */
 import { marketplaceArg } from './market-source.mjs';
 import { KEEL_MARKET, NEVER_LISTED, dependsOnKeel, keyProblem } from './plugin-list-edit.js';
@@ -26,6 +30,8 @@ export interface ClaudeState {
   installedKeys: (root: string) => string[];
   /** The `enabledPlugins` of a settings file, or null when the file has none (or can't be read). */
   enabled: (file: string) => Record<string, unknown> | null;
+  /** This Mac has moved (or is moving) to installs for the whole user. */
+  userScope?: boolean;
 }
 
 export interface CodexState {
@@ -61,7 +67,8 @@ export interface MacInput {
 
 export type Action =
   | { app: 'claude'; kind: 'marketplace'; market: string; source: MarketplaceArg }
-  | { app: 'claude'; kind: 'install'; key: string; root: string }
+  /** `scope: 'user'` once the Mac has moved: `mayOn` are the keys the install may switch on for the user; `root` is then only the first checkout that lacks it. */
+  | { app: 'claude'; kind: 'install'; key: string; root: string; scope?: 'user'; mayOn?: string[] }
   | { app: 'codex'; kind: 'install'; name: string }
   | { app: 'claude'; kind: 'switch'; file: string; set: Record<string, boolean> }
   | { app: 'codex'; kind: 'switch'; dir: string; set: Record<string, boolean> };
@@ -165,11 +172,59 @@ export function listIssues(p: ProjectInput, mac: MacInput): ListIssue[] {
 }
 export const listProblems = (p: ProjectInput, mac: MacInput): string[] => listIssues(p, mac).map((i) => i.text);
 
+/**
+ * The keys an install of `key` may switch on for the user: itself and, through their manifests, the tracked plugins it
+ * depends on. Never keel-master or a `keep` name (a profile's masterPlugins): those stay as they are.
+ */
+export function mayTurnOn(key: string, mac: MacInput, keep: string[] = []): string[] {
+  const never = new Set(['keel-master', ...keep]);
+  const seen = new Set<string>();
+  const queue = [key];
+  for (let k = queue.shift(); k !== undefined; k = queue.shift()) {
+    if (seen.has(k) || never.has(nameOf(k))) continue;
+    seen.add(k);
+    const deps = mac.manifest(nameOf(k), marketOf(k))?.dependencies;
+    for (const dep of Array.isArray(deps) ? deps : []) {
+      if (typeof dep !== 'string') continue;
+      const dn = nameOf(dep);
+      const depKey = dn === 'keel' ? KEEL_KEY : dep.includes('@') ? dep : `${dn}@${marketOf(k)}`;
+      if (tracked(depKey, mac)) queue.push(depKey);
+    }
+  }
+  return [...seen].sort();
+}
+
+/**
+ * What has one install for the whole user once a Mac has moved: keel, and each plugin the lists of `projects` (those with
+ * a checkout here) name. Never keel-master or a masterPlugins; a listed plugin of another marketplace that does not
+ * depend on keel is not Keel's to install, said in `notes`.
+ */
+export function userKeys(projects: ProjectInput[], mac: MacInput): { keys: string[]; notes: string[] } {
+  const never = new Set(['keel-master', ...projects.flatMap((p) => p.keep)]);
+  const keys = new Set<string>();
+  const notes: string[] = [];
+  for (const key of [...new Set(projects.flatMap((p) => p.list))].sort()) {
+    if (keyProblem(key) || never.has(nameOf(key))) continue;
+    const manifest = mac.manifest(nameOf(key), marketOf(key));
+    if (marketOf(key) !== KEEL_MARKET && manifest && !dependsOnKeel(manifest)) {
+      notes.push(`${key}: it does not depend on keel, so Keel does not install it (it stays each Mac's own)`);
+      continue;
+    }
+    keys.add(key);
+  }
+  return { keys: [KEEL_KEY, ...keys], notes };
+}
+
 /** Phase 1: the installs each app lacks. */
 export function installActions(p: ProjectInput, mac: MacInput): Plan {
   const plan: Plan = { problems: listProblems(p, mac), notes: [], actions: [], turnsOff: [] };
   if (plan.problems.length) return plan;
-  if (mac.claude) {
+  if (mac.claude?.userScope) {
+    for (const key of [KEEL_KEY, ...p.list]) {
+      const root = p.roots.find((r) => !mac.claude!.installedFor(key, r));
+      if (root) plan.actions.push({ app: 'claude', kind: 'install', key, root, scope: 'user', mayOn: mayTurnOn(key, mac, p.keep) });
+    }
+  } else if (mac.claude) {
     for (const root of p.roots) {
       for (const key of [KEEL_KEY, ...p.list]) {
         if (!mac.claude.installedFor(key, root)) plan.actions.push({ app: 'claude', kind: 'install', key, root });

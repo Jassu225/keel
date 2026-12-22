@@ -44,6 +44,12 @@ case "$1 $2" in
     jq --arg id "$3" --arg pp "$PWD" --arg v "$v" --arg to "$to" \
       '.plugins[$id] |= map(if .projectPath == $pp then .version = $v | .installPath = $to else . end)' "$f" >"$f.t" && mv "$f.t" "$f"
     echo '{"ok":true}' ;;
+  "plugin install")
+    p="${"$"}{3%%@*}"; f="$pd/installed_plugins.json"; s="$HOME/.claude/settings.json"
+    v="$(jq -r .version "$pd/marketplaces/keel/plugins/$p/.claude-plugin/plugin.json")"; to="$pd/cache/keel/$p/$v"
+    jq --arg id "$3" --arg v "$v" --arg to "$to" \
+      '.plugins[$id] = ((.plugins[$id] // []) | map(select(.scope != "user"))) + [{scope: "user", installPath: $to, version: $v}]' "$f" >"$f.t" && mv "$f.t" "$f"
+    jq --arg id "$3" '.enabledPlugins[$id] = true' "$s" >"$s.t" && mv "$s.t" "$s" ;;
   "plugin list") echo '[]' ;;
 esac
 `;
@@ -223,4 +229,26 @@ test('from then on it updates its copies: nothing new is current; a new release 
   const copies = doc.checks.filter((c) => c.id.startsWith('keel:copy'));
   assert.deepEqual(copies.map((c) => [c.id, c.ok]).sort(), PLUGINS.map((p) => [`keel:copy:${p}`, true]).sort(), JSON.stringify(copies));
   assert.ok(!doc.checks.some((c) => c.id.startsWith('codex')), 'no Codex check without Codex');
+});
+
+test('then the move to installs for the whole user: only adds, and every command still runs the copy', { timeout: 900_000 }, (t) => {
+  if (skip) return t.skip(skip);
+  const seed = run(shim('keel'), ['project', 'plugins', 'seed']);
+  assert.equal(seed.status, 0, seed.all);
+  const local = () => (json(join(claudePlugins, 'installed_plugins.json')).plugins as Record<string, { scope: string }[]>);
+  const before = Object.fromEntries(Object.entries(local()).map(([k, v]) => [k, v.length]));
+  const r = run(shim('keel'), ['setup', 'claude-installs', '--yes']);
+  assert.equal(r.status, 0, r.all);
+  assert.equal(json(join(home, '.keel/config/apps.json')).claude.installs, 'user');
+  for (const p of PLUGINS) {
+    const records = local()[`${p}@keel`];
+    assert.equal(records.filter((x) => x.scope === 'user').length, 1, p);
+    assert.equal(records.filter((x) => x.scope === 'local').length, before[`${p}@keel`], `${p}: no record removed`);
+    assert.equal(json(join(home, '.claude/settings.json')).enabledPlugins[`${p}@keel`], false, p);
+    assert.equal(json(join(proj, '.claude/settings.local.json')).enabledPlugins[`${p}@keel`], true, p);
+  }
+  assert.equal(run(shim('keel'), ['root', 'keel']).stdout.trim(), copy('keel', now('keel')));
+  const up = run(shim('keel'), ['setup', 'update', '--json', '--no-restart']);
+  assert.ok(['current', 'updated'].includes(lastJson(up.stdout).state), up.all);
+  assert.ok(!existsSync(join(home, 'must-not-run')), 'no window, no pkill');
 });

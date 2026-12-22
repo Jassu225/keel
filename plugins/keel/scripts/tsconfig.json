@@ -13,6 +13,6 @@
     "declaration": true,
     "resolveJsonModule": true
   },
-  "include": ["*.ts", "lib/*.ts", "lib/*.mjs"],
+  "include": ["*.ts", "lib/*.ts", "lib/apps/*.ts", "lib/*.mjs"],
   "exclude": ["node_modules", "dist", "lib/*.spec.ts"]
 }

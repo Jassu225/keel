@@ -33,7 +33,7 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 export function sourcePluginProblem(name: string, root: string, refs: RefOptions = {}): string | null {
   const plugin = SOURCE_PLUGINS[name];
   if (!plugin) return null;
-  if (!pluginFolder(plugin, root, refs)) return `${name} needs the ${plugin} plugin, which is not installed for this project (claude plugin install --scope local ${plugin}@keel in the checkout)`;
+  if (!pluginFolder(plugin, root, refs)) return `${name} needs the ${plugin} plugin, which is not installed for this project (in the checkout: keel project plugins add ${plugin}@keel, after keel project plugins seed if it has no plugin list yet, then keel setup sync)`;
   if (!pluginOn(plugin, root, refs)) return `${name} needs the ${plugin} plugin switched on in this project (enabledPlugins in its .claude/settings.local.json)`;
   return null;
 }

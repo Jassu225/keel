@@ -29,7 +29,7 @@ export function linearBin(keelRoot: string = path.join(SCRIPTS_DIR, 'keel-root')
   }
 }
 
-export const NO_LINEAR = 'Linear tickets need the keel-linear plugin: install it in this project (claude plugin install --scope local keel-linear@keel), then try again.';
+export const NO_LINEAR = 'Linear tickets need the keel-linear plugin: add it to this project (keel project plugins add keel-linear@keel, after keel project plugins seed if it has no plugin list yet, then keel setup sync), then try again.';
 
 /** `linear <args> --json`, parsed. Throws with the command's own message when it fails. */
 export function linearJson<T>(args: string[], bin: string | null = linearBin()): T {

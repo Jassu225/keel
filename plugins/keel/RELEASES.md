@@ -2,6 +2,11 @@
 
 The entries below 2026-12-01 are kept as they were written, under the old names (`ks`, `ks-flow`, `ks-master`, `ks-browser`, marketplace `karmasuite`).
 
+## 2026-12-22
+
+- **Claude Code can install Keel's plugins once for the whole user (keel 2.33.0, keel-messaging 0.2.2, keel-browser 0.8.2):** `keel setup claude-installs`, once per Mac and only after your yes (`keel setup apply` offers it; a Mac with no Keel install in Claude Code does it by itself). keel and every plugin a project lists is installed `--scope user` and switched off in `~/.claude/settings.json`; each project switches its own on, so a new project needs no install. It only adds: the per-project records stay, a copy of the two files changed is kept in `~/.keel/plugins/keel/data/claude-installs-backup/`, and a plugin you switched on for the user stays on. A Mac that has not moved behaves as before.
+  - **Also:** `keel master start` switches a plugin on only in the project's local file; `keel-claude` reads the main checkout's switches in a worktree; try mode refuses a user install only where it isn't switched off; the doctor warns about a listed project with no plugin list and names a user install no list names.
+
 ## 2026-12-01
 
 - **The general plugins are Keel now (keel 2.0.0, keel-board 0.12.0, keel-master 0.2.0, keel-browser 0.2.0, ks-suite 1.2.0, ks-karmasuite 0.1.2):** marketplace `keel` (repo `Jassu225/keel`). `ks` → `keel` (`/keel:project-manager`, agents `keel:…`), `ks-flow` → `keel-board`, `ks-master` → `keel-master`, `ks-browser` → `keel-browser`; the commands `keel-setup`, `keel-config`, `keel-project`, `keel-start`, `keel-start-ticket`, `keel-time`, `keel-root`, `keel-board`, `keel-board-try`, `claude-keel`, `claude-keel-restart`, `claude-keel-start`, `claude-keel-master`, `claude-keel-test`; settings `KEEL_*` / `KEEL_BOARD_*` in `~/.config/keel/` and Keychain `keel.<namespace>`; time logs in `~/.claude/keel-time/`; the board's data in `~/.claude/plugins/data/keel-board/`; launchd job `com.keel.board`.

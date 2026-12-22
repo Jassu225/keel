@@ -56,14 +56,18 @@ MARKETPLACE=keel
 SETTINGS="$HOME/.claude/settings.json"
 
 # Enabled for a session started here: the user settings, then this checkout's
-# .claude/settings.json and .claude/settings.local.json (the later file wins, as
-# in Claude). Plugins are installed per project, so the checkout's own files are
-# where the switch usually is.
+# .claude/settings.json, the main checkout's settings.local.json (Claude reads it
+# in every worktree) and the folder's own (the later file wins, as in Claude).
+# Plugins are switched on per project, so the checkout's files are where the
+# switch usually is; the user's file says false for each once a Mac installs for
+# the whole user, so `has`, not `//` (jq's `//` treats false as missing).
 enabled() {
-  local id="$1@$MARKETPLACE" f v en="" top
+  local id="$1@$MARKETPLACE" f v en="" top main=""
   top="$(git rev-parse --show-toplevel 2>/dev/null || true)"
-  for f in "$SETTINGS" ${top:+"$top/.claude/settings.json" "$top/.claude/settings.local.json"}; do
-    v="$(jq -r --arg id "$id" '.enabledPlugins[$id] // empty' "$f" 2>/dev/null)"
+  [ -z "$top" ] || main="$(ksp_main_root "$top" 2>/dev/null || true)"
+  [ "$main" != "$top" ] || main=""
+  for f in "$SETTINGS" ${top:+"$top/.claude/settings.json"} ${main:+"$main/.claude/settings.local.json"} ${top:+"$top/.claude/settings.local.json"}; do
+    v="$(jq -r --arg id "$id" 'if (.enabledPlugins // {}) | has($id) then .enabledPlugins[$id] | tostring else empty end' "$f" 2>/dev/null)"
     [ -n "$v" ] && en="$v"
   done
   [ "$en" = true ]

@@ -112,6 +112,20 @@ test('ktg_check: the folder\'s own settings, and the user settings, name them as
   assert.match(f.check(repo).stderr, /keel-board@keel is enabled in .*\.claude\/settings\.json/)
 })
 
+test('ktg_check: an install for the whole user that a settings file switches off counts only where another switches it on', () => {
+  const f = fixture()
+  const repo = f.repo('personal')
+  const wt = join(f.home, 'personal-wt')
+  git(repo, 'worktree', 'add', '-q', '-b', 'side', wt)
+  f.installs({ 'keel@keel': e('user'), 'keel-board@keel': e('user') })
+  writeFileSync(join(f.home, '.claude', 'settings.json'), JSON.stringify({ enabledPlugins: { 'keel@keel': false, 'keel-board@keel': false } }))
+  assert.equal(f.check(repo).status, 0, 'as a moved Mac has it')
+  // The main checkout's local file, which Claude Code reads in every worktree.
+  mkdirSync(join(repo, '.claude'), { recursive: true })
+  writeFileSync(join(repo, '.claude', 'settings.local.json'), JSON.stringify({ enabledPlugins: { 'keel@keel': true } }))
+  assert.match(f.check(wt).stderr, /keel@keel is enabled in .*personal\/\.claude\/settings\.local\.json/)
+})
+
 test('ktg_check follows CLAUDE_CONFIG_DIR, as keel-claude and keel-root do', () => {
   const f = fixture()
   const repo = f.repo('personal')

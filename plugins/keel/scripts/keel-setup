@@ -59,6 +59,11 @@
 #                                  (keel-copies.mjs; docs/app-neutral-setup-plan.md "Step 3");
 #                                  without Claude Code also the plugins a project lists from
 #                                  another marketplace ("Step 5b"; --only keel|others: one part)
+#   keel setup claude-installs [--yes] [--dry-run] [--json]   installs for the whole user in
+#                                  Claude Code, once per Mac and only after your yes: keel and every
+#                                  listed plugin installed once (`--scope user`), switched off for
+#                                  the user, on in each project (docs/app-neutral-setup-plan.md
+#                                  "Step 7"). Only adds: no install record is removed
 #   keel setup sync [--project <id|folder>] [--if-changed] [--auto] [--dry-run] [--json]   apply each
 #                                  project's shared plugin list (settings.keelPlugins) in every
 #                                  app here: installs, then switches, then keelPluginsApplied
@@ -199,7 +204,18 @@ has_claude() { keel_app_present claude; }
 # Claude Code, or keel already runs from a copy), else Claude Code's install line.
 plugin_fix() { # plugin
   if ! has_claude || kh_copy_root keel >/dev/null 2>&1; then echo "keel setup copies update"
-  else echo "in your project's checkout: claude plugin install --scope local $1@$MARKETPLACE"; fi
+  else list_fix "" "$1@$MARKETPLACE"; fi
+}
+# How a plugin gets into a project: its shared list, applied by keel setup sync. A project with no
+# list is seeded first: `add` alone would start one holding only that plugin, and switch the rest off.
+list_fix() { # checkout ("": yours), <plugin>@<marketplace>
+  local id="" seed=""
+  [ -z "$1" ] || id="$(ksp_project_id "$1" 2>/dev/null)" || id=""
+  if [ -z "$id" ] || ! jq -e --arg id "$id" '.projects[$id].settings.keelPlugins | type == "array"' "$(ksp_registry_read)" >/dev/null 2>&1; then
+    seed="keel project plugins seed (when it has no list yet), then "
+  fi
+  if [ -n "$1" ]; then printf 'cd "%s", then %skeel project plugins add %s, then keel setup sync' "$1" "$seed" "$2"
+  else printf "in your project's checkout: %skeel project plugins add %s, then keel setup sync" "$seed" "$2"; fi
 }
 
 load_mode() {
@@ -550,12 +566,11 @@ source_plugins_check() { # checkout, profile JSON
   for src in linear slack grain; do
     printf '%s' "$profile" | jq -e --arg s "$src" '[.sources[]? | if type == "object" then .name else . end] | index($s) != null' >/dev/null 2>&1 || continue
     if ! root="$(cd "$proj" 2>/dev/null && ksr_live_root "keel-$src" 2>/dev/null)"; then
-      local how="cd $proj && claude plugin install --scope local keel-$src@$MARKETPLACE"
-      has_claude || how="cd $proj && keel project plugins add keel-$src@$MARKETPLACE, then keel setup sync"
+      local how; how="$(list_fix "$proj" "keel-$src@$MARKETPLACE")"
       check "plugin:keel-$src" error 0 "the profile of $proj names $src, but keel-$src is not installed, so the project has no $src source" "$how (or take $src out of the profile's sources)"
     elif ! ksp_plugin_on "keel-$src" "$proj"; then
       local how="switch it on in $proj/.claude/settings.local.json (enabledPlugins \"keel-$src@$MARKETPLACE\": true)"
-      has_claude || how="cd $proj && keel project plugins add keel-$src@$MARKETPLACE, then keel setup sync"
+      has_claude || how="$(list_fix "$proj" "keel-$src@$MARKETPLACE")"
       check "plugin:keel-$src" error 0 "the profile of $proj names $src, but keel-$src is not switched on there, so the project has no $src source" "$how, or take $src out of the profile's sources"
     else
       check "plugin:keel-$src" info 1 "keel-$src at $root, switched on (the profile names $src)"
@@ -599,7 +614,7 @@ profile_check() { # a checkout on the list
   done
   if [ "$en" = true ]; then check "profile:plugin" info 1 "$name is enabled in the project (its skills and hooks load)"
   else check "profile:plugin" warn 0 "$name is not enabled in $proj, so its skills and its hooks (its guards and checks) do not run there" \
-    "cd $proj && claude plugin install --scope local $name@$(plugin_marketplace "$name")   (then /reload-plugins)"; fi
+    "$(list_fix "$proj" "$name@$(plugin_marketplace "$name")")   (then /reload-plugins)"; fi
 }
 
 # The project list (~/.keel/config/projects.json, `keel project`): the hooks of the
@@ -711,7 +726,7 @@ doctor() {
     dev-marketplace) check load info 1 "plugins load from the clone (directory marketplace $MARKETPLACE)" ;;
     marketplace) check load info 1 "plugins installed from the $MARKETPLACE marketplace" ;;
     *) check load warn 0 "plugins load only through keel session start (--plugin-dir); plain claude, the desktop app and IDEs get none" \
-         "keel setup apply --dev   (clone)  or, in your project's checkout:  claude plugin install --scope local keel@$MARKETPLACE" ;;
+         "keel setup apply --dev   (clone)  or, for a project with a shared plugin list:  keel setup sync" ;;
   esac
   local p root
   for p in keel:error keel-board:warn keel-browser:warn; do
@@ -749,6 +764,7 @@ doctor() {
   else check projects:none error 0 "no project on this Mac: Keel works only in a folder added to its list" "! cd <your project's checkout> && keel project add"; fi
   projects_check "${proj:-$(setup_project_root 2>/dev/null || true)}"
   plugins_applied_check
+  claude_installs_check
   local k ns src
   for k in LINEAR_API_KEY:error SLACK_TOKEN:warn GRAIN_API_TOKEN:info; do
     lvl="${k#*:}"; k="${k%%:*}"; ns="$(ksc_ns "$k")"; src="$(ksc_source "$k")"
@@ -966,7 +982,7 @@ messaging_check() {
         "switch it on in \"$main/.claude/settings.local.json\" (enabledPlugins \"keel-messaging@$MARKETPLACE\": true), run /reload-plugins, then keel setup codex --yes, and restart the project's Codex sessions"
     else
       check "messaging:$id" warn 0 "$name runs Keel in Claude Code and Codex ($both), but keel-messaging is not installed there, so their sessions can't message each other" \
-        "! cd \"$main\" && claude plugin install --scope local keel-messaging@$MARKETPLACE   (then /reload-plugins, keel setup apply --yes, keel setup codex --yes, and restart the project's Codex sessions)"
+        "$(list_fix "$main" "keel-messaging@$MARKETPLACE")   (then /reload-plugins, keel setup apply --yes, keel setup codex --yes, and restart the project's Codex sessions)"
     fi
   done < <(_projects_with_roots)
 }
@@ -996,6 +1012,15 @@ update_sync() { # keel-root
   [ "$rc" = 2 ] && return 0
   [ -z "$out" ] || while IFS= read -r line; do ulog "$line"; done <<<"$out"
   [ "$rc" = 0 ] || ulog "a project's shared plugin list was not applied here (keel setup sync; keel setup doctor)"
+}
+
+# Installs for the whole user (plugin-sync.ts --doctor, which has the rules; nothing is changed).
+claude_installs_check() {
+  has_claude && have node && [ -d "$SCRIPT_DIR/node_modules/tsx" ] || return 0
+  local id level ok msg fix
+  while IFS=$'\t' read -r id level ok msg fix; do
+    [ -n "$msg" ] && check "$id" "$level" "$ok" "$msg" "$fix"
+  done < <(node --import "$SCRIPT_DIR/node_modules/tsx/dist/loader.mjs" "$SCRIPT_DIR/plugin-sync.ts" --doctor 2>/dev/null)
 }
 
 # Each listed project whose shared plugin list is not the one applied on this Mac, and why the last try failed.
@@ -1045,7 +1070,7 @@ plugins_applied_check() {
     [ "$here" = 1 ] || continue
     if [ "$why" = none ]; then
       # No shared list: Claude Code's own switches still decide where it is; elsewhere nothing installs a plugin.
-      if has_claude; then check "plugins:list:$id" info 0 "$name has no shared plugin list: this Mac follows Claude Code's switches in it" "cd <its checkout> && keel project plugins seed"
+      if has_claude; then check "plugins:list:$id" warn 0 "$name has no shared plugin list: this Mac follows Claude Code's switches in it" "cd <its checkout> && keel project plugins seed"
       else check "plugins:list:$id" warn 0 "$name has no shared plugin list, so no Keel plugin is set up for it here beyond keel" "cd <its checkout> && keel project plugins add <plugin>@keel   (or seed it on a Mac with Claude Code)"; fi
       continue
     fi
@@ -2399,6 +2424,12 @@ apply_apps() {
     say "== each project's plugins (keel setup sync)"
     "$SCRIPT_DIR/keel-setup" sync 2>&1 | sed 's/^/  /' || true
   fi
+  # Claude Code's installs for the whole user: asked in a terminal, after the switches above are written.
+  # Without one (or with --yes) it stays a suggestion below: this yes is its own.
+  if has_claude && interactive && ! claude_moved && kh_is_copy "$(ksr_live_root keel 2>/dev/null)"; then
+    say "== Claude Code (installs for the whole user)"
+    "$SCRIPT_DIR/keel-setup" claude-installs || say "  not finished: keel setup claude-installs"
+  fi
 }
 
 apply() {
@@ -2462,11 +2493,21 @@ apply() {
     # Per project, never user-wide: the plugins are switched on in the project's
     # own (gitignored) .claude/settings.local.json, which its worktrees read too.
     local cmd="cd ${proj:-<your project checkout>} && claude plugin marketplace add $repo && claude plugin install --scope local keel@$MARKETPLACE && claude plugin install --scope local keel-board@$MARKETPLACE"
+    # A Mac that has moved installs for the whole user (plugin-sync.ts puts back what that switches on there).
+    local moved=""; [ -n "$(jq -r '.claude.installs // empty' "$cfg/apps.json" 2>/dev/null)" ] && moved=1
+    [ -z "$moved" ] || cmd="claude plugin marketplace add $repo, then keel and keel-board installed for the user and switched on in ${proj:-<your project checkout>}"
     if [ "$(load_mode)" = dev-marketplace ]; then say "  already loaded from the clone"
     elif [ -n "$proj" ] && ask "  Run: $cmd ?"; then
-      ( cd "$proj" && claude plugin marketplace add "$repo" && claude plugin install --scope local "keel@$MARKETPLACE" \
-          && claude plugin install --scope local "keel-board@$MARKETPLACE" ) \
+      if [ -n "$moved" ]; then
+        ( cd "$proj" && claude plugin marketplace add "$repo" ) && sync_lock "keel setup apply" 0 \
+          && plugin_sync --dev-install "$proj" "keel@$MARKETPLACE" "keel-board@$MARKETPLACE"
+      else
+        ( cd "$proj" && claude plugin marketplace add "$repo" && claude plugin install --scope local "keel@$MARKETPLACE" \
+            && claude plugin install --scope local "keel-board@$MARKETPLACE" )
+      fi \
         && say "  done: claude in $proj and its worktrees now loads keel + keel-board from $repo (edits apply on /reload-plugins)"
+    elif [ -n "$moved" ]; then
+      say "  Run keel setup apply --dev in a terminal."
     else
       say "  Run:  ! $cmd"
     fi
@@ -3010,8 +3051,47 @@ sync_differs() { # [id|folder]
       | select(((.keelPluginsApplied // null) | if type == "array" then [.[] | strings] | sort else null end) != ([.settings.keelPlugins[] | strings] | sort))]
     | length > 0' "$file" >/dev/null 2>&1
 }
+# 0 when an install of Keel's was stopped before it switched off again what it switched on for the
+# user (the note in apps.json, `claude.switchOff`). No note: the user's settings are not Keel's to touch.
+claude_note_pending() {
+  local f; f="$(ksc_dir)/apps.json"
+  [ -f "$f" ] && has_claude && jq -e '(.claude.switchOff // []) | length > 0' "$f" >/dev/null 2>&1
+}
+claude_moved() { # 0 when the move to installs for the whole user is finished here
+  [ "$(jq -r '.claude.installs // empty' "$(ksc_dir)/apps.json" 2>/dev/null)" = user ]
+}
+plugin_sync() { node --import "$SCRIPT_DIR/node_modules/tsx/dist/loader.mjs" "$SCRIPT_DIR/plugin-sync.ts" "$@"; }
+# update.lock for a command that installs or switches (let go when it exits); under `keel setup update`,
+# which holds it, nothing to take. 0 held, 3 another run holds it, 1 it can't be written here.
+sync_lock() { # who, json(0|1)
+  local cfg why; cfg="$(ksc_dir)"
+  U_LOG="$cfg/update.log" U_LOCK="$cfg/update.lock"
+  [ -n "${KEEL_UPDATE_LOCK_PID:-}" ] && [ "$(cat "$U_LOCK/pid" 2>/dev/null)" = "${KEEL_UPDATE_LOCK_PID:-}" ] && return 0
+  mkdir -p "$cfg" 2>/dev/null
+  if ! { [ -d "$cfg" ] && [ -w "$cfg" ]; }; then
+    echo "$1: $cfg can't be written here (a sandboxed shell?): run it in a terminal" >&2
+    [ "$2" = 1 ] && jq -nc --arg r "$cfg can't be written here" '{state:"failed", reason:$r, projects:[]}'
+    return 1
+  fi
+  if ! update_lock; then
+    why="another Keel update or sync is running (pid $(cat "$U_LOCK/pid" 2>/dev/null || echo '?'))"
+    [ "${3:-}" = quiet ] && return 3
+    echo "$1: $why" >&2
+    [ "$2" = 1 ] && jq -nc --arg r "$why" '{state:"busy", reason:$r, projects:[]}'
+    return 3
+  fi
+  trap update_unlock EXIT
+  return 0
+}
+# Keel's copies a sync (or the move) reads before plugin-sync.ts runs.
+sync_copies() {
+  # A listed plugin needs Keel's copy before Codex can install it: from the clone as it is, no network.
+  kh_copy_root keel >/dev/null 2>&1 && { copies_ensure || true; }
+  # Another marketplace's, without Claude Code: from its repository when there is no copy yet.
+  other_copies_ensure
+}
 sync_cmd() {
-  local a ifc=0 proj="" next=0 json=0 dry=0
+  local a ifc=0 proj="" next=0 json=0 dry=0 note=0 idle=0 rc
   for a in "$@"; do
     if [ "$next" = 1 ]; then proj="$a"; next=0; continue; fi
     case "$a" in
@@ -3021,49 +3101,83 @@ sync_cmd() {
     esac
   done
   [ "$next" = 1 ] && { echo "keel setup sync: --project needs a project id or folder" >&2; return 2; }
+  # A note a stopped install left is finished by every run, before anything else.
+  [ "$dry" = 0 ] && claude_note_pending && note=1
   # A folder (a worktree too) → its project's id; a folder in no listed project has nothing to do.
   if [ -n "$proj" ] && [ -d "$proj" ]; then
     local pid; pid="$(ksp_project_id "$proj" 2>/dev/null)" || pid=""
-    if [ -z "$pid" ]; then [ "$json" = 1 ] && echo '{"state":"ok","projects":[]}'; return 0; fi
-    local i rest=() skip=0
-    for a in "$@"; do
-      if [ "$skip" = 1 ]; then rest+=("$pid"); skip=0; continue; fi
-      [ "$a" = --project ] && skip=1
-      rest+=("$a")
-    done
-    set -- "${rest[@]}"; proj="$pid"
+    if [ -z "$pid" ]; then idle=1
+    else
+      local i rest=() skip=0
+      for a in "$@"; do
+        if [ "$skip" = 1 ]; then rest+=("$pid"); skip=0; continue; fi
+        [ "$a" = --project ] && skip=1
+        rest+=("$a")
+      done
+      set -- "${rest[@]}"; proj="$pid"
+    fi
   fi
-  if [ "$ifc" = 1 ] && ! sync_differs "$proj"; then
+  [ "$idle" = 0 ] && [ "$ifc" = 1 ] && ! sync_differs "$proj" && idle=1
+  if [ "$idle" = 1 ] && [ "$note" = 0 ]; then
     [ "$json" = 1 ] && echo '{"state":"ok","projects":[]}'
     return 0
   fi
   have node || { echo "keel setup sync needs node: keel setup tools" >&2; return 1; }
   # A dry run reads only: no lock.
-  [ "$dry" = 1 ] && { node --import "$SCRIPT_DIR/node_modules/tsx/dist/loader.mjs" "$SCRIPT_DIR/plugin-sync.ts" "$@"; return; }
-  local cfg; cfg="$(ksc_dir)"
-  U_LOG="$cfg/update.log" U_LOCK="$cfg/update.lock"
-  if [ -n "${KEEL_UPDATE_LOCK_PID:-}" ] && [ "$(cat "$U_LOCK/pid" 2>/dev/null)" = "${KEEL_UPDATE_LOCK_PID:-}" ]; then
-    : # keel setup update holds it and runs this
-  else
-    mkdir -p "$cfg" 2>/dev/null
-    if ! { [ -d "$cfg" ] && [ -w "$cfg" ]; }; then
-      echo "keel setup sync: $cfg can't be written here (a sandboxed shell?): run it in a terminal" >&2
-      [ "$json" = 1 ] && jq -nc --arg r "$cfg can't be written here" '{state:"failed", reason:$r, projects:[]}'
-      return 1
-    fi
-    if ! update_lock; then
-      local why; why="another Keel update or sync is running (pid $(cat "$U_LOCK/pid" 2>/dev/null || echo '?'))"
-      echo "keel setup sync: $why" >&2
-      [ "$json" = 1 ] && jq -nc --arg r "$why" '{state:"busy", reason:$r, projects:[]}'
-      return 3
-    fi
-    trap update_unlock EXIT
+  [ "$dry" = 1 ] && { plugin_sync "$@"; return; }
+  # With nothing to do but the note, another run holding the lock is no problem: it finishes the note.
+  sync_lock "keel setup sync" "$json" "$([ "$idle" = 1 ] && echo quiet)"; rc=$?
+  if [ "$rc" != 0 ]; then
+    [ "$rc" = 3 ] && [ "$idle" = 1 ] || return "$rc"
+    [ "$json" = 1 ] && echo '{"state":"ok","projects":[]}'
+    return 0
   fi
-  # A listed plugin needs Keel's copy before Codex can install it: from the clone as it is, no network.
-  kh_copy_root keel >/dev/null 2>&1 && { copies_ensure || true; }
-  # Another marketplace's, without Claude Code: from its repository when there is no copy yet.
-  other_copies_ensure
-  node --import "$SCRIPT_DIR/node_modules/tsx/dist/loader.mjs" "$SCRIPT_DIR/plugin-sync.ts" "$@"
+  if [ "$note" = 1 ]; then
+    if [ "$json" = 1 ]; then plugin_sync --finish-note >&2; else plugin_sync --finish-note; fi
+    rc=$?
+    if [ "$idle" = 1 ]; then
+      [ "$json" = 1 ] && echo '{"state":"ok","projects":[]}'
+      return "$rc"
+    fi
+  fi
+  sync_copies
+  plugin_sync "$@"
+}
+
+# keel setup claude-installs [--yes] [--dry-run] [--json]: the yes to installs for the whole user
+# (docs/app-neutral-setup-plan.md "Step 7"). Shows what it will do, then asks; with no terminal and
+# no --yes it changes nothing and says what to run.
+claude_installs_cmd() {
+  local a json=0 dry=0 out="" rc
+  for a in "$@"; do
+    case "$a" in
+      --yes) YES=1 ;; --dry-run) dry=1 ;; --json) json=1 ;;
+      *) echo "keel setup claude-installs: unknown option $a (usage: keel setup claude-installs [--yes] [--dry-run] [--json])" >&2; return 2 ;;
+    esac
+  done
+  if ! has_claude; then
+    if [ "$json" = 1 ]; then echo '{"state":"refused","reason":"Claude Code is not installed on this Mac","projects":[]}'
+    else say "Claude Code is not installed on this Mac: nothing to do."; fi
+    return 0
+  fi
+  have node || { echo "keel setup claude-installs needs node: keel setup tools" >&2; return 1; }
+  if [ "$json" = 1 ]; then out="$(plugin_sync --claude-installs --dry-run --json)"; rc=$?
+  else plugin_sync --claude-installs --dry-run; rc=$?; fi
+  case "$rc" in
+    0) ;;
+    4) [ "$json" = 0 ] || printf '%s\n' "$out"; return 0 ;;
+    *) [ "$json" = 0 ] || printf '%s\n' "$out"; return 1 ;;
+  esac
+  if [ "$dry" = 1 ]; then [ "$json" = 0 ] || printf '%s\n' "$out"; return 0; fi
+  if ! ask "Do this? It only adds: no install record is removed"; then
+    if [ "$json" = 1 ]; then printf '%s\n' "$out" | jq -c '.state = "needs-yes"'
+    elif interactive; then say "Nothing changed."
+    else say "Nothing changed. To do it: keel setup claude-installs --yes  (or run keel setup claude-installs in a terminal)"; fi
+    return 0
+  fi
+  sync_lock "keel setup claude-installs" "$json" || return $?
+  sync_copies
+  if [ "$json" = 1 ]; then plugin_sync --claude-installs --json; else plugin_sync --claude-installs; fi
 }
 
 sub="${1:-doctor}"; [ $# -gt 0 ] && shift
@@ -3081,6 +3195,7 @@ case "$sub" in
   dev) dev_cmd "$@" ;;
   copies) copies_cmd "$@" ;;
   sync) sync_cmd "$@" ;;
+  claude-installs) claude_installs_cmd "$@" ;;
   deps) deps_cmd "$@" ;;
   memory) memory_cmd "$@" ;;
   codex) have node || { echo "keel setup codex needs node: keel setup tools" >&2; exit 1; }; node "$SCRIPT_DIR/codex-setup.mjs" setup "$@" ;;

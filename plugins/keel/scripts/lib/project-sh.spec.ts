@@ -897,7 +897,7 @@ test("session start: says when the project's own plugin is not switched on", () 
   settings({ 'keel@keel': true })
   const missing = sessionStart(f, kar)
   assert.match(missing, /ks-kar, is not switched on in this folder/)
-  assert.match(missing, /claude plugin install --scope local ks-kar@karmasuite/)
+  assert.match(missing, /keel project plugins add ks-kar@karmasuite/)
   // Both switched on: nothing to say.
   settings({ 'keel@keel': true, 'ks-kar@karmasuite': true })
   assert.doesNotMatch(sessionStart(f, kar), /not switched on/)
