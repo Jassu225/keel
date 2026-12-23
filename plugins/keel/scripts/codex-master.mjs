@@ -5,6 +5,8 @@
 //   codex-master.mjs context <cwd>       the master's instructions, filled in, with the project's own
 //                                        master rules and its master-only plugins' skills: what
 //                                        SessionStart adds to the context
+//   codex-master.mjs instructions <cwd>  only the instructions, filled in: a master in Claude Code gets
+//                                        them in its system prompt (claude-keel-master)
 //   codex-master.mjs claim <session id>  session.json names this thread and its process
 //
 // Codex picks a thread's id itself, so the launcher (keel master start) writes a launch id into
@@ -75,13 +77,18 @@ ${list.join('\n')}` : null
 
 const lines = v => (v ?? '').split('\n').filter(Boolean)
 
+/** The master's instructions with this launch's values; null when keel-master isn't found. */
+export function instructions(cwd, env = process.env) {
+  const r = spawnSync(join(SCRIPTS, 'keel-root'), ['keel-master', '--live'], { encoding: 'utf8', env })
+  const template = r.status === 0 ? read(join(r.stdout.trim(), 'instructions.md')) : null
+  return template && fill(template, env, cwd)
+}
+
 export function context(cwd, env = process.env) {
   const record = json(join(env.KEEL_MASTER_DIR ?? '', 'session.json'))
   if (record && record.launch !== env.KEEL_MASTER_LAUNCH) return REPLACED
-  const r = spawnSync(join(SCRIPTS, 'keel-root'), ['keel-master', '--live'], { encoding: 'utf8', env })
-  const template = r.status === 0 ? read(join(r.stdout.trim(), 'instructions.md')) : null
   const rules = lines(env.KEEL_MASTER_RULES).map(read)
-  return [PAGE, template && fill(template, env, cwd), skillsPage(lines(env.KEEL_MASTER_PLUGINS)), ...rules].filter(Boolean).map(t => t.trim()).join('\n\n')
+  return [PAGE, instructions(cwd, env), skillsPage(lines(env.KEEL_MASTER_PLUGINS)), ...rules].filter(Boolean).map(t => t.trim()).join('\n\n')
 }
 
 /** session.json after this thread took it, or null when it is another launch's (or can't be read). */
@@ -103,6 +110,10 @@ function claim(session, env = process.env) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [cmd, arg] = process.argv.slice(2)
   if (cmd === 'context') console.log(context(arg ?? process.cwd()))
-  else if (cmd === 'claim' && /^[\w-]+$/.test(arg ?? '')) claim(arg)
-  else { console.error('usage: codex-master.mjs context <cwd> | claim <session id>'); process.exit(2) }
+  else if (cmd === 'instructions') {
+    const text = instructions(arg ?? process.cwd())
+    if (!text) process.exit(1)
+    console.log(text.trim())
+  } else if (cmd === 'claim' && /^[\w-]+$/.test(arg ?? '')) claim(arg)
+  else { console.error('usage: codex-master.mjs context <cwd> | instructions <cwd> | claim <session id>'); process.exit(2) }
 }

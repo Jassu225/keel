@@ -18,7 +18,7 @@ Takes one ticket or unit of work through four phases, each run by its own comman
    - `unit`: read `references/unit.md` now.
    - `project`: the retired 10-phase workflow. Stop. Say it no longer runs, its files stay readable in its folder, and the work starts again with `keel start "<what to do>"` or `keel start <ticket>`.
 3. No `version:` means version 1: read `WORKFLOW-VERSIONS.md` in that keel folder before going on. Phase numbers here are version 2's; in version 1 the plan is 9 and the implementation 10. Find a phase by its `name`, keep the file's numbers, never convert it.
-4. Read `auto.on` once. True: read `references/auto-mode.md` now.
+4. Read `auto.on` once. True: the auto-mode page applies. Read `references/auto-mode.md` now, unless a text that begins "# Auto-mode page" is already in your context.
 5. Show `{identifier} - {name}` (a unit: add `from {unit.source.kind}`) and each phase's status, skipped and revisited ones too. A phase missing from `phases` is `NOT_STARTED`.
 6. Ask before anything starts: "Ready to begin?" for new work; when resuming, which phase to continue from. With `INVALIDATED` or `REVISITING` phases, or more `iterations` on Phase 3 than on a Phase 4 that already ran, point them out and follow `references/revisit-and-iterate.md`.
 
@@ -62,7 +62,7 @@ Holds for every ticket and unit, in auto-mode too. Phase 3 never runs in the ses
 Before Phase 3 or 4 starts, with the previous phase's handoff written, compare the output of `keel session id` with the `session` of those earlier phases and of their iterations. A missing `session` never refuses. On a match the phase does not start here:
 
 - Ask: "{next phase} runs in a fresh session. Switch this session over to it now?"
-- Yes: restart as keel-rules.md, "New sessions and Remote Control", says: `keel session restart --dry-run`, then `--stop-shells` (what it prints goes in the handoff under "Was running", with why each ran), then `keel session restart`.
+- Yes: restart as keel-rules.md, "New sessions and Remote Control", says: run `keel session restart --dry-run` and follow the steps it prints.
 - No, or the dry run fails: give `cd {cwd} && keel session start "/keel:project-manager Let's work on ./{dir}/ project"` and stop.
 
 After Phase 1, Phase 2 may start in a fresh session too, as an offer only: "Want me to switch this session over to it now?" Same steps on yes; on no, go on here.

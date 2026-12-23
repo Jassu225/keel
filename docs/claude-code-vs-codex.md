@@ -42,11 +42,12 @@ What Keel puts into the model's context by itself, and how it gets there.
 
 | Rules | Claude Code | Codex | Status |
 |---|---|---|---|
-| Keel's rules (`rules/keel-rules.md`, 16,500 characters) | `keel session start`: in the system prompt. Plain `claude`: SessionStart hook | SessionStart hook | Other way |
-| What differs in Codex (`rules/codex.md`) | Not needed | SessionStart hook, before all the others | Codex only |
+| Keel's rules (`rules/keel-rules.md`, about 3,200 characters, for every session; `keel-rules-ticket.md`, about 2,700, for every session but a master) | `keel session start`: in the system prompt. Plain `claude`: SessionStart hook | SessionStart hook | Other way |
+| Auto-mode page (`project-manager/references/auto-mode.md`), for a session that starts while `auto.on` is set | System prompt | SessionStart hook | Other way |
+| What differs in Codex (`rules/codex.md`, about 1,400 characters) | Not needed | SessionStart hook, before all the others. What only a plan or an implementation needs comes when that skill is opened | Codex only |
 | Project's rules named in its profile | SessionStart hook | Same hook script | Same |
 | Messaging rule (`keel-messaging/rules/messaging.md`) | That plugin's own SessionStart hook | Keel's hook adds the same file, where the plugin is on | Same |
-| Master's instructions (`keel-master/instructions.md`) | Hidden text on the first prompt and on each wake-up | SessionStart hook, with a short page on what differs for a master in Codex | Other way |
+| Master's instructions (`keel-master/instructions.md`) | System prompt | SessionStart hook, with a short page on what differs for a master in Codex | Other way |
 | Project's master-only rules (`master.rules`) | System prompt | SessionStart hook | Other way |
 | Project's `CLAUDE.md` | Read by the app | Read by the app when there is no `AGENTS.md` (Keel sets this in each worktree) | Same |
 | `CLAUDE.local.md` | Read by the app | A rule tells the agent to read it | Partly |
@@ -58,8 +59,8 @@ What Keel puts into the model's context by itself, and how it gets there.
 | | Claude Code | Codex |
 |---|---|---|
 | Limit for one hook's text | 10,000 characters | About 80,000 characters, with the limit Keel sets |
-| A KarmaSuite session started by Keel | About 7,300 in Keel's hook (Keel's rules are in the system prompt): fits | About 31,000: fits |
-| A KarmaSuite session started with plain `claude` | About 24,000: over the limit, so the rules don't arrive whole | |
+| A KarmaSuite session started by Keel | About 7,300 in Keel's hook (Keel's rules are in the system prompt): fits | About 15,000: fits |
+| A KarmaSuite session started with plain `claude` | About 13,000: over the limit, so the rules don't arrive whole | |
 
 So on this point a plain `claude` is worse off than Codex. It is a known item in `backlog.md`.
 

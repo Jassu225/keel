@@ -237,12 +237,11 @@ fi
 # The unit's state.yaml, as time-log.sh looked it up for this session (none: no unit).
 STATE="$(cut -f2 "$(kh_time_dir)/.sessions/$SESSION" 2>/dev/null)"
 SEEN="$(kh_plugin_dir keel data)/codex-sessions/$SESSION.json"
+NOTED="${SEEN%.json}"
 guard() { # [plan|implement] → the reason, or nothing
   node --import "$SCRIPTS/node_modules/tsx/dist/loader.mjs" "$SCRIPTS/phase-guard.ts" "$SESSION" "$STATE" "$SEEN" ${1:+"$1"} 2>/dev/null
 }
-PLAN_MODE="Keel: plan mode is off, and the plan is made in plan mode. Only the user can switch it on. Before any research or planning: finish the session check and the start of the phase in state.yaml, then ask the user to type /plan and send \"continue\", and end your turn. Skip this only if they already said they don't want plan mode for this plan."
-# state.yaml's auto.on, in the block or the flow form.
-auto_on() { awk '/^auto:[ \t]*\{([^}]*,)?[ \t]*on:[ \t]*true[ \t]*[,}]/ { on = 1 } /^[^ #]/ { a = /^auto:/ } a && /^  on: *true/ { on = 1 } END { exit !on }' "$1" 2>/dev/null; }
+. "$SCRIPTS/lib/auto.sh" || exit 0
 # Codex 0.178 never says "plan" in a hook's permission_mode; its session log has the mode of each turn.
 in_plan_mode() { [ -f "$LOG" ] && [ "$(grep -oE '"collaboration_mode_kind":"[a-z_]+"' "$LOG" | tail -1)" = '"collaboration_mode_kind":"plan"' ]; }
 if [ -n "$STATE" ] && [ -f "$STATE" ] && [ -z "$AGENT" ]; then
@@ -253,10 +252,22 @@ if [ -n "$STATE" ] && [ -f "$STATE" ] && [ -z "$AGENT" ]; then
       with_guard "$REASON"
       jq -n --arg r "$MERGED" '{decision: "block", reason: $r}'
     elif [ -n "$REASON" ]; then
+      REASON="$REASON Don't open the skill's file another way. Write the handoff, then switch sessions."
       jq -n --arg r "$REASON" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}}'
-    elif [ "$KIND" = plan ] && ! in_plan_mode && ! auto_on "$STATE"; then
-      with_guard "$PLAN_MODE"
-      jq -n --arg e "$EVENT" --arg c "$MERGED" '{hookSpecificOutput: {hookEventName: $e, additionalContext: $c}}'
+    elif [ ! -f "$NOTED.$KIND.noted" ]; then
+      # What differs in Codex for this phase, once per session: naming the skill and then reading its file are two events.
+      NOTE=""
+      if [ "$KIND" = implement ]; then
+        NOTE="Keel: when checks you were asked to run fail or hang because of the sandbox, ask once for all of them, as one command."
+      elif ! ks_auto_on "$STATE"; then
+        NOTE="$(cat "$SCRIPTS/../rules/codex-plan.md" 2>/dev/null)"
+        in_plan_mode || NOTE="Plan mode is off now."$'\n\n'"$NOTE"
+      fi
+      if [ -n "$NOTE" ]; then
+        mkdir -p "$(dirname "$NOTED")" && : >"$NOTED.$KIND.noted"
+        with_guard "$NOTE"
+        jq -n --arg e "$EVENT" --arg c "$MERGED" '{hookSpecificOutput: {hookEventName: $e, additionalContext: $c}}'
+      fi
     fi
   elif [ ! -f "$SEEN" ] || [ "$STATE" -nt "$SEEN" ]; then
     guard >/dev/null
@@ -294,7 +305,7 @@ if [ -z "$AGENT" ]; then
     (PermissionRequest:*) wait_on PermissionRequest turn ;;
     (PreToolUse:request_user_input) wait_on AskUserQuestion turn ;;
     (PreToolUse:request_user_input_async) wait_on AskUserQuestion prompt ;;
-    (Stop:*) if [ -z "$NUDGED" ] && in_plan_mode && ! { [ -f "$STATE" ] && auto_on "$STATE"; }; then wait_on ExitPlanMode prompt; fi ;;
+    (Stop:*) if [ -z "$NUDGED" ] && in_plan_mode && ! { [ -f "$STATE" ] && ks_auto_on "$STATE"; }; then wait_on ExitPlanMode prompt; fi ;;
   esac
 fi
 
@@ -313,7 +324,7 @@ case "$EVENT:$TOOL" in
         (SessionEnd) board_script session-end.sh "$INPUT" ;;
         (Stop)
           board_script notify-stop.sh "$INPUT"
-          if in_plan_mode && ! { [ -f "$STATE" ] && auto_on "$STATE"; }; then board_waiting ExitPlanMode; fi ;;
+          if in_plan_mode && ! { [ -f "$STATE" ] && ks_auto_on "$STATE"; }; then board_waiting ExitPlanMode; fi ;;
       esac
     fi ;;
 esac
@@ -348,6 +359,12 @@ case "$EVENT" in
     tail -n 2000 "${CODEX_HOME:-$HOME/.codex}/session_index.jsonl" 2>/dev/null | grep -F "\"id\":\"$SESSION\"" | tail -1 | grep -qF " · ${SESSION: -4}\"" && rm -f "$NAMED"
     OUT="$("$SCRIPTS/ensure-setup.sh" <<<"$INPUT")"
     CTX="$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$OUT" 2>/dev/null)"
+    # The phases' notes may be gone from the context after a compaction: given again when the skill is opened.
+    rm -f "$NOTED.plan.noted" "$NOTED.implement.noted"
+    # The auto-mode page, after the rules (keel-claude does the same); a master is no ticket's session.
+    if [ -n "$CTX" ] && [ -z "${KEEL_MASTER_LAUNCH:-}" ] && [ -f "$STATE" ] && ks_auto_on "$STATE"; then
+      CTX="$CTX"$'\n\n'"$(cat "$SCRIPTS/../skills/project-manager/references/auto-mode.md")"
+    fi
     # keel-messaging's own rule (its rules/messaging.md), only where this worktree switches it on
     # (a grep of the toml, no process; then keel root's live lookup, no node).
     MSG=""
@@ -355,14 +372,17 @@ case "$EVENT" in
       MR="$(ksr_live_root keel-messaging 2>/dev/null)/rules/messaging.md"
       [ -f "$MR" ] && MSG="$(cat "$MR")"
     fi
+    # Without it, `codex queue`: one more bullet of the Codex page.
+    QUEUE=""
+    [ -n "$MSG" ] || QUEUE="$(cat "$SCRIPTS/../rules/codex-queue.md" 2>/dev/null)"
     # The master's instructions, last (codex-master.mjs).
     MASTER=""
     [ -z "${KEEL_MASTER_LAUNCH:-}" ] || MASTER="$(node "$SCRIPTS/codex-master.mjs" context "$CWD" 2>/dev/null)"
-    jq -n --rawfile page "$SCRIPTS/../rules/codex.md" --arg m "$MSG" --arg c "$CTX" --arg g "$ALL" --arg ma "$MASTER" --arg b "$(board_check)" \
-      '(if $b == "" then {} else {systemMessage: $b} end) + {hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: ($page + (if $m == "" then "" else "\n\n" + $m end) + (if $c == "" then "" else "\n\n" + $c end) + (if $ma == "" then "" else "\n\n" + $ma end) + (if $g == "" then "" else "\n\n" + $g end))}}'
+    jq -n --rawfile page "$SCRIPTS/../rules/codex.md" --arg q "$QUEUE" --arg m "$MSG" --arg c "$CTX" --arg g "$ALL" --arg ma "$MASTER" --arg b "$(board_check)" \
+      '(if $b == "" then {} else {systemMessage: $b} end) + {hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: ($page + $q + (if $m == "" then "" else "\n\n" + $m end) + (if $c == "" then "" else "\n\n" + $c end) + (if $ma == "" then "" else "\n\n" + $ma end) + (if $g == "" then "" else "\n\n" + $g end))}}'
     GUARD_USED=1
     # *.json covers the live records too
-    find "$(dirname "$SEEN")" \( -name '*.json' -o -name '*.name' -o -name '*.nudged' \) -mtime +30 -delete 2>/dev/null ;;
+    find "$(dirname "$SEEN")" \( -name '*.json' -o -name '*.name' -o -name '*.nudged' -o -name '*.noted' \) -mtime +30 -delete 2>/dev/null ;;
 esac
 
 # ── the live record (see the header) ─────────────────────────────────────────────────────

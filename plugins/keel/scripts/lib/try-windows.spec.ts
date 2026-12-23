@@ -372,6 +372,8 @@ test('keel session restart --dry-run where the daemon would do it: names the lin
   assert.equal(r.status, 0, r.stderr + r.stdout)
   assert.match(r.stdout, new RegExp(`keel-board device-run self restart-session T-1 --project ${d.id} --session x --wait 30`))
   assert.match(r.stdout, /dry run: nothing sent/)
+  assert.match(r.stdout, /Next, in this order:\n1\. Write the handoff\.\n[\s\S]*\n3\. keel session restart\n/)
+  assert.doesNotMatch(r.stdout, /--stop-shells/, 'does nothing in Codex')
   assert.deepEqual(d.boardCalls(), [])
   // No keel-board.
   rmSync(join(d.f.tryEnv.KEEL_ROOT_KEEL_BOARD, 'bin', 'keel-board'))
@@ -637,12 +639,17 @@ test('claude-keel-restart with auto off or absent adds nothing; --dry-run says w
   assert.doesNotMatch(r.stdout, /Auto-mode/)
 
   const on = restartFixture(AUTO_ON)
-  const dry = on.run('claude-keel-restart', ['KAR-12', '--dry-run'], FLOW_ENV(on))
+  const dry = on.run('claude-keel-restart', ['KAR-12', '--dry-run'], { ...FLOW_ENV(on), CLAUDE_PID: '4242' })
   assert.equal(dry.status, 0, dry.stderr + dry.stdout)
   assert.match(dry.stdout, /Remote Control on/)
   assert.doesNotMatch(dry.stdout, /Plugins loaded for it/)
-  assert.match(dry.stdout, /dry run/)
+  assert.match(dry.stdout, /dry run: nothing killed\)\nNext, in this order:\n1\. keel session restart --stop-shells\n[\s\S]*2\. Write the handoff\. Copy those lines under "Was running"[\s\S]*\n4\. keel session restart --rc\n/)
   assert.ok(!on.calls().some((c) => c[0] === 'open'))
+  // Another session, or a person, asks about it: no steps, they are for the session itself.
+  const outside = on.run('claude-keel-restart', ['KAR-12', '--dry-run'], { ...FLOW_ENV(on), CLAUDE_PID: '1' })
+  assert.match(outside.stdout, /dry run: nothing killed/)
+  assert.doesNotMatch(outside.stdout, /Next, in this order/)
+  assert.match(outside.stdout, /would replace session pid 4242, not the session this command ran in/)
 })
 
 test('claude-keel-restart --master refuses --local-plugin', () => {

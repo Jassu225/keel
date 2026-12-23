@@ -317,23 +317,6 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
   the worktree's own file only as one left by an earlier version, so check that
   it is still read before building on it.
 
-- **Revisit the Keel rules: why they are so big, and what can go.**
-  `plugins/keel/rules/keel-rules.md` is about 15,500 characters, in every
-  session; the master gets about 9,500 more from its `instructions.md`. Asked
-  for by the user on 2026-12-17. The size also breaks something today: a
-  session not started by Keel's launcher (a plain `claude`, Claude Desktop)
-  gets the rules from the SessionStart hook, and hook text is capped at 10,000
-  characters, so it receives only a short preview and a file path (seen on
-  2026-12-14: about 2,300 characters of 20.8 KB, the project's own rules
-  included).
-  1. **Go through each section** and ask who needs it. Half of the text is three
-     sections: New sessions and Remote Control (3,400), Auto-mode: asking the
-     master (2,300) and Peers (2,300). Auto-mode matters only while it is on.
-  2. **Move what only some sessions need** to a skill or command that loads it
-     when needed, and drop what the code already enforces or another file says.
-  3. **Keep the rest short**: target under 10,000 characters together with a
-     project's own rules, so the hook delivers them whole.
-
 - **Test videos: find and create the missing data before testing, so no case
   is skipped.** Test runs sometimes skip a case because its data isn't there,
   when that data could have been created. keel-browser's `test-video` skill

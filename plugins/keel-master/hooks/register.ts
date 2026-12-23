@@ -29,8 +29,10 @@ import {
 //   done/ and its prompt submitted as a turn (a `stop` request goes first and
 //   drops the others). Triggers: schedule, button, restart, catchup, stop.
 // - Context past 70 %: once, when idle, submits `/keel-master:restart context`.
-// - The master instructions (../instructions.md) as hidden context on the
-//   conversation's first prompt and on every wake-up (see the prompt.submit hook).
+// - The master instructions (../instructions.md): in the system prompt, put there by
+//   the launcher (KEEL_MASTER_INSTRUCTED=1). Without that flag (an older keel), as
+//   hidden context on the conversation's first prompt and on every wake-up (see the
+//   prompt.submit hook).
 // - mod.log: one line per wake-up submitted, and whether it entered or was dropped.
 //
 // Idle vs busy: the engine has no "is a turn running" call, so the mod counts
@@ -204,7 +206,9 @@ export const register: Register = on => {
     projectName = (await $.env.get('KEEL_MASTER_PROJECT_NAME')) ?? ''
     const masterName = (await $.env.get('KEEL_MASTER_NAME')) ?? ''
     sessionsDir = `${(await $.env.get('HOME')) ?? ''}/.claude/sessions`
-    const template = await readText($, `${$.plugin.root}/instructions.md`)
+    // The launcher put them in the system prompt (keel 2.48): nothing to add to a prompt.
+    const inSystemPrompt = (await $.env.get('KEEL_MASTER_INSTRUCTED')) === '1'
+    const template = inSystemPrompt ? null : await readText($, `${$.plugin.root}/instructions.md`)
     instructions = template ? instructionsSection(template, { masterDir, handoffsDir, cwd: e.cwd, project: projectId, projectName, masterName }) : null
 
     const result = await next(e)
@@ -221,7 +225,7 @@ export const register: Register = on => {
     return result
   })
 
-  // The master instructions ride along as hidden context (`prompt.submit`
+  // Only without KEEL_MASTER_INSTRUCTED: the master instructions ride along as hidden context (`prompt.submit`
   // `context`): on the conversation's first prompt, and on every wake-up this
   // plugin submits, so they hold after a compaction too. Not `prompt.compose`:
   // on Team/Enterprise accounts Claude Code's built-in guard

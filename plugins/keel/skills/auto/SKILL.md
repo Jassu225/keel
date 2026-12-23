@@ -30,9 +30,11 @@ Phase 1 (context) stays with the user. After it, nobody waits on the user:
 
 ## After `on`
 
+If no text that begins "# Auto-mode page" is in your context, read `references/auto-mode.md` of `/keel:project-manager` in full now.
+
 Run `keel-board master-address --json` and say in one line how this session reaches the master, from its `reachable`, `why` and `restartHelps`:
 - `reachable` true: say so.
 - `restartHelps` true: a restart will happen before Phase 4 starts (auto permits it). Do not restart now.
-- Neither: say `why`, and that questions will go to the master by another route your instructions give, else to the Inbox.
+- Neither: say `why`, and where questions will go, from its `next` lines.
 
 If the agent-browser tools are missing from yours, keel-browser isn't installed or enabled in this project: say so in one line (the P0 tests need it) rather than restart for it.

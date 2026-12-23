@@ -225,6 +225,33 @@ export interface MasterAddress {
    * session with no address of its own (or not found among the sessions), the master being current. Never for Codex.
    */
   restartHelps: boolean;
+  /**
+   * What the asking session does now, one instruction per line: the route to the master and the
+   * 20-minute timer, or the Plannotator Inbox. An auto-mode session follows it (keel's auto-mode page).
+   */
+  next: string[];
+}
+
+const MESSAGING = 'keel-messaging';
+const SEND = 'keel-messaging send master --text-file <file> --wait-reply 20m';
+const INBOX = "Ask in the Plannotator Inbox, in this ticket's thread, and wait there. Start no timer.";
+
+/** `next`, from the verdict and whether keel-messaging is on for both sessions (`plugins`; an older daemon publishes none: then no route). */
+function nextSteps(a: Omit<MasterAddress, 'next'>, you: PeerRow | undefined, best: PeerRow | null): string[] {
+  if (a.reachable)
+    return [
+      `Send your text to the master's address: ${a.master!.address}`,
+      'Then start a 20-minute timer that wakes this session: `sleep 1200`, run in the background. A reply that comes first makes it moot.',
+    ];
+  const lines = [`Not reachable over Remote Control: ${a.why}.`];
+  const masterHas = a.master?.fresh && best?.session?.plugins?.includes(MESSAGING);
+  if (masterHas && you?.session?.plugins?.includes(MESSAGING))
+    lines.push(`Send your text with this command, bare and alone: ${SEND}`, 'That wait is the 20-minute timer: start no other. Its note means no reply came. A `note` goes without --wait-reply.');
+  else if (masterHas && !you?.session)
+    lines.push(`If your instructions name keel-messaging, send your text with this command, bare and alone: ${SEND}`, `That wait is the 20-minute timer: start no other. A \`note\` goes without --wait-reply. If your instructions don't name it: ${INBOX}`);
+  else lines.push(INBOX);
+  if (a.restartHelps) lines.push('A restart of this session with Remote Control would reach the master. The auto-mode page says when that restart is allowed.');
+  return lines;
 }
 
 const deviceName = (d: PeerDevice): string => `${d.label ? `${d.label} · ` : ''}${d.name}`;
@@ -265,8 +292,9 @@ export function masterAddress(rows: readonly PeerRow[], project: { id: string; n
   const you = rows.find((r) => r.you && r.session);
   const askerApp: PeerApp | null = you?.session ? you.session.app ?? 'claude' : legacy.askerApp ?? null;
   const self = { peer: you?.session?.name?.trim() || null, address: you?.session?.bridgeSessionId ? `bridge:${you.session.bridgeSessionId}` : null, app: askerApp };
+  const answer = (a: Omit<MasterAddress, 'next'>): MasterAddress => ({ ...a, next: nextSteps(a, you, best) });
   if (!best?.session)
-    return { master: null, self, reachable: false, why: `no master session is running for ${project.name} (looked for ${project.name}-master)`, restartHelps: false };
+    return answer({ master: null, self, reachable: false, why: `no master session is running for ${project.name} (looked for ${project.name}-master)`, restartHelps: false });
   const master = {
     peer: best.session.name!.trim(),
     device: deviceName(best.device),
@@ -296,7 +324,7 @@ export function masterAddress(rows: readonly PeerRow[], project: { id: string; n
       restartHelps = true;
     }
   }
-  return { master, self, reachable: why === null, why, restartHelps };
+  return answer({ master, self, reachable: why === null, why, restartHelps });
 }
 
 /**

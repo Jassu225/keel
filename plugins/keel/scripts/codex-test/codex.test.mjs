@@ -307,7 +307,7 @@ test('Keel in Codex', { skip }, async t => {
   await t.test('a session there gets the rules, the Codex page and CLAUDE.md, and its time is logged', async () => {
     const run = await codexExec(wt, 'hello')
     assert.equal(run.requests.length, 2, run.text)
-    for (const part of ['# Keel in Codex', '# Keel Plugin Rules', 'In memory files, write paths', 'The project word is LARCH']) assert.ok(run.requests[0].includes(part), part)
+    for (const part of ['# Keel in Codex', '# Keel Plugin Rules', 'In memory files, write paths', '## Pull Requests', 'Asking the master or the Inbox is not such a send', 'codex queue --thread', 'The project word is LARCH']) assert.ok(run.requests[0].includes(part), part)
     assert.ok(!run.requests[0].includes('Recommended route'), 'no keel-messaging lines where it is off')
     assert.ok(!/hook_outputs/.test(run.requests[0]), 'the rules were not cut')
     assert.ok(JSON.parse(run.requests[0]).tools.some(x => x.name === 'update_plan'), 'the plan list is on')
@@ -462,21 +462,32 @@ test('Keel in Codex', { skip }, async t => {
     const fresh = await codexExec(wt, '$keel:create_plan go', open)
     assert.ok(fresh.requests.length > 0, fresh.text)
     assert.doesNotMatch(fresh.requests.at(-1), refused)
-    assert.match(fresh.requests.at(-1), /ask the user to type \/plan/)
-    assert.doesNotMatch(other.requests.at(-1), /ask the user to type \/plan/, 'only where the plan starts')
+    assert.match(fresh.requests.at(-1), /Plan mode is off now[\s\S]*Once they approve, implement nothing yet/)
+    assert.equal(fresh.requests.at(-1).split('Once they approve, implement nothing yet').length, 2, 'given once: naming the skill and reading its file are two events')
+    assert.doesNotMatch(other.requests.at(-1), /Once they approve, implement nothing yet/, 'only where the plan starts')
+    assert.match(opened.requests.at(-1), /Don't open the skill's file another way/)
     // time-log.sh notes a session's state.yaml at its start and forgets it at its end.
     const session = 'mode-check'
     put(join(home, '.keel/time/.sessions', session), `x\t${state}\n`)
-    const hook = (mode, auto) => {
+    const skill = name => `cat ${join(codexHome, `plugins/cache/keel/keel/1.0.0/skills/${name}/SKILL.md`)}`
+    const noted = () => ['plan', 'implement'].forEach(k => rmSync(join(home, `.keel/plugins/keel/data/codex-sessions/${session}.${k}.noted`), { force: true }))
+    const hook = (mode, auto, command = open) => {
       writeFileSync(state, was.replace('IN_PROGRESS', 'NOT_STARTED').replace('phases:', `auto:\n  on: ${auto}\nphases:`))
       const log = join(T, 'log.jsonl')
       writeFileSync(log, ['plan', 'default', mode].map(m => JSON.stringify({ type: 'event_msg', payload: { type: 'task_started', collaboration_mode_kind: m } })).join('\n'))
-      const input = { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: open }, session_id: session, cwd: wt, permission_mode: 'default', transcript_path: log }
+      const input = { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, session_id: session, cwd: wt, permission_mode: 'default', transcript_path: log }
       return execFileSync('/bin/bash', [join(SCRIPTS, 'keel-hook'), 'event'], { env, input: JSON.stringify(input), encoding: 'utf8' })
     }
-    assert.match(hook('default', false), /type \/plan/)
-    assert.equal(hook('plan', false), '', 'plan mode is on already')
+    assert.match(hook('default', false), /Plan mode is off now/)
+    assert.equal(hook('default', false), '', 'once per session')
+    noted()
+    const on = hook('plan', false)
+    assert.match(on, /implement nothing yet/)
+    assert.doesNotMatch(on, /Plan mode is off now/, 'plan mode is on already')
+    noted()
     assert.equal(hook('default', true), '', 'auto-mode has no plan mode')
+    assert.match(hook('default', true, skill('implement-plan')), /ask once for all of them/)
+    noted()
     writeFileSync(state, was)
   })
 
@@ -863,6 +874,17 @@ test('Keel in Codex', { skip }, async t => {
       const flags = ['-c', 'model_context_window=1000', '-c', 'model_auto_compact_token_limit=1000000']
       const run = await codexExec(wt, 'hello', undefined, { flags, tokens: '100,550,10', calls: 3 })
       assert.match(run.requests.at(-1), /Context is past 50% \(auto-mode\)/, run.text)
+    } finally { writeFileSync(state, was) }
+  })
+
+  await t.test('a session of a ticket in auto-mode starts with the auto-mode page; another one does not', async () => {
+    const state = join(wt, 'workflow/me/units/t-1/state.yaml'), was = readFileSync(state, 'utf8')
+    try {
+      assert.ok(!(await codexExec(wt, 'hello')).requests[0].includes('This page holds while'))
+      writeFileSync(state, was.replace('phases:', 'auto: { on: true }\nphases:'))
+      const run = await codexExec(wt, 'hello')
+      assert.ok(run.requests[0].includes('This page holds while'), run.text)
+      assert.ok(!/hook_outputs/.test(run.requests[0]), 'nothing was cut')
     } finally { writeFileSync(state, was) }
   })
 
@@ -1368,7 +1390,7 @@ test('keel hook maps what only Codex sends, and never fails', () => {
   try {
     const fake = join(dir, 'scripts')
     mkdirSync(join(fake, 'lib'), { recursive: true })
-    for (const f of ['keel-hook', 'lib/codex.sh', 'lib/keel-home.sh']) writeFileSync(join(fake, f), readFileSync(join(SCRIPTS, f)))
+    for (const f of ['keel-hook', 'lib/auto.sh', 'lib/codex.sh', 'lib/keel-home.sh']) writeFileSync(join(fake, f), readFileSync(join(SCRIPTS, f)))
     writeFileSync(join(fake, 'time-log.sh'), `#!/bin/bash\ncat >>"${dir}/got"\n`)
     for (const f of ['keel-hook', 'time-log.sh']) chmodSync(join(fake, f), 0o755)
     put(join(dir, 'on/.codex/config.toml'), '[plugins."keel@keel"]\nenabled = true\n'); mkdirSync(join(dir, 'on/.git'))
@@ -1389,7 +1411,7 @@ test("keel hook hands Codex's waits to keel-board's notice scripts: permission, 
   try {
     const fake = join(dir, 'scripts'), home = join(dir, 'home'), board = join(dir, 'board'), wt = join(dir, 'wt'), got = join(dir, 'got')
     mkdirSync(join(fake, 'lib'), { recursive: true }); mkdirSync(got)
-    for (const f of ['keel-hook', 'lib/codex.sh', 'lib/keel-home.sh', 'lib/keel-root.sh']) writeFileSync(join(fake, f), readFileSync(join(SCRIPTS, f)))
+    for (const f of ['keel-hook', 'lib/auto.sh', 'lib/codex.sh', 'lib/keel-home.sh', 'lib/keel-root.sh']) writeFileSync(join(fake, f), readFileSync(join(SCRIPTS, f)))
     writeFileSync(join(fake, 'time-log.sh'), '#!/bin/bash\ncat >/dev/null\n')
     for (const f of ['keel-hook', 'time-log.sh']) chmodSync(join(fake, f), 0o755)
     for (const n of ['permission', 'stop', 'waiting']) { put(join(board, `scripts/notify-${n}.sh`), `#!/bin/bash\nexec >"${got}/$$.tmp"\necho "${n} $KEEL_APP $(jq -r '.tool_name // "-"')"\nmv "${got}/$$.tmp" "${got}/$$"\n`); chmodSync(join(board, `scripts/notify-${n}.sh`), 0o755) }
@@ -1467,7 +1489,7 @@ test('keel hook adds keel-messaging\'s lines at Codex SessionStart only where th
   try {
     const fake = join(dir, 'scripts')
     mkdirSync(join(fake, 'lib'), { recursive: true })
-    for (const f of ['keel-hook', 'lib/codex.sh', 'lib/keel-home.sh', 'lib/keel-root.sh']) writeFileSync(join(fake, f), readFileSync(join(SCRIPTS, f)))
+    for (const f of ['keel-hook', 'lib/auto.sh', 'lib/codex.sh', 'lib/keel-home.sh', 'lib/keel-root.sh']) writeFileSync(join(fake, f), readFileSync(join(SCRIPTS, f)))
     writeFileSync(join(fake, 'time-log.sh'), '#!/bin/bash\ncat >/dev/null\n')
     writeFileSync(join(fake, 'ensure-setup.sh'), '#!/bin/bash\ncat >/dev/null\n')
     for (const f of ['keel-hook', 'time-log.sh', 'ensure-setup.sh']) chmodSync(join(fake, f), 0o755)
@@ -1509,7 +1531,7 @@ test('keel hook keeps one live record per Codex session: busy and idle around a 
   try {
     const fake = join(dir, 'scripts'), home = join(dir, 'home'), bin = join(dir, 'bin'), wt = join(dir, 'wt')
     mkdirSync(join(fake, 'lib'), { recursive: true }); mkdirSync(bin, { recursive: true })
-    for (const f of ['keel-hook', 'lib/codex.sh', 'lib/keel-home.sh']) writeFileSync(join(fake, f), readFileSync(join(SCRIPTS, f)))
+    for (const f of ['keel-hook', 'lib/auto.sh', 'lib/codex.sh', 'lib/keel-home.sh']) writeFileSync(join(fake, f), readFileSync(join(SCRIPTS, f)))
     writeFileSync(join(fake, 'time-log.sh'), '#!/bin/bash\ncat >/dev/null\n')
     for (const f of ['keel-hook', 'time-log.sh']) chmodSync(join(fake, f), 0o755)
     put(join(wt, '.codex/config.toml'), '[plugins."keel@keel"]\nenabled = true\n'); mkdirSync(join(wt, '.git'))

@@ -216,6 +216,45 @@ test('masterAddress: no master, no address, or a device not current: master as f
   assert.match(stale.why!, /not current \(last seen /);
 });
 
+test('masterAddress: next says the route and the timer, for each way a session can or cannot reach the master', () => {
+  const kmsg = { plugins: ['keel', 'keel-messaging'] };
+  const next = (me: Partial<PeerSession> | null, master: Partial<PeerSession> | null, seenAgo = 1000) =>
+    masterAddress(
+      peerRows(
+        [
+          dev('dev-a', 'A', 1000, me ? [sess({ sessionId: 's1', pid: 11, name: 'A:KAR-7', ...me })] : []),
+          dev('dev-b', 'B', seenAgo, master ? [sess({ sessionId: 's2', pid: 21, name: 'karmasuite-master', ...master })] : []),
+        ],
+        'dev-a',
+        NOW,
+        11,
+      ),
+      KS,
+    ).next.join('\n');
+  const rc = { bridgeSessionId: 'session_m' };
+
+  const direct = next({ bridgeSessionId: 'session_me', ...kmsg }, { ...rc, ...kmsg });
+  assert.match(direct, /master's address: bridge:session_m\n.*sleep 1200/);
+  assert.doesNotMatch(direct, /Inbox|keel-messaging/);
+
+  const board = next({ ...kmsg }, { ...rc, ...kmsg });
+  assert.match(board, /send master --text-file <file> --wait-reply 20m\n.*start no other/);
+  assert.match(board, /A restart of this session with Remote Control would reach the master/);
+  assert.doesNotMatch(board, /Inbox/);
+
+  assert.match(next(null, { ...rc, ...kmsg }), /If your instructions name keel-messaging.*\n.*Inbox/, 'an asker the board does not list');
+  for (const [why, text] of [
+    ['keel-messaging off for the asker', next({ plugins: ['keel'] }, { ...rc, ...kmsg })],
+    ['off for the master', next({ ...kmsg }, { ...rc, plugins: ['keel'] })],
+    ['an older daemon publishes no plugins', next({ ...kmsg }, rc)],
+    ['the master’s Mac is not current', next({ ...kmsg }, { ...rc, ...kmsg }, 20 * 60_000)],
+    ['no master', next({ ...kmsg }, null)],
+  ]) {
+    assert.match(text, /^Not reachable over Remote Control: .*\nAsk in the Plannotator Inbox/, why);
+    assert.doesNotMatch(text, /send master|sleep/, why);
+  }
+});
+
 test('masterAddress: names match ignoring case; the legacy keel-master counts unless it belongs to another project; a reachable one wins', () => {
   const dev2 = (sessions: PeerSession[]) => peerRows([dev('dev-b', 'B', 1000, sessions)], 'dev-a', NOW, null);
   assert.equal(masterAddress(dev2([sess({ sessionId: 's', pid: 2, name: 'KarmaSuite-Master', bridgeSessionId: 'session_m' })]), KS).master?.peer, 'KarmaSuite-Master');

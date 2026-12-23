@@ -229,7 +229,7 @@ tests; format and lint only where the project's rules, the plan or the user ask 
 
 ### Sessions (`keel session start`, `keel session restart`)
 
-New sessions are the project master's job (keel-master's `delegate`; `rules/keel-rules.md`, "New sessions and Remote Control"); a ticket session only swaps itself for a fresh one. Remote Control can be switched on only at launch (`claude --remote-control`) or by you typing `/remote-control`, so a restart is also how an agent gets you a Remote Control session.
+New sessions are the project master's job (keel-master's `delegate`; `rules/keel-rules-ticket.md`, "New sessions and Remote Control"); a ticket session only swaps itself for a fresh one. Remote Control can be switched on only at launch (`claude --remote-control`) or by you typing `/remote-control`, so a restart is also how an agent gets you a Remote Control session.
 
 - **The agent's own arguments go after `--`**, in `keel session start` (with `--dir` too) and `keel start`: everything there reaches `claude` or `codex` as it is (`keel session start --app codex -- resume <id>`, `keel start "<words>" -- --model <name>`). Before it come only Keel's options and one first message; anything else there stops with a hint. `keel session restart` and `keel master` don't take it: agents may run those unasked, and it would let one start its next session with its permissions off.
 - **`keel session start [--rc] [--local-plugin <name>]… ["<first message>"] [-- <agent args…>]`** (`scripts/claude-keel`) starts Claude here, named as the checkout (its unit, `KAR-123`, else the folder name, with the device label in front once 2+ Macs share the keel-board board: `B:KAR-123`) unless `--name` is given. A first message is claude's own positional prompt.
@@ -440,7 +440,7 @@ git call, about 15 ms; `keel project is` costs a node start):
 | `time-log.sh`, `session-title.sh` | |
 | `keel worktree remove` (from the project's main checkout) | `create-worktree`: folder, copies, setup (`worktree`); without a profile, a plain worktree |
 | `lib/peer-name.sh` (the device label from `device.json` and, with 2+ projects followed, the project's name from `tracked.json`, both in keel-board's per-Mac data folder) | `worktree-create.sh`: the KarmaSuite worktree for a ticket-like name (`worktree.ticket_names`) |
-| `ensure-setup.sh` and `keel-claude`: the Keel rules (`rules/keel-rules.md`) | the status line and the project pane: only the parts the project's `sources` call for |
+| `ensure-setup.sh` and `keel-claude`: the Keel rules (`rules/keel-rules.md`; `keel-rules-ticket.md` unless it is a master; the auto-mode page while `auto.on` is set) | the status line and the project pane: only the parts the project's `sources` call for |
 | `ensure-setup.sh`: the "run setup" line when the list is empty | `ensure-setup.sh`: the project's own rules (`rules`) |
 | the status line and the project pane (`project-context`): nothing outside a listed project | |
 

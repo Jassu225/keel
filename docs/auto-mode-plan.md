@@ -215,6 +215,7 @@ Every part builds against this. A change to it goes here first.
   master it did. The first answer from either side is used.
 - Plannotator blocks nothing when there is no plan mode and no `AskUserQuestion`.
 - The session id is `$CLAUDE_CODE_SESSION_ID` (every Bash call has it).
+- (Since keel 2.48.0 the steps are on the auto-mode page, `skills/project-manager/references/auto-mode.md`; the rules point to it.)
 - The channel is written in one place: keel's `rules/keel-rules.md`, section
   "Auto-mode: asking the master". Commands point to it; they don't repeat it.
 

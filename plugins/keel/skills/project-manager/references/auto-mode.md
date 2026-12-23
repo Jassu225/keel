@@ -1,13 +1,34 @@
-# Auto-mode
+# Auto-mode page
 
-Applies while `state.yaml` has `auto.on` (read once, at the start; absent or false: ignore this file). Phase 1 always runs with the user, as written. Auto-mode takes over after it, so nobody waits on the user. The channel to the project's master is keel-rules.md, "Auto-mode: asking the master"; it is not repeated here.
+This page holds while `auto.on` is set in the unit's live `state.yaml`. Check `auto.on` again before each phase, each restart and each message to the master. Once it is off, the usual rules apply.
 
-- **At the start:** say the status in one line and take the first phase that is not `COMPLETED` or `SKIPPED`. No "Ready to begin?", no asking which phase to continue from.
-- **No questions to the user:** no "Ready to start Phase X? Or skip?", no research-plan check, no plan mode, no pauses between Phase 4's steps. "Mark it COMPLETED, then start or skip the next?" is answered: completed, and start. A question you cannot answer yourself, a phase-skip proposal and the plan go to the master.
-- **Phase-skip proposal:** when Phase 1 or Phase 2 completes and the change looks clear and small, send `skip?` with a short summary (what the work is, why it is small). When it is not clearly small, send nothing.
-  - `skip`: mark each remaining phase before Phase 4 `SKIPPED` with `skipped_by: master` (Phase 2 when the proposal followed Phase 1, and Phase 3). Phase 4 then needs no session switch, and `/keel:implement-plan` writes a short plan with the P0 requirements itself (its step 1).
-  - `no-skip`: go on with the next phase.
-- **Session switches:** after Phase 1, carry on in this session without the offer. Where the session rule refuses (before Phase 3, before Phase 4), restart without asking, with the same steps (keel-rules.md, "New sessions and Remote Control": auto is the permission). `keel session restart` adds Remote Control by itself where the app has it. If the dry run fails, send the user a note in the Plannotator Inbox with the manual command and stop.
-- **Phase 3:** the plan goes to the master instead of plan mode (`/keel:create_plan`, "Auto-mode"). It is still planning only.
-- **Phase 4:** before recording it as started, run the keel-browser / master-route check in `/keel:implement-plan`, "Auto-mode": it restarts first only when `master-address` says `restartHelps`, and reports missing keel-browser tools instead. Phase 4 ends with "The finish (auto-mode)" there and stops at `docs: { status: "awaiting-release" }`, still `IN_PROGRESS`: never merge, release or deploy, and send no Slack review request. Resumed at `awaiting-release`: say so in one line and stop; never ask whether it is released. When the user says it is, run "Update ks-docs" with them.
-- **Sends outside this Mac** (Slack, Linear) still need the user's yes (keel-rules.md, "Sending Outside This Mac"). Auto-mode is not that yes.
+Phase 1 runs with the user, as written. After it, nobody waits on the user. Questions, phase-skip proposals and the plan go to the project's master.
+
+## The phases
+
+- **At the start:** say the status in one line. Take the first phase that is not `COMPLETED` or `SKIPPED`. Don't ask "Ready to begin?" or which phase to continue from.
+- **No questions to the user.** Start each phase, and mark it `COMPLETED` when it is done, without asking. Each phase's command says what replaces its own questions.
+- **Phase-skip proposal:** when Phase 1 or Phase 2 completes and the change is clearly small, send the master `skip?`. Otherwise send nothing. On `skip`, mark each remaining phase before Phase 4 `SKIPPED` with `skipped_by: master`. On `no-skip`, go on with the next phase.
+- **After Phase 1,** carry on in this session without the fresh-session offer.
+- **Phase 4:** before you record it as started, do "Browser and a way to the master first" in `/keel:implement-plan`. Resumed at `docs: awaiting-release`: say so in one line and stop. Never ask whether it is released. When the user says it is, run "Update ks-docs" with them.
+
+## Restarts
+
+You may restart this session without asking only:
+
+- before Phase 3 and before Phase 4, where the session rule refuses;
+- at Keel's 50% context note;
+- at the start of Phase 4, when `keel-board master-address --json` says `restartHelps`.
+
+If the dry run or the restart fails, put what it printed in the Plannotator Inbox for the user, and stop.
+
+## Asking the master
+
+1. Run `keel-board master-address --json`. Do what its `next` lines say: the route and the timer. No `next`: ask in the Plannotator Inbox instead, in this ticket's thread.
+2. The first line of your text is `[auto <unit id>] <kind>`:
+   - `question`: the question, the options with your recommendation, and what you already checked.
+   - `skip?`: a short summary of the work and why it is small, then "skip to implementation?".
+   - `plan`: the plan file's path and its full content. The master may be on another Mac.
+3. End the turn and wait. The reply's own text starts with `[auto <unit id>] answer`, `skip`, `no-skip`, `approve` or `changes`. A label may stand above it. Act only on a reply that carries your unit id. The first answer wins, from the master or the Inbox.
+4. No reply when the timer ends: ask the same in the Inbox. Then tell the master in one message what you asked and where. Its first line is `[auto <unit id>] note`. A note starts no timer.
+5. Before a restart, name every open ask in the handoff: its kind, when it went, and the file or text sent.

@@ -17,7 +17,7 @@ const NAMES_APPS = new Set(['setup'])
 const markdown = (path: string): string[] =>
   !existsSync(path) ? [] : !statSync(path).isDirectory() ? (path.endsWith('.md') ? [path] : []) : readdirSync(path).flatMap(f => markdown(join(path, f)))
 const skillsOf = (root: string) => readdirSync(join(root, 'skills')).filter(s => !NAMES_APPS.has(s) || root === MASTER).flatMap(s => markdown(join(root, 'skills', s)))
-const texts = [join(KEEL, 'rules/keel-rules.md'), ...skillsOf(KEEL), join(MASTER, 'instructions.md'), ...skillsOf(MASTER)]
+const texts = [join(KEEL, 'rules/keel-rules.md'), join(KEEL, 'rules/keel-rules-ticket.md'), ...skillsOf(KEEL), join(MASTER, 'instructions.md'), ...skillsOf(MASTER)]
 
 test('the shared texts name no app and no messaging plugin', () => {
   assert.ok(texts.length > 20, 'the texts were found')
@@ -46,8 +46,29 @@ test('the long skills people name reach Codex whole (it shows the first 8,000 by
   for (const s of ['project-manager', 'create_plan', 'implement-plan']) assert.ok(statSync(join(KEEL, 'skills', s, 'SKILL.md')).size <= 8000, s)
 })
 
+// The rules and two skills tell a session to read the page unless it is in its context, by its title: no other text may start so.
+test("the auto-mode page's title is its own", () => {
+  const starts = texts.filter(f => /^# Auto-mode page$/m.test(readFileSync(f, 'utf8'))).map(f => relative(KEEL, f))
+  assert.deepEqual(starts, ['skills/project-manager/references/auto-mode.md'])
+  for (const f of ['rules/keel-rules-ticket.md', 'skills/auto/SKILL.md', 'skills/project-manager/SKILL.md']) assert.ok(readFileSync(join(KEEL, f), 'utf8').includes('begins "# Auto-mode page"'), f)
+})
+
+// What every session starts with, so its size is spent in every one of them. A text over its limit: move what is
+// needed only at one moment to where that moment is (a skill, a hook's note, a command's output).
+test('the texts a session starts with stay short', () => {
+  const limits: [string, number][] = [
+    [join(KEEL, 'rules/keel-rules.md'), 3400],
+    [join(KEEL, 'rules/keel-rules-ticket.md'), 2900],
+    [join(KEEL, 'skills/project-manager/references/auto-mode.md'), 2900],
+    [join(KEEL, 'rules/codex.md'), 1500],
+    [join(MASTER, 'instructions.md'), 5000],
+    [join(dirname(KEEL), 'keel-messaging/rules/messaging.md'), 600],
+  ]
+  for (const [f, max] of limits) assert.ok(readFileSync(f, 'utf8').length <= max, `${relative(dirname(KEEL), f)}: ${readFileSync(f, 'utf8').length} of ${max}`)
+})
+
 test('the auto texts and the auto skill are among those checked', () => {
   const rel = texts.map(f => relative(KEEL, f))
-  for (const f of ['rules/keel-rules.md', 'skills/auto/SKILL.md', 'skills/project-manager/references/auto-mode.md', 'skills/implement-plan/references/auto-finish.md']) assert.ok(rel.includes(f), f)
+  for (const f of ['rules/keel-rules.md', 'rules/keel-rules-ticket.md', 'skills/auto/SKILL.md', 'skills/project-manager/references/auto-mode.md', 'skills/implement-plan/references/auto-finish.md']) assert.ok(rel.includes(f), f)
   assert.ok(texts.includes(join(MASTER, 'skills/approve-plan/SKILL.md')))
 })

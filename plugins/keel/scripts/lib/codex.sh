@@ -53,9 +53,14 @@ kcx_above() {
 # Of those (stdin), the Codex session Keel started: one that runs by itself. Never
 # Codex's shared server or the ChatGPT app: ending that ends every session in it.
 kcx_session_pid() { sed -nE 's#^([0-9]+) ([^ ]*/)?codex --no-daemon( .*)?$#\1#p' | tail -1; }
-kcx_next_line() { # worktree, workflow dir in it (relative to it, or absolute when it is outside)
+kcx_next_line() { # worktree, workflow dir in it (relative to it, or absolute when it is outside), app (default codex)
   local rel="$2"
   case "$rel" in (/* | ./*) ;; (*) rel="./$rel" ;; esac
-  echo "Keel can't replace this Codex session itself. After the handoff, the next one is started with:"
-  echo "cd \"$1\" && keel session start --app codex \"/keel:project-manager Let's work on $rel/ project\""
+  echo "Keel can't replace this session itself. After the handoff, the user starts the next one with:"
+  if [ "${3:-codex}" = codex ]; then
+    echo "cd \"$1\" && keel session start --app codex \"/keel:project-manager Let's work on $rel/ project\""
+  else
+    echo "cd \"$1\" && keel session start \"/keel:project-manager Let's work on $rel/ project\""
+  fi
+  echo "Arguments for the app's own command (a model, resume <id>) go last, after --."
 }

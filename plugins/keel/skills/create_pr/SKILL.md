@@ -171,7 +171,7 @@ prs:
 
 ### 12. Automated Code Review
 
-After the PR is created, suggest an automated code review before requesting human review (`/code-review` where that exists, else a subagent that reviews the diff). It checks for bugs, logic errors, and CLAUDE.md compliance.
+After the PR is created, have it reviewed before requesting human review: with `/code-review` where that exists, else by a subagent that reads the diff. The review checks for bugs, logic errors, and CLAUDE.md compliance.
 
 ## Important Notes
 

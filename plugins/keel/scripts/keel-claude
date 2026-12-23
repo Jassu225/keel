@@ -53,6 +53,7 @@ PLUGIN_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 . "$SCRIPT_DIR/lib/peer-name.sh"
 . "$SCRIPT_DIR/lib/try-guard.sh"
 . "$SCRIPT_DIR/lib/apps.sh"
+. "$SCRIPT_DIR/lib/auto.sh"
 MARKETPLACE=keel
 SETTINGS="$HOME/.claude/settings.json"
 
@@ -78,6 +79,21 @@ enabled() {
 installed() {
   jq -er --arg n "$1@" '[(.plugins // {}) | to_entries[] | select((.key | startswith($n)) and ((.value | length) > 0)) | .key] | first // empty' \
     "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/installed_plugins.json" 2>/dev/null
+}
+
+# The Keel rules for this session, as system prompt: the core; for every session but a project's
+# master (it loads keel-master on demand) the part about tickets; and the auto-mode page when this
+# checkout's unit has auto.on. The keel SessionStart hook then adds none of them as context.
+keel_rules() {
+  SYSTEM_RULES+=("$PLUGIN_DIR/rules/keel-rules.md")
+  export KEEL_RULES_APPENDED=1
+  case " ${ON_DEMAND[*]-} " in *" keel-master "*) return 0 ;; esac
+  SYSTEM_RULES+=("$PLUGIN_DIR/rules/keel-rules-ticket.md")
+  local state
+  state="$("$SCRIPT_DIR/workflow-unit" 2>/dev/null | cut -f1)" || true
+  if [ -n "$state" ] && ks_auto_on "$state"; then
+    SYSTEM_RULES+=("$PLUGIN_DIR/skills/project-manager/references/auto-mode.md")
+  fi
 }
 
 ON_DEMAND=()
@@ -163,8 +179,7 @@ if [ -n "$TRY" ] || enabled keel; then
   # skips them). Only in a project on the list (lib/project.sh); the project's
   # own rules, from its profile, are the hook's to add.
   if ksp_project_root >/dev/null; then
-    SYSTEM_RULES+=("$PLUGIN_DIR/rules/keel-rules.md")
-    export KEEL_RULES_APPENDED=1
+    keel_rules
   fi
 else
   # Legacy clone launch. The old scripts/.env (tokens included) is exported as
@@ -189,9 +204,7 @@ else
     else echo "keel-claude: plugin not found: $extra" >&2; fi
   done
   if ksp_project_root >/dev/null; then
-    SYSTEM_RULES+=("$PLUGIN_DIR/rules/keel-rules.md")
-    # The keel SessionStart hook would add the same rules as context: skip it.
-    export KEEL_RULES_APPENDED=1
+    keel_rules
   fi
 fi
 

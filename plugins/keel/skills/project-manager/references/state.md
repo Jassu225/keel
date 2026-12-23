@@ -2,6 +2,8 @@
 
 An annotated example of the `phases` this skill writes, in a version 2 file. The schema has every key: `scripts/schemas/v<version>/ticket-state.schema.json` or `unit-state.schema.json` in the folder `keel root keel` prints. Write no key the schema lacks.
 
+The version is the file's top-level `version:`. A file without one is version 1, where the plan is Phase 9 and the implementation Phase 10 instead of 3 and 4. Never convert a file to another version, and find its phases by name: `WORKFLOW-VERSIONS.md` in that keel folder says what changed in each. `ticket-state.schema.json` is for a ticket, `unit-state.schema.json` for work started with `keel start` from a backlog entry or plain words. The `# yaml-language-server: $schema=` line at the top of `state.yaml` names the schema file as of when it was written; in an older file the path may be gone, so go by the version.
+
 `status` is one of `NOT_STARTED` (also: the phase is missing from `phases`), `IN_PROGRESS`, `COMPLETED`, `SKIPPED`, `REVISITING`, `INVALIDATED`. `session` is the output of `keel session id` in the session that started the phase, or last resumed it.
 
 ```yaml

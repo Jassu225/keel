@@ -89,6 +89,7 @@ SELF="$SCRIPT_DIR/$(basename "$0")"
 . "$SCRIPT_DIR/lib/keel-root.sh"
 . "$SCRIPT_DIR/lib/terminal.sh"
 . "$SCRIPT_DIR/lib/codex.sh"
+. "$SCRIPT_DIR/lib/auto.sh"
 PROCS="$SCRIPT_DIR/session-procs.mjs"
 LOG="$HOME/Library/Logs/claude-keel-restart.log"
 
@@ -452,6 +453,23 @@ if [ -n "$CODEX_SESSION" ]; then
   exit 0
 fi
 
+# What a session does once its dry run worked: the Keel rules only say to follow this (rules/keel-rules-ticket.md).
+# --stop-shells does nothing in Codex.
+next_steps() { # codex | claude
+  local n=1
+  echo "Next, in this order:"
+  if [ "$1" = claude ]; then
+    echo "$n. keel session restart --stop-shells"
+    echo "   It stops what this session's shells left running, and prints each with its folder and port."
+    n=$((n + 1))
+  fi
+  echo "$n. Write the handoff.$([ "$1" = codex ] || echo ' Copy those lines under "Was running", with why each ran.')"
+  echo "   The new session starts from this handoff. This conversation does not carry over."
+  echo "$((n + 1)). Tell the user in one line: this session ends now, the next one opens in a new window."
+  echo "$((n + 2)). keel session restart$2$([ "$1" = codex ] || [ -n "$2" ] || echo '   (with --rc when the user wants Remote Control)')"
+  echo "   Your last command. Nothing after it runs: the session ends a few seconds later."
+}
+
 # Codex that can't see its own process (a sandbox that hides processes: ps shows nothing above this command) and can't
 # open a window or stop it: ask keel-board's daemon on this Mac, which replaces the session from its live record.
 codex_via_daemon() { # unit, workflow dir relative to the worktree
@@ -490,6 +508,7 @@ codex_via_daemon() { # unit, workflow dir relative to the worktree
       exit 1
     fi
     echo "(dry run: nothing sent; the store must be Firestore, which only the real run finds out)"
+    next_steps codex ""
     exit 0
   fi
   out="$("$KEEL_BOARD" device-run self restart-session "$1" --project "$project" --session "$CODEX_THREAD_ID" --from "keel session restart" --wait 30 2>&1)" && rc=0 || rc=$?
@@ -537,7 +556,7 @@ if [ -n "$IN_CODEX" ]; then
   PROMPT="/keel:project-manager Let's work on ./$WF/ project"
   echo "$TICKET: replacing Codex session pid $PID with a fresh one in a new window, in $TOP"
   echo "First message: $PROMPT"
-  [ -z "$DRY" ] || { echo "(dry run: nothing killed)"; exit 0; }
+  [ -z "$DRY" ] || { echo "(dry run: nothing killed)"; next_steps codex ""; exit 0; }
   codex_window "$PID" "$TOP" "$PROMPT" "$TICKET" "$WF" || exit 1
   echo "Restart scheduled: this session ends in ~2 s."
   exit 0
@@ -552,7 +571,7 @@ if [ "$TARGET" = "null" ] && [ "$(node "$SCRIPT_DIR/lib/agents.mjs" ticket "$DIR
   kcx_next_line "$DIR" "$WF" >&2
   exit 1
 fi
-[ "$TARGET" != "null" ] || { echo "keel session restart: no live Claude session for $TICKET" >&2; exit 1; }
+[ "$TARGET" != "null" ] || { echo "keel session restart: no live Claude session for $TICKET" >&2; kcx_next_line "$DIR" "${WF#"$DIR"/}" claude >&2; exit 1; }
 PID="$(jq -r .pid <<<"$TARGET")"
 LIVE_COUNT="$(jq '.liveSessions | length' <<<"$INFO")"
 
@@ -567,6 +586,7 @@ if [ -z "$STARTED" ] && ! ps -p 1 >/dev/null 2>&1; then
 fi
 if [ "$(squash "$STARTED")" != "$(jq -r .procStart <<<"$TARGET")" ] || [[ "$COMMAND" != *claude* ]]; then
   echo "keel session restart: pid $PID is no longer $TICKET's session (keel-board catches up within 15 s)" >&2
+  kcx_next_line "$DIR" "${WF#"$DIR"/}" claude >&2
   exit 1
 fi
 REL="${WF#"$DIR"/}"
@@ -576,12 +596,7 @@ PROMPT="/keel:project-manager Let's work on $REL/ project"
 # Auto-mode on in the ticket's live state.yaml (the worktree's copy): the new session
 # gets Remote Control too, whatever the caller passed.
 AUTO=""
-if [ -f "$WF/state.yaml" ] && awk '
-    /^auto:[ ]*\{.*on:[ ]*true/ { found = 1 }
-    /^auto:[ ]*$/ { inauto = 1; next }
-    /^[^ #]/ { inauto = 0 }
-    inauto && /^[ ]+on:[ ]*true/ { found = 1 }
-    END { exit !found }' "$WF/state.yaml"; then
+if [ -f "$WF/state.yaml" ] && ks_auto_on "$WF/state.yaml"; then
   AUTO=1
   RC=1
 fi
@@ -592,7 +607,15 @@ echo "$TICKET: replacing session pid $PID with a fresh session in a new window, 
 echo "First message: $PROMPT"
 [ "$LIVE_COUNT" -le 1 ] || echo "Note: $LIVE_COUNT sessions are live in this worktree; only pid $PID is replaced."
 node "$PROCS" list "$PID" || true
-[ -z "$DRY" ] || { echo "(dry run: nothing killed)"; exit 0; }
+if [ -n "$DRY" ]; then
+  echo "(dry run: nothing killed)"
+  _flags="${RC:+ --rc}"
+  for _p in ${LOCAL_PLUGINS[@]+"${LOCAL_PLUGINS[@]}"}; do _flags="$_flags --local-plugin $_p"; done
+  # Only for the session that runs this: the steps are about "this session".
+  if [ "$PID" = "${CLAUDE_PID:-}" ]; then next_steps claude "$_flags"
+  else echo "This would replace session pid $PID, not the session this command ran in."; fi
+  exit 0
+fi
 
 . "$SCRIPT_DIR/lib/keel-config.sh"
 . "$SCRIPT_DIR/lib/peer-name.sh"

@@ -130,7 +130,7 @@ test('UserPromptSubmit: its own object; SessionStart: merged into the one contex
   const ctx: string = s.json.hookSpecificOutput.additionalContext
   assert.match(ctx, /Keel unstaged a nested git repository at nest8:/)
   assert.match(ctx, /nested git repository at loose that is not staged/)
-  assert.ok(ctx.indexOf('Keel unstaged') > ctx.length / 2, 'after the rules page')
+  assert.ok(ctx.includes('# Keel in Codex') && ctx.indexOf('Keel unstaged') > ctx.indexOf('**git and gh:**'), 'after the whole Codex page')
   assert.deepEqual(gitlinks(), [])
 })
 

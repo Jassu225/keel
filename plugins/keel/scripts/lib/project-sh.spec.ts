@@ -871,12 +871,16 @@ test("session start: the Keel rules in a project on the list, a project's own ru
 
   const inKar = sessionStart(f, karWt)
   assert.match(inKar, /# Keel Plugin Rules/)
+  assert.match(inKar, /## Pull Requests/, 'the part for every session but a master')
+  const master = sessionStart(f, karWt, { KEEL_MASTER_LAUNCH: 'x' })
+  assert.match(master, /# Keel Plugin Rules/)
+  assert.doesNotMatch(master, /## Pull Requests/, "a master in Codex doesn't get it")
   assert.match(inKar, /# Kar Rules\nAlways sum with MathUtils\./)
   assert.doesNotMatch(inKar, /NOT A RULES FILE/, 'only files inside the profile plugin')
   assert.match(inKar, /the Linear key is missing/)
   // A launcher already passed the Keel rules: the project's own are still the hook's to add.
   const launched = sessionStart(f, kar, { KEEL_RULES_APPENDED: '1' })
-  assert.doesNotMatch(launched, /# Keel Plugin Rules/)
+  assert.doesNotMatch(launched, /# Keel Plugin Rules|## Pull Requests/)
   assert.match(launched, /# Kar Rules/)
 
   const inMine = sessionStart(f, mine)
@@ -908,7 +912,7 @@ test("session start: says when the project's own plugin is not switched on", () 
 })
 
 test('session start: no KarmaSuite text in the Keel rules', () => {
-  const rules = readFileSync(join(SCRIPTS_DIR, '..', 'rules', 'keel-rules.md'), 'utf8')
+  const rules = ['keel-rules.md', 'keel-rules-ticket.md'].map((f) => readFileSync(join(SCRIPTS_DIR, '..', 'rules', f), 'utf8')).join('\n')
   assert.doesNotMatch(rules, /karmasuite|KAR-|prisma|tRPC|pnpm/i)
   // What is about one tracker or chat tool is said by the project that uses it (its profile's sources and rules).
   assert.doesNotMatch(rules, /\/keel:linear|\/keel:slack|Slack template/i)
@@ -952,6 +956,34 @@ test('keel-claude: passes the Keel rules only in a project on the list', () => {
   f.imported()
   assert.ok(launch(f, mine, {}).includes('--append-system-prompt-file'))
   assert.equal(launch(f, unlisted, {}).includes('--append-system-prompt-file'), false)
+})
+
+test('keel-claude: a ticket session gets the ticket part, and the auto-mode page while auto.on is set; a master gets neither', () => {
+  const f = fixture()
+  const mine = f.repo('mine')
+  f.add(mine)
+  f.imported()
+  const wt = f.worktree(mine, 'abc-1-x')
+  const dir = join(wt, 'workflow', 'me', 'tickets', 'abc-1')
+  mkdirSync(dir, { recursive: true })
+  const state = (auto: string) => writeFileSync(join(dir, 'state.yaml'), `version: 2\nticket:\n  identifier: ABC-1\n  url: https://example.com/ABC-1\nworktree_dir: ${wt}\n${auto}phases: []\n`)
+  const prompt = (args: string[] = []) => {
+    const out = launch(f, wt, {}, args)
+    return readFileSync(out[out.indexOf('--append-system-prompt-file') + 1], 'utf8')
+  }
+  state('')
+  const plain = prompt()
+  assert.ok(plain.includes('# Keel Plugin Rules') && plain.includes('## Pull Requests'))
+  assert.ok(!plain.includes('# Auto-mode page\n'))
+  state('auto: { on: true, since: "2026-12-24T00:00:00Z", by: you }\n')
+  assert.ok(prompt().includes('\n# Auto-mode page\n'), 'the flow form')
+  state('auto:\n  on: true\n')
+  assert.ok(prompt().includes('\n# Auto-mode page\n'), 'the block form')
+  const master = prompt(['--local-plugin', 'keel-master'])
+  assert.ok(master.includes('# Keel Plugin Rules'))
+  assert.ok(!master.includes('## Pull Requests') && !master.includes('# Auto-mode page\n'))
+  state('auto:\n  on: false\n')
+  assert.ok(!prompt().includes('# Auto-mode page\n'))
 })
 
 test('keel-claude: --append-rules files join the Keel rules in one system-prompt file; alone outside a project', () => {
@@ -2333,6 +2365,12 @@ test('new shape: claude-keel-master appends master.rules references that resolve
   assert.equal(r.status, 0, r.err + r.out)
   assert.match(r.out, new RegExp(`--append-rules ${join(rp.dir, 'rules', 'master.md').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`))
   assert.match(r.err, /master\.rules names rp:rules\/gone\.md, which does not resolve/)
+  // keel-master's instructions go into the system prompt, before the project's own rules, and its module is told so.
+  assert.match(r.out, /KEEL_MASTER_INSTRUCTED=1/)
+  assert.match(r.out, /--append-rules \S+\/instructions\.md --append-rules \S+\/rules\/master\.md/)
+  const text = spawnSync(process.execPath, [join(SCRIPTS_DIR, 'codex-master.mjs'), 'instructions', kar], { cwd: kar, encoding: 'utf8', env: f.env({ ...rp.env, KEEL_MASTER_DIR: '/m', KEEL_MASTER_HANDOFFS: '/m/h', KEEL_MASTER_PROJECT: 'kar-1', KEEL_MASTER_PROJECT_NAME: 'kar', KEEL_MASTER_NAME: 'kar-master' }) })
+  assert.match(text.stdout, /^# You are kar-master\n/)
+  assert.doesNotMatch(text.stdout, /\{\{|This master runs in Codex/)
 })
 
 // ── 11. project layers, the write side (docs/project-layers-contract.md: sections 1, 5, 8) ──

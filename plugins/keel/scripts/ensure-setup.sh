@@ -102,6 +102,10 @@ if . "$SCRIPTS/lib/keel-config.sh" 2>/dev/null && . "$SCRIPTS/lib/project.sh" 2>
   LISTED=0; ksp_project_root "$CWD" >/dev/null && LISTED=1
   if [ "$LISTED" = 1 ] && [ "${KEEL_RULES_APPENDED:-}" != 1 ] && [ -f "$ROOT/rules/keel-rules.md" ]; then
     CTX="$(cat "$ROOT/rules/keel-rules.md")"
+    # The part for every session but a project's master (KEEL_MASTER_LAUNCH: one in Codex).
+    [ -n "${KEEL_MASTER_LAUNCH:-}" ] || CTX="$CTX
+
+$(cat "$ROOT/rules/keel-rules-ticket.md")"
   fi
   PROFILE_KIND=""
   [ "$LISTED" = 1 ] && PROFILE_KIND="$(ksp_profile_kind "$CWD" 2>/dev/null || true)"
