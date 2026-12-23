@@ -35,6 +35,7 @@ After all tasks of a phase are done, and before the summary. Everything must pas
 - **Tests:** run the existing tests yourself; hooks never run them. They must all still pass.
 - **Format and lint:** only where the project's rules, the plan or the user ask for them.
 - **No regressions:** related features still work.
+- **Again after every later fix,** before its commit: a P0 that failed, the code review's issues, a change asked for before the release.
 - Checks that still fail after several attempts: stop and tell the user.
 
 ## The phase summary

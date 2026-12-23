@@ -46,6 +46,17 @@ test('the long skills people name reach Codex whole (it shows the first 8,000 by
   for (const s of ['project-manager', 'create_plan', 'implement-plan']) assert.ok(statSync(join(KEEL, 'skills', s, 'SKILL.md')).size <= 8000, s)
 })
 
+// Run by itself, the implementation has nobody else to record it: both ends and the checks after a late fix.
+test('implement-plan records its own start and end', () => {
+  const text = readFileSync(join(KEEL, 'skills/implement-plan/SKILL.md'), 'utf8')
+  for (const part of ['**Phase start:**', '## Complete the phase', '`status: "COMPLETED"`', 'run the checks again, commit and push']) assert.ok(text.includes(part), part)
+  // Auto-mode's part is on a page of its own, which the skill and the auto-mode page both name.
+  const page = readFileSync(join(KEEL, 'skills/implement-plan/references/auto-mode.md'), 'utf8')
+  assert.ok(page.includes('**Browser and a way to the master first,**'))
+  assert.ok(text.includes('read `references/auto-mode.md`'))
+  assert.ok(readFileSync(join(KEEL, 'skills/project-manager/references/auto-mode.md'), 'utf8').includes('`skills/implement-plan/references/auto-mode.md`'))
+})
+
 // The rules and two skills tell a session to read the page unless it is in its context, by its title: no other text may start so.
 test("the auto-mode page's title is its own", () => {
   const starts = texts.filter(f => /^# Auto-mode page$/m.test(readFileSync(f, 'utf8'))).map(f => relative(KEEL, f))

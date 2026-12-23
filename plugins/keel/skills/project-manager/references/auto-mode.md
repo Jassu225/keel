@@ -10,7 +10,7 @@ Phase 1 runs with the user, as written. After it, nobody waits on the user. Ques
 - **No questions to the user.** Start each phase, and mark it `COMPLETED` when it is done, without asking. Each phase's command says what replaces its own questions.
 - **Phase-skip proposal:** when Phase 1 or Phase 2 completes and the change is clearly small, send the master `skip?`. Otherwise send nothing. On `skip`, mark each remaining phase before Phase 4 `SKIPPED` with `skipped_by: master`. On `no-skip`, go on with the next phase.
 - **After Phase 1,** carry on in this session without the fresh-session offer.
-- **Phase 4:** before you record it as started, do "Browser and a way to the master first" in `/keel:implement-plan`. Resumed at `docs: awaiting-release`: say so in one line and stop. Never ask whether it is released. When the user says it is, run "Update ks-docs" with them.
+- **Phase 4:** before you record it as started, do "Browser and a way to the master first" (`skills/implement-plan/references/auto-mode.md`). Resumed at `docs: awaiting-release`: say so in one line and stop. Never ask whether it is released. When the user says it is, run "Update ks-docs" with them.
 
 ## Restarts
 

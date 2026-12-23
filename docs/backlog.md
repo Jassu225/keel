@@ -5,13 +5,6 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
 
 ## Workflow (state.yaml)
 
-- **`implement-plan` never says to record its own start or end** (found 2026-12-23 by
-  an agent reading it cold). `create_plan` checks that its phase is `IN_PROGRESS` with
-  this session's id and records it if not; `implement-plan` only assumes it, and says
-  neither when the phase becomes `COMPLETED`. `project-manager` does both, so it shows
-  only when the skill is run by itself. Smaller: after the code review's fixes, nothing
-  says to run the checks again, commit and push. The skill is 11 bytes under what Codex
-  shows of it, so something has to move to a reference first.
 - **Use the list of sessions each phase now has** (`phases[].sessions` in
   `state.yaml`: id, app, start, end; keel 2.46.0). What it was asked for (user,
   2026-12-23) is a ticket worked on in both apps; until this is built, Keel
