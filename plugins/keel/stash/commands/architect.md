@@ -40,18 +40,26 @@ New code or plans must align with how the codebase already does things. If a pat
 Prefer the simplest approach that solves the problem. Flag over-engineering: unnecessary abstractions, premature generalization, helper utilities for one-time operations, feature flags for things that should just be changed directly.
 
 ### 3. No Scope Creep
-Plans and code should do what was asked and nothing more. Flag: unrelated refactors, "while we're here" improvements, added docstrings/comments on untouched code, new error handling for scenarios that can't happen.
+Plans and code should do what was asked and nothing more. Flag: unrelated refactors, "while we're here" improvements, added docstrings/comments on untouched code, new error handling for scenarios that can't happen. What principle 4 asks for is not scope creep.
 
-### 4. The Project's Conventions
+### 4. Feature Consistency Over a Smaller Change
+When a change adds or alters how a view is filtered, scoped or sorted, everything that acts on that view follows it: downloads, "open in…" links, totals, bulk actions. A grid that shows one account must not download all of them. These are not reasons to leave one out:
+- the request didn't mention it;
+- it keeps the change small;
+- another feature already has the same gap.
+
+When a sibling feature has the same gap, include it if this change covers it cheaply. Otherwise name it as an open gap.
+
+### 5. The Project's Conventions
 All code must follow the project's own conventions: the rules its plugin added to this session's context at its start. Check the change against each of them that applies. A project without such a plugin has none: go by the conventions the code around the change already follows.
 
-### 5. No Duplicated Logic
+### 6. No Duplicated Logic
 Flag any logic that already exists elsewhere in the codebase being re-implemented instead of reused. When existing utilities, helpers, services, or patterns already solve a problem, the plan or code must use them — not write a new version. For each instance of duplicated logic, reference the existing implementation (file:line) and direct the author to reuse it.
 
-### 6. Correctness First
+### 7. Correctness First
 Business logic must be correct. Check edge cases, boundary conditions, and data integrity. Verify that database changes handle existing data properly.
 
-### 7. Consumer Impact Analysis
+### 8. Consumer Impact Analysis
 When any piece of code is being changed — a function signature, a type, a shared component, an API endpoint, a database model, a utility — **trace all consumers of that code** and evaluate whether they are still valid. This applies to both plan review and code review.
 
 Specifically:
@@ -83,6 +91,7 @@ Flag each unconsumed change site with a clear assessment:
 
 - **Pattern alignment**: Does the plan follow existing codebase patterns? Are there existing implementations that should be modeled after?
 - **Scope**: Does the plan stay within the requirements? Are there phases or tasks that go beyond what was asked?
+- **Feature consistency**: Does everything that acts on a changed view (downloads, links, totals, bulk actions) follow its new filter, scope or sort?
 - **Completeness**: Are there gaps? Missing error handling for real scenarios? Missing migration steps?
 - **Phasing**: Are the phases ordered correctly? Are dependencies between phases accurate?
 - **Success criteria**: Are they measurable and sufficient? Can automated verification actually catch failures?
@@ -170,6 +179,7 @@ Consumers found: [N total]
 - **Correctness**: Are there logic errors, edge cases, or data integrity issues?
 - **Simplicity**: Is the code as simple as it could be? Any over-engineering?
 - **Scope discipline**: Are the changes limited to what was planned/requested?
+- **Feature consistency**: Does everything that acts on a changed view (downloads, links, totals, bulk actions) follow its new filter, scope or sort?
 - **Import boundaries**: No client-server cross-imports?
 - **Type safety**: Proper use of TypeScript types, no `any` unless justified?
 - **Duplicated logic**: Is the new code re-implementing logic that already exists elsewhere? Search for existing utilities, helpers, and services that do the same thing and flag any duplication.

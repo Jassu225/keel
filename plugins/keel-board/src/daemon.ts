@@ -1484,7 +1484,7 @@ const worktreePathCache = new Map<string, string | null>(); // cwd → toplevel
 const pendingOverlays = new Map<string, Array<{ id: string; kind: string; since: string }>>();
 let knownWorktrees: string[] = []; // every followed project's current worktrees (the union; each context keeps its own)
 let liveSessions: LiveSession[] = []; // Claude processes running now, cards' fields (lib/claude-sessions)
-let liveProcs: LiveProcess[] = []; // the same with Remote Control id and busy/idle (peers)
+let liveProcs: LiveProcess[] = []; // who can be messaged (peers), with Remote Control id and busy/idle: a session moved to the background as its own process
 let codexProcs: CodexProcess[] = []; // Codex sessions from keel's live records
 const codexHistory = new CodexHistory(); // and the ones before, from Codex's own files
 const codexSigs = new Map<string, string>(); // Codex session id → last-written doc signature (write gate)
@@ -2014,9 +2014,10 @@ async function recomputeProject(): Promise<void> {
 function rescanLiveSessions(): void {
   const running = (): string => JSON.stringify([liveSessions, codexProcs.map(toLiveSession)]);
   const before = running();
-  liveProcs = readLiveProcesses();
+  const read = readLiveProcesses();
+  liveProcs = read.peers;
   codexProcs = readCodexProcesses();
-  liveSessions = liveProcs.map(toLiveSession);
+  liveSessions = read.terminals.map(toLiveSession);
   const codexChanged = rescanCodexDocs();
   if (codexChanged || running() !== before) scheduleProjectRecompute();
   publishPeerSessions();
@@ -4854,8 +4855,9 @@ async function main(): Promise<void> {
   // → roll it out now that we've drained it, so today starts a fresh file.
   const evDay = fileDay(EVENTS_PATH);
   if (evDay && evDay !== activeDay) rotateEvents(evDay);
-  liveProcs = readLiveProcesses(); // before backfill's first recompute
-  liveSessions = liveProcs.map(toLiveSession);
+  const running = readLiveProcesses(); // before backfill's first recompute
+  liveProcs = running.peers;
+  liveSessions = running.terminals.map(toLiveSession);
   {
     // The last label, name and count carry over a restart (same device): the
     // first heartbeat rewrites them from the store.

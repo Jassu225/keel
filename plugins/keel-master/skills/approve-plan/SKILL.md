@@ -61,6 +61,12 @@ The plan is approved when none of these blocks it:
 
 - **Scope:** every part of the brief and of the user context is planned; nothing
   is added that they do not ask for; "What We're NOT Doing" is consistent with them.
+- **Feature consistency** (it wins over a smaller change): where the plan changes how
+  a view is filtered, scoped or sorted, everything that acts on that view follows
+  (downloads, "open in…" links, totals, bulk actions). That is not an addition nobody
+  asked for, and leaving it out blocks the plan, also when an earlier answer of yours
+  allowed it. A sibling feature with the same gap is included when cheap, else named
+  as an open gap.
 - **Grounded:** the files, functions and patterns it names exist as it says
   (research, or a lookup); known issues in its area are named with what the plan
   does about each.

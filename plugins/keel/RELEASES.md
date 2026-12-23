@@ -4,6 +4,8 @@ The entries below 2026-12-01 are kept as they were written, under the old names 
 
 ## 2026-12-24
 
+- **A session moved to the background can be reached again (keel-board 0.49.1):** the list of sessions showed the terminal it came from, with no Remote Control address and an old "busy", so messages to it were refused. It now shows the background session itself.
+- **Plans keep a changed view consistent (keel 2.47.1, keel-master 0.9.2):** when a plan changes how a view is filtered, scoped or sorted, its downloads, links, totals and bulk actions follow. The plan template says so, and the master's plan check refuses a plan that leaves one out.
 - **A card's details show each phase's sessions (keel-board 0.49.0):** under each phase, every session that worked on it, with the logo of the app it ran in, when it started and ended there, and its id to copy. One still at work says "running". Sessions from before keel 2.46.0 show without a logo, since their app wasn't recorded.
 
 ## 2026-12-23

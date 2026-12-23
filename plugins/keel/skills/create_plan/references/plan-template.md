@@ -68,7 +68,9 @@ Every phase has both kinds, always apart:
 
 ## What We're NOT Doing
 
-[Explicitly list out-of-scope items to prevent scope creep]
+[Explicitly list out-of-scope items to prevent scope creep.
+
+Not here, but in the plan: whatever acts on a view whose filter, scope or sort this work changes (downloads, "open in…" links, totals, bulk actions). It follows the change, also when the request didn't mention it. A sibling feature with the same gap: include it when cheap, else list it here as an open gap.]
 
 ## Implementation Approach
 

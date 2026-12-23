@@ -60,6 +60,17 @@ export interface LiveProcess extends LiveSession {
   statusAt: string | null;
 }
 
+/**
+ * A session its person moved to the background goes on in a process of its own (`kind: 'bg'`, `jobId`),
+ * with the Remote Control address and the busy/idle. The terminal it came from stays behind, its record
+ * frozen at that moment (`parkedJobId`: that job).
+ */
+interface Recorded extends LiveProcess {
+  isBackground: boolean;
+  jobId: string | null;
+  parkedJobId: string | null;
+}
+
 /** The fields a card keeps. */
 export function toLiveSession(p: LiveProcess): LiveSession {
   return { pid: p.pid, sessionId: p.sessionId, cwd: p.cwd, procStart: p.procStart, startedAt: p.startedAt, tmuxPane: p.tmuxPane, name: p.name };
@@ -68,29 +79,40 @@ export function toLiveSession(p: LiveProcess): LiveSession {
 const strOrNull = (v: unknown): string | null => (typeof v === 'string' && v ? v : null);
 const isoOrNull = (v: unknown): string | null => (typeof v === 'number' && v > 0 ? new Date(v).toISOString() : null);
 
-/** Live interactive Claude Code sessions, newest first (cards' fields only). */
-export function readLiveSessions(): LiveSession[] {
-  return readLiveProcesses().map(toLiveSession);
+/**
+ * Live Claude Code sessions with their changing fields, newest first.
+ * - `terminals`: the ones in a terminal. For the cards, whose process scripts end what they name.
+ * - `peers`: who can be messaged. A session moved to the background is listed as its background
+ *   process, in place of its parked terminal; another background one only with a Remote Control address.
+ */
+export function readLiveProcesses(dir: string = CLAUDE_SESSIONS_DIR): { terminals: LiveProcess[]; peers: LiveProcess[] } {
+  const all = readRecorded(dir);
+  const parked = new Set(all.flatMap((s) => s.parkedJobId ?? []));
+  const jobs = new Set(all.flatMap((s) => (s.isBackground && s.jobId) || []));
+  const plain = ({ isBackground: _b, jobId: _j, parkedJobId: _p, ...p }: Recorded): LiveProcess => p;
+  return {
+    terminals: all.filter((s) => !s.isBackground).map(plain),
+    peers: all.filter((s) => (s.isBackground ? !!s.bridgeSessionId || (!!s.jobId && parked.has(s.jobId)) : !s.parkedJobId || !jobs.has(s.parkedJobId))).map(plain),
+  };
 }
 
-/** Live interactive Claude Code sessions with their changing fields, newest first. */
-export function readLiveProcesses(): LiveProcess[] {
+function readRecorded(dir: string): Recorded[] {
   let files: string[];
   try {
-    files = readdirSync(CLAUDE_SESSIONS_DIR).filter((f) => /^\d+\.json$/.test(f));
+    files = readdirSync(dir).filter((f) => /^\d+\.json$/.test(f));
   } catch {
     return [];
   }
-  const found: LiveProcess[] = [];
+  const found: Recorded[] = [];
   for (const f of files) {
     let r: Record<string, unknown>;
     try {
-      r = JSON.parse(readFileSync(join(CLAUDE_SESSIONS_DIR, f), 'utf8'));
+      r = JSON.parse(readFileSync(join(dir, f), 'utf8'));
     } catch {
       continue; // mid-write or unreadable — the next scan picks it up
     }
     const pid = Number(r.pid);
-    if (!pid || r.kind !== 'interactive' || typeof r.cwd !== 'string') continue;
+    if (!pid || (r.kind !== 'interactive' && r.kind !== 'bg') || typeof r.cwd !== 'string') continue;
     if (typeof r.sessionId !== 'string' || typeof r.procStart !== 'string') continue;
     if (!alive(pid)) continue;
     const tmux = typeof r.tmux === 'string' ? r.tmux.match(/%\d+$/) : null;
@@ -105,6 +127,9 @@ export function readLiveProcesses(): LiveProcess[] {
       bridgeSessionId: strOrNull(r.bridgeSessionId),
       status: strOrNull(r.status),
       statusAt: isoOrNull(r.statusUpdatedAt),
+      isBackground: r.kind === 'bg',
+      jobId: strOrNull(r.jobId),
+      parkedJobId: strOrNull(r.parkedJobId),
     });
   }
   const starts = found.length ? startTimes(found.map((s) => s.pid)) : null;
