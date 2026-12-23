@@ -35,10 +35,10 @@ export interface ClaudeState {
 }
 
 export interface CodexState {
-  /** Names of the keel-marketplace plugins Codex has installed. */
+  /** The plugins Codex has installed (`<name>@<marketplace>`): the keel marketplace's, and the listed ones of others. */
   has: Set<string>;
-  /** Whether plugin `name` of the keel marketplace has a Codex manifest (a root plugin.json) here. */
-  hasManifest: (name: string) => boolean;
+  /** Whether plugin `key` has a Codex manifest here (codex-setup.mjs hasForm). */
+  hasManifest: (key: string) => boolean;
   /** Worktrees of the project with Keel's .codex/config.toml: their folder and the `[plugins."<id>"] enabled` values. */
   worktrees: { dir: string; enabled: Record<string, boolean> }[];
 }
@@ -69,7 +69,7 @@ export type Action =
   | { app: 'claude'; kind: 'marketplace'; market: string; source: MarketplaceArg }
   /** `scope: 'user'` once the Mac has moved: `mayOn` are the keys the install may switch on for the user; `root` is then only the first checkout that lacks it. */
   | { app: 'claude'; kind: 'install'; key: string; root: string; scope?: 'user'; mayOn?: string[] }
-  | { app: 'codex'; kind: 'install'; name: string }
+  | { app: 'codex'; kind: 'install'; key: string }
   | { app: 'claude'; kind: 'switch'; file: string; set: Record<string, boolean> }
   | { app: 'codex'; kind: 'switch'; dir: string; set: Record<string, boolean> };
 
@@ -233,13 +233,12 @@ export function installActions(p: ProjectInput, mac: MacInput): Plan {
   }
   if (mac.codex) {
     for (const key of p.list) {
-      const name = nameOf(key);
-      if (marketOf(key) !== KEEL_MARKET) {
-        plan.notes.push(`${key}: not installed in Codex, which gets the keel marketplace's plugins; Keel runs its rules, worktree setup and jobs`);
+      if (!mac.codex.hasManifest(key)) {
+        // No Codex form (yet): nothing to install there.
+        if (marketOf(key) !== KEEL_MARKET) plan.notes.push(`${key}: not in Codex: it has no Codex form (.codex-plugin/plugin.json); Keel runs its rules, worktree setup and jobs`);
         continue;
       }
-      if (!mac.codex.hasManifest(name)) continue; // no Codex form (yet): nothing to install there
-      if (!mac.codex.has.has(name)) plan.actions.push({ app: 'codex', kind: 'install', name });
+      if (!mac.codex.has.has(key)) plan.actions.push({ app: 'codex', kind: 'install', key });
     }
   }
   return plan;
@@ -291,12 +290,11 @@ export function switchActions(p: ProjectInput, mac: MacInput): Plan {
   if (mac.codex) {
     for (const wt of mac.codex.worktrees) {
       const set: Record<string, boolean> = {};
-      const ids = new Set([...Object.keys(wt.enabled), ...p.list.filter((k) => marketOf(k) === KEEL_MARKET && mac.codex!.has.has(nameOf(k))), KEEL_KEY]);
+      const ids = new Set([...Object.keys(wt.enabled), ...p.list.filter((k) => mac.codex!.has.has(k)), KEEL_KEY]);
       for (const id of ids) {
-        if (marketOf(id) !== KEEL_MARKET) continue;
         const w = want(id);
         if (w === undefined) continue;
-        if (w && !mac.codex.has.has(nameOf(id)) && id !== KEEL_KEY) continue; // not in Codex: switching it on would only warn
+        if (w && !mac.codex.has.has(id) && id !== KEEL_KEY) continue; // not in Codex: switching it on would only warn
         if (wt.enabled[id] !== w) set[id] = w;
       }
       for (const [k, v] of Object.entries(set)) if (v === false && wt.enabled[k] === true) off.add(k);

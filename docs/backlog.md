@@ -99,6 +99,24 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
 
 ## Keel (updates and guards)
 
+- **Shared memory as a part of Keel, for every project and both apps** (user,
+  2026-12-23). Today the sync between Macs is KarmaSuite's plugin's (`ks-karmasuite`,
+  jobs `memory-push` and `memory-pull`), only for its project, and carries Claude
+  Code's memory only: Codex reads none of it. Keel has just the setup
+  (`keel setup memory init|link`). Wanted:
+  - **Sync in Keel,** for each project that wants it. keel-board had one built in
+    until 0.25.0, when it moved to plugin jobs. Once Keel's works, the two jobs go
+    from `ks-karmasuite`, in that order, so no Mac is without a sync or runs two.
+  - **Codex uses the same memory.** It has a memory of its own (off by default, kept
+    under `~/.codex`), with no documented setting for another folder. But Claude
+    Code's is plain text: `MEMORY.md` and one file per fact. So Keel's SessionStart
+    hook can add the index and say where the files are, and Codex can save there by
+    the same rules. KarmaSuite's index is about 16,000 characters; with the rules a
+    session starts with about 47,000, under the 80,000 Keel's setting allows.
+  - To decide: whether Codex writes too or only reads; what to do with notes that
+    are true in one app only (Claude Code's sandbox); the write permission for a
+    project whose memory is still under `~/.claude`; a Mac without Claude Code.
+
 - **Cloud sessions for Codex too.** `keel session start --cloud` (keel 2.38.0)
   starts a Claude Code cloud session only. Codex has cloud sessions as well, but
   codex-cli 0.179.0 has no command that starts one (`codex cloud`:
@@ -136,23 +154,12 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
   plugin runs code on every Mac, and some have their own installer, as Plannotator
   does); whether updates of outside plugins are automatic; and Codex's approval of a
   plugin's own hooks, needed again after each update that changes them.
-  **First piece, needed by itself:** a project's own plugin in Codex. Keel's side:
-  install it and switch it on in the project's worktrees; run its hooks from Keel's
-  own approved hook (`keel hook event`; its 15 s per event is too short for format
-  and lint); write its web connections (MCP servers with a `url`) into the
-  worktree's config, only where its guard runs. The plugin's own side is the KS
-  repository's work, briefed to it on 2026-12-23 (`claude-code-vs-codex.md`,
-  section 15). Asked by the user on 2026-12-21, extended on 2026-12-23.
-  What that work found it needs from Keel (measured by the KS session with Codex
-  0.179.0, 2026-12-23; not decided yet):
-  - **Names of web connections:** Codex turns every `-` in a server's name into
-    `_`, and gives two names that then read the same a hash each, without a word.
-    So write each server of the plugin's `.mcp.json` as
-    `[mcp_servers.plugin_<plugin>_<server>]`, already cleaned to `[A-Za-z0-9_]`,
-    and nothing else that comes out as the same name.
-  - **Hooks:** run the plugin's own `hooks/hooks.json` (Claude Code's format): its
-    input unchanged, in the session's folder, its JSON answer passed back, with
-    `KEEL_APP=codex` set. Its answers in Codex are deny, block and added context.
+  Built (keel 2.45.0): a project's own plugin with a Codex form follows the project's list in
+  Codex too (`docs/keel-plugins.md`, "In Codex too"). Left from it:
+  - Codex drops the approval of a plugin's hooks at every release, so a session doesn't start
+    until the person approved them again. An auto run that restarts then stops there. A small
+    plugin of its own for guards and connections, rarely released, would ask rarely.
+  - A master-only plugin (`ks-master`) still gives a master in Codex its skills only.
 
 - **A phase appended to `state.yaml` can land inside `time_spent:`** (bug,
   reported 2026-12-21 by karmasuite-master on Mac B, keel 2.25.2, workflow v2,

@@ -315,8 +315,9 @@ Per listed project (`settings.keelPlugins` present; without one, nothing, as tod
      scope stays in step 2:** the move to user-wide installs is step 3's migration, which needs the
      person's yes.
    - Codex (where Keel is set up for it, `isSetUp`): a listed `@keel` plugin with a Codex
-     manifest that Codex lacks → `addPlugin` (installed, off for the user). Other marketplaces
-     have no Codex form yet: skipped, said once.
+     manifest that Codex lacks → `addPlugin` (installed, off for the user). Since keel 2.45.0
+     another marketplace's plugin with a Codex form too (`.codex-plugin/plugin.json`); one
+     without is skipped, said once.
    - Any failure → stop here: no switch written, `keelPluginsApplied` kept as it was.
 3. **Phase 2, switches:**
    - Claude Code, each root's `.claude/settings.local.json` and each worktree's own one that names

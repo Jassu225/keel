@@ -237,8 +237,44 @@ is out. A plugin that sets `"autoUpdate": true` rides along:
   must depend on `keel`, be a folder of its marketplace's repository (a plain
   path), have an `x.y.z` version, and not be named `keel` or `keel-…`; `git` or `gh`
   there must be able to read a private repository. Keel runs its prompt files,
-  `commands`, `events` and `jobs`. Its Claude Code hooks, skills and
-  MCP servers don't run there: `keel doctor` names them.
+  `commands`, `events` and `jobs`. Its hooks, skills and MCP servers run there
+  only when it has a Codex form (next section): `keel doctor` names them otherwise.
+
+## In Codex too: `.codex-plugin/plugin.json`
+
+A plugin with a Codex form is installed in Codex on every Mac that has it, off for the
+person and on in the worktrees of the projects that list it. Codex loads the plugin
+whole; Keel runs none of its hooks and writes none of its connections.
+
+```jsonc
+// .codex-plugin/plugin.json, beside .claude-plugin/plugin.json
+{
+  "name": "my-plugin",
+  "version": "1.2.0",              // the same as in .claude-plugin/plugin.json
+  "description": "…",
+  "skills": "./skills/",
+  "hooks": "./hooks/hooks.json",
+  "mcpServers": "./.mcp.json"
+}
+```
+
+What Codex 0.179.0 does with it (measured):
+
+- **No `plugin.json` at the plugin's root:** it would win, and Codex then loads none of the
+  plugin's MCP servers.
+- **The marketplace** needs no file of its own for Codex: `.claude-plugin/marketplace.json` is read.
+- **Hooks have to be approved** by the person (`/hooks`), and again after any change to the
+  plugin, a skill's text or the version alone included. Codex skips the others without a word.
+  Keel therefore starts no Codex session where such a plugin's hooks aren't approved or
+  aren't loaded. So a plugin released often asks for approval often.
+- **A guard needs `"onFailure": "block"`** on its hook entry (Claude Code knows it too):
+  without it a hook that crashes or times out lets the call through. An unknown value there
+  makes Codex drop the whole hooks file. A hook can deny or block, not ask.
+- **An update waits** while a Codex session Keel started has the plugin on: Codex deletes the old
+  version's folder, and the open session's hooks would point at nothing. `keel setup sync` brings
+  it in later (keel-board's daemon runs it every 15 minutes).
+- **`bin/`:** Codex doesn't put it on PATH. Keel does, at the start of a session.
+- **MCP tools** are named `mcp__<server>__<tool>`, without the plugin's name, `-` as `_`.
 
 ## Master-only plugins: `masterPlugins`
 

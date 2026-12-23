@@ -4,6 +4,9 @@ The entries below 2026-12-01 are kept as they were written, under the old names 
 
 ## 2026-12-23
 
+- **Codex follows a project's whole plugin list (keel 2.45.0):** a project's own plugin that has a Codex form (`.codex-plugin/plugin.json`) is now installed in Codex too, switched on in that project's worktrees only and kept up to date, with its own skills, hooks, connections and commands. Until now Codex got Keel's plugins only. KarmaSuite's plugin has no such form yet, so nothing changes there until its next release.
+  - **You approve its hooks (`/hooks` in Codex), again after each of its releases:** Codex skips a hook that isn't approved without a word. So Keel doesn't start a Codex session while a hook of such a plugin isn't approved, and says what to type.
+  - An update waits while a Codex session that uses the plugin is open: Codex deletes the old files, and that session's guards would stop working.
 - **Two notices fewer in Claude Code (keel 2.44.2):** the orange "run /reload-plugins" chip in the status line and the "phase completed" notice are gone. Sessions still reload themselves after an update; when one can't, a single short notice says so.
 - **Codex's sessions are backed up and restored (keel-board 0.48.0, keel 2.44.1):** the daily backup, the card's **backup**, the backup before Remove, **restore** and `keel start`'s restore question now cover a ticket's Codex sessions too, subagents included. A restored one goes on with `codex resume <id>`.
   - The first backup after the update uploads each ticket's Codex sessions so far.

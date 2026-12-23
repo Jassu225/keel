@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { allowedPrograms, ask, expandHome, mainGitFolders, mcpTables, planSandbox, pluginEnabled, renderRules } from '../codex-setup.mjs'
+import { allowedPrograms, ask, expandHome, hooksDeclared, mainGitFolders, mcpTables, planSandbox, pluginEnabled, renderRules } from '../codex-setup.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const SCRIPTS = dirname(HERE), KEEL = dirname(SCRIPTS), REPO = dirname(dirname(KEEL))
@@ -313,6 +313,109 @@ test('Keel in Codex', { skip }, async t => {
     assert.ok(JSON.parse(run.requests[0]).tools.some(x => x.name === 'update_plan'), 'the plan list is on')
     assert.deepEqual(timeLog().map(e => e.event), ['SessionStart', 'UserPromptSubmit', 'PostToolUse', 'Stop', 'SessionEnd'])
     assert.equal(timeLog()[0].phase, '2')
+  })
+
+  await t.test("a project's own plugin of another marketplace: on in its worktrees only, whole; no session starts until its hooks are approved, and again after a release", async () => {
+    const acme = join(T, 'acme'), plugin = join(acme, 'plugins/acme-app'), id = 'acme-app@acme', kept = readFileSync(registry, 'utf8'), keptConfig = readFileSync(config, 'utf8')
+    const known = join(home, '.claude/plugins/known_marketplaces.json'), keptKnown = readFileSync(known, 'utf8')
+    const release = (version, root = null) => {
+      put(join(acme, '.claude-plugin/marketplace.json'), JSON.stringify({ name: 'acme', owner: { name: 'x' }, plugins: [{ name: 'acme-app', source: './plugins/acme-app', version }] }))
+      put(join(plugin, '.claude-plugin/plugin.json'), JSON.stringify({ name: 'acme-app', version, dependencies: ['keel'] }))
+      put(join(plugin, '.codex-plugin/plugin.json'), JSON.stringify({ name: 'acme-app', version, description: 'd', hooks: './hooks/hooks.json', mcpServers: './.mcp.json' }))
+      rmSync(join(plugin, 'plugin.json'), { force: true })
+      if (root) put(join(plugin, 'plugin.json'), JSON.stringify({ $schema: 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json', name: 'acme-app', version, description: 'd', ...root }))
+    }
+    release('0.1.0')
+    put(join(plugin, 'skills/hello/SKILL.md'), '---\nname: hello\ndescription: Say hello\n---\nhello\n')
+    put(join(plugin, 'hooks/hooks.json'), JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: '"${CLAUDE_PLUGIN_ROOT}/hooks/guard.sh"', timeout: 5 }] }] } }))
+    put(join(plugin, 'hooks/guard.sh'), `#!/bin/bash\ngrep -q PRODUCTION && echo '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"ACME-GUARD"}}'\nexit 0\n`)
+    chmodSync(join(plugin, 'hooks/guard.sh'), 0o755)
+    put(known, JSON.stringify({ ...JSON.parse(keptKnown), acme: { source: { source: 'directory', path: acme }, installLocation: acme } }))
+    const reg = JSON.parse(kept)
+    reg.projects['trial-abc'].keelPluginsApplied = [id]
+    reg.projects['trial-abc'].settings = { keelPlugins: [id] }
+    writeFileSync(registry, JSON.stringify(reg))
+    // What the person does with /hooks: a plugin's hook keeps its two hashes apart.
+    const approvePlugin = async () => {
+      const h = (await asked(wt)).hooks.find(x => x.pluginId === id), [def, content] = h.currentHash.split('/')
+      writeFileSync(config, readFileSync(config, 'utf8').replace(/\n\[hooks\.state\."acme-app@acme[^\[]*/g, '\n') + `\n[hooks.state.${JSON.stringify(h.key)}]\ntrusted_hash = "${def}"\ntrusted_content_hash = "${content}"\n`)
+    }
+    try {
+      const state = () => JSON.parse(keel('sync-state', wt).stdout)
+      assert.ok(!state().has.includes(id) && state().manifests.includes(id))
+      assert.match(keel('doctor').stdout, /install the plugin acme-app@acme in Codex/)
+      const add = keel('sync-add', id)
+      assert.equal(add.status, 0, add.stderr)
+      assert.ok(state().has.includes(id))
+      assert.equal(pluginEnabled(readFileSync(config, 'utf8'), id), false, 'off for the user')
+      assert.equal(keel('worktree', wt).status, 0)
+      const text = readFileSync(join(wt, '.codex/config.toml'), 'utf8')
+      assert.match(text, /\[plugins\."acme-app@acme"\]\nenabled = true/)
+      assert.doesNotMatch(text, /acme-app@keel/)
+      assert.ok((await asked(wt)).skills.includes('acme-app:hello'))
+      assert.ok(!(await asked(main)).skills.includes('acme-app:hello'), 'not in the main checkout')
+
+      let r = keel('ready', wt)
+      assert.equal(r.status, 1)
+      assert.match(r.stderr, /skips 1 of acme-app's 1 hooks until you approve them[\s\S]*type \/hooks/)
+      assert.match(keel('doctor').stdout, /codex:plugin-hooks\twarn\t0/)
+      const open = await codexExec(wt, 'go', 'echo PRODUCTION-RAN')
+      assert.doesNotMatch(open.requests.at(-1), /ACME-GUARD/, 'an unapproved guard is skipped: what the refusal is for')
+      await approvePlugin()
+      r = keel('ready', wt)
+      assert.equal(r.status, 0, r.stderr)
+      assert.match(keel('doctor').stdout, /codex:plugin-hooks\twarn\t1/)
+      assert.match((await codexExec(wt, 'go', 'echo PRODUCTION-RAN')).requests.at(-1), /ACME-GUARD/, 'the approved guard refuses')
+
+      // A release, not even a changed hook: updated, still off for the user, to be approved again.
+      release('0.2.0')
+      const up = keel('update')
+      assert.equal(up.status, 0, up.stdout)
+      assert.match(up.stdout, /acme-app@acme from 0\.1\.0 to 0\.2\.0[\s\S]*approved \(\/hooks\)/)
+      assert.equal(pluginEnabled(readFileSync(config, 'utf8'), id), false)
+      assert.match(keel('ready', wt).stderr, /until you approve them/)
+      await approvePlugin()
+      assert.equal(keel('ready', wt).status, 0)
+      assert.doesNotMatch(keel('update').stdout, /acme/, 'nothing new, nothing done')
+
+      // While a session that uses it is open, a release waits: Codex would delete the hooks that session runs.
+      release('0.2.1')
+      const live = join(home, '.keel/plugins/keel/data/codex-sessions/open.live.json'), bin = join(T, 'ps-stub')
+      put(join(bin, 'ps'), '#!/bin/bash\necho "Mon Dec  1 10:00:00 2026"\n'); chmodSync(join(bin, 'ps'), 0o755)
+      const withPs = (...args) => spawnSync(process.execPath, [join(SCRIPTS, 'codex-setup.mjs'), ...args], { env: { ...env, PATH: `${bin}:${env.PATH}` }, cwd: main, encoding: 'utf8' })
+      put(live, JSON.stringify({ sessionId: 'open', pid: process.pid, procStart: 'Mon Dec 1 10:00:00 2026', cwd: join(wt, 'workflow') }))
+      assert.match(withPs('update').stdout, /not yet: .*waits until the open Codex session that uses it ends/)
+      assert.match(withPs('doctor').stdout, /codex:plugin-update\tinfo\t1/)
+      assert.equal(keel('ready', wt).status, 0)
+      // A record whose process is another one by now holds nothing.
+      put(live, JSON.stringify({ sessionId: 'open', pid: process.pid, procStart: 'Sun Nov 30 10:00:00 2026', cwd: wt }))
+      assert.match(withPs('update-others').stdout, /from 0\.2\.0 to 0\.2\.1/)
+      rmSync(live)
+
+      // Its commands, for PATH.
+      put(join(plugin, 'bin/acme-hi'), '#!/bin/bash\n')
+      assert.equal(keel('bins', wt).stdout.trim(), join(plugin, 'bin'))
+      assert.equal(keel('bins', main).stdout, '')
+
+      // A manifest that doesn't name its hooks, or a hooks file Codex can't take: refused, not passed over.
+      release('0.3.0', {})
+      keel('update')
+      assert.match(keel('ready', wt).stderr, /doesn't name them/)
+      release('0.4.0')
+      put(join(plugin, 'hooks/hooks.json'), JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'true', onFailure: 'nonsense' }] }] } }))
+      keel('update')
+      assert.match(keel('ready', wt).stderr, /has something Codex doesn't take/)
+
+      // Off the list: off in the worktree, left in Codex, and the session starts again.
+      reg.projects['trial-abc'].keelPluginsApplied = []
+      writeFileSync(registry, JSON.stringify(reg))
+      assert.equal(keel('worktree', wt).status, 0)
+      assert.doesNotMatch(readFileSync(join(wt, '.codex/config.toml'), 'utf8'), /acme/)
+      assert.equal(keel('ready', wt).status, 0)
+    } finally {
+      writeFileSync(registry, kept); writeFileSync(known, keptKnown); writeFileSync(config, keptConfig)
+      keel('worktree', wt)
+    }
   })
 
   await t.test('a running session has a live record (pid, start, cwd, busy during its turn) that is gone when it ends', async () => {
@@ -697,7 +800,7 @@ test('Keel in Codex', { skip }, async t => {
       // Six plugins checked (keel and the five), the stale ones too: one `codex plugin list`, not one per check.
       assert.equal(listed(), 1, readFileSync(log, 'utf8'))
     } finally { if (was === null) rmSync(installed, { force: true }); else put(installed, was); rmSync(log, { force: true }) }
-    assert.match(readFileSync(join(SCRIPTS, 'codex-setup.mjs'), 'utf8'), /'marketplace', 'upgrade', 'keel'\], \{ timeout: 30_000 \}/)
+    assert.match(readFileSync(join(SCRIPTS, 'codex-setup.mjs'), 'utf8'), /'marketplace', 'upgrade', market\], \{ timeout: 30_000 \}/)
   })
 
   await t.test("a project root stored as ~/… counts: keel-messaging on in that folder makes the doctor's codex:auto line appear", () => {
@@ -1475,4 +1578,17 @@ esac
     assert.equal(hook('SessionStart', 'live4'), 0)
     assert.ok(!existsSync(file('live4')))
   } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test("what a plugin's Codex form says of its hooks", () => {
+  const dir = join(T, 'declared'), form = hooks => put(join(dir, 'plugin.json'), JSON.stringify({ name: 'x', ...(hooks === undefined ? {} : { extensions: { 'com.openai': { hooks } } }) }))
+  form(); assert.equal(hooksDeclared(dir), 'no')
+  put(join(dir, 'hooks/hooks.json'), '{}')
+  assert.equal(hooksDeclared(dir), 'unnamed')
+  form({}); assert.equal(hooksDeclared(dir), 'no', 'none on purpose, as Keel\'s own plugins say')
+  form('./hooks/hooks.json'); assert.equal(hooksDeclared(dir), 'yes')
+  // Codex's own manifest folder: hooks/hooks.json counts unless it says otherwise.
+  rmSync(join(dir, 'plugin.json'))
+  put(join(dir, '.codex-plugin/plugin.json'), '{"name":"x"}'); assert.equal(hooksDeclared(dir), 'yes')
+  put(join(dir, '.codex-plugin/plugin.json'), '{"name":"x","hooks":{}}'); assert.equal(hooksDeclared(dir), 'no')
 })

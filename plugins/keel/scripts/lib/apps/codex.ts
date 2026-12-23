@@ -7,7 +7,12 @@ import type { CodexState } from '../plugin-sync-plan.js';
 import { describe, tail, tilde } from './text.js';
 import type { AppAdapter } from './types.js';
 
-export function codexApp(scripts: string, env: NodeJS.ProcessEnv, timeout: number): AppAdapter<'codex', CodexState> {
+export interface CodexApp extends AppAdapter<'codex', CodexState> {
+  /** The projects' own plugins at the version this Mac runs (one an open session uses waits); a line for each thing said. */
+  level(): string[];
+}
+
+export function codexApp(scripts: string, env: NodeJS.ProcessEnv, timeout: number): CodexApp {
   const setup = (args: string[], ms: number) => spawnSync(process.execPath, [path.join(scripts, 'codex-setup.mjs'), ...args], { encoding: 'utf8', timeout: ms, env });
   return {
     present: () => !!appBin('codex'),
@@ -22,19 +27,20 @@ export function codexApp(scripts: string, env: NodeJS.ProcessEnv, timeout: numbe
       const manifests = new Set(s.manifests ?? []);
       return {
         has: new Set(s.has),
-        hasManifest: (n) => manifests.has(n),
+        hasManifest: (id) => manifests.has(id),
         worktrees: Object.entries(s.worktrees ?? {}).map(([dir, enabled]) => ({ dir, enabled })),
       };
     },
     install(a) {
-      const r = setup(['sync-add', a.name], timeout);
-      if (r.status !== 0) throw new Error(`Codex: installing ${a.name}: ${tail(r)}`);
-      return `Codex: ${a.name} installed (off for the user)`;
+      const r = setup(['sync-add', a.key], timeout);
+      if (r.status !== 0) throw new Error(`Codex: installing ${a.key}: ${tail(r)}`);
+      return `Codex: ${a.key} installed (off for the user)`;
     },
     switch(a) {
       const r = setup(['sync-switch', a.dir, ...Object.entries(a.set).map(([k, v]) => `${k}=${v}`)], 60_000);
       if (r.status !== 0) throw new Error(`Codex: ${tilde(a.dir)}: ${tail(r)}`);
       return `Codex: ${tilde(path.join(a.dir, '.codex/config.toml'))}: ${describe(a.set)}`;
     },
+    level: () => (setup(['update-others'], timeout).stdout ?? '').split('\n').filter(Boolean),
   };
 }

@@ -1,6 +1,6 @@
 # Keel in Claude Code and in Codex, side by side
 
-As of 2026-12-23: keel 2.44.2, keel-board 0.48.0, keel-master 0.9.0, keel-messaging 0.2.4, on Claude Code
+As of 2026-12-23: keel 2.45.0, keel-board 0.48.0, keel-master 0.9.0, keel-messaging 0.2.4, on Claude Code
 2.1.357 and Codex 0.179.0. Read from the code and its docs, not from a fresh run of both apps.
 
 **What the last column means**
@@ -15,23 +15,26 @@ As of 2026-12-23: keel 2.44.2, keel-board 0.48.0, keel-master 0.9.0, keel-messag
 
 ## 1. Summary
 
-**A ticket can run from start to finish in both apps, auto-mode and master included. They are not on par
-yet:** the largest gap is KarmaSuite's own plugin.
+**A ticket can run from start to finish in both apps, auto-mode and master included. Keel's own part is on
+par, apart from the limits below.** A project's own plugin works in Codex once it has a Codex form.
+
+This page is about Keel only. What a project's own plugin brings is compared in that plugin's repository
+(KarmaSuite's: `docs/claude-code-vs-codex.md` in the KS repository, handed over on 2026-12-23).
 
 | Area | On par? | What Codex lacks |
 |---|---|---|
 | Ticket phases 1 to 4 | Yes | |
 | Auto-mode | Yes | Nothing: it asks the master through keel-messaging, which Keel switches on by itself |
-| Rules added to a session | Yes, for Keel's | KarmaSuite's Neon rules |
+| Rules added to a session | Yes | |
 | Keel's hooks and nudges | Yes | A notice when an MCP server asks for input (Codex has no event for it) |
-| Skills | Yes, for Keel's | KarmaSuite's own two |
+| Skills | Yes | |
 | Subagents | Nearly | The block on file edits in the research skills |
 | Master | Nearly | Remote Control; project master plugins give skills only |
 | Messages between sessions | Yes | Remote Control; keel-messaging does its part |
 | Board | Nearly | "Waits on you" has two small limits (section 11) |
 | Screen | Yes | The project pane: Codex has no panes, and the card's details on the board show the same, except Vercel previews |
-| KarmaSuite's own plugin | No | Its hooks, skills, commands and Neon connections |
-| Phone | No | Remote control is off in our ChatGPT workspace (as of 2026-12-17) |
+| A project's own plugin | Yes, with a Codex form | KarmaSuite's plugin has none yet. You approve its hooks again after each release (section 14) |
+| Phone | No | Remote control is off in our ChatGPT workspace (as of 2026-12-17). Once it is on, Keel still has to change: it starts Codex without the shared server, which the phone needs (`codex-support.md`, "Goal: follow and approve Codex sessions from the phone") |
 
 ## 2. Rules added to a session
 
@@ -41,9 +44,8 @@ What Keel puts into the model's context by itself, and how it gets there.
 |---|---|---|---|
 | Keel's rules (`rules/keel-rules.md`, 16,500 characters) | `keel session start`: in the system prompt. Plain `claude`: SessionStart hook | SessionStart hook | Other way |
 | What differs in Codex (`rules/codex.md`) | Not needed | SessionStart hook, before all the others | Codex only |
-| Project's rules named in its profile (KarmaSuite: `karmasuite.md` and one file each for Linear, Slack, Grain, Vercel, Loom) | SessionStart hook | Same hook script | Same |
+| Project's rules named in its profile | SessionStart hook | Same hook script | Same |
 | Messaging rule (`keel-messaging/rules/messaging.md`) | That plugin's own SessionStart hook | Keel's hook adds the same file, where the plugin is on | Same |
-| Neon rules (`ks-karmasuite/rules/neon.md`) | That plugin's own SessionStart hook | Not added | **Missing** |
 | Master's instructions (`keel-master/instructions.md`) | Hidden text on the first prompt and on each wake-up | SessionStart hook, with a short page on what differs for a master in Codex | Other way |
 | Project's master-only rules (`master.rules`) | System prompt | SessionStart hook | Other way |
 | Project's `CLAUDE.md` | Read by the app | Read by the app when there is no `AGENTS.md` (Keel sets this in each worktree) | Same |
@@ -75,7 +77,6 @@ These don't rely on the model following a text.
 | Linear, Slack and Grain commands refuse a project that doesn't use that source | In the commands | In the commands | Same |
 | Those commands write files only inside the checkout or `$TMPDIR` | No limit from Keel | In the commands | Codex only |
 | Session can restart only itself | A text rule | The command refuses another unit | Partly (stricter in Codex) |
-| Production Neon guard (KarmaSuite) | Hook before each Neon tool call | Doesn't run | **Missing** |
 
 ## 4. Hooks, event by event
 
@@ -90,8 +91,8 @@ which does the work of all of them. That way you approve Keel's hooks once.
 | After a tool ran | Time log; 50% nudge (module) | Time log, 50% nudge, nested repository check | Same |
 | Permission asked | Time log, tells the board | Time log, tells the board | Same |
 | MCP server asks for input | Tells the board | No such event | **Missing** |
-| Subagent starts or stops | Time log; KarmaSuite's format and lint | Time log | Partly |
-| Turn ends | Time log, tells the board; KarmaSuite's format and lint | Time log, tells the board (also of a plan to review), nudges, nested repository check, live record | Partly: no format and lint |
+| Subagent starts or stops | Time log | Time log | Same |
+| Turn ends | Time log, tells the board | Time log, tells the board (also of a plan to review), nudges, nested repository check, live record | Same |
 | You interrupt | No event used | Time log, live record | Codex only |
 | Session ends | Time log, tells the board | Time log, tells the board, live record removed | Same |
 | App makes a worktree | Goes through Keel's `create-worktree` | No such event; `keel start` makes the worktree | Other way |
@@ -110,7 +111,6 @@ which does the work of all of them. That way you approve Keel's hooks once.
 | `keel-messaging:messaging` | Yes | Yes | Same |
 | `keel-master:*` (7 skills) | Yes, in a master | Yes, in a master | Same |
 | `demo-video` | Yes | Yes (keel 2.43.0) | Same |
-| KarmaSuite's `add-page-ai-chat`, `create-report-agent` | Yes | No | **Missing** |
 | `greploop`, `check-pr` (yours, not Keel's) | Yes | Yes, installed on this Mac | Same |
 | Built-in `/code-review` | Yes | A rule has the agent start a reviewing subagent instead | Other way |
 | Long skill texts | Arrive whole | Codex cuts a named skill at 8,000 bytes; a rule tells the agent to read the whole file | Partly: relies on the agent |
@@ -166,8 +166,7 @@ which does the work of all of them. That way you approve Keel's hooks once.
 | Review ks-docs changes (`docs-review`) | Yes | Yes | Same |
 | Handoffs follow the master to another Mac | Yes | Yes | Same |
 | Where it may write | As your sandbox allows | Its checkout and its handoffs folder | Partly (stricter) |
-| Project's master plugins (KarmaSuite: `ks-master`) | Whole plugin | Skills only, no hooks | Partly |
-| KarmaSuite's PR review from the master | Yes, in a Claude Code cloud session | Not tried; needs Claude Code on that Mac | Partly |
+| Project's master plugins | Whole plugin | Skills only, no hooks | Partly |
 | Reach it from your phone | Remote Control | No | **Missing** |
 
 ## 10. Messages between sessions
@@ -263,45 +262,18 @@ The daemon adding it by itself has not happened for real yet (2026-12-23): both 
 | On in the project only | Checkout's `settings.local.json` | Each worktree's `.codex/config.toml`, written at each start | Other way |
 | keel, keel-linear, keel-slack, keel-grain, keel-browser, keel-messaging, keel-master | Yes | Yes | Same |
 | keel-board | A plugin with hooks | Not a plugin there; its command, daemon and board work | Partly |
-| A project's own plugin (`ks-karmasuite`) | Loaded whole | Its rules files, daemon jobs and worktree setup work; the app doesn't load the plugin | Partly |
+| A project's own plugin | Loaded whole | With a Codex form (`.codex-plugin/plugin.json`): loaded whole too (keel 2.45.0). Without one: only the rules its profile names, its worktree setup and its daemon jobs | Same, with a Codex form |
+| A project's own plugin: its hooks after an update | Run at once | You approve them again in `/hooks`, after every release; Keel starts no session until then. An update waits while a session that uses the plugin is open | Partly |
 | Plugins' MCP servers | Loaded by the app | Keel writes those of its own plugins into each worktree | Other way |
 | `keel update`, `keel doctor` | Yes | Yes | Same |
 | Shared memory between Macs | Yes | No: Codex has its own memory | **Missing** |
 | Cloud session (`keel session start --cloud`) | Yes | No: Codex's CLI can't start one yet | **Missing** |
 
-## 15. KarmaSuite's own plugin
-
-`ks-karmasuite` is made for Claude Code only: Codex never loads it. This is why a KarmaSuite ticket in Codex
-needs more care than one in agent-works. Two parts close it (2026-12-23): the plugin's Codex form, in the KS
-repository (briefed), and Keel loading a project's own plugin in Codex (`backlog.md`, "Plugins that aren't
-Keel's"). The rows marked "Same" already work, because Keel itself reads those parts.
-
-| Part | Claude Code | Codex | Status |
-|---|---|---|---|
-| Project rules, source rules | Yes | Yes | Same |
-| Format and lint after each turn | Hook | A rule tells the agent to run them before each commit | Partly |
-| Type check (`quality-typecheck.sh`) | On PATH | Not on PATH; the agent has to run the project's own | Partly |
-| **Guard on the production database** | Hook refuses it | Doesn't run | **Missing** |
-| Guard on `psql` to a database that isn't local (0.12.0) | Hook asks first | Doesn't run | **Missing** |
-| Neon and Atlassian connections | Yes | Not set up by Keel | **Missing** |
-| Skills | 2 | None | **Missing** |
-| Worktree setup, memory sync | Yes | Yes | Same |
-
-**What this means for production.** The Neon guard checks Neon's tools only. For `psql`, the plugin has a
-second hook since 0.12.0: local databases run freely, any other host asks first (whether the question
-shows in bypass mode is not tried yet). Neither hook runs in Codex. There:
-
-- **Neon's tools:** Keel sets up no Neon connection, so there is nothing to misuse unless you add one.
-- **`gcloud` and `vercel`:** both apps ask first, from keel 2.41.0 on.
-- **`psql`, `docker`, `npx`:** your `~/.codex/rules/default.rules` on this Mac allows them, which in Codex
-  means outside the sandbox **and** without a question. Left so on purpose (2026-12-23): tickets use `psql`
-  on local databases, and a question would stop an auto-mode run.
-
-## 16. What I would close first
+## 15. What I would close first
 
 | Order | Gap | Why |
 |---|---|---|
-| 1 | KarmaSuite's plugin in Codex: Neon guard and rules first, then type check and its skills | Safety; until then keep database tickets in Claude Code |
+| 1 | KarmaSuite's plugin gets its Codex form (the KS repository's work) | Its guards don't run in Codex before. Keep its database tickets in Claude Code until then |
 
 Not worth work now: the project pane (Codex has no panes; the board's card details do its job), the phone (waits for our ChatGPT
 workspace), cloud sessions (wait for Codex's CLI).

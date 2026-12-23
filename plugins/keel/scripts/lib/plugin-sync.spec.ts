@@ -89,10 +89,15 @@ test('installActions: what Claude Code lacks for each checkout, keel included', 
   assert.deepEqual(plan.actions.map((a) => a.kind === 'install' && 'key' in a ? `${a.key} ${a.root}` : ''), ['keel-board@keel /a', 'keel-board@keel /b'])
 })
 
-test('installActions: Codex gets the keel plugins with a Codex form only', () => {
-  const m = mac({ claude: null, codex: { has: new Set(['keel']), hasManifest: (n) => n !== 'keel-board', worktrees: [] } })
+test('installActions: Codex gets the listed plugins with a Codex form only, whatever their marketplace', () => {
+  const m = mac({ claude: null, codex: { has: new Set(['keel@keel']), hasManifest: (k) => k !== 'keel-board@keel', worktrees: [] } })
   const plan = installActions(proj(['keel-board@keel', 'keel-linear@keel']), m)
-  assert.deepEqual(plan.actions, [{ app: 'codex', kind: 'install', name: 'keel-linear' }])
+  assert.deepEqual(plan.actions, [{ app: 'codex', kind: 'install', key: 'keel-linear@keel' }])
+  const own = proj(['ks-karmasuite@karmasuite'])
+  assert.deepEqual(installActions(own, m).actions, [{ app: 'codex', kind: 'install', key: 'ks-karmasuite@karmasuite' }])
+  const without = installActions(own, mac({ claude: null, codex: { has: new Set(['keel@keel']), hasManifest: () => false, worktrees: [] } }))
+  assert.deepEqual(without.actions, [])
+  assert.match(without.notes[0], /has no Codex form/)
 })
 
 test('switchActions: listed on, a tracked unlisted plugin the file names off, outside plugins and masterPlugins untouched', () => {
@@ -112,9 +117,13 @@ test('switchActions: nothing when the files match; a worktree file only for the 
 })
 
 test('switchActions: Codex worktrees get the list, a plugin Codex lacks is not switched on', () => {
-  const m = mac({ claude: null, codex: { has: new Set(['keel', 'keel-board']), hasManifest: () => true, worktrees: [{ dir: '/w', enabled: { 'keel@keel': true, 'keel-grain@keel': true } }] } })
+  const m = mac({ claude: null, codex: { has: new Set(['keel@keel', 'keel-board@keel']), hasManifest: () => true, worktrees: [{ dir: '/w', enabled: { 'keel@keel': true, 'keel-grain@keel': true } }] } })
   const plan = switchActions(proj(['keel-board@keel', 'keel-linear@keel']), m)
   assert.deepEqual(plan.actions, [{ app: 'codex', kind: 'switch', dir: '/w', set: { 'keel-grain@keel': false, 'keel-board@keel': true } }])
+  // Another marketplace's plugin follows the list the same way: on when listed, off when no longer.
+  const codex = (enabled: Record<string, boolean>) => mac({ claude: null, codex: { has: new Set(['keel@keel', 'ks-karmasuite@karmasuite']), hasManifest: () => true, worktrees: [{ dir: '/w', enabled: { 'keel@keel': true, ...enabled } }] } })
+  assert.deepEqual(switchActions(proj(['ks-karmasuite@karmasuite']), codex({})).actions, [{ app: 'codex', kind: 'switch', dir: '/w', set: { 'ks-karmasuite@karmasuite': true } }])
+  assert.deepEqual(switchActions(proj([]), codex({ 'ks-karmasuite@karmasuite': true, 'theirs@else': true })).actions, [{ app: 'codex', kind: 'switch', dir: '/w', set: { 'ks-karmasuite@karmasuite': false } }])
 })
 
 test('attempts: a failure backs off doubling to 6 h; a new list starts over; one notice per list', () => {

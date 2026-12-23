@@ -208,7 +208,7 @@ function act(a: Action): string {
 }
 function dryLine(a: Action): string {
   if (a.kind === 'marketplace') return `Claude Code: add marketplace ${a.market} (${a.source.arg})`;
-  if (a.kind === 'install') return a.app === 'claude' ? `Claude Code: install ${a.key} for ${a.scope === 'user' ? 'the user' : tilde(a.root)}` : `Codex: install ${a.name}`;
+  if (a.kind === 'install') return a.app === 'claude' ? `Claude Code: install ${a.key} for ${a.scope === 'user' ? 'the user' : tilde(a.root)}` : `Codex: install ${a.key}`;
   return a.app === 'claude' ? `Claude Code: ${tilde(a.file)}: ${describe(a.set)}` : `Codex: ${tilde(a.dir)}: ${describe(a.set)}`;
 }
 
@@ -304,7 +304,7 @@ function syncProject(e: ProjectEntry): Omit<Outcome, 'notice' | 'id' | 'name'> {
       const installs = first.actions.flatMap((a) => (a.app === 'claude' && a.kind === 'install' ? [a] : []));
       const forRoot = (r: string) => installs.filter((a) => a.scope === 'user' || a.root === r).map((a) => a.key);
       mac = { ...mac, claude: { ...c, installedFor: (k, r) => c.installedFor(k, r) || forRoot(r).includes(k), installedKeys: (r) => [...c.installedKeys(r), ...(c.userScope ? [] : forRoot(r))] } };
-    } else if (first.actions.length) {
+    } else if (first.actions.length && !DRY) {
       mac = macInput(dirs);
       const left = installActions(p, mac).actions;
       if (left.length) {
@@ -631,6 +631,10 @@ function main(): number {
     if (r.turnedOff.length) say(`  switched off here: ${r.turnedOff.join(', ')}`);
     if (ok) say(`  ${r.state === 'applied' ? 'applied' : 'nothing to change'}${r.did.length ? '' : ''}`);
     out.push({ id: e.id, name: e.name, ...r, notice });
+  }
+  // Installing is the list's; an update isn't, and one that waited for an open session has no other moment.
+  if (!DRY && !ifChanged && codex.present() && out.some((o) => o.state === 'applied' || o.state === 'unchanged') && entries.some((e) => projectInput(e).list.some((k) => !k.endsWith(`@${KEEL_MARKET}`)))) {
+    for (const line of codex.level()) say(`  ${line}`);
   }
   if (!DRY && (moved || out.some((o) => o.state !== 'waiting'))) try {
     writeAttempts(attempts);

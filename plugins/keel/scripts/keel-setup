@@ -1038,7 +1038,7 @@ other_plugins_check() { # project id, name, "<plugin>@<marketplace>, …"
     n="${k%%@*}" mk="${k#*@}"
     if c="$(kh_copy_root "$n" "$mk" 2>/dev/null)"; then
       v="$(plugin_version "$c")"; ok="${ok:+$ok, }$n $v"
-      [ -f "$c/plugin.json" ] && continue
+      [ -f "$c/.codex-plugin/plugin.json" ] || [ -f "$c/plugin.json" ] && continue
       l=""
       [ -f "$c/hooks/hooks.json" ] && l="its hooks"
       [ -f "$c/.mcp.json" ] && l="${l:+$l, }its MCP servers"
@@ -1059,7 +1059,7 @@ other_plugins_check() { # project id, name, "<plugin>@<marketplace>, …"
   if [ -n "$bad" ]; then
     check "plugins:other:$1" warn 0 "$2: Keel has no copy of ${bad}. Its rules, worktree setup and jobs are missing here${ok:+ (copied: $ok)}" "keel setup copies update --only others   (a private repository: gh auth login first)"
   elif [ -n "$part" ]; then
-    check "plugins:other:$1" warn 0 "$2: $ok (Keel's own copy: rules, worktree setup, jobs). Only Claude Code runs the rest, so on this Mac these don't: $part"
+    check "plugins:other:$1" warn 0 "$2: $ok (Keel's own copy: rules, worktree setup, jobs). Without a Codex form (.codex-plugin/plugin.json) only Claude Code runs the rest, so on this Mac these don't: $part"
   else check "plugins:other:$1" warn 1 "$2: $ok (Keel's own copy)"; fi
 }
 plugins_applied_check() {

@@ -252,8 +252,9 @@ when it ships.
 
 1. **keel-board:** `keel session restart <ticket>` from outside a
    Codex session (it prints the line to type).
-2. **KarmaSuite's own plugin,** and any project's: its hooks (format, lint, Neon guard), Neon rules,
-   connections and skills. Until then, no database ticket of KarmaSuite in Codex.
+2. **A project's own plugin:** Keel's side is built (keel 2.45.0; `keel-plugins.md`, "In Codex too"). The
+   plugin needs a Codex form; KarmaSuite's has none yet, and is compared in its own repository. Until it is
+   released, no database ticket of KarmaSuite in Codex.
 3. **Permissions.** The profile itself is still made by hand on each Mac, in `~/.codex/config.toml`;
    `keel setup codex` adds the hosts and folders Keel needs to it. An `allow` rule in
    `~/.codex/rules/default.rules` also skips the question, unlike Claude Code's `excludedCommands`.

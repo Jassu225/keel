@@ -51,6 +51,9 @@ ks_sync_list() {
 [ -n "${KEEL_TRY:-}" ] || ks_sync_list
 node "$SCRIPT_DIR/codex-setup.mjs" worktree . || exit 1
 node "$SCRIPT_DIR/codex-setup.mjs" ready . || exit 1
+# The commands of the project's own plugins (their bin/), as Claude Code puts them on PATH. Last: they shadow nothing.
+BINS="$(node "$SCRIPT_DIR/codex-setup.mjs" bins . 2>/dev/null)"
+[ -z "$BINS" ] || export PATH="$PATH:$BINS"
 # Not a Claude session's child, whatever terminal this was typed in.
 unset CLAUDE_PID CLAUDE_CODE_SESSION_ID CLAUDECODE
 MASTER=()
