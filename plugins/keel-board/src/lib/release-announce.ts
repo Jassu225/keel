@@ -10,7 +10,7 @@
 //
 // Every daemon watches meta/settings (onSnapshot). When it announces a plugin
 // newer than the one installed here, the daemon runs its release check at once
-// (`keel setup update --check`, which reads GitHub), and an available release
+// (`keel update --check`, which reads GitHub), and an available release
 // starts the update as usual (a new target is not held by the hourly limit).
 import { compareVersions } from './ksroot.js';
 

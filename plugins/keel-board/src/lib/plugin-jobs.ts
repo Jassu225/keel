@@ -377,7 +377,7 @@ export function pluginVersionFor(name: string, projectRoot: string, loc: Locatio
 
 /**
  * What a keel-plugin.json `requires` (`{ "<plugin>": ">=x.y.z" }`) holds back on
- * this Mac, or null when nothing does. `keel setup update` reads the same field
+ * this Mac, or null when nothing does. `keel update` reads the same field
  * before installing a release (it holds the release back); this is the guard for
  * a copy installed some other way: its jobs wait until the plugins it names are
  * new enough. Anything else than an object of `>=x.y.z` holds it back too.
@@ -578,7 +578,7 @@ export function discoverProject(
       const job: ProjectJob = { id: spec.id, plugin, name: spec.name, projectId: project.id, enabled: spec.enabled, spec, watchPaths: [], problem: null, problemKind: null };
       jobs.push(job);
       if (held && spec.enabled) {
-        job.problem = `held back: ${held} (keel setup update)`;
+        job.problem = `held back: ${held} (keel update)`;
         job.problemKind = 'not-armed';
         problems.push({ key: refusedKey(spec.id, project.id), title: `Job ${spec.id} (${project.name}) held back`, message: job.problem });
         continue;

@@ -25,8 +25,8 @@ And two keys about its own updates:
 
 | Key | What it does | Who reads it |
 |---|---|---|
-| `autoUpdate` | `true`: `keel setup update` (and keel-board's hourly self-update) updates this plugin too, after the Keel plugins | keel (`keel setup update`) |
-| `requires` | `{ "<plugin>": ">=x.y.z" }`: the versions of other plugins (usually Keel's) this release needs | keel (`keel setup update`), keel-board's daemon |
+| `autoUpdate` | `true`: `keel update` (and keel-board's hourly self-update) updates this plugin too, after the Keel plugins | keel (`keel update`) |
+| `requires` | `{ "<plugin>": ">=x.y.z" }`: the versions of other plugins (usually Keel's) this release needs | keel (`keel update`), keel-board's daemon |
 
 Its ordinary Claude parts (hooks, skills, commands, agents, MCP servers) stay as
 they are. Claude Code loads those, not Keel.
@@ -51,7 +51,7 @@ my-plugin/
 ```jsonc
 // keel-plugin.json
 {
-  "autoUpdate": true,                           // keel setup update keeps it at its newest release
+  "autoUpdate": true,                           // keel update keeps it at its newest release
   "requires": { "keel-board": ">=0.26.0" },      // ...but never ahead of the keel-board it needs
   "events": {
     "worktree-setup": {
@@ -100,15 +100,15 @@ to them. A plugin whose commands reach the network lists the hosts it needs:
 ```
 
 - **Plain host names only** (`^[a-z0-9.-]+$`, lower case): no wildcard, scheme or
-  port. Anything else is left out, and `keel setup doctor` says which plugin
+  port. Anything else is left out, and `keel doctor` says which plugin
   declared it.
 - **Who reads it:** `keel setup codex` collects the hosts of every plugin switched
   on in a listed project (and the remote's host of each project's knowledge base,
   from `git remote get-url origin`) and offers them in a question of its own,
   listing each host with the plugin that declared it. It writes only on a yes
   (`--sandbox` answers it), only into a plain profile, only the keys that are
-  missing, and never from `keel setup update` (keel-board's daemon runs that
-  unattended). `keel setup doctor` shows a `codex:sandbox` line. Claude Code needs
+  missing, and never from `keel update` (keel-board's daemon runs that
+  unattended). `keel doctor` shows a `codex:sandbox` line. Claude Code needs
   none of this: Keel's commands are excluded from its sandbox.
 - **Declared so far:** `firestore.googleapis.com` (keel-board, keel-messaging),
   `storage.googleapis.com` (keel-board's backups), `api.linear.app` and
@@ -204,7 +204,7 @@ one of these files. A source itself keeps only its `name` and what it `can` do.
 
 Claude Code updates a plugin only when someone runs `claude plugin update` (or
 its marketplace auto-update catches it). Keel's own plugins are kept current
-by `keel setup update`, which keel-board's daemon runs by itself when a release
+by `keel update`, which keel-board's daemon runs by itself when a release
 is out. A plugin that sets `"autoUpdate": true` rides along:
 
 - **Who counts.** A plugin that is switched on in a project on the list
@@ -212,8 +212,8 @@ is out. A plugin that sets `"autoUpdate": true` rides along:
   whose **installed** copy says `"autoUpdate": true`. So the release that first
   sets it is installed by hand, once, on each Mac. A plugin from a directory
   marketplace is read in place and has nothing to update.
-- **When.** Every `keel setup update`, after the Keel plugins, and only when
-  their update went through. `keel setup update --check` reports a newer release
+- **When.** Every `keel update`, after the Keel plugins, and only when
+  their update went through. `keel update --check` reports a newer release
   too, so each Mac's keel-board daemon finds it within the hour and runs the
   update. Its marketplace is refreshed, and every install record (the
   checkout's and each worktree's) is updated like a Keel plugin's. keel-board is
@@ -238,7 +238,7 @@ is out. A plugin that sets `"autoUpdate": true` rides along:
   path), have an `x.y.z` version, and not be named `keel` or `keel-…`; `git` or `gh`
   there must be able to read a private repository. Keel runs its prompt files,
   `commands`, `events` and `jobs`. Its Claude Code hooks, skills and
-  MCP servers don't run there: `keel setup doctor` names them.
+  MCP servers don't run there: `keel doctor` names them.
 
 ## Master-only plugins: `masterPlugins`
 

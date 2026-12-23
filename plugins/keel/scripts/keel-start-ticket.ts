@@ -470,7 +470,7 @@ ${chalk.cyan('Example:')}
     const note = pickNote(picked);
     if (note) console.log(chalk.yellow(`  ${note}`));
     if (!isAgent(picked.id)) {
-      console.error(chalk.red(`keel start: this ticket runs in "${picked.id}", which this version of Keel doesn't know: keel setup update, or pick one with --app`));
+      console.error(chalk.red(`keel start: this ticket runs in "${picked.id}", which this version of Keel doesn't know: keel update, or pick one with --app`));
       process.exit(1);
     }
     if (picked.id !== DEFAULT_AGENT && (auto || existingState?.auto?.on)) {

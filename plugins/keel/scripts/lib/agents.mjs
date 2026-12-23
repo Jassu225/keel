@@ -115,7 +115,7 @@ function main([cmd, dir = '.', ...rest]) {
   if (at >= 0 && !isAgent(flag)) { console.error(`keel session start: ${badAgent(flag ?? '')}`); return 2 }
   const file = stateFileOf(dir)
   const picked = pickAgent({ flag, ticket: file ? appOf(readFileSync(file, 'utf8')) : undefined, ...(flag || file ? {} : defaultsFor(dir)), isTyped: rest.includes('--typed') })
-  if (!isAgent(picked.id)) { console.error(`keel session start: this ticket runs in "${picked.id}", which this version of Keel doesn't know: keel setup update, or pick one with --app`); return 1 }
+  if (!isAgent(picked.id)) { console.error(`keel session start: this ticket runs in "${picked.id}", which this version of Keel doesn't know: keel update, or pick one with --app`); return 1 }
   const absent = absentNote(picked.id, appsPresent())
   if (absent) { console.error(`keel session start: ${absent}: pick another with --app`); return 1 }
   if (flag && file) {

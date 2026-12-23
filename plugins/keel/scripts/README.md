@@ -15,7 +15,7 @@ keel config list
 
 ### Setup and config tools
 
-- **`keel setup doctor [--json]`** — read-only check of tools, plugin folders,
+- **`keel doctor [--json]`** — read-only check of tools, plugin folders,
   shims and PATH, config and secrets, sandbox excludes, keel-board store and
   daemon, and `keel-board:device` (info): this device's keel-board id and name
   (`keel-board device-id --json`) and, with Firestore, whether the store is set up
@@ -27,8 +27,8 @@ keel config list
   data format (its board is read-only), a warning when behind on the release
   or after a failed update, the fix `keel-board update`; `keel-board:release`: the
   daemon's last release check (a warning when a new Keel release is out, the fix
-  `keel setup update`); and `plugins:copies`: a warning when the Keel commands here
-  run another version than Claude loads in the checkout, the fix `keel setup
+  `keel update`); and `plugins:copies`: a warning when the Keel commands here
+  run another version than Claude loads in the checkout, the fix `keel
   update`. **`keel setup apply [--dev] [--yes]`** — config folder, registry (clone roots only),
   `~/.local/bin` shims, a PATH line in the shell's startup file (zsh
   `~/.zshrc`, bash `~/.bash_profile` on macOS / `~/.bashrc`; printed when it
@@ -61,8 +61,8 @@ keel config list
   the commands run (resolved live, as the shims do), the one Claude loads in the
   checkout, and the marketplace's newest (as of its last update), plus
   keel-board's daemon and the store, with the fix for whatever is behind (usually
-  `keel setup update`).
-  **`keel setup update [--check] [--no-restart] [--json] [--auto]`** — brings every
+  `keel update`).
+  **`keel update [--check] [--no-restart] [--json] [--auto]`** — brings every
   Keel plugin on this machine (keel, keel-board, keel-master, keel-browser, keel-linear,
   keel-slack, keel-grain, keel-messaging) to the newest release; a project's own plugins (KarmaSuite's
   ks-karmasuite) are not Keel's and are updated by hand. Installed:
@@ -254,7 +254,7 @@ They run `open` / `osascript` (the restart also `ps` and `kill`), which the Bash
 
 - **`keel start … --app codex`, `keel session start --app codex`** start a session in Codex (`scripts/keel-codex`: `codex --no-daemon`). Which agent a session gets without `--app` is decided in `lib/agents.mjs`: the ticket's own (`app` in its `state.yaml`; none = Claude Code), else, for a command a person typed, this Mac's choice and then the project's default, else Claude Code. `keel session start --dir`, `--no-launch` and `--auto` pass the defaults over and say so.
 - **`keel project agent [claude|codex|default] [--this-mac]`** shows or sets the default: for the project (`settings.agent` in `projects.json`, shared through keel-board) or this Mac (`overrides.agent`).
-- **`keel setup codex [--yes]`** (`codex-setup.mjs`) lists what it would add to `~/.codex` and does it after a yes: the plugins, switched off (keel, and each plugin Codex's `keel` list offers that a project's shared list names, or, for a project without one, that Claude Code has installed; one no project uses any more is removed from Codex); Keel's hooks, after the ones there; `rules/keel.rules` (written for this Mac: each program an allow rule names is pinned to its `~/.local/bin` shim with a `host_executable` line, since Codex matches a program by name at any path). You approve the hooks yourself (`/hooks` in Codex). `keel setup doctor` checks all of it and `keel setup update` brings the copies level.
+- **`keel setup codex [--yes]`** (`codex-setup.mjs`) lists what it would add to `~/.codex` and does it after a yes: the plugins, switched off (keel, and each plugin Codex's `keel` list offers that a project's shared list names, or, for a project without one, that Claude Code has installed; one no project uses any more is removed from Codex); Keel's hooks, after the ones there; `rules/keel.rules` (written for this Mac: each program an allow rule names is pinned to its `~/.local/bin` shim with a `host_executable` line, since Codex matches a program by name at any path). You approve the hooks yourself (`/hooks` in Codex). `keel doctor` checks all of it and `keel update` brings the copies level.
 - **The worktree's `.codex/config.toml`**, written at each start and kept out of git, switches Keel on there and each other plugin that is on for Claude Code in the project (and in Codex), writes a plain `[mcp_servers.<name>]` table for each stdio server such a plugin's `.mcp.json` starts from its own folder (`${CLAUDE_PLUGIN_ROOT}/…`: run through `keel root <plugin>` at each start, in the worktree, tools pre-approved, the session's `KEEL_*` variables passed with `env_vars`), makes Codex read `CLAUDE.md` where there is no `AGENTS.md`, and lets it write to the profile's knowledge base. A repository that commits its own is refused.
 - **The status line** (`codex-statusline.ts`, `keel codex-statusline`) shows the session's name, the model, the context and the branch, and below them the unit, its phase and AUTO, with the 5-hour and weekly limits at the far right, with the figures and colours Claude Code's has. It is a small MCP server that Codex reads about once a second. `keel-codex` passes it on Codex's command line (two `-c`), because Codex ignores the choice of a status line in a project's config; so only sessions Keel starts have it, and a plain `codex` keeps its own. The model doesn't see its tool.
 - **The session's name** is the one a Claude Code session would have (`A:ABC-12`; `keel hook` sets it once the session has begun), and the first thing on the status line. `codex queue --thread "A:ABC-12" --message "…"`, typed by you or run by another Codex session on this Mac with your yes, sends it a message: at once when it is idle, else after its turn. Codex refuses a name two sessions share, so the newest session of a ticket has it and an earlier one becomes `A:ABC-12 · 3f5a`. Your own `/rename` stays and shows there too. A session without a name yet shows its id, which works as well.
@@ -457,7 +457,7 @@ under `workflow/<user>/units/`, its worktree and its branch are lower case
   unit prefix yet, and "<P>" is taken (<why>). Ask the user for one (1 to 4
   letters or digits, starting with a letter), then run: keel project prefix <P>`.
   An agent asks the user and runs `keel project prefix` itself: it needs no
-  terminal. `keel setup doctor` (`project:prefix`) lists the projects on this Mac
+  terminal. `keel doctor` (`project:prefix`) lists the projects on this Mac
   that have none yet.
 - **The number** is the store's (`keel-board projects next-unit <id> --at-least
   <n>`: a counter on the project's row, in a transaction), never below the
@@ -574,7 +574,7 @@ Every field is optional; a script whose part is missing does nothing.
   context at session start, after the Keel rules.
 - **A file that does not parse** is not "no profile": `--set` refuses it, and
   `keel project profile` and the doctor's `profile` line name the file.
-- **See it:** `keel project profile [--json]` in the project. `keel setup doctor`
+- **See it:** `keel project profile [--json]` in the project. `keel doctor`
   has `profile` and `profile:plugin` lines.
 - **`sources`** say where a project's work and context come from, beside its
   backlog file and the user's words: `{ name, use, can }`, where `use` is text
@@ -632,7 +632,7 @@ Every field is optional; a script whose part is missing does nothing.
   about them. `ks-karmasuite` has all four.
 - **Skills, hooks and commands** of a profile plugin are Claude's to load, so
   the plugin must be enabled in the project for those. When it is not, the
-  session start says so in one line and `keel setup doctor` warns
+  session start says so in one line and `keel doctor` warns
   (`profile:plugin`). The profile's own parts above need no install.
 
 TypeScript reader: `lib/profile.ts` (`profileFor`, `findProfile`).

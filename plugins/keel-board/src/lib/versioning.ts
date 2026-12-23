@@ -14,12 +14,12 @@
 // main, or with uncommitted changes) never does.
 //
 // <dataDir>/version-status.json is this device's view, written by its daemon:
-// the board (read-only flag, banner), the SessionStart hook, `keel setup doctor`
+// the board (read-only flag, banner), the SessionStart hook, `keel doctor`
 // and every store writer in this device's processes (the write gate) read it.
 //
 // The store only says another device runs something newer. A new Keel release
 // is found by the daemon itself: at most hourly (decideRelease) it runs keel's
-// `keel setup update --check --json`, keeps the answer in
+// `keel update --check --json`, keeps the answer in
 // <dataDir>/release-check.json, and when it says "available" starts the same
 // `keel-board update` it starts for a store that is ahead.
 import { readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
@@ -267,7 +267,7 @@ export function mayAutoUpdate(
   return !Number.isFinite(t) || now - t >= UPDATE_RETRY_MS;
 }
 
-// ── the release check (`keel setup update --check --json`, run by the daemon) ─
+// ── the release check (`keel update --check --json`, run by the daemon) ─
 
 /** One Keel plugin as the check saw it: the oldest installed copy and the newest release. */
 export interface ReleasePlugin {
@@ -276,7 +276,7 @@ export interface ReleasePlugin {
   latest: string | null;
 }
 
-/** VersionStatus.release: the last check's answer (`keel setup doctor`'s keel-board:release line reads it). */
+/** VersionStatus.release: the last check's answer (`keel doctor`'s keel-board:release line reads it). */
 export interface ReleaseStatus {
   checkedAt: string;
   state: 'available' | 'current' | 'failed' | 'refused';
@@ -310,7 +310,7 @@ const updateRunning = (u: UpdateState | null, alive: (pid: number) => boolean): 
 /**
  * The check's answer no longer holds (re-checked at once): an update finished
  * after it, or a plugin's installed version now differs from the one it
- * recorded (a `keel setup update` run by hand, or by another keel-board, leaves no
+ * recorded (a `keel update` run by hand, or by another keel-board, leaves no
  * update record here).
  */
 function checkOutdated(c: ReleaseCheck, update: UpdateState | null, installed: Record<string, string | null> = {}): boolean {
@@ -353,7 +353,7 @@ export function decideRelease(
   return now - at >= RELEASE_CHECK_MS;
 }
 
-/** What `keel setup update --check --json` printed (its JSON line, parsed), as the record to keep. */
+/** What `keel update --check --json` printed (its JSON line, parsed), as the record to keep. */
 export function releaseCheckFrom(
   r: { code: number; json: { state?: string; plugins?: { plugin?: string; from?: string | null; to?: string | null }[]; reason?: string | null } | null; out: string },
   prev: ReleaseCheck | null,
@@ -371,8 +371,8 @@ export function releaseCheckFrom(
   const tail = r.out.trim().split('\n').slice(-2).join(' | ').slice(-300);
   const reason =
     r.code === 2
-      ? 'this keel has no `keel setup update --check` (an older keel)'
-      : `keel setup update --check gave no result (exit ${r.code})${tail ? `: ${tail}` : ''}`;
+      ? 'this keel has no `keel update --check` (an older keel)'
+      : `keel update --check gave no result (exit ${r.code})${tail ? `: ${tail}` : ''}`;
   return { checkedAt: now, state: r.code === 2 ? 'refused' : 'failed', plugins, reason };
 }
 
@@ -415,7 +415,7 @@ export interface VersionStatus {
   /** Why it is read-only (null/absent when it is not). */
   readOnlyWhy?: ReadOnlyWhy | null;
   update: UpdateState | null;
-  /** The daemon's last release check (`keel setup update --check`); null: none, out of date, or a dev build. */
+  /** The daemon's last release check (`keel update --check`); null: none, out of date, or a dev build. */
   release: ReleaseStatus | null;
   /** Behind on purpose: the release a person went back from (keel setup copies use); absent from an older daemon's file. */
   heldFrom?: string | null;
@@ -559,7 +559,7 @@ export function behindMessage(
       const what = `a new Keel release on ${s.deviceName} (${fresh.map((p) => `${p.plugin} ${p.latest}`).join(', ')})`;
       if (updating) return `${what}: updating`;
       const why = failed ?? (s.update?.state === 'ok' ? 'the last update did not bring it up to date' : 'update by hand');
-      return `${what}: run \`keel setup update\` (${why})`;
+      return `${what}: run \`keel update\` (${why})`;
     }
     if (failed) return `keel-board on ${s.deviceName} could not update: run \`keel-board update\` (${failed})`;
     return null;

@@ -1,4 +1,4 @@
-// lib/updateCheck.ts — what `keel setup update --check --json` says, as the
+// lib/updateCheck.ts — what `keel update --check --json` says, as the
 // toolbar's "Check for updates" shows it. Pure: GET /api/update/check runs the
 // command and hands its output here; the tests feed it samples.
 //
@@ -7,7 +7,7 @@
 //    "plugins":[{"plugin":"keel","from":"2.0.1","to":"2.1.0","projects":[…]}],
 //    "reason":null,…}
 // Without --json (an older keel) the same outcome is the log's last line:
-//   "a new release: keel-board 0.14.0 → 0.15.0, keel 2.0.1 → 2.1.0 (install: keel setup update)"
+//   "a new release: keel-board 0.14.0 → 0.15.0, keel 2.0.1 → 2.1.0 (install: keel update)"
 //   "every Keel plugin is the newest release"
 // Both are read.
 
@@ -69,7 +69,7 @@ export function parseUpdateCheck(stdout: string, stderr: string, exitCode: numbe
       return [{ name: e.plugin, installed: typeof e.from === 'string' ? e.from : null, latest: typeof e.to === 'string' ? e.to : null }];
     });
     const ok = exitCode === 0 && (j.state === 'current' || j.state === 'available');
-    const reason = typeof j.reason === 'string' && j.reason ? j.reason : `keel setup update --check: ${j.state}`;
+    const reason = typeof j.reason === 'string' && j.reason ? j.reason : `keel update --check: ${j.state}`;
     return ok
       ? { ok, upToDate: j.state === 'current' && newerPlugins(plugins).length === 0, plugins, raw }
       : { ok: false, upToDate: false, plugins, reason, raw };
@@ -85,7 +85,7 @@ export function parseUpdateCheck(stdout: string, stderr: string, exitCode: numbe
     return { ok: true, upToDate: true, plugins: [], raw };
   }
   const last = [...lines].reverse().find((l) => l && !l.startsWith('{')) ?? '';
-  return { ok: false, upToDate: false, plugins: [], reason: last || `keel setup update --check exited ${exitCode ?? 'abnormally'}`, raw };
+  return { ok: false, upToDate: false, plugins: [], reason: last || `keel update --check exited ${exitCode ?? 'abnormally'}`, raw };
 }
 
 /** What GET /api/version says of the board process: undefined while it does not answer. */

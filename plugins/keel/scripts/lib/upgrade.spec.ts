@@ -209,7 +209,7 @@ test('a session still on the old release starts again: its hooks undo nothing', 
 test('from then on it updates its copies: nothing new is current; a new release moves both, and the doctor agrees', { timeout: 900_000 }, (t) => {
   if (skip) return t.skip(skip);
   const update = () => {
-    const r = run(shim('keel'), ['setup', 'update', '--json', '--no-restart']);
+    const r = run(shim('keel'), ['update', '--json', '--no-restart']);
     return { ...lastJson(r.stdout), err: r.stderr } as { mode: string; state: string; reason: string | null; plugins: { plugin: string; from: string; to: string }[]; err: string };
   };
   const same = update();
@@ -227,7 +227,7 @@ test('from then on it updates its copies: nothing new is current; a new release 
   assert.deepEqual([up.mode, up.state], ['keel', 'updated'], `${up.reason}\n${up.err}`);
   assert.deepEqual(up.plugins.filter((p) => p.from !== p.to).map((p) => [p.plugin, p.from, p.to]), [['keel-linear', now('keel-linear'), next]]);
   assert.equal(readlinkSync(join(home, '.keel/plugins/keel-linear/code/current')), next);
-  const doc = JSON.parse(run(shim('keel'), ['setup', 'doctor', '--json']).stdout) as { checks: { id: string; ok: boolean; message: string }[] };
+  const doc = JSON.parse(run(shim('keel'), ['doctor', '--json']).stdout) as { checks: { id: string; ok: boolean; message: string }[] };
   const copies = doc.checks.filter((c) => c.id.startsWith('keel:copy'));
   assert.deepEqual(copies.map((c) => [c.id, c.ok]).sort(), COPIED.map((p) => [`keel:copy:${p}`, true]).sort(), JSON.stringify(copies));
   assert.ok(!doc.checks.some((c) => c.id.startsWith('codex')), 'no Codex check without Codex');
@@ -250,7 +250,7 @@ test('then the move to installs for the whole user: only adds, and every command
     assert.equal(json(join(proj, '.claude/settings.local.json')).enabledPlugins[`${p}@keel`], true, p);
   }
   assert.equal(run(shim('keel'), ['root', 'keel']).stdout.trim(), copy('keel', now('keel')));
-  const up = run(shim('keel'), ['setup', 'update', '--json', '--no-restart']);
+  const up = run(shim('keel'), ['update', '--json', '--no-restart']);
   assert.ok(['current', 'updated'].includes(lastJson(up.stdout).state), up.all);
   assert.ok(!existsSync(join(home, 'must-not-run')), 'no window, no pkill');
 });

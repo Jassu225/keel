@@ -34,7 +34,7 @@
 //
 // Node built-ins only: it runs before any npm ci. KEEL_NPM_BIN, KEEL_COPIES_URL and KEEL_COPIES_URLS
 // ({ "<marketplace>": "<url>" }) are for tests. KEEL_COPIES_VERSIONS ({ "<plugin>": "x.y.z" }): what
-// this `keel setup update` run brings, for a plugin's `requires`.
+// this `keel update` run brings, for a plugin's `requires`.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {

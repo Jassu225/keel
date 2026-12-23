@@ -5,8 +5,8 @@
 # Codex matches a program by its name at any path, so `keel setup codex` writes this file with one
 # host_executable line per allowed program added, pinning it to this Mac's shim (~/.local/bin).
 
-prefix_rule(pattern=["keel", ["time", "root", "spec-metadata", "help"]], decision="allow")
-prefix_rule(pattern=["keel", "setup", ["doctor", "version"]], decision="allow")
+prefix_rule(pattern=["keel", ["doctor", "time", "root", "spec-metadata", "help"]], decision="allow")
+prefix_rule(pattern=["keel", "setup", "version"], decision="allow")
 prefix_rule(pattern=["keel", "project", ["list", "show", "id", "root", "is"]], decision="allow")
 prefix_rule(pattern=["keel", "project", "profile", ["--json", "show", "check"]], decision="allow",
   match=["keel project profile --json"], not_match=["keel project profile --set /x", "keel project profile set a b"])

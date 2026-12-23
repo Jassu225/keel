@@ -366,7 +366,7 @@ const DAEMON_VERSION = BUILD.version;
 
 /**
  * This device's version status (<dataDir>/version-status.json): what the board,
- * the SessionStart hook, `keel setup doctor` and every store writer of this device
+ * the SessionStart hook, `keel doctor` and every store writer of this device
  * read. It starts from the last file (still read-only while this is the same,
  * behind code) and is redone on every meta/settings read and every minute.
  */
@@ -487,7 +487,7 @@ function versionTick(settings: SettingsDoc | null, read: boolean = settingsRead)
 
 // ── the release check (lib/versioning.ts decideRelease) ─────────────────────
 // The store's version only moves when another device runs something newer;
-// a new Keel release is found here: at most hourly, keel's `keel setup update --check
+// a new Keel release is found here: at most hourly, keel's `keel update --check
 // --json` (through the login shell, for claude on PATH; in the KarmaSuite
 // checkout, where its installs are resolved), its answer kept in
 // <dataDir>/release-check.json. "available" → versionTick starts `keel-board

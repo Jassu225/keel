@@ -32,7 +32,7 @@ A project's own rules, hooks and commands live in its profile plugin, in its own
 
 ## Setup
 
-Two ways in, one end state (checked by `keel setup doctor`). Keel runs its sessions
+Two ways in, one end state (checked by `keel doctor`). Keel runs its sessions
 in Claude Code, Codex or both: a Mac needs at least one of them.
 
 **First install** (any Mac, from a terminal):
@@ -62,7 +62,7 @@ keel setup sync                                 # installs what is missing and s
 ```
 
 Add `keel-linear`, `keel-slack` or `keel-grain` where the project's profile
-names that source; `keel setup doctor` says when one is missing. Without them,
+names that source; `keel doctor` says when one is missing. Without them,
 keel works on units of work (`keel start`) with no tracker or chat.
 
 A Mac that joins a board where the project already is gets its list from there:
@@ -72,7 +72,7 @@ A Mac that joins a board where the project already is gets its list from there:
 
 `keel-master` is not installed: `keel master start` loads it for its own session from Keel's own copy (`~/.keel/plugins/keel-master/code/current`; the marketplace's copy of this repo while there is none).
 
-Then, in a terminal: `keel setup apply` (it says what is left; `keel setup doctor` checks).
+Then, in a terminal: `keel setup apply` (it says what is left; `keel doctor` checks).
 
 Claude Code installs per checkout, until the Mac moves to installs for the whole
 user (`keel setup claude-installs`, once per Mac, only after your yes; a Mac
@@ -104,11 +104,11 @@ plugins. A plain `claude` — and the desktop app and IDEs — still gets the
 plugins, the Keel rules (SessionStart context), a task list per worktree
 (`.claude/settings.local.json`) and the tokens.
 
-**Updating.** `keel setup update` brings every Keel plugin on the machine to the
+**Updating.** `keel update` brings every Keel plugin on the machine to the
 newest release: installed, each out-of-date install (the checkout and every
 worktree) through `claude plugin update`; a clone, `git pull --ff-only` on a
 clean `main` only. It then rewrites the command shims and restarts keel-board.
-`keel setup update --check` only looks. You rarely run it: keel-board's daemon checks
+`keel update --check` only looks. You rarely run it: keel-board's daemon checks
 for a release hourly and runs the same update, and open sessions reload
 themselves (`/reload-plugins`) at the next idle moment, or show a "run
 /reload-plugins" pill when they can't.
@@ -130,7 +130,7 @@ knows the paths):
 A Mac from before moves itself when it updates: each folder is renamed, and its
 old path (`~/.config/keel`, `~/.claude/keel-time`,
 `~/.claude/plugins/data/keel-board/mac`) stays as a link to the new one, so open
-sessions keep working. `keel setup doctor` (`home`) says when something has not
+sessions keep working. `keel doctor` (`home`) says when something has not
 moved. Tokens stay in the Keychain; sessions, transcripts and installed plugins
 stay in Claude Code's folder.
 
@@ -252,7 +252,7 @@ where the repository has one) writable (once per git common dir, never a glob; h
 `.codex/config.toml`, which `keel-codex` rewrites at every launch, names that worktree's git
 dir (`.git/worktrees/<name>`) writable, with its `commondir`, `gitdir` and `config.worktree`
 read-only (Codex keeps `.codex/` read-only in the sandbox, so a session can't widen it).
-Without them Codex asks at every add and commit; `keel setup doctor` (`codex:auto`) says when an auto run
+Without them Codex asks at every add and commit; `keel doctor` (`codex:auto`) says when an auto run
 would stop there. Two things stay open: a writable worktree git dir lets a rebase todo carry an `exec`
 line, so look at it before you continue a rebase; and a nested repository made in a worktree can carry a
 `core.fsmonitor` or filter that runs at the next `git status` outside the sandbox. Keel's guard unstages
@@ -262,24 +262,24 @@ command that stages one after a turn's last hook, `codex resume` or a plain `cod
 that app's own start hook runs it, maybe after the app's first git call), or the board's own worktree
 removal command; and a repository left unstaged in the folder is only reported: delete it. `keel setup codex` asks
 about this **separately** from the rest (`--sandbox` answers yes; it is never done by
-`keel setup update`): it lists every host with the plugin that needs it and every folder
+`keel update`): it lists every host with the plugin that needs it and every folder
 with why, and on yes adds only the lines your profile lacks, keeping a copy of the old file
 (`config.toml.keel-bak-<YYYYMMDD-HHMMSS>`, a new one each time) and putting it back if Codex can't read the result. It writes only
 into a plain profile (`default_permissions = "<name>"` and ordinary `[permissions.<name>.filesystem]`
 and `[permissions.<name>.network.domains]` tables; no inline tables or dotted keys); for any
-other, `keel setup doctor` (the `codex:sandbox` line) prints the lines to add by hand. A key
+other, `keel doctor` (the `codex:sandbox` line) prints the lines to add by hand. A key
 you already have with another value stays as it is and is reported. The hosts count only
 with `[features] network_proxy = true`, which Keel does not switch on.
 
 Claude Code's sandbox gets the same folders: `keel setup claude-settings` adds each project's
 knowledge base to `sandbox.filesystem.allowWrite` of the project's own
 `.claude/settings.local.json` (its worktrees read it too), merging, never twice
-(`keel setup doctor`: `claude:sandbox`). Claude Code needs no hosts: Keel's commands are
+(`keel doctor`: `claude:sandbox`). Claude Code needs no hosts: Keel's commands are
 excluded from its sandbox.
 
 ## Statusline
 
-**Optional, turned on by setup.** `keel setup apply` suggests it, and Claude runs `keel setup statusline --yes` once you agree: it sets `statusLine` to `~/.local/bin/keel statusline` (a shim to the plugin's script, so it follows plugin updates) in the KarmaSuite checkout's own `.claude/settings.local.json` and its worktrees' copies. Only that checkout uses it: a status line of your own in `~/.claude/settings.json` stays for every other folder. `keel setup doctor` reports it (`statusline:project`, info).
+**Optional, turned on by setup.** `keel setup apply` suggests it, and Claude runs `keel setup statusline --yes` once you agree: it sets `statusLine` to `~/.local/bin/keel statusline` (a shim to the plugin's script, so it follows plugin updates) in the KarmaSuite checkout's own `.claude/settings.local.json` and its worktrees' copies. Only that checkout uses it: a status line of your own in `~/.claude/settings.json` stays for every other folder. `keel doctor` reports it (`statusline:project`, info).
 
 The `keel` plugin includes a custom statusline script (`plugins/keel/scripts/statusline`) that displays the session name, context window usage, git branch, and rate limit info (5-hour and 7-day windows with reset countdowns). Color-coded: green < 50%, yellow 50-79%, red >= 80%. When the session name plus branch name exceeds 32 characters, rate limits wrap to a second line.
 

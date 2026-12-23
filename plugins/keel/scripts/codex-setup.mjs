@@ -3,8 +3,8 @@
 // `keel setup` runs it before the CLI's own are installed.
 //
 //   setup [--yes] [--inbox] [--sandbox] [--source <folder|git url>]   keel setup codex
-//   doctor                  lines for keel setup doctor: id TAB level TAB ok(0|1) TAB message TAB fix
-//   update                  for keel setup update: the Codex copies to this Keel's version
+//   doctor                  lines for keel doctor: id TAB level TAB ok(0|1) TAB message TAB fix
+//   update                  for keel update: the Codex copies to this Keel's version
 //   able                    exit 0 when Codex is here and set up for Keel, else 1 and why
 //   worktree <dir>          write <dir>/.codex/config.toml (switches Keel on there)
 //   name <session> <name>   give a session that name, the one `codex queue --thread` takes
@@ -353,7 +353,7 @@ function masterPlugin() {
   if (has?.version && has.version === v) { if (has.enabled) switchOff('keel-master@keel'); return 0 }
   try { updatePlugin('keel-master') } catch (e) { console.error(`keel: ${e.message}`); return 1 }
   if (codexHas('keel-master')) return 0
-  console.error("keel: Codex's plugin list has no keel-master: keel setup update")
+  console.error("keel: Codex's plugin list has no keel-master: keel update")
   return 1
 }
 /** What Codex has: name → { version, enabled }, from `codex plugin list --json` when it knows it, else its cache. */
@@ -1075,7 +1075,7 @@ async function setup() {
   await offerInbox()
   const code = await offerSandbox()
   const state = await ask(process.cwd())
-  if (!state) console.log('Codex did not answer, so the hooks\' approval was not checked: keel setup doctor')
+  if (!state) console.log('Codex did not answer, so the hooks\' approval was not checked: keel doctor')
   else if (unapproved(state.hooks).length) console.log(`\nOne step is yours. ${APPROVE}`)
   return code
 }
@@ -1323,7 +1323,7 @@ async function ready(arg) {
   if (!state) { console.error(`keel: Codex did not answer, so Keel can't tell what it would load. Try again${inClaude(', or start')}`); return 1 }
   if (!state.skills.includes('keel:project-manager')) {
     const main = mainOf(dir)
-    const why = isTrusted(read(CONFIG) ?? '', main) ? 'See keel setup doctor.' : `Codex doesn't trust ${tilde(main)} yet, so it ignores the worktree's settings. Run \`codex\` there once and choose to trust it.`
+    const why = isTrusted(read(CONFIG) ?? '', main) ? 'See keel doctor.' : `Codex doesn't trust ${tilde(main)} yet, so it ignores the worktree's settings. Run \`codex\` there once and choose to trust it.`
     console.error(`keel: Codex would start without Keel in ${tilde(dir)}. ${why}`)
     return 1
   }

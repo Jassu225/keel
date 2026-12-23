@@ -244,7 +244,7 @@ test('Keel in Codex', { skip }, async t => {
     assert.ok(!(await asked(wt)).skills.includes('keel-browser:test-video'))
     put(installed, was)
     assert.match(keel('update').stdout, /Codex's keel-browser: not installed/)
-    // `keel setup update` removes one too, with no question.
+    // `keel update` removes one too, with no question.
     put(installed, JSON.stringify({ version: 2, plugins: Object.fromEntries(optional.filter(n => n !== 'keel-grain').map(entry)) }))
     assert.match(keel('update').stdout, /Codex: removed keel-grain: no project uses it/)
     assert.deepEqual(JSON.parse(execFileSync('codex', ['plugin', 'list', '--json', '-m', 'keel'], { env, encoding: 'utf8' })).installed.map(p => p.name).sort(), ['keel', ...optional.filter(n => n !== 'keel-grain')].sort())
@@ -554,7 +554,7 @@ test('Keel in Codex', { skip }, async t => {
       assert.doesNotMatch(keel('update').stdout, /keel-messaging\.rules/)
       assert.equal(readFileSync(join(codexHome, 'rules/keel-messaging.rules'), 'utf8'), '# my own rules\n')
     } finally { put(installed, was) }
-    // keel setup update brings it in line too, with no question.
+    // keel update brings it in line too, with no question.
     assert.match(keel('update').stdout, /Codex: write .*keel-messaging\.rules/)
     assert.equal(readFileSync(join(codexHome, 'rules/keel-messaging.rules'), 'utf8'), renderRules(readFileSync(join(market, 'plugins/keel-messaging/codex/keel-messaging.rules'), 'utf8'), home))
     put(installed, JSON.stringify({ version: 2, plugins: {} }))

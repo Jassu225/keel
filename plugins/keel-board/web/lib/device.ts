@@ -27,7 +27,7 @@
 // A stored id that differs from this machine's hardware id means the config
 // was copied from another Mac (Migration Assistant, synced dotfiles) or the
 // logic board was replaced: the stored id is kept, and the daemon and
-// `keel setup doctor` warn (two Macs with one id would fight over the cards).
+// `keel doctor` warn (two Macs with one id would fight over the cards).
 import { execFileSync } from 'node:child_process';
 import { createHmac } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';

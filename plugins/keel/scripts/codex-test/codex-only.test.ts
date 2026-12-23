@@ -1,6 +1,6 @@
 // A Mac with only Codex, the real one, without an account (npm run test:codex): no ~/.claude, a throwaway
 // HOME, this working tree as the remote. First install, `keel setup codex`, a project with a shared plugin
-// list, a unit of work started, a session in its worktree with the rules, and `keel setup update`.
+// list, a unit of work started, a session in its worktree with the rules, and `keel update`.
 // What needs no real Codex is in lib/first-install.spec.ts. Skipped when `codex` isn't installed.
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -106,8 +106,8 @@ test('a Mac with only Codex, from the first install to a session of a unit', { s
     for (const part of ['# Keel in Codex', '# Keel Plugin Rules', 'keel:project-manager', 'keel-linear:linear']) assert.ok(s.requests[0].includes(part), part);
   });
 
-  await t.test('keel setup update: current, and Claude Code\'s folder was never made', () => {
-    const u = ok(keel('setup', 'update', '--json', '--no-restart'));
+  await t.test('keel update: current, and Claude Code\'s folder was never made', () => {
+    const u = ok(keel('update', '--json', '--no-restart'));
     const j = JSON.parse(u.stdout.trim().split('\n').pop()!) as { mode: string; state: string };
     assert.deepEqual([j.mode, j.state], ['keel', 'current'], u.all);
     assert.ok(!existsSync(join(home, '.claude')));

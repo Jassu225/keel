@@ -8,7 +8,7 @@
  *   plugin-sync.ts --claude-installs [--dry-run] [--json]   the person's yes to installs for the whole user
  *                  (`keel setup claude-installs`; --dry-run exits 0 with work to do, 4 with none, 1 refused)
  *   plugin-sync.ts --finish-note                            put back what a stopped install switched on
- *   plugin-sync.ts --doctor                                 `keel setup doctor`'s checks of the above, as TSV
+ *   plugin-sync.ts --doctor                                 `keel doctor`'s checks of the above, as TSV
  *   plugin-sync.ts --dev-install <checkout> <key>…          `apply --dev` on a Mac that has moved
  *
  * --dry-run: what each phase would do now, from this Mac's state, with nothing done or written (phase 2 is
@@ -349,7 +349,7 @@ function movePlan(entries: ProjectEntry[]) {
 /** Why `keel setup claude-installs` changes nothing on this Mac, or null. */
 function refusal(): string | null {
   if (!claude.present()) return 'Claude Code is not installed on this Mac';
-  if (!ownCopy()) return "Keel doesn't run from its own copy on this Mac yet (an older updater would go on installing per checkout): keel setup update, then keel setup copies ensure";
+  if (!ownCopy()) return "Keel doesn't run from its own copy on this Mac yet (an older updater would go on installing per checkout): keel update, then keel setup copies ensure";
   try {
     claude.userEnabled();
   } catch (err) {
@@ -462,7 +462,7 @@ function devInstall(root: string, keys: string[]): number {
   return 0;
 }
 
-/** `keel setup doctor`'s checks about installs for the whole user, one TSV line each: id, level, ok, message, fix. */
+/** `keel doctor`'s checks about installs for the whole user, one TSV line each: id, level, ok, message, fix. */
 function doctorLines(): string[] {
   const out: string[] = [];
   const check = (id: string, level: 'warn' | 'info', ok: boolean, message: string, fix = '') => out.push([id, level, ok ? 1 : 0, message.replace(/[\t\n]+/g, ' '), fix].join('\t'));

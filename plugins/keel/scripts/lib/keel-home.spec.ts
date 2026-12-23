@@ -249,7 +249,7 @@ test('a link at the old path that points elsewhere is reported', () => {
   assert.equal(status(h).folders.config.state, 'elsewhere');
 });
 
-test('keel setup doctor: says what has not moved and what to run; quiet once it has', () => {
+test('keel doctor: says what has not moved and what to run; quiet once it has', () => {
   const h = oldMac();
   const doctor = (): { id: string; ok: boolean; fix?: string }[] => {
     const r = spawnSync(join(LIB, '..', 'keel-setup'), ['doctor', '--json'], {

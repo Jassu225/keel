@@ -53,7 +53,7 @@ if . "$SCRIPTS/lib/keel-root.sh" 2>/dev/null; then
   fi
 fi
 
-# 1b. Keel's shared folders into ~/.keel, once per Mac (normally done by `keel setup
+# 1b. Keel's shared folders into ~/.keel, once per Mac (normally done by `keel
 # update` or `apply`; here for a plugin updated another way). Looked at without
 # node; lib/keel-home-move.mjs does the rest.
 if [ "$TRY" = 0 ]; then

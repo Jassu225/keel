@@ -394,7 +394,7 @@ function NeedsYouRibbon({
     `${state.stopped ? 'Stopped on you: ' : ''}${waiting} Inbox item${waiting === 1 ? '' : 's'} waiting on you` +
     (state.since ? ` since ${relTime(state.since)}` : '') +
     (elsewhere && !linked
-      ? ` — open the Inbox on ${elsewhere}, or link the two Inboxes (keel setup doctor: plannotator:linked)`
+      ? ` — open the Inbox on ${elsewhere}, or link the two Inboxes (keel doctor: plannotator:linked)`
       : href
         ? inbox?.running
           ? ' — open the thread'
@@ -454,7 +454,7 @@ export function InboxThreads({
           ...t.questions.map((q) => `${q.kind === 'action' ? 'Action' : 'Q'}: ${q.prompt}`),
           closed ? 'The Inbox is closed: run `plannotator inbox`' : null,
           elsewhere && linked ? `On ${elsewhere}: opens in this Mac's Inbox, linked with it` : null,
-          elsewhere && !linked ? `Open the Inbox on ${elsewhere}, or link the two Inboxes (keel setup doctor: plannotator:linked)` : null,
+          elsewhere && !linked ? `Open the Inbox on ${elsewhere}, or link the two Inboxes (keel doctor: plannotator:linked)` : null,
         ]
           .filter(Boolean)
           .join('\n');

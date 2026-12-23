@@ -19,7 +19,9 @@ usage() {
   cat <<'EOF'
 usage: keel <command> [args…]
 
-  keel setup …              set up, check (doctor), update and repair the Keel plugins
+  keel doctor [--json]      check everything on this Mac, with the fix for what is wrong
+  keel update [--check]     bring every Keel plugin to its newest release
+  keel setup …              set up and repair the Keel plugins
   keel config …             read or change the configuration and tokens
   keel project …            the projects Keel works in on this Mac
   keel start …              start new work: "<words>", --backlog "<entry>", or a ticket (KAR-123) [--auto] [--app codex|claude] [-- <agent args…>]
@@ -52,7 +54,10 @@ run() { local f="$1"; shift; exec "$SCRIPTS/$f" "$@"; }
 [ $# -gt 0 ] || { usage; exit 0; }
 cmd="$1"; shift
 case "$cmd" in
-  (setup) run keel-setup "$@" ;;
+  (doctor | update) run keel-setup "$cmd" "$@" ;;
+  (setup)
+    case "${1:-}" in (doctor | update) echo "keel setup $1 is now: keel $1" >&2; exit 2 ;; esac
+    run keel-setup "$@" ;;
   (config) run keel-config "$@" ;;
   (project) run keel-project "$@" ;;
   (start) run keel-start "$@" ;;

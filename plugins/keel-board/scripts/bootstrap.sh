@@ -206,7 +206,7 @@ if [ "$TRY" = 0 ] && [ -z "${KEEL_BOARD_DATA:-}" ]; then
   if [ "${#STALE[@]}" -gt 0 ]; then
     STALE_LIST="${STALE[*]}"
     if [ "$(cat "$DATA_DIR/.stale-folders-logged" 2>/dev/null || true)" != "$STALE_LIST" ]; then
-      echo "[keel-board] per-repo data folder(s) found next to $DATA_DIR, left as they are: $STALE_LIST (an older session may have recreated them; keel setup doctor names them)" >&2
+      echo "[keel-board] per-repo data folder(s) found next to $DATA_DIR, left as they are: $STALE_LIST (an older session may have recreated them; keel doctor names them)" >&2
       printf '%s' "$STALE_LIST" >"$DATA_DIR/.stale-folders-logged" 2>/dev/null || true
     fi
   fi
@@ -220,7 +220,7 @@ version_line() {
   [ -f "$f" ] || return 0
   msg="$(jq -r '
     def failed: ((.update.state // "") as $s | $s == "failed" or $s == "refused");
-    # The daemon'"'"'s hourly release check (`keel setup update --check`): what is newer.
+    # The daemon'"'"'s hourly release check (`keel update --check`): what is newer.
     def newrel: [.release.plugins[]? | select(.latest != null and .installed != .latest)];
     if (.needsProjectMove // false) then
       "keel-board: your data needs the one-time project move: run `keel-board migrate-projects` in a terminal on one Mac; until then this device'"'"'s board is read-only"
@@ -235,8 +235,8 @@ version_line() {
          else ": it is updating itself (keel-board update)" end)
     elif ((.release.state // "") == "available") and (newrel | length > 0) then
       "a new Keel release for this device (" + ([newrel[] | "\(.plugin) \(.latest)"] | join(", ")) + ")"
-      + (if failed then ": run `keel setup update` (\(.update.reason // "see update.log"))"
-         else ": it is updating itself (keel setup update)" end)
+      + (if failed then ": run `keel update` (\(.update.reason // "see update.log"))"
+         else ": it is updating itself (keel update)" end)
     elif failed then "keel-board on this device could not update: run `keel-board update` (\(.update.reason // "see update.log"))"
     else empty end' "$f" 2>/dev/null)" || return 0
   [ -n "$msg" ] && jq -nc --arg m "$msg" '{systemMessage: $m}'

@@ -1,7 +1,7 @@
 'use client';
 // UpdateCheck — the toolbar's "Check for updates" (README "Check for updates").
 //
-// Pressing it asks POST /api/update/check, which runs `keel setup update --check`
+// Pressing it asks POST /api/update/check, which runs `keel update --check`
 // on this Mac, and a small popover says: up to date, or which plugins have a new
 // release. With one out, "Update now" runs `keel-board update` (POST
 // /api/update/run) into a bottom-right log panel, like the backups. That update

@@ -28,7 +28,7 @@ A message takes the first route that works from the sender; `peers` shows it per
   for Claude Code in that project. Its command rules (`codex/keel-messaging.rules`, written to
   `~/.codex/rules` only while Claude Code has it installed, removed after) let `peers` and
   `send` run without asking.
-- `keel setup doctor` (keel 2.23.0) warns about a project that runs Keel in both apps (its
+- `keel doctor` (keel 2.23.0) warns about a project that runs Keel in both apps (its
   default agent is Codex, or Keel is on for Codex in one of its checkouts or worktrees) where
   this plugin isn't installed or switched on: there the two apps' sessions can't message each
   other.

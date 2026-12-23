@@ -104,7 +104,7 @@ cmd="${1:-status}"
 # installed one, which the `keel-board` shim and every session's SessionStart
 # reach) then never rebuilds or restarts them: start, restart, open and
 # install-daemon are handed to the dev copy, and update is skipped (exit 0: a
-# skip, not a failure, for `keel setup update`). Everything else (status, backup,
+# skip, not a failure, for `keel update`). Everything else (status, backup,
 # device-run, …) runs as usual: it uses the daemon build in <data>/daemon, the
 # dev one. A marker whose folder is gone is ignored. Never in try mode.
 DEV_MARK="$DATA_DIR/dev-mode.json"
@@ -503,11 +503,11 @@ case "$cmd" in
 
   update)
     # Bring this device's keel-board up to the newest release (README "Versioning"):
-    # keel's `keel setup update --no-restart` fetches every Keel plugin (an older keel
+    # keel's `keel update --no-restart` fetches every Keel plugin (an older keel
     # without it: `claude plugin update` in the KarmaSuite checkout, or a clone's
     # `git pull --ff-only`; a clone only on main and clean), then rebuild and
     # restart the daemon and the board. --no-fetch: rebuild and restart only
-    # (keel setup update runs that after it fetched). The daemon also starts it on
+    # (keel update runs that after it fetched). The daemon also starts it on
     # its own, at most once an hour, when the store holds a newer version.
     shift
     [ -f "$DAEMON_DIR/dist/update.js" ] || { echo "keel-board: the daemon isn't built yet (keel-board start)" >&2; exit 1; }
@@ -562,7 +562,7 @@ case "$cmd" in
     # sessions, reminders, backup rows and bucket objects into the per-project
     # format (schemaVersion 2). Without --go it only reports; with it, it asks
     # once; --take-over <device id> finishes a move a gone Mac left. --count-v1
-    # --json: the rows still without a project, bucket objects left (the doctor).
+    # --json: the rows still without a project, bucket objects left.
     shift
     exec node "$DAEMON_DIR/dist/migrate-projects.js" "$@"
     ;;

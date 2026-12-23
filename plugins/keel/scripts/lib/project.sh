@@ -435,7 +435,7 @@ ksp_event_script() {
   ksp_plugin_on "$plugin" "$root" || return 1
   # A plugin the project's shared list names (as applied here) must be found: stop (2).
   if ! folder="$(_ksp_plugin_folder "$plugin" "$root" 2>/dev/null)"; then
-    echo "$plugin: is on this project's shared plugin list, but its folder was not found on this Mac (keel setup doctor says why)" >&2; return 2
+    echo "$plugin: is on this project's shared plugin list, but its folder was not found on this Mac (keel doctor says why)" >&2; return 2
   fi
   real_folder="$(cd -P "$folder" 2>/dev/null && pwd -P)" || { echo "$plugin: its folder $folder cannot be entered" >&2; return 2; }
   [ -f "$real_folder/keel-plugin.json" ] || return 1

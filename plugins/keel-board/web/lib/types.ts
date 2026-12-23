@@ -180,7 +180,7 @@ export interface UpdateState {
   by?: 'auto' | 'manual';
 }
 
-/** The daemon's release check (src/lib/versioning.ts ReleaseStatus; `keel setup update --check`). */
+/** The daemon's release check (src/lib/versioning.ts ReleaseStatus; `keel update --check`). */
 export interface ReleaseStatus {
   checkedAt: string;
   state: 'available' | 'current' | 'failed' | 'refused';

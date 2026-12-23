@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 // update.ts — `keel-board update`: bring this device's keel-board up to the newest
 // release (lib/update.ts has the steps and the clone's safety checks). The new
-// code is fetched by keel's `keel setup update` (every Keel plugin, every worktree);
+// code is fetched by keel's `keel update` (every Keel plugin, every worktree);
 // an older keel without it → the old claude / git steps, run here.
 //
 //   keel-board update             update now (by hand)
 //   keel-board update --dry-run   print what it would do, change nothing
-//   keel-board update --no-fetch  rebuild and restart only (keel setup update runs this after it fetched)
+//   keel-board update --no-fetch  rebuild and restart only (keel update runs this after it fetched)
 //   (--auto: started by the daemon when the store holds a newer version)
 //
 // It logs to stdout (the daemon points that at <dataDir>/update.log), writes

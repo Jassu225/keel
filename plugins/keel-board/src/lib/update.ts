@@ -1,7 +1,7 @@
 // lib/update.ts — `keel-board update` (src/update.ts is the entry): get the new
 // code, rebuild, restart the daemon and the board (README "Versioning").
 //
-//   1. New code: keel's `keel setup update --no-restart --json [--auto]` fetches it
+//   1. New code: keel's `keel update --no-restart --json [--auto]` fetches it
 //      for every Keel plugin (marketplace: every project entry, worktrees too; a
 //      clone: `git pull --ff-only`). keel-board still refuses first, with the same
 //      reasons as before (a safety check, not a setting):
@@ -9,7 +9,7 @@
 //        the KarmaSuite checkout (the project path) must be known;
 //      - a clone: only on `main` with no uncommitted changes to tracked files.
 //      - Keel's own copy (the folder is ~/.keel/plugins/keel-board/code/<version>, decided by its
-//        real path before any git call): only `keel setup update` can update it, so there is no
+//        real path before any git call): only `keel update` can update it, so there is no
 //        fallback and no old steps (keel setup missing → refused);
 //      keel setup's exit 2 (an older keel without `update`) → the old steps, run here:
 //      installed: `claude plugin marketplace update <marketplace>`, then
@@ -39,7 +39,7 @@ export interface Step {
   cwd: string;
   /** Run through the login shell (the user's PATH: where `claude` is). */
   login?: boolean;
-  /** `keel setup update`: exit 2 → the plan's fallback, exit 3 → busy, JSON on stdout. */
+  /** `keel update`: exit 2 → the plan's fallback, exit 3 → busy, JSON on stdout. */
   ksSetup?: boolean;
 }
 
@@ -59,7 +59,7 @@ export type UpdatePlan =
 /** The keel setup step: fetch every Keel plugin, never restart keel-board (this run does). */
 export function ksSetupStep(ksSetup: string, cwd: string, auto: boolean): Step {
   return {
-    label: 'keel setup update',
+    label: 'keel update',
     cmd: ksSetup,
     args: ['update', '--no-restart', '--json', ...(auto ? ['--auto'] : [])],
     cwd,
@@ -99,7 +99,7 @@ export function planUpdate(opts: {
   // Keel's own copy: decided before any git call and with no old steps to fall back on.
   if (isKeelCopy(root, opts.home ?? homedir())) {
     if (opts.noFetch) return { ok: true, mode: 'keel', steps: [] };
-    if (!opts.ksSetup) return { ok: false, reason: "keel setup was not found: Keel's own copy is updated only by keel setup update" };
+    if (!opts.ksSetup) return { ok: false, reason: "keel setup was not found: Keel's own copy is updated only by keel update" };
     const cwd = opts.projectPath && existsSync(opts.projectPath) ? opts.projectPath : root;
     return { ok: true, mode: 'keel', steps: [ksSetupStep(opts.ksSetup, cwd, auto)] };
   }
@@ -181,7 +181,7 @@ export interface RunResult {
   stdout?: string;
 }
 
-/** What keel-board reads of `keel setup update --json`'s one stdout line. */
+/** What keel-board reads of `keel update --json`'s one stdout line. */
 export interface KsSetupResult {
   state: 'updated' | 'current' | 'available' | 'refused' | 'failed' | 'busy' | string;
   mode?: string | null;
@@ -302,12 +302,12 @@ export function runUpdate(d: UpdateDeps): UpdateOutcome {
     if (r.code !== 0 || !j || j.state === 'refused' || j.state === 'failed') {
       if (j?.reason) {
         const log = j.log ? ` (log ${j.log})` : '';
-        return finish({ state: j.state === 'refused' ? 'refused' : 'failed', reason: `keel setup update ${j.state}: ${j.reason}${log}` });
+        return finish({ state: j.state === 'refused' ? 'refused' : 'failed', reason: `keel update ${j.state}: ${j.reason}${log}` });
       }
       if (r.code !== 0) return finish(failedStep(s, r));
       return finish({ state: 'failed', reason: `${s.label} gave no result (exit 0)${r.out.trim() ? `: ${tail(r.out)}` : ''}` });
     }
-    d.log(`update: keel setup update ${j.state}: ${changedPlugins(j)}${j.log ? ` (log ${j.log})` : ''}${j.reason ? `; not done: ${j.reason}` : ''}`);
+    d.log(`update: keel update ${j.state}: ${changedPlugins(j)}${j.log ? ` (log ${j.log})` : ''}${j.reason ? `; not done: ${j.reason}` : ''}`);
     fetched = j;
   }
   const root = d.newRoot(plan);

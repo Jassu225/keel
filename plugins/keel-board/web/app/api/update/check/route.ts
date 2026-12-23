@@ -1,5 +1,5 @@
 // POST /api/update/check — the toolbar's "Check for updates": runs
-// `keel setup update --check --json` on this Mac (it refreshes the marketplaces
+// `keel update --check --json` on this Mac (it refreshes the marketplaces
 // and compares; it installs nothing) and answers
 //   { ok, upToDate, plugins: [{ name, installed, latest }], raw, reason? }
 // (lib/updateCheck.ts). `ok: false` = the check itself failed (another update is

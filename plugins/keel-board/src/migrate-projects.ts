@@ -17,8 +17,8 @@
 //                                            (`total`), old-layout bucket objects left
 //                                            (`bucketLeft`), objects kept in both
 //                                            places (`conflicts`) and old rows kept beside
-//                                            a copy that changed too (`rowConflicts`): keel setup doctor's
-//                                            keel-board:schema line
+//                                            a copy that changed too (`rowConflicts`); the doctor of a keel
+//                                            before 2.40.0 reads it
 //
 // Typed by a person in a terminal on one Mac; it has no --yes. Writes go
 // straight to the store (never the outbox) while every daemon waits.

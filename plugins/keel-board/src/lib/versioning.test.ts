@@ -439,7 +439,7 @@ test('behindMessage: a new release names what is newer; the store being ahead co
   assert.equal(behindMessage(status({ release: rel }), true), 'a new Keel release on Mac A (keel 1.1.0, keel-board 0.3.0): updating');
   assert.equal(
     behindMessage(status({ release: rel, update: { state: 'failed', startedAt: AT, reason: 'keel-setup update failed: boom' } }), false),
-    'a new Keel release on Mac A (keel 1.1.0, keel-board 0.3.0): run `keel setup update` (keel-setup update failed: boom)',
+    'a new Keel release on Mac A (keel 1.1.0, keel-board 0.3.0): run `keel update` (keel-setup update failed: boom)',
   );
   assert.equal(behindMessage(status({ release: { ...rel!, state: 'current' } }), false), null);
   assert.equal(
@@ -487,7 +487,7 @@ test('decideVersion: a new release → one notice per target, the update started
   const failed: UpdateState = { state: 'failed', startedAt: AT, endedAt: AT, reason: 'keel-setup update failed: boom', target: 'release keel 1.1.0, keel-board 0.3.0' };
   const d3 = decideVersion({ ...base, prev: d2.status, update: failed, release: check(), now: now + 120_000, alive: () => false });
   assert.equal(d3.launchUpdate, false);
-  assert.equal(d3.notice, 'a new Keel release on Mac A (keel 1.1.0, keel-board 0.3.0): run `keel setup update` (keel-setup update failed: boom)');
+  assert.equal(d3.notice, 'a new Keel release on Mac A (keel 1.1.0, keel-board 0.3.0): run `keel update` (keel-setup update failed: boom)');
   const d4 = decideVersion({ ...base, prev: d3.status, update: failed, release: check(), now: now + UPDATE_RETRY_MS, alive: () => false });
   assert.deepEqual([d4.launchUpdate, d4.notice], [true, null], 'same target: no second notice');
 
@@ -511,7 +511,7 @@ test('decideVersion: a dev build ignores a release check (none shown, no update)
 test('decideVersion: an install that is neither clone nor marketplace says "update by hand"', () => {
   const d = decideVersion({ prev: status({ version: '0.2.2' }), settings: null, code: release('0.2.2'), mode: 'unknown', update: null, release: check(), now: Date.parse(AT), alive: () => false });
   assert.equal(d.launchUpdate, false);
-  assert.equal(d.notice, 'a new Keel release on Mac A (keel 1.1.0, keel-board 0.3.0): run `keel setup update` (update by hand)');
+  assert.equal(d.notice, 'a new Keel release on Mac A (keel 1.1.0, keel-board 0.3.0): run `keel update` (update by hand)');
 });
 
 // ── build info and the clone update, with a fake git ────────────────────────
@@ -784,7 +784,7 @@ test('web versionNotices: a new release found by the daemon, for this device', a
   const settings = { masterDeviceId: 'a', version: '0.2.2', schemaVersion: 1 };
   const n = versionNotices({ devices: [], settings, self: 'a', local: status({ deviceId: 'a', version: '0.2.2', storeVersion: '0.2.2', release: rel }) });
   // No update running yet: says how to do it now, not "updating".
-  assert.deepEqual(n.map((x) => [x.key, x.tone, x.text]), [['self-release', 'amber', 'A new Keel release for this device (keel 1.1.0, keel-board 0.3.0): an update starts by itself shortly, or run keel setup update.']]);
+  assert.deepEqual(n.map((x) => [x.key, x.tone, x.text]), [['self-release', 'amber', 'A new Keel release for this device (keel 1.1.0, keel-board 0.3.0): an update starts by itself shortly, or run keel update.']]);
   // While one runs: "updating".
   const running = versionNotices({ devices: [], settings, self: 'a', local: status({ deviceId: 'a', version: '0.2.2', storeVersion: '0.2.2', release: rel, update: { state: 'running', startedAt: AT, pid: 1 } }) });
   assert.equal(running[0]?.text, 'A new Keel release for this device (keel 1.1.0, keel-board 0.3.0): updating.');
@@ -794,7 +794,7 @@ test('web versionNotices: a new release found by the daemon, for this device', a
     self: 'a',
     local: status({ deviceId: 'a', version: '0.2.2', release: rel, update: { state: 'failed', startedAt: AT, reason: 'boom' } }),
   });
-  assert.equal(failed[0].text, 'A new Keel release for this device (keel 1.1.0, keel-board 0.3.0): run keel setup update (boom).');
+  assert.equal(failed[0].text, 'A new Keel release for this device (keel 1.1.0, keel-board 0.3.0): run keel update (boom).');
   const current = versionNotices({ devices: [], settings, self: 'a', local: status({ deviceId: 'a', version: '0.2.2', release: { ...rel!, state: 'current' } }) });
   assert.deepEqual(current, []);
 });

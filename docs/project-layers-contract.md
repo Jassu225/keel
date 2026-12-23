@@ -143,7 +143,7 @@ It returns problems, each one line naming the field. Empty means good.
   `keel root`) and switched on in the project (`sourcePluginProblem`). Read
   side: `scripts/project-context`, the source guard and so everything that asks
   them (status line, pane, keel-board's `projects/<id>.sources`, Briefing) leave
-  such a source out while its plugin is not on; `keel setup doctor` names it
+  such a source out while its plugin is not on; `keel doctor` names it
   (`plugin:keel-<name>`).
 - `master.plugins`: strings. When `resolveRefs`, each (but `keel-master`) must be
   in the `masterPlugins` of a plugin switched on in the project (section 5).
@@ -197,7 +197,7 @@ shape can arrive from the store, from any device or the board, so its
 **`autoUpdate`** (boolean, default false) and **`requires`** (object, plugin
 name → `">=x.y.z"`) are about the plugin's own updates (`docs/keel-plugins.md`,
 "Updates"):
-- `keel setup update` (`update_dependents`) updates, after the Keel plugins,
+- `keel update` (`update_dependents`) updates, after the Keel plugins,
   every plugin that is not Keel's, is switched on in a listed project, has an
   `installed_plugins.json` record (not from a directory marketplace) and whose
   installed copy has `"autoUpdate": true`. It refreshes the plugin's marketplace

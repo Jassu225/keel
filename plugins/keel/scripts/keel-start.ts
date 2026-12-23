@@ -409,7 +409,7 @@ async function main(): Promise<void> {
   const picked = pickAgent({ flag: args.app, ticket: unitApp, ...(args.app || existing ? {} : defaultsFor(root)), isTyped: true });
   const note = pickNote(picked);
   if (note) console.log(chalk.yellow(`  ${note}`));
-  if (!isAgent(picked.id)) fail(`this unit runs in "${picked.id}", which this version of Keel doesn't know: keel setup update, or pick one with --app`);
+  if (!isAgent(picked.id)) fail(`this unit runs in "${picked.id}", which this version of Keel doesn't know: keel update, or pick one with --app`);
   if (picked.id !== DEFAULT_AGENT && existing && isAutoOn(fs.readFileSync(existing.file, 'utf8'))) {
     const ready = autoReadyFor(picked.id, root);
     if (!ready.ok) fail(`${ready.reason} Or turn auto-mode off first (the AUTO switch on its card).`);

@@ -4,7 +4,7 @@ Browser testing for Keel sessions. Switched on per project, like `keel-board`: i
 the project's checkout, `keel project plugins add keel-browser@keel` (after
 `keel project plugins seed` if it has no plugin list yet), then `keel setup sync`. It is then present in every session there, with no launcher. If the
 agent-browser tools are missing from a session, the plugin isn't installed or
-enabled in that project (`keel setup doctor` says which).
+enabled in that project (`keel doctor` says which).
 
 ## What's in it
 

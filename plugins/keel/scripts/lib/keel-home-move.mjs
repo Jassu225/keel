@@ -3,7 +3,7 @@
 //
 //   node keel-home-move.mjs shared   config/ and time/   (keel setup apply | shims, the SessionStart hook)
 //   node keel-home-move.mjs board    keel-board's folder (its bootstrap.sh, with the daemon stopped)
-//   node keel-home-move.mjs status   what is where, as JSON; changes nothing (keel setup doctor)
+//   node keel-home-move.mjs status   what is where, as JSON; changes nothing (keel doctor)
 //
 // `shared` and `board` print what they did, one line each, and nothing when
 // there was nothing to do. Exit 1: something could not be moved, and it is as it

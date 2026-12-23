@@ -667,7 +667,7 @@ export function leftToMove(p: MovePlan): number {
   return RENAMED.reduce((n, c) => n + p.rename[c].length, 0) + TAGGED.reduce((n, c) => n + p.tag[c].length, 0) + p.objects.length;
 }
 
-// ── the doctor's count (--count-v1 --json) ──────────────────────────────────
+// ── the count (--count-v1 --json) ──────────────────────────────────
 
 export interface V1Count {
   schemaVersion: number | null;
@@ -688,7 +688,7 @@ export interface V1Count {
   bucketError?: string;
 }
 
-/** How many project rows are still in the old format (no project), and bucket objects left: what `keel setup doctor`'s keel-board:schema line shows. */
+/** How many project rows are still in the old format (no project), and bucket objects left (`migrate-projects --count-v1`; the doctor of a keel before 2.40.0 reads it). */
 export async function countV1(store: MoveStore, bucket: BucketOps | null = null): Promise<V1Count> {
   // The move's project, else the store's only project; with neither, rows are not compared with their copies
   // and objects are counted but not compared.

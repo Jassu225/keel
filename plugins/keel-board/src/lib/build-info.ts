@@ -10,7 +10,7 @@
 // Install mode, decided by the folder's real path before any git call (a $HOME inside a dotfiles
 // work tree would otherwise make a copy a clone):
 //   keel         the folder is one of Keel's own copies, ~/.keel/plugins/<plugin>/code/<version>
-//                (docs/app-neutral-setup-plan.md, Step 3); updated only by `keel setup update`
+//                (docs/app-neutral-setup-plan.md, Step 3); updated only by `keel update`
 //   marketplace  the folder is under ~/.claude/plugins/cache/ (an installed copy)
 //   clone        the folder is in a git work tree (a clone, e.g. a directory marketplace)
 //   unknown      neither: it can't be updated by `keel-board update`

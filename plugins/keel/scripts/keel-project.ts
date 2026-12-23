@@ -841,7 +841,7 @@ program
               const again = withDependencies(closed.list, manifestOf, isTracked);
               if (again.added.length) write(again.list);
               added = again.added;
-            } else console.log(`  its files are not on this Mac yet, so the plugins it needs could not be checked: once they are, run this again (keel setup doctor says why)`);
+            } else console.log(`  its files are not on this Mac yet, so the plugins it needs could not be checked: once they are, run this again (keel doctor says why)`);
           }
           if (added.length) console.log(`  with what it needs: ${added.join(', ')}`);
           return;

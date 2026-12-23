@@ -1,10 +1,11 @@
 #!/bin/bash
-# keel setup — set up and check the Keel plugins on this machine. One tool behind
-# both entry points: plugins/keel/init (a clone or a first install) and a terminal (an
-# install). Idempotent; nothing that needs a secret or your consent happens
-# without asking.
+# keel setup — set up and check the Keel plugins on this machine (`keel doctor` and
+# `keel update` are this script too). One tool behind both entry points:
+# plugins/keel/init (a clone or a first install) and a terminal (an install).
+# Idempotent; nothing that needs a secret or your consent happens without asking.
 #
-#   keel setup doctor [--json]       read-only check of everything; exit 1 on errors
+#   keel doctor [--json]             read-only check of everything, each line as it is checked;
+#                                  exit 1 on errors
 #   keel setup apply [--dev] [--yes] folders, registry, shims, PATH line, deps, project
 #                                  path, legacy import; --dev also loads the clone
 #                                  as a directory marketplace (claude plugin ...)
@@ -38,7 +39,7 @@
 #   keel setup version [--json]      each Keel plugin's version: the copy the commands run,
 #                                  the one Claude loads, the marketplace's newest, and
 #                                  keel-board's daemon and store; with the fix when behind
-#   keel setup update [--check] [--no-restart] [--json] [--auto]   bring every Keel plugin
+#   keel update [--check] [--no-restart] [--json] [--auto]   bring every Keel plugin
 #                                  on this machine to the newest release: installed, each
 #                                  out-of-date install (the checkout and every worktree)
 #                                  through `claude plugin update`; a clone on a clean
@@ -119,12 +120,12 @@ MARKETPLACE=keel
 # `keel setup` comes first and alone (`claude-settings --self`, which you run): once
 # it is excluded, Claude can run the rest of setup, including the other entries
 # (after you agree). Claude Code matches an entry on the command's words, so
-# `keel setup *` frees `keel setup doctor` while `keel root x` stays sandboxed:
+# `keel setup *` frees `keel setup copies` while `keel root x` stays sandboxed:
 # each `keel` subcommand that needs it has its own entry, the rest stay inside
 # (keel root, keel statusline, keel worktree remove, keel spec-metadata, keel help).
 # A plugin's command (linear, slack, grain, keel-board, keel-messaging) only when that plugin is
 # on this Mac (PLUGIN_EXCLUDED).
-EXCLUDED=(gh "keel setup" "keel config" "keel project" "keel start" "keel time"
+EXCLUDED=(gh "keel setup" "keel doctor" "keel update" "keel config" "keel project" "keel start" "keel time"
   "keel session start" "keel session restart" "keel master start" "keel master restart" "keel master stop")
 SELF_EXCLUDED="keel setup"
 # plugin:command, excluded when the plugin is found here (ksr_live_root).
@@ -182,10 +183,27 @@ rc_file() {
 }
 
 # ── doctor ──────────────────────────────────────────────────────────────────
-CHECKS=()
+# LIVE (keel doctor in a terminal or a pipe): each line is printed as its check is done;
+# else (--json) they are collected.
+CHECKS=() LIVE=0 ERRORS=0
 check() { # id level(error|warn|info) ok(0|1) message [fix]
+  if [ "$LIVE" = 1 ]; then
+    local mark="info "
+    if [ "$3" = 1 ]; then mark="ok   "
+    elif [ "$2" = error ]; then mark="ERR  "; ERRORS=$((ERRORS + 1))
+    elif [ "$2" = warn ]; then mark="warn "; fi
+    checking
+    printf '  %s%s\n' "$mark" "$4"
+    [ "$3" = 1 ] || [ -z "${5:-}" ] || printf '         → %s\n' "$5"
+    return 0
+  fi
   CHECKS+=("$(jq -nc --arg id "$1" --arg level "$2" --argjson ok "$3" --arg msg "$4" --arg fix "${5:-}" \
     '{id:$id,level:$level,ok:($ok==1),message:$msg,fix:(if $fix=="" then null else $fix end)}')")
+}
+# What a slow check is at, on a terminal only: the next line takes its place (no argument: cleared).
+checking() { # [what]
+  [ "$LIVE" = 1 ] && [ -t 1 ] && printf '\r\033[K%s' "${1:+  …    checking $1}"
+  return 0
 }
 have() { command -v "$1" >/dev/null 2>&1; }
 # The project setup works on: the checkout KEEL_PROJECT_ROOT_PATH names (an older setup), else the
@@ -302,14 +320,14 @@ version_check() { # data-dir
   local level ok msg fix
   IFS=$'\t' read -r level ok msg fix <<<"$row"
   check keel-board:version "$level" "$ok" "$msg" "$fix"
-  # The daemon's hourly release check (`keel setup update --check`), when it has run.
+  # The daemon's hourly release check (`keel update --check`), when it has run.
   row="$(jq -r '
     (.release // null) as $r | select($r | type == "object")
     | ($r.checkedAt // "" | tostring | .[0:16] | sub("T"; " ")) as $at
     | ([$r.plugins[]? | select(.installed != .latest) | "\(.plugin) \(.installed // "?") → \(.latest // "?")"] | join(", ")) as $new
-    | if $r.state == "available" then ["warn", 0, "a new Keel release: \($new)\(if $at != "" then " (checked \($at))" else "" end)", "keel setup update   (keel-board also runs it itself)"]
+    | if $r.state == "available" then ["warn", 0, "a new Keel release: \($new)\(if $at != "" then " (checked \($at))" else "" end)", "keel update   (keel-board also runs it itself)"]
       elif $r.state == "current" then ["info", 1, "Keel plugins are the newest release\(if $at != "" then " (checked \($at))" else "" end)", ""]
-      elif $r.state == "failed" then ["info", 0, "the release check failed: \($r.reason // "see ~/.keel/config/update.log")", "keel setup update --check"]
+      elif $r.state == "failed" then ["info", 0, "the release check failed: \($r.reason // "see ~/.keel/config/update.log")", "keel update --check"]
       elif $r.state == "refused" then ["info", 1, "no release check: \($r.reason // "refused")", ""]
       else empty end | @tsv' "$f" 2>/dev/null)"
   [ -n "$row" ] || return 0
@@ -389,35 +407,12 @@ machines_check() { # keel-board data dir (or "")
   fi
 }
 
-# This device's open keel-board problems: <data-dir>/errors.json, written by the
-# daemon (a store listener that stopped, a job that keeps failing); the board's
-# Errors page (/errors) lists them.
-# The one-time project move (keel-board README, "Moving to several projects"):
-# version-status.json says the daemon is waiting for it (needsProjectMove). Once
-# the store is in the per-project format, rows an older Mac wrote late can still
-# lack a project: `keel-board migrate-projects --count-v1 --json` counts them (a
-# store read, bounded to 20 s; an older keel-board without the command says nothing).
-schema_check() { # flow-root data-dir
-  local flow="$1" dd="$2" f need sv out n fbin=keel-board
-  f="$dd/version-status.json"
-  [ -n "$dd" ] && [ -f "$f" ] || return 0   # version_check says it is unknown
-  need="$(jq -r '.needsProjectMove // false' "$f" 2>/dev/null)"
-  sv="$(jq -r '.storeSchemaVersion // 0' "$f" 2>/dev/null)"
-  if [ "$need" = true ]; then
-    check keel-board:schema error 0 "the one-time project move is needed: run \`keel-board migrate-projects\` in a terminal on one Mac (until then this device's board is read-only and its store writes are off)" "! keel-board migrate-projects"
-    return 0
-  fi
-  [ "${sv:-0}" -ge 2 ] 2>/dev/null || return 0
-  have keel-board || fbin="$flow/bin/keel-board"
-  if have perl; then out="$(perl -e 'alarm shift; exec @ARGV' 20 "$fbin" migrate-projects --count-v1 --json 2>/dev/null)"
-  else out="$("$fbin" migrate-projects --count-v1 --json 2>/dev/null)"; fi
-  n="$(jq -r '.total // empty' <<<"$out" 2>/dev/null)"
-  [ -n "$n" ] || return 0
-  if [ "$n" -gt 0 ] 2>/dev/null; then
-    check keel-board:schema warn 0 "$n row(s) in the store have no project yet (an older Mac wrote them after the move): run \`keel-board migrate-projects --go\` again" "! keel-board migrate-projects --go"
-  else
-    check keel-board:schema info 1 "the store is in the per-project format (data format $sv); no rows left to move"
-  fi
+# The one-time move to the per-project format (keel-board migrate-projects), as the daemon found it.
+schema_check() { # data-dir
+  local f="$1/version-status.json"
+  [ -n "$1" ] && [ -f "$f" ] || return 0   # version_check says it is unknown
+  [ "$(jq -r '.needsProjectMove // false' "$f" 2>/dev/null)" = true ] || return 0
+  check keel-board:schema error 0 "the one-time project move is needed: run \`keel-board migrate-projects\` in a terminal on one Mac (until then this device's board is read-only and its store writes are off)" "! keel-board migrate-projects"
 }
 # Keel's files in ~/.keel (docs/keel-home-plan.md; lib/keel-home-move.mjs status):
 # not moved yet, an old and a new folder both there (the move touches neither), a
@@ -547,6 +542,10 @@ projects_sync_check() { # data-dir
   fi
   check projects:sync info 1 "project settings are synced (last sync $(jq -r '.lastSyncAt // "unknown"' "$f" 2>/dev/null))"
 }
+
+# This device's open keel-board problems: <data-dir>/errors.json, written by the
+# daemon (a store listener that stopped, a job that keeps failing); the board's
+# Errors page (/errors) lists them.
 errors_check() { # data-dir
   local dd="$1" f n list
   f="$dd/errors.json"
@@ -695,7 +694,10 @@ old_excluded() {
 
 doctor() {
   local json=0; [ "${1:-}" = --json ] && json=1
-  CHECKS=()
+  local mode; mode="$(load_mode)"
+  has_claude || mode=none
+  CHECKS=() ERRORS=0 LIVE=$((1 - json))
+  [ "$json" = 1 ] || say "load mode: $mode"
   local apps; apps="$(keel_apps_present | paste -sd ' ' -)"
   if [ -n "$apps" ]; then check apps info 1 "apps: $(printf '%s' "$apps" | sed 's/ /, /; s/claude/Claude Code/; s/codex/Codex/')"
   else check apps error 0 "neither Claude Code nor Codex is installed on this Mac: Keel runs its sessions in one of them" "install Claude Code or Codex, then: keel setup apply"; fi
@@ -723,8 +725,6 @@ doctor() {
 
   home_check
 
-  local mode; mode="$(load_mode)"
-  has_claude || mode=none
   has_claude && case "$mode" in
     dev-marketplace) check load info 1 "plugins load from the clone (directory marketplace $MARKETPLACE)" ;;
     marketplace) check load info 1 "plugins installed from the $MARKETPLACE marketplace" ;;
@@ -799,11 +799,12 @@ doctor() {
   done
   if ! has_claude; then :
   elif [ ${#drift[@]} = 0 ]; then check plugins:copies info 1 "the Keel commands run the copies Claude loads"
-  else check plugins:copies warn 0 "the Keel commands here run another copy than Claude loads in the checkout: ${drift[*]}" "keel setup update"; fi
+  else check plugins:copies warn 0 "the Keel commands here run another copy than Claude loads in the checkout: ${drift[*]}" "keel update"; fi
 
   # Token files must not sit in a plugin folder: a marketplace install copies the
   # whole folder (gitignored files included) into ~/.claude/plugins/cache.
   local leaks=() lf
+  checking "the plugin folders for token files"
   for p in "${KEEL_PLUGINS[@]}"; do
     root="$(ksr_live_root "$p" 2>/dev/null)" || continue
     while IFS= read -r lf; do leaks+=("$lf"); done < <(find "$root" -maxdepth 3 -name '.env*' ! -name '*.example' -not -path '*/node_modules/*' 2>/dev/null)
@@ -885,9 +886,10 @@ doctor() {
     fi
     if launchctl print "gui/$(id -u)/com.keel.board" >/dev/null 2>&1; then check keel-board:daemon warn 1 "keel-board daemon loaded"
     else check keel-board:daemon warn 0 "keel-board daemon not loaded" "keel-board start"; fi
+    checking "keel-board's store"
     device_check "$flow" "$dd" "$dbp"
     version_check "$dd"
-    schema_check "$flow" "$dd"
+    schema_check "$dd"
     errors_check "$dd"
     datadir_check "$dd"
     flow_projects_check "$dd"
@@ -905,17 +907,15 @@ doctor() {
     statusline_check
     remote_control_check
   fi
+  checking Codex
   codex_check
   messaging_check
+  checking
 
+  if [ "$json" = 0 ]; then [ "$ERRORS" = 0 ]; return; fi
   local all; all="$(printf '%s\n' "${CHECKS[@]}" | jq -s --arg mode "$mode" \
     '{mode:$mode, errors:(map(select(.level=="error" and (.ok|not)))|length), checks:.}')"
-  if [ "$json" = 1 ]; then printf '%s\n' "$all"
-  else
-    printf '%s\n' "$all" | jq -r '"load mode: \(.mode)", (.checks[] |
-      (if .ok then "  ok   " elif .level=="error" then "  ERR  " elif .level=="warn" then "  warn " else "  info " end)
-      + .message + (if (.ok|not) and .fix then "\n         → " + .fix else "" end))'
-  fi
+  printf '%s\n' "$all"
   [ "$(printf '%s' "$all" | jq '.errors')" = 0 ]
 }
 
@@ -992,7 +992,7 @@ codex_check() {
 update_codex() { # keel-root
   local dir="${1:-$KEEL_ROOT_DIR}" out line
   have node && [ -f "$dir/scripts/codex-setup.mjs" ] || return 0
-  out="$(node "$dir/scripts/codex-setup.mjs" update </dev/null 2>&1)" || ulog "Codex's copy of Keel was not brought level (keel setup doctor)"
+  out="$(node "$dir/scripts/codex-setup.mjs" update </dev/null 2>&1)" || ulog "Codex's copy of Keel was not brought level (keel doctor)"
   [ -z "$out" ] || while IFS= read -r line; do ulog "$line"; done <<<"$out"
 }
 # Each project's shared plugin list, applied here by the NEW copy, under this run's lock. Never
@@ -1003,7 +1003,7 @@ update_sync() { # keel-root
   out="$(KEEL_UPDATE_LOCK_PID=$$ "$dir/scripts/keel-setup" sync --auto </dev/null 2>&1)"; rc=$?
   [ "$rc" = 2 ] && return 0
   [ -z "$out" ] || while IFS= read -r line; do ulog "$line"; done <<<"$out"
-  [ "$rc" = 0 ] || ulog "a project's shared plugin list was not applied here (keel setup sync; keel setup doctor)"
+  [ "$rc" = 0 ] || ulog "a project's shared plugin list was not applied here (keel setup sync; keel doctor)"
 }
 
 # Installs for the whole user (plugin-sync.ts --doctor, which has the rules; nothing is changed).
@@ -1335,7 +1335,7 @@ ip_entries() {
 # main checkout's .claude/settings.local.json), at the version current then and without
 # `auto`, and the sessions there load it. Neither Claude's auto-update nor
 # `claude plugin update --scope local` (it takes the first local entry, the
-# checkout's, whatever the cwd) ever moves it, so keel setup update brings it
+# checkout's, whatever the cwd) ever moves it, so keel update brings it
 # level with the checkout's (align_worktree_entry). Prints the main checkout;
 # fails when the entry is not such a worktree entry.
 shadowing_checkout() { # plugin projectPath
@@ -1497,8 +1497,8 @@ versions() {
     latest="$(marketplace_version "$p")"
     local state="up to date" fix=""
     if [ -z "$inst" ] && [ -z "$reg" ]; then state="not installed"
-    elif [ -n "$inst" ] && ver_lt "$clv" "$latest"; then state="Claude loads $clv, the marketplace has $latest"; fix="keel setup update"
-    elif [ -n "$inst" ] && [ "$reg" != "$inst" ] && [ "$cmdv" != "$clv" ]; then state="the commands run $cmdv, Claude loads $clv"; fix="keel setup update"
+    elif [ -n "$inst" ] && ver_lt "$clv" "$latest"; then state="Claude loads $clv, the marketplace has $latest"; fix="keel update"
+    elif [ -n "$inst" ] && [ "$reg" != "$inst" ] && [ "$cmdv" != "$clv" ]; then state="the commands run $cmdv, Claude loads $clv"; fix="keel update"
     fi
     rows+=("$(jq -nc --arg p "$p" --arg c "$cmdv" --arg cr "$reg" --arg l "$clv" --arg lr "$inst" --arg m "$latest" --arg s "$state" --arg f "$fix" \
       '{plugin:$p, commands:{version:$c, root:$cr}, claude:{version:$l, root:$lr}, marketplace:$m, state:$s, fix:(if $f=="" then null else $f end)}')")
@@ -1532,7 +1532,7 @@ versions() {
 }
 
 # ── update ──────────────────────────────────────────────────────────────────
-# `keel setup update [--check] [--no-restart] [--json] [--auto]`: every Keel plugin
+# `keel update [--check] [--no-restart] [--json] [--auto]`: every Keel plugin
 # on this machine to the newest release, the way `plannotator update` does it:
 # one run at a time (${KEEL_CONFIG_DIR}/update.lock: a folder holding pid and
 # startedAt; stale when its pid is gone or after 2 h), logged to
@@ -1572,7 +1572,7 @@ U_ANY=0 U_REFRESHED=" " U_REFRESH_ERR="" U_DEP_CHANGED=0 U_APP_PLUG="" U_APP_PRO
 U_CLAUDE="$(keel_app_bin claude 2>/dev/null || echo "${KEEL_CLAUDE_BIN:-claude}")"
 
 ulog() { # a line for the person (stderr with --json) and update.log
-  printf '[%s] [keel setup update] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" 2>/dev/null >>"$U_LOG"
+  printf '[%s] [keel update] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" 2>/dev/null >>"$U_LOG"
   if [ "$U_JSON" = 1 ]; then printf '%s\n' "$*" >&2; else printf '%s\n' "$*"; fi
 }
 ulog_out() { # a command's output: update.log only, indented
@@ -1587,7 +1587,7 @@ u_net_hint() { # command output
   local port
   port="$(printf '%s' "$1" | sed -n -E "s/.*(Failed to connect to|connect to) (127\.0\.0\.1|localhost) port ([0-9]+).*/\3/p" | head -1)"
   [ -n "$port" ] || return 0
-  printf " (not GitHub: this shell's proxy setting (HTTPS_PROXY/ALL_PROXY) points at port %s on this Mac, where nothing listens; it comes from a sandboxed or ended session. Run keel setup update in a plain terminal, or leave it to keel-board's daemon)" "$port"
+  printf " (not GitHub: this shell's proxy setting (HTTPS_PROXY/ALL_PROXY) points at port %s on this Mac, where nothing listens; it comes from a sandboxed or ended session. Run keel update in a plain terminal, or leave it to keel-board's daemon)" "$port"
 }
 
 # Take update.lock. 1 = held by a live run (its pid alive and under 2 h old).
@@ -1731,7 +1731,7 @@ update_plugin_entries() { # check(0|1) plugin [extra JSON for its U_PLUG line]
 
 # ── plugins that build on Keel ──────────────────────────────────────────────
 # A plugin that is not Keel's but builds on it (a project's own plugin, such as
-# a project profile plugin with daemon jobs) is updated by `keel setup update` too, after
+# a project profile plugin with daemon jobs) is updated by `keel update` too, after
 # the Keel plugins, when its author opted in and this Mac uses it:
 #   - it is switched on in a project on the list (ksp_plugins_on);
 #   - it is installed (an installed_plugins.json record), from a marketplace that
@@ -1901,7 +1901,7 @@ copy_check() {
     if [ -n "$held" ]; then
       check "keel:copy:$p" info 1 "$p $v (Keel's own copy), held by keel setup copies use until a release newer than $held (keel setup copies use $p $held ends it)"
     elif [ -n "$iv" ] && [ "$iv" != "$v" ]; then
-      check "keel:copy:$p" warn 0 "$p: Keel runs $v, Claude Code loads $iv" "keel setup update"
+      check "keel:copy:$p" warn 0 "$p: Keel runs $v, Claude Code loads $iv" "keel update"
     else check "keel:copy:$p" info 1 "$p $v (Keel's own copy)"; fi
   done
   if [ "$any" = 0 ] && [ -z "$d" ] && [ "$(load_mode)" != dev-marketplace ]; then
@@ -2136,7 +2136,7 @@ update_cmd() {
   for a in "$@"; do
     case "$a" in
       --check) check=1 ;; --no-restart) restart=0 ;; --json) U_JSON=1 ;; --auto) by=auto ;;
-      *) echo "keel setup update: unknown option $a (usage: keel setup update [--check] [--no-restart] [--json] [--auto])" >&2; return 2 ;;
+      *) echo "keel update: unknown option $a (usage: keel update [--check] [--no-restart] [--json] [--auto])" >&2; return 2 ;;
     esac
   done
   local cfg; cfg="$(ksc_dir)"
@@ -2144,7 +2144,7 @@ update_cmd() {
   U_LOG="$cfg/update.log" U_LOCK="$cfg/update.lock"
   # A shell that can't write there (a sandboxed one) would read every lock as taken or stale: say what it is.
   if ! { [ -d "$cfg" ] && [ -w "$cfg" ]; }; then
-    U_STATE=failed U_REASON="$cfg can't be written from this shell (a sandboxed session's?): run keel setup update in a plain terminal, or leave it to keel-board's daemon"
+    U_STATE=failed U_REASON="$cfg can't be written from this shell (a sandboxed session's?): run keel update in a plain terminal, or leave it to keel-board's daemon"
     update_report "$by" false; return 1
   fi
   if ! update_lock; then
@@ -2193,7 +2193,7 @@ update_cmd() {
     # Once per Mac: the KEEL_PROJECT_ROOT_PATH checkout comes onto the project
     # list (after the dependencies: the import runs keel project). The hooks do
     # the same when they first run, so a failure here only delays it.
-    ksp_import_legacy force || ulog "the project list was not written: a new Claude session tries again (keel setup doctor)"
+    ksp_import_legacy force || ulog "the project list was not written: a new Claude session tries again (keel doctor)"
     if [ "$restart" = 1 ] && [ "$U_FLOW_CHANGED" = 1 ]; then
       local flow; flow="$(cd "${proj:-$PWD}" 2>/dev/null; update_root keel-board 2>/dev/null)" || flow=""
       if [ -n "$flow" ] && [ -x "$flow/bin/keel-board" ]; then
@@ -2243,7 +2243,7 @@ update_report() { # by restarted
   line="$(jq -r '
     ([.plugins[] | select(.from != .to) | "\(.plugin) \(.from // "?") → \(.to // "?")"] | join(", ")) as $c
     | if .state == "updated" then "updated: \($c)" + (if .restarted then "; keel-board restarted" else "" end) + (if .reason then "; not done: \(.reason)" else "" end)
-      elif .state == "available" then "a new release: \($c) (install: keel setup update)" + (if .reason then "; failed: \(.reason)" else "" end)
+      elif .state == "available" then "a new release: \($c) (install: keel update)" + (if .reason then "; failed: \(.reason)" else "" end)
       elif .state == "current" then "every Keel plugin is the newest release"
       else "\(.state): \(.reason // "")" end' <<<"$all")"
   ulog "done: $line"
@@ -2317,7 +2317,7 @@ home_move() {
   node "$SCRIPT_DIR/lib/keel-home-move.mjs" shared 2>&1 || true
 }
 
-# `keel setup shims` (quiet; `keel setup update` runs it from the NEW copy): the
+# `keel setup shims` (quiet; `keel update` runs it from the NEW copy): the
 # shims as this version writes them, and the registry pruned to clone roots
 # that still exist.
 shims_refresh() {
@@ -2497,7 +2497,7 @@ apply() {
   apply_store "$first"
   say "== projects"
   # A checkout named by KEEL_PROJECT_ROOT_PATH (an older setup) comes onto the list once by itself.
-  if ksc_project_root >/dev/null 2>&1 && ! ksp_import_legacy force; then say "  $(ksc_project_root) could not be put on the project list: keel setup doctor"; fi
+  if ksc_project_root >/dev/null 2>&1 && ! ksp_import_legacy force; then say "  $(ksc_project_root) could not be put on the project list: keel doctor"; fi
   apply_projects
 
   if "$SCRIPT_DIR/keel-config" import-legacy --dry-run 2>/dev/null | grep -q '^would'; then
@@ -2539,13 +2539,13 @@ apply() {
   apply_apps
 
   # Only what is still missing: the fixes of the doctor checks that fail.
-  [ "$first" = 1 ] && say "== Keel is installed (keel setup doctor checks it at any time)"
+  [ "$first" = 1 ] && say "== Keel is installed (keel doctor checks it at any time)"
   say "== next"
   local todo dj
   dj="$(doctor --json 2>/dev/null)"
   todo="$(printf '%s' "$dj" | jq -r '.checks[] | select((.ok|not) and .fix != null and .level != "info") | "  \(.fix)    (\(.message))"' 2>/dev/null)"
   if [ -n "$todo" ]; then printf '%s\n' "$todo"
-  else say "  nothing left to do (details: keel setup doctor)"; fi
+  else say "  nothing left to do (details: keel doctor)"; fi
   local opt=() line
   if has_claude; then
     is_ks_statusline "$(effective_statusline || true)" \
@@ -3082,7 +3082,7 @@ claude_moved() { # 0 when the move to installs for the whole user is finished he
   [ "$(jq -r '.claude.installs // empty' "$(ksc_dir)/apps.json" 2>/dev/null)" = user ]
 }
 plugin_sync() { node --import "$SCRIPT_DIR/node_modules/tsx/dist/loader.mjs" "$SCRIPT_DIR/plugin-sync.ts" "$@"; }
-# update.lock for a command that installs or switches (let go when it exits); under `keel setup update`,
+# update.lock for a command that installs or switches (let go when it exits); under `keel update`,
 # which holds it, nothing to take. 0 held, 3 another run holds it, 1 it can't be written here.
 sync_lock() { # who, json(0|1)
   local cfg why; cfg="$(ksc_dir)"
@@ -3202,7 +3202,7 @@ claude_installs_cmd() {
   if [ "$json" = 1 ]; then plugin_sync --claude-installs --json; else plugin_sync --claude-installs; fi
 }
 
-sub="${1:-doctor}"; [ $# -gt 0 ] && shift
+sub="${1:-help}"; [ $# -gt 0 ] && shift
 case "$sub" in
   doctor) doctor "$@" ;;
   apply) apply "$@" ;;
@@ -3223,6 +3223,6 @@ case "$sub" in
   codex) have node || { echo "keel setup codex needs node: keel setup tools" >&2; exit 1; }; node "$SCRIPT_DIR/codex-setup.mjs" setup "$@" ;;
   -h|--help|help) awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0" ;;
   *) echo "keel setup: unknown command $sub (try: keel setup help)" >&2; exit 2 ;;
-# `exit` on the same line as `esac`: `keel setup update` may rewrite this file
+# `exit` on the same line as `esac`: `keel update` may rewrite this file
 # (git pull), and bash reads a script as it runs it.
 esac; exit $?

@@ -2,7 +2,7 @@
 // "Step 5"): this working tree is the "remote" repository, the home folder is a fake one with no
 // ~/.claude, and the starter clone's `init` makes Keel's own copy and hands over to it. Then the
 // shim, a Codex hook through it, the doctor (no Claude Code check, nothing written into ~/.claude),
-// a project, and `keel setup update` in `keel` mode. A fake npm links this clone's node_modules.
+// a project, and `keel update` in `keel` mode. A fake npm links this clone's node_modules.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -67,7 +67,7 @@ test('init from a starter clone: Keel\'s own copy, shims, no ~/.claude, the doct
   const hook = run('/bin/bash', ['-c', '"$HOME/.local/bin/keel" hook event'], { input: JSON.stringify({ hook_event_name: 'SessionStart', cwd: home, session_id: 'x' }) });
   assert.equal(hook.status, 0, hook.stderr);
   // The doctor: apps named, no Claude Code check, Codex's own line not "optional".
-  const d = run(join(home, '.local/bin/keel'), ['setup', 'doctor', '--json']);
+  const d = run(join(home, '.local/bin/keel'), ['doctor', '--json']);
   const doc = JSON.parse(d.stdout) as { mode: string; checks: { id: string; ok: boolean; level: string; message: string }[] };
   const ids = doc.checks.map((c) => c.id);
   assert.equal(doc.mode, 'none');
@@ -78,18 +78,18 @@ test('init from a starter clone: Keel\'s own copy, shims, no ~/.claude, the doct
   assert.ok(!existsSync(join(home, '.claude')), 'the doctor wrote nothing of Claude Code');
 });
 
-test('a project, then keel setup update takes Keel\'s copy (keel mode)', { timeout: 900_000 }, () => {
+test('a project, then keel update takes Keel\'s copy (keel mode)', { timeout: 900_000 }, () => {
   const proj = join(home, 'work/proj');
   mkdirSync(proj, { recursive: true });
   execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: proj });
   execFileSync('git', ['commit', '-q', '--allow-empty', '-m', 'x'], { cwd: proj, env: { ...process.env, ...GIT_ID } });
   const add = run(join(home, '.local/bin/keel'), ['project', 'add', '--yes', '--no-board'], { cwd: proj });
   assert.equal(add.status, 0, `${add.stdout}\n${add.stderr}`);
-  const doc = JSON.parse(run(join(home, '.local/bin/keel'), ['setup', 'doctor', '--json']).stdout) as { checks: { id: string; ok: boolean; level: string }[] };
+  const doc = JSON.parse(run(join(home, '.local/bin/keel'), ['doctor', '--json']).stdout) as { checks: { id: string; ok: boolean; level: string }[] };
   const noList = doc.checks.find((c) => c.id.startsWith('plugins:list:'));
   assert.equal(noList?.level, 'warn', 'a project without a shared list is said, as a warning without Claude Code');
   assert.ok(!doc.checks.some((c) => c.id === 'projects:none'));
-  const u = run(join(home, '.local/bin/keel'), ['setup', 'update', '--json', '--no-restart']);
+  const u = run(join(home, '.local/bin/keel'), ['update', '--json', '--no-restart']);
   const j = JSON.parse(u.stdout.trim().split('\n').pop() ?? '{}') as { mode?: string; state?: string; reason?: string };
   assert.equal(j.mode, 'keel', u.stderr);
   assert.ok(['current', 'updated'].includes(j.state ?? ''), `${j.state}: ${j.reason}`);
@@ -125,7 +125,7 @@ test('a project\'s own plugin from another marketplace, without Claude Code: lis
   mkdirSync(ks);
   execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: ks });
   release('0.1.0', { keel: '>=2.0.0' });
-  const other = () => (JSON.parse(keel(['setup', 'doctor', '--json']).stdout) as { checks: { id: string; ok: boolean; message: string; fix: string | null }[] }).checks.find((c) => c.id.startsWith('plugins:other:'));
+  const other = () => (JSON.parse(keel(['doctor', '--json']).stdout) as { checks: { id: string; ok: boolean; message: string; fix: string | null }[] }).checks.find((c) => c.id.startsWith('plugins:other:'));
   const applied = () => (Object.values(JSON.parse(readFileSync(join(home, '.keel/config/projects.json'), 'utf8')).projects)[0] as { keelPluginsApplied?: string[] }).keelPluginsApplied;
 
   assert.equal(keel(['project', 'plugins', 'seed']).status, 0);
@@ -141,7 +141,7 @@ test('a project\'s own plugin from another marketplace, without Claude Code: lis
   assert.equal(lost?.ok, false);
   assert.match(lost?.message ?? '', /no copy of ks-own: .*can't be read/);
   // An update tries again at once, and brings it.
-  const u = keel(['setup', 'update', '--json', '--no-restart']);
+  const u = keel(['update', '--json', '--no-restart']);
   const j = JSON.parse(u.stdout.trim().split('\n').pop() ?? '{}') as { state: string; plugins: { plugin: string; from: string | null; to: string; dependent?: boolean }[] };
   assert.equal(j.state, 'updated', u.stderr);
   assert.deepEqual(j.plugins.filter((p) => p.plugin === 'ks-own').map((p) => [p.from, p.to, p.dependent]), [[null, '0.1.0', true]]);
@@ -154,11 +154,11 @@ test('a project\'s own plugin from another marketplace, without Claude Code: lis
   assert.match(ev.stdout, /plugins\/ks-own\/code\/0\.1\.0\/scripts\/b\.sh\n$/);
   // A release that needs a newer Keel is held: the check offers nothing, so keel-board doesn't loop.
   release('0.2.0', { keel: '>=99.0.0' });
-  const held = JSON.parse(keel(['setup', 'update', '--check', '--json']).stdout.trim().split('\n').pop() ?? '{}') as { state: string; plugins: { plugin: string; from: string; to: string; held?: string; offered?: string }[] };
+  const held = JSON.parse(keel(['update', '--check', '--json']).stdout.trim().split('\n').pop() ?? '{}') as { state: string; plugins: { plugin: string; from: string; to: string; held?: string; offered?: string }[] };
   assert.equal(held.state, 'current');
   assert.deepEqual(held.plugins.filter((p) => p.plugin === 'ks-own').map((p) => [p.from, p.to, p.offered]), [['0.1.0', '0.1.0', '0.2.0']]);
   release('0.3.0', { keel: '>=2.0.0' });
-  const again = JSON.parse(keel(['setup', 'update', '--json', '--no-restart']).stdout.trim().split('\n').pop() ?? '{}') as { state: string };
+  const again = JSON.parse(keel(['update', '--json', '--no-restart']).stdout.trim().split('\n').pop() ?? '{}') as { state: string };
   assert.equal(again.state, 'updated');
   assert.equal(readlinkSync(join(home, '.keel/plugins/ks-own/code/current')), '0.3.0');
   // The next sync makes nothing and says nothing of it.
@@ -177,7 +177,7 @@ test('a project\'s own plugin from another marketplace, without Claude Code: lis
 });
 
 test('with only Claude Code: no Codex check; the built-in agent is Claude Code', { timeout: 300_000 }, () => {
-  const d = run(join(home, '.local/bin/keel'), ['setup', 'doctor', '--json'], { extra: { KEEL_APPS: 'claude' } });
+  const d = run(join(home, '.local/bin/keel'), ['doctor', '--json'], { extra: { KEEL_APPS: 'claude' } });
   const doc = JSON.parse(d.stdout) as { checks: { id: string; message: string }[] };
   assert.match(doc.checks.find((c) => c.id === 'apps')?.message ?? '', /^apps: Claude Code$/);
   assert.ok(!doc.checks.some((c) => c.id.startsWith('codex')), 'no Codex check without Codex');

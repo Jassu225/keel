@@ -2,7 +2,7 @@
 // `keel-setup doctor --json` is what keel setup apply reads: pin its shape, and that it
 // reports missing config without touching anything (throwaway HOME).
 import assert from 'node:assert/strict'
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -66,6 +66,34 @@ test('doctor --json: sandbox on → keel-setup first, then the Keel commands', (
   const sandbox = out.checks.find((c) => c.id === 'sandbox')
   assert.equal(sandbox?.ok, false)
   assert.equal(sandbox?.level, 'warn')
+})
+
+test('keel doctor prints each line as it is checked, the same checks as --json; the old names only name the new', async () => {
+  const home = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'keel-setup-'))
+  mkdirSync(join(home, '.claude'), { recursive: true })
+  writeFileSync(join(home, '.claude', 'settings.json'), '{}')
+  const env = { PATH: process.env.PATH ?? '', HOME: home, TMPDIR: process.env.TMPDIR ?? tmpdir(), KEEL_SECURITY_BIN: '/usr/bin/false', KSC_LEGACY_FILES: '', KEEL_CLAUDE_BIN: '/usr/bin/false' }
+  const keel = join(SCRIPTS_DIR, 'keel')
+  const json = spawnSync(keel, ['doctor', '--json'], { encoding: 'utf8', env, timeout: 90_000 })
+  const { mode, errors, checks } = JSON.parse(json.stdout) as { mode: string; errors: number; checks: { level: string; ok: boolean; message: string; fix: string | null }[] }
+
+  const chunks: string[] = []
+  const child = spawn(keel, ['doctor'], { env, stdio: ['ignore', 'pipe', 'ignore'] })
+  child.stdout.setEncoding('utf8').on('data', (d: string) => chunks.push(d))
+  const code = await new Promise((done) => child.on('close', done))
+  const mark = (c: { level: string; ok: boolean }) => (c.ok ? 'ok   ' : c.level === 'error' ? 'ERR  ' : c.level === 'warn' ? 'warn ' : 'info ')
+  assert.equal(
+    chunks.join(''),
+    [`load mode: ${mode}`, ...checks.flatMap((c) => [`  ${mark(c)}${c.message}`, ...(!c.ok && c.fix ? [`         → ${c.fix}`] : [])]), ''].join('\n'),
+  )
+  assert.ok(chunks.length > 3, `it came in ${chunks.length} piece(s)`)
+  assert.equal(code, errors ? 1 : 0)
+  assert.equal(json.status, code)
+
+  for (const c of ['doctor', 'update']) {
+    const r = spawnSync(keel, ['setup', c], { encoding: 'utf8', env, timeout: 20_000 })
+    assert.deepEqual([r.status, r.stdout, r.stderr], [2, '', `keel setup ${c} is now: keel ${c}\n`])
+  }
 })
 
 test('doctor: a Keychain entry with an EMPTY value counts as unset', () => {
@@ -294,7 +322,7 @@ test('keel-board:release: absent → no line; available → a warning naming the
   assert.equal(avail?.level, 'warn')
   assert.equal(avail?.ok, false)
   assert.equal(avail?.message, 'a new Keel release: keel 1.0.6 → 1.0.7 (checked 2026-11-16 10:00)')
-  assert.match(avail?.fix ?? '', /^keel setup update/)
+  assert.match(avail?.fix ?? '', /^keel update/)
   const cur = deviceDoctor('pocketbase', null, {
     ...VERSION_BASE,
     release: { checkedAt: '2026-11-16T10:00:00Z', state: 'current', plugins: [], reason: null },
@@ -498,7 +526,7 @@ test('update (installed): marketplace refresh, then one claude call per out-of-d
   assert.deepEqual(lines(join(f.home, 'flow-calls')), [`${join(f.cache, 'keel-board', '0.3.0')}|${f.proj}|update --no-fetch|NB=1`])
   assert.equal(out.restarted, true)
   assert.ok(!existsSync(join(f.home, '.keel', 'config', 'update.lock')), 'the lock is released')
-  assert.match(readFileSync(out.log, 'utf8'), /\[keel setup update\] done: updated: keel 1\.0\.6 → 1\.0\.7, keel-board 0\.2\.2 → 0\.3\.0/)
+  assert.match(readFileSync(out.log, 'utf8'), /\[keel update\] done: updated: keel 1\.0\.6 → 1\.0\.7, keel-board 0\.2\.2 → 0\.3\.0/)
 })
 
 test('update (installed): installs for the whole user beside a checkout\'s and a worktree\'s records, all brought level', () => {
@@ -920,8 +948,6 @@ test('shims: rewrites the shims from this copy, prunes gone and marketplace regi
 /** The doctor with a throwaway HOME, a fake `keel-board`, a per-Mac data folder and a project list. */
 function multiDoctor(opts: {
   version?: object | null
-  /** What the fake keel-board prints for `migrate-projects --count-v1 --json`; null = the command does not exist. */
-  count?: object | null
   tracked?: Record<string, { id: string; name: string; root: string; backup: boolean }> | null
   /** Projects to list, as [folder (relative to HOME), board]. */
   projects?: [string, boolean][]
@@ -950,11 +976,9 @@ function multiDoctor(opts: {
   writeFileSync(join(home, '.claude', 'settings.json'), '{}')
   const bin = join(home, 'bin')
   mkdirSync(bin)
-  const count = opts.count === undefined ? null : opts.count
   writeFileSync(
     join(bin, 'keel-board'),
     `#!/bin/sh\n[ "$1 $2" = "device-id --json" ] && echo '{"deviceId":"0123456789abcdef","defaultName":"Test Mac"}' && exit 0\n` +
-      (count ? `[ "$1 $2 $3" = "migrate-projects --count-v1 --json" ] && echo '${JSON.stringify(count)}' && exit 0\n` : '') +
       'exit 2\n',
     { mode: 0o755 },
   )
@@ -1096,16 +1120,8 @@ test('keel-board:schema: the move is needed → an error that names the command'
   assert.match(c?.message ?? '', /the one-time project move is needed: run `keel-board migrate-projects` in a terminal on one Mac/)
 })
 
-test('keel-board:schema: after the move, rows left without a project are counted; none is fine; no command or no status says nothing', () => {
-  const left = multiDoctor({ version: V2, count: { schemaVersion: 2, projectMove: 'done', rows: {}, total: 3 } }).check('keel-board:schema')
-  assert.equal(left?.level, 'warn')
-  assert.equal(left?.ok, false)
-  assert.match(left?.message ?? '', /3 row\(s\) in the store have no project yet/)
-  assert.match(left?.message ?? '', /run `keel-board migrate-projects --go` again/)
-  const clean = multiDoctor({ version: V2, count: { schemaVersion: 2, projectMove: 'done', rows: {}, total: 0 } }).check('keel-board:schema')
-  assert.equal(clean?.ok, true)
-  assert.equal(multiDoctor({ version: V2 }).check('keel-board:schema'), undefined, 'an older keel-board without the command')
-  assert.equal(multiDoctor({ version: { ...V2, storeSchemaVersion: 1 }, count: { total: 5 } }).check('keel-board:schema'), undefined, 'a store still on format 1 is not counted')
+test('keel-board:schema: nothing to say once the store has moved, or with no status yet', () => {
+  assert.equal(multiDoctor({ version: V2 }).check('keel-board:schema'), undefined)
   assert.equal(multiDoctor({}).check('keel-board:schema'), undefined, 'no status file yet: keel-board:version says so')
 })
 
@@ -1439,7 +1455,7 @@ test('old keel names: their shims go, the status line moves, their sandbox entri
   sandbox(['keel setup', 'keel setup *', 'keel-setup', 'keel-setup *', 'claude-keel-restart', 'claude-keel-restart *'])
   spawnSync(join(SCRIPTS_DIR, 'keel-setup'), ['claude-settings', '--yes'], { encoding: 'utf8', env, timeout: 60_000 })
   const ex = JSON.parse(readFileSync(settings, 'utf8')).sandbox.excludedCommands as string[]
-  for (const e of ['keel setup', 'keel setup *', 'keel session restart *', 'keel master stop *']) assert.ok(ex.includes(e), e)
+  for (const e of ['keel setup', 'keel setup *', 'keel doctor', 'keel update *', 'keel session restart *', 'keel master stop *']) assert.ok(ex.includes(e), e)
   for (const e of ['keel-setup', 'keel-setup *', 'claude-keel-restart *']) assert.ok(!ex.includes(e), `${e} is removed`)
   assert.ok(!ex.includes('keel root *'), 'keel root stays sandboxed')
   assert.equal(doctor().find((c) => c.id === 'sandbox')?.ok, true)

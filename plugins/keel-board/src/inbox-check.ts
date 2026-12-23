@@ -179,7 +179,7 @@ async function main(): Promise<void> {
   }
   const rows = linkRows(run(pl, ['inbox', 'link', '--list'], 15_000).out);
   const others = rows.filter((r) => !r.self);
-  if (others.length === 0) say('warn', 'not linked with another Mac (keel setup doctor: plannotator:linked)');
+  if (others.length === 0) say('warn', 'not linked with another Mac (keel doctor: plannotator:linked)');
   for (const r of others) {
     if (linkOnline(r)) say('ok', `linked: ${r.name} (${r.state})`);
     else say('warn', `linked: ${r.name} is ${r.state || 'not answering'} (asleep, offline, or its Inbox needs this check too)`);

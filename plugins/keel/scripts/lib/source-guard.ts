@@ -53,7 +53,7 @@ export function sourceRefusal(source: string, cwd: string, opts: ResolveOptions 
   if (named.includes(source)) {
     return (
       `this project (${here.project.id}) names ${source} in its profile, but the ${SOURCE_PLUGINS[source]} plugin is not switched on there, so ${source} is not one of its sources.\n` +
-      `Switch ${SOURCE_PLUGINS[source]} on in the project (keel setup doctor says how), or add ${OUTSIDE_PROFILE_FLAG} for a deliberate one-off.`
+      `Switch ${SOURCE_PLUGINS[source]} on in the project (keel doctor says how), or add ${OUTSIDE_PROFILE_FLAG} for a deliberate one-off.`
     );
   }
   const own = ['its backlog file', 'what you say', ...names].join(', ');

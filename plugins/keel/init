@@ -30,7 +30,7 @@ if [ -n "$DEV" ]; then
   "$SETUP" apply --dev
   echo ""
   echo "=== Check ==="
-  "$SETUP" doctor || echo "Fix the items above, then: keel setup doctor"
+  "$SETUP" doctor || echo "Fix the items above, then: keel doctor"
   exit 0
 fi
 
