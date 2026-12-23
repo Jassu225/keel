@@ -1,6 +1,6 @@
 # Keel in Claude Code and in Codex, side by side
 
-As of 2026-12-23: keel 2.41.0, keel-board 0.45.2, keel-master 0.9.0, keel-messaging 0.2.3, on Claude Code
+As of 2026-12-23: keel 2.42.0, keel-board 0.46.0, keel-master 0.9.0, keel-messaging 0.2.4, on Claude Code
 2.1.357 and Codex 0.179.0. Read from the code and its docs, not from a fresh run of both apps.
 
 **What the last column means**
@@ -21,13 +21,13 @@ yet:** the largest gaps are what the board knows about a Codex session, and Karm
 | Area | On par? | What Codex lacks |
 |---|---|---|
 | Ticket phases 1 to 4 | Yes | |
-| Auto-mode | Yes | Needs keel-messaging in the project |
+| Auto-mode | Yes | Nothing: it asks the master through keel-messaging, which Keel switches on by itself |
 | Rules added to a session | Yes, for Keel's | KarmaSuite's Neon rules |
-| Keel's hooks and nudges | Yes | Notices when a session waits on you |
+| Keel's hooks and nudges | Yes | A notice when an MCP server asks for input (Codex has no event for it) |
 | Skills | Nearly | `/keel:architect`, `/keel:demo-video`, KarmaSuite's own two |
 | Subagents | Nearly | Read-only limits, a set model, the Grain watcher |
 | Master | Nearly | Remote Control; project master plugins give skills only |
-| Messages between sessions | Yes | Needs keel-messaging for anything but Codex to Codex on one Mac |
+| Messages between sessions | Yes | Remote Control; keel-messaging does its part |
 | Board | No | Live session on the card, history, backup, restore, NEEDS YOU |
 | Screen | Partly | `/keel-project` pane, notices, reload after an update |
 | KarmaSuite's own plugin | No | Its hooks, skills, commands and Neon connections |
@@ -84,16 +84,16 @@ which does the work of all of them. That way you approve Keel's hooks once.
 
 | Event | Claude Code | Codex | Status |
 |---|---|---|---|
-| Session starts | Setup check, rules, session name, time log, keel-board's start and its version line, messaging rule | Setup check, rules, time log, live record, nested repository check | Partly: no keel-board start or version line |
+| Session starts | Setup check, rules, session name, time log, keel-board's start and its version line, messaging rule | Setup check, rules, time log, live record, keel-board's start (only when it isn't running) and its version line, messaging rule, nested repository check | Same |
 | Prompt sent | Time log | Time log, session name, separate-session rule, live record | Same |
-| Before a tool runs | Tells the board about a question or a plan; separate-session rule (module) | Separate-session rule | Partly |
+| Before a tool runs | Tells the board about a question or a plan; separate-session rule (module) | Tells the board about a question; separate-session rule | Same (the plan: at the turn's end) |
 | After a tool ran | Time log; 50% nudge (module) | Time log, 50% nudge, nested repository check | Same |
-| Permission asked | Time log, tells the board | Time log | Partly: the board isn't told |
+| Permission asked | Time log, tells the board | Time log, tells the board | Same |
 | MCP server asks for input | Tells the board | No such event | **Missing** |
 | Subagent starts or stops | Time log; KarmaSuite's format and lint | Time log | Partly |
-| Turn ends | Time log, tells the board; KarmaSuite's format and lint | Time log, nudges, nested repository check, live record | Partly |
+| Turn ends | Time log, tells the board; KarmaSuite's format and lint | Time log, tells the board (also of a plan to review), nudges, nested repository check, live record | Partly: no format and lint |
 | You interrupt | No event used | Time log, live record | Codex only |
-| Session ends | Time log, tells the board | Time log, live record removed | Same |
+| Session ends | Time log, tells the board | Time log, tells the board, live record removed | Same |
 | App makes a worktree | Goes through Keel's `create-worktree` | No such event; `keel start` makes the worktree | Other way |
 
 ## 5. Skills
@@ -133,7 +133,7 @@ which does the work of all of them. That way you approve Keel's hooks once.
 | Workflow files, `state.yaml`, handoffs | Yes | Yes | Same |
 | Plan mode | The agent switches it on | You type `/plan`; the agent asks for it | Partly: one step by hand |
 | Plan approval | In the app, or Plannotator | You approve, switch plan mode off, then it goes on | Partly: more steps |
-| Asking you a question | A dialog | A question in the chat | Other way |
+| Asking you a question | A dialog (`AskUserQuestion`) | A dialog (`request_user_input`). Codex has it in plan mode only; Keel switches on the setting that allows it everywhere (`default_mode_request_user_input`, which OpenAI calls unfinished). Codex picks the tool itself, and Keel doesn't steer it: it often takes its second one, `request_user_input_async`, whose question couldn't be answered in the terminal when tried (2026-12-23). Without the setting, a question in the chat, with no notice | Same in sessions Keel starts |
 | Task list | One list per worktree, kept across sessions | Its own list, gone in a new session; tasks are also written into the plan file | Other way |
 | Restart into a new session and window | `keel session restart` | Same command; where the sandbox hides the process, keel-board's daemon does it | Same |
 | Restart a ticket's session from outside it | Yes | Prints the line to type | Partly |
@@ -145,8 +145,9 @@ which does the work of all of them. That way you approve Keel's hooks once.
 
 | | Claude Code | Codex | Status |
 |---|---|---|---|
-| Turn on or off: skill, board switch, `keel start --auto` | Yes | Yes; refused until the session has a way to reach the master | Same |
-| Ask the master | Remote Control | keel-messaging | Other way |
+| Turn on or off: skill, board switch, `keel start --auto` | Yes | Yes; refused, with the reason, while the session can't reach the master | Same |
+| Ask the master | Remote Control; keel-messaging when the master runs in Codex | keel-messaging | Other way |
+| What the project needs for it | Nothing; keel-messaging when the master runs in Codex | keel-messaging (section 10: on by itself) and a master Mac | Other way |
 | No answer in 20 minutes: ask in the Inbox | Timer in the session | keel-board's daemon keeps the time | Other way |
 | Restarts between phases and at 50% context | Yes | Yes | Same |
 | Runs without stopping for permission | Depends on your permission settings | Depends on your Codex rules and profile. `keel doctor` lists what would stop a run | Other way |
@@ -181,6 +182,18 @@ which does the work of all of them. That way you approve Keel's hooks once.
 | List of running sessions (`keel-board peers`) | Yes | Yes, without an account or a Remote Control address | Partly |
 | Plannotator Inbox | Yes | Yes, once its MCP server is added by hand | Same |
 
+**When keel-messaging is on** (keel-board 0.46.0). Nobody has to add it any more:
+
+| Question | Answer |
+|---|---|
+| When does it go on? | Once the project is on a second Mac, or on a Mac that has Codex. Not needed, so not added, for one Mac with Claude Code only |
+| Who does it? | keel-board's daemon, checked every minute, with one notice. Every Mac of the project then applies it |
+| What counts as "has Codex"? | The `codex` command is on that Mac. Nothing is set per project, so every project on that Mac gets it |
+| How do I take it off? | `keel project plugins remove keel-messaging`. It then stays off until someone adds it again; without it, auto-mode can't run in Codex |
+| Where is it not added? | In a project without a shared plugin list, or without keel-board on that list |
+
+The daemon adding it by itself has not happened for real yet (2026-12-23): both projects had it already.
+
 ## 11. Board
 
 | | Claude Code | Codex | Status |
@@ -192,7 +205,8 @@ which does the work of all of them. That way you approve Keel's hooks once.
 | Running session on the card, busy or idle | Yes | "Codex's sessions aren't shown here yet" | **Missing** |
 | Earlier sessions and last activity | Yes | No | **Missing** |
 | Card says a session waits on you | Yes | No | **Missing** |
-| macOS notice for it | Yes, while Reminders is on for the project (off now in karmasuite and agent-works) | No | **Missing** |
+| macOS notice: permission, question, plan to review | Yes | Yes | Same |
+| macOS reminders after a turn ended | Yes, while Reminders is on for the project (off now in karmasuite and agent-works) | Yes, the same | Same |
 | NEEDS YOU sash for an Inbox question | Yes | No: a card finds its Inbox threads through Claude session ids | **Missing** |
 | Backup of the session's transcript | Yes | No | **Missing** |
 | Restore of sessions | Yes | No | **Missing** |
@@ -233,6 +247,9 @@ which does the work of all of them. That way you approve Keel's hooks once.
 |---|---|---|---|
 | One shared plugin list per project | Yes | Yes | Same |
 | Mac with only that app | Works | Works | Same |
+| A new app on a Mac | Noticed by itself | Noticed by itself; then once per Mac `keel setup codex`, and `/hooks` in Codex to approve Keel's hooks | Partly |
+| Use the app in a project | Nothing to add | Nothing to add: `--app codex` per ticket, or `keel project agent codex` as the default | Same |
+| A new Mac for a project | `keel project add` in its checkout there | The same | Same |
 | On in the project only | Checkout's `settings.local.json` | Each worktree's `.codex/config.toml`, written at each start | Other way |
 | keel, keel-linear, keel-slack, keel-grain, keel-browser, keel-messaging, keel-master | Yes | Yes | Same |
 | keel-board | A plugin with hooks | Not a plugin there; its command, daemon and board work | Partly |
@@ -244,8 +261,10 @@ which does the work of all of them. That way you approve Keel's hooks once.
 
 ## 15. KarmaSuite's own plugin
 
-`ks-karmasuite` is made for Claude Code only. This is why a KarmaSuite ticket in Codex needs more care
-than one in agent-works.
+`ks-karmasuite` is made for Claude Code only: Codex never loads it. This is why a KarmaSuite ticket in Codex
+needs more care than one in agent-works. Two parts close it (2026-12-23): the plugin's Codex form, in the KS
+repository (briefed), and Keel loading a project's own plugin in Codex (`backlog.md`, "Plugins that aren't
+Keel's"). The rows marked "Same" already work, because Keel itself reads those parts.
 
 | Part | Claude Code | Codex | Status |
 |---|---|---|---|
@@ -273,7 +292,7 @@ shows in bypass mode is not tried yet). Neither hook runs in Codex. There:
 | Order | Gap | Why |
 |---|---|---|
 | 1 | KarmaSuite's plugin in Codex: Neon guard and rules first, then type check and its skills | Safety; until then keep database tickets in Claude Code |
-| 2 | Notices and NEEDS YOU for Codex sessions | A Codex session that waits on you is silent on the board |
+| 2 | "Waits on you" and NEEDS YOU on the card for Codex sessions | You get a notice (keel 2.42.0), but the card doesn't show it |
 | 3 | Running and earlier sessions on the card | You can't see from the board whether a Codex ticket is working |
 | 4 | Backup and restore of Codex transcripts | They exist on one Mac only |
 | 5 | "A newer Keel is there, restart" on Codex's status line | An open session keeps old skills without saying so |

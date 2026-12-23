@@ -47,7 +47,7 @@ export function decide({ app, project, messagingHere, devices, inboxMcp = null, 
   const useClaude = codexMaster ? '(The master runs in Codex, which has no Remote Control.)' : claudeHere ? `Or start with --app ${DEFAULT_AGENT}.` : ''
   if (!project) return refuse("this folder isn't in a project Keel works in", `Add it with keel project add. ${useClaude}`)
   if (!messagingHere) {
-    return refuse(`${name} reaches it through ${PLUGIN}, which isn't switched on in this project`, `Install ${PLUGIN} in the project and switch it on (keel setup), then try again. ${useClaude}`)
+    return refuse(`${name} reaches it through ${PLUGIN}, which isn't switched on in this project`, `Switch it on: keel project plugins add ${PLUGIN}@keel, then keel setup sync, then try again. ${useClaude}`)
   }
   const list = Array.isArray(devices?.devices) ? devices.devices : null
   if (!list) return refuse("can't tell which Mac runs it: keel-board's device list isn't readable here", `Start keel-board (keel-board start) and try again. ${useClaude}`)
@@ -58,7 +58,7 @@ export function decide({ app, project, messagingHere, devices, inboxMcp = null, 
   if (master.self === true) {
     // This Mac is the master's: the answer above is this Mac's own.
   } else if (!Array.isArray(plugins)) {
-    return refuse(`${label}, which runs the master, has not published which plugins are on there`, `Update keel-board there (keel setup update), then try again. ${useClaude}`)
+    return refuse(`${label}, which runs the master, has not published which plugins are on there`, `Update keel-board there (keel update), then try again. ${useClaude}`)
   } else if (!plugins.includes(PLUGIN)) {
     return refuse(`${PLUGIN} isn't switched on in this project on ${label}, which runs the master`, `Install ${PLUGIN} there too. ${useClaude}`)
   }

@@ -19,6 +19,10 @@
 # line when this device is behind the store's keel-board version (versioning:
 # <dataDir>/version-status.json, written by the daemon). KEEL_BOARD_NO_RESTART=1
 # (`keel-board update`, which restarts it itself) skips the daemon restart.
+# KEEL_BOARD_IF_DOWN=1 (a Codex session's start, keel's keel-hook): a daemon that is built and
+# loaded is left as it is, and only that line is printed. A Codex session has none of Claude
+# Code's plugin options, so writing the launchd job from it could restart the daemon at every
+# change of app.
 set -euo pipefail
 
 PLUGIN_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
@@ -250,6 +254,10 @@ on_exit() {
   version_line
 }
 trap on_exit EXIT
+if [ "${KEEL_BOARD_IF_DOWN:-}" = 1 ] && [ "$TRY" = 0 ] && [ -f "$DAEMON_DIR/dist/daemon.js" ] \
+  && launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1; then
+  exit 0
+fi
 
 # The store, decided before anything is built (try mode refuses Firestore here).
 # Resolve the effective provider the SAME way the daemon/board do (see

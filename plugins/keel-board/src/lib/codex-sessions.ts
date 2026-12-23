@@ -11,6 +11,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { alive, squash, startTimes } from './claude-sessions.js';
 import type { LiveProcess } from './claude-sessions.js';
+import type { SessionDoc } from './db/types.js';
 import { pluginDir } from './keel-home.mjs';
 
 /** Where keel's hook writes the records. */
@@ -71,3 +72,11 @@ export function readCodexProcesses(deps: CodexReadDeps = {}): LiveProcess[] {
     .filter((s) => !starts || starts.get(s.pid) === s.procStart)
     .sort((a, b) => b.startedAt.localeCompare(a.startedAt));
 }
+
+/** What the stop reminders read of a session, for a Codex one (it has no transcript the daemon follows): where it runs and its name. */
+export const codexStopDoc = (p: LiveProcess): SessionDoc =>
+  ({ sessionId: p.sessionId, cwd: p.cwd, worktreePath: p.cwd, title: p.name, gitBranch: null, lastActivity: null }) as unknown as SessionDoc;
+
+/** Whether a Codex session took up work again after it stopped at `stoppedMs`: a newer turn is running (the record's own stamp, whole seconds). */
+export const codexResumed = (p: LiveProcess, stoppedMs: number): boolean =>
+  p.status === 'busy' && !!p.statusAt && Date.parse(p.statusAt) > stoppedMs;

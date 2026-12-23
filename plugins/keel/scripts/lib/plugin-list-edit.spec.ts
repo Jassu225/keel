@@ -83,6 +83,12 @@ test('keel project plugins: seed once, add, remove, list --json; the marketplace
   assert.equal(kp('remove', 'ks-karmasuite').status, 0)
   assert.deepEqual(listed().marketplaces, {}, 'no plugin of karmasuite left: its source goes too')
   assert.equal(kp('remove', 'ks-karmasuite').status, 1)
+  // What a person takes off is remembered (keel-board never puts it back by itself), until it is added again.
+  const off = () => JSON.parse(readFileSync(join(cfg, 'projects.json'), 'utf8')).projects.p1.settings.keelPluginsOff
+  assert.deepEqual(off(), ['ks-karmasuite@karmasuite', 'x@nowhere', 'y@nowhere'])
+  assert.equal(kp('add', 'x@nowhere', '--from', 'https://github.com/example/nowhere').status, 0)
+  assert.deepEqual(off(), ['ks-karmasuite@karmasuite', 'y@nowhere'])
+  assert.equal(kp('remove', 'x').status, 0)
   const entry = JSON.parse(readFileSync(join(cfg, 'projects.json'), 'utf8')).projects.p1
   assert.equal(entry.settings.agent, 'codex', 'other settings kept')
 })

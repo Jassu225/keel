@@ -4,7 +4,9 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { readCodexProcesses } from './codex-sessions.js';
+import { codexResumed, codexStopDoc, readCodexProcesses } from './codex-sessions.js';
+import { sessionMatchesUnit } from './join.js';
+import type { WorkUnitDoc } from './db/types.js';
 import { SessionPlugins, codexEnabledKeys, pluginNames } from './session-plugins.js';
 import { peerSessions, peerAddress, peerState, type PeerDevice } from './peers.js';
 
@@ -161,3 +163,13 @@ const realRead = (p: string): string | null => {
     return null;
   }
 };
+
+test('stop reminders: a Codex session matches its card by its folder, and only a turn begun after the stop is a resume', () => {
+  const p = { pid: 1, sessionId: 's', cwd: '/wt/KAR-1/src', procStart: 'x', startedAt: '2026-12-23T09:00:00.000Z', tmuxPane: null, name: 'A:KAR-1', bridgeSessionId: null, status: 'busy', statusAt: '2026-12-23T10:00:00.000Z' };
+  assert.equal(sessionMatchesUnit(codexStopDoc(p), { worktreeDir: '/wt/KAR-1' } as WorkUnitDoc), true);
+  assert.equal(sessionMatchesUnit(codexStopDoc(p), { worktreeDir: '/wt/KAR-2' } as WorkUnitDoc), false);
+  const stop = Date.parse('2026-12-23T10:05:00.000Z');
+  assert.equal(codexResumed(p, stop), false, 'the turn that just stopped: a record read before the stop');
+  assert.equal(codexResumed({ ...p, statusAt: '2026-12-23T10:05:02.000Z' }, stop), true);
+  assert.equal(codexResumed({ ...p, status: 'idle', statusAt: '2026-12-23T10:05:02.000Z' }, stop), false);
+});

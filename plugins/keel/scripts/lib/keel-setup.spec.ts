@@ -1096,6 +1096,16 @@ test('doctor: a project that runs Keel in Claude Code and Codex is told to switc
   assert.match(both()?.message ?? '', /not yet for Codex in /)
   assert.match(both()?.fix ?? '', /restart the Codex session/)
 
+  // Taken off by a person: said, not warned about.
+  d = multiDoctor({ codex: true, projects, prepare: ({ dirs, file }) => {
+    codexOn(dirs[0])
+    const reg = JSON.parse(readFileSync(file, 'utf8')) as { projects: Record<string, object> }
+    for (const e of Object.values(reg.projects)) Object.assign(e, { settings: { keelPlugins: [], keelPluginsOff: ['keel-messaging@keel'] }, keelPluginsApplied: [] })
+    writeFileSync(file, JSON.stringify(reg))
+  } })
+  assert.equal(both()?.level, 'info')
+  assert.match(both()?.message ?? '', /was taken off its plugin list/)
+
   // On in both: fine.
   d = multiDoctor({ codex: true, projects, prepare: ({ dirs, file }) => { codexOn(dirs[0], true); switchOn(file) } })
   assert.equal(both()?.ok, true)

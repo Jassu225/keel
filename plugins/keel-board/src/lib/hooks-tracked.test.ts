@@ -69,3 +69,16 @@ test('hooks: events carry the project; notices name it when several are followed
   assert.equal(ev.kind, 'Stop');
   assert.equal(ev.sessionId, 'sid-1');
 });
+
+test("hooks: KEEL_APP=codex (keel's Codex hook) marks the event and names Codex; Claude Code's stay as they were", () => {
+  const t = setup(one);
+  const say = `require_in_project "${t.repo}"; append_event sid PermissionRequest id "${t.repo}"; echo "$AGENT_NAME"`;
+  const claude = run(t, say);
+  const codex = spawnSync('/bin/bash', ['-c', `set -euo pipefail; . "${COMMON}"; init_data_dir x; ${say}`], {
+    env: { PATH: `${t.bin}:/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin`, HOME: t.base, KEEL_BOARD_DATA: t.data, KEEL_APP: 'codex' },
+    encoding: 'utf8',
+  });
+  assert.deepEqual([claude.stdout.trim(), codex.stdout.trim()], ['Claude', 'Codex'], codex.stderr);
+  const apps = readFileSync(join(t.data, 'events.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l).app);
+  assert.deepEqual(apps, [undefined, 'codex']);
+});

@@ -44,7 +44,8 @@ async function session(cwd: string): Promise<{ text: string; requests: string[] 
   const model = spawn(process.execPath, [join(SCRIPTS, 'codex-test/fake-model.mjs'), out], { env, stdio: ['ignore', 'pipe', 'inherit'] });
   const port = await new Promise<string>((r) => model.stdout.once('data', (d) => r(String(d).trim())));
   writeFileSync(config, readFileSync(config, 'utf8').replace(/127\.0\.0\.1:\d+/, `127.0.0.1:${port}`));
-  const p = spawn(codex!, ['exec', '--skip-git-repo-check', 'hello'], { env, cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+  // KEEL_ROOT_KEEL_BOARD: the session's start must not set up a keel-board daemon on this Mac (keel-hook).
+  const p = spawn(codex!, ['exec', '--skip-git-repo-check', 'hello'], { env: { ...env, KEEL_ROOT_KEEL_BOARD: join(T, 'no-board') }, cwd, stdio: ['ignore', 'pipe', 'pipe'] });
   let text = '';
   for (const s of [p.stdout, p.stderr]) s.on('data', (d) => { text += d; });
   const timer = setTimeout(() => p.kill(), 90_000);

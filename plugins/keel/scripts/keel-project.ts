@@ -787,10 +787,14 @@ program
         }
         return [...on].filter((k) => !/^(keel|keel-master)@/.test(k) && isTracked(k)).sort();
       };
-      const write = (next: string[], addMarkets: Record<string, unknown> = {}) =>
+      /** `off`: the plugin a person takes off now. Kept in settings.keelPluginsOff, so keel-board never puts it back by itself (keel-messaging); adding it clears that. */
+      const write = (next: string[], addMarkets: Record<string, unknown> = {}, off?: string) =>
         updateProject(project.id, (e) => {
           const st: Record<string, unknown> = { ...(isObject(e.settings) ? e.settings : {}) };
           st.keelPlugins = next;
+          const was = Array.isArray(st.keelPluginsOff) ? st.keelPluginsOff.filter((x): x is string => typeof x === 'string') : null;
+          // An empty list, not a missing key: a key taken out comes back from the store.
+          if (was || off) st.keelPluginsOff = [...new Set([...(was ?? []), ...(off ? [off] : [])])].filter((k) => !next.includes(k)).sort();
           const m = { ...(isObject(st.keelMarketplaces) ? st.keelMarketplaces : {}), ...addMarkets };
           const used = new Set(next.map((k) => k.replace(/^[^@]*@/, '')));
           for (const k of Object.keys(m)) if (!used.has(k)) delete m[k];
@@ -853,7 +857,7 @@ program
           if (next.length === list.length) fail(`${plugin} is not on the list of ${project.id}`, 1);
           const needs = neededBy(next, plugin, manifestOf);
           if (needs.length) fail(`${needs.join(', ')} ${needs.length > 1 ? 'need' : 'needs'} ${plugin.replace(/@.*$/, '')}: take ${needs.length > 1 ? 'them' : 'it'} off first`, 1);
-          write(next);
+          write(next, {}, list.find((k) => !next.includes(k)));
           console.log(`${plugin.replace(/@.*$/, '')} goes off in ${project.id}, on every Mac that shares its board (each Mac switches it off; nothing is uninstalled).`);
           return;
         }

@@ -3,6 +3,29 @@
 Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
 (the release notes record it then).
 
+## Skills
+
+- **Claude Code's tools and names in the shared skills** (user, 2026-12-23).
+  The skills run in both apps, but many name Claude Code's own tools and paths.
+  Codex gets by with the translation page (`plugins/keel/rules/codex.md`),
+  which an agent has to remember while it reads a long skill. Go through them
+  and say what is to be done, not which tool does it; keep a name only where
+  the exact tool matters, and then for both apps.
+  - Where, counted 2026-12-23: mostly keel's `implement-plan` (`subagent_type`,
+    `TaskCreate`/`TaskUpdate`, `AskUserQuestion`, `/code-review`,
+    `TeamCreate`) and `create_plan` (`ExitPlanMode`, `EnterPlanMode`,
+    `allowedPrompts`, `~/.claude`), then `project-manager`, `create_pr`,
+    `research_codebase`, `user-context-generator`, `web-search-researcher`;
+    keel-master's `delegate`, `approve-plan`, `docs-review`; keel-grain's
+    `grain-cli`; keel-linear, keel-messaging and keel-browser one or two each.
+  - `$CLAUDE_CODE_SESSION_ID` in `project-manager`, `create_plan` and
+    `implement-plan`: a command that prints the session id in either app would
+    remove it.
+  - `allowed-tools` in the frontmatter is Claude Code's own; check what Codex
+    does with it before changing it.
+  - What stays on the Codex page after that: only what really works differently.
+    `lib/shared-texts.spec.ts` can then also refuse the tool names.
+
 ## Codex (this Mac's own setup)
 
 - **Take Codex's network proxy out of Keel** (user, 2026-12-22). Keel's setup
@@ -58,17 +81,43 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
     Claude Code (Codex may ask to approve the command).
   Asked by the user on 2026-12-22.
 
-- **Other plugins a project needs or wants, tracked and synced like Keel's.**
-  App-neutral setup (docs/app-neutral-setup-plan.md) syncs only Keel's plugins
-  and plugins that depend on Keel. Keel already depends on or recommends some
-  outside plugins (Plannotator today; others a project's profile may need), and
-  a person may want more synced per project (Neon, caveman, …). Two layers to
-  design: what **Keel requires or recommends** (declared by Keel or a
-  project's profile plugin, enforced) and what **the person adds** (their own
-  per-project list, with a UI on the board's Settings), both kept in sync on
-  every Mac and app like the Keel list; and how the two combine (which wins
-  when one requires what the other removes; whether a recommendation installs
-  or only offers). Asked by the user on 2026-12-21.
+- **Plugins that aren't Keel's: shown, installed and kept up to date by Keel, in
+  both apps.** Today the shared list (docs/app-neutral-setup-plan.md) takes only
+  Keel's plugins and plugins that depend on Keel, there is no page for it, and in
+  Codex Keel installs and switches on only its own (`@keel` is fixed in
+  `codex-setup.mjs`). Wanted, in a project's shared settings (the board's
+  Settings, synced to every Mac):
+  - **What Keel depends on or recommends,** such as Plannotator: declared by Keel
+    or by the project's profile plugin, and shown with its state on each Mac and in
+    each app (installed, version, on or off, what is left for the person to do).
+    Keel keeps it up to date.
+  - **What the person adds:** any plugin (Neon, caveman, …) or the project's own
+    (KarmaSuite's `ks-karmasuite`), installed, switched on and updated on every
+    Mac, in Claude Code and in Codex.
+  - **Each plugin says which apps it works in.** One without a Codex form is shown
+    as "Claude Code only", not as a failure.
+  To decide: which wins when Keel requires what the person removes; whether a
+  recommendation installs or only offers; what Keel may install without asking (a
+  plugin runs code on every Mac, and some have their own installer, as Plannotator
+  does); whether updates of outside plugins are automatic; and Codex's approval of a
+  plugin's own hooks, needed again after each update that changes them.
+  **First piece, needed by itself:** a project's own plugin in Codex. Keel's side:
+  install it and switch it on in the project's worktrees; run its hooks from Keel's
+  own approved hook (`keel hook event`; its 15 s per event is too short for format
+  and lint); write its web connections (MCP servers with a `url`) into the
+  worktree's config, only where its guard runs. The plugin's own side is the KS
+  repository's work, briefed to it on 2026-12-23 (`claude-code-vs-codex.md`,
+  section 15). Asked by the user on 2026-12-21, extended on 2026-12-23.
+  What that work found it needs from Keel (measured by the KS session with Codex
+  0.179.0, 2026-12-23; not decided yet):
+  - **Names of web connections:** Codex turns every `-` in a server's name into
+    `_`, and gives two names that then read the same a hash each, without a word.
+    So write each server of the plugin's `.mcp.json` as
+    `[mcp_servers.plugin_<plugin>_<server>]`, already cleaned to `[A-Za-z0-9_]`,
+    and nothing else that comes out as the same name.
+  - **Hooks:** run the plugin's own `hooks/hooks.json` (Claude Code's format): its
+    input unchanged, in the session's folder, its JSON answer passed back, with
+    `KEEL_APP=codex` set. Its answers in Codex are deny, block and added context.
 
 - **A phase appended to `state.yaml` can land inside `time_spent:`** (bug,
   reported 2026-12-21 by karmasuite-master on Mac B, keel 2.25.2, workflow v2,

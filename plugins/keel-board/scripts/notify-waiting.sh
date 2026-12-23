@@ -19,7 +19,7 @@ if ! throttled "$HOOK_SID"; then
   build_notify_fields "$HOOK_CWD" "$HOOK_BRANCH"   # → NOTIFY_LABEL / NOTIFY_DETAIL
   case "$HOOK_TOOL" in
     ExitPlanMode) notify "$HOOK_SID" "Plan ready for your review" "$NOTIFY_DETAIL" "$NOTIFY_LABEL" ;;
-    *) notify "$HOOK_SID" "Claude is asking you a question" "$NOTIFY_DETAIL" "$NOTIFY_LABEL" ;;
+    *) notify "$HOOK_SID" "$AGENT_NAME is asking you a question" "$NOTIFY_DETAIL" "$NOTIFY_LABEL" ;;
   esac
 fi
 exit 0

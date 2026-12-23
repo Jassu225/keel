@@ -15,6 +15,6 @@ append_event "$HOOK_SID" "PermissionRequest" "$HOOK_SID-perm-$(date +%s)" "$HOOK
 
 if ! throttled "$HOOK_SID"; then
   build_notify_fields "$HOOK_CWD" "$HOOK_BRANCH"   # → NOTIFY_LABEL / NOTIFY_DETAIL
-  notify "$HOOK_SID" "Claude needs permission to continue" "$NOTIFY_DETAIL" "$NOTIFY_LABEL"
+  notify "$HOOK_SID" "$AGENT_NAME needs permission to continue" "$NOTIFY_DETAIL" "$NOTIFY_LABEL"
 fi
 exit 0

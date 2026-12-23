@@ -109,7 +109,7 @@ import {
   type DeviceIdResolution,
 } from './lib/device.js';
 import { planSelfLabel } from './lib/device-label.js';
-import { listDevices, writeDevicesCache } from './lib/device-list.js';
+import { listDevices, readDevicesCache, writeDevicesCache } from './lib/device-list.js';
 import { sharedBlocks } from './lib/device-backfill.js';
 import { pendingSettingsWrite, syncSharedSettings } from './lib/sharedsettings.js';
 import { seedPatch } from './lib/projectsettings.js';
@@ -168,7 +168,7 @@ import {
 import { joinUnit, sameOrUnder, sessionMatchesUnit } from './lib/join.js';
 import { CLAUDE_SESSIONS_DIR, readLiveProcesses, toLiveSession, type LiveProcess } from './lib/claude-sessions.js';
 import { peerSessions, peerSessionsSig } from './lib/peers.js';
-import { readCodexProcesses } from './lib/codex-sessions.js';
+import { codexResumed, codexStopDoc, readCodexProcesses } from './lib/codex-sessions.js';
 import { SessionPlugins } from './lib/session-plugins.js';
 import { parseStateYaml, worktreeHolding } from './lib/stateyaml.js';
 import {
@@ -224,7 +224,7 @@ import {
   type ThreadSummary,
 } from './lib/inbox.js';
 import { boardFiles, pluginDir } from './lib/keel-home.mjs';
-import { PLUGIN_SYNC_FULL_MS, PLUGIN_SYNC_TIMEOUT_MS, anyListed, parseSyncOutput, projectsDue, syncProblemKey } from './lib/plugin-sync.js';
+import { PLUGIN_SYNC_FULL_MS, PLUGIN_SYNC_TIMEOUT_MS, MESSAGING_KEY, anyListed, messagingDue, parseSyncOutput, projectsDue, syncProblemKey } from './lib/plugin-sync.js';
 import { readClaudeAccount } from './lib/claude-account.js';
 
 const cfg = loadConfig();
@@ -1484,7 +1484,7 @@ const pendingOverlays = new Map<string, Array<{ id: string; kind: string; since:
 let knownWorktrees: string[] = []; // every followed project's current worktrees (the union; each context keeps its own)
 let liveSessions: LiveSession[] = []; // Claude processes running now, cards' fields (lib/claude-sessions)
 let liveProcs: LiveProcess[] = []; // the same with Remote Control id and busy/idle (peers)
-let codexProcs: LiveProcess[] = []; // Codex sessions from keel's live records (peers only: no card keeps them)
+let codexProcs: LiveProcess[] = []; // Codex sessions from keel's live records (peers and stop reminders: no card keeps them)
 let eventsOffset = 0;
 let pbHandle: PbHandle | null = null;
 
@@ -1558,6 +1558,7 @@ const JOB_TITLES: Record<string, string> = {
   projects: 'Followed projects (registry check)',
   projectSources: 'Project sources (profile)',
   projectPlugins: 'Project plugins (switched on)',
+  messaging: 'keel-messaging for projects on several Macs or with Codex',
   pluginSync: 'Shared plugin lists (keel setup sync)',
   'projects-list': 'Followed projects (keel project list)',
   'project-reid': 'Project id realign (keel project reid)',
@@ -2138,6 +2139,8 @@ function ingestEvents(): void {
     // AskUserQuestion/ExitPlanMode are governed by the JSONL tool_use — ignore
     // them here to avoid double-counting (they carry no tool_use_id).
     if (kind !== 'PermissionRequest' && kind !== 'Elicitation') continue;
+    // A Codex session has no transcript here that could close the wait again, and no card shows it yet: its hook's notice is all.
+    if (ev.app === 'codex') continue;
     // The hooks name the session's project (tracked.json): a hint until its transcript says.
     if (typeof ev.projectId === 'string' && followedId(ev.projectId) && !sessionProject.has(sessionId)) sessionProject.set(sessionId, ev.projectId);
     const acc = accs.get(sessionId);
@@ -2382,9 +2385,11 @@ async function reminderTick(): Promise<void> {
     // ONE grouped notice (so a restart with N still-waiting sessions yields a
     // single "N sessions waiting" notice, not N separate ones). Later nudges go
     // back to individual per-session notices.
-    const restartBatch: Array<{ sid: string; st: StopState; label: string; detail: string }> = [];
+    const restartBatch: Array<{ sid: string; st: StopState; label: string; detail: string; agent: string }> = [];
     for (const [sid, st] of [...stopState]) {
-      const doc = sessionDocs.get(sid);
+      const codex = sessionDocs.has(sid) ? undefined : codexProcs.find((p) => p.sessionId === sid);
+      const doc = codex ? codexStopDoc(codex) : sessionDocs.get(sid);
+      const agent = codex ? 'Codex' : 'Claude';
       // The session's project's reminder settings (its card's; none matched yet: the top-level ones).
       const ownUnit = doc ? [...units.values()].find((u) => sessionMatchesUnit(doc, u)) : undefined;
       const settings = reminderSettings(ownUnit?.projectId);
@@ -2393,6 +2398,10 @@ async function reminderTick(): Promise<void> {
       const debounceMs = settings.debounceSec * 1000;
       const maxAgeMs = settings.capCount * intervalMs;
       const stoppedMs = Date.parse(st.stoppedAt);
+      if (codex && codexResumed(codex, stoppedMs)) {
+        stopState.delete(sid);
+        continue;
+      }
       const lastAct = Math.max(latestActivity(doc), subagentActivityMs(sid), stoppedMs);
       // Genuine resume: activity well past the stop (margin clears the turn-end
       // line, which trails the Stop event by a few seconds) → drop + unpause.
@@ -2425,17 +2434,17 @@ async function reminderTick(): Promise<void> {
         const n = stopNotice(doc);
         if (st.fromRestart) {
           // Defer: batch into the one grouped restart notice fired after the loop.
-          restartBatch.push({ sid, st, label: n.label, detail: n.detail });
+          restartBatch.push({ sid, st, label: n.label, detail: n.detail, agent });
           st.fromRestart = false;
           continue;
         }
         // subtitle = short status (one line), message body = full detail (wraps).
-        notify(sid, 'Claude is waiting on you', n.detail, n.label);
+        notify(sid, `${agent} is waiting on you`, n.detail, n.label);
         st.lastRemind = now;
         st.count += 1;
       } else if (now - st.lastRemind >= intervalMs) {
         const n = stopNotice(doc);
-        notify(sid, 'Claude is still waiting on you', n.detail, n.label);
+        notify(sid, `${agent} is still waiting on you`, n.detail, n.label);
         st.lastRemind = now;
         st.count += 1;
       }
@@ -2444,8 +2453,8 @@ async function reminderTick(): Promise<void> {
     // back to its normal rich individual notice). Each batched session is marked
     // as having had its first notice (count=1) so it resumes individual repeats.
     if (restartBatch.length === 1) {
-      const { sid, st, label, detail } = restartBatch[0];
-      notify(sid, 'Claude is waiting on you', detail, label);
+      const { sid, st, label, detail, agent } = restartBatch[0];
+      notify(sid, `${agent} is waiting on you`, detail, label);
       st.lastRemind = now;
       st.count = 1;
     } else if (restartBatch.length > 1) {
@@ -2876,6 +2885,34 @@ async function publishProjectPlugins(): Promise<void> {
     log(`devices: plugins per project put on this device's record: ${Object.entries(map).map(([id, p]) => `${id}: ${p.join(', ') || '(none)'}`).join('; ') || '(none)'}`);
   } finally {
     publishingPlugins = false;
+  }
+}
+
+let addingMessaging = false;
+/**
+ * keel-messaging onto the shared list of each project that came to a second Mac or to a Mac with Codex
+ * (messagingDue). From the daemon's own files, no store read; the list then travels and is applied like any
+ * other edit. Every Mac may do it: the result is the same. A failure is the job's problem and is tried again.
+ */
+async function messagingTick(): Promise<void> {
+  if (tryMode() || addingMessaging || !deviceWritesOpen()) return;
+  const due = messagingDue(readJsonFile(REGISTRY_FILE), readDevicesCache(DATA_DIR)?.devices ?? []);
+  if (!due.length) return;
+  addingMessaging = true;
+  try {
+    const failed: string[] = [];
+    for (const p of due) {
+      const r = await defaultKsProjectRun()(['plugins', 'add', MESSAGING_KEY, '--project', p.id], homedir());
+      if (r.code !== 0) {
+        failed.push(`${p.name}: ${(r.error ?? r.stderr.trim()) || `exit ${r.code}`}`);
+        continue;
+      }
+      log(`plugins: keel-messaging put on the shared list of ${p.name}: ${p.why}`);
+      notify(`keel-board-messaging-${p.id}`, `keel-messaging is on in ${p.name}`, `Because ${p.why}: its sessions can now message each other. Restart open Codex sessions there.`);
+    }
+    if (failed.length) throw new Error(`keel-messaging was not switched on in ${failed.join('; ')}`);
+  } finally {
+    addingMessaging = false;
   }
 }
 
@@ -3444,6 +3481,9 @@ function startWatchers(): void {
 
       // Each followed project's switched-on plugins onto this device's record (every minute; a write only on a change, no store read).
       projectPlugins: { every: PROJECT_PLUGINS_MS, run: publishProjectPlugins },
+
+      // keel-messaging for a project that came to a second Mac or to Codex (every minute; files only).
+      messaging: { every: PROJECT_PLUGINS_MS, run: messagingTick },
 
       // Each project's shared plugin list, applied on this Mac by keel's `keel setup sync`: a list
       // pulled from the store lands in projects.json, so a tick sees it; a full pass every 15 min

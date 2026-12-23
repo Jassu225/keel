@@ -932,7 +932,8 @@ doctor() {
 # in a project whose default agent (this Mac's overrides.agent or the project's settings.agent)
 # is Codex, or one of whose checkouts or worktrees switches Keel on for Codex (.codex/config.toml).
 # Without keel-messaging on in both, the two apps' sessions there can't message each other.
-# This Mac only: a project that runs Codex on another Mac alone isn't seen here.
+# This Mac only: a project that runs Codex on another Mac alone isn't seen here. keel-board's daemon, which
+# sees every Mac, puts keel-messaging on the list by itself (its messagingTick).
 _projects_with_roots() { # every listed project: id TAB name TAB codex-default(0|1) TAB roots (joined by \037, ~ expanded)
   jq -r --arg home "$HOME" '
     def home: if . == "~" then $home elif startswith("~/") then $home + .[1:] else . end;
@@ -977,6 +978,9 @@ messaging_check() {
       else
         check "messaging:$id" info 1 "$name runs Keel in Claude Code and Codex, and keel-messaging is on in both: their sessions can message each other"
       fi
+    elif jq -e --arg id "$id" '.projects[$id].settings.keelPluginsOff // [] | index("keel-messaging@keel") != null' "$(ksp_registry)" >/dev/null 2>&1; then
+      check "messaging:$id" info 0 "$name runs Keel in Claude Code and Codex ($both), but keel-messaging was taken off its plugin list: their sessions can't message each other, and auto-mode can't run in Codex" \
+        "cd \"$main\" && keel project plugins add keel-messaging@$MARKETPLACE   (only if you want it back)"
     elif jq -e --arg id "$id" '.projects[$id].settings.keelPlugins | type == "array"' "$(ksp_registry)" >/dev/null 2>&1; then
       check "messaging:$id" warn 0 "$name runs Keel in Claude Code and Codex ($both), but its shared plugin list has no keel-messaging, so their sessions can't message each other" \
         "cd \"$main\" && keel project plugins add keel-messaging@$MARKETPLACE   (keel setup sync applies it; then restart the project's sessions)"

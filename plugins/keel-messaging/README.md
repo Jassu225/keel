@@ -19,6 +19,10 @@ A message takes the first route that works from the sender; `peers` shows it per
 
 ## Install
 
+By itself: keel-board (0.46.0) puts it on a project's plugin list once the project is on a second Mac, or on
+a Mac that has Codex, and every Mac then switches it on. Take it off with `keel project plugins remove
+keel-messaging`; it then stays off until someone adds it again. By hand:
+
 - Claude Code: in the project, `keel project plugins add keel-messaging@keel` (after `keel project plugins seed`
   if it has no plugin list yet), then `keel setup sync`. `keel setup apply` writes the
   `~/.local/bin/keel-messaging` shim and `keel setup claude-settings` the sandbox exclude;

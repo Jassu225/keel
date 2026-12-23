@@ -38,6 +38,8 @@ export interface DeviceRow {
   masters?: Record<string, Record<string, unknown>>;
   /** The Keel plugins switched on in each project on that Mac (devices/{id}.projectPlugins, by project id), else absent. */
   projectPlugins?: Record<string, string[]>;
+  /** The agent apps on that Mac (devices/{id}.apps: `claude`, `codex`), else absent (an older device). */
+  apps?: string[];
 }
 
 export interface DevicesCache {
@@ -55,6 +57,9 @@ export function cleanProjectPlugins(v: unknown): Record<string, string[]> | unde
   }
   return Object.keys(out).length ? out : undefined;
 }
+
+/** A published `apps` list as read back: its strings; absent when it is not a list. */
+const cleanApps = (v: unknown): string[] | undefined => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : undefined);
 
 /** Published sessions as read back: entries without a session id dropped. */
 export function cleanSessions(v: unknown): PeerSession[] {
@@ -104,6 +109,7 @@ export function listDevices(
         ? { masters: d.masters as unknown as Record<string, Record<string, unknown>> }
         : {}),
       ...(cleanProjectPlugins(d.projectPlugins) ? { projectPlugins: cleanProjectPlugins(d.projectPlugins) } : {}),
+      ...(cleanApps(d.apps) ? { apps: cleanApps(d.apps) } : {}),
     };
   });
   return refreshRows(rows, selfId, now);
@@ -144,6 +150,7 @@ export function readDevicesCache(dataDir: string): DevicesCache | null {
         sessions: cleanSessions(r.sessions),
         ...(r.masters && typeof r.masters === 'object' && !Array.isArray(r.masters) ? { masters: r.masters as Record<string, Record<string, unknown>> } : {}),
         ...(cleanProjectPlugins(r.projectPlugins) ? { projectPlugins: cleanProjectPlugins(r.projectPlugins) } : {}),
+        ...(cleanApps(r.apps) ? { apps: cleanApps(r.apps) } : {}),
       });
     }
     return { updatedAt, self: str(j.self) ?? '', devices };

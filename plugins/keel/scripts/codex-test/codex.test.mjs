@@ -377,6 +377,61 @@ test('Keel in Codex', { skip }, async t => {
     writeFileSync(state, was)
   })
 
+  await t.test("Codex's question tool: works outside plan mode with keel-codex's settings, waits for the answer, and the hook sees it", async () => {
+    const flags = readFileSync(join(SCRIPTS, 'keel-codex'), 'utf8').match(/^ +-c (features|suppress)\S*/gm).flatMap(l => l.trim().split(' '))
+    assert.equal(flags.length, 4)
+    const board = join(T, 'board-stub'), seen = join(T, 'board-seen')
+    for (const n of ['stop', 'waiting']) { put(join(board, `scripts/notify-${n}.sh`), `#!/bin/bash\necho "${n} $(jq -r '.tool_name // "-"')" >>"${seen}"\n`); chmodSync(join(board, `scripts/notify-${n}.sh`), 0o755) }
+    const questions = [{ id: 'pick', header: 'Pick', question: 'Which one?', options: [{ label: 'A', description: 'a' }, { label: 'B', description: 'b' }] }]
+    const run = async (words, ask = { FAKE_ASK: JSON.stringify({ questions }) }) => {
+      const out = mkdtempSync(join(T, 'run-'))
+      const model = spawn(process.execPath, [join(HERE, 'fake-model.mjs'), out], { env: { ...env, ...ask }, stdio: ['ignore', 'pipe', 'inherit'] })
+      const port = await new Promise(r => model.stdout.once('data', d => r(String(d).trim())))
+      writeFileSync(config, readFileSync(config, 'utf8').replace(/127\.0\.0\.1:\d+/, `127.0.0.1:${port}`))
+      const p = spawn('codex', [...words, 'app-server', '--stdio'], { env: { ...env, KEEL_ROOT_KEEL_BOARD: board }, cwd: wt, stdio: ['pipe', 'pipe', 'ignore'] })
+      const got = { asked: null, warnings: [] }
+      await new Promise((done, fail) => {
+        const timer = setTimeout(() => { p.kill(); fail(new Error('the turn did not end')) }, 60_000)
+        const send = o => p.stdin.write(JSON.stringify(o) + '\n')
+        let buf = ''
+        p.stdout.on('data', d => {
+          buf += d
+          for (let i; (i = buf.indexOf('\n')) >= 0; buf = buf.slice(i + 1)) {
+            const m = JSON.parse(buf.slice(0, i))
+            if (m.id === 1 && m.result) { send({ method: 'initialized' }); send({ id: 2, method: 'thread/start', params: { cwd: wt } }) }
+            else if (m.id === 2 && m.result) send({ id: 3, method: 'turn/start', params: { threadId: m.result.thread.id, input: [{ type: 'text', text: 'hello' }] } })
+            else if (m.method === 'item/tool/requestUserInput') { got.asked = m.params; send({ id: m.id, result: { answers: { pick: { answers: ['B'] } } } }) }
+            else if (/warning/i.test(m.method ?? '')) got.warnings.push(JSON.stringify(m.params))
+            else if (m.method === 'turn/completed') { clearTimeout(timer); done() }
+          }
+        })
+        send({ id: 1, method: 'initialize', params: { clientInfo: { name: 'keel', version: '1' }, capabilities: { experimentalApi: true } } })
+      }).finally(() => { p.kill(); model.kill() })
+      const last = JSON.parse(readFileSync(join(out, readdirSync(out).filter(f => f.startsWith('req-')).sort().at(-1)), 'utf8'))
+      got.answer = JSON.stringify(last.input.filter(i => /call_output/.test(i.type ?? '')))
+      return got
+    }
+    const on = await run(flags)
+    assert.equal(on.asked?.questions[0].question, 'Which one?', on.answer)
+    assert.match(on.answer, /B/)
+    assert.ok(!on.warnings.some(w => /default_mode_request_user_input/.test(w)), 'no warning about the setting')
+    for (let i = 0; i < 40 && !(existsSync(seen) && /waiting/.test(readFileSync(seen, 'utf8'))); i++) await new Promise(r => setTimeout(r, 100))
+    assert.match(readFileSync(seen, 'utf8'), /^waiting AskUserQuestion$/m)
+    const off = await run([])
+    assert.equal(off.asked, null, 'without the setting Codex refuses it')
+    assert.match(off.answer, /unavailable/)
+    // The other tool, which only some models get (their entry in the catalog) and which waits for nobody: the notice comes all the same.
+    const catalog = JSON.parse(execFileSync('codex', ['debug', 'models'], { env, encoding: 'utf8', maxBuffer: 1 << 26 }))
+    const one = catalog.models.find(m => m.experimental_supported_tools?.some(t => /^(request_user_input|send_user_message)_async$/.test(t)))
+    assert.ok(one, "a model of Codex's own catalog has the tool")
+    writeFileSync(join(T, 'models.json'), JSON.stringify(catalog))
+    writeFileSync(seen, '')
+    const later = await run([...flags, '-c', `model_catalog_json="${join(T, 'models.json')}"`, '-c', `model="${one.slug}"`], { FAKE_ASK_TOOL: 'request_user_input_async', FAKE_ASK: JSON.stringify({ questions: [{ title: 'Which one?', options: ['A', 'B'] }] }) })
+    assert.match(later.answer, /accepted/)
+    for (let i = 0; i < 40 && !/waiting/.test(readFileSync(seen, 'utf8')); i++) await new Promise(r => setTimeout(r, 100))
+    assert.match(readFileSync(seen, 'utf8'), /^waiting AskUserQuestion$/m)
+  })
+
   await t.test('the status line: Codex takes it from the command line, hides its tool from the model, and gets the figures', async () => {
     assert.doesNotMatch(readFileSync(config, 'utf8'), /statusline|status_line/)
     const flags = readFileSync(join(SCRIPTS, 'keel-codex'), 'utf8').match(/^ +-c .*/gm).map(l => l.replace(/ \\$/, '')).join(' ')
@@ -465,7 +520,7 @@ test('Keel in Codex', { skip }, async t => {
   await t.test('keel session start --app codex: the ticket becomes Codex\'s, the first message names the skill, Codex runs by itself', () => {
     // The real codex for every question Keel asks it; only the session itself is printed, not run.
     const real = execFileSync('/bin/bash', ['-c', 'command -v codex'], { env, encoding: 'utf8' }).trim()
-    put(join(home, 'bin/codex'), `#!/bin/bash\n[ "$1" = --no-daemon ] && { shift 5; printf 'CODEX|%s' "$@"; exit 0; }\nexec "${real}" "$@"\n`)
+    put(join(home, 'bin/codex'), `#!/bin/bash\n[ "$1" = --no-daemon ] && { shift 9; printf 'CODEX|%s' "$@"; exit 0; }\nexec "${real}" "$@"\n`)
     chmodSync(join(home, 'bin/codex'), 0o755)
     const e = { ...env, PATH: `${home}/bin:${env.PATH}` }
     const start = (...a) => spawnSync(join(home, '.local/bin/keel'), ['session', 'start', ...a], { env: e, cwd: wt, encoding: 'utf8' })
@@ -1192,7 +1247,7 @@ test("keel-codex names a skill `$<plugin>:name` for keel and any keel-<other> pl
     for (const f of ['session-env.sh', 'keel-config-keys.txt']) writeFileSync(join(dir, 'scripts/lib', f), readFileSync(join(SCRIPTS, 'lib', f)))
     mkdirSync(join(dir, 'bin'), { recursive: true })
     writeFileSync(join(dir, 'bin/codex'), '#!/bin/bash\nfor a in "$@"; do echo "arg:$a"; done\n'); chmodSync(join(dir, 'bin/codex'), 0o755)
-    const sent = (...args) => spawnSync('/bin/bash', [join(dir, 'scripts/keel-codex'), ...args], { env: { ...process.env, PATH: `${join(dir, 'bin')}:${process.env.PATH}` }, cwd: dir, encoding: 'utf8' }).stdout.split('\n').filter(l => l.startsWith('arg:') && !/^arg:(--no-daemon|-c|mcp_servers|tui)/.test(l)).map(l => l.slice(4))
+    const sent = (...args) => spawnSync('/bin/bash', [join(dir, 'scripts/keel-codex'), ...args], { env: { ...process.env, PATH: `${join(dir, 'bin')}:${process.env.PATH}` }, cwd: dir, encoding: 'utf8' }).stdout.split('\n').filter(l => l.startsWith('arg:') && !/^arg:(--no-daemon|-c|mcp_servers|tui|features|suppress)/.test(l)).map(l => l.slice(4))
     assert.deepEqual(sent('/keel:project-manager go'), ['$keel:project-manager go'])
     assert.deepEqual(sent('/keel-slack:slack read it'), ['$keel-slack:slack read it'])
     assert.deepEqual(sent('/keel-grain:grain-cli', '/keel-browser:test-video x', '/keel-linear:linear'), ['$keel-grain:grain-cli', '$keel-browser:test-video x', '$keel-linear:linear'])
@@ -1218,6 +1273,84 @@ test('keel hook maps what only Codex sends, and never fails', () => {
     assert.equal(hook('Stop', 'on', 'nonsense'), 0)
     const got = readFileSync(join(dir, 'got'), 'utf8').trim().split('\n').map(l => JSON.parse(l))
     assert.deepEqual(got.map(g => [g.hook_event_name, g.notification_type]), [['Notification', 'permission_prompt'], ['Stop', undefined], ['Stop', undefined]])
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test("keel hook hands Codex's waits to keel-board's notice scripts: permission, a question with its tool, a turn's end, a plan to review", () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'keel-notice-')))
+  try {
+    const fake = join(dir, 'scripts'), home = join(dir, 'home'), board = join(dir, 'board'), wt = join(dir, 'wt'), got = join(dir, 'got')
+    mkdirSync(join(fake, 'lib'), { recursive: true }); mkdirSync(got)
+    for (const f of ['keel-hook', 'lib/codex.sh', 'lib/keel-home.sh', 'lib/keel-root.sh']) writeFileSync(join(fake, f), readFileSync(join(SCRIPTS, f)))
+    writeFileSync(join(fake, 'time-log.sh'), '#!/bin/bash\ncat >/dev/null\n')
+    for (const f of ['keel-hook', 'time-log.sh']) chmodSync(join(fake, f), 0o755)
+    for (const n of ['permission', 'stop', 'waiting']) { put(join(board, `scripts/notify-${n}.sh`), `#!/bin/bash\nexec >"${got}/$$.tmp"\necho "${n} $KEEL_APP $(jq -r '.tool_name // "-"')"\nmv "${got}/$$.tmp" "${got}/$$"\n`); chmodSync(join(board, `scripts/notify-${n}.sh`), 0o755) }
+    put(join(board, 'scripts/session-end.sh'), `#!/bin/bash\ncat >/dev/null; echo "end $KEEL_APP -" >"${got}/$$"\n`); chmodSync(join(board, 'scripts/session-end.sh'), 0o755)
+    put(join(wt, '.codex/config.toml'), '[plugins."keel@keel"]\nenabled = true\n'); mkdirSync(join(wt, '.git'))
+    const state = join(wt, 'state.yaml'), log = join(dir, 'log.jsonl')
+    writeFileSync(log, '')
+    put(join(home, '.keel/time/.sessions/s1'), `x\t${state}\n`)
+    // The scripts run in the background: wait until what is expected is there, and a moment more for what is not.
+    const said = (event, extra, count) => {
+      for (const f of readdirSync(got)) rmSync(join(got, f))
+      const r = spawnSync(join(fake, 'keel-hook'), ['event'], { input: JSON.stringify({ hook_event_name: event, session_id: 's1', cwd: wt, transcript_path: log, ...extra }), encoding: 'utf8', env: { ...process.env, HOME: home, CODEX_HOME: join(home, '.codex'), KEEL_CONFIG_DIR: '', KEEL_TIME_DIR: '', KEEL_ROOT_KEEL_BOARD: board } })
+      assert.equal(r.status, 0, r.stderr)
+      const files = () => readdirSync(got).filter(f => !f.endsWith('.tmp'))
+      for (let i = 0; i < 100 && files().length < count; i++) spawnSync('sleep', ['0.05'])
+      spawnSync('sleep', ['0.2'])
+      return files().map(f => readFileSync(join(got, f), 'utf8').trim()).sort()
+    }
+    writeFileSync(state, 'version: 2\n')
+    assert.deepEqual(said('PermissionRequest', { tool_name: 'Bash' }, 1), ['permission codex Bash'])
+    assert.deepEqual(said('SessionEnd', {}, 1), ['end codex -'])
+    assert.deepEqual(said('PreToolUse', { tool_name: 'request_user_input', tool_input: { questions: [] } }, 1), ['waiting codex AskUserQuestion'])
+    assert.deepEqual(said('PreToolUse', { tool_name: 'request_user_input_async', tool_input: { questions: [] } }, 1), ['waiting codex AskUserQuestion'])
+    assert.deepEqual(said('PreToolUse', { tool_name: 'Bash', tool_input: { command: 'ls' } }, 0), [])
+    assert.deepEqual(said('Stop', { last_assistant_message: 'Shall I go on?' }, 1), ['stop codex -'], 'a question in the chat is not guessed at')
+    assert.deepEqual(said('Stop', { last_assistant_message: 'x', agent_id: 'sub' }, 0), [], 'a subagent waits on nobody')
+    writeFileSync(log, '{"collaboration_mode_kind":"plan"}\n')
+    assert.deepEqual(said('Stop', { last_assistant_message: 'The plan.' }, 2), ['stop codex -', 'waiting codex ExitPlanMode'])
+    for (const auto of ['auto:\n  on: true\n', 'auto: { on: true, by: me }\n']) { writeFileSync(state, auto); assert.deepEqual(said('Stop', { last_assistant_message: 'The plan.' }, 1), ['stop codex -'], 'in auto-mode the plan goes to the master') }
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test("keel hook runs keel-board's check at a Codex session's start: only where it is on, never for a trial's code, and its line is shown", () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'keel-check-')))
+  try {
+    const scripts = join(dir, 'plugins/keel/scripts'), home = join(dir, 'home'), repo = join(dir, 'repo'), ran = join(dir, 'ran')
+    mkdirSync(join(scripts, 'lib'), { recursive: true })
+    for (const f of readdirSync(join(SCRIPTS, 'lib')).filter(f => f.endsWith('.sh'))) writeFileSync(join(scripts, 'lib', f), readFileSync(join(SCRIPTS, 'lib', f)))
+    writeFileSync(join(scripts, 'keel-hook'), readFileSync(join(SCRIPTS, 'keel-hook')))
+    for (const f of ['time-log.sh', 'ensure-setup.sh']) writeFileSync(join(scripts, f), '#!/bin/bash\ncat >/dev/null\n')
+    put(join(dir, 'plugins/keel/rules/codex.md'), 'CODEX PAGE\n')
+    put(join(dir, 'plugins/keel-board/.claude-plugin/plugin.json'), '{"name":"keel-board"}')
+    const check = join(dir, 'plugins/keel-board/scripts/bootstrap.sh')
+    put(check, `#!/bin/bash\necho "$KEEL_BOARD_HOOK $KEEL_BOARD_IF_DOWN" >>"${ran}"\necho '{"systemMessage":"keel-board is behind"}'\n`)
+    for (const f of [check, ...['keel-hook', 'time-log.sh', 'ensure-setup.sh'].map(f => join(scripts, f))]) chmodSync(f, 0o755)
+    put(join(home, '.keel/config/dev.json'), JSON.stringify({ root: dir }))
+    mkdirSync(repo); execFileSync('git', ['init', '-q'], { cwd: repo })
+    put(join(repo, '.codex/config.toml'), '[plugins."keel@keel"]\nenabled = true\n')
+    const list = (...on) => put(join(home, '.keel/config/projects.json'), JSON.stringify({ v: 1, projects: { 'p-abc': { id: 'p-abc', name: 'p', roots: [repo], remotes: [], keelPluginsApplied: on } } }))
+    const start = (extra = {}, more = {}) => {
+      rmSync(ran, { force: true })
+      const e = { ...process.env, HOME: home, CODEX_HOME: join(home, '.codex'), ...more }
+      for (const k of Object.keys(e)) if (/^KEEL_/.test(k) && !(k in more)) delete e[k]
+      const r = spawnSync(join(scripts, 'keel-hook'), ['event'], { input: JSON.stringify({ hook_event_name: 'SessionStart', session_id: 's', cwd: repo, source: 'startup', ...extra }), encoding: 'utf8', env: e })
+      assert.equal(r.status, 0, r.stderr)
+      const out = JSON.parse(r.stdout)
+      assert.ok(out.hookSpecificOutput.additionalContext.startsWith('CODEX PAGE'))
+      return [out.systemMessage, existsSync(ran) ? readFileSync(ran, 'utf8').trim() : '']
+    }
+    list('keel@keel', 'keel-board@keel')
+    assert.deepEqual(start(), ['keel-board is behind', '1 1'])
+    assert.deepEqual(start({ source: 'compact' }), [undefined, ''])
+    assert.deepEqual(start({}, { KEEL_ROOT_KEEL_BOARD: join(dir, 'plugins/keel-board') }), [undefined, ''], "a trial's code")
+    writeFileSync(check, `#!/bin/bash\necho slow >>"${ran}"\nsleep 7\n`)
+    const t0 = Date.now()
+    assert.deepEqual(start(), [undefined, 'slow'], 'a first build goes on in the background')
+    assert.ok(Date.now() - t0 < 9000)
+    list('keel@keel')
+    assert.deepEqual(start(), [undefined, ''], 'keel-board is not on in this project')
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 

@@ -61,6 +61,19 @@
 #                    stop_hook_active, never for a subagent), and always to stderr. No macOS
 #                    notice: plugins/keel has no notifier.
 #
+#   SessionStart     keel-board's own check (its bootstrap.sh) in a project with keel-board on: starts it when it
+#                    isn't running, and shows its line when this Mac is behind. Waits 5 s at most; a first build
+#                    goes on in the background. Not with KEEL_ROOT_KEEL_BOARD set: a trial of other code must
+#                    never become this Mac's daemon.
+#
+#   PermissionRequest, PreToolUse, Stop, SessionEnd
+#                    keel-board's own notice scripts, as its hooks run them in Claude Code (KEEL_APP=codex: the
+#                    notices then say Codex): a permission question, a question asked
+#                    with one of Codex's own tools (request_user_input, request_user_input_async), a turn that ended (its stop reminders; in plan
+#                    mode also the plan to review, except in auto-mode) and the end of the session. A question
+#                    written in the chat has no signal of its own and gets none. The scripts keep to the projects
+#                    on the board; in the background, so Codex never waits for them.
+#
 #   SessionStart, PostToolUse, Stop
 #                    a project's master (KEEL_MASTER_LAUNCH, set by keel master start --app codex;
 #                    codex-master.mjs): its instructions join SessionStart's context, the thread
@@ -79,13 +92,13 @@ trap 'exit 0' EXIT
 SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 [ "${1-}" = event ] || exit 0
 INPUT="$(cat)"
-IFS=$'\037' read -r EVENT SESSION CWD AGENT LOG KIND ACTIVE SOURCE < <(jq -r '
+IFS=$'\037' read -r EVENT SESSION CWD AGENT LOG KIND ACTIVE SOURCE TOOL < <(jq -r '
   def kind: if . == null then "" elif . == "create_plan" then "plan" else "implement" end;
   [ .hook_event_name, .session_id, .cwd, .agent_id, .transcript_path,
     (if .hook_event_name == "UserPromptSubmit" then ((.prompt // "") | capture("\\$keel:(?<s>create_plan|implement-plan)(?![A-Za-z0-9_-])").s)? // null
      elif .hook_event_name == "PreToolUse" and .tool_name == "Bash" then ((.tool_input.command? // "" | strings) | (capture("(^|[/\\s\"\u0027])(?<s>create_plan|implement-plan)/SKILL\\.md") // capture("(^|[;&|\\s])cd [^;&|\n]*/(?<s>create_plan|implement-plan)/?[\"\u0027]?\\s*(&&|;|\n)(.|\n)*SKILL\\.md")).s)? // null
      else null end | kind),
-    (.stop_hook_active // false), .source
+    (.stop_hook_active // false), .source, .tool_name
   ] | map(. // "" | tostring | gsub("[\n\u001f]"; " ")) | join("\u001f")' <<<"$INPUT" 2>/dev/null)
 [ -n "$EVENT" ] && [ -n "$CWD" ] && [ -d "$CWD" ] || exit 0
 [[ "$SESSION" =~ ^[A-Za-z0-9_-]+$ ]] || exit 0
@@ -210,6 +223,8 @@ guard() { # [plan|implement] → the reason, or nothing
   node --import "$SCRIPTS/node_modules/tsx/dist/loader.mjs" "$SCRIPTS/phase-guard.ts" "$SESSION" "$STATE" "$SEEN" ${1:+"$1"} 2>/dev/null
 }
 PLAN_MODE="Keel: plan mode is off, and the plan is made in plan mode. Only the user can switch it on. Before any research or planning: finish the session check and the start of the phase in state.yaml, then ask the user to type /plan and send \"continue\", and end your turn. Skip this only if they already said they don't want plan mode for this plan."
+# state.yaml's auto.on, in the block or the flow form.
+auto_on() { awk '/^auto:[ \t]*\{([^}]*,)?[ \t]*on:[ \t]*true[ \t]*[,}]/ { on = 1 } /^[^ #]/ { a = /^auto:/ } a && /^  on: *true/ { on = 1 } END { exit !on }' "$1" 2>/dev/null; }
 # Codex 0.178 never says "plan" in a hook's permission_mode; its session log has the mode of each turn.
 in_plan_mode() { [ -f "$LOG" ] && [ "$(grep -oE '"collaboration_mode_kind":"[a-z_]+"' "$LOG" | tail -1)" = '"collaboration_mode_kind":"plan"' ]; }
 if [ -n "$STATE" ] && [ -f "$STATE" ] && [ -z "$AGENT" ]; then
@@ -221,7 +236,7 @@ if [ -n "$STATE" ] && [ -f "$STATE" ] && [ -z "$AGENT" ]; then
       jq -n --arg r "$MERGED" '{decision: "block", reason: $r}'
     elif [ -n "$REASON" ]; then
       jq -n --arg r "$REASON" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}}'
-    elif [ "$KIND" = plan ] && ! in_plan_mode && ! awk '/^[^ #]/ { a = /^auto:/ } a && /^  on: *true/ { on = 1 } END { exit !on }' "$STATE"; then
+    elif [ "$KIND" = plan ] && ! in_plan_mode && ! auto_on "$STATE"; then
       with_guard "$PLAN_MODE"
       jq -n --arg e "$EVENT" --arg c "$MERGED" '{hookSpecificOutput: {hookEventName: $e, additionalContext: $c}}'
     fi
@@ -231,6 +246,40 @@ if [ -n "$STATE" ] && [ -f "$STATE" ] && [ -z "$AGENT" ]; then
 fi
 [ "$EVENT" != UserPromptSubmit ] || guard_alone
 
+# ── keel-board's notices (see the header) ───────────────────────────────────────────────
+board_script() { # script, the hook's input
+  ( printf '%s' "$2" | KEEL_APP=codex "$BOARD/scripts/$1" ) >/dev/null 2>&1 &
+}
+board_waiting() { board_script notify-waiting.sh "$(jq -c --arg t "$1" '.tool_name = $t' <<<"$INPUT" 2>/dev/null)"; } # Claude Code's tool name
+case "$EVENT:$TOOL" in
+  (PermissionRequest:* | PreToolUse:request_user_input | PreToolUse:request_user_input_async | Stop:* | SessionEnd:*)
+    if [ -z "$AGENT" ] && [ -z "$NUDGED" ] && . "$SCRIPTS/lib/keel-root.sh" 2>/dev/null \
+      && BOARD="$(ksr_live_root keel-board 2>/dev/null)" && [ -f "$BOARD/scripts/notify-stop.sh" ]; then
+      case "$EVENT" in
+        (PermissionRequest) board_script notify-permission.sh "$INPUT" ;;
+        (PreToolUse) board_waiting AskUserQuestion ;;
+        (SessionEnd) board_script session-end.sh "$INPUT" ;;
+        (Stop)
+          board_script notify-stop.sh "$INPUT"
+          if in_plan_mode && ! { [ -f "$STATE" ] && auto_on "$STATE"; }; then board_waiting ExitPlanMode; fi ;;
+      esac
+    fi ;;
+esac
+
+# keel-board's check at a session's start (see the header) → its line, or nothing.
+board_check() {
+  local b d n
+  [ -z "$AGENT" ] && [ "$SOURCE" != compact ] && [ -z "${KEEL_ROOT_KEEL_BOARD:-}" ] || return 0
+  . "$SCRIPTS/lib/project.sh" 2>/dev/null && . "$SCRIPTS/lib/keel-root.sh" 2>/dev/null || return 0
+  ksp_plugin_on keel-board "$CWD" || return 0
+  b="$(ksr_live_root keel-board 2>/dev/null)" && [ -f "$b/scripts/bootstrap.sh" ] || return 0
+  d="$(mktemp -d "${TMPDIR:-/tmp}/keel-board-check.XXXXXX")" || return 0
+  ( trap '' HUP; KEEL_BOARD_HOOK=1 KEEL_BOARD_IF_DOWN=1 "$b/scripts/bootstrap.sh" >"$d/out"; : >"$d/done" ) </dev/null >/dev/null 2>&1 &
+  for ((n = 0; n < 50; n++)); do [ -f "$d/done" ] && break; sleep 0.1; done
+  [ -f "$d/done" ] || return 0
+  jq -r '.systemMessage // empty' "$d/out" 2>/dev/null
+  rm -rf "$d"
+}
 NAMED="${SEEN%.json}.name"
 case "$EVENT" in
   # Not at SessionStart: Codex has no such session yet that another process could name.
@@ -257,8 +306,8 @@ case "$EVENT" in
     # The master's instructions, last (codex-master.mjs).
     MASTER=""
     [ -z "${KEEL_MASTER_LAUNCH:-}" ] || MASTER="$(node "$SCRIPTS/codex-master.mjs" context "$CWD" 2>/dev/null)"
-    jq -n --rawfile page "$SCRIPTS/../rules/codex.md" --arg m "$MSG" --arg c "$CTX" --arg g "$ALL" --arg ma "$MASTER" \
-      '{hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: ($page + (if $m == "" then "" else "\n\n" + $m end) + (if $c == "" then "" else "\n\n" + $c end) + (if $ma == "" then "" else "\n\n" + $ma end) + (if $g == "" then "" else "\n\n" + $g end))}}'
+    jq -n --rawfile page "$SCRIPTS/../rules/codex.md" --arg m "$MSG" --arg c "$CTX" --arg g "$ALL" --arg ma "$MASTER" --arg b "$(board_check)" \
+      '(if $b == "" then {} else {systemMessage: $b} end) + {hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: ($page + (if $m == "" then "" else "\n\n" + $m end) + (if $c == "" then "" else "\n\n" + $c end) + (if $ma == "" then "" else "\n\n" + $ma end) + (if $g == "" then "" else "\n\n" + $g end))}}'
     GUARD_USED=1
     # *.json covers the live records too
     find "$(dirname "$SEEN")" \( -name '*.json' -o -name '*.name' -o -name '*.nudged' \) -mtime +30 -delete 2>/dev/null ;;

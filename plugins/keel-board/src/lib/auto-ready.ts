@@ -20,7 +20,7 @@ export type AutoReadyCheck = (dir: string, app: string) => AutoReady;
 /** The same check for a caller that must not block its event loop (the daemon). */
 export type AutoReadyCheckAsync = (dir: string, app: string) => Promise<AutoReady>;
 
-export const AUTO_READY_TOO_OLD = "this Mac's keel is too old to check auto-mode for a Codex ticket: keel setup update";
+export const AUTO_READY_TOO_OLD = "this Mac's keel is too old to check auto-mode for a Codex ticket: keel update";
 
 const LOGIN_PRELUDE = '{ [ -f "$HOME/.zprofile" ] && source "$HOME/.zprofile"; [ -f "$HOME/.zshrc" ] && source "$HOME/.zshrc"; } 2>/dev/null;';
 

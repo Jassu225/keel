@@ -1,7 +1,7 @@
 // When the daemon runs keel setup sync (lib/plugin-sync.ts).
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { hasCheckoutHere, parseSyncOutput, projectsDue as due } from './plugin-sync.js';
+import { hasCheckoutHere, messagingDue, parseSyncOutput, projectsDue as due } from './plugin-sync.js';
 
 const projectsDue = (r: unknown, a: unknown, now: number) => due(r, a, now, () => true);
 
@@ -28,4 +28,23 @@ test('hasCheckoutHere: a root on this Mac, ~ expanded', () => {
   assert.equal(hasCheckoutHere({ roots: ['~/proj'] }, '/h', exists), true);
   assert.equal(hasCheckoutHere({ roots: ['~/other'] }, '/h', exists), false);
   assert.equal(hasCheckoutHere({}, '/h', exists), false);
+});
+
+test('messagingDue: a second Mac or Codex turns it on; a person\'s removal, no list and no keel-board leave it', () => {
+  const reg = (settings: object) => ({ projects: { a: { name: 'A', roots: ['~/a'], settings: { keelPlugins: ['keel-board@keel'], ...settings } } } });
+  const mac = (over: object = {}) => ({ projectPlugins: { a: ['keel-board'] }, apps: ['claude'], ...over });
+  const why = (settings: object, devices: object[]) => messagingDue(reg(settings), devices, () => true).map((d) => d.why);
+  assert.deepEqual(why({}, [mac()]), [], 'one Mac, Claude Code only');
+  assert.deepEqual(why({}, [mac(), mac()]), ['it is on 2 Macs']);
+  assert.deepEqual(why({}, [mac({ apps: ['codex'] })]), ['Codex can be used in it'], 'Codex alone, on one Mac');
+  assert.deepEqual(why({}, [mac(), mac({ apps: ['claude', 'codex'] })]), ['it is on 2 Macs and Codex can be used in it']);
+  assert.deepEqual(why({}, [mac(), mac({ forgotten: true })]), [], 'a forgotten Mac does not count');
+  assert.deepEqual(why({}, [mac(), mac({ projectPlugins: { b: [] }, apps: ['codex'] })]), [], 'a Mac without this project does not count');
+  assert.deepEqual(why({}, [mac({ apps: undefined }), {}]), [], 'an older Mac publishes neither');
+  const two = [mac(), mac()];
+  assert.deepEqual(why({ keelPlugins: ['keel-board@keel', 'keel-messaging@keel'] }, two), []);
+  assert.deepEqual(why({ keelPluginsOff: ['keel-messaging@keel'] }, two), [], 'taken off by a person');
+  assert.deepEqual(why({ keelPlugins: undefined }, two), []);
+  assert.deepEqual(why({ keelPlugins: [] }, two), []);
+  assert.deepEqual(messagingDue(reg({}), two, () => false), [], 'no checkout here');
 });

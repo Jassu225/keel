@@ -74,3 +74,33 @@ export function parseSyncOutput(stdout: string): { state: string; reason?: strin
 
 /** The problem key of a project's list on the Errors page. */
 export const syncProblemKey = (id: string) => `plugin-sync:${id}`;
+
+export const MESSAGING_KEY = 'keel-messaging@keel';
+
+/**
+ * The projects that need keel-messaging and don't have it on their shared list: a project on a second Mac, or
+ * one on a Mac that has Codex (no Remote Control there, so auto-mode reaches the master only through it).
+ * Left alone: a project without a list (nothing here starts one), one without keel-board on its list
+ * (keel-messaging needs it), and one a person took it off (`settings.keelPluginsOff`).
+ * `devices`: every Mac's published record; a Mac has a project when its `projectPlugins` names it.
+ */
+export function messagingDue(
+  registry: unknown,
+  devices: readonly { forgotten?: boolean; projectPlugins?: Record<string, string[]>; apps?: string[] }[],
+  here: (p: Json) => boolean = (p) => hasCheckoutHere(p),
+): { id: string; name: string; why: string }[] {
+  const projects = isObj(registry) && isObj(registry.projects) ? registry.projects : {};
+  const due: { id: string; name: string; why: string }[] = [];
+  for (const [id, p] of Object.entries(projects)) {
+    if (!isObj(p) || !isObj(p.settings) || !here(p)) continue;
+    const list = strings(p.settings.keelPlugins);
+    if (!list || list.includes(MESSAGING_KEY) || !list.includes('keel-board@keel') || strings(p.settings.keelPluginsOff)?.includes(MESSAGING_KEY)) continue;
+    const macs = devices.filter((d) => !d.forgotten && d.projectPlugins && Object.hasOwn(d.projectPlugins, id));
+    const why = [
+      ...(macs.length > 1 ? [`it is on ${macs.length} Macs`] : []),
+      ...(macs.some((d) => d.apps?.includes('codex')) ? ['Codex can be used in it'] : []),
+    ];
+    if (why.length) due.push({ id, name: typeof p.name === 'string' && p.name ? p.name : id, why: why.join(' and ') });
+  }
+  return due;
+}

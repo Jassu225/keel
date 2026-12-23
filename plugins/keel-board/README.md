@@ -715,6 +715,13 @@ a notice. Exit 3 (another update holds the lock) waits for the next tick; exit 2
 `daemon-status.json` says `pluginSync: true`, so keel's SessionStart hook leaves
 the work to the daemon. Nothing in the store changes.
 
+**keel-messaging is put on the list by itself** (0.46.0, `messagingDue`, every minute, from
+`projects.json` and `devices.json`, no store read): for a project that is on a second Mac, or on a Mac
+that has Codex, which can reach the master for auto-mode only through it. The daemon runs `keel project
+plugins add keel-messaging@keel` and sends one notice. It leaves alone a project without a list or
+without keel-board on it, and one where a person took keel-messaging off: `keel project plugins remove`
+notes that in `settings.keelPluginsOff` (synced like the list), and `add` clears it.
+
 ### Plugin jobs (`src/lib/plugin-jobs.ts`, `plugin-jobs-runner.ts`)
 
 Any plugin switched on in a project can give the daemon jobs, in a
@@ -772,7 +779,7 @@ What a plugin may use is in `docs/keel-plugins.md`, "Data" and "Board pages".
   60 s (no store read), written whole to this device's record only when the map changed.
   Per Mac, so Macs that applied different lists never overwrite each other. The board shows a
   plugin's tabs only where its own device lists it; `keel-board devices --json` carries
-  it per device (`projectPlugins`), next to each device's `sessions`.
+  it per device (`projectPlugins`), next to each device's `sessions` and `apps`.
 - **Record feeds on PocketBase:** Node has no global `EventSource`, so the PocketBase
   provider's `watchPluginRecords` re-reads on a 3 s probe of the local PocketBase (one
   `getList` of the newest-changed row; the match count, its uid and `updatedAt` make the
@@ -1676,6 +1683,8 @@ Agents can ask in the [Plannotator Inbox](https://docs.plannotator.ai/open-sourc
 ## Notifications
 
 Three hooks fire a `terminal-notifier` notification the moment a session in the tracked project blocks: the two blocking tools (`AskUserQuestion`, `ExitPlanMode`) and the two blocking hook events (`PermissionRequest`, `Elicitation`). These are daemon-independent and throttled per session.
+
+**Codex sessions** get the same notices, with Codex's name in them: keel's one Codex hook (`keel hook event`) runs these scripts with `KEEL_APP=codex` for a permission request, a question asked with one of Codex's own tools (`request_user_input`, `request_user_input_async`), a turn that ends in plan mode, a turn's end and the session's end. A question written in the chat gives no notice, and Codex has no event for an MCP server asking for input. The daemon matches a Codex session to its card by its folder, from keel's live records. The card doesn't show the wait: there is no transcript here that would say when it is over. A Codex session's start also runs `scripts/bootstrap.sh`, with `KEEL_BOARD_IF_DOWN=1`: a daemon that is loaded is left alone, and only the version line is shown.
 
 **Rich content & layout.** A notice's **title** is the short work-unit identifier (ticket → **`KAR-1234`**; project → its slug; else **`keel-board`**), its **subtitle** is the status phrase (*Claude is waiting on you*, *needs permission to continue*, …), and the **message body** carries the long ticket/project title. macOS truncates the title and subtitle to a single line but **wraps the body**, so the descriptive text lives there to avoid `…`-truncation (there is no terminal-notifier wrap flag — this layout is the wrap). Hooks resolve the unit from their cwd via `scripts/notify-context.mjs` (a zero-dep node reader that picks the workflow `state.yaml` whose `worktree_dir` matches the repo); the daemon matches the session to a unit by worktree.
 

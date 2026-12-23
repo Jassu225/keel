@@ -8,10 +8,15 @@
 # Codex what it would load before starting, since Codex says nothing when it leaves Keel
 # out (codex-setup.mjs). Codex runs by itself (--no-daemon): closing the window ends it.
 #
-# The two `-c` are Keel's status line (codex-statusline.ts), its server and the choice of
+# The first two `-c` are Keel's status line (codex-statusline.ts), its server and the choice of
 # it: Codex ignores both in a project's config, and in the user's they would be there for
 # every session. A `-c` also keeps a session off Codex's shared server, so once Keel moves
 # there (docs/codex-support.md, the phone), they have to go into the user's config.
+#
+# The two `features`/`suppress` ones let the agent ask with Codex's own question tool,
+# request_user_input, outside plan mode too (keel hook event turns its call into a notice; which
+# way it asks is Codex's choice). OpenAI calls the setting unfinished, so Codex would warn about it at every start; a Codex
+# that no longer knows it ignores it, and the agent asks in the chat.
 #
 # A project's master (keel master start --app codex, which exports KEEL_MASTER_LAUNCH): keel-master
 # is switched on for this session only, and its handoffs folder is the one place outside the checkout
@@ -59,5 +64,7 @@ SERVER="$SCRIPT_DIR/keel"; SERVER="${SERVER//\\/\\\\}"; SERVER="${SERVER//\"/\\\
 exec "$(keel_app_bin codex || echo codex)" --no-daemon \
   -c "mcp_servers.keel_statusline={command=\"$SERVER\",args=[\"codex-statusline\"]}" \
   -c 'tui.status_line_provider={server="keel_statusline",tool="statusline"}' \
+  -c features.default_mode_request_user_input=true \
+  -c suppress_unstable_features_warning=true \
   ${MASTER[@]+"${MASTER[@]}"} \
   ${ARGS[@]+"${ARGS[@]}"}
