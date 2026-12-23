@@ -104,7 +104,7 @@ test('a Mac with only Codex, from the first install to a session of a unit', { s
     ok(run(process.execPath, [setup, 'ready', wt], wt));
     const s = await session(wt);
     assert.ok(s.requests.length > 0, s.text);
-    for (const part of ['# Keel in Codex', '# Keel Plugin Rules', 'keel:project-manager', 'keel-linear:linear']) assert.ok(s.requests[0].includes(part), part);
+    for (const part of ['# Keel in Codex', '# Keel Plugin Rules', 'keel:project-manager', 'keel:demo-video', 'keel:codebase-locator', 'keel-linear:linear']) assert.ok(s.requests[0].includes(part), part);
   });
 
   await t.test('keel update: current, and Claude Code\'s folder was never made', () => {

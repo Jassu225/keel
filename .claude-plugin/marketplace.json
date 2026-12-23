@@ -11,7 +11,7 @@
       "name": "keel",
       "source": "./plugins/keel",
       "description": "Keel: phased development workflows with Claude (slash commands, agents, launchers, rules and the status line)",
-      "version": "2.42.0",
+      "version": "2.43.0",
       "author": {
         "name": "Jaswanth Sai Sattenapalli"
       },
@@ -68,8 +68,8 @@
     {
       "name": "keel-grain",
       "source": "./plugins/keel-grain",
-      "description": "Grain for Keel: the grain CLI (calls, transcripts, AI summaries, exports, on-screen watching with claude-real-video), the grain-cli skill and the grain-recording-watcher agent",
-      "version": "0.2.4",
+      "description": "Grain for Keel: the grain CLI (calls, transcripts, AI summaries, exports, on-screen watching with claude-real-video), the grain-cli and grain-recording-watcher skills",
+      "version": "0.3.0",
       "author": {
         "name": "Jaswanth Sai Sattenapalli"
       },

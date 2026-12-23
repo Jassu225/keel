@@ -53,14 +53,12 @@ plugin jobs: move it to the Keychain with
 ## Adding Components
 
 ### Commands
-The phases' commands are skills, `skills/<name>/SKILL.md`, so that Codex loads them too:
-`/keel:<name>` in Claude Code, `$keel:<name>` in Codex. What only Claude Code has is
-still a `.md` file in `commands/`.
+Every command is a skill, `skills/<name>/SKILL.md`, so that Codex loads it too:
+`/keel:<name>` in Claude Code, `$keel:<name>` in Codex. Codex doesn't read a `commands/`
+folder, so there is none.
 
 ### Agents
-Add `.md` files to `agents/`. Reference them with `subagent_type: "keel:agent-name"`.
-
-The research agents (`codebase-locator`, `codebase-analyzer`, `codebase-pattern-finder`, `web-search-researcher`) also hold `SendMessage`, so the orchestrator can keep a follow-up conversation with a running agent instead of re-spawning it with lost context.
+A skill too: its description starts with "Subagent only.", it has `user-invocable: false`, and its first line says it runs in a subagent. Whoever needs it starts a plain subagent and names the skill. There is no `agents/` folder: Codex doesn't read one.
 
 ### Skills
 Add a directory to `skills/` containing a `SKILL.md` with `name` + `description` frontmatter (plus optional `references/` files it links to). Claude Code auto-discovers it — no manifest entry needed — and loads it when the description matches the task.

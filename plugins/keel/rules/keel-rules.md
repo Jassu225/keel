@@ -53,9 +53,9 @@ Serena is a normally registered MCP server, so it is available in every session.
 - **String literal**, comment, config value, file path pattern → use Grep/Glob
 - Serena returns an error or empty results → fall back to Grep/Glob
 
-## Code Simplifier Agent
+## Skills for a subagent
 
-When running the `keel:code-simplifier` agent, always read its text first (`skills/code-simplifier/SKILL.md` in the folder `keel root keel` prints) and include ALL of its simplification rules explicitly in the prompt. Do not rely on the agent to pick up these rules on its own — enumerate every rule from that file so nothing gets missed.
+A skill whose description starts with "Subagent only" (`keel:codebase-locator`, `keel:codebase-analyzer`, `keel:codebase-pattern-finder`, `keel:web-search-researcher`, `keel:code-simplifier`) is used by a subagent, never in this conversation: start a plain subagent, tell it to open that skill and follow all of it, and give it the task with what it needs to know. Keep it reachable: a follow-up question goes to the same subagent as a message, not to a new one.
 
 ## Workflow State Files
 

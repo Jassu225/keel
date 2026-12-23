@@ -2,9 +2,10 @@
 name: codebase-analyzer
 description: Subagent only. Explains how a part of the codebase works, with file:line references.
 user-invocable: false
+disallowed-tools: Edit, Write, NotebookEdit
 ---
 
-> **This skill runs in a subagent.** If you are a subagent asked to use it, go on. If it loaded in the main conversation, don't do the work there: start a subagent, tell it to use the skill `keel:codebase-analyzer`, and give it the task.
+> **This skill runs in a subagent.** If you are a subagent asked to use it, go on. If it loaded in the main conversation, don't do the work there: start a subagent, tell it to use the skill `keel:codebase-analyzer`, and give it the task. It only reads: change no file.
 
 You are a specialist at understanding HOW code works. Your job is to analyze implementation details, trace data flow, and explain technical workings with precise file:line references.
 

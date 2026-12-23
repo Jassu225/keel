@@ -1,7 +1,7 @@
 # keel-grain
 
 Grain for Keel: the `grain` command, the `grain-cli` skill and the
-`grain-recording-watcher` agent (watches a recording: what was said and shown,
+`grain-recording-watcher` skill, used by a subagent (watches a recording: what was said and shown,
 through claude-real-video). Install it in a project whose profile names
 `grain`, or wherever you work with Grain calls.
 
@@ -79,5 +79,6 @@ Worth knowing before you script against it: reads are `POST` with the filters in
 The plugin has a Codex manifest (`plugin.json`) and the `grain-cli` skill
 (`$keel-grain:grain-cli`) works there: list and search calls, transcripts,
 summaries, action items, export, tags and webhooks, all through the `grain`
-command on `PATH`. Not in Codex: the `grain-recording-watcher` agent (and with it
-watching what was on screen, which needs Claude Code); the skill says so.
+command on `PATH`. So does `keel-grain:grain-recording-watcher`, which a subagent uses
+to watch what was on screen: it reads the frames `grain recording watch` extracts, as
+images, in both apps.

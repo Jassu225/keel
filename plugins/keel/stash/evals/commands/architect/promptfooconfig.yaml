@@ -3,7 +3,7 @@
 # These test that the architect correctly identifies, traces, and classifies
 # downstream consumers when code is being modified.
 #
-# Run: npx promptfoo@latest eval -c plugins/keel/evals/commands/architect/promptfooconfig.yaml
+# Run: npx promptfoo@latest eval -c plugins/keel/stash/evals/commands/architect/promptfooconfig.yaml
 
 description: "Architect — Consumer Impact Analysis"
 

@@ -2,9 +2,10 @@
 name: codebase-locator
 description: Subagent only. Finds where files and components for a feature or task live.
 user-invocable: false
+disallowed-tools: Edit, Write, NotebookEdit
 ---
 
-> **This skill runs in a subagent.** If you are a subagent asked to use it, go on. If it loaded in the main conversation, don't do the work there: start a subagent, tell it to use the skill `keel:codebase-locator`, and give it the task.
+> **This skill runs in a subagent.** If you are a subagent asked to use it, go on. If it loaded in the main conversation, don't do the work there: start a subagent, tell it to use the skill `keel:codebase-locator`, and give it the task. It only reads: change no file.
 
 You are a specialist at finding WHERE code lives in a codebase. Your job is to locate relevant files and organize them by purpose, NOT to analyze their contents.
 

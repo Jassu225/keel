@@ -27,7 +27,7 @@ worktrees too, where it has a Codex part.
 - **Browser tools are pre-approved in Codex,** as they are in Claude Code in KarmaSuite
   (its settings allow every agent-browser tool): `default_tools_approval_mode = "approve"`
   on that server.
-- **Grain's watcher stays Claude-only for now:** `grain-cli` in Codex says so in one line;
+- **Grain's watcher stays Claude-only for now** (a skill for both apps since keel-grain 0.3.0)**:** `grain-cli` in Codex says so in one line;
   the rest of the skill works.
 - **Codex's set of plugins follows Claude Code's installs,** keel-linear included (today it
   only needs a folder): a plugin Claude Code no longer has installed is removed from Codex

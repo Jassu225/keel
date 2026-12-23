@@ -268,7 +268,7 @@ when it ships.
   on the status line that a newer Keel is there and offer a restart.
 - **Plannotator Inbox:** connected on Mac A by hand. `keel setup` and the doctor suggest it for Codex
   (`codex mcp add plannotator-inbox -- ~/.local/bin/plannotator inbox mcp`).
-- **Claude Code only:** `/keel:architect`, `/keel:demo-video`, and Grain's watcher agent.
+- **Grain's watcher** is a skill for both apps since keel-grain 0.3.0.
 - **Skills still cut off at 8,000 bytes:** any long skill (Codex puts only the first 8,000 bytes
   of a named skill in the context, with no mark). `rules/codex.md` tells the agent to read the
   whole `SKILL.md` before following one; it names no skill.

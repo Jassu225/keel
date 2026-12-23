@@ -76,7 +76,7 @@ refactor(prisma): (KAR-1236) alphabetize Organization model attributes
 
 A subagent reports that the code differs from the plan, or something isn't working:
 
-1. For a quick check, read the specific files yourself. For a deep one, spawn a research subagent. Use one to debug a reported issue, to explore code the research doesn't cover, or to find similar patterns: `Agent(subagent_type: "keel:codebase-pattern-finder", prompt: "Find examples of drag-and-drop implementation in the codebase")`.
+1. For a quick check, read the specific files yourself. For a deep one, spawn a research subagent. Use one to debug a reported issue, to explore code the research doesn't cover, or to find similar patterns: "Use the skill `keel:codebase-pattern-finder`. Find examples of drag-and-drop implementation in the codebase."
 2. Consider whether the codebase changed since the plan was written.
 3. Put it to the user in this form (auto-mode: to the master as `question`, in the same form), and say what you tried and what went wrong:
 

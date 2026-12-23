@@ -24,8 +24,8 @@ yet:** the largest gaps are what the board knows about a Codex session, and Karm
 | Auto-mode | Yes | Nothing: it asks the master through keel-messaging, which Keel switches on by itself |
 | Rules added to a session | Yes, for Keel's | KarmaSuite's Neon rules |
 | Keel's hooks and nudges | Yes | A notice when an MCP server asks for input (Codex has no event for it) |
-| Skills | Nearly | `/keel:architect`, `/keel:demo-video`, KarmaSuite's own two |
-| Subagents | Nearly | Read-only limits, a set model, the Grain watcher |
+| Skills | Yes, for Keel's | KarmaSuite's own two |
+| Subagents | Nearly | The block on file edits in the research skills |
 | Master | Nearly | Remote Control; project master plugins give skills only |
 | Messages between sessions | Yes | Remote Control; keel-messaging does its part |
 | Board | No | Live session on the card, history, backup, restore, NEEDS YOU |
@@ -105,11 +105,11 @@ which does the work of all of them. That way you approve Keel's hooks once.
 | Phases: `project-manager`, `user-context-generator`, `research_codebase`, `create_plan`, `implement-plan` | Yes | Yes | Same |
 | `create_pr`, `create_handoff`, `config`, `auto` | Yes | Yes | Same |
 | `keel-linear:linear`, `keel-slack:slack` | Yes | Yes | Same |
-| `keel-grain:grain-cli` | Yes | Yes, without watching a recording's screen | Partly |
+| `keel-grain:grain-cli` | Yes | Yes | Same |
 | `keel-browser:test-video` | Yes | Yes | Same |
 | `keel-messaging:messaging` | Yes | Yes | Same |
 | `keel-master:*` (7 skills) | Yes, in a master | Yes, in a master | Same |
-| `/keel:architect`, `/keel:demo-video` | Yes | No | **Missing** |
+| `demo-video` | Yes | Yes (keel 2.43.0) | Same |
 | KarmaSuite's `add-page-ai-chat`, `create-report-agent` | Yes | No | **Missing** |
 | `greploop`, `check-pr` (yours, not Keel's) | Yes | Yes, installed on this Mac | Same |
 | Built-in `/code-review` | Yes | A rule has the agent start a reviewing subagent instead | Other way |
@@ -119,11 +119,11 @@ which does the work of all of them. That way you approve Keel's hooks once.
 
 | | Claude Code | Codex | Status |
 |---|---|---|---|
-| Codebase locator, analyzer, pattern finder, web researcher, code simplifier | Agents of their own | Skills a plain subagent is told to use; same texts | Other way |
-| Read-only for the research ones | By their tool list | By their text only | Partly |
-| Model | Set per agent (Opus) | Not set by Keel | Partly |
+| Codebase locator, analyzer, pattern finder, web researcher, code simplifier | Skills a plain subagent is told to use (keel 2.43.0) | The same skills | Same |
+| Read-only for the research ones | The skill blocks the file-editing tools (`disallowed-tools`), and its text says so | By their text only. Codex ignores `disallowed-tools`, and its subagents always have the session's own permissions (checked 2026-12-23, Codex 0.179.0) | Partly: Codex has no way to |
+| Model | Not set by Keel | Not set by Keel | Same |
 | Follow-up question to a running subagent | `SendMessage` | A message to the subagent | Same |
-| Grain recording watcher | Yes | No | **Missing** |
+| Grain recording watcher | The same kind of skill (keel-grain 0.3.0) | The same skill; no whole watch tried in Codex yet | Same |
 
 ## 7. A ticket's phases
 
@@ -296,7 +296,6 @@ shows in bypass mode is not tried yet). Neither hook runs in Codex. There:
 | 3 | Running and earlier sessions on the card | You can't see from the board whether a Codex ticket is working |
 | 4 | Backup and restore of Codex transcripts | They exist on one Mac only |
 | 5 | "A newer Keel is there, restart" on Codex's status line | An open session keeps old skills without saying so |
-| 6 | `/keel:architect` and `/keel:demo-video` as skills | Small, and they are the only Keel commands missing |
 
 Not worth work now: the `/keel-project` pane (decided: the board has it), the phone (waits for our ChatGPT
 workspace), cloud sessions (wait for Codex's CLI).

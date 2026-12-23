@@ -34,14 +34,21 @@ test("what Codex's list offers has a manifest Codex reads, with no hooks of its 
 
 const skills = readdirSync(join(KEEL, 'skills')).filter((s) => existsSync(join(KEEL, 'skills', s, 'SKILL.md')))
 
-test('every agent file loads the skill with its text, and every such skill has its agent', () => {
-  const agents = readdirSync(join(KEEL, 'agents')).map((f) => f.replace(/\.md$/, ''))
-  for (const a of agents) {
-    assert.match(readFileSync(join(KEEL, 'agents', `${a}.md`), 'utf8'), new RegExp(`^skills: keel:${a}$`, 'm'), a)
-    assert.match(readFileSync(join(KEEL, 'skills', a, 'SKILL.md'), 'utf8'), /^> \*\*This skill runs in a subagent\.\*\*/m, a)
+test('no plugin has agents/ or commands/ files (Codex reads neither), and a subagent-only skill says so', () => {
+  for (const p of readdirSync(join(REPO, 'plugins'))) {
+    for (const dir of ['agents', 'commands']) {
+      const at = join(REPO, 'plugins', p, dir)
+      assert.deepEqual(existsSync(at) ? readdirSync(at).filter((f) => f.endsWith('.md')) : [], [], `${p}/${dir}`)
+    }
+    const skills = join(REPO, 'plugins', p, 'skills')
+    for (const s of existsSync(skills) ? readdirSync(skills) : []) {
+      const file = join(skills, s, 'SKILL.md')
+      const text = existsSync(file) ? readFileSync(file, 'utf8') : ''
+      const says = [/^description: Subagent only\./m, /^user-invocable: false$/m, /^> \*\*This skill runs in a subagent\.\*\*/m].map((r) => r.test(text))
+      if (says[0] || says[2]) assert.deepEqual(says, [true, true, true], `${p}/${s}`)
+      if (text.includes('It only reads: change no file.')) assert.match(text, /^disallowed-tools: Edit, Write, NotebookEdit$/m, s)
+    }
   }
-  const subagentSkills = skills.filter((s) => readFileSync(join(KEEL, 'skills', s, 'SKILL.md'), 'utf8').includes('**This skill runs in a subagent.**'))
-  assert.deepEqual(subagentSkills.sort(), agents.sort())
 })
 
 test('a skill is named after its folder', () => {

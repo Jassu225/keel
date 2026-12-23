@@ -1,7 +1,7 @@
 {
   "name": "keel-grain",
-  "version": "0.2.4",
-  "description": "Grain for Keel: the grain CLI (calls, transcripts, AI summaries, exports, on-screen watching with claude-real-video), the grain-cli skill and the grain-recording-watcher agent",
+  "version": "0.3.0",
+  "description": "Grain for Keel: the grain CLI (calls, transcripts, AI summaries, exports, on-screen watching with claude-real-video), the grain-cli and grain-recording-watcher skills",
   "author": {
     "name": "Jaswanth Sai Sattenapalli"
   },

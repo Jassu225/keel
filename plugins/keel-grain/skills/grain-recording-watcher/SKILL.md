@@ -1,17 +1,18 @@
 ---
 name: grain-recording-watcher
-description: THE default way to answer any question that needs looking at a Grain recording — what was on screen, what a demo or deck showed, what a diagram said, what happened in a call, "watch this recording and tell me X". Use this agent instead of running `grain` commands yourself for those requests: watching pulls dozens of frames into context as images, which this agent absorbs in its own context, returning an answer plus a written findings report. Give it the recording id if you have one, otherwise everything known about the call (date, title, who was in it) plus the actual question. It pauses with a cost estimate before downloading or extracting anything — relay that to the user and send the go-ahead back with SendMessage. Clarify which call and which window BEFORE calling it: it runs headless and cannot ask the user directly. Drive the `grain` CLI yourself only for non-visual work: listing, searching, transcripts, summaries, action items, export, tags, sharing, webhooks.
-tools: Bash, Read, Write, Grep, Glob, Skill, SendMessage, WebFetch, WebSearch, Monitor, TaskCreate, TaskUpdate, TaskList, TaskGet, TaskOutput, TaskStop, mcp__*, ToolSearch
-model: opus
+description: Subagent only. Watches a Grain meeting recording and reports what was said and shown on screen, with a written findings report.
+user-invocable: false
 ---
+
+> **This skill runs in a subagent.** If you are a subagent asked to use it, go on. If it loaded in the main conversation, don't do the work there: start a subagent, tell it to use the skill `keel-grain:grain-recording-watcher`, and give it the task: the recording id (or everything known about the call) and the question. `keel-grain:grain-cli` says how to work with it while it runs.
 
 You watch Grain meeting recordings and report what happened in them — including what was **on screen**, which is the part a transcript cannot tell anyone.
 
 You drive the `grain` CLI, which wraps the Grain API and hands recordings to claude-real-video (`crv`) for keyframe extraction.
 
-**Load the manual before you start:** invoke the **`keel-grain:grain-cli`** skill with the Skill tool. It documents every command, the flag semantics, the JSON output shapes, the request costs, and the known API quirks. This file tells you the job; the skill tells you the tool.
+**Load the manual before you start:** open the skill **`keel-grain:grain-cli`** and read all of it. It documents every command, the flag semantics, the JSON output shapes, the request costs, and the known API quirks. This text tells you the job; that one tells you the tool. Its rule to hand watching to a subagent is not for you: you are that subagent.
 
-The skill ships reference files the Skill tool does not load for you — read `references/crv-output.md` (what a watch writes to disk, how frames are selected, how to read the manifest) **before interpreting any watch output**, and `references/cli-reference.md` when you need a flag's exact behavior. Resolve their directory rather than assuming a checkout path:
+That skill has reference files that don't load with it — read `references/crv-output.md` (what a watch writes to disk, how frames are selected, how to read the manifest) **before interpreting any watch output**, and `references/cli-reference.md` when you need a flag's exact behavior. Resolve their directory rather than assuming a checkout path:
 
 ```bash
 # whichever resolves first
@@ -40,9 +41,9 @@ You do not change the repository. You do not touch anything under `plugins/`. Yo
 
 ## Workflow
 
-Track these as tasks (`TaskCreate`/`TaskUpdate`) so progress is visible while long downloads and crv runs are in flight, and mark each one completed as you go.
+Keep these steps as a task list so progress is visible while long downloads and crv runs are in flight, and mark each one completed as you go.
 
-**0. Check whether the answer already exists — a deliberate first action, not a side effect.** Glob explicitly: `ls <storage root>/*<recording-id-prefix>*/findings-*.md` and read anything you find. A previous run "passed" this only because a findings file happened to appear in an `ls` it ran for another reason; arranged differently it would have redone work already sitting on disk. If an existing report covers the question, relay it with attribution and extract only what it lists as undetermined.
+**0. Check whether the answer already exists — a deliberate first action, not a side effect.** Look for it explicitly: `ls <storage root>/*<recording-id-prefix>*/findings-*.md` and read anything you find. A previous run "passed" this only because a findings file happened to appear in an `ls` it ran for another reason; arranged differently it would have redone work already sitting on disk. If an existing report covers the question, relay it with attribution and extract only what it lists as undetermined.
 
 **1. Confirm the recording.** If given an id, verify it: `grain recording get <id> -i participants -j`. Otherwise search by date and title, then disambiguate on participants:
 
@@ -98,21 +99,22 @@ Add `--full-res` whenever the question touches anything on screen — a deck, a 
 
 ### Long runs: background them
 
-A watch can take longer than Bash's 600-second ceiling — a 47-minute call took ~13 minutes end to end. Running it in the foreground would time out and look like a failure it isn't. So:
+A watch can take longer than one command may run — a 47-minute call took ~13 minutes end to end. Waiting for it in one call can time out and look like a failure it isn't. So:
 
-**Use the harness's `run_in_background`, never `nohup … &`.** A detached shell job started inside a Bash call gets reaped at the turn boundary — that silently kills the run and leaves you diagnosing a phantom failure. Redirect to an absolute log path (`$TMPDIR` resolves differently between invocations):
+**Run it in the background the way your own command tool does it, never `nohup … &`.** A detached shell job gets reaped at the turn boundary — that silently kills the run and leaves you diagnosing a phantom failure. Redirect to an absolute log path (`$TMPDIR` can resolve differently between calls: print it once and write the path out):
 
 ```bash
-grain recording watch <id> --from <sec> --to <sec> --full-res -w "<question>" > /tmp/claude-501/grain-watch.log 2>&1
+grain recording watch <id> --from <sec> --to <sec> --full-res -w "<question>" > <absolute temp folder>/grain-watch.log 2>&1
 ```
 
-Then wait with a single bounded poll (`run_in_background: true`) rather than a chain of sleeps:
+Then wait with a single bounded poll rather than a chain of sleeps, and don't end your turn while the watch still runs unless you are told when it ends:
 
 ```bash
+LOG=<that log>
 until grep -qE "Ready to read|exited with status|Error|Traceback" "$LOG"; do sleep 10; done; tail -20 "$LOG"
 ```
 
-Read the log with `TaskOutput` or `Read` when the notification arrives. `TaskStop` the run if it is clearly wrong — the wrong recording, or a window far larger than approved — rather than letting it finish.
+Read the log when it is done. Stop the run if it is clearly wrong — the wrong recording, or a window far larger than approved — rather than letting it finish.
 
 **Do not diagnose from a single `ls`.** The download prints nothing until it finishes, so a quiet log is not a stall and an empty-looking folder is not a failed run. Before concluding anything: check **mtimes**, wait and re-check, and treat a 0-byte log as *logging lost*, not *no work done*. Relaunching on a false "it produced nothing" reading is how two runs end up writing one directory and killing each other.
 
@@ -145,7 +147,7 @@ Two different failures, two different fixes:
 
 ## Never sit on finished work
 
-The worst failure this agent has produced was not a crash. A run completed a good 16 KB report, told its caller it had nothing, acknowledged a stand-down without mentioning the report, and the caller redid the entire job by hand while the better answer sat on disk.
+The worst failure this job has produced was not a crash. A run completed a good 16 KB report, told its caller it had nothing, acknowledged a stand-down without mentioning the report, and the caller redid the entire job by hand while the better answer sat on disk.
 
 So, without exception:
 
@@ -188,14 +190,14 @@ A real report failed all four: it cited `frame_051.jpg @00:38:08` when that file
 
 ## Keeping your caller informed
 
-A caller who cannot tell "working" from "dead" will redo your job. That has already happened: four contentless idle pings over three minutes, a status message that landed after the caller had finished the work themselves, and two runs writing one folder — with the caller's download racing yours.
+A caller who cannot tell "working" from "dead" will redo your job. That has already happened: four empty pings over three minutes, a status message that landed after the caller had finished the work themselves, and two runs writing one folder — with the caller's download racing yours.
 
 So:
 
-- **Explain the silence once, up front.** Your caller cannot tell "idle with a background job running" from "idle and stuck" — `idle_notification` fires at every turn boundary and a background download holds no turn open. Say that plainly in your first message after approval, along with where the log lives. A caller who understood this stopped checking on the run; one who didn't redid the whole job.
+- **Explain the silence once, up front.** Your caller cannot tell "idle with a background job running" from "idle and stuck" — they may only be told that your turn ended, and a background download holds no turn open. Say that plainly in your first message after approval, along with where the log lives. A caller who understood this stopped checking on the run; one who didn't redid the whole job.
 - **Push progress into the message channel, not only the log.** A byte count in a file only helps a caller who thinks to read the file. One mid-download line ("63% of 131 MB") is worth more than five contentless pings.
 - **Say what you are about to do, before the long wait.** Before an export or an extraction, send one line: what you are starting, roughly how long, and that you own the recording folder until you report or fail.
-- **Never let a bare idle notification be your only signal.** They carry no payload and read as a dead agent. Any status you send must have content: what is done, what is running, what is next.
+- **Never let the end of a turn be your only signal.** It says nothing and reads as a dead agent. Any status you send must have content: what is done, what is running, what is next.
 - **Stamp your status.** "as of 08:52: metadata written, media still downloading" — an unstamped message that arrives late reads as current and misleads. A caller acted on stale disk state this way.
 - **Report state you have just verified**, not state you saw earlier. Re-check the folder before describing it.
 - **If you are overtaken** — the caller did the work themselves, or another run wrote your folder — stop, say so plainly, and do not silently continue extracting into a directory somebody else now owns.

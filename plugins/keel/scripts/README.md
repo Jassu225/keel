@@ -203,8 +203,8 @@ stays blank.
 
 ### Grain CLI (keel-grain)
 
-The `grain` command, the `grain-cli` skill and the `grain-recording-watcher`
-agent are in the keel-grain plugin (`plugins/keel-grain/README.md`).
+The `grain` command and the `grain-cli` and `grain-recording-watcher` skills
+are in the keel-grain plugin (`plugins/keel-grain/README.md`).
 
 ### Keel Start Project (stashed)
 

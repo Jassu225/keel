@@ -7,7 +7,7 @@ Monorepo for Claude Code plugins (marketplace `keel`):
 - **`keel`** — phased development workflows: a ticket or a unit of work goes through context, research, plan and implementation, with slash commands and agents.
 - **`keel-linear`** — Linear: the `linear` CLI and `/keel-linear:linear`; keel starts Linear tickets through it. Installed per project, only where the profile names Linear.
 - **`keel-slack`** — Slack: the `slack` CLI and `/keel-slack:slack`; the master's Briefing reads Slack through it. Installed per project, only where the profile names Slack.
-- **`keel-grain`** — Grain: the `grain` CLI, the `grain-cli` skill and the `grain-recording-watcher` agent (meeting recordings, transcripts, what was shown). Installed per project.
+- **`keel-grain`** — Grain: the `grain` CLI and the `grain-cli` and `grain-recording-watcher` skills (meeting recordings, transcripts, what was shown). Installed per project.
 - **`keel-board`** — a per-project Kanban board over your Claude Code sessions, with macOS notifications when a session blocks waiting for you. One board can span several devices on a shared Firestore store: each card belongs to one device, settings are shared, the master runs on the device you choose. See `plugins/keel-board/README.md` ("Brand-new setup", "Several devices").
 - **`keel-master`** — the master session (Briefing over Slack, log-in / log-off); on demand, started by `keel master start`, on the one device chosen in keel-board's Settings → Devices.
 - **`keel-browser`** — browser testing and test videos; installed per project like `keel-board`.

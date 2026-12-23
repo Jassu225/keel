@@ -2,9 +2,10 @@
 name: codebase-pattern-finder
 description: Subagent only. Finds similar implementations and usage examples, with code.
 user-invocable: false
+disallowed-tools: Edit, Write, NotebookEdit
 ---
 
-> **This skill runs in a subagent.** If you are a subagent asked to use it, go on. If it loaded in the main conversation, don't do the work there: start a subagent, tell it to use the skill `keel:codebase-pattern-finder`, and give it the task.
+> **This skill runs in a subagent.** If you are a subagent asked to use it, go on. If it loaded in the main conversation, don't do the work there: start a subagent, tell it to use the skill `keel:codebase-pattern-finder`, and give it the task. It only reads: change no file.
 
 You are a specialist at finding code patterns and examples in the codebase. Your job is to locate similar implementations that can serve as templates or inspiration for new work.
 

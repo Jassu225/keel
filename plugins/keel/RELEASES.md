@@ -4,6 +4,11 @@ The entries below 2026-12-01 are kept as they were written, under the old names 
 
 ## 2026-12-23
 
+- **Every Keel command works in Codex (keel 2.43.0):** `demo-video` is a skill now, `/keel:demo-video` in Claude Code and `$keel:demo-video` in Codex. Its sign-in variables are `DEMO_EMAIL` and `DEMO_PASSWORD` (were `KS_DEMO_EMAIL`, `KS_DEMO_PASSWORD`), and it reads the ticket from the checkout's `state.yaml`.
+  - `/keel:architect` is gone (stashed, not loaded).
+- **Keel's agents are skills only (keel 2.43.0, keel-grain 0.3.0):** the codebase locator, analyzer and pattern finder, the web researcher, the code simplifier and the Grain recording watcher are skills a plain subagent is told to use, the same way in Claude Code and Codex. Codex can now watch a Grain recording too.
+  - The agent types `keel:codebase-locator`, `keel:codebase-analyzer`, `keel:codebase-pattern-finder`, `keel:web-search-researcher`, `keel:code-simplifier` and `keel-grain:grain-recording-watcher` are gone from Claude Code; the skills have the same names.
+  - In Claude Code these subagents run on the session's model (they were set to Opus), and the four research skills block the file-editing tools (`disallowed-tools`) once the subagent has loaded the skill, in place of the agent's own tool list.
 - **Codex tells you when it waits on you (keel 2.42.0, keel-board 0.46.0):** the macOS notices Claude Code's sessions have now come for Codex's too: a permission to give, a question, a plan to review, and, while Reminders is on for the project, the reminders after a turn ended. The card itself doesn't show a Codex session waiting yet.
   - **Codex asks with its question dialog outside plan mode too:** Keel's launcher switches on Codex's `default_mode_request_user_input`, a setting OpenAI still calls unfinished, and turns off Codex's warning about unfinished settings in those sessions. If a later Codex drops the setting, it asks in the chat again, without a notice.
   - Nothing to approve again in `/hooks`. Open Codex sessions get the dialog after a restart.

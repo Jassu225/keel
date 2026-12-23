@@ -52,19 +52,19 @@ When this command is invoked with a project directory path:
 
 - Create multiple Task agents to research different aspects concurrently
 - **Maximum 4 sub-agents** running simultaneously. If more research tasks are needed, run them in batches of up to 4
-- We now have specialized agents that know how to do specific research tasks:
+- Each is a subagent told to use one of these skills, which hold how to do that research:
 
   **For codebase research:**
-  - Use the **codebase-locator** agent to find WHERE files and components live
-  - Use the **codebase-analyzer** agent to understand HOW specific code works (without critiquing it)
-  - Use the **codebase-pattern-finder** agent to find examples of existing patterns (without evaluating them)
+  - `keel:codebase-locator` to find WHERE files and components live
+  - `keel:codebase-analyzer` to understand HOW specific code works (without critiquing it)
+  - `keel:codebase-pattern-finder` to find examples of existing patterns (without evaluating them)
 
   **IMPORTANT**: All agents are documentarians, not critics. They will describe what exists without suggesting improvements or identifying issues.
 
   **Serena MCP**: When Serena is available, codebase agents must use Serena tools for symbol-based queries.
 
   **For web research (only if user explicitly asks):**
-  - Use the **web-search-researcher** agent for external documentation and resources
+  - `keel:web-search-researcher` for external documentation and resources
   - IF you use web-research agents, instruct them to return LINKS with their findings, and please INCLUDE those links in your final report
 
   **For Linear tickets (if relevant):**
@@ -75,7 +75,7 @@ When this command is invoked with a project directory path:
   - Start with locator agents to find what exists
   - Then use analyzer agents on the most promising findings to document how they work
   - Run multiple agents in parallel when they're searching for different things (max 4 at a time)
-  - Each agent knows its job - just tell it what you're looking for
+  - The skill tells each agent its job - name the skill and say what you're looking for
   - Don't write detailed prompts about HOW to search - the agents already know
   - Give each agent the paths of the ks-docs concepts relevant to its area (Initial Setup, step 3a) as leads to check, not facts to repeat
   - Remind agents they are documenting, not evaluating or improving
