@@ -4,6 +4,7 @@ import type { InboxAddress, InboxThreadRef, ReminderDoc, SessionDoc, WorkUnitDoc
 import { AutoSwitch } from '@/components/AutoSwitch';
 import { AgentLogo } from '@/components/icons';
 import { agentOf } from '@/lib/agents';
+import { sessionWorking } from '@/lib/sessionState';
 import { RemoveWorktree } from '@/components/RemoveWorktree';
 import { TranscriptBackup } from '@/components/TranscriptBackup';
 import { useBackupStatus } from '@/lib/backupStatus';
@@ -13,12 +14,6 @@ import { hasOverdueReminder } from '@/lib/needsYou';
 import { uidOf } from '@/lib/projects';
 import { useCardDetails } from '@/components/CardDetails';
 import { VersionLabel } from '@/components/VersionLabel';
-
-// A session counts as "active" (glowing border) if it wrote within this window.
-// Derived client-side off a ticking clock (passed down from the board) so the
-// glow self-expires, instead of trusting the daemon's snapshot 'activity' flag
-// (which never re-evaluates on a timer and can stay stuck on).
-const ACTIVE_WINDOW_MS = 5 * 60_000;
 
 /**
  * Copy a path to the clipboard with brief feedback. On a card it reads "⧉ path"
@@ -561,11 +556,8 @@ export function WorkUnitCard({
   const ownerAsleep = !isMine && !!board.settings && isDeviceStale(ownerDoc, now);
 
   const live = sessions.filter((s) => unit.sessionIds.includes(s.sessionId));
-  // Recency-based, not the daemon's snapshot flag → glow self-expires.
   // A subagent at work counts too (the main agent may sit idle meanwhile).
-  const active = ownerAsleep ? 0 : live.filter((s) =>
-    [s.lastActivity, s.subagentActivity].some((t) => t && now - Date.parse(t) < ACTIVE_WINDOW_MS),
-  ).length;
+  const active = ownerAsleep ? 0 : live.filter((s) => sessionWorking(s, now)).length;
   const waiting = unit.waiting?.active;
   const needsYou = !!unit.inbox?.needsYou;
 

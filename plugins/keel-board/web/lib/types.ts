@@ -304,6 +304,8 @@ export interface WorkUnitDoc {
   liveSessions?: LiveSession[];
   /** The newest of liveSessions. */
   activeSession?: LiveSession | null;
+  /** Codex processes running in this unit's worktree right now, newest first (absent from an older daemon). */
+  codexSessions?: LiveSession[];
   /**
    * The entire parsed state.yaml, verbatim (for surfacing any field): `auto` (lib/auto.ts) and `app`, the
    * ticket's agent (`claude` | `codex`; absent = Claude Code; lib/agents.ts agentOf) are read from it.
@@ -324,6 +326,8 @@ export interface LiveSession {
 
 export interface SessionDoc {
   sessionId: string;
+  /** The app it ran in; absent: Claude Code. */
+  app?: 'claude' | 'codex';
   /** The project the session's folder belongs to (multi-project; optional until the daemon writes it). */
   projectId?: string;
   deviceId?: string;

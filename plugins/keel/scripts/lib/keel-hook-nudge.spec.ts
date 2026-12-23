@@ -4,7 +4,7 @@
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -125,4 +125,62 @@ test('the hook\'s awk gate and the mod\'s parser (parseState) agree on comments,
     known(`agree${i}`)
     assert.equal(hook('PostToolUse', `agree${i}`, over) !== null, nudge, `the hook: ${JSON.stringify(yaml)}`)
   })
+})
+
+test('what the session waits on: a permission, a question, a plan; over once it is answered', () => {
+  put(stateFile, state(false, 'COMPLETED'))
+  known('w1')
+  const log = sessionLog('w1', '{}')
+  const file = join(data, 'w1.wait.json')
+  const wait = () => (existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : null)
+  const older = () => { const t = new Date(Date.now() - 10_000); utimesSync(file, t, t) }
+  const ask = { tool_name: 'Bash', tool_input: { command: 'gcloud --version', description: 'why' } }
+
+  hook('PermissionRequest', 'w1', log, ask)
+  assert.equal(wait().tool, 'PermissionRequest')
+  assert.ok(Date.parse(wait().since))
+  assert.ok(!readFileSync(file, 'utf8').includes('gcloud'), "the command's text is never kept")
+  hook('PreToolUse', 'w1', log, { tool_name: 'Bash', tool_input: { command: 'ls' } })
+  hook('PostToolUse', 'w1', log, { tool_name: 'Bash', tool_input: { command: 'ls' } })
+  assert.ok(wait(), 'a call made beside it does not end the wait')
+  hook('PostToolUse', 'w1', log, { tool_name: 'Bash', tool_input: { command: 'gcloud --version' } })
+  assert.equal(wait(), null, 'allowed: that call ran')
+
+  hook('PermissionRequest', 'w1', log, ask)
+  older()
+  hook('PreToolUse', 'w1', log, { tool_name: 'Bash', tool_input: { command: 'ls' } })
+  assert.equal(wait(), null, 'turned down: the session went on')
+  for (const event of ['Stop', 'Interrupt', 'SessionEnd', 'UserPromptSubmit']) {
+    hook('PermissionRequest', 'w1', log, ask)
+    hook(event, 'w1', log)
+    assert.equal(wait(), null, event)
+  }
+  hook('PermissionRequest', 'w1', log, { ...ask, agent_id: 'sub1' })
+  assert.equal(wait(), null, "a subagent's is not the session's")
+
+  // The question that stops the session, and the one that doesn't.
+  const q = { tool_name: 'request_user_input', tool_input: { questions: [] } }
+  hook('PreToolUse', 'w1', log, q)
+  assert.equal(wait().tool, 'AskUserQuestion')
+  hook('PostToolUse', 'w1', log, q)
+  assert.equal(wait(), null)
+  const later = { tool_name: 'request_user_input_async', tool_input: { questions: [] } }
+  hook('PreToolUse', 'w1', log, later)
+  hook('PostToolUse', 'w1', log, later)
+  older()
+  hook('PreToolUse', 'w1', log, { tool_name: 'Bash', tool_input: { command: 'ls' } })
+  hook('SessionStart', 'w1', log, { source: 'compact' })
+  hook('Stop', 'w1', log)
+  assert.equal(wait()?.tool, 'AskUserQuestion', 'still open after the turn')
+  hook('UserPromptSubmit', 'w1', log)
+  assert.equal(wait(), null)
+
+  // Plan mode: the turn that ends has a plan to review, except in auto-mode.
+  const plan = sessionLog('w1', '{"payload":{"collaboration_mode_kind":"plan"}}')
+  hook('Stop', 'w1', plan)
+  assert.equal(wait()?.tool, 'ExitPlanMode')
+  hook('UserPromptSubmit', 'w1', plan)
+  put(stateFile, state(true, 'IN_PROGRESS'))
+  hook('Stop', 'w1', plan)
+  assert.equal(wait(), null, 'auto-mode: the plan goes to the master')
 })

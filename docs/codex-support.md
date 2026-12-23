@@ -245,13 +245,12 @@ them before the adapter's verbs are fixed.
 
 ## Still pending
 
-As of 2026-12-23 (keel 2.41.0). What is built is in `codex-v1-plan.md`, "As built". Remove a line
+As of 2026-12-23 (keel 2.44.0). What is built is in `codex-v1-plan.md`, "As built". Remove a line
 when it ships.
 
 **The larger parts**
 
-1. **keel-board:** Codex sessions on the cards (running and earlier ones, "waits on you", NEEDS YOU,
-   notices); backup and restore of their transcripts; `keel session restart <ticket>` from outside a
+1. **keel-board:** backup and restore of Codex's transcripts; `keel session restart <ticket>` from outside a
    Codex session (it prints the line to type).
 2. **KarmaSuite's own plugin,** and any project's: its hooks (format, lint, Neon guard), Neon rules,
    connections and skills. Until then, no database ticket of KarmaSuite in Codex.

@@ -34,10 +34,9 @@ import { VersionLabel } from '@/components/VersionLabel';
 import { useStreams } from '@/components/StreamPanel';
 import { AgentLogo } from '@/components/icons';
 import { agentOf } from '@/lib/agents';
+import { runningSessions, sessionWorking, subagentWorking } from '@/lib/sessionState';
 import { CopyPath, InboxThreads, ReminderControls, absTime, relTime, statusColor } from '@/components/SessionCard';
 import { isDone } from '@/lib/units';
-
-const ACTIVE_WINDOW_MS = 5 * 60_000;
 
 interface DetailsApi {
   openUid: string | null;
@@ -232,10 +231,9 @@ function DetailsPanel({
 
   // Sessions: running now (and whether a subagent is the one at work), and the ones before.
   const mine = sessions.filter((s) => unit.sessionIds.includes(s.sessionId));
-  const live = unit.liveSessions ?? [];
-  const recent = (iso: string | null | undefined): boolean => !!iso && now - Date.parse(iso) < ACTIVE_WINDOW_MS;
-  const working = mine.some((s) => recent(s.lastActivity) || recent(s.subagentActivity));
-  const subagent = mine.some((s) => recent(s.subagentActivity) && (s.subagentActivity ?? '') > (s.lastActivity ?? ''));
+  const live = runningSessions(unit);
+  const working = mine.some((s) => sessionWorking(s, now));
+  const subagent = mine.some((s) => subagentWorking(s, now));
   const branch = mine.find((s) => s.gitBranch)?.gitBranch ?? d?.prs.find((p) => p.branch)?.branch ?? null;
   const myReminders = reminders.filter((r) => r.kind === 'custom' && !r.cleared && r.unitId === unit.unitId && r.projectId === unit.projectId);
 
@@ -348,7 +346,7 @@ function DetailsPanel({
                 <span className="text-slate-400"> · since {when(live[0].startedAt)}</span>
               </>
             ) : (
-              <span className="text-slate-400">{agentOf(unit).id === 'codex' ? "Codex's sessions aren't shown here yet" : 'No session running'}</span>
+              <span className="text-slate-400">No session running</span>
             )}
           </Row>
           <Row label="Earlier">

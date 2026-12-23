@@ -69,7 +69,7 @@ export async function cardOwner(store: DeviceStore, self: { deviceId: string; de
     selfName: deviceName(selfDoc, null) ?? self.defaultName,
     local: ownerId === self.deviceId,
     ownerHasWorktree: !!(owner && !forgotten && wt && (owner.worktreePaths ?? []).includes(wt)),
-    ownerHasLiveSession: !!(owner && !forgotten && (card?.liveSessions?.length ?? 0) > 0),
+    ownerHasLiveSession: !!(owner && !forgotten && (card?.liveSessions?.length ?? 0) + (card?.codexSessions?.length ?? 0) > 0),
     ownerLastSeenAt: owner?.lastSeenAt ?? null,
     ownerForgotten: forgotten,
   };

@@ -4,6 +4,9 @@ The entries below 2026-12-01 are kept as they were written, under the old names 
 
 ## 2026-12-23
 
+- **The board shows Codex's sessions (keel 2.44.0, keel-board 0.47.0):** a ticket's card now says whether a Codex session runs in it and is busy or idle, how many there were before and when it was last active, as for Claude Code. It also says when one waits on you (a permission, a question, a plan to review), and an Inbox question from Codex puts the NEEDS YOU sash on the card.
+  - Open Codex sessions show at once, "waits on you" too: Codex runs Keel's newest hook without a restart. Nothing to approve again in `/hooks`.
+  - Codex's transcripts are still not backed up.
 - **Every Keel command works in Codex (keel 2.43.0):** `demo-video` is a skill now, `/keel:demo-video` in Claude Code and `$keel:demo-video` in Codex. Its sign-in variables are `DEMO_EMAIL` and `DEMO_PASSWORD` (were `KS_DEMO_EMAIL`, `KS_DEMO_PASSWORD`), and it reads the ticket from the checkout's `state.yaml`.
   - `/keel:architect` is gone (stashed, not loaded).
 - **Keel's agents are skills only (keel 2.43.0, keel-grain 0.3.0):** the codebase locator, analyzer and pattern finder, the web researcher, the code simplifier and the Grain recording watcher are skills a plain subagent is told to use, the same way in Claude Code and Codex. Codex can now watch a Grain recording too.

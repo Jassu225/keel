@@ -98,6 +98,8 @@ export interface BoardUnitSummary {
   pr: string | null;
   worktreeDir: string | null;
   liveSessions: { pid: number; sessionId: string; tmuxPane: string | null; startedAt: string }[];
+  /** The same for Codex. */
+  codexSessions: { pid: number; sessionId: string; startedAt: string }[];
 }
 
 export interface BoardSummary {
@@ -114,7 +116,7 @@ export function boardSummary(devices: DeviceDoc[], units: WorkUnitDoc[], project
   const byId = deviceMap(devices);
   const legacy = project ? new Set(project.worktreePaths ?? []) : null;
   const shown = units
-    .filter((u) => isLiveCard(u, byId, legacy) || (u.liveSessions?.length ?? 0) > 0)
+    .filter((u) => isLiveCard(u, byId, legacy) || (u.liveSessions?.length ?? 0) + (u.codexSessions?.length ?? 0) > 0)
     .sort((a, b) => a.identifier.localeCompare(b.identifier));
   let inboxOpen = 0;
   const out = shown.map((u): BoardUnitSummary => {
@@ -144,6 +146,7 @@ export function boardSummary(devices: DeviceDoc[], units: WorkUnitDoc[], project
         tmuxPane: s.tmuxPane,
         startedAt: s.startedAt,
       })),
+      codexSessions: (u.codexSessions ?? []).map((s) => ({ pid: s.pid, sessionId: s.sessionId, startedAt: s.startedAt })),
     };
   });
   return { units: out, inboxOpen };

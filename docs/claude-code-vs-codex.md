@@ -1,6 +1,6 @@
 # Keel in Claude Code and in Codex, side by side
 
-As of 2026-12-23: keel 2.42.0, keel-board 0.46.0, keel-master 0.9.0, keel-messaging 0.2.4, on Claude Code
+As of 2026-12-23: keel 2.44.0, keel-board 0.47.0, keel-master 0.9.0, keel-messaging 0.2.4, on Claude Code
 2.1.357 and Codex 0.179.0. Read from the code and its docs, not from a fresh run of both apps.
 
 **What the last column means**
@@ -16,7 +16,7 @@ As of 2026-12-23: keel 2.42.0, keel-board 0.46.0, keel-master 0.9.0, keel-messag
 ## 1. Summary
 
 **A ticket can run from start to finish in both apps, auto-mode and master included. They are not on par
-yet:** the largest gaps are what the board knows about a Codex session, and KarmaSuite's own plugin.
+yet:** the largest gaps are KarmaSuite's own plugin, and the backup of Codex's sessions.
 
 | Area | On par? | What Codex lacks |
 |---|---|---|
@@ -28,7 +28,7 @@ yet:** the largest gaps are what the board knows about a Codex session, and Karm
 | Subagents | Nearly | The block on file edits in the research skills |
 | Master | Nearly | Remote Control; project master plugins give skills only |
 | Messages between sessions | Yes | Remote Control; keel-messaging does its part |
-| Board | No | Live session on the card, history, backup, restore, NEEDS YOU |
+| Board | Nearly | Backup and restore of a session's transcript |
 | Screen | Partly | `/keel-project` pane, notices, reload after an update |
 | KarmaSuite's own plugin | No | Its hooks, skills, commands and Neon connections |
 | Phone | No | Remote control is off in our ChatGPT workspace (as of 2026-12-17) |
@@ -202,17 +202,26 @@ The daemon adding it by itself has not happened for real yet (2026-12-23): both 
 | Shows which app the ticket runs in | Yes | Yes | Same |
 | AUTO switch | Yes | Yes | Same |
 | Card appears after a start | Within seconds | In about 15 s | Same |
-| Running session on the card, busy or idle | Yes | "Codex's sessions aren't shown here yet" | **Missing** |
-| Earlier sessions and last activity | Yes | No | **Missing** |
-| Card says a session waits on you | Yes | No | **Missing** |
+| Running session on the card, busy or idle | Yes | Yes (keel-board 0.47.0) | Same |
+| Earlier sessions and last activity | Yes | Yes, from the first line and the time of Codex's own files; a format change there would cost only this row | Same |
+| Card says a session waits on you | Yes | Yes, with the limits below (keel 2.44.0, keel-board 0.47.0) | Partly |
 | macOS notice: permission, question, plan to review | Yes | Yes | Same |
 | macOS reminders after a turn ended | Yes, while Reminders is on for the project (off now in karmasuite and agent-works) | Yes, the same | Same |
-| NEEDS YOU sash for an Inbox question | Yes | No: a card finds its Inbox threads through Claude session ids | **Missing** |
+| NEEDS YOU sash for an Inbox question | Yes | Yes (keel-board 0.47.0) | Same |
 | Backup of the session's transcript | Yes | No | **Missing** |
 | Restore of sessions | Yes | No | **Missing** |
 | Backup and restore of workflow files and time log | Yes | Yes | Same |
 | Start a ticket on another Mac | Yes | Yes (`--app codex`) | Same |
 | Desk, reminders you set, Activity Log, Commands | Yes | Yes | Same |
+
+**Limits of a Codex session on the card**
+
+- **A long command you allowed keeps the card on "waiting" until it ends.** Codex sends no event when you
+  allow a command, only when the command has run.
+- **A permission asked by a Codex subagent doesn't show on the card,** and gives no macOS notice either.
+- **Earlier sessions depend on Codex's own files,** whose format OpenAI calls unstable. If it changes, the card
+  loses the earlier sessions and their last activity; the running session and "waits on you" stay, since they
+  come from Keel's own record.
 
 ## 12. What you see in the session
 
@@ -292,10 +301,8 @@ shows in bypass mode is not tried yet). Neither hook runs in Codex. There:
 | Order | Gap | Why |
 |---|---|---|
 | 1 | KarmaSuite's plugin in Codex: Neon guard and rules first, then type check and its skills | Safety; until then keep database tickets in Claude Code |
-| 2 | "Waits on you" and NEEDS YOU on the card for Codex sessions | You get a notice (keel 2.42.0), but the card doesn't show it |
-| 3 | Running and earlier sessions on the card | You can't see from the board whether a Codex ticket is working |
-| 4 | Backup and restore of Codex transcripts | They exist on one Mac only |
-| 5 | "A newer Keel is there, restart" on Codex's status line | An open session keeps old skills without saying so |
+| 2 | Backup and restore of Codex transcripts | They exist on one Mac only |
+| 3 | "A newer Keel is there, restart" on Codex's status line | An open session keeps old skills without saying so |
 
 Not worth work now: the `/keel-project` pane (decided: the board has it), the phone (waits for our ChatGPT
 workspace), cloud sessions (wait for Codex's CLI).

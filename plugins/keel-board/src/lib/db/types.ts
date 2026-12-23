@@ -651,6 +651,9 @@ export interface WorkUnitDoc {
   liveSessions?: LiveSession[];
   /** The newest of liveSessions: the one `keel-board session` hands to scripts. */
   activeSession?: LiveSession | null;
+  /** The Codex processes running in this unit's worktree right now, newest first. Apart from
+   * liveSessions on purpose: scripts end the process those name as a Claude Code one. */
+  codexSessions?: LiveSession[];
   /** The card's Plannotator Inbox threads; null when none has anything for the person. */
   inbox?: InboxCardState | null;
   /** The entire parsed state.yaml, verbatim — so the board can surface any
@@ -731,6 +734,8 @@ export interface OverlayWait {
 /** JSONL-derived session activity, joined to a unit by worktree. */
 export interface SessionDoc {
   sessionId: string;
+  /** The app it ran in; absent: Claude Code. A Codex one (lib/codex-sessions.ts) has no message counts, and its `activity` is Keel's record of the turn. */
+  app?: PeerApp;
   /** The project the session's folder belongs to (multi-project; optional until the daemon writes it). */
   projectId?: string;
   /** The device whose ~/.claude/projects holds the transcript. */

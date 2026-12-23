@@ -8,6 +8,7 @@
 //     current folder's (<dataDir>/tracked.json), else the only one this Mac
 //     follows (docs/ks-flow-multi-project-spec.md D6).
 //     activeSession: { pid, sessionId, cwd, procStart, startedAt, tmuxPane, name } | null
+//     codexSessions: the Codex ones, in the same shape; activeSession and the exit code are Claude Code's only
 //     deviceId/device: the card's owner device (id, name); local: it is this one
 //   keel-board session            every unit with a live session (every project), one per line
 //
@@ -46,6 +47,7 @@ function summary(u: WorkUnitDoc) {
     workflowDir: dirname(u.stateYamlPath),
     activeSession: u.activeSession ?? null,
     liveSessions: u.liveSessions ?? [],
+    codexSessions: u.codexSessions ?? [],
     deviceId: owner,
     device: owner ? deviceName(devices.get(owner), owner) : null,
     // A card with no owner yet (before the device backfill) is this device's.
@@ -110,6 +112,8 @@ async function main(): Promise<void> {
       `${out.unitId}: pid ${out.activeSession.pid}, session ${out.activeSession.sessionId}, ` +
         `tmux ${out.activeSession.tmuxPane ?? '-'}, in ${out.activeSession.cwd}`,
     );
+  else if (out.codexSessions.length)
+    console.log(`${out.unitId}: Codex, pid ${out.codexSessions[0].pid}, session ${out.codexSessions[0].sessionId}, in ${out.codexSessions[0].cwd}`);
   else console.log(`${out.unitId}: no live session`);
   process.exit(out.local && out.activeSession ? 0 : 1);
 }

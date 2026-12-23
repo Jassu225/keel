@@ -61,6 +61,15 @@
 #                    stop_hook_active, never for a subagent), and always to stderr. No macOS
 #                    notice: plugins/keel has no notifier.
 #
+#   PermissionRequest, PreToolUse, Stop
+#                    what the session waits on the person for, so its card can say so:
+#                      <keel data>/codex-sessions/<session id>.wait.json { tool, since, until, key }
+#                    tool is Claude Code's name for the same wait (PermissionRequest, AskUserQuestion, ExitPlanMode).
+#                    until "turn": over when that call has run, or with the turn's next step. until "prompt": over with
+#                    the person's next message (a plan to review; request_user_input_async, which doesn't stop the
+#                    session: it may end its turn with the question still open). key is a checksum of the call, never
+#                    its text. Read only beside a live record that counts, so a crashed session's is harmless.
+#
 #   SessionStart     keel-board's own check (its bootstrap.sh) in a project with keel-board on: starts it when it
 #                    isn't running, and shows its line when this Mac is behind. Waits 5 s at most; a first build
 #                    goes on in the background. Not with KEEL_ROOT_KEEL_BOARD set: a trial of other code must
@@ -245,6 +254,40 @@ if [ -n "$STATE" ] && [ -f "$STATE" ] && [ -z "$AGENT" ]; then
   fi
 fi
 [ "$EVENT" != UserPromptSubmit ] || guard_alone
+
+# ── what the session waits on the person for (see the header) ───────────────────────────
+WAIT="${SEEN%.json}.wait.json"
+call_key() { jq -cS '[.tool_name, (.tool_input | if type == "object" then (.command // .) else . end)]' <<<"$INPUT" 2>/dev/null | cksum | tr -d ' '; }
+wait_on() { # tool, turn|prompt
+  mkdir -p "$(dirname "$WAIT")" || return 0
+  jq -nc --arg t "$1" --arg u "$2" --arg k "$(call_key)" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{tool: $t, since: $at, until: $u, key: $k}' >"$WAIT.$$.tmp" 2>/dev/null \
+    && mv -f "$WAIT.$$.tmp" "$WAIT"
+  rm -f "$WAIT.$$.tmp"
+}
+wait_over() { # 0: this event ends the wait on file
+  case "$EVENT" in
+    (UserPromptSubmit | Interrupt | SessionEnd) return 0 ;;
+    (SessionStart) [ "$SOURCE" != compact ]; return ;;
+    (Stop | PreToolUse | PostToolUse) ;;
+    (*) return 1 ;;
+  esac
+  [ "$(jq -r .until "$WAIT" 2>/dev/null)" != prompt ] || return 1
+  case "$EVENT" in
+    (Stop) return 0 ;;
+    (PostToolUse) [ "$(jq -r .key "$WAIT" 2>/dev/null)" = "$(call_key)" ] ;;
+    # A call made beside the one that asks starts within the same moment; a later one means the session went on.
+    (PreToolUse) [ $(($(date +%s) - $(stat -f %m "$WAIT" 2>/dev/null || echo 0))) -ge 3 ] ;;
+  esac
+}
+if [ -z "$AGENT" ]; then
+  [ ! -f "$WAIT" ] || ! wait_over || rm -f "$WAIT"
+  case "$EVENT:$TOOL" in
+    (PermissionRequest:*) wait_on PermissionRequest turn ;;
+    (PreToolUse:request_user_input) wait_on AskUserQuestion turn ;;
+    (PreToolUse:request_user_input_async) wait_on AskUserQuestion prompt ;;
+    (Stop:*) if [ -z "$NUDGED" ] && in_plan_mode && ! { [ -f "$STATE" ] && auto_on "$STATE"; }; then wait_on ExitPlanMode prompt; fi ;;
+  esac
+fi
 
 # ── keel-board's notices (see the header) ───────────────────────────────────────────────
 board_script() { # script, the hook's input

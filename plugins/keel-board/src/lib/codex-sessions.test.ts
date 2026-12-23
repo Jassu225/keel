@@ -1,11 +1,12 @@
 // Tests for lib/codex-sessions.ts (keel's live records) and lib/session-plugins.ts.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { codexResumed, codexStopDoc, readCodexProcesses } from './codex-sessions.js';
-import { sessionMatchesUnit } from './join.js';
+import { CodexHistory, codexResumed, codexSessionDoc, codexStopDoc, parseRolloutHead, readCodexProcesses } from './codex-sessions.js';
+import { attachInbox, type ThreadSummary } from './inbox.js';
+import { joinUnit, sessionMatchesUnit } from './join.js';
 import type { WorkUnitDoc } from './db/types.js';
 import { SessionPlugins, codexEnabledKeys, pluginNames } from './session-plugins.js';
 import { peerSessions, peerAddress, peerState, type PeerDevice } from './peers.js';
@@ -172,4 +173,104 @@ test('stop reminders: a Codex session matches its card by its folder, and only a
   assert.equal(codexResumed(p, stop), false, 'the turn that just stopped: a record read before the stop');
   assert.equal(codexResumed({ ...p, statusAt: '2026-12-23T10:05:02.000Z' }, stop), true);
   assert.equal(codexResumed({ ...p, status: 'idle', statusAt: '2026-12-23T10:05:02.000Z' }, stop), false);
+});
+
+// ── the sessions before, and what the card shows ────────────────────────────
+
+const AT = { projectId: 'p1', deviceId: 'd1', worktreePath: '/w/a', nowIso: '2026-12-23T12:00:00.000Z' };
+const head = (id: string, cwd: string, extra: Record<string, unknown> = {}): string =>
+  JSON.stringify({ type: 'session_meta', payload: { id, cwd, timestamp: '2026-12-23T08:00:00.000Z', source: 'cli', thread_source: 'user', cli_version: '0.179.0', git: { branch: 'agw-6' }, base_instructions: 'x'.repeat(200_000), ...extra } });
+/** A Codex home with one rollout per entry: [day folder, id, first line, its last write]. */
+function codexHome(files: [string, string, string, string][]): string {
+  const home = tmp();
+  for (const [day, id, line, at] of files) {
+    const dir = join(home, day);
+    mkdirSync(dir, { recursive: true });
+    const f = join(dir, `rollout-2026-12-23T08-00-00-${id}.jsonl`);
+    writeFileSync(f, `${line}\n{"type":"whatever a later Codex writes"}\n`);
+    utimesSync(f, new Date(at), new Date(at));
+  }
+  return home;
+}
+
+test('CodexHistory: the sessions of a wanted folder, with their subagents\' last write; subagents, other folders and unknown formats are left out', () => {
+  const home = codexHome([
+    ['sessions/2026/12/23', 'main', head('main', '/w/a'), '2026-12-23T09:00:00Z'],
+    ['sessions/2026/12/23', 'sub', head('sub', '/w/a', { source: { subagent: { thread_spawn: { parent_thread_id: 'main' } } }, thread_source: 'subagent' }), '2026-12-23T09:10:00Z'],
+    ['sessions/2026/12/23', 'subsub', head('subsub', '/w/a', { source: { subagent: { thread_spawn: { parent_thread_id: 'sub' } } } }), '2026-12-23T09:20:00Z'],
+    ['sessions/2026/12/23', 'review', head('review', '/w/a', { source: { subagent: 'review' } }), '2026-12-23T09:30:00Z'],
+    ['sessions/2026/12/22', 'other', head('other', '/elsewhere'), '2026-12-22T09:00:00Z'],
+    ['archived_sessions', 'old', head('old', '/w/a'), '2026-12-20T09:00:00Z'],
+    ['sessions/2026/12/22', 'odd', '{"type":"new_format"}', '2026-12-22T09:00:00Z'],
+    ['sessions/2026/12/22', 'junk', '{nope', '2026-12-22T09:00:00Z'],
+  ]);
+  writeFileSync(join(home, 'session_index.jsonl'), '{"id":"main","thread_name":"first"}\n{"id":"main","thread_name":"A:AGW-6"}\n{half');
+  const h = new CodexHistory(home);
+  const by = new Map(h.scan([], (cwd) => cwd === '/w/a').map((s) => [s.sessionId, s]));
+  assert.deepEqual([...by.keys()].sort(), ['main', 'old']);
+  const main = by.get('main')!;
+  assert.equal(main.title, 'A:AGW-6');
+  assert.equal(main.branch, 'agw-6');
+  assert.equal(new Date(main.lastWriteMs!).toISOString(), '2026-12-23T09:00:00.000Z');
+  assert.equal(new Date(main.subagentWriteMs!).toISOString(), '2026-12-23T09:20:00.000Z');
+  // A later write shows with the next scan, and a new file is found.
+  const f = main.file;
+  utimesSync(f, new Date('2026-12-23T10:00:00Z'), new Date('2026-12-23T10:00:00Z'));
+  assert.equal(new Date(h.scan([], (c) => c === '/w/a').find((s) => s.sessionId === 'main')!.lastWriteMs!).toISOString(), '2026-12-23T10:00:00.000Z');
+});
+
+test('CodexHistory: no Codex on this Mac is no sessions; a first line still being written is read later', () => {
+  assert.deepEqual(new CodexHistory(join(tmp(), 'none')).scan([], () => true), []);
+  const home = tmp();
+  const dir = join(home, 'sessions/2026/12/23');
+  mkdirSync(dir, { recursive: true });
+  const f = join(dir, 'rollout-x.jsonl');
+  writeFileSync(f, head('x', '/w/a').slice(0, 100));
+  const h = new CodexHistory(home);
+  assert.deepEqual(h.scan([], () => true), []);
+  writeFileSync(f, `${head('x', '/w/a')}\n`);
+  assert.deepEqual(h.scan([], () => true).map((s) => s.sessionId), ['x']);
+  assert.equal(parseRolloutHead(''), null);
+});
+
+test('a running Codex session is on the card even when its file can\'t be read: running, busy, waiting; and quiet again when it is over', () => {
+  const dir = join(tmp(), 'codex-sessions');
+  live(dir, 'cx', { pid: 7, cwd: '/w/a', log: '/gone.jsonl' });
+  writeFileSync(join(dir, 'cx.wait.json'), JSON.stringify({ tool: 'PermissionRequest', since: '2026-12-23T11:59:00Z', until: 'turn', key: '1' }));
+  const read = () => readCodexProcesses({ dir, startOf: () => null, isAlive: () => true });
+  const card = { unitId: 'AGW-6', worktreeDir: '/w/a', lastActivity: null, waiting: null, sessionIds: [] } as unknown as WorkUnitDoc;
+  const show = () => {
+    const procs = read();
+    const docs = new CodexHistory(join(tmp(), 'none')).scan(procs, () => true).map((s) => codexSessionDoc(s, procs.find((p) => p.sessionId === s.sessionId), AT));
+    return { docs, unit: joinUnit(card, docs, [], procs) };
+  };
+  const a = show();
+  assert.equal(a.docs[0].app, 'codex');
+  assert.equal(a.docs[0].activity, 'active');
+  assert.deepEqual(a.unit.sessionIds, ['cx']);
+  assert.deepEqual(a.unit.waiting, { active: true, tool: 'PermissionRequest', since: '2026-12-23T11:59:00.000Z', sessionId: 'cx' });
+  assert.equal(a.unit.codexSessions?.[0]?.pid, 7);
+  assert.deepEqual(a.unit.liveSessions, [], 'never among the Claude processes: scripts end those');
+  assert.equal(a.unit.activeSession, null);
+  unlinkSync(join(dir, 'cx.wait.json'));
+  live(dir, 'cx', { pid: 7, cwd: '/w/a', status: 'idle' });
+  const b = show();
+  assert.equal(b.unit.waiting, null);
+  assert.equal(b.docs[0].activity, 'idle');
+});
+
+test('an ended session keeps its place on the card but never waits, and its Inbox question gives the sash', () => {
+  const home = codexHome([['sessions/2026/12/23', 'cx', head('cx', '/w/a'), '2026-12-23T09:00:00Z']]);
+  const docs = new CodexHistory(home).scan([], () => true).map((s) => codexSessionDoc(s, undefined, AT));
+  assert.equal(docs[0].waitingTool, null);
+  assert.equal(docs[0].activity, 'idle');
+  const card = { unitId: 'AGW-6', worktreeDir: '/w/a', lastActivity: null, waiting: null, sessionIds: [] } as unknown as WorkUnitDoc;
+  const unit = joinUnit(card, docs);
+  assert.equal(unit.lastActivity, '2026-12-23T09:00:00.000Z');
+  assert.deepEqual(unit.codexSessions, []);
+  const q = { id: 'q1', messageId: 'm1', kind: 'decision', prompt: 'Ready?', stopped: true, holdsUp: null, askedAt: '2026-12-23T09:01:00.000Z', askedBy: 'cx', state: 'open' };
+  const thread = { threadId: 't1', projectKey: 'k', subject: 's', open: 1, picked: 0, stopped: 'q1', since: q.askedAt, unseen: 0, lastAt: q.askedAt, linkMessageId: 'm1', questions: [q], sessions: ['cx'], unseenMessages: [] } as unknown as ThreadSummary;
+  const withInbox = attachInbox(unit, [thread]);
+  assert.equal(withInbox.inbox?.needsYou, true);
+  assert.equal(withInbox.waiting?.tool, 'Inbox');
 });

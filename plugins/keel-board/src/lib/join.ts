@@ -3,7 +3,7 @@
 //
 // The card's COLUMN comes from the phase layer (currentPhase); this layer only
 // decorates the card with "waiting on you" and lastActivity from its sessions,
-// and with the Claude processes live in its worktree right now.
+// and with the Claude and Codex processes live in its worktree right now.
 import type { LiveSession, SessionDoc, WaitingState, WorkUnitDoc } from './db/types.js';
 
 export function sameOrUnder(child: string | null, parent: string | null): boolean {
@@ -29,13 +29,14 @@ function maxIso(a: string | null, b: string | null): string | null {
 
 /**
  * Recompute a unit's joined session ids, aggregated waiting state,
- * lastActivity, and live processes (`live` is newest first, as
- * readLiveSessions returns it). Returns a new WorkUnitDoc (pure).
+ * lastActivity, and live processes (`live`, Claude Code's, and `codexLive` are
+ * newest first, as their readers return them). Returns a new WorkUnitDoc (pure).
  */
 export function joinUnit(
   unit: WorkUnitDoc,
   sessions: SessionDoc[],
   live: LiveSession[] = [],
+  codexLive: LiveSession[] = [],
 ): WorkUnitDoc {
   const matched = sessions.filter((s) => s.inProject && sessionMatchesUnit(s, unit));
   const liveSessions = live.filter((p) => sameOrUnder(p.cwd, unit.worktreeDir));
@@ -64,5 +65,6 @@ export function joinUnit(
     lastActivity,
     liveSessions,
     activeSession: liveSessions[0] ?? null,
+    codexSessions: codexLive.filter((p) => sameOrUnder(p.cwd, unit.worktreeDir)),
   };
 }

@@ -21,6 +21,7 @@ import { setMasterStopped } from '@/lib/masterActions';
 import { cardsOfProject, sessionsOfProject } from '@/lib/projects';
 import { projectBlock } from '@/lib/projectSettings';
 import { useSelectedProject } from '@/lib/selectedProject';
+import { runningSessions } from '@/lib/sessionState';
 import { isDone } from '@/lib/units';
 import { liveCardTest } from '@/lib/liveunits';
 import type { BriefingItemDoc, BriefingRunDoc, BriefingStage, SessionDoc, WorkUnitDoc } from '@/lib/types';
@@ -799,7 +800,7 @@ function rollCall(
       });
       continue;
     }
-    const live = (u.liveSessions?.length ?? 0) > 0;
+    const live = runningSessions(u).length > 0;
     const inbox = u.inbox?.needsYou ? u.inbox : null;
     const waiting = u.waiting?.active ? u.waiting : null;
     if (!live && !inbox && !waiting) continue;

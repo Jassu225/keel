@@ -168,7 +168,8 @@ import {
 import { joinUnit, sameOrUnder, sessionMatchesUnit } from './lib/join.js';
 import { CLAUDE_SESSIONS_DIR, readLiveProcesses, toLiveSession, type LiveProcess } from './lib/claude-sessions.js';
 import { peerSessions, peerSessionsSig } from './lib/peers.js';
-import { codexResumed, codexStopDoc, readCodexProcesses } from './lib/codex-sessions.js';
+import { CodexHistory, codexResumed, codexSessionDoc, codexSessionsDir, codexStopDoc, readCodexProcesses } from './lib/codex-sessions.js';
+import type { CodexProcess } from './lib/codex-sessions.js';
 import { SessionPlugins } from './lib/session-plugins.js';
 import { parseStateYaml, worktreeHolding } from './lib/stateyaml.js';
 import {
@@ -1484,7 +1485,9 @@ const pendingOverlays = new Map<string, Array<{ id: string; kind: string; since:
 let knownWorktrees: string[] = []; // every followed project's current worktrees (the union; each context keeps its own)
 let liveSessions: LiveSession[] = []; // Claude processes running now, cards' fields (lib/claude-sessions)
 let liveProcs: LiveProcess[] = []; // the same with Remote Control id and busy/idle (peers)
-let codexProcs: LiveProcess[] = []; // Codex sessions from keel's live records (peers and stop reminders: no card keeps them)
+let codexProcs: CodexProcess[] = []; // Codex sessions from keel's live records
+const codexHistory = new CodexHistory(); // and the ones before, from Codex's own files
+const codexSigs = new Map<string, string>(); // Codex session id → last-written doc signature (write gate)
 let eventsOffset = 0;
 let pbHandle: PbHandle | null = null;
 
@@ -1838,8 +1841,8 @@ function rescanUnitStateYaml(uid: string): void {
 /** Catch up one card's (uid) session transcripts (normally the watcher's job). */
 function catchUpUnitSessions(uid: string): void {
   for (const sessionId of lastJoined.get(uid)?.sessionIds ?? []) {
-    const path = sessionDocs.get(sessionId)?.filePath;
-    if (path) onSession(path);
+    const doc = sessionDocs.get(sessionId);
+    if (doc?.filePath && doc.app !== 'codex') onSession(doc.filePath); // Codex's: the live session scan just did
   }
 }
 
@@ -1953,7 +1956,7 @@ async function recomputeProject(): Promise<void> {
     isLive,
   });
   // join sessions onto each card, then their Inbox threads (by session id / worktree)
-  const joined = deduped.map((u) => attachInbox(joinUnit(u, sessions, liveSessions), inboxThreads));
+  const joined = deduped.map((u) => attachInbox(joinUnit(u, sessions, liveSessions, codexProcs.map(toLiveSession)), inboxThreads));
   lastJoined.clear();
   for (const u of joined) lastJoined.set(u.uid ?? u.unitId, u);
   // Every ticket with a live worktree, Done ones included: they sit in the Done
@@ -2009,12 +2012,46 @@ async function recomputeProject(): Promise<void> {
  * publish this device's sessions for `keel-board peers` when they changed.
  */
 function rescanLiveSessions(): void {
-  const before = JSON.stringify(liveSessions);
+  const running = (): string => JSON.stringify([liveSessions, codexProcs.map(toLiveSession)]);
+  const before = running();
   liveProcs = readLiveProcesses();
   codexProcs = readCodexProcesses();
   liveSessions = liveProcs.map(toLiveSession);
-  if (JSON.stringify(liveSessions) !== before) scheduleProjectRecompute();
+  const codexChanged = rescanCodexDocs();
+  if (codexChanged || running() !== before) scheduleProjectRecompute();
   publishPeerSessions();
+}
+
+/**
+ * The Codex sessions of the followed projects as session docs (lib/codex-sessions.ts),
+ * beside Claude Code's in sessionDocs: the cards' join, the Inbox match and the reminders
+ * read them the same way. Written only when one changed. True: a doc changed.
+ */
+function rescanCodexDocs(): boolean {
+  const live = new Map(codexProcs.map((p) => [p.sessionId, p]));
+  let changed = false;
+  // A folder that is gone is not asked about: projectOfCwd would keep its "no project", and a
+  // worktree made again at that path would stay hidden until the followed projects change.
+  const followed = (cwd: string): boolean => (cwdProject.has(cwd) || existsSync(cwd)) && projectOfCwd(cwd) !== null;
+  for (const s of codexHistory.scan(codexProcs, followed)) {
+    const projectId = projectOfCwd(s.cwd)!;
+    const doc = codexSessionDoc(s, live.get(s.sessionId), { projectId, deviceId: SELF.deviceId, worktreePath: worktreePathFor(s.cwd), nowIso: nowIso() });
+    const sig = docSig(doc);
+    const had = sessionDocs.get(s.sessionId);
+    if (!had || docSig(had) !== sig) {
+      sessionDocs.set(s.sessionId, doc);
+      sessionProject.set(s.sessionId, projectId);
+      changed = true;
+    }
+    // Until the project's store row is confirmed (D2) it waits: confirmProject writes it, or a later scan.
+    if (codexSigs.get(s.sessionId) === sig || !mayWriteProject(projectId)) continue;
+    codexSigs.set(s.sessionId, sig);
+    writer.upsertSession(projectId, doc).catch((e) => {
+      codexSigs.delete(s.sessionId); // the next scan tries again
+      log('upsertSession (codex) failed', (e as Error)?.message);
+    });
+  }
+  return changed;
 }
 
 // ── this device's running sessions for `keel-board peers` (lib/peers.ts) ──────
@@ -2139,7 +2176,7 @@ function ingestEvents(): void {
     // AskUserQuestion/ExitPlanMode are governed by the JSONL tool_use — ignore
     // them here to avoid double-counting (they carry no tool_use_id).
     if (kind !== 'PermissionRequest' && kind !== 'Elicitation') continue;
-    // A Codex session has no transcript here that could close the wait again, and no card shows it yet: its hook's notice is all.
+    // A Codex session's waits come from keel's hook, which also says when they are over (lib/codex-sessions.ts): the event is only its notice.
     if (ev.app === 'codex') continue;
     // The hooks name the session's project (tracked.json): a hint until its transcript says.
     if (typeof ev.projectId === 'string' && followedId(ev.projectId) && !sessionProject.has(sessionId)) sessionProject.set(sessionId, ev.projectId);
@@ -2246,7 +2283,7 @@ function latestActivity(doc: SessionDoc | undefined): number {
  * set of stopped sessions, every REMINDER_TICK_MS — cheap. */
 function subagentActivityMs(sid: string): number {
   const acc = accs.get(sid);
-  if (!acc) return -1;
+  if (!acc) return Date.parse(sessionDocs.get(sid)?.subagentActivity ?? '') || -1; // Codex: its doc has it
   const subDir = join(acc.projectDir, sid, 'subagents');
   let files: string[];
   try {
@@ -2387,9 +2424,9 @@ async function reminderTick(): Promise<void> {
     // back to individual per-session notices.
     const restartBatch: Array<{ sid: string; st: StopState; label: string; detail: string; agent: string }> = [];
     for (const [sid, st] of [...stopState]) {
-      const codex = sessionDocs.has(sid) ? undefined : codexProcs.find((p) => p.sessionId === sid);
-      const doc = codex ? codexStopDoc(codex) : sessionDocs.get(sid);
-      const agent = codex ? 'Codex' : 'Claude';
+      const codex = codexProcs.find((p) => p.sessionId === sid);
+      const doc = sessionDocs.get(sid) ?? (codex ? codexStopDoc(codex) : undefined);
+      const agent = codex || doc?.app === 'codex' ? 'Codex' : 'Claude';
       // The session's project's reminder settings (its card's; none matched yet: the top-level ones).
       const ownUnit = doc ? [...units.values()].find((u) => sessionMatchesUnit(doc, u)) : undefined;
       const settings = reminderSettings(ownUnit?.projectId);
@@ -2398,14 +2435,11 @@ async function reminderTick(): Promise<void> {
       const debounceMs = settings.debounceSec * 1000;
       const maxAgeMs = settings.capCount * intervalMs;
       const stoppedMs = Date.parse(st.stoppedAt);
-      if (codex && codexResumed(codex, stoppedMs)) {
-        stopState.delete(sid);
-        continue;
-      }
       const lastAct = Math.max(latestActivity(doc), subagentActivityMs(sid), stoppedMs);
       // Genuine resume: activity well past the stop (margin clears the turn-end
       // line, which trails the Stop event by a few seconds) → drop + unpause.
-      if (lastAct - stoppedMs > RESUME_MARGIN_MS) {
+      // A Codex session's live record says so itself.
+      if ((codex && codexResumed(codex, stoppedMs)) || lastAct - stoppedMs > RESUME_MARGIN_MS) {
         stopState.delete(sid);
         const pauseRec = reminders.find((r) => r.kind === 'pause' && r.sessionId === sid);
         if (pauseRec) await writer.deleteReminder(pauseRec.projectId || ANY_PROJECT, pauseRec.uid).catch((e) => log('reminders: pause record not deleted', (e as Error)?.message));
@@ -3076,6 +3110,10 @@ async function backfill(): Promise<void> {
 
   // workflow state.yaml backfill — across every project's main checkout AND every worktree
   scanAllStateYaml();
+  // Before the first cards are written: without them each restart would take the Codex
+  // sessions, and their Inbox questions, off the cards until the next tick.
+  codexProcs = readCodexProcesses();
+  rescanCodexDocs();
   await recomputeProject();
 }
 
@@ -3320,6 +3358,24 @@ function startWatchers(): void {
   procWatcher.on('add', rescanLiveSessions);
   procWatcher.on('unlink', rescanLiveSessions);
   procWatcher.on('error', (e) => log('sessions watcher error (continuing):', (e as Error)?.message));
+
+  // keel's records of the Codex sessions: a start, a turn, a wait and its end show at once,
+  // not at the next tick. (The folder is made here: a watch on a missing one sees nothing.)
+  try {
+    mkdirSync(codexSessionsDir(), { recursive: true });
+    const codexWatcher = chokidar.watch(codexSessionsDir(), { ignoreInitial: true, usePolling: usePoll, depth: 0 });
+    let codexTimer: NodeJS.Timeout | null = null;
+    codexWatcher.on('all', (_event, p) => {
+      if (codexTimer || !/\.(live|wait)\.json$/.test(p)) return;
+      codexTimer = setTimeout(() => {
+        codexTimer = null;
+        rescanLiveSessions();
+      }, 500);
+    });
+    codexWatcher.on('error', (e) => log('codex sessions watcher error (continuing):', (e as Error)?.message));
+  } catch (e) {
+    log('codex sessions: not watched, read every tick only', (e as Error)?.message);
+  }
 
   // The board's "Start master" drops master/<project>/start-request.json: act
   // on it now, not at the master job's next 60 s tick. The job itself reads and
