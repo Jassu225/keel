@@ -4,6 +4,7 @@ The entries below 2026-12-01 are kept as they were written, under the old names 
 
 ## 2026-12-23
 
+- **Agents ask before `gcloud` and `vercel` (keel 2.41.0; keel-board 0.45.2 only corrects its README):** both can change production, so Claude Code and Codex ask first, `npx vercel` included. Codex gets it with the update, also where your own rules file allows them. For Claude Code, run `keel setup claude-settings --yes` once per Mac (the doctor's `ask:production` line says so until then). Vercel's MCP server, which tickets use to wait for a preview, isn't affected.
 - **`keel doctor` and `keel update` (keel 2.40.0, keel-board 0.45.1, keel-grain 0.2.4):** they replace `keel setup doctor` and `keel setup update`, which now only name the new command. A bare `keel setup` prints its help (it ran the doctor).
   - **Once per Mac:** run `keel setup claude-settings --yes`, so Claude can run the two new names outside its sandbox (the doctor says so until then). Codex's rules are brought level by the update.
   - **The doctor prints each line as it is checked**, and in a terminal says what a slow check is at. It no longer reads the whole store to count rows an old Mac may have written after the move to several projects (up to 20 s, and when it took longer the line was left out). `keel-board migrate-projects` still reports them.

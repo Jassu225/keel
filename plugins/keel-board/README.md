@@ -976,7 +976,8 @@ Each card carries quick links + live state:
 - **⧉ path** — copy the card's worktree directory to the clipboard.
 - **Agent logo** — after the status, the agent the ticket runs in: Claude Code's or
   ChatGPT's (Codex) mark, from `app` in its state.yaml (none = Claude Code). Auto-mode
-  can't be turned on for a Codex ticket yet: its switch is disabled and says so.
+  works for both; a Codex ticket's switch refuses, with the reason, until its session
+  has a way to reach the master (keel's `keel auto-ready`).
 - **● AUTO / ○ auto** — auto-mode of the unit, read from `auto.on` in its state.yaml
   (on the card as `state.auto`; hover: since when, set by whom). The chip is a switch.
   On this device's card the board writes `auto: { on, since, by: board }` into the

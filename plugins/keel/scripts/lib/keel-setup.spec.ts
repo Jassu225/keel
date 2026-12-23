@@ -121,11 +121,11 @@ test('doctor: a Keychain entry with an EMPTY value counts as unset', () => {
   assert.match(linear?.fix ?? '', /keel config secret linear\.LINEAR_API_KEY/)
 })
 
-test('claude-settings --yes adds the Keychain deny rules; doctor then passes secrets:deny', () => {
+test('claude-settings --yes adds the Keychain deny rules and the ask rules; doctor then passes both', () => {
   const home = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'keel-setup-'))
   mkdirSync(join(home, '.claude'), { recursive: true })
   const settings = join(home, '.claude', 'settings.json')
-  writeFileSync(settings, JSON.stringify({ permissions: { deny: ['Read(.env)'] } }))
+  writeFileSync(settings, JSON.stringify({ permissions: { deny: ['Read(.env)', 'Bash(vercel *)'], ask: ['Bash(x)', 'Bash(gcloud)'] } }))
   const env = {
     PATH: process.env.PATH ?? '',
     HOME: home,
@@ -137,16 +137,20 @@ test('claude-settings --yes adds the Keychain deny rules; doctor then passes sec
     spawnSync(join(SCRIPTS_DIR, 'keel-setup'), ['doctor', '--json'], { encoding: 'utf8', env, timeout: 60_000 }).stdout,
   ) as { checks: { id: string; ok: boolean }[] }
   assert.equal(before.checks.find((c) => c.id === 'secrets:deny')?.ok, false)
+  assert.equal(before.checks.find((c) => c.id === 'ask:production')?.ok, false)
 
   const r = spawnSync(join(SCRIPTS_DIR, 'keel-setup'), ['claude-settings', '--yes'], { encoding: 'utf8', env, timeout: 60_000 })
   assert.equal(r.status, 0, r.stderr)
-  const s = JSON.parse(readFileSync(settings, 'utf8')) as { permissions: { deny: string[] } }
-  assert.deepEqual(s.permissions.deny, ['Read(.env)', 'Bash(security *)', 'Bash(/usr/bin/security *)'])
+  const s = JSON.parse(readFileSync(settings, 'utf8')) as { permissions: { deny: string[]; ask: string[] } }
+  assert.deepEqual(s.permissions.deny, ['Read(.env)', 'Bash(vercel *)', 'Bash(security *)', 'Bash(/usr/bin/security *)'])
+  // What was there stays, and one the person denies is not asked for.
+  assert.deepEqual(s.permissions.ask, ['Bash(x)', 'Bash(gcloud)', 'Bash(gcloud *)', 'Bash(vercel)', 'Bash(npx vercel)', 'Bash(npx vercel *)'])
 
   const after = JSON.parse(
     spawnSync(join(SCRIPTS_DIR, 'keel-setup'), ['doctor', '--json'], { encoding: 'utf8', env, timeout: 60_000 }).stdout,
   ) as { checks: { id: string; ok: boolean }[] }
   assert.equal(after.checks.find((c) => c.id === 'secrets:deny')?.ok, true)
+  assert.equal(after.checks.find((c) => c.id === 'ask:production')?.ok, true)
 })
 
 // keel-board:device — this device on the shared board. A fake `keel-board` on PATH

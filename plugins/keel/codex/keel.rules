@@ -23,6 +23,13 @@ prefix_rule(pattern=["keel", "master", "start"], decision="prompt",
   match=["keel master start --project x"], not_match=["keel master restart --handoff /x.md", "keel master stop --handoff /x.md"])
 prefix_rule(pattern=["keel", "session", "start"], decision="prompt")
 
+# They can change production, so the person sees them first. The strictest rule wins in Codex, so this holds
+# over an "allow" in the person's own rules file.
+prefix_rule(pattern=[["gcloud", "vercel"]], decision="prompt",
+  match=["gcloud projects list", "vercel deploy --prod"])
+prefix_rule(pattern=["npx", "vercel"], decision="prompt",
+  match=["npx vercel deploy --prod"], not_match=["npx tsc"])
+
 # A message arrives in the other session as if the person had typed it, so they see it first.
 prefix_rule(pattern=["codex", "queue"], decision="prompt")
 

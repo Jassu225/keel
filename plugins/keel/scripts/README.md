@@ -43,7 +43,9 @@ keel config list
   deny rules `Bash(security *)` / `Bash(/usr/bin/security *)` (the sandbox does
   not block the Keychain, so without them the agent could print a token with
   `security find-generic-password -w`; the Keel CLIs call `security` themselves
-  and are unaffected) and `env.KEEL_MOD_STATUSLINE` in `~/.claude/settings.json`
+  and are unaffected), the ask rules for `gcloud`, `vercel` and `npx vercel` (they can
+  change production, so the agent asks first, in bypass mode too; a rule you deny
+  instead counts as there; Codex has the same in `codex/keel.rules`) and `env.KEEL_MOD_STATUSLINE` in `~/.claude/settings.json`
   after a yes (backup
   `settings.json.bak-ks`). **`keel setup statusline`** — optional, suggested by
   `apply`: sets `statusLine` to `~/.local/bin/keel statusline` in the

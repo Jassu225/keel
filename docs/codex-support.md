@@ -1,8 +1,9 @@
 # Keel in Codex: what fits, what has to change
 
-Research of 2026-12-17, with Codex CLI 0.178.0. The first version is built since then, not
-released: what it has is in `codex-v1-plan.md`, "As built", and what is missing is below,
-"Still pending". The tables are the research as it was.
+Research of 2026-12-17, with Codex CLI 0.178.0. The first version is built and released
+since then: what it has is in `codex-v1-plan.md`, "As built", and what is missing is below,
+"Still pending". The tables are the research as it was; `claude-code-vs-codex.md` compares the
+two apps as they are now.
 
 **How each row was checked:**
 - **Session**: seen in a real session on this Mac, 2026-12-17 (see "Test
@@ -244,28 +245,19 @@ them before the adapter's verbs are fixed.
 
 ## Still pending
 
-As of 2026-12-17, after two tries in agent-works. What is built is in `codex-v1-plan.md`,
-"As built". Remove a line when it ships.
+As of 2026-12-23 (keel 2.41.0). What is built is in `codex-v1-plan.md`, "As built". Remove a line
+when it ships.
 
-**Before the release**
+**The larger parts**
 
-- Finish the second try (AGW-5, phase 4).
-- One small ticket in Claude Code: the shortened skills have not run there yet.
-- A KarmaSuite ticket in Codex, one that doesn't touch the database (its Neon guard
-  doesn't run in Codex). Then the release, and Mac B.
-
-**After it, in this order**
-
-1. **Permissions.** Done by hand on Mac A (2026-12-18), in `~/.codex/config.toml`: a
-   permission profile (`default_permissions`, `[permissions.<name>]`: sandbox, writable
-   folders, `.env` denied, a network allowlist) with `approval_policy = "on-request"`, and
-   the project's commands in `~/.codex/rules/default.rules`. User config, so a restart keeps
-   it. Left: Mac B gets nothing of it (`keel setup` could write it from the profile), and
-   an `allow` rule there also skips the question, unlike Claude Code's `excludedCommands`.
-2. **Messages between agents of both apps,** Claude Code to Codex and back: one `keel`
-   command for both. Codex to Codex on one Mac works (`codex queue`). Other Macs after that.
-3. **keel-board:** live Codex sessions on the cards, in `keel-board peers` and for
-   `keel session restart <ticket>` from outside; backup and restore of Codex sessions.
+1. **keel-board:** Codex sessions on the cards (running and earlier ones, "waits on you", NEEDS YOU,
+   notices); backup and restore of their transcripts; `keel session restart <ticket>` from outside a
+   Codex session (it prints the line to type).
+2. **KarmaSuite's own plugin,** and any project's: its hooks (format, lint, Neon guard), Neon rules,
+   connections and skills. Until then, no database ticket of KarmaSuite in Codex.
+3. **Permissions.** The profile itself is still made by hand on each Mac, in `~/.codex/config.toml`;
+   `keel setup codex` adds the hosts and folders Keel needs to it. An `allow` rule in
+   `~/.codex/rules/default.rules` also skips the question, unlike Claude Code's `excludedCommands`.
 
 **Also open**
 
@@ -276,10 +268,7 @@ As of 2026-12-17, after two tries in agent-works. What is built is in `codex-v1-
   on the status line that a newer Keel is there and offer a restart.
 - **Plannotator Inbox:** connected on Mac A by hand. `keel setup` and the doctor suggest it for Codex
   (`codex mcp add plannotator-inbox -- ~/.local/bin/plannotator inbox mcp`).
-- **Other plugins:** KarmaSuite's hooks (format, lint, Neon guard), rules and skills;
-  `/keel:architect`, `/keel:demo-video`. keel-slack, keel-grain and keel-browser (`test-video`, its
-  server in the worktree's config) are in Codex as the plugins of Claude Code's installs
-  (`codex-plugins-plan.md`); Grain's watcher agent is Claude Code's only.
+- **Claude Code only:** `/keel:architect`, `/keel:demo-video`, and Grain's watcher agent.
 - **Skills still cut off at 8,000 bytes:** any long skill (Codex puts only the first 8,000 bytes
   of a named skill in the context, with no mark). `rules/codex.md` tells the agent to read the
   whole `SKILL.md` before following one; it names no skill.

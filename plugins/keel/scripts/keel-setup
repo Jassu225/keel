@@ -148,6 +148,9 @@ MANAGED_SETTINGS="/Library/Application Support/ClaudeCode/managed-settings.json"
 # `security` themselves, keep working. A guard against accidents and casual
 # prompt injection, not a wall: a wrapped call (sh -c, a script) gets past it.
 DENY=('Bash(security *)' 'Bash(/usr/bin/security *)')
+# Commands that can change production: the agent asks first, in bypass mode too (codex/keel.rules has the same
+# for Codex). One the person denies instead counts as there.
+ASK=('Bash(gcloud)' 'Bash(gcloud *)' 'Bash(vercel)' 'Bash(vercel *)' 'Bash(npx vercel)' 'Bash(npx vercel *)')
 # Commands that get a ~/.local/bin shim (plugin:command).
 SHIMS=(keel:keel keel-linear:linear keel-slack:slack keel-grain:grain keel-board:keel-board keel-messaging:keel-messaging)
 # Shims earlier versions wrote for commands that are gone (claude-keel-rc is now
@@ -845,6 +848,11 @@ doctor() {
   if ! has_claude; then :
   elif [ ${#dmiss[@]} = 0 ]; then check secrets:deny warn 1 "the agent may not run security (Keychain reads)"
   else check secrets:deny warn 0 "the agent may run security and read the Keel tokens (missing deny: ${dmiss[*]})" "$(cs_fix)"; fi
+  if has_claude && jq -e . "$SETTINGS" >/dev/null 2>&1; then
+    local kmiss; kmiss="$(ask_missing 2>/dev/null | jq -r 'join(" ")' 2>/dev/null)"
+    if [ -z "$kmiss" ]; then check ask:production info 1 "the agent asks before it runs gcloud or vercel"
+    else check ask:production info 0 "the agent may run gcloud or vercel without asking (missing ask: $kmiss)" "$(cs_fix)"; fi
+  fi
   # The knowledge bases of the listed projects are writable in Claude's sandbox (their project's settings.local.json).
   if has_claude && sandbox_enabled; then
     local kbmain kbdir kbok kbid kbno=() kball=0
@@ -2599,6 +2607,10 @@ kb_allow_write() { # settings-file folder → adds the folder to sandbox.filesys
   jq --arg d "$d" '.sandbox.filesystem.allowWrite = ((.sandbox.filesystem.allowWrite? // []) + [$d])' "$f" >"$tmp" && mv "$tmp" "$f" \
     && say "  $f: sandbox.filesystem.allowWrite + $d" || { rm -f "$tmp"; say "  $f was left alone: its sandbox.filesystem.allowWrite is not a list"; return 1; }
 }
+# The ASK rules that ~/.claude/settings.json lacks, as a JSON list.
+ask_missing() {
+  printf '%s\n' "${ASK[@]}" | jq -R . | jq -sc --slurpfile s "$SETTINGS" '. - (($s[0].permissions.ask // []) + ($s[0].permissions.deny // []))'
+}
 claude_settings() {
   local self=0 a
   # --keel-board: accepted from older instructions; keel-board's entry now follows
@@ -2627,6 +2639,7 @@ claude_settings() {
   rm="$(jq --argjson r "$rm" '[$r[] as $x | select((.sandbox.excludedCommands // []) | index($x) != null) | $x]' "$SETTINGS")"
   local dwant; dwant="$(printf '%s\n' "${DENY[@]}" | jq -R . | jq -s .)"
   local dadd; dadd="$(jq --argjson w "$dwant" '$w - (.permissions.deny // [])' "$SETTINGS")"
+  local askadd; askadd="$(ask_missing)"
   local envset; envset="$(jq -r '.env.KEEL_MOD_STATUSLINE // empty' "$SETTINGS")"
   # Shared memory on (keel setup memory): its clone writable inside the sandbox, so
   # an agent can remove a stale memory there.
@@ -2634,7 +2647,7 @@ claude_settings() {
   if sandbox_enabled && mdir="$(memory_dir)"; then mwant="$(jq -nc --arg d "$mdir" '[$d]')"; fi
   local madd; madd="$(jq --argjson w "$mwant" '$w - (.sandbox.filesystem.allowWrite // [])' "$SETTINGS")"
   local kbl main kb rest; kbl="$(kb_missing)"
-  if [ "$(jq length <<<"$add")" = 0 ] && [ "$(jq length <<<"$rm")" = 0 ] && [ "$(jq length <<<"$dadd")" = 0 ] && [ "$(jq length <<<"$madd")" = 0 ] && [ -z "$kbl" ] && [ "$envset" = 1 ]; then
+  if [ "$(jq length <<<"$add")" = 0 ] && [ "$(jq length <<<"$rm")" = 0 ] && [ "$(jq length <<<"$dadd")" = 0 ] && [ "$(jq length <<<"$askadd")" = 0 ] && [ "$(jq length <<<"$madd")" = 0 ] && [ -z "$kbl" ] && [ "$envset" = 1 ]; then
     say "~/.claude/settings.json already has everything"; return 0
   fi
   say "To change in $SETTINGS:"
@@ -2642,6 +2655,7 @@ claude_settings() {
   [ "$(jq length <<<"$rm")" = 0 ] || say "  sandbox.excludedCommands, removed (the old command names): $(jq -r 'join(", ")' <<<"$rm")"
   [ "$(jq length <<<"$madd")" = 0 ] || say "  sandbox.filesystem.allowWrite: $(jq -r 'join(", ")' <<<"$madd")  (the shared memory clone)"
   [ "$(jq length <<<"$dadd")" = 0 ] || say "  permissions.deny: $(jq -r 'join(", ")' <<<"$dadd")  (the agent can't read the Keychain)"
+  [ "$(jq length <<<"$askadd")" = 0 ] || say "  permissions.ask: $(jq -r 'join(", ")' <<<"$askadd")  (they can change production, so the agent asks first)"
   if [ -n "$kbl" ]; then
     while IFS=$'\t' read -r main kb rest; do say "  sandbox.filesystem.allowWrite: $(tilde_path "$kb")  (a knowledge base; in $(tilde_path "$main")/.claude/settings.local.json)"; done <<<"$kbl"
   fi
@@ -2653,10 +2667,11 @@ claude_settings() {
   fi
   cp "$SETTINGS" "$SETTINGS.bak-ks"
   local tmp="$SETTINGS.tmp.$$"
-  jq --argjson a "$add" --argjson r "$rm" --argjson d "$dadd" --argjson m "$madd" '(if ($a | length) > 0 then .sandbox.excludedCommands = ((.sandbox.excludedCommands // []) + $a) else . end)
+  jq --argjson a "$add" --argjson r "$rm" --argjson d "$dadd" --argjson k "$askadd" --argjson m "$madd" '(if ($a | length) > 0 then .sandbox.excludedCommands = ((.sandbox.excludedCommands // []) + $a) else . end)
      | (if ($r | length) > 0 then .sandbox.excludedCommands = ((.sandbox.excludedCommands // []) - $r) else . end)
      | (if ($m | length) > 0 then .sandbox.filesystem.allowWrite = ((.sandbox.filesystem.allowWrite // []) + $m) else . end)
      | .permissions.deny = ((.permissions.deny // []) + $d)
+     | (if ($k | length) > 0 then .permissions.ask = ((.permissions.ask // []) + $k) else . end)
      | .env.KEEL_MOD_STATUSLINE = "1"' "$SETTINGS" >"$tmp" && mv "$tmp" "$SETTINGS" \
     && say "updated (backup: $SETTINGS.bak-ks)"
   if [ -n "$kbl" ]; then
