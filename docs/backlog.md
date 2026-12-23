@@ -26,6 +26,23 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
   - What stays on the Codex page after that: only what really works differently.
     `lib/shared-texts.spec.ts` can then also refuse the tool names.
 
+## Workflow (state.yaml)
+
+- **Each phase lists the sessions that ran it** (user, 2026-12-23). A phase in
+  `state.yaml` should have an entry per session: which session, in which app
+  (`claude` or `codex`), and when it ran. Today a phase and an iteration have one
+  `session` id: a resume overwrites it, it names no app and has no times. (The
+  file's top-level `app` is the ticket's, not the session's.)
+  - Something like `sessions: [{ id, app, started_at, ended_at }]` under the
+    phase, optional, so files and boards from before it go on working. `session`
+    stays while something reads it: the keel mod's check that Phase 3 and Phase 4
+    each run in their own session, `keel hook event` for Codex.
+  - To decide: who writes it. The agent writes `session` today; a hook sees each
+    start, stop and app in both apps, so it would miss none. See also "A phase
+    appended to `state.yaml` can land inside `time_spent:`" below before adding
+    another writer.
+  - Update the v2 schemas, `WORKFLOW-VERSIONS.md` and the shared skills with it.
+
 ## Codex (this Mac's own setup)
 
 - **Take Codex's network proxy out of Keel** (user, 2026-12-22). Keel's setup

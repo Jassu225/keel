@@ -15,11 +15,12 @@
 // line is read (id, folder, start, branch, the parent of a subagent's), and the file's own
 // time says when the session was last active. A format this can't read costs the card its
 // earlier Codex sessions, never the running one.
-import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { alive, squash, startTimes } from './claude-sessions.js';
 import type { LiveProcess } from './claude-sessions.js';
+import { sameOrUnder } from './join.js';
 import type { SessionDoc } from './db/types.js';
 import { pluginDir } from './keel-home.mjs';
 
@@ -186,6 +187,35 @@ export function parseRolloutHead(line: string): Head | null {
   };
 }
 
+/** A rollout file as the backup knows it (lib/transcript-archive.ts). */
+export interface CodexFile {
+  /** `codex/<YYYY>/<MM>/<DD>/rollout-….jsonl`, the day from the name: the same wherever the file is now (Codex moves an archived one). */
+  rel: string;
+  abs: string;
+}
+
+const CODEX_REL = /^codex\/(\d{4}\/\d{2}\/\d{2}\/rollout-[^/]+\.jsonl)$/;
+
+/** A file's `rel`, or null for a name without a day (Codex has none such today). */
+export function codexRel(name: string): string | null {
+  const m = name.match(/^rollout-(\d{4})-(\d{2})-(\d{2})T[^/]*\.jsonl$/);
+  return m ? `codex/${m[1]}/${m[2]}/${m[3]}/${name}` : null;
+}
+
+export const isCodexRel = (rel: string): boolean => CODEX_REL.test(rel);
+
+/** This Mac's rollout files, for one backup, status or restore. */
+export interface CodexFiles {
+  /** Whether Codex has a folder on this Mac: without one nothing of it is missing here, or restored. */
+  here: boolean;
+  /** The files of the sessions that began in `worktree` or below it, their subagents' included. */
+  of(worktree: string): CodexFile[];
+  /** The file, wherever Codex keeps it now; null: not on this Mac. */
+  find(rel: string): string | null;
+  /** Where a restored one goes. */
+  dest(rel: string): string;
+}
+
 export class CodexHistory {
   /** file → its first line, read once (null: not a session's). */
   private heads = new Map<string, Head | null>();
@@ -236,31 +266,9 @@ export class CodexHistory {
    * running one whose file can't be found or read comes from its live record.
    */
   scan(live: readonly CodexProcess[], wanted: (cwd: string) => boolean): CodexSession[] {
-    const files = this.files();
-    const there = new Set(files);
-    for (const f of this.heads.keys()) if (!there.has(f)) this.heads.delete(f);
-    for (const f of files) {
-      if (this.heads.has(f)) continue;
-      try {
-        const line = firstLine(f);
-        if (line !== null) this.heads.set(f, parseRolloutHead(line));
-      } catch {
-        /* gone or unreadable: tried again by the next scan */
-      }
-    }
+    this.readHeads();
     this.readTitles();
-
-    const parents = new Map<string, string>();
-    for (const h of this.heads.values()) if (h?.parent) parents.set(h.sessionId, h.parent);
-    const rootOf = (id: string): string => {
-      let at = id;
-      for (let n = 0; n < 10; n++) {
-        const up = parents.get(at);
-        if (!up || up === at) break;
-        at = up;
-      }
-      return at;
-    };
+    const rootOf = this.roots();
     const out = new Map<string, CodexSession>();
     const subs = new Map<string, number>();
     for (const [file, h] of this.heads) {
@@ -289,6 +297,67 @@ export class CodexHistory {
       if (s) s.subagentWriteMs = at;
     }
     return [...out.values()];
+  }
+
+  /** The files on this Mac, for the backup: one listing, first lines read once. */
+  backupFiles(): CodexFiles {
+    const byRel = new Map<string, string>();
+    for (const file of this.readHeads()) {
+      const rel = codexRel(basename(file));
+      if (rel) byRel.set(rel, file);
+    }
+    const rootOf = this.roots();
+    const cwdOf = new Map<string, string>();
+    for (const h of this.heads.values()) if (h) cwdOf.set(h.sessionId, h.cwd);
+    const at = (rel: string): string => join(this.home, 'sessions', rel.slice('codex/'.length));
+    return {
+      here: existsSync(this.home),
+      of: (worktree) => {
+        if (!worktree) return [];
+        const out: CodexFile[] = [];
+        for (const [file, h] of this.heads) {
+          const rel = h && codexRel(basename(file));
+          if (!h || !rel) continue;
+          if (sameOrUnder(h.cwd, worktree) || sameOrUnder(cwdOf.get(rootOf(h.sessionId)) ?? h.cwd, worktree)) out.push({ rel, abs: file });
+        }
+        return out;
+      },
+      // One Codex compressed (`.jsonl.zst`, a setting it has switched off so far) is here too.
+      find: (rel) => byRel.get(rel) ?? [at(rel), join(this.home, 'archived_sessions', basename(rel))].map((f) => `${f}.zst`).find((f) => existsSync(f)) ?? null,
+      dest: at,
+    };
+  }
+
+  /** Reads the first line of every file not read yet, and forgets the ones that are gone. → every file. */
+  private readHeads(): string[] {
+    const files = this.files();
+    const there = new Set(files);
+    for (const f of this.heads.keys()) if (!there.has(f)) this.heads.delete(f);
+    for (const f of files) {
+      if (this.heads.has(f)) continue;
+      try {
+        const line = firstLine(f);
+        if (line !== null) this.heads.set(f, parseRolloutHead(line));
+      } catch {
+        /* gone or unreadable: tried again by the next scan */
+      }
+    }
+    return files;
+  }
+
+  /** A session's id → the one a person started: itself, or a subagent's outermost parent. */
+  private roots(): (id: string) => string {
+    const parents = new Map<string, string>();
+    for (const h of this.heads.values()) if (h?.parent) parents.set(h.sessionId, h.parent);
+    return (id: string): string => {
+      let at = id;
+      for (let n = 0; n < 10; n++) {
+        const up = parents.get(at);
+        if (!up || up === at) break;
+        at = up;
+      }
+      return at;
+    };
   }
 }
 

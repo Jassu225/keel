@@ -2,12 +2,13 @@
 // (FAKE_CMD, default `echo hi`) and then says "done". With FAKE_EDIT ({file, from, to}) it
 // edits that file at the first request, as an agent's own work would. FAKE_TOKENS ("<1st>,<2nd>,…")
 // is the total_tokens each response reports (default 15; the last figure goes on): the fill a session's log shows. FAKE_CALLS
-// (default 1) is how many commands it asks for before it says "done". FAKE_CODE_MODE=1 asks through code mode's `exec`. FAKE_ARGS (JSON) is added to the command's arguments. FAKE_ASK (JSON): it asks the user with that instead (request_user_input, or the tool FAKE_ASK_TOOL names). FAKE_FAIL=<n>: the n-th request and every later one is answered 400. Writes each request's body to
+// (default 1) is how many commands it asks for before it says "done". FAKE_CODE_MODE=1 asks through code mode's `exec`. FAKE_ARGS (JSON) is added to the command's arguments. FAKE_ASK (JSON): it asks the user with that instead (request_user_input, or the tool FAKE_ASK_TOOL names, `<namespace>.<tool>` for one in a namespace). FAKE_FAIL=<n>: the n-th request and every later one is answered 400. Writes each request's body to
 // <dir>/req-<n>.json. Started by codex.test.mjs; prints its port.
 import http from 'node:http'
 import { readFileSync, writeFileSync } from 'node:fs'
 const dir = process.argv[2]
 let n = 0
+const askTool = t => t.includes('.') ? { namespace: t.split('.')[0], name: t.split('.')[1] } : { name: t }
 const server = http.createServer((req, res) => {
   let body = ''
   req.on('data', d => { body += d })
@@ -24,7 +25,7 @@ const server = http.createServer((req, res) => {
       ? { type: 'message', role: 'assistant', id: `m${k}`, content: [{ type: 'output_text', text: 'done' }] }
       // FAKE_CODE_MODE=1: the command goes through code mode's `exec` (JavaScript calling tools.exec_command), as real models do.
       : process.env.FAKE_ASK
-        ? { type: 'function_call', id: `f${k}`, call_id: `c${k}`, ...(process.env.FAKE_ASK_TOOL ? { name: process.env.FAKE_ASK_TOOL } : { namespace: 'message_user', name: 'request_user_input' }), arguments: process.env.FAKE_ASK }
+        ? { type: 'function_call', id: `f${k}`, call_id: `c${k}`, ...(process.env.FAKE_ASK_TOOL ? askTool(process.env.FAKE_ASK_TOOL) : { namespace: 'message_user', name: 'request_user_input' }), arguments: process.env.FAKE_ASK }
       : process.env.FAKE_CODE_MODE
         ? { type: 'custom_tool_call', id: `f${k}`, call_id: `c${k}`, name: 'exec', input: `text((await tools.exec_command({ cmd: ${JSON.stringify(cmd)} })).output)\n` }
         : { type: 'function_call', id: `f${k}`, call_id: `c${k}`, name: 'exec_command', arguments: JSON.stringify({ cmd, ...JSON.parse(process.env.FAKE_ARGS || '{}') }) }

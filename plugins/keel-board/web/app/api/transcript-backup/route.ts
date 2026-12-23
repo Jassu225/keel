@@ -54,6 +54,7 @@ interface UnitStatus {
   localSessions: number;
   cloudSessions: number;
   missingCount: number;
+  missingCodex?: number;
   pendingCount: number;
   legacyOnly: boolean;
   lastArchivedAt: string | null;

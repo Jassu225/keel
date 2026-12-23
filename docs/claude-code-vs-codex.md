@@ -1,6 +1,6 @@
 # Keel in Claude Code and in Codex, side by side
 
-As of 2026-12-23: keel 2.44.0, keel-board 0.47.0, keel-master 0.9.0, keel-messaging 0.2.4, on Claude Code
+As of 2026-12-23: keel 2.44.1, keel-board 0.48.0, keel-master 0.9.0, keel-messaging 0.2.4, on Claude Code
 2.1.357 and Codex 0.179.0. Read from the code and its docs, not from a fresh run of both apps.
 
 **What the last column means**
@@ -16,7 +16,7 @@ As of 2026-12-23: keel 2.44.0, keel-board 0.47.0, keel-master 0.9.0, keel-messag
 ## 1. Summary
 
 **A ticket can run from start to finish in both apps, auto-mode and master included. They are not on par
-yet:** the largest gaps are KarmaSuite's own plugin, and the backup of Codex's sessions.
+yet:** the largest gap is KarmaSuite's own plugin.
 
 | Area | On par? | What Codex lacks |
 |---|---|---|
@@ -28,7 +28,7 @@ yet:** the largest gaps are KarmaSuite's own plugin, and the backup of Codex's s
 | Subagents | Nearly | The block on file edits in the research skills |
 | Master | Nearly | Remote Control; project master plugins give skills only |
 | Messages between sessions | Yes | Remote Control; keel-messaging does its part |
-| Board | Nearly | Backup and restore of a session's transcript |
+| Board | Nearly | "Waits on you" has two small limits (section 11) |
 | Screen | Partly | `/keel-project` pane, notices, reload after an update |
 | KarmaSuite's own plugin | No | Its hooks, skills, commands and Neon connections |
 | Phone | No | Remote control is off in our ChatGPT workspace (as of 2026-12-17) |
@@ -208,8 +208,8 @@ The daemon adding it by itself has not happened for real yet (2026-12-23): both 
 | macOS notice: permission, question, plan to review | Yes | Yes | Same |
 | macOS reminders after a turn ended | Yes, while Reminders is on for the project (off now in karmasuite and agent-works) | Yes, the same | Same |
 | NEEDS YOU sash for an Inbox question | Yes | Yes (keel-board 0.47.0) | Same |
-| Backup of the session's transcript | Yes | No | **Missing** |
-| Restore of sessions | Yes | No | **Missing** |
+| Backup of the session's transcript | Yes | Yes, subagents included (keel-board 0.48.0) | Same |
+| Restore of sessions | Yes | Yes, `codex resume <id>` goes on with it (keel-board 0.48.0) | Same |
 | Backup and restore of workflow files and time log | Yes | Yes | Same |
 | Start a ticket on another Mac | Yes | Yes (`--app codex`) | Same |
 | Desk, reminders you set, Activity Log, Commands | Yes | Yes | Same |
@@ -221,7 +221,8 @@ The daemon adding it by itself has not happened for real yet (2026-12-23): both 
 - **A permission asked by a Codex subagent doesn't show on the card,** and gives no macOS notice either.
 - **Earlier sessions depend on Codex's own files,** whose format OpenAI calls unstable. If it changes, the card
   loses the earlier sessions and their last activity; the running session and "waits on you" stay, since they
-  come from Keel's own record.
+  come from Keel's own record. New sessions would then not be backed up either; what is in the bucket stays.
+- **A restored session has no name** in Codex's list until Keel names it again at your next message.
 
 ## 12. What you see in the session
 
@@ -301,8 +302,7 @@ shows in bypass mode is not tried yet). Neither hook runs in Codex. There:
 | Order | Gap | Why |
 |---|---|---|
 | 1 | KarmaSuite's plugin in Codex: Neon guard and rules first, then type check and its skills | Safety; until then keep database tickets in Claude Code |
-| 2 | Backup and restore of Codex transcripts | They exist on one Mac only |
-| 3 | "A newer Keel is there, restart" on Codex's status line | An open session keeps old skills without saying so |
+| 2 | "A newer Keel is there, restart" on Codex's status line | An open session keeps old skills without saying so |
 
 Not worth work now: the `/keel-project` pane (decided: the board has it), the phone (waits for our ChatGPT
 workspace), cloud sessions (wait for Codex's CLI).

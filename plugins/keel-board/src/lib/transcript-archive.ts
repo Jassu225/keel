@@ -14,6 +14,12 @@
 //
 //   <prefix>/<identifier>/transcript/<sessionId>.jsonl.zst
 //   <prefix>/<identifier>/transcript/subagents/<id>.jsonl.zst
+//   <prefix>/<identifier>/codex/<YYYY>/<MM>/<DD>/rollout-….jsonl.zst
+//
+// The last are Codex's session files (lib/codex-sessions.ts), matched to a unit by the
+// folder in their first line and copied whole: Codex continues one that is only put back in
+// its place, its own database needs nothing. They are not under transcript/, because a
+// keel-board from before them restores everything there into Claude Code's folder.
 //
 // A directory tarball would be actively dangerous here. Once local pruning has
 // removed an old session, re-tarring the directory uploads a tree that has LOST
@@ -71,7 +77,9 @@ import {
   type GcsConfig,
 } from './archive-core.js';
 import {
+  joinCodex,
   loadArchiveIndex,
+  splitCodex,
   unitsOfProject,
   needsUpload,
   safeId,
@@ -82,6 +90,7 @@ import {
   type UnitArchive,
 } from './archive-index.js';
 import type { BackupStore, RunUpload } from './db/types.js';
+import { CodexHistory, isCodexRel, type CodexFiles } from './codex-sessions.js';
 import { dataDir } from './config.js';
 import { deviceId } from './device.js';
 import { CLAUDE_PROJECTS_DIR, encodeProjectDir, ksTimeDir } from './paths.js';
@@ -147,8 +156,36 @@ export function isUnitTail(tail: string): boolean {
     tail === 'workflow.tar.zst' ||
     tail === TIME_LOG_OBJECT ||
     tail === 'transcript.tar.zst' ||
-    (tail.startsWith('transcript/') && tail.endsWith('.zst') && tail.length > 'transcript/.zst'.length)
+    (tail.startsWith('transcript/') && tail.endsWith('.zst') && tail.length > 'transcript/.zst'.length) ||
+    isCodexTail(tail)
   );
+}
+
+const isCodexTail = (tail: string): boolean => tail.endsWith('.zst') && isCodexRel(tail.slice(0, -'.zst'.length));
+
+/** A session file's name under the unit's folder in the bucket: `rel` is relative to transcript/, or a Codex one's own `codex/…`. */
+const objectTail = (rel: string): string => (isCodexRel(rel) ? `${rel}.zst` : `transcript/${rel}.zst`);
+
+/** The other way: a tail's `rel`, or null when it is no session file. */
+function sessionRel(tail: string): string | null {
+  if (isCodexTail(tail)) return tail.slice(0, -'.zst'.length);
+  return tail.startsWith('transcript/') && tail.endsWith('.zst') ? tail.slice('transcript/'.length, -'.zst'.length) : null;
+}
+
+/**
+ * A unit's session files on this Mac, `rel` → path: Claude Code's from its transcript
+ * folder, Codex's by the folder they began in. `known` (what the bucket has of the unit)
+ * adds the Codex files that name another folder, as one restored from a Mac with other paths.
+ */
+function localSessions(t: Pick<UnitTarget, 'transcriptDir' | 'worktreePath'>, codex: CodexFiles, known: Iterable<string>): Map<string, string> {
+  const out = new Map<string, string>();
+  if (t.transcriptDir) for (const rel of sessionFiles(t.transcriptDir)) out.set(rel, join(t.transcriptDir, rel));
+  for (const f of codex.of(realpathOr(t.worktreePath))) out.set(f.rel, f.abs);
+  for (const rel of known) {
+    const abs = isCodexRel(rel) && !out.has(rel) ? codex.find(rel) : null;
+    if (abs) out.set(rel, abs);
+  }
+  return out;
 }
 
 /**
@@ -524,6 +561,7 @@ export interface SweepResult {
 export async function sweep(opts: SweepOpts): Promise<SweepResult> {
   const { targets, gcs, zstdPath, sinceMs, force = false, dryRun = false, log, store, projectId } = opts;
   const index: ArchiveIndex = store ? await loadArchiveIndex(store, projectId) : { units: {} };
+  const codex = new CodexHistory().backupFiles();
   const results: UnitSweepResult[] = [];
   let uploadedCount = 0;
   let errorCount = 0;
@@ -564,7 +602,7 @@ export async function sweep(opts: SweepOpts): Promise<SweepResult> {
     }
     let vanished = 0;
     for (const rel of Object.keys(sessions)) {
-      if (!remote.has(`${prefix}transcript/${rel}.zst`)) {
+      if (!remote.has(`${prefix}${objectTail(rel)}`)) {
         delete sessions[rel];
         vanished++;
       }
@@ -586,8 +624,9 @@ export async function sweep(opts: SweepOpts): Promise<SweepResult> {
       changed: boolean;
     }
     const candidates: Candidate[] = [];
-    for (const rel of sessionFiles(t.transcriptDir)) {
-      const abs = join(t.transcriptDir, rel);
+    const inBucket = [...remote].map((name) => sessionRel(name.slice(prefix.length))).filter((rel) => rel !== null);
+    for (const [rel, abs] of localSessions(t, codex, inBucket)) {
+      if (abs.endsWith('.zst')) continue; // compressed by Codex: the bucket's copy is the whole session
       try {
         const st = statSync(abs);
         candidates.push({
@@ -604,7 +643,11 @@ export async function sweep(opts: SweepOpts): Promise<SweepResult> {
     // `sinceMs` narrows only the TRIGGER (a cheap "did anything happen lately"
     // filter for the nightly run) — never which files get uploaded.
     const triggered =
-      force || workflowGone || candidates.some((c) => c.changed && c.mtimeMs >= sinceMs);
+      force ||
+      workflowGone ||
+      // A Codex file the bucket never had counts at any age: a ticket quiet since before
+      // keel-board backed Codex up would otherwise never send its sessions.
+      candidates.some((c) => c.changed && (c.mtimeMs >= sinceMs || (isCodexRel(c.rel) && !sessions[c.rel])));
     res.skipped = triggered ? candidates.filter((c) => !c.changed).length : candidates.length;
     res.localSessions = candidates.length;
     res.upToDate = !triggered;
@@ -628,7 +671,7 @@ export async function sweep(opts: SweepOpts): Promise<SweepResult> {
     for (const c of due) {
       const { rel, abs, size, mtimeMs } = c;
 
-      const object = `${prefix}transcript/${rel}.zst`;
+      const object = `${prefix}${objectTail(rel)}`;
       if (dryRun) {
         log(`would upload ${t.identifier}/${rel} → gs://${gcs.bucket}/${object}`);
         res.uploaded.push(rel);
@@ -648,7 +691,7 @@ export async function sweep(opts: SweepOpts): Promise<SweepResult> {
           transcriptDir: t.transcriptDir,
         });
         res.uploaded.push(rel);
-        res.uploads.push({ path: `transcript/${rel}`, kind: 'session', size, compressedSize: sessions[rel]?.compressedSize });
+        res.uploads.push({ path: objectTail(rel).slice(0, -'.zst'.length), kind: 'session', size, compressedSize: sessions[rel]?.compressedSize });
         uploadedCount++;
         log(`uploaded ${t.identifier}/${rel} (${size} B)`);
       } catch (e) {
@@ -782,7 +825,7 @@ export async function sweep(opts: SweepOpts): Promise<SweepResult> {
       // and enough to rebuild the index entry exactly. Object metadata can do
       // the same job but only via a full listing, and is easy to overlook.
       if (res.uploaded.length > 0 || res.workflow || res.timeLog) {
-        await uploadJson(gcs, `${prefix}${MANIFEST_NAME}`, unit).catch((e: Error) =>
+        await uploadJson(gcs, `${prefix}${MANIFEST_NAME}`, splitCodex(unit)).catch((e: Error) =>
           log(`WARNING: could not write ${t.identifier} manifest — ${e.message}`),
         );
       }
@@ -836,11 +879,12 @@ export async function reindexUnit(
   // uploaded the data, so it needs no reconstruction.
   const manifest = await downloadJson<UnitArchive>(gcs, `${unitRoot}${MANIFEST_NAME}`);
   if (manifest?.sessions && manifest.transcriptDir) {
+    const unit = joinCodex(manifest);
     log(
-      `${identifier}: ${Object.keys(manifest.sessions).length} session(s) from manifest` +
-        `${manifest.workflow ? ' + workflow' : ''}`,
+      `${identifier}: ${Object.keys(unit.sessions).length} session(s) from manifest` +
+        `${unit.workflow ? ' + workflow' : ''}`,
     );
-    return manifest;
+    return unit;
   }
 
   const objects = await listObjects(gcs, unitRoot);
@@ -857,7 +901,6 @@ export async function reindexUnit(
   // gone, that is the only surviving record of where its transcripts belonged.
   let worktreePath = target?.worktreePath ?? '';
   let transcriptDir = target?.transcriptDir ?? '';
-  const transcriptPrefix = `${unitRoot}transcript/`;
 
   for (const obj of objects) {
     if (obj.name === `${unitRoot}workflow.tar.zst`) {
@@ -878,8 +921,8 @@ export async function reindexUnit(
       continue;
     }
     if (obj.name === `${unitRoot}${MANIFEST_NAME}`) continue;
-    if (!obj.name.startsWith(transcriptPrefix) || !obj.name.endsWith('.zst')) continue;
-    const rel = obj.name.slice(transcriptPrefix.length, -'.zst'.length);
+    const rel = sessionRel(obj.name.slice(unitRoot.length));
+    if (rel === null) continue;
     if (obj.srcSize === undefined || obj.srcMtimeMs === undefined) unstamped++;
     if (!worktreePath && obj.srcWorktree) worktreePath = obj.srcWorktree;
     if (!transcriptDir && obj.srcTranscriptDir) transcriptDir = obj.srcTranscriptDir;
@@ -1035,6 +1078,8 @@ export interface UnitStatus {
   cloudSessions: number;
   /** Archived but no longer on disk → restorable. */
   missingCount: number;
+  /** How many of those are Codex's (none where Codex isn't on this Mac). */
+  missingCodex: number;
   /** On disk but not archived, or changed since it was. */
   pendingCount: number;
   /** Only a pre-migration transcript.tar.zst exists for this unit. */
@@ -1097,9 +1142,10 @@ export async function unitStatuses(
     const acc: Acc = byUnit.get(id) ?? { archived: new Map(), legacy: false, newest: '' };
     if (o.updated && o.updated > acc.newest) acc.newest = o.updated;
     const tail = rest.slice(id.length + 1);
+    const rel = sessionRel(tail);
     if (tail === 'transcript.tar.zst') acc.legacy = true;
-    else if (tail.startsWith('transcript/') && tail.endsWith('.zst')) {
-      acc.archived.set(tail.slice('transcript/'.length, -'.zst'.length), {
+    else if (rel !== null) {
+      acc.archived.set(rel, {
         size: o.srcSize,
         mtimeMs: o.srcMtimeMs,
       });
@@ -1118,6 +1164,7 @@ export async function unitStatuses(
     }
   }
 
+  const codex = new CodexHistory().backupFiles();
   const out: UnitStatus[] = [];
   for (const [id, acc] of byUnit) {
     const known = targets.get(id);
@@ -1127,18 +1174,18 @@ export async function unitStatuses(
     const worktreePath = known?.worktreePath || acc.stampedWorktree || recorded?.worktreePath || '';
 
     const local = new Map<string, { size: number; mtimeMs: number }>();
-    if (transcriptDir) {
-      for (const rel of sessionFiles(transcriptDir)) {
-        try {
-          const st = statSync(join(transcriptDir, rel));
-          local.set(rel, { size: st.size, mtimeMs: st.mtimeMs });
-        } catch {
-          // vanished mid-scan
-        }
+    const compressed = new Set<string>(); // by Codex: here, but nothing to compare
+    for (const [rel, abs] of localSessions({ transcriptDir, worktreePath }, codex, acc.archived.keys())) {
+      try {
+        const st = statSync(abs);
+        if (abs.endsWith('.zst')) compressed.add(rel);
+        else local.set(rel, { size: st.size, mtimeMs: st.mtimeMs });
+      } catch {
+        // vanished mid-scan
       }
     }
 
-    const missing = [...acc.archived.keys()].filter((rel) => !local.has(rel));
+    const missing = [...acc.archived.keys()].filter((rel) => !local.has(rel) && !compressed.has(rel) && (codex.here || !isCodexRel(rel)));
     const pending = [...local.entries()].filter(([rel, st]) => {
       const a = acc.archived.get(rel);
       if (!a) return true; // not archived at all
@@ -1156,6 +1203,7 @@ export async function unitStatuses(
       localSessions: local.size,
       cloudSessions: acc.archived.size,
       missingCount: missing.length,
+      missingCodex: missing.filter(isCodexRel).length,
       pendingCount: pending.length,
       legacyOnly: acc.legacy && acc.archived.size === 0,
       lastArchivedAt: recorded?.lastArchivedAt || acc.newest || null,
@@ -1214,8 +1262,8 @@ function setMtime(file: string, mtimeMs: number): void {
 }
 
 /**
- * Pull a unit's session objects back into ~/.claude/projects/<encoded>, then its
- * time log and (when asked) its workflow folder.
+ * Pull a unit's session objects back into ~/.claude/projects/<encoded> (Codex's into
+ * its own sessions folder, when this Mac has Codex), then its time log and (when asked) its workflow folder.
  *
  * Local files win by default: a transcript on disk is the live one the CLI may
  * be appending to, and clobbering it with an older cloud copy would lose the
@@ -1232,6 +1280,12 @@ export async function restoreUnit(opts: RestoreOpts): Promise<RestoreResult> {
   const unitRoot = unitPrefix(gcs, opts.projectId, opts.bucketId || target.identifier);
   const prefix = `${unitRoot}transcript/`;
   const objects = sessions ? await listObjects(gcs, prefix) : [];
+  let codexObjects = sessions ? (await listObjects(gcs, `${unitRoot}codex/`)).filter((o) => isCodexTail(o.name.slice(unitRoot.length))) : [];
+  const codex = new CodexHistory().backupFiles();
+  if (codexObjects.length > 0 && !codex.here) {
+    log(`${codexObjects.length} Codex session file(s) left in the bucket: Codex isn't on this Mac`);
+    codexObjects = [];
+  }
   const out: RestoreResult = {
     restored: [],
     keptLocal: [],
@@ -1251,15 +1305,15 @@ export async function restoreUnit(opts: RestoreOpts): Promise<RestoreResult> {
     if (legacy.length > 0) {
       log(`no per-file objects — restoring from the legacy ${legacy[0].name}`);
       await restoreFromTarball(legacy[0].name, opts, out);
-    } else {
+    } else if (codexObjects.length === 0) {
       log(`no cloud transcript objects under gs://${gcs.bucket}/${prefix}`);
     }
   }
 
-  for (const obj of objects) {
+  for (const obj of [...objects, ...codexObjects]) {
     if (!obj.name.endsWith('.jsonl.zst')) continue;
-    const rel = obj.name.slice(prefix.length, -'.zst'.length); // <id>.jsonl | subagents/<id>.jsonl
-    const dest = join(target.transcriptDir, rel);
+    const rel = sessionRel(obj.name.slice(unitRoot.length))!; // <id>.jsonl | subagents/<id>.jsonl | codex/<day>/rollout-….jsonl
+    const dest = isCodexRel(rel) ? codex.find(rel) ?? codex.dest(rel) : join(target.transcriptDir, rel);
     if (existsSync(dest) && !overwrite) {
       out.keptLocal.push(rel);
       continue;

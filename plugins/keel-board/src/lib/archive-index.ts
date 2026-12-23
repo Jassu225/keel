@@ -27,6 +27,24 @@ export type { ArchivedSession } from './db/types.js';
 /** A unit's entry: its store doc without the doc id (that is derived from the identifier). */
 export type UnitArchive = Omit<BackupUnitDoc, 'uid'>;
 
+/**
+ * An entry as the code uses it: Codex's files (`codex/…`) in `sessions` beside Claude
+ * Code's. In the store and the manifest they are a field of their own, `codexSessions`:
+ * a keel-board from before them would take a `codex/…` key for a file of transcript/.
+ */
+export function joinCodex<T extends Pick<BackupUnitDoc, 'sessions' | 'codexSessions'>>(unit: T): Omit<T, 'codexSessions'> {
+  const { codexSessions, ...rest } = unit;
+  return { ...rest, sessions: { ...rest.sessions, ...codexSessions } };
+}
+
+/** The other way: what is stored. */
+export function splitCodex<T extends Pick<BackupUnitDoc, 'sessions'>>(unit: T): T & Pick<BackupUnitDoc, 'codexSessions'> {
+  const all = Object.entries(unit.sessions);
+  const codex = all.filter(([rel]) => rel.startsWith('codex/'));
+  if (codex.length === 0) return unit;
+  return { ...unit, sessions: Object.fromEntries(all.filter(([rel]) => !rel.startsWith('codex/'))), codexSessions: Object.fromEntries(codex) };
+}
+
 /** Every unit's entry, keyed by identifier: what one sweep reads and updates. */
 export interface ArchiveIndex {
   units: Record<string, UnitArchive>;
@@ -61,7 +79,7 @@ export function unitsOfProject<T extends Pick<BackupUnitDoc, 'uid' | 'projectId'
  */
 export async function loadArchiveIndex(store: BackupStore, projectId: string): Promise<ArchiveIndex> {
   const units: Record<string, UnitArchive> = {};
-  for (const { uid: _uid, ...unit } of unitsOfProject(await store.getBackupUnits(projectId), projectId)) units[unit.identifier] = unit;
+  for (const { uid: _uid, ...unit } of unitsOfProject(await store.getBackupUnits(projectId), projectId)) units[unit.identifier] = joinCodex(unit);
   await importLegacyIndex(store, projectId, units);
   return { units };
 }
@@ -78,7 +96,7 @@ export async function saveUnit(
   opts: { keepOwner?: boolean } = {},
 ): Promise<void> {
   const owner = opts.keepOwner ? unit.deviceId : (unit.deviceId ?? deviceId(dataDir()));
-  const doc = { ...unit, uid: indexUid(projectId, unit.identifier), projectId } as BackupUnitDoc;
+  const doc = { ...splitCodex(unit), uid: indexUid(projectId, unit.identifier), projectId } as BackupUnitDoc;
   if (owner) doc.deviceId = owner;
   else delete doc.deviceId;
   await store.upsertBackupUnit(projectId, doc);

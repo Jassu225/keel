@@ -19,6 +19,8 @@ export interface UnitBackupStatus {
   cloudSessions: number;
   /** In the bucket, gone from disk — restorable. Set-based, not a count diff. */
   missingCount: number;
+  /** How many of those are Codex's (absent from an older daemon). */
+  missingCodex?: number;
   missingLocally: boolean;
   /** On disk, not yet in the bucket (new, or grown since its last upload). */
   pendingCount: number;

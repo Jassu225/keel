@@ -105,7 +105,7 @@ Codex rejects keel's and keel-master's whole `hooks.json` because of the
 | Message a session, same Mac | Peer messages | `codex queue --thread <id or name> --message …`; it worked with and without the shared server | **No**: one `keel` command over two ways. How a Codex session reaches a Claude one is open | Session |
 | Message a session on another Mac | Remote Control | Its Remote Control is for a phone or the desktop app; nothing found for a session or script to send through it. `codex queue --remote wss://…` reaches another Mac's server | **No**: the same `keel` command, over the Tailscale network the Inbox uses | Docs, protocol; not tried |
 | Live sessions | `~/.claude/sessions/<pid>.json` | The shared server lists its own sessions and their state. Sessions Keel starts run without it | **No**: for Codex, Keel's hooks record start, turns and end; keel-board reads that | Protocol; change proposed |
-| Transcripts and backup | `~/.claude/projects/**/*.jsonl` | `rollout-*.jsonl` files plus SQLite; the format is declared unstable | **No**: a reader per app | Docs |
+| Transcripts and backup | `~/.claude/projects/**/*.jsonl` | `rollout-*.jsonl` files plus SQLite; the format is declared unstable | **Yes**: its own files, copied whole (keel-board 0.48.0) | Tested |
 | Plannotator Inbox | Mod tool | MCP server; replies arrive through `codex queue` | **Yes** for Keel | Plannotator's help and source |
 | Browser testing (keel-browser) | `.mcp.json` | Found in the plugin, but its command is listed with `${CLAUDE_PLUGIN_ROOT}` unexpanded | Probably; check that it starts | Tried (listing) |
 | CLIs, workflow files, profiles, board, store | Not tied to an app | Not tied to an app | **Yes** | Not tried |
@@ -245,12 +245,12 @@ them before the adapter's verbs are fixed.
 
 ## Still pending
 
-As of 2026-12-23 (keel 2.44.0). What is built is in `codex-v1-plan.md`, "As built". Remove a line
+As of 2026-12-23 (keel 2.44.1). What is built is in `codex-v1-plan.md`, "As built". Remove a line
 when it ships.
 
 **The larger parts**
 
-1. **keel-board:** backup and restore of Codex's transcripts; `keel session restart <ticket>` from outside a
+1. **keel-board:** `keel session restart <ticket>` from outside a
    Codex session (it prints the line to type).
 2. **KarmaSuite's own plugin,** and any project's: its hooks (format, lint, Neon guard), Neon rules,
    connections and skills. Until then, no database ticket of KarmaSuite in Codex.

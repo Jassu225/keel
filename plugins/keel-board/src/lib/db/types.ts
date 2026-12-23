@@ -829,6 +829,8 @@ export interface BackupUnitDoc {
   worktreePath: string;
   transcriptDir: string;
   sessions: Record<string, ArchivedSession>;
+  /** The same for Codex's session files, by `codex/<YYYY>/<MM>/<DD>/rollout-….jsonl` (lib/archive-index.ts joins and splits them); absent: none. */
+  codexSessions?: Record<string, ArchivedSession>;
   /** Refreshed whenever this unit had a session upload — the two always travel
    * together, so a restore gets the workflow state that matches the transcript. */
   workflow: { object: string; size: number; uploadedAt: string } | null;
@@ -842,7 +844,7 @@ export type BackupTrigger = 'daily' | 'manual' | 'unit' | 'removal' | 'completed
 
 /** One object a run put in the bucket. */
 export interface RunUpload {
-  /** `transcript/<id>.jsonl`, `workflow.tar.zst` or `time-log.jsonl.zst`, under the unit. */
+  /** `transcript/<id>.jsonl`, `codex/<day>/rollout-….jsonl`, `workflow.tar.zst` or `time-log.jsonl.zst`, under the unit. */
   path: string;
   kind: 'session' | 'workflow' | 'time-log';
   /** Uncompressed bytes: the source file, or a workflow folder's files together. */

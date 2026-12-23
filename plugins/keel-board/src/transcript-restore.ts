@@ -13,7 +13,8 @@
 //
 // The counterpart to transcript-backup.ts, invoked by the board's Restore
 // button. LOCAL FILES WIN by default: only sessions missing from
-// ~/.claude/projects/<encoded worktree> are written, because a transcript on
+// ~/.claude/projects/<encoded worktree> (Codex's: from ~/.codex/sessions, wherever
+// Codex keeps them now) are written, because a transcript on
 // disk is the live one Claude Code may still be appending to. `--overwrite`
 // exists for the "my local copy is truncated" case and is never the default.
 //
@@ -47,6 +48,7 @@ import {
   unitPrefix,
   type UnitTarget,
 } from './lib/transcript-archive.js';
+import { isCodexRel } from './lib/codex-sessions.js';
 import { loadArchiveIndex } from './lib/archive-index.js';
 import { createProvider } from './lib/db/index.js';
 import { CLAUDE_PROJECTS_DIR, encodeProjectDir } from './lib/paths.js';
@@ -115,7 +117,7 @@ async function main(): Promise<void> {
   const bucketId = await bucketUnitId(config!, projectId, target?.identifier ?? unit).catch(() => null);
   if (!target && bucketId) {
     // Objects uploaded since stamping began carry their source location.
-    const objects = await listObjects(config!, `${unitPrefix(config!, projectId, bucketId)}transcript/`).catch(() => []);
+    const objects = await listObjects(config!, unitPrefix(config!, projectId, bucketId)).catch(() => []);
     const stamped = objects.find((o) => o.srcTranscriptDir || o.srcWorktree);
     if (stamped) {
       target = {
@@ -180,7 +182,8 @@ async function main(): Promise<void> {
     // --workflow-only: restoreWorkflow already logged the one line there is.
     log(
       `${dryRun ? '[dry run] ' : ''}restored ${res.restored.length}, kept ${res.keptLocal.length} ` +
-        `local${res.errors.length ? `, ${res.errors.length} error(s)` : ''} → ${target!.transcriptDir}`,
+        `local${res.errors.length ? `, ${res.errors.length} error(s)` : ''} → ${target!.transcriptDir}` +
+        `${[...res.restored, ...res.keptLocal].some(isCodexRel) ? " (Codex's: its own sessions folder)" : ''}`,
     );
     if (res.timeLog) {
       const tl = res.timeLog;

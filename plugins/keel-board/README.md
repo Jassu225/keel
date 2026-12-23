@@ -60,7 +60,7 @@ Event-driven work stays off the clock: the chokidar watchers, the session-upsert
 **Codex sessions on the card.** A card joins its Codex sessions as it does Claude Code's, by folder (`lib/codex-sessions.ts`), so they give it the same things: running, busy or idle, earlier sessions, last activity, "waiting", the Inbox's NEEDS YOU sash (the Inbox keeps Codex's own session id) and the pause button.
 - **Running ones** come from keel's live records (`<keel data>/codex-sessions/<session id>.live.json`), read at once when one changes and on the `liveSessions` tick. The card keeps them as `codexSessions[]`, apart from `liveSessions[]`, because scripts end the process `liveSessions` names as a Claude Code one. Busy and idle are the hook's own record of the turn.
 - **Waiting** comes from `<session id>.wait.json` beside it, which keel's hook writes for a permission request, a question and a plan to review, and removes when it is answered. A question asked with `request_user_input_async` stays until your next message, since that tool doesn't stop the session. Two limits: Codex sends no event when you allow a command, so a long one you allowed keeps the card on "waiting" until it ends; and a permission asked by a Codex subagent doesn't show (it gives no notice either).
-- **Earlier ones** come from Codex's own files, `rollout-*.jsonl` under `~/.codex/sessions` and `archived_sessions`. OpenAI calls their format unstable, so only the first line is read (id, folder, start, branch, a subagent's parent), and the file's time is the last activity. A format this can't read costs the card its earlier Codex sessions, not the running one. Transcripts are not backed up yet.
+- **Earlier ones** come from Codex's own files, `rollout-*.jsonl` under `~/.codex/sessions` and `archived_sessions`. OpenAI calls their format unstable, so only the first line is read (id, folder, start, branch, a subagent's parent), and the file's time is the last activity. A format this can't read costs the card its earlier Codex sessions, not the running one. Their backup: [Codex's session files](#codexs-session-files).
 - **In the store** they are `sessions` docs with `app: 'codex'` (absent: Claude Code), without message counts. An older board shows them as sessions like any other.
 
 ### Work-unit sourcing & I/O
@@ -934,7 +934,7 @@ Settings → Devices shows each device's version, amber when it is behind.
 | `keel-board card-owner <unit> [--json]` | Which device a card is on: owner id and name, whether it is this one, whether the owner still has its worktree or a live session, and what `keel start` would do (`none`, `refuse`, `move`). Exit 2 when the store can't answer. |
 | `keel-board card-move <unit> [--json]` | Move a card to this device, only once its owner no longer has its worktree or a live session; else refuse (exit 1). The only way a card changes device; `keel start` runs it. |
 | `keel-board backup-enabled` | Exit 0 when cloud (GCS) backup is switched on in Settings, else 1. Checked by `keel worktree remove` and `keel start`. |
-| `keel-board restore --unit <id> [--overwrite] [--workflow] [--workflow-only] [--workflow-dir <path>] [--overwrite-time-log] [--dry-run] [--json]` | Restore a unit's backed-up transcripts into `~/.claude/projects/<encoded>`, and merge its time log. Local files win unless `--overwrite`. Reads per-file objects, falling back to a legacy `transcript.tar.zst`. `--workflow` also unpacks the workflow folder; `--workflow-only` unpacks just that (no sessions, no time log); `--workflow-dir` says where it goes instead of working it out; `--overwrite-time-log` replaces the local time log instead of merging. |
+| `keel-board restore --unit <id> [--overwrite] [--workflow] [--workflow-only] [--workflow-dir <path>] [--overwrite-time-log] [--dry-run] [--json]` | Restore a unit's backed-up transcripts into `~/.claude/projects/<encoded>` (Codex's into `~/.codex/sessions/<day>`, when this Mac has Codex), and merge its time log. Local files win unless `--overwrite`. Reads per-file objects, falling back to a legacy `transcript.tar.zst`. `--workflow` also unpacks the workflow folder; `--workflow-only` unpacks just that (no sessions, no time log); `--workflow-dir` says where it goes instead of working it out; `--overwrite-time-log` replaces the local time log instead of merging. |
 | `keel-board briefing <context\|find\|add\|evidence\|run\|daily> …` | The master session's read/write path for the [Desk](#desk-desk): read what's known, look up items by thread, add or update items, attach evidence, record runs, (daily-log writing stays, unused). It has no archive or delete: only the board archives. See `docs/briefing.md` ("CLI"). |
 | `keel-board archive <worktree> [id]` | Familiar alias — forwards to `backup --worktree … --force`. |
 | `keel-board backfill-archive [--dry-run] [--force]` | Familiar alias — forwards to `backup --completed`. |
@@ -1390,6 +1390,7 @@ and failing it would block the worktree's deletion; it goes ahead unrecorded.
 ```
 gs://<bucket>/<prefix>/<identifier>/transcript/<sessionId>.jsonl.zst
 gs://<bucket>/<prefix>/<identifier>/transcript/subagents/<id>.jsonl.zst
+gs://<bucket>/<prefix>/<identifier>/codex/<YYYY>/<MM>/<DD>/rollout-….jsonl.zst
 gs://<bucket>/<prefix>/<identifier>/workflow.tar.zst
 gs://<bucket>/<prefix>/<identifier>/time-log.jsonl.zst
 ```
@@ -1542,6 +1543,16 @@ protocol via `web/lib/streamproc.ts`.
 
 Defaults to on — the feature is already gated behind the opt-in
 `gcsArchive.enabled`, so if archiving is configured, transcripts get kept.
+
+
+<a id="codexs-session-files"></a>
+**Codex's session files** go up and come back with the same runs, buttons and questions as Claude Code's.
+- **Which ones:** the `rollout-*.jsonl` files (`~/.codex/sessions` and `archived_sessions`) of the sessions that began in the unit's worktree, from their first line, and of their subagents. A file already in the unit's bucket folder counts too, so a session restored from a Mac with other paths is still backed up when it goes on.
+- **Copied whole, never changed.** Codex goes on with a file that is only put back in `sessions/<YYYY>/<MM>/<DD>/`; its database needs nothing (checked with Codex 0.179.0, and by `npm run test:codex` in keel). It can miss in Codex's session list on a Mac where Codex never ran; `codex resume <id>` works there.
+- **Files on the Mac win,** archived ones and ones Codex compressed (`.jsonl.zst`, a setting it has off) included. Without Codex on the Mac (`~/.codex`), its files count as not missing and stay in the bucket.
+- **Why:** no sign was found that Codex deletes old sessions itself. This is for a lost Mac, a ticket that moves to another one, and a session deleted by hand.
+- **A folder of its own** (`codex/`), and a field of its own in the index (`codexSessions`), because a keel-board from before 0.48.0 would restore everything under `transcript/` into Claude Code's folder. It ignores this one.
+- **Limits:** a restored session has no name in Codex's list until Keel names it again at your next message; and a file whose first line can't be read (a new format) isn't matched to a unit, so it isn't uploaded.
 
 ### What "changed" means, and losing the index
 

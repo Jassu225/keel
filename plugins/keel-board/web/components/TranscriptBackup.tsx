@@ -185,6 +185,8 @@ function RestoreDialog({
     status.missingCount > 0
       ? `${status.missingCount} backed-up session file(s) missing from this machine`
       : 'the sessions in its pre-migration archive';
+  const codex = status.missingCodex ?? 0;
+  const codexOnly = codex > 0 && codex === status.missingCount;
   const workflowWhere = status.worktreeExists
     ? 'into the worktree’s workflow/ folder'
     : 'into the main checkout’s workflow/ folder (the worktree is gone)';
@@ -194,7 +196,10 @@ function RestoreDialog({
         <p className="mb-1 text-xs text-slate-300">
           Brings back {sessions}. Transcripts already on disk are never overwritten.
         </p>
-        <p className="mb-4 break-all font-mono text-[10px] text-slate-500">{status.transcriptDir}</p>
+        <p className="mb-4 break-all font-mono text-[10px] text-slate-500">
+          {codexOnly ? null : status.transcriptDir}
+          {codex > 0 && <span className="block">~/.codex/sessions ({codex} from Codex)</span>}
+        </p>
         {!status.worktreeExists && (
           <p className="mb-4 rounded-sm bg-amber-950/50 px-2 py-1.5 text-[11px] text-amber-300">
             The worktree is gone: recreate it at the same path before --resume will list these sessions.
