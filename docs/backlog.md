@@ -451,6 +451,19 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
   the batch path, which puts back the place of each issue the new state moved,
   is not.
 
+- **Architect: check every implementation plan before it is approved** (user, 2026-12-24:
+  to think about later; not connected to anything). The improved text is a draft in
+  `plugins/keel/stash/skills/architect/SKILL.md` (4,000 characters; the old one is
+  `stash/commands/architect.md`, 15,600). Tried on nine past plans with the code of that
+  day: it found the known main mistake in five of five, real problems in three whose
+  outcome wasn't looked up first, and a real bug in the one with none known. One to five
+  minutes each, on Opus. It never answered "ready", so how it treats a plan with nothing
+  to fix is unknown, and its suggested fix isn't always the best one.
+  To decide: whether to connect it, and where. Proposed: once per plan, before the user
+  or the master sees it; when planning was skipped, on the session's own short plan
+  before any code changes (KAR-13794, the reason for this, skipped planning). The session
+  fixes the plan; real choices go to the user, or to the master in auto-mode.
+
 - **Restart a Codex ticket's session from outside it** (user, 2026-12-24: too niche for
   now, keep it last). `keel session restart <ticket>` typed in another terminal, or the
   master's `device-run … restart-session`, only prints the line to type on a Codex ticket.
