@@ -81,7 +81,7 @@ addressed and look for new blockers only, not new preferences.
 
 ## 3. Answer
 
-Reply the way the message came, or the way its label says (SendMessage to the
+Reply the way the message came, or the way its label says (a message to the
 sender's Address, the reply to its message; else its row in `keel-board peers
 --json`, by ticket or peer name). First line of your own text:
 

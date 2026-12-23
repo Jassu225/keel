@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "keel-slack",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "Slack for Keel: the slack CLI and /keel-slack:slack (messages, threads, channels, users, files, search, reactions, pins, status). The master's Briefing reads Slack through it",
   "extensions": {
     "com.openai": {

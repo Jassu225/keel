@@ -126,7 +126,7 @@ linear attachment delete <attachment-id>
 
 ### Files (images, video, PDFs, any upload)
 
-Files people put into Linear (pasted screenshots, videos, PDFs, spreadsheets, any upload) sit on `uploads.linear.app`, which needs the Linear key: `curl` and WebFetch can't open them. These commands download them with the CLI's key and print the local paths; open each with Read.
+Files people put into Linear (pasted screenshots, videos, PDFs, spreadsheets, any upload) sit on `uploads.linear.app`, which needs the Linear key: `curl` and a web fetch can't open them. These commands download them with the CLI's key and print the local paths; open each of them.
 
 ```bash
 # What an issue holds: description, comments, uploaded attachments, its documents (numbered)

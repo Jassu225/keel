@@ -85,7 +85,7 @@ slack message reply general 1234567890.123456 "see https://example.com" --no-unf
 slack message reply general 1234567890.123456 --text-file /abs/path/reply.md --no-unfurl
 ```
 
-**Text with backticks goes in `--text-file`** (`message send`, `reply` and `update`). A backtick anywhere on the command line, even escaped or inside single quotes, stops the sandbox from matching `slack` as excluded, and the CLI then runs sandboxed and fails on the network or the Keychain before posting. Write the text to a file first (the Write tool, in `$TMPDIR` or the session's scratchpad), then pass its absolute path; the inline text argument is left out. A trailing newline in the file is dropped.
+**Text with backticks goes in `--text-file`** (`message send`, `reply` and `update`). A backtick anywhere on the command line, even escaped or inside single quotes, stops the sandbox from matching `slack` as excluded, and the CLI then runs sandboxed and fails on the network or the Keychain before posting. Write the text to a file first (in `$TMPDIR` or the session's scratchpad), then pass its absolute path; the inline text argument is left out. A trailing newline in the file is dropped.
 
 `--no-unfurl` is fixed when the message is posted: Slack has no way to turn a preview on afterwards (only to remove one), so repost to get previews back. `message update` can't change unfurling.
 
@@ -237,7 +237,7 @@ When the user asks to interact with Slack:
    - **Always show the user the target channel and full message content, then ask for explicit confirmation before sending.**
    - Once confirmed, use `slack message send <channel> "text"` — supports Block Kit via `--blocks`, attachments via repeatable `--file <path>`
    - **Inspecting the response (avoid duplicate posts)**: `slack message send` (and `reply` / `update`) is a mutating call. The `--json` response is long (auth metadata, file blobs, scopes). Never re-run a mutating command just to "see more output" — each call posts again. Instead:
-     - Capture the full response in one go: `slack message send <channel> "text" --json > /tmp/slack_send.json 2>&1`, then `cat /tmp/slack_send.json | jq '{ok, ts, channel}'` (or read the file with the Read tool).
+     - Capture the full response in one go: `slack message send <channel> "text" --json > /tmp/slack_send.json 2>&1`, then `cat /tmp/slack_send.json | jq '{ok, ts, channel}'` (or read the file).
      - Or pipe to `head` not `tail` — the `"ok"`, `"channel"`, `"ts"` fields appear at the top of the JSON response.
      - If you suspect a send failed, verify with the non-mutating `slack channel history <channel> --limit 1` before retrying.
 4. **Threading**: **Always show the user the target channel, thread, and full reply content, then ask for explicit confirmation before sending.** Once confirmed, use `slack message reply <channel> <ts> "text"`. The same "never re-run to inspect output" rule from step 3 applies.

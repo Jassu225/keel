@@ -3,31 +3,15 @@
 Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
 (the release notes record it then).
 
-## Skills
-
-- **Claude Code's tools and names in the shared skills** (user, 2026-12-23).
-  The skills run in both apps, but many name Claude Code's own tools and paths.
-  Codex gets by with the translation page (`plugins/keel/rules/codex.md`),
-  which an agent has to remember while it reads a long skill. Go through them
-  and say what is to be done, not which tool does it; keep a name only where
-  the exact tool matters, and then for both apps.
-  - Where, counted 2026-12-23: mostly keel's `implement-plan` (`subagent_type`,
-    `TaskCreate`/`TaskUpdate`, `AskUserQuestion`, `/code-review`,
-    `TeamCreate`) and `create_plan` (`ExitPlanMode`, `EnterPlanMode`,
-    `allowedPrompts`, `~/.claude`), then `project-manager`, `create_pr`,
-    `research_codebase`, `user-context-generator`, `web-search-researcher`;
-    keel-master's `delegate`, `approve-plan`, `docs-review`; keel-grain's
-    `grain-cli`; keel-linear, keel-messaging and keel-browser one or two each.
-  - `$CLAUDE_CODE_SESSION_ID` in `project-manager`, `create_plan` and
-    `implement-plan`: a command that prints the session id in either app would
-    remove it.
-  - `allowed-tools` in the frontmatter is Claude Code's own; check what Codex
-    does with it before changing it.
-  - What stays on the Codex page after that: only what really works differently.
-    `lib/shared-texts.spec.ts` can then also refuse the tool names.
-
 ## Workflow (state.yaml)
 
+- **`implement-plan` never says to record its own start or end** (found 2026-12-23 by
+  an agent reading it cold). `create_plan` checks that its phase is `IN_PROGRESS` with
+  this session's id and records it if not; `implement-plan` only assumes it, and says
+  neither when the phase becomes `COMPLETED`. `project-manager` does both, so it shows
+  only when the skill is run by itself. Smaller: after the code review's fixes, nothing
+  says to run the checks again, commit and push. The skill is 11 bytes under what Codex
+  shows of it, so something has to move to a reference first.
 - **Use the list of sessions each phase now has** (`phases[].sessions` in
   `state.yaml`: id, app, start, end; keel 2.46.0). What it was asked for (user,
   2026-12-23) is a ticket worked on in both apps; until this is built, Keel

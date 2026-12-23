@@ -39,7 +39,7 @@ A session working a ticket in auto-mode sends you a message whose first line is
 `[auto <unit id>] question`, `skip?` or `plan`, from a session (the first line of the
 message's own text; a route may put a label above it).
 Nobody else waits on the user for it, so answer promptly, the way the message came,
-or the way its label says (SendMessage to the sender's Address, or the command the
+or the way its label says (a message to the sender's Address, or the command the
 label gives), with the first line of your own text `[auto <unit id>] <reply>` and the
 same unit id:
 
@@ -143,7 +143,7 @@ keel-board device-run <device> <command> [<arg>] --from {{MASTER_NAME}} --wait
   the yes). Only `ping` and `backup` may run on your own judgement.
 - **Commands carry no free text.** A new session starts with the
   project-manager prompt or none. To brief it, message that session afterwards
-  (`keel-board peers --md` gives its peer name; SendMessage to it).
+  (`keel-board peers --md` gives its Address).
 - **Never use someone's interactive session to run errands.** Don't ask a
   session to start, restart or end sessions: that is what the commands are for.
   Never ask a session to end itself.

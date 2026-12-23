@@ -44,13 +44,13 @@ When this command is invoked with a project directory path:
 - **Cross-reference with existing research**: Identify which areas already have documentation and which are new
 - Take time to ultrathink about the underlying patterns, connections, and architectural implications from the user context
 - Identify specific components, patterns, or concepts to investigate
-- Create a research plan using TaskCreate to track all subtasks
+- Put every subtask on your task list
 - Consider which directories, files, or architectural patterns are relevant
 - **Skip research for areas already well-documented** unless the user context suggests things may have changed
 
 ### Step 2: Spawn parallel sub-agent tasks for comprehensive research
 
-- Create multiple Task agents to research different aspects concurrently
+- Start several subagents to research different aspects concurrently
 - **Maximum 4 sub-agents** running simultaneously. If more research tasks are needed, run them in batches of up to 4
 - Each is a subagent told to use one of these skills, which hold how to do that research:
 

@@ -42,4 +42,4 @@ namespace. `legacy` means it still comes from the old file: suggest
 
 - CLIs (`linear`, `slack`, `grain`): the next command uses it.
 - keel-board daemon and board: `! keel-board restart` (`keel-board open` opens the board).
-- Hooks and the session's PATH: a new Claude session.
+- Hooks and the session's PATH: a new session.

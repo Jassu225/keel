@@ -37,6 +37,7 @@ usage: keel <command> [args…]
                             (keel session start --app codex -- resume <id>)
                             --cloud "<task>" [--name <name>] [--dir <checkout>]: a Claude Code
                             cloud session; prints its link, opens no window
+  keel session id           this session's id, as its app names it
   keel session restart […]  replace a ticket's session with a fresh one, in a new window
 
   keel master start […]     start the project's master, in a terminal window
@@ -72,6 +73,11 @@ case "$cmd" in
   (session)
     sub="${1:-}"; [ $# -gt 0 ] && shift
     case "$sub" in
+      # The app whose session this is: Codex, unless Claude Code runs inside it ($CLAUDE_PID).
+      (id)
+        if [ -n "${CODEX_THREAD_ID:-}" ] && [ -z "${CLAUDE_PID:-}" ]; then id="$CODEX_THREAD_ID"; else id="${CLAUDE_CODE_SESSION_ID:-}"; fi
+        [ -n "$id" ] || { echo "keel session id: not in an agent session" >&2; exit 1; }
+        printf '%s\n' "$id" ;;
       (start)
         # --cloud "<task>" → a cloud session, no window (claude-keel-cloud).
         for a in "$@"; do
@@ -90,7 +96,7 @@ case "$cmd" in
         if [ -n "$dir" ]; then run claude-keel-start "$dir" ${rest[@]+"${rest[@]}"}; fi
         run claude-keel ${rest[@]+"${rest[@]}"} ;;
       (restart) run claude-keel-restart "$@" ;;
-      (*) echo "usage: keel session start|restart …" >&2; exit 2 ;;
+      (*) echo "usage: keel session id|start|restart …" >&2; exit 2 ;;
     esac ;;
   (master)
     sub="${1:-}"; [ $# -gt 0 ] && shift

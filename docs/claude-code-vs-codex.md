@@ -1,6 +1,6 @@
 # Keel in Claude Code and in Codex, side by side
 
-As of 2026-12-23: keel 2.46.0, keel-board 0.48.1, keel-master 0.9.0, keel-messaging 0.2.4, on Claude Code
+As of 2026-12-23: keel 2.47.0, keel-board 0.48.1, keel-master 0.9.1, keel-messaging 0.2.5, on Claude Code
 2.1.357 and Codex 0.179.0. Read from the code and its docs, not from a fresh run of both apps.
 
 **What the last column means**
@@ -115,7 +115,8 @@ which does the work of all of them. That way you approve Keel's hooks once.
 | `demo-video` | Yes | Yes (keel 2.43.0) | Same |
 | `greploop`, `check-pr` (yours, not Keel's) | Yes | Yes, installed on this Mac | Same |
 | Built-in `/code-review` | Yes | A rule has the agent start a reviewing subagent instead | Other way |
-| Long skill texts | Arrive whole | Codex cuts a named skill at 8,000 bytes; a rule tells the agent to read the whole file | Partly: relies on the agent |
+| Skill texts | The same texts: they say what to do and name no tool (keel 2.47.0) | Same, plus one page with what works differently (`rules/codex.md`) | Same |
+| Long skill texts | Arrive whole | Codex cuts a named skill at 8,000 bytes. The phase skills are shorter than that; for others a rule tells the agent to read the whole file | Partly: the others rely on the agent |
 
 ## 6. Subagents
 

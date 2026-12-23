@@ -66,8 +66,8 @@ Note `uid` (the run id), `startedAt` and `previousCursor`. The window to read:
 
 ## 2. Delegate the reading (subagents)
 
-For each source to read, start **one** `general-purpose` subagent with the Agent
-tool, all in the same message so they run side by side. Its message is short: the
+For each source to read, start **one** subagent,
+all at once so they run side by side. Its message is short: the
 absolute paths of two files in this skill's folder to read whole and follow, and the
 values they need. The files: `references/reader.md` (the brief every reader gets) and its source's
 part, `references/reading-slack.md` or `references/reading-grain.md`.

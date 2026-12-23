@@ -14,7 +14,7 @@ Before you send or change anything outside this Mac that other people see (a cha
 
 One line per Bash call, so the commit doesn't stop on a permission prompt (a command with a line break in it, a heredoc or a newline inside a quoted `-m`, can prompt even where commits are allowed):
 - `git add <files>` as its own call, never chained with `&&`.
-- Write the message with the Write tool to a file in the unit's workflow folder (`{workflow dir}/commit-msg.txt`), then `git commit -q -F <that file>` as its own call. Never add the message file to the commit.
+- Write the message to a file in the unit's workflow folder (`{workflow dir}/commit-msg.txt`), then `git commit -q -F <that file>` as its own call. Never add the message file to the commit.
 - Never a heredoc (`-F - <<EOF`) or a multi-line `-m`.
 - This holds inside other skills too: where a skill (a review loop such as greploop) says `git add -A` or `git commit -m "…"`, add the files it changed by name and commit as above.
 - Commit, merge and push only with `git commit`, `git merge` / `git pull` / `git rebase` and `git push`. Never use low-level commands to stand in for them or to get past a prompt or a refusal: no `git commit-tree`, `git update-ref`, `git write-tree` / `git read-tree`, `git symbolic-ref`, `git reset` or `git branch -f` to move a branch to a commit you built. If the normal command is refused or keeps prompting, stop and say so.
@@ -37,7 +37,7 @@ Use the `/keel:create_plan` command for implementation planning. Plans should be
 
 ## Code Review
 
-After creating a PR via `/keel:create_pr`, run `/code-review` for automated code review. The review checks for bugs, logic errors, and CLAUDE.md compliance.
+After creating a PR via `/keel:create_pr`, have the PR reviewed: with `/code-review` where that exists, else by a subagent that reads the diff. The review checks for bugs, logic errors, and CLAUDE.md compliance.
 
 ## Semantic Code Analysis (Serena)
 
@@ -90,7 +90,7 @@ How:
 
 Sessions started with `keel session start` are named `<device label>:<unit>` (`B:ABC-123`) once two or more Macs share the keel-board board; with one Mac, just the unit (`ABC-123`). A Mac that follows two or more projects puts the project's name before the unit (`B:acme/ABC-123`). A project's master session (`<project name>-master`, e.g. `acme-master`) has no prefix.
 
-To list peers (the running Claude sessions, on every Mac), run `keel-board peers --md` (its own Bash command, nothing chained) and show its table as it is. Don't build the table from ListAgents. It covers every session keel-board sees on every device sharing the board:
+To list peers (the running agent sessions, on every Mac), run `keel-board peers --md` (its own Bash command, nothing chained) and show its table as it is. Don't build the table from another list. It covers every session keel-board sees on every device sharing the board:
 - **Device** (`A · MacBook Pro (this Mac)`), **Peer** (its name; `(you)` marks this session), **Ticket** and the card's **Title**.
 - **State**: working, idle, waiting on you, or `last seen …` when that Mac's daemon is quiet.
 - **Address**: what to message, `bridge:session_…` (Remote Control's id). On this Mac the name works too. `— (no Remote Control)` means the session can't be reached from here.
@@ -102,7 +102,7 @@ To get something done on another Mac (start a ticket or a session there, restart
 - **Ask your user first** for anything but `ping` and `backup`.
 - **The record:** every command and its outcome show on the board's Commands page (`keel-board commands` in the terminal). Commands carry no free text, so a new session starts with the project-manager prompt or none.
 
-To message a peer, SendMessage `to` its Address exactly. `keel-board peers --json` gives the same rows as data. Each Mac's daemon publishes its sessions within ~15 s of a change; a Mac whose daemon isn't running shows no sessions.
+To message a peer, send the message to its Address exactly. `keel-board peers --json` gives the same rows as data. Each Mac's daemon publishes its sessions within ~15 s of a change; a Mac whose daemon isn't running shows no sessions.
 
 ## Desk references
 
@@ -113,13 +113,13 @@ A Desk card has a reference of the form `<project prefix>-D<n>` (`AC-D7`), and e
 A ticket runs in auto-mode while its `state.yaml` has `auto.on` (read it from the unit's live `state.yaml`, the worktree copy when there is one; each command reads it once at its start; absent means off). Then nobody waits on the user: questions, phase-skip proposals and the plan go to the project's master, through the channel below. This section is its only definition; commands point here.
 
 1. **Find the master.** `keel-board master-address --json` (its own Bash command) prints `{ master: { peer, device, address, state, fresh } | null, self: { peer, address | null, app }, reachable, why, restartHelps }`, and exits 1 when the master is not reachable from this session. **Reachable** is the field's verdict for this session: the master has an `address` and is `fresh` (its Mac's daemon is current, State not `last seen …`), and this session can use it. `why` says what is missing when it is not; `restartHelps` is true when a restart of this session would make it reachable.
-2. **Send.** SendMessage to the master's Address. The first line of the message's own text is `[auto <unit id>] <kind>` (after any label the route adds), then the body:
+2. **Send** the message to the master's Address. The first line of the message's own text is `[auto <unit id>] <kind>` (after any label the route adds), then the body:
    - `question`: the question, the options with your recommendation, and what you already checked.
    - `skip?`: a short summary of the work and why it is small, then "skip to implementation?".
    - `plan`: the plan file's path and its **full content**. The master may be on another Mac and cannot read your files.
 3. **End the turn and wait.** The reply arrives as a message that wakes this session. Its first line is `[auto <unit id>] answer`, `skip`, `no-skip`, `approve` or `changes`, then the body. Act on a reply carrying your unit id; the first answer wins, from the master or the Inbox.
 4. **Not reachable** (`reachable` is false: no master for the project, no address, stale, or this session has no way to use it): use another route your instructions give for reaching the master, if any; else ask in the Plannotator Inbox, in the thread for this ticket, as you would without auto, and wait there.
-5. **No reply in 20 minutes:** ask the same in the Inbox, and tell the master in one message that you did: first line `[auto <unit id>] note`, then what you asked and where. A note needs no reply, so it starts no timer (nothing waits on it). When you send a `question`, `skip?` or `plan`, start a timer that wakes this session, unless your instructions say the route you used starts one: a background Bash command, `sleep 1200` (run in the background, not the foreground: its end wakes this session). When it ends with no reply yet, do this step; a reply that came first makes it moot.
+5. **No reply in 20 minutes:** ask the same in the Inbox, and tell the master in one message that you did: first line `[auto <unit id>] note`, then what you asked and where. A note needs no reply, so it starts no timer (nothing waits on it). When you send a `question`, `skip?` or `plan`, start a timer that wakes this session, unless your instructions say the route you used starts one: a background command, `sleep 1200` (run in the background, not the foreground: its end wakes this session). When it ends with no reply yet, do this step; a reply that came first makes it moot.
 6. **Before a restart,** the handoff names every ask still open (its kind, when it went, and the file or text sent), so the next session waits for the reply instead of asking again.
 
 Sending to the master or the Inbox is not "outside this Mac": the rule "Sending Outside This Mac" still applies to Slack, trackers and everything else, and auto-mode never sends a Slack review request.

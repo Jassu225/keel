@@ -38,7 +38,7 @@ Outside auto-mode, no phase starts, is skipped or is marked completed without th
 1. Ask: "Ready to start Phase X? Or skip?", unless the question that ended the phase before settled it.
 2. Skip: write `status: "SKIPPED"`, `ended_at` and `skipped_by` (`you`, or `master` when the master skipped it). Go to the next phase.
 3. Phase 3 or 4: apply the session rule below before writing anything.
-4. Record the start: `status: "IN_PROGRESS"` and `session` (the output of `echo $CLAUDE_CODE_SESSION_ID`), with `started_at` for Phases 1-2, or a new `iterations` entry (`started_at`, `ended_at: null`, `session`) for Phases 3-4. A phase already `IN_PROGRESS` (after a restart) gets no new iteration: overwrite its `session`, and the last iteration's, with this session's id.
+4. Record the start: `status: "IN_PROGRESS"` and `session` (the output of `keel session id`), with `started_at` for Phases 1-2, or a new `iterations` entry (`started_at`, `ended_at: null`, `session`) for Phases 3-4. A phase already `IN_PROGRESS` (after a restart) gets no new iteration: overwrite its `session`, and the last iteration's, with this session's id.
 5. Run the phase's command with `{dir}` as its argument. Check that its output file exists.
 6. Check that the Phase-Specific Instructions below are met.
 7. Say briefly what the phase produced and ask: "Phase X complete. Mark it COMPLETED, then start Phase Y or skip it?" Always name the skip; for a clearly small change recommend skipping Phase 2 or 3, and say why. On yes write `status: "COMPLETED"` and `ended_at` (Phases 3-4: on the last iteration).
@@ -57,9 +57,9 @@ Read `references/state.md` (an annotated example) before the first write to `sta
 
 ### The plan and the implementation each get their own session
 
-Holds for every ticket and unit, in auto-mode too. Phase 3 never runs in the session that ran Phase 1 or 2. Phase 4 never runs in the session that ran Phase 3, unless Phase 3 is `SKIPPED`. The keel mod and both commands refuse a wrong session.
+Holds for every ticket and unit, in auto-mode too. Phase 3 never runs in the session that ran Phase 1 or 2. Phase 4 never runs in the session that ran Phase 3, unless Phase 3 is `SKIPPED`. Keel and both commands refuse a wrong session.
 
-Before Phase 3 or 4 starts, with the previous phase's handoff written, compare `echo $CLAUDE_CODE_SESSION_ID` with the `session` of those earlier phases and of their iterations. A missing `session` never refuses. On a match the phase does not start here:
+Before Phase 3 or 4 starts, with the previous phase's handoff written, compare the output of `keel session id` with the `session` of those earlier phases and of their iterations. A missing `session` never refuses. On a match the phase does not start here:
 
 - Ask: "{next phase} runs in a fresh session. Switch this session over to it now?"
 - Yes: restart as keel-rules.md, "New sessions and Remote Control", says: `keel session restart --dry-run`, then `--stop-shells` (what it prints goes in the handoff under "Was running", with why each ran), then `keel session restart`.

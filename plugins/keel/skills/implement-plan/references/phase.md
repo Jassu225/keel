@@ -6,12 +6,10 @@ For steps 4-5 of SKILL.md. Contents: the implementation subagent, the checks, th
 
 One per task. Fill in `{dir}`, the task (`[...]`) and the project conventions. Every subagent works in the current folder: the project already runs in a worktree.
 
+Start a subagent with this prompt:
+
 ```
-Agent(
-  subagent_type: "general-purpose",
-  name: "impl-phase{N}-task{M}",
-  description: "Implement [task subject]",
-  prompt: "You are implementing one task of an approved implementation plan.
+You are implementing one task of an approved implementation plan.
 
 PROJECT DIRECTORY: {dir}
 
@@ -20,14 +18,13 @@ YOUR TASK:
 
 IMPORTANT INSTRUCTIONS:
 1. Read the research document FIRST: {dir}/resources/codebase-research.md
-2. Read ALL files you will modify completely (no limit/offset)
+2. Read ALL files you will modify completely
 3. Make the specified changes, following the project conventions below
 4. Do NOT commit: the lead agent commits after verification
 5. Do NOT ask questions: if something is unclear, describe the issue in your response
 6. Report back: the files you modified and a summary of the changes
 
-Project conventions: {the project's own rules that apply to this task, copied from this session's context, where the project's plugin put them at its start; 'none' when the project has none. The subagent does not get that context by itself.}"
-)
+Project conventions: {the project's own rules that apply to this task, copied from this session's context, where the project's plugin put them at its start; 'none' when the project has none. The subagent does not get that context by itself.}
 ```
 
 ## The checks

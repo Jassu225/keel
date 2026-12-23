@@ -24,8 +24,8 @@ never look for one.
 `board.units` (`identifier`, `title`, `pr`) for linking items to tickets.
 
 **B, C.** Read the source in the window and build each candidate's `source`:
-your source's part (its own file). A long answer that the Bash tool saves to a file
-is read with the Read tool, never with a pipe or a second tool.
+your source's part (its own file). A long answer that is saved to a file instead of
+shown is read from that file, never with a pipe or a second run.
 
 **D. Classify each message** (for Grain: each action item; your source's
 part says how) — one item per message, never merged:
@@ -87,8 +87,8 @@ hint — never more than that:
 `keel-board briefing evidence <uid> --text "<what you saw, one line>" --url <messageUrl>`.
 Evidence never closes anything; only the user archives.
 
-**H. Write.** Put all items in one JSON array (use the Write tool; `echo
-$TMPDIR` gives a writable folder) at `<TMPDIR>/keel-master/<RUN>/<SOURCE>-items.json`
+**H. Write.** Put all items in one JSON array (`echo $TMPDIR`
+gives a writable folder) at `<TMPDIR>/keel-master/<RUN>/<SOURCE>-items.json`
 (one file per source: another reader may be writing beside you).
 Each item:
 

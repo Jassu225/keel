@@ -4,6 +4,8 @@ The entries below 2026-12-01 are kept as they were written, under the old names 
 
 ## 2026-12-23
 
+- **The skills are written for both apps (keel 2.47.0, keel-master 0.9.1, keel-messaging 0.2.5, keel-linear 0.2.4, keel-slack 0.2.4):** they say what to do ("ask the user", "start a subagent", "put it on your task list") instead of naming Claude Code's tools, so Codex has nothing to translate. The steps themselves are the same.
+  - New: `keel session id` prints the session's id, in Claude Code and in Codex.
 - **Each phase records its sessions (keel 2.46.0):** `state.yaml` now lists, under each phase, every session that worked on it: its id, whether it ran in Claude Code or Codex, and when it started and ended there. Keel writes it at the end of a turn, from the time log, so nothing depends on the agent. Sessions from before the update are listed too, without the app.
 - **A new phase no longer breaks `state.yaml` (keel 2.46.0, keel-board 0.48.1):** Keel wrote `time_spent:` (and the board `auto:`) at the end of the file, so a phase added there landed inside it. `phases:` is now always last; existing files are put right at the end of the next turn. If a file does become unreadable, the agent is told at once.
 - **No format or lint in the phases (keel 2.46.0):** agents run the type check and the tests once per phase, and format or lint only where the project's rules, the plan or you ask for it. Codex is no longer told to run them before each commit.

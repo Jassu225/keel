@@ -6,8 +6,8 @@ The Grain part of the brief in `reader.md`.
 time after the call ends, so look back a day: list the calls from
 `<FROM>` minus 24 hours to `<TO>`:
 `grain recording list --after <FROM minus 24 h, ISO> --before <TO> -i ai_action_items,participants --all -j`.
-The answer is long (every call in the workspace): when the Bash tool saves it
-to a file instead of showing it, read that file with the Read tool, in parts,
+The answer is long (every call in the workspace): when it is saved
+to a file instead of shown, read that file in parts,
 rather than running the command again or piping it anywhere.
 Keep a call when it ended before `<TO>` and the user was on it: a participant
 or recorder whose name matches one of `settings.names` (first names count:

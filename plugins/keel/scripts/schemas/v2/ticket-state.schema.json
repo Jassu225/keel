@@ -329,7 +329,7 @@
         },
         "session": {
           "type": "string",
-          "description": "The Claude session id ($CLAUDE_CODE_SESSION_ID) that started this phase. Written by the agent when it starts or resumes the phase (on a resume, the latest session overwrites it); absent = unknown, and an unknown session never refuses anything. /keel:create_plan refuses in the session that ran Phase 1 or 2, /keel:implement-plan in the one that ran Phase 3"
+          "description": "The id of the session (`keel session id`) that started this phase. Written by the agent when it starts or resumes the phase (on a resume, the latest session overwrites it); absent = unknown, and an unknown session never refuses anything. /keel:create_plan refuses in the session that ran Phase 1 or 2, /keel:implement-plan in the one that ran Phase 3"
         },
         "skipped_by": {
           "type": "string",

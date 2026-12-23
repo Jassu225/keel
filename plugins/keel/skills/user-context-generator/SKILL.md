@@ -107,15 +107,15 @@ If the user wants changes, ask what they'd like to modify and repeat the preview
 If the user approves, proceed to Step 7.
 
 ### Step 7: Check for Existing File
-Use the Read tool to check if `{project-directory-path}/resources/user-context.md` already exists.
+Check if `{project-directory-path}/resources/user-context.md` already exists.
 
 If it exists, ask the user: "A context file already exists at this location. Would you like to overwrite it?"
 - If yes, proceed to Step 8
 - If no, stop and inform the user that no changes were made
 
 ### Step 8: Create Directory and Write File
-1. Use Bash to create the directory: `mkdir -p {project-directory-path}/resources`
-2. Use Write tool to save the formatted content to `{project-directory-path}/resources/user-context.md`
+1. Create the directory: `mkdir -p {project-directory-path}/resources`
+2. Save the formatted content to `{project-directory-path}/resources/user-context.md`
 3. Confirm to the user: "✓ Context document created at {project-directory-path}/resources/user-context.md"
 
 ## Important Notes

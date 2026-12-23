@@ -82,10 +82,10 @@ fix the argument once, and report it if it still fails.
 
 ## 3. Brief and follow the sessions
 
-- **Find them:** `keel-board peers --md` lists every Claude session on every Mac
+- **Find them:** `keel-board peers --md` lists every agent session on every Mac
   (peer name `<device label>:<unit>`, e.g. `B:KAR-123`, its ticket, title, state
   working / idle / waiting). Keep a list of the ones you started.
-- **Talk to them:** SendMessage to the peer name. Give a new session its task and
+- **Talk to them:** send the message to the peer's Address. Give a new session its task and
   what "done" is, and ask it to message you when it needs a decision, is blocked
   or finishes. Messages carry text; device commands never do.
 - **Follow them:** `keel-board peers --md` for state, the card on the board for

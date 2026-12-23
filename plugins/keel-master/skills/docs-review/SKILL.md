@@ -28,7 +28,7 @@ push or commit in ks-docs.
 
 ## 2. Delegate the review (subagent)
 
-Start **one** `general-purpose` subagent with the Agent tool and this brief.
+Start **one** subagent with this brief.
 Fill in `<SKILL_DIR>` (the base directory shown when this skill loaded) and
 `<SCOPE>` (the files from step 1, or "every pending file"):
 

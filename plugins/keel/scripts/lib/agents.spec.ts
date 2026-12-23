@@ -287,3 +287,16 @@ test('keel project agent: the shared default, this Mac\'s own, and removing them
   assert.equal(entry().overrides, undefined)
   assert.equal(agent('gemini').status, 1)
 })
+
+test('keel session id: the id of the session it runs in, in either app', () => {
+  const { CODEX_THREAD_ID: _c, CLAUDE_CODE_SESSION_ID: _s, CLAUDE_PID: _p, ...bare } = process.env
+  const id = (env: Record<string, string>) => {
+    const r = spawnSync(join(SCRIPTS, 'keel'), ['session', 'id'], { env: { ...bare, ...env }, encoding: 'utf8' })
+    return [r.status, r.stdout.trim()]
+  }
+  assert.deepEqual(id({ CLAUDE_CODE_SESSION_ID: 'cl', CLAUDE_PID: '7' }), [0, 'cl'])
+  assert.deepEqual(id({ CODEX_THREAD_ID: 'co' }), [0, 'co'])
+  // Claude Code started from a Codex shell inherits its variable.
+  assert.deepEqual(id({ CODEX_THREAD_ID: 'co', CLAUDE_CODE_SESSION_ID: 'cl', CLAUDE_PID: '7' }), [0, 'cl'])
+  assert.deepEqual(id({}), [1, ''])
+})

@@ -3,7 +3,7 @@
 Applies while `state.yaml` has `auto.on` (read once, at the start; absent or false: ignore this file). Phase 1 always runs with the user, as written. Auto-mode takes over after it, so nobody waits on the user. The channel to the project's master is keel-rules.md, "Auto-mode: asking the master"; it is not repeated here.
 
 - **At the start:** say the status in one line and take the first phase that is not `COMPLETED` or `SKIPPED`. No "Ready to begin?", no asking which phase to continue from.
-- **No questions to the user:** no `AskUserQuestion`, no "Ready to start Phase X? Or skip?", no research-plan check, no plan mode, no pauses between Phase 4's steps. "Mark it COMPLETED, then start or skip the next?" is answered: completed, and start. A question you cannot answer yourself, a phase-skip proposal and the plan go to the master.
+- **No questions to the user:** no "Ready to start Phase X? Or skip?", no research-plan check, no plan mode, no pauses between Phase 4's steps. "Mark it COMPLETED, then start or skip the next?" is answered: completed, and start. A question you cannot answer yourself, a phase-skip proposal and the plan go to the master.
 - **Phase-skip proposal:** when Phase 1 or Phase 2 completes and the change looks clear and small, send `skip?` with a short summary (what the work is, why it is small). When it is not clearly small, send nothing.
   - `skip`: mark each remaining phase before Phase 4 `SKIPPED` with `skipped_by: master` (Phase 2 when the proposal followed Phase 1, and Phase 3). Phase 4 then needs no session switch, and `/keel:implement-plan` writes a short plan with the P0 requirements itself (its step 1).
   - `no-skip`: go on with the next phase.

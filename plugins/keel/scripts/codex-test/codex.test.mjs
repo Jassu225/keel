@@ -1255,6 +1255,11 @@ rm -f "$T/.git" 2>/dev/null; if [ -e "$T/.git" ]; then echo "RM-NO tree/.git"; e
     const r = await codexExec(wt, 'hello', 'keel session restart --stop-shells', { flags })
     assert.match(output(r), /Process exited with code 0/, output(r))
     assert.match(output(r), /Nothing to stop by hand in Codex/, output(r))
+    // The session's own id: what a phase's `session` is, and what its check compares. No sandbox, so it also
+    // runs where these tests are in one themselves; the command only prints a variable Codex sets.
+    const own = await codexExec(wt, 'hello', 'keel session id', { flags: ['-c', 'approval_policy="never"', '-c', 'sandbox_mode="danger-full-access"'] })
+    const id = /session id: ([0-9a-f-]{36})/.exec(own.text)?.[1]
+    assert.ok(id && output(own).includes(id), `${own.text}\n${output(own)}`)
   })
 
   await t.test('the status line shows AUTO beside the ticket while auto-mode is on', () => {
@@ -1487,7 +1492,7 @@ test('keel hook adds keel-messaging\'s lines at Codex SessionStart only where th
     for (const cwd of ['on', 'on/src', 'other']) {
       const c = context('SessionStart', cwd)
       assert.ok(c.startsWith('CODEX PAGE'), cwd)
-      assert.ok(c.includes('`keel-messaging peers --md`') && c.includes('Recommended route') && c.includes('"SendMessage to the peer"'), cwd)
+      assert.ok(c.includes('`keel-messaging peers --md`') && c.includes('Recommended route') && c.includes('"send the message to its Address"'), cwd)
       assert.ok(c.endsWith(`\n\n${rule}`), "its rules/messaging.md, as it is")
     }
     assert.equal(context('SessionStart', 'on', {}, join(dir, 'nowhere')).trim(), 'CODEX PAGE', 'no copy of keel-messaging found: no lines, no failure')

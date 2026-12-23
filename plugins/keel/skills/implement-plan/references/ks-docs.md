@@ -16,12 +16,10 @@ The user's word is the trigger: a merged PR alone may not be deployed yet. Confi
 
 Fill in `{kb}`, the paths, and the PR numbers and URLs from `state.yaml` `prs[]`.
 
+Start a subagent with this prompt:
+
 ```
-Agent(
-  subagent_type: "general-purpose",
-  name: "ks-docs-writer",
-  description: "Update ks-docs from this work",
-  prompt: "Update the knowledge base at {kb} with what this change taught. Read {kb}/CLAUDE.md fully first and follow it exactly: it is the rulebook (concept format, frontmatter, never set `verified`, timestamps from `date -u`, index.md and log.md updates). Do not commit or push in {kb}: the orchestrator does, after the user's go-ahead.
+Update the knowledge base at {kb} with what this change taught. Read {kb}/CLAUDE.md fully first and follow it exactly: it is the rulebook (concept format, frontmatter, never set `verified`, timestamps from `date -u`, index.md and log.md updates). Do not commit or push in {kb}: the orchestrator does, after the user's go-ahead.
 
 INPUTS
 - Implementation plan: {dir}/resources/implementation-plan-{NN}.md
@@ -30,19 +28,18 @@ INPUTS
 - The code as released: `origin/main` (read a file with `git show origin/main:<path>` in {worktree path}). The worktree holds the merged branch, which may lack later changes on main.
 
 WHAT TO WRITE
-The knowledge base is mostly product knowledge and must stay small in detail, but most of the product isn't covered yet. {kb}/CLAUDE.md, \"What belongs here\" and \"Filling gaps: cover the whole flow\", is the standard: follow it strictly.
+The knowledge base is mostly product knowledge and must stay small in detail, but most of the product isn't covered yet. {kb}/CLAUDE.md, "What belongs here" and "Filling gaps: cover the whole flow", is the standard: follow it strictly.
 1. Grep {kb}/content/ for concepts on what this change touches. Update them first: fix a fact the change made false, or give the concept `status: deprecated` with what replaced it.
 1a. If no concept covers the feature, page or flow this change touched, write that whole flow at product level, though the change touched only part of it: what it does, who uses it, its main business rules, how its key numbers are meant to be derived. Read the parts of the flow the change didn't touch before describing them; never infer them from names or from the changed part. What you couldn't confirm goes in an `## Open questions` list at the end, never as fact. If a concept already covers the flow, only add what's new or correct what's wrong.
 2. Then ask what a future engineer or agent needs to know about the product after this change: a feature or page (what, who, which user problem), a domain term or business rule (numbers in product terms), what an integration syncs and why, a product-behavior decision and its reason. Prefer one line in an existing concept over a new file.
-2a. Known issues (a concept's `## Known issues` section; {kb}/CLAUDE.md, \"Known issues\"): if this change fixes one, remove its bullet. If the work found a real problem it didn't fix (out of scope, deferred), add a bullet to the concept of the feature, page or flow it affects: what goes wrong in product terms, when and for whom, what a change there must not assume, and the Linear ticket as a footnote (or \"no ticket yet\"). Confirm it in the code first.
+2a. Known issues (a concept's `## Known issues` section; {kb}/CLAUDE.md, "Known issues"): if this change fixes one, remove its bullet. If the work found a real problem it didn't fix (out of scope, deferred), add a bullet to the concept of the feature, page or flow it affects: what goes wrong in product terms, when and for whom, what a change there must not assume, and the Linear ticket as a footnote (or "no ticket yet"). Confirm it in the code first.
 3. A gotcha only if it passes all three checks: reusable (across features, not one function or one fix), recurring (will trap more than one future change), not local (you'd miss it even after reading the code you're changing). Write the rule, not the incident.
 4. Never write code-level detail: function or component names, file paths, CSS values, commit pins, the before/after of this fix. That belongs in the PR description. Never write ticket progress or a summary of the PR.
 5. Check every claim against the released code (`origin/main`). Cite a source where a claim needs one: the Linear ticket or the PR for product behavior, a `blob/main/<path>` link only when the rule can't be stated without the code.
 6. When the touched flow is already covered, nothing worth recording is the usual outcome for a bug fix: then write nothing. When it isn't covered, 1a applies to bug fixes too.
 
 REPORT BACK
-Either every file you created, updated or deprecated under content/ (path + one line each), or `none needed: <one-line reason>`."
-)
+Either every file you created, updated or deprecated under content/ (path + one line each), or `none needed: <one-line reason>`.
 ```
 
 ## 4. Offer the review, then commit and push

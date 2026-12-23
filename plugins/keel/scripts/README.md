@@ -376,7 +376,7 @@ state: the agent edits `state.yaml` against the schemas, as it does for phase st
   (`keel start` again) keeps the block (`lib/ticket-state.ts`).
 - **`auto.lifted_ask`** is retired (keel 2.5.0): auto-mode no longer changes permission
   settings. An older file may still have it; keel-board drops it at the next change.
-- **`phases[].session`** is the Claude session id (`$CLAUDE_CODE_SESSION_ID`) that
+- **`phases[].session`** is the session id (`keel session id` prints it in either app) that
   started the phase; on the plan and the implementation each `iterations[]` entry has its own.
   Resuming a phase already in progress overwrites it (and the last iteration's) with
   the current id: the latest session to work a phase is the one the session check

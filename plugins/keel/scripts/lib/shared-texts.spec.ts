@@ -25,6 +25,27 @@ test('the shared texts name no app and no messaging plugin', () => {
   assert.deepEqual(hits, [])
 })
 
+// Every Keel plugin's skills say what to do, never which of an app's own tools does it: a name one app
+// has is noise in another, and each knows its tools. What works differently in Codex is on rules/codex.md.
+// Not checked: the frontmatter (`allowed-tools` is Claude Code's own field), keel-messaging (its routes
+// are each one app's tool) and a "subagent only" skill's own name.
+const TOOLS = /AskUserQuestion|(Enter|Exit)PlanMode|allowedPrompts|\bTask(Create|Update|List|Get)\b|\bTeam(Create|Delete)\b|TodoWrite|subagent_type|general-purpose|SendMessage|ListAgents|WebFetch|WebSearch|run_in_background|CLAUDE_CODE_SESSION_ID|CODEX_THREAD_ID|request_user_input|update_plan|spawn_agent|\b(Bash|Read|Write|Edit|Grep|Glob|Agent|Skill|Task) tool\b|\bAgent\(|~\/\.claude\/plans/
+const PLUGINS = ['keel-linear', 'keel-slack', 'keel-grain', 'keel-browser'].map(p => join(dirname(KEEL), p))
+
+test("the shared texts name none of an app's own tools", () => {
+  const all = [...texts, ...PLUGINS.flatMap(p => markdown(join(p, 'skills')))]
+  const hits = all.flatMap(f => {
+    const text = readFileSync(f, 'utf8')
+    const body = text.replace(/^---\n[\s\S]*?\n---\n/, front => '\n'.repeat(front.split('\n').length - 1))
+    return body.split('\n').flatMap((line, i) => (TOOLS.test(line) ? [`${relative(dirname(KEEL), f)}:${i + 1}: ${TOOLS.exec(line)![0]}`] : []))
+  })
+  assert.deepEqual(hits, [])
+})
+
+test('the long skills people name reach Codex whole (it shows the first 8,000 bytes)', () => {
+  for (const s of ['project-manager', 'create_plan', 'implement-plan']) assert.ok(statSync(join(KEEL, 'skills', s, 'SKILL.md')).size <= 8000, s)
+})
+
 test('the auto texts and the auto skill are among those checked', () => {
   const rel = texts.map(f => relative(KEEL, f))
   for (const f of ['rules/keel-rules.md', 'skills/auto/SKILL.md', 'skills/project-manager/references/auto-mode.md', 'skills/implement-plan/references/auto-finish.md']) assert.ok(rel.includes(f), f)

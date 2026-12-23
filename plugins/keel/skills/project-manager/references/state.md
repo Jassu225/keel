@@ -2,7 +2,7 @@
 
 An annotated example of the `phases` this skill writes, in a version 2 file. The schema has every key: `scripts/schemas/v<version>/ticket-state.schema.json` or `unit-state.schema.json` in the folder `keel root keel` prints. Write no key the schema lacks.
 
-`status` is one of `NOT_STARTED` (also: the phase is missing from `phases`), `IN_PROGRESS`, `COMPLETED`, `SKIPPED`, `REVISITING`, `INVALIDATED`. `session` is the output of `echo $CLAUDE_CODE_SESSION_ID` in the session that started the phase, or last resumed it.
+`status` is one of `NOT_STARTED` (also: the phase is missing from `phases`), `IN_PROGRESS`, `COMPLETED`, `SKIPPED`, `REVISITING`, `INVALIDATED`. `session` is the output of `keel session id` in the session that started the phase, or last resumed it.
 
 ```yaml
 version: 2                    # absent in a version 1 file: never add it
