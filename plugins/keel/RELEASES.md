@@ -4,6 +4,7 @@ The entries below 2026-12-01 are kept as they were written, under the old names 
 
 ## 2026-12-23
 
+- **Test videos have a REPRODUCED banner (keel-browser 0.9.0):** a case that reproduces the bug on a branch without the fix now ends with a blue REPRODUCED ("Before the fix: …") instead of FAIL, which looked like a failed test. The transcript and the chapter title say REPRODUCED too. PASS and FAIL stay for checks of the change itself; older chapter files still work.
 - **Codex follows a project's whole plugin list (keel 2.45.0):** a project's own plugin that has a Codex form (`.codex-plugin/plugin.json`) is now installed in Codex too, switched on in that project's worktrees only and kept up to date, with its own skills, hooks, connections and commands. Until now Codex got Keel's plugins only. KarmaSuite's plugin has no such form yet, so nothing changes there until its next release.
   - **You approve its hooks (`/hooks` in Codex), again after each of its releases:** Codex skips a hook that isn't approved without a word. So Keel doesn't start a Codex session while a hook of such a plugin isn't approved, and says what to type.
   - An update waits while a Codex session that uses the plugin is open: Codex deletes the old files, and that session's guards would stop working.

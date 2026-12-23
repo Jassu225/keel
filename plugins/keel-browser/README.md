@@ -72,7 +72,8 @@ enabled in that project (`keel doctor` says which).
     `show()` had its element wholly in view;
   - a PASS/FAIL banner after each check, 6 s: a charcoal pill near the top
     with a green check or red cross, over the page left sharp so the result
-    stays visible;
+    stays visible; a case that reproduces the bug on a branch without the fix
+    ends with a blue REPRODUCED banner instead ("Before the fix: …");
   - `scripts/finish-video.mjs` cuts the still stretches (the agent thinking
     between actions) so they play 8x faster, writes one MP4 chapter per
     check, and joins a long test recorded in parts into one video with
@@ -121,7 +122,7 @@ raw.webm                 the raw recording (agent-browser, 24 fps)
 chapters.json            title cards and verdicts with their times
 review.mp4               the review video: stills cut, chapters added, captions in the picture
 review.vtt               the transcript: title cards, the agent's notes and verdicts, timed to the review video
-report.md                one row per check: PASS/FAIL, what was seen, time in the video
+report.md                one row per check: PASS/FAIL/REPRODUCED, what was seen, time in the video
 ```
 
 agent-browser's `--contact-sheet` is not used: when its frame analysis falls

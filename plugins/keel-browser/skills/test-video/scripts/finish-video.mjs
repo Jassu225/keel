@@ -17,8 +17,8 @@
 //    for the one before it shows with it as a two-line subtitle, for their
 //    combined reading time (at most 15 s).
 // 3. With --chapters (the JSON from __ksVideo.chapters()), adds one MP4
-//    chapter per title card, at its time in the review video. PASS/FAIL
-//    verdicts are added to the title of the chapter they close.
+//    chapter per title card, at its time in the review video. PASS, FAIL
+//    and REPRODUCED verdicts are added to the title of the chapter they close.
 // 4. Writes the WebVTT transcript beside the video (<out>.vtt), for reading
 //    and search (IINA and VLC load it as subtitles). It isn't embedded:
 //    title-card.js already draws each note as a caption into the recording.
@@ -113,6 +113,8 @@ const metaEsc = (v) => String(v).replace(/[=;#\\\n]/g, (c) => `\\${c}`);
 
 const opts = parseArgs(process.argv.slice(2));
 const tmp = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), 'ks-video-'));
+// A verdict's word; chapter files from before REPRODUCED have only `pass`.
+const verdictWord = (e) => (e.status ? String(e.status).toUpperCase() : e.pass ? 'PASS' : 'FAIL');
 const readTime = (text) => Math.min(12, Math.max(2, text.length / opts.readCps));
 
 // Transcript lines of one part, on its raw recording's timeline (seconds).
@@ -131,7 +133,7 @@ function readLines(chaptersFile) {
     const at = Math.max(0, (e.t - t0) / 1000);
     let text = '';
     let label = '';
-    if (e.kind === 'verdict') text = `${e.pass ? 'PASS' : 'FAIL'}${e.note ? `: ${e.note}` : ''}`;
+    if (e.kind === 'verdict') text = `${verdictWord(e)}${e.note ? `: ${e.note}` : ''}`;
     else if (e.kind === 'note') text = e.text || '';
     else if (e.kind === 'url') text = e.url ? `URL: ${e.url}` : '';
     else {
@@ -245,7 +247,7 @@ function cutPart(input, chaptersFile, n) {
   const chapters = [];
   for (const l of lines) {
     if (l.kind === 'card') chapters.push({ start: toCut(l.at), title: l.label });
-    else if (l.kind === 'verdict' && chapters.length) chapters[chapters.length - 1].verdict = l.pass ? 'PASS' : 'FAIL';
+    else if (l.kind === 'verdict' && chapters.length) chapters[chapters.length - 1].verdict = verdictWord(l);
   }
   const cues = subtitles.map((s) => {
     const start = toCut(s.at);

@@ -6,7 +6,9 @@
 //   __ksVideo.start()                          mark the start of the recording; click marks, captions and URL lines on
 //   __ksVideo.stop()                           click marks, captions and URL lines off (call before stopping the recording)
 //   __ksVideo.card(title, subtitle, ms, step)  title card over the blurred page for ms (default 6000)
-//   __ksVideo.verdict(pass, note, ms)          PASS/FAIL banner at the top for ms (default 6000)
+//   __ksVideo.verdict(result, note, ms)        banner at the top for ms (default 6000): true PASS, false FAIL,
+//                                              "reproduced" REPRODUCED (the bug shown on a branch
+//                                              without the fix: information, not a test result)
 //   __ksVideo.note(text)                       transcript line, shown as a caption while recording
 //                                              ("Observed: …" warns when no show() just before had it all in view)
 //   __ksVideo.show(selector)                   promise: scroll the element to the middle, outline it 1.5 s,
@@ -20,7 +22,7 @@
 // Look (the "Test video title cards" design canvas): a card blurs and dims
 // the page behind it and shows a rounded charcoal panel in the middle, with a
 // small step label, a large title and a subtitle. A verdict is a compact
-// charcoal pill near the top with a green check or red cross, over the page
+// charcoal pill near the top with a green check, red cross or blue i, over the page
 // left sharp, so the result it's about stays visible.
 //
 // Click marks (Loom style), from start() to stop(): every real press
@@ -96,9 +98,11 @@
     .icon { flex: none; width: 44px; height: 44px; border-radius: 50%; display: flex; align-items: center; justify-content: center; }
     .pass .icon, .pass .fill { background: #1f9d55; }
     .fail .icon, .fail .fill { background: #d4472f; }
+    .reproduced .icon, .reproduced .fill { background: #2f7de1; }
     .label { font-size: 14px; font-weight: 700; letter-spacing: 0.16em; }
     .pass .label { color: #8fe0a8; }
     .fail .label { color: #ffb4a8; }
+    .reproduced .label { color: #a9cdff; }
     .note { font-size: 22px; font-weight: 600; color: #fff; }
     .track { position: absolute; left: 0; right: 0; bottom: 0; height: 5px; background: rgba(255, 255, 255, 0.10); }
     .fill { height: 100%; width: 100%; transform-origin: left; background: rgba(255, 255, 255, 0.55);
@@ -110,6 +114,8 @@
 
   const CHECK = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
   const CROSS = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg>';
+  const INFO_I = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round"><path d="M12 11v7M12 6h.01"/></svg>';
+  const ICONS = { pass: CHECK, fail: CROSS, reproduced: INFO_I };
 
   const overlay = (html, ms) => {
     const host = document.createElement('div');
@@ -483,15 +489,18 @@
       );
       return record({ kind: 'card', title: String(title), subtitle: String(subtitle || ''), step: String(step || ''), t: Date.now() });
     },
-    verdict(pass, note = '', ms = VERDICT_MS) {
+    verdict(result, note = '', ms = VERDICT_MS) {
+      const status = typeof result === 'string' ? result.trim().toLowerCase() : result ? 'pass' : 'fail';
+      // A misspelt name must not show as a PASS.
+      if (!Object.hasOwn(ICONS, status)) throw new Error(`verdict: "${result}" is not true, false, "pass", "fail" or "reproduced"`);
       overlay(
-        `<div class="top"><div class="pill ${pass ? 'pass' : 'fail'}">` +
-          `<div class="icon">${pass ? CHECK : CROSS}</div>` +
-          `<div><div class="label">${pass ? 'PASS' : 'FAIL'}</div>${note ? `<div class="note">${esc(note)}</div>` : ''}</div>` +
+        `<div class="top"><div class="pill ${status}">` +
+          `<div class="icon">${ICONS[status]}</div>` +
+          `<div><div class="label">${status.toUpperCase()}</div>${note ? `<div class="note">${esc(note)}</div>` : ''}</div>` +
           '<div class="track"><div class="fill"></div></div></div></div>',
         ms,
       );
-      return record({ kind: 'verdict', pass: !!pass, note: String(note || ''), t: Date.now() });
+      return record({ kind: 'verdict', status, ...(status === 'reproduced' ? {} : { pass: status === 'pass' }), note: String(note || ''), t: Date.now() });
     },
     note(text) {
       const line = String(text ?? '');

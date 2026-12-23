@@ -1,6 +1,6 @@
 ---
 name: test-video
-description: Test a web app change in the browser with the agent-browser MCP tools and record the run as a short review video, with a title card before each check, PASS/FAIL banners, still stretches cut, and MP4 chapter markers. Use when asked to test a change in the browser, record a test run, or make a video of a flow.
+description: Test a web app change in the browser with the agent-browser MCP tools and record the run as a short review video, with a title card before each check, PASS/FAIL/REPRODUCED banners, still stretches cut, and MP4 chapter markers. Use when asked to test a change in the browser, record a test run, or make a video of a flow.
 ---
 
 # Test video
@@ -231,6 +231,22 @@ where you are and what you click or type, then what you observed.
    Use `false` and say what went wrong when it fails. Keep going with the next
    check unless the failure blocks it.
 
+### Before the fix: REPRODUCED
+
+A case that reproduces the bug on a branch without the fix is information, not a
+test result, and a FAIL banner there reads as a failed test. It always ends
+with REPRODUCED, whether or not it is numbered as a check:
+```js
+__ksVideo.verdict("reproduced", "Before the fix: CSV export has no Comments column");
+__ksVideo.hold(6000)
+```
+- The note starts with "Before the fix:" and says what the old code did.
+- Give it its own title card, so its chapter ends in `[REPRODUCED]` and the check
+  of the fix keeps its own PASS or FAIL.
+- When the bug doesn't show on the old branch, don't use REPRODUCED: look for data that shows it, or leave the case out of the
+  video and say in the report that it wasn't reproduced.
+- PASS and FAIL are only for checks of the change itself.
+
 Card and note text is in the video and its transcript: no credentials,
 tokens or customer data (use the test data's names and amounts).
 
@@ -292,8 +308,8 @@ tokens or customer data (use the test data's names and amounts).
    play (default 8). A `finish-video: warning:` line (no address bar, and
    why) goes into your report.
 4. Write `<dir>/report.md`: one row per check with its title, the data it ran
-   on (customer data described, not named), PASS, FAIL or NOT RUN, what you
-   saw (or why it didn't run), and its start time in the review video. Then
+   on (customer data described, not named), PASS, FAIL, REPRODUCED (a
+   before-the-fix case) or NOT RUN, what you saw (or why it didn't run), and its start time in the review video. Then
    list the data you created in step 2, so it can be found and removed.
 
 ## 6. Report back

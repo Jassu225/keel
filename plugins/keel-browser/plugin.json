@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "keel-browser",
-  "version": "0.8.2",
+  "version": "0.9.0",
   "description": "Browser testing for Keel sessions: the agent-browser MCP server, and a skill that records a test run as a short review video with title cards and chapter markers",
   "extensions": {
     "com.openai": {

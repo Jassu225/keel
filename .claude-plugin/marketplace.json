@@ -117,7 +117,7 @@
       "name": "keel-browser",
       "source": "./plugins/keel-browser",
       "description": "Browser testing: the agent-browser MCP server and a skill that records a test run as a short review video with title cards and chapters",
-      "version": "0.8.2",
+      "version": "0.9.0",
       "author": {
         "name": "Jaswanth Sai Sattenapalli"
       },
