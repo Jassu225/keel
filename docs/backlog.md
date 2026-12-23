@@ -15,14 +15,10 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
 - **Use the list of sessions each phase now has** (`phases[].sessions` in
   `state.yaml`: id, app, start, end; keel 2.46.0). What it was asked for (user,
   2026-12-23) is a ticket worked on in both apps; until this is built, Keel
-  assumes one app per ticket.
-  - The card shows each session's app, and each phase's sessions; today only the
-    ticket has a logo.
+  assumes one app per ticket. The card's details list each phase's sessions with
+  their app since keel-board 0.49.0. Left:
   - It is known how to go on with an earlier session (`claude --resume` or
     `codex resume`).
-  - `keel session restart <ticket>` from outside picks the right session. Today it
-    takes the running Claude Code one, even on a Codex ticket, and leaves a
-    running Codex one open beside it.
   - A warning when a second session starts in a worktree where one is running.
   - Not part of it: sessions started with plain `claude` or `codex`. Keel only has
     to handle the ones it starts itself (user, 2026-12-23), and those already set
@@ -241,13 +237,6 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
   Offline mode (the cached snapshot first) and the outbox overlay move from each
   stream onto the shared copy. The work is in `web/app/api/store/live/route.ts`
   plus a new hub module.
-- **Messages between agents on the message board.** The board carries commands
-  for each Mac's daemon only. It could also carry text for a session: the daemon
-  would hand it over, and the ks mod would submit it as a turn when the session
-  is idle, as the master gets its requests. That gives delivery receipts and
-  history, which Remote Control messages lack, and needs no Remote Control. Wait
-  and see whether Remote Control's gaps hurt first.
-
 - **Remove `ks-flow inbox-check` once Plannotator reclaims its own Tailscale
   mappings after a reboot.** It is a stopgap: the restarted Inbox refuses
   to publish over its own leftover `tailscale serve` mapping (on its port, and
@@ -478,3 +467,12 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
   fix that keeps an issue's place in the manual order is verified (KAR-13002);
   the batch path, which puts back the place of each issue the new state moved,
   is not.
+
+- **Restart a Codex ticket's session from outside it** (user, 2026-12-24: too niche for
+  now, keep it last). `keel session restart <ticket>` typed in another terminal, or the
+  master's `device-run … restart-session`, only prints the line to type on a Codex ticket.
+  With a Claude Code session open in the same worktree too, it replaces that one and
+  leaves the Codex one open. From inside the session it works in both apps. Wanted: take
+  the ticket's app, find that app's live session in the worktree, check it and replace
+  it with what `--codex-session <id>` already does; leave the other app's session alone
+  and say so; a Codex session still restarts only itself.

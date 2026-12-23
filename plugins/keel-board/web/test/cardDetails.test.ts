@@ -48,6 +48,31 @@ test('cardDetails: the ticket block, phases (no phase 0), time, threads and PRs'
   assert.deepEqual(d.prs[0].reviewThread, { label: 'Review', channel: '#eng-reviews', url: 'https://s/3' });
 });
 
+test("cardDetails: a phase's sessions, with their app; one without an id is left out, and an older file has none", () => {
+  const d = cardDetails({
+    unit: { identifier: 'u-1' },
+    phases: [
+      { number: 1, name: 'context-creation', status: 'COMPLETED' },
+      {
+        number: 4,
+        name: 'implementation',
+        status: 'IN_PROGRESS',
+        sessions: [
+          { id: 'c-1', started_at: '2026-12-23T09:10:00Z', ended_at: '2026-12-23T11:40:00Z' },
+          { id: 'x-2', app: 'codex', started_at: '2026-12-23T12:00:00Z', ended_at: null },
+          { app: 'claude', started_at: 'no id' },
+          'junk',
+        ],
+      },
+    ],
+  })!;
+  assert.deepEqual(d.phases[0].sessions, []);
+  assert.deepEqual(d.phases[1].sessions, [
+    { id: 'c-1', app: null, startedAt: '2026-12-23T09:10:00Z', endedAt: '2026-12-23T11:40:00Z' },
+    { id: 'x-2', app: 'codex', startedAt: '2026-12-23T12:00:00Z', endedAt: null },
+  ]);
+});
+
 test('cardDetails: a project names its lead; a unit reads as a ticket; anything else is null', () => {
   assert.deepEqual(cardDetails({ project: { lead: { name: 'Sam' } } })!.owner, { role: 'Lead', name: 'Sam' });
   assert.equal(cardDetails({ unit: { identifier: 'u-1' } })!.kind, 'ticket');

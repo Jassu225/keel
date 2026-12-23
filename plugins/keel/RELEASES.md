@@ -2,6 +2,10 @@
 
 The entries below 2026-12-01 are kept as they were written, under the old names (`ks`, `ks-flow`, `ks-master`, `ks-browser`, marketplace `karmasuite`).
 
+## 2026-12-24
+
+- **A card's details show each phase's sessions (keel-board 0.49.0):** under each phase, every session that worked on it, with the logo of the app it ran in, when it started and ended there, and its id to copy. One still at work says "running". Sessions from before keel 2.46.0 show without a logo, since their app wasn't recorded.
+
 ## 2026-12-23
 
 - **The skills are written for both apps (keel 2.47.0, keel-master 0.9.1, keel-messaging 0.2.5, keel-linear 0.2.4, keel-slack 0.2.4):** they say what to do ("ask the user", "start a subagent", "put it on your task list") instead of naming Claude Code's tools, so Codex has nothing to translate. The steps themselves are the same.

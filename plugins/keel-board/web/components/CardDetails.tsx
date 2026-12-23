@@ -25,7 +25,7 @@ import { Drawer, DrawerBackdrop, DrawerClose, DrawerContent, DrawerTitle } from 
 import type { InboxAddress, ReminderDoc, SessionDoc, WorkUnitDoc } from '@/lib/types';
 import { useShared } from '@/lib/boardData';
 import { uidOf } from '@/lib/projects';
-import { cardDetails, formatMinutes, workflowLabel, type ThreadLink } from '@/lib/cardDetails';
+import { cardDetails, formatMinutes, workflowLabel, type DetailsSession, type ThreadLink } from '@/lib/cardDetails';
 import { AutoSwitch } from '@/components/AutoSwitch';
 import { RemoveWorktree } from '@/components/RemoveWorktree';
 import { TranscriptBackup } from '@/components/TranscriptBackup';
@@ -163,6 +163,39 @@ function breakable(text: string): React.ReactNode {
       {part}
     </span>
   ));
+}
+
+/** `Dec 23, 9:10 AM → 11:40 AM`: the day once when both are on it; `…` for an end not seen. */
+function span(start: string | null, end: string | null): string {
+  const a = new Date(start ?? NaN), b = new Date(end ?? NaN);
+  const sameDay = !Number.isNaN(a.getTime()) && a.toDateString() === b.toDateString();
+  return `${when(start)} → ${sameDay ? b.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : when(end)}`;
+}
+
+/** A session that worked on a phase: its app, when, and its id to copy. `isRunning`: it is in this phase and its process is alive. */
+function PhaseSessionRow({ s, isRunning }: { s: DetailsSession; isRunning: boolean }) {
+  return (
+    <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-slate-400">
+      {s.app ? (
+        <AgentLogo agent={s.app} size={12} className="shrink-0" />
+      ) : (
+        <span className="w-3 shrink-0 text-center text-slate-500" title="Its app wasn't recorded (before keel 2.46.0)">
+          ·
+        </span>
+      )}
+      {isRunning ? (
+        <>
+          <span>{when(s.startedAt)} →</span>
+          <span className="text-emerald-300">running</span>
+        </>
+      ) : (
+        <span title={s.endedAt ? undefined : 'Its end was not seen'}>{span(s.startedAt, s.endedAt)}</span>
+      )}
+      <span className="text-[11px]">
+        <CopyPath path={s.id} label={`⧉ ${s.id.slice(0, 8)}`} what="session id" />
+      </span>
+    </span>
+  );
 }
 
 function when(iso: string | null): string {
@@ -324,6 +357,13 @@ function DetailsPanel({
                     {p.startedAt ? `${when(p.startedAt)} → ${p.endedAt ? when(p.endedAt) : '…'}` : p.status.toLowerCase().replace(/_/g, ' ')}
                     {extra ? ` (${extra})` : ''}
                   </span>
+                  {p.sessions.length > 0 && (
+                    <span className="mb-1 mt-0.5 block space-y-0.5">
+                      {p.sessions.map((s) => (
+                        <PhaseSessionRow key={s.id} s={s} isRunning={!s.endedAt && !ownerAsleep && live.some((l) => l.sessionId === s.id)} />
+                      ))}
+                    </span>
+                  )}
                 </Row>
               );
             })}

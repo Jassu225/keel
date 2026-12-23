@@ -16,6 +16,16 @@ export interface ThreadLink {
   url: string | null;
 }
 
+/** One session's work on a phase (`phases[].sessions`, written from the keel time log since keel 2.46.0). */
+export interface DetailsSession {
+  id: string;
+  /** An agent's id (lib/agents.ts); null: worked before its app was logged. */
+  app: string | null;
+  startedAt: string | null;
+  /** Null while it is still in the phase, or when its end was never seen. */
+  endedAt: string | null;
+}
+
 export interface DetailsPhase {
   number: number;
   label: string;
@@ -24,6 +34,8 @@ export interface DetailsPhase {
   endedAt: string | null;
   iterations: number;
   engagedMinutes: number | null;
+  /** Oldest first; empty for a phase no session was recorded on. */
+  sessions: DetailsSession[];
 }
 
 export interface DetailsPr {
@@ -171,6 +183,11 @@ export function cardDetails(state: unknown): CardDetails | null {
           endedAt: str(phase.ended_at) ?? str(last?.ended_at),
           iterations: runs.length,
           engagedMinutes: num(phase.engaged_minutes),
+          sessions: list(phase.sessions).flatMap((s) => {
+            const session = obj(s);
+            const id = str(session?.id);
+            return session && id ? [{ id, app: str(session.app), startedAt: str(session.started_at), endedAt: str(session.ended_at) }] : [];
+          }),
         },
       ];
     }),

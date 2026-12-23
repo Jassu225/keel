@@ -1,6 +1,6 @@
 # Keel in Claude Code and in Codex, side by side
 
-As of 2026-12-23: keel 2.47.0, keel-board 0.48.1, keel-master 0.9.1, keel-messaging 0.2.5, on Claude Code
+As of 2026-12-23: keel 2.47.0, keel-board 0.49.0, keel-master 0.9.1, keel-messaging 0.2.5, on Claude Code
 2.1.357 and Codex 0.179.0. Read from the code and its docs, not from a fresh run of both apps.
 
 **What the last column means**
@@ -33,7 +33,7 @@ This page is about Keel only. What a project's own plugin brings is compared in 
 | Messages between sessions | Yes | Remote Control; keel-messaging does its part |
 | Board | Nearly | "Waits on you" has two small limits (section 11) |
 | Screen | Yes | The project pane: Codex has no panes, and the card's details on the board show the same, except Vercel previews |
-| A project's own plugin | Yes, with a Codex form | KarmaSuite's plugin has none yet. You approve its hooks again after each release (section 14) |
+| A project's own plugin | Yes, with a Codex form | KarmaSuite's plugins have one since 2026-12-23. You approve their hooks again after each release (section 14) |
 | Phone | No | Remote control is off in our ChatGPT workspace (as of 2026-12-17). Once it is on, Keel still has to change: it starts Codex without the shared server, which the phone needs (`codex-support.md`, "Goal: follow and approve Codex sessions from the phone") |
 
 ## 2. Rules added to a session
@@ -202,6 +202,7 @@ The daemon adding it by itself has not happened for real yet (2026-12-23): both 
 |---|---|---|---|
 | Card with phase, ticket, PRs, Linear ribbon | Yes | Yes | Same |
 | Shows which app the ticket runs in | Yes | Yes | Same |
+| Each phase's sessions, with app and times (the card's details) | Yes | Yes (keel-board 0.49.0) | Same |
 | AUTO switch | Yes | Yes | Same |
 | Card appears after a start | Within seconds | In about 15 s | Same |
 | Running session on the card, busy or idle | Yes | Yes (keel-board 0.47.0) | Same |
@@ -276,7 +277,10 @@ The daemon adding it by itself has not happened for real yet (2026-12-23): both 
 
 | Order | Gap | Why |
 |---|---|---|
-| 1 | KarmaSuite's plugin gets its Codex form (the KS repository's work) | Its guards don't run in Codex before. Keep its database tickets in Claude Code until then |
+| 1 | Shared memory for both apps (backlog; the user leaves it there for now) | Codex reads none of it |
 
-Not worth work now: the project pane (Codex has no panes; the board's card details do its job), the phone (waits for our ChatGPT
+Still to be seen in a real session: a KarmaSuite ticket in Codex, with a production read through `neon` that must be refused.
+Keep database tickets in Claude Code until then.
+
+Not worth work now: restarting a Codex ticket's session from outside it (rare; last in the backlog), the project pane (Codex has no panes; the board's card details do its job), the phone (waits for our ChatGPT
 workspace), cloud sessions (wait for Codex's CLI).
