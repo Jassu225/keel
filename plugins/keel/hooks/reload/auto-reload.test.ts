@@ -425,6 +425,7 @@ function dirMarketplace(on: On, versions: { keel: string; flow: string }, box: {
   const runs: { command: string; args: string }[] = []
   const refuse = { error: null as string | null }
   const usage = { calls: 0 }
+  const toasts: string[] = []
   mock.env(on, { HOME })
   mock.store(on)
   on('session.id', () => ({ value: SESSION }))
@@ -467,7 +468,11 @@ function dirMarketplace(on: On, versions: { keel: string; flow: string }, box: {
     const { Text } = $.ui.resolve(e)
     return h(Text, {}, 'bypass permissions on') as RenderElement
   })
-  return { runs, refuse, usage }
+  on('ui.toast', (_$, e) => {
+    toasts.push(String((e as { text?: unknown }).text))
+    return { value: undefined }
+  })
+  return { runs, refuse, usage, toasts }
 }
 
 const HINT = { component: 'PromptHint', props: { isDraft: false, isWorking: false, hint: '' } } as const
@@ -506,11 +511,10 @@ test('in a clone, a plugin.json version change reloads the plugins once, never w
   // The reload kept the module (the test host keeps it, as the engine does when
   // the module's own files didn't change), and its own run skips its own
   // command.run hook: it reads the loaded versions from the run's answer, so
-  // the reload counts and no pill shows.
+  // the reload counts and no notice shows.
   await clock.advance(120_000)
   expect(runs).toHaveLength(1)
   const hint = await $.ui.mount({ plugin: 'keel', surface: 'terminal', ...HINT })
-  expect(await hint.find({ key: 'reload-pill' })).toBeFalsy()
   expect(JSON.stringify(await hint.drawn())).not.toContain('run /reload-plugins')
   await hint.unmount()
 })
@@ -519,7 +523,7 @@ test('a run the engine refuses three times gives up to the notice', async ($, on
   const clock = mock.clock(on, { now: 5_000_000 })
   const versions = { keel: '2.0.0', flow: '0.9.0' }
   const box = { text: '' }
-  const { runs, refuse } = dirMarketplace(on, versions, box)
+  const { runs, refuse, toasts } = dirMarketplace(on, versions, box)
   refuse.error = 'a Stop stands'
   await $.session.start({ cwd: `${HOME}/kar/main`, surface: 'terminal', isInteractive: true })
   await clock.advance(70_000)
@@ -535,8 +539,10 @@ test('a run the engine refuses three times gives up to the notice', async ($, on
     await clock.advance(10_000)
   }
   expect(runs).toHaveLength(AUTO_RELOAD_MAX_REFUSALS)
+  // One toast, nothing left standing in the hint row.
+  expect(toasts).toEqual(['keel: keel 2.0.1 is installed; run /reload-plugins to load it'])
   const hint = await $.ui.mount({ plugin: 'keel', surface: 'terminal', ...HINT })
-  expect(JSON.stringify(await hint.find({ key: 'reload-pill' }))).toContain('keel 2.0.1')
+  expect(JSON.stringify(await hint.drawn())).not.toContain('run /reload-plugins')
   await hint.unmount()
 })
 

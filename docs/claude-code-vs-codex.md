@@ -1,6 +1,6 @@
 # Keel in Claude Code and in Codex, side by side
 
-As of 2026-12-23: keel 2.44.1, keel-board 0.48.0, keel-master 0.9.0, keel-messaging 0.2.4, on Claude Code
+As of 2026-12-23: keel 2.44.2, keel-board 0.48.0, keel-master 0.9.0, keel-messaging 0.2.4, on Claude Code
 2.1.357 and Codex 0.179.0. Read from the code and its docs, not from a fresh run of both apps.
 
 **What the last column means**
@@ -29,7 +29,7 @@ yet:** the largest gap is KarmaSuite's own plugin.
 | Master | Nearly | Remote Control; project master plugins give skills only |
 | Messages between sessions | Yes | Remote Control; keel-messaging does its part |
 | Board | Nearly | "Waits on you" has two small limits (section 11) |
-| Screen | Partly | `/keel-project` pane, notices, reload after an update |
+| Screen | Yes | The project pane: Codex has no panes, and the card's details on the board show the same, except Vercel previews |
 | KarmaSuite's own plugin | No | Its hooks, skills, commands and Neon connections |
 | Phone | No | Remote control is off in our ChatGPT workspace (as of 2026-12-17) |
 
@@ -232,9 +232,9 @@ The daemon adding it by itself has not happened for real yet (2026-12-23): both 
 | Ticket, phase, AUTO | Pills under the prompt | Badges on the second line | Same |
 | 5-hour and weekly limits | Yes | Yes | Same |
 | Status line in a session Keel didn't start | Name, context and branch only | None | Partly |
-| `/keel-project` pane | Yes | No; use the card's details on the board | **Missing** (decided) |
-| "Phase completed" notice | Yes | No | **Missing** |
-| After a Keel update | Open session reloads itself when idle | Hooks run the new version at once; skills and rules stay old until a restart | Partly |
+| Project pane (`/keel-project`) | Yes | No: Codex has no panes. The card's details on the board (its ☰) show the same (ticket, phases and time, Slack threads, PRs, Linear, workspace), except each PR's Vercel preview | Other way (decided) |
+| After a Keel update: skills and hooks | Open session reloads itself when idle | Hooks run the new version at once; Codex takes the new skills at your next message (measured with 0.179.0) | Same |
+| After a Keel update: Keel's rules | Old until a restart (they are in the system prompt) | Old until a restart; the status line's own code too | Same |
 | Reach the session from your phone | Remote Control | No | **Missing** |
 
 ## 13. Permissions and sandbox
@@ -302,7 +302,6 @@ shows in bypass mode is not tried yet). Neither hook runs in Codex. There:
 | Order | Gap | Why |
 |---|---|---|
 | 1 | KarmaSuite's plugin in Codex: Neon guard and rules first, then type check and its skills | Safety; until then keep database tickets in Claude Code |
-| 2 | "A newer Keel is there, restart" on Codex's status line | An open session keeps old skills without saying so |
 
-Not worth work now: the `/keel-project` pane (decided: the board has it), the phone (waits for our ChatGPT
+Not worth work now: the project pane (Codex has no panes; the board's card details do its job), the phone (waits for our ChatGPT
 workspace), cloud sessions (wait for Codex's CLI).

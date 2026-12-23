@@ -240,10 +240,3 @@ export function progress(unit: Pick<WorkflowUnit, 'kind' | 'phases' | 'version'>
 
   return { cells, active, next, isSessionBoundary }
 }
-
-/** Phases that moved to COMPLETED between two reads of the same state.yaml. */
-export function newlyCompleted(before: WorkflowPhase[], after: WorkflowPhase[]): WorkflowPhase[] {
-  const was: Record<number, PhaseStatus> = {}
-  for (const p of before) was[p.number] = p.status
-  return after.filter(p => p.status === 'COMPLETED' && was[p.number] !== 'COMPLETED')
-}

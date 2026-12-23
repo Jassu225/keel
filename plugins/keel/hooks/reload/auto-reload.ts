@@ -53,7 +53,7 @@
  *
  * Giving up (`gaveUp`): a reload that did not take, refusals spent, a store
  * that fails, a target this session already tried. The mod then shows the
- * manual notice (a pill in the prompt hint row, one toast).
+ * manual notice (one toast).
  *
  * Differences from Plannotator's original:
  *  - the offer comes from installed.ts, read by the keel module itself every

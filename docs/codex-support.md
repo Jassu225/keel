@@ -81,7 +81,7 @@ Codex rejects keel's and keel-master's whole `hooks.json` because of the
 | Time log (`time-log.sh`) | Shell hook | Same events, minus `Notification` | **Yes** | Docs |
 | Context nudge at 50% (mod) | Hidden note on a tool result, or a turn after 30 s idle | Hooks can do both parts | **Yes, as hooks**: `PostToolUse` adds the note; a `Stop` hook gives it if the turn ends first, with no 30 s wait. In both apps the status line is what receives the exact percentage, so it writes it to a file the hook reads | Session, both apps (the idle part proposed) |
 | Plan and implementation in their own sessions (mod) | Refuses the command or the Skill call | No skill event. A typed prompt reaches `UserPromptSubmit`, which can refuse it. A skill the model picks shows as a shell command reading `…/skills/<name>/SKILL.md`, before it runs | **Yes, as a hook**: when the plan skill loads, the hook records the session id; when the implementation skill loads, it compares and refuses. Only how a skill load is recognised differs (Claude Code: typed prompt, or the `Skill` tool). In Codex this relies on how it reads the file, so a later version could change it | Session: whole in Claude Code; in Codex, refusing a prompt and seeing the read |
-| Which phases ran in this session, and the "phase completed" notice (mod) | Watches `state.yaml` | Hooks run after each tool call and turn | **Yes, as a hook**: the session ids above replace the watching; the notice goes out as the hook's message | Proposed |
+| Which phases ran in this session (mod) | Watches `state.yaml` | Hooks run after each tool call and turn | **Yes, as a hook**: the session ids above replace the watching | Proposed |
 | Master wake-ups: Briefing, Brief me, Stop (master mod) | Submits a request file as a turn when idle | `codex queue` starts a turn when idle, and waits when busy | **Mostly**: the same request files. Codex: keel-board's daemon runs `codex queue`. Claude Code: keep today's mod. A background hook (`asyncRewake`) also works: it woke an idle session within a second and held a second request until the turn ended. But the text arrives labelled as a hook error, waits of hours are untested, and Codex needs `codex queue` either way | Session, both apps |
 | Master restart at 70% context (master mod) | Runs `/keel-master:restart` when idle | As the nudge | **Yes, as a hook**: the nudge's script with another limit and text | Proposed |
 | Master heartbeat and process id (master mod) | Written every 30 s | As "Live sessions" | **Mostly**: drop the heartbeat; keel-board reads each app's session record, which it already does for Claude Code | Proposed |
@@ -260,11 +260,10 @@ when it ships.
 
 **Also open**
 
-- **Reload after an update.** Claude Code runs `/reload-plugins` by itself when a newer
-  Keel is installed. No such command was found in Codex. Hooks run the newest scripts
-  anyway, but an open session may keep the old skills, rules and status line until it is
-  restarted. To find out: what an open session really keeps. Then either reload it, or say
-  on the status line that a newer Keel is there and offer a restart.
+- **Reload after an update: nothing to build.** Claude Code runs `/reload-plugins` by itself when a newer
+  Keel is installed. In Codex, hooks run the new version anyway, and an open session gets the new skill list
+  and texts at its next message (measured 2026-12-23 with Codex 0.179.0, the plugin on in the worktree only,
+  through its app server; not in the terminal screen itself). Keel's rules stay old until a restart, in both apps.
 - **Plannotator Inbox:** connected on Mac A by hand. `keel setup` and the doctor suggest it for Codex
   (`codex mcp add plannotator-inbox -- ~/.local/bin/plannotator inbox mcp`).
 - **Grain's watcher** is a skill for both apps since keel-grain 0.3.0.

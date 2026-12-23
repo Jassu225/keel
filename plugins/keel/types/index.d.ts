@@ -115,18 +115,6 @@ export type PreviewDeploy = {
   checkedMinute: number
 }
 
-/**
- * The manual reload notice: the Keel plugins on disk differ from what this
- * session loaded, and the mod's own `/reload-plugins` gave up (it did not
- * take, it was refused, the store failed, or this session already tried it).
- */
-export type ReloadNotice = {
-  /** The target a reload would load: `keel@1.0.7,keel-board@0.3.0`. */
-  target: string
-  /** The changed plugins as the pill shows them: `keel 1.0.7, keel-board 0.3.0`. */
-  label: string
-}
-
 declare module 'claude-code' {
   interface PluginState {
     keel: {
@@ -144,8 +132,6 @@ declare module 'claude-code' {
        * in all, overlaps counted once (so not the sum of the phases).
        */
       phaseTime: { byPhase: Record<string, number>; engaged: number; agent: number } | null
-      /** Set when the Keel plugins should be reloaded by hand: a pill in the prompt hint row. */
-      reloadNotice: ReloadNotice | null
       /**
        * The sessions (ids, the last 20) the auto-mode context nudge (hooks/auto) already gave its
        * note in: it goes once per session, and this outlives /reload-plugins. `sessionId`: before keel 2.19.

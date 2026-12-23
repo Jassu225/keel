@@ -4,6 +4,7 @@ The entries below 2026-12-01 are kept as they were written, under the old names 
 
 ## 2026-12-23
 
+- **Two notices fewer in Claude Code (keel 2.44.2):** the orange "run /reload-plugins" chip in the status line and the "phase completed" notice are gone. Sessions still reload themselves after an update; when one can't, a single short notice says so.
 - **Codex's sessions are backed up and restored (keel-board 0.48.0, keel 2.44.1):** the daily backup, the card's **backup**, the backup before Remove, **restore** and `keel start`'s restore question now cover a ticket's Codex sessions too, subagents included. A restored one goes on with `codex resume <id>`.
   - The first backup after the update uploads each ticket's Codex sessions so far.
   - They need no setting of their own: a project with the cloud backup on has them. Update both Macs before you restore on the other one: an older keel-board doesn't see them.

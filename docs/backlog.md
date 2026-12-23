@@ -42,6 +42,24 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
     appended to `state.yaml` can land inside `time_spent:`" below before adding
     another writer.
   - Update the v2 schemas, `WORKFLOW-VERSIONS.md` and the shared skills with it.
+  - A likely source: the time log (`~/.keel/time/<project>/<unit>.jsonl`) already
+    has each session, its phase and times, for both apps; only the app is missing.
+    `keel time --write` already puts its figures into `state.yaml`.
+  - **What it is for: a ticket worked on in both apps** (user, 2026-12-23). Until
+    this is built, Keel assumes one app per ticket, to keep things simple. Backup,
+    restore, the time log and the card's list of sessions already take both apps.
+    What the record would make possible:
+    - The card shows each session's app, and each phase's sessions; today only the
+      ticket has a logo.
+    - It is known how to go on with an earlier session (`claude --resume` or
+      `codex resume`).
+    - `keel session restart <ticket>` from outside picks the right session. Today it
+      takes the running Claude Code one, even on a Codex ticket, and leaves a
+      running Codex one open beside it.
+    - A warning when a second session starts in a worktree where one is running.
+  - Not part of it: sessions started with plain `claude` or `codex`. Keel only has
+    to handle the ones it starts itself (user, 2026-12-23), and those already set
+    the ticket's `app`.
 
 ## Codex (this Mac's own setup)
 

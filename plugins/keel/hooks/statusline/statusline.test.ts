@@ -2,7 +2,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { On, RenderElement } from 'claude-code'
 
 import { COLORS, formatReset, limitViews, roundHalfEven, usageColor } from './usage'
-import { newlyCompleted, parseState, progress } from './workflow'
+import { parseState, progress } from './workflow'
 
 const ROOT = '/home/u/karmasuite-worktree/jaswanth/kar-13147-map-employee'
 const STATE = `${ROOT}/workflow/jaswanth/tickets/kar-13147/state.yaml`
@@ -121,13 +121,6 @@ test('progress: active phase, then the next one at a session boundary', () => {
   expect(planned.active).toBe(null)
   expect(planned.next?.number).toBe(10)
   expect(planned.isSessionBoundary).toBe(true)
-})
-
-test('newlyCompleted reports only transitions', () => {
-  const before = parseState(ticketYaml('IN_PROGRESS'))!.phases
-  const after = parseState(ticketYaml('COMPLETED'))!.phases
-  expect(newlyCompleted(before, after).map(p => p.number)).toEqual([9])
-  expect(newlyCompleted(after, after)).toEqual([])
 })
 
 test('reset countdowns read as the shell statusline prints them', () => {

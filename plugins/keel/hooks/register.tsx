@@ -14,7 +14,7 @@ import { formatDuration, parseLog, summarize, withPhaseSpans } from '../scripts/
 import { formatClock, formatWhen, projectInfo, workflowLabel } from './project/info'
 import { PULSE_FRAMES, PULSE_MS, pulseCell } from './project/pulse'
 import { COLORS, limitViews } from './statusline/usage'
-import { newlyCompleted, parseState, progress } from './statusline/workflow'
+import { parseState, progress } from './statusline/workflow'
 import { IDLE_MS, NUDGE_NOTE, idleNudgeDue, nudgeDue } from './auto/nudge'
 import type { NudgeFacts } from './auto/nudge'
 import { recordObserved, ruleKindOf, sessionRuleReason } from './auto/session-rule'
@@ -39,7 +39,7 @@ import type { Progress } from './statusline/workflow'
 // port of Plannotator's): every minute the mod compares what it loaded with
 // what is on disk (reload/installed.ts), and at an idle moment, with an empty
 // prompt box, runs `/reload-plugins keel` once per target. When that cannot
-// work, a pill in the hint row says to run /reload-plugins by hand.
+// work, one toast says to run /reload-plugins by hand.
 
 const unitAtom = atom({ plugin: 'keel', key: 'workflowUnit' } as const, null)
 const factsAtom = atom({ plugin: 'keel', key: 'statusFacts' } as const, null)
@@ -48,7 +48,6 @@ const linearAtom = atom({ plugin: 'keel', key: 'linearStatus' } as const, null)
 const deployAtom = atom({ plugin: 'keel', key: 'previewDeploys' } as const, null)
 const paneOpenAtom = atom({ plugin: 'keel', key: 'paneOpen' } as const, false)
 const phaseTimeAtom = atom({ plugin: 'keel', key: 'phaseTime' } as const, null)
-const reloadNoticeAtom = atom({ plugin: 'keel', key: 'reloadNotice' } as const, null)
 const autoNudgeAtom = atom({ plugin: 'keel', key: 'autoNudge' } as const, null)
 const sessionPhasesAtom = atom({ plugin: 'keel', key: 'sessionPhases' } as const, null)
 
@@ -261,19 +260,9 @@ async function loadUnit($: EngineInterface): Promise<void> {
 
   const unit = parseState(await $.fs.read(statePath))
   if (!unit) return
-  const before = await read($, unitAtom)
   await update($, unitAtom, () => unit)
   await observeUnit($).catch(() => undefined)
   await loadInfo($)
-
-  // Only a change seen while the session watched: the first read is not news.
-  if (before && before.url === unit.url) {
-    for (const done of newlyCompleted(before.phases, unit.phases)) {
-      const { next, isSessionBoundary } = progress(unit)
-      const then = next ? ` → next: ${next.label}${isSessionBoundary ? ' (new session)' : ''}` : ''
-      $.ui.toast(`${unit.identifier ?? 'keel'}: phase ${done.number} completed${then}`)
-    }
-  }
 }
 
 /** The host's UTC offset in minutes (`date +%z`), read once: the hooks run with no time zone of their own. */
@@ -701,7 +690,7 @@ async function refreshLoaded($: EngineInterface): Promise<void> {
   await checkPlugins($)
 }
 
-/** The plugins on disk against the loaded ones: the offer the auto reload acts on, and the notice cleared when it no longer applies. */
+/** The plugins on disk against the loaded ones: the offer the auto reload acts on. */
 async function checkPlugins($: EngineInterface): Promise<void> {
   const ctx = rootCtx
   if (!ctx || !autoReload) return
@@ -709,16 +698,13 @@ async function checkPlugins($: EngineInterface): Promise<void> {
   const offer = reloadOffer(set, await currentPlugins(reloadNames, ctx, set), reloadNames)
   reloadOfferNow = offer
   autoReload.setOffer(offer?.target ?? null)
-  const notice = await read($, reloadNoticeAtom)
-  if (notice && notice.target !== offer?.target) await update($, reloadNoticeAtom, () => null)
 }
 
-/** The auto reload gave up on `target`: the manual notice, a pill in the hint row and one toast. */
-async function showReloadNotice($: EngineInterface, target: string): Promise<void> {
+/** The auto reload gave up on `target`: one toast says so. */
+function showReloadNotice($: EngineInterface, target: string): void {
+  if (toastedTargets.has(target)) return
   const offer = reloadOfferNow?.target === target ? reloadOfferNow : null
   const label = offer ? offerLabel(offer) : target.replace(/@/g, ' ').replace(/,/g, ', ')
-  await update($, reloadNoticeAtom, () => ({ target, label }))
-  if (toastedTargets.has(target)) return
   toastedTargets.add(target)
   $.ui.toast(`keel: ${label} is installed; run /reload-plugins to load it`)
 }
@@ -764,14 +750,9 @@ async function startAutoReload($: EngineInterface, cwd: string): Promise<void> {
       $.clock.after(ms, fn)
     },
     debug,
-    gaveUp: target => {
-      void showReloadNotice($, target).catch(() => undefined)
-    },
+    gaveUp: target => showReloadNotice($, target),
   })
   autoReload = reload
-  // A notice from before this module (a state that outlived the reload) is looked at afresh;
-  // a /clear in the same module keeps it (this module's memory still holds the run).
-  if (loadedPlugins === null) await update($, reloadNoticeAtom, () => null)
   await loadedSnapshot($)
   // A module the auto reload loaded says so first; off the hook's path.
   void reload.checkIn().catch(() => null)
@@ -1045,13 +1026,12 @@ export const register: Register = on => {
 
   on('ui.render', { component: 'PromptHint' }, async ($, e, next) => {
     const own = await next(e)
-    const [unit, facts, isPaneOpen, reloadNotice] = await Promise.all([
+    const [unit, facts, isPaneOpen] = await Promise.all([
       read($, unitAtom),
       read($, factsAtom),
       read($, paneOpenAtom),
-      read($, reloadNoticeAtom),
     ])
-    if (!unit && !facts && !reloadNotice) return own
+    if (!unit && !facts) return own
 
     const els = $.ui.resolve(e)
     const { Box, Text, Button } = els
@@ -1102,12 +1082,6 @@ export const register: Register = on => {
                 dimColor
                 onPress={() => (isPaneOpen ? closePane($) : openPane($))}
               />
-            </Box>
-          )}
-          {/* The auto reload gave up: the plugins on disk wait for a /reload-plugins by hand. */}
-          {reloadNotice && (
-            <Box key="reload" flexShrink={0} marginLeft={unit ? 1 : 0}>
-              {pill(els, 'reload-pill', `⟳ ${reloadNotice.label} — run /reload-plugins`, { bg: '#b45309', fg: PILL_TEXT })}
             </Box>
           )}
           <Box flexGrow={1} />
