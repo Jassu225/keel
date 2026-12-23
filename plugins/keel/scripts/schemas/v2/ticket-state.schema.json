@@ -312,6 +312,21 @@
           "minimum": 0,
           "description": "Engaged minutes spent in this phase, all iterations together, from the keel time log: Claude working plus your gaps between turns under the idle cut-off. Written by `keel-time --write` (the time-log.sh hook runs it on Stop and SessionEnd); absent until the phase has logged time"
         },
+        "sessions": {
+          "type": "array",
+          "description": "The sessions that worked on this phase, oldest first, one entry per session. Written by `keel time --write` from the keel time log, never by the agent; absent until a session has worked on the phase since keel 2.46.0",
+          "items": {
+            "type": "object",
+            "required": ["id", "started_at", "ended_at"],
+            "additionalProperties": false,
+            "properties": {
+              "id": { "type": "string", "description": "The session's id, as its app names it" },
+              "app": { "type": "string", "enum": ["claude", "codex"], "description": "The app it ran in; absent = unknown (logged before keel 2.46.0)" },
+              "started_at": { "type": "string", "format": "date-time", "description": "Its first event in this phase (ISO 8601)" },
+              "ended_at": { "type": ["string", "null"], "format": "date-time", "description": "Its last event in this phase; null while it is still in it, or when its end was never seen" }
+            }
+          }
+        },
         "session": {
           "type": "string",
           "description": "The Claude session id ($CLAUDE_CODE_SESSION_ID) that started this phase. Written by the agent when it starts or resumes the phase (on a resume, the latest session overwrites it); absent = unknown, and an unknown session never refuses anything. /keel:create_plan refuses in the session that ran Phase 1 or 2, /keel:implement-plan in the one that ran Phase 3"

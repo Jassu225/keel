@@ -21,7 +21,7 @@ import { existsSync, readdirSync, readFileSync } from 'fs';
 import * as path from 'path';
 import yaml from 'yaml';
 
-import { WORKFLOW_VERSION, type Phase } from './workflow-types.js';
+import { phasesLast, WORKFLOW_VERSION, type Phase } from './workflow-types.js';
 
 export interface BacklogEntry {
   /** The bold lead sentence, without its closing full stop. */
@@ -255,7 +255,7 @@ export function readUnitState(file: string): UnitState | null {
  * (scripts/workflow-unit, hooks/statusline/workflow.ts) rely on that layout.
  */
 export function formatUnitYaml(state: UnitState, schemaFile: string): string {
-  const body = yaml.stringify(state, { lineWidth: 0, defaultKeyType: 'PLAIN', defaultStringType: 'QUOTE_DOUBLE' });
+  const body = yaml.stringify(phasesLast(state), { lineWidth: 0, defaultKeyType: 'PLAIN', defaultStringType: 'QUOTE_DOUBLE' });
   const out = [`# yaml-language-server: $schema=${schemaFile}`, ''];
   for (const line of body.split('\n')) {
     if (line.startsWith('version:')) out.push('# Workflow version (WORKFLOW-VERSIONS.md in the keel plugin)');

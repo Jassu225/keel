@@ -28,35 +28,18 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
 
 ## Workflow (state.yaml)
 
-- **Each phase lists the sessions that ran it** (user, 2026-12-23). A phase in
-  `state.yaml` should have an entry per session: which session, in which app
-  (`claude` or `codex`), and when it ran. Today a phase and an iteration have one
-  `session` id: a resume overwrites it, it names no app and has no times. (The
-  file's top-level `app` is the ticket's, not the session's.)
-  - Something like `sessions: [{ id, app, started_at, ended_at }]` under the
-    phase, optional, so files and boards from before it go on working. `session`
-    stays while something reads it: the keel mod's check that Phase 3 and Phase 4
-    each run in their own session, `keel hook event` for Codex.
-  - To decide: who writes it. The agent writes `session` today; a hook sees each
-    start, stop and app in both apps, so it would miss none. See also "A phase
-    appended to `state.yaml` can land inside `time_spent:`" below before adding
-    another writer.
-  - Update the v2 schemas, `WORKFLOW-VERSIONS.md` and the shared skills with it.
-  - A likely source: the time log (`~/.keel/time/<project>/<unit>.jsonl`) already
-    has each session, its phase and times, for both apps; only the app is missing.
-    `keel time --write` already puts its figures into `state.yaml`.
-  - **What it is for: a ticket worked on in both apps** (user, 2026-12-23). Until
-    this is built, Keel assumes one app per ticket, to keep things simple. Backup,
-    restore, the time log and the card's list of sessions already take both apps.
-    What the record would make possible:
-    - The card shows each session's app, and each phase's sessions; today only the
-      ticket has a logo.
-    - It is known how to go on with an earlier session (`claude --resume` or
-      `codex resume`).
-    - `keel session restart <ticket>` from outside picks the right session. Today it
-      takes the running Claude Code one, even on a Codex ticket, and leaves a
-      running Codex one open beside it.
-    - A warning when a second session starts in a worktree where one is running.
+- **Use the list of sessions each phase now has** (`phases[].sessions` in
+  `state.yaml`: id, app, start, end; keel 2.46.0). What it was asked for (user,
+  2026-12-23) is a ticket worked on in both apps; until this is built, Keel
+  assumes one app per ticket.
+  - The card shows each session's app, and each phase's sessions; today only the
+    ticket has a logo.
+  - It is known how to go on with an earlier session (`claude --resume` or
+    `codex resume`).
+  - `keel session restart <ticket>` from outside picks the right session. Today it
+    takes the running Claude Code one, even on a Codex ticket, and leaves a
+    running Codex one open beside it.
+  - A warning when a second session starts in a worktree where one is running.
   - Not part of it: sessions started with plain `claude` or `codex`. Keel only has
     to handle the ones it starts itself (user, 2026-12-23), and those already set
     the ticket's `app`.
@@ -157,21 +140,20 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
   Built (keel 2.45.0): a project's own plugin with a Codex form follows the project's list in
   Codex too (`docs/keel-plugins.md`, "In Codex too"). Left from it:
   - Codex drops the approval of a plugin's hooks at every release, so a session doesn't start
-    until the person approved them again. An auto run that restarts then stops there. A small
-    plugin of its own for guards and connections, rarely released, would ask rarely.
+    until the person approved them again. An auto run that restarts then stops there, in a
+    window nobody looks at. The user accepts the approval per release for KarmaSuite's plugins
+    (2026-12-23) and parked the rest that day; it is in the KS repo's
+    `docs/claude-code-vs-codex.md`, section 6, too. Two ideas, neither decided:
+    - **Approve once per Mac:** the plugin's hook entries go into the person's own
+      `~/.codex/hooks.json` and call one fixed launcher that finds the plugin's current
+      folder, as Keel's own hooks do (`keel hook event`). Known: such an entry stays
+      approved when the script behind it changes (`codex-support.md`, "Hook approval").
+      Not measured: `onFailure` there. It fires in every folder, so the launcher has to
+      leave at once where the plugin is off. The user wants to see first how Plannotator
+      does its hooks in Codex.
+    - **Say it:** a macOS notice when an update needs the approval and when a session
+      doesn't start for it, and the same on the card.
   - A master-only plugin (`ks-master`) still gives a master in Codex its skills only.
-
-- **A phase appended to `state.yaml` can land inside `time_spent:`** (bug,
-  reported 2026-12-21 by karmasuite-master on Mac B, keel 2.25.2, workflow v2,
-  KAR-13750). `keel start` writes the file with `phases:` last; the time
-  tracker then adds a `time_spent:` block at the end; the next phase was
-  appended as `  - number: 1 …` at the end of the file, so it became a list
-  item inside `time_spent` and the YAML went invalid (the session fixed it by
-  hand). Which writer appended phase 1 (the project-manager skill's
-  instructions or a script) is not confirmed. To decide: write phases with a
-  YAML-aware edit instead of appending text, and/or keep `time_spent:` above
-  `phases:`; plus a parse check after every `state.yaml` write. The user asked
-  to look into it after the app-neutral setup work.
 
 - **Check `--out` paths in Claude Code sessions too.** Since keel 2.23.2 the
   `slack`, `linear` and `grain` CLIs refuse an output path (`--out`,

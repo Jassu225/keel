@@ -5,6 +5,7 @@
 # active time spent on each ticket.
 #
 #   ~/.keel/time/<project id>/<identifier>.jsonl   (lib/keel-home.sh kh_time_dir)
+#   {"ts":1791460300100,"event":"UserPromptSubmit","session":"…","app":"claude","phase":"3"}
 #   {"ts":1791460300518,"event":"Stop","session":"…","phase":"3"}
 #   {"ts":…,"event":"PostToolUse","session":"…","tool":"Bash","phase":"3"}
 #
@@ -27,7 +28,11 @@
 # project id is not on the list any more; `keel project reid` also rewrites it.
 #
 # On Stop and SessionEnd it also runs `keel time --write` in the background,
-# which keeps the unit's state.yaml figures current.
+# which keeps the unit's state.yaml current (figures, each phase's sessions).
+#
+# `app` is on SessionStart and UserPromptSubmit only: KEEL_APP, which keel-hook sets
+# to codex, else claude. In Claude Code it also tells the agent when its state.yaml no
+# longer parses (lib/state-check.sh); in Codex keel-hook does.
 #
 # Never fails the event: every path exits 0.
 
@@ -120,10 +125,11 @@ if [ ! -e "$file" ] && [ -f "$old" ]; then
 fi
 
 # One compact line; jq stamps the time (ms) as the line is written.
-jq -c --arg phase "$phase" '{
+jq -c --arg phase "$phase" --arg app "${KEEL_APP:-claude}" '{
     ts: (now * 1000 | floor),
     event: .hook_event_name,
     session: .session_id,
+    app: (if .hook_event_name == "SessionStart" or .hook_event_name == "UserPromptSubmit" then $app else null end),
     agent: (.agent_id // null),
     agentType: (.agent_type // null),
     tool: (.tool_name // null),
@@ -132,11 +138,19 @@ jq -c --arg phase "$phase" '{
 } | with_entries(select(.value != null))' <<<"$input" >>"$file" 2>/dev/null
 
 # A turn or session just ended: bring the unit's state.yaml figures up to date
-# (phases[].engaged_minutes, time_spent). In the background, so the event never
+# (phases[].engaged_minutes and .sessions, time_spent). In the background, so the event never
 # waits on node; keel time writes only when a figure changed.
 case "$event" in
     Stop | SessionEnd) (cd "${cwd:-.}" 2>/dev/null && "$scripts/keel-time" --write >/dev/null 2>&1 &) ;;
 esac
 
-[ "$event" = "SessionEnd" ] && rm -f "$cache/$session"
+case "$event" in
+    SessionStart | UserPromptSubmit | PostToolUse)
+        if [ "${KEEL_APP:-}" != codex ] && . "$scripts/lib/state-check.sh" 2>/dev/null; then
+            broken=$(kst_problem "$state_file" "$session")
+            [ -z "$broken" ] || jq -n --arg e "$event" --arg c "$broken" '{hookSpecificOutput: {hookEventName: $e, additionalContext: $c}}'
+        fi
+        ;;
+    SessionEnd) rm -f "$cache/$session" "$dir/.checked/$session" ;;
+esac
 exit 0

@@ -30,6 +30,8 @@ export type TimeEvent = {
   phase?: string
   /** tool_name on a tool event. */
   tool?: string
+  /** The app the session runs in (`claude`, `codex`): on its starts and prompts, since keel 2.46.0. */
+  app?: string
 }
 
 /**
@@ -63,6 +65,34 @@ export function withPhaseSpans(events: TimeEvent[], spans: PhaseSpan[]): TimeEve
     const span = latestFirst.find(s => s.start <= e.ts && (s.end === null || e.ts <= s.end))
     return span && span.phase !== e.phase ? { ...e, phase: span.phase } : e
   })
+}
+
+/** One session's work on a phase. `end`: its last event there; null while it is still in the phase (or its end was never seen). */
+export type PhaseSession = { id: string; app: string | null; start: number; end: number | null }
+
+/** Events that say nothing about work: a window opened, closed or left waiting. */
+const NOT_WORK = new Set(['SessionStart', 'SessionEnd', 'Notification'])
+
+/**
+ * The sessions that worked on each phase (by its number), one entry per session, oldest first.
+ * A session has left a phase once it ended or worked on: on another phase, or on none.
+ */
+export function phaseSessions(events: TimeEvent[]): Record<string, PhaseSession[]> {
+  const out: Record<string, PhaseSession[]> = {}
+  const sorted = events.filter(e => !(e.tool && MOD_TOOLS.has(e.tool))).sort((a, b) => a.ts - b.ts)
+  for (const [id, own] of groupBy(sorted, e => e.session)) {
+    const app = own.find(e => e.app)?.app ?? null
+    const work = own.filter(e => !NOT_WORK.has(e.event))
+    const last = work.at(-1)
+    if (!last) continue
+    const hasEnded = own.some(e => e.event === 'SessionEnd' && e.ts >= last.ts)
+    for (const [phase, list] of groupBy(work.filter(e => e.phase), e => e.phase as string)) {
+      const isHere = !hasEnded && last.phase === phase
+      ;(out[phase] ??= []).push({ id, app, start: list[0]!.ts, end: isHere ? null : list.at(-1)!.ts })
+    }
+  }
+  for (const list of Object.values(out)) list.sort((a, b) => a.start - b.start)
+  return out
 }
 
 export const DEFAULT_IDLE_MS = 10 * 60_000

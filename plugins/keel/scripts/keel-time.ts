@@ -14,11 +14,12 @@
  *   keel time --all           every logged unit of every project, most recent first
  *   keel time --idle 15       a different idle cut-off, in minutes
  *   keel time --write         also write the figures into this checkout's
- *                           state.yaml (phases[].engaged_minutes, time_spent);
+ *                           state.yaml (phases[].engaged_minutes and .sessions,
+ *                           time_spent);
  *                           the time-log.sh hook runs this on Stop and SessionEnd
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Command } from 'commander';
@@ -28,8 +29,8 @@ import { parse } from 'yaml';
 import { resolveProject } from './lib/project.js';
 import { phaseSpans, withTimeSpent } from './lib/state-time.js';
 import { findLog, listLogs, timeLogDir, type LogEntry } from './lib/time-log-files.js';
-import { DEFAULT_IDLE_MS, formatDuration, parseLog, summarize, withPhaseSpans } from './lib/time-tracking.js';
-import type { TimeSummary } from './lib/time-tracking.js';
+import { DEFAULT_IDLE_MS, formatDuration, parseLog, phaseSessions, summarize, withPhaseSpans } from './lib/time-tracking.js';
+import type { TimeEvent, TimeSummary } from './lib/time-tracking.js';
 import { workflowVersion } from './lib/workflow-types.js';
 
 const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url));
@@ -86,19 +87,29 @@ function currentUnit(): { id: string; stateFile: string } | null {
  * `stateFile`: the unit's state.yaml, whose phase runs say which phase each event fell in.
  */
 function load(file: string, idleMs: number, now?: number, stateFile?: string): TimeSummary | null {
-  if (!existsSync(file)) return null;
-  const spans = stateFile && existsSync(stateFile) ? phaseSpans(readFileSync(stateFile, 'utf8')) : [];
-  return summarize(withPhaseSpans(parseLog(readFileSync(file, 'utf8')), spans), idleMs, now);
+  const events = eventsOf(file, stateFile);
+  return events && summarize(events, idleMs, now);
 }
 
-/** Writes the figures into state.yaml when they changed; tmp + rename, so a reader never sees half a file. */
-function writeState(stateFile: string, summary: TimeSummary): boolean {
-  const next = withTimeSpent(readFileSync(stateFile, 'utf8'), summary, new Date().toISOString());
-  if (next === null) return false;
+/** The log's events, each under the phase state.yaml says was running; null: no log. */
+function eventsOf(file: string, stateFile?: string): TimeEvent[] | null {
+  if (!existsSync(file)) return null;
+  const spans = stateFile && existsSync(stateFile) ? phaseSpans(readFileSync(stateFile, 'utf8')) : [];
+  return withPhaseSpans(parseLog(readFileSync(file, 'utf8')), spans);
+}
+
+/**
+ * Writes the figures and the phases' sessions into state.yaml when they changed; tmp + rename, so a
+ * reader never sees half a file. An agent that wrote the file meanwhile wins: the next Stop tries again.
+ */
+function writeState(stateFile: string, events: TimeEvent[], idleMs: number): void {
+  const raw = readFileSync(stateFile, 'utf8');
+  const next = withTimeSpent(raw, summarize(events, idleMs), new Date().toISOString(), phaseSessions(events));
+  if (next === null) return;
   const tmp = `${stateFile}.keel-time.tmp`;
   writeFileSync(tmp, next, 'utf8');
-  renameSync(tmp, stateFile);
-  return true;
+  if (readFileSync(stateFile, 'utf8') === raw) renameSync(tmp, stateFile);
+  else rmSync(tmp, { force: true });
 }
 
 function when(ms: number | null): string {
@@ -189,8 +200,8 @@ const program = new Command()
       // What the events close, not up to now: the file records finished time.
       const found = findLog(LOG_DIR, unit.id, currentProjectId());
       if (found.kind !== 'found') return;
-      const summary = load(found.entry.file, idleMs, undefined, unit.stateFile);
-      if (summary) writeState(unit.stateFile, summary);
+      const events = eventsOf(found.entry.file, unit.stateFile);
+      if (events) writeState(unit.stateFile, events, idleMs);
       return;
     }
 

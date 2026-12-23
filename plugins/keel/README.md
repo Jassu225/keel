@@ -69,7 +69,7 @@ Current skills:
 Edit `hooks/hooks.json` to add event handlers.
 
 The following scripts run automatically on Stop and SubagentStop events:
-- none for formatting, linting or type checking: those are a project's own (KarmaSuite's are hooks of the `ks-karmasuite` plugin)
+- none for formatting, linting or type checking: those are a project's own
 
 
 #### Session name

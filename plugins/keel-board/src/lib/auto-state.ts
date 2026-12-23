@@ -13,7 +13,7 @@
 // is dropped at its next auto change.)
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, sep } from 'node:path';
-import { isMap, parseDocument, Scalar } from 'yaml';
+import { isMap, isScalar, parseDocument, Scalar } from 'yaml';
 import { dirOfState, keelAutoReady, keelAutoReadyAsync, type AutoReadyCheck, type AutoReadyCheckAsync } from './auto-ready.js';
 
 export interface AutoBlock {
@@ -89,6 +89,10 @@ export function writeAuto(path: string, opts: { on: boolean; by: string; now?: D
   const since = new Scalar(auto.since);
   since.type = 'QUOTE_DOUBLE'; // a string, not a timestamp, for any reader
   doc.set('auto', doc.createNode({ on: auto.on, since, by: auto.by }));
+  // `phases` stays the last key: an agent appends the next phase to the end of the file.
+  const keys = doc.contents.items;
+  const at = keys.findIndex((p) => (isScalar(p.key) ? p.key.value : p.key) === 'phases');
+  if (at >= 0) keys.push(...keys.splice(at, 1));
   replaceFile(path, doc.toString());
   return { changed: true, auto };
 }

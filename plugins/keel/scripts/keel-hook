@@ -131,6 +131,15 @@ case "$EVENT" in
       [ -z "$ALL" ] || printf '%s\n' "$ALL" >&2
     fi ;;
 esac
+# A state.yaml that no longer parses (lib/state-check.sh), said with the guard's text.
+case "$EVENT" in
+  (PostToolUse | UserPromptSubmit)
+    BROKEN="$(cut -f2 "$(kh_time_dir)/.sessions/$SESSION" 2>/dev/null)"
+    if [ -n "$BROKEN" ] && . "$SCRIPTS/lib/state-check.sh" 2>/dev/null; then
+      BROKEN="$(kst_problem "$BROKEN" "$SESSION")"
+      [ -z "$BROKEN" ] || ALL="${ALL:+$ALL$'\n'}$BROKEN"
+    fi ;;
+esac
 # MERGED: <text>, then the guard's own text once, for the one JSON object this event prints.
 with_guard() {
   MERGED="$1"
@@ -222,7 +231,7 @@ fi
 if [ "$EVENT" != PreToolUse ] && [ -z "$NUDGED" ]; then
   jq -c 'if .hook_event_name == "PermissionRequest" then .hook_event_name = "Notification" | .notification_type = "permission_prompt"
          elif .hook_event_name == "Interrupt" then .hook_event_name = "Stop"
-         else . end' <<<"$INPUT" 2>/dev/null | "$SCRIPTS/time-log.sh" >/dev/null
+         else . end' <<<"$INPUT" 2>/dev/null | KEEL_APP=codex "$SCRIPTS/time-log.sh" >/dev/null
 fi
 
 # The unit's state.yaml, as time-log.sh looked it up for this session (none: no unit).

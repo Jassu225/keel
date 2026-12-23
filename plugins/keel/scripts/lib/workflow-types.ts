@@ -69,6 +69,8 @@ export interface Phase {
   engaged_minutes?: number;
   /** The Claude session id that started the phase (written when the agent starts or resumes it; a resume overwrites it); absent = unknown, which never refuses anything. */
   session?: string;
+  /** The sessions that worked on the phase, oldest first; written by `keel time --write` from the time log. `ended_at` null: still in it, or its end was never seen. */
+  sessions?: { id: string; app?: string; started_at: string; ended_at: string | null }[];
   /** Who skipped the phase (status SKIPPED): the project's master, or the user. */
   skipped_by?: string;
   /** Each time the phase was redone because a later phase showed a problem in it. */
@@ -85,6 +87,12 @@ export interface PhaseIteration {
   session?: string;
   /** The implementation: the ks-docs substep's outcome (see /keel:project-manager). */
   docs?: Record<string, unknown>;
+}
+
+/** The state with `phases` as its last key: new phases are appended to the file's end (lib/state-time.ts). */
+export function phasesLast<T extends { phases: Phase[] }>(state: T): T {
+  const { phases, ...rest } = state;
+  return { ...rest, phases } as T;
 }
 
 /** `auto:` in state.yaml: auto-mode for the unit. Absent = off. */

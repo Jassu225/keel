@@ -54,6 +54,9 @@ workflow, which was started twice and never went past Phase 2.
   no required feature flag. Its commands and `keel-start-project` are in `stash/`.
 
 **What did not change:** `ticket:`, `unit:`, `auto:`, `slack:`, `prs[]` and `time_spent:`.
+**Added since, optional, in both versions:** `phases[].sessions` (keel 2.46.0), the sessions
+that worked on a phase, written by Keel. A file without it is fine.
+
 keel-board stores the plan as 9 and the implementation as 10 for both versions, so
 old and new tickets share its columns.
 

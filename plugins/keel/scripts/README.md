@@ -218,8 +218,8 @@ its commands are in `stash/commands/`, its schema is
 ### Quality checks
 
 This plugin runs none. Format, lint and type checking are a project's own:
-a hook or a command of its own plugin. KarmaSuite's are in `ks-karmasuite`
-(`plugins/ks-karmasuite/README.md`, "Format, lint and type check").
+commands of its own plugin or its repository. The phases run the type check and the
+tests; format and lint only where the project's rules, the plan or the user ask for them.
 
 ### Statusline, workflow lookup and session name
 
@@ -329,20 +329,33 @@ What counts (`lib/time-tracking.ts`, tested in `lib/time-tracking.spec.ts`: `nod
 - A turn that never reached `Stop` (Esc, a crash) counts only up to the cut-off.
 - A session still going counts up to now (its running turn, or the gap you are in), if it was heard from within the cut-off. The `/keel-project` pane shows each phase's engaged time this way, then No phase (when any) and the unit's total, engaged and agent, refreshed every 60 seconds while it is open. The total is a union too, so not the sum of the phase rows.
 
-**In state.yaml.** On `Stop` and `SessionEnd` the hook also runs `keel time --write` in the background, which writes the figures into the checkout's own `state.yaml` (only when one changed, editing those fields in place):
+**In state.yaml.** On `Stop` and `SessionEnd` the hook also runs `keel time --write` in the background, which writes the figures and each phase's sessions into the checkout's own `state.yaml` (only when one changed, editing those fields in place):
 
 ```yaml
 phases:
   - number: 3              # 9 in a version 1 file
     ...
     engaged_minutes: 14      # this phase, all iterations
+    sessions:                # who worked on it, oldest first
+      - { id: "0f3c…", app: claude, started_at: "2026-10-09T05:00:00Z", ended_at: "2026-10-09T05:40:00Z" }
+      - { id: "01a2…", app: codex, started_at: "2026-10-09T05:42:00Z", ended_at: null }
+    iterations: …
+```
+
+and above `phases:`
+
+```yaml
 time_spent:
   engaged_minutes: 55        # the whole unit, overlaps counted once
   idle_cutoff_minutes: 10
   updated_at: "2026-10-09T06:00:00.000Z"
 ```
 
-Both are in the ticket and project schemas. They count only what the events close (no running turn), and a ticket restart (`keel start`) keeps them.
+- **`sessions`**: one entry per session, from its first to its last event in the phase; `ended_at` is null while it is still there, or when its end was never seen (a crash). A window only opened or left waiting did no work and isn't listed. `app` is missing for a session logged before keel 2.46.0. An entry this Mac's log doesn't know stays: the ticket ran on another Mac.
+- **The lists that grow stay last:** `phases` in the file, `iterations` in its phase. Agents add to them by appending text, and a block written after one took the new entry in and broke the file (KAR-13750).
+- **A file that no longer parses** is never rewritten. The next hook tells the agent what is wrong, once per change (`lib/state-check.sh`, `state-check.mjs`; `time-log.sh` in Claude Code, `keel-hook` in Codex).
+
+All are in the state schemas. The figures count only what the events close (no running turn), and a ticket restart (`keel start`) keeps them.
 
 The log keeps events, not totals, so a different cut-off recounts the past. keel-board's backup sweep uploads each unit's log beside its transcripts (`time-log.jsonl.zst`).
 
@@ -630,7 +643,7 @@ Every field is optional; a script whose part is missing does nothing.
   general tools. `--outside-profile` lets one command through for a deliberate
   one-off; it is a guard against accidents, not against intent.
 - **What a profile is not.** It is only what this plugin itself has to read.
-  A project's own hooks (format and lint at the end of a turn, a guard on a
+  A project's own hooks (a guard on a
   database), its own commands (a type check, a deploy), its message templates
   and its skills are ordinary parts of its profile plugin, loaded by Claude, and this plugin knows nothing
   about them. `ks-karmasuite` has all four.

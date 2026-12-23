@@ -1,6 +1,6 @@
 # Keel in Claude Code and in Codex, side by side
 
-As of 2026-12-23: keel 2.45.0, keel-board 0.48.0, keel-master 0.9.0, keel-messaging 0.2.4, on Claude Code
+As of 2026-12-23: keel 2.46.0, keel-board 0.48.1, keel-master 0.9.0, keel-messaging 0.2.4, on Claude Code
 2.1.357 and Codex 0.179.0. Read from the code and its docs, not from a fresh run of both apps.
 
 **What the last column means**
@@ -70,6 +70,8 @@ These don't rely on the model following a text.
 | Rule | Claude Code | Codex | Status |
 |---|---|---|---|
 | Plan and implementation each get their own session | Keel's module refuses the skill | The hook refuses the prompt, or the command that opens the skill's file | Other way |
+| `state.yaml` lists each phase's sessions: which, in which app, when | Yes (keel 2.46.0) | Yes | Same |
+| `state.yaml` no longer readable: the agent is told at once | Yes (keel 2.46.0) | Yes | Same |
 | Auto-mode: hand off and restart at 50% context | Module: a hidden note on a tool result, or a turn of its own after 30 s idle | Hook: a note on a tool result, or it holds the end of the turn | Other way |
 | Master: hand off and restart at 70% context | Module | Hook, at the end of a turn | Other way |
 | "Plan mode is off, ask for `/plan`" | Not needed: the agent can switch it on | Hook | Codex only |

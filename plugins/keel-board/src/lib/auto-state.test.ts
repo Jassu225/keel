@@ -47,6 +47,7 @@ test('writeAuto: adds auto at the top level; comments and the schema line stay; 
   const doc = parse(text);
   assert.deepEqual(doc.auto, { on: true, since: '2026-12-02T10:00:00.000Z', by: 'board' });
   assert.equal(doc.phases[0].status, 'COMPLETED');
+  assert.equal(Object.keys(doc).at(-1), 'phases', 'what an agent appends to the file is a phase');
   assert.deepEqual(readdirSync(dirname(path)), ['state.yaml']);
 });
 

@@ -490,6 +490,7 @@ test('time-log.sh: logs in a project on the list, and nowhere else', () => {
   const lines = readFileSync(log, 'utf8').trim().split('\n')
   assert.equal(lines.length, 2)
   assert.equal(JSON.parse(lines[1]).event, 'PostToolUse')
+  assert.deepEqual(lines.map((l) => JSON.parse(l).app), ['claude', undefined], 'the app is on a start or a prompt only')
   assert.equal(existsSync(join(time, 'ABC-1.jsonl')), false, 'nothing is written at the old place')
 
   assert.equal(event(unlisted, 'SessionStart', 's2').status, 0)

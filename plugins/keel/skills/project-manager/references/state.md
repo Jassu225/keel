@@ -13,6 +13,8 @@ phases:
     session: "0f3c-session-a"
     started_at: "2026-01-27T10:58:38Z"
     ended_at: "2026-01-27T11:05:22Z"
+    sessions:                 # written by Keel, as are engaged_minutes and time_spent
+      - { id: "0f3c-session-a", app: claude, started_at: "2026-01-27T10:58:40Z", ended_at: "2026-01-27T11:05:30Z" }
   - number: 2
     name: "codebase-research"
     status: "COMPLETED"
@@ -59,6 +61,8 @@ A skipped phase:
     skipped_by: "master"      # or "you", when the user said so
 ```
 
+- `sessions`, `engaged_minutes` and `time_spent` are written by Keel from the time log: leave them as they are.
+- `phases` is the file's last key and `iterations` its phase's last: a new phase or iteration goes at the end of its list, any other key above it.
 - The iteration number is the length of `iterations`. It names the plan file, zero-padded: `implementation-plan-01.md`, `implementation-plan-02.md`.
 - `docs` is written by `/keel:implement-plan` ("Wait for the release", "Update ks-docs"), on Phase 4's last iteration only.
 - `prs[]` is written by `/keel:create_pr`, which has its shape (`url`, `branch`, `created_at`, `review_thread`, no other keys).

@@ -34,10 +34,9 @@ Project conventions: {the project's own rules that apply to this task, copied fr
 
 After all tasks of a phase are done, and before the summary. Everything must pass before the user is asked to verify.
 
-- **Format and lint** are the project's own, not this workflow's. Where the project's plugin brings them, its hooks format and lint at the end of every turn: no command to run.
-- **Type check:** run the plugin's `quality-typecheck.sh` once per phase (it is not a hook; it checks only the changed files) and fix what it reports.
-- **No `quality-typecheck.sh` on PATH:** the project has no such plugin, and no hook formats or lints. Find the project's own checks (its README, package scripts, Makefile, CI config), run them once and fix what they report.
+- **Type check:** once per phase. Run `quality-typecheck.sh` (it checks only the changed files) and fix what it reports. Where it is not on PATH, find the project's own type check (its README, package scripts, Makefile, CI config).
 - **Tests:** run the existing tests yourself; hooks never run them. They must all still pass.
+- **Format and lint:** only where the project's rules, the plan or the user ask for them.
 - **No regressions:** related features still work.
 - Checks that still fail after several attempts: stop and tell the user.
 
@@ -51,7 +50,6 @@ Tasks completed:
 - [Task 2]: [files modified, summary]
 
 Automated verification:
-- Formatting/Linting: [handled by the project's hooks / PASS or FAIL of the project's own commands / the project has none]
 - Typecheck: [PASS/FAIL, or "the project has none"]
 - Tests: [PASS/FAIL]
 

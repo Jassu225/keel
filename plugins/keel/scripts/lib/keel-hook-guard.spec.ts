@@ -27,6 +27,7 @@ for (const f of ['keel-hook', 'time-log.sh', 'ensure-setup.sh']) chmodSync(join(
 symlinkSync(join(REAL, 'lib'), join(fake, 'lib'))
 symlinkSync(join(REAL, 'node_modules'), join(fake, 'node_modules'))
 symlinkSync(join(REAL, 'auto-nudge.ts'), join(fake, 'auto-nudge.ts'))
+symlinkSync(join(REAL, 'state-check.mjs'), join(fake, 'state-check.mjs'))
 symlinkSync(join(REAL, '../hooks'), join(fake, '../hooks'))
 symlinkSync(join(REAL, '../rules'), join(fake, '../rules'))
 
@@ -136,4 +137,16 @@ test('UserPromptSubmit: its own object; SessionStart: merged into the one contex
 test('nothing staged: the hook prints what it printed before (nothing)', () => {
   rmSync(join(wt, 'loose'), { recursive: true })
   for (const e of ['PostToolUse', 'UserPromptSubmit', 'Stop']) assert.equal(hook(e, 'q1', none).json, null, e)
+})
+
+test('a state.yaml that no longer parses is said once per change, in one object', () => {
+  put(stateFile, state)
+  known('y1')
+  assert.equal(hook('PostToolUse', 'y1', none, { tool_name: 'Bash' }).json, null)
+  put(stateFile, state + 'time_spent:\n  engaged_minutes: 3\n  - number: 2\n    name: codebase-research\n')
+  const text = hook('PostToolUse', 'y1', none, { tool_name: 'Bash' }).json.hookSpecificOutput.additionalContext
+  assert.match(text, /state\.yaml can no longer be read: .+ Fix the file now/)
+  assert.equal(hook('PostToolUse', 'y1', none, { tool_name: 'Bash' }).json, null)
+  put(stateFile, state)
+  assert.equal(hook('PostToolUse', 'y1', none, { tool_name: 'Bash' }).json, null)
 })

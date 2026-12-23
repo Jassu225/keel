@@ -23,7 +23,7 @@ The P0 requirements are what this change must meet, each with the test that show
 
 Every phase has both kinds, always apart:
 
-- **Automated Verification**, which an agent can run: the project's own lint, test and build commands, its migrations, type checking, compilation.
+- **Automated Verification**, which an agent can run: the project's own test and build commands, its migrations, type checking, compilation. Format and lint only where the project's rules ask for them.
 - **Manual Verification**, which needs a person: UI/UX functionality, performance under real conditions, edge cases hard to automate, user acceptance criteria. The cases that matter most go under "P0 requirements", each with its test.
 
 ## Template
@@ -177,7 +177,7 @@ Every phase has both kinds, always apart:
 
 ## Code Quality Requirements
 
-Format, lint and type check are the project's own. Where the project's plugin brings them, formatting and linting are handled by its hooks on every agent stop, with no manual commands needed, and type checking (`quality-typecheck.sh`) must be run explicitly during phase verification. Where `quality-typecheck.sh` is not on PATH, the project has no such plugin: name the project's own format, lint and type-check commands in the plan (its README, package scripts, Makefile, CI config), to be run during phase verification. Tests must always be run explicitly during phase verification.
+The type check and the tests are run once per phase, during phase verification. The type check is `quality-typecheck.sh` where it is on PATH, else the project's own command: name it here (its README, package scripts, Makefile, CI config). Format and lint are not part of a phase: name them here only where the project's rules or the user ask for them.
 
 ## Commit Message Format
 

@@ -25,7 +25,7 @@ import chalk from 'chalk';
 
 import { loadEnv, SCRIPTS_DIR } from './lib/env.js';
 import { linearJson, priorityName, type LinearIssue, type LinearUser } from './lib/linear.js';
-import { schemaFile, workflowVersion, WORKFLOW_VERSION, type SlackThread } from './lib/workflow-types.js';
+import { phasesLast, schemaFile, workflowVersion, WORKFLOW_VERSION, type SlackThread } from './lib/workflow-types.js';
 import { autoBlock, mergeWithExistingState, withAutoBlock, type TicketWorkflowState } from './lib/ticket-state.js';
 import { parseSlackMessageUrl } from './lib/slack.js';
 import { claimTicketDevice, createWorktreeAndLaunchClaude, findExistingWorktree, offerCloudRestore, requireAgent, warnAutoStops } from './lib/worktree.js';
@@ -231,7 +231,7 @@ function loadExistingState(outputPath: string): TicketWorkflowState | null {
 
 function formatYaml(state: TicketWorkflowState): string {
   // Create YAML with comments
-  const yamlContent = yaml.stringify(state, {
+  const yamlContent = yaml.stringify(phasesLast(state), {
     lineWidth: 0,
     defaultKeyType: 'PLAIN',
     defaultStringType: 'QUOTE_DOUBLE'
