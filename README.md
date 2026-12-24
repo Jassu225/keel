@@ -65,8 +65,9 @@ Add `keel-linear`, `keel-slack` or `keel-grain` where the project's profile
 names that source; `keel doctor` says when one is missing. Without them,
 keel works on units of work (`keel start`) with no tracker or chat.
 
-A Mac that joins a board where the project already is gets its list from there:
-`keel setup sync` is all it needs. A project's own plugin (KarmaSuite's
+A Mac that joins a board where the project already is gets its list from there
+(see [Add an existing project on another Mac](#add-an-existing-project-on-another-mac)).
+A project's own plugin (KarmaSuite's
 `ks-karmasuite`) goes on the list with the repository it comes from:
 `keel project plugins add ks-karmasuite@karmasuite --from https://github.com/karmasuite/ks`.
 
@@ -112,6 +113,40 @@ clean `main` only. It then rewrites the command shims and restarts keel-board.
 for a release hourly and runs the same update, and open sessions reload
 themselves (`/reload-plugins`) at the next idle moment, or show a "run
 /reload-plugins" pill when they can't.
+
+### Add an existing project on another Mac
+
+For a project Keel already works in on one Mac, when you clone it on a second one. Keel has to be
+set up there (the first install above) and on the same keel-board board. In a terminal:
+
+1. **Clone the project** and go into the folder: `cd <the clone>`.
+2. **Prepare it as its own README says:** install its packages, and copy the files git doesn't
+   have, such as `.env.local`, from the first Mac.
+3. **Add it to Keel:** `keel project add`. Before you answer yes, look for *"The board's store has
+   this project already … joining it with its id …"*. If the line isn't there, answer no, run
+   `keel project show` in the project on the first Mac, and give its id here:
+   `keel project add --id <id>`. Otherwise the project would be there twice.
+4. **Switch its plugins on:** `keel setup sync`. The project's settings and plugin list come from
+   the board within a minute or so, and keel-board then applies the list by itself; the command
+   does it now. If it finds no list yet, run it again a minute later.
+5. **Only if you use Codex there:** `keel setup codex`, then `/hooks` in Codex when it asks you to
+   approve hooks.
+6. **Check:** `keel doctor`.
+7. **Start a session:** `keel session start`.
+
+**What comes over:** the project's Keel settings, plugin list, profile and unit prefix, and its cards.
+
+**What doesn't:**
+
+- **Ticket files** (`workflow/`) that git doesn't have. With the project's cloud backup on, the
+  board's **Restore** and `keel start` bring back what was backed up; without it they stay on the
+  first Mac.
+- **Tokens and this Mac's own settings:** `keel doctor` names what is missing (`keel config secret`
+  for a token).
+- **The master:** it stays on the Mac chosen in the board's Settings → Master. To run it on this one,
+  pick this Mac there and press **Start**. `keel-master` needs no install and no switching on: the
+  launcher loads it for the master's session only.
+- **Codex's own settings** (`~/.codex/config.toml`): each Mac has its own.
 
 ### Where Keel keeps its files
 

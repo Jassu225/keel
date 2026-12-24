@@ -414,6 +414,16 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
   the batch path, which puts back the place of each issue the new state moved,
   is not.
 
+- **Improve the keel workflow from Anthropic's articles** (user, 2026-12-24). Read all of
+  the articles below, then improve the keel workflow from what they say:
+  1. The AI-native SDLC playbook: https://claude.com/resources/articles/the-ai-native-sdlc-playbook
+  2. Unhobbling agent harnesses: https://claude.dev/blog/unhobbling-agent-harnesses
+  3. Rethinking Claude Code best practices: https://claude.dev/blog/rethinking-claude-code-best-practices
+  4. Prompting Claude Opus 5.6: https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-opus-5-6
+  5. Getting the most out of Opus 5.6: https://claude.dev/blog/getting-the-most-out-of-opus-5-6/
+  6. Prompting Claude Opus 5.5: https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-opus-5-5
+  7. Getting the most out of Opus 5.5 in Claude and Claude Code: https://claude.dev/blog/getting-the-most-out-of-opus-5-5/
+
 - **Architect: check every implementation plan before it is approved** (user, 2026-12-24:
   to think about later; not connected to anything). The improved text is a draft in
   `plugins/keel/stash/skills/architect/SKILL.md` (4,000 characters; the old one is

@@ -224,8 +224,8 @@ test('keel start --no-launch follows the project default like a typed start, and
 test('keel session start --dir drops --rc for a Codex session and says so; Claude Code keeps it', () => {
   project({})
   ticket('codex')
-  // No window may open from a test: no Ghostty to find, and an osascript that fails. What is checked is the note before it.
-  put(join(bin, 'osascript'), '#!/bin/bash\nexit 1\n', 0o755)
+  // Nothing may start from a test: no Ghostty to find, an osascript that fails, and no screen. What is checked is the note before it.
+  for (const c of ['osascript', 'screen']) put(join(bin, c), '#!/bin/bash\nexit 1\n', 0o755)
   const start = () => spawnSync(join(SCRIPTS, 'claude-keel-start'), [repo, '--rc'], { cwd: repo, env: { ...env, KEEL_GHOSTTY_DIRS: join(T, 'no-apps') }, encoding: 'utf8' })
   assert.match(start().stderr, /Remote Control is Claude Code's; this session is Codex, so it starts without --rc/)
   ticket()

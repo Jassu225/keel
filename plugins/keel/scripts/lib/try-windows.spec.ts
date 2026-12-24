@@ -5,7 +5,8 @@
 // stand-ins for open, osascript, ps and claude on PATH: the stand-ins log their
 // arguments and run a window's command in an EMPTY environment (env -i), so what
 // reaches `claude` is exactly what the built command carried. A tmux stand-in fails
-// the test run that calls it: Keel must never need tmux.
+// the test run that calls it: Keel must never need tmux. The screen one starts nothing
+// unless a test sets STUB_HIDDEN: it is asked only when no window opens.
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
@@ -39,6 +40,16 @@ n=$(ls "$STUB_DIR" | wc -l | tr -d ' ')
 printf '%s\\0' tmux "$@" > "$STUB_DIR/call-$n-tmux"
 exit 1
 `
+const STUB_SCREEN = `#!/bin/bash
+n=$(ls "$STUB_DIR" | wc -l | tr -d ' ')
+printf '%s\\0' screen "$@" > "$STUB_DIR/call-$n-screen"
+env | grep -E '^(CLAUDE|CODEX_|KEEL_|TMUX|SLACK_TOKEN)' | cut -d= -f1 | sort > "$STUB_DIR/../hidden-env"
+case "$*" in *hardcopy*) for f in "$@"; do :; done; printf '\\n  \\377 \\342\\224 keel: refused, because\\n\\n' > "$f"; exit 0 ;; esac
+[ -n "\${STUB_HIDDEN:-}" ] || exit 0 # the real one says 0 too when it could start nothing
+while [ $# -gt 0 ] && [ "$1" != /bin/bash ]; do shift; done
+env -i STY=1.x PATH="$PATH" HOME="$HOME" TMPDIR="$TMPDIR" STUB_DIR="$STUB_DIR" STUB_OUT="$STUB_OUT" "$@" </dev/null >/dev/null 2>&1
+exit 0
+`
 const STUB_OPEN = `#!/bin/bash
 n=$(ls "$STUB_DIR" | wc -l | tr -d ' ')
 printf '%s\\0' open "$@" > "$STUB_DIR/call-$n-open"
@@ -50,10 +61,23 @@ shift
 env -i PATH="$PATH" HOME="$HOME" TMPDIR="$TMPDIR" STUB_DIR="$STUB_DIR" STUB_OUT="$STUB_OUT" "$@" </dev/null >/dev/null 2>&1
 exit 0
 `
+// Terminal.app: runs the `do script` text as its shell would (AppleScript's escapes undone), in an empty environment.
 const STUB_OSASCRIPT = `#!/bin/bash
 n=$(ls "$STUB_DIR" | wc -l | tr -d ' ')
 printf '%s\\0' osascript "$@" > "$STUB_DIR/call-$n-osascript"
+[ -z "\${STUB_NO_WINDOW:-}" ] || exit 0
+for a in "$@"; do
+  case "$a" in *'do script "'*)
+    s="\${a#*do script \\"}"; s="\${s%\\"}"
+    s="$(printf '%s' "$s" | sed -E 's/\\\\(["\\\\])/\\1/g')"
+    env -i PATH="$PATH" HOME="$HOME" TMPDIR="$TMPDIR" STUB_DIR="$STUB_DIR" STUB_OUT="$STUB_OUT" /bin/bash -c "$s" </dev/null >/dev/null 2>&1 ;;
+  esac
+done
 exit 0
+`
+// The screen: locked when STUB_LOCKED is set, whatever this Mac's is.
+const STUB_IOREG = `#!/bin/bash
+[ -z "\${STUB_LOCKED:-}" ] || echo '  "IOConsoleUsers" = ({"CGSSessionScreenIsLocked"=Yes,"kCGSSessionOnConsoleKey"=Yes})'
 `
 // ps is blocked in the Bash sandbox: a stand-in that says pid 4242 is a claude process started at a fixed time.
 const STUB_PS = `#!/bin/bash
@@ -75,7 +99,7 @@ function fixture() {
   const stubDir = join(base, 'calls')
   const out = join(base, 'claude-out')
   for (const d of [join(home, '.claude', 'plugins'), join(home, '.config', 'keel'), bin, stubDir]) mkdirSync(d, { recursive: true })
-  for (const [name, body] of [['tmux', STUB_TMUX], ['open', STUB_OPEN], ['osascript', STUB_OSASCRIPT], ['claude', STUB_CLAUDE], ['ps', STUB_PS], ['lsappinfo', '#!/bin/bash\nexit 1\n']]) {
+  for (const [name, body] of [['tmux', STUB_TMUX], ['screen', STUB_SCREEN], ['open', STUB_OPEN], ['osascript', STUB_OSASCRIPT], ['claude', STUB_CLAUDE], ['ps', STUB_PS], ['lsappinfo', '#!/bin/bash\nexit 1\n'], ['ioreg', STUB_IOREG]]) {
     writeFileSync(join(bin, name), body)
     chmodSync(join(bin, name), 0o755)
   }
@@ -216,10 +240,69 @@ test('claude-keel-start under KEEL_TRY=1 (Terminal.app): the do script text, une
   const script = m[1].replace(/\\(["\\])/g, '$1') // AppleScript's string escapes
   assert.match(script, /keel-window/)
   assert.match(script, /KEEL_TRY=1/)
-  // Run it as Terminal's shell would, in an empty environment.
-  const run = spawnSync('/bin/bash', ['-c', script], { env: { PATH: f.env().PATH, HOME: f.home, TMPDIR: f.env().TMPDIR, STUB_DIR: f.env().STUB_DIR, STUB_OUT: f.out }, encoding: 'utf8' })
-  assert.equal(run.status, 0, run.stderr)
   assertCarried(f)
+})
+
+// ── started means the window ran its command ─────────────────────────────────
+
+/** `open` says 0 and makes no window (Ghostty behind a locked screen); the command it was given is kept in the call. */
+const NO_WINDOW = `#!/bin/bash
+n=$(ls "$STUB_DIR" | wc -l | tr -d ' ')
+printf '%s\\0' open "$@" > "$STUB_DIR/call-$n-open"
+exit 0
+`
+const windowEnv = (f: ReturnType<typeof fixture>) => ({ PATH: f.env().PATH, HOME: f.home, TMPDIR: f.env().TMPDIR, STUB_DIR: f.env().STUB_DIR, STUB_OUT: f.out })
+
+test('a window that never opens is a failure, and one that opens later runs nothing', () => {
+  const f = fixture()
+  writeFileSync(join(f.bin, 'open'), NO_WINDOW)
+  const r = f.run('claude-keel-start', [f.repo, 'hello'], { ...GHOSTTY(f), KS_WINDOW_WAIT: '1' })
+  assert.equal(r.status, 1, r.stdout + r.stderr)
+  assert.doesNotMatch(r.stdout, /started/)
+  assert.match(r.stderr, /did not start: no window opened, and it did not start without one either/)
+  assert.match(r.stderr, /nothing was started/)
+  const late = spawnSync('/bin/bash', ['-c', windowCommand(f)], { env: windowEnv(f), encoding: 'utf8' })
+  assert.equal(late.status, 0, late.stderr)
+  assert.match(late.stderr, /opened too late/)
+  assert.equal(f.claude(), null, 'no session from the late window')
+})
+
+test('a locked screen: the window is Terminal.app\'s, not brought to the front, even with Ghostty there', () => {
+  const f = fixture()
+  const r = f.run('claude-keel-start', [f.repo, 'hello'], { ...GHOSTTY(f), STUB_LOCKED: '1' })
+  assert.equal(r.status, 0, r.stdout + r.stderr)
+  assert.match(r.stdout, /in a new Terminal window/)
+  assert.ok(!f.calls().some((c) => c[0] === 'open'), 'Ghostty is not asked')
+  assert.ok(!f.calls().some((c) => c.some((a) => a.includes('to activate'))))
+  assert.match(f.claude()!.args, /\[hello\]/)
+})
+
+test('a locked screen and no window from Terminal.app either: a failure that names the lock', () => {
+  const f = fixture()
+  const r = f.run('claude-keel-start', [f.repo, 'hello'], { ...GHOSTTY(f), STUB_LOCKED: '1', STUB_NO_WINDOW: '1', KS_WINDOW_WAIT: '1' })
+  assert.equal(r.status, 1, r.stdout + r.stderr)
+  assert.match(r.stderr, /screen is locked/)
+  assert.equal(f.claude(), null)
+})
+
+test('no window opens: the session starts without one, Remote Control on, the caller\'s variables out, and the line says how to see it', () => {
+  const f = fixture()
+  writeFileSync(join(f.bin, 'open'), NO_WINDOW)
+  const r = f.run('claude-keel-start', [f.repo, 'hello'], { ...GHOSTTY(f), KS_WINDOW_WAIT: '1', KS_HIDDEN_WATCH: '1', STUB_HIDDEN: '1', KEEL_MASTER_DIR: '/x', CLAUDE_PID: '1', SLACK_TOKEN: 't' })
+  assert.equal(r.status, 0, r.stdout + r.stderr)
+  assert.match(r.stdout, /started .* without a window \(no window opened\)/)
+  assert.match(r.stdout, /screen -r [A-Za-z0-9_-]+\n/)
+  assert.match(f.claude()!.args, /\[--rc\]/)
+  assert.match(f.claude()!.args, /\[hello\]/)
+  assert.equal(readFileSync(join(f.base, 'hidden-env'), 'utf8').replace(/KEEL_GHOSTTY_DIRS\n/, ''), '')
+  const call = f.calls().find((c) => c[0] === 'screen')!
+  assert.ok(call[call.indexOf('-lc') + 1].includes('--no-window'), 'no shell is left behind when it ends')
+  // The window it gave up on opens after all: nothing runs a second time.
+  assert.ok(!f.calls().some((c) => c[0] === 'tmux'))
+  rmSync(f.out)
+  const late = spawnSync('/bin/bash', ['-c', windowCommand(f)], { env: windowEnv(f), encoding: 'utf8' })
+  assert.match(late.stderr, /opened too late/)
+  assert.equal(f.claude(), null)
 })
 
 /** A ticket whose worktree keel-board says has a live claude session (pid 4242). */
@@ -255,6 +338,37 @@ test('claude-keel-restart opens a new window that ends the old session and becom
   assert.ok(!/KEEL_TRY|KEEL_BOARD_DATA|KEEL_CONFIG_DIR|CLAUDE_PLUGIN_OPTION/.test(windowCommand(f)))
   assert.match(f.claude()!.args, /\[\/keel:project-manager Let's work on \.\/workflow\/ project\]/, 'the window ended in claude, with the prompt')
   assert.ok(!f.calls().some((c) => c[0] === 'tmux'))
+})
+
+test('without a window, a session that ends at once with an error is a failure, told with what its screen showed', () => {
+  const f = fixture()
+  writeFileSync(join(f.bin, 'open'), NO_WINDOW)
+  writeFileSync(join(f.bin, 'claude'), '#!/bin/bash\nexit 3\n')
+  const r = f.run('claude-keel-start', [f.repo, 'hello'], { ...GHOSTTY(f), KS_WINDOW_WAIT: '1', KS_HIDDEN_WATCH: '1', STUB_HIDDEN: '1' })
+  assert.equal(r.status, 1, r.stdout + r.stderr)
+  assert.doesNotMatch(r.stdout, /started/)
+  assert.match(r.stderr, /ended at once \(exit 3\):\n.*keel: refused, because/)
+  assert.match(readFileSync(join(f.home, 'Library/Logs/keel-no-window.log'), 'utf8'), /exit 3 in .*\n.*keel: refused, because/)
+})
+
+test('claude-keel-restart with no window: the new session starts without one, and ends the old', () => {
+  const f = restartFixture()
+  writeFileSync(join(f.bin, 'open'), NO_WINDOW)
+  const r = f.run('claude-keel-restart', ['KAR-12'], { ...FLOW_ENV(f), KS_WINDOW_WAIT: '1', KS_HIDDEN_WATCH: '1', STUB_HIDDEN: '1' })
+  assert.equal(r.status, 0, r.stdout + r.stderr)
+  assert.match(r.stdout, /without a window/)
+  assert.match(f.claude()!.args, /project-manager/)
+})
+
+test('claude-keel-restart whose window never opens fails; opened later, that window ends nothing', () => {
+  const f = restartFixture()
+  writeFileSync(join(f.bin, 'open'), NO_WINDOW)
+  const r = f.run('claude-keel-restart', ['KAR-12'], { ...FLOW_ENV(f), KS_WINDOW_WAIT: '1' })
+  assert.notEqual(r.status, 0, r.stdout + r.stderr)
+  assert.doesNotMatch(r.stdout, /Restart scheduled|started .* in a new/)
+  const late = spawnSync('/bin/bash', ['-c', windowCommand(f)], { env: windowEnv(f), encoding: 'utf8' })
+  assert.match(late.stderr, /opened too late/)
+  assert.equal(f.claude(), null, 'the late window neither ended the old session nor became a new one')
 })
 
 /** A Codex session in a unit's worktree: \above is the process two above the restart (pid 4242), one above is a shell. */

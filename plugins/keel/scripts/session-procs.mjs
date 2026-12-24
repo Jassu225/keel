@@ -38,6 +38,7 @@ import { fileURLToPath } from 'node:url';
 /** Shared or long-lived on purpose: these, and whatever they started, are left alone. */
 const KEEP = [
   /^(\S*\/)?tmux(\s|:|$)/,
+  /^(\S*\/)?screen(\s|$)/i, // holds a session started without a window (lib/terminal.sh); its own process shows as SCREEN
   /agent-browser/, // keel-browser's browser: the next session in the checkout uses it
   /plannotator/, // the Inbox serves every session
   /keel-board|keel-setup/, // the board, its daemon, an update in progress

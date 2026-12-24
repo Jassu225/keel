@@ -63,7 +63,7 @@ Every command takes the project: `--project <id>` (its id in
 session it is that master's own (`$KEEL_MASTER_PROJECT`), else the project of the
 folder it runs in.
 
-- `keel master start [--project <id>]` — always in a terminal window. Typed in a
+- `keel master start [--project <id>]` — in a terminal window (without one only when none opens). Typed in a
   terminal it runs there; otherwise (the keel-board daemon, an agent) in a new
   window (Ghostty, else Terminal.app). Closing the window ends the master, and the
   board shows it stopped until Start. No window possible (nobody logged in at the

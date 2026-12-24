@@ -56,7 +56,11 @@ BINS="$(node "$SCRIPT_DIR/codex-setup.mjs" bins . 2>/dev/null)"
 [ -z "$BINS" ] || export PATH="$PATH:$BINS"
 # Not a Claude session's child, whatever terminal this was typed in.
 unset CLAUDE_PID CLAUDE_CODE_SESSION_ID CLAUDECODE
+# Started without a window (lib/terminal.sh): nobody is there to answer the "Update available" screen, which would
+# hold the first turn.
 MASTER=()
+[ -z "${KEEL_NO_WINDOW:-}" ] || MASTER=(-c check_for_update_on_startup=false)
+unset KEEL_NO_WINDOW
 if [ -n "${KEEL_MASTER_LAUNCH:-}" ]; then
   [ -d "${KEEL_MASTER_HANDOFFS:-}" ] || { echo "keel: the master's handoffs folder is missing (${KEEL_MASTER_HANDOFFS:-not set}); start it with keel master start" >&2; exit 1; }
   # The table form: the dotted one (plugins."keel-master@keel".enabled=true) does nothing, silently.

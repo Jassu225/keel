@@ -24,8 +24,8 @@
 # it again as `--apply …`, which ends the old session from outside it, stops what
 # that session left running (session-procs.mjs: dev servers, watchers) and then
 # becomes the new session: the project-manager prompt, which reads the latest
-# handoff and carries on. When no window can be opened, the old session is left as
-# it is. The old window closes (else a session that ends leaves its window at a
+# handoff and carries on. When no window opens, all of this runs without one; when that
+# fails too, the old session is left as it is. The old window closes (else a session that ends leaves its window at a
 # prompt: keel-window), also when the person typed the command there: the
 # shell it was typed in is ended, which closes that tab or pane and no other.
 # (--stop closes only a window Keel opened.)
@@ -360,7 +360,7 @@ if [ -n "$MASTER" ]; then
   KS_WINDOW_BG=1 ks_start_window "$KMP_ROOT" "$KMP_SAFE_NAME-master" env KEEL_MASTER_DIR="$MASTER_DIR" \
     "$SELF" --apply-master "$PID" "${SID:--}" "$PROJECT_ID" restart \
     || { echo "keel master restart: could not open a terminal window (Ghostty or Terminal.app); the running master is left as it is" >&2; exit 1; }
-  echo "Restart scheduled: this master ends in ~2 s and its window closes; the new one is in that window."
+  echo "Restart scheduled: this master ends in ~2 s and its window closes; the new one is where the line above says."
   exit 0
 fi
 if [ -n "$IN_CODEX" ] && [ -n "$TICKET" ]; then

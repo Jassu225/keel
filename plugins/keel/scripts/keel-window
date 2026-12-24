@@ -1,18 +1,50 @@
 #!/bin/bash
-# keel-window — what runs in a terminal window Keel opens (lib/terminal.sh,
+# keel-window — what runs in a terminal window Keel opens, or without one (lib/terminal.sh,
 # ks_start_window): the command, then the person's own shell in the same folder, so
 # ending a session never takes the window away, and a message it left can be read.
 #
-#   keel-window <dir> <cmd> [args…]
+#   keel-window [--ticket <file>] [--no-window] <dir> <cmd> [args…]
+#
+# --ticket: the start this window is for. It is claimed before anything else; when it is
+# gone, whoever opened this window has given up on it (it opened too late, e.g. once the
+# screen was unlocked) and nothing is run. --no-window: nobody is there to use a shell
+# afterwards, so it ends with the session. Nobody sees why it ended either: the last lines of
+# its screen go to ~/Library/Logs/keel-no-window.log, and to <file>.end for a launcher that
+# still watches the start (<file>.watch is there).
 #
 # When Keel itself ends the session (a restart, the board's Stop master) it closes
 # this window too: session-procs.mjs `end`, which finds this process above the
 # session. The exec below keeps its pid, so that also works once it is the shell.
+if [ "$1" = --ticket ]; then
+  mv "$2" "$2.on" 2>/dev/null || { echo "keel: this window opened too late, and its start was given up: nothing was run." >&2; exit 0; }
+  rm -f "$2.on"
+  TICKET="$2"
+  shift 2
+fi
+NO_WINDOW=""
+[ "$1" != --no-window ] || { NO_WINDOW=1; shift; }
 DIR="$1"; shift
 CODE=1
 trap : INT # Ctrl-C ends the command, not this script
 if cd "$DIR"; then "$@"; CODE=$?; else echo "keel: no such folder: $DIR" >&2; fi
 trap - INT
+if [ -n "$NO_WINDOW" ]; then
+  LAST="$(mktemp "${TMPDIR:-/tmp}/keel-screen.XXXXXX")" || exit "$CODE"
+  if [ -n "${STY:-}" ]; then
+    sleep 0.3
+    screen -S "$STY" -p 0 -X hardcopy -h "$LAST" >/dev/null 2>&1
+    for _ in 1 2 3 4 5; do [ -s "$LAST" ] && break; sleep 0.2; done # screen writes it on its own time
+  fi
+  TEXT="$(LC_ALL=C grep -av '^[[:space:]]*$' "$LAST" 2>/dev/null | tail -30)"
+  rm -f "$LAST"
+  LOG="$HOME/Library/Logs/keel-no-window.log"
+  mkdir -p "$(dirname "$LOG")"
+  (umask 077; printf '%s exit %s in %s\n%s\n' "$(date '+%F %T')" "$CODE" "$DIR" "$TEXT" >>"$LOG")
+  if [ -n "${TICKET:-}" ] && [ -e "$TICKET.watch" ]; then
+    printf '%s\n%s\n' "$CODE" "$TEXT" >"$TICKET.end.tmp" && mv "$TICKET.end.tmp" "$TICKET.end"
+  fi
+  exit "$CODE"
+fi
 [ -t 0 ] || exit "$CODE"
 stty sane 2>/dev/null # a killed session leaves the terminal in its own mode
 echo

@@ -165,6 +165,15 @@ for (const [launcher, what] of [['keel-claude', 'claude'], ['keel-codex', 'codex
   })
 }
 
+test('keel-codex without a window: no update question; with one Codex may ask', () => {
+  const f = launcherFixture()
+  const args = (more: Record<string, string>) => { const r = f.run('keel-codex', more); assert.equal(r.status, 0, r.stderr + r.stdout); return readFileSync(f.out, 'utf8') }
+  const hidden = args({ KEEL_NO_WINDOW: '1' })
+  assert.match(hidden.split('\n')[0], /check_for_update_on_startup=false/)
+  assert.ok(!appEnv(f.out).includes('KEEL_NO_WINDOW'), 'the session does not hand it on')
+  assert.doesNotMatch(args({}), /check_for_update_on_startup/)
+})
+
 test('keel-claude and keel-codex clean before anything else runs (codex-setup sees no token)', () => {
   const f = launcherFixture()
   writeFileSync(join(f.dir, 'scripts', 'codex-setup.mjs'), `import { writeFileSync } from 'node:fs'\nwriteFileSync(process.env.STUB_OUT + '.setup', Object.keys(process.env).join('\\n'))\n`)
@@ -182,7 +191,8 @@ test('a window opened by Ghostty carries no token and no Codex proxy', () => {
   mkdirSync(join(dir, 'Ghostty', 'Ghostty.app'), { recursive: true })
   writeFileSync(join(bin, 'open'), `#!/bin/bash\nenv | cut -d= -f1 | sort > "${dir}/open-env"\n`)
   writeFileSync(join(bin, 'lsappinfo'), '#!/bin/bash\nexit 1\n')
-  for (const a of ['open', 'lsappinfo']) chmodSync(join(bin, a), 0o755)
+  writeFileSync(join(bin, 'ioreg'), '#!/bin/bash\nexit 0\n') // the screen is not locked, whatever this Mac's is
+  for (const a of ['open', 'lsappinfo', 'ioreg']) chmodSync(join(bin, a), 0o755)
   const env = { PATH: `${bin}:${process.env.PATH ?? ''}`, HOME: dir, KEEL_GHOSTTY_DIRS: join(dir, 'Ghostty'), MY_VAR: '1', ...LEAKS, REAL_PROXY: 'http://127.0.0.1:3128' }
   for (const codex of [false, true]) {
     const r = spawnSync('/bin/bash', ['-c', `. "${join(SCRIPTS_DIR, 'lib', 'terminal.sh')}"; ks_open_terminal true`], { env: codex ? { ...env, CODEX_THREAD_ID: 't' } : env, encoding: 'utf8' })

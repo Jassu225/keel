@@ -15,10 +15,10 @@
 #   --here      (internal: keel master restart's new window) run in this terminal
 #   --pane <p>, --detached, --no-viewer: accepted and ignored (older callers)
 #
-# The master always runs in a terminal window, and closing that window ends it
+# The master runs in a terminal window, and closing that window ends it
 # (the board shows it stopped until Start). Typed in a terminal, it runs in that
 # one; otherwise (the board's daemon, an agent) in a new window: Ghostty, else
-# Terminal.app (lib/terminal.sh). No window can be opened: it does not start.
+# Terminal.app (lib/terminal.sh). No window opens: it starts without one.
 #
 # The project's root is the first of its `roots` that exists as a folder; its
 # name is the list's `name`. Claude's --name (the peer name) and the Remote

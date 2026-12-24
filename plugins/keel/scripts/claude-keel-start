@@ -14,7 +14,7 @@
 #
 # <dir> defaults to this folder. The rest goes to keel session start (a first message is
 # claude's positional prompt: keel session start --dir ~/wt/KAR-123 "Let's work on …").
-# The window: Ghostty, else Terminal.app (lib/terminal.sh). When the
+# The window: Ghostty, else Terminal.app; none opens: it starts without one (lib/terminal.sh). When the
 # session ends it is your shell, in that folder; closing it ends the session (the
 # conversation stays in /resume).
 #
@@ -71,4 +71,4 @@ fi
 
 ks_start_window "$ABS" "$NAME" "$SCRIPT_DIR/claude-keel" "$@" \
   | sed 's/^/claude-keel-start: /' \
-  || { echo "keel session start --dir: could not open a terminal window (no Ghostty or Terminal.app reachable)" >&2; exit 1; }
+  || { echo "keel session start --dir: nothing was started" >&2; exit 1; }
