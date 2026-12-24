@@ -69,3 +69,20 @@ A skipped phase:
 - `docs` is written by `/keel:implement-plan` ("Wait for the release", "Update ks-docs"), on Phase 4's last iteration only.
 - `prs[]` is written by `/keel:create_pr`, which has its shape (`url`, `branch`, `created_at`, `review_thread`, no other keys).
 - An old file may hold PR links in `slack.pr_review_threads[]` instead: entries `{channel_id, channel_name, ts, url, pr_url}`, with the PR link in `pr_url` and no `branch` or `created_at` (`gh pr view <pr_url> --json headRefName,createdAt` has them). Read them there, never write them: move the entries to `prs[]` at the next state update.
+
+## A phase's command run by itself
+
+`/keel:project-manager` records a phase before and after the phase's command. When it is what runs the command, leave both to it. When the user started the command itself, do both here. A folder without a `state.yaml` gets no record.
+
+**The start,** before any other work, by the phase's `status`:
+
+- `IN_PROGRESS` or `REVISITING`: with this session as its `session`, it is recorded. With another, put this session's id there (Phase 3: on the last iteration too) and change nothing else.
+- `NOT_STARTED`, `SKIPPED` or `INVALIDATED`: record the start as "Running a phase", step 4, in `/keel:project-manager` says. Remove a skip's `skipped_by` and `ended_at`.
+- `COMPLETED`: Phase 1 or 2 is a revisit, so follow `revisit-and-iterate.md` beside this file. Phase 3 is a new iteration.
+
+**The end,** once the phase's file is written, and for a plan approved:
+
+1. Ask the user whether to mark the phase completed. In auto-mode don't ask.
+2. Write `status: "COMPLETED"` and `ended_at`: on the phase for Phases 1-2, on the last iteration for Phase 3, on the `revisits` entry for a revisit.
+3. Run `/keel:create_handoff {dir}`.
+4. Say which phase is next, and that `/keel:project-manager` goes on with it. In auto-mode nobody is there to start it: run `/keel:project-manager {dir}` yourself and go on.

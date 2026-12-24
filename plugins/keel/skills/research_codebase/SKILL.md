@@ -12,6 +12,8 @@ You are tasked with conducting comprehensive research across the codebase to ans
 
 > **Auto-mode:** read `auto.on` from the workflow's `state.yaml` once at the start. When it is set, nobody waits on the user: skip the research-plan check (Initial Setup, steps 4 and 5) and go straight to the steps below; skip the follow-up question at the end of Step 7; a question you cannot answer from the code goes to the project's master as `question` (keel-rules.md, "Auto-mode: asking the master"). The phase-skip proposal after this phase is `/keel:project-manager`'s.
 
+> **Phase record:** this is Phase 2, `codebase-research`. Before the Initial Setup, record its start, and once the user has no follow-up questions its end (auto-mode: after Step 7), as "A phase's command run by itself" says (`skills/project-manager/references/state.md` in the folder `keel root keel` prints).
+
 ## CRITICAL: YOUR ONLY JOB IS TO DOCUMENT AND EXPLAIN THE CODEBASE AS IT EXISTS TODAY
 - DO NOT suggest improvements or changes unless the user explicitly asks for them
 - DO NOT perform root cause analysis unless the user explicitly asks for them
@@ -180,6 +182,7 @@ update_log:
 - If the user has follow-up questions, repeat from Step 1
 - New findings get merged into the same document following the update rules in Step 5
 - The document grows organically as more research is conducted
+- No more questions: record the end of the phase ("Phase record" above)
 
 ---
 

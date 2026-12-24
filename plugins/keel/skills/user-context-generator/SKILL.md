@@ -2,7 +2,7 @@
 name: user-context-generator
 description: Generate user context document for a feature or problem
 argument-hint: [project-directory-path]
-allowed-tools: Write, Read, Bash, AskUserQuestion
+allowed-tools: Write, Read, Edit, Bash, AskUserQuestion, Skill
 ---
 
 # User Context Generator
@@ -12,6 +12,8 @@ You are helping the user create a comprehensive context document for a feature o
 > **Unit workflow:** when `state.yaml` has a top-level `unit:` block (work started with `keel start`, not from a Linear ticket), read "Unit Workflow" in `/keel:project-manager` first. Its rules replace this command's Linear, Slack and `~/git/ks-docs` steps.
 
 > **Auto-mode:** this phase always stays with the user, even when the ticket's auto-mode is on: run every step as written, with the user. Auto-mode takes over after this phase (`/keel:project-manager`, "Auto-mode"), so make the document complete enough that later phases need no one: no loose ends in the assumptions.
+
+> **Phase record:** this is Phase 1, `context-creation`. Before anything else, record its start, and after Step 8 its end, as "A phase's command run by itself" says (`skills/project-manager/references/state.md` in the folder `keel root keel` prints).
 
 ## Input
 The user has provided a project directory path: `{project-directory-path}`
@@ -117,6 +119,7 @@ If it exists, ask the user: "A context file already exists at this location. Wou
 1. Create the directory: `mkdir -p {project-directory-path}/resources`
 2. Save the formatted content to `{project-directory-path}/resources/user-context.md`
 3. Confirm to the user: "✓ Context document created at {project-directory-path}/resources/user-context.md"
+4. Record the end of the phase ("Phase record" above)
 
 ## Important Notes
 - Be conversational and helpful during the gathering process

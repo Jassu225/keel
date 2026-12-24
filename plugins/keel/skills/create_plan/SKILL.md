@@ -13,7 +13,7 @@ Writes the implementation plan of a ticket or unit of work, together with the us
 
 **Before anything else, in this order:**
 1. **Session:** this session must not be the one that ran Phase 1 or Phase 2. Compare the output of `keel session id` (its own command) with Phase 1's and Phase 2's `session` in `state.yaml`; a missing `session` never refuses. If one equals it, you may not plan here: stop, and tell the user Phase 3 needs a fresh session (`/keel:project-manager`, "The plan and the implementation each get their own session"); in auto-mode, restart per keel-rules.md instead.
-2. **Phase start:** `state.yaml` must show Phase 3 `IN_PROGRESS` (a revisit: `REVISITING`) with this session as its `session`. If it does not, check the root key ("Start", 1), then record it as `/keel:project-manager` does ("Running a phase"). A phase already `IN_PROGRESS` gets no new iteration.
+2. **Phase start:** `state.yaml` must show Phase 3 `IN_PROGRESS` (a revisit: `REVISITING`) with this session as its `session`. If it does not, check the root key ("Start", 1), then record it as "A phase's command run by itself" says (`skills/project-manager/references/state.md` in the folder `keel root keel` prints).
 3. **Auto-mode:** `auto.on` in `state.yaml`. On: [Auto-mode](#auto-mode) below applies. Otherwise this command runs in plan mode: switch to it yourself, where you can, right after these checks, before reading files or researching.
 
 No agent starts before these three.
@@ -74,9 +74,10 @@ Read `references/plan-template.md`. In KarmaSuite (the `karmasuite/karmasuite` r
 Write the plan in the template's structure, where plan mode keeps its plan (outside plan mode: in its own file, "Start", 2):
 - **P0 requirements**, in every plan: what the change must meet, each with a test someone can follow with nothing else. The template has the full rules.
 - Follow the project's conventions: its own rules, which its plugin added to this session's context at its start (a project without such a plugin has none).
-- No open questions in the final plan: when one comes up, stop and research or ask at once. Every decision is made before the plan is final, so it is complete and can be acted on.
+- No open questions in the final plan: when one comes up, stop and research or ask at once.
 
 ## Step 5: Finalize
 
 1. **Approval:** present the plan for approval the way plan mode does, which also ends plan mode. Only outside plan mode ask in a message, with the plan's path and a short summary. On feedback, revise the plan and present it again.
-2. **Save it:** once approved, write the whole plan, word for word, to its own file ("Start", 2). It is then ready for Phase 4.
+2. **Save it:** once approved, write the whole plan, word for word, to its own file ("Start", 2).
+3. **End the phase** as "A phase's command run by itself" says ("Phase start" above).

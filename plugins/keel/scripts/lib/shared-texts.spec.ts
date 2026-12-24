@@ -57,6 +57,18 @@ test('implement-plan records its own start and end', () => {
   assert.ok(readFileSync(join(KEEL, 'skills/project-manager/references/auto-mode.md'), 'utf8').includes('`skills/implement-plan/references/auto-mode.md`'))
 })
 
+// The other three share one text for both ends, which leans on a step of project-manager by its number.
+test("the context, research and plan skills record their phase when run by themselves", () => {
+  const section = "A phase's command run by itself"
+  assert.ok(readFileSync(join(KEEL, 'skills/project-manager/references/state.md'), 'utf8').includes(`\n## ${section}\n`))
+  for (const s of ['user-context-generator', 'research_codebase', 'create_plan']) {
+    const text = readFileSync(join(KEEL, 'skills', s, 'SKILL.md'), 'utf8')
+    assert.ok(text.includes(`"${section}"`) && text.includes('skills/project-manager/references/state.md'), s)
+    assert.match(text, /[Rr]ecord the end of the phase|End the phase/, s)
+  }
+  assert.match(readFileSync(join(KEEL, 'skills/project-manager/SKILL.md'), 'utf8'), /\n4\. Record the start:/)
+})
+
 // The rules and two skills tell a session to read the page unless it is in its context, by its title: no other text may start so.
 test("the auto-mode page's title is its own", () => {
   const starts = texts.filter(f => /^# Auto-mode page$/m.test(readFileSync(f, 'utf8'))).map(f => relative(KEEL, f))
