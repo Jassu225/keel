@@ -71,6 +71,12 @@ A project's own plugin (KarmaSuite's
 `ks-karmasuite`) goes on the list with the repository it comes from:
 `keel project plugins add ks-karmasuite@karmasuite --from https://github.com/karmasuite/ks`.
 
+**Plugins that aren't Keel's** go on the same project's list by their repository:
+`keel project plugins add <owner/repo>` (`--plugin <name>` when it has several), or
+Settings → Plugins on the board. Every Mac of the project installs, switches on and updates
+them, in Claude Code and, when they have a Codex form, in Codex. Plannotator, which Keel
+needs, is installed after your yes: `keel setup external install plannotator`.
+
 `keel-master` is not installed: `keel master start` loads it for its own session from Keel's own copy (`~/.keel/plugins/keel-master/code/current`; the marketplace's copy of this repo while there is none).
 
 Then, in a terminal: `keel setup apply` (it says what is left; `keel doctor` checks).

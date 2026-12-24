@@ -713,8 +713,9 @@ its settings) is applied on each Mac by keel's `keel setup sync`
 it: on any tick where a project's list in `projects.json` differs from the one
 applied here (`keelPluginsApplied`), unless that same list failed and is
 waiting its turn (keel's `plugin-sync.json`), and as a full pass at start and
-every 15 min. One run at a time, a child process through the login shell (5 min
-cap, git never prompts). A failure or conflict is an Errors entry
+every 15 min, or at once when a project's plugins that aren't Keel's
+(`settings.externalPlugins`) changed: only a full pass applies those. One run at a
+time, a child process through the login shell (15 min cap, git never prompts). A failure or conflict is an Errors entry
 (`plugin-sync:<project>`) with one notice per list; a plugin it switched off is
 a notice. Exit 3 (another update holds the lock) waits for the next tick; exit 2
 (a keel without `sync`) stops asking until the daemon restarts.
@@ -794,6 +795,9 @@ What a plugin may use is in `docs/keel-plugins.md`, "Data" and "Board pages".
   state now, no history, each reason one short line without sign-in details
   (`src/lib/plugin-status.ts`). Display only: no Mac decides an install from it. A look that
   failed keeps the last answer and says so (`error`). **Try again** posts `sync-plugins`.
+  `external` has the plugins and programs that aren't Keel's (0.53.0): added, removed and
+  their updates switched from the same page (`/api/plugins/external` runs `keel project
+  plugins …` in the project's folder), Plannotator without a Remove.
 - **Record feeds on PocketBase:** Node has no global `EventSource`, so the PocketBase
   provider's `watchPluginRecords` re-reads on a 3 s probe of the local PocketBase (one
   `getList` of the newest-changed row; the match count, its uid and `updatedAt` make the

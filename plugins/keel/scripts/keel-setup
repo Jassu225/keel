@@ -78,6 +78,13 @@
 #                                  says what it would do, changing nothing. Takes
 #                                  update.lock (or runs under it: KEEL_UPDATE_LOCK_PID). Exit 0,
 #                                  1 failed or conflict, 2 usage, 3 another run holds the lock
+#   keel setup external [--auto]     the plugins and programs that aren't Keel's, in every app
+#                                  here: a project's plugins from GitHub (keel project plugins
+#                                  add <owner/repo>), and the programs Keel needs (Plannotator).
+#                                  keel setup sync runs it too (external-plugins.ts)
+#   keel setup external install <program> [--yes]   run a program's own installer, after a yes;
+#                                  asked once per Mac, then Keel keeps it on and updated
+#   keel setup external updates <program> on|off    whether Keel updates it on this Mac
 #   keel setup shims                 quiet: rewrite the ~/.local/bin shims, prune the registry,
 #                                  move Keel's files into ~/.keel (once; apply does too)
 #   keel setup deps                  install the keel CLI dependencies (npm) for the copy the
@@ -339,37 +346,6 @@ version_check() { # data-dir
   [ -n "$row" ] || return 0
   IFS=$'\t' read -r level ok msg fix <<<"$row"
   check keel-board:release "$level" "$ok" "$msg" "$fix"
-}
-
-# Plannotator (optional, suggested): plan and code review in the browser, and
-# its Inbox, where agents leave questions and finished work for the user (keel-board
-# shows a card's Inbox questions as its NEEDS YOU sash). Two parts: the
-# `plannotator` binary (its installer, which the user runs) and the Claude Code
-# plugin plannotator@plannotator (user scope, like any tool not tied to a
-# project). Never installed by setup: it downloads from plannotator.ai.
-plannotator_check() {
-  local bin=0 plug=0 msg fix
-  if have plannotator || [ -x "$HOME/.local/bin/plannotator" ]; then bin=1; fi
-  # Without Claude Code there is no plugin to check: only the binary.
-  if ! has_claude; then
-    if [ "$bin" = 1 ]; then check plannotator info 1 "Plannotator: the binary"
-    else check plannotator info 0 "Plannotator is not installed (optional, suggested: plan/code review in the browser and its Inbox, which keel-board shows on the cards)" "you run: curl -fsSL https://plannotator.ai/install.sh | bash"; fi
-    return 0
-  fi
-  if jq -e '.plugins["plannotator@plannotator"] // empty | if type == "array" then length > 0 else true end' \
-    "$(claude_plugins_dir)/installed_plugins.json" >/dev/null 2>&1; then plug=1; fi
-  if [ "$bin" = 1 ] && [ "$plug" = 1 ]; then check plannotator info 1 "Plannotator: the binary and the Claude Code plugin"; return 0; fi
-  if [ "$bin" = 0 ] && [ "$plug" = 0 ]; then
-    msg="Plannotator is not installed (optional, suggested: plan/code review in the browser and its Inbox, which keel-board shows on the cards)"
-    fix="you run: curl -fsSL https://plannotator.ai/install.sh | bash   then in Claude: /plugin marketplace add backnotprop/plannotator and /plugin install plannotator@plannotator, and restart Claude"
-  elif [ "$bin" = 0 ]; then
-    msg="Plannotator's Claude Code plugin is installed, but not its binary (the Inbox and reviews need it)"
-    fix="you run: curl -fsSL https://plannotator.ai/install.sh | bash"
-  else
-    msg="the plannotator binary is installed, but not its Claude Code plugin"
-    fix="in Claude: /plugin marketplace add backnotprop/plannotator, then /plugin install plannotator@plannotator, and restart Claude"
-  fi
-  check plannotator info 0 "$msg" "$fix"
 }
 
 # Several Macs on one keel-board board (device.json deviceCount >= 2): one
@@ -909,7 +885,7 @@ doctor() {
   if [ -d /Applications/Ghostty.app ] || [ -d "$HOME/Applications/Ghostty.app" ] || [ -d /System/Applications/Utilities/Terminal.app ]; then
     check master info 1 "sessions and the master can open a window"
   else check master warn 0 "no Ghostty or Terminal.app: Keel can't open a session in a window" "install Ghostty (https://ghostty.org)"; fi
-  plannotator_check
+  external_check
   machines_check "${dd:-}"
   memory_check "${dd:-}"
   if has_claude; then
@@ -2460,6 +2436,15 @@ apply_apps() {
     say "== each project's plugins (keel setup sync)"
     "$SCRIPT_DIR/keel-setup" sync 2>&1 | sed 's/^/  /' || true
   fi
+  # The programs Keel needs that aren't on this Mac yet: each installer asks for its own yes.
+  if interactive && have node && [ -d "$SCRIPT_DIR/node_modules/tsx" ]; then
+    local tid tname
+    while IFS=$'\t' read -r -u 3 tid tname; do
+      [ -n "$tid" ] || continue
+      say "== $tname (Keel needs it)"
+      "$SCRIPT_DIR/keel-setup" external install "$tid" || say "  not finished: keel setup external install $tid"
+    done 3< <(external_run pending 2>/dev/null)
+  fi
   # Claude Code's installs for the whole user: asked in a terminal, after the switches above are written.
   # Without one (or with --yes) it stays a suggestion below: this yes is its own.
   if has_claude && interactive && ! claude_moved && kh_is_copy "$(ksr_live_root keel 2>/dev/null)"; then
@@ -3190,7 +3175,47 @@ sync_cmd() {
     fi
   fi
   sync_copies
-  plugin_sync "$@"
+  plugin_sync "$@"; rc=$?
+  # What isn't Keel's, after the project's own list; it never changes how the sync ended.
+  # Under `keel update` it is left to keel-board's daemon where one runs (it starts with a full sync): an
+  # installer's minutes must not hold up the update's restart.
+  if [ "$ifc" = 0 ] && ! { [ -n "${KEEL_UPDATE_LOCK_PID:-}" ] && daemon_syncs; }; then
+    local ext=(); case " $* " in *" --auto "*) ext=(--auto) ;; esac
+    if [ "$json" = 1 ]; then external_run ${ext[@]+"${ext[@]}"} >&2; else external_run ${ext[@]+"${ext[@]}"}; fi
+  fi
+  return "$rc"
+}
+
+# Whether a keel-board daemon that applies the shared lists runs here.
+daemon_syncs() {
+  local st; st="$(ksp_flow_data_dir)/daemon-status.json"
+  [ -n "$(find "$st" -mmin -3 2>/dev/null)" ] && jq -e '.pluginSync == true' "$st" >/dev/null 2>&1
+}
+# keel setup external: the plugins and programs that aren't Keel's (external-plugins.ts).
+external_run() { node --import "$SCRIPT_DIR/node_modules/tsx/dist/loader.mjs" "$SCRIPT_DIR/external-plugins.ts" "$@"; }
+external_cmd() {
+  local a args=() use="usage: keel setup external [--auto] | install <program> [--yes] | updates <program> on|off"
+  for a in "$@"; do case "$a" in --yes) YES=1 ;; -h|--help) echo "$use"; return 0 ;; *) args+=("$a") ;; esac; done
+  have node || { echo "keel setup external needs node: keel setup tools" >&2; return 1; }
+  case "${args[0]:-}" in
+    install)
+      [ -n "${args[1]:-}" ] || { echo "$use" >&2; return 2; }
+      if ! ask "Run ${args[1]}'s own installer (from its makers' site), and let Keel keep it on and updated in every app here?"; then
+        interactive && say "Nothing changed." || say "Nothing changed. To do it: keel setup external install ${args[1]} --yes"
+        return 0
+      fi ;;
+    ""|--auto|updates) ;;
+    *) echo "$use" >&2; return 2 ;;
+  esac
+  sync_lock "keel setup external" 0 || return $?
+  external_run ${args[@]+"${args[@]}"}
+}
+external_check() {
+  have node && [ -d "$SCRIPT_DIR/node_modules/tsx" ] || return 0
+  local id level ok msg fix
+  while IFS=$'\t' read -r id level ok msg fix; do
+    [ -n "$msg" ] && check "$id" "$level" "$ok" "$msg" "$fix"
+  done < <(external_run --doctor 2>/dev/null)
 }
 
 # keel setup claude-installs [--yes] [--dry-run] [--json]: the yes to installs for the whole user
@@ -3244,6 +3269,7 @@ case "$sub" in
   dev) dev_cmd "$@" ;;
   copies) copies_cmd "$@" ;;
   sync) sync_cmd "$@" ;;
+  external) external_cmd "$@" ;;
   claude-installs) claude_installs_cmd "$@" ;;
   deps) deps_cmd "$@" ;;
   memory) memory_cmd "$@" ;;

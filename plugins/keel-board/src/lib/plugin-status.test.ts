@@ -57,3 +57,10 @@ test('statusFilesSig: changes with a file it reads and with a new version in Cod
   mkdirSync(join(t, 'codex', 'plugins', 'cache', 'keel', 'keel', '1.0.0'), { recursive: true });
   assert.notEqual(statusFilesSig(o), b);
 });
+
+test('parsePluginStatus: what isn’t Keel’s is kept with its title and marks; absent from an older keel', () => {
+  const external = [{ key: 'plannotator', title: 'Plannotator', required: true, claude: { state: 'ask', why: 'w' } }, { key: 'a@mk', updates: false, codex: { state: 'ok', version: '1.0.0' }, extra: 1 }, { title: 'no key' }];
+  const read = (p: object) => parsePluginStatus(JSON.stringify({ apps: ['claude'], projects: [{ id: 'p', applied: true, plugins: [], ...p }] }))!.projects.p.external;
+  assert.deepEqual(read({ external }), [{ key: 'plannotator', title: 'Plannotator', required: true, claude: { state: 'ask', why: 'w' } }, { key: 'a@mk', updates: false, codex: { state: 'ok', version: '1.0.0' } }]);
+  assert.equal(read({}), undefined);
+});

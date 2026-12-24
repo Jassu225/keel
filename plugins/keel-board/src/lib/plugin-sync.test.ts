@@ -1,7 +1,7 @@
 // When the daemon runs keel setup sync (lib/plugin-sync.ts).
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { hasCheckoutHere, messagingDue, parseSyncOutput, projectsDue as due } from './plugin-sync.js';
+import { externalSig, hasCheckoutHere, messagingDue, parseSyncOutput, projectsDue as due } from './plugin-sync.js';
 
 const projectsDue = (r: unknown, a: unknown, now: number) => due(r, a, now, () => true);
 
@@ -47,4 +47,12 @@ test('messagingDue: a second Mac or Codex turns it on; a person\'s removal, no l
   assert.deepEqual(why({ keelPlugins: undefined }, two), []);
   assert.deepEqual(why({ keelPlugins: [] }, two), []);
   assert.deepEqual(messagingDue(reg({}), two, () => false), [], 'no checkout here');
+});
+
+test('externalSig: changes with a project’s outside plugins and nothing else', () => {
+  const reg = (settings: object) => ({ projects: { p: { settings } } });
+  const one = externalSig(reg({ externalPlugins: { 'a@mk': { from: {} } } }));
+  assert.equal(externalSig(reg({ externalPlugins: { 'a@mk': { from: {} } }, keelPlugins: ['x@keel'] })), one);
+  assert.notEqual(externalSig(reg({ externalPlugins: {} })), one);
+  assert.equal(externalSig(null), '[]');
 });

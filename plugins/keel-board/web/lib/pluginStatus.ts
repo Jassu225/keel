@@ -33,7 +33,15 @@ export interface MacColumns {
 
 export interface PluginTable {
   macs: MacColumns[];
-  rows: { key: string; name: string; market: string; cells: Record<string, Cell | null> }[];
+  rows: PluginRow[];
+}
+export interface PluginRow {
+  key: string;
+  name: string;
+  market: string;
+  cells: Record<string, Cell | null>;
+  /** Not Keel's. `required`: a program Keel asks for, which nobody takes off. */
+  outside?: { required: boolean; updates: boolean };
 }
 
 /** Where a row keeps a Mac's app (`''`: the one column of a Mac without apps to show). */
@@ -57,6 +65,7 @@ const LABEL: Record<string, { text: string; tone: Tone }> = {
   hooks: { text: 'hooks need approval', tone: 'bad' },
   broken: { text: 'hooks not loaded', tone: 'bad' },
   none: { text: 'Claude Code only', tone: 'quiet' },
+  ask: { text: 'needs your yes', tone: 'bad' },
 };
 const RETRIED = new Set(['off', 'missing', 'failed']);
 
@@ -73,15 +82,19 @@ function toCell(c: PluginCell | undefined, newest: string | undefined, keels: bo
 
 /**
  * The table of one project. `devices`: every Mac's record; `releases`: meta/settings.releases, the newest
- * pushed version of Keel's own plugins by name.
+ * pushed version of Keel's own plugins by name; `outside`: the project's shared `externalPlugins`, which says
+ * which of the plugins that aren't Keel's still belong to it (a Mac's status can be a moment behind).
  */
-export function pluginTable(devices: readonly DeviceDoc[], self: string, projectId: string, releases: Record<string, unknown> | null | undefined): PluginTable {
+export function pluginTable(devices: readonly DeviceDoc[], self: string, projectId: string, releases: Record<string, unknown> | null | undefined, outside?: Record<string, { updates?: boolean }>): PluginTable {
   const macs = devices
     .filter((d) => d.forgotten !== true)
     .sort((a, b) => Number(b.deviceId === self) - Number(a.deviceId === self) || (a.label || '~').localeCompare(b.label || '~', 'en', { numeric: true }) || a.deviceId.localeCompare(b.deviceId));
   const statusOf = (d: DeviceDoc) => d.pluginStatus?.projects?.[projectId];
   const keys = new Set<string>();
   const newest = new Map<string, string>();
+  const extra = new Map<string, { title?: string; required: boolean; updates: boolean }>(
+    Object.entries(outside ?? {}).map(([key, v]) => [key, { required: false, updates: v?.updates !== false }]),
+  );
   const seen = (key: string, v: unknown): void => {
     if (typeof v !== 'string' || !/^\d/.test(v)) return;
     const cur = newest.get(key);
@@ -93,6 +106,15 @@ export function pluginTable(devices: readonly DeviceDoc[], self: string, project
       seen(r.key, r.claude?.version);
       seen(r.key, r.codex?.version);
     }
+    for (const r of statusOf(d)?.external ?? []) {
+      if (!r.required && outside && !(r.key in outside)) continue;
+      if (!extra.has(r.key)) extra.set(r.key, { title: r.title, required: r.required === true, updates: r.updates !== false });
+      // Where updates are off, behind is what was asked for.
+      if (extra.get(r.key)!.updates) {
+        seen(r.key, r.claude?.version);
+        seen(r.key, r.codex?.version);
+      }
+    }
   }
   for (const [name, v] of Object.entries(releases ?? {})) seen(`${name}@keel`, v);
 
@@ -102,6 +124,9 @@ export function pluginTable(devices: readonly DeviceDoc[], self: string, project
       const at = key.lastIndexOf('@');
       return { key, name: at > 0 ? key.slice(0, at) : key, market: at > 0 ? key.slice(at + 1) : '', cells: {} };
     });
+  for (const [key, x] of [...extra].sort(([a, x], [b, y]) => Number(y.required) - Number(x.required) || a.localeCompare(b))) {
+    rows.push({ key, name: x.title ?? key.replace(/@.*$/, ''), market: '', cells: {}, outside: { required: x.required, updates: x.updates } });
+  }
 
   const columns = macs.map((d): MacColumns => {
     const base = { deviceId: d.deviceId, self: d.deviceId === self, toFix: 0, retry: false };
@@ -117,11 +142,14 @@ export function pluginTable(devices: readonly DeviceDoc[], self: string, project
     let retry = false;
     let failed = false;
     for (const row of rows) {
-      const r = status.plugins.find((x) => x.key === row.key);
+      const r = (row.outside ? status.external : status.plugins)?.find((x) => x.key === row.key);
+      let asked = false;
       for (const app of apps) {
         const c = toCell(r?.[app], newest.get(row.key), row.market === 'keel');
         row.cells[cellId(d.deviceId, app)] = c;
-        if (c?.tone === 'bad') toFix++;
+        // One yes answers for every app.
+        if (c?.tone === 'bad' && !(asked && r?.[app]?.state === 'ask')) toFix++;
+        if (r?.[app]?.state === 'ask') asked = true;
         if (r?.[app] && RETRIED.has(r[app].state)) retry = true;
         if (r?.[app]?.state === 'failed') failed = true;
       }
@@ -139,4 +167,23 @@ export function pluginTable(devices: readonly DeviceDoc[], self: string, project
     };
   });
   return { macs: columns, rows };
+}
+
+/** What /api/plugins/external hands `keel project plugins`, or null when the request isn't one of its three. */
+export function externalArgs(b: Record<string, unknown>): string[] | null {
+  const text = (v: unknown): string | null => (typeof v === 'string' && v.length <= 300 && /^[A-Za-z0-9]\S*$/.test(v.trim()) ? v.trim() : null);
+  const key = text(b.key);
+  switch (b.action) {
+    case 'add': {
+      const repo = text(b.repo);
+      const plugin = text(b.plugin);
+      return repo && repo.includes('/') ? ['add', repo, ...(plugin ? ['--plugin', plugin] : [])] : null;
+    }
+    case 'remove':
+      return key ? ['remove', key] : null;
+    case 'updates':
+      return key && typeof b.on === 'boolean' ? ['updates', key, b.on ? 'on' : 'off'] : null;
+    default:
+      return null;
+  }
 }

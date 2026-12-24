@@ -225,7 +225,7 @@ import {
   type ThreadSummary,
 } from './lib/inbox.js';
 import { boardFiles, pluginDir } from './lib/keel-home.mjs';
-import { PLUGIN_SYNC_FULL_MS, PLUGIN_SYNC_TIMEOUT_MS, MESSAGING_KEY, anyListed, messagingDue, parseSyncOutput, projectsDue, syncProblemKey } from './lib/plugin-sync.js';
+import { PLUGIN_SYNC_FULL_MS, PLUGIN_SYNC_TIMEOUT_MS, MESSAGING_KEY, anyListed, externalSig, messagingDue, parseSyncOutput, projectsDue, syncProblemKey } from './lib/plugin-sync.js';
 import { type PluginStatusDoc, parsePluginStatus, safeLine, statusFilesSig } from './lib/plugin-status.js';
 import { readClaudeAccount } from './lib/claude-account.js';
 
@@ -579,6 +579,8 @@ function findKsSetup(): string | null {
 let pluginSyncRunning = false;
 /** When the next full pass is due (0: the first tick). */
 let pluginSyncFullAt = 0;
+/** The projects' plugins that aren't Keel's at the last full pass (externalSig). */
+let pluginSyncOutside = '';
 /** This keel has no `keel setup sync` (exit 2): not asked again until the daemon restarts (an update restarts it). */
 let pluginSyncMissing = false;
 /** After a busy answer (another update or sync holds the lock), no new run before this. */
@@ -598,12 +600,17 @@ function pluginSyncTick(): void {
   if (now < pluginSyncBusyUntil) return;
   const registry = readJsonFile(REGISTRY_FILE);
   if (!anyListed(registry)) return;
-  const full = now >= pluginSyncFullAt;
+  // A plugin that isn't Keel's, added or taken off on any Mac: only a full pass applies those.
+  const outside = externalSig(registry);
+  const full = now >= pluginSyncFullAt || outside !== pluginSyncOutside;
   const due = full ? [] : projectsDue(registry, readJsonFile(join(pluginDir('keel', 'data'), 'plugin-sync.json')), now);
   if (!full && !due.length) return;
   const ksSetup = findKsSetup();
   if (!ksSetup) return;
-  if (full) pluginSyncFullAt = now + PLUGIN_SYNC_FULL_MS;
+  if (full) {
+    pluginSyncFullAt = now + PLUGIN_SYNC_FULL_MS;
+    pluginSyncOutside = outside;
+  }
   pluginSyncRunning = true;
   let stdout = '';
   let stderr = '';

@@ -2,14 +2,17 @@
 // Settings → "Plugins": the project's shared plugin list on every Mac, in each app (lib/pluginStatus.ts).
 // Each Mac's daemon publishes its own column when it changes, so the table is the same on every board and
 // updates live. Something wrong opens to its reason and the command that puts it right; "Try again" asks
-// that Mac's daemon to apply the list now (/api/plugins/sync). The list itself is edited with
-// `keel project plugins add|remove`.
+// that Mac's daemon to apply the list now (/api/plugins/sync). Keel's own list is edited with
+// `keel project plugins add|remove`; below it are the programs Keel needs and the project's plugins from
+// GitHub, which are added and taken off here (/api/plugins/external).
 import { Fragment, useState } from 'react';
 import { agoText, deviceLabel, isDeviceStale } from '@/components/DeviceChip';
 import { LayerBadge } from '@/components/LayerBadge';
 import { autoCommandFailure as commandFailure } from '@/lib/auto';
 import { useShared } from '@/lib/boardData';
-import { APP_NAME, cellId, pluginTable, type AppId, type Cell, type MacColumns, type Tone } from '@/lib/pluginStatus';
+import { APP_NAME, cellId, pluginTable, type AppId, type Cell, type MacColumns, type PluginRow, type Tone } from '@/lib/pluginStatus';
+import { projectEntry } from '@/lib/projectSettings';
+import type { ProjectSettingsDoc } from '@/lib/types';
 
 const TONE: Record<Tone, string> = { ok: 'text-slate-200', busy: 'text-sky-300', bad: 'text-red-300', quiet: 'text-slate-500' };
 
@@ -17,7 +20,9 @@ export function PluginsSettings({ projectId }: { projectId: string }) {
   const { board, now, config } = useShared();
   const [open, setOpen] = useState<string | null>(null);
   const releases = (board.settings as { releases?: Record<string, unknown> | null } | null)?.releases;
-  const table = pluginTable(board.devices, board.self, projectId, releases);
+  const outside = (projectEntry((board.settings ?? {}) as Record<string, unknown>, projectId) as ProjectSettingsDoc | undefined)?.externalPlugins;
+  const table = pluginTable(board.devices, board.self, projectId, releases, outside);
+  const firstOutside = table.rows.find((r) => r.outside)?.key;
   const nameOf = (id: string): string => {
     const d = board.devices.find((x) => x.deviceId === id);
     return d?.label ? `Mac ${d.label}` : deviceLabel(d, id);
@@ -33,8 +38,7 @@ export function PluginsSettings({ projectId }: { projectId: string }) {
         Plugins <LayerBadge layer="store" className="ml-1" />
       </h2>
       <p className="mt-1 text-xs text-slate-400">
-        This project&apos;s shared plugin list, and what each Mac has of it. Every Mac installs and updates by itself; change the list with{' '}
-        <code className="text-slate-300">keel project plugins add|remove</code>.
+        This project&apos;s plugins, the same in every app and on every Mac. Each Mac installs and updates them by itself.
       </p>
 
       <ul className="mt-3 space-y-1.5 text-xs">
@@ -73,11 +77,19 @@ export function PluginsSettings({ projectId }: { projectId: string }) {
                 const shown = columns.find(({ m, app }) => open === `${row.key} ${cellId(m.deviceId, app)}`);
                 const cell = shown ? row.cells[cellId(shown.m.deviceId, shown.app)] : null;
                 return (
-                  <Fragment key={row.key}>
+                  <Fragment key={`${row.outside ? 'outside ' : ''}${row.key}`}>
+                    {row.key === firstOutside && row.outside && (
+                      <tr>
+                        <th scope="colgroup" colSpan={columns.length + 1} className="bg-slate-950/60 px-3 py-1.5 font-medium text-slate-400">
+                          <span className="sticky left-3">Not Keel&apos;s</span>
+                        </th>
+                      </tr>
+                    )}
                     <tr>
                       <th scope="row" className="sticky left-0 z-10 whitespace-nowrap bg-slate-900 px-3 py-1.5 font-normal text-slate-100">
                         {row.name}
-                        {row.market !== 'keel' && <span className="ml-1 text-slate-500">@{row.market}</span>}
+                        {row.market && row.market !== 'keel' && <span className="ml-1 text-slate-500">@{row.market}</span>}
+                        {row.outside && <OutsideActions row={row} projectId={projectId} />}
                       </th>
                       {columns.map(({ m, app }, i) => {
                         const id = `${row.key} ${cellId(m.deviceId, app)}`;
@@ -109,7 +121,103 @@ export function PluginsSettings({ projectId }: { projectId: string }) {
           </table>
         </div>
       )}
+      <AddPlugin projectId={projectId} />
     </section>
+  );
+}
+
+/** One change to the project's plugins that aren't Keel's: what it says when it fails, and whether it runs. */
+function useOutside(projectId: string) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+  const change = async (body: Record<string, unknown>): Promise<boolean> => {
+    setBusy(true);
+    setError(null);
+    setDone(null);
+    try {
+      const r = await fetch('/api/plugins/external', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ projectId, ...body }) });
+      const d = (await r.json().catch(() => ({}))) as { error?: string; message?: string };
+      if (!r.ok) throw new Error(d.error ?? `failed (${r.status})`);
+      setDone(d.message ?? 'Saved.');
+      return true;
+    } catch (e) {
+      setError((e as Error).message || 'Could not reach the board server.');
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+  return { busy, error, done, change };
+}
+
+function OutsideActions({ row, projectId }: { row: PluginRow; projectId: string }) {
+  const { busy, error, done, change } = useOutside(projectId);
+  if (!row.outside) return null;
+  if (row.outside.required) return <span className="ml-2 text-slate-500">required</span>;
+  return (
+    <span className="ml-3 inline-flex items-center gap-3 align-middle text-slate-400">
+      <label className="inline-flex items-center gap-1">
+        <input type="checkbox" checked={row.outside.updates} disabled={busy} onChange={(e) => void change({ action: 'updates', key: row.key, on: e.target.checked })} />
+        updates
+      </label>
+      <button type="button" disabled={busy || !!done} aria-label={`Remove ${row.name}`} title="Off in this project, on every Mac. Nothing is uninstalled." onClick={() => void change({ action: 'remove', key: row.key })} className="underline-offset-2 hover:text-red-300 hover:underline disabled:opacity-60">
+        Remove
+      </button>
+      {busy && <span role="status">Saving…</span>}
+      {error && (
+        <span role="alert" className="whitespace-normal text-red-300">
+          {error}
+        </span>
+      )}
+    </span>
+  );
+}
+
+function AddPlugin({ projectId }: { projectId: string }) {
+  const { busy, error, done, change } = useOutside(projectId);
+  const [repo, setRepo] = useState('');
+  const [plugin, setPlugin] = useState('');
+  const INPUT = 'mt-1 block w-full rounded-sm border border-slate-700 bg-slate-800 px-2 py-1.5 text-sm text-slate-100 placeholder:text-slate-500 focus:border-indigo-500 focus:outline-hidden';
+  const add = async (): Promise<void> => {
+    const ok = await change({ action: 'add', repo: repo.trim(), ...(plugin.trim() ? { plugin: plugin.trim() } : {}) });
+    if (!ok) return;
+    setRepo('');
+    setPlugin('');
+  };
+  return (
+    <form
+      className="mt-4 text-xs text-slate-300"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void add();
+      }}
+    >
+      <div className="flex flex-wrap items-end gap-2">
+        <label className="min-w-56 flex-1">
+          Add a plugin from GitHub
+          <input value={repo} onChange={(e) => setRepo(e.target.value)} placeholder="owner/repo" required spellCheck={false} autoComplete="off" className={INPUT} />
+        </label>
+        <label className="w-48">
+          Plugin, if it has several
+          <input value={plugin} onChange={(e) => setPlugin(e.target.value)} spellCheck={false} autoComplete="off" className={INPUT} />
+        </label>
+        <button type="submit" disabled={busy || !repo.trim()} className="rounded-sm border border-slate-700 bg-slate-800 px-3 py-1.5 text-sm text-slate-200 hover:bg-slate-700 disabled:opacity-60">
+          {busy ? 'Reading the repository…' : 'Add'}
+        </button>
+      </div>
+      {error && (
+        <p role="alert" className="mt-2 text-red-300">
+          Not added: {error}
+        </p>
+      )}
+      {done && (
+        <p role="status" className="mt-2 text-emerald-400">
+          {done} Each Mac installs it within a few minutes.
+        </p>
+      )}
+      <p className="mt-2 text-slate-500">A plugin can run commands on every Mac of this project: add only what you trust.</p>
+    </form>
   );
 }
 

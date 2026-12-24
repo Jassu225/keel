@@ -11,8 +11,8 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 
 export const PLUGIN_SYNC_FULL_MS = 15 * 60_000;
-/** Plenty for a marketplace clone and a few installs; the run is killed after it. */
-export const PLUGIN_SYNC_TIMEOUT_MS = 5 * 60_000;
+/** Plenty for a marketplace clone, a few installs and a program's own installer (keel's external-plugins.ts gives one 8 min); the run is killed after it. */
+export const PLUGIN_SYNC_TIMEOUT_MS = 15 * 60_000;
 
 type Json = Record<string, unknown>;
 const isObj = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -23,6 +23,12 @@ const same = (a: string[] | null, b: string[] | null) => !!a && !!b && a.length 
 export function anyListed(registry: unknown): boolean {
   const projects = isObj(registry) && isObj(registry.projects) ? registry.projects : {};
   return Object.values(projects).some((p) => isObj(p) && isObj(p.settings) && Array.isArray(p.settings.keelPlugins));
+}
+
+/** The projects' plugins that aren't Keel's (`settings.externalPlugins`), as one text: while it is the same, the 15-minute pass is soon enough. */
+export function externalSig(registry: unknown): string {
+  const projects = isObj(registry) && isObj(registry.projects) ? registry.projects : {};
+  return JSON.stringify(Object.entries(projects).flatMap(([id, p]) => (isObj(p) && isObj(p.settings) && isObj(p.settings.externalPlugins) ? [[id, p.settings.externalPlugins]] : [])));
 }
 
 const expandHome = (p: string, home: string) => p.replace(/^(~|\$HOME|\$\{HOME\})(?=\/|$)/, home);

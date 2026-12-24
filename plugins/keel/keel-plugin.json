@@ -2,5 +2,8 @@
   "commands": {
     "start-ticket": "scripts/keel-start-ticket",
     "start": "scripts/keel-start"
+  },
+  "external": {
+    "plannotator": { "title": "Plannotator", "script": "scripts/external/plannotator.sh" }
   }
 }

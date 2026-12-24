@@ -42,7 +42,8 @@ import { describe, tilde } from './lib/apps/text.js';
 import { codeDir, keelCopyRoot, marketplacesDir, pluginDir } from './lib/keel-home.mjs';
 import { KEEL_MARKET, dependsOnKeel } from './lib/plugin-list-edit.js';
 import { livePluginRoot } from './lib/plugin-refs.js';
-import { pluginStatus, statusLines } from './lib/plugin-status.js';
+import { pluginRow, projectsHere, readState, toolChoice, toolRow, toolState, toolsOf } from './lib/external.js';
+import { type CodexStatus, type PluginStatus, pluginStatus, statusLines } from './lib/plugin-status.js';
 import {
   type Action,
   type Attempt,
@@ -550,10 +551,28 @@ function status(): number {
         claude: hasClaude ? roots.map((r) => (key: string) => claude.status(key, r)) : [],
       };
     });
-  const s = pluginStatus(projects, { claude: hasClaude, codex: codex.present() ? codex.status() : 'absent' });
+  const inCodex = codex.present() ? codex.status() : 'absent';
+  const s = pluginStatus(projects, { claude: hasClaude, codex: inCodex });
+  if (process.env.KEEL_TRY !== '1') addExternal(s, hasClaude, inCodex === 'absent' || !inCodex?.setUp ? null : inCodex);
   if (JSON_OUT) process.stdout.write(`${JSON.stringify({ state: 'ok', ...s })}\n`);
   else for (const line of statusLines(s)) say(line);
   return 0;
+}
+
+/** The rows of what isn't Keel's (lib/external.ts). */
+function addExternal(s: PluginStatus, hasClaude: boolean, inCodex: CodexStatus | null): void {
+  const here = projectsHere(Object.values(readRegistry().projects));
+  const state = readState();
+  const apps = { claude: hasClaude, codex: !!inCodex };
+  const tools = toolsOf(here).map((t) => ({ t, row: toolRow(t, toolState(t), toolChoice(t.id), state.tools[t.id], inCodex, apps) }));
+  for (const p of s.projects) {
+    const mine = here.find((x) => x.id === p.id);
+    if (!mine) continue;
+    p.external = [
+      ...tools.filter(({ t }) => t.projects.includes(mine)).map(({ row }) => row),
+      ...mine.plugins.map((x) => pluginRow(x, p.id, state, hasClaude ? mine.roots.map((r) => claude.status(x.key, r)) : null, inCodex)),
+    ];
+  }
 }
 
 function main(): number {

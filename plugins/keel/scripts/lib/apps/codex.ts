@@ -13,6 +13,9 @@ export interface CodexApp extends AppAdapter<'codex', CodexState> {
   level(): string[];
   /** What Codex has of each listed plugin, its hooks' approval too; null when it didn't say. */
   status(): CodexStatus | null;
+  /** A plugin of a repository that isn't Keel's: installed when missing, brought to its newest with `update`. */
+  external(id: string, from: unknown, update: boolean): { did?: string; held?: string };
+  hasPlugin(id: string): boolean;
 }
 
 export function codexApp(scripts: string, env: NodeJS.ProcessEnv, timeout: number): CodexApp {
@@ -52,6 +55,12 @@ export function codexApp(scripts: string, env: NodeJS.ProcessEnv, timeout: numbe
         return null;
       }
     },
+    external(id, from, update) {
+      const r = setup(['external', id, JSON.stringify(from), ...(update ? ['--update'] : [])], timeout);
+      if (r.status !== 0) throw new Error(`Codex: ${id}: ${tail(r)}`);
+      return JSON.parse(r.stdout.trim().split('\n').pop()!) as { did?: string; held?: string };
+    },
+    hasPlugin: (id) => setup(['has', id], 60_000).status === 0,
     level: () => (setup(['update-others'], timeout).stdout ?? '').split('\n').filter(Boolean),
   };
 }

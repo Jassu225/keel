@@ -1,7 +1,7 @@
 // Settings → Plugins (lib/pluginStatus.ts): every Mac's published status side by side.
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { cellId, pluginTable, versionOrder } from '@/lib/pluginStatus';
+import { cellId, externalArgs, pluginTable, versionOrder } from '@/lib/pluginStatus';
 import type { DeviceDoc, PluginStatusDoc } from '@/lib/types';
 
 const mac = (deviceId: string, label: string, pluginStatus?: PluginStatusDoc, over: Partial<DeviceDoc> = {}): DeviceDoc => ({ deviceId, label, pluginStatus, ...over }) as DeviceDoc;
@@ -59,4 +59,25 @@ test('a Mac without the project, without a status, or whose last look failed say
 test('a state this board does not know is shown with its reason', () => {
   const t = pluginTable([mac('a', 'A', status([{ key: 'keel@keel', claude: { state: 'strange', why: 'w' } }]))], 'a', 'p', null);
   assert.deepEqual(t.rows[0].cells[cellId('a', 'claude')], { text: 'strange', tone: 'bad', why: 'w' });
+});
+
+test('what isn’t Keel’s: below Keel’s own, programs first; one yes counts once; one taken off the list goes at once', () => {
+  const ask = { state: 'ask', why: 'w', fix: 'f' };
+  const devices = [
+    mac('a', 'A', status([{ key: 'keel@keel', claude: ok('1.0.0') }], { external: [{ key: 'b@mk', claude: ok('1.0.0') }, { key: 'gone@mk', claude: ok('1.0.0') }, { key: 'plannotator', title: 'Plannotator', required: true, claude: ask, codex: ask }] })),
+    mac('b', 'B', status([{ key: 'keel@keel', claude: ok('1.0.0') }], { external: [{ key: 'b@mk', claude: ok('2.0.0') }] })),
+  ];
+  const t = pluginTable(devices, 'a', 'p', null, { 'b@mk': {}, 'new@mk': {} });
+  assert.deepEqual(t.rows.map((r) => [r.key, r.name, r.outside?.required]), [['keel@keel', 'keel', undefined], ['plannotator', 'Plannotator', true], ['b@mk', 'b', false], ['new@mk', 'new', false]]);
+  assert.equal(t.macs[0].toFix, 1);
+  assert.equal(t.rows[2].cells[cellId('a', 'claude')]!.text, '1.0.0 → 2.0.0');
+  assert.equal(pluginTable(devices, 'a', 'p', null, { 'b@mk': { updates: false } }).rows[2].cells[cellId('a', 'claude')]!.text, '1.0.0', 'left at its version on purpose');
+  assert.equal(pluginTable(devices, 'a', 'p', null).rows.length, 4, 'without the shared settings: what the Macs say');
+});
+
+test('externalArgs: a repository, a key, never an option', () => {
+  assert.deepEqual(externalArgs({ action: 'add', repo: ' o/r ', plugin: 'p' }), ['add', 'o/r', '--plugin', 'p']);
+  assert.deepEqual(externalArgs({ action: 'add', repo: 'https://github.com/o/r' }), ['add', 'https://github.com/o/r']);
+  assert.deepEqual(externalArgs({ action: 'updates', key: 'p@mk', on: false }), ['updates', 'p@mk', 'off']);
+  for (const b of [{ action: 'add', repo: '--from=x/y' }, { action: 'add', repo: 'p@mk' }, { action: 'add', repo: 'o/r x' }, { action: 'remove', key: '-x' }, { action: 'seed' }]) assert.equal(externalArgs(b), null);
 });

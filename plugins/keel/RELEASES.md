@@ -4,6 +4,11 @@ The entries below 2026-12-01 are kept as they were written, under the old names 
 
 ## 2026-12-24
 
+- **Plugins that aren't Keel's, in every app and on every Mac (keel 2.52.0, keel-board 0.53.0):** Settings → your project → **Plugins** has a second part, "Not Keel's".
+  - **Plannotator is required.** Where it is missing, `keel setup external install plannotator` runs its own installer after your yes, once per Mac. Keel then keeps it on in Claude Code and Codex, in every Keel project, and looks for a new version every 6 hours. Where it is installed already, that starts by itself; setting it up in an app that lacks it waits for the same yes. `keel setup external updates plannotator off` stops the updates on that Mac.
+  - **Add a plugin from GitHub** there, or with `keel project plugins add <owner/repo>`. Each Mac of the project installs it in Claude Code, and in Codex when it has a Codex form, switches it on in that project and updates it. **updates** and **Remove** are beside it; removing switches it off and uninstalls nothing.
+  - One that fails never holds up Keel's own plugins or a session: the table says why, and Keel tries again. In Codex a plugin's hooks still need your approval (`/hooks`); the table says so.
+  - The shared list takes no scripts. A program with its own installer is declared by a plugin that builds on Keel (`docs/keel-plugins.md`, "Programs with their own installer").
 - **Settings shows every Mac's plugins in one table (keel-board 0.52.0, keel 2.51.0):** Settings → your project → **Plugins** has a row per plugin of the project's shared list and a column per Mac and app (Claude Code, Codex), the same on every Mac.
   - Each cell is the version, or what is wrong: not installed, install failed, switched off, hooks to approve in Codex. Click it for the reason and the command that puts it right. A version behind is shown as `2.50.0 → 2.51.0`; Macs update by themselves, so it doesn't count as something to fix.
   - Above the table, each Mac says how many things there are to fix and when it was last seen. **Try again** asks that Mac, another one too, to install the list now (also `keel-board device-run <device> sync-plugins`).

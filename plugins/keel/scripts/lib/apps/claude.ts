@@ -92,6 +92,10 @@ export interface ClaudeApp extends AppAdapter<'claude', ClaudeState> {
   /** The folder of marketplace `market` in Claude Code's copy, or null. */
   marketDir(market: string): string | null;
   refresh(market: string): void;
+  /** Where Claude Code has marketplace `market` from, or null when it doesn't know it. */
+  knownSource(market: string): unknown;
+  /** The newest version of an installed plugin, for the user or in the given checkouts; a line for each change. */
+  update(key: string, roots: string[]): string[];
   marker(): ClaudeMarker;
   setMarker(installs: 'moving' | 'user'): void;
   /** Put back what a stopped run's install may have switched on; the keys, when there was a note. */
@@ -210,6 +214,23 @@ export function claudeApp(home: string, env: NodeJS.ProcessEnv, timeout: number)
       return loc && existsSync(loc) ? loc : null;
     },
     refresh,
+    knownSource(market) {
+      const all = json(known);
+      return isObj(all) && isObj(all[market]) ? all[market].source : null;
+    },
+    update(key, roots) {
+      const did: string[] = [];
+      const version = (e: Install) => entries(records() ?? {}, key).find((x) => x.scope === e.scope && x.projectPath === e.projectPath)?.version;
+      for (const e of entries(records() ?? {}, key)) {
+        const root = e.scope === 'user' ? home : e.scope === 'local' && typeof e.projectPath === 'string' ? roots.find((r) => real(r) === real(e.projectPath!)) : undefined;
+        if (!root) continue;
+        const r = run(['plugin', 'update', key, '--scope', e.scope!], root);
+        if (r.status !== 0) throw new Error(`claude plugin update ${key}: ${tail(r)}`);
+        const now = version(e);
+        if (now !== e.version) did.push(`Claude Code: ${key} ${e.version ?? '?'} → ${now ?? '?'}`);
+      }
+      return did;
+    },
     marketplace(a) {
       let r = run(['plugin', 'marketplace', 'add', a.source.arg]);
       let used = a.source.arg;

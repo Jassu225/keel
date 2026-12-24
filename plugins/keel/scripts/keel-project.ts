@@ -19,7 +19,7 @@
  *   keel project profile replace [--project <id>]   the whole keelProfile from the JSON object on stdin (refused when it brings a problem)
  *   keel project override set <key> <value> | unset <key> | list [--json]   this Mac's own values:
  *                                             worktree.dir, knowledge.path, plugins.<plugin>.<key…>
- *   keel project plugins [list|add <plugin>@<marketplace>|remove <plugin>|seed] [--json]   the shared plugin
+ *   keel project plugins [list|add <owner/repo>|add <plugin>@<marketplace>|remove <plugin>|updates <plugin> on|off|seed] [--json]   the shared plugin
  *                                             list, settings.keelPlugins (docs/app-neutral-setup-plan.md)
  *   keel project sync-write         INTERNAL (keel-board's daemon): JSON on stdin {id, keelProfile?,
  *                                             keelProfileUpdatedAt?, keelProfileUpdatedBy?, settings?,
@@ -65,9 +65,11 @@ import { appsPresent } from './lib/apps.mjs';
 import { AGENTS, DEFAULT_AGENT, agentName, badAgent, isAgent } from './lib/agents.mjs';
 import { brokenProfiles, findProfile, legacyProfile, profileFileProblem } from './lib/profile.js';
 import { moveProjectLogs, renameSessionCache, timeLogDir } from './lib/time-log-files.js';
-import { KEEL_MARKET, dependsOnKeel, keyProblem, neededBy, seedFromClaude, type Seed, withDependencies, withPlugin, withoutPlugin } from './lib/plugin-list-edit.js';
+import { KEEL_MARKET, KEY_RE, dependsOnKeel, keyProblem, neededBy, seedFromClaude, type Seed, withDependencies, withPlugin, withoutPlugin } from './lib/plugin-list-edit.js';
 import { marketplacesDir } from './lib/keel-home.mjs';
 import { cloneUrl, repoKey, sourceFromText } from './lib/market-source.mjs';
+import { externalPlugins } from './lib/external.js';
+import { readRepo } from './lib/external-repo.js';
 import { livePluginRoot, pluginsOn } from './lib/plugin-refs.js';
 import {
   planAdd,
@@ -760,14 +762,15 @@ program
   );
 
 program
-  .command('plugins [action] [plugin]')
+  .command('plugins [action] [plugin] [value]')
   .description(
-    "The project's shared plugin list (settings.keelPlugins, synced to every Mac and app): list (default), add <plugin>@<marketplace> [--from <git URL or owner/repo>], remove <plugin>, seed (start it from Claude Code's switches here; only when there is none)",
+    "The project's shared plugins (synced to every Mac and app): list (default), add <owner/repo or git URL> [--plugin <name>] or <plugin>@<marketplace> [--from <owner/repo or git URL>], remove <plugin>, updates <plugin> on|off (a plugin that isn't Keel's: whether every Mac updates it), seed (start Keel's list from Claude Code's switches here; only when there is none)",
   )
   .option('--json', 'the list, as JSON')
+  .option('--plugin <name>', 'add <owner/repo>: which one, when the repository has several')
   .option('--from <source>', 'add: where the plugin\'s marketplace comes from (a git URL or owner/repo), when the list does not name it yet')
   .option('--project <id>', 'the project (default: the one this folder is in)')
-  .action((action: string | undefined, plugin: string | undefined, o: { json?: boolean; project?: string; from?: string }) =>
+  .action((action: string | undefined, plugin: string | undefined, value: string | undefined, o: { json?: boolean; project?: string; from?: string; plugin?: string }) =>
     run(() => {
       const { project, root } = target(o.project);
       const settings = isObject(project.settings) ? project.settings : {};
@@ -802,25 +805,60 @@ program
           else delete st.keelMarketplaces;
           e.settings = st;
         });
+      /** The plugins that aren't Keel's (lib/external.ts), apart from the list above. An empty object, not a missing key, once there was one. */
+      const outside = externalPlugins(settings);
+      const writeOutside = (change: (x: Record<string, unknown>) => void) =>
+        updateProject(project.id, (e) => {
+          const st: Record<string, unknown> = { ...(isObject(e.settings) ? e.settings : {}) };
+          const next = { ...(isObject(st.externalPlugins) ? st.externalPlugins : {}) };
+          change(next);
+          st.externalPlugins = next;
+          e.settings = st;
+        });
+      const addOutside = (key: string, from: Record<string, unknown>, codexId?: string | null) => {
+        writeOutside((x) => (x[key] = { ...(isObject(x[key]) ? x[key] : {}), from }));
+        console.log(`${key} is on in ${project.id}, on every Mac that shares its board${codexId === null ? ' (Claude Code only: it has no Codex form)' : ', in every app'}.`);
+        console.log('  Each Mac installs and updates it by itself (now: keel setup external).');
+      };
+      const findOutside = (name: string) => outside.filter((x) => x.key === name || x.key.replace(/@.*$/, '') === name);
       switch (action ?? 'list') {
         case 'list': {
           const appliedRaw = (project as { keelPluginsApplied?: unknown }).keelPluginsApplied;
           const applied = Array.isArray(appliedRaw) ? appliedRaw.filter((x): x is string => typeof x === 'string') : null;
           const on = pluginsOn(root).filter((n) => n !== 'keel');
-          if (o.json) return console.log(JSON.stringify({ project: project.id, plugins: list, marketplaces: markets, applied, on }, null, 2));
+          if (o.json) return console.log(JSON.stringify({ project: project.id, plugins: list, marketplaces: markets, applied, on, external: outside }, null, 2));
           console.log(`Shared list of ${project.id}: ${list ? (list.length ? list.join(', ') : 'empty') : 'none yet (start one: keel project plugins seed)'}`);
           console.log(`Applied on this Mac: ${applied ? (applied.length ? applied.join(', ') : 'empty') : 'not yet, so only keel is on here (keel setup sync applies it)'}`);
           console.log(`On here now (keel always): ${on.length ? on.join(', ') : 'only keel'}`);
+          for (const x of outside) console.log(`Not Keel's: ${x.key}, from ${cloneUrl(x.from)}${x.updates ? '' : ' (not updated)'}`);
           return;
         }
         case 'add': {
-          if (!plugin) fail('usage: keel project plugins add <plugin>@<marketplace>', 1);
+          if (!plugin) fail('usage: keel project plugins add <owner/repo or git URL> | <plugin>@<marketplace>', 1);
+          const repo = KEY_RE.test(plugin) ? null : sourceFromText(plugin);
+          if (repo) {
+            const found = readRepo(repo, o.plugin);
+            if ('problem' in found) fail(`${plugin}: ${found.problem}`, 1);
+            const { names, plugin: pick } = found;
+            if (!pick) fail(`${plugin} has ${o.plugin ? `no plugin ${o.plugin}` : 'several plugins'}: add --plugin ${names.slice(0, 30).join(' | ')}${names.length > 30 ? ' | …' : ''}`, 1);
+            if (!pick.onKeel) {
+              if (pick.key.endsWith(`@${KEEL_MARKET}`)) fail(`${pick.key}: only Keel's own marketplace is called ${KEEL_MARKET}`, 1);
+              return addOutside(pick.key, repo, pick.codex);
+            }
+            // One that builds on keel goes on Keel's own list, below.
+            plugin = pick.key;
+            o.from = o.from ?? cloneUrl(repo) ?? undefined;
+          }
           const bad = keyProblem(plugin);
           if (bad) fail(bad, 1);
           const market = plugin.replace(/^[^@]*@/, '');
           if (market !== KEEL_MARKET) {
             const m = manifestOf(plugin);
-            if (m && !dependsOnKeel(m)) fail(`${plugin} does not depend on keel, so it is not on a project's shared list (it stays each Mac's own)`, 1);
+            if (m && !dependsOnKeel(m)) {
+              const from = (o.from ? sourceFromText(o.from) : null) ?? knownMarketplaceSource(market);
+              if (!from || !cloneUrl(from)) fail(`${plugin} is not on GitHub or another git address as far as this Mac knows; add --from <owner/repo or git URL>`, 1);
+              return addOutside(plugin, from);
+            }
           }
           const closed = withDependencies(withPlugin(list ?? [], plugin), manifestOf, isTracked);
           const typed = o.from === undefined ? null : sourceFromText(o.from);
@@ -852,6 +890,13 @@ program
         }
         case 'remove': {
           if (!plugin) fail('usage: keel project plugins remove <plugin>', 1);
+          const mine = list?.some((k) => k === plugin || k.replace(/@.*$/, '') === plugin) ? [] : findOutside(plugin);
+          if (mine.length > 1) fail(`which one: ${mine.map((x) => x.key).join(', ')}?`, 1);
+          if (mine.length) {
+            writeOutside((x) => delete x[mine[0].key]);
+            console.log(`${mine[0].key} goes off in ${project.id}, on every Mac that shares its board (nothing is uninstalled).`);
+            return;
+          }
           if (!list) fail(`${project.id} has no shared plugin list; nothing to remove`, 1);
           const next = withoutPlugin(list, plugin);
           if (next.length === list.length) fail(`${plugin} is not on the list of ${project.id}`, 1);
@@ -859,6 +904,16 @@ program
           if (needs.length) fail(`${needs.join(', ')} ${needs.length > 1 ? 'need' : 'needs'} ${plugin.replace(/@.*$/, '')}: take ${needs.length > 1 ? 'them' : 'it'} off first`, 1);
           write(next, {}, list.find((k) => !next.includes(k)));
           console.log(`${plugin.replace(/@.*$/, '')} goes off in ${project.id}, on every Mac that shares its board (each Mac switches it off; nothing is uninstalled).`);
+          return;
+        }
+        case 'updates': {
+          const mine = plugin ? findOutside(plugin) : [];
+          if (mine.length !== 1 || (value !== 'on' && value !== 'off')) fail(plugin && !mine.length ? `${plugin} is not one of this project's plugins that aren't Keel's` : 'usage: keel project plugins updates <plugin> on|off', 1);
+          writeOutside((x) => {
+            const { updates: _, ...rest } = x[mine[0].key] as Record<string, unknown>;
+            x[mine[0].key] = value === 'off' ? { ...rest, updates: false } : rest;
+          });
+          console.log(`${mine[0].key}: every Mac ${value === 'on' ? 'keeps it updated' : 'leaves it at the version it has'}.`);
           return;
         }
         case 'seed': {
@@ -875,7 +930,7 @@ program
           return;
         }
         default:
-          fail(`unknown action ${action}: list, add, remove or seed`, 1);
+          fail(`unknown action ${action}: list, add, remove, updates or seed`, 1);
       }
     }),
   );

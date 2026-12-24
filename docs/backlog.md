@@ -59,30 +59,13 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
   - `keel session start` asks first in Codex (`codex/keel.rules`): see whether that
     holds the master up.
 
-- **Plugins that aren't Keel's: shown, installed and kept up to date by Keel, in
-  both apps.** Today the shared list (docs/app-neutral-setup-plan.md) takes only
-  Keel's plugins and plugins that depend on Keel, there is no page for it, and in
-  Codex Keel installs and switches on only its own (`@keel` is fixed in
-  `codex-setup.mjs`). Wanted, in a project's shared settings (the board's
-  Settings, synced to every Mac):
-  - **What Keel depends on or recommends,** such as Plannotator: declared by Keel
-    or by the project's profile plugin, and shown with its state on each Mac and in
-    each app (installed, version, on or off, what is left for the person to do).
-    Keel keeps it up to date.
-  - **What the person adds:** any plugin (Neon, caveman, …) or the project's own
-    (KarmaSuite's `ks-karmasuite`), installed, switched on and updated on every
-    Mac, in Claude Code and in Codex.
-  - **Each plugin says which apps it works in.** One without a Codex form is shown
-    as "Claude Code only", not as a failure.
-  Built (keel 2.51.0, keel-board 0.52.0): the table of the shared list on every Mac and in each app
-  (Settings → Plugins). Next: a separate list for other plugins (installs and updates, commands
-  first), then add, remove and an auto-update switch in Settings. An outside plugin can't go on
-  `settings.keelPlugins`: an older Keel stops the whole project's list at one.
-  To decide: which wins when Keel requires what the person removes; whether a
-  recommendation installs or only offers; what Keel may install without asking (a
-  plugin runs code on every Mac, and some have their own installer, as Plannotator
-  does); whether updates of outside plugins are automatic; and Codex's approval of a
-  plugin's own hooks, needed again after each update that changes them.
+- **Plugins that aren't Keel's: what is left.** Built: the table of every Mac and app (keel
+  2.51.0), then Plannotator as a required program and plugins from GitHub, added, removed and
+  updated from Settings or `keel project plugins` (keel 2.52.0, keel-board 0.53.0). Left:
+  - A way for Keel to recommend one without requiring it (TokenEconomizer was the example;
+    the user left it out for now, 2026-12-24).
+  - A plugin whose files are not in its marketplace's own repository shows as "Claude Code
+    only", even when it has a Codex form.
   Built (keel 2.45.0): a project's own plugin with a Codex form follows the project's list in
   Codex too (`docs/keel-plugins.md`, "In Codex too"). Left from it:
   - Codex drops the approval of a plugin's hooks at every release, so a session doesn't start
@@ -416,6 +399,11 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
   fix that keeps an issue's place in the manual order is verified (KAR-13002);
   the batch path, which puts back the place of each issue the new state moved,
   is not.
+
+- **Merge the keel-board plugin into keel** (user, 2026-12-24): one plugin instead of two.
+  Seen on the way: in Settings → Plugins, keel-board shows "Claude Code only" under Codex,
+  though it works for Codex too (its daemon is part of neither app, its hooks run through
+  the keel plugin). Left as it is, since the merge removes that row.
 
 - **Improve the keel workflow from Anthropic's articles** (user, 2026-12-24). Read all of
   the articles below, then improve the keel workflow from what they say:

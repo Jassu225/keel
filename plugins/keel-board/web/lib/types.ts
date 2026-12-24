@@ -127,6 +127,18 @@ export interface PluginCell {
   fix?: string;
 }
 
+export interface PluginStatusRow {
+  key: string;
+  claude?: PluginCell;
+  codex?: PluginCell;
+}
+/** One that isn't Keel's; `required`: a program Keel asks for. */
+export interface ExternalStatusRow extends PluginStatusRow {
+  title?: string;
+  required?: boolean;
+  updates?: boolean;
+}
+
 /** `devices/{deviceId}.pluginStatus` (src/lib/plugin-status.ts PluginStatusDoc). */
 export interface PluginStatusDoc {
   at: string;
@@ -135,7 +147,7 @@ export interface PluginStatusDoc {
   codex?: string;
   /** The last look failed: the rest is from before it. */
   error?: string;
-  projects: Record<string, { applied: boolean | null; problem?: { why: string; fix?: string; nextTryAt?: number }; plugins: { key: string; claude?: PluginCell; codex?: PluginCell }[] }>;
+  projects: Record<string, { applied: boolean | null; problem?: { why: string; fix?: string; nextTryAt?: number }; plugins: PluginStatusRow[]; external?: ExternalStatusRow[] }>;
 }
 
 /** One project's master, `meta/settings.masters[projectId]` (src/lib/db/types.ts MasterSetting). */
@@ -152,6 +164,8 @@ export interface MasterSetting {
 /** `meta/settings`: the settings every device shares, and the master of each project. */
 /** One project's entry in meta/settings.projectSettings (src/lib/db/types.ts). */
 export interface ProjectSettingsDoc {
+  /** The project's plugins that aren't Keel's, by `<plugin>@<marketplace>` (keel's lib/external.ts). */
+  externalPlugins?: Record<string, { updates?: boolean }>;
   gcsArchive?: Record<string, unknown>;
   reminders?: Record<string, unknown>;
   transcriptBackup?: Record<string, unknown>;

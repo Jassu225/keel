@@ -5,6 +5,7 @@
  *
  * No I/O here: plugin-sync.ts gathers `StatusInput`.
  */
+import type { ExternalRow } from './external.js';
 import { sameList } from './plugin-sync-plan.js';
 
 /**
@@ -17,8 +18,9 @@ import { sameList } from './plugin-sync-plan.js';
  * hooks     Codex skips its hooks until the person approves them
  * broken    its hooks don't load
  * none      it has no Codex form
+ * ask       a program Keel needs, whose installer waits for the person's yes
  */
-export type PluginState = 'ok' | 'waiting' | 'pending' | 'off' | 'missing' | 'failed' | 'hooks' | 'broken' | 'none';
+export type PluginState = 'ok' | 'waiting' | 'pending' | 'off' | 'missing' | 'failed' | 'hooks' | 'broken' | 'none' | 'ask';
 
 export interface PluginCell {
   state: PluginState;
@@ -41,6 +43,8 @@ export interface ProjectStatus {
   applied: boolean | null;
   problem?: { why: string; fix?: string; nextTryAt?: number };
   plugins: PluginRow[];
+  /** The plugins and programs that aren't Keel's (lib/external.ts). */
+  external?: ExternalRow[];
 }
 
 export interface PluginStatus {
@@ -59,6 +63,8 @@ export interface CodexStatus {
   plugins: Record<string, { version: string | null; form: boolean; held?: string }>;
   /** Why a plugin's hooks don't all run, by project id, then plugin id; `unknown`: nothing could say whether they do. */
   hooks: Record<string, Record<string, { why: string; approve?: boolean; unknown?: boolean; fix?: string }>>;
+  /** The person's own hooks (~/.codex/hooks.json), Keel's left out; absent when Codex didn't say. */
+  userHooks?: { command: string; approved: boolean }[];
 }
 
 export interface StatusProject {
@@ -131,7 +137,7 @@ export function pluginStatus(projects: StatusProject[], has: { claude: boolean; 
 }
 
 const WORDS: Record<PluginState, string> = {
-  ok: '', waiting: 'update waits', pending: 'not applied yet', off: 'switched off', missing: 'not installed', failed: 'install failed', hooks: 'hooks need approval', broken: 'hooks not loaded', none: 'Claude Code only',
+  ok: '', waiting: 'update waits', pending: 'not applied yet', off: 'switched off', missing: 'not installed', failed: 'install failed', hooks: 'hooks need approval', broken: 'hooks not loaded', none: 'Claude Code only', ask: 'needs your yes',
 };
 /** The same for a person, a line each. */
 export function statusLines(s: PluginStatus): string[] {
@@ -140,7 +146,7 @@ export function statusLines(s: PluginStatus): string[] {
   for (const p of s.projects) {
     out.push(p.name);
     if (p.problem) out.push(`  ${p.problem.why}${p.problem.fix ? ` → ${p.problem.fix}` : ''}`);
-    for (const r of p.plugins) {
+    for (const r of [...p.plugins, ...(p.external ?? [])]) {
       out.push(`  ${r.key}: ${[r.claude && `Claude Code ${cell(r.claude)}`, r.codex && `Codex ${cell(r.codex)}`].filter(Boolean).join(' · ')}`);
       for (const c of [r.claude, r.codex]) if (c?.why && c.state !== 'none' && c.state !== 'failed') out.push(`    ${c.why}${c.fix ? ` → ${c.fix}` : ''}`);
     }

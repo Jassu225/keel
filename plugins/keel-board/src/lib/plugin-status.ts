@@ -3,7 +3,7 @@
 // without anything that signs in somewhere. For display only: no Mac decides an install from it.
 import { readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 type Json = Record<string, unknown>;
 const isObj = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -20,11 +20,19 @@ export interface PluginStatusRow {
   claude?: PluginCell;
   codex?: PluginCell;
 }
+/** A plugin or program that isn't Keel's (keel's lib/external.ts ExternalRow); `required`: Keel asks for it. */
+export interface ExternalStatusRow extends PluginStatusRow {
+  title?: string;
+  required?: boolean;
+  updates?: boolean;
+}
 export interface ProjectPluginStatus {
   /** The shared list is the one applied on this Mac; null: the project has no list. */
   applied: boolean | null;
   problem?: { why: string; fix?: string; nextTryAt?: number };
   plugins: PluginStatusRow[];
+  /** Absent: an older keel. */
+  external?: ExternalStatusRow[];
 }
 /** `devices/<id>.pluginStatus`. */
 export interface PluginStatusDoc {
@@ -68,6 +76,13 @@ function cell(v: unknown, home: string): PluginCell | undefined {
   return { state: v.state.slice(0, 20), ...(version ? { version } : {}), ...(why ? { why } : {}), ...(fix ? { fix } : {}) };
 }
 
+function row(r: unknown, home: string): PluginStatusRow[] {
+  if (!isObj(r) || typeof r.key !== 'string') return [];
+  const claude = cell(r.claude, home);
+  const codex = cell(r.codex, home);
+  return [{ key: r.key.slice(0, 120), ...(claude ? { claude } : {}), ...(codex ? { codex } : {}) }];
+}
+
 /** keel's answer (its last JSON line with `apps`) as the store keeps it, without `at`; null when there is none. */
 export function parsePluginStatus(output: string, home = homedir()): Omit<PluginStatusDoc, 'at'> | null {
   for (const line of output.trim().split('\n').reverse()) {
@@ -87,12 +102,14 @@ export function parsePluginStatus(output: string, home = homedir()): Omit<Plugin
       projects[p.id] = {
         applied: typeof p.applied === 'boolean' ? p.applied : null,
         ...(why ? { problem: { why, ...(fix ? { fix } : {}), ...(next ? { nextTryAt: next } : {}) } } : {}),
-        plugins: p.plugins.slice(0, MAX_ROWS).flatMap((r) => {
-          if (!isObj(r) || typeof r.key !== 'string') return [];
-          const claude = cell(r.claude, home);
-          const codex = cell(r.codex, home);
-          return [{ key: r.key.slice(0, 120), ...(claude ? { claude } : {}), ...(codex ? { codex } : {}) }];
-        }),
+        plugins: p.plugins.slice(0, MAX_ROWS).flatMap((r) => row(r, home)),
+        ...(Array.isArray(p.external)
+          ? {
+              external: (p.external as Json[]).slice(0, MAX_ROWS).flatMap((r) =>
+                row(r, home).map((x) => ({ ...x, ...(typeof r.title === 'string' ? { title: r.title.slice(0, 60) } : {}), ...(r.required === true ? { required: true } : {}), ...(r.updates === false ? { updates: false } : {}) })),
+              ),
+            }
+          : {}),
       };
     }
     return { apps: j.apps.filter((a): a is string => typeof a === 'string'), ...(typeof j.codex === 'string' ? { codex: j.codex } : {}), projects };
@@ -127,6 +144,7 @@ export function statusFilesSig(o: { claudeDir: string; codexDir: string; configD
     join(o.configDir, 'projects.json'),
     join(o.configDir, 'apps.json'),
     o.attempts,
+    join(dirname(o.attempts), 'external.json'),
     join(o.codexDir, 'config.toml'),
     join(o.codexDir, 'hooks.json'),
     ...under(join(o.codexDir, 'plugins', 'cache')).flatMap(under).sort(),

@@ -100,6 +100,17 @@ keel config list
   **`keel setup sync --status [--json]`** — only looks: what Claude Code and Codex here
   have of each project's plugins (`lib/plugin-status.ts`; Codex is asked for its hooks'
   approval). keel-board's daemon publishes it for Settings → Plugins.
+  **`keel setup external [--auto]`** — the plugins and programs that aren't Keel's
+  (`external-plugins.ts`, `lib/external.ts`), run by `keel setup sync` after the list
+  (not with `--if-changed`, nor under `keel update` where keel-board's daemon runs, which
+  does it itself), without changing how the sync ends: each project's
+  `settings.externalPlugins` (`{ "<plugin>@<marketplace>": { "from": <git source>, "updates"?:
+  false } }`, written by `keel project plugins add <owner/repo>|remove|updates`), and the
+  programs declared in `keel-plugin.json` `external` (`docs/keel-plugins.md`, "Programs with
+  their own installer"). `install <program> [--yes]` is the person's yes to its installer
+  (`~/.keel/config/apps.json` `external.<id>`, with `updates`); `updates <program> on|off`.
+  What it did, why one failed and what it switched on: `~/.keel/plugins/keel/data/external.json`.
+  Does nothing in try mode.
   **`keel setup claude-installs [--yes] [--dry-run] [--json]`** — moves this Mac to
   installs for the whole user in Claude Code (once, only after a yes; without a
   terminal and `--yes` it changes nothing; a Mac where Claude Code has no record of
