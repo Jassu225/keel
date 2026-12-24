@@ -256,7 +256,7 @@ when it ships.
    plugins have their Codex form since 2026-12-23, not yet seen in a real session: no database ticket of
    KarmaSuite in Codex until its production guard was seen refusing there.
 3. **Permissions.** The profile itself is still made by hand on each Mac, in `~/.codex/config.toml`;
-   `keel setup codex` adds the hosts and folders Keel needs to it. An `allow` rule in
+   `keel setup codex` adds the folders Keel needs to it. An `allow` rule in
    `~/.codex/rules/default.rules` also skips the question, unlike Claude Code's `excludedCommands`.
 
 **Also open**

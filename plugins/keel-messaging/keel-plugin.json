@@ -1,6 +1,6 @@
 {
   "requires": { "keel-board": ">=0.36.0" },
-  "sandbox": { "hosts": ["firestore.googleapis.com"], "write": ["data/waits"] },
+  "sandbox": { "write": ["data/waits"] },
   "data": { "collections": ["messages"] },
   "jobs": [
     {

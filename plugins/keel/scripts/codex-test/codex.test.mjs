@@ -966,19 +966,18 @@ test('Keel in Codex', { skip }, async t => {
     } finally { rmSync(join(home, '.local/bin/keel-messaging'), { force: true }); rmSync(join(wt, 'keel-messaging'), { force: true }); rmSync(join(wt, 'keel'), { force: true }); rmSync(join(wt, 'linear'), { force: true }) }
   })
 
-  await t.test('with a permission profile and the network proxy (default_permissions, as a person sets them up), an allow rule still takes the shim out of the sandbox, called directly or from code mode', async t => {
-    // A profile that writes to the workspace and tmp, with the network on through Codex's proxy: the test's folders are all
+  await t.test('with a permission profile (default_permissions, as a person sets it up), an allow rule still takes the shim out of the sandbox, called directly or from code mode', async t => {
+    // A profile that writes to the workspace and tmp, with the network on: the test's folders are all
     // in tmp, so a write proves nothing here. What a sandboxed command can't do is see its parent process (`ps`), which is what
     // `keel session restart` needs, or listen on a local socket, which is what tsx (behind linear, slack, grain) does at start.
-    // The proxy is the person's own setting and covers allowed commands too: only reported (it blocks every host not on their list).
     const listen = `node -e 'const s=require("net").createServer().on("error",e=>{console.log("LISTEN-FAIL "+e.code);process.exit(0)});s.listen(require("path").join(require("os").tmpdir(),"k"+process.pid+".sock"),()=>{console.log("LISTEN-OK");s.close()})'`
-    const stub = path => { put(path, `#!/bin/bash\nif ps -o pid= -p "$PPID" >/dev/null 2>&1; then echo "PS-OK"; else echo "PS-FAIL"; fi\n${listen}\necho "PROXY=\${HTTPS_PROXY:-\${https_proxy:-none}}"\n`); chmodSync(path, 0o755) }
+    const stub = path => { put(path, `#!/bin/bash\nif ps -o pid= -p "$PPID" >/dev/null 2>&1; then echo "PS-OK"; else echo "PS-FAIL"; fi\n${listen}\n`); chmodSync(path, 0o755) }
     const probe = join(T, 'probe-bin', 'probe')
     stub(join(home, '.local/bin/keel-messaging')); stub(probe)
     const was = readFileSync(config, 'utf8')
     // Top-level keys first (TOML puts a key after a table header into that table), the tables at the end.
     const setPolicy = policy => writeFileSync(config, `approval_policy = "${policy}"\ndefault_permissions = "keel-test"\n` + was +
-      '\n[features]\nnetwork_proxy = true\ncode_mode = true\n\n[permissions.keel-test]\nextends = ":workspace"\n\n[permissions.keel-test.network]\nenabled = true\nallow_local_binding = true\n\n[permissions.keel-test.network.domains]\n"github.com" = "allow"\n')
+      '\n[features]\ncode_mode = true\n\n[permissions.keel-test]\nextends = ":workspace"\n\n[permissions.keel-test.network]\nenabled = true\nallow_local_binding = true\n')
     const output = run => { const item = JSON.parse(run.requests.at(-1)).input.find(i => /call_output/.test(i.type ?? '')); return typeof item.output === 'string' ? item.output : JSON.stringify(item.output) }
     const line = run => output(run).replace(/\\n|\s+/g, ' ').slice(0, 400)
     try {
@@ -1010,7 +1009,7 @@ test('Keel in Codex', { skip }, async t => {
     const listen = `node -e 'const s=require("net").createServer().on("error",e=>{console.log("LISTEN-FAIL "+e.code);process.exit(0)});s.listen(require("path").join(require("os").tmpdir(),"k"+process.pid+".sock"),()=>{console.log("LISTEN-OK");s.close()})'`
     const probeStub = `#!/bin/bash\nif ps -o pid= -p "$PPID" >/dev/null 2>&1; then echo "PS-OK"; else echo "PS-FAIL"; fi\n${listen}\n`
     const was = readFileSync(config, 'utf8'), wtConfig = join(wt, '.codex/config.toml'), wtWas = existsSync(wtConfig) ? readFileSync(wtConfig, 'utf8') : null
-    const base = { fs: '', roots: '', domains: '"github.com" = "allow"\n', project: '' }
+    const base = { fs: '', roots: '', domains: '', project: '' }
     const q = p => JSON.stringify(p)
     const kb = join(home, 'kb'), gitRead = `${q(join(kb, '.git/hooks'))} = "read"\n${q(join(kb, '.git/config'))} = "read"\n${q(join(kb, '.git/config.worktree'))} = "read"\n`
     const locals = '"github.com" = "allow"\n"localhost" = "allow"\n"127.0.0.1" = "allow"\n'
@@ -1037,10 +1036,10 @@ test('Keel in Codex', { skip }, async t => {
     const verdict = got => (/PS-OK/.test(got) ? 'out' : /PS-FAIL/.test(got) ? 'in' : null)
     const write = v => {
       writeFileSync(config, 'approval_policy = "on-request"\ndefault_permissions = "keel-test"\n' + was +
-        `\n[features]\nnetwork_proxy = true\n\n[permissions.keel-test]\nextends = ":workspace"\n` +
+        `\n[permissions.keel-test]\nextends = ":workspace"\n` +
         (v.fs ? `\n[permissions.keel-test.filesystem]\n${v.fs}` : '') +
         (v.roots ? `\n[permissions.keel-test.filesystem.":workspace_roots"]\n${v.roots}` : '') +
-        `\n[permissions.keel-test.network]\nenabled = true\nallow_local_binding = true\n\n[permissions.keel-test.network.domains]\n${v.domains}`)
+        `\n[permissions.keel-test.network]\nenabled = true\nallow_local_binding = true\n${v.domains ? `\n[permissions.keel-test.network.domains]\n${v.domains}` : ''}`)
       if (v.project) writeFileSync(wtConfig, (wtWas ?? '') + `\n[permissions.keel-test.filesystem]\n${v.project}`)
       else if (wtWas !== null) writeFileSync(wtConfig, wtWas); else rmSync(wtConfig, { force: true })
     }
@@ -1085,7 +1084,7 @@ test('Keel in Codex', { skip }, async t => {
     const realGit = execFileSync('/bin/sh', ['-c', 'command -v git'], { env, encoding: 'utf8' }).trim()
     // The control first: where Codex's sandbox can't start, nothing below tells anything, and no repository is made.
     const psProbe = join(T, 'probe-bin', 'probe-ps'); put(psProbe, '#!/bin/bash\nif ps -o pid= -p "$PPID" >/dev/null 2>&1; then echo "PS-OK"; else echo "PS-FAIL"; fi\n'); chmodSync(psProbe, 0o755)
-    const profile = `approval_policy = "on-request"\ndefault_permissions = "keel-test"\n${was}\n[features]\nnetwork_proxy = true\n\n[permissions.keel-test]\nextends = ":workspace"\n\n[permissions.keel-test.network]\nenabled = true\nallow_local_binding = true\n\n[permissions.keel-test.network.domains]\n"github.com" = "allow"\n`
+    const profile = `approval_policy = "on-request"\ndefault_permissions = "keel-test"\n${was}\n[permissions.keel-test]\nextends = ":workspace"\n\n[permissions.keel-test.network]\nenabled = true\nallow_local_binding = true\n`
     let repo = null
     try {
       writeFileSync(config, profile)
@@ -1235,10 +1234,10 @@ rm -f "$T/.git" 2>/dev/null; if [ -e "$T/.git" ]; then echo "RM-NO tree/.git"; e
         let text = 'approval_policy = "never"\ndefault_permissions = "keel-test"\n' + was + `\n[permissions.keel-test]\nextends = ":workspace"\n\n[permissions.keel-test.filesystem]\n${toml(entries)}\n\n[projects.${JSON.stringify(mainCo)}]\ntrust_level = "trusted"\n`
         if (project === SHIPPED) {
           // Written the way keel setup codex writes them. Codex reads `~` as this test's HOME (the throwaway one), which the probe folder is not under, so the paths come out absolute here.
-          const folders = mainGitFolders(gd, 'main'), plan = planSandbox(text, { folders }, { home })
-          assert.ok(plan.plain && folders.length >= 3 && plan.add.fs.length === folders.length, `planSandbox adds ${folders.length} entries: ${JSON.stringify(plan.why ?? plan.add)}`)
+          const folders = mainGitFolders(gd, 'main'), plan = planSandbox(text, folders, { home })
+          assert.ok(plan.plain && folders.length >= 3 && plan.add.length === folders.length, `planSandbox adds ${folders.length} entries: ${JSON.stringify(plan.why ?? plan.add)}`)
           text = plan.toml
-          t.diagnostic(`wtgit-probe shipped global entries: ${plan.add.fs.map(f => `${f.path}=${f.mode}`).join(', ')}`)
+          t.diagnostic(`wtgit-probe shipped global entries: ${plan.add.map(f => `${f.path}=${f.mode}`).join(', ')}`)
         }
         writeFileSync(config, text)
         rmSync(join(tree, '.codex'), { recursive: true, force: true })

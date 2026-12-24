@@ -212,14 +212,7 @@ extends = ":workspace"                  # read everywhere, write in the worktree
 "**/.env" = "deny"                      # Claude Code's denyRead
 
 [permissions.project.network]
-enabled = true
-
-[permissions.project.network.domains]   # Claude Code's allowedDomains
-"registry.npmjs.org" = "allow"
-"github.com" = "allow"
-
-[features]
-network_proxy = true                    # needed for the domain list to count
+enabled = true                          # off in ":workspace"; on, commands reach every host
 ```
 
 The counterpart of Claude Code's `excludedCommands` is a rules file in `~/.codex/rules/`
@@ -242,11 +235,9 @@ Keel's own commands need no rule of yours: `keel setup codex` writes `keel.rules
 reading Keel commands run freely and changes ask.
 
 A profile with a `deny` or `none` entry keeps every command inside the sandbox, the ones a
-rule allows too, and its `network.domains` list applies to them. So Keel's commands need the
-hosts they reach in that list (`firestore.googleapis.com` for keel-board and keel-messaging,
-`api.linear.app` for keel-linear, ...: each plugin declares its own in `keel-plugin.json`,
-`sandbox.hosts`), and each project's knowledge base writable, with its `.git` writable and
-its `.git/hooks`, `.git/config` and `.git/config.worktree` read-only so a `git pull` works.
+rule allows too. So Keel's commands need the network on there (`enabled = true` above, yours to
+set), and each project's knowledge base writable, with its `.git` writable and its
+`.git/hooks`, `.git/config` and `.git/config.worktree` read-only so a `git pull` works.
 A ticket worktree's `git add` and `git commit` write the main checkout's `.git`, so each
 project's main checkout gets its `.git/objects`, `.git/refs` and `.git/logs` (and `.git/reftable`
 where the repository has one) writable (once per git common dir, never a glob; hooks, config and the rest stay read-only), and the worktree's own
@@ -263,20 +254,22 @@ command that stages one after a turn's last hook, `codex resume` or a plain `cod
 that app's own start hook runs it, maybe after the app's first git call), or the board's own worktree
 removal command; and a repository left unstaged in the folder is only reported: delete it. `keel setup codex` asks
 about this **separately** from the rest (`--sandbox` answers yes; it is never done by
-`keel update`): it lists every host with the plugin that needs it and every folder
-with why, and on yes adds only the lines your profile lacks, keeping a copy of the old file
+`keel update`): it lists every folder with why, and on yes adds only the lines your profile lacks, keeping a copy of the old file
 (`config.toml.keel-bak-<YYYYMMDD-HHMMSS>`, a new one each time) and putting it back if Codex can't read the result. It writes only
-into a plain profile (`default_permissions = "<name>"` and ordinary `[permissions.<name>.filesystem]`
-and `[permissions.<name>.network.domains]` tables; no inline tables or dotted keys); for any
+into a plain profile (`default_permissions = "<name>"` and an ordinary `[permissions.<name>.filesystem]`
+table; no inline table or dotted keys); for any
 other, `keel doctor` (the `codex:sandbox` line) prints the lines to add by hand. A key
-you already have with another value stays as it is and is reported. The hosts count only
-with `[features] network_proxy = true`, which Keel does not switch on.
+you already have with another value stays as it is and is reported.
+
+Codex can also limit which hosts sandboxed commands reach, with a proxy of its own
+(`[features] network_proxy = true` and a `[permissions.<name>.network.domains]` list). Keel
+doesn't set that up or check it: with it on, a command of Keel's that a host is missing for
+fails, and the list is yours to fill.
 
 Claude Code's sandbox gets the same folders: `keel setup claude-settings` adds each project's
 knowledge base to `sandbox.filesystem.allowWrite` of the project's own
 `.claude/settings.local.json` (its worktrees read it too), merging, never twice
-(`keel doctor`: `claude:sandbox`). Claude Code needs no hosts: Keel's commands are
-excluded from its sandbox.
+(`keel doctor`: `claude:sandbox`).
 
 ## Statusline
 

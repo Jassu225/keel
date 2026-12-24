@@ -5,27 +5,11 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
 
 ## Codex (this Mac's own setup)
 
-- **Take Codex's network proxy out of Keel** (user, 2026-12-22). Keel's setup
-  for a Codex permission profile assumes Codex's network proxy
-  (`[features] network_proxy = true` and a host list in
-  `[permissions.<name>.network.domains]`). Remove that part:
-  - `keel setup codex` stops offering hosts (`plan.add.hosts`,
-    `networkProxyOn` in `codex-setup.mjs`), the doctor's `codex:sandbox` stops
-    naming missing ones, and the plugins' `keel-plugin.json` `sandbox.hosts`
-    goes (keel-board, keel-messaging, keel-linear, keel-slack;
-    `docs/keel-plugins.md`). The writable folders stay.
-  - README's Codex profile example loses `network_proxy` and the domain list.
-  - `lib/session-env.sh`'s cleanup of a leftover Codex proxy stays while a Mac
-    may still have the proxy on; then it can go.
-  - Until this ships, the doctor and `keel setup codex` still ask for the hosts
-    on a Mac whose list was removed: answer no.
-  Know before doing it: with the proxy off and `network.enabled = true`, Codex
-  gives sandboxed commands the whole network (OpenAI's docs, "Agent approvals &
-  security"), so nothing limits which hosts they reach. And Claude Code isn't
-  without a proxy: its sandbox has one as soon as it is on
-  (`sandbox.network.allowedDomains`); Keel's commands don't meet it there only
-  because they are excluded from the sandbox, which a Codex profile with `deny`
-  entries doesn't allow.
+- **Drop the clean-up of a leftover Codex proxy** (`lib/session-env.sh`,
+  `kse_codex_proxy_names`, and what calls it: `lib/terminal.sh`, `keel-claude`,
+  `keel-codex`, keel-board's `scripts/bootstrap.sh`) once no Mac has
+  `network_proxy = true` in `~/.codex/config.toml` any more. The rest of the proxy
+  left Keel in 2.49.0; the clean-up of tokens in the same file stays.
 
 - **Pin the allow rules in `~/.codex/rules/default.rules`.** Codex matches an
   allow rule by the command's name, not by where the program lives, so a

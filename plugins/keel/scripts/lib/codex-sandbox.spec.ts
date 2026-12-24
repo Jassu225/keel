@@ -23,14 +23,13 @@ mkdirSync(process.env.CODEX_HOME, { recursive: true })
 const m = await import('../codex-setup.mjs')
 
 const H = '/home/me'
-const plan = (toml: string, folders: object[] = [], hosts: object[] = []) => m.planSandbox(toml, { folders, hosts }, { home: H })
+const plan = (toml: string, folders: object[] = []) => m.planSandbox(toml, folders, { home: H })
 const KB = [
   { path: `${H}/git/kb`, mode: 'write', why: 'kb' },
   { path: `${H}/git/kb/.git`, mode: 'write', why: 'kb' },
   { path: `${H}/git/kb/.git/hooks`, mode: 'read', why: 'kb' },
   { path: `${H}/git/kb/.git/config`, mode: 'read', why: 'kb' },
 ]
-const hosts = (...h: string[]) => h.map((host) => ({ host, from: ['x'] }))
 
 const PERSON = `# my Codex config, hands off
 model = "gpt-5"   # a trailing comment
@@ -51,24 +50,22 @@ extends = ":workspace"      # read everywhere
 [permissions.mine.network]
 enabled = true
 
+# Codex's own proxy: mine, Keel has no part in it
 [permissions.mine.network.domains]
-# only what I use
 "github.com" = "allow"
-"firestore.googleapis.com" = "allow"
 
 [features]
 network_proxy = true
 `
 
-test('hosts and the knowledge base: only the missing lines are added, every other byte stays, a deny entry is still there', () => {
-  const r = plan(PERSON, KB, hosts('firestore.googleapis.com', 'storage.googleapis.com', 'api.linear.app'))
+test('the knowledge base: only the missing lines are added, every other byte stays, a deny entry is still there', () => {
+  const r = plan(PERSON, KB)
   assert.equal(r.plain, true)
-  assert.deepEqual(r.add.hosts.map((h: { host: string }) => h.host), ['storage.googleapis.com', 'api.linear.app'])
-  assert.equal(r.add.fs.length, 4)
+  assert.equal(r.add.length, 4)
   const expected = PERSON.replace(
     '"~/Documents" = "none"   # private\n',
     '"~/Documents" = "none"   # private\n"~/git/kb" = "write"\n"~/git/kb/.git" = "write"\n"~/git/kb/.git/hooks" = "read"\n"~/git/kb/.git/config" = "read"\n',
-  ).replace('"firestore.googleapis.com" = "allow"\n', '"firestore.googleapis.com" = "allow"\n"storage.googleapis.com" = "allow"\n"api.linear.app" = "allow"\n')
+  )
   assert.equal(r.toml, expected)
   assert.ok(r.toml.includes('"~/.ssh" = "deny"'), 'the deny entry is untouched')
   assert.ok(r.toml.includes('# my Codex config, hands off'), 'comments stay')
@@ -78,40 +75,30 @@ test('hosts and the knowledge base: only the missing lines are added, every othe
 })
 
 test('a second run changes nothing', () => {
-  const first = plan(PERSON, KB, hosts('storage.googleapis.com'))
-  const second = plan(first.toml, KB, hosts('storage.googleapis.com'))
+  const first = plan(PERSON, KB)
+  const second = plan(first.toml, KB)
   assert.equal(second.toml, first.toml)
-  assert.deepEqual(second.add, { fs: [], hosts: [] })
+  assert.deepEqual(second.add, [])
   assert.deepEqual(second.kept, [])
 })
 
 test('an existing key with another value is left alone and reported; the same value in the absolute form counts as there', () => {
   const toml = PERSON.replace('"~/Documents" = "none"', '"~/Documents" = "none"\n"/home/me/git/kb" = "read"\n"~/git/kb/.git/hooks" = "read"')
-    .replace('"github.com" = "allow"', '"github.com" = "allow"\n"api.linear.app" = "deny"')
-  const r = plan(toml, KB, hosts('api.linear.app'))
-  assert.deepEqual(r.kept, [
-    { table: 'filesystem', key: '~/git/kb', have: 'read', want: 'write' },
-    { table: 'network.domains', key: 'api.linear.app', have: 'deny', want: 'allow' },
-  ])
-  assert.deepEqual(r.add.fs.map((f: { path: string }) => f.path), [`${H}/git/kb/.git`, `${H}/git/kb/.git/config`], 'the hooks entry is there already')
-  assert.equal(r.toml.match(/api\.linear\.app/g)?.length, 1)
+  const r = plan(toml, KB)
+  assert.deepEqual(r.kept, [{ key: '~/git/kb', have: 'read', want: 'write' }])
+  assert.deepEqual(r.add.map((f: { path: string }) => f.path), [`${H}/git/kb/.git`, `${H}/git/kb/.git/config`], 'the hooks entry is there already')
   assert.equal(r.toml.match(/"~?\/?(home\/me\/)?git\/kb" /g)?.length, 1, 'the folder is not added a second time')
 })
 
-test('a profile with no filesystem or domains table gets them after its last table; no network table means no hosts', () => {
-  const toml = `default_permissions = "p"\n\n[permissions.p]\nextends = ":workspace"\n\n[permissions.p.network]\nenabled = true\n\n# something else\n[features]\ncode_mode = true\n`
-  const r = plan(toml, [KB[0]], hosts('slack.com'))
-  assert.equal(r.toml, `default_permissions = "p"\n\n[permissions.p]\nextends = ":workspace"\n\n[permissions.p.network]\nenabled = true\n\n[permissions.p.filesystem]\n"~/git/kb" = "write"\n\n[permissions.p.network.domains]\n"slack.com" = "allow"\n\n# something else\n[features]\ncode_mode = true\n`)
-  const bare = plan(`default_permissions = "p"\n\n[permissions.p]\nextends = ":workspace"\n`, [KB[0]], hosts('slack.com'))
-  assert.equal(bare.toml, `default_permissions = "p"\n\n[permissions.p]\nextends = ":workspace"\n\n[permissions.p.filesystem]\n"~/git/kb" = "write"\n`)
-  assert.deepEqual(bare.skipped.map((h: { host: string }) => h.host), ['slack.com'])
-  assert.deepEqual(bare.add.hosts, [])
-})
-
-test('the new tables of a profile whose domains table is its last come out in the right order', () => {
-  const toml = `default_permissions = "p"\n[permissions.p]\n[permissions.p.network.domains]\n"a.com" = "allow"\n`
-  const r = plan(toml, [KB[0]], hosts('slack.com'))
-  assert.equal(r.toml, `default_permissions = "p"\n[permissions.p]\n[permissions.p.network.domains]\n"a.com" = "allow"\n"slack.com" = "allow"\n\n[permissions.p.filesystem]\n"~/git/kb" = "write"\n`)
+test('a profile with no filesystem table gets one after its last table, whatever its network part looks like', () => {
+  const kb = '\n[permissions.p.filesystem]\n"~/git/kb" = "write"\n'
+  const head = 'default_permissions = "p"\n\n[permissions.p]\nextends = ":workspace"\n'
+  const added = (profile: string, rest = '') => assert.equal(plan(`${head}${profile}${rest}`, [KB[0]]).toml, `${head}${profile}${kb}${rest}`)
+  added('')
+  added('\n[permissions.p.network]\nenabled = true\n', '\n# something else\n[features]\ncode_mode = true\n')
+  added('\n[permissions.p.network.domains]\n"a.com" = "allow"\n')
+  added('\n[permissions.p.network]\ndomains = { "a.com" = "allow" }\n')
+  added('network = { enabled = true }\n')
 })
 
 test('a profile Keel will not write: inline tables, dotted keys, no table, a built-in profile, no profile at all', () => {
@@ -119,14 +106,13 @@ test('a profile Keel will not write: inline tables, dotted keys, no table, a bui
     ['inline', `default_permissions = "p"\n[permissions.p]\nfilesystem = { "~/.ssh" = "deny" }\n`],
     ['dotted', `default_permissions = "p"\n[permissions.p]\nfilesystem."~/.ssh" = "deny"\n`],
     ['dotted at the top', `default_permissions = "p"\npermissions.p.filesystem."~/.ssh" = "deny"\n`],
-    ['an inline table of domains', `default_permissions = "p"\n[permissions.p]\n[permissions.p.network]\ndomains = { "a.com" = "allow" }\n`],
     ['an inline entry', `default_permissions = "p"\n[permissions.p]\n[permissions.p.filesystem]\n"~/.ssh" = { access = "deny" }\n`],
     ['no table for the profile', `default_permissions = "p"\n[permissions.other]\n`],
     ['a built-in profile', `default_permissions = ":workspace"\n`],
     ['a profile inside [permissions]', `default_permissions = "p"\n[permissions]\np = { extends = ":workspace" }\n`],
   ]
   for (const [name, toml] of cases) {
-    const r = plan(toml, KB, hosts('slack.com'))
+    const r = plan(toml, KB)
     assert.equal(r.plain, false, name)
     assert.equal(r.toml, toml, `${name}: nothing written`)
     assert.ok(r.why, name)
@@ -136,21 +122,7 @@ test('a profile Keel will not write: inline tables, dotted keys, no table, a bui
   assert.equal(none.none, true)
 })
 
-test('remoteHost and validHost: https, ssh and scp forms; plain host names only', () => {
-  assert.equal(m.remoteHost('https://github.com/org/kb.git'), 'github.com')
-  assert.equal(m.remoteHost('https://user@GitHub.com:443/org/kb.git'), 'github.com')
-  assert.equal(m.remoteHost('ssh://git@git.example.org:2222/org/kb.git'), 'git.example.org')
-  assert.equal(m.remoteHost('git@github.com:org/kb.git'), 'github.com')
-  assert.equal(m.remoteHost('/Users/me/remote.git'), null)
-  assert.equal(m.remoteHost(null), null)
-  for (const ok of ['api.linear.app', 'slack.com', 'localhost']) assert.equal(m.validHost(ok), true, ok)
-  for (const bad of ['*.slack.com', 'Slack.com', 'a b.com', 'https://slack.com', 'slack.com:443', '.slack.com', 'a..b', '', 7]) assert.equal(m.validHost(bad), false, String(bad))
-})
-
-test('profileOf and networkProxyOn read quoted keys and comments', () => {
-  assert.equal(m.networkProxyOn(PERSON), true)
-  assert.equal(m.networkProxyOn(PERSON.replace('network_proxy = true', 'network_proxy = false')), false)
-  assert.equal(m.networkProxyOn('features.network_proxy = true\n'), true)
+test('profileOf reads quoted keys and comments', () => {
   const q = m.profileOf(`default_permissions = 'my profile'\n[permissions."my profile"]\n[permissions."my profile".filesystem] # note\n"a" = "write"\n`)
   assert.equal(q.plain, true)
   assert.equal(q.name, 'my profile')
@@ -159,7 +131,7 @@ test('profileOf and networkProxyOn read quoted keys and comments', () => {
 test('applySandbox: backup, write, and a config Codex cannot read is put back', () => {
   const home = tmp(), config = join(home, 'config.toml')
   writeFileSync(config, PERSON)
-  const p = plan(PERSON, KB, hosts('storage.googleapis.com'))
+  const p = plan(PERSON, KB)
   const ok = m.applySandbox(p, { config, check: () => null, now: new Date('2026-12-19T07:08:09.123Z') })
   assert.equal(ok.ok, true)
   assert.equal(readFileSync(config, 'utf8'), p.toml)
@@ -249,7 +221,7 @@ test('sandboxNeeds: a plugin\'s sandbox.write folders inside its own Keel folder
       assert.deepEqual(mine.map((f: { path: string }) => f.path).sort(), [join(base, 'config', 'x', 'y'), join(base, 'data', 'waits')])
       for (const f of mine) { assert.equal(f.mode, 'write'); assert.ok(existsSync(f.path), `made: ${f.path}`) }
       for (const bad of ['../escape', 'data/../up', '/abs', 'other/z']) assert.ok(needs.notes.some((n: string) => n.includes(`"${bad}" in sandbox.write`)), bad)
-      assert.ok(needs.hosts.some((h: { host: string }) => h.host === 'api.example.com'), 'hosts still read')
+      assert.equal(needs.notes.length, 4, 'sandbox.hosts, retired, is ignored')
     })
   } finally { if (was === undefined) delete process.env.KEEL_ROOT_FAKE_WRITER; else process.env.KEEL_ROOT_FAKE_WRITER = was }
 })
@@ -296,7 +268,7 @@ test('autoStops: the git stop names the way out for the profile: keel setup code
     assert.doesNotMatch(builtin[0], /keel setup codex \(its sandbox offer\)/)
     const inline = gitStop('default_permissions = "mine"\n[permissions.mine]\nextends = ":workspace"\nfilesystem = { "/x" = "read" }\n')
     assert.equal(inline.length, 1)
-    assert.match(inline[0], /Keel can't write your profile, because its `filesystem` or `network` is an inline table or dotted keys\. Add by hand: in \[permissions\.mine\.filesystem\]: /)
+    assert.match(inline[0], /Keel can't write your profile, because its `filesystem` is an inline table or dotted keys\. Add by hand: in \[permissions\.mine\.filesystem\]: /)
     for (const n of ['objects', 'refs', 'logs']) assert.ok(inline[0].includes(`${JSON.stringify(join(a, '.git', n))} = "write"`), n)
     assert.doesNotMatch(inline[0], /keel setup codex \(its sandbox offer\)/)
   })
@@ -443,19 +415,19 @@ function mac(profile: string) {
   return { home, codexHome, env, run, config, runWith: (extra: Record<string, string>, ...args: string[]) => spawnSync(process.execPath, [SETUP, ...args], { encoding: 'utf8', env: { ...env, ...extra }, cwd: project, input: '', timeout: 120_000 }) }
 }
 
-const PROFILE = `# mine\napproval_policy = "on-request"\ndefault_permissions = "mine"\n\n[permissions.mine]\nextends = ":workspace"\n\n[permissions.mine.filesystem]\n"~/.ssh" = "deny"\n\n[permissions.mine.network]\nenabled = true\n\n[permissions.mine.network.domains]\n"github.com" = "allow"\n\n[features]\nnetwork_proxy = true\n`
+const PROFILE = `# mine\napproval_policy = "on-request"\ndefault_permissions = "mine"\n\n[permissions.mine]\nextends = ":workspace"\n\n[permissions.mine.filesystem]\n"~/.ssh" = "deny"\n\n[permissions.mine.network]\nenabled = true\n`
 
-test('keel setup codex --sandbox adds the hosts of the plugins switched on, the knowledge base remote, its folders and .git; a second run changes nothing', () => {
+test('keel setup codex --sandbox adds the git folders of the main checkouts, the knowledge base and its .git, and no host; a second run changes nothing', () => {
   const x = mac(PROFILE)
   const before = x.config()
   const out = x.run('setup', '--sandbox')
   assert.equal(out.status, 0, out.stdout + out.stderr)
   const after = x.config()
   for (const line of before.split('\n')) assert.ok(after.split('\n').includes(line), `kept: ${line}`)
-  for (const l of ['"api.linear.app" = "allow"', '"uploads.linear.app" = "allow"', '"git.example.org" = "allow"', '"~/git/kb" = "write"', '"~/git/kb/.git" = "write"', '"~/git/kb/.git/hooks" = "read"', '"~/git/kb/.git/config" = "read"', '"~/git/kb/.git/config.worktree" = "read"', '"~/work/app/.git/objects" = "write"', '"~/work/app/.git/refs" = "write"', '"~/work/app/.git/logs" = "write"']) assert.ok(after.includes(l), l)
+  for (const l of ['"~/git/kb" = "write"', '"~/git/kb/.git" = "write"', '"~/git/kb/.git/hooks" = "read"', '"~/git/kb/.git/config" = "read"', '"~/git/kb/.git/config.worktree" = "read"', '"~/work/app/.git/objects" = "write"', '"~/work/app/.git/refs" = "write"', '"~/work/app/.git/logs" = "write"']) assert.ok(after.includes(l), l)
   assert.ok(!after.split('\n').some((l) => /^"[^"]*\*[^"]*" = "write"/.test(l)), 'no glob with write')
   assert.ok(!after.includes('"~/work/app/.git" ') && !after.includes('/hooks" = "write"'), 'nothing else of the main .git becomes writable')
-  assert.ok(!after.includes('slack.com'), 'a plugin that is not switched on adds no host')
+  assert.ok(!after.includes('domains') && !after.includes('linear.app') && !after.includes('git.example.org'), 'no host')
   const baks = readdirSync(x.codexHome).filter((n) => /^config\.toml\.keel-bak-\d{8}-\d{6}$/.test(n))
   assert.equal(baks.length, 1, baks.join(','))
   assert.equal(readFileSync(join(x.codexHome, baks[0]), 'utf8'), before)
@@ -474,12 +446,12 @@ test('keel setup codex without --sandbox and without a terminal: says what it wo
   const out = x.run('setup')
   assert.equal(x.config(), before)
   assert.match(out.stdout, /Not done: add what Keel's commands need to your Codex permission profile "mine"/)
-  assert.match(out.stdout, /api\.linear\.app {2}\(keel-linear\)/)
-  assert.match(out.stdout, /git\.example\.org {2}\(the knowledge base's remote \(App\)\)/)
+  assert.match(out.stdout, /~\/git\/kb = "write" {2}\(the knowledge base of App\)/)
+  assert.doesNotMatch(out.stdout, /hosts|domains|network_proxy|linear\.app/)
   assert.match(out.stdout, /~\/git\/kb\/\.git\/hooks = "read"/)
   assert.match(out.stdout, /To do it: keel setup codex --sandbox/)
   const line = x.run('doctor').stdout.split('\n').find((l) => l.startsWith('codex:sandbox\t')) ?? ''
-  assert.match(line, /^codex:sandbox\twarn\t0\t.*lacks what Keel's commands need: .*api\.linear\.app.*\tkeel setup codex/, line)
+  assert.match(line, /^codex:sandbox\twarn\t0\t.*lacks what Keel's commands need: .*~\/git\/kb = "write".*\tkeel setup codex/, line)
 })
 
 test('an inline-table profile: nothing written, the doctor prints the lines to add', () => {
@@ -487,7 +459,7 @@ test('an inline-table profile: nothing written, the doctor prints the lines to a
   const before = x.config()
   const out = x.run('setup', '--sandbox')
   assert.equal(x.config(), before)
-  assert.match(out.stdout, /Not done: Keel can't add what its commands need to your Codex permission profile, because its `filesystem` or `network` is an inline table/)
+  assert.match(out.stdout, /Not done: Keel can't add what its commands need to your Codex permission profile, because its `filesystem` is an inline table/)
   const line = x.run('doctor').stdout.split('\n').find((l) => l.startsWith('codex:sandbox\t')) ?? ''
   assert.match(line, /Add by hand: in \[permissions\.<profile>\.filesystem\]: "~\/work\/app\/\.git\/objects" = "write", .*"~\/git\/kb" = "write"/, line)
 })
@@ -505,7 +477,7 @@ test('no default_permissions: nothing is offered or written, the doctor only inf
 test('a write Codex cannot read is rolled back and said so', () => {
   const x = mac(PROFILE)
   const before = x.config()
-  const out = x.runWith({ STUB_BREAK_ON: 'api.linear.app' }, 'setup', '--sandbox')
+  const out = x.runWith({ STUB_BREAK_ON: 'git/kb' }, 'setup', '--sandbox')
   assert.equal(out.status, 1, out.stdout + out.stderr)
   assert.equal(x.config(), before, 'put back')
   assert.match(out.stdout, /Codex can't read .*config\.toml with those lines \(Error loading configuration: bad value in config\.toml\), so it was put back as it was/)
@@ -564,7 +536,7 @@ test('keel setup codex worktree: no permissions block in the main checkout, with
   assert.match(worktreeToml(quoted, linked(quoted).wt), /\[permissions\."my profile"\.filesystem\]\n/)
 })
 
-const FREE = `# mine\napproval_policy = "on-request"\ndefault_permissions = "mine"\n\n[permissions.mine]\nextends = ":workspace"\n\n[permissions.mine.network]\nenabled = true\n\n[permissions.mine.network.domains]\n"github.com" = "allow"\n\n[features]\nnetwork_proxy = true\n`
+const FREE = `# mine\napproval_policy = "on-request"\ndefault_permissions = "mine"\n\n[permissions.mine]\nextends = ":workspace"\n\n[permissions.mine.network]\nenabled = true\n`
 
 test('doctor codex:auto: git push and gh are named for a profile with deny entries, and not for a deny-free one whose rules allow them', () => {
   const autoLine = (profile: string, rules: string | null) => {

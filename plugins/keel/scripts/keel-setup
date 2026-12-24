@@ -33,7 +33,7 @@
 #                                  (Keel's plugins, off by default; its hooks; its command rules)
 #                                  and asks first. Separate questions: the Plannotator Inbox
 #                                  (--inbox) and what Keel's commands need in your permission
-#                                  profile (--sandbox: hosts, knowledge base folders, its .git;
+#                                  profile (--sandbox: the main checkouts' git folders, the knowledge base;
 #                                  only missing lines, only a plain profile, a backup first).
 #                                  Approving the hooks is yours: /hooks in Codex
 #   keel setup version [--json]      each Keel plugin's version: the copy the commands run,

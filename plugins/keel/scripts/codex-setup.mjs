@@ -43,11 +43,11 @@
 //     decision 4): `default_tools_approval_mode = "approve"` runs its tools with no question, for
 //     EVERY Codex session on the Mac, so setup asks about it on its own (--inbox says yes).
 //   - what Keel's commands need inside the person's permission profile (docs/codex-sandbox-fixes-plan.md,
-//     section 3): the hosts the plugins declare (keel-plugin.json `sandbox.hosts`) and the knowledge
-//     base's remote, the knowledge bases' and the memory clone's folders, and the knowledge base's
-//     .git (write, hooks and config read). Only missing keys are added, only to a plain profile, only
-//     after a question of its own (--sandbox says yes), never from `update`; config.toml is backed up
-//     and put back when Codex can't read the result.
+//     section 3): the folders its plugins declare (keel-plugin.json `sandbox.write`), the main checkouts'
+//     git folders, the knowledge bases' and the memory clone's folders, and the knowledge base's .git
+//     (write, hooks and config read). Folders only: which hosts a session reaches is the person's.
+//     Only missing keys are added, only to a plain profile, only after a question of its own (--sandbox
+//     says yes), never from `update`; config.toml is backed up and put back when Codex can't read the result.
 // Its status line is in none of these: keel-codex passes it on the command line.
 import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
@@ -704,7 +704,7 @@ export function autoStops(cfg = read(CONFIG) ?? '', rulesDir = join(CODEX_HOME, 
         ? `git add and git commit in a ticket worktree (they write the main checkout's .git, and your permission profile has deny entries, or a shape Keel can't read so it assumes it does: either keeps every command sandboxed, one a rule allows too): the profile lacks write for the objects, refs and logs folders of ${lacking.map(m => m.label).join(', ')}`
         : `git add and git commit in a ticket worktree (they write the main checkout's .git; a rule allowing git takes plain \`git -C <dir> add\` and \`git -C <dir> commit -m "…"\` out of the sandbox, but a heredoc or \`$(…)\` message, \`cd x && git\` or \`VAR=x git\` stays in, so the profile still needs the main checkouts' objects, refs and logs): the profile lacks write for the objects, refs and logs folders of ${lacking.map(m => m.label).join(', ')}`
       const fix = p.builtin ? `a built-in profile (${profileDefault(cfg)}) can't hold those entries, so a worktree gets none: make a profile of your own (a [permissions.<name>] table with extends = ":workspace") the default_permissions, then keel setup codex adds them`
-        : !p.plain ? `Keel can't write your profile, because ${p.why}. Add by hand: ${handLines({ hosts: [], folders: lacking.flatMap(m => mainGitFolders(m.common, m.label)) }, profileName(cfg) ?? '<profile>')}`
+        : !p.plain ? `Keel can't write your profile, because ${p.why}. Add by hand: ${handLines(lacking.flatMap(m => mainGitFolders(m.common, m.label)), profileName(cfg) ?? '<profile>')}`
         : 'keel setup codex (its sandbox offer) adds them'
       stops.push(`${what}: ${fix}`)
     }
@@ -752,20 +752,8 @@ function autoProjects() {
 //
 // A person's profile (`default_permissions = "<name>"`, `[permissions.<name>]`) with a deny entry keeps every command
 // inside the sandbox, the ones a rule allows too (docs/codex-sandbox-fixes-plan.md, "Why"). So the profile has to name
-// what Keel's commands reach: hosts (the proxy's allowlist), the knowledge base's and the memory clone's folders, and the
-// knowledge base's `.git`. The file is the person's: it is edited only as a line-based insertion into a plain profile
-// (see profileOf), every other byte stays, and only keys that are missing are added.
-
-const HOST_RE = /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/
-/** A plain host name: lower case letters, digits, dots and hyphens; no wildcard, port or scheme. */
-export const validHost = h => typeof h === 'string' && h.length <= 253 && HOST_RE.test(h) && !h.includes('..')
-/** The host of a git remote URL (https://host/…, ssh://git@host/…, git@host:path), or null (a local path, or no valid host). */
-export function remoteHost(url) {
-  const u = String(url ?? '').trim()
-  const m = /^[a-z][a-z0-9+.-]*:\/\/(?:[^@/]*@)?([^/:]+)(?::\d+)?(?:\/|$)/i.exec(u) || /^(?:[^@/\s]+@)?([^:/\s]+):(?!\/\/)/.exec(u)
-  const h = m?.[1]?.toLowerCase()
-  return h && validHost(h) ? h : null
-}
+// the folders Keel's commands write (sandboxNeeds). The file is the person's: it is edited only as a line-based insertion
+// into a plain profile (see profileOf), every other byte stays, and only keys that are missing are added.
 
 /** One TOML key part (bare, "basic" or 'literal') at the start of `s`: { key, rest }, or null. */
 function keyPart(s) {
@@ -822,26 +810,12 @@ const afterContent = (lines, sec) => { const c = contentOf(lines, sec); return (
 const tomlKey = k => (/^[A-Za-z0-9_-]+$/.test(k) ? k : JSON.stringify(k))
 const normPath = (p, home) => { const e = String(p).replace(/^(~|\$HOME|\$\{HOME\})(?=\/|$)/, home).replace(/\/+$/, ''); return e || '/' }
 
-/** Whether `[features] network_proxy = true` (the hosts of a profile count only with it). */
-export function networkProxyOn(toml) {
-  const lines = toml.split('\n')
-  for (const s of sectionsOf(lines)) {
-    for (const i of contentOf(lines, s)) {
-      const k = dottedKey(lines[i])
-      if (!k || !/^[ \t]*=[ \t]*true\b/.test(k.rest)) continue
-      if (JSON.stringify([...s.parts, ...k.parts]) === '["features","network_proxy"]') return true
-    }
-  }
-  return false
-}
-
 /**
  * The permission profile the config names, when it is plain enough to add lines to:
- *   { plain: true, name, ... }   `default_permissions = "<name>"` at the top level, a `[permissions.<name>]` table, and the
- *                                tables under it written as `[permissions.<name>.filesystem]` and `[...network.domains]`
- *                                with `"key" = "value"` lines (or not there yet);
+ *   { plain: true, name, ... }   `default_permissions = "<name>"` at the top level, a `[permissions.<name>]` table, and its
+ *                                folders in `[permissions.<name>.filesystem]` with `"key" = "value"` lines (or not there yet);
  *   { plain: false, none: true } no default_permissions (a session runs under Codex's default sandbox);
- *   { plain: false, why }        anything else: inline tables, dotted keys, no table for the profile, a built-in profile.
+ *   { plain: false, why }        anything else: folders in an inline table or dotted keys, no table for the profile, a built-in profile.
  * Nothing is written for the last two kinds.
  */
 export function profileOf(toml) {
@@ -862,12 +836,11 @@ export function profileOf(toml) {
   const exact = (...tail) => mine.filter(s => s.parts.length === 2 + tail.length && tail.every((t, k) => s.parts[2 + k] === t))
   const one = (...tail) => { const f = exact(...tail); return f.length > 1 ? 'dup' : f[0] ?? null }
   if (secs.some(s => !s.array && s.parts.length === 1 && s.parts[0] === 'permissions' && contentOf(lines, s).length)) return { plain: false, why: 'it writes its profiles inside a `[permissions]` table' }
-  const base = one(), fs = one('filesystem'), net = one('network'), dom = one('network', 'domains')
+  const base = one(), fs = one('filesystem')
   if (!base) return { plain: false, builtin: name.startsWith(':'), why: `there is no [permissions.${tomlKey(name)}] table${name.startsWith(':') ? ' (a built-in profile)' : ''}` }
-  if ([base, fs, net, dom].includes('dup')) return { plain: false, why: 'a table of the profile is there twice' }
+  if ([base, fs].includes('dup')) return { plain: false, why: 'a table of the profile is there twice' }
   const odd = (sec, bad) => contentOf(lines, sec).some(i => { const k = dottedKey(lines[i]); return !k || bad(k.parts) })
-  if (odd(base, p => ['filesystem', 'network'].includes(p[0]))) return { plain: false, why: 'its `filesystem` or `network` is an inline table or dotted keys' }
-  if (net && odd(net, p => p[0] === 'domains')) return { plain: false, why: 'its `network.domains` is an inline table or dotted keys' }
+  if (odd(base, p => p[0] === 'filesystem')) return { plain: false, why: 'its `filesystem` is an inline table or dotted keys' }
   const entries = sec => {
     const map = new Map()
     if (!sec) return map
@@ -878,10 +851,10 @@ export function profileOf(toml) {
     }
     return map
   }
-  const fsEntries = entries(fs), domEntries = entries(dom)
-  if (!fsEntries || !domEntries) return { plain: false, why: 'its `filesystem` or `network.domains` table has an entry that is not `"key" = "value"` on one line' }
+  const fsEntries = entries(fs)
+  if (!fsEntries) return { plain: false, why: 'its `filesystem` table has an entry that is not `"key" = "value"` on one line' }
   const last = mine.reduce((a, s) => (s.head > a.head ? s : a), mine[0])
-  return { plain: true, name, lines, base, fs, net, dom, last, fsEntries, domEntries }
+  return { plain: true, name, lines, fs, last, fsEntries }
 }
 
 /**
@@ -929,46 +902,28 @@ export function profileDenies(toml) {
 }
 
 /**
- * What to add to a config text so a plain profile has `folders` ([{ path, mode, why }], an absolute path each) and `hosts`
- * ([{ host, from }]); only what is missing:
- *   { plain, name, add: { fs, hosts }, kept, skipped, toml }
- * `kept`: an existing key with another value, left as it is ({ table, key, have, want }). `skipped`: the hosts of a profile that
- * has no `network` table at all: a network policy is not made from nothing. `toml` is the new text (the old one when nothing is
- * added): untouched lines stay byte for byte; a new line goes after the last entry of its table, a new table after the
- * profile's last table. Paths are written as `~/…` under `home`.
+ * What to add to a config text so a plain profile has `folders` ([{ path, mode, why }], an absolute path each); only what is missing:
+ *   { plain, name, add, kept, toml }
+ * `add`: the missing folders. `kept`: an existing key with another value, left as it is ({ key, have, want }). `toml` is the new
+ * text (the old one when nothing is added): untouched lines stay byte for byte; a new line goes after the last entry of the
+ * filesystem table, a new one after the profile's last table. Paths are written as `~/…` under `home`.
  */
-export function planSandbox(toml, { folders = [], hosts = [] } = {}, { home = HOME } = {}) {
+export function planSandbox(toml, folders = [], { home = HOME } = {}) {
   const p = profileOf(toml)
-  const none = { fs: [], hosts: [] }
-  if (!p.plain) return { ...p, add: none, kept: [], skipped: [], toml }
+  if (!p.plain) return { ...p, add: [], kept: [], toml }
   const tilde = x => (x === home ? '~' : x.startsWith(home + '/') ? '~' + x.slice(home.length) : x)
   const have = new Map([...p.fsEntries.values()].map(e => [normPath(e.key, home), e]))
-  const haveHost = new Map([...p.domEntries.values()].map(e => [e.key.toLowerCase(), e]))
-  const add = { fs: [], hosts: [] }, kept = [], skipped = []
+  const add = [], kept = []
   for (const f of folders) {
     const e = have.get(normPath(f.path, home))
-    if (!e) add.fs.push(f)
-    else if (e.value !== f.mode) kept.push({ table: 'filesystem', key: tilde(f.path), have: e.value, want: f.mode })
+    if (!e) add.push(f)
+    else if (e.value !== f.mode) kept.push({ key: tilde(f.path), have: e.value, want: f.mode })
   }
-  for (const h of hosts) {
-    const e = haveHost.get(h.host)
-    if (!e) add.hosts.push(h)
-    else if (e.value !== 'allow') kept.push({ table: 'network.domains', key: h.host, have: e.value, want: 'allow' })
-  }
-  if (add.hosts.length && !p.dom && !p.net) skipped.push(...add.hosts.splice(0))
-  if (!add.fs.length && !add.hosts.length) return { plain: true, name: p.name, add, kept, skipped, toml }
-  const fsLine = f => `${JSON.stringify(tilde(f.path))} = ${JSON.stringify(f.mode)}`
-  const hostLine = h => `${JSON.stringify(h.host)} = "allow"`
-  // Lines for an existing table go before a new table's lines when both land on the same spot.
-  const at = new Map()
-  const put = (i, kind, ...l) => { const e = at.get(i) ?? { entries: [], tables: [] }; e[kind].push(...l); at.set(i, e) }
-  const name = tomlKey(p.name)
-  const tail = afterContent(p.lines, p.last)
-  if (add.fs.length) p.fs ? put(afterContent(p.lines, p.fs), 'entries', ...add.fs.map(fsLine)) : put(tail, 'tables', '', `[permissions.${name}.filesystem]`, ...add.fs.map(fsLine))
-  if (add.hosts.length) p.dom ? put(afterContent(p.lines, p.dom), 'entries', ...add.hosts.map(hostLine)) : put(tail, 'tables', '', `[permissions.${name}.network.domains]`, ...add.hosts.map(hostLine))
+  if (!add.length) return { plain: true, name: p.name, add, kept, toml }
   const lines = [...p.lines]
-  for (const i of [...at.keys()].sort((a, b) => b - a)) lines.splice(i, 0, ...at.get(i).entries, ...at.get(i).tables)
-  return { plain: true, name: p.name, add, kept, skipped, toml: lines.join('\n') }
+  const header = p.fs ? [] : ['', `[permissions.${tomlKey(p.name)}.filesystem]`]
+  lines.splice(afterContent(lines, p.fs ?? p.last), 0, ...header, ...add.map(f => `${JSON.stringify(tilde(f.path))} = ${JSON.stringify(f.mode)}`))
+  return { plain: true, name: p.name, add, kept, toml: lines.join('\n') }
 }
 
 /** Plugin names switched on in the project at a main checkout (its shared list as applied here: lib/plugin-list.mjs), keel always. */
@@ -977,30 +932,23 @@ function enabledNames(main) {
 }
 /**
  * What this Mac's Keel commands need inside a Codex permission profile:
- *   hosts   [{ host, from: [who, …] }]  the `sandbox.hosts` of each plugin switched on in a listed project (keel-plugin.json),
- *                                       and the remote of each knowledge base (git remote get-url origin)
- *           (folders also takes each such plugin's `sandbox.write`: folders of its own Keel folder its commands write, made
- *            here when missing, so a profile can name them)
  *   folders [{ path, mode, why }]       each listed project's main checkout: the git common dir's objects, refs and logs (write: a
  *                                       worktree's git add and git commit), once per common dir; and its knowledge.path (after this
  *                                       Mac's override) where it exists, with its `.git` (write; hooks, config and config.worktree
- *                                       read), and the shared memory clone where it exists
- *   notes   [text]                      what was left out (a host that isn't a plain host name)
+ *                                       read), and the shared memory clone where it exists; and the `sandbox.write` of each
+ *                                       plugin switched on in a listed project (keel-plugin.json): folders of its own Keel
+ *                                       folder its commands write, made here when missing, so a profile can name them
+ *   notes   [text]                      what was left out (a `sandbox.write` entry outside the plugin's own folder)
  *   skipped [text]                      a project left out of the git folders (no git common dir): information, not a fault
  */
 export function sandboxNeeds() {
-  const hosts = new Map(), folders = new Map(), notes = []
-  const addHost = (host, from) => {
-    if (!validHost(host)) { notes.push(`${from} names "${host}", which is not a plain host name (lower case letters, digits, dots, hyphens): left out`); return }
-    hosts.set(host, [...new Set([...(hosts.get(host) ?? []), from])])
-  }
+  const folders = new Map(), notes = []
   const addFolder = (path, mode, why) => { if (!folders.has(path)) folders.set(path, { path, mode, why }) }
   const declared = new Map()
-  const sandboxOf = plugin => {
+  const writesOf = plugin => {
     if (!declared.has(plugin)) {
-      const root = rootOf(plugin)
-      const sb = root ? json(join(root, 'keel-plugin.json'))?.sandbox : null
-      declared.set(plugin, { hosts: Array.isArray(sb?.hosts) ? sb.hosts : [], write: Array.isArray(sb?.write) ? sb.write : [] })
+      const root = rootOf(plugin), write = root ? json(join(root, 'keel-plugin.json'))?.sandbox?.write : null
+      declared.set(plugin, Array.isArray(write) ? write : [])
     }
     return declared.get(plugin)
   }
@@ -1022,10 +970,7 @@ export function sandboxNeeds() {
     const label = p.name ?? p.id ?? root
     if (!mains.has(main)) {
       mains.add(main)
-      for (const plugin of enabledNames(main)) {
-        for (const h of sandboxOf(plugin).hosts) addHost(h, plugin)
-        for (const w of sandboxOf(plugin).write) addPluginFolder(plugin, w)
-      }
+      for (const plugin of enabledNames(main)) for (const w of writesOf(plugin)) addPluginFolder(plugin, w)
     }
     let kb = null
     try { kb = JSON.parse(run(join(SCRIPTS, 'keel-project'), ['profile', '--json'], { cwd: root }).stdout)?.profile?.knowledge?.path ?? null } catch { /* no profile */ }
@@ -1037,22 +982,18 @@ export function sandboxNeeds() {
       addFolder(join(kb, '.git', 'hooks'), 'read', `${label}'s knowledge base: hooks stay read-only (a hook runs outside the sandbox)`)
       addFolder(join(kb, '.git', 'config'), 'read', `${label}'s knowledge base: its git config stays read-only`)
       addFolder(join(kb, '.git', 'config.worktree'), 'read', `${label}'s knowledge base: a config.worktree made there would run outside the sandbox`)
-      const host = remoteHost(git(kb, 'remote', 'get-url', 'origin'))
-      if (host) addHost(host, `the knowledge base's remote (${label})`)
     }
   }
   let memory = process.env.KEEL_MEMORY_DIR || null
   if (!memory) { const r = run(join(SCRIPTS, 'keel-config'), ['get', 'keel.KEEL_MEMORY_DIR']); memory = r.status === 0 ? r.stdout.trim() : null }
   memory = memory ? expandHome(memory) : null
   if (memory && existsSync(memory)) addFolder(memory, 'write', 'the shared memory clone')
-  return { hosts: [...hosts].map(([host, from]) => ({ host, from })), folders: [...folders.values()], notes, skipped: commons.skipped }
+  return { folders: [...folders.values()], notes, skipped: commons.skipped }
 }
 
 /** The lines to add by hand, as one sentence: for a profile Keel doesn't write. */
-export function handLines(needs, name = '<profile>') {
-  const fs = needs.folders.map(f => `"${f.path.startsWith(HOME + '/') ? '~' + f.path.slice(HOME.length) : f.path}" = "${f.mode}"`)
-  const hosts = needs.hosts.map(h => `"${h.host}" = "allow"`)
-  return [fs.length ? `in [permissions.${name}.filesystem]: ${fs.join(', ')}` : '', hosts.length ? `in [permissions.${name}.network.domains]: ${hosts.join(', ')}` : ''].filter(Boolean).join('; ')
+export function handLines(folders, name = '<profile>') {
+  return `in [permissions.${name}.filesystem]: ${folders.map(f => `"${f.path.startsWith(HOME + '/') ? '~' + f.path.slice(HOME.length) : f.path}" = "${f.mode}"`).join(', ')}`
 }
 
 /**
@@ -1075,24 +1016,22 @@ export function applySandbox(plan, { config = CONFIG, check = configError, now =
 async function offerSandbox() {
   const needs = sandboxNeeds()
   for (const n of [...needs.notes, ...needs.skipped]) console.log(`keel: ${n}`)
-  if (!needs.hosts.length && !needs.folders.length) return 0
+  if (!needs.folders.length) return 0
   const toml = read(CONFIG) ?? ''
-  const plan = planSandbox(toml, needs)
+  const plan = planSandbox(toml, needs.folders)
   if (!plan.plain) {
-    if (!plan.none) console.log(`\nNot done: Keel can't add what its commands need to your Codex permission profile, because ${plan.why}. Add by hand: ${handLines(needs)}`)
+    if (!plan.none) console.log(`\nNot done: Keel can't add what its commands need to your Codex permission profile, because ${plan.why}. Add by hand: ${handLines(needs.folders)}`)
     return 0
   }
-  for (const k of plan.kept) console.log(`\nLeft as it is: ${k.key} in [${k.table}] is "${k.have}"; Keel's commands want "${k.want}".`)
-  if (plan.skipped.length) console.log(`\nNot added: ${plan.skipped.map(h => h.host).join(', ')}. The profile "${plan.name}" has no [permissions.${tomlKey(plan.name)}.network] table, so it has no network policy to add hosts to.`)
-  if (!plan.add.fs.length && !plan.add.hosts.length) return 0
+  for (const k of plan.kept) console.log(`\nLeft as it is: ${k.key} is "${k.have}"; Keel's commands want "${k.want}".`)
+  if (!plan.add.length) return 0
   const tilde2 = x => (x.startsWith(HOME + '/') ? '~' + x.slice(HOME.length) : x)
-  const table = tomlKey(plan.name)
   const what = `add what Keel's commands need to your Codex permission profile "${plan.name}" (${tilde(CONFIG)})`
   const details = [
-    ...(plan.add.hosts.length ? [`  hosts, in [permissions.${table}.network.domains] ("allow"):`, ...plan.add.hosts.map(h => `    ${h.host}  (${h.from.join(', ')})`)] : []),
-    ...(plan.add.fs.length ? [`  folders, in [permissions.${table}.filesystem]:`, ...plan.add.fs.map(f => `    ${tilde2(f.path)} = "${f.mode}"  (${f.why})`)] : []),
+    `  folders, in [permissions.${tomlKey(plan.name)}.filesystem]:`,
+    ...plan.add.map(f => `    ${tilde2(f.path)} = "${f.mode}"  (${f.why})`),
     'Only these lines are added; the rest of the file stays as it is, and a copy is kept next to it (config.toml.keel-bak-<date and time>). Codex reads the file again afterwards and the change is undone if it can\'t.',
-    'The profile is Mac-wide: these hosts and folders are open to EVERY command in EVERY Codex session on this Mac, not only Keel\'s.' + (networkProxyOn(toml) || !plan.add.hosts.length ? '' : ' The hosts count only with [features] network_proxy = true, which Keel does not switch on.'),
+    'The profile is Mac-wide: these folders are open to EVERY command in EVERY Codex session on this Mac, not only Keel\'s.',
   ].join('\n')
   if (!process.argv.includes('--sandbox')) {
     if (!process.stdin.isTTY || !process.stdout.isTTY) { console.log(`\nNot done: ${what}.\n${details}\nTo do it: keel setup codex --sandbox`); return 0 }
@@ -1102,8 +1041,8 @@ async function offerSandbox() {
     if (!/^y(es)?$/i.test(a.trim())) { console.log('The permission profile was left as it is.'); return 0 }
   }
   const r = applySandbox(plan)
-  if (!r.ok) { console.log(`\nCodex can't read ${tilde(CONFIG)} with those lines (${r.broken}), so it was put back as it was (a copy: ${tilde(r.backup)}). Add them by hand: ${handLines({ hosts: plan.add.hosts, folders: plan.add.fs }, tomlKey(plan.name))}`); return 1 }
-  console.log(`done: added ${[...plan.add.hosts.map(h => h.host), ...plan.add.fs.map(f => tilde2(f.path))].join(', ')} to the profile "${plan.name}" (a copy of the old file: ${tilde(r.backup)})`)
+  if (!r.ok) { console.log(`\nCodex can't read ${tilde(CONFIG)} with those lines (${r.broken}), so it was put back as it was (a copy: ${tilde(r.backup)}). Add them by hand: ${handLines(plan.add, tomlKey(plan.name))}`); return 1 }
+  console.log(`done: added ${plan.add.map(f => tilde2(f.path)).join(', ')} to the profile "${plan.name}" (a copy of the old file: ${tilde(r.backup)})`)
   return 0
 }
 
@@ -1223,22 +1162,20 @@ const isSetUp = () => existsSync(RULES) || (read(HOOKS) ?? '').includes('/.local
 /** The `codex:sandbox` doctor line: what Keel's commands need in the person's permission profile, and whether it is there. */
 function sandboxLine(line) {
   const needs = sandboxNeeds()
-  for (const n of needs.notes) line('codex:sandbox', 'warn', false, n, 'fix the plugin\'s keel-plugin.json (sandbox.hosts, sandbox.write)')
+  for (const n of needs.notes) line('codex:sandbox', 'warn', false, n, 'fix the plugin\'s keel-plugin.json (sandbox.write)')
   for (const n of needs.skipped) line('codex:sandbox', 'info', true, n)
-  if (!needs.hosts.length && !needs.folders.length) return
+  if (!needs.folders.length) return
   const toml = read(CONFIG) ?? ''
-  const plan = planSandbox(toml, needs)
-  if (plan.none) return line('codex:sandbox', 'info', true, `Codex has no permission profile (default_permissions): nothing to add. Inside one, Keel's commands would need ${handLines(needs)}`)
-  if (!plan.plain) return line('codex:sandbox', 'warn', false, `Keel can't add what its commands need to your Codex permission profile, because ${plan.why}. Add by hand: ${handLines(needs)}`, `edit ${tilde(CONFIG)} yourself`)
-  const missing = [...plan.add.hosts.map(h => h.host), ...plan.add.fs.map(f => `${tilde(f.path)} = "${f.mode}"`)]
+  const plan = planSandbox(toml, needs.folders)
+  if (plan.none) return line('codex:sandbox', 'info', true, `Codex has no permission profile (default_permissions): nothing to add. Inside one, Keel's commands would need ${handLines(needs.folders)}`)
+  if (!plan.plain) return line('codex:sandbox', 'warn', false, `Keel can't add what its commands need to your Codex permission profile, because ${plan.why}. Add by hand: ${handLines(needs.folders)}`, `edit ${tilde(CONFIG)} yourself`)
+  const missing = plan.add.map(f => `${tilde(f.path)} = "${f.mode}"`)
   const parts = [
     missing.length ? `the Codex permission profile "${plan.name}" lacks what Keel's commands need: ${missing.join(', ')}` : '',
-    plan.skipped.length ? `no [permissions.${tomlKey(plan.name)}.network] table, so no hosts can be added (${plan.skipped.map(h => h.host).join(', ')})` : '',
-    plan.kept.length ? `your own values are kept: ${plan.kept.map(k => `${k.key} is "${k.have}" in [${k.table}], Keel's commands want "${k.want}"`).join('; ')}` : '',
-    plan.add.hosts.length && !networkProxyOn(toml) ? 'the hosts count only with [features] network_proxy = true (Keel does not switch it on)' : '',
+    plan.kept.length ? `your own values are kept: ${plan.kept.map(k => `${k.key} is "${k.have}", Keel's commands want "${k.want}"`).join('; ')}` : '',
   ].filter(Boolean)
-  if (!parts.length) return line('codex:sandbox', 'warn', true, `the Codex permission profile "${plan.name}" has the hosts and folders Keel's commands need`)
-  line('codex:sandbox', 'warn', !missing.length && !plan.skipped.length && !plan.kept.length, parts.join('; '), missing.length ? 'keel setup codex (it asks first), or --sandbox' : `edit ${tilde(CONFIG)} yourself`)
+  if (!parts.length) return line('codex:sandbox', 'warn', true, `the Codex permission profile "${plan.name}" has the folders Keel's commands need`)
+  line('codex:sandbox', 'warn', !missing.length && !plan.kept.length, parts.join('; '), missing.length ? 'keel setup codex (it asks first), or --sandbox' : `edit ${tilde(CONFIG)} yourself`)
 }
 
 async function doctor() {

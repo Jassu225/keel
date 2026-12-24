@@ -19,7 +19,7 @@ A plugin can give Keel seven things:
 | `jobs` | background jobs | keel-board's daemon |
 | `data` | its own records in the board's shared store | keel-board (`keel-board data`, the daemon) |
 | `board` | its own pages on the board | keel-board's board |
-| `sandbox` | the network hosts its commands reach and the folders of its own they write, for a Codex permission profile (see "Sandbox hosts") | keel (`keel setup codex`, its doctor) |
+| `sandbox` | the folders of its own its commands write, for a Codex permission profile (see "Sandbox folders") | keel (`keel setup codex`, its doctor) |
 
 And two keys about its own updates:
 
@@ -80,7 +80,7 @@ my-plugin/
       "on": { "record": "notes" }               // a record of its "notes" for this Mac arrived
     }
   ],
-  "sandbox": { "hosts": ["api.example.com"], "write": ["data/cache"] },   // hosts its commands reach, folders of its own they write: offered to a Codex permission profile
+  "sandbox": { "write": ["data/cache"] },       // folders of its own its commands write: offered to a Codex permission profile
   "data": { "collections": ["notes"] },          // records in the shared store: my-plugin/notes
   "board": {
     "pages": [{ "id": "notes", "title": "Notes", "entry": "board/notes.tsx" }]
@@ -88,45 +88,12 @@ my-plugin/
 }
 ```
 
-## Sandbox hosts: `sandbox.hosts`
-
-A person's Codex permission profile (`default_permissions`, `[permissions.<name>]`)
-with a deny entry keeps every command inside the sandbox, the ones a rule allows
-too, and its network allowlist (`[permissions.<name>.network.domains]`) applies
-to them. A plugin whose commands reach the network lists the hosts it needs:
-
-```jsonc
-"sandbox": { "hosts": ["api.example.com", "uploads.example.com"] }
-```
-
-- **Plain host names only** (`^[a-z0-9.-]+$`, lower case): no wildcard, scheme or
-  port. Anything else is left out, and `keel doctor` says which plugin
-  declared it.
-- **Who reads it:** `keel setup codex` collects the hosts of every plugin switched
-  on in a listed project (and the remote's host of each project's knowledge base,
-  from `git remote get-url origin`) and offers them in a question of its own,
-  listing each host with the plugin that declared it. It writes only on a yes
-  (`--sandbox` answers it), only into a plain profile, only the keys that are
-  missing, and never from `keel update` (keel-board's daemon runs that
-  unattended). `keel doctor` shows a `codex:sandbox` line. Claude Code needs
-  none of this: Keel's commands are excluded from its sandbox.
-- **Declared so far:** `firestore.googleapis.com` (keel-board, keel-messaging),
-  `storage.googleapis.com` (keel-board's backups), `api.linear.app` and
-  `uploads.linear.app` (keel-linear), `slack.com` and `files.slack.com` (keel-slack).
-- **Measured, no token host needed:** on 2026-12-19 keel-messaging and keel-board
-  worked in a Codex session under a deny profile with only
-  `firestore.googleapis.com` allowed, so the store needs no Google token host
-  (the backups' `storage.googleapis.com` stays as declared).
-- **Pending measurement, not declared yet:** where Slack file downloads redirect,
-  and Grain's API and its media download and upload hosts (URLs its API returns), so
-  keel-grain has no `keel-plugin.json` yet. They are written down once seen blocked
-  by the proxy in a Codex session under a deny profile
-  (docs/codex-sandbox-fixes-plan.md, section 3).
-
 ## Sandbox folders: `sandbox.write`
 
-The same profile keeps a command from writing outside the worktree. A plugin whose commands write
-files of their own, run from a session, lists those folders:
+A person's Codex permission profile (`default_permissions`, `[permissions.<name>]`) with a deny
+entry keeps every command inside the sandbox, the ones a rule allows too, so it can't write outside
+the worktree. A plugin whose commands write files of their own, run from a session, lists those
+folders:
 
 ```jsonc
 "sandbox": { "write": ["data/waits"] }
@@ -135,10 +102,15 @@ files of their own, run from a session, lists those folders:
 - **Only its own Keel folder:** `data/<folder…>` or `config/<folder…>`, inside
   `~/.keel/plugins/<plugin>/` (`keel-home`'s `pluginDir`); no `..`, no absolute path. Anything else is
   left out, and the doctor says which plugin named it.
-- **Who reads it:** `keel setup codex`, with the hosts: it makes each folder when missing and offers
-  it as a `write` entry in the same question. A daemon job needs none of this: it runs outside any
-  sandbox.
+- **Who reads it:** `keel setup codex`, for every plugin switched on in a listed project: it makes each folder
+  when missing and offers it as a `write` entry in a question of its own (`--sandbox` answers it). It
+  writes only on a yes, only into a plain profile, only the keys that are missing, and never from
+  `keel update` (keel-board's daemon runs that unattended). `keel doctor` shows a `codex:sandbox`
+  line. Claude Code needs none of this (Keel's commands are excluded from its sandbox), nor does a
+  daemon job, which runs outside any sandbox.
 - **Declared so far:** `data/waits` (keel-messaging: `send --wait-reply`'s reminders).
+- **`sandbox.hosts` is retired** (keel 2.49.0) and ignored: which hosts a sandboxed command reaches is
+  the person's own setting.
 
 ## Rules for every script
 

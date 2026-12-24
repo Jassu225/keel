@@ -120,6 +120,9 @@ a Claude session; a slug unit id passes `restart-session`.
 
 ## 3. Setup offers what Keel needs to Codex; Claude Code gets the writable folders
 
+**Since keel 2.49.0 the hosts are out of this:** Keel no longer offers, checks or declares any (`sandbox.hosts`);
+only the folders are left. What this section says about hosts and `network_proxy` is history.
+
 ### What Keel needs
 
 - **Hosts**, each declared by the plugin that needs it in its `keel-plugin.json`

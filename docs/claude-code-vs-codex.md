@@ -247,7 +247,7 @@ The daemon adding it by itself has not happened for real yet (2026-12-23): both 
 |---|---|---|---|
 | Keel's commands run outside the sandbox | `excludedCommands`, written by `keel setup claude-settings` | `~/.codex/rules/keel.rules`, written by `keel setup codex` | Other way |
 | What such a rule does | Leaves the sandbox; your permission rules still decide whether you are asked | Leaves the sandbox **and** skips the question | Different: Keel allows only commands that read, plus messages, a session's own restart and the Briefing's own commands |
-| With `deny` entries in the Codex profile (on this Mac they are commented out) | Excluded commands still leave | Every command stays inside, so Keel adds the hosts and folders it needs | Partly |
+| With `deny` entries in the Codex profile (on this Mac they are commented out) | Excluded commands still leave | Every command stays inside, so Keel adds the folders it needs, and the network has to be on in the profile | Partly |
 | `git add` and `git commit` in a worktree | Works | Works, through folders Keel adds to your profile | Other way |
 | `git push`, `gh` | As your settings say | On this Mac: run without a question, because your `default.rules` allows `git` and `gh`. With `deny` entries they would ask each time | Other way |
 | Tokens kept out of the session | Yes | Yes | Same |

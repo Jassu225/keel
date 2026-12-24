@@ -1,6 +1,6 @@
 {
   "name": "keel-slack",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "description": "Slack for Keel: the slack CLI and /keel-slack:slack (messages, threads, channels, users, files, search, reactions, pins, status). The master's Briefing reads Slack through it",
   "author": {
     "name": "Jaswanth Sai Sattenapalli"
