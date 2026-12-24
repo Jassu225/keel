@@ -4,6 +4,11 @@ The entries below 2026-12-01 are kept as they were written, under the old names 
 
 ## 2026-12-24
 
+- **Cloud sessions in Codex too (keel 2.50.0):** `keel session start --cloud "<task>" --app codex [--dir <checkout>] [--env <id>]` starts a Codex cloud session (Codex 0.175 or newer, signed in with ChatGPT), and prints its id and the command that opens it.
+  - It works from the folder's GitHub repository, so work that isn't pushed isn't there; Codex cloud needs access to that repository. Codex takes no name for it.
+  - "Started" is said only once the cloud has the task. A refusal is shown, with what "code 7" (permission denied) means.
+  - Without `--app`, the agent is the one any session in that folder gets: in a Codex ticket's folder that is now Codex; `--app claude` keeps Claude Code.
+  - Not tried on a repository yet: waiting for Codex cloud's access to GitHub.
 - **A session starts while the Mac is locked, and "started" is true (keel 2.49.1, keel-master 0.10.1):** Ghostty opens no window behind a locked screen, and Keel said "started" all the same. Now it says so only once the session's command runs. This holds for a new session, a restart, a master and what the board or another Mac starts.
   - **Window first:** Ghostty, or Terminal.app while the screen is locked. When none opens within 20 seconds, the session starts without one, with Remote Control on in Claude Code; the line printed says how to see it on that Mac (`screen -r <name>`, macOS's own tool). Such a session ends without leaving a shell.
   - **An app that refuses to start without a window** (Codex in a folder it doesn't trust yet) is reported as a failure, with what its screen showed. How each of these sessions ended is in `~/Library/Logs/keel-no-window.log`.

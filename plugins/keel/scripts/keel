@@ -35,8 +35,8 @@ usage: keel <command> [args…]
                             --app codex|claude: in that agent (else the ticket's, else the default);
                             -- <args…>: last, everything after it goes to that agent as it is
                             (keel session start --app codex -- resume <id>)
-                            --cloud "<task>" [--name <name>] [--dir <checkout>]: a Claude Code
-                            cloud session; prints its link, opens no window
+                            --cloud "<task>" [--app codex|claude] [--name <name>] [--dir <checkout>]:
+                            a cloud session; prints its link (Codex: its id), opens no window
   keel session id           this session's id, as its app names it
   keel session restart […]  replace a ticket's session with a fresh one, in a new window
 
@@ -79,7 +79,7 @@ case "$cmd" in
         [ -n "$id" ] || { echo "keel session id: not in an agent session" >&2; exit 1; }
         printf '%s\n' "$id" ;;
       (start)
-        # --cloud "<task>" → a cloud session, no window (claude-keel-cloud).
+        # --cloud "<task>" → a cloud session, no window (claude-keel-cloud; either app).
         for a in "$@"; do
           case "$a" in (--) break ;; (--cloud) run claude-keel-cloud "$@" ;; esac
         done

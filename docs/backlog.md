@@ -43,22 +43,21 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
     are true in one app only (Claude Code's sandbox); the write permission for a
     project whose memory is still under `~/.claude`; a Mac without Claude Code.
 
-- **Cloud sessions for Codex too.** `keel session start --cloud` (keel 2.38.0)
-  starts a Claude Code cloud session only. Codex has cloud sessions as well, but
-  codex-cli 0.179.0 has no command that starts one (`codex cloud`:
-  "unrecognized subcommand", checked 2026-12-22), and OpenAI's docs found that
-  day name only the web, the desktop app, the IDE and GitHub comments. To do:
-  - Check again after Codex updates; once its CLI can start one, add
-    `--app codex` to `keel session start --cloud`.
-  - KarmaSuite's `pr-review` (`ks-master`, KS repo) from a Codex master, on a
-    Mac without Claude Code. Two routes to try: a `@codex review` comment on the
-    PR, which Codex answers with a review in its cloud (Code review must be on
-    for the repository; find out whether it can comment only P0 and P-critical
-    findings and approve the PR, as the skill does), or `codex review` on the
-    Mac, in a checkout of its own.
-  - Untested until then: `pr-review` from a Codex master on a Mac that has
-    Claude Code (Codex may ask to approve the command).
-  Asked by the user on 2026-12-22.
+- **KarmaSuite's `pr-review` from a Codex master** (`ks-master`, KS repo; user,
+  2026-12-22, and 2026-12-24: Codex reviews PRs on GitHub as Claude Code does).
+  The skill starts a Codex cloud session with the same task as Claude Code's, by
+  `keel session start --cloud --app codex`. Codex cloud works for this
+  account without a repository (2026-12-24), but refused AgentWorks's
+  and KarmaSuite's repository (gRPC code 7), most likely because GitHub isn't connected to it. An
+  admin has to approve that; the user tests once it is. Left to do then:
+  - `plugins/keel/scripts/codex-test/cloud-check.sh ~/karmasuite/karmasuite`, in the
+    user's terminal: PASS, which branch it opens, and how long a start takes (Keel
+    gives up after 110 s). Still code 7: try a saved environment (`--env <id>`).
+  - See on a real PR that it comments its P0 and P1 findings on their lines and
+    approves, and under which GitHub account. OpenAI's docs promise neither for a
+    cloud session. If it can't approve, the user decides who does.
+  - `keel session start` asks first in Codex (`codex/keel.rules`): see whether that
+    holds the master up.
 
 - **Plugins that aren't Keel's: shown, installed and kept up to date by Keel, in
   both apps.** Today the shared list (docs/app-neutral-setup-plan.md) takes only

@@ -272,7 +272,7 @@ The daemon adding it by itself has not happened for real yet (2026-12-23): both 
 | Plugins' MCP servers | Loaded by the app | Keel writes those of its own plugins into each worktree | Other way |
 | `keel update`, `keel doctor` | Yes | Yes | Same |
 | Shared memory between Macs | Yes | No: Codex has its own memory | **Missing** |
-| Cloud session (`keel session start --cloud`) | Yes | No: Codex's CLI can't start one yet | **Missing** |
+| Cloud session (`keel session start --cloud`) | Yes; prints its link | Yes, with `--app codex` (Codex 0.175 or newer); prints its id, takes no name, needs a GitHub origin | Same, but no name or direct link |
 
 ## 15. What I would close first
 
@@ -284,4 +284,4 @@ Still to be seen in a real session: a KarmaSuite ticket in Codex, with a product
 Keep database tickets in Claude Code until then.
 
 Not worth work now: restarting a Codex ticket's session from outside it (rare; last in the backlog), the project pane (Codex has no panes; the board's card details do its job), the phone (waits for our ChatGPT
-workspace), cloud sessions (wait for Codex's CLI).
+workspace).

@@ -1,8 +1,17 @@
 #!/bin/bash
-# keel session start --cloud — start a Claude Code cloud session, print its link, and return.
+# keel session start --cloud — start a cloud session (Claude Code or Codex), say how to open it, and return.
 #
-#   keel session start --cloud "<task>" [--name <name>] [--dir <checkout>]
+#   keel session start --cloud "<task>" [--app claude|codex] [--name <name>] [--dir <checkout>] [--env <id>]
 #
+# Without --app, the agent is the one any session in that folder gets (lib/agents.mjs). --app is never recorded as
+# the ticket's agent: a cloud session is not the ticket's own.
+#
+# Codex: `codex exec --cloud --json` stays until the task is done. It prints the thread's id first, and `turn.started`
+# once the cloud has the task; only then is it ended, with TERM: that only disconnects it, while a Ctrl-C (INT) would
+# stop the task too (codex-rs/exec/src/remote.rs, lib.rs). It works on the folder's GitHub repository, in the cloud
+# environment --env names, and takes no name.
+#
+# Claude Code:
 # `claude --cloud "<task>"` needs a terminal, only to say that it started the session. It gets
 # one nobody sees (macOS's script(1)), so no window opens and nothing is left to close: the
 # session itself runs on claude.ai. None of Keel's own options reach it (rules, Remote Control,
@@ -15,25 +24,38 @@ set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/lib/apps.sh"
 . "$SCRIPT_DIR/lib/session-env.sh"
-usage() { echo 'usage: keel session start --cloud "<task>" [--name <name>] [--dir <checkout>]' >&2; exit 2; }
+usage() { echo 'usage: keel session start --cloud "<task>" [--app claude|codex] [--name <name>] [--dir <checkout>] [--env <Codex cloud environment id>]' >&2; exit 2; }
 
-TASK="" NAME="" DIR="."
+TASK="" NAME="" DIR="." APP="" CLOUD_ENV=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --cloud) TASK="${2-}"; [ $# -ge 2 ] || usage; shift 2 ;;
     -n | --name) NAME="${2-}"; [ -n "$NAME" ] || usage; shift 2 ;;
     --dir) DIR="${2-}"; [ -n "$DIR" ] || usage; shift 2 ;;
+    --app) APP="${2-}"; case "$APP" in claude | codex) ;; *) usage ;; esac; shift 2 ;;
+    --env) CLOUD_ENV="${2-}"; case "$CLOUD_ENV" in "" | -*) usage ;; esac; shift 2 ;;
     *) echo "keel session start --cloud: $1 does not go with it" >&2; usage ;;
   esac
 done
 # A task that starts with - would be read as one of Claude's options.
 case "$TASK" in ("" | -*) usage ;; esac
 cd "$DIR" 2>/dev/null || { echo "keel session start --cloud: no such folder: $DIR" >&2; exit 1; }
-CLAUDE="$(keel_app_bin claude)" || { echo "keel session start --cloud: Claude Code is not installed on this Mac" >&2; exit 1; }
+[ -n "$APP" ] || APP="$(node "$SCRIPT_DIR/lib/agents.mjs" session .)" || exit 1
+if [ "$APP" = codex ]; then
+  CODEX="$(keel_app_bin codex)" || { echo "keel session start --cloud: Codex is not installed on this Mac" >&2; exit 1; }
+  # With no GitHub origin Codex would start in its default environment, without the project, and not say so.
+  if [ -z "$CLOUD_ENV" ] && ! git remote get-url origin 2>/dev/null | grep -qiE '(^|[@/.])github\.com(:|/)'; then
+    echo "keel session start --cloud: this folder has no GitHub origin, so Codex's cloud can't tell which project to open (--env <id> names one of its environments)" >&2; exit 1
+  fi
+  [ -z "$NAME" ] || echo "keel session start --cloud: Codex takes no name for a cloud session; starting it without \"$NAME\"" >&2
+else
+  [ -z "$CLOUD_ENV" ] || { echo "keel session start --cloud: --env is Codex's; it does not go with Claude Code" >&2; exit 2; }
+  CLAUDE="$(keel_app_bin claude)" || { echo "keel session start --cloud: Claude Code is not installed on this Mac" >&2; exit 1; }
+fi
 
 # Not another session's child, and none of Keel's tokens.
 for v in $(compgen -e); do
-  case "$v" in CLAUDE_CONFIG_DIR) ;; CLAUDE* | KEEL_MASTER_* | TMUX*) unset "$v" ;; esac
+  case "$v" in CLAUDE_CONFIG_DIR) ;; CLAUDE* | CODEX_THREAD_ID | CODEX_SANDBOX* | KEEL_MASTER_* | TMUX*) unset "$v" ;; esac
 done
 kse_clean
 
@@ -42,6 +64,40 @@ PID="" HOLD=""
 finish() { kill $PID $HOLD 2>/dev/null; rm -rf "$T"; }
 trap finish EXIT
 trap 'exit 130' INT TERM HUP
+
+if [ "$APP" = codex ]; then
+  ARGS=(exec --cloud --json)
+  [ -z "$CLOUD_ENV" ] || ARGS+=(--env "$CLOUD_ENV")
+  "$CODEX" "${ARGS[@]}" "$TASK" </dev/null >"$T/out" 2>"$T/err" &
+  PID=$!
+  disown "$PID"
+  has() { grep -qE "^\{\"type\":\"($1)\"" "$T/out" 2>/dev/null; }
+  WAIT="${KEEL_CLOUD_WAIT:-110}" END="" SEEN="" ENDED=""
+  END=$((SECONDS + WAIT))
+  while [ $SECONDS -lt "$END" ]; do
+    kill -0 "$PID" 2>/dev/null || { ENDED=1; break; }
+    # The cloud has it. A few seconds more: a task it refuses at once (no usage left) fails right after.
+    if [ -z "$SEEN" ] && has 'turn\.started|item\.[a-z]+|turn\.completed'; then SEEN=1; END=$((SECONDS + 4)); fi
+    ! has 'turn\.failed' || break
+    sleep 0.5
+  done
+  has 'turn\.started|item\.[a-z]+|turn\.completed' && SEEN=1
+  ID="$(sed -nE 's/^\{"type":"thread\.started","thread_id":"([A-Za-z0-9-]+)".*/\1/p' "$T/out" | head -1)"
+  if [ -n "$SEEN" ] && [ -n "$ID" ] && ! has 'turn\.failed'; then
+    echo "Codex cloud session: $ID"
+    echo "To open it: codex resume --cloud $ID (or look on https://chatgpt.com/codex)"
+    exit 0
+  fi
+  if has 'turn\.failed'; then echo "keel session start --cloud: Codex's cloud session${ID:+ $ID} failed at once. Codex said:" >&2
+  elif [ -n "$ENDED" ]; then echo "keel session start --cloud: Codex ended without starting a cloud session. It said:" >&2
+  else echo "keel session start --cloud: Codex's cloud did not take the task within $WAIT s${ID:+ (session $ID)}; look on https://chatgpt.com/codex before you try again. Codex said:" >&2; fi
+  cat "$T/out" "$T/err" | grep -v '^[[:space:]]*$' | tail -15 >&2
+  # gRPC's PERMISSION_DENIED, which Codex shows as a bare number.
+  ! grep -qE 'RpcStatus \{ code: 7[,} ]' "$T/out" "$T/err" \
+    || echo "Code 7 is \"permission denied\": most likely Codex cloud has no access to this repository (connect it on https://chatgpt.com/codex, by starting a cloud task on it there), else Codex cloud is off for this ChatGPT workspace." >&2
+  exit 1
+fi
+
 # Input that never ends and never says anything: at its end Claude would see a Ctrl-D. A pipe that a
 # sleep holds open: script refuses a fifo ("tcgetattr/ioctl: Operation not supported on socket").
 # The sleep is not this shell's own child, and script is disowned: else bash says "Terminated" for each.
