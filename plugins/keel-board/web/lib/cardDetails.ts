@@ -210,6 +210,32 @@ export function cardDetails(state: unknown): CardDetails | null {
   };
 }
 
+/** What each app takes after `--` to go on with one of its sessions. */
+const RESUME_ARGS: Record<string, (id: string) => string> = { claude: (id) => `--resume ${id}`, codex: (id) => `resume ${id}` };
+
+/**
+ * The card's latest session, in the last phase it worked on, and the line that goes on with it: in
+ * its worktree and its app, through Keel, so it has Keel's plugins and rules. Null when there is none
+ * to go on with: one is running, the worktree is gone, or its app wasn't recorded.
+ * `lastActivity`: what the board knows of each session's last activity, by id.
+ */
+export function resumeLatest(
+  phases: DetailsPhase[],
+  o: { worktreeDir: string | null; isRunning: boolean; lastActivity: ReadonlyMap<string, string | null> },
+): { phase: number; id: string; command: string } | null {
+  if (o.isRunning || !o.worktreeDir) return null;
+  const last = (s: DetailsSession): number =>
+    Math.max(0, ...[s.startedAt, s.endedAt, o.lastActivity.get(s.id)].map((t) => Date.parse(t ?? '')).filter(Number.isFinite));
+  const all = phases.flatMap((p) => p.sessions.map((s) => ({ phase: p.number, s })));
+  // A session that worked on several phases ties with itself: its latest start there decides.
+  const top = all.sort((a, b) => last(b.s) - last(a.s) || Date.parse(b.s.startedAt ?? '') - Date.parse(a.s.startedAt ?? '') || b.phase - a.phase)[0];
+  const args = top?.s.app ? RESUME_ARGS[top.s.app] : undefined;
+  // The id goes into a line a person pastes in a shell: only an id's own characters.
+  if (!top || !args || !/^[\w-]+$/.test(top.s.id)) return null;
+  const dir = o.worktreeDir.replaceAll("'", "'\\''");
+  return { phase: top.phase, id: top.s.id, command: `cd '${dir}' && keel session start --app ${top.s.app} -- ${args(top.s.id)}` };
+}
+
 /** `2h 05m`, `38m`: engaged minutes as the pane shows them. */
 export function formatMinutes(min: number): string {
   if (min < 60) return `${min}m`;

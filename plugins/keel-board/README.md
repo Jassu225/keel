@@ -1039,7 +1039,9 @@ Each card carries quick links + live state:
   time-log hook writes into state.yaml, so another device's card has them too),
   under each phase the sessions that worked on it (`phases[].sessions`: the app's
   logo, when it started and ended there or "running", and its id to copy; no logo
-  when the app wasn't recorded, before keel 2.46.0),
+  when the app wasn't recorded, before keel 2.46.0; the card's latest session, while
+  none is running, also has **⧉ resume**: the command that goes on with it, in its
+  worktree and app, through `keel session start`),
   Slack threads, pull requests with their review threads, the Linear ticket, its
   project, related tickets, initiatives and labels, the worktree and workflow
   folder. Then what only the board knows: the session running now (busy or idle,

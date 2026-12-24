@@ -25,7 +25,7 @@ import { Drawer, DrawerBackdrop, DrawerClose, DrawerContent, DrawerTitle } from 
 import type { InboxAddress, ReminderDoc, SessionDoc, WorkUnitDoc } from '@/lib/types';
 import { useShared } from '@/lib/boardData';
 import { uidOf } from '@/lib/projects';
-import { cardDetails, formatMinutes, workflowLabel, type DetailsSession, type ThreadLink } from '@/lib/cardDetails';
+import { cardDetails, formatMinutes, resumeLatest, workflowLabel, type DetailsSession, type ThreadLink } from '@/lib/cardDetails';
 import { AutoSwitch } from '@/components/AutoSwitch';
 import { RemoveWorktree } from '@/components/RemoveWorktree';
 import { TranscriptBackup } from '@/components/TranscriptBackup';
@@ -172,8 +172,12 @@ function span(start: string | null, end: string | null): string {
   return `${when(start)} → ${sameDay ? b.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : when(end)}`;
 }
 
-/** A session that worked on a phase: its app, when, and its id to copy. `isRunning`: it is in this phase and its process is alive. */
-function PhaseSessionRow({ s, isRunning }: { s: DetailsSession; isRunning: boolean }) {
+/**
+ * A session that worked on a phase: its app, when, and its id to copy. `isRunning`: it is in this phase
+ * and its process is alive. `resume`: the line that goes on with it, on the card's latest one only;
+ * `on`: the other device to run it on.
+ */
+function PhaseSessionRow({ s, isRunning, resume, on }: { s: DetailsSession; isRunning: boolean; resume?: string; on?: string }) {
   return (
     <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-slate-400">
       {s.app ? (
@@ -194,6 +198,11 @@ function PhaseSessionRow({ s, isRunning }: { s: DetailsSession; isRunning: boole
       <span className="text-[11px]">
         <CopyPath path={s.id} label={`⧉ ${s.id.slice(0, 8)}`} what="session id" />
       </span>
+      {resume && (
+        <span className="text-[11px]">
+          <CopyPath path={resume} on={on} label={on ? `⧉ resume (on ${on})` : '⧉ resume'} what="command that resumes this session" />
+        </span>
+      )}
     </span>
   );
 }
@@ -265,6 +274,13 @@ function DetailsPanel({
   // Sessions: running now (and whether a subagent is the one at work), and the ones before.
   const mine = sessions.filter((s) => unit.sessionIds.includes(s.sessionId));
   const live = runningSessions(unit);
+  const resume = d
+    ? resumeLatest(d.phases, {
+        worktreeDir: unit.worktreeDir,
+        isRunning: live.length > 0,
+        lastActivity: new Map(mine.map((s) => [s.sessionId, s.lastActivity])),
+      })
+    : null;
   const working = mine.some((s) => sessionWorking(s, now));
   const subagent = mine.some((s) => subagentWorking(s, now));
   const branch = mine.find((s) => s.gitBranch)?.gitBranch ?? d?.prs.find((p) => p.branch)?.branch ?? null;
@@ -360,7 +376,13 @@ function DetailsPanel({
                   {p.sessions.length > 0 && (
                     <span className="mb-1 mt-0.5 block space-y-0.5">
                       {p.sessions.map((s) => (
-                        <PhaseSessionRow key={s.id} s={s} isRunning={!s.endedAt && !ownerAsleep && live.some((l) => l.sessionId === s.id)} />
+                        <PhaseSessionRow
+                          key={s.id}
+                          s={s}
+                          isRunning={!s.endedAt && !ownerAsleep && live.some((l) => l.sessionId === s.id)}
+                          resume={resume?.phase === p.number && resume.id === s.id ? resume.command : undefined}
+                          on={elsewhere}
+                        />
                       ))}
                     </span>
                   )}

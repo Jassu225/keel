@@ -3,20 +3,6 @@
 Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
 (the release notes record it then).
 
-## Workflow (state.yaml)
-
-- **Use the list of sessions each phase now has** (`phases[].sessions` in
-  `state.yaml`: id, app, start, end; keel 2.46.0). What it was asked for (user,
-  2026-12-23) is a ticket worked on in both apps; until this is built, Keel
-  assumes one app per ticket. The card's details list each phase's sessions with
-  their app since keel-board 0.49.0. Left:
-  - It is known how to go on with an earlier session (`claude --resume` or
-    `codex resume`).
-  - A warning when a second session starts in a worktree where one is running.
-  - Not part of it: sessions started with plain `claude` or `codex`. Keel only has
-    to handle the ones it starts itself (user, 2026-12-23), and those already set
-    the ticket's `app`.
-
 ## Codex (this Mac's own setup)
 
 - **Take Codex's network proxy out of Keel** (user, 2026-12-22). Keel's setup

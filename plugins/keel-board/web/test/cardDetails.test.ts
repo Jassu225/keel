@@ -1,7 +1,7 @@
 // A card's details panel reads its state.yaml (lib/cardDetails.ts) as the keel pane does.
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { cardDetails, formatMinutes, workflowLabel } from '@/lib/cardDetails';
+import { cardDetails, formatMinutes, resumeLatest, workflowLabel } from '@/lib/cardDetails';
 
 const ticket = {
   ticket: {
@@ -71,6 +71,33 @@ test("cardDetails: a phase's sessions, with their app; one without an id is left
     { id: 'c-1', app: null, startedAt: '2026-12-23T09:10:00Z', endedAt: '2026-12-23T11:40:00Z' },
     { id: 'x-2', app: 'codex', startedAt: '2026-12-23T12:00:00Z', endedAt: null },
   ]);
+});
+
+test('resumeLatest: one line for the card, on its latest session, in its app and worktree', () => {
+  const phases = (last: object) =>
+    cardDetails({
+      unit: { identifier: 'u-1' },
+      phases: [
+        { number: 1, sessions: [{ id: 'c-1', app: 'claude', started_at: '2026-12-23T09:00:00Z', ended_at: '2026-12-23T10:00:00Z' }] },
+        { number: 2, sessions: [{ id: 'c-1', app: 'claude', started_at: '2026-12-23T10:00:00Z', ended_at: '2026-12-23T11:00:00Z' }, last] },
+      ],
+    })!.phases;
+  const codex = { id: 'x-2', app: 'codex', started_at: '2026-12-23T12:00:00Z', ended_at: null };
+  const o = { worktreeDir: "/w/it's u-1", isRunning: false, lastActivity: new Map<string, string | null>() };
+
+  assert.deepEqual(resumeLatest(phases(codex), o), { phase: 2, id: 'x-2', command: "cd '/w/it'\\''s u-1' && keel session start --app codex -- resume x-2" });
+  // An earlier session gone on with since: the board's last activity decides, and its later phase has the line.
+  assert.deepEqual(resumeLatest(phases(codex), { ...o, worktreeDir: '/w/u-1', lastActivity: new Map([['c-1', '2026-12-23T15:00:00Z']]) }), {
+    phase: 2,
+    id: 'c-1',
+    command: "cd '/w/u-1' && keel session start --app claude -- --resume c-1",
+  });
+
+  assert.equal(resumeLatest(phases(codex), { ...o, isRunning: true }), null, 'one runs: none, not the one before');
+  assert.equal(resumeLatest(phases(codex), { ...o, worktreeDir: null }), null);
+  assert.equal(resumeLatest(phases({ ...codex, app: undefined }), o), null, 'its app was not recorded: none, not the one before');
+  assert.equal(resumeLatest(phases({ ...codex, id: 'x; rm -rf ~' }), o), null);
+  assert.equal(resumeLatest([], o), null);
 });
 
 test('cardDetails: a project names its lead; a unit reads as a ticket; anything else is null', () => {
