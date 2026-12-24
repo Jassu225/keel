@@ -74,6 +74,10 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
     Mac, in Claude Code and in Codex.
   - **Each plugin says which apps it works in.** One without a Codex form is shown
     as "Claude Code only", not as a failure.
+  Built (keel 2.51.0, keel-board 0.52.0): the table of the shared list on every Mac and in each app
+  (Settings → Plugins). Next: a separate list for other plugins (installs and updates, commands
+  first), then add, remove and an auto-update switch in Settings. An outside plugin can't go on
+  `settings.keelPlugins`: an older Keel stops the whole project's list at one.
   To decide: which wins when Keel requires what the person removes; whether a
   recommendation installs or only offers; what Keel may install without asking (a
   plugin runs code on every Mac, and some have their own installer, as Plannotator

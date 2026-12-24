@@ -97,6 +97,9 @@ keel config list
   when every list is applied. Run by keel-board's daemon, the launchers and the
   SessionStart hook. Exit 0, 1 failed or conflict, 2 usage, 3 another run holds the
   lock.
+  **`keel setup sync --status [--json]`** — only looks: what Claude Code and Codex here
+  have of each project's plugins (`lib/plugin-status.ts`; Codex is asked for its hooks'
+  approval). keel-board's daemon publishes it for Settings → Plugins.
   **`keel setup claude-installs [--yes] [--dry-run] [--json]`** — moves this Mac to
   installs for the whole user in Claude Code (once, only after a yes; without a
   terminal and `--yes` it changes nothing; a Mac where Claude Code has no record of

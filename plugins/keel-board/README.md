@@ -786,6 +786,14 @@ What a plugin may use is in `docs/keel-plugins.md`, "Data" and "Board pages".
   Per Mac, so Macs that applied different lists never overwrite each other. The board shows a
   plugin's tabs only where its own device lists it; `keel-board devices --json` carries
   it per device (`projectPlugins`), next to each device's `sessions` and `apps`.
+- **`devices/<id>.pluginStatus`:** what Claude Code and Codex on this Mac have of each
+  project's plugins, for **Settings → Plugins** on every Mac's board (one table: a row per
+  plugin, a column per Mac and app; `web/lib/pluginStatus.ts`). The daemon runs `keel setup
+  sync --status --json` when one of the files it is read from changed (stats every 60 s) and
+  every 15 min, and writes the answer whole to this device's record only when it changed: the
+  state now, no history, each reason one short line without sign-in details
+  (`src/lib/plugin-status.ts`). Display only: no Mac decides an install from it. A look that
+  failed keeps the last answer and says so (`error`). **Try again** posts `sync-plugins`.
 - **Record feeds on PocketBase:** Node has no global `EventSource`, so the PocketBase
   provider's `watchPluginRecords` re-reads on a 3 s probe of the local PocketBase (one
   `getList` of the newest-changed row; the match count, its uid and `updatedAt` make the
@@ -1217,6 +1225,7 @@ command:
 | `restart-session <KAR-123>` | `keel session restart <KAR-123>` |
 | `backup [<unit>]` | the backup sweep now, as "Back up now" (one unit with an argument) |
 | `auto <unit> on\|off` | auto-mode for a ticket or unit: the daemon writes `auto: { on, since, by: <from> }` into the unit's live state.yaml (the worktree copy) itself |
+| `sync-plugins` | `keel setup sync` (one project's list with `--project`): applies the shared plugin lists now, as the daemon does by itself. An older daemon refuses it |
 
 `start-ticket <KAR-123> --auto` (`args.auto: true`, a strict boolean, refused on any
 other command) starts the ticket in auto-mode: `keel start --auto` runs with

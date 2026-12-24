@@ -174,7 +174,8 @@ fi
   chmodSync(stub, 0o755)
   const env = { ...process.env, HOME: home, KEEL_CONFIG_DIR: join(home, '.keel/config'), CLAUDE_CONFIG_DIR: join(home, '.claude'), KEEL_CLAUDE_BIN: stub, KEEL_CODEX_BIN: join(home, 'no-codex') }
   const sync = (...a: string[]) => spawnSync(join(SCRIPTS_DIR, 'keel-setup'), ['sync', '--json', ...a], { encoding: 'utf8', env, cwd: root })
-  return { home, root, log, sync }
+  const status = () => spawnSync(join(SCRIPTS_DIR, 'keel-setup'), ['sync', '--status', '--json'], { encoding: 'utf8', env, cwd: root })
+  return { home, root, log, sync, status }
 }
 
 test('e2e: no list → nothing done, nothing applied', () => {
@@ -264,4 +265,22 @@ test('e2e: another Mac\'s project (no checkout here) is skipped, not failed', ()
   const r = w.sync()
   assert.equal(r.status, 0, r.stderr)
   assert.deepEqual(JSON.parse(r.stdout).projects, [])
+})
+
+test('e2e: --status says what is here and changes nothing, before the first sync and after a failed one', () => {
+  const w = world(['keel-board@keel', 'keel-grain@keel'], { 'keel@keel': true, 'keel-grain@keel': false })
+  const before = readFileSync(join(w.home, '.keel/config/projects.json'), 'utf8')
+  const states = () => {
+    const r = w.status()
+    assert.equal(r.status, 0, r.stderr)
+    const s = JSON.parse(r.stdout)
+    assert.deepEqual(s.apps, ['claude'])
+    return Object.fromEntries(s.projects[0].plugins.map((p: { key: string; claude: { state: string } }) => [p.key, p.claude.state]))
+  }
+  assert.deepEqual(states(), { 'keel@keel': 'ok', 'keel-board@keel': 'pending', 'keel-grain@keel': 'pending' })
+  assert.equal(readFileSync(join(w.home, '.keel/config/projects.json'), 'utf8'), before)
+  assert.equal(existsSync(w.log), false, 'claude was not run')
+  put(join(w.home, 'bin/claude'), '#!/bin/bash\necho "boom" >&2; exit 1\n')
+  w.sync()
+  assert.deepEqual(states(), { 'keel@keel': 'ok', 'keel-board@keel': 'failed', 'keel-grain@keel': 'off' })
 })

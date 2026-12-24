@@ -26,7 +26,7 @@
 #   keel-board auto on|off|status   auto-mode of the current worktree's unit (--unit <id>, --json): writes `auto` in its state.yaml and lifts / restores its git commit and push ask rules
 #   keel-board master-address    where to message a project's master (its peer name, Remote Control address, device, state); --project <id|name>, --json; exit 1 and why when it can't be reached
 #   keel-board device-run <device> <command> [<arg>] [--project <id|name>] [--from <who>] [--wait [s]] [--auto]
-#                             the message board: a device's daemon runs one command (ping, start-ticket [--auto], new-session, restart-session, backup, auto <unit> on|off)
+#                             the message board: a device's daemon runs one command (ping, start-ticket [--auto], new-session, restart-session, backup, auto <unit> on|off, sync-plugins)
 #   keel-board commands          the newest commands on the message board, with their outcome
 #   keel-board inbox-check       this Mac's Plannotator Inbox: running, on the tailnet, linked; fixes leftover Tailscale mappings and restarts it (--dry-run: only look)
 #   keel-board card-owner UNIT   which device a card is on; --project <id|name> (else the cwd's project), --json

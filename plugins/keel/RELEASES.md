@@ -4,6 +4,10 @@ The entries below 2026-12-01 are kept as they were written, under the old names 
 
 ## 2026-12-24
 
+- **Settings shows every Mac's plugins in one table (keel-board 0.52.0, keel 2.51.0):** Settings → your project → **Plugins** has a row per plugin of the project's shared list and a column per Mac and app (Claude Code, Codex), the same on every Mac.
+  - Each cell is the version, or what is wrong: not installed, install failed, switched off, hooks to approve in Codex. Click it for the reason and the command that puts it right. A version behind is shown as `2.50.0 → 2.51.0`; Macs update by themselves, so it doesn't count as something to fix.
+  - Above the table, each Mac says how many things there are to fix and when it was last seen. **Try again** asks that Mac, another one too, to install the list now (also `keel-board device-run <device> sync-plugins`).
+  - A Mac shows up once it runs these versions. `keel setup sync --status` prints the same for one Mac.
 - **Cloud sessions in Codex too (keel 2.50.0):** `keel session start --cloud "<task>" --app codex [--dir <checkout>] [--env <id>]` starts a Codex cloud session (Codex 0.175 or newer, signed in with ChatGPT), and prints its id and the command that opens it.
   - It works from the folder's GitHub repository, so work that isn't pushed isn't there; Codex cloud needs access to that repository. Codex takes no name for it.
   - "Started" is said only once the cloud has the task. A refusal is shown, with what "code 7" (permission denied) means.

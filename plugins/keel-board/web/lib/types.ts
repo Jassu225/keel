@@ -107,6 +107,8 @@ export interface DeviceDoc {
   masters?: Record<string, DeviceMasterStatus> | null;
   /** The Keel plugins switched on in each project on this device, by project id (names): its daemon publishes them. A plugin's board page shows a tab only when its plugin is in the selected project's list on the board's own device. */
   projectPlugins?: Record<string, string[]> | null;
+  /** What its apps have of each project's plugins (src/lib/plugin-status.ts): Settings → Plugins. Absent: an older device. */
+  pluginStatus?: PluginStatusDoc | null;
   /** The apps it can run a master in (its daemon publishes them); absent: an older device, Claude Code only. */
   apps?: string[] | null;
   forgotten?: boolean;
@@ -115,6 +117,25 @@ export interface DeviceDoc {
   /** A clone not on main, or with uncommitted changes. */
   devBuild?: boolean;
   devReason?: string | null;
+}
+
+/** One app's side of a plugin on a device (`state`: keel's scripts/lib/plugin-status.ts; a newer keel may send others). */
+export interface PluginCell {
+  state: string;
+  version?: string;
+  why?: string;
+  fix?: string;
+}
+
+/** `devices/{deviceId}.pluginStatus` (src/lib/plugin-status.ts PluginStatusDoc). */
+export interface PluginStatusDoc {
+  at: string;
+  apps: string[];
+  /** Codex is there and has no column: `not-set-up` for Keel, or `no-answer`. */
+  codex?: string;
+  /** The last look failed: the rest is from before it. */
+  error?: string;
+  projects: Record<string, { applied: boolean | null; problem?: { why: string; fix?: string; nextTryAt?: number }; plugins: { key: string; claude?: PluginCell; codex?: PluginCell }[] }>;
 }
 
 /** One project's master, `meta/settings.masters[projectId]` (src/lib/db/types.ts MasterSetting). */
@@ -501,7 +522,7 @@ export interface DeviceCommandDoc {
   uid: string;
   to: string;
   from: { deviceId: string; by: string };
-  command: 'ping' | 'start-ticket' | 'new-session' | 'restart-session' | 'backup' | 'auto';
+  command: 'ping' | 'start-ticket' | 'new-session' | 'restart-session' | 'backup' | 'auto' | 'sync-plugins';
   /** `project`: the registry id of the project the command is about (absent for a ping or `new-session <dir>`). `auto`: start-ticket in auto-mode; `on`: the `auto` command's switch. */
   args: { ticket?: string; dir?: string; unit?: string; project?: string; auto?: boolean; on?: boolean; app?: string; session?: string };
   note?: string | null;

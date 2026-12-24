@@ -66,6 +66,9 @@
 #                                  listed plugin installed once (`--scope user`), switched off for
 #                                  the user, on in each project (docs/app-neutral-setup-plan.md
 #                                  "Step 7"). Only adds: no install record is removed
+#   keel setup sync --status [--json]   what Claude Code and Codex here have of each project's
+#                                  plugins (version, switched off, install failed, hooks to
+#                                  approve). Only a look; keel-board shows every Mac's in Settings
 #   keel setup sync [--project <id|folder>] [--if-changed] [--auto] [--dry-run] [--json]   apply each
 #                                  project's shared plugin list (settings.keelPlugins) in every
 #                                  app here: installs, then switches, then keelPluginsApplied
@@ -3133,6 +3136,11 @@ sync_copies() {
 }
 sync_cmd() {
   local a ifc=0 proj="" next=0 json=0 dry=0 note=0 idle=0 rc
+  # Only a look: no lock, nothing changed (lib/plugin-status.ts).
+  if [ "${1:-}" = --status ]; then
+    have node || { echo "keel setup sync needs node: keel setup tools" >&2; return 1; }
+    plugin_sync "$@"; return
+  fi
   for a in "$@"; do
     if [ "$next" = 1 ]; then proj="$a"; next=0; continue; fi
     case "$a" in

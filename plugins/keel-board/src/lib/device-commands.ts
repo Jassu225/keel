@@ -45,6 +45,7 @@ export const COMMANDS: Record<DeviceCommandName, string> = {
   'restart-session': "Replace a ticket's running session with a fresh one (keel session restart), in a new window.",
   backup: "Back up the device's sessions now (one ticket's with a unit), as the daily sweep does.",
   auto: "Turn auto-mode on or off for a ticket or unit: the daemon writes `auto` into the unit's live state.yaml itself.",
+  'sync-plugins': "Apply the shared plugin lists now (keel setup sync; one project's with --project): what the device does by itself, without waiting for its next try.",
 };
 
 export function isCommandName(v: unknown): v is DeviceCommandName {
@@ -63,7 +64,7 @@ const ARGS = new Set(['ticket', 'dir', 'unit', 'project', 'auto', 'on', 'app', '
 /** The agents a start-ticket may name (keel's scripts/lib/agents.mjs AGENTS; keel itself refuses one it doesn't know). */
 export const APPS: readonly string[] = ['claude', 'codex'];
 /** The commands that may name a project (D13). */
-const TAKES_PROJECT = new Set<DeviceCommandName>(['start-ticket', 'new-session', 'restart-session', 'backup', 'auto']);
+const TAKES_PROJECT = new Set<DeviceCommandName>(['start-ticket', 'new-session', 'restart-session', 'backup', 'auto', 'sync-plugins']);
 
 /**
  * Who asked, as the `auto` block's `by` and keel start's KEEL_AUTO_BY take it: the
@@ -214,6 +215,9 @@ export function refusal(doc: Pick<DeviceCommandDoc, 'command' | 'args'>, ctx: Co
       if (typeof a.unit !== 'string' || !UNIT.test(a.unit)) return 'auto needs a unit: a ticket or unit id';
       if (typeof a.on !== 'boolean') return 'auto needs on: true or false';
       return chosen();
+    case 'sync-plugins':
+      // Without a project: every list this device applies.
+      return a.project == null ? null : chosen();
   }
 }
 
@@ -357,6 +361,10 @@ export async function runCommand(
         { kind: 'backup', name: 'transcript-backup', args: [...(a.unit ? ['--unit', a.unit] : []), '--project', p.id], cwd: p.roots[0] },
         (r) => lastLine(r.output) || 'backed up',
       );
+    }
+    case 'sync-plugins': {
+      const p = a.project == null ? null : proj();
+      return one({ kind: 'keel', name: 'keel-setup', args: ['sync', ...(p ? ['--project', p.id] : [])], ...(p ? { cwd: p.roots[0] } : {}) }, () => `the shared plugin list${p ? ` of ${p.name} is` : 's are'} applied here`);
     }
   }
 }

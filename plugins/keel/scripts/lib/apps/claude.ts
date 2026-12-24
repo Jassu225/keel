@@ -44,6 +44,7 @@ interface Install {
   scope?: string;
   projectPath?: string;
   installPath?: string;
+  version?: string;
   auto?: boolean;
 }
 
@@ -101,6 +102,8 @@ export interface ClaudeApp extends AppAdapter<'claude', ClaudeState> {
   records(): Record<string, unknown> | null;
   /** Whether `key` has an install for the user that was asked for (not only as a dependency) and whose folder is there. */
   userRecord(key: string): boolean;
+  /** `key` in the main checkout `root`: the version a session there loads (null: not installed) and whether it is on. */
+  status(key: string, root: string): { version: string | null; on: boolean };
   /** A copy of the files a move changes; the folder it was put in. */
   backup(): string;
 }
@@ -245,6 +248,14 @@ export function claudeApp(home: string, env: NodeJS.ProcessEnv, timeout: number)
     finishNote,
     userEnabled,
     records,
+    status(key, root) {
+      const all = entries(records() ?? {}, key);
+      // The checkout's own record before the user's, as Claude Code and `keel root` take them.
+      const e = all.find((x) => typeof x.projectPath === 'string' && real(x.projectPath) === real(root)) ?? all.find((x) => x.scope === 'user' || x.scope === 'managed');
+      const files = [path.join(root, '.claude', 'settings.local.json'), path.join(root, '.claude', 'settings.json'), settings];
+      const said = files.map((f) => (json(f) as { enabledPlugins?: Record<string, unknown> } | null)?.enabledPlugins?.[key]).find((v) => typeof v === 'boolean');
+      return { version: e ? (e.version ?? '?') : null, on: said === true };
+    },
     userRecord: (key) =>
       entries(records() ?? {}, key).some((e) => (e.scope === 'user' || e.scope === 'managed') && !e.auto && typeof e.installPath === 'string' && existsSync(e.installPath)),
     backup() {

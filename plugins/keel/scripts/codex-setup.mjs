@@ -12,6 +12,7 @@
 //   ready <dir>             exit 0 when a Codex session in <dir> would get Keel, else 1 and why
 //   bins <dir>              for keel-codex: the bin/ folders of the project's own plugins that are on there, for PATH
 //   sync-state [<dir>…]     for keel setup sync: JSON of what Codex has, and each worktree's switches
+//   plugin-status           for keel setup sync --status: JSON of each listed plugin's version, form and hooks here
 //   master-plugin           for keel master start: keel-master in Codex, switched off for the user
 //   sync-add <id>           for keel setup sync: install a listed plugin (<name>@<marketplace>) in Codex, switched off for the user
 //   sync-switch <dir> <id>=true|false…   for keel setup sync: patch only those [plugins] tables of a worktree's Keel config
@@ -427,6 +428,11 @@ function bins(arg) {
 const approveIn = dir => `In a terminal: cd ${JSON.stringify(dir)} && codex, then type /hooks, approve them and quit. Keel can't do that for you.`
 /** The other marketplaces' plugins a folder's Keel config switches on. */
 const othersOn = dir => { const text = read(join(dir, '.codex', 'config.toml')) ?? ''; return text.startsWith(MARK) ? enabledPlugins(text).filter(isOther) : [] }
+
+/** One folder of a project (a checkout or worktree) where its own plugins are on in Codex, or undefined. */
+const folderWithOthers = p => (p?.keelPluginsApplied ?? []).some(isOther)
+  ? (p.roots ?? []).map(expandHome).filter(r => existsSync(r)).flatMap(r => (git(r, 'worktree', 'list', '--porcelain') ?? '').split('\n').filter(l => l.startsWith('worktree ')).map(l => l.slice(9))).find(d => othersOn(d).length)
+  : undefined
 
 /** Whether a project's master on this Mac runs (or last ran) in Codex: its session.json says so. */
 function codexMasterHere() {
@@ -1201,8 +1207,7 @@ async function doctor() {
   for (const [id, v] of Object.entries(wantedOthers())) { const held = otherChange(id, v)?.held; if (held) line('codex:plugin-update', 'info', true, held) }
   // A project's own plugin: its hooks show only where it is on, so one worktree of each project is asked.
   for (const p of projectEntries()) {
-    if (!(p?.keelPluginsApplied ?? []).some(isOther)) continue
-    const dir = (p.roots ?? []).map(expandHome).filter(r => existsSync(r)).flatMap(r => (git(r, 'worktree', 'list', '--porcelain') ?? '').split('\n').filter(l => l.startsWith('worktree ')).map(l => l.slice(9))).find(d => othersOn(d).length)
+    const dir = folderWithOthers(p)
     const there = dir ? await ask(dir) : null
     if (!there) continue
     for (const id of othersOn(dir)) {
@@ -1467,6 +1472,39 @@ function syncState(dirs) {
   }
   return out
 }
+/** What Codex has of keel and every plugin a project here lists, as JSON (lib/plugin-status.ts CodexStatus). Codex itself is asked for the hooks: a second or two. */
+async function pluginStatus() {
+  const here = installed(), setUp = here && isSetUp()
+  const out = { codex: here, setUp, plugins: {}, hooks: {} }
+  if (!setUp) return out
+  const listed = p => ['keel@keel', ...(Array.isArray(p?.settings?.keelPlugins) ? p.settings.keelPlugins : [])].filter(k => typeof k === 'string')
+  for (const id of new Set(['keel@keel', ...projectEntries().flatMap(listed)])) {
+    const has = isOther(id) && marketplaceNow(marketOf(id)) === null ? null : codexHas(id)
+    const held = has && isOther(id) ? otherChange(id, version(rootOf(nameOf(id)) ?? ''))?.held : null
+    out.plugins[id] = { version: has ? has.version ?? '?' : null, form: hasForm(id), ...(held ? { held } : {}) }
+  }
+  let keels // Keel's own hooks are the user's, the same in every folder.
+  for (const p of projectEntries()) {
+    if (!p?.id || !(p.roots ?? []).map(expandHome).some(r => existsSync(r))) continue
+    const dir = folderWithOthers(p)
+    const there = dir ? await ask(dir) : null
+    const bad = {}
+    // Not known is said, not taken for approved.
+    const silent = 'Codex did not say whether its hooks are approved'
+    for (const id of listed(p).filter(isOther).filter(i => out.plugins[i]?.version)) {
+      const h = there && othersOn(dir).includes(id) ? hooksProblem(id, there.hooks) : undefined
+      if (h) bad[id] = { why: h.text, approve: !!h.approve, ...(h.approve ? { fix: approveIn(dir) } : {}) }
+      else if (h === undefined && hooksDeclared(copyOf(id, out.plugins[id].version)) !== 'no') bad[id] = { unknown: true, why: dir ? silent : 'whether its hooks are approved shows once the project has a Codex worktree here' }
+    }
+    if (keels === undefined) keels = (there ?? await ask(HOME))?.hooks ?? null
+    const mine = keels?.filter(isOurs) ?? [], open = unapproved(mine).length
+    if (!keels) bad['keel@keel'] = { unknown: true, why: silent }
+    else if (!mine.length) bad['keel@keel'] = { why: "Codex has none of Keel's hooks", approve: false, fix: 'keel setup codex' }
+    else if (open) bad['keel@keel'] = { why: `Codex skips ${open} of Keel's ${mine.length} hooks until you approve them`, approve: true, fix: APPROVE }
+    out.hooks[p.id] = bad
+  }
+  return out
+}
 /** Patch only the [plugins."<id>"] tables of a worktree's Keel config (`<id>=true|false` each); the rest, its MCP servers and their env_vars, stays as the launcher wrote it. */
 function syncSwitch(dir, sets) {
   const file = join(dir, '.codex', 'config.toml')
@@ -1484,8 +1522,8 @@ function syncSwitch(dir, sets) {
 const [, me, cmd, arg, arg2] = process.argv
 if (me && existsSync(me) && realpathSync(me) === fileURLToPath(import.meta.url)) {
   try {
-    const commands = { autostops: () => { const l = autoStopsLine(); if (l) console.log(l); return 0 }, setup, doctor, update, 'update-others': levelOthers, able, worktree: () => worktree(arg ?? '.'), ready: () => ready(arg ?? '.'), bins: () => bins(arg ?? '.'), 'master-plugin': masterPlugin, name: () => name(arg, arg2), 'sync-state': () => { console.log(JSON.stringify(syncState(process.argv.slice(3)))); return 0 }, 'sync-add': () => { if (!arg) return 2; updatePlugin(arg); return 0 }, 'sync-switch': () => syncSwitch(arg, process.argv.slice(4)) }
-    if (!commands[cmd]) { console.error('usage: codex-setup.mjs setup|doctor|update|update-others|able|autostops|worktree <dir>|ready <dir>|bins <dir>|master-plugin|name <session> <name>|sync-state [<dir>…]|sync-add <plugin>|sync-switch <dir> <id>=true|false…'); process.exit(2) }
+    const commands = { autostops: () => { const l = autoStopsLine(); if (l) console.log(l); return 0 }, setup, doctor, update, 'update-others': levelOthers, able, worktree: () => worktree(arg ?? '.'), ready: () => ready(arg ?? '.'), bins: () => bins(arg ?? '.'), 'master-plugin': masterPlugin, name: () => name(arg, arg2), 'sync-state': () => { console.log(JSON.stringify(syncState(process.argv.slice(3)))); return 0 }, 'plugin-status': async () => { console.log(JSON.stringify(await pluginStatus())); return 0 }, 'sync-add': () => { if (!arg) return 2; updatePlugin(arg); return 0 }, 'sync-switch': () => syncSwitch(arg, process.argv.slice(4)) }
+    if (!commands[cmd]) { console.error('usage: codex-setup.mjs setup|doctor|update|update-others|able|autostops|worktree <dir>|ready <dir>|bins <dir>|master-plugin|name <session> <name>|sync-state [<dir>…]|plugin-status|sync-add <plugin>|sync-switch <dir> <id>=true|false…'); process.exit(2) }
     process.exit(await commands[cmd]())
   } catch (e) { console.error(`keel: ${e.message}`); process.exit(1) }
 }

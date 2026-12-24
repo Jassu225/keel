@@ -226,6 +226,7 @@ import {
 } from './lib/inbox.js';
 import { boardFiles, pluginDir } from './lib/keel-home.mjs';
 import { PLUGIN_SYNC_FULL_MS, PLUGIN_SYNC_TIMEOUT_MS, MESSAGING_KEY, anyListed, messagingDue, parseSyncOutput, projectsDue, syncProblemKey } from './lib/plugin-sync.js';
+import { type PluginStatusDoc, parsePluginStatus, safeLine, statusFilesSig } from './lib/plugin-status.js';
 import { readClaudeAccount } from './lib/claude-account.js';
 
 const cfg = loadConfig();
@@ -1561,6 +1562,7 @@ const JOB_TITLES: Record<string, string> = {
   projects: 'Followed projects (registry check)',
   projectSources: 'Project sources (profile)',
   projectPlugins: 'Project plugins (switched on)',
+  pluginStatus: 'Plugin status (Settings → Plugins)',
   messaging: 'keel-messaging for projects on several Macs or with Codex',
   pluginSync: 'Shared plugin lists (keel setup sync)',
   'projects-list': 'Followed projects (keel project list)',
@@ -2923,6 +2925,59 @@ async function publishProjectPlugins(): Promise<void> {
   }
 }
 
+let readingPluginStatus = false;
+/** The files' state at the last look, and when the next one is due whatever they say. */
+let pluginStatusFiles = '';
+let pluginStatusFullAt = 0;
+/** This keel has no `keel setup sync --status` (an older one): not asked again until the daemon restarts. */
+let pluginStatusMissing = false;
+/** What this daemon last wrote to `devices/<self>.pluginStatus`, without its time. */
+let pluginStatusWritten: { sig: string; doc: Omit<PluginStatusDoc, 'at'> } | null = null;
+/**
+ * What Claude Code and Codex on this Mac have of each project's plugins, from `keel setup sync --status`,
+ * onto THIS device's record, replaced whole and only when it changed. For Settings → Plugins on every
+ * Mac's board; nothing reads it to decide an install.
+ */
+async function publishPluginStatus(): Promise<void> {
+  if (tryMode() || readingPluginStatus || pluginStatusMissing || pluginSyncRunning || !deviceWritesOpen() || contexts.length === 0) return;
+  const now = Date.now();
+  const files = statusFilesSig({
+    claudeDir: process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'),
+    codexDir: process.env.CODEX_HOME || join(homedir(), '.codex'),
+    configDir: dirname(REGISTRY_FILE),
+    attempts: join(pluginDir('keel', 'data'), 'plugin-sync.json'),
+    roots: contexts.flatMap((c) => c.roots.map((r) => r.root)),
+  });
+  if (files === pluginStatusFiles && now < pluginStatusFullAt) return;
+  readingPluginStatus = true;
+  try {
+    pluginStatusFiles = files;
+    pluginStatusFullAt = now + PLUGIN_SYNC_FULL_MS;
+    const r = await execCommandStep({ kind: 'keel', name: 'keel-setup', args: ['sync', '--status', '--json'], cwd: homedir() });
+    if (r.code === 2) {
+      pluginStatusMissing = true;
+      log('plugins: this keel has no `keel setup sync --status` (an older keel): Settings shows no plugin status of this Mac until it updates');
+      return;
+    }
+    const read = r.code === 0 ? parsePluginStatus(r.output) : null;
+    const why = read ? undefined : (safeLine(r.output.trim().split('\n').pop()) ?? `exit ${r.code ?? 'by a signal'}`);
+    // A look that failed keeps what was known, and says so: another Mac must not take it for the state now.
+    const doc = read ?? { ...(pluginStatusWritten?.doc ?? { apps: [], projects: {} }), error: why };
+    const sig = JSON.stringify(doc);
+    if (sig !== pluginStatusWritten?.sig) {
+      await devicesStore.mergeDevice(SELF.deviceId, { pluginStatus: { at: nowIso(), ...doc } }, { replace: ['pluginStatus'] });
+      pluginStatusWritten = { sig, doc };
+      log("plugins: this Mac's plugin status put on its record (Settings → Plugins)");
+    }
+    if (!read) throw new Error(`keel setup sync --status: ${why}`);
+  } catch (e) {
+    pluginStatusFiles = ''; // asked again at the next minute
+    throw e;
+  } finally {
+    readingPluginStatus = false;
+  }
+}
+
 let addingMessaging = false;
 /**
  * keel-messaging onto the shared list of each project that came to a second Mac or to a Mac with Codex
@@ -3538,6 +3593,10 @@ function startWatchers(): void {
 
       // Each followed project's switched-on plugins onto this device's record (every minute; a write only on a change, no store read).
       projectPlugins: { every: PROJECT_PLUGINS_MS, run: publishProjectPlugins },
+
+      // What each app here has of each project's plugins onto this device's record, for the Plugins table of
+      // every Mac's Settings (every minute file stats only; keel is asked when a file changed, and every 15 min).
+      pluginStatus: { every: PROJECT_PLUGINS_MS, run: publishPluginStatus },
 
       // keel-messaging for a project that came to a second Mac or to Codex (every minute; files only).
       messaging: { every: PROJECT_PLUGINS_MS, run: messagingTick },

@@ -7,6 +7,8 @@
  *   plugin-sync.ts [--project <id|folder>] [--if-changed] [--auto] [--dry-run] [--json]
  *   plugin-sync.ts --claude-installs [--dry-run] [--json]   the person's yes to installs for the whole user
  *                  (`keel setup claude-installs`; --dry-run exits 0 with work to do, 4 with none, 1 refused)
+ *   plugin-sync.ts --status [--json]                        what each app here has of each project's plugins
+ *                  (lib/plugin-status.ts; reads only, Codex is asked for its hooks)
  *   plugin-sync.ts --finish-note                            put back what a stopped install switched on
  *   plugin-sync.ts --doctor                                 `keel doctor`'s checks of the above, as TSV
  *   plugin-sync.ts --dev-install <checkout> <key>…          `apply --dev` on a Mac that has moved
@@ -40,6 +42,7 @@ import { describe, tilde } from './lib/apps/text.js';
 import { codeDir, keelCopyRoot, marketplacesDir, pluginDir } from './lib/keel-home.mjs';
 import { KEEL_MARKET, dependsOnKeel } from './lib/plugin-list-edit.js';
 import { livePluginRoot } from './lib/plugin-refs.js';
+import { pluginStatus, statusLines } from './lib/plugin-status.js';
 import {
   type Action,
   type Attempt,
@@ -529,7 +532,36 @@ function writeAttempts(a: Record<string, Attempt>): void {
   renameSync(tmp, ATTEMPTS);
 }
 
+function status(): number {
+  const attempts = readAttempts();
+  const hasClaude = claude.present();
+  const projects = Object.values(readRegistry().projects)
+    .map((e) => ({ e, roots: (e.roots ?? []).map((r) => expandStored(r, HOME)).filter((r) => existsSync(r)).map(real) }))
+    .filter(({ roots }) => roots.length)
+    .map(({ e, roots }) => {
+      const list = isObj(e.settings) && Array.isArray(e.settings.keelPlugins) ? e.settings.keelPlugins.filter((x): x is string => typeof x === 'string') : null;
+      const tried = attempts[e.id];
+      return {
+        id: e.id,
+        name: e.name,
+        list,
+        applied: (e as { keelPluginsApplied?: unknown }).keelPluginsApplied,
+        ...(tried && !tried.ok ? { failed: tried } : {}),
+        claude: hasClaude ? roots.map((r) => (key: string) => claude.status(key, r)) : [],
+      };
+    });
+  const s = pluginStatus(projects, { claude: hasClaude, codex: codex.present() ? codex.status() : 'absent' });
+  if (JSON_OUT) process.stdout.write(`${JSON.stringify({ state: 'ok', ...s })}\n`);
+  else for (const line of statusLines(s)) say(line);
+  return 0;
+}
+
 function main(): number {
+  if (args.includes('--status')) {
+    if (args.every((a) => a === '--status' || a === '--json')) return status();
+    process.stderr.write('usage: keel setup sync --status [--json]\n');
+    return 2;
+  }
   if (args[0] === '--finish-note') return finishNote() ? 0 : 1;
   if (args[0] === '--doctor') {
     for (const line of doctorLines()) process.stdout.write(`${line}\n`);

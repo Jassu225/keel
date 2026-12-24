@@ -3,6 +3,7 @@ import { spawnSync } from 'child_process';
 import * as path from 'path';
 
 import { appBin } from '../apps.mjs';
+import type { CodexStatus } from '../plugin-status.js';
 import type { CodexState } from '../plugin-sync-plan.js';
 import { describe, tail, tilde } from './text.js';
 import type { AppAdapter } from './types.js';
@@ -10,6 +11,8 @@ import type { AppAdapter } from './types.js';
 export interface CodexApp extends AppAdapter<'codex', CodexState> {
   /** The projects' own plugins at the version this Mac runs (one an open session uses waits); a line for each thing said. */
   level(): string[];
+  /** What Codex has of each listed plugin, its hooks' approval too; null when it didn't say. */
+  status(): CodexStatus | null;
 }
 
 export function codexApp(scripts: string, env: NodeJS.ProcessEnv, timeout: number): CodexApp {
@@ -40,6 +43,14 @@ export function codexApp(scripts: string, env: NodeJS.ProcessEnv, timeout: numbe
       const r = setup(['sync-switch', a.dir, ...Object.entries(a.set).map(([k, v]) => `${k}=${v}`)], 60_000);
       if (r.status !== 0) throw new Error(`Codex: ${tilde(a.dir)}: ${tail(r)}`);
       return `Codex: ${tilde(path.join(a.dir, '.codex/config.toml'))}: ${describe(a.set)}`;
+    },
+    status() {
+      try {
+        const s = JSON.parse(setup(['plugin-status'], 90_000).stdout) as CodexStatus;
+        return typeof s?.plugins === 'object' && typeof s?.hooks === 'object' ? s : null;
+      } catch {
+        return null;
+      }
     },
     level: () => (setup(['update-others'], timeout).stdout ?? '').split('\n').filter(Boolean),
   };

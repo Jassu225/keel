@@ -497,3 +497,21 @@ test('start-ticket --app: keel-start-ticket gets --app (with or without --auto);
   assert.deepEqual(auto[1].args, ['/wt/kar-9', '--rc', 'go']);
   assert.deepEqual((await run({}))[0].args, ['KAR-9', '--no-launch']);
 });
+
+test('sync-plugins: every list, or one followed project\'s; nothing else', async () => {
+  assert.equal(refusal({ command: 'sync-plugins', args: {} }, ctx), null);
+  assert.match(refusal({ command: 'sync-plugins', args: { project: 'nope-000000' } }, ctx)!, /does not follow project/);
+  assert.match(refusal({ command: 'sync-plugins', args: { unit: 'KAR-1', prompt: 'x' } as never }, ctx)!, /unknown argument prompt/);
+  const steps: Step[] = [];
+  const exec = async (s: Step) => {
+    steps.push(s);
+    return steps.length === 1 ? { code: 0, output: 'applied' } : { code: 1, output: 'P\n  failed: boom' };
+  };
+  const about = { version: '0', device: 'd' };
+  const p = ctx.projects()[0];
+  assert.equal((await runCommand({ command: 'sync-plugins', args: { project: p.id } }, ctx, exec, about)).status, 'ok');
+  assert.deepEqual(steps[0], { kind: 'keel', name: 'keel-setup', args: ['sync', '--project', p.id], cwd: p.roots[0] });
+  const failed = await runCommand({ command: 'sync-plugins', args: {} }, ctx, exec, about);
+  assert.deepEqual([failed.status, steps[1].args], ['failed', ['sync']]);
+  assert.match(failed.message, /boom/);
+});

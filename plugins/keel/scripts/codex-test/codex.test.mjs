@@ -359,12 +359,18 @@ test('Keel in Codex', { skip }, async t => {
       assert.equal(r.status, 1)
       assert.match(r.stderr, /skips 1 of acme-app's 1 hooks until you approve them[\s\S]*type \/hooks/)
       assert.match(keel('doctor').stdout, /codex:plugin-hooks\twarn\t0/)
+      // The board's Plugins table reads the same.
+      const seen = () => { const s = JSON.parse(keel('plugin-status').stdout); return { version: s.plugins[id].version, hooks: Object.values(s.hooks)[0][id] } }
+      assert.ok(seen().version)
+      assert.equal(seen().hooks.approve, true)
+      assert.match(seen().hooks.fix, /type \/hooks/)
       const open = await codexExec(wt, 'go', 'echo PRODUCTION-RAN')
       assert.doesNotMatch(open.requests.at(-1), /ACME-GUARD/, 'an unapproved guard is skipped: what the refusal is for')
       await approvePlugin()
       r = keel('ready', wt)
       assert.equal(r.status, 0, r.stderr)
       assert.match(keel('doctor').stdout, /codex:plugin-hooks\twarn\t1/)
+      assert.equal(seen().hooks, undefined)
       assert.match((await codexExec(wt, 'go', 'echo PRODUCTION-RAN')).requests.at(-1), /ACME-GUARD/, 'the approved guard refuses')
 
       // A release, not even a changed hook: updated, still off for the user, to be approved again.

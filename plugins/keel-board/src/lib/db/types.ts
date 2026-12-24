@@ -5,6 +5,7 @@
 // (SessionWriter on the daemon side, SessionSource on the board side).
 // The daemon imports only SessionWriter; the board imports only
 // SessionSource; derive.ts / jsonl.ts / hooks import neither.
+import type { PluginStatusDoc } from '../plugin-status.js';
 import type { Outbox, StoreOp } from './outbox.js';
 
 export type PhaseStatus =
@@ -148,6 +149,12 @@ export interface DeviceDoc {
    * plugin tabs; `keel-board devices --json` carries it.
    */
   projectPlugins?: Record<string, string[]> | null;
+  /**
+   * What the apps on this device have of each project's plugins (lib/plugin-status.ts): written whole by its
+   * daemon when it changed, shown in every board's Settings → Plugins, read by nothing else. Absent: an
+   * older device.
+   */
+  pluginStatus?: PluginStatusDoc | null;
   /** The apps this device can run a master in (`claude`, `codex`). Absent: an older device, which starts Claude Code whatever the setting says. */
   apps?: string[] | null;
   /** Set by Settings → Devices' Forget: its cards show as removed cards. */
@@ -296,7 +303,7 @@ export interface MasterHandoffDoc {
 }
 
 /** What a device's daemon can be asked to run (lib/device-commands.ts). A fixed list: never a shell command. */
-export type DeviceCommandName = 'ping' | 'start-ticket' | 'new-session' | 'restart-session' | 'backup' | 'auto';
+export type DeviceCommandName = 'ping' | 'start-ticket' | 'new-session' | 'restart-session' | 'backup' | 'auto' | 'sync-plugins';
 
 /** queued → running → ok | failed; refused (bad arguments, unknown command); expired (queued over 15 min). */
 export type DeviceCommandStatus = 'queued' | 'running' | 'ok' | 'failed' | 'refused' | 'expired';
