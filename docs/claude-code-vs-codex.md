@@ -73,7 +73,7 @@ These don't rely on the model following a text.
 | Plan and implementation each get their own session | Keel's module refuses the skill | The hook refuses the prompt, or the command that opens the skill's file | Other way |
 | `state.yaml` lists each phase's sessions: which, in which app, when | Yes (keel 2.46.0) | Yes | Same |
 | `state.yaml` no longer readable: the agent is told at once | Yes (keel 2.46.0) | Yes | Same |
-| Auto-mode: hand off and restart at 50% context | Module: a hidden note on a tool result, or a turn of its own after 30 s idle | Hook: a note on a tool result, or it holds the end of the turn | Other way |
+| Auto-mode: hand off and restart at 50% context | Switched off (keel 2.53.3); the module's code stays | Hook: a note on a tool result, or it holds the end of the turn | Codex only |
 | Master: hand off and restart at 70% context | Module | Hook, at the end of a turn | Other way |
 | "Plan mode is off, ask for `/plan`" | Not needed: the agent can switch it on | Hook | Codex only |
 | A nested git repository that was staged is unstaged | At session start and at worktree removal | Also after each tool call, prompt and turn | Codex only for the "during" part |
@@ -91,7 +91,7 @@ which does the work of all of them. That way you approve Keel's hooks once.
 | Session starts | Setup check, rules, session name, time log, keel-board's start and its version line, messaging rule | Setup check, rules, time log, live record, keel-board's start (only when it isn't running) and its version line, messaging rule, nested repository check | Same |
 | Prompt sent | Time log | Time log, session name, separate-session rule, live record | Same |
 | Before a tool runs | Tells the board about a question or a plan; separate-session rule (module) | Tells the board about a question; separate-session rule | Same (the plan: at the turn's end) |
-| After a tool ran | Time log; 50% nudge (module) | Time log, 50% nudge, nested repository check | Same |
+| After a tool ran | Time log | Time log, 50% nudge, nested repository check | Same |
 | Permission asked | Time log, tells the board | Time log, tells the board | Same |
 | MCP server asks for input | Tells the board | No such event | **Missing** |
 | Subagent starts or stops | Time log | Time log | Same |
@@ -153,7 +153,7 @@ which does the work of all of them. That way you approve Keel's hooks once.
 | Ask the master | Remote Control; keel-messaging when the master runs in Codex | keel-messaging | Other way |
 | What the project needs for it | Nothing; keel-messaging when the master runs in Codex | keel-messaging (section 10: on by itself) and a master Mac | Other way |
 | No answer in 20 minutes: ask in the Inbox | Timer in the session | keel-board's daemon keeps the time | Other way |
-| Restarts between phases and at 50% context | Yes | Yes | Same |
+| Restarts between phases | Yes | Yes, and at 50% context | Same |
 | Runs without stopping for permission | Depends on your permission settings | Depends on your Codex rules and profile. `keel doctor` lists what would stop a run | Other way |
 
 ## 9. Master

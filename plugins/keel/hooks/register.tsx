@@ -825,6 +825,8 @@ async function nudgeFacts($: EngineInterface): Promise<NudgeFacts> {
 
 /** Takes the note if it is due and no other caller took it meanwhile; the session id it was taken in, else null. */
 async function takeNudge($: EngineInterface, due: (facts: NudgeFacts) => boolean): Promise<string | null> {
+  // Switched off in Claude Code (hooks/auto/nudge.ts).
+  if ((await $.env.get('KEEL_CLAUDE_NUDGE')) !== '1') return null
   const facts = await nudgeFacts($)
   if (!due(facts) || nudgedHere.has(facts.sessionId)) return null
   nudgedHere.add(facts.sessionId)

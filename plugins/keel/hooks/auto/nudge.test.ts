@@ -120,10 +120,11 @@ phases:
 `
 
 /** Answers git, grep, the file system and the session's figures beneath the plugin; the percent is read at each call. */
-function session(on: On, opts: { auto: boolean; percent: () => number | undefined; id?: () => string }): { prompts: string[]; contexts: Array<readonly string[] | undefined> } {
+function session(on: On, opts: { auto: boolean; percent: () => number | undefined; id?: () => string; off?: boolean }): { prompts: string[]; contexts: Array<readonly string[] | undefined> } {
   const prompts: string[] = []
   const contexts: Array<readonly string[] | undefined> = []
-  mock.env(on, { HOME: '/home/u' })
+  // Off in Claude Code unless this is set: the tests below keep the code working for the day it is on again.
+  mock.env(on, opts.off ? { HOME: '/home/u' } : { HOME: '/home/u', KEEL_CLAUDE_NUDGE: '1' })
   on('command.register', (_$, e) => ({ value: { command: e.name } }))
   on('process.run', (_$, e) => {
     const argv = e.argv.join(' ')
@@ -247,4 +248,15 @@ test('the messages the person sends never carry the note', async ($, on) => {
   expect((await $.tool.call({ tool: 'Bash', command: 'ls' })).context).toEqual([NUDGE_NOTE])
   await $.prompt.submit({ text: 'the PR is released' } as never)
   expect(contexts).toEqual([undefined])
+})
+
+test('as shipped (switched off): no note however full the context, on a tool result or at idle', async ($, on) => {
+  const clock = mock.clock(on)
+  const { prompts } = session(on, { auto: true, percent: () => 95, off: true })
+  await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+
+  expect((await $.tool.call({ tool: 'Bash', command: 'ls' })).context).toBeUndefined()
+  await $.session.state({ status: 'idle' })
+  await clock.advance(IDLE_MS + 1000)
+  expect(prompts).toEqual([])
 })

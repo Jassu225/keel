@@ -13,6 +13,9 @@
 // before, for KAR-13450's session that ended its turn without restarting). A
 // restart or a /clear is a new session id, so that session can get its own.
 //
+// Switched off in Claude Code since keel 2.53.3 (the user's choice, 2026-12-24: its sessions work
+// well past this fill), unless the session's environment has KEEL_CLAUDE_NUDGE=1 (register.tsx).
+//
 // Codex runs the same rule from its hooks (scripts/keel-hook, scripts/auto-nudge.ts): the hook reads
 // THRESHOLD_PERCENT below with sed, so keep that line's form, and the note comes from here.
 

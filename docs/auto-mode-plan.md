@@ -106,6 +106,9 @@ approved ("Yes, build it"), 2026-12-02. The build contract is at the end.
 
 ## D. The context nudge (keel mod)
 
+**Switched off in Claude Code since keel 2.53.3** (the user, 2026-12-24); the code stays
+(`KEEL_CLAUDE_NUDGE=1` in a session's environment brings it back). Codex still has it.
+
 - **When it acts:** only while the ticket's `state.yaml` has `auto.on`. With
   auto-mode off it does nothing. Never while Phase 1 is in progress (it stays with you).
 - **How it checks:** on each tool result (`tool.call`, also after a subagent

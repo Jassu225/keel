@@ -210,7 +210,9 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
   PATH holds a plugin folder older than the installed version. Noted with the
   user on 2026-12-18.
 
-- **Updating belongs to keel, not keel-board.** Today keel-board drives it: its
+- **Updating belongs to keel, not keel-board.** **Done as part of the merge of keel-board
+  into keel (below), not on its own** (user, 2026-12-24), without the scheduled job of
+  keel's own that is described here. Today keel-board drives it: its
   daemon checks for a release at most hourly (`keel setup update --check`), reads
   `meta/settings.releases`, and runs `keel-board update`, which calls `keel setup
   update --no-restart` for every Keel plugin and then rebuilds and restarts
@@ -400,10 +402,11 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
   the batch path, which puts back the place of each issue the new state moved,
   is not.
 
-- **Merge the keel-board plugin into keel** (user, 2026-12-24): one plugin instead of two.
-  Seen on the way: in Settings → Plugins, keel-board shows "Claude Code only" under Codex,
-  though it works for Codex too (its daemon is part of neither app, its hooks run through
-  the keel plugin). Left as it is, since the merge removes that row.
+- **NEXT: merge the keel-board plugin into keel** (user, 2026-12-24): one plugin instead of
+  two. The daemon and the board come with Keel, not as a separate thing. That also settles
+  "Updating belongs to keel, not keel-board" above: the daemon that updates is then Keel's
+  own. A separate background job for updates was turned down. What to settle first, and where
+  to start reading: `handoffs/2026-12-24_23-11-38_next-merge-keel-board-into-keel.md`.
 
 - **Improve the keel workflow from Anthropic's articles** (user, 2026-12-24). Read all of
   the articles below, then improve the keel workflow from what they say:

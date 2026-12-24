@@ -4,6 +4,7 @@ The entries below 2026-12-01 are kept as they were written, under the old names 
 
 ## 2026-12-24
 
+- **The 50% context nudge is switched off in Claude Code (keel 2.53.3):** an auto-mode session there is no longer told to hand off and restart when its context is half full. It still restarts between phases. Codex keeps the nudge.
 - **keel-board shows its version under Codex in the Plugins table (keel 2.53.2),** not "Claude Code only": it works there through Keel's own hooks.
 - **`keel setup external` says how it ended (keel 2.53.2):** also when there was nothing to change; before, `keel setup external install plannotator` could end without a word. The same goes for `keel setup external update`.
 - **Plugins and programs that aren't Keel's are updated once a day (keel 2.53.1),** not every 6 hours. `keel setup external update` updates them all now, on this Mac; the ones with updates off stay as they are.
