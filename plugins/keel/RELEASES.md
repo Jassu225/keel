@@ -4,6 +4,12 @@ The entries below 2026-12-01 are kept as they were written, under the old names 
 
 ## 2026-12-24
 
+- **The Plugins table's last row stays visible (keel-board 0.53.1):** there is room below it for the scrollbar.
+- **Plannotator's Inbox is part of its set-up, and one yes covers it all (keel 2.53.0):** `keel setup external install plannotator` also turns the Inbox on (a browser window opens once) and connects it to Codex. Before, a new Mac had Plannotator with its Inbox off.
+  - **One yes per Mac** covers the installer, the Inbox and the updates. A Mac where you installed Plannotator yourself is asked too: until then the Plugins table says "needs your yes" and Keel doesn't update it. `keel setup external updates plannotator off` answers no to updates.
+  - The table says what is missing: "its Inbox is off", "its Inbox is not connected". Codex still asks before each Inbox call until `keel setup codex --inbox`.
+  - A yes given while another sync runs is kept. An install that keeps failing is tried again once a day instead of never, and no longer stops Plannotator from being switched on in a new project.
+  - **Plugins from GitHub:** a project with two checkouts handles each by itself, so one that failed no longer leaves the plugin on in the other after you remove it. Codex gets updates of a plugin whose Codex files are in a folder of their own. One that builds on Keel is refused before anything is installed.
 - **Plugins that aren't Keel's, in every app and on every Mac (keel 2.52.0, keel-board 0.53.0):** Settings → your project → **Plugins** has a second part, "Not Keel's".
   - **Plannotator is required.** Where it is missing, `keel setup external install plannotator` runs its own installer after your yes, once per Mac. Keel then keeps it on in Claude Code and Codex, in every Keel project, and looks for a new version every 6 hours. Where it is installed already, that starts by itself; setting it up in an app that lacks it waits for the same yes. `keel setup external updates plannotator off` stops the updates on that Mac.
   - **Add a plugin from GitHub** there, or with `keel project plugins add <owner/repo>`. Each Mac of the project installs it in Claude Code, and in Codex when it has a Codex form, switches it on in that project and updates it. **updates** and **Remove** are beside it; removing switches it off and uninstalls nothing.

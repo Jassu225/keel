@@ -5,7 +5,7 @@
  *     { "<plugin>@<marketplace>": { "from": { "source": "github", "repo": "owner/repo" }, "updates"?: false } }
  *   Apart from `settings.keelPlugins`, whose every reader takes an entry for a plugin that builds on keel.
  * - programs with their own installer, declared by keel or a plugin that builds on it, in its keel-plugin.json:
- *     "external": { "<id>": { "title": "…", "script": "<path in the plugin>" } }
+ *     "external": { "<id>": { "title": "…", "script": "<path in the plugin>", "does": "<what its install does>" } }
  *   The shared list never holds a command: whoever can write to the store must not run one on every Mac.
  *
  * external-plugins.ts does the work; here is what is wanted, what is remembered, and the rows of the Plugins table.
@@ -82,6 +82,8 @@ export interface Tool {
   id: string;
   title: string;
   script: string;
+  /** What a yes to its install covers, for the question. */
+  does?: string;
   /** The projects it is for: every one for keel's own, else those with its plugin on. */
   projects: HereProject[];
 }
@@ -95,7 +97,7 @@ export function toolsOf(projects: HereProject[]): Tool[] {
       if (!/^[a-z0-9][a-z0-9-]*$/.test(id) || !isObj(v) || typeof v.script !== 'string') continue;
       const script = path.resolve(folder, v.script);
       if (!script.startsWith(`${folder}/`) || !existsSync(script)) continue;
-      const tool = out.get(id) ?? { id, title: typeof v.title === 'string' ? v.title : id, script, projects: [] };
+      const tool = out.get(id) ?? { id, title: typeof v.title === 'string' ? v.title : id, script, ...(typeof v.does === 'string' ? { does: v.does } : {}), projects: [] };
       if (tool.script !== script) continue;
       if (!tool.projects.includes(project)) tool.projects.push(project);
       out.set(id, tool);
@@ -115,8 +117,11 @@ export function toolsOf(projects: HereProject[]): Tool[] {
 export interface ToolState {
   /** null: not installed. */
   version: string | null;
+  /** ok; off: switched off in a project here; missing: its `install` has something to do. */
   claude?: string;
   codex?: string;
+  /** What is missing, in the script's words. */
+  lacks?: { claude?: string; codex?: string };
 }
 /** Something of it isn't on this Mac: only its installer puts that there, so only after the person's yes. */
 export const needsInstall = (st: ToolState): boolean => !st.version || st.claude === 'missing' || st.codex === 'missing';
@@ -137,17 +142,24 @@ export function toolState(tool: Tool): ToolState | null {
   const r = runTool(tool, 'status', 30_000);
   if (r.status !== 0) return null;
   const said = Object.fromEntries(r.stdout.split('\n').flatMap((l) => (/^\w+=/.test(l) ? [[l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1).trim()]] : [])));
-  return { version: said.version || null, ...(said.claude ? { claude: said.claude } : {}), ...(said.codex ? { codex: said.codex } : {}) };
+  const st: ToolState = { version: said.version || null };
+  for (const app of ['claude', 'codex'] as const) {
+    const [state, ...why] = (said[app] ?? '').split(' ');
+    if (!state) continue;
+    st[app] = state;
+    if (why.length) (st.lacks ??= {})[app] = why.join(' ');
+  }
+  return st;
 }
 
 // ── what this Mac remembers ──
 
 /** keel's data folder, external.json. codex-setup.mjs reads `applied` and `plugins` too. */
 export interface ExternalState {
-  tools: Record<string, { checkedAt?: number; attempt?: Attempt; update?: Attempt }>;
-  plugins: Record<string, { checkedAt?: number; attempt?: Attempt; codex?: string | null; /** The repository's tree of it that Codex was last brought to. */ codexRev?: string; codexHeld?: string; needs?: string[] }>;
-  /** What Keel switched on, by project id: Claude Code's keys, Codex's ids. */
-  applied: Record<string, { claude: string[]; codex: string[] }>;
+  tools: Record<string, { checkedAt?: number; attempt?: Attempt; enable?: Attempt; update?: Attempt }>;
+  plugins: Record<string, { checkedAt?: number; attempt?: Attempt; codex?: string | null; /** The repository's tree of it that Codex was last brought to. */ codexRev?: string; codexHeld?: string; needs?: string[]; /** Why Keel leaves it alone here. */ refused?: string }>;
+  /** What Keel switched on, by project id: Claude Code's keys by checkout, Codex's ids. */
+  applied: Record<string, { roots?: Record<string, string[]>; codex: string[] }>;
 }
 export const stateFile = (home = HOME) => path.join(pluginDir('keel', 'data', home), 'external.json');
 export function readState(): ExternalState {
@@ -159,10 +171,14 @@ export const writeState = (s: ExternalState) => save(stateFile(), s);
 
 /** The person's word on a program, this Mac's own: ~/.keel/config/apps.json `external.<id>`. */
 export interface ToolChoice {
-  /** When they said yes to its installer. */
+  /** When they said yes to its installer, its set-up and its updates. */
   yes?: string;
+  /** Their own word on updates, apart from that. */
   updates?: boolean;
 }
+export const mayUpdate = (c: ToolChoice): boolean => c.updates ?? !!c.yes;
+/** Nobody was asked yet, and there is something to ask. */
+export const needsYes = (c: ToolChoice, st: ToolState): boolean => !c.yes && (needsInstall(st) || c.updates === undefined);
 const appsFile = () => path.join(configDir(process.env, HOME), 'apps.json');
 export function toolChoice(id: string): ToolChoice {
   const all = json(appsFile());
@@ -192,23 +208,27 @@ export interface ExternalRow {
 const failedWhy = (a: Attempt | undefined) => (a && !a.ok ? (a.problems?.[0] ?? 'the last try failed') : null);
 const RUN = 'keel setup external';
 
+/** What an app is missing, as the script says it. */
+export const lacks = (st: ToolState, app: 'claude' | 'codex') => st.lacks?.[app] ?? `not set up in ${app === 'claude' ? 'Claude Code' : 'Codex'}`;
+
 export function toolRow(tool: Tool, st: ToolState | null, choice: ToolChoice, last: ExternalState['tools'][string] | undefined, codex: CodexStatus | null, apps: { claude: boolean; codex: boolean }): ExternalRow {
-  const why = failedWhy(last?.attempt);
   const stale = failedWhy(last?.update);
   const cell = (app: 'claude' | 'codex'): PluginCell => {
+    const why = failedWhy(st?.version && st[app] === 'off' ? last?.enable : last?.attempt);
     if (!st) return { state: 'failed', why: 'it could not be looked at', fix: RUN };
     if (!st.version) {
       if (!choice.yes) return { state: 'ask', why: `Keel needs ${tool.title}. Its own installer puts it on this Mac once you agree`, fix: `${RUN} install ${tool.id}` };
       return why ? { state: 'failed', why, fix: RUN } : { state: 'pending', why: 'it is installed at the next sync' };
     }
     const version = st.version;
-    if (st[app] === 'missing' && !choice.yes) return { state: 'ask', version, why: `not set up in ${app === 'claude' ? 'Claude Code' : 'Codex'}: ${tool.title}'s own installer does it once you agree`, fix: `${RUN} install ${tool.id}` };
+    if (st[app] === 'missing' && !choice.yes) return { state: 'ask', version, why: `${lacks(st, app)}: Keel does it once you agree`, fix: `${RUN} install ${tool.id}` };
     if (st[app] !== 'ok') {
-      const what = st[app] === 'off' ? 'switched off in a project here' : `not set up in ${app === 'claude' ? 'Claude Code' : 'Codex'}`;
-      return why ? { state: 'failed', version, why, fix: st[app] === 'missing' ? `${RUN} install ${tool.id}` : RUN } : { state: 'pending', version, why: `${what}: Keel switches it on at the next sync` };
+      const what = st[app] === 'off' ? 'switched off in a project here' : lacks(st, app);
+      return why ? { state: 'failed', version, why, fix: st[app] === 'missing' ? `${RUN} install ${tool.id}` : RUN } : { state: 'pending', version, why: `${what}: Keel does it at the next sync` };
     }
     const open = app === 'codex' ? (codex?.userHooks ?? []).filter((h) => !h.approved && new RegExp(`(^|[/"' ])${tool.id}(["' ]|$)`).test(h.command)).length : 0;
     if (open) return { state: 'hooks', version, why: `Codex skips ${tool.title}'s hook until you approve it`, fix: "in Codex, type /hooks and approve it: Keel can't do that for you" };
+    if (needsYes(choice, st)) return { state: 'ask', version, why: `on, but Keel doesn't update it until you agree (or say no: ${RUN} updates ${tool.id} off)`, fix: `${RUN} install ${tool.id}` };
     // Installed and on: a failed update is worth a word, not a repair.
     return { state: 'ok', version, ...(stale ? { why: `the last update did not go through: ${stale}` } : {}) };
   };
@@ -221,6 +241,10 @@ export function pluginRow(p: ExternalPlugin, projectId: string, state: ExternalS
   const absent = (version?: string): PluginCell =>
     why ? { state: 'failed', ...(version ? { version } : {}), why, fix: RUN } : { state: 'pending', ...(version ? { version } : {}), why: 'the shared list has it, and it is not applied here yet' };
   const row: ExternalRow = { key: p.key, ...(p.updates ? {} : { updates: false as const }) };
+  if (mine?.refused) {
+    const no: PluginCell = { state: 'failed', why: mine.refused, fix: `keel project plugins remove ${p.key}` };
+    return { ...row, ...(claude ? { claude: no } : {}), ...(codex ? { codex: no } : {}) };
+  }
   if (claude) {
     const bad = claude.find((c) => c.version === null || !c.on);
     const version = claude[0]?.version ?? undefined;

@@ -82,8 +82,9 @@
 #                                  here: a project's plugins from GitHub (keel project plugins
 #                                  add <owner/repo>), and the programs Keel needs (Plannotator).
 #                                  keel setup sync runs it too (external-plugins.ts)
-#   keel setup external install <program> [--yes]   run a program's own installer, after a yes;
-#                                  asked once per Mac, then Keel keeps it on and updated
+#   keel setup external install <program> [--yes]   after a yes, asked once per Mac: its own
+#                                  installer and set-up (Plannotator: its Inbox too); then Keel
+#                                  keeps it on and updated
 #   keel setup external updates <program> on|off    whether Keel updates it on this Mac
 #   keel setup shims                 quiet: rewrite the ~/.local/bin shims, prune the registry,
 #                                  move Keel's files into ~/.keel (once; apply does too)
@@ -3200,10 +3201,23 @@ external_cmd() {
   case "${args[0]:-}" in
     install)
       [ -n "${args[1]:-}" ] || { echo "$use" >&2; return 2; }
-      if ! ask "Run ${args[1]}'s own installer (from its makers' site), and let Keel keep it on and updated in every app here?"; then
+      local q; q="$(external_run question "${args[1]}")" || return 2
+      if ! ask "$q"; then
         interactive && say "Nothing changed." || say "Nothing changed. To do it: keel setup external install ${args[1]} --yes"
         return 0
-      fi ;;
+      fi
+      # Before the lock: the answer counts even when another run is busy.
+      external_run yes "${args[1]}" || return 1
+      local n=0
+      until sync_lock "keel setup external" 0 quiet; do
+        [ $? = 3 ] || return 1
+        [ "$n" = 0 ] && say "Another Keel update or sync is running: waiting for it."
+        n=$((n + 1))
+        [ "$n" -le "${KEEL_EXTERNAL_WAIT:-24}" ] || { say "It is still running. Your yes is kept: the next sync does it, or run this again."; return 3; }
+        sleep 5
+      done
+      external_run install "${args[1]}"
+      return ;;
     ""|--auto|updates) ;;
     *) echo "$use" >&2; return 2 ;;
   esac

@@ -16,9 +16,9 @@ export interface RepoPlugin {
   /** As Codex names it (its own list can have another marketplace name); null: no Codex form. */
   codex: string | null;
   onKeel: boolean;
-  /** Its folder in the repository ('' is the root); null: somewhere else. */
+  /** The folder Codex loads, in the repository ('' is the root); null: somewhere else. */
   dir: string | null;
-  /** What git calls that folder's content now (the whole repository's when it is somewhere else). */
+  /** What git calls that folder's content now; absent when it is somewhere else: whether it changed isn't known then. */
   rev?: string;
 }
 /** `names`: every plugin it lists; `plugin`: the one asked for, or the only one. */
@@ -62,8 +62,9 @@ export function offers(read: (file: string) => string | null, name?: string): Re
     }
     const form = dir !== null && ['.codex-plugin/plugin.json', 'plugin.json'].some((f) => read(`${dir}${f}`) !== null);
     // Codex reads .agents/plugins/marketplace.json where there is one, else Claude Code's.
-    const codex = own ? (own.plugins.some((x) => x.name === p.name) ? `${p.name}@${own.market}` : null) : form ? key : null;
-    plugin = { key, codex: codex && KEY_RE.test(codex) ? codex : null, onKeel: dependsOnKeel(manifest) || dependsOnKeel(p), dir };
+    const theirs = own?.plugins.find((x) => x.name === p.name);
+    const codex = own ? (theirs ? `${p.name}@${own.market}` : null) : form ? key : null;
+    plugin = { key, codex: codex && KEY_RE.test(codex) ? codex : null, onKeel: dependsOnKeel(manifest) || dependsOnKeel(p), dir: theirs ? folder(theirs.source) : dir };
   }
   return { names: all.map((x) => x.name), plugin };
 }
@@ -89,7 +90,8 @@ export function readRepo(source: unknown, name?: string, timeout = 60_000): Repo
         return s.status === 0 ? s.stdout : null;
       };
       const repo = offers((file) => git('show', `HEAD:${file}`), name);
-      if ('plugin' in repo && repo.plugin) repo.plugin.rev = git('rev-parse', `HEAD:${(repo.plugin.dir ?? '').replace(/\/$/, '')}`)?.trim();
+      const at = 'plugin' in repo ? repo.plugin : null;
+      if (at && at.dir !== null) at.rev = git('rev-parse', `HEAD:${at.dir.replace(/\/$/, '')}`)?.trim();
       return repo;
     }
     return { problem: `it can't be read (${withoutSignIn(why) || 'git failed'})` };

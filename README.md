@@ -75,7 +75,8 @@ A project's own plugin (KarmaSuite's
 `keel project plugins add <owner/repo>` (`--plugin <name>` when it has several), or
 Settings → Plugins on the board. Every Mac of the project installs, switches on and updates
 them, in Claude Code and, when they have a Codex form, in Codex. Plannotator, which Keel
-needs, is installed after your yes: `keel setup external install plannotator`.
+needs, is installed, its Inbox turned on and then kept updated after one yes per Mac:
+`keel setup external install plannotator`.
 
 `keel-master` is not installed: `keel master start` loads it for its own session from Keel's own copy (`~/.keel/plugins/keel-master/code/current`; the marketplace's copy of this repo while there is none).
 
@@ -224,13 +225,10 @@ Plannotator's installer adds Codex's part too, and none of it is a Codex plugin 
   switch plan mode on with `/plan`; when Codex proposes the plan, the review opens in the
   browser as the turn ends. Your notes go back to Codex. An approval only ends the review:
   then switch plan mode off and tell Codex the plan is approved.
-- **The Inbox** is an MCP server you add once:
-
-  ```bash
-  codex mcp add plannotator-inbox -- ~/.local/bin/plannotator inbox mcp
-  ```
-
-  It shows in `/mcp` from the next session on.
+- **The Inbox** is an MCP server. `keel setup external install plannotator` turns the Inbox on
+  and adds the server; it shows in `/mcp` from the next session on. Codex asks before each of
+  its calls until you say yes to `keel setup codex --inbox`, which lets them run unasked in
+  every Codex session.
 
 ### Permissions in Codex
 

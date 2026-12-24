@@ -220,15 +220,20 @@ program that is installed with a script, write a plugin that builds on Keel and
 declares it. Keel's own `keel-plugin.json` declares Plannotator this way:
 
 ```json
-{ "external": { "plannotator": { "title": "Plannotator", "script": "scripts/external/plannotator.sh" } } }
+{ "external": { "plannotator": {
+  "title": "Plannotator",
+  "does": "run its own installer (plannotator.ai) where something is missing, turn its Inbox on …",
+  "script": "scripts/external/plannotator.sh"
+} } }
 ```
 
+`does` is what a yes covers: Keel asks "<title>: <does>, and keep it updated?".
 The script (executable, a path inside the plugin) is called with one word:
 
 | Word | What it does |
 |---|---|
-| `status` | Prints `version=` (empty: not installed), and `claude=` and `codex=` for the apps here: `ok`, `off` (`enable` puts it right) or `missing` (only `install` does). Changes nothing |
-| `install` | Runs the program's own installer (the command in its README), sets it up in every app here, then what `enable` does |
+| `status` | Prints `version=` (empty: not installed), and `claude=` and `codex=` for the apps here: `ok`, `off` (`enable` puts it right) or `missing` (only `install` does; words after it say what is missing: `missing its Inbox is off`). Changes nothing |
+| `install` | Does what is missing: the program's own installer (the command in its README), its set-up in every app here, then what `enable` does. It is run again after a failure, so it skips what is there |
 | `enable` | Switches on, in every project here, what is installed. It must install nothing: Keel runs it without asking |
 | `update` | Brings it to its newest version |
 
@@ -237,9 +242,11 @@ checkouts it is for, one per line: every project for Keel's own, else those wher
 plugin is on. Exit 0 when it went through; otherwise the last lines it printed are what
 the Plugins table shows. `plugins/keel/scripts/external/plannotator.sh` is the example.
 
-`install` runs only after the person's yes, once per Mac (`keel setup external install
-<id>`), also where the program is there but missing in one of the apps. `keel setup sync` runs the rest: `enable` when something is off, `update` every
-6 hours unless `keel setup external updates <id> off`.
+`install` and `update` run only after the person's yes, asked once per Mac (`keel setup
+external install <id>`), also where the program was there before Keel. After it,
+`keel setup sync` runs `install` while something is missing (after three failures once a
+day) and `update` every 6 hours, unless `keel setup external updates <id> off`. `enable`
+needs no yes.
 
 ## In Codex too: `.codex-plugin/plugin.json`
 

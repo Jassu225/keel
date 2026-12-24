@@ -4,6 +4,10 @@
     "start": "scripts/keel-start"
   },
   "external": {
-    "plannotator": { "title": "Plannotator", "script": "scripts/external/plannotator.sh" }
+    "plannotator": {
+      "title": "Plannotator",
+      "does": "run its own installer (plannotator.ai) where something is missing, turn its Inbox on (a browser window opens once), connect it to every app here",
+      "script": "scripts/external/plannotator.sh"
+    }
   }
 }

@@ -48,8 +48,9 @@ export function PluginsSettings({ projectId }: { projectId: string }) {
       </ul>
 
       {table.rows.length > 0 && (
-        // Wider than the page with several Macs: it scrolls by itself, also from the keyboard.
-        <div role="region" aria-labelledby="plugins-settings" tabIndex={0} className="relative mt-3 overflow-x-auto rounded-sm border border-slate-800">
+        // Wider than the page with several Macs: it scrolls by itself, also from the keyboard. The space below the
+        // last row is the scrollbar's, which macOS draws over the content.
+        <div role="region" aria-labelledby="plugins-settings" tabIndex={0} className="relative mt-3 overflow-x-auto rounded-sm border border-slate-800 pb-4">
           <table className="w-full text-left text-xs">
             <caption className="sr-only">Plugins of this project by Mac and app</caption>
             <thead className="bg-slate-950/60 text-slate-400">
