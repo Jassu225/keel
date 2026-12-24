@@ -85,6 +85,7 @@
 #   keel setup external install <program> [--yes]   after a yes, asked once per Mac: its own
 #                                  installer and set-up (Plannotator: its Inbox too); then Keel
 #                                  keeps it on and updated
+#   keel setup external update       update them all now (Keel does it once a day)
 #   keel setup external updates <program> on|off    whether Keel updates it on this Mac
 #   keel setup shims                 quiet: rewrite the ~/.local/bin shims, prune the registry,
 #                                  move Keel's files into ~/.keel (once; apply does too)
@@ -3195,7 +3196,7 @@ daemon_syncs() {
 # keel setup external: the plugins and programs that aren't Keel's (external-plugins.ts).
 external_run() { node --import "$SCRIPT_DIR/node_modules/tsx/dist/loader.mjs" "$SCRIPT_DIR/external-plugins.ts" "$@"; }
 external_cmd() {
-  local a args=() use="usage: keel setup external [--auto] | install <program> [--yes] | updates <program> on|off"
+  local a args=() use="usage: keel setup external [--auto] | update | install <program> [--yes] | updates <program> on|off"
   for a in "$@"; do case "$a" in --yes) YES=1 ;; -h|--help) echo "$use"; return 0 ;; *) args+=("$a") ;; esac; done
   have node || { echo "keel setup external needs node: keel setup tools" >&2; return 1; }
   case "${args[0]:-}" in
@@ -3218,7 +3219,7 @@ external_cmd() {
       done
       external_run install "${args[1]}"
       return ;;
-    ""|--auto|updates) ;;
+    ""|--auto|update|updates) ;;
     *) echo "$use" >&2; return 2 ;;
   esac
   sync_lock "keel setup external" 0 || return $?

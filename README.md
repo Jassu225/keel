@@ -76,7 +76,8 @@ A project's own plugin (KarmaSuite's
 Settings → Plugins on the board. Every Mac of the project installs, switches on and updates
 them, in Claude Code and, when they have a Codex form, in Codex. Plannotator, which Keel
 needs, is installed, its Inbox turned on and then kept updated after one yes per Mac:
-`keel setup external install plannotator`.
+`keel setup external install plannotator`. All of these are updated once a day, or at once with
+`keel setup external update`.
 
 `keel-master` is not installed: `keel master start` loads it for its own session from Keel's own copy (`~/.keel/plugins/keel-master/code/current`; the marketplace's copy of this repo while there is none).
 

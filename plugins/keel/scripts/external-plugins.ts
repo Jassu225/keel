@@ -2,6 +2,7 @@
  * keel setup external: the plugins and programs that aren't Keel's, in every app here (lib/external.ts).
  *
  *   external-plugins.ts [--auto]               bring this Mac in line (`keel setup sync` runs it after itself)
+ *   external-plugins.ts update                 the same, with every update now instead of once a day
  *   external-plugins.ts question <program>     what a yes to it covers
  *   external-plugins.ts yes <program>          remembers that yes (keel-setup asked; needs no lock)
  *   external-plugins.ts install <program>      does what the yes covers
@@ -10,7 +11,7 @@
  *   external-plugins.ts --doctor               `keel doctor`'s checks, as TSV
  *
  * Run under update.lock. One that fails is said, remembered for the Plugins table and tried again later (15 min
- * doubling to 6 h with --auto); it never holds up another one, Keel's own list or a session. Updates every 6 h.
+ * doubling to 6 h with --auto); it never holds up another one, Keel's own list or a session. Updates once a day.
  * Nothing is ever uninstalled: one taken off a project's list is switched off there.
  */
 import { spawnSync } from 'child_process';
@@ -31,7 +32,6 @@ import { tail } from './lib/apps/text.js';
 
 const SCRIPTS = path.dirname(fileURLToPath(import.meta.url));
 const HOME = process.env.HOME || homedir();
-const UPDATE_MS = 6 * 60 * 60_000;
 const DAY_MS = 24 * 60 * 60_000;
 const TIMEOUT = 180_000;
 /** A program's installer may download a few hundred MB. */
@@ -44,6 +44,9 @@ const marketOf = (key: string) => key.replace(/^[^@]*@/, '');
 const claude = claudeApp(HOME, ENV, TIMEOUT);
 const codex = codexApp(SCRIPTS, ENV, TIMEOUT);
 const state = readState();
+/** `update`: the person asks for it now. */
+let updateNow = false;
+const updateDue = (slot: { checkedAt?: number }) => updateNow || Date.now() - (slot.checkedAt ?? 0) > DAY_MS;
 
 /** Runs `work` unless its last failure's wait isn't over, and remembers how it went. `what`: a change of it starts over. */
 function attempt(slot: { attempt?: Attempt; enable?: Attempt; update?: Attempt }, what: string, auto: boolean, title: string, work: () => string[], as: 'attempt' | 'enable' | 'update' = 'attempt'): boolean {
@@ -101,7 +104,7 @@ function applyTool(tool: Tool, auto: boolean): void {
   }
   if (!st.version) return;
   // Its own slot: a failed update must not keep it from being switched on, nor the other way round.
-  if (mayUpdate(choice) && Date.now() - (slot.checkedAt ?? 0) > UPDATE_MS) {
+  if (mayUpdate(choice) && updateDue(slot)) {
     if (attempt(slot, 'update', auto, tool.title, run('update'), 'update')) {
       slot.checkedAt = Date.now();
       const newest = toolState(tool)?.version;
@@ -183,7 +186,7 @@ function applyPlugins(projects: HereProject[], auto: boolean): void {
 
   for (const [key, w] of wanted) {
     const slot = (state.plugins[key] ??= {});
-    const due = w.updates && Date.now() - (slot.checkedAt ?? 0) > UPDATE_MS;
+    const due = w.updates && updateDue(slot);
     const mine = w.projects.flatMap((p) => p.roots);
     const lacks = () => mine.filter((r) => !claude.loaded([])!.installedFor(key, r));
     const work = () => {
@@ -368,7 +371,8 @@ function main(args: string[]): number {
     const last = state.tools[tool.id];
     return last?.attempt?.ok === false || last?.enable?.ok === false ? 1 : 0;
   }
-  if (args.some((a) => a !== '--auto')) return 2;
+  if (verb === 'update' && args.length === 1) updateNow = true;
+  else if (args.some((a) => a !== '--auto')) return 2;
   if (!projects.length) return 0;
   const auto = args.includes('--auto');
   for (const t of tools) applyTool(t, auto);

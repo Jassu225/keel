@@ -245,7 +245,8 @@ the Plugins table shows. `plugins/keel/scripts/external/plannotator.sh` is the e
 `install` and `update` run only after the person's yes, asked once per Mac (`keel setup
 external install <id>`), also where the program was there before Keel. After it,
 `keel setup sync` runs `install` while something is missing (after three failures once a
-day) and `update` every 6 hours, unless `keel setup external updates <id> off`. `enable`
+day) and `update` once a day (`keel setup external update`: now), unless `keel setup external
+updates <id> off`. `enable`
 needs no yes.
 
 ## In Codex too: `.codex-plugin/plugin.json`

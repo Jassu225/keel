@@ -131,7 +131,7 @@ test('Plannotator: nothing runs before the yes; then its own installer, and on i
   assert.equal(w.run('keel-setup', 'external', '--auto').status, 0)
   assert.deepEqual(w.local(), { 'plannotator@plannotator': true })
   assert.deepEqual(read(join(w.home, '.claude/settings.json')).enabledPlugins, { 'plannotator@plannotator': false })
-  assert.doesNotMatch(w.log(), /curl|plannotator update/, 'neither installed again nor updated within 6 h')
+  assert.doesNotMatch(w.log(), /curl|plannotator update/, 'neither installed again nor updated within a day')
 
   const state = join(w.home, '.keel/plugins/keel/data/external.json')
   const old = read(state)
@@ -141,8 +141,15 @@ test('Plannotator: nothing runs before the yes; then its own installer, and on i
   w.run('keel-setup', 'external', '--auto')
   assert.doesNotMatch(w.log(), /plannotator update/)
   w.run('keel-setup', 'external', 'updates', 'plannotator', 'on')
-  w.run('keel-setup', 'external', '--auto')
-  assert.match(w.log(), /plannotator update/)
+  const updates = (hours: number, ...a: string[]) => {
+    const s = read(state)
+    s.tools.plannotator.checkedAt = Date.now() - hours * 3600_000
+    put(state, s)
+    w.clear()
+    assert.equal(w.run('keel-setup', 'external', ...a).status, 0)
+    return /plannotator update/.test(w.log())
+  }
+  assert.deepEqual([updates(23, '--auto'), updates(25, '--auto'), updates(1, 'update')], [false, true, true], 'once a day, or when asked')
   rmSync(w.home, { recursive: true, force: true })
 })
 
