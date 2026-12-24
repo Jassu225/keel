@@ -332,6 +332,16 @@ function doctorLines(tools: Tool[]): string[] {
   return out;
 }
 
+/** How it stands now, for a person who ran it: a run with nothing to change must not end without a word. */
+function sayResult(tools: Tool[]): void {
+  for (const l of doctorLines(tools)) {
+    const [, , ok, text, fix] = l.split('\t');
+    say(ok === '1' ? `✓ ${text}` : `✗ ${text}${fix ? `\n  → ${fix}` : ''}`);
+  }
+  const fine = Object.entries(state.plugins).filter(([, s]) => s.attempt?.ok).map(([key]) => key);
+  if (fine.length) say(`✓ ${fine.join(', ')}: nothing left to do`);
+}
+
 function main(args: string[]): number {
   if (process.env.KEEL_TRY === '1') return 0; // a try shares the person's own apps
   const projects = projectsHere(Object.values(readRegistry().projects));
@@ -366,8 +376,10 @@ function main(args: string[]): number {
     }
     if (!toolChoice(tool.id).yes) setToolChoice(tool.id, { yes: new Date().toISOString() });
     if (verb === 'yes') return 0;
+    say(`${tool.title}: checking what is missing, and for an update. This can take a few minutes.`);
     applyTool(tool, false);
     writeState(state);
+    sayResult([tool]);
     const last = state.tools[tool.id];
     return last?.attempt?.ok === false || last?.enable?.ok === false ? 1 : 0;
   }
@@ -381,6 +393,7 @@ function main(args: string[]): number {
   } finally {
     writeState(state);
   }
+  if (!auto) sayResult(tools);
   return [...tools.map((t) => state.tools[t.id]), ...Object.values(state.plugins)].some((s) => s?.attempt?.ok === false || (s && 'enable' in s && s.enable?.ok === false)) ? 1 : 0;
 }
 

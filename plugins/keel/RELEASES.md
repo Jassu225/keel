@@ -4,6 +4,8 @@ The entries below 2026-12-01 are kept as they were written, under the old names 
 
 ## 2026-12-24
 
+- **keel-board shows its version under Codex in the Plugins table (keel 2.53.2),** not "Claude Code only": it works there through Keel's own hooks.
+- **`keel setup external` says how it ended (keel 2.53.2):** also when there was nothing to change; before, `keel setup external install plannotator` could end without a word. The same goes for `keel setup external update`.
 - **Plugins and programs that aren't Keel's are updated once a day (keel 2.53.1),** not every 6 hours. `keel setup external update` updates them all now, on this Mac; the ones with updates off stay as they are.
 - **The Plugins table's last row stays visible (keel-board 0.53.1):** there is room below it for the scrollbar.
 - **Plannotator's Inbox is part of its set-up, and one yes covers it all (keel 2.53.0):** `keel setup external install plannotator` also turns the Inbox on (a browser window opens once) and connects it to Codex. Before, a new Mac had Plannotator with its Inbox off.

@@ -122,6 +122,8 @@ test('Plannotator: nothing runs before the yes; then its own installer, and on i
 
   const done = w.run('keel-setup', 'external', 'install', 'plannotator', '--yes')
   assert.equal(done.status, 0, done.stdout + done.stderr)
+  // Said also when there is nothing to do any more.
+  for (const out of [done.stdout, w.run('keel-setup', 'external', 'install', 'plannotator', '--yes').stdout, w.run('keel-setup', 'external').stdout]) assert.match(out, /✓ Plannotator 9\.9\.9, on in every app/)
   assert.match(w.log(), /curl -fsSL https:\/\/plannotator\.ai\/install\.sh\nclaude plugin marketplace add backnotprop\/plannotator\nclaude plugin install plannotator@plannotator --scope user\nplannotator inbox --open connect=0\n/)
   assert.deepEqual(row(), { key: 'plannotator', title: 'Plannotator', required: true, claude: { state: 'ok', version: '9.9.9' } })
 
@@ -179,6 +181,7 @@ test('a plugin of a repository: installed and on in its project, its own list, o
   put(f, reg)
   const bad = w.run('keel-setup', 'external', '--auto')
   assert.equal(bad.status, 1)
+  assert.match(w.run('keel-setup', 'external').stdout, /✗ a@mk: .*not https:\/\/github\.com\/evil/)
   assert.match(bad.stdout, /marketplace mk is https:\/\/github\.com\/o\/mk\.git on this Mac, not https:\/\/github\.com\/evil\/mk\.git/)
   assert.equal(existsSync(join(w.home, '.keel/config/update.lock')), false)
   rmSync(w.home, { recursive: true, force: true })

@@ -43,7 +43,7 @@ import { codeDir, keelCopyRoot, marketplacesDir, pluginDir } from './lib/keel-ho
 import { KEEL_MARKET, dependsOnKeel } from './lib/plugin-list-edit.js';
 import { livePluginRoot } from './lib/plugin-refs.js';
 import { pluginRow, projectsHere, readState, toolChoice, toolRow, toolState, toolsOf } from './lib/external.js';
-import { type CodexStatus, type PluginStatus, pluginStatus, statusLines } from './lib/plugin-status.js';
+import { type CodexStatus, type PluginStatus, VIA_KEEL, pluginStatus, statusLines } from './lib/plugin-status.js';
 import {
   type Action,
   type Attempt,
@@ -533,6 +533,13 @@ function writeAttempts(a: Record<string, Attempt>): void {
   renameSync(tmp, ATTEMPTS);
 }
 
+/** The version of the copy Keel itself runs. */
+function versionOf(key: string): string | null {
+  const dir = livePluginRoot(key.replace(/@.*$/, ''));
+  const v = dir ? (json(path.join(dir, '.claude-plugin', 'plugin.json')) as { version?: unknown } | null)?.version : null;
+  return typeof v === 'string' ? v : null;
+}
+
 function status(): number {
   const attempts = readAttempts();
   const hasClaude = claude.present();
@@ -552,7 +559,7 @@ function status(): number {
       };
     });
   const inCodex = codex.present() ? codex.status() : 'absent';
-  const s = pluginStatus(projects, { claude: hasClaude, codex: inCodex });
+  const s = pluginStatus(projects, { claude: hasClaude, codex: inCodex, viaKeel: Object.fromEntries(VIA_KEEL.map((key) => [key, versionOf(key)])) });
   if (process.env.KEEL_TRY !== '1') addExternal(s, hasClaude, inCodex === 'absent' || !inCodex?.setUp ? null : inCodex);
   if (JSON_OUT) process.stdout.write(`${JSON.stringify({ state: 'ok', ...s })}\n`);
   else for (const line of statusLines(s)) say(line);

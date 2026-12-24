@@ -67,3 +67,12 @@ test('a project without a list: only keel, and how to give it one', () => {
   assert.equal(s.projects[0].applied, null)
   assert.match(statusLines(s).join('\n'), /keel project plugins seed/)
 })
+
+test('keel-board in Codex: at work through Keel, with the version Keel runs; not "Claude Code only"', () => {
+  const key = 'keel-board@keel'
+  const cell = (via: string | null, applied: unknown = [key]) =>
+    pluginStatus([proj({ list: [key], applied })], { claude: false, codex: codex({ plugins: { [key]: { version: null, form: false } } }), viaKeel: { [key]: via } }).projects[0].plugins.find((r) => r.key === key)!.codex!
+  assert.deepEqual([cell('0.53.1').state, cell('0.53.1').version], ['ok', '0.53.1'])
+  assert.equal(cell('0.53.1', []).state, 'pending')
+  assert.equal(cell(null).state, 'missing')
+})
