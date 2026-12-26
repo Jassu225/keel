@@ -299,7 +299,7 @@ effective profile is missing.
 
 | Sync status | SessionStart line | `create-worktree` |
 |---|---|---|
-| `projects-sync.json` **exists** and doesn't list the project (a daemon that writes it ran here and hasn't synced this project) | "Keel: this Mac hasn't synced project settings yet; run `keel-board start`." | stops, with the same text, before making anything |
+| `projects-sync.json` **exists** and doesn't list the project (a daemon that writes it ran here and hasn't synced this project) | "Keel: this Mac hasn't synced project settings yet; run `keel board start`." | stops, with the same text, before making anything |
 | `projects-sync.json` **missing** (a keel-board too old to write it, or not started) | the same line | runs, with the same text as a warning on stderr (an older keel-board must never block making a worktree) |
 | Synced, but the project has no profile | nothing (a project may have none) | runs as today |
 

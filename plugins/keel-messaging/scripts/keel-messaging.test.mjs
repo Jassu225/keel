@@ -425,3 +425,11 @@ test('send --wait-reply outside a Keel project: sent, but no reminder (they are 
   assert.match(r.stderr, /no reminder was set: the message belongs to no Keel project here/)
   assert.deepEqual(waitFiles(data), [])
 })
+
+test('the board is asked with `keel board …` where no board command of its own is named', () => {
+  const box = setup([me()], { 'keel board': { stdout: JSON.stringify({ source: 'store', updatedAt: 'now', self: 'a', rows: [me()] }) } })
+  const r = cli(box, ['peers', '--md'], { CLAUDE_PID: '1', KEEL_MESSAGING_KEEL_BOARD: '' })
+  assert.equal(r.status, 0, r.stderr)
+  assert.ok(calls(box).some((c) => c.name === 'keel' && c.args.join(' ') === 'board peers --json'))
+  assert.ok(!calls(box).some((c) => c.name === 'keel-board'))
+})

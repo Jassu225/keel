@@ -14,8 +14,8 @@
 #   keel setup claude-settings [--yes] [--keel-board]   (alias: sandbox) the deny rules on
 #                                  the agent running `security`, env KEEL_MOD_STATUSLINE and,
 #                                  with the sandbox on, the Keel commands in
-#                                  sandbox.excludedCommands (keel-board's only when keel-board
-#                                  is enabled in the project, or with --keel-board), in
+#                                  sandbox.excludedCommands (a plugin's command only where
+#                                  that plugin is; --keel-board is accepted and ignored), in
 #                                  ~/.claude/settings.json (backup: settings.json.bak-ks), and
 #                                  each listed project's knowledge base (its profile's
 #                                  knowledge.path) in sandbox.filesystem.allowWrite of the
@@ -135,13 +135,15 @@ MARKETPLACE=keel
 # `keel setup *` frees `keel setup copies` while `keel root x` stays sandboxed:
 # each `keel` subcommand that needs it has its own entry, the rest stay inside
 # (keel root, keel statusline, keel worktree remove, keel spec-metadata, keel help).
-# A plugin's command (linear, slack, grain, keel-board, keel-messaging) only when that plugin is
-# on this Mac (PLUGIN_EXCLUDED).
+# A plugin's command (linear, slack, grain, keel-messaging) only when that plugin is
+# on this Mac (PLUGIN_EXCLUDED). The board is part of keel: `keel board`, and `keel-board`,
+# its old name, on every Mac.
 EXCLUDED=(gh "keel setup" "keel doctor" "keel update" "keel config" "keel project" "keel start" "keel time"
-  "keel session start" "keel session restart" "keel master start" "keel master restart" "keel master stop")
+  "keel session start" "keel session restart" "keel master start" "keel master restart" "keel master stop"
+  "keel board" keel-board)
 SELF_EXCLUDED="keel setup"
 # plugin:command, excluded when the plugin is found here (ksr_live_root).
-PLUGIN_EXCLUDED=(keel-linear:linear keel-slack:slack keel-grain:grain keel-board:keel-board keel-messaging:keel-messaging)
+PLUGIN_EXCLUDED=(keel-linear:linear keel-slack:slack keel-grain:grain keel-messaging:keel-messaging)
 # The names keel used before `keel <subcommand>` (renamed in keel 2.14.0, gone in
 # 2.15.0): a Keel shim left of any of them is removed, and their sandbox entries
 # are pruned (claude-settings --yes).
@@ -149,7 +151,7 @@ OLD_KEEL_NAMES=(keel-setup keel-config keel-project keel-start keel-start-ticket
   keel-root keel-master-view claude-keel claude-keel-start claude-start claude-keel-master claude-keel-restart
   create-worktree remove_worktree workflow-unit resolve-plugin-dir spec_metadata.sh statusline)
 # The Keel plugins (each found with keel root; one not installed is skipped).
-KEEL_PLUGINS=(keel keel-board keel-master keel-browser keel-linear keel-slack keel-grain keel-messaging)
+KEEL_PLUGINS=(keel keel-master keel-browser keel-linear keel-slack keel-grain keel-messaging)
 # The ones with a CLI of their own (scripts/ensure-deps.sh installs its dependencies).
 CLI_PLUGINS=(keel-linear keel-slack keel-grain)
 # Where Claude may turn the sandbox on (managed settings win; any of them on = on).
@@ -269,17 +271,16 @@ load_mode() {
 }
 
 # This device on the shared keel-board board (keel-board README, "Several devices"):
-# its id (`keel-board device-id --json`: the hashed hardware id, or KEEL_DEVICE_ID)
+# its id (`keel board device-id --json`: the hashed hardware id, or KEEL_DEVICE_ID)
 # and name and, with Firestore, whether the store is set up for devices
 # (meta/settings, read by the daemon's store-check). Info only.
 device_check() { # flow-root data-dir store
-  local flow="$1" dd="$2" dbp="$3" fbin=keel-board dev did dname sc="" setup
-  have keel-board || fbin="$flow/bin/keel-board"
-  dev="$("$fbin" device-id --json 2>/dev/null)"
+  local flow="$1" dd="$2" dbp="$3" dev did dname sc="" setup
+  dev="$("$SCRIPT_DIR/keel" board device-id --json 2>/dev/null)"
   did="$(jq -r '.deviceId // empty' <<<"$dev" 2>/dev/null)"
   dname="$(jq -r '.defaultName // empty' <<<"$dev" 2>/dev/null)"
   if [ -z "$did" ]; then
-    check keel-board:device info 0 "this device's keel-board id is unknown (daemon not built yet)" "keel-board start"; return
+    check keel-board:device info 0 "this device's keel-board id is unknown (daemon not built yet)" "keel board start"; return
   fi
   local me="this device: ${dname:-unnamed} ($did)"
   # A stored id that isn't this machine's hardware id: the config came from
@@ -288,7 +289,7 @@ device_check() { # flow-root data-dir store
   if [ "$(jq -r '"\(.source // "")/\(.hardwareMatches)"' <<<"$dev" 2>/dev/null)" = config/false ]; then
     check keel-board:device-id warn 0 \
       "the stored device id $did (keel.KEEL_DEVICE_ID) is not this machine's own: copied from another Mac, or the logic board was replaced; if another Mac uses $did, the two overwrite each other's cards" \
-      "on the copied Mac: keel config unset keel.KEEL_DEVICE_ID, then keel-board restart"
+      "on the copied Mac: keel config unset keel.KEEL_DEVICE_ID, then keel board restart"
   fi
   if [ "$dbp" != firestore ]; then check keel-board:device info 1 "$me"; return; fi
   [ -n "$dd" ] && [ -f "$dd/daemon/dist/store-check.js" ] \
@@ -301,7 +302,7 @@ device_check() { # flow-root data-dir store
     false) check keel-board:device info 0 \
       "$me; the store is not set up for devices yet (no meta/settings); the backfill runs once, on the device that has been using the board" \
       "run the device backfill: cd \"$flow/src\" && npm ci && npx tsx ../scripts/one-off/backfill-devices.ts --data-dir \"$dd\" --dry-run   (then without --dry-run; keel-board README, \"Several devices\")" ;;
-    *) check keel-board:device info 0 "$me; the store did not answer, so whether it is set up for devices is unknown" "keel-board status" ;;
+    *) check keel-board:device info 0 "$me; the store did not answer, so whether it is set up for devices is unknown" "keel board status" ;;
   esac
 }
 
@@ -313,7 +314,7 @@ version_check() { # data-dir
   local dd="$1" f row
   f="$dd/version-status.json"
   if [ -z "$dd" ] || [ ! -f "$f" ]; then
-    check keel-board:version info 0 "keel-board's version on this device is unknown (the daemon hasn't written version-status.json yet)" "keel-board start"; return
+    check keel-board:version info 0 "the board's Keel version on this device is unknown (the daemon hasn't written version-status.json yet)" "keel board start"; return
   fi
   row="$(jq -r '
     def failed: ((.update.state // "") as $s | $s == "failed" or $s == "refused");
@@ -321,17 +322,17 @@ version_check() { # data-dir
              elif .heldFrom then "held by keel setup copies use until a release newer than \(.heldFrom)"
              elif failed then "the last update failed: \(.update.reason // "see update.log")"
              else "it updates itself" end;
-    def fix: if .heldFrom then "keel setup copies use keel-board \(.heldFrom), then keel-board restart" else "keel-board update" end;
+    def fix: if .heldFrom then "keel setup copies use keel \(.heldFrom), then keel board restart" else "keel update" end;
     if .schemaBehind then
-      ["error", 0, "keel-board \(.version) on this device is behind the store'"'"'s data format (schema \(.schemaVersion) < \(.storeSchemaVersion)): its board is read-only and its store writes are off; \(why)", fix]
+      ["error", 0, "Keel \(.version) on this device is behind the store'"'"'s data format (schema \(.schemaVersion) < \(.storeSchemaVersion)): its board is read-only and its store writes are off; \(why)", fix]
     elif .versionBehind then
-      ["warn", 0, "keel-board \(.version) on this device is behind the store'"'"'s \(.storeVersion); \(why)", fix]
+      ["warn", 0, "Keel \(.version) on this device is behind the store'"'"'s \(.storeVersion); \(why)", fix]
     elif failed then
-      ["warn", 0, "keel-board \(.version): the last update failed: \(.update.reason // "see update.log")", "keel-board update"]
+      ["warn", 0, "Keel \(.version): the last update failed: \(.update.reason // "see update.log")", "keel update"]
     else
-      ["info", 1, "keel-board \(.version) (data format \(.schemaVersion))\(if .storeVersion then ", up to date with the store" else "" end)\(if .dev then "; dev build: \(.devReason // "not a release")" else "" end)", ""]
+      ["info", 1, "Keel \(.version) (data format \(.schemaVersion))\(if .storeVersion then ", up to date with the store" else "" end)\(if .dev then "; dev build: \(.devReason // "not a release")" else "" end)", ""]
     end | @tsv' "$f" 2>/dev/null)"
-  if [ -z "$row" ]; then check keel-board:version warn 0 "keel-board's version-status.json is unreadable" "keel-board start"; return; fi
+  if [ -z "$row" ]; then check keel-board:version warn 0 "the board's version-status.json is unreadable" "keel board start"; return; fi
   local level ok msg fix
   IFS=$'\t' read -r level ok msg fix <<<"$row"
   check keel-board:version "$level" "$ok" "$msg" "$fix"
@@ -340,7 +341,7 @@ version_check() { # data-dir
     (.release // null) as $r | select($r | type == "object")
     | ($r.checkedAt // "" | tostring | .[0:16] | sub("T"; " ")) as $at
     | ([$r.plugins[]? | select(.installed != .latest) | "\(.plugin) \(.installed // "?") → \(.latest // "?")"] | join(", ")) as $new
-    | if $r.state == "available" then ["warn", 0, "a new Keel release: \($new)\(if $at != "" then " (checked \($at))" else "" end)", "keel update   (keel-board also runs it itself)"]
+    | if $r.state == "available" then ["warn", 0, "a new Keel release: \($new)\(if $at != "" then " (checked \($at))" else "" end)", "keel update   (the board'"'"'s daemon also runs it itself)"]
       elif $r.state == "current" then ["info", 1, "Keel plugins are the newest release\(if $at != "" then " (checked \($at))" else "" end)", ""]
       elif $r.state == "failed" then ["info", 0, "the release check failed: \($r.reason // "see ~/.keel/config/update.log")", "keel update --check"]
       elif $r.state == "refused" then ["info", 1, "no release check: \($r.reason // "refused")", ""]
@@ -391,33 +392,34 @@ machines_check() { # keel-board data dir (or "")
   fi
 }
 
-# The one-time move to the per-project format (keel-board migrate-projects), as the daemon found it.
+# The one-time move to the per-project format (keel board migrate-projects), as the daemon found it.
 schema_check() { # data-dir
   local f="$1/version-status.json"
   [ -n "$1" ] && [ -f "$f" ] || return 0   # version_check says it is unknown
   [ "$(jq -r '.needsProjectMove // false' "$f" 2>/dev/null)" = true ] || return 0
-  check keel-board:schema error 0 "the one-time project move is needed: run \`keel-board migrate-projects\` in a terminal on one Mac (until then this device's board is read-only and its store writes are off)" "! keel-board migrate-projects"
+  check keel-board:schema error 0 "the one-time project move is needed: run \`keel board migrate-projects\` in a terminal on one Mac (until then this device's board is read-only and its store writes are off)" "! keel board migrate-projects"
 }
 # Keel's files in ~/.keel (docs/keel-home-plan.md; lib/keel-home-move.mjs status):
 # not moved yet, an old and a new folder both there (the move touches neither), a
-# link that points elsewhere, or a file older code saved over its link.
+# link that points elsewhere, or a file older code saved over its link. keel-board's
+# folders (board, board-config) move only while its daemon and board are stopped.
 home_check() {
   [ "${KEEL_TRY:-}" = 1 ] && return 0
   local st bad=0 name state old now fix
   st="$(node "$SCRIPT_DIR/lib/keel-home-move.mjs" status 2>/dev/null)" || return 0
   while IFS=$'\t' read -r name state old now; do
     [ -n "$name" ] || continue
-    fix="keel setup apply"; [ "$name" = board ] && fix="keel-board start"
+    fix="keel setup apply"; case "$name" in (board | board-config) fix="keel board restart" ;; esac
     case "$state" in
       (old) bad=1; check "home:$name" warn 0 "$old has not moved to $now yet (Keel still uses it there)" "$fix" ;;
       (both) bad=1; check "home:$name" warn 0 "$old and $now are both real folders: Keel uses $now, and what is only in the other is not seen" \
-        "compare the two, move what is missing into $now, then move the old one away (nothing does this for you)" ;;
+        "compare the two, move what is missing into $now, then move $old away (nothing does this for you)" ;;
       (elsewhere) bad=1; check "home:$name" warn 0 "the link $old does not lead to $now: older sessions use another folder" "rm $old && ln -s $now $old" ;;
     esac
   done < <(jq -r '.folders | to_entries[] | [.key, .value.state, .value.old, .value.now] | @tsv' <<<"$st" 2>/dev/null)
   while IFS= read -r old; do
     [ -n "$old" ] || continue
-    fix="keel setup shims"; case "$old" in (*/keel-board/data/*) fix="keel-board start" ;; esac
+    fix="keel setup shims"; case "$old" in (*/keel-board/data/* | */data/board/*) fix="keel board restart" ;; esac
     bad=1; check home:files warn 0 "older code saved $old over its link; the newer of the two is kept when this runs" "$fix"
   done < <(jq -r '.files[]?' <<<"$st" 2>/dev/null)
   [ "$bad" = 1 ] || check home info 1 "Keel's files are in $(jq -r '.home' <<<"$st" 2>/dev/null)"
@@ -476,7 +478,7 @@ flow_projects_check() { # data-dir
   if [ ${#miss[@]} = 0 ]; then check keel-board:projects info 1 "keel-board follows every project on this Mac's list that has its board on"
   else
     check keel-board:projects warn 0 "the board does not show: $(printf '%s; ' "${miss[@]}" | sed 's/; $//')" \
-      "keel-board start   (a folder that moved: keel project add in the new place; a project to leave off the board: keel project set <id> board off)"
+      "keel board start   (a folder that moved: keel project add in the new place; a project to leave off the board: keel project set <id> board off)"
   fi
 }
 _flow_project_roots() { # the list's projects with the board on: id TAB name TAB roots (joined by \037, ~ expanded)
@@ -506,11 +508,11 @@ projects_sync_check() { # data-dir
   f="$dd/projects-sync.json"
   if [ ! -s "$f" ]; then
     [ -n "$(_ksp_entries "$(ksp_registry_read)")" ] || return 0
-    check projects:sync warn 0 "keel-board has not synced this Mac's project settings yet (no $f)" "keel-board start"
+    check projects:sync warn 0 "keel-board has not synced this Mac's project settings yet (no $f)" "keel board start"
     return 0
   fi
   if ! jq -e '.projects? | objects' "$f" >/dev/null 2>&1; then
-    check projects:sync warn 0 "$f is not readable" "keel-board restart   (the daemon writes it again)"
+    check projects:sync warn 0 "$f is not readable" "keel board restart   (the daemon writes it again)"
     return 0
   fi
   probs="$(jq -r '[.projects | to_entries[] | select((.value.problems // []) | length > 0) | "\(.key): \(.value.problems | join("; "))"] | join(" | ")' "$f" 2>/dev/null)"
@@ -521,7 +523,7 @@ projects_sync_check() { # data-dir
   now="$(date +%s)"
   mtime="$(stat -f %m "$f" 2>/dev/null || echo "$now")"
   if [ $((now - mtime)) -gt 3600 ] && ! launchctl print "gui/$(id -u)/com.keel.board" >/dev/null 2>&1; then
-    check projects:sync warn 0 "project settings were last synced over an hour ago and keel-board's daemon is not running" "keel-board start"
+    check projects:sync warn 0 "project settings were last synced over an hour ago and keel-board's daemon is not running" "keel board start"
     return 0
   fi
   check projects:sync info 1 "project settings are synced (last sync $(jq -r '.lastSyncAt // "unknown"' "$f" 2>/dev/null))"
@@ -537,7 +539,7 @@ errors_check() { # data-dir
   n="$(jq '[.entries[]? | select(.resolvedAt == null)] | length' "$f" 2>/dev/null || echo 0)"
   if [ "${n:-0}" -gt 0 ]; then
     list="$(jq -r '[.entries[]? | select(.resolvedAt == null) | "\(.title) (\(.count)x: \(.message | .[0:80]))"] | join("; ")' "$f" 2>/dev/null)"
-    check keel-board:errors warn 0 "keel-board has $n open problem(s) on this device: $list" "see the board's Errors page (keel-board open, then the ⚠ icon); keel-board restart if it persists"
+    check keel-board:errors warn 0 "keel-board has $n open problem(s) on this device: $list" "see the board's Errors page (keel board open, then the ⚠ icon); keel board restart if it persists"
   else
     check keel-board:errors info 1 "keel-board: no open problems on this device"
   fi
@@ -716,7 +718,7 @@ doctor() {
          "keel setup apply --dev   (clone)  or, for a project with a shared plugin list:  keel setup sync" ;;
   esac
   local p root
-  for p in keel:error keel-board:warn keel-browser:warn; do
+  for p in keel:error keel-browser:warn; do
     lvl="${p#*:}"; p="${p%%:*}"
     if root="$(ksr_live_root "$p")"; then check "plugin:$p" "$lvl" 1 "$p at $root"
     elif [ "$p" != keel ] && { ! has_claude || kh_copy_root keel >/dev/null 2>&1; }; then
@@ -738,6 +740,9 @@ doctor() {
       "$p is installed ($where), but it loads on demand: an installed copy can stop the launcher's from loading" \
       "! claude plugin uninstall $p@$MARKETPLACE --scope <scope>   (run in the folder named, for a local install)"
   done
+  # keel-board was a plugin of its own; an install left over does no harm.
+  has_claude && jq -e --arg id "keel-board@$MARKETPLACE" '(.plugins[$id] // []) | length > 0' "$ip" >/dev/null 2>&1 \
+    && check plugin:keel-board info 1 "keel-board@$MARKETPLACE is no longer used (the board is part of keel); claude plugin uninstall keel-board@$MARKETPLACE removes it"
 
   copy_check
 
@@ -846,12 +851,13 @@ doctor() {
     elif [ "$kball" -gt 0 ]; then check claude:sandbox warn 1 "Claude's sandbox can write the knowledge base of each project that has one"; fi
   fi
 
+  # The board's checks: on a Mac with a listed project (or one that has run the board).
   local flow; flow="$(ksr_live_root keel-board 2>/dev/null)"
-  if [ -n "$flow" ]; then
+  if [ -n "$flow" ] && { [ "${nproj:-0}" -gt 0 ] 2>/dev/null || [ -d "$(kh_board_data)" ] || [ -d "$HOME/.claude/plugins/data/keel-board" ]; }; then
     # One data folder per Mac, whatever projects it follows (the daemon writes tracked.json there).
     local dd; dd="$(kh_board_data)"
     if [ -n "$dd" ] && [ -d "$dd" ]; then check keel-board:data info 1 "keel-board data $dd"
-    else check keel-board:data warn 0 "keel-board has no data folder on this Mac yet" "keel-board start"; fi
+    else check keel-board:data warn 0 "keel-board has no data folder on this Mac yet" "keel board start"; fi
     local dbp="" cred="" fmode="" gproj=""
     if [ -n "$dd" ]; then
       dbp="$(ksc_file_value DB_PROVIDER "$(kh_board_file "$dd" env)" 2>/dev/null || true)"
@@ -868,13 +874,13 @@ doctor() {
     fi
     if [ "$dbp" = firestore ]; then check keel-board:store info 1 "keel-board store: firestore${gproj:+ (project $gproj)} [$how]"
     elif [ "$dbp" = pocketbase ]; then
-      check keel-board:store info 1 "keel-board store: pocketbase [$how]; a PocketBase board is this Mac only (to share one Firestore board: keel-board store-switch --go --project <id> --credentials <key.json>)"
+      check keel-board:store info 1 "keel-board store: pocketbase [$how]; a PocketBase board is this Mac only (to share one Firestore board: keel board store-switch --go --project <id> --credentials <key.json>)"
     else check keel-board:store info 1 "keel-board store: $dbp [$how]"; fi
     if [ "$dbp" = firestore ] && [ -n "$cred" ] && [ ! -r "$cred" ]; then
       check keel-board:firestore-key error 0 "Firestore key $cred is not readable" "keel setup store firestore --project <id> --credentials <key.json>"
     fi
     if launchctl print "gui/$(id -u)/com.keel.board" >/dev/null 2>&1; then check keel-board:daemon warn 1 "keel-board daemon loaded"
-    else check keel-board:daemon warn 0 "keel-board daemon not loaded" "keel-board start"; fi
+    else check keel-board:daemon warn 0 "keel-board daemon not loaded" "keel board start"; fi
     checking "keel-board's store"
     device_check "$flow" "$dd" "$dbp"
     version_check "$dd"
@@ -1516,9 +1522,9 @@ versions() {
   printf '%s\n' "$all" | jq -r '
     if .keelBoard then
       "keel-board daemon \(.keelBoard.daemon // "?"), store \(.keelBoard.store // "?") (data format \(.keelBoard.schema // "?")\(if .keelBoard.storeSchema and .keelBoard.storeSchema != .keelBoard.schema then " vs store \(.keelBoard.storeSchema)" else "" end))"
-        + ((.plugins[] | select(.plugin == "keel-board") | .claude.version // "") as $cv
-           | if $cv != "" and .keelBoard.daemon and $cv != .keelBoard.daemon then "  the daemon runs \(.keelBoard.daemon), Claude has \($cv) → keel-board restart" else "" end)
-        + (if .keelBoard.behind then "  BEHIND → keel-board update (the daemon also runs it itself, at most hourly)" else "" end)
+        + ((.plugins[] | select(.plugin == "keel") | .commands.version // "") as $cv
+           | if $cv != "" and .keelBoard.daemon and $cv != .keelBoard.daemon then "  the daemon runs \(.keelBoard.daemon), keel is \($cv) → keel board restart" else "" end)
+        + (if .keelBoard.behind then "  BEHIND → keel board update (the daemon also runs it itself, at most hourly)" else "" end)
         + (if .keelBoard.dev then "  [dev build: \(.keelBoard.devReason // "not a release")]" else "" end)
         + (if (.keelBoard.update // "") == "failed" then "  last update failed (see update.log)" else "" end)
     else "keel-board: no version yet (the daemon writes it on start)" end'
@@ -1548,8 +1554,9 @@ versions() {
 #   then, either way, the plugins that build on Keel and opted in (update_dependents:
 #     "autoUpdate": true in their keel-plugin.json, held back by its `requires`),
 #     through their own marketplaces, the same way as an installed Keel plugin;
-#   then the NEW copy's `keel setup shims`, and (not with --no-restart) when
-#     keel-board changed, `keel-board update --no-fetch` (rebuild, restart; no browser).
+#   then the NEW copy's `keel setup shims`, and (not with --no-restart) the board's part when
+#     the board built here isn't this keel's version: its `update --no-fetch` (rebuild, and
+#     restart where board/ changed; no browser). `keel board update` is this same run.
 # --check fetches (the marketplace refresh / `git fetch`) and installs nothing.
 # --json: the lines for a person go to stderr; stdout gets one JSON object:
 #   {state: updated|current|available|refused|failed|busy, mode: marketplace|clone|null,
@@ -1559,7 +1566,7 @@ versions() {
 #   that builds on Keel has `dependent: true`; one held back by its `requires` has
 #   from == to, `held` (why) and `offered` (the version it would get).)
 # Exit: 0 updated / current / available, 1 refused / failed, 2 usage, 3 busy.
-UPD_PLUGINS=(keel keel-board keel-master keel-browser keel-linear keel-slack keel-grain keel-messaging)
+UPD_PLUGINS=(keel keel-master keel-browser keel-linear keel-slack keel-grain keel-messaging)
 U_JSON=0 U_LOG="" U_LOCK="" U_STATE="" U_MODE="" U_REASON="" U_PLUG="" U_PROJ="" U_CHANGED=0 U_FLOW_CHANGED=0 U_FAILS=""
 U_ANY=0 U_REFRESHED=" " U_REFRESH_ERR="" U_DEP_CHANGED=0 U_APP_PLUG="" U_APP_PROJ=""
 U_CLAUDE="$(keel_app_bin claude 2>/dev/null || echo "${KEEL_CLAUDE_BIN:-claude}")"
@@ -1641,7 +1648,7 @@ update_marketplace() { # check(0|1)
     [ "$mk" = "$MARKETPLACE" ] || [ -n "$(marketplace_dir "$mk")" ] || continue
     refresh_marketplace "$mk" || { U_STATE=failed U_REASON="$U_REFRESH_ERR"; return; }
   done
-  prune_gone_records "$check" "${UPD_PLUGINS[@]}"
+  prune_gone_records "$check" "${UPD_PLUGINS[@]}" keel-board
   for p in "${UPD_PLUGINS[@]}"; do update_plugin_entries "$check" "$p"; done
   if [ -n "$U_FAILS" ]; then U_STATE=failed U_REASON="$U_FAILS"
   elif [ "$check" = 1 ]; then if [ "$U_ANY" = 1 ]; then U_STATE=available; else U_STATE=current; fi
@@ -1680,14 +1687,14 @@ update_plugin_entries() { # check(0|1) plugin [extra JSON for its U_PLUG line]
       orig="$ver"; ver="$(ip_entry_version "$p" "$scope" "$pp")"
       if ! ver_behind "$ver" "$latest"; then
         u_proj "$p" "$pp" "$scope" "$orig" "$ver" true
-        U_CHANGED=1; [ "$p" = keel-board ] && U_FLOW_CHANGED=1
+        U_CHANGED=1
         continue
       fi
       ulog "$p: $ver → $latest in $dir ($scope)"
       out="$(cd "$dir" && "$U_CLAUDE" plugin update "$p@$(plugin_marketplace "$p")" --scope "$scope" --json </dev/null 2>&1)"; rc=$?
       ulog_out "$out"
       nv="$(ip_entry_version "$p" "$scope" "$pp")"
-      [ "$nv" != "$orig" ] && { U_CHANGED=1; [ "$p" = keel-board ] && U_FLOW_CHANGED=1; }
+      [ "$nv" != "$orig" ] && U_CHANGED=1
       if [ "$rc" = 0 ] && ! ver_behind "$nv" "$latest"; then
         u_proj "$p" "$pp" "$scope" "$orig" "$nv" true
       else
@@ -1747,7 +1754,7 @@ dependent_plugins() {
     [ -n "$r" ] && [ -d "$r" ] || continue
     while IFS= read -r p; do
       [ -n "$p" ] || continue
-      case " ${UPD_PLUGINS[*]} $seen" in (*" $p "*) continue ;; esac
+      case " ${UPD_PLUGINS[*]} keel-board $seen" in (*" $p "*) continue ;; esac
       seen="$seen$p "
       [ -n "$(ip_entries "$p")" ] || continue
       dep_opted_in "$p" && printf '%s\n' "$p"
@@ -1767,6 +1774,13 @@ dep_opted_in() {
 # this run reported for it, else the copy installed now.
 version_after_run() {
   local v r
+  if [ "$1" = keel-board ]; then
+    # Part of keel: keel's version once this run is done, from 2.54.0 on; before that, the manifest of the folder the resolver gives.
+    v="$(version_after_run keel)"
+    if [ -z "$v" ] || ver_lt "$v" 2.54.0; then v=""; r="$(ksr_live_root keel-board 2>/dev/null)" && v="$(plugin_version "$r")"; fi
+    printf '%s' "$v"
+    return 0
+  fi
   v="$(printf '%s' "$U_PLUG" | jq -rs --arg p "$1" '[.[] | select(.plugin == $p) | .to // empty] | first // empty' 2>/dev/null)"
   if [ -z "$v" ]; then r="$(installed_root "$1")"; [ -n "$r" ] && v="$(plugin_version "$r")"; fi
   printf '%s' "$v"
@@ -1884,13 +1898,14 @@ copy_write_covered() {
 # of it), the dev marker, and no sandbox write allowance over the code Keel runs
 # outside the sandbox.
 copy_check() {
-  local d p c v iv any=0 f e ex held
+  local d p c v iv any=0 f e ex held vd
   if d="$(kh_dev_root 2>/dev/null)"; then check keel:dev info 1 "dev marker on: the Keel commands run the plugins of $d (keel setup dev off)"; fi
   for p in "${KEEL_PLUGINS[@]}"; do
     c="$(kh_copy_root "$p" 2>/dev/null)" || continue
     any=1; v="$(plugin_version "$c")"
     iv="$(plugin_version "$(installed_root "$p" 2>/dev/null)" 2>/dev/null)"
-    held="$(jq -r --arg v "$v" 'select(.version == $v) | .left // empty' "${c%/*}/.meta/hold.json" 2>/dev/null)"
+    vd="$(kh_copy_version_dir "$c")" # board/ is inside keel's version folder, whose code/.meta holds it
+    held="$(jq -r --arg v "$v" 'select(.version == $v) | .left // empty' "${vd%/*}/.meta/hold.json" 2>/dev/null)"
     if [ -n "$held" ]; then
       check "keel:copy:$p" info 1 "$p $v (Keel's own copy), held by keel setup copies use until a release newer than $held (keel setup copies use $p $held ends it)"
     elif [ -n "$iv" ] && [ "$iv" != "$v" ]; then
@@ -2006,7 +2021,7 @@ copies_cmd() {
       kh_dev_root >/dev/null 2>&1 && say "the dev marker is on: the Keel commands run your clone, not this copy (keel setup dev off)" >&2
       # The daemon and the board run from keel-board's copy: a new one only after a restart.
       # An older copy gives way to a newer build unless told not to, this once.
-      [ "${1:-}" = keel-board ] && say "to run it: KEEL_BOARD_ALLOW_OLDER=1 keel-board restart" >&2
+      [ "${1:-}" = keel-board ] && say "to run it: KEEL_BOARD_ALLOW_OLDER=1 keel board restart" >&2
       return 0 ;;
     *) echo "usage: keel setup copies use <plugin> <version> | [status|ensure|update [--check]] [--only keel|others] [--with <plugin,…>] [--json]" >&2; return 2 ;;
   esac
@@ -2027,7 +2042,7 @@ update_keel() { # check(0|1)
     u_plug "$p" "$f" "$t"
     if [ "$f" != "$t" ]; then
       ulog "$p: $f → $t$([ "$check" = 1 ] && echo ' available')"
-      [ "$check" = 0 ] && { U_CHANGED=1; [ "$p" = keel-board ] && U_FLOW_CHANGED=1; }
+      [ "$check" = 0 ] && U_CHANGED=1
     fi
   done < <(jq -r '.plugins[]? | [.plugin, (.from // ""), (.to // "")] | join("\u001f")' <<<"$j" 2>/dev/null)
   # Claude Code's records go in `apps.claudeCode`, never in `plugins` (keel-board compares
@@ -2098,7 +2113,7 @@ update_clone() { # root check(0|1)
   done
   if [ "$head0" = "$head1" ]; then U_STATE=current; return; fi
   U_STATE=updated U_CHANGED=1
-  git -C "$repo" diff --quiet "$head0" "$head1" -- plugins/keel-board 2>/dev/null || U_FLOW_CHANGED=1
+  git -C "$repo" diff --quiet "$head0" "$head1" -- plugins/keel/board plugins/keel-board 2>/dev/null || U_FLOW_CHANGED=1
   ulog "pulled ${head0:0:7}..${head1:0:7}"
 }
 
@@ -2122,6 +2137,26 @@ update_deps() { # keel-root project
   if [ -z "$new" ] || [ -d "$new/scripts/node_modules/tsx" ]; then ulog "keel CLI dependencies are there${new:+ ($new)}"
   else ulog "keel CLI dependencies not installed for $new: run keel setup deps (a new Claude session also installs them)"; fi
   return 0
+}
+
+# The board's part, decided by keel's own version: where the board built on this Mac
+# (<data>/daemon/build.json) is another version than <keel root>'s, or a clone's pull
+# changed board/, its `update --no-fetch` rebuilds it and restarts what changed. Also
+# after an earlier run that failed or was cut off there. 0 = done, 2 = nothing to do,
+# 1 = failed (U_REASON says how).
+update_board() { # keel-root project
+  local board="$1/board" proj="$2" built out rc
+  [ -n "$1" ] && [ -x "$board/bin/keel-board" ] || return 2
+  built="$(jq -r '.version // empty' "$(kh_board_data)/daemon/build.json" 2>/dev/null)"
+  # Never built here: keel setup apply, keel board start or a session start does that.
+  [ -n "$built" ] || return 2
+  [ "$built" != "$(plugin_version "$1")" ] || [ "$U_FLOW_CHANGED" = 1 ] || return 2
+  ulog "updating the board: keel board update --no-fetch"
+  out="$(cd "${proj:-$PWD}" 2>/dev/null; KEEL_BOARD_NO_BROWSER=1 "$board/bin/keel-board" update --no-fetch </dev/null 2>&1)"; rc=$?
+  ulog_out "$out"
+  [ "$rc" = 0 ] && return 0
+  U_REASON="${U_REASON:+$U_REASON; }keel board update --no-fetch failed (exit $rc)${out:+: $(u_tail "$out")}"
+  return 1
 }
 
 update_cmd() {
@@ -2187,19 +2222,6 @@ update_cmd() {
     # list (after the dependencies: the import runs keel project). The hooks do
     # the same when they first run, so a failure here only delays it.
     ksp_import_legacy force || ulog "the project list was not written: a new Claude session tries again (keel doctor)"
-    if [ "$restart" = 1 ] && [ "$U_FLOW_CHANGED" = 1 ]; then
-      local flow; flow="$(cd "${proj:-$PWD}" 2>/dev/null; update_root keel-board 2>/dev/null)" || flow=""
-      if [ -n "$flow" ] && [ -x "$flow/bin/keel-board" ]; then
-        ulog "restarting keel-board: keel-board update --no-fetch"
-        out="$(cd "${proj:-$PWD}" 2>/dev/null; KEEL_BOARD_NO_BROWSER=1 "$flow/bin/keel-board" update --no-fetch </dev/null 2>&1)"; rc=$?
-        ulog_out "$out"
-        if [ "$rc" = 0 ]; then restarted=true
-        else
-          U_REASON="${U_REASON:+$U_REASON; }keel-board update --no-fetch failed (exit $rc)${out:+: $(u_tail "$out")}"
-          [ "$U_STATE" = updated ] && U_STATE=failed
-        fi
-      fi
-    fi
   fi
   # Nothing new, but an earlier update may have been cut off between the new copy
   # and its dependencies (every Keel command that needs them then fails), or Keel's
@@ -2215,6 +2237,13 @@ update_cmd() {
     update_deps "$here" "$proj"
     update_codex "$here"
     update_sync "$here"
+  fi
+  if [ "$check" = 0 ] && [ "$restart" = 1 ] && { [ "$U_CHANGED" = 1 ] || [ "$keel_state" = current ]; }; then
+    update_board "$(cd "${proj:-$PWD}" 2>/dev/null; update_root keel 2>/dev/null)" "$proj"
+    case $? in
+      0) restarted=true ;;
+      1) case "$U_STATE" in updated|current) U_STATE=failed ;; esac ;;
+    esac
   fi
   update_report "$by" "$restarted"
   case "$U_STATE" in updated|current|available) return 0 ;; busy) return 3 ;; *) return 1 ;; esac
@@ -2235,7 +2264,7 @@ update_report() { # by restarted
   local line
   line="$(jq -r '
     ([.plugins[] | select(.from != .to) | "\(.plugin) \(.from // "?") → \(.to // "?")"] | join(", ")) as $c
-    | if .state == "updated" then "updated: \($c)" + (if .restarted then "; keel-board restarted" else "" end) + (if .reason then "; not done: \(.reason)" else "" end)
+    | if .state == "updated" then "updated: \($c)" + (if .restarted then "; the board updated" else "" end) + (if .reason then "; not done: \(.reason)" else "" end)
       elif .state == "available" then "a new release: \($c) (install: keel update)" + (if .reason then "; failed: \(.reason)" else "" end)
       elif .state == "current" then "every Keel plugin is the newest release"
       else "\(.state): \(.reason // "")" end' <<<"$all")"
@@ -2408,7 +2437,7 @@ apply_board() {
   launchctl print "gui/$(id -u)/com.keel.board" >/dev/null 2>&1 && return 0
   say "== keel-board (the daemon and the board)"
   if [ -x "$flow/bin/keel-board" ] && KEEL_BOARD_NO_BROWSER=1 "$flow/bin/keel-board" start 2>&1 | sed 's/^/  /'; then :
-  else say "  not started: keel-board start"; fi
+  else say "  not started: keel board start"; fi
 }
 
 # Each app present, set up from what Keel knows: Codex (keel setup codex), Claude Code (its
@@ -2515,20 +2544,19 @@ apply() {
     proj="$(setup_project_root 2>/dev/null || true)"
     # Per project, never user-wide: the plugins are switched on in the project's
     # own (gitignored) .claude/settings.local.json, which its worktrees read too.
-    local cmd="cd ${proj:-<your project checkout>} && claude plugin marketplace add $repo && claude plugin install --scope local keel@$MARKETPLACE && claude plugin install --scope local keel-board@$MARKETPLACE"
+    local cmd="cd ${proj:-<your project checkout>} && claude plugin marketplace add $repo && claude plugin install --scope local keel@$MARKETPLACE"
     # A Mac that has moved installs for the whole user (plugin-sync.ts puts back what that switches on there).
     local moved=""; [ -n "$(jq -r '.claude.installs // empty' "$cfg/apps.json" 2>/dev/null)" ] && moved=1
-    [ -z "$moved" ] || cmd="claude plugin marketplace add $repo, then keel and keel-board installed for the user and switched on in ${proj:-<your project checkout>}"
+    [ -z "$moved" ] || cmd="claude plugin marketplace add $repo, then keel installed for the user and switched on in ${proj:-<your project checkout>}"
     if [ "$(load_mode)" = dev-marketplace ]; then say "  already loaded from the clone"
     elif [ -n "$proj" ] && ask "  Run: $cmd ?"; then
       if [ -n "$moved" ]; then
         ( cd "$proj" && claude plugin marketplace add "$repo" ) && sync_lock "keel setup apply" 0 \
-          && plugin_sync --dev-install "$proj" "keel@$MARKETPLACE" "keel-board@$MARKETPLACE"
+          && plugin_sync --dev-install "$proj" "keel@$MARKETPLACE"
       else
-        ( cd "$proj" && claude plugin marketplace add "$repo" && claude plugin install --scope local "keel@$MARKETPLACE" \
-            && claude plugin install --scope local "keel-board@$MARKETPLACE" )
+        ( cd "$proj" && claude plugin marketplace add "$repo" && claude plugin install --scope local "keel@$MARKETPLACE" )
       fi \
-        && say "  done: claude in $proj and its worktrees now loads keel + keel-board from $repo (edits apply on /reload-plugins)"
+        && say "  done: claude in $proj and its worktrees now loads keel from $repo (edits apply on /reload-plugins)"
     elif [ -n "$moved" ]; then
       say "  Run keel setup apply --dev in a terminal."
     else
@@ -2607,8 +2635,8 @@ ask_missing() {
 }
 claude_settings() {
   local self=0 a
-  # --keel-board: accepted from older instructions; keel-board's entry now follows
-  # whether keel-board is on this Mac.
+  # --keel-board: accepted from older instructions; the board's entries are on every
+  # Mac's list now.
   for a in "$@"; do case "$a" in --yes) YES=1 ;; --self) self=1 ;; esac; done
   # Never ~/.claude on a Mac without Claude Code (docs/app-neutral-setup-plan.md, "Step 5").
   has_claude || { say "Claude Code is not installed on this Mac: no Claude settings to write."; return 0; }
@@ -2796,7 +2824,7 @@ store() {
       set_env_line "$envf" DB_PROVIDER firestore ;;
     *) say "usage: keel setup store pocketbase | firestore --project <gcp id> --credentials <key.json>"; return 2 ;;
   esac
-  say "keel-board store → $kind ($envf). Restart:  keel-board restart && keel-board open"
+  say "keel-board store → $kind ($envf). Restart:  keel board restart && keel board open"
 }
 
 # ── shared memory (optional; suggested from 2 devices) ─────────────────────

@@ -74,6 +74,6 @@ kmp_master_dir() {
     printf '%s\n' "${dir%/}"
     return 0
   fi
-  ksr_live_root keel-board >/dev/null || { echo "${KMP_WHO:-keel}: the keel-board plugin is not installed on this Mac (keel root keel-board)" >&2; return 1; }
+  ksr_live_root keel-board >/dev/null || { echo "${KMP_WHO:-keel}: keel's board is not on this Mac (keel root keel-board); run keel update" >&2; return 1; }
   printf '%s/%s\n' "$(kh_board_file "$(kh_board_data)" master)" "$id"
 }

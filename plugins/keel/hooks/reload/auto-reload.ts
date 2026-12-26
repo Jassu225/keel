@@ -4,11 +4,11 @@
  * differences are listed at the end of this header).
  *
  * The keel module is the one judge of "outdated" (installed.ts): what it loaded
- * (keel from `$.plugin.root`; keel-board, which has no module, and keel-master in a
- * master session, read from disk when this module loaded) against what a
+ * (keel from `$.plugin.root`; the others, keel-master in a
+ * master session among them, read from disk when this module loaded) against what a
  * `/reload-plugins` would load now (each plugin's live folder, its
  * plugin.json version). When they differ, the offer names the target: every
- * tracked plugin's live version, `keel@1.0.7,keel-board@0.3.0`. Then, from the
+ * tracked plugin's live version, `keel@1.0.7,keel-master@0.3.0`. Then, from the
  * mod's clock (a `$.clock` timer, never a hook a turn waits on), this runs
  * `/reload-plugins keel` once, when:
  *  - no main-loop turn runs and no prompt is on its way in (inside
@@ -72,7 +72,7 @@ export const AUTO_RELOAD_COMMAND = 'reload-plugins'
  * The argument the run passes, so the echo reads `/reload-plugins keel` and the
  * output row is told apart from a plain `/reload-plugins`. `/reload-plugins`
  * reads only `--force` / `force` and ignores other words: it reloads every
- * plugin, keel-board and keel-master included.
+ * plugin, keel-master included.
  */
 export const AUTO_RELOAD_ARGS = 'keel'
 /** `$.store` key: session id to its last AutoReloadRecord. */
@@ -447,7 +447,7 @@ export class AutoReload {
   /**
    * Still here after the check-in window: the reload did not replace this
    * module. That is right when this module's own files did not change (a
-   * release of keel's scripts only, or of keel-board / keel-master): the engine
+   * release of keel's scripts only, or of keel-master): the engine
    * re-runs changed modules only, and the mod re-reads every plugin's version
    * after each `/reload-plugins` (register.tsx's `command.run` hook), so
    * `loaded()` already names the target. Then the reload took.

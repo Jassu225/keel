@@ -1,5 +1,5 @@
 // lib/routes.mjs — how one session reaches another, worked out from the peers data
-// (`keel-board peers --json`) and the asking session. Pure: no I/O.
+// (`keel board peers --json`) and the asking session. Pure: no I/O.
 //
 // The routes, best first:
 //   1. the app's own way on the same Mac: SendMessage (Claude Code), codex queue (Codex)

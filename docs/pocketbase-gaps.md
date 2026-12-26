@@ -31,6 +31,6 @@ Firestore is the shared one. Add to this list as more is found.
   local PocketBase every 3 s instead (a local call). The board's other PocketBase
   subscriptions in the daemon have the same gap. Options: the `eventsource` package set as
   a global, Node's `--experimental-eventsource`, or a small SSE reader over `fetch`.
-- **No device message board** (`keel-board device-run`): built for several Macs, never for
+- **No device message board** (`keel board device-run`): built for several Macs, never for
   PocketBase.
 - **No TTL:** records are never removed (store-wide TTLs are in the backlog).

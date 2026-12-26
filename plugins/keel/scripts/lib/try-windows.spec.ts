@@ -484,7 +484,7 @@ test('keel session restart --dry-run where the daemon would do it: names the lin
   const d = blindFixture()
   const r = d.run('--dry-run')
   assert.equal(r.status, 0, r.stderr + r.stdout)
-  assert.match(r.stdout, new RegExp(`keel-board device-run self restart-session T-1 --project ${d.id} --session x --wait 30`))
+  assert.match(r.stdout, new RegExp(`keel board device-run self restart-session T-1 --project ${d.id} --session x --wait 30`))
   assert.match(r.stdout, /dry run: nothing sent/)
   assert.match(r.stdout, /Next, in this order:\n1\. Write the handoff\.\n[\s\S]*\n3\. keel session restart\n/)
   assert.doesNotMatch(r.stdout, /--stop-shells/, 'does nothing in Codex')
@@ -826,7 +826,7 @@ test('ktg_try_env_args: the prefix env -u\'s every variable keel-board-try unset
   const want = expectedTry(f)
   for (const k of TRY_KEYS) assert.equal(seen.get(k), want[k], `${k} is carried`)
   // the list is the one stash/bin/keel-board-try unsets
-  const tryScript = readFileSync(join(SCRIPTS_DIR, '..', '..', 'keel-board', 'stash', 'bin', 'keel-board-try'), 'utf8')
+  const tryScript = readFileSync(join(SCRIPTS_DIR, '..', 'board', 'stash', 'bin', 'keel-board-try'), 'utf8')
   const unsetLine = /try_env\(\) \{[\s\S]*?\n  unset ([\s\S]*?)\n  export KEEL_TRY=1/.exec(tryScript)![1]
   assert.deepEqual(unsetLine.replace(/\\\n/g, ' ').split(/\s+/).filter(Boolean).sort(), [...TRY_UNSET].sort(), 'same list as keel-board-try')
 })

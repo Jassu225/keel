@@ -2,6 +2,16 @@
 
 The entries below 2026-12-01 are kept as they were written, under the old names (`ks`, `ks-flow`, `ks-master`, `ks-browser`, marketplace `karmasuite`).
 
+## 2026-12-26
+
+- **The board is part of Keel (keel 2.54.0, keel-master 0.11.0, keel-messaging 0.3.0):** keel-board is no longer a plugin of its own. One plugin, one version: a Keel release is a board release. The page and your data are the same.
+  - **The command is `keel board`** (`keel board open`, `keel board status`, `keel board device-run …`). `keel-board` still works for now. In Claude Code, run `keel setup claude-settings --yes` once per Mac, so that `keel board` runs outside the sandbox.
+  - **Every listed project has the board,** unless its switch is off on that Mac (`keel project add --no-board`). `keel-board@keel` on a project's plugin list no longer counts, and Keel switches the old install off in Claude Code once that has this release. `claude plugin uninstall keel-board@keel` removes it.
+  - **`keel update` does the whole update,** the board included; `keel board update` is another name for it. A release that changes nothing in the board doesn't restart it. When a new version doesn't build, the one before keeps running and the next update tries again.
+  - **The board's files are in Keel's folder:** `~/.keel/plugins/keel/data/board` and `~/.keel/plugins/keel/config/board`, with links at the old places. They move once, while the daemon and the board are stopped (`keel board restart`), or when the daemon starts after a reboot. If both places hold real files, nothing is moved and `keel doctor` says what to do.
+  - **While one Mac is still on an older release,** add no project and change no plugin list: that Mac would show no board for it.
+  - **Going back:** `keel setup copies use keel <version>` takes the board back too, while its old copy is here (14 days).
+
 ## 2026-12-24
 
 - **The 50% context nudge is switched off in Claude Code (keel 2.53.3):** an auto-mode session there is no longer told to hand off and restart when its context is half full. It still restarts between phases. Codex keeps the nudge.

@@ -20,6 +20,8 @@
  *      mode "local" (a clone) only
  *   5. the sibling folder next to the keel plugin (a clone: plugins/<name>; its
  *      plugin.json must name <name>)
+ * keel-board is board/ inside keel (docs/keel-board-merge-plan.md): step 2 looks at
+ * plugins/keel/board, then plugins/keel-board (an older clone); step 5 is keel's board/.
  * Never `claude plugin list`: a hooks module runs no `claude`.
  *
  * Pure: every read goes through the `RootFs` handed in (the mod's `$.fs`,
@@ -49,6 +51,8 @@ export interface RootContext {
   projectPath?: string | null
   /** The folder holding the keel plugin and its siblings (a clone's plugins/). */
   pluginsDir?: string | null
+  /** The keel plugin's own folder, the one above board/ (default: <pluginsDir>/keel). */
+  keelDir?: string | null
   /** Where KEEL_ROOT_<NAME> is read. */
   env?: Record<string, string | undefined>
   fs: RootFs
@@ -178,8 +182,8 @@ export async function liveRoot(name: string, ctx: RootContext): Promise<string |
   if (market?.source?.source === 'directory') {
     const location = market.installLocation || market.source.path
     if (location) {
-      const dir = join(location, 'plugins', name)
-      if ((await fs.isDir(dir)) && (await declaresName(fs, dir, name))) return dir
+      const dirs = name === 'keel-board' ? [join(location, 'plugins', 'keel', 'board'), join(location, 'plugins', name)] : [join(location, 'plugins', name)]
+      for (const dir of dirs) if ((await fs.isDir(dir)) && (await declaresName(fs, dir, name))) return dir
     }
   }
 
@@ -201,10 +205,11 @@ export async function liveRoot(name: string, ctx: RootContext): Promise<string |
   if (rec?.mode === 'local' && rec.root && (await fs.isDir(rec.root))) return rec.root
 
   // 5. the sibling folder
-  if (ctx.pluginsDir) {
-    const dir = join(ctx.pluginsDir, name)
-    if ((await fs.isDir(dir)) && (await declaresName(fs, dir, name))) return dir
-  }
+  const keel = ctx.keelDir || (ctx.pluginsDir ? join(ctx.pluginsDir, 'keel') : null)
+  let dir: string | null = null
+  if (name === 'keel-board') dir = keel ? join(keel, 'board') : null
+  else if (ctx.pluginsDir) dir = join(ctx.pluginsDir, name)
+  if (dir && (await fs.isDir(dir)) && (await declaresName(fs, dir, name))) return dir
   return null
 }
 

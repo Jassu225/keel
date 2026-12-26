@@ -9,7 +9,7 @@ allowed-tools: Bash(keel-board:*)
 
 Turns auto-mode on or off for the ticket (or unit) of this checkout, or shows it. Argument: `$ARGUMENTS` (`on`, `off` or `status`; no argument means `status`).
 
-Run `keel-board auto $ARGUMENTS` (its own Bash command, first word `keel-board`; no argument: `keel-board auto status`). It acts on this checkout's unit and prints the result; say it back in one line. If it finds no unit here, say so and stop. If it refuses (`on` can be refused with the reason and what to do about it), say the reason and stop.
+Run `keel board auto $ARGUMENTS` (its own Bash command, first word `keel`; no argument: `keel board auto status`). It acts on this checkout's unit and prints the result; say it back in one line. If it finds no unit here, say so and stop. If it refuses (`on` can be refused with the reason and what to do about it), say the reason and stop.
 
 - `on` sets the top-level `auto` block in the unit's live `state.yaml` (`on: true`, `since`, `by: you`).
 - `off` sets `on: false`.
@@ -32,7 +32,7 @@ Phase 1 (context) stays with the user. After it, nobody waits on the user:
 
 If no text that begins "# Auto-mode page" is in your context, read `references/auto-mode.md` of `/keel:project-manager` in full now.
 
-Run `keel-board master-address --json` and say in one line how this session reaches the master, from its `reachable`, `why` and `restartHelps`:
+Run `keel board master-address --json` and say in one line how this session reaches the master, from its `reachable`, `why` and `restartHelps`:
 - `reachable` true: say so.
 - `restartHelps` true: a restart will happen before Phase 4 starts (auto permits it). Do not restart now.
 - Neither: say `why`, and where questions will go, from its `next` lines.

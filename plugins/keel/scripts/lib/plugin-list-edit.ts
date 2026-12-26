@@ -14,8 +14,14 @@ import * as path from 'path';
 
 export const KEY_RE = /^([A-Za-z0-9][A-Za-z0-9._-]*)@([A-Za-z0-9][A-Za-z0-9._-]*)$/;
 export const KEEL_MARKET = 'keel';
-/** Plugins never listed: keel is always on, keel-master is loaded by its launcher. */
-export const NEVER_LISTED = new Set(['keel', 'keel-master']);
+/** Plugins never listed: keel is always on, keel-master is loaded by its launcher, keel-board is part of keel. */
+export const NEVER_LISTED = new Set(['keel', 'keel-master', 'keel-board']);
+
+/**
+ * An entry for a plugin that is part of keel now (docs/keel-board-merge-plan.md). A shared list may still hold it, for a
+ * Mac on an older keel: here it counts as not listed (never installed, switched off where it is on) and stays on the list.
+ */
+export const inKeel = (key: string): boolean => key === `keel-board@${KEEL_MARKET}`;
 
 export type MarketSource = Record<string, unknown>;
 export interface Seed {
@@ -38,6 +44,7 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object
 export function keyProblem(key: string): string | null {
   const m = KEY_RE.exec(key);
   if (!m) return `"${key}" is not <plugin>@<marketplace>`;
+  if (m[1] === 'keel-board') return 'keel-board is part of keel now: there is nothing to add';
   if (NEVER_LISTED.has(m[1])) return m[1] === 'keel' ? 'keel is always on; it is never listed' : 'keel-master is loaded by its launcher; it is never listed';
   return null;
 }

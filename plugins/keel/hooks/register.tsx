@@ -589,10 +589,10 @@ let rootCtx: RootContext | null = null
 /** The per-project Keel plugins, compared when this session's folder switches them on. */
 const SWITCHED_PLUGINS = ['keel-browser', 'keel-linear', 'keel-slack', 'keel-grain'] as const
 /**
- * The plugins compared: keel, keel-board (no module: read from disk), keel-master in a
+ * The plugins compared: keel (its board/ included: one version), keel-master in a
  * master session, and each of SWITCHED_PLUGINS this session's folder switches on.
  */
-let reloadNames: string[] = ['keel', 'keel-board']
+let reloadNames: string[] = ['keel']
 let autoReload: AutoReload | null = null
 /** The last offer read, for the notice's words. */
 let reloadOfferNow: ReloadOffer | null = null
@@ -615,9 +615,9 @@ async function rootContextOf($: EngineInterface, cwd: string): Promise<RootConte
     cwd,
     projectPath: set(await $.env.get('KEEL_PROJECT_ROOT_PATH')),
     pluginsDir: root.slice(0, root.lastIndexOf('/')) || null,
+    keelDir: root || null,
     env: {
       KEEL_ROOT_KEEL: set(await $.env.get('KEEL_ROOT_KEEL')),
-      KEEL_ROOT_KEEL_BOARD: set(await $.env.get('KEEL_ROOT_KEEL_BOARD')),
       KEEL_ROOT_KEEL_MASTER: set(await $.env.get('KEEL_ROOT_KEEL_MASTER')),
       KEEL_ROOT_KEEL_BROWSER: set(await $.env.get('KEEL_ROOT_KEEL_BROWSER')),
       KEEL_ROOT_KEEL_LINEAR: set(await $.env.get('KEEL_ROOT_KEEL_LINEAR')),
@@ -640,9 +640,9 @@ async function rootContextOf($: EngineInterface, cwd: string): Promise<RootConte
 }
 
 /**
- * What this module loaded: keel from its own folder, the others (keel-board has
- * no module) as found on disk now. Read once per module, at its first
- * session.start; `loaded_at` is that moment on `$.clock`.
+ * What this module loaded: keel from its own folder, the others as found on
+ * disk now. Read once per module, at its first session.start; `loaded_at` is
+ * that moment on `$.clock`.
  */
 function loadedSnapshot($: EngineInterface): Promise<{ set: PluginSet; info: LoadedPluginInfo }> {
   loadedPlugins ??= (async () => {
@@ -669,7 +669,7 @@ function loadedSnapshot($: EngineInterface): Promise<{ set: PluginSet; info: Loa
 /**
  * After a `/reload-plugins` that left this module in place: the engine re-runs
  * a module only when its own files changed, so a release that changed keel's
- * scripts but not this module (or only keel-board / keel-master, which have none)
+ * scripts but not this module (or only keel-master, which has none)
  * keeps it. Every plugin was reloaded all the same, so read every version
  * again into what this module counts as loaded: keel from this module's own
  * folder (a new install folder would have brought a new module), the others
@@ -712,11 +712,11 @@ function showReloadNotice($: EngineInterface, target: string): void {
 /** This session's auto reload: a new one per session id (a /clear moves it), the module's memory shared. */
 async function startAutoReload($: EngineInterface, cwd: string): Promise<void> {
   rootCtx = await rootContextOf($, cwd)
-  // keel-board always (as before); keel-master in a master session (loaded with
+  // keel-master in a master session (loaded with
   // --plugin-dir, never switched on; found through the launcher's KEEL_ROOT_KEEL_MASTER); the per-project plugins only where a
   // settings file of this folder switches them on.
   const perProject = await switchedOn(SWITCHED_PLUGINS, rootCtx).catch(() => [] as string[])
-  reloadNames = ['keel', 'keel-board', ...((await $.env.get('KEEL_MASTER_DIR')) ? ['keel-master'] : []), ...perProject]
+  reloadNames = ['keel', ...((await $.env.get('KEEL_MASTER_DIR')) ? ['keel-master'] : []), ...perProject]
   autoReload?.dispose()
   const sessionId = String(await $.session.id())
   const debug = (text: string): void => {

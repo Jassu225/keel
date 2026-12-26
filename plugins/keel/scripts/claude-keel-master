@@ -110,7 +110,7 @@ case "$APP" in
   *) echo "keel master start: a master can't run in \"$APP\": claude or codex" >&2; exit 2 ;;
 esac
 if ! keel_app_present "$APP"; then
-  echo "keel master start: this master runs in $APP_NAME, which is not installed on this Mac: pick another device or app for it (keel-board Settings → Master)" >&2
+  echo "keel master start: this master runs in $APP_NAME, which is not installed on this Mac: pick another device or app for it (the board's Settings → Master)" >&2
   exit 1
 fi
 
@@ -123,14 +123,13 @@ PROJECT="$KMP_ROOT" PROJECT_NAME="$KMP_NAME"
 NAME="$KMP_SAFE_NAME-master"
 
 if [ "$APP" = claude ]; then
-# A master needs the plugins keel-master depends on (keel, keel-board) installed
-# in its project: keel-claude switches keel-master on only there (without them
-# the master starts with no /keel-master:start). Not installed: refuse, the
-# install is the person's. Installed but switched off (keel-board installs off):
-# switch it on, in the scope it was installed in.
+# A master needs the plugin keel-master depends on (keel) installed in its project:
+# keel-claude switches keel-master on only there (without it the master starts with
+# no /keel-master:start). Not installed: refuse, the install is the person's.
+# Installed but switched off: switch it on.
 _ip="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/installed_plugins.json"
 _missing=()
-for _p in keel keel-board; do
+for _p in keel; do
   _scope="$(jq -r --arg id "$_p@keel" --arg dir "$PROJECT" \
     '[(.plugins[$id] // [])[] | select(.scope == "user" or .scope == "managed" or .projectPath == $dir) | .scope] | first // empty' "$_ip" 2>/dev/null || true)"
   if [ -z "$_scope" ]; then _missing+=("$_p"); continue; fi
@@ -156,8 +155,7 @@ for _p in keel keel-board; do
 done
 if [ ${#_missing[@]} -gt 0 ]; then
   echo "keel master start: ${_missing[*]} not installed in $PROJECT, so it can't run a master; install there first:" >&2
-  echo "  keel setup sync   (it installs what the project's plugin list names; to put one on the list, in $PROJECT:" >&2
-  echo "  keel project plugins seed when it has no list yet, then keel project plugins add <plugin>@keel)" >&2
+  echo "  keel setup sync   (a project with no plugin list yet: keel project plugins seed in $PROJECT first)" >&2
   for _p in "${_missing[@]}"; do echo "  missing: $_p@keel" >&2; done
   exit 1
 fi

@@ -16,15 +16,17 @@ import {
   marketplaceActions,
   marketplaceArg,
   mayTry,
+  mayTurnOn,
   nextAttempt,
   switchActions,
+  userKeys,
   BACKOFF_FIRST_MS,
   BACKOFF_MAX_MS,
 } from './plugin-sync-plan.js'
 
 const manifests: Record<string, { dependencies?: string[] }> = {
   'keel@keel': {},
-  'keel-board@keel': { dependencies: ['keel'] },
+  'keel-browser@keel': { dependencies: ['keel'] },
   'keel-linear@keel': { dependencies: ['keel'] },
   'keel-grain@keel': { dependencies: ['keel'] },
   'ks-karmasuite@karmasuite': { dependencies: ['keel@keel'] },
@@ -35,7 +37,7 @@ const manifests: Record<string, { dependencies?: string[] }> = {
 function mac(over: Partial<MacInput> & { installed?: string[]; files?: Record<string, Record<string, unknown>>; markets?: string[] } = {}): MacInput {
   const installed = new Set(over.installed ?? [])
   return {
-    keelPlugins: new Set(['keel', 'keel-board', 'keel-linear', 'keel-grain', 'keel-master']),
+    keelPlugins: new Set(['keel', 'keel-browser', 'keel-linear', 'keel-grain', 'keel-master']),
     manifest: (n, m) => manifests[`${n}@${m}`] ?? null,
     claude: {
       markets: new Set(over.markets ?? ['keel', 'karmasuite']),
@@ -64,14 +66,14 @@ test('marketplaceActions: only unknown names, never re-pointed; no source → pr
   assert.equal(r.actions.length, 1)
   assert.equal(r.problems.length, 0)
   assert.equal(marketplaceActions(proj(['ks-karmasuite@karmasuite']), m).problems.length, 1)
-  assert.equal(marketplaceActions(proj(['keel-board@keel']), m).actions.length, 0)
+  assert.equal(marketplaceActions(proj(['keel-browser@keel']), m).actions.length, 0)
   // An empty list still installs keel@keel, so the keel marketplace is added where Claude Code lacks it.
   const empty = marketplaceActions(proj([]), mac({ markets: [] }))
   assert.deepEqual(empty.actions.map((a) => 'market' in a && a.market), ['keel'])
 })
 
 test('listProblems: keel and keel-master never count as missing dependencies; a bundle needs its tracked dependencies listed', () => {
-  assert.deepEqual(listProblems(proj(['keel-board@keel', 'ks-karmasuite@karmasuite']), mac()), [])
+  assert.deepEqual(listProblems(proj(['keel-browser@keel', 'ks-karmasuite@karmasuite']), mac()), [])
   const p = listProblems(proj(['ks-suite@karmasuite', 'keel-linear@keel', 'ks-karmasuite@karmasuite']), mac())
   assert.equal(p.length, 1)
   assert.match(p[0], /needs keel-grain/)
@@ -85,13 +87,13 @@ test('listProblems: scope re-checked here; a plugin missing from this Mac is a p
 })
 
 test('installActions: what Claude Code lacks for each checkout, keel included', () => {
-  const plan = installActions(proj(['keel-board@keel'], { roots: ['/a', '/b'] }), mac({ installed: ['keel@keel'] }))
-  assert.deepEqual(plan.actions.map((a) => a.kind === 'install' && 'key' in a ? `${a.key} ${a.root}` : ''), ['keel-board@keel /a', 'keel-board@keel /b'])
+  const plan = installActions(proj(['keel-browser@keel'], { roots: ['/a', '/b'] }), mac({ installed: ['keel@keel'] }))
+  assert.deepEqual(plan.actions.map((a) => a.kind === 'install' && 'key' in a ? `${a.key} ${a.root}` : ''), ['keel-browser@keel /a', 'keel-browser@keel /b'])
 })
 
 test('installActions: Codex gets the listed plugins with a Codex form only, whatever their marketplace', () => {
-  const m = mac({ claude: null, codex: { has: new Set(['keel@keel']), hasManifest: (k) => k !== 'keel-board@keel', worktrees: [] } })
-  const plan = installActions(proj(['keel-board@keel', 'keel-linear@keel']), m)
+  const m = mac({ claude: null, codex: { has: new Set(['keel@keel']), hasManifest: (k) => k !== 'keel-browser@keel', worktrees: [] } })
+  const plan = installActions(proj(['keel-browser@keel', 'keel-linear@keel']), m)
   assert.deepEqual(plan.actions, [{ app: 'codex', kind: 'install', key: 'keel-linear@keel' }])
   const own = proj(['ks-karmasuite@karmasuite'])
   assert.deepEqual(installActions(own, m).actions, [{ app: 'codex', kind: 'install', key: 'ks-karmasuite@karmasuite' }])
@@ -102,24 +104,24 @@ test('installActions: Codex gets the listed plugins with a Codex form only, what
 
 test('switchActions: listed on, a tracked unlisted plugin the file names off, outside plugins and masterPlugins untouched', () => {
   const file = '/r/.claude/settings.local.json'
-  const m = mac({ installed: ['keel@keel', 'keel-board@keel', 'keel-grain@keel'], files: { [file]: { 'keel@keel': true, 'keel-grain@keel': true, 'caveman@caveman': true, 'other@karmasuite': true, 'ks-karmasuite@karmasuite': true } } })
-  const plan = switchActions(proj(['keel-board@keel'], { keep: ['ks-karmasuite'] }), m)
-  assert.deepEqual(plan.actions, [{ app: 'claude', kind: 'switch', file, set: { 'keel-board@keel': true, 'keel-grain@keel': false } }])
+  const m = mac({ installed: ['keel@keel', 'keel-browser@keel', 'keel-grain@keel'], files: { [file]: { 'keel@keel': true, 'keel-grain@keel': true, 'caveman@caveman': true, 'other@karmasuite': true, 'ks-karmasuite@karmasuite': true } } })
+  const plan = switchActions(proj(['keel-browser@keel'], { keep: ['ks-karmasuite'] }), m)
+  assert.deepEqual(plan.actions, [{ app: 'claude', kind: 'switch', file, set: { 'keel-browser@keel': true, 'keel-grain@keel': false } }])
   assert.deepEqual(plan.turnsOff, ['keel-grain@keel'])
 })
 
 test('switchActions: nothing when the files match; a worktree file only for the tracked plugins it names', () => {
   const root = '/r/.claude/settings.local.json'
   const wt = '/w/.claude/settings.local.json'
-  const m = mac({ installed: ['keel@keel', 'keel-board@keel'], files: { [root]: { 'keel@keel': true, 'keel-board@keel': true }, [wt]: { 'keel-grain@keel': true, 'x@y': false } } })
-  const plan = switchActions(proj(['keel-board@keel'], { worktrees: ['/w'] }), m)
+  const m = mac({ installed: ['keel@keel', 'keel-browser@keel'], files: { [root]: { 'keel@keel': true, 'keel-browser@keel': true }, [wt]: { 'keel-grain@keel': true, 'x@y': false } } })
+  const plan = switchActions(proj(['keel-browser@keel'], { worktrees: ['/w'] }), m)
   assert.deepEqual(plan.actions, [{ app: 'claude', kind: 'switch', file: wt, set: { 'keel-grain@keel': false } }])
 })
 
 test('switchActions: Codex worktrees get the list, a plugin Codex lacks is not switched on', () => {
-  const m = mac({ claude: null, codex: { has: new Set(['keel@keel', 'keel-board@keel']), hasManifest: () => true, worktrees: [{ dir: '/w', enabled: { 'keel@keel': true, 'keel-grain@keel': true } }] } })
-  const plan = switchActions(proj(['keel-board@keel', 'keel-linear@keel']), m)
-  assert.deepEqual(plan.actions, [{ app: 'codex', kind: 'switch', dir: '/w', set: { 'keel-grain@keel': false, 'keel-board@keel': true } }])
+  const m = mac({ claude: null, codex: { has: new Set(['keel@keel', 'keel-browser@keel']), hasManifest: () => true, worktrees: [{ dir: '/w', enabled: { 'keel@keel': true, 'keel-grain@keel': true } }] } })
+  const plan = switchActions(proj(['keel-browser@keel', 'keel-linear@keel']), m)
+  assert.deepEqual(plan.actions, [{ app: 'codex', kind: 'switch', dir: '/w', set: { 'keel-grain@keel': false, 'keel-browser@keel': true } }])
   // Another marketplace's plugin follows the list the same way: on when listed, off when no longer.
   const codex = (enabled: Record<string, boolean>) => mac({ claude: null, codex: { has: new Set(['keel@keel', 'ks-karmasuite@karmasuite']), hasManifest: () => true, worktrees: [{ dir: '/w', enabled: { 'keel@keel': true, ...enabled } }] } })
   assert.deepEqual(switchActions(proj(['ks-karmasuite@karmasuite']), codex({})).actions, [{ app: 'codex', kind: 'switch', dir: '/w', set: { 'ks-karmasuite@karmasuite': true } }])
@@ -139,8 +141,47 @@ test('attempts: a failure backs off doubling to 6 h; a new list starts over; one
   assert.equal(nextAttempt(a, 's1', true, 5).nextTryAt, 0)
 })
 
+test('a leftover keel-board on a list is as if not listed: no issue, never installed, switched off where on', () => {
+  const file = '/r/.claude/settings.local.json'
+  // The marketplace here has no keel-board; keel-linear's copy is an older one that still depends on it.
+  const m = mac({
+    installed: ['keel@keel', 'keel-linear@keel', 'keel-board@keel'],
+    files: { [file]: { 'keel@keel': true, 'keel-linear@keel': true, 'keel-board@keel': true } },
+    keelPlugins: new Set(['keel', 'keel-linear']),
+    manifest: (n) => (n === 'keel' ? {} : n === 'keel-linear' ? { dependencies: ['keel', 'keel-board'] } : null),
+  })
+  const p = proj(['keel-board@keel', 'keel-linear@keel'])
+  assert.deepEqual(listProblems(p, m), [])
+  assert.deepEqual(installActions(p, m).actions, [])
+  assert.deepEqual(switchActions(p, m).actions, [{ app: 'claude', kind: 'switch', file, set: { 'keel-board@keel': false } }])
+  assert.deepEqual(switchActions(p, m).turnsOff, ['keel-board@keel'])
+  assert.deepEqual(userKeys([p], m).keys, ['keel@keel', 'keel-linear@keel'])
+  // Claude Code would switch it on with the older copy, so it is among what the install switches back.
+  assert.ok(mayTurnOn('keel-linear@keel', m).includes('keel-board@keel'))
+  assert.deepEqual(installActions(p, mac({ keelPlugins: new Set(['keel', 'keel-linear']), manifest: (n) => ({ dependencies: n === 'keel' ? [] : ['keel'] }) })).actions.map((a) => a.kind === 'install' && a.key), ['keel@keel', 'keel-linear@keel'])
+  // Codex: nothing of it installed or switched on.
+  const codex = mac({ claude: null, codex: { has: new Set(['keel@keel']), hasManifest: () => true, worktrees: [{ dir: '/w', enabled: {} }] } })
+  assert.deepEqual(installActions(proj(['keel-board@keel']), codex).actions, [])
+  assert.deepEqual(switchActions(proj(['keel-board@keel']), codex).actions, [{ app: 'codex', kind: 'switch', dir: '/w', set: { 'keel@keel': true } }])
+})
+
 // ── end to end ──
 
+
+test('a leftover keel-board stays on while the keel Claude Code loads has no board in it', () => {
+  const root = '/r/.claude/settings.local.json'
+  const wt = '/w/.claude/settings.local.json'
+  const on = { 'keel@keel': true, 'keel-board@keel': true }
+  const p = proj(['keel-board@keel'], { worktrees: ['/w'] })
+  const run = (apart: string[]) => {
+    const m = mac({ installed: ['keel@keel', 'keel-board@keel'], files: { [root]: on, [wt]: on } })
+    m.claude!.boardApart = (d) => apart.includes(d)
+    return switchActions(p, m)
+  }
+  for (const apart of [['/r'], ['/w'], ['/r', '/w']]) assert.deepEqual([run(apart).actions, run(apart).turnsOff], [[], []], apart.join())
+  assert.deepEqual(run([]).turnsOff, ['keel-board@keel'])
+  assert.equal(run([]).actions.length, 2)
+})
 const tmp = (): string => realpathSync(mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'keel-psync-')))
 const put = (p: string, v: unknown) => { mkdirSync(join(p, '..'), { recursive: true }); writeFileSync(p, typeof v === 'string' ? v : JSON.stringify(v, null, 2)) }
 const read = (p: string) => JSON.parse(readFileSync(p, 'utf8'))
@@ -151,8 +192,8 @@ function world(list: string[] | null, enabled: Record<string, boolean>) {
   mkdirSync(root, { recursive: true })
   spawnSync('git', ['init', '-q', root])
   const market = join(home, 'market')
-  put(join(market, '.claude-plugin/marketplace.json'), { name: 'keel', plugins: ['keel', 'keel-board', 'keel-grain'].map((n) => ({ name: n, source: `./plugins/${n}` })) })
-  for (const n of ['keel', 'keel-board', 'keel-grain']) put(join(market, 'plugins', n, '.claude-plugin/plugin.json'), { name: n, version: '1.0.0', dependencies: n === 'keel' ? [] : ['keel'] })
+  put(join(market, '.claude-plugin/marketplace.json'), { name: 'keel', plugins: ['keel', 'keel-browser', 'keel-grain'].map((n) => ({ name: n, source: `./plugins/${n}` })) })
+  for (const n of ['keel', 'keel-browser', 'keel-grain']) put(join(market, 'plugins', n, '.claude-plugin/plugin.json'), { name: n, version: '1.0.0', dependencies: n === 'keel' ? [] : ['keel'] })
   put(join(home, '.claude/plugins/known_marketplaces.json'), { keel: { source: { source: 'git', url: 'https://github.com/Jassu225/keel.git' }, installLocation: market } })
   put(join(home, '.claude/plugins/installed_plugins.json'), { version: 2, plugins: Object.fromEntries(Object.keys(enabled).map((k) => [k, [{ scope: 'local', projectPath: root, version: '1.0.0' }]])) })
   put(join(root, '.claude/settings.local.json'), { env: { KEEP: '1' }, enabledPlugins: enabled })
@@ -187,24 +228,56 @@ test('e2e: no list → nothing done, nothing applied', () => {
 })
 
 test('e2e: installs what is missing, switches the rest, writes keelPluginsApplied; a second run does nothing', () => {
-  const w = world(['keel-board@keel'], { 'keel@keel': true, 'keel-grain@keel': true })
+  const w = world(['keel-browser@keel'], { 'keel@keel': true, 'keel-grain@keel': true })
   const r = w.sync()
   assert.equal(r.status, 0, r.stderr + r.stdout)
   const out = JSON.parse(r.stdout).projects[0]
   assert.equal(out.state, 'applied')
   assert.deepEqual(out.turnedOff, ['keel-grain@keel'])
-  assert.match(readFileSync(w.log, 'utf8'), /plugin install keel-board@keel --scope local/)
+  assert.match(readFileSync(w.log, 'utf8'), /plugin install keel-browser@keel --scope local/)
   const s = read(join(w.root, '.claude/settings.local.json'))
-  assert.deepEqual(s.enabledPlugins, { 'keel@keel': true, 'keel-grain@keel': false, 'keel-board@keel': true })
+  assert.deepEqual(s.enabledPlugins, { 'keel@keel': true, 'keel-grain@keel': false, 'keel-browser@keel': true })
   assert.deepEqual(s.env, { KEEP: '1' }, 'the rest of the file untouched')
-  assert.deepEqual(read(join(w.home, '.keel/config/projects.json')).projects.p1.keelPluginsApplied, ['keel-board@keel'])
+  assert.deepEqual(read(join(w.home, '.keel/config/projects.json')).projects.p1.keelPluginsApplied, ['keel-browser@keel'])
   const again = w.sync('--if-changed')
   assert.equal(again.status, 0)
   assert.deepEqual(JSON.parse(again.stdout).projects, [])
 })
 
+test('e2e: a leftover keel-board is left on until Claude Code has a keel with the board in it', () => {
+  const w = world(['keel-board@keel'], { 'keel@keel': true, 'keel-board@keel': true })
+  const file = join(w.home, '.claude/plugins/installed_plugins.json')
+  const keel = join(w.home, 'cache/keel')
+  mkdirSync(keel, { recursive: true })
+  const records = read(file)
+  records.plugins['keel@keel'][0].installPath = keel
+  put(file, records)
+  const board = () => read(join(w.root, '.claude/settings.local.json')).enabledPlugins['keel-board@keel']
+  const first = JSON.parse(w.sync().stdout).projects[0]
+  assert.deepEqual([first.state, first.turnedOff, board()], ['unchanged', [], true])
+  put(join(keel, 'board/bin/keel-board'), '#!/bin/bash\n')
+  assert.deepEqual([JSON.parse(w.sync().stdout).projects[0].turnedOff, board()], [['keel-board@keel'], false])
+})
+
+test('e2e: a leftover keel-board is switched off, the list applied as it is shared, and nothing runs again for it', () => {
+  const w = world(['keel-board@keel', 'keel-grain@keel'], { 'keel@keel': true, 'keel-board@keel': true })
+  const r = w.sync()
+  assert.equal(r.status, 0, r.stderr + r.stdout)
+  const out = JSON.parse(r.stdout).projects[0]
+  assert.deepEqual([out.state, out.turnedOff, out.problems], ['applied', ['keel-board@keel'], []])
+  assert.doesNotMatch(readFileSync(w.log, 'utf8'), /keel-board|uninstall/)
+  assert.deepEqual(read(join(w.root, '.claude/settings.local.json')).enabledPlugins, { 'keel@keel': true, 'keel-board@keel': false, 'keel-grain@keel': true })
+  const entry = read(join(w.home, '.keel/config/projects.json')).projects.p1
+  assert.deepEqual(entry.settings.keelPlugins, ['keel-board@keel', 'keel-grain@keel'], 'the shared list keeps it')
+  assert.deepEqual(entry.keelPluginsApplied, ['keel-board@keel', 'keel-grain@keel'])
+  assert.deepEqual(JSON.parse(w.sync('--if-changed').stdout).projects, [], 'not due again')
+  assert.equal(JSON.parse(w.sync().stdout).projects[0].state, 'unchanged')
+  const s = JSON.parse(w.status().stdout).projects[0]
+  assert.deepEqual([s.applied, s.plugins.map((x: { key: string }) => x.key)], [true, ['keel@keel', 'keel-grain@keel']])
+})
+
 test('e2e: an install that fails stops before any switch, keeps the applied list, backs off with --auto', () => {
-  const w = world(['keel-board@keel', 'keel-grain@keel'], { 'keel@keel': true })
+  const w = world(['keel-browser@keel', 'keel-grain@keel'], { 'keel@keel': true })
   put(join(w.home, 'bin/claude'), '#!/bin/bash\necho "$*" >> ' + w.log + '\necho "boom" >&2; exit 1\n')
   const r = w.sync('--auto')
   assert.equal(r.status, 1)
@@ -218,7 +291,7 @@ test('e2e: an install that fails stops before any switch, keeps the applied list
 })
 
 test('e2e: busy while another run holds update.lock (a live pid)', () => {
-  const w = world(['keel-board@keel'], { 'keel@keel': true })
+  const w = world(['keel-browser@keel'], { 'keel@keel': true })
   const lock = join(w.home, '.keel/config/update.lock')
   mkdirSync(lock)
   writeFileSync(join(lock, 'pid'), `${process.pid}\n`)
@@ -230,15 +303,15 @@ test('e2e: busy while another run holds update.lock (a live pid)', () => {
 })
 
 test('e2e: an install that fails after another went through puts back what that one switched on', () => {
-  const w = world(['keel-board@keel', 'keel-grain@keel'], { 'keel@keel': true })
+  const w = world(['keel-browser@keel', 'keel-grain@keel'], { 'keel@keel': true })
   const real = readFileSync(join(w.home, 'bin/claude'), 'utf8')
-  // keel-grain refuses to install; keel-board goes through (and switches itself on, as Claude Code does).
+  // keel-grain refuses to install; keel-browser goes through (and switches itself on, as Claude Code does).
   put(join(w.home, 'bin/claude'), real.replace('#!/bin/bash\n', '#!/bin/bash\n[ "$3" = keel-grain@keel ] && { echo "nope" >&2; exit 1; }\n'))
   const r = w.sync()
   assert.equal(r.status, 1)
   assert.equal(JSON.parse(r.stdout).projects[0].state, 'failed')
-  assert.match(readFileSync(w.log, 'utf8'), /install keel-board@keel/)
-  assert.deepEqual(read(join(w.root, '.claude/settings.local.json')).enabledPlugins, { 'keel@keel': true }, 'keel-board switched back')
+  assert.match(readFileSync(w.log, 'utf8'), /install keel-browser@keel/)
+  assert.deepEqual(read(join(w.root, '.claude/settings.local.json')).enabledPlugins, { 'keel@keel': true }, 'keel-browser switched back')
 })
 
 test('e2e: a plugin newer than this Mac\'s marketplace copy: one refresh, then installed', () => {
@@ -257,7 +330,7 @@ fi\n`))
 })
 
 test('e2e: another Mac\'s project (no checkout here) is skipped, not failed', () => {
-  const w = world(['keel-board@keel'], { 'keel@keel': true })
+  const w = world(['keel-browser@keel'], { 'keel@keel': true })
   const f = join(w.home, '.keel/config/projects.json')
   const reg = read(f)
   reg.projects.p1.roots = ['~/not-here']
@@ -268,7 +341,7 @@ test('e2e: another Mac\'s project (no checkout here) is skipped, not failed', ()
 })
 
 test('e2e: --status says what is here and changes nothing, before the first sync and after a failed one', () => {
-  const w = world(['keel-board@keel', 'keel-grain@keel'], { 'keel@keel': true, 'keel-grain@keel': false })
+  const w = world(['keel-browser@keel', 'keel-grain@keel'], { 'keel@keel': true, 'keel-grain@keel': false })
   const before = readFileSync(join(w.home, '.keel/config/projects.json'), 'utf8')
   const states = () => {
     const r = w.status()
@@ -277,10 +350,10 @@ test('e2e: --status says what is here and changes nothing, before the first sync
     assert.deepEqual(s.apps, ['claude'])
     return Object.fromEntries(s.projects[0].plugins.map((p: { key: string; claude: { state: string } }) => [p.key, p.claude.state]))
   }
-  assert.deepEqual(states(), { 'keel@keel': 'ok', 'keel-board@keel': 'pending', 'keel-grain@keel': 'pending' })
+  assert.deepEqual(states(), { 'keel@keel': 'ok', 'keel-browser@keel': 'pending', 'keel-grain@keel': 'pending' })
   assert.equal(readFileSync(join(w.home, '.keel/config/projects.json'), 'utf8'), before)
   assert.equal(existsSync(w.log), false, 'claude was not run')
   put(join(w.home, 'bin/claude'), '#!/bin/bash\necho "boom" >&2; exit 1\n')
   w.sync()
-  assert.deepEqual(states(), { 'keel@keel': 'ok', 'keel-board@keel': 'failed', 'keel-grain@keel': 'off' })
+  assert.deepEqual(states(), { 'keel@keel': 'ok', 'keel-browser@keel': 'failed', 'keel-grain@keel': 'off' })
 })

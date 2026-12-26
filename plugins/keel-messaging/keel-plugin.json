@@ -1,5 +1,5 @@
 {
-  "requires": { "keel-board": ">=0.36.0" },
+  "requires": { "keel": ">=2.54.0" },
   "sandbox": { "write": ["data/waits"] },
   "data": { "collections": ["messages"] },
   "jobs": [

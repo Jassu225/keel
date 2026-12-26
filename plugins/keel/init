@@ -4,7 +4,7 @@
 #   d="$(mktemp -d)" && git clone --depth 1 https://github.com/Jassu225/keel "$d/keel" && "$d/keel/plugins/keel/init"
 # It makes Keel's own copy (~/.keel/plugins/<plugin>/code, from its own clone of the
 # repository: the network), then hands over to that copy's `keel setup apply --first`:
-# config folder, command shims + PATH line, your projects, keel-board, each app present.
+# config folder, command shims + PATH line, your projects, the board, each app present.
 # The clone you typed is not used again: delete it when this is done.
 #   ./init --dev   development: this clone itself runs (the dev marker), loaded as the keel
 #                  directory marketplace, so a plain `claude` gets the plugins (live edits)
@@ -40,8 +40,7 @@ if [ -z "${KEEL_COPIES_URL:-}" ]; then
   url="$(git -C "$PLUGIN_DIR" remote get-url origin 2>/dev/null || true)"
   case "$url" in https://*) export KEEL_COPIES_URL="$url" ;; esac
 fi
-# keel-board too: the shared board is how a new Mac gets its projects' settings.
-node "$PLUGIN_DIR/scripts/keel-copies.mjs" update --with keel-board || true
+node "$PLUGIN_DIR/scripts/keel-copies.mjs" update || true
 . "$PLUGIN_DIR/scripts/lib/keel-home.sh"
 if ! copy="$(kh_copy_root keel)" || [ ! -x "$copy/scripts/keel-setup" ]; then
   echo "init: Keel's own copy could not be made (the lines above say why). Fix that and run this again." >&2

@@ -130,7 +130,7 @@ _ksp_listed() { _ksp_entry "$1" "$2" >/dev/null; }
 # (session start and keel setup).
 ksp_import_legacy() {
   local file legacy dir stamp err
-  # Try mode (KEEL_TRY=1, plugins/keel-board/stash/bin/keel-board-try): a project comes onto the
+  # Try mode (KEEL_TRY=1, plugins/keel/board/stash/bin/keel-board-try): a project comes onto the
   # list only by `keel project add`; the legacy checkout is never imported.
   [ "${KEEL_TRY:-}" = 1 ] && return 0
   file="$(ksp_registry)"
@@ -549,7 +549,7 @@ ksp_switch() {
 
 # ── never silent (docs/project-layers-contract.md, section 8) ───────────────────
 
-KSP_SYNC_MESSAGE="Keel: this Mac hasn't synced project settings yet; run \`keel-board start\`."
+KSP_SYNC_MESSAGE="Keel: this Mac hasn't synced project settings yet; run \`keel board start\`."
 
 # keel-board's daemon writes <data dir>/projects-sync.json after every sync
 # (`{lastSyncAt, projects: {<id>: {hasProfile, problems}}}`).
@@ -560,14 +560,11 @@ ksp_sync_file() { printf '%s/projects-sync.json\n' "$(ksp_flow_data_dir)"; }
 # shape), and keel-board's daemon has not yet synced this Mac's project list
 # (projects-sync.json is missing, unreadable, or does not list the project's id).
 # Exit 1, saying nothing, in every other case: a project that was synced and has
-# no profile may have none. keel-board serves it when its applied list names keel-board;
-# with no list applied (one just joined on this Mac has none until this very sync brings it),
-# when its board switch is on and keel-board has run here (its daemon's build is there).
+# no profile may have none. keel-board serves every listed project whose board switch is on.
 ksp_sync_missing() {
   local dir="${1:-$PWD}" root id f
   root="$(ksp_project_root "$dir")" || return 1
-  if _ksp_listed_plugins "$(ksp_main_root "$root")" >/dev/null; then ksp_plugin_on keel-board "$root" || return 1
-  else ksp_switch board "$root" && [ -s "$(ksp_flow_data_dir)/daemon/build.json" ] || return 1; fi
+  ksp_switch board "$root" || return 1
   ksp_profile_kind "$dir" >/dev/null 2>&1 && return 1
   id="$(ksp_project_id "$dir")" || return 1
   f="$(ksp_sync_file)"

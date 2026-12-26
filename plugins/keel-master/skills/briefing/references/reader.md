@@ -9,14 +9,14 @@ keel-board board. Run `<RUN>`, window from `<FROM>` to `<TO>` (ISO; include a
 message when FROM ≤ its time < TO, unless your source's part says otherwise).
 
 **Command rules (the sandbox enforces them):** `<SOURCE>` (`slack` or `grain`)
-and `keel-board` must be the first word of every Bash command. One call per
+and `keel` must be the first word of every Bash command. One call per
 Bash invocation: no `cd … &&`, no `env`, no pipes, no loops, no `$(…)`. Never
 supply, export or read a token (`SLACK_TOKEN`, Grain's); on an auth error
 (`token_revoked`, `invalid_auth`, a 401) stop and report it. Never send, react
 to, tag, share or edit anything in the source. There is no archive command;
 never look for one.
 
-**A. What you know already.** Run `keel-board briefing context`. Keep:
+**A. What you know already.** Run `keel board briefing context`. Keep:
 `settings.names` (names to look for: the user's name and any nicknames), `settings.halfTime`
 (Slack user ids whose windows are halved — the CLI applies that itself),
 `knownKeys` (every item's key, archived ones too), `open` (open items: their
@@ -74,8 +74,8 @@ senders on the half-time list).
   `promise` out — their time stands. Key of an archived item: the
   CLI skips it; don't bother.
 - New key: check its thread with
-  `keel-board briefing find --thread <threadUrl, or messageUrl for a root>`
-  (a Grain call: `keel-board briefing find --group grain:<recording id>`).
+  `keel board briefing find --thread <threadUrl, or messageUrl for a root>`
+  (a Grain call: `keel board briefing find --group grain:<recording id>`).
   An open item in the same thread: add yours as a **new** item (it joins the
   same card through its `groupKey`); never fold it into the old one. Every
   item there archived: add it — the CLI sets `linkedTo` to the newest
@@ -84,7 +84,7 @@ senders on the half-time list).
 **G. Evidence.** When what you read suggests an open item is done (they
 replied with what was asked, the PR merged, they delivered a promise), add a
 hint — never more than that:
-`keel-board briefing evidence <uid> --text "<what you saw, one line>" --url <messageUrl>`.
+`keel board briefing evidence <uid> --text "<what you saw, one line>" --url <messageUrl>`.
 Evidence never closes anything; only the user archives.
 
 **H. Write.** Put all items in one JSON array (`echo $TMPDIR`
@@ -113,7 +113,7 @@ Each item:
 
 Leave out `uid`, `groupKey`, `status`, `dueHistory`, `pushedCount`,
 `notified` and timestamps (the CLI refuses them). Then:
-`keel-board briefing add <TMPDIR>/keel-master/<RUN>/<SOURCE>-items.json --json`. Each result
+`keel board briefing add <TMPDIR>/keel-master/<RUN>/<SOURCE>-items.json --json`. Each result
 says `created`, `updated`, `unchanged` or `skipped: archived`. An input error
 names the item and field: fix the file and run `add` again (it is an upsert,
 so a rerun is safe).

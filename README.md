@@ -8,11 +8,11 @@ Monorepo for Claude Code plugins (marketplace `keel`):
 - **`keel-linear`** — Linear: the `linear` CLI and `/keel-linear:linear`; keel starts Linear tickets through it. Installed per project, only where the profile names Linear.
 - **`keel-slack`** — Slack: the `slack` CLI and `/keel-slack:slack`; the master's Briefing reads Slack through it. Installed per project, only where the profile names Slack.
 - **`keel-grain`** — Grain: the `grain` CLI and the `grain-cli` and `grain-recording-watcher` skills (meeting recordings, transcripts, what was shown). Installed per project.
-- **`keel-board`** — a per-project Kanban board over your Claude Code sessions, with macOS notifications when a session blocks waiting for you. One board can span several devices on a shared Firestore store: each card belongs to one device, settings are shared, the master runs on the device you choose. See `plugins/keel-board/README.md` ("Brand-new setup", "Several devices").
+- **The board** (`keel board`, part of `keel`) — a per-project Kanban board over your Claude Code sessions, with macOS notifications when a session blocks waiting for you. One board can span several devices on a shared Firestore store: each card belongs to one device, settings are shared, the master runs on the device you choose. See `plugins/keel/board/README.md` ("Brand-new setup", "Several devices").
 - **`keel-master`** — the master session (Briefing over Slack, log-in / log-off); on demand, started by `keel master start`, on the one device chosen in keel-board's Settings → Devices.
-- **`keel-browser`** — browser testing and test videos; installed per project like `keel-board`.
+- **`keel-browser`** — browser testing and test videos; installed per project.
 
-### keel-board
+### The board
 
 The board: a card for each ticket in the column of its workflow phase, with its Linear status, PRs, auto-mode, backups and the device it runs on.
 
@@ -53,7 +53,6 @@ every app.
 
 ```bash
 keel project plugins seed                       # once, where the project has no list yet
-keel project plugins add keel-board@keel        # the board (optional)
 keel project plugins add keel-browser@keel      # browser testing (optional)
 keel project plugins add keel-linear@keel       # Linear: the linear CLI, Linear tickets (optional)
 keel project plugins add keel-slack@keel        # Slack: the slack CLI, the master's Briefing (optional)
@@ -64,6 +63,9 @@ keel setup sync                                 # installs what is missing and s
 Add `keel-linear`, `keel-slack` or `keel-grain` where the project's profile
 names that source; `keel doctor` says when one is missing. Without them,
 keel works on units of work (`keel start`) with no tracker or chat.
+
+The board comes with keel, so it is not on the list: `keel board open` builds and
+opens its page (`keel project add --no-board` keeps a project off it on this Mac).
 
 A Mac that joins a board where the project already is gets its list from there
 (see [Add an existing project on another Mac](#add-an-existing-project-on-another-mac)).

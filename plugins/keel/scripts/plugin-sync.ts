@@ -40,10 +40,10 @@ import { claudeApp, json, writeSwitches } from './lib/apps/claude.js';
 import { codexApp } from './lib/apps/codex.js';
 import { describe, tilde } from './lib/apps/text.js';
 import { codeDir, keelCopyRoot, marketplacesDir, pluginDir } from './lib/keel-home.mjs';
-import { KEEL_MARKET, dependsOnKeel } from './lib/plugin-list-edit.js';
+import { KEEL_MARKET, dependsOnKeel, inKeel } from './lib/plugin-list-edit.js';
 import { livePluginRoot } from './lib/plugin-refs.js';
 import { pluginRow, projectsHere, readState, toolChoice, toolRow, toolState, toolsOf } from './lib/external.js';
-import { type CodexStatus, type PluginStatus, VIA_KEEL, pluginStatus, statusLines } from './lib/plugin-status.js';
+import { type CodexStatus, type PluginStatus, pluginStatus, statusLines } from './lib/plugin-status.js';
 import {
   type Action,
   type Attempt,
@@ -321,6 +321,8 @@ function syncProject(e: ProjectEntry): Omit<Outcome, 'notice' | 'id' | 'name'> {
     const sw = switchActions(p, mac);
     step(sw.actions);
     if (DRY) return out(did.length ? 'applied' : 'unchanged', [], sw.turnsOff);
+    // The list as it is shared, a part-of-keel entry included: every reader compares the two (--if-changed, the daemon,
+    // the SessionStart hook), so leaving it out here would sync again on every look.
     updateProject(e.id, (entry) => {
       (entry as { keelPluginsApplied?: string[] }).keelPluginsApplied = [...p.list].sort();
     });
@@ -458,7 +460,8 @@ function moveInstalls(entries: ProjectEntry[], attempts: Record<string, Attempt>
 /** `apply --dev` on a Mac that has moved: install for the user, then on in that checkout. */
 function devInstall(root: string, keys: string[]): number {
   const mac = macInput(null);
-  for (const key of keys) {
+  // An older caller still names what is part of keel now.
+  for (const key of keys.filter((k) => !inKeel(k))) {
     const mayOn = mayTurnOn(key, mac);
     say(claude.install({ app: 'claude', kind: 'install', key, root, scope: 'user', mayOn }));
     say(claude.switch({ app: 'claude', kind: 'switch', file: path.join(root, '.claude', 'settings.local.json'), set: Object.fromEntries(mayOn.map((k) => [k, true])) }));
@@ -504,7 +507,8 @@ function doctorLines(): string[] {
   const byPerson = Object.keys(on).filter((k) => on[k] === true && tracked(k) && !marker.switchOff?.includes(k)).sort();
   if (byPerson.length) check('claude:user-on', 'info', true, `on for the whole user by your own switch, so on in every folder (Keel leaves them on): ${byPerson.join(', ')}`);
   for (const key of Object.keys(records).sort()) {
-    if (named.has(key) || on[key] === true || !tracked(key) || !entries(key).some((e) => e.scope === 'user')) continue;
+    // A leftover install of what is part of keel now is only switched off, never asked away.
+    if (inKeel(key) || named.has(key) || on[key] === true || !tracked(key) || !entries(key).some((e) => e.scope === 'user')) continue;
     check(`claude:unlisted:${key}`, 'info', false, `${key} is installed for the whole user and no project's list names it`, `claude plugin uninstall ${key} --scope user --keep-data`);
   }
   return out;
@@ -533,13 +537,6 @@ function writeAttempts(a: Record<string, Attempt>): void {
   renameSync(tmp, ATTEMPTS);
 }
 
-/** The version of the copy Keel itself runs. */
-function versionOf(key: string): string | null {
-  const dir = livePluginRoot(key.replace(/@.*$/, ''));
-  const v = dir ? (json(path.join(dir, '.claude-plugin', 'plugin.json')) as { version?: unknown } | null)?.version : null;
-  return typeof v === 'string' ? v : null;
-}
-
 function status(): number {
   const attempts = readAttempts();
   const hasClaude = claude.present();
@@ -559,7 +556,7 @@ function status(): number {
       };
     });
   const inCodex = codex.present() ? codex.status() : 'absent';
-  const s = pluginStatus(projects, { claude: hasClaude, codex: inCodex, viaKeel: Object.fromEntries(VIA_KEEL.map((key) => [key, versionOf(key)])) });
+  const s = pluginStatus(projects, { claude: hasClaude, codex: inCodex });
   if (process.env.KEEL_TRY !== '1') addExternal(s, hasClaude, inCodex === 'absent' || !inCodex?.setUp ? null : inCodex);
   if (JSON_OUT) process.stdout.write(`${JSON.stringify({ state: 'ok', ...s })}\n`);
   else for (const line of statusLines(s)) say(line);
@@ -668,7 +665,8 @@ function main(): number {
       out.push({ id: e.id, name: e.name, state: 'waiting', did: [], problems: prev?.problems ?? [], notes: [], turnedOff: [], notice: false });
       continue;
     }
-    say(`${e.name}: ${list.length ? list.join(', ') : 'only keel'}`);
+    const shown = list.filter((k) => !inKeel(k));
+    say(`${e.name}: ${shown.length ? shown.join(', ') : 'only keel'}`);
     const r = syncProject(e);
     if (DRY) {
       for (const p of r.problems) say(`  ${r.state === 'conflict' ? 'conflict' : 'would fail'}: ${p}`);

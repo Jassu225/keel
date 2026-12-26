@@ -9,6 +9,8 @@
 #      unless it is older than the plugin Claude Code loaded (a copy whose update failed
 #      while Claude Code's went through: the newer scripts beside the newer module)
 #   4. the plugin Claude Code loaded (this file's own plugin)
+# keel-board is board/ inside keel (docs/keel-board-merge-plan.md): 2 is <root>/plugins/keel/board,
+# then <root>/plugins/keel-board; 3 is keel's code/current/board, then keel-board's own copy.
 # stdin, stdout, the arguments and the exit code pass through (exec). Kept small and
 # stable: this file runs from Claude Code's copy, so a change to it reaches a session only
 # with the next Claude Code update of the plugin. The same file is in keel, keel-board and
@@ -40,6 +42,7 @@ _older() {
 here="${BASH_SOURCE[0]%/*}"; here="${here%/*}"
 case "$here" in (/*) ;; (*) here="$(cd "$here" && pwd)" ;; esac
 r=""
+case "$p" in (keel-board) sub=keel/board copy=keel/code/current/board ;; (*) sub="$p" copy="$p/code/current" ;; esac
 case "$p" in
   (keel) v=KEEL_ROOT_KEEL ;; (keel-board) v=KEEL_ROOT_KEEL_BOARD ;; (keel-messaging) v=KEEL_ROOT_KEEL_MESSAGING ;;
   (*) v="KEEL_ROOT_$(printf '%s' "$p" | tr 'a-z-' 'A-Z_')" ;;
@@ -47,11 +50,19 @@ esac
 [ -n "${!v:-}" ] && [ -f "${!v}/$s" ] && r="${!v}"
 if [ -z "$r" ] && [ -f "${KEEL_CONFIG_DIR:-$HOME/.keel/config}/dev.json" ]; then
   d="$(sed -n 's/^.*"root"[[:space:]]*:[[:space:]]*"\([^"]*\)".*$/\1/p' "${KEEL_CONFIG_DIR:-$HOME/.keel/config}/dev.json" 2>/dev/null | head -1)"
-  [ -n "$d" ] && [ -f "${d%/}/plugins/$p/$s" ] && r="${d%/}/plugins/$p"
+  if [ -n "$d" ]; then
+    r="${d%/}/plugins/$sub"
+    [ -f "$r/$s" ] || r="${d%/}/plugins/$p"
+    [ -f "$r/$s" ] || r=""
+  fi
 fi
-if [ -z "$r" ] && [ -f "$HOME/.keel/plugins/$p/code/current/$s" ]; then
-  r="$(cd "$HOME/.keel/plugins/$p/code/current" 2>/dev/null && pwd -P)"
-  [ -n "$r" ] && _older "$r" "$here" && r=""
+if [ -z "$r" ]; then
+  c="$HOME/.keel/plugins/$copy"
+  [ -f "$c/$s" ] || c="$HOME/.keel/plugins/$p/code/current"
+  if [ -f "$c/$s" ]; then
+    r="$(cd "$c" 2>/dev/null && pwd -P)"
+    [ -n "$r" ] && _older "$r" "$here" && r=""
+  fi
 fi
 [ -n "$r" ] && [ -f "$r/$s" ] || r="$here"
 exec "$r/$s" "$@"

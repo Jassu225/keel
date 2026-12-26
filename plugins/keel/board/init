@@ -1,0 +1,16 @@
+#!/bin/bash
+# The board's init: the board is part of keel and is set up with it, so this hands over
+# to keel's setup (../scripts/keel-setup). The daemon, PocketBase or Firestore and the
+# board then install themselves on first use (SessionStart bootstrap + `keel board open`).
+set -e
+PLUGIN_DIR="$(cd "$(dirname "$0")" && pwd)"
+chmod +x "$PLUGIN_DIR/bin/keel-board" 2>/dev/null || true
+KEEL_SETUP=""
+for c in "$PLUGIN_DIR/../scripts/keel-setup" "$(command -v keel-setup 2>/dev/null)"; do
+  [ -n "$c" ] && [ -x "$c" ] && { KEEL_SETUP="$c"; break; }
+done
+if [ -z "$KEEL_SETUP" ]; then
+  echo "keel not set up: keel's own scripts were not found. Run plugins/keel/init (clone) or keel setup apply (in a terminal)." >&2
+  exit 1
+fi
+exec "$KEEL_SETUP" apply "$@"

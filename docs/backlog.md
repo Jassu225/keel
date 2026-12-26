@@ -210,24 +210,19 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
   PATH holds a plugin folder older than the installed version. Noted with the
   user on 2026-12-18.
 
-- **Updating belongs to keel, not keel-board.** **Done as part of the merge of keel-board
-  into keel (below), not on its own** (user, 2026-12-24), without the scheduled job of
-  keel's own that is described here. Today keel-board drives it: its
-  daemon checks for a release at most hourly (`keel setup update --check`), reads
-  `meta/settings.releases`, and runs `keel-board update`, which calls `keel setup
-  update --no-restart` for every Keel plugin and then rebuilds and restarts
-  itself; the notice, the board banner and the doctor's `keel-board:release`
-  line all come from keel-board too. So a Mac without keel-board (or with its
-  daemon down) never updates Keel by itself, and keel-board, a plugin built on
-  keel, carries keel's update. The user, 2026-12-18: keel is the core,
-  everything attaches to it, not the other way round. To do: keel owns the
-  schedule, the release check and the update of every plugin (its own scheduled
-  job, not keel-board's daemon); a plugin hooks in for its part after an
-  update (keel-board: rebuild and restart, through `keel-plugin.json`, as
-  `events` do); keel-board's daemon keeps at most the store-wide release
-  announcement, handed to keel's update, and its banner reads keel's result.
-  Mind the Macs that update today through keel-board's daemon: the move must
-  not leave a Mac with no updater for a release.
+- **Remove what the merge of keel-board into keel left for older code** (user, 2026-12-25),
+  once both Macs run keel 2.54.0 or later without trouble and nobody would go back to an older
+  release any more. Do it together with "Drop the clean-up of a leftover Codex proxy" above.
+  To remove (`docs/keel-board-merge-plan.md`):
+  - The second place the resolver looks for `keel-board`: after keel's own `board/`, an older
+    copy in `~/.keel/plugins/keel-board/code/current` or an older clone's
+    `plugins/keel-board` (`keel-root.sh`, `keel-home.*`, `ksroot.ts` and their twins, the
+    shims, the cases in `fixtures/keel-root.json`).
+  - The `code/current` link, and what puts it back on an old copy when a person goes back to
+    a keel from before 2.54.0.
+  - The links at `~/.keel/plugins/keel-board/{data,config}` and the code that moves those two.
+  - The `keel-board` shim, its sandbox entries and its Codex rules, once nothing calls it.
+  - Ignoring a leftover `keel-board@keel` on a project's list, after taking it off the lists.
 
 - **Remove the move to `~/.keel` once every Mac has moved.** The release that
   moved Keel's files (`docs/keel-home-plan.md`) carries code only for the move,
@@ -401,12 +396,6 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
   fix that keeps an issue's place in the manual order is verified (KAR-13002);
   the batch path, which puts back the place of each issue the new state moved,
   is not.
-
-- **NEXT: merge the keel-board plugin into keel** (user, 2026-12-24): one plugin instead of
-  two. The daemon and the board come with Keel, not as a separate thing. That also settles
-  "Updating belongs to keel, not keel-board" above: the daemon that updates is then Keel's
-  own. A separate background job for updates was turned down. What to settle first, and where
-  to start reading: `handoffs/2026-12-24_23-11-38_next-merge-keel-board-into-keel.md`.
 
 - **Improve the keel workflow from Anthropic's articles** (user, 2026-12-24). Read all of
   the articles below, then improve the keel workflow from what they say:

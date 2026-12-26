@@ -4,8 +4,9 @@ Messages between agent sessions, whichever app (Claude Code or Codex), Mac or Cl
 account they run on, and the table of who is running with the way to reach each. The
 design is `docs/keel-messaging-plan.md`.
 
-**Needs** keel-board 0.36.0 or newer (its plugin data, `record` trigger, board pages, `devices --json --cache`, and each session's `plugins` and each device's `projectPlugins`; `keel-plugin.json` `requires` it, and the daemon runs none of this plugin's jobs below it)
-and keel.
+**Needs** keel 2.54.0 or newer, the board being part of it (`keel board`; its plugin data, `record` trigger,
+board pages, `devices --json --cache`, and each session's `plugins` and each device's `projectPlugins`;
+`keel-plugin.json` `requires` it, and the daemon runs none of this plugin's jobs below it).
 
 ## Routes
 
@@ -90,14 +91,14 @@ Claude Code, by Keel's `keel hook event` in Codex. Keel's own texts never mentio
 ## How delivery works
 
 One writer: only `scripts/deliver.mjs`, the plugin's job `deliver` run by keel-board's daemon,
-updates message records in the store. The Claude Code module never runs `keel-board`; it only
+updates message records in the store. The Claude Code module never runs `keel board`; it only
 reads and writes local files.
 
 - `send` on the board route adds a record to the plugin's `messages` collection
-  (`keel-board data`) for the target's Mac, status `waiting`, with no label. A ticket with no live
-  session (between phases) is sent to the Mac that has its card (`keel-board card-owner`), when
+  (`keel board data`) for the target's Mac, status `waiting`, with no label. A ticket with no live
+  session (between phases) is sent to the Mac that has its card (`keel board card-owner`), when
   that Mac's daemon says keel-messaging is on for the project there (`projectPlugins` in
-  `keel-board devices --json --cache`); otherwise `send` refuses with the reason.
+  `keel board devices --json --cache`); otherwise `send` refuses with the reason.
 - That Mac's daemon runs `deliver` when the record arrives, at its start, and **every minute**.
   The every-minute run is the retry: there is no `retry` in `keel-plugin.json`. It reads only
   local files and the daemon's devices cache (no timed store reads) and touches the store only to
@@ -178,7 +179,7 @@ session refused the turn, or a file with no report). `delivered`, `failed` and `
 - `claude plugin test plugins/keel-messaging`: `hooks/inbox.test.ts` (the pure parts) and
   `hooks/register.test.ts` (the module as a session runs it, over a file system in memory).
 - The Messages page's logic: from `board-tests/`, `node --import
-  ../../keel-board/src/node_modules/tsx/dist/loader.mjs --test threads.spec.ts`.
+  ../../keel/board/src/node_modules/tsx/dist/loader.mjs --test threads.spec.ts`.
 
 ## Messages page
 

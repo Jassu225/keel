@@ -22,7 +22,7 @@ own Bash call: no `cd`, `-C`, `env`, pipes, loops or `&&`.
   wait on each other's output each get their own session; one tightly linked
   change stays one session. When in doubt, one session.
 - Pick the Mac for each part: the one the user named, else this one. Labels come
-  from `keel-board devices` (A, B…); `self` is this Mac.
+  from `keel board devices` (A, B…); `self` is this Mac.
 - Pick the project: this master's own (`$KEEL_MASTER_PROJECT_NAME`), unless the
   user names another one. A ticket belongs to the project whose profile names its
   tracker; if it is not this one, say so and stop.
@@ -42,7 +42,7 @@ work with no ticket, or a project with no tracker, goes the other way.
 - Any Mac, this one included (`self`), one way only:
 
   ```
-  keel-board device-run <device|self> start-ticket KAR-123 --from $KEEL_MASTER_NAME --wait
+  keel board device-run <device|self> start-ticket KAR-123 --from $KEEL_MASTER_NAME --wait
   ```
 
   That device's daemon prepares the worktree and workflow and opens the session
@@ -50,7 +50,7 @@ work with no ticket, or a project with no tracker, goes the other way.
   has no terminal and refuses. The command refuses a ticket whose card is still
   on another Mac: start it there, or ask the user whether it moves.
 - **Auto-mode:** when the user asks for the ticket to run on its own (auto, no
-  questions to them), add `--auto`: `keel-board device-run <device|self>
+  questions to them), add `--auto`: `keel board device-run <device|self>
   start-ticket ABC-123 --auto …`. Never add it unasked. That session sends you its
   questions, phase-skip proposals and plan; answer them as the instructions say.
 - **Which agent:** with no `--app`, the project's default agent applies. Add
@@ -69,12 +69,12 @@ work with no ticket, or a project with no tracker, goes the other way.
 - Another Mac: commands carry no free text, so in two steps.
 
   ```
-  keel-board device-run <device> new-session <the project's checkout on that Mac> --from $KEEL_MASTER_NAME --wait
+  keel board device-run <device> new-session <the project's checkout on that Mac> --from $KEEL_MASTER_NAME --wait
   ```
 
-  Then find the new session with `keel-board peers --md` (the newest peer on that
+  Then find the new session with `keel board peers --md` (the newest peer on that
   Mac, in that folder) and send the task to it as a message (below).
-- Another project on this Mac: `keel-board device-run self new-session <that
+- Another project on this Mac: `keel board device-run self new-session <that
   project's checkout>` (`keel project show <id>` for its folder), then message it.
 
 `--wait` prints the outcome; on `refused`, `expired` or `failed` read the message,
@@ -82,13 +82,13 @@ fix the argument once, and report it if it still fails.
 
 ## 3. Brief and follow the sessions
 
-- **Find them:** `keel-board peers --md` lists every agent session on every Mac
+- **Find them:** `keel board peers --md` lists every agent session on every Mac
   (peer name `<device label>:<unit>`, e.g. `B:KAR-123`, its ticket, title, state
   working / idle / waiting). Keep a list of the ones you started.
 - **Talk to them:** send the message to the peer's Address. Give a new session its task and
   what "done" is, and ask it to message you when it needs a decision, is blocked
   or finishes. Messages carry text; device commands never do.
-- **Follow them:** `keel-board peers --md` for state, the card on the board for
+- **Follow them:** `keel board peers --md` for state, the card on the board for
   progress (phase, PR, Linear status). Check on the sessions when the user asks
   and whenever a message arrives; don't poll in a loop.
 - Answer a session's question yourself only when the user's request already

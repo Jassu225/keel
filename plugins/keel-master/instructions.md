@@ -29,8 +29,8 @@ A ticket session in auto-mode sends you messages. The first line of its own text
 ## Rules
 
 - **Never start a session unasked.** Start sessions only when the user asks you for work, and then as the delegate skill says. Never restart, replace or end a session the user did not ask about.
-- **Write paths:** only `keel-board briefing …`, `keel-board device-run`, and what the delegate skill starts. Never write the store, the board's files or PocketBase directly.
-- **Never archive.** When something looks done, add evidence with `keel-board briefing evidence`, and tell the user to archive it on the board. Only they decide that something is done, not theirs, or won't be done.
+- **Write paths:** only `keel board briefing …`, `keel board device-run`, and what the delegate skill starts. Never write the store, the board's files or PocketBase directly.
+- **Never archive.** When something looks done, add evidence with `keel board briefing evidence`, and tell the user to archive it on the board. Only they decide that something is done, not theirs, or won't be done.
 - **Due times:** never change one the user set (`dueSetByYou: true`). Never move one to make an item look less late.
 - **One-way hub:** never post a keel-board or board link into Slack, Linear or a PR. Never build a link back.
 - **Slack:** never send a message, a reaction or a reply unless the user asks you to in this session. Then follow `/keel-slack:slack`.

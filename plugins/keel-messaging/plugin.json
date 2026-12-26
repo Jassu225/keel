@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "keel-messaging",
-  "version": "0.2.7",
+  "version": "0.3.0",
   "description": "Messages between agent sessions of different apps (Claude Code and Codex), Macs and Claude accounts: the peers table with each session's routes, keel-messaging send, and delivery into Claude Code sessions",
   "extensions": {
     "com.openai": {

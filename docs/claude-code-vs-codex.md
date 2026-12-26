@@ -182,7 +182,7 @@ which does the work of all of them. That way you approve Keel's hooks once.
 | The other app | keel-messaging | keel-messaging | Same |
 | Receiving a keel-messaging message | Module submits it when idle | Daemon queues it | Other way |
 | "No answer in 20 minutes" note | Yes | Yes | Same |
-| List of running sessions (`keel-board peers`) | Yes | Yes, without an account or a Remote Control address | Partly |
+| List of running sessions (`keel board peers`) | Yes | Yes, without an account or a Remote Control address | Partly |
 | Plannotator Inbox | Yes | Yes, once its MCP server is added by hand | Same |
 
 **When keel-messaging is on** (keel-board 0.46.0). Nobody has to add it any more:
@@ -266,7 +266,7 @@ The daemon adding it by itself has not happened for real yet (2026-12-23): both 
 | A new Mac for a project | `keel project add` in its checkout there | The same | Same |
 | On in the project only | Checkout's `settings.local.json` | Each worktree's `.codex/config.toml`, written at each start | Other way |
 | keel, keel-linear, keel-slack, keel-grain, keel-browser, keel-messaging, keel-master | Yes | Yes | Same |
-| keel-board | A plugin with hooks | Not a plugin there; its command, daemon and board work | Partly |
+| The board (`keel board`) | Part of keel, with its hooks | Part of keel; its command, daemon and board work | Partly |
 | A project's own plugin | Loaded whole | With a Codex form (`.codex-plugin/plugin.json`): loaded whole too (keel 2.45.0). Without one: only the rules its profile names, its worktree setup and its daemon jobs | Same, with a Codex form |
 | A project's own plugin: its hooks after an update | Run at once | You approve them again in `/hooks`, after every release; Keel starts no session until then. An update waits while a session that uses the plugin is open | Partly |
 | Plugins' MCP servers | Loaded by the app | Keel writes those of its own plugins into each worktree | Other way |

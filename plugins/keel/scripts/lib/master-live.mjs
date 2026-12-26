@@ -16,7 +16,7 @@
 // An app this copy doesn't know: null (it can't say).
 //
 // The same file, byte for byte, is in
-//   plugins/keel/scripts/lib/  plugins/keel-board/src/lib/  plugins/keel-board/web/lib/
+//   plugins/keel/scripts/lib/  plugins/keel/board/src/lib/  plugins/keel/board/web/lib/
 // (plugins never import each other's files): change all copies together (master-live.spec.ts).
 //
 // Plain ESM, Node built-ins only: `node` runs it with no build step.

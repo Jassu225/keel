@@ -12,7 +12,7 @@
  * which user switches each install has to put back.
  */
 import { marketplaceArg } from './market-source.mjs';
-import { KEEL_MARKET, NEVER_LISTED, dependsOnKeel, keyProblem } from './plugin-list-edit.js';
+import { KEEL_MARKET, NEVER_LISTED, dependsOnKeel, inKeel, keyProblem } from './plugin-list-edit.js';
 
 export { marketplaceArg };
 
@@ -32,6 +32,11 @@ export interface ClaudeState {
   enabled: (file: string) => Record<string, unknown> | null;
   /** This Mac has moved (or is moving) to installs for the whole user. */
   userScope?: boolean;
+  /**
+   * Whether the keel Claude Code loads in folder `dir` is from before the board was part of it (2.54.0): the board's
+   * hooks are then still in the keel-board plugin, which stays as it is until that keel is updated.
+   */
+  boardApart?: (dir: string) => boolean;
 }
 
 export interface CodexState {
@@ -93,6 +98,8 @@ const nameOf = (key: string) => key.replace(/@.*$/, '');
 const marketOf = (key: string) => key.replace(/^[^@]*@/, '');
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const KEEL_KEY = `keel@${KEEL_MARKET}`;
+/** The list's entries that count: one that is part of keel now is as if not there. */
+const entries = (p: ProjectInput): string[] => p.list.filter((k) => !inKeel(k));
 
 /** Marketplaces the list needs that Claude Code lacks: phase 0, before the plugins can be read. */
 export function marketplaceActions(p: ProjectInput, mac: MacInput): { actions: Action[]; problems: string[] } {
@@ -100,7 +107,7 @@ export function marketplaceActions(p: ProjectInput, mac: MacInput): { actions: A
   const problems: string[] = [];
   if (!mac.claude) return { actions, problems };
   // keel's own: keel@keel is installed for every checkout even with an empty list.
-  const needed = new Set([KEEL_MARKET, ...p.list.map(marketOf)]);
+  const needed = new Set([KEEL_MARKET, ...entries(p).map(marketOf)]);
   for (const market of [...needed].sort()) {
     if (mac.claude.markets.has(market)) continue; // a name this Mac knows is never re-pointed
     const source = market === KEEL_MARKET ? { source: 'git', url: 'https://github.com/Jassu225/keel.git' } : p.markets[market];
@@ -127,14 +134,14 @@ export interface ListIssue {
 
 /** The entries that aren't `<plugin>@<marketplace>` (or are keel or keel-master): checked before anything else. */
 export function badEntries(p: ProjectInput): string[] {
-  return p.list.map(keyProblem).filter((x): x is string => !!x);
+  return entries(p).map(keyProblem).filter((x): x is string => !!x);
 }
 
 /** The list's checks: entries, scope, dependencies. Issues stop the project. */
 export function listIssues(p: ProjectInput, mac: MacInput): ListIssue[] {
   const issues: ListIssue[] = [];
-  const listedNames = new Set(p.list.map(nameOf));
-  for (const key of p.list) {
+  const listedNames = new Set(entries(p).map(nameOf));
+  for (const key of entries(p)) {
     const bad = keyProblem(key);
     if (bad) {
       issues.push({ key, text: bad, missing: false });
@@ -203,7 +210,7 @@ export function userKeys(projects: ProjectInput[], mac: MacInput): { keys: strin
   const never = new Set(['keel-master', ...projects.flatMap((p) => p.keep)]);
   const keys = new Set<string>();
   const notes: string[] = [];
-  for (const key of [...new Set(projects.flatMap((p) => p.list))].sort()) {
+  for (const key of [...new Set(projects.flatMap(entries))].sort()) {
     if (keyProblem(key) || never.has(nameOf(key))) continue;
     const manifest = mac.manifest(nameOf(key), marketOf(key));
     if (marketOf(key) !== KEEL_MARKET && manifest && !dependsOnKeel(manifest)) {
@@ -220,19 +227,19 @@ export function installActions(p: ProjectInput, mac: MacInput): Plan {
   const plan: Plan = { problems: listProblems(p, mac), notes: [], actions: [], turnsOff: [] };
   if (plan.problems.length) return plan;
   if (mac.claude?.userScope) {
-    for (const key of [KEEL_KEY, ...p.list]) {
+    for (const key of [KEEL_KEY, ...entries(p)]) {
       const root = p.roots.find((r) => !mac.claude!.installedFor(key, r));
       if (root) plan.actions.push({ app: 'claude', kind: 'install', key, root, scope: 'user', mayOn: mayTurnOn(key, mac, p.keep) });
     }
   } else if (mac.claude) {
     for (const root of p.roots) {
-      for (const key of [KEEL_KEY, ...p.list]) {
+      for (const key of [KEEL_KEY, ...entries(p)]) {
         if (!mac.claude.installedFor(key, root)) plan.actions.push({ app: 'claude', kind: 'install', key, root });
       }
     }
   }
   if (mac.codex) {
-    for (const key of p.list) {
+    for (const key of entries(p)) {
       if (!mac.codex.hasManifest(key)) {
         // No Codex form (yet): nothing to install there.
         if (marketOf(key) !== KEEL_MARKET) plan.notes.push(`${key}: not in Codex: it has no Codex form (.codex-plugin/plugin.json); Keel runs its rules, worktree setup and jobs`);
@@ -250,36 +257,39 @@ const join = (dir: string, ...parts: string[]) => [dir.replace(/\/+$/, ''), ...p
 export function switchActions(p: ProjectInput, mac: MacInput): Plan {
   const plan: Plan = { problems: listProblems(p, mac), notes: [], actions: [], turnsOff: [] };
   if (plan.problems.length) return plan;
-  const listed = new Set(p.list);
+  const listed = new Set(entries(p));
   const keep = new Set(['keel-master', ...p.keep]);
-  const want = (key: string): boolean | undefined => {
+  /** `dirs`: the folders whose sessions read the switch (Claude Code's). */
+  const want = (key: string, dirs: string[] = []): boolean | undefined => {
     if (key === KEEL_KEY || listed.has(key)) return true;
     if (keep.has(nameOf(key))) return undefined;
+    if (inKeel(key) && dirs.some((d) => mac.claude?.boardApart?.(d))) return undefined;
     return tracked(key, mac) ? false : undefined;
   };
   const off = new Set<string>();
   if (mac.claude) {
     const claude = mac.claude;
-    const files: { file: string; root: string | null }[] = [
-      ...p.roots.map((root) => ({ file: join(root, '.claude', 'settings.local.json'), root })),
-      ...p.worktrees.map((dir) => ({ file: join(dir, '.claude', 'settings.local.json'), root: null })),
+    // A checkout's file is read in its worktrees too, and a worktree can have an install of its own.
+    const files: { file: string; root: string | null; dirs: string[] }[] = [
+      ...p.roots.map((root) => ({ file: join(root, '.claude', 'settings.local.json'), root, dirs: [root, ...p.worktrees] })),
+      ...p.worktrees.map((dir) => ({ file: join(dir, '.claude', 'settings.local.json'), root: null, dirs: [dir, ...p.roots] })),
     ];
-    for (const { file, root } of files) {
+    for (const { file, root, dirs } of files) {
       const now = claude.enabled(file) ?? {};
       const set: Record<string, boolean> = {};
       if (root) {
         // The checkout's file: every listed plugin and keel on; a tracked plugin it names, or one installed for it, off.
-        for (const key of [KEEL_KEY, ...p.list]) if (now[key] !== true) set[key] = true;
+        for (const key of [KEEL_KEY, ...entries(p)]) if (now[key] !== true) set[key] = true;
         // A tracked plugin the file names, or one installed for this checkout (a user-scope `true` would win otherwise), off.
         const candidates = new Set([...Object.keys(now), ...claude.installedKeys(root)]);
         for (const key of candidates) {
-          const w = want(key);
+          const w = want(key, dirs);
           if (w === false && now[key] !== false) set[key] = false;
         }
       } else {
         // A worktree's own file: only the tracked plugins it already names get the list's value.
         for (const key of Object.keys(now)) {
-          const w = want(key);
+          const w = want(key, dirs);
           if (w !== undefined && now[key] !== w) set[key] = w;
         }
       }
@@ -290,7 +300,7 @@ export function switchActions(p: ProjectInput, mac: MacInput): Plan {
   if (mac.codex) {
     for (const wt of mac.codex.worktrees) {
       const set: Record<string, boolean> = {};
-      const ids = new Set([...Object.keys(wt.enabled), ...p.list.filter((k) => mac.codex!.has.has(k)), KEEL_KEY]);
+      const ids = new Set([...Object.keys(wt.enabled), ...entries(p).filter((k) => mac.codex!.has.has(k)), KEEL_KEY]);
       for (const id of ids) {
         const w = want(id);
         if (w === undefined) continue;

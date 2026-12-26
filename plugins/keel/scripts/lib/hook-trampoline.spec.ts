@@ -15,11 +15,11 @@ const RUN = join(PLUGINS, 'keel', 'hooks', 'run.sh')
 
 test('hooks/run.sh is the same file in every plugin that has one', () => {
   const text = readFileSync(RUN, 'utf8')
-  for (const p of ['keel-board', 'keel-messaging']) assert.equal(readFileSync(join(PLUGINS, p, 'hooks', 'run.sh'), 'utf8'), text, p)
+  assert.equal(readFileSync(join(PLUGINS, 'keel-messaging', 'hooks', 'run.sh'), 'utf8'), text, 'keel-messaging')
 })
 
 test('every command hook goes through hooks/run.sh with its own plugin name, except ensure-deps.sh', () => {
-  for (const p of ['keel', 'keel-board', 'keel-messaging', 'keel-linear', 'keel-slack', 'keel-grain']) {
+  for (const p of ['keel', 'keel-messaging', 'keel-linear', 'keel-slack', 'keel-grain']) {
     const j = JSON.parse(readFileSync(join(PLUGINS, p, 'hooks', 'hooks.json'), 'utf8')) as { hooks?: Record<string, { hooks: { command?: string }[] }[]> }
     for (const groups of Object.values(j.hooks ?? {})) {
       for (const h of groups.flatMap((g) => g.hooks)) {
@@ -111,4 +111,37 @@ test('run.sh: a copy older than the plugin Claude Code loaded is skipped; same o
   assert.equal(w.run().stdout, 'copy 1.10.1|a b c|IN')
   writeFileSync(join(base, '1.10.1', '.claude-plugin', 'plugin.json'), '{}')
   assert.equal(w.run().stdout, 'copy 1.10.1|a b c|IN', 'an unknown version is not older')
+})
+
+test("run.sh, keel-board: the dev clone's keel/board before its plugins/keel-board; keel's copy's board/ before keel-board's own copy", () => {
+  const home = realpathSync(mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'keel-run-')))
+  const script = (root: string, label: string) => {
+    const f = join(root, 'scripts', 'hello.sh')
+    mkdirSync(dirname(f), { recursive: true })
+    writeFileSync(f, `#!/bin/bash\necho '${label}'\n`)
+    chmodSync(f, 0o755)
+  }
+  const app = join(home, '.claude', 'plugins', 'cache', 'keel', 'keel-board', '0.53.1')
+  mkdirSync(join(app, 'hooks'), { recursive: true })
+  writeFileSync(join(app, 'hooks', 'run.sh'), readFileSync(RUN))
+  chmodSync(join(app, 'hooks', 'run.sh'), 0o755)
+  script(app, 'app')
+  const run = () => spawnSync(join(app, 'hooks', 'run.sh'), ['keel-board', 'scripts/hello.sh'], { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: home } }).stdout.trim()
+  const code = (p: string) => join(home, '.keel', 'plugins', p, 'code')
+  const copy = (p: string, v: string, sub: string, label: string) => {
+    script(join(code(p), v, sub), label)
+    spawnSync('ln', ['-sfn', v, join(code(p), 'current')])
+  }
+  assert.equal(run(), 'app')
+  copy('keel-board', '0.53.1', '', 'own copy')
+  assert.equal(run(), 'own copy')
+  copy('keel', '2.54.0', 'board', 'board copy')
+  assert.equal(run(), 'board copy')
+  const clone = join(home, 'git', 'keel')
+  mkdirSync(join(home, '.keel', 'config'), { recursive: true })
+  writeFileSync(join(home, '.keel', 'config', 'dev.json'), JSON.stringify({ root: clone }))
+  script(join(clone, 'plugins', 'keel-board'), 'old clone')
+  assert.equal(run(), 'old clone')
+  script(join(clone, 'plugins', 'keel', 'board'), 'clone board')
+  assert.equal(run(), 'clone board')
 })

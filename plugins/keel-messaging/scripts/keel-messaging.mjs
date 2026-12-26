@@ -2,7 +2,7 @@
 // a note to the sender when the other side has not answered in that time, kept by deliver.mjs). The master is
 // a target like any session.
 // Plain Node, no dependencies. It reads and writes only through other commands:
-// `keel-board peers|data|device-id`, `keel project show`, `codex queue`.
+// `keel board peers|data|device-id`, `keel project show`, `codex queue`.
 //
 // Exit codes: 0 done, 1 refused (the reason on stderr), 2 keel-board or the store not
 // reachable, 3 use the SendMessage tool (nothing was sent).
@@ -18,7 +18,7 @@ import { clearWaits, parseWait, writeWait } from './lib/waits.mjs'
 const MAX_BYTES = 838_860 // 80 % of the store's 1 MiB per record
 const MAX_RECORD_BYTES = 900_000 // keel-board's limit for a record's data as JSON (plugin-records.ts)
 const RECORD_SPARE = 2_000 // left free for the statuses deliver.mjs merges in later
-const OVERRIDE = { 'keel-board': 'KEEL_MESSAGING_KEEL_BOARD', keel: 'KEEL_MESSAGING_KEEL', codex: 'KEEL_MESSAGING_CODEX' }
+const OVERRIDE = { board: 'KEEL_MESSAGING_KEEL_BOARD', keel: 'KEEL_MESSAGING_KEEL', codex: 'KEEL_MESSAGING_CODEX' }
 
 class Refused extends Error {
   constructor(message, code = 1) {
@@ -27,21 +27,25 @@ class Refused extends Error {
   }
 }
 
-const run = (cmd, args, input) =>
-  spawnSync(process.env[OVERRIDE[cmd]] || cmd, args, { encoding: 'utf8', input, maxBuffer: 256 * 1024 * 1024 })
+// The board's command is `keel board`; KEEL_MESSAGING_KEEL_BOARD (tests) names one that takes what follows it.
+const command = (cmd, args) =>
+  cmd === 'board' && !process.env[OVERRIDE[cmd]]
+    ? [process.env[OVERRIDE.keel] || 'keel', ['board', ...args]]
+    : [process.env[OVERRIDE[cmd]] || cmd, args]
+const run = (cmd, args, input) => spawnSync(...command(cmd, args), { encoding: 'utf8', input, maxBuffer: 256 * 1024 * 1024 })
 const failure = (r, cmd) => (r.error ? `${cmd}: ${r.error.code === 'ENOENT' ? 'not found on PATH' : r.error.message}` : (r.stderr || r.stdout || `exit ${r.status}`).trim())
 
 // ---- what the board and the project say ----
 
-/** `keel-board peers --json`, each session given `messaging` from its `plugins`. */
+/** `keel board peers --json`, each session given `messaging` from its `plugins`. */
 function loadPeers() {
-  const r = run('keel-board', ['peers', '--json'])
-  if (r.error || r.status !== 0) throw new Refused(`cannot read peers: ${failure(r, 'keel-board')}`, 2)
+  const r = run('board', ['peers', '--json'])
+  if (r.error || r.status !== 0) throw new Refused(`cannot read peers: ${failure(r, 'keel board')}`, 2)
   let json
   try {
     json = JSON.parse(r.stdout)
   } catch {
-    throw new Refused('cannot read peers: keel-board printed no JSON', 2)
+    throw new Refused('cannot read peers: keel board printed no JSON', 2)
   }
   const rows = (json.rows ?? []).map((row) =>
     row.session ? { ...row, session: { ...row.session, messaging: row.session.plugins?.includes('keel-messaging') === true } } : row,
@@ -310,8 +314,8 @@ function addRecord(projectId, deviceId, record) {
   if (size > MAX_RECORD_BYTES - RECORD_SPARE) {
     throw new Refused(`the message as a board record is ${size} bytes (quotes, backslashes and newlines take two); the board keeps at most ${MAX_RECORD_BYTES - RECORD_SPARE}. Shorten it or send a file path instead`)
   }
-  const r = run('keel-board', ['data', 'add', 'keel-messaging/messages', '--project', projectId, '--device', deviceId], JSON.stringify(record))
-  if (r.error || r.status !== 0) throw new Refused(failure(r, 'keel-board'), r.status === 2 || r.error ? 2 : 1)
+  const r = run('board', ['data', 'add', 'keel-messaging/messages', '--project', projectId, '--device', deviceId], JSON.stringify(record))
+  if (r.error || r.status !== 0) throw new Refused(failure(r, 'keel board'), r.status === 2 || r.error ? 2 : 1)
   try {
     return JSON.parse(r.stdout).uid ?? null
   } catch {
@@ -321,12 +325,12 @@ function addRecord(projectId, deviceId, record) {
 
 /** The devices the daemon knows, from its own cache (`--cache`: never the store). */
 function loadDevicesCache() {
-  const r = run('keel-board', ['devices', '--json', '--cache'])
-  if (r.error || r.status !== 0) throw new Refused(`cannot read devices: ${failure(r, 'keel-board')}`, 2)
+  const r = run('board', ['devices', '--json', '--cache'])
+  if (r.error || r.status !== 0) throw new Refused(`cannot read devices: ${failure(r, 'keel board')}`, 2)
   try {
     return JSON.parse(r.stdout).devices ?? []
   } catch {
-    throw new Refused('cannot read devices: keel-board printed no JSON', 2)
+    throw new Refused('cannot read devices: keel board printed no JSON', 2)
   }
 }
 
@@ -341,12 +345,12 @@ function sendIdle(to, text, { data, info, asker, here }) {
   if (!/^[A-Za-z][A-Za-z0-9]*-\d+$/.test(to) || !info?.id) throw refuse()
   const aMessaging = asker?.session ? asker.session.messaging === true : here.messaging === true
   if (!aMessaging) throw new Refused(`cannot reach ${to}: no keel-messaging here`)
-  const r = run('keel-board', ['card-owner', to, '--project', info.id, '--json'])
+  const r = run('board', ['card-owner', to, '--project', info.id, '--json'])
   let card = null
   try {
     card = JSON.parse(r.stdout)
   } catch {}
-  if (r.error || (r.status !== 0 && !card)) throw new Refused(`cannot look up ${to}: ${failure(r, 'keel-board')}`, 2)
+  if (r.error || (r.status !== 0 && !card)) throw new Refused(`cannot look up ${to}: ${failure(r, 'keel board')}`, 2)
   if (!card?.exists || !card.deviceId) throw refuse()
   const device = loadDevicesCache().find((d) => d.deviceId === card.deviceId)
   const plugins = device?.projectPlugins?.[info.id]
@@ -360,11 +364,11 @@ function sendIdle(to, text, { data, info, asker, here }) {
 }
 
 function deviceIdFromBoard() {
-  const r = run('keel-board', ['device-id', '--json'])
+  const r = run('board', ['device-id', '--json'])
   try {
     return JSON.parse(r.stdout).deviceId
   } catch {
-    throw new Refused('cannot tell which Mac this is: keel-board device-id failed', 2)
+    throw new Refused('cannot tell which Mac this is: keel board device-id failed', 2)
   }
 }
 

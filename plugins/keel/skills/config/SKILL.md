@@ -41,5 +41,5 @@ namespace. `legacy` means it still comes from the old file: suggest
 ## After a change
 
 - CLIs (`linear`, `slack`, `grain`): the next command uses it.
-- keel-board daemon and board: `! keel-board restart` (`keel-board open` opens the board).
+- keel-board daemon and board: `! keel board restart` (`keel board open` opens the board).
 - Hooks and the session's PATH: a new session.

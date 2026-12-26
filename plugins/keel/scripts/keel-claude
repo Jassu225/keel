@@ -187,8 +187,7 @@ else
   if [ -f "$SCRIPT_DIR/.env" ]; then set -a; . "$SCRIPT_DIR/.env"; set +a; fi
   ksc_export_plain
   ARGS+=(--plugin-dir "$PLUGIN_DIR")
-  # An on-demand plugin's own dependencies load first (keel-master needs keel-board),
-  # else Claude disables it.
+  # An on-demand plugin's own dependencies load first, else Claude disables it.
   DEPS=()
   for p in "${ON_DEMAND[@]}"; do
     root="$(ks_root "$p")" || continue

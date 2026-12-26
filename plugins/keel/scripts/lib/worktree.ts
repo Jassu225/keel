@@ -211,12 +211,12 @@ const keelBoard = (args: string[], cwd: string, inherit = false): SpawnSyncRetur
 /**
  * One keel-board board for several devices: a ticket is worked on one device.
  * Before starting it here, ask keel-board which device its card is on
- * (`keel-board card-owner <unit> --json`):
+ * (`keel board card-owner <unit> --json`):
  *
  * - on another device that still has its worktree or a live session: refuse
  *   (throws "KAR-123 is on <name>: remove it there first");
  * - on another device that no longer has it: move the card here
- *   (`keel-board card-move`) and say so -- the only way a card changes device;
+ *   (`keel board card-move`) and say so -- the only way a card changes device;
  * - on this device, or no card yet: nothing to do.
  *
  * Only when keel-board is installed and its store answers: otherwise (no
@@ -304,13 +304,13 @@ export async function offerCloudRestore(unitId: string, workflowDir: string): Pr
     .filter(Boolean)
     .join(' + ');
   if (!(await confirm(chalk.cyan(`  Cloud backup has ${what} missing on this machine. Restore? [Y/n] `)))) {
-    console.log(chalk.gray(`  Skipped. Later: keel-board restore --unit ${unitId} --workflow`));
+    console.log(chalk.gray(`  Skipped. Later: keel board restore --unit ${unitId} --workflow`));
     return false;
   }
   if (workflowFiles > 0) {
     const res = keelBoard(['restore', '--unit', unitId, '--workflow-only', '--workflow-dir', workflowDir], cwd, true);
     if (res.status !== 0) {
-      console.log(chalk.yellow(`  Workflow restore did not finish cleanly — retry with: keel-board restore --unit ${unitId} --workflow`));
+      console.log(chalk.yellow(`  Workflow restore did not finish cleanly — retry with: keel board restore --unit ${unitId} --workflow`));
     }
   }
   return true;
@@ -321,7 +321,7 @@ function restoreCloudSessions(unitId: string, worktreePath: string): void {
   console.log(chalk.gray(`\nRestoring ${unitId}'s sessions and time log from the cloud backup...`));
   const res = keelBoard(['restore', '--unit', unitId], worktreePath, true);
   if (res.status !== 0) {
-    console.log(chalk.yellow(`  Session restore did not finish cleanly — retry with: keel-board restore --unit ${unitId}`));
+    console.log(chalk.yellow(`  Session restore did not finish cleanly — retry with: keel board restore --unit ${unitId}`));
   }
 }
 

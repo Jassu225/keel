@@ -733,7 +733,7 @@ export function autoStops(cfg = read(CONFIG) ?? '', rulesDir = join(CODEX_HOME, 
   // Codex takes the strictest decision of every rule that matches. The CLIs themselves also keep a Codex session's files inside its checkout and $TMPDIR.
   const writers = ['slack file download F1', 'linear issue files A-1', 'linear project files P', 'linear document files D', 'linear file download u', 'grain recording transcript r'].filter(c => decision(c) !== 'allow')
   if (staying && writers.length) stops.push(`${writers.map(c => c.split(' ').slice(0, -1).join(' ')).join(', ')} (they can write a file to any path, so Keel's rules make them ask, and no other rules file can lift that: an auto run that needs one waits for you)`)
-  const keel = ['keel session restart', 'keel-board auto status', ...(messagingOn() ? ['keel-messaging send master'] : [])].filter(c => decision(c) !== 'allow')
+  const keel = ['keel session restart', 'keel board auto status', ...(messagingOn() ? ['keel-messaging send master'] : [])].filter(c => decision(c) !== 'allow')
   if (keel.length) stops.push(`${keel.join(', ')}: Keel's rules allow them (keel setup codex)`)
   const inbox = inboxServer(cfg)
   if (!inbox?.approved) stops.push(`the Plannotator Inbox tools (${inbox ? 'each call asks' : "Codex doesn't have them"}): keel setup codex --inbox`)

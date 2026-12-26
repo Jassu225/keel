@@ -153,15 +153,16 @@ test('claude-settings --yes adds the Keychain deny rules and the ask rules; doct
   assert.equal(after.checks.find((c) => c.id === 'ask:production')?.ok, true)
 })
 
-// keel-board:device — this device on the shared board. A fake `keel-board` on PATH
-// answers `device-id --json`; a fake daemon store-check (in the data dir, where
+// keel-board:device — this device on the shared board. A fake board folder's `keel-board`
+// (KEEL_ROOT_KEEL_BOARD, which `keel board` runs) answers `device-id --json`; a fake daemon store-check (in the data dir, where
 // bootstrap builds the real one) answers whether meta/settings exists.
 function deviceDoctor(store: 'firestore' | 'pocketbase', check: object | null, version: object | null = null) {
   const home = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'keel-setup-'))
   mkdirSync(join(home, '.claude'), { recursive: true })
   writeFileSync(join(home, '.claude', 'settings.json'), '{}')
-  const bin = join(home, 'bin')
-  mkdirSync(bin)
+  const board = join(home, 'board')
+  const bin = join(board, 'bin')
+  mkdirSync(bin, { recursive: true })
   writeFileSync(
     join(bin, 'keel-board'),
     '#!/bin/sh\n[ "$1 $2" = "device-id --json" ] && echo \'{"deviceId":"0123456789abcdef","defaultName":"Test Mac"}\' && exit 0\nexit 2\n',
@@ -189,12 +190,13 @@ function deviceDoctor(store: 'firestore' | 'pocketbase', check: object | null, v
   const r = spawnSync(join(SCRIPTS_DIR, 'keel-setup'), ['doctor', '--json'], {
     encoding: 'utf8',
     env: {
-      PATH: `${bin}:${process.env.PATH ?? ''}`,
+      PATH: process.env.PATH ?? '',
       HOME: home,
       KEEL_SECURITY_BIN: '/usr/bin/false',
       KSC_LEGACY_FILES: '',
       KEEL_CLAUDE_BIN: '/usr/bin/false',
       KEEL_PROJECT_ROOT_PATH: proj,
+      KEEL_ROOT_KEEL_BOARD: board,
       KEEL_BOARD_DATA: data,
     },
     timeout: 60_000,
@@ -246,7 +248,7 @@ test('keel-board:store: PocketBase says the board is this Mac only and names the
   const pb = deviceDoctor('pocketbase', null).store
   assert.equal(pb?.level, 'info')
   assert.match(pb?.message ?? '', /this Mac only/)
-  assert.match(pb?.message ?? '', /keel-board store-switch --go --project <id> --credentials <key\.json>/)
+  assert.match(pb?.message ?? '', /keel board store-switch --go --project <id> --credentials <key\.json>/)
   const fs = deviceDoctor('firestore', { ok: true, devicesSetUp: true, masterDeviceId: 'x' }).store
   assert.match(fs?.message ?? '', /^keel-board store: firestore \(project test-project\)/)
   assert.doesNotMatch(fs?.message ?? '', /store-switch/)
@@ -272,13 +274,13 @@ test('keel-board:version: no status file yet → unknown, start the daemon', () 
   assert.equal(version?.ok, false)
   assert.equal(version?.level, 'info')
   assert.match(version?.message ?? '', /unknown/)
-  assert.equal(version?.fix, 'keel-board start')
+  assert.equal(version?.fix, 'keel board start')
 })
 
 test('keel-board:version: up to date → ok with the version; a dev build says so', () => {
   const { version } = deviceDoctor('pocketbase', null, VERSION_BASE)
   assert.equal(version?.ok, true)
-  assert.equal(version?.message, 'keel-board 1.4.2 (data format 1), up to date with the store')
+  assert.equal(version?.message, 'Keel 1.4.2 (data format 1), up to date with the store')
   const dev = deviceDoctor('pocketbase', null, { ...VERSION_BASE, dev: true, devReason: 'uncommitted changes' }).version
   assert.equal(dev?.ok, true)
   assert.match(dev?.message ?? '', /; dev build: uncommitted changes$/)
@@ -288,12 +290,12 @@ test('keel-board:version: behind on the release → a warning naming both versio
   const { version } = deviceDoctor('pocketbase', null, { ...VERSION_BASE, storeVersion: '1.5.0', versionBehind: true })
   assert.equal(version?.level, 'warn')
   assert.equal(version?.ok, false)
-  assert.equal(version?.message, "keel-board 1.4.2 on this device is behind the store's 1.5.0; it updates itself")
-  assert.equal(version?.fix, 'keel-board update')
+  assert.equal(version?.message, "Keel 1.4.2 on this device is behind the store's 1.5.0; it updates itself")
+  assert.equal(version?.fix, 'keel update')
   // Behind because a person went back.
   const held = deviceDoctor('pocketbase', null, { ...VERSION_BASE, storeVersion: '1.5.0', versionBehind: true, heldFrom: '1.5.0' }).version
   assert.match(held?.message ?? '', /behind the store's 1\.5\.0; held by keel setup copies use until a release newer than 1\.5\.0/)
-  assert.equal(held?.fix, 'keel setup copies use keel-board 1.5.0, then keel-board restart')
+  assert.equal(held?.fix, 'keel setup copies use keel 1.5.0, then keel board restart')
 })
 
 test('keel-board:version: behind on the data format → an error: read-only, with the failed update', () => {
@@ -341,7 +343,7 @@ test('keel-board:release: absent → no line; available → a warning naming the
 // to the marketplace's plugin.json versions; `plugin update <p>@keel
 // --scope <s>` copies the entry's folder to cache/<p>/<new version> and points
 // the entry (scope + cwd) at it. The cached keel has a stub scripts/keel-setup and
-// keel-board a stub bin/keel-board, each logging where it ran from.
+// a stub board/bin/keel-board, each logging where it ran from.
 
 interface UpdateOut {
   state: string
@@ -376,6 +378,8 @@ case "$1 $2" in
     if [ ! -d "$new" ]; then
       cp -R "$old" "$new"
       jq --arg v "$v" '.version = $v' "$new/.claude-plugin/plugin.json" >"$new/t" && mv "$new/t" "$new/.claude-plugin/plugin.json"
+      b="$new/board/.claude-plugin/plugin.json"
+      if [ -f "$b" ]; then jq --arg v "$v" '.version = $v' "$b" >"$new/t" && mv "$new/t" "$b"; fi
     fi
     f="$pd/installed_plugins.json"
     jq --arg id "$id" --arg s "$s" --arg pp "$pp" --arg v "$v" --arg ip "$new" \
@@ -400,14 +404,20 @@ function stubCommands(home: string, keel: string | null, flow: string | null) {
   // `sync` (the shared plugin lists, run last by update) is logged apart, with whether it runs under the update's lock.
   if (keel) exe(join(keel, 'scripts', 'keel-setup'), `#!/bin/bash\nif [ "$1" = sync ]; then printf '%s|%s|%s\\n' "$(cd "$(dirname "$0")/.." && pwd)" "$*" "\${KEEL_UPDATE_LOCK_PID:+locked}" >> "${home}/sync-calls"; exit 0; fi\nprintf '%s|%s\\n' "$(cd "$(dirname "$0")/.." && pwd)" "$*" >> "${home}/shims-calls"\n`)
   if (flow) {
+    // Like the real one, it leaves build.json at its own version; with <home>/fail-board it fails first.
     exe(
       join(flow, 'bin', 'keel-board'),
-      `#!/bin/bash\nprintf '%s|%s|%s|NB=%s\\n' "$(cd "$(dirname "$0")/.." && pwd)" "$PWD" "$*" "$KEEL_BOARD_NO_BROWSER" >> "${home}/flow-calls"\n`,
+      `#!/bin/bash\nprintf '%s|%s|%s|NB=%s\\n' "$(cd "$(dirname "$0")/.." && pwd)" "$PWD" "$*" "$KEEL_BOARD_NO_BROWSER" >> "${home}/flow-calls"\n[ ! -f "${home}/fail-board" ] || { echo 'npm exploded'; exit 1; }\nprintf '{"version":"%s"}' "$(jq -r .version "$(dirname "$0")/../.claude-plugin/plugin.json")" >"${home}/board-data/daemon/build.json"\n`,
     )
   }
 }
+/** The board as built on this Mac: <data>/daemon/build.json at `version` (runUpdate points KEEL_BOARD_DATA there). */
+function builtBoard(home: string, version: string) {
+  mkdirSync(join(home, 'board-data', 'daemon'), { recursive: true })
+  writeFileSync(join(home, 'board-data', 'daemon', 'build.json'), JSON.stringify({ version }))
+}
 
-function marketplaceFixture() {
+function marketplaceFixture(keel = '1.0.6') {
   const home = realpathSync(mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'ks-update-')))
   const pd = join(home, '.claude', 'plugins')
   const mk = join(pd, 'marketplaces', 'keel')
@@ -420,7 +430,7 @@ function marketplaceFixture() {
   mkdirSync(wt1, { recursive: true })
   mkdirSync(join(home, '.claude'), { recursive: true })
   writeFileSync(join(home, '.claude', 'settings.json'), '{}')
-  const versions: Record<string, string> = { 'ks-suite': '1.0.0', keel: '1.0.6', 'keel-board': '0.2.2' }
+  const versions: Record<string, string> = { 'ks-suite': '1.0.0', keel }
   // The bundle ks-suite is KarmaSuite's (marketplace karmasuite): keel-setup update leaves it alone.
   const mkOf = (p: string) => (p === 'ks-suite' ? mkk : mk)
   const cacheOf = (p: string) => (p === 'ks-suite' ? join(pd, 'cache', 'karmasuite') : cache)
@@ -428,7 +438,12 @@ function marketplaceFixture() {
     pluginDir(join(mkOf(p), 'plugins', p), p, v)
     pluginDir(join(cacheOf(p), p, v), p, v)
   }
-  stubCommands(home, join(cache, 'keel', '1.0.6'), join(cache, 'keel-board', '0.2.2'))
+  pluginDir(join(cache, 'keel', keel, 'board'), 'keel-board', keel)
+  stubCommands(home, join(cache, 'keel', keel), join(cache, 'keel', keel, 'board'))
+  builtBoard(home, keel)
+  // Left over from when keel-board was a plugin of its own: the marketplace no longer offers it.
+  const leftover = pluginDir(join(cache, 'keel-board', '0.2.2'), 'keel-board', '0.2.2')
+  const old = (projectPath: string) => ({ scope: 'local', projectPath, installPath: leftover, version: '0.2.2' })
   for (const [m, name] of [[mk, 'keel'], [mkk, 'karmasuite']]) {
     mkdirSync(join(m, '.claude-plugin'), { recursive: true })
     writeFileSync(
@@ -456,7 +471,7 @@ function marketplaceFixture() {
       plugins: {
         'ks-suite@karmasuite': [entry('ks-suite', proj)],
         'keel@keel': [entry('keel', proj), entry('keel', wt1), entry('keel', wt2)],
-        'keel-board@keel': [entry('keel-board', proj), entry('keel-board', wt1)],
+        'keel-board@keel': [old(proj), old(wt1)],
       },
     }),
   )
@@ -480,6 +495,7 @@ function runUpdate(home: string, bin: string, args: string[], env: Record<string
       KSC_LEGACY_FILES: '',
       KEEL_CLAUDE_BIN: join(bin, 'claude'),
       KEEL_PROJECT_ROOT_PATH: join(home, 'karmasuite'),
+      KEEL_BOARD_DATA: join(home, 'board-data'),
       ...env,
     },
     timeout: 60_000,
@@ -495,15 +511,14 @@ function runUpdate(home: string, bin: string, args: string[], env: Record<string
 
 test('update (installed): marketplace refresh, then one claude call per out-of-date install, in its folder', () => {
   const f = marketplaceFixture()
-  writeFileSync(join(f.home, 'bump.json'), JSON.stringify({ keel: '1.0.7', 'keel-board': '0.3.0' }))
+  writeFileSync(join(f.home, 'bump.json'), JSON.stringify({ keel: '1.0.7' }))
   const r = runUpdate(f.home, f.bin, ['--json'])
   assert.equal(r.status, 0, r.stderr)
+  // The leftover keel-board installs are left alone.
   assert.deepEqual(lines(join(f.home, 'claude-calls')), [
     `${f.proj}|plugin marketplace update keel`,
     `${f.proj}|plugin update keel@keel --scope local --json`,
     `${f.wt1}|plugin update keel@keel --scope local --json`,
-    `${f.proj}|plugin update keel-board@keel --scope local --json`,
-    `${f.wt1}|plugin update keel-board@keel --scope local --json`,
   ])
   const out = r.out!
   assert.equal(out.state, 'updated')
@@ -523,14 +538,14 @@ test('update (installed): marketplace refresh, then one claude call per out-of-d
   // A project's own bundle (ks-suite, marketplace karmasuite) is not Keel's: left alone.
   assert.equal(out.plugins.find((p) => p.plugin === 'ks-suite'), undefined)
   assert.ok(!r.stdout.includes('plugin marketplace'), 'stdout holds only the JSON')
-  // The NEW copies ran: keel 1.0.7's keel-setup shims, keel-board 0.3.0's update --no-fetch (no browser).
+  // The NEW copy ran: keel 1.0.7's keel-setup shims, and its board's update --no-fetch (no browser).
   assert.deepEqual(lines(join(f.home, 'shims-calls')), [`${join(f.cache, 'keel', '1.0.7')}|shims`])
   // Last, the new copy applies the shared plugin lists, under this run's lock.
   assert.deepEqual(lines(join(f.home, 'sync-calls')), [`${join(f.cache, 'keel', '1.0.7')}|sync --auto|locked`])
-  assert.deepEqual(lines(join(f.home, 'flow-calls')), [`${join(f.cache, 'keel-board', '0.3.0')}|${f.proj}|update --no-fetch|NB=1`])
+  assert.deepEqual(lines(join(f.home, 'flow-calls')), [`${join(f.cache, 'keel', '1.0.7', 'board')}|${f.proj}|update --no-fetch|NB=1`])
   assert.equal(out.restarted, true)
   assert.ok(!existsSync(join(f.home, '.keel', 'config', 'update.lock')), 'the lock is released')
-  assert.match(readFileSync(out.log, 'utf8'), /\[keel update\] done: updated: keel 1\.0\.6 → 1\.0\.7, keel-board 0\.2\.2 → 0\.3\.0/)
+  assert.match(readFileSync(out.log, 'utf8'), /\[keel update\] done: updated: keel 1\.0\.6 → 1\.0\.7/)
 })
 
 test('update (installed): installs for the whole user beside a checkout\'s and a worktree\'s records, all brought level', () => {
@@ -542,15 +557,14 @@ test('update (installed): installs for the whole user beside a checkout\'s and a
     ip.plugins[`${p}@keel`].push({ scope: 'user', installPath: e.installPath, version: e.version })
   }
   writeFileSync(file, JSON.stringify(ip))
-  writeFileSync(join(f.home, 'bump.json'), JSON.stringify({ keel: '1.0.7', 'keel-board': '0.3.0' }))
+  writeFileSync(join(f.home, 'bump.json'), JSON.stringify({ keel: '1.0.7' }))
   const r = runUpdate(f.home, f.bin, ['--json'])
   assert.equal(r.status, 0, r.stderr)
   const calls = lines(join(f.home, 'claude-calls'))
-  for (const p of ['keel', 'keel-board']) assert.ok(calls.includes(`${f.home}|plugin update ${p}@keel --scope user --json`), calls.join('\n'))
+  assert.ok(calls.includes(`${f.home}|plugin update keel@keel --scope user --json`), calls.join('\n'))
+  assert.ok(!calls.some((c) => c.includes('keel-board')), calls.join('\n'))
   const after = JSON.parse(readFileSync(file, 'utf8')).plugins
-  for (const [p, v] of [['keel', '1.0.7'], ['keel-board', '0.3.0']]) {
-    for (const e of after[`${p}@keel`]) if (e.projectPath !== f.wt2) assert.equal(e.version, v, `${p} ${e.scope} ${e.projectPath ?? ''}`)
-  }
+  for (const e of after['keel@keel']) if (e.projectPath !== f.wt2) assert.equal(e.version, '1.0.7', `keel ${e.scope} ${e.projectPath ?? ''}`)
   assert.equal(r.out!.state, 'updated')
 })
 
@@ -630,7 +644,7 @@ test("update: the Keel plugins' records for folders that are gone are removed; -
 
 test('update --no-restart: updates, refreshes the shims, leaves keel-board running', () => {
   const f = marketplaceFixture()
-  writeFileSync(join(f.home, 'bump.json'), JSON.stringify({ 'keel-board': '0.3.0' }))
+  writeFileSync(join(f.home, 'bump.json'), JSON.stringify({ keel: '1.0.7' }))
   const r = runUpdate(f.home, f.bin, ['--no-restart', '--json'])
   assert.equal(r.status, 0, r.stderr)
   assert.equal(r.out?.state, 'updated')
@@ -641,14 +655,25 @@ test('update --no-restart: updates, refreshes the shims, leaves keel-board runni
 
 test('update: a failed install → failed (exit 1), the others still updated', () => {
   const f = marketplaceFixture()
-  writeFileSync(join(f.home, 'bump.json'), JSON.stringify({ keel: '1.0.7', 'keel-board': '0.3.0' }))
-  writeFileSync(join(f.home, 'fail-keel-board'), '')
+  // A second Keel plugin, installed in the checkout and its worktree.
+  const mk = join(f.pd, 'marketplaces', 'keel')
+  pluginDir(join(mk, 'plugins', 'keel-browser'), 'keel-browser', '0.1.0')
+  const browser = pluginDir(join(f.cache, 'keel-browser', '0.1.0'), 'keel-browser', '0.1.0')
+  const listing = JSON.parse(readFileSync(join(mk, '.claude-plugin', 'marketplace.json'), 'utf8')) as { plugins: object[] }
+  listing.plugins.push({ name: 'keel-browser', source: './plugins/keel-browser', version: '0.1.0' })
+  writeFileSync(join(mk, '.claude-plugin', 'marketplace.json'), JSON.stringify(listing))
+  const file = join(f.pd, 'installed_plugins.json')
+  const ip = JSON.parse(readFileSync(file, 'utf8'))
+  ip.plugins['keel-browser@keel'] = [f.proj, f.wt1].map((projectPath) => ({ scope: 'local', projectPath, installPath: browser, version: '0.1.0' }))
+  writeFileSync(file, JSON.stringify(ip))
+  writeFileSync(join(f.home, 'bump.json'), JSON.stringify({ keel: '1.0.7', 'keel-browser': '0.2.0' }))
+  writeFileSync(join(f.home, 'fail-keel-browser'), '')
   const r = runUpdate(f.home, f.bin, ['--no-restart', '--json'])
   assert.equal(r.status, 1)
   assert.equal(r.out?.state, 'failed')
-  assert.match(r.out?.reason ?? '', /keel-board in .*: claude plugin update failed \(exit 1\): boom: keel-board/)
+  assert.match(r.out?.reason ?? '', /keel-browser in .*: claude plugin update failed \(exit 1\): boom: keel-browser/)
   assert.deepEqual(r.out?.plugins.find((p) => p.plugin === 'keel')?.projects.map((p) => p.ok), [true, true])
-  assert.deepEqual(r.out?.plugins.find((p) => p.plugin === 'keel-board')?.projects.map((p) => p.ok), [false, false])
+  assert.deepEqual(r.out?.plugins.find((p) => p.plugin === 'keel-browser')?.projects.map((p) => p.ok), [false, false])
 })
 
 test('update: another run holds the lock → busy, exit 3, nothing runs; a stale lock is taken', () => {
@@ -716,7 +741,42 @@ test('update --check: a plugin that builds on Keel and opted in is checked throu
   assert.deepEqual({ from: dep(r.out)?.from, to: dep(r.out)?.to, dependent: dep(r.out)?.dependent }, { from: '0.11.1', to: '0.11.2', dependent: true })
 })
 
-test('update: a plugin that builds on Keel is updated after the Keel plugins; keel-board is not restarted for it', () => {
+test("update: the board's part follows keel's own version: run where the board built here is another one, again after a failure", () => {
+  // Never built on this Mac: left to keel setup apply / keel board start.
+  const n = marketplaceFixture()
+  rmSync(join(n.home, 'board-data'), { recursive: true })
+  writeFileSync(join(n.home, 'bump.json'), JSON.stringify({ keel: '1.0.7' }))
+  const never = runUpdate(n.home, n.bin, ['--json'])
+  assert.equal(never.out?.state, 'updated', never.stderr)
+  assert.deepEqual(lines(join(n.home, 'flow-calls')), [])
+  assert.equal(never.out?.restarted, false)
+
+  // --no-restart leaves it, the next run does it, though nothing is new then; after that, nothing.
+  const f = marketplaceFixture()
+  writeFileSync(join(f.home, 'bump.json'), JSON.stringify({ keel: '1.0.7' }))
+  assert.equal(runUpdate(f.home, f.bin, ['--no-restart', '--json']).out?.state, 'updated')
+  assert.deepEqual(lines(join(f.home, 'flow-calls')), [])
+  writeFileSync(join(f.home, 'fail-board'), '')
+  const failed = runUpdate(f.home, f.bin, ['--json'])
+  assert.equal(failed.status, 1)
+  assert.equal(failed.out?.state, 'failed')
+  assert.match(failed.out?.reason ?? '', /keel board update --no-fetch failed \(exit 1\): npm exploded/)
+  assert.equal(failed.out?.restarted, false)
+  rmSync(join(f.home, 'fail-board'))
+  const again = runUpdate(f.home, f.bin, ['--json'])
+  assert.equal(again.out?.state, 'current', again.stderr)
+  assert.equal(again.out?.restarted, true)
+  assert.equal(lines(join(f.home, 'flow-calls')).at(-1), `${join(f.cache, 'keel', '1.0.7', 'board')}|${f.proj}|update --no-fetch|NB=1`)
+  assert.equal(lines(join(f.home, 'flow-calls')).length, 2)
+  assert.equal(runUpdate(f.home, f.bin, ['--json']).out?.restarted, false)
+  assert.equal(lines(join(f.home, 'flow-calls')).length, 2, 'built at this version: nothing to do')
+  // A check never touches it.
+  builtBoard(f.home, '1.0.0')
+  runUpdate(f.home, f.bin, ['--check', '--json'])
+  assert.equal(lines(join(f.home, 'flow-calls')).length, 2)
+})
+
+test('update: a plugin that builds on Keel is updated after the Keel plugins; the board is left alone for it', () => {
   const f = marketplaceFixture()
   const { ip } = withDependent(f)
   writeFileSync(join(f.home, 'bump.json'), JSON.stringify({ keel: '1.0.7', 'ks-karmasuite': '0.11.2' }))
@@ -728,9 +788,9 @@ test('update: a plugin that builds on Keel is updated after the Keel plugins; ke
   assert.ok(calls.indexOf(`${f.proj}|plugin update keel@keel --scope local --json`) < calls.length - 2, 'keel first')
   const rec = (JSON.parse(readFileSync(ip, 'utf8')) as { plugins: Record<string, { version: string }[]> }).plugins['ks-karmasuite@karmasuite']
   assert.equal(rec[0].version, '0.11.2')
-  assert.deepEqual(lines(join(f.home, 'flow-calls')), [], 'keel-board did not change')
+  assert.equal(lines(join(f.home, 'flow-calls')).length, 1, "for keel's own new version")
 
-  // Only the dependent newer: updated, and still no keel-board restart.
+  // Only the dependent newer: updated, and nothing for the board.
   const g = marketplaceFixture()
   withDependent(g)
   writeFileSync(join(g.home, 'bump.json'), JSON.stringify({ 'ks-karmasuite': '0.11.2' }))
@@ -742,9 +802,10 @@ test('update: a plugin that builds on Keel is updated after the Keel plugins; ke
 })
 
 test("update: `requires` holds a dependent back until the Keel plugin it names is new enough, even in the same run", () => {
-  const offered = { autoUpdate: true, requires: { 'keel-board': '>=0.3.0' } }
-  // keel-board stays 0.2.2: held back, and a check does not call it available.
-  const f = marketplaceFixture()
+  // keel-board is part of keel: from 2.54.0 keel's version answers for it.
+  const offered = { autoUpdate: true, requires: { 'keel-board': '>=2.55.0' } }
+  // keel stays 2.54.0: held back, and a check does not call it available.
+  const f = marketplaceFixture('2.54.0')
   withDependent(f, { offered })
   writeFileSync(join(f.home, 'bump.json'), JSON.stringify({ 'ks-karmasuite': '0.11.2' }))
   const c = runUpdate(f.home, f.bin, ['--check', '--json'])
@@ -754,21 +815,28 @@ test("update: `requires` holds a dependent back until the Keel plugin it names i
     { from: dep(c.out)?.from, to: dep(c.out)?.to, offered: dep(c.out)?.offered },
     { from: '0.11.1', to: '0.11.1', offered: '0.11.2' },
   )
-  assert.match(dep(c.out)?.held ?? '', /requires keel-board >=0\.3\.0, and this Mac has 0\.2\.2/)
+  assert.match(dep(c.out)?.held ?? '', /requires keel-board >=2\.55\.0, and this Mac has 2\.54\.0/)
   const u = runUpdate(f.home, f.bin, ['--json'])
   assert.equal(u.out?.state, 'current')
   assert.ok(!lines(join(f.home, 'claude-calls')).some((l) => l.includes('plugin update ks-karmasuite')), 'not installed')
   assert.match(readFileSync(join(f.home, '.config', 'keel', 'update.log'), 'utf8'), /ks-karmasuite: 0\.11\.2 held back: it requires keel-board/)
 
-  // keel-board 0.3.0 comes in the same run: both go.
-  const g = marketplaceFixture()
+  // keel 2.55.0 comes in the same run: both go.
+  const g = marketplaceFixture('2.54.0')
   withDependent(g, { offered })
-  writeFileSync(join(g.home, 'bump.json'), JSON.stringify({ 'keel-board': '0.3.0', 'ks-karmasuite': '0.11.2' }))
+  writeFileSync(join(g.home, 'bump.json'), JSON.stringify({ keel: '2.55.0', 'ks-karmasuite': '0.11.2' }))
   const gc = runUpdate(g.home, g.bin, ['--check', '--json'])
-  assert.equal(dep(gc.out)?.to, '0.11.2', 'a check counts the keel-board it would install')
+  assert.equal(dep(gc.out)?.to, '0.11.2', 'a check counts the board it would install')
   const gu = runUpdate(g.home, g.bin, ['--no-restart', '--json'])
   assert.equal(gu.out?.state, 'updated')
   assert.deepEqual({ from: dep(gu.out)?.from, to: dep(gu.out)?.to, held: dep(gu.out)?.held }, { from: '0.11.1', to: '0.11.2', held: undefined })
+
+  // A keel from before 2.54.0: the manifest of the folder the resolver gives answers.
+  const e = marketplaceFixture()
+  withDependent(e, { offered: { autoUpdate: true, requires: { 'keel-board': '>=0.3.0' } } })
+  writeFileSync(join(e.home, 'bump.json'), JSON.stringify({ 'ks-karmasuite': '0.11.2' }))
+  const old = runUpdate(e.home, e.bin, ['--check', '--json'], { KEEL_ROOT_KEEL_BOARD: join(e.cache, 'keel-board', '0.2.2') })
+  assert.match(dep(old.out)?.held ?? '', /requires keel-board >=0\.3\.0, and this Mac has 0\.2\.2/)
 
   // A `requires` it can't read holds it back too.
   const h = marketplaceFixture()
@@ -781,7 +849,7 @@ test("update: `requires` holds a dependent back until the Keel plugin it names i
 test("update: a dependent's failure never undoes a Keel update that went through; alone, it fails the run", () => {
   const f = marketplaceFixture()
   withDependent(f)
-  writeFileSync(join(f.home, 'bump.json'), JSON.stringify({ 'keel-board': '0.3.0', 'ks-karmasuite': '0.11.2' }))
+  writeFileSync(join(f.home, 'bump.json'), JSON.stringify({ keel: '1.0.7', 'ks-karmasuite': '0.11.2' }))
   writeFileSync(join(f.home, 'fail-ks-karmasuite'), '')
   const r = runUpdate(f.home, f.bin, ['--json'])
   assert.equal(r.status, 0, r.stderr)
@@ -851,25 +919,29 @@ function cloneFixture() {
   git(home, 'clone', origin, seed)
   git(seed, 'checkout', '-b', 'main')
   pluginDir(join(seed, 'plugins', 'keel'), 'keel', '1.0.6')
-  pluginDir(join(seed, 'plugins', 'keel-board'), 'keel-board', '0.2.2')
-  stubCommands(home, join(seed, 'plugins', 'keel'), join(seed, 'plugins', 'keel-board'))
+  pluginDir(join(seed, 'plugins', 'keel', 'board'), 'keel-board', '1.0.6')
+  stubCommands(home, join(seed, 'plugins', 'keel'), join(seed, 'plugins', 'keel', 'board'))
   // the stubs log the folder they run from, so give each clone its own
   git(seed, 'add', '-A')
   git(seed, 'commit', '-m', 'init')
   git(seed, 'push', '-u', 'origin', 'main')
+  builtBoard(home, '1.0.6')
   const repo = join(home, 'ks')
   git(home, 'clone', origin, repo)
   const bin = join(home, 'stub-bin')
   exe(join(bin, 'claude'), CLAUDE_STUB.replace('__HOME__', home))
   const env = {
     KEEL_ROOT_KEEL: join(repo, 'plugins', 'keel'),
-    KEEL_ROOT_KEEL_BOARD: join(repo, 'plugins', 'keel-board'),
+    KEEL_ROOT_KEEL_BOARD: join(repo, 'plugins', 'keel', 'board'),
     KEEL_ROOT_KEEL_MASTER: join(home, 'none'),
     KEEL_ROOT_KEEL_BROWSER: join(home, 'none'),
     ...GIT_ENV,
   }
   const release = (files: Record<string, string>) => {
-    for (const [p, v] of Object.entries(files)) pluginDir(join(seed, 'plugins', p), p, v)
+    for (const [p, v] of Object.entries(files)) {
+      pluginDir(join(seed, 'plugins', p), p, v)
+      if (p === 'keel') pluginDir(join(seed, 'plugins', p, 'board'), 'keel-board', v)
+    }
     git(seed, 'commit', '-am', 'release')
     git(seed, 'push')
   }
@@ -898,16 +970,13 @@ test('update (clone): --check fetches and compares; update pulls, refreshes shim
   const none = runUpdate(c.home, c.bin, ['--check', '--json'], c.env)
   assert.equal(none.out?.state, 'current', none.stderr)
 
-  c.release({ keel: '1.0.7', 'keel-board': '0.3.0' })
+  c.release({ keel: '1.0.7' })
   const chk = runUpdate(c.home, c.bin, ['--check', '--json'], c.env)
   assert.equal(chk.status, 0, chk.stderr)
   assert.equal(chk.out?.state, 'available')
   assert.deepEqual(
     chk.out?.plugins.map((p) => [p.plugin, p.from, p.to]),
-    [
-      ['keel', '1.0.6', '1.0.7'],
-      ['keel-board', '0.2.2', '0.3.0'],
-    ],
+    [['keel', '1.0.6', '1.0.7']],
   )
   assert.equal(git(c.repo, 'rev-parse', 'HEAD'), head, '--check does not pull')
 
@@ -916,7 +985,7 @@ test('update (clone): --check fetches and compares; update pulls, refreshes shim
   assert.equal(r.out?.state, 'updated')
   assert.notEqual(git(c.repo, 'rev-parse', 'HEAD'), head)
   assert.deepEqual(lines(join(c.home, 'shims-calls')), [`${join(c.repo, 'plugins', 'keel')}|shims`])
-  assert.deepEqual(lines(join(c.home, 'flow-calls')), [`${join(c.repo, 'plugins', 'keel-board')}|${join(c.home, 'karmasuite')}|update --no-fetch|NB=1`])
+  assert.deepEqual(lines(join(c.home, 'flow-calls')), [`${join(c.repo, 'plugins', 'keel', 'board')}|${join(c.home, 'karmasuite')}|update --no-fetch|NB=1`])
   assert.deepEqual(lines(join(c.home, 'claude-calls')), [])
 })
 
@@ -1131,7 +1200,7 @@ test('keel-board:schema: the move is needed → an error that names the command'
   const c = check('keel-board:schema')
   assert.equal(c?.level, 'error')
   assert.equal(c?.ok, false)
-  assert.match(c?.message ?? '', /the one-time project move is needed: run `keel-board migrate-projects` in a terminal on one Mac/)
+  assert.match(c?.message ?? '', /the one-time project move is needed: run `keel board migrate-projects` in a terminal on one Mac/)
 })
 
 test('keel-board:schema: nothing to say once the store has moved, or with no status yet', () => {
@@ -1167,7 +1236,7 @@ test('keel-board:datadir: several per-repo folders and no per-Mac folder is an e
   assert.equal(c?.ok, false)
   assert.match(c?.message ?? '', /repo-a/)
   assert.match(c?.message ?? '', /repo-b/)
-  assert.match(c?.fix ?? '', /^mkdir -p .*\/keel-board && mv <the folder in use> .*\/keel-board\/data$/)
+  assert.match(c?.fix ?? '', /^mkdir -p .*\/plugins\/keel\/data && mv <the folder in use> .*\/plugins\/keel\/data\/board$/)
   // One folder and no per-Mac one: bootstrap moves it by itself; only named.
   assert.equal(multiDoctor({ version: V2, oldFolders: ['repo-a'], noMac: true }).check('keel-board:datadir')?.level, 'info')
 })
@@ -1234,7 +1303,7 @@ test('projects:sync: synced and recent → ok; nothing synced yet → a warning;
   assert.equal(none?.ok, false)
   assert.equal(none?.level, 'warn')
   assert.match(none?.message ?? '', /has not synced this Mac's project settings yet/)
-  assert.equal(none?.fix, 'keel-board start')
+  assert.equal(none?.fix, 'keel board start')
   assert.equal(multiDoctor({ version: V2, daemon: true }).check('projects:sync'), undefined, 'no project, nothing to sync: no line')
 
   const bad = multiDoctor({
@@ -1260,7 +1329,7 @@ test('projects:sync: a sync file over an hour old is a warning only while the da
   assert.equal(stale?.ok, false)
   assert.equal(stale?.level, 'warn')
   assert.match(stale?.message ?? '', /last synced over an hour ago and keel-board's daemon is not running/)
-  assert.equal(stale?.fix, 'keel-board start')
+  assert.equal(stale?.fix, 'keel board start')
   assert.equal(multiDoctor({ version: V2, projects: [['kept', true]], sync: synced(), syncAgeHours: 3, daemon: true }).check('projects:sync')?.ok, true, 'a running daemon: old is fine')
   assert.equal(multiDoctor({ version: V2, projects: [['kept', true]], sync: synced(), syncAgeHours: 0.5, daemon: false }).check('projects:sync')?.ok, true, 'recent: fine without it')
   // Problems are the louder finding, whatever the age.
@@ -1602,24 +1671,28 @@ function copyFixture() {
   const origin = join(home, 'origin')
   git(home, 'init', '-b', 'main', origin)
   mkdirSync(join(origin, '.claude-plugin'), { recursive: true })
-  writeFileSync(join(origin, '.claude-plugin', 'marketplace.json'), JSON.stringify({ name: 'keel', plugins: ['keel', 'keel-board'].map((n) => ({ name: n, source: `./plugins/${n}` })) }))
-  pluginDir(join(origin, 'plugins', 'keel'), 'keel', '1.0.0')
-  pluginDir(join(origin, 'plugins', 'keel-board'), 'keel-board', '0.2.0')
-  stubCommands(home, join(origin, 'plugins', 'keel'), join(origin, 'plugins', 'keel-board'))
+  writeFileSync(join(origin, '.claude-plugin', 'marketplace.json'), JSON.stringify({ name: 'keel', plugins: [{ name: 'keel', source: './plugins/keel' }] }))
+  pluginDir(join(origin, 'plugins', 'keel'), 'keel', '2.54.0')
+  pluginDir(join(origin, 'plugins', 'keel', 'board'), 'keel-board', '2.54.0')
+  stubCommands(home, join(origin, 'plugins', 'keel'), join(origin, 'plugins', 'keel', 'board'))
   git(origin, 'add', '-A')
   git(origin, 'commit', '-m', 'init')
+  builtBoard(home, '2.54.0')
   const pd = join(home, '.claude', 'plugins')
   const mk = join(pd, 'marketplaces', 'keel')
   git(home, 'clone', origin, mk)
   writeFileSync(join(pd, 'known_marketplaces.json'), JSON.stringify({ keel: { source: { source: 'git', url: origin }, installLocation: mk } }))
-  // keel-board installed for the user in Claude Code; keel itself has no record (no app update).
+  // A leftover keel-board install for the user in Claude Code; keel itself has no record (no app update).
   const cacheBoard = pluginDir(join(pd, 'cache', 'keel', 'keel-board', '0.2.0'), 'keel-board', '0.2.0')
   writeFileSync(join(pd, 'installed_plugins.json'), JSON.stringify({ version: 2, plugins: { 'keel-board@keel': [{ scope: 'user', installPath: cacheBoard, version: '0.2.0' }] } }))
   const bin = join(home, 'stub-bin')
   exe(join(bin, 'claude'), CLAUDE_STUB.replace('__HOME__', home))
   const env = { KEEL_COPIES_URL: origin, KEEL_ROOT_KEEL_MASTER: join(home, 'none'), KEEL_ROOT_KEEL_BROWSER: join(home, 'none'), ...GIT_ENV }
   const release = (files: Record<string, string>) => {
-    for (const [p, v] of Object.entries(files)) pluginDir(join(origin, 'plugins', p), p, v)
+    for (const [p, v] of Object.entries(files)) {
+      pluginDir(join(origin, 'plugins', p), p, v)
+      if (p === 'keel') pluginDir(join(origin, 'plugins', p, 'board'), 'keel-board', v)
+    }
     git(origin, 'commit', '-am', 'release')
   }
   const setup = (args: string[]) =>
@@ -1639,10 +1712,12 @@ test('shims: the first copies come from Claude Code\'s clone; the shims run them
   writeFileSync(join(c.home, '.keel', 'config', 'plugins.json'), JSON.stringify({ keel: { root: c.origin, mode: 'local' }, 'keel-browser': { root: join(c.home, 'karmasuite'), mode: 'local' } }))
   const r = c.setup(['shims'])
   assert.equal(r.status, 0, r.stderr)
-  assert.equal(readlinkSync(join(c.home, '.keel', 'plugins', 'keel', 'code', 'current')), '1.0.0')
-  assert.equal(readlinkSync(join(c.home, '.keel', 'plugins', 'keel-board', 'code', 'current')), '0.2.0')
+  assert.equal(readlinkSync(join(c.home, '.keel', 'plugins', 'keel', 'code', 'current')), '2.54.0')
+  // keel-board is keel's board/: its `current` is a link into keel's.
+  assert.equal(readlinkSync(join(c.home, '.keel', 'plugins', 'keel-board', 'code', 'current')), '../../keel/code/current/board')
   const shim = readFileSync(join(c.home, '.local', 'bin', 'keel-board'), 'utf8')
   assert.match(shim, /^# keel-shim-rev 5$/m)
+  assert.match(shim, /^n=keel-board c=keel-board$/m)
   const reg = JSON.parse(readFileSync(join(c.home, '.keel', 'config', 'plugins.json'), 'utf8'))
   assert.deepEqual(Object.keys(reg), ['keel-browser'], 'keel has a copy now; keel-browser has none and keeps its entry')
 })
@@ -1650,19 +1725,19 @@ test('shims: the first copies come from Claude Code\'s clone; the shims run them
 test('update (keel mode): --check compares; update moves the pointers, runs the new copy\'s shims and restarts keel-board from its copy', () => {
   const c = copyFixture()
   assert.equal(c.setup(['shims']).status, 0)
-  c.release({ keel: '1.1.0', 'keel-board': '0.3.0' })
+  c.release({ keel: '2.55.0' })
   const chk = runUpdate(c.home, c.bin, ['--check', '--json'], c.env)
   assert.equal(chk.status, 0, chk.stderr)
   assert.equal(chk.out?.mode, 'keel')
   assert.equal(chk.out?.state, 'available')
-  assert.equal(readlinkSync(join(c.home, '.keel', 'plugins', 'keel', 'code', 'current')), '1.0.0')
+  assert.equal(readlinkSync(join(c.home, '.keel', 'plugins', 'keel', 'code', 'current')), '2.54.0')
   const up = runUpdate(c.home, c.bin, ['--json'], c.env)
   assert.equal(up.status, 0, up.stderr)
   assert.equal(up.out?.state, 'updated', up.out?.reason ?? '')
-  assert.deepEqual(up.out?.plugins.map((p) => [p.plugin, p.from, p.to]), [['keel-board', '0.2.0', '0.3.0'], ['keel', '1.0.0', '1.1.0']])
-  assert.equal(readlinkSync(join(c.home, '.keel', 'plugins', 'keel', 'code', 'current')), '1.1.0')
-  assert.deepEqual(lines(join(c.home, 'shims-calls')), [`${c.code('keel', '1.1.0')}|shims`])
-  assert.equal(lines(join(c.home, 'flow-calls'))[0]?.split('|')[0], c.code('keel-board', '0.3.0'))
+  assert.deepEqual(up.out?.plugins.map((p) => [p.plugin, p.from, p.to]), [['keel', '2.54.0', '2.55.0']])
+  assert.equal(readlinkSync(join(c.home, '.keel', 'plugins', 'keel', 'code', 'current')), '2.55.0')
+  assert.deepEqual(lines(join(c.home, 'shims-calls')), [`${c.code('keel', '2.55.0')}|shims`])
+  assert.equal(lines(join(c.home, 'flow-calls'))[0]?.split('|')[0], join(c.code('keel', '2.55.0'), 'board'))
   const again = runUpdate(c.home, c.bin, ['--json'], c.env)
   assert.equal(again.out?.state, 'current')
 })
@@ -1674,7 +1749,7 @@ test('dev on|off: the marker sends every command to the clone; off goes back to 
   assert.equal(on.status, 0, on.stderr)
   assert.equal(JSON.parse(readFileSync(join(c.home, '.keel', 'config', 'dev.json'), 'utf8')).root, c.origin)
   const root = spawnSync('bash', ['-c', `. "${join(SCRIPTS_DIR, 'lib', 'keel-root.sh')}"; ksr_live_root keel-board`], { encoding: 'utf8', cwd: c.home, env: { PATH: process.env.PATH, HOME: c.home } })
-  assert.equal(root.stdout, join(c.origin, 'plugins', 'keel-board'))
+  assert.equal(root.stdout, join(c.origin, 'plugins', 'keel', 'board'))
   assert.match(c.setup(['dev', 'status']).stdout, /^on: /)
   const off = c.setup(['dev', 'off'])
   assert.equal(off.status, 0, off.stderr)
@@ -1685,17 +1760,17 @@ test('dev on|off: the marker sends every command to the clone; off goes back to 
 test('update (keel mode) with Claude Code installs: one plugins entry per plugin; the app\'s records under apps.claudeCode', () => {
   const c = copyFixture()
   const pd = join(c.home, '.claude', 'plugins')
-  const cacheKeel = pluginDir(join(pd, 'cache', 'keel', 'keel', '1.0.0'), 'keel', '1.0.0')
+  const cacheKeel = pluginDir(join(pd, 'cache', 'keel', 'keel', '2.54.0'), 'keel', '2.54.0')
   const ip = JSON.parse(readFileSync(join(pd, 'installed_plugins.json'), 'utf8'))
-  ip.plugins['keel@keel'] = [{ scope: 'local', projectPath: join(c.home, 'karmasuite'), installPath: cacheKeel, version: '1.0.0' }]
+  ip.plugins['keel@keel'] = [{ scope: 'local', projectPath: join(c.home, 'karmasuite'), installPath: cacheKeel, version: '2.54.0' }]
   writeFileSync(join(pd, 'installed_plugins.json'), JSON.stringify(ip))
   assert.equal(c.setup(['shims']).status, 0)
-  c.release({ keel: '1.1.0' })
+  c.release({ keel: '2.55.0' })
   const up = runUpdate(c.home, c.bin, ['--json'], c.env)
   assert.equal(up.status, 0, up.stderr)
   const names = up.out?.plugins.map((p) => p.plugin) ?? []
   assert.deepEqual([...new Set(names)].sort(), [...names].sort(), 'no plugin twice')
-  assert.deepEqual(up.out?.plugins.find((p) => p.plugin === 'keel') && [up.out.plugins.find((p) => p.plugin === 'keel')!.from, up.out.plugins.find((p) => p.plugin === 'keel')!.to], ['1.0.0', '1.1.0'])
+  assert.deepEqual(up.out?.plugins.find((p) => p.plugin === 'keel') && [up.out.plugins.find((p) => p.plugin === 'keel')!.from, up.out.plugins.find((p) => p.plugin === 'keel')!.to], ['2.54.0', '2.55.0'])
   const apps = (up.out as unknown as { apps: { claudeCode?: { plugin: string }[] } }).apps
   assert.ok(apps.claudeCode?.some((p) => p.plugin === 'keel'), JSON.stringify(apps))
   assert.ok(lines(join(c.home, 'claude-calls')).some((l) => l.includes('plugin marketplace update keel')), 'the app part ran')

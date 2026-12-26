@@ -17,7 +17,7 @@ A plugin can give Keel seven things:
 | `commands` | scripts a project's profile may name (a source's `start`) | keel (`keel start`) |
 | `masterPlugins` | master-only plugins a profile may load into the project's master session | keel (`keel master start`) |
 | `jobs` | background jobs | keel-board's daemon |
-| `data` | its own records in the board's shared store | keel-board (`keel-board data`, the daemon) |
+| `data` | its own records in the board's shared store | keel-board (`keel board data`, the daemon) |
 | `board` | its own pages on the board | keel-board's board |
 | `sandbox` | the folders of its own its commands write, for a Codex permission profile (see "Sandbox folders") | keel (`keel setup codex`, its doctor) |
 
@@ -196,6 +196,8 @@ is out. A plugin that sets `"autoUpdate": true` rides along:
   installs, the release is **held back**: one log line says why, and the check
   does not call it available. Name the Keel plugin your jobs or scripts depend
   on, so a Mac never runs your new jobs on a keel-board that can't run them.
+  The board is part of keel: a `keel-board` requirement is still answered, by
+  the board's version, which is keel's.
 - **The daemon checks it too.** A copy installed some other way (by hand, by
   Claude's auto-update) whose `requires` is not met runs no jobs: each enabled
   job is **held back**, shown as not armed on the Processes page and on the
@@ -352,9 +354,9 @@ Nothing runs while the Mac sleeps.
 ```
 
 `records` is filled only for the `record` trigger: the records added for this Mac
-since the job last saw that collection, oldest first, each as `keel-board data get`
+since the job last saw that collection, oldest first, each as `keel board data get`
 prints it. A record is handed over once per Mac; the job marks what it did with
-`keel-board data update`.
+`keel board data update`.
 
 `stateDir` is the job's own folder for anything it keeps between runs.
 
@@ -374,7 +376,7 @@ prints it. A record is handed over once per Mac; the job marks what it did with
 
 A plugin keeps records in the board's shared store, the one every Mac of the board
 reads (Firestore, or PocketBase on a one-Mac board). The store's key stays with
-keel-board: a plugin never opens the store itself, it runs `keel-board data`.
+keel-board: a plugin never opens the store itself, it runs `keel board data`.
 
 ```jsonc
 "data": { "collections": ["notes"] }    // names: lowercase letters, digits, hyphens
@@ -387,15 +389,15 @@ A record is JSON with these fields, the rest of it the plugin's own (`data`):
 | `uid` | its id, given by keel-board |
 | `plugin`, `collection` | whose it is |
 | `projectId` | the project it belongs to |
-| `device` | optional: the Mac it is for (a device id, `keel-board device-id`). The `record` trigger and `--device` filter on it |
+| `device` | optional: the Mac it is for (a device id, `keel board device-id`). The `record` trigger and `--device` filter on it |
 | `data` | the plugin's own JSON object (up to 900,000 bytes as JSON) |
 | `createdAt`, `updatedAt`, `createdBy` | set by keel-board (`createdBy`: the Mac that added it) |
 
 ```bash
-keel-board data add my-plugin/notes --project <id> [--device <id>] < data.json   # prints the record
-keel-board data update my-plugin/notes <uid> < patch.json    # merges into data, never replaces
-keel-board data get my-plugin/notes <uid>
-keel-board data list my-plugin/notes [--project <id>] [--device <id>] [--since <iso>] [--limit <n>]
+keel board data add my-plugin/notes --project <id> [--device <id>] < data.json   # prints the record
+keel board data update my-plugin/notes <uid> < patch.json    # merges into data, never replaces
+keel board data get my-plugin/notes <uid>
+keel board data list my-plugin/notes [--project <id>] [--device <id>] [--since <iso>] [--limit <n>]
 ```
 
 All print JSON. A plugin may only name its own collections, and only while it is
@@ -411,7 +413,7 @@ the plugin is switched on. The board takes that from its own Mac: each daemon wr
 the plugins its settings files switch on in every project it follows to its device
 record (`devices/<id>.projectPlugins`, `{ <projectId>: [names] }`, written when the map
 changes), and the board reads its own device's entry. Other tools read the same map,
-with every device's sessions, from `keel-board devices --json --cache` (the daemon's
+with every device's sessions, from `keel board devices --json --cache` (the daemon's
 local cache, never the store).
 
 ```jsonc
@@ -431,7 +433,7 @@ local cache, never the store).
   Read-only: a page shows records, it doesn't write them.
 - **Where it shows:** `/p/<plugin>/<id>`, with a tab after the board's own.
 - **Building:** keel-board copies every switched-on plugin's pages into the board and
-  rebuilds it when one changes (`keel-board open`, an update). A page that doesn't
+  rebuilds it when one changes (`keel board open`, an update). A page that doesn't
   compile is left out, with the error on the board's Errors page; the rest of the board
   still builds.
 - Set `requires` to the keel-board you wrote the page for (`>=0.35.0`): the SDK grows,

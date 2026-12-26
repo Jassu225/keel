@@ -46,6 +46,21 @@ prefix_rule(pattern=["keel-board", ["device-run", "backup", "restore", "archive"
 prefix_rule(pattern=["keel-board", "auto", ["on", "off"]], decision="prompt",
   match=["keel-board auto on"], not_match=["keel-board auto status"])
 
+# The same under `keel board`, the name it has now (the rules above stay while the old name does).
+# Never a bare ["keel", "board"] allow: each rule names its subcommands.
+prefix_rule(pattern=["keel", "board", ["status", "devices", "device-id", "peers", "commands", "session", "master-address", "backup-enabled"]], decision="allow",
+  match=["keel board status", "keel board peers --md"], not_match=["keel board", "keel board open", "keel board device-run self ping"])
+prefix_rule(pattern=["keel", "board", "desk", "show"], decision="allow",
+  match=["keel board desk show KS-D7"], not_match=["keel board desk"])
+prefix_rule(pattern=["keel", "board", "briefing", ["context", "find", "add", "evidence", "run"]], decision="allow",
+  match=["keel board briefing context --json", "keel board briefing run start --trigger schedule"], not_match=["keel board backup", "keel board briefing daily set 2026-01-01 --part log-in /x.json"])
+prefix_rule(pattern=["keel", "board", "auto", "status"], decision="allow",
+  match=["keel board auto status"], not_match=["keel board auto on", "keel board auto off"])
+prefix_rule(pattern=["keel", "board", ["device-run", "backup", "restore", "archive", "start", "stop", "restart", "update"]], decision="prompt",
+  match=["keel board device-run self ping", "keel board start"], not_match=["keel board status"])
+prefix_rule(pattern=["keel", "board", "auto", ["on", "off"]], decision="prompt",
+  match=["keel board auto on"], not_match=["keel board auto status"])
+
 prefix_rule(pattern=["linear", ["project", "issue", "team", "user", "document", "label", "attachment", "cycle", "initiative"], "list"], decision="allow")
 prefix_rule(pattern=["linear", "project", ["get", "from-url", "updates"]], decision="allow")
 prefix_rule(pattern=["linear", "issue", ["get", "batch-get", "attachments"]], decision="allow",

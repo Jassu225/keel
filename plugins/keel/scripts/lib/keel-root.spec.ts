@@ -210,7 +210,17 @@ test("keel loaded by Claude Code before Keel has a copy finds itself, and nothin
 
 test('a sibling plugin folder is found in a clone', () => {
   const f = fixture()
-  assert.equal(ksRoot('keel-board', f.home).out, join(CLONE_PLUGINS, 'keel-board'))
+  assert.equal(ksRoot('keel-board', f.home).out, join(CLONE_PLUGINS, 'keel', 'board'))
+  assert.equal(ksRoot('keel-linear', f.home).out, join(CLONE_PLUGINS, 'keel-linear'))
+})
+
+test("keel loaded by Claude Code before Keel has a copy finds its own board/ as keel-board", () => {
+  const f = fixture()
+  const cached = f.plugin(f.mk('.claude', 'plugins', 'cache', 'keel', 'keel', '2.54.0'), 'keel')
+  mkdirSync(join(cached, 'scripts'))
+  cpSync(join(SCRIPTS_DIR, 'lib'), join(cached, 'scripts', 'lib'), { recursive: true })
+  const board = f.plugin(join(cached, 'board'), 'keel-board')
+  assert.equal(sh(`. "${cached}/scripts/lib/keel-root.sh"; ks_root keel-board`, [], f.home).out, board)
 })
 
 test('unknown everywhere → exit 1', () => {
@@ -319,9 +329,10 @@ test('ensure-setup.sh rewrites older shims once, each only when Keel has a copy 
   const keelShim = readFileSync(join(bin, 'keel'), 'utf8')
   assert.match(keelShim, /^# keel-shim v4$/m)
   assert.match(keelShim, /^# keel-shim-rev 5$/m, 'the lines a keel from before looks for stay')
-  assert.match(keelShim, /^# keel-shim-rev 6$/m)
+  assert.match(keelShim, /^# keel-shim-rev 6$/m, 'the lines a keel from before looks for stay')
+  assert.match(keelShim, /^# keel-shim-rev 7$/m)
   assert.equal(readFileSync(join(bin, 'linear'), 'utf8'), linear, 'no copy: left as it is')
-  assert.match(readFileSync(join(bin, 'keel-messaging'), 'utf8'), /^# keel-shim-rev 6$/m)
+  assert.match(readFileSync(join(bin, 'keel-messaging'), 'utf8'), /^# keel-shim-rev 7$/m)
   assert.match(keelShim, /^n=keel c=keel$/m)
   assert.match(readFileSync(join(bin, 'keel-board'), 'utf8'), /^n=keel-board c=keel-board$/m)
   const v2 = readFileSync(join(bin, 'keel-config'), 'utf8')
@@ -347,6 +358,9 @@ interface RootCase {
   expect: string | null
 }
 const CASES = (JSON.parse(readFileSync(join(SCRIPTS_DIR, 'lib', 'fixtures', 'keel-root.json'), 'utf8')) as { cases: RootCase[] }).cases
+
+/** This clone's sibling folder for a plugin: keel-board is keel's board/. */
+const sibling = (name: string) => (name === 'keel-board' ? join(CLONE_PLUGINS, 'keel', 'board') : join(CLONE_PLUGINS, name))
 
 function caseHome(c: RootCase): string {
   const home = realpathSync(mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'keel-root-case-')))
@@ -376,7 +390,8 @@ for (const c of CASES) {
     const want = c.expect === null ? null : join(home, c.expect)
     const r = spawnSync('bash', ['-c', `. "${LIB}"; ksr_live_root "$1"`, 'x', c.plugin], { cwd: join(home, c.cwd), env, encoding: 'utf8' })
     // ksr_live_root's last step is this clone's sibling folder, which the shim never uses.
-    assert.equal(r.status === 0 ? r.stdout : null, want ?? (existsSync(join(CLONE_PLUGINS, c.plugin)) ? join(CLONE_PLUGINS, c.plugin) : null))
+    const sib = sibling(c.plugin)
+    assert.equal(r.status === 0 ? r.stdout : null, want ?? (existsSync(sib) ? sib : null))
     const bin = join(home, 'bin')
     const w = spawnSync('bash', ['-c', `. "${LIB}"; ksr_write_shim "$1" "$1" "$2"`, 'x', c.plugin, bin], { env, encoding: 'utf8' })
     assert.equal(w.status, 0, w.stderr)

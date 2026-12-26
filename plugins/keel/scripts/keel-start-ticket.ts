@@ -397,7 +397,7 @@ ${chalk.cyan('Example:')}
     const ticket = issueUrl.match(/[A-Za-z]+-\d+/)?.[0] ?? issueUrl;
     console.error(
       `keel start: no terminal here to run the session in. From an agent or a script, start the ticket with:\n` +
-        `  keel-board device-run self start-ticket ${ticket}${auto ? ' --auto' : ''} --wait\n` +
+        `  keel board device-run self start-ticket ${ticket}${auto ? ' --auto' : ''} --wait\n` +
         `(another Mac: its label instead of self). keel start with a launch is for your own terminal; --no-launch only prepares.`,
     );
     process.exit(2);

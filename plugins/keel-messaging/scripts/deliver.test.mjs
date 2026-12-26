@@ -915,3 +915,16 @@ test('housekeeping: applied reports, old reports and the folders of sessions gon
   assert.ok(existsSync(join(root, 'gone2')), 'with a message in it, it stays')
   assert.ok(existsSync(join(root, 'k1', 'module.json')))
 })
+
+test('the board is asked with `keel board …` where no board command of its own is named', () => {
+  const box = setup([codexS()], {
+    'keel board devices': { stdout: JSON.stringify(devices([codexS()])) },
+    'keel board data': { stdout: '{}' },
+  })
+  writeFileSync(join(box.dir, 'bin', 'keel'), FAKE)
+  chmodSync(join(box.dir, 'bin', 'keel'), 0o755)
+  const r = deliver(box, { records: [rec(U('r1'))] }, { KEEL_MESSAGING_KEEL_BOARD: '', KEEL_MESSAGING_KEEL: join(box.dir, 'bin', 'keel') })
+  assert.equal(r.status, 0, r.stderr)
+  const asked = calls(box).filter((c) => c.name !== 'codex')
+  assert.ok(asked.length > 0 && asked.every((c) => c.name === 'keel' && c.args[0] === 'board'), JSON.stringify(asked.map((c) => `${c.name} ${c.args.join(' ')}`)))
+})

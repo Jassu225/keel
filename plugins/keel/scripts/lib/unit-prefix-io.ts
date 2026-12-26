@@ -1,7 +1,7 @@
 /**
  * A project's unit prefix, with what it needs from outside (docs/ks-flow-multi-project-spec.md 8.10):
  * the other projects' prefixes (this Mac's list, the board's store through
- * `keel-board projects list`), the project's ticket keys (its profile's
+ * `keel board projects list`), the project's ticket keys (its profile's
  * `ticketPrefixes`, the folders of its workflow), and saving one (the store
  * first, which refuses a prefix another project has, then the registry).
  * Shared by `keel project add`/`prefix` and `keel start`; the pure rules are in

@@ -19,10 +19,10 @@ Bash call: no `cd`, `-C`, `env`, pipes, loops or `&&`.
 
 - **The ticket brief:** `linear issue get <id>` when the project's tracker is
   Linear and the id is a ticket; for a unit, the request as the message or the
-  card (`keel-board` card for the unit) gives it.
+  card (the unit's card on the board) gives it.
 - **Phase 1 user context** and **Phase 2 research:** the plan's References name
   them. Read them only if the worktree is on this Mac (the card gives its path;
-  `keel-board peers --md` shows the device). If it is not, judge the plan on its
+  `keel board peers --md` shows the device). If it is not, judge the plan on its
   own "Current State Analysis", the brief and this checkout, and say in the
   answer which inputs you could not check.
 - **The code:** when this checkout is the same repository, check what the plan
@@ -88,7 +88,7 @@ addressed and look for new blockers only, not new preferences.
 ## 3. Answer
 
 Reply the way the message came, or the way its label says (a message to the
-sender's Address, the reply to its message; else its row in `keel-board peers
+sender's Address, the reply to its message; else its row in `keel board peers
 --json`, by ticket or peer name). First line of your own text:
 
 - `[auto <unit id>] approve`, then any non-blocking notes; or

@@ -6,7 +6,7 @@ Mac of the board: `delegate`), and where Briefing applies reads the project's
 sources every six hours and puts everything that needs the user on the
 keel-board board's **Desk** page with a due time. It restarts itself before its
 context fills up and ends itself when the board stops it. The design and every
-file format are in [`plugins/keel-board/docs/briefing.md`](../keel-board/docs/briefing.md);
+file format are in [`plugins/keel/board/docs/briefing.md`](../keel/board/docs/briefing.md);
 this README covers the plugin.
 
 Loaded **only** by `keel master start` (`plugins/keel/scripts/`). Don't add it to
@@ -23,10 +23,10 @@ mod sees no difference (keel-board README, "Several devices").
 
 - **The app.** Claude Code, or Codex when the board's Settings → Master says so (keel 2.36.0). In Codex there is
   no Remote Control, the project's own master-only plugins give it their skills only, and the keel-board daemon does what
-  `hooks/register.ts` does in Claude Code (`plugins/keel-board/docs/briefing.md`, "A master in Codex").
+  `hooks/register.ts` does in Claude Code (`plugins/keel/board/docs/briefing.md`, "A master in Codex").
 - **Names.** Claude's peer name and the Remote Control name are
   `<project name>-master` (the project's name in `~/.keel/config/projects.json`),
-  for example `karmasuite-master` and `agent-works-master`. `keel-board peers`
+  for example `karmasuite-master` and `agent-works-master`. `keel board peers`
   lists it under that name, without a device prefix.
 - **Briefing applies** to a project when it is on in the board's settings and a
   source is checked under Settings → Briefing → Read from that the project can
@@ -50,10 +50,10 @@ mod sees no difference (keel-board README, "Several devices").
 | `skills/start` | `/keel-master:start`: every new master's first message. Reads the newest master handoff (none = first master), finishes what it left half done, reports in two lines. Never resumes a ticket or project workflow |
 | `skills/briefing` | `/keel-master:briefing <trigger> [slot]`, trigger `schedule`, `catchup` (one pass after a stop that missed slots), `button`, `manual`: one pass over the project's sources, read from keel's `scripts/project-context` (Slack today; a project with none of them gets no run). The master opens and closes the run; a subagent reads Slack and writes the items |
 | `skills/approve-plan` | `/keel-master:approve-plan`: an auto-mode ticket session's `[auto <unit id>] plan` message (the plan's path and full content) is checked against the ticket brief, the Phase 1 user context and the Phase 2 research (what the message carries, plus the master's own checkout and Linear when it has them; a subagent checks the code claims). It checks scope, that the plan is grounded, that its P0 requirements can be run in a browser and cover the brief, and that nothing is left open, then answers `approve` or `changes` with reasons by SendMessage to the sender. Style never blocks; a later round checks only the earlier reasons. Never edits the plan |
-| `skills/delegate` | `/keel-master:delegate`: when the user asks for work (a ticket, or words, maybe naming a Mac or a project), plan it, split it into sessions when it splits cleanly and start them: a ticket with `keel-board device-run <device|self> start-ticket KAR-123` on any Mac (its own too: `keel start` refuses without a terminal); words with `keel start "<words>" --no-launch` + `keel session start --dir <worktree> "<prompt>"` on its own Mac (its own window, like a ticket), `new-session <checkout>` (then the task as a message: device commands carry no free text) on another. It finds sessions with `keel-board peers --md`, messages them, follows their cards, and reports through the Plannotator Inbox when one needs a decision, is stuck or finishes. Never starts a session unasked, never restarts or replaces one the user didn't ask about |
-| `stash/skills/` | `log-in` and `log-off`, kept for later and not loaded (Claude Code reads only `skills/`, as with `plugins/keel/stash/skills/`). The Daily log page is gone, so no daily logs are written; `keel-board briefing daily set` and `get` stays in the CLI for them |
+| `skills/delegate` | `/keel-master:delegate`: when the user asks for work (a ticket, or words, maybe naming a Mac or a project), plan it, split it into sessions when it splits cleanly and start them: a ticket with `keel board device-run <device|self> start-ticket KAR-123` on any Mac (its own too: `keel start` refuses without a terminal); words with `keel start "<words>" --no-launch` + `keel session start --dir <worktree> "<prompt>"` on its own Mac (its own window, like a ticket), `new-session <checkout>` (then the task as a message: device commands carry no free text) on another. It finds sessions with `keel board peers --md`, messages them, follows their cards, and reports through the Plannotator Inbox when one needs a decision, is stuck or finishes. Never starts a session unasked, never restarts or replaces one the user didn't ask about |
+| `stash/skills/` | `log-in` and `log-off`, kept for later and not loaded (Claude Code reads only `skills/`, as with `plugins/keel/stash/skills/`). The Daily log page is gone, so no daily logs are written; `keel board briefing daily set` and `get` stays in the CLI for them |
 | `skills/restart` | `/keel-master:restart <reason>`: handoff into the master handoffs folder, then `keel master restart --handoff <file>` |
-| `skills/stop` | `/keel-master:stop <reason>`: when the user asks the master to stop, it runs `keel-board master stop` (the project's Stop switch, so the daemon does not bring it back) and ends the turn; on the board's stop request it closes a running Briefing run, writes the handoff, then runs `keel master stop --handoff <file>`, which ends the session and starts none |
+| `skills/stop` | `/keel-master:stop <reason>`: when the user asks the master to stop, it runs `keel board master stop` (the project's Stop switch, so the daemon does not bring it back) and ends the turn; on the board's stop request it closes a running Briefing run, writes the handoff, then runs `keel master stop --handoff <file>`, which ends the session and starts none |
 | `skills/docs-review` | `/keel-master:docs-review [paths]`: strict review of the uncommitted changes in `~/git/ks-docs/content` before the user commits them. A subagent checks OKF format, product knowledge vs code detail, the three gotcha checks (reusable, recurring, not local), and size and duplication. It returns a table with 1–5 scores (product value, reusability, recurrence, conciseness) and keep/trim/discard per file, plus trimmed text for each trim. Report only: it never edits, deletes, verifies or commits. The rubric and the report format are in `references/reviewer.md`; calibration pairs are in `references/examples.md` (add new real cases there) |
 
 ## Starting, restarting and stopping
@@ -93,7 +93,7 @@ hot-reload; no `claude plugin install` needed) in the project's main checkout
 
 | Variable | Value |
 |---|---|
-| `KEEL_MASTER_DIR` | `<keel-board data dir>/master/<project id>` — the data dir from `plugins/keel-board/src/lib/datadir.mjs` (honours `KEEL_BOARD_DATA`) |
+| `KEEL_MASTER_DIR` | `<keel-board data dir>/master/<project id>` — the data dir from `plugins/keel/board/src/lib/datadir.mjs` (honours `KEEL_BOARD_DATA`) |
 | `KEEL_MASTER_HANDOFFS` | `$KEEL_MASTER_DIR/handoffs` |
 | `KEEL_MASTER_PROJECT` | the project's id |
 | `KEEL_MASTER_PROJECT_NAME` | the project's name |
@@ -110,7 +110,7 @@ starts another's in its own folder.
 `launch.log`, `mod.log` and `handoffs/`. Nothing is read or written
 in `<dataDir>/master/` itself any more.
 
-**Auto-mode sessions.** A ticket the user put on auto-mode (`/keel:auto on`, `keel-board device-run <device|self> start-ticket … --auto`, the board card's switch) runs without asking them: its questions, phase-skip proposals and plan reach the master as messages whose first line is `[auto <unit id>] question`, `skip?` or `plan`, over Remote Control where the sender's app has it (`keel-board master-address --json` gives the sender the master's Address, whether it is `reachable`, and in `next` what to do), else by another route the sender's instructions give. The master answers the way a message came, or the way its label says. A `[auto <unit id>] note` (the session telling it asked the Inbox after 20 minutes) needs no reply. The master answers `answer`, `skip` / `no-skip`, `approve` / `changes` with the same first-line form; for anything not trivial a subagent researches first, it skips a phase only for a clear, small change, it checks plans with `approve-plan`, and it asks the user in the Plannotator Inbox only when it is unsure, relaying the answer. The rules are in `instructions.md`; the sender's side is in keel's auto-mode page (`skills/project-manager/references/auto-mode.md`).
+**Auto-mode sessions.** A ticket the user put on auto-mode (`/keel:auto on`, `keel board device-run <device|self> start-ticket … --auto`, the board card's switch) runs without asking them: its questions, phase-skip proposals and plan reach the master as messages whose first line is `[auto <unit id>] question`, `skip?` or `plan`, over Remote Control where the sender's app has it (`keel board master-address --json` gives the sender the master's Address, whether it is `reachable`, and in `next` what to do), else by another route the sender's instructions give. The master answers the way a message came, or the way its label says. A `[auto <unit id>] note` (the session telling it asked the Inbox after 20 minutes) needs no reply. The master answers `answer`, `skip` / `no-skip`, `approve` / `changes` with the same first-line form; for anything not trivial a subagent researches first, it skips a phase only for a clear, small change, it checks plans with `approve-plan`, and it asks the user in the Plannotator Inbox only when it is unsure, relaying the answer. The rules are in `instructions.md`; the sender's side is in keel's auto-mode page (`skills/project-manager/references/auto-mode.md`).
 
 **Handoffs travel with the master.** From keel-board 0.16 the master handoffs go through the store (collection `masterHandoffs`): every device's daemon uploads the `*.md` files in its `master/<project id>/handoffs/` that the store lacks (newest 10 per project kept; files over 512 KB skipped), and the daemon of the project's master device writes the missing ones into its own `handoffs/`, never overwriting or deleting a local file. So moving a master to another Mac needs no copying. (A PocketBase board is one Mac and has nothing to carry.)
 
@@ -171,9 +171,9 @@ still waits for idle before taking a request, so a request stays in
 
 ## Sandbox
 
-In the project's sandbox, `keel-board`, `slack` (keel-slack), `keel time`, `keel start`,
+In the project's sandbox, `keel board`, `slack` (keel-slack), `keel time`, `keel start`,
 `keel start` and `keel session restart` must be excluded first-word commands
-(`"keel-board *"`, `"keel session restart *"`, …), and PocketBase on 127.0.0.1
+(`"keel board *"`, `"keel session restart *"`, …), and PocketBase on 127.0.0.1
 reachable.
 
 ## Checks

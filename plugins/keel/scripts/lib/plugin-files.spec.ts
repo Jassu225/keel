@@ -32,6 +32,12 @@ test("what Codex's list offers has a manifest Codex reads, with no hooks of its 
   }
 })
 
+test("keel's board/ says it is keel-board, at exactly keel's version", () => {
+  const board = json(join(KEEL, 'board/.claude-plugin/plugin.json'))
+  assert.equal(board.name, 'keel-board')
+  assert.equal(board.version, json(join(KEEL, '.claude-plugin/plugin.json')).version)
+})
+
 const skills = readdirSync(join(KEEL, 'skills')).filter((s) => existsSync(join(KEEL, 'skills', s, 'SKILL.md')))
 
 test('no plugin has agents/ or commands/ files (Codex reads neither), and a subagent-only skill says so', () => {

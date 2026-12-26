@@ -12,7 +12,7 @@ import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
-const BOARD = join(HERE, '../../../keel-board/src'), TSX = join(BOARD, 'node_modules/tsx/dist/loader.mjs')
+const BOARD = join(HERE, '../../board/src'), TSX = join(BOARD, 'node_modules/tsx/dist/loader.mjs')
 const skip = spawnSync('codex', ['--version']).status !== 0 ? 'codex is not installed' : !existsSync(TSX) ? "keel-board's dependencies are not installed" : false
 const T = realpathSync(mkdtempSync(join(tmpdir(), 'keel-codex-backup-')))
 after(() => rmSync(T, { recursive: true, force: true }))

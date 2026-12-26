@@ -50,7 +50,7 @@ export function decide({ app, project, messagingHere, devices, inboxMcp = null, 
     return refuse(`${name} reaches it through ${PLUGIN}, which isn't switched on in this project`, `Switch it on: keel project plugins add ${PLUGIN}@keel, then keel setup sync, then try again. ${useClaude}`)
   }
   const list = Array.isArray(devices?.devices) ? devices.devices : null
-  if (!list) return refuse("can't tell which Mac runs it: keel-board's device list isn't readable here", `Start keel-board (keel-board start) and try again. ${useClaude}`)
+  if (!list) return refuse("can't tell which Mac runs it: the board's device list isn't readable here", `Start the board (keel board start) and try again. ${useClaude}`)
   const master = list.find(d => Array.isArray(d?.masterProjects) && d.masterProjects.includes(project))
   if (!master) return refuse('this project has no master Mac', `Pick one in the board's Settings, Masters, and start its master. ${useClaude}`)
   const label = master.label || master.name || 'the master\'s Mac'
@@ -58,7 +58,7 @@ export function decide({ app, project, messagingHere, devices, inboxMcp = null, 
   if (master.self === true) {
     // This Mac is the master's: the answer above is this Mac's own.
   } else if (!Array.isArray(plugins)) {
-    return refuse(`${label}, which runs the master, has not published which plugins are on there`, `Update keel-board there (keel update), then try again. ${useClaude}`)
+    return refuse(`${label}, which runs the master, has not published which plugins are on there`, `Update Keel there (keel update), then try again. ${useClaude}`)
   } else if (!plugins.includes(PLUGIN)) {
     return refuse(`${PLUGIN} isn't switched on in this project on ${label}, which runs the master`, `Install ${PLUGIN} there too. ${useClaude}`)
   }

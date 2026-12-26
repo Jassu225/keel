@@ -202,7 +202,7 @@ bites, the same scheme works with one timestamp per top-level field (`worktree`,
 
 A Mac where the file lacks a project's profile (a new Mac, before its first
 sync) is caught, not run as a bare project:
-- the SessionStart line says so, with the fix (`keel-board start`);
+- the SessionStart line says so, with the fix (`keel board start`);
 - `create-worktree` stops instead of making a worktree with no copies or setup,
   when the daemon's `projects-sync.json` exists and lacks the project; with the
   file missing altogether (a keel-board too old to write it) it only warns;
@@ -232,9 +232,8 @@ the file):
 
 | Plugin | Declares (`keel-plugin.json`) | Claude add-ons |
 |---|---|---|
-| `keel` | commands `start-ticket`, `start` | SessionStart rules, time log, status line, phase guards, `/keel:*` |
+| `keel` | commands `start-ticket`, `start` | SessionStart rules, time log, status line, phase guards, `/keel:*`, the board's session notices |
 | `ks-karmasuite` | `events.worktree-setup` (`before`, `after`); jobs **`memory-push`, `memory-pull`** (its rules files need no declaring) | format and lint on Stop, Neon guard, skills, deploy, Slack templates |
-| `keel-board` | none: its own jobs are the daemon itself | session notices |
 | `keel-linear`, `keel-slack`, `keel-grain`, `keel-browser` | none | CLIs, MCP server, skills |
 
 ## AgentWorks (Mac A only)
@@ -248,8 +247,8 @@ the file):
     `agw-3` today), as plain worktrees.
 - **Settings:** master device A, `board` and `backup` on.
 - **Device:** `roots: ["~/git/agent-works"]`, no overrides.
-- **Plugins:** `keel` and `keel-board` only, so there are no jobs beyond the
-  daemon's own.
+- **Plugins:** `keel` only (the board is part of it), so there are no jobs beyond
+  the daemon's own.
 
 ## Daemon jobs
 

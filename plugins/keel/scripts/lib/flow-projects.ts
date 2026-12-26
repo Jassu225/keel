@@ -1,7 +1,7 @@
 /**
  * Asking keel-board's store whether a repository is a project already (D2): when a
  * second Mac adds a project, it takes the id the first Mac gave it instead of
- * making its own. `keel-board projects find --remote <r>… --json` prints the
+ * making its own. `keel board projects find --remote <r>… --json` prints the
  * store's project row that shares a remote, or `{}`; it exits 2 when the store
  * cannot answer.
  */
@@ -52,7 +52,7 @@ export function findStoreProject(remotes: string[], runner: Runner = run, ksRoot
   return { kind: 'row', id, name: typeof row.name === 'string' ? row.name : '', ...(unitPrefix ? { unitPrefix } : {}) };
 }
 
-// ── unit ids: `keel-board projects list | set-prefix | next-unit` (spec 8.10) ───
+// ── unit ids: `keel board projects list | set-prefix | next-unit` (spec 8.10) ───
 
 /** One project row of the store, as `projects list --json` prints it. */
 export interface StoreProjectRow {
@@ -89,7 +89,7 @@ function callFlow(args: string[], runner: Runner, ksRoot: string): FlowCall<stri
   return { kind: 'ok', value: out.stdout };
 }
 
-/** Every project row of the store (`keel-board projects list --json`). */
+/** Every project row of the store (`keel board projects list --json`). */
 export function listStoreProjects(runner: Runner = run, ksRoot: string = path.join(SCRIPTS_DIR, 'keel-root')): FlowCall<StoreProjectRow[]> {
   const r = callFlow(['projects', 'list', '--json'], runner, ksRoot);
   if (r.kind !== 'ok') return r;
@@ -114,7 +114,7 @@ export function setStorePrefix(id: string, prefix: string, runner: Runner = run,
   return r.kind === 'ok' ? { kind: 'ok', value: undefined } : r;
 }
 
-/** The next unit number of the project, never below `atLeast` (`keel-board projects next-unit`). */
+/** The next unit number of the project, never below `atLeast` (`keel board projects next-unit`). */
 export function nextStoreUnit(id: string, atLeast: number, runner: Runner = run, ksRoot: string = path.join(SCRIPTS_DIR, 'keel-root')): FlowCall<number> {
   const r = callFlow(['projects', 'next-unit', id, '--at-least', String(atLeast), '--json'], runner, ksRoot);
   if (r.kind !== 'ok') return r;
@@ -127,7 +127,7 @@ export function nextStoreUnit(id: string, atLeast: number, runner: Runner = run,
   return { kind: 'unavailable', reason: 'unreadable answer' };
 }
 
-/** The unit ids of the project's cards in the store, every device's (`keel-board projects units`): keel start's fallback when no number could be handed out. */
+/** The unit ids of the project's cards in the store, every device's (`keel board projects units`): keel start's fallback when no number could be handed out. */
 export function storeCardUnits(id: string, runner: Runner = run, ksRoot: string = path.join(SCRIPTS_DIR, 'keel-root')): FlowCall<string[]> {
   const r = callFlow(['projects', 'units', id, '--json'], runner, ksRoot);
   if (r.kind !== 'ok') return r;

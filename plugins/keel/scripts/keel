@@ -3,9 +3,10 @@
 #
 # It only hands each subcommand to the script that does the work, in this
 # folder, by path: no plugin lookup, no node start. The scripts keep their own
-# names (keel-board, the hooks and the other scripts run them by path); only the
-# names a person or agent types are these. keel-board's own command stays
-# `keel-board`.
+# names (the hooks and the other scripts run them by path); only the names a
+# person or agent types are these. `keel board …` is the board's own command
+# (../board/bin/keel-board); its old name `keel-board` (bin/keel-board) runs the
+# same file.
 #
 # Sandbox: Claude Code matches `sandbox.excludedCommands` on the words, so each
 # subcommand that needs to run outside the sandbox has its own entry
@@ -46,6 +47,8 @@ usage: keel <command> [args…]
 
   keel worktree remove …    back up and remove a worktree
 
+  keel board …              the board: open, status, peers, device-run … (no argument: its own list)
+
   keel help                 this list
 EOF
 }
@@ -68,6 +71,11 @@ case "$cmd" in
   (statusline) run statusline "$@" ;;
   (spec-metadata) run spec_metadata.sh "$@" ;;
   (hook) run keel-hook "$@" ;;
+  # The board's command as it is (arguments, stdin, TTY, exit code). Bare: `help`, which prints
+  # its list (its own default is `status`). KEEL_ROOT_KEEL_BOARD: another board folder (trials).
+  (board)
+    [ $# -gt 0 ] || set -- help
+    exec "${KEEL_ROOT_KEEL_BOARD:-${SCRIPTS%/*}/board}/bin/keel-board" "$@" ;;
   # Codex's status line; keel-codex names it to Codex.
   (codex-statusline) exec node --import "$SCRIPTS/node_modules/tsx/dist/loader.mjs" "$SCRIPTS/codex-statusline.ts" ;;
   (session)

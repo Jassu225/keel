@@ -9,6 +9,7 @@
 //   ~/.keel/plugins/<p>/code/.meta/<v>.json  { version, commit, madeAt, retiredAt, marketplace? (none: keel) }
 //   ~/.keel/plugins/<p>/code/.meta/hold.json { version, left, at }: a person's `use`, until a release after `left`
 //   ~/.keel/plugins/<p>/deps/<hash>/         npm ci once per scripts/package-lock.json
+//   ~/.keel/plugins/keel-board/code/current  → ../../keel/code/current/board (the board is part of keel)
 //
 // Commands (exit 0 done, 1 failed, 2 usage, 3 another run holds the lock):
 //   ensure [--json]          a copy for each wanted plugin that has none, from the clone as it is
@@ -16,16 +17,18 @@
 //                            the network); never moves an existing pointer
 //   update [--check] [--json] fetch, then new copies, dependencies, pointers, cleanup
 //                            (--check: fetch and compare only); --with <plugin,…> (ensure too):
-//                            those as well, by name (a first install asks for keel-board)
+//                            those as well, by name
 //   deps <copy folder>       the copy's CLI dependencies (scripts/node_modules → deps/<hash>)
 //   use <plugin> <version>   point `current` at a copy that is still here, older or newer (a rollback):
 //                            held there until a release newer than the one left (.meta/hold.json)
 //   status [--json]          each plugin's current version and copies, and what holds it
+//   link-board               keel-board's `current` → keel's board/ (ensure, update and use do it too)
 //   --only keel|others       (ensure, update) the keel marketplace's plugins, or the other marketplaces'
 //
 // Wanted: keel, and each other plugin of the keel marketplace that Claude Code has an
 // install record of here, that a listed project's keelPluginsApplied names, or that the shared list of
-// a project with a checkout here names, and those asked for with --with; keel-master wherever keel-board is.
+// a project with a checkout here names, and those asked for with --with; keel-master wherever keel is.
+// Never keel-board (docs/keel-board-merge-plan.md).
 //
 // Other marketplaces ("Step 5b: copies from other marketplaces"), only on a Mac without Claude Code, whose
 // own install serves both apps where it is: the plugins that depend on keel and that a project here lists,
@@ -44,7 +47,7 @@ import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { appsPresent, extraDirs } from './lib/apps.mjs';
-import { codeDir, configDir, copyMarketplace, depsDir, devPluginRoot, marketplacesDir, pluginDir } from './lib/keel-home.mjs';
+import { codeDir, configDir, copyMarketplace, depsDir, devPluginRoot, keelCopyRoot, marketplacesDir, pluginDir } from './lib/keel-home.mjs';
 import { cloneUrl, repoKey, urlTries, withoutSignIn } from './lib/market-source.mjs';
 
 export const MARKETPLACE = 'keel';
@@ -53,11 +56,19 @@ export const RETAIN_MS = 14 * 24 * 3600 * 1000;
 export const TMP_MS = 24 * 3600 * 1000;
 /**
  * Plugins copied exactly where another one is (docs/app-neutral-setup-plan.md, "Step 8"): keel-master is never
- * installed or listed, its launcher loads it from its copy, and a master needs keel-board.
+ * installed or listed, its launcher loads it from its copy.
  */
-export const WITH = new Map([['keel-master', 'keel-board']]);
+export const WITH = new Map([['keel-master', 'keel']]);
 /** Plugins every Mac gets. */
 export const ALWAYS = new Set(['keel']);
+/**
+ * keel-board is part of keel (docs/keel-board-merge-plan.md): keel's board/ folder, never copied from the
+ * marketplace. Its old `current` is a link to it, so what a Mac already has ends up in keel's board.
+ */
+export const BOARD = 'keel-board';
+export const BOARD_LINK = '../../keel/code/current/board';
+/** The first keel with the board inside. */
+export const BOARD_SINCE = '2.54.0';
 
 // No prompt of any kind: nobody watches most runs.
 const GIT_ENV = { GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '/usr/bin/false', GCM_INTERACTIVE: 'never', GIT_SSH_COMMAND: 'ssh -o BatchMode=yes -o ConnectTimeout=20' };
@@ -142,8 +153,6 @@ const expandRoot = (r, home) => (r === '~' ? home : r.startsWith('~/') ? join(ho
  * The keel-marketplace plugins named in any project's applied list, and in the shared list
  * (`settings.keelPlugins`) of each project with a checkout on this Mac: a listed plugin needs a copy
  * before `keel setup sync` can install it in Codex (docs/app-neutral-setup-plan.md, "Step 5").
- * keel-board only so, or by name (--with: a first install), never for a board switch: almost every
- * project has the board on, and a copy, once made, is kept.
  * @param {string} config @param {string} [home]
  */
 export function appliedPlugins(config, home = homedir()) {
@@ -172,6 +181,7 @@ export function appliedPlugins(config, home = homedir()) {
 export function wantedPlugins(offered, installed, applied, haveCopy) {
   const own = (/** @type {string} */ p) => ALWAYS.has(p) || installed.has(p) || applied.has(p) || haveCopy.has(p);
   return offered.filter((p) => {
+    if (p === BOARD) return false;
     const other = WITH.get(p);
     return other ? haveCopy.has(p) || (offered.includes(other) && own(other)) : own(p);
   });
@@ -286,11 +296,11 @@ export function offered(clone) {
   return { commit: c.text, name: typeof j?.name === 'string' ? j.name : null, plugins, bad };
 }
 
-/** The version `current` points to, or null. @param {string} plugin @param {string} home */
+/** The version `current` points to, or null (keel-board's link to keel's board/ is not one). @param {string} plugin @param {string} home */
 export function currentVersion(plugin, home) {
   try {
-    const t = readlinkSync(join(codeDir(plugin, home), 'current'));
-    return t.split('/').filter(Boolean).pop() ?? null;
+    const v = readlinkSync(join(codeDir(plugin, home), 'current')).split('/').filter(Boolean).pop() ?? '';
+    return VERSION_RE.test(v) ? v : null;
   } catch {
     return null;
   }
@@ -394,6 +404,67 @@ export function setCurrent(plugin, version, home, now = new Date()) {
 /** @param {string} plugin @param {string} home */
 const holdFile = (plugin, home) => join(codeDir(plugin, home), '.meta', 'hold.json');
 
+/** Whether keel-board's `current` is the link to keel's board/. @param {string} home */
+function boardLinked(home) {
+  try {
+    return readlinkSync(join(codeDir(BOARD, home), 'current')) === BOARD_LINK;
+  } catch {
+    return false;
+  }
+}
+/** Whether keel's copy in use has the board inside. @param {string} home */
+const keelHasBoard = (home) => readJson(join(codeDir('keel', home), 'current', 'board', '.claude-plugin', 'plugin.json'))?.name === BOARD;
+/** keel-board's own copies still here, oldest first. @param {string} home */
+function boardCopies(home) {
+  const dir = codeDir(BOARD, home);
+  try {
+    return readdirSync(dir).filter((v) => VERSION_RE.test(v) && isDir(join(dir, v))).sort(compareVersions);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Put keel-board's `current` where keel's copy says: the link while it has the board (keel-board's own copies are
+ * retired then, and its hold goes: the board is held with keel), else back on keel-board's newest own copy (a person
+ * went back to a keel from before), or gone when none is left. Repeating it changes nothing. The caller holds the lock.
+ */
+export function linkBoard(home, now = new Date(), log = () => {}) {
+  const dir = codeDir(BOARD, home);
+  const current = join(dir, 'current');
+  if (keelHasBoard(home)) {
+    if (!boardLinked(home)) {
+      mkdirSync(dir, { recursive: true });
+      const tmp = join(dir, `.current-${process.pid}`);
+      rmSync(tmp, { force: true });
+      symlinkSync(BOARD_LINK, tmp);
+      renameSync(tmp, current);
+      log(`${BOARD}: part of keel now: current → ${BOARD_LINK}`);
+    }
+    rmSync(holdFile(BOARD, home), { force: true });
+    for (const v of boardCopies(home)) {
+      const file = join(dir, '.meta', `${v}.json`);
+      const m = readJson(file) ?? { version: v };
+      if (!m.retiredAt) writeJson(file, { ...m, retiredAt: now.toISOString() });
+    }
+    return;
+  }
+  if (!boardLinked(home)) return;
+  const own = boardCopies(home).at(-1);
+  if (own) setCurrent(BOARD, own, home, now);
+  else rmSync(current, { force: true });
+  log(`${BOARD}: keel's copy has no board: ${own ? `current → ${own}` : 'no copy of it left here'}`);
+}
+
+/** linkBoard for a run that has other things to finish: a failure is only said. */
+function tryLinkBoard(home, log) {
+  try {
+    linkBoard(home, new Date(), log);
+  } catch (e) {
+    log(`${BOARD}: its link was not made: ${/** @type {Error} */ (e).message}`);
+  }
+}
+
 /**
  * The release a person went back from (`use`), or null: until a newer one is out, no update moves the
  * plugin. A hold counts only while `current` is where the person put it.
@@ -411,10 +482,21 @@ const isNewer = (/** @type {string} */ plugin, /** @type {string} */ version, /*
 /** The first releases that know a hold: an older keel moves every plugin on again; an older keel-board tries to update every hour. */
 export const HOLD_SINCE = { keel: '2.39.0', 'keel-board': '0.45.0' };
 
+/** The board after `use keel`: moved with it, and what a person has to know. @returns {string | null} */
+function useBoard(home, had, older, log) {
+  tryLinkBoard(home, log);
+  if (keelHasBoard(home)) return older ? 'to run its board: KEEL_BOARD_ALLOW_OLDER=1 keel board restart' : null;
+  if (!had) return null; // neither side of this `use` had the board inside keel
+  const own = currentVersion(BOARD, home);
+  return own
+    ? `this keel has no board inside, so keel-board is on its own copy ${own} (to run it: KEEL_BOARD_ALLOW_OLDER=1 keel-board restart)`
+    : "this keel has no board inside, and no copy of keel-board is left here: this version's board isn't on this Mac until keel is newer again";
+}
+
 /**
  * `use`: point a plugin at a copy that is still here.
  * @param {string} plugin @param {string} version
- * @returns {{ ok: true, from: string, to: string, held: string | null, warning?: string } | { ok: false, busy?: boolean, reason: string }}
+ * @returns {{ ok: true, from: string, to: string, held: string | null, warning?: string, board?: string } | { ok: false, busy?: boolean, reason: string }}
  */
 export function use(plugin, version, env = process.env, log = () => {}) {
   const p = paths(env);
@@ -423,6 +505,7 @@ export function use(plugin, version, env = process.env, log = () => {}) {
   if (!lock(p.lock)) return { ok: false, busy: true, reason: 'another keel-copies run holds the lock' };
   try {
     const from = currentVersion(plugin, p.home);
+    if (!from && plugin === BOARD && boardLinked(p.home)) return { ok: false, reason: `${BOARD} is part of keel now: keel setup copies use keel <version>` };
     if (!from) return { ok: false, reason: `Keel has no copy of ${plugin} in use here` };
     const dir = join(codeDir(plugin, p.home), version);
     const kept = status(env).find((x) => x.plugin === plugin)?.copies ?? [];
@@ -435,14 +518,16 @@ export function use(plugin, version, env = process.env, log = () => {}) {
     const was = heldFrom(plugin, p.home);
     const newest = was && compareVersions(was, from) > 0 ? was : from;
     const held = compareVersions(version, newest) < 0 ? newest : null;
+    const hadBoard = plugin === 'keel' && (boardLinked(p.home) || keelHasBoard(p.home));
     if (version !== from) setCurrent(plugin, version, p.home);
     if (held) writeJson(holdFile(plugin, p.home), { version, left: held, at: new Date().toISOString() });
     else rmSync(holdFile(plugin, p.home), { force: true });
+    const board = plugin === 'keel' ? useBoard(p.home, hadBoard, compareVersions(version, from) < 0, log) : null;
     const forgets = held && HOLD_SINCE[plugin] && compareVersions(version, HOLD_SINCE[plugin]) < 0;
     const warning = plugin === 'keel'
       ? `keel ${version} does not know this hold: its own next update (keel-board's daemon runs one within the hour) moves every plugin to the newest release again`
       : `keel-board ${version} does not know this hold: where another Mac runs a newer one, it tries to update, and restarts, every hour`;
-    return { ok: true, from, to: version, held, ...(forgets ? { warning } : {}) };
+    return { ok: true, from, to: version, held, ...(forgets ? { warning } : {}), ...(board ? { board } : {}) };
   } finally {
     unlock(p.lock);
   }
@@ -610,6 +695,8 @@ export function run(mode, env = process.env, log = (/** @type {string} */ m) => 
   try {
     const parts = [];
     if (only !== 'others') parts.push(runKeel(mode, p, env, log));
+    // Even when nothing moved: an older updater moves keel's copy, then runs this one's `keel setup shims` (ensure).
+    if (only !== 'others' && mode !== 'check') tryLinkBoard(p.home, log);
     if (only !== 'keel') parts.push(runOthers(mode, p, env, log));
     if (mode === 'update') cleanup(p.home, Date.now(), log);
     const first = ['updated', 'failed', 'available', 'current'].find((s) => parts.some((x) => x.state === s)) ?? 'current';
@@ -863,8 +950,10 @@ function runOthers(mode, p, env, log) {
   }
   const versionOf = (/** @type {string} */ n) => {
     if (typeof brings[n] === 'string') return brings[n];
-    const dev = devPluginRoot(n, env, p.home);
-    return dev ? (readJson(join(dev, '.claude-plugin', 'plugin.json'))?.version ?? null) : currentVersion(n, p.home);
+    // keel-board's version is keel's since the merge; its board/ (or, before, its own copy) says it.
+    if (n === BOARD && typeof brings.keel === 'string' && compareVersions(brings.keel, BOARD_SINCE) >= 0) return brings.keel;
+    const root = devPluginRoot(n, env, p.home) ?? (n === BOARD ? keelCopyRoot(n, p.home) : null);
+    return root ? (readJson(join(root, '.claude-plugin', 'plugin.json'))?.version ?? null) : currentVersion(n, p.home);
   };
   const out = [];
   const errors = [];
@@ -1043,7 +1132,7 @@ export function status(env = process.env) {
     const current = currentVersion(n, home);
     const mk = current ? copyMarketplace(join(dir, current)) : MARKETPLACE;
     const held = heldFrom(n, home);
-    out.push({ plugin: n, ...(mk === MARKETPLACE ? {} : { marketplace: mk }), current, ...(held ? { heldFrom: held } : {}), copies: readdirSync(dir).filter((v) => !v.startsWith('.') && v !== 'current').sort(compareVersions) });
+    out.push({ plugin: n, ...(mk === MARKETPLACE ? {} : { marketplace: mk }), current, ...(n === BOARD && boardLinked(home) ? { partOf: 'keel' } : {}), ...(held ? { heldFrom: held } : {}), copies: readdirSync(dir).filter((v) => !v.startsWith('.') && v !== 'current').sort(compareVersions) });
   }
   return out;
 }
@@ -1085,16 +1174,33 @@ function main(argv) {
     else if (!r.ok) process.stderr.write(`keel-copies: ${r.reason}\n`);
     else {
       process.stdout.write(`${plugin}: ${r.from === r.to ? `on ${r.to} already` : `${r.from} → ${r.to}`}${r.held ? `, held until a release newer than ${r.held}` : ''}\n`);
+      if (r.board) process.stdout.write(`${r.board}\n`);
       if (r.warning) process.stdout.write(`warning: ${r.warning}\n`);
     }
     return r.ok ? 0 : r.busy ? 3 : 1;
   }
+  if (cmd === 'link-board') {
+    const p = paths();
+    if (!lock(p.lock)) {
+      process.stderr.write('keel-copies: another keel-copies run holds the lock\n');
+      return 3;
+    }
+    try {
+      linkBoard(p.home, new Date(), (m) => process.stderr.write(`keel-copies: ${m}\n`));
+      return 0;
+    } catch (e) {
+      process.stderr.write(`keel-copies: ${/** @type {Error} */ (e).message}\n`);
+      return 1;
+    } finally {
+      unlock(p.lock);
+    }
+  }
   if (cmd === 'status') {
     const s = status();
-    process.stdout.write(json ? `${JSON.stringify(s)}\n` : s.map((x) => `${x.plugin}${x.marketplace ? `@${x.marketplace}` : ''}: ${x.current ?? '(no current)'} [${x.copies.join(', ')}]${x.heldFrom ? ` held until a release newer than ${x.heldFrom}` : ''}`).join('\n') + (s.length ? '\n' : ''));
+    process.stdout.write(json ? `${JSON.stringify(s)}\n` : s.map((x) => `${x.plugin}${x.marketplace ? `@${x.marketplace}` : ''}: ${x.partOf ? `part of ${x.partOf}` : (x.current ?? '(no current)')} [${x.copies.join(', ')}]${x.heldFrom ? ` held until a release newer than ${x.heldFrom}` : ''}`).join('\n') + (s.length ? '\n' : ''));
     return 0;
   }
-  process.stderr.write('usage: keel-copies.mjs ensure|update [--check] [--only keel|others] [--with <plugin,…>] [--json] | use <plugin> <version> [--json] | deps <copy folder> | status [--json]\n');
+  process.stderr.write('usage: keel-copies.mjs ensure|update [--check] [--only keel|others] [--with <plugin,…>] [--json] | use <plugin> <version> [--json] | deps <copy folder> | status [--json] | link-board\n');
   return 2;
 }
 

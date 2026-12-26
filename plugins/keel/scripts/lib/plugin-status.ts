@@ -6,6 +6,7 @@
  * No I/O here: plugin-sync.ts gathers `StatusInput`.
  */
 import type { ExternalRow } from './external.js';
+import { inKeel } from './plugin-list-edit.js';
 import { sameList } from './plugin-sync-plan.js';
 
 /**
@@ -80,10 +81,8 @@ export interface StatusProject {
 }
 
 const SYNC = 'keel setup sync';
-/** Not a plugin in Codex, and at work there all the same: Keel's own hooks run its part (scripts/keel-hook). */
-export const VIA_KEEL = ['keel-board@keel'];
 
-export function pluginStatus(projects: StatusProject[], has: { claude: boolean; codex: CodexStatus | null | 'absent'; /** VIA_KEEL's versions here (null: not on this Mac). */ viaKeel?: Record<string, string | null> }): PluginStatus {
+export function pluginStatus(projects: StatusProject[], has: { claude: boolean; codex: CodexStatus | null | 'absent' }): PluginStatus {
   const codex = has.codex !== 'absent' && has.codex?.codex && has.codex.setUp ? has.codex : null;
   const out: PluginStatus = { apps: [...(has.claude ? (['claude'] as const) : []), ...(codex ? (['codex'] as const) : [])], projects: [] };
   if (!codex && has.codex !== 'absent') {
@@ -116,17 +115,14 @@ export function pluginStatus(projects: StatusProject[], has: { claude: boolean; 
     };
     const codexCell = (key: string): PluginCell => {
       const c = codex!.plugins[key];
-      const via = c?.version ? undefined : has.viaKeel?.[key];
-      if (via === null) return absent(key, 'Keel');
-      if (via && applied === false) return { state: 'pending', version: via, why: 'the shared list has it, and it is not applied here yet' };
-      if (via) return { state: 'ok', version: via, why: "it works in Codex through Keel's own hooks, so Codex doesn't list it as a plugin" };
       if (c && c.version === null && !c.form) return { state: 'none', why: 'it has no Codex form: Codex loads nothing of it' };
       if (!c || c.version === null) return absent(key, 'Codex');
       const bad = codex!.hooks[p.id]?.[key];
       if (bad && !bad.unknown) return { state: bad.approve ? 'hooks' : 'broken', version: c.version, why: bad.why, ...(bad.fix ? { fix: bad.fix } : {}) };
       return c.held ? { state: 'waiting', version: c.version, why: c.held } : { state: 'ok', version: c.version, ...(bad ? { why: bad.why } : {}) };
     };
-    const keys = ['keel@keel', ...[...new Set(p.list ?? [])].filter((k) => k !== 'keel@keel').sort()];
+    // No row for what is part of keel now, though a list may still hold it.
+    const keys = ['keel@keel', ...[...new Set(p.list ?? [])].filter((k) => k !== 'keel@keel' && !inKeel(k)).sort()];
     out.projects.push({
       id: p.id,
       name: p.name,

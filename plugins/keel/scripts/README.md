@@ -18,14 +18,14 @@ keel config list
 - **`keel doctor [--json]`** — read-only check of tools, plugin folders,
   shims and PATH, config and secrets, sandbox excludes, keel-board store and
   daemon, and `keel-board:device` (info): this device's keel-board id and name
-  (`keel-board device-id --json`) and, with Firestore, whether the store is set up
-  for [several devices](../../keel-board/README.md#several-devices) (`meta/settings`,
+  (`keel board device-id --json`) and, with Firestore, whether the store is set up
+  for [several devices](../board/README.md#several-devices) (`meta/settings`,
   through the daemon's store-check); when it isn't, the fix is the one-time
   backfill command with this data dir filled in; and `keel-board:version`: this
-  device's keel-board against the store's ([Versioning](../../keel-board/README.md#versioning),
+  device's keel-board against the store's ([Versioning](../board/README.md#versioning),
   from the daemon's `version-status.json`), an error while it is behind on the
   data format (its board is read-only), a warning when behind on the release
-  or after a failed update, the fix `keel-board update`; `keel-board:release`: the
+  or after a failed update, the fix `keel board update`; `keel-board:release`: the
   daemon's last release check (a warning when a new Keel release is out, the fix
   `keel update`); and `plugins:copies`: a warning when the Keel commands here
   run another version than Claude loads in the checkout, the fix `keel
@@ -39,7 +39,8 @@ keel config list
   `sandbox:keel-setup`, an error, listed first). **`keel setup claude-settings
   [--yes] [--keel-board]`** (alias `sandbox`) — Claude runs it once you agree. With
   the sandbox on, it adds the Keel commands to `sandbox.excludedCommands`
-  (`keel-board`'s only when keel-board is enabled in the project, or `--keel-board`), the
+  (`keel board` and its old name `keel-board` on every Mac; a plugin's command only
+  where that plugin is), the
   deny rules `Bash(security *)` / `Bash(/usr/bin/security *)` (the sandbox does
   not block the Keychain, so without them the agent could print a token with
   `security find-generic-password -w`; the Keel CLIs call `security` themselves
@@ -65,7 +66,7 @@ keel config list
   keel-board's daemon and the store, with the fix for whatever is behind (usually
   `keel update`).
   **`keel update [--check] [--no-restart] [--json] [--auto]`** — brings every
-  Keel plugin on this machine (keel, keel-board, keel-master, keel-browser, keel-linear,
+  Keel plugin on this machine (keel with its board, keel-master, keel-browser, keel-linear,
   keel-slack, keel-grain, keel-messaging) to the newest release; a project's own plugins (KarmaSuite's
   ks-karmasuite) are not Keel's and are updated by hand. Installed:
   `claude plugin marketplace update keel`, then
@@ -77,7 +78,7 @@ keel config list
   (`--check` only says so). A
   clone: `git pull --ff-only`, only on a clean `main`, else it refuses. Then the
   new copy rewrites the shims and, unless `--no-restart`, restarts keel-board
-  (`keel-board update --no-fetch`) when it changed. `--check` only looks; `--json`
+  (`keel board update --no-fetch`) when it changed. `--check` only looks; `--json`
   prints one JSON line. One run at a time (a lock in `~/.keel/config`), logged to
   `~/.keel/config/update.log`. Exit 0 updated / current / available, 1 refused or
   failed, 2 usage, 3 another update is running. keel-board's daemon runs
@@ -127,7 +128,7 @@ keel config list
   still here (`keel setup copies status` lists them; one is kept 14 days after it was
   last used). Held there until a release newer than the one left; naming the one left
   ends the hold (that copy is kept as long as the hold lasts). After one of keel-board:
-  `KEEL_BOARD_ALLOW_OLDER=1 keel-board restart`. A keel older than 2.39 doesn't know holds
+  `KEEL_BOARD_ALLOW_OLDER=1 keel board restart`. A keel older than 2.39 doesn't know holds
   and updates everything again within the hour; a keel-board older than 0.45 tries to every hour. Claude Code's own
   installs stay as they are: a session's hooks run whichever is newer.
   **`keel setup shims`** — quiet: rewrites the
@@ -235,6 +236,15 @@ This plugin runs none. Format, lint and type checking are a project's own:
 commands of its own plugin or its repository. The phases run the type check and the
 tests; format and lint only where the project's rules, the plan or the user ask for them.
 
+### The board (`keel board …`)
+
+`keel board <sub> …` runs `board/bin/keel-board` of this keel by path, with no plugin
+lookup and no node start: arguments, stdin, TTY and exit code pass through. With no
+subcommand it prints the board's own list. `KEEL_ROOT_KEEL_BOARD` names another board
+folder (trials). `keel-board`, its old name (`bin/keel-board` and a `~/.local/bin` shim),
+runs the same file for open sessions and plugins outside this repo. See
+[the board's README](../board/README.md).
+
 ### Statusline, workflow lookup and session name
 
 - **`statusline`**: the settings `statusLine` command (shim `~/.local/bin/keel statusline`; `keel setup statusline` sets it in the KarmaSuite checkout). It prints session name (`@<name>`), context, branch, the checkout's Linear ticket as an OSC 8 link, and the rate-limit windows. Under `keel session start` (`KEEL_MOD_STATUSLINE=1`, exported by `keel session start`) it stops after session, context and branch: the keel plugin draws the ticket and phase pills and the rate limits under the prompt (`hooks/register.tsx`; see the plugin README, "Statusline").
@@ -256,7 +266,7 @@ New sessions are the project master's job (keel-master's `delegate`; `rules/keel
 - **`keel session start --cloud "<task>" [--app claude|codex] [--name <name>] [--dir <checkout>] [--env <id>]`** (`scripts/claude-keel-cloud`) starts a **cloud** session and returns. Without `--app` the agent is the one any session in that folder gets; the ticket's `app` is never changed by it. **Codex** (0.175 or newer, signed in with ChatGPT): `codex exec --cloud --json`, ended once the cloud has the task, which goes on without it; prints the session's id and `codex resume --cloud <id>`. It works on the folder's GitHub repository (refused without a GitHub origin, unless `--env` names a Codex cloud environment) and takes no name. Not taken within 110 s, or failed at once: what Codex said, exit 1. **Claude Code**: prints the session's link. `claude --cloud` needs a terminal just to say it started one: it gets one nobody sees (macOS's `script`), so no window is left to close and no tmux is needed. No link after 90 s, or Claude ending without one: what Claude said, exit 1.
 - **`keel auto-ready <dir> [--app claude|codex]`** (`lib/auto-ready.mjs`): whether a session of that agent can run in auto-mode in that folder, that is, reach the project's master by some route. Claude Code: always. Codex: keel-messaging switched on in the project here and on the Mac that runs the project's master (keel-board's `devices --json --cache`, `projectPlugins`). Exit 0 (warnings, such as no Inbox tool in Codex, on stderr) or 1 with the reason and the fix. keel-board's `writeAuto` runs it only for a ticket whose `app` isn't Claude Code.
 - **`keel session restart [<ticket>] [--rc] [--local-plugin <name>]… [--dry-run]`** replaces a ticket's session. `--local-plugin` (repeatable) loads an on-demand plugin in the new session (`keel-master` is the one), as for `keel session start`. When the ticket's live `state.yaml` has `auto.on: true` (auto-mode, "Auto-mode state" below) it adds `--rc` by itself, once, and says so; `--dry-run` prints that too. The ticket defaults to this checkout's unit (`workflow-unit`).
-  - It asks keel-board which Claude process works the ticket's worktree (`keel-board session <ticket> --json`; the daemon matches `~/.claude/sessions/<pid>.json` to cards by cwd). It picks the calling session when `$CLAUDE_PID` is one of them, else the newest.
+  - It asks keel-board which Claude process works the ticket's worktree (`keel board session <ticket> --json`; the daemon matches `~/.claude/sessions/<pid>.json` to cards by cwd). It picks the calling session when `$CLAUDE_PID` is one of them, else the newest.
   - It re-checks the pid's start time and command with `ps` before signalling it.
   - It opens a new window (without taking the focus) that runs the script again as `--apply …`. After 2 s, so the agent sees the output, that window SIGTERMs the old session (SIGKILL after 10 s), stops what it left running, and then becomes the new session. If no window can be opened, the old session is left as it is. The old window closes, also when `keel session start` was typed there: the shell it was typed in is ended (SIGHUP), which closes that tab or pane and no other. The same closes the tmux window of a session started before keel 2.19.
   - `--stop-shells` (inside a Claude session) replaces nothing: it stops what the session's shells left running and prints each one (command, folder, port), for the handoff's "Was running". Agents run it before writing the handoff.
@@ -292,11 +302,11 @@ They run `open` / `osascript` (the restart also `ps` and `kill`), which the Bash
 
 ### Project masters (`keel master start`, `keel master restart`)
 
-Every project can have its own master: the long-lived session that does the work the user hands it and, where Briefing applies, runs keel-board's Briefing (`plugins/keel-master`, contract `plugins/keel-board/docs/briefing.md`, `docs/master-per-project-plan.md`). Which project a master belongs to, its name and root come from `lib/master-project.sh`, which reads `~/.keel/config/projects.json`.
+Every project can have its own master: the long-lived session that does the work the user hands it and, where Briefing applies, runs keel-board's Briefing (`plugins/keel-master`, contract `plugins/keel/board/docs/briefing.md`, `docs/master-per-project-plan.md`). Which project a master belongs to, its name and root come from `lib/master-project.sh`, which reads `~/.keel/config/projects.json`.
 
 - **`keel master start [--project <id>] [--dry-run]`** (`scripts/claude-keel-master`) starts a project's master: `keel session start --local-plugin keel-master --name <name>-master --session-id <new uuid> --remote-control <name>-master "/keel-master:start"` in the project's main checkout.
   - **The project** is `--project <id>`, else `$KEEL_MASTER_PROJECT` (inside a master session), else the project of the folder it runs in (`keel project id`). Its root is the first of its `roots` that exists (`~/` expanded), its name the list's `name`. `<name>-master` is the Claude peer name and the Remote Control name (`karmasuite-master`, `agent-works-master`; every character but A-Z a-z 0-9 _ - becomes `-`). `--dry-run` prints the project, the paths and the command and starts nothing.
-  - Before Claude starts it writes `<keel-board data dir>/master/<project id>/session.json` (`{ v, sessionId, pid: null, tmuxPane: null, cwd, startedAt, handoff }`). The data dir comes from `plugins/keel-board/src/lib/datadir.mjs`; `handoff` carries over from the previous file. The plugin's mod fills in `pid`.
+  - Before Claude starts it writes `<keel-board data dir>/master/<project id>/session.json` (`{ v, sessionId, pid: null, tmuxPane: null, cwd, startedAt, handoff }`). The data dir comes from `plugins/keel/board/src/lib/datadir.mjs`; `handoff` carries over from the previous file. The plugin's mod fills in `pid`.
   - It exports `KEEL_MASTER_DIR` (that project folder; an inherited value is kept only when it is this project's), `KEEL_MASTER_HANDOFFS` (`$KEEL_MASTER_DIR/handoffs`: in keel-board's data dir, no longer in the project's `workflow/`), `KEEL_MASTER_PROJECT` (the id), `KEEL_MASTER_PROJECT_NAME` and `KEEL_MASTER_NAME` (`<safe name>-master`: the peer and Remote Control name). Without `--project`, `$KEEL_MASTER_PROJECT` is used, else the folder name of `$KEEL_MASTER_DIR` — only when it is a project of this Mac's list (the old single master's folder, `<dataDir>/master`, is not) — else the project of the current folder.
   - Always in a terminal window, and closing it ends the master. Typed in a terminal it runs there; otherwise (the keel-board daemon, an agent) in a new window (`lib/terminal.sh`). When no window opens it starts without one (above); when that fails too it says so and exits 1. `--here` (internal: the restart's new window) runs in this terminal; `--pane <p>`, `--detached` and `--no-viewer` are accepted and ignored (older callers).
   - It refuses when that project's master is running or starting: `session.json`'s pid is a running Claude process; or, with no pid yet, its session id is a live interactive session in `~/.claude/sessions/*.json`; or `session.json` is under 3 minutes old (still starting). Replace a live master with the restart below.
@@ -306,7 +316,7 @@ Every project can have its own master: the long-lived session that does the work
   - **`--stop`** records the handoff the same way (the same freshness check; `--force` skips it) and ends the session and what it left running. It starts nothing: this is the end of `/keel-master:stop`, what the board's Stop master asks for.
   - Log: `~/Library/Logs/claude-keel-restart.log`.
 
-With several keel-board devices, a project's master runs on the device chosen for it in keel-board's Settings → Masters: only that device's daemon starts it, on Start only (one that is gone is marked stopped, never restarted), and a board on another device sends Brief me / Restart / Stop through the store (keel-board README, "Several devices").
+With several keel board devices, a project's master runs on the device chosen for it in keel-board's Settings → Masters: only that device's daemon starts it, on Start only (one that is gone is marked stopped, never restarted), and a board on another device sends Brief me / Restart / Stop through the store (keel-board README, "Several devices").
 
 The ticket form (`keel session restart [<ticket>] [--dry-run]`) is unchanged. `keel master start` needs the same sandbox exclusion as the others (`"keel master start *"`); the keel-board daemon runs it unsandboxed.
 
@@ -482,7 +492,7 @@ under `workflow/<user>/units/`, its worktree and its branch are lower case
   letter. `keel project add` asks at a terminal (`--prefix` gives it; with no
   terminal the project is added without one); `keel project prefix <P>` sets or
   changes it later. It is kept in the registry (`unitPrefix`) and on the store's
-  `projects/<id>` row (`keel-board projects set-prefix`, a transaction that refuses
+  `projects/<id>` row (`keel board projects set-prefix`, a transaction that refuses
   a prefix another project has); a Mac joining the project takes the store's.
 - **`keel start`** never asks. With no prefix yet it makes the rule's one and keeps
   it when nothing clashes; on a clash it stops with the text `This project has no
@@ -491,7 +501,7 @@ under `workflow/<user>/units/`, its worktree and its branch are lower case
   An agent asks the user and runs `keel project prefix` itself: it needs no
   terminal. `keel doctor` (`project:prefix`) lists the projects on this Mac
   that have none yet.
-- **The number** is the store's (`keel-board projects next-unit <id> --at-least
+- **The number** is the store's (`keel board projects next-unit <id> --at-least
   <n>`: a counter on the project's row, in a transaction), never below the
   highest `<PREFIX>-<n>` in the project's unit folders (main checkout and
   worktrees) and local branches plus one. Without the store (keel-board not set up,

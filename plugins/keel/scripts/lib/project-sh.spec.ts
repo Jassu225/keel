@@ -45,7 +45,7 @@ function fixture() {
   mkdirSync(cfg, { recursive: true })
   const profileDirs: string[] = []
   // keel-board, unless a test brings its own stub: one that cannot answer. Without it
-  // keel-root would find this clone's real plugins/keel-board beside the scripts.
+  // keel-root would find this clone's real board/ beside the scripts.
   const noFlow = join(base, 'keel-board-none')
   mkdirSync(join(noFlow, 'bin'), { recursive: true })
   writeFileSync(join(noFlow, 'bin', 'keel-board'), `#!/bin/bash\necho "keel-board: not set up here" >&2\nexit 2\n`, { mode: 0o755 })
@@ -654,10 +654,10 @@ test('remove_worktree: runs in the main checkout of any project on the list', ()
 
 test('remove_worktree: only a project keel-board follows, with its backup on, is backed up to the cloud', () => {
   const f = fixture()
-  // A keel-board that says the backup is on and records what it is asked to archive.
-  const bin = join(f.base, 'bin')
+  // A board that says the backup is on and records what it is asked to archive.
+  const bin = join(f.base, 'board', 'bin')
   const calls = join(f.base, 'keel-board-calls')
-  mkdirSync(bin)
+  mkdirSync(bin, { recursive: true })
   writeFileSync(join(bin, 'keel-board'), `#!/bin/bash\necho "$*" >> "${calls}"\nexit 0\n`, { mode: 0o755 })
   const kar = workflowRepo(f, 'kar')
   const mine = workflowRepo(f, 'mine')
@@ -668,7 +668,7 @@ test('remove_worktree: only a project keel-board follows, with its backup on, is
   const data = join(f.base, 'flow-data')
   mkdirSync(data)
   writeFileSync(join(data, 'tracked.json'), JSON.stringify({ [join(kar, '.git')]: { id: karId, name: 'kar', root: kar, backup: true } }))
-  const env = { KEEL_BOARD_DATA: data, PATH: `${bin}:${process.env.PATH ?? ''}` }
+  const env = { KEEL_BOARD_DATA: data, KEEL_ROOT_KEEL_BOARD: join(f.base, 'board') }
   const remove = (repo: string, name: string, id: string) => {
     const wt = f.worktree(repo, name)
     workflow(wt, id)
@@ -734,7 +734,7 @@ test('ksp_project_id and ksp_flow_follows: the list says the project, keel-board
   assert.equal(follows(mine), 1, 'listed, but not followed')
   assert.equal(follows(unlisted), 1, 'followed ids matter only for listed projects')
   // The data folder defaults to the per-Mac one under HOME.
-  assert.equal(f.sh('ksp_flow_data_dir').out, join(f.home, '.keel', 'plugins', 'keel-board', 'data'))
+  assert.equal(f.sh('ksp_flow_data_dir').out, join(f.home, '.keel', 'plugins', 'keel', 'data', 'board'))
   // A broken file follows nothing.
   writeFileSync(join(data, 'tracked.json'), 'not json')
   assert.equal(follows(kar), 1)
@@ -3177,16 +3177,14 @@ test('keel-project profile set|unset|replace: the references are checked before 
   assert.deepEqual(readRegistry(f.file).projects[id].keelProfile, { ticketPrefixes: ['Z'] })
 })
 
-test('never silent: a project just joined here (no list, no profile) stops create-worktree until the sync brings them; not where keel-board never ran, or its board is off', () => {
+test('never silent: a project just joined here (no list, no profile) stops create-worktree until the sync brings them; not where no sync file was written, or its board is off', () => {
   const f = fixture()
   const kar = workflowRepo(f, 'kar')
   f.add(kar)
   f.imported()
   const { dir, env } = boardData(f)
+  assert.equal(f.sh(`ksp_sync_stops "${kar}"`, { env }).status, 1, 'no daemon has synced here: warn only')
   writeFileSync(join(dir, 'projects-sync.json'), JSON.stringify({ lastSyncAt: 'x', projects: {} }))
-  assert.equal(f.sh(`ksp_sync_stops "${kar}"`, { env }).status, 1, 'keel-board never ran here')
-  mkdirSync(join(dir, 'daemon'), { recursive: true })
-  writeFileSync(join(dir, 'daemon', 'build.json'), '{"version":"0.45.0"}')
   assert.match(f.sh(`ksp_sync_stops "${kar}"`, { env }).out, /hasn't synced project settings yet/)
   assert.equal(f.run('create-worktree', ['kar-1'], { cwd: kar, env }).status, 1)
   assert.equal(existsSync(join(f.base, 'kar-worktree', 'kar-1')), false)
@@ -3196,22 +3194,28 @@ test('never silent: a project just joined here (no list, no profile) stops creat
   assert.equal(f.sh(`ksp_sync_stops "${kar}"`, { env }).status, 1, 'its board is off')
 })
 
-test('never silent: keel-board on, no profile and this Mac not synced → create-worktree stops and the session says so; synced, or a profile, or keel-board off → nothing', () => {
+test('never silent: board on, no profile and this Mac not synced → create-worktree stops and the session says so; synced, or a profile, or board off → nothing', () => {
   const f = fixture()
   const kar = workflowRepo(f, 'kar')
   f.add(kar)
   f.imported()
   const { dir, env } = boardData(f)
-  const message = "Keel: this Mac hasn't synced project settings yet; run `keel-board start`."
+  const message = "Keel: this Mac hasn't synced project settings yet; run `keel board start`."
   const id = f.id(kar)
   const make = (name: string) => f.run('create-worktree', [name], { cwd: kar, env })
 
-  // keel-board is not switched on in the project: nothing to say
+  // the project's board is off: nothing to say
+  const board = (on: boolean) => {
+    const reg = JSON.parse(readFileSync(f.file, 'utf8'))
+    reg.projects[id].board = on
+    writeFileSync(f.file, JSON.stringify(reg))
+  }
+  board(false)
   assert.equal(f.sh(`ksp_sync_missing "${kar}"`, { env }).status, 1)
   assert.doesNotMatch(sessionStart(f, kar, env), /hasn't synced/)
   assert.equal(make('plain-1').status, 0, 'runs as today')
 
-  switchOn(kar, 'keel-board')
+  board(true)
   // no projects-sync.json at all (a keel-board too old to write it, or not started): the session line says so and
   // create-worktree only warns on stderr and goes on, so an older keel-board never blocks making a worktree
   assert.equal(f.sh(`ksp_sync_missing "${kar}"`, { env }).out, message)

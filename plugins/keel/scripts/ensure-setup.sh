@@ -20,11 +20,11 @@
 #      is on the list, or when the Linear key is missing in a project whose
 #      profile names Linear as a source. Also said (docs/project-layers-contract.md,
 #      section 8): the project list is not valid JSON (and whether keel-board's last
-#      good copy is read meanwhile), and, in a project with keel-board switched on and
-#      no profile, that this Mac has not synced project settings yet (`keel-board start`)
+#      good copy is read meanwhile), and, in a project with its board on and
+#      no profile, that this Mac has not synced project settings yet (`keel board start`)
 # In a folder that is not a project on the list, steps 4 and 5 add nothing
 # (except the "no project yet" line).
-# TRY MODE (KEEL_TRY=1, set only by plugins/keel-board/stash/bin/keel-board-try): a test run of
+# TRY MODE (KEEL_TRY=1, set only by plugins/keel/board/stash/bin/keel-board-try): a test run of
 # a clone with its own config folder (KEEL_CONFIG_DIR, ~/.config/keel-try). Nothing
 # is written outside the try folders: step 1 never
 # rewrites the ~/.local/bin shims, and step 3 never imports the legacy checkout
@@ -192,7 +192,7 @@ $(cat "$ROOT/rules/keel-rules-ticket.md")"
 
 }Keel: this project's shared plugin list changed and is being applied on this Mac now; this session loads the change at /reload-plugins or its next start. Mention it once only if the user asks about a plugin."
   fi
-  # keel-board is on in this project and this Mac has not synced its settings yet.
+  # This project's board is on and this Mac has not synced its settings yet.
   if [ "$LISTED" = 1 ] && SYNC_NOTE="$(ksp_sync_missing "$CWD" 2>/dev/null)"; then
     CTX="${CTX:+$CTX
 

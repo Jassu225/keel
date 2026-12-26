@@ -70,7 +70,7 @@
 #                    session: it may end its turn with the question still open). key is a checksum of the call, never
 #                    its text. Read only beside a live record that counts, so a crashed session's is harmless.
 #
-#   SessionStart     keel-board's own check (its bootstrap.sh) in a project with keel-board on: starts it when it
+#   SessionStart     keel-board's own check (its bootstrap.sh) in a project with its board on: starts it when it
 #                    isn't running, and shows its line when this Mac is behind. Waits 5 s at most; a first build
 #                    goes on in the background. Not with KEEL_ROOT_KEEL_BOARD set: a trial of other code must
 #                    never become this Mac's daemon.
@@ -333,11 +333,11 @@ esac
 board_check() {
   local b d n
   [ -z "$AGENT" ] && [ "$SOURCE" != compact ] && [ -z "${KEEL_ROOT_KEEL_BOARD:-}" ] || return 0
-  . "$SCRIPTS/lib/project.sh" 2>/dev/null && . "$SCRIPTS/lib/keel-root.sh" 2>/dev/null || return 0
-  ksp_plugin_on keel-board "$CWD" || return 0
+  . "$SCRIPTS/lib/keel-config.sh" 2>/dev/null && . "$SCRIPTS/lib/project.sh" 2>/dev/null && . "$SCRIPTS/lib/keel-root.sh" 2>/dev/null || return 0
+  ksp_switch board "$CWD" || return 0
   b="$(ksr_live_root keel-board 2>/dev/null)" && [ -f "$b/scripts/bootstrap.sh" ] || return 0
   d="$(mktemp -d "${TMPDIR:-/tmp}/keel-board-check.XXXXXX")" || return 0
-  ( trap '' HUP; KEEL_BOARD_HOOK=1 KEEL_BOARD_IF_DOWN=1 "$b/scripts/bootstrap.sh" >"$d/out"; : >"$d/done" ) </dev/null >/dev/null 2>&1 &
+  ( trap '' HUP; KEEL_BOARD_HOOK=1 KEEL_BOARD_IF_DOWN=1 "$b/scripts/bootstrap.sh" >"$d/out" <<<"$INPUT"; : >"$d/done" ) </dev/null >/dev/null 2>&1 &
   for ((n = 0; n < 50; n++)); do [ -f "$d/done" ] && break; sleep 0.1; done
   [ -f "$d/done" ] || return 0
   jq -r '.systemMessage // empty' "$d/out" 2>/dev/null

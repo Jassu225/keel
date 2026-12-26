@@ -1,0 +1,4 @@
+#!/bin/bash
+# The old name of `keel board`, for open sessions and plugins outside this repo: the same file.
+root="${KEEL_ROOT_KEEL_BOARD:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/board}"
+exec "$root/bin/keel-board" "$@"

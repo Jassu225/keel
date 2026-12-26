@@ -14,14 +14,14 @@ subagent per source does the reading**, so the source text never fills your
 context.
 
 Rules that apply throughout (the master instructions have the rest): the only
-write path is `keel-board briefing …`; there is no archive and you never ask for
+write path is `keel board briefing …`; there is no archive and you never ask for
 one; a due time the user set (`dueSetByYou`) is never changed; `slack`, `grain`
-and `keel-board` are the first word of each Bash command, one call per command,
+and `keel` are the first word of each Bash command, one call per command,
 no pipes or loops; never supply `SLACK_TOKEN` or Grain's token.
 
 ## 0. Which sources (you)
 
-Run `keel-board briefing context --json` and read `settings.sources`: the
+Run `keel board briefing context --json` and read `settings.sources`: the
 sources this run reads, in order (`slack`, `grain`). The board works them out:
 the ones checked under Settings → Briefing → Read from (Slack when never saved)
 that the project can use (keel's `project-context` lists them: its plugin is
@@ -53,7 +53,7 @@ from the last finished run's cursor like any pass, so one run covers everything
 missed. Open it with `--trigger catchup` and no slot.
 
 ```bash
-keel-board briefing run start --trigger <trigger> [--slot <HH:MM>] --json
+keel board briefing run start --trigger <trigger> [--slot <HH:MM>] --json
 ```
 
 Note `uid` (the run id), `startedAt` and `previousCursor`. The window to read:
@@ -87,7 +87,7 @@ has).
 ## 3. Close the run (you)
 
 ```bash
-keel-board briefing run finish <RUN> --cursor <TO> --added <created> --updated <updated> --summary "<one line>"
+keel board briefing run finish <RUN> --cursor <TO> --added <created> --updated <updated> --summary "<one line>"
 ```
 
 A back-fill (`--since` or `--only`) closes with `--keep-cursor` in place of
@@ -98,7 +98,7 @@ added up). On a failure leave the cursor where it was, so the next pass reads
 the window again:
 
 ```bash
-keel-board briefing run finish <RUN> --added <n> --updated <n> --failed "<what went wrong, one line>"
+keel board briefing run finish <RUN> --added <n> --updated <n> --failed "<what went wrong, one line>"
 ```
 
 ## 4. Report

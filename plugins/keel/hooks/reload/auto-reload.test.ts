@@ -365,6 +365,18 @@ describe('the live plugin folder', () => {
     expect(await liveRoot('keel', ctx(files, dirs, `${HOME}/kar/wt/b`))).toBe(`${CACHE}/keel/1.0.6`)
   })
 
+  test("keel-board: the clone's keel/board before its plugins/keel-board; as a sibling, the keel plugin's board/", async () => {
+    const at = (dir: string) => ({ [`${dir}/.claude-plugin/plugin.json`]: pluginJson('keel-board', '1.0.0') })
+    const board = `${HOME}/git/ks/plugins/keel/board`
+    const old = `${HOME}/git/ks/plugins/keel-board`
+    const markets = { [`${HOME}/.claude/plugins/known_marketplaces.json`]: DIRECTORY_MARKETS }
+    expect(await liveRoot('keel-board', ctx({ ...markets, ...at(board), ...at(old) }, [board, old]))).toBe(board)
+    expect(await liveRoot('keel-board', ctx({ ...markets, ...at(old) }, [old]))).toBe(old)
+    const loaded = `${CACHE}/keel/2.54.0`
+    const sibling = { ...ctx(at(`${loaded}/board`), [`${loaded}/board`]), pluginsDir: `${CACHE}/keel`, keelDir: loaded }
+    expect(await liveRoot('keel-board', sibling)).toBe(`${loaded}/board`)
+  })
+
   test('a marketplace-mode registry entry is ignored; a clone (local) one counts', async () => {
     const reg = (mode: string) => ({ [`${HOME}/.config/keel/plugins.json`]: JSON.stringify({ 'keel-board': { root: `${HOME}/clone/keel-board`, mode } }) })
     const dirs = [`${HOME}/clone/keel-board`]
@@ -436,7 +448,7 @@ function dirMarketplace(on: On, versions: { keel: string; flow: string }, box: {
   on('fs.exists', () => ({ value: false }))
   on('fs.list', () => ({ value: [] }))
   on('fs.stat', (_$, e) => ({
-    value: { kind: e.path === `${CLONE}/plugins/keel` || e.path === `${CLONE}/plugins/keel-board` ? ('dir' as const) : ('other' as const), size: 1, mtimeMs: 1, isLink: false },
+    value: { kind: e.path === `${CLONE}/plugins/keel` || e.path === `${CLONE}/plugins/keel/board` ? ('dir' as const) : ('other' as const), size: 1, mtimeMs: 1, isLink: false },
   }))
   on('fs.read', (_$, e) => {
     const path = e.path
@@ -445,7 +457,7 @@ function dirMarketplace(on: On, versions: { keel: string; flow: string }, box: {
       ? DIRECTORY_MARKETS
       : path.endsWith('/keel/.claude-plugin/plugin.json')
         ? pluginJson('keel', versions.keel)
-        : path === `${CLONE}/plugins/keel-board/.claude-plugin/plugin.json`
+        : path === `${CLONE}/plugins/keel/board/.claude-plugin/plugin.json`
           ? pluginJson('keel-board', versions.flow)
           : ''
     return { value }
@@ -487,8 +499,12 @@ test('in a clone, a plugin.json version change reloads the plugins once, never w
   await clock.advance(180_000)
   expect(runs).toHaveLength(0)
 
-  // An update lands while a turn runs (the box is empty).
+  // An update lands while a turn runs (the box is empty). The board's own manifest isn't compared:
+  // it comes with keel's version.
   versions.flow = '0.3.0'
+  await clock.advance(120_000)
+  expect(runs).toHaveLength(0)
+  versions.keel = '1.0.7'
   await $.turn.start({ turnId: 't1', text: 'work' })
   await clock.advance(120_000)
   expect(runs).toHaveLength(0)

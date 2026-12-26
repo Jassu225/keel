@@ -1,0 +1,634 @@
+#!/bin/bash
+# keel board — the board's command (keel's `keel board <sub>`; its old name `keel-board` on PATH
+# runs this same file).
+#
+#   keel board start             start the daemon (+ PocketBase when it is the store) and the board (no browser tab); builds/installs on first run
+#   keel board open              build and open the board UI in the browser
+#   keel board close             stop the board UI server
+#   keel board stop              stop everything — board UI, daemon, and PocketBase (if running)
+#   keel board restart           stop, then start: daemon and board re-read their config (after a keel config change)
+#   keel board status            print daemon, store (PocketBase or Firestore + offline outbox) and board status
+#   keel board store-switch --go --project <gcp id> --credentials <key.json>
+#                             move this Mac from PocketBase onto the shared Firestore database: copy, switch, restart (asks first; needs a terminal)
+#   keel board migrate-projects [--project <id|name>] [--go [--take-over <device id>]]
+#                             the one-time move of the store and bucket into the per-project format (report; --go asks once, then moves; needs a terminal;
+#                             --take-over finishes a move another Mac claimed and left, once it has not been seen for 10 min)
+#   keel board daemon            run the ingester in the foreground (debug)
+#   keel board set-project PATH  retired: projects are added with `keel project add` (in the project's folder)
+#   keel board archive PATH      archive one worktree's transcript+workflow to GCS (its project's folder; --project <id|name> names it)
+#   keel board backup [--project <id|name>] [--unit U]   back up transcripts (per project; the cwd's project, else the only one)
+#   keel board restore --unit U [--project <id|name>]    restore a unit's transcripts from the cloud
+#   keel board backfill-archive  archive all completed (worktree-removed) workflows (--project <id|name>)
+#   keel board backup-enabled    exit 0 if cloud (GCS) backup is on for the project (--project <id|name>, else the current folder's; its own settings, else the shared ones), else 1
+#   keel board session [UNIT]    the Claude process (pid, tmux pane) live in a unit's worktree; --project <id|name>, --json
+#   keel board device-id         this device's id on the shared board; --json
+#   keel board devices           every device on the shared board: label, name, id, last seen, master (the daemon's cache; --live: the store); --json
+#   keel board peers             every running Claude session on every device: ticket, title, state, address (bridge:<id>), pane; --md, --json
+#   keel board auto on|off|status   auto-mode of the current worktree's unit (--unit <id>, --json): writes `auto` in its state.yaml and lifts / restores its git commit and push ask rules
+#   keel board master-address    where to message a project's master (its peer name, Remote Control address, device, state); --project <id|name>, --json; exit 1 and why when it can't be reached
+#   keel board device-run <device> <command> [<arg>] [--project <id|name>] [--from <who>] [--wait [s]] [--auto]
+#                             the message board: a device's daemon runs one command (ping, start-ticket [--auto], new-session, restart-session, backup, auto <unit> on|off, sync-plugins)
+#   keel board commands          the newest commands on the message board, with their outcome
+#   keel board inbox-check       this Mac's Plannotator Inbox: running, on the tailnet, linked; fixes leftover Tailscale mappings and restarts it (--dry-run: only look)
+#   keel board card-owner UNIT   which device a card is on; --project <id|name> (else the cwd's project), --json
+#   keel board card-move UNIT    move a card to this device (only once its owner no longer works it); --project <id|name>
+#   keel board projects find --remote <r> [--remote <r>…] [--json]
+#                             the store's project row sharing a git remote ({} when none)
+#   keel board master stop|start [--project <id|name>]
+#                                keep a project's master stopped (no restarts, no scheduled runs), or start it again
+#   keel board desk show REF     a Desk card (KS-D7) or item (KS-D7.2): what an agent runs for a pasted reference
+#   keel board briefing CMD      the master's Briefing CLI: context, find, add, evidence, run, daily
+#   keel board update            the same as `keel update`: fetch the newest release, then rebuild and restart the board
+#                             where board/ changed (--dry-run; --no-fetch: the board's part only)
+set -euo pipefail
+
+PLUGIN_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+# The data dir, the SAME as hooks/daemon/board (src/lib/datadir.mjs): one per
+# Mac (docs/ks-flow-multi-project-spec.md D5), ~/.keel/plugins/keel/data/board
+# (scripts/keel-home.sh; KEEL_BOARD_DATA overrides), whatever the current folder. Which
+# project a command about a unit means comes from the cwd through the
+# daemon's <dataDir>/tracked.json, or --project (D6).
+#
+# TRY MODE (KEEL_TRY=1, set only by stash/bin/keel-board-try): a separate test setup. Its
+# own data folder (.../keel-board/try), launchd job (com.keel.board.try),
+# board port (4318) and PocketBase port (8091); every command below addresses
+# those and nothing of the normal setup (not its job, folder, board or PocketBase).
+. "$PLUGIN_ROOT/scripts/keel-home.sh"
+TRY=0
+[ "${KEEL_TRY:-}" = 1 ] && TRY=1
+DATA_DIR="$(kh_board_data)"
+if [ "$TRY" = 1 ]; then
+  if kh_is_normal_board_data "$DATA_DIR"; then
+    echo "keel-board: try mode (KEEL_TRY=1) is pointed at the normal data folder ($DATA_DIR): refusing. Unset KEEL_BOARD_DATA, or use stash/bin/keel-board-try." >&2
+    exit 1
+  fi
+  # Its own Keel config folder (stash/bin/keel-board-try makes it), never ~/.keel/config.
+  export KEEL_CONFIG_DIR="${KEEL_CONFIG_DIR:-$HOME/.config/keel-try}"
+fi
+# Hand the resolved dir to every child. Without this, node entrypoints re-derive
+# it from the CWD (src/lib/datadir.mjs), so running `keel board backup` from another
+# repo silently read a data dir with no board-settings.json and reported "GCS
+# archive is disabled" — the resolution above, including the "exactly one
+# configured project" fallback, applied only to this shell script.
+export KEEL_BOARD_DATA="$DATA_DIR"
+DAEMON_DIR="$DATA_DIR/daemon"
+UID_NUM="$(id -u)"
+if [ "$TRY" = 1 ]; then
+  LABEL="com.keel.board.try"
+  # The port options are ignored here: what the environment holds may be the normal ports.
+  BOARD_PORT="${KEEL_TRY_BOARD_PORT:-4318}"
+  PB_PORT="${KEEL_TRY_PB_PORT:-8091}"
+  # Never the normal ports (stop and close kill what listens on them) and never each other.
+  for _p in "board:$BOARD_PORT" "PocketBase:$PB_PORT"; do
+    case "${_p#*:}" in
+      "" | *[!0-9]*) echo "keel-board: the try ${_p%%:*} port '${_p#*:}' is not a number: refusing." >&2; exit 1 ;;
+      4317 | 8090) echo "keel-board: the try ${_p%%:*} port ${_p#*:} is the normal keel-board's port: refusing (try defaults: board 4318, PocketBase 8091)." >&2; exit 1 ;;
+    esac
+    { [ "${_p#*:}" -ge 1 ] && [ "${_p#*:}" -le 65535 ]; } || { echo "keel-board: the try ${_p%%:*} port ${_p#*:} is not a port number: refusing." >&2; exit 1; }
+  done
+  [ "$BOARD_PORT" != "$PB_PORT" ] || { echo "keel-board: the try board and PocketBase ports are both $BOARD_PORT: refusing." >&2; exit 1; }
+else
+  LABEL="com.keel.board"
+  # The options the plugin had (scripts/options.sh), as the daemon's job has them.
+  . "$PLUGIN_ROOT/scripts/options.sh"
+  kbo_load "$DATA_DIR"
+  BOARD_PORT="${CLAUDE_PLUGIN_OPTION_board_port:-4317}"
+  PB_PORT="${CLAUDE_PLUGIN_OPTION_pocketbase_port:-8090}"
+fi
+# Only this setup's PocketBase: its port AND its own data folder (the daemon starts
+# `pocketbase serve --http=127.0.0.1:<port> --dir=<data>/pocketbase/pb_data`). The
+# live one never matches the try one (other port, other folder), nor the other way.
+# An ERE for pgrep/pkill -f: the dots of a path match any character, which is harmless.
+# A daemon started before the normal folder moved (src/lib/keel-home-move.mjs) named an
+# old path of it: those match too.
+PB_DIRS="${DATA_DIR%/}"
+if [ "$TRY" = 0 ] && kh_is_normal_board_data "$DATA_DIR"; then
+  for d in "$(kh_board_home data)" "$(kh_plugin_dir keel-board data)" "$HOME/.claude/plugins/data/keel-board/mac"; do
+    if [ "$d" != "${DATA_DIR%/}" ] && { [ -e "$d" ] || [ -L "$d" ]; }; then PB_DIRS="$PB_DIRS|$d"; fi
+  done
+  [ "$PB_DIRS" = "${DATA_DIR%/}" ] || PB_DIRS="($PB_DIRS)"
+fi
+PB_MATCH="pocketbase serve --http=127.0.0.1:$PB_PORT --dir=$PB_DIRS/pocketbase/"
+PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
+
+cmd="${1:-status}"
+
+# DEV MODE (bin/keel-board-dev on): the daemon and board run from a clone named in
+# <data>/dev-mode.json, on the real data folder and store. Another copy (the
+# installed one, which the `keel-board` shim and every session's SessionStart
+# reach) then never rebuilds or restarts them: start, restart, open and
+# install-daemon are handed to the dev copy, and update is skipped (exit 0: a
+# skip, not a failure, for `keel update`). Everything else (status, backup,
+# device-run, …) runs as usual: it uses the daemon build in <data>/daemon, the
+# dev one. A marker whose folder is gone is ignored. Never in try mode.
+DEV_MARK="$DATA_DIR/dev-mode.json"
+DEV_ROOT=""
+if [ "$TRY" = 0 ] && [ -f "$DEV_MARK" ]; then
+  DEV_ROOT="$(jq -r '.root // empty' "$DEV_MARK" 2>/dev/null || true)"
+  if [ -n "$DEV_ROOT" ] && [ -x "$DEV_ROOT/bin/keel-board" ]; then
+    if [ "$(cd "$DEV_ROOT" && pwd -P)" = "$(cd "$PLUGIN_ROOT" && pwd -P)" ]; then
+      DEV_ROOT="" # this is the dev copy itself
+      # Its board (and anything it starts) runs the keel commands from the same clone.
+      if [ -z "${KEEL_ROOT_KEEL:-}" ] && [ -x "$PLUGIN_ROOT/../scripts/keel-project" ]; then
+        KEEL_ROOT_KEEL="$(cd "$PLUGIN_ROOT/.." && pwd)"
+        export KEEL_ROOT_KEEL
+      fi
+    fi
+  else
+    [ -z "$DEV_ROOT" ] || echo "keel-board: dev mode names $DEV_ROOT, which has no bin/keel-board: ignoring it (keel-board-dev off clears it)" >&2
+    DEV_ROOT=""
+  fi
+fi
+if [ -n "$DEV_ROOT" ]; then
+  case "$cmd" in
+    start | restart | open | install-daemon)
+      echo "keel-board: dev mode — $cmd runs from $DEV_ROOT (keel-board-dev off goes back to this copy)" >&2
+      exec "$DEV_ROOT/bin/keel-board" "$@"
+      ;;
+    update)
+      echo "keel-board: dev mode — the board runs from $DEV_ROOT: update skipped (keel-board-dev off first)" >&2
+      exit 0
+      ;;
+  esac
+fi
+
+case "$cmd" in
+  open)
+    WEB="$DATA_DIR/web"
+    # A newer copy built the board: hand the command to it rather than build this
+    # older one over it (scripts/newer-build.sh).
+    . "$PLUGIN_ROOT/scripts/newer-build.sh"
+    if NEWER_ROOT="$(kb_newer_root "$WEB/.keel-board-build.json" "$(jq -r '.version // empty' "$PLUGIN_ROOT/.claude-plugin/plugin.json" 2>/dev/null)")" \
+       && [ "$TRY" = 0 ]; then
+      echo "[keel-board] the board was built from a newer Keel: handing over to $NEWER_ROOT" >&2
+      exec "$NEWER_ROOT/bin/keel-board" open
+    fi
+    # Keel's own copy of this release (or a newer one) builds the board instead of a Claude Code
+    # cache copy (scripts/newer-build.sh kb_keel_copy_root; not under either dev marker).
+    if [ "$TRY" = 0 ] && KEEL_COPY="$(kb_keel_copy_root "$(jq -r '.version // empty' "$PLUGIN_ROOT/.claude-plugin/plugin.json" 2>/dev/null)" "$PLUGIN_ROOT" "$DATA_DIR")"; then
+      echo "[keel-board] Keel's own copy of the board is not older than this copy: handing over to $KEEL_COPY" >&2
+      # Held there by a person: it builds itself, whatever built last. A keel-board from before 0.45
+      # doesn't know holds and would hand back to this copy, for ever.
+      if kb_held >/dev/null; then export KEEL_BOARD_ALLOW_OLDER=1; fi
+      exec "$KEEL_COPY/bin/keel-board" open
+    fi
+    # Rebuild when missing OR when the bundled board source changed — otherwise
+    # `open` would keep serving a stale build (the bug that shipped old UI). A build
+    # that failed leaves .next without BUILD_ID and the sources already synced: rebuild.
+    NEED_BUILD=0
+    if [ ! -d "$WEB/node_modules" ] || [ ! -f "$WEB/.next/BUILD_ID" ]; then
+      NEED_BUILD=1
+    else
+      for d in app components lib; do
+        diff -qr "$PLUGIN_ROOT/web/$d" "$WEB/$d" >/dev/null 2>&1 || NEED_BUILD=1
+      done
+      for f in package.json proxy.ts postcss.config.js next.config.js globals.css; do
+        [ "$f" = "globals.css" ] && continue  # lives under app/, already diffed
+        diff -q "$PLUGIN_ROOT/web/$f" "$WEB/$f" >/dev/null 2>&1 || NEED_BUILD=1
+      done
+    fi
+    # Pages Keel plugins add to the board (docs/keel-plugins.md "Board pages"): rebuilt when a switched-on
+    # plugin's pages (or the set) changed. The hash is of what was WANTED at the last build, kept even when a
+    # page was left out, so a broken page doesn't rebuild the board on every open until it is fixed.
+    PP="$PLUGIN_ROOT/scripts/plugin-pages.mjs"
+    PP_HASH="$(node "$PP" hash 2>/dev/null)" || PP_HASH=""
+    [ -n "$PP_HASH" ] || PP_HASH="none"
+    PP_OLD="$(cat "$WEB/.plugin-pages-hash" 2>/dev/null)" || PP_OLD=""
+    [ -n "$PP_OLD" ] || PP_OLD="none"
+    [ "$PP_HASH" = "$PP_OLD" ] || NEED_BUILD=1
+
+    if [ "$NEED_BUILD" = "1" ]; then
+      echo "Building board…" >&2
+      mkdir -p "$WEB"
+      # Sync source over the deployed copy (node_modules + .next are preserved;
+      # they live only in $WEB, never in the bundled source). `cp -R` only adds,
+      # so clear the source dirs first: a route or component deleted upstream
+      # would otherwise stay in the build (as /api/linear-refresh did), and another
+      # copy's test/ would fail this build's type check.
+      rm -rf "$WEB/app" "$WEB/components" "$WEB/lib" "$WEB/test" "$WEB/plugin-pages"
+      # Tailwind 4 (keel-board 0.21.0) has no tailwind.config.ts: drop an older copy's, which rsync leaves.
+      rm -f "$WEB/tailwind.config.ts"
+      rsync -a --exclude node_modules --exclude .next "$PLUGIN_ROOT/web/" "$WEB/"
+      # Plugin pages: copy each page's folder in and write the registry. A page that fails to build is left
+      # out (its error goes to the Errors page); the rest of the board still builds. The rsync above already
+      # put the committed, empty registry in place, which is also what a failed sync leaves.
+      PP_SUMMARY="$DATA_DIR/plugin-pages-summary.json"
+      # The build's output, kept to tell which page broke it (the first attempt's) and for the retry's.
+      PP_LOG="$DATA_DIR/plugin-pages-build.log"
+      PP_LOG2="$DATA_DIR/plugin-pages-build-retry.log"
+      PP_EXCLUDE=""
+      rm -f "$PP_SUMMARY"
+      node "$PP" sync "$WEB" --out "$PP_SUMMARY" >/dev/null || {
+        echo "[keel-board] plugin pages could not be copied: building the board without them" >&2
+        rm -f "$PP_SUMMARY"
+        rm -rf "$WEB/plugin-pages" && cp -R "$PLUGIN_ROOT/web/plugin-pages" "$WEB/plugin-pages"
+      }
+      pp_build() { ( cd "$WEB" && npm run build ) 2>&1 | tee "$1" >&2; }
+      ( cd "$WEB" && npm install --no-audit --no-fund --cache "$DATA_DIR/.npm" ) || BUILD_FAILED=1
+      if [ -z "${BUILD_FAILED:-}" ] && ! pp_build "$PP_LOG"; then
+        # Which pages does the error name? None named (or nothing but the board in it): all of them go.
+        if [ -f "$PP_SUMMARY" ] && PP_EXCLUDE="$(node "$PP" culprits "$PP_LOG" "$PP_SUMMARY" 2>/dev/null)"; then
+          echo "[keel-board] the build failed with plugin pages in it: building again without ${PP_EXCLUDE:-any of them}" >&2
+          if [ -n "$PP_EXCLUDE" ]; then
+            node "$PP" sync "$WEB" --exclude "$PP_EXCLUDE" >/dev/null 2>&1 || PP_EXCLUDE="*"
+            [ "$PP_EXCLUDE" = "*" ] || pp_build "$PP_LOG2" || PP_EXCLUDE="*"
+          else
+            PP_EXCLUDE="*"
+          fi
+          if [ "$PP_EXCLUDE" = "*" ]; then
+            # Nothing of theirs stays: the copied folders go too (the type check reads every .tsx under web/).
+            node "$PP" sync "$WEB" --none >/dev/null 2>&1 || { rm -rf "$WEB/plugin-pages" && cp -R "$PLUGIN_ROOT/web/plugin-pages" "$WEB/plugin-pages"; }
+            pp_build "$PP_LOG2" || BUILD_FAILED=1
+          fi
+        else
+          BUILD_FAILED=1
+        fi
+      fi
+      if [ -z "${BUILD_FAILED:-}" ]; then
+        printf '%s\n' "$PP_HASH" >"$WEB/.plugin-pages-hash" 2>/dev/null || true
+        if [ -f "$PP_SUMMARY" ]; then
+          node "$PP" report "$DATA_DIR" "$PP_SUMMARY" --excluded "$PP_EXCLUDE" --log "$PP_LOG" 2>/dev/null || true
+        fi
+      fi
+      rm -f "$PP_LOG" "$PP_LOG2" "$PP_SUMMARY"
+    fi
+    # The Keel version the board serves (the header's v…, the Processes page):
+    # the plugin's, whenever the build matches its sources, rebuilt or not. A
+    # release that changed no board file needs no rebuild but is still the
+    # version it runs; recorded only after a build, the header kept the old one.
+    [ -n "${BUILD_FAILED:-}" ] \
+      || jq -r '.version // empty' "$PLUGIN_ROOT/.claude-plugin/plugin.json" >"$WEB/.keel-board-version" 2>/dev/null || true
+    # …and the folder it was built from (the Processes page labels a board built from a
+    # clone "dev", as it does the daemon from <data>/daemon/build.json).
+    [ -n "${BUILD_FAILED:-}" ] \
+      || jq -n --arg v "$(jq -r '.version // empty' "$PLUGIN_ROOT/.claude-plugin/plugin.json" 2>/dev/null)" --arg r "$PLUGIN_ROOT" \
+        --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{version: $v, pluginRoot: $r, builtAt: $t}' >"$WEB/.keel-board-build.json" 2>/dev/null || true
+
+    echo "Board → http://localhost:$BOARD_PORT" >&2
+    # A board already listening: without a rebuild, reuse it. After a rebuild it
+    # still serves the old build from memory, and a second server can't take the
+    # port (EADDRINUSE), so stop it first and wait for the port to free up.
+    RUNNING="$(lsof -ti tcp:"$BOARD_PORT" -sTCP:LISTEN 2>/dev/null || true)"
+    if [ -n "$RUNNING" ] && [ "$NEED_BUILD" = "1" ]; then
+      echo "Restarting the board on the new build…" >&2
+      echo "$RUNNING" | xargs kill 2>/dev/null || true
+      for _ in $(seq 1 20); do
+        lsof -ti tcp:"$BOARD_PORT" -sTCP:LISTEN >/dev/null 2>&1 || break
+        sleep 0.5
+      done
+      RUNNING=""
+    fi
+    # Export the plugin root so the board's /api/project route can run bootstrap,
+    # and pin CLAUDE_PLUGIN_DATA to the derived dir so the board's Node resolves
+    # the same data dir as the daemon/hooks (it has no cwd to derive from).
+    # The whole background subshell is redirected, not just npm: otherwise the
+    # subshell holds our caller's stdout pipe open as long as the board runs,
+    # and `keel board update` (spawnSync on `open`) waited for its 20-min timeout.
+    # Without CLAUDE_PID: started from a Claude session, the board is not that session's
+    # to stop when it ends (the keel plugin's session-procs.mjs).
+    if [ -z "$RUNNING" ]; then
+      ( cd "$WEB" && KEEL_BOARD_PLUGIN_ROOT="$PLUGIN_ROOT" CLAUDE_PLUGIN_DATA="$DATA_DIR" PORT="$BOARD_PORT" exec env -u CLAUDE_PID npm run start ) \
+        >"$DATA_DIR/board.log" 2>&1 </dev/null &
+    fi
+    # Wait until the server actually answers before opening the browser, so it
+    # doesn't hit connection-refused on a slow start.
+    URL="http://localhost:$BOARD_PORT"
+    for _ in $(seq 1 30); do
+      curl -fsS -o /dev/null "$URL" 2>/dev/null && break
+      sleep 0.5
+    done
+    # `keel board update` restarts the board without a new browser tab.
+    if [ -z "${KEEL_BOARD_NO_BROWSER:-}" ]; then
+      echo "Opening $URL in your browser…" >&2
+      open "$URL" 2>/dev/null || echo "Could not auto-open — visit $URL" >&2
+    fi
+    ;;
+
+  start)
+    # Start (or refresh) the daemon — bootstrap installs/builds on first run,
+    # downloads PocketBase, and loads the always-on launchd agent that spawns it —
+    # then the board (no browser tab). No project to pick: the daemon follows
+    # every project added on this Mac (keel project add).
+    echo "starting daemon (data folder: $DATA_DIR)…"
+    "$PLUGIN_ROOT/scripts/bootstrap.sh"
+    # bootstrap may have moved the folder (src/lib/keel-home-move.mjs): what starts now gets the new path.
+    if [ "$TRY" = 0 ]; then
+      DATA_DIR="$(kh_board_data)"
+      export KEEL_BOARD_DATA="$DATA_DIR"
+    fi
+    sleep 1
+
+    echo "daemon (launchd):"
+    if launchctl print "gui/$UID_NUM/$LABEL" >/dev/null 2>&1; then
+      launchctl print "gui/$UID_NUM/$LABEL" | grep -E 'state =|pid =' | sed 's/^/  /'
+    else
+      echo "  not loaded — see $DATA_DIR/daemon.err.log"
+    fi
+    if [ -f "$DATA_DIR/daemon.log" ]; then
+      echo "recent daemon log ($DATA_DIR/daemon.log):"
+      tail -n 12 "$DATA_DIR/daemon.log" | sed 's/^/  /'
+    fi
+    # The board too (built or rebuilt when its sources changed), without a
+    # browser tab: `keel board open` opens one. A board already running is kept.
+    KEEL_BOARD_NO_BROWSER=1 "$0" open || echo "board did not start — see $DATA_DIR/board.log" >&2
+    echo "board: http://localhost:$BOARD_PORT ('keel board open' opens it)   ·   status: 'keel board status'"
+    ;;
+
+  close)
+    # Stop only the board UI server (whatever is listening on BOARD_PORT).
+    PIDS="$(lsof -ti tcp:"$BOARD_PORT" -sTCP:LISTEN 2>/dev/null || true)"
+    if [ -n "$PIDS" ]; then
+      echo "$PIDS" | xargs kill 2>/dev/null && echo "board stopped (port $BOARD_PORT)" \
+        || echo "could not stop board on port $BOARD_PORT" >&2
+    else
+      echo "board not running on port $BOARD_PORT"
+    fi
+    ;;
+
+  status)
+    [ "$TRY" = 1 ] && echo "TRY MODE (KEEL_TRY=1): job $LABEL, board port $BOARD_PORT, PocketBase port $PB_PORT"
+    echo "data folder: $DATA_DIR"
+    echo "followed projects (tracked.json, written by the daemon):"
+    if [ -f "$DATA_DIR/tracked.json" ] && [ "$(jq 'length' "$DATA_DIR/tracked.json" 2>/dev/null || echo 0)" != 0 ]; then
+      jq -r 'to_entries[] | "  \(.value.name) (\(.value.id)): \(.value.root)\(if .value.backup then "" else ", no backup" end)"' "$DATA_DIR/tracked.json"
+    else
+      echo "  (none — run 'keel project add' in a project's folder; the daemon picks it up within 15 s)"
+    fi
+
+    echo "daemon (launchd):"
+    if launchctl print "gui/$UID_NUM/$LABEL" >/dev/null 2>&1; then
+      launchctl print "gui/$UID_NUM/$LABEL" | grep -E 'state =|pid =' | sed 's/^/  /'
+    else
+      echo "  not loaded"
+    fi
+
+    echo "store:"
+    if [ -f "$DAEMON_DIR/dist/store-check.js" ]; then
+      node "$DAEMON_DIR/dist/store-check.js" 2>&1 || true
+    else
+      echo "  (daemon not built yet)"
+    fi
+    if pgrep -f "$PB_MATCH" >/dev/null 2>&1; then
+      echo "pocketbase (port $PB_PORT):"
+      if curl -fsS "http://127.0.0.1:$PB_PORT/api/health" >/dev/null 2>&1; then
+        echo "  healthy"
+      else
+        echo "  running (starting up…)"
+      fi
+    fi
+
+    echo "board UI (port $BOARD_PORT):"
+    if lsof -ti tcp:"$BOARD_PORT" -sTCP:LISTEN >/dev/null 2>&1; then
+      echo "  running → http://localhost:$BOARD_PORT"
+    else
+      echo "  not running"
+    fi
+
+    if [ -f "$DATA_DIR/checkpoints.json" ]; then
+      echo "tracked sessions: $(jq 'length' "$DATA_DIR/checkpoints.json")"
+    fi
+    ;;
+
+  daemon)
+    exec node "$DAEMON_DIR/dist/daemon.js"
+    ;;
+
+  archive)
+    # Archive ONE worktree's transcript + workflow to GCS (the same step the
+    # board runs before removing a completed worktree). Kept as a familiar verb;
+    # there is only ONE uploader now, so it forwards to `backup --worktree`.
+    # The project is the one that holds the worktree (tracked.json), or --project
+    # <id|name> (anywhere after the path).
+    shift
+    WT=""; ARCH_ID=""; ARCH_PROJECT=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --project) ARCH_PROJECT="${2:-}"; [ $# -ge 2 ] && shift; shift ;;
+        --project=*) ARCH_PROJECT="${1#--project=}"; shift ;;
+        *) if [ -z "$WT" ]; then WT="$1"; elif [ -z "$ARCH_ID" ]; then ARCH_ID="$1"; fi; shift ;;
+      esac
+    done
+    [ -n "$WT" ] || { echo "usage: keel board archive <worktree-path> [identifier] [--project <id|name>]" >&2; exit 1; }
+    exec node "$DAEMON_DIR/dist/transcript-backup.js" --worktree "$WT" ${ARCH_ID:+--identifier "$ARCH_ID"} ${ARCH_PROJECT:+--project "$ARCH_PROJECT"} --force
+    ;;
+
+  backup-enabled)
+    # The one switch other tools (keel worktree remove, keel start) check before
+    # backing up to or restoring from the cloud: gcsArchive.enabled in this
+    # Mac's board-settings.json — the same flag the daemon and board read. With
+    # --project <id|name>, that project's own gcsArchive (projectSettings[<id>],
+    # src/lib/projectsettings.ts; else the top-level block), and it must be
+    # followed here with its backup switch on (tracked.json); a project this
+    # Mac does not follow is "off". Without --project: the current folder's
+    # project, else (outside every followed project) the top-level block.
+    shift
+    BE_PROJECT=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --project) BE_PROJECT="${2:-}"; [ $# -ge 2 ] && shift; shift ;;
+        --project=*) BE_PROJECT="${1#--project=}"; shift ;;
+        *) shift ;;
+      esac
+    done
+    if [ -z "$BE_PROJECT" ]; then
+      # No --project: the current folder's project, when this Mac follows it
+      # (its git common dir is a key of tracked.json, as the hooks resolve it).
+      BE_COMMON="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
+      [ -n "$BE_COMMON" ] && BE_COMMON="$(cd "$BE_COMMON" 2>/dev/null && pwd -P || true)"
+      [ -n "$BE_COMMON" ] && BE_PROJECT="$(jq -r --arg k "$BE_COMMON" '.[$k].id // empty' "$DATA_DIR/tracked.json" 2>/dev/null || true)"
+    fi
+    if [ -n "$BE_PROJECT" ]; then
+      BE_ID="$(jq -r --arg p "$BE_PROJECT" '[to_entries[] | select(.value.id == $p or (.value.name | ascii_downcase) == ($p | ascii_downcase)) | select(.value.backup != false) | .value.id] | first // empty' "$DATA_DIR/tracked.json" 2>/dev/null)"
+      [ -n "$BE_ID" ] || exit 1
+      jq -e --arg p "$BE_ID" '((.projectSettings // {})[$p].gcsArchive // .gcsArchive // {}).enabled == true' "$(kh_board_file "$DATA_DIR" settings)" >/dev/null 2>&1 || exit 1
+    else
+      jq -e '.gcsArchive.enabled == true' "$(kh_board_file "$DATA_DIR" settings)" >/dev/null 2>&1 || exit 1
+    fi
+    ;;
+
+  session)
+    # Which Claude Code process is working a unit's worktree now: pid, session
+    # id, tmux pane — the daemon matches ~/.claude/sessions/<pid>.json to cards
+    # by cwd. keel session restart reads it to find the session to replace.
+    shift
+    exec node "$DAEMON_DIR/dist/session-info.js" "$@"
+    ;;
+
+  auto)
+    # Auto-mode of a unit (docs/auto-mode-plan.md): on | off | status [--unit <id>] [--json].
+    # Writes `auto` into the unit's live state.yaml and, on, lifts the git commit / push
+    # ask rules of its worktree's .claude/settings.local.json (off puts them back).
+    shift
+    exec node "$DAEMON_DIR/dist/auto-cmd.js" "$@"
+    ;;
+
+  device-id)
+    # This device's id for the shared board (KEEL_DEVICE_ID, else the daemon's
+    # device.json, else computed from the hashed hardware id). --json adds its name.
+    shift
+    exec node "$DAEMON_DIR/dist/device-cli.js" device-id "$@"
+    ;;
+
+  inbox-check)
+    # This Mac's Plannotator Inbox: running, published on the tailnet, linked;
+    # removes leftover Tailscale mappings and restarts it when not (a stopgap
+    # until Plannotator reclaims its own mappings after a reboot).
+    shift
+    exec node "$DAEMON_DIR/dist/inbox-check.js" "$@"
+    ;;
+
+  devices|peers|master-address|card-owner|card-move|device-run|commands|master|projects)
+    # Every device on the board (label, name, id, last seen, master, stale;
+    # from the daemon's devices.json cache, --live the store, --cache never the
+    # store: for callers that poll; each device's sessions and projectPlugins); every running
+    # Claude session on every device (peers: the store, else that cache);
+    # which device a card is on (--json: owner, whether it still has the
+    # worktree or a live session), and moving it to this device once its owner
+    # no longer works it. keel start runs card-owner and card-move.
+    # device-run / commands: the message board (src/lib/device-commands.ts):
+    # ask a device's daemon to run one command from a fixed list, and list
+    # the commands posted. projects find: the store's project sharing a remote
+    # (keel project add joins its id); projects list | set-prefix | next-unit:
+    # the unit ids <PREFIX>-<n> (keel project prefix, keel start; exit 2 = the
+    # store can't answer, 1 = refused). master stop|start: the Stop / Start
+    # switch of Settings → Masters for a project's master, from a terminal or
+    # the master's own session. master-address: the project's master row of the
+    # peers data (where an auto session sends its questions).
+    exec node "$DAEMON_DIR/dist/device-cli.js" "$@"
+    ;;
+
+  data)
+    # A plugin's records in the board's shared store (docs/keel-plugins.md "Data"):
+    # keel board data add|update|get|list <plugin>/<collection> …  (exit 1 refused, 2 store can't answer)
+    shift
+    exec node "$DAEMON_DIR/dist/data-cli.js" "$@"
+    ;;
+  desk)
+    # Desk references (docs/briefing.md "References"): `keel board desk show KS-D7.2`
+    # prints a Desk card or item from any folder (read-only).
+    shift
+    [ "${1:-}" = show ] || { echo "usage: keel board desk show <reference> [--json]   (a card, KS-D7, or an item, KS-D7.2)" >&2; exit 2; }
+    shift
+    exec node "$DAEMON_DIR/dist/briefing-cli.js" show "$@"
+    ;;
+
+  briefing)
+    # The Briefing's read/write path for the master session (docs/briefing.md):
+    # context, find, add, evidence, run start|finish, daily set|get. No archive
+    # or delete — only the person archives, on the board.
+    shift
+    exec node "$DAEMON_DIR/dist/briefing-cli.js" "$@"
+    ;;
+
+  update)
+    # Bring this device's Keel up to the newest release (README "Versioning"):
+    # `keel update --no-restart` fetches (a clone: only on main and clean), then
+    # the board is rebuilt here, and restarted where board/ changed. --no-fetch:
+    # the board's part only (`keel update` runs that after it fetched). The daemon
+    # also starts it on its own, at most once an hour, when a release is out.
+    shift
+    [ -f "$DAEMON_DIR/dist/update.js" ] || { echo "keel-board: the daemon isn't built yet (keel board start)" >&2; exit 1; }
+    # A daemon built by an older release (no boardHash) has that release's update code, which
+    # can look for keel-board where it no longer is and build itself again: this copy builds first.
+    if [ "$*" = --no-fetch ] && ! jq -e '.boardHash' "$DAEMON_DIR/build.json" >/dev/null 2>&1; then
+      KEEL_BOARD_NO_RESTART=1 "$PLUGIN_ROOT/scripts/bootstrap.sh" || exit 1
+    fi
+    exec node "$DAEMON_DIR/dist/update.js" "$@"
+    ;;
+
+  backfill-archive)
+    # Archive units whose worktree is GONE (completed work in the main checkout).
+    # Same one uploader, different target selection.
+    shift
+    exec node "$DAEMON_DIR/dist/transcript-backup.js" --completed "$@"
+    ;;
+
+  backup)
+    # Back up session transcripts changed in the last 24h (per-file objects, so
+    # local 30-day pruning can never clobber an older session in the bucket).
+    # Flags: --unit <id> (one ticket), --since-hours <n>, --all, --force,
+    # --dry-run, --json. Same entrypoint the daemon's end-of-day sweep runs.
+    shift
+    exec node "$DAEMON_DIR/dist/transcript-backup.js" "$@"
+    ;;
+
+  restore)
+    # Pull a unit's backed-up transcripts back into ~/.claude/projects/<encoded>.
+    # Local files win unless --overwrite. Restores the conversation, NOT the
+    # git worktree. The time log is merged (--overwrite-time-log replaces it);
+    # --workflow also unpacks the workflow folder; --workflow-only unpacks just
+    # that, and --workflow-dir <path> says where.
+    shift
+    exec node "$DAEMON_DIR/dist/transcript-restore.js" "$@"
+    ;;
+
+  migrate-archives)
+    # Convert legacy whole-directory archives (<id>/transcript.tar.zst) into the
+    # per-file layout, after server-side copying every affected object to a
+    # safety prefix in the same bucket. Flags: --dry-run, --unit <id>,
+    # --backup-prefix <p>, --skip-backup, --delete-legacy, --force, --json.
+    shift
+    exec node "$DAEMON_DIR/dist/migrate-legacy-archives.js" "$@"
+    ;;
+
+  store-switch)
+    # Typed by a person in a terminal on a PocketBase Mac: copies what the daemon
+    # can't rebuild into Firestore, sets the database's settings up when it has
+    # none, points the data folder's .env at Firestore and restarts keel-board.
+    shift
+    KEEL_BOARD_BIN="$PLUGIN_ROOT/bin/keel-board" exec node "$DAEMON_DIR/dist/store-switch.js" "$@"
+    ;;
+
+  migrate-projects)
+    # Typed by a person in a terminal on one Mac: moves the existing cards,
+    # sessions, reminders, backup rows and bucket objects into the per-project
+    # format (schemaVersion 2). Without --go it only reports; with it, it asks
+    # once; --take-over <device id> finishes a move a gone Mac left. --count-v1
+    # --json: the rows still without a project, bucket objects left.
+    shift
+    exec node "$DAEMON_DIR/dist/migrate-projects.js" "$@"
+    ;;
+
+  install-daemon)
+    # Back-compat alias for `start`.
+    exec "$PLUGIN_ROOT/scripts/bootstrap.sh"
+    ;;
+
+  stop)
+    # Stop everything: board UI, daemon (launchd), and PocketBase if it runs
+    # (only when it is the store; nothing to stop with Firestore).
+    PIDS="$(lsof -ti tcp:"$BOARD_PORT" -sTCP:LISTEN 2>/dev/null || true)"
+    if [ -n "$PIDS" ]; then
+      echo "$PIDS" | xargs kill 2>/dev/null && echo "board stopped" || echo "could not stop board" >&2
+    else
+      echo "board not running"
+    fi
+    launchctl bootout "gui/$UID_NUM" "$PLIST" 2>/dev/null \
+      && echo "daemon stopped" || echo "daemon not running"
+    pkill -f "$PB_MATCH" 2>/dev/null && echo "pocketbase stopped" || true
+    # Until both are gone (20 s at most): after `restart` the folders move only then (bootstrap.sh 1b).
+    for _ in $(seq 1 40); do
+      launchctl print "gui/$UID_NUM/$LABEL" >/dev/null 2>&1 || pgrep -f "$PB_MATCH" >/dev/null 2>&1 || break
+      sleep 0.5
+    done
+    ;;
+
+  restart)
+    # stop, then start: the daemon and the board come back with fresh config
+    # (keel config values are read once at startup, and `start` alone keeps a
+    # running daemon unless its plist or build changed). No browser tab.
+    "$0" stop
+    exec "$0" start
+    ;;
+
+  set-project)
+    # Retired: keel-board follows every project of the keel registry (D1).
+    echo "Projects are added with: keel project add (in the project's folder)" >&2
+    exit 1
+    ;;
+
+  *)
+    echo "usage: keel board {start|open|close|stop|restart|status|daemon|set-project <path>|archive <worktree>|backup-enabled|session [<unit>] [--json]|device-id [--json]|devices [--json] [--live]|peers [--md|--json]|master-address [--project <id|name>] [--json]|auto on|off|status [--unit <id>] [--json]|device-run <device> <command> [<arg>] [--wait] [--auto]|commands [--json]|master stop|start [--project <id|name>]|inbox-check [--dry-run]|card-owner <unit> [--project <id|name>] [--json]|card-move <unit> [--project <id|name>] [--json]|projects find --remote <r> [--json]|desk show <reference> [--json]|data add|update|get|list <plugin>/<collection> [<uid>] [--project <id>] [--device <id>] [--since <iso>] [--limit <n>]|briefing <command>|backfill-archive [--dry-run] [--force]|backup [--unit <id>] [--dry-run]|restore --unit <id>|migrate-archives [--dry-run]|store-switch --go --project <id> --credentials <key.json>|update [--dry-run] [--no-fetch]}" >&2
+    exit 1
+    ;;
+esac

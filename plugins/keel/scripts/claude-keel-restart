@@ -14,7 +14,7 @@
 # --dry-run exits 1 when the restart could not happen (no Codex process of Keel's above this
 # command, no live Claude session, not a ticket checkout).
 #
-# <ticket> defaults to this checkout's workflow unit. keel-board (`keel-board session`)
+# <ticket> defaults to this checkout's workflow unit. keel-board (`keel board session`)
 # says which Claude process works the ticket's worktree; when this runs inside one
 # of those sessions ($CLAUDE_PID), that one is the target. The pid is checked
 # against `ps` before it is signalled.
@@ -61,7 +61,7 @@
 #
 # Codex under a sandbox that hides processes (a permission profile with deny entries: `ps` shows nothing
 # above this command) can't find its own process, nor open a window. Then the restart goes through keel-board's
-# daemon on this Mac: `keel-board device-run self restart-session <unit> --project <id> --session $CODEX_THREAD_ID --wait 30`
+# daemon on this Mac: `keel board device-run self restart-session <unit> --project <id> --session $CODEX_THREAD_ID --wait 30`
 # (the project of this checkout; needs the Firestore store; on any failure it prints the line to type and exits 1; when the 30 s
 # run out the daemon may not have taken it yet, which it refuses to do once the command is 90 s old, so no second session appears later). The daemon runs this
 # script again with `--codex-session <id>` (the form only a daemon or a person's terminal may use: a Claude
@@ -491,7 +491,7 @@ codex_via_daemon() { # unit, workflow dir relative to the worktree
     exit 1
   fi
   echo "This sandbox hides the Codex process above this command, so keel-board's daemon replaces the session:"
-  echo "  keel-board device-run self restart-session $1 --project $project --session $CODEX_THREAD_ID --wait 30"
+  echo "  keel board device-run self restart-session $1 --project $project --session $CODEX_THREAD_ID --wait 30"
   if [ -n "$DRY" ]; then
     # What the daemon would check, without sending: this session's live record, in this checkout. (Whether the store is Firestore
     # is not told here: keel-board has no way to say it without reading the store, so only the real run finds out.)

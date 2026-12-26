@@ -16,7 +16,7 @@ import { type MacInput, type ProjectInput, installActions, mayTurnOn, userKeys }
 
 const manifests: Record<string, { dependencies?: string[] }> = {
   'keel@keel': {},
-  'keel-board@keel': { dependencies: ['keel'] },
+  'keel-browser@keel': { dependencies: ['keel'] },
   'keel-grain@keel': { dependencies: ['keel'] },
   'keel-master@keel': { dependencies: ['keel'] },
   'ks-suite@karmasuite': { dependencies: ['keel@keel', 'keel-grain@keel', 'ks-master@karmasuite', 'other@karmasuite'] },
@@ -58,7 +58,7 @@ const tmp = (): string => realpathSync(mkdtempSync(join(process.env.TMPDIR ?? tm
 const put = (p: string, v: unknown) => { mkdirSync(join(p, '..'), { recursive: true }); writeFileSync(p, typeof v === 'string' ? v : JSON.stringify(v, null, 2)) }
 const read = (p: string) => JSON.parse(readFileSync(p, 'utf8'))
 
-const PLUGINS: Record<string, string[]> = { keel: [], 'keel-board': ['keel'], 'keel-grain': ['keel'], 'abundle': ['keel', 'keel-grain'] }
+const PLUGINS: Record<string, string[]> = { keel: [], 'keel-browser': ['keel'], 'keel-grain': ['keel'], 'abundle': ['keel', 'keel-grain'] }
 
 // The fake claude. `<home>/fail` names a key whose install fails (after it switched things on, as the worst case,
 // and before its own record);
@@ -134,12 +134,12 @@ function world(list: string[] | null, opts: Opts = {}) {
 const OTHER = { permissions: { deny: ['Bash(security *)'] }, enabledPlugins: { 'caveman@caveman': true } }
 
 test('claude-installs: without --yes and without a terminal nothing changes; --dry-run says what it would do', () => {
-  const w = world(['keel-board@keel'], { user: OTHER })
+  const w = world(['keel-browser@keel'], { user: OTHER })
   const before = [readFileSync(w.settings, 'utf8'), readFileSync(join(w.home, '.claude/plugins/installed_plugins.json'), 'utf8')]
   const dry = w.setup('claude-installs', '--dry-run')
   assert.equal(dry.status, 0, dry.stderr + dry.stdout)
-  assert.match(dry.stdout, /would: Claude Code: install keel-board@keel for the user/)
-  assert.match(dry.stdout, /off for the user once installed: keel-board@keel, keel@keel/)
+  assert.match(dry.stdout, /would: Claude Code: install keel-browser@keel for the user/)
+  assert.match(dry.stdout, /off for the user once installed: keel-browser@keel, keel@keel/)
   const ask = w.setup('claude-installs')
   assert.equal(ask.status, 0, ask.stderr + ask.stdout)
   assert.match(ask.stdout, /keel setup claude-installs --yes/)
@@ -183,7 +183,7 @@ test('the move: backup, one user record each, off for the user, on in the projec
 })
 
 test('the move: a failed install leaves it moving, with what was switched on off again; the next sync finishes it', () => {
-  const w = world(['keel-board@keel', 'keel-grain@keel'], { user: OTHER })
+  const w = world(['keel-browser@keel', 'keel-grain@keel'], { user: OTHER })
   put(join(w.home, 'fail'), 'keel-grain@keel')
   const r = w.setup('claude-installs', '--yes', '--json')
   assert.equal(r.status, 1, r.stdout + r.stderr)
@@ -194,7 +194,7 @@ test('the move: a failed install leaves it moving, with what was switched on off
   assert.equal(w.marker().switchOff, undefined)
   // The failed install had switched it on: off again.
   assert.equal(w.userOn()['keel-grain@keel'], false)
-  assert.equal(w.userOn()['keel-board@keel'], false)
+  assert.equal(w.userOn()['keel-browser@keel'], false)
   rmSync(join(w.home, 'fail'))
   const next = w.setup('sync', '--json')
   assert.equal(next.status, 0, next.stderr + next.stdout)
@@ -202,13 +202,13 @@ test('the move: a failed install leaves it moving, with what was switched on off
 })
 
 test('the move: a stop after the backup and marker, or with some installs done, is finished by the next run', () => {
-  const marked = world(['keel-board@keel'], { user: OTHER })
+  const marked = world(['keel-browser@keel'], { user: OTHER })
   put(join(marked.home, '.keel/config/apps.json'), { other: 1, claude: { installs: 'moving', since: '2026-01-01T00:00:00.000Z' } })
   const r = marked.setup('sync', '--json')
   assert.equal(r.status, 0, r.stderr + r.stdout)
   assert.deepEqual(marked.marker(), { installs: 'user', since: '2026-01-01T00:00:00.000Z' })
   assert.equal(read(join(marked.home, '.keel/config/apps.json')).other, 1)
-  assert.equal(marked.userOn()['keel-board@keel'], false)
+  assert.equal(marked.userOn()['keel-browser@keel'], false)
   // Every record there, the marker not yet "user".
   put(join(marked.home, '.keel/config/apps.json'), { claude: { installs: 'moving', since: 'x' } })
   const calls = marked.log()
@@ -218,21 +218,21 @@ test('the move: a stop after the backup and marker, or with some installs done, 
 })
 
 test('a stop between an install and the write is repaired by the next --if-changed run, which touches nothing else', () => {
-  const w = world(['keel-board@keel'], { user: { ...OTHER, enabledPlugins: { 'caveman@caveman': true, 'keel-grain@keel': true } } })
+  const w = world(['keel-browser@keel'], { user: { ...OTHER, enabledPlugins: { 'caveman@caveman': true, 'keel-grain@keel': true } } })
   // Sync once so the lists match what is applied: --if-changed then has nothing to do but the note.
-  put(join(w.home, 'kill'), 'keel-board@keel')
+  put(join(w.home, 'kill'), 'keel-browser@keel')
   const r = w.setup('claude-installs', '--yes')
   assert.notEqual(r.status, 0)
-  assert.deepEqual(w.marker().switchOff, ['keel-board@keel', 'keel@keel'], 'noted before the install')
-  assert.equal(w.userOn()['keel-board@keel'], true, 'left on by the stop')
+  assert.deepEqual(w.marker().switchOff, ['keel-browser@keel', 'keel@keel'], 'noted before the install')
+  assert.equal(w.userOn()['keel-browser@keel'], true, 'left on by the stop')
   const reg = read(w.registry)
-  reg.projects.p1.keelPluginsApplied = ['keel-board@keel']
+  reg.projects.p1.keelPluginsApplied = ['keel-browser@keel']
   writeFileSync(w.registry, JSON.stringify(reg))
   const calls = w.log()
   const fixed = w.setup('sync', '--if-changed', '--json', '--project', w.root)
   assert.equal(fixed.status, 0, fixed.stderr)
   assert.deepEqual(JSON.parse(fixed.stdout), { state: 'ok', projects: [] })
-  assert.equal(w.userOn()['keel-board@keel'], false)
+  assert.equal(w.userOn()['keel-browser@keel'], false)
   assert.equal(w.userOn()['keel-grain@keel'], true, "the person's")
   assert.equal(w.userOn()['caveman@caveman'], true)
   assert.equal(w.marker().switchOff, undefined)
@@ -246,41 +246,41 @@ test('a stop between an install and the write is repaired by the next --if-chang
 })
 
 test("a plugin the person switched on for the user survives the move, a sync and a later install; no note, no write", () => {
-  const w = world(['keel-board@keel'], { user: { enabledPlugins: { 'keel@keel': true } } })
+  const w = world(['keel-browser@keel'], { user: { enabledPlugins: { 'keel@keel': true } } })
   assert.equal(w.setup('claude-installs', '--yes').status, 0)
   assert.equal(w.userOn()['keel@keel'], true)
-  assert.equal(w.userOn()['keel-board@keel'], false)
-  w.editList(['keel-board@keel', 'keel-grain@keel'])
+  assert.equal(w.userOn()['keel-browser@keel'], false)
+  w.editList(['keel-browser@keel', 'keel-grain@keel'])
   const later = w.setup('sync', '--json')
   assert.equal(later.status, 0, later.stderr + later.stdout)
   assert.match(w.log(), /install keel-grain@keel --scope user/)
   assert.equal(w.userOn()['keel@keel'], true)
   assert.equal(w.userOn()['keel-grain@keel'], false)
   // Switched on by the person afterwards, compact JSON as they wrote it: byte for byte the same.
-  const text = '{"enabledPlugins":{"keel-board@keel":true,"keel@keel":true}}'
+  const text = '{"enabledPlugins":{"keel-browser@keel":true,"keel@keel":true}}'
   writeFileSync(w.settings, text)
   assert.equal(w.setup('sync', '--if-changed').status, 0)
   assert.equal(w.setup('sync').status, 0)
   assert.equal(readFileSync(w.settings, 'utf8'), text)
   const doctor = w.setup('doctor', '--json')
   const checks = (JSON.parse(doctor.stdout) as { checks: { id: string; ok: boolean; level: string; message: string }[] }).checks
-  assert.match(checks.find((c) => c.id === 'claude:user-on')?.message ?? '', /keel-board@keel, keel@keel/)
+  assert.match(checks.find((c) => c.id === 'claude:user-on')?.message ?? '', /keel-browser@keel, keel@keel/)
   assert.equal(checks.find((c) => c.id === 'claude:installs')?.ok, true)
 })
 
 test('the doctor names a user record no list names, with the uninstall command; sync does not uninstall', () => {
-  const w = world(['keel-board@keel', 'keel-grain@keel'], {})
+  const w = world(['keel-browser@keel', 'keel-grain@keel'], {})
   assert.equal(w.setup('claude-installs', '--yes').status, 0)
-  w.editList(['keel-board@keel'])
+  w.editList(['keel-browser@keel'])
   assert.equal(w.setup('sync').status, 0)
   assert.ok(w.records()['keel-grain@keel'].some((e) => e.scope === 'user'))
   const checks = (JSON.parse(w.setup('doctor', '--json').stdout) as { checks: { id: string; fix?: string }[] }).checks
   assert.equal(checks.find((c) => c.id === 'claude:unlisted:keel-grain@keel')?.fix, 'claude plugin uninstall keel-grain@keel --scope user --keep-data')
-  assert.ok(!checks.some((c) => c.id === 'claude:unlisted:keel-board@keel' || c.id === 'claude:unlisted:keel@keel'))
+  assert.ok(!checks.some((c) => c.id === 'claude:unlisted:keel-browser@keel' || c.id === 'claude:unlisted:keel@keel'))
 })
 
 test('settings.json that is not JSON: refused, nothing changed, and a note is kept until it can be finished', () => {
-  const w = world(['keel-board@keel'], { user: '{ not json' })
+  const w = world(['keel-browser@keel'], { user: '{ not json' })
   const r = w.setup('claude-installs', '--yes')
   assert.equal(r.status, 1, r.stdout + r.stderr)
   assert.match(r.stdout + r.stderr, /not a JSON object.*Nothing was changed/)
@@ -296,29 +296,29 @@ test('settings.json that is not JSON: refused, nothing changed, and a note is ke
 })
 
 test('a Mac where Keel does not run from its own copy: refused, and sync installs per project', () => {
-  const w = world(['keel-board@keel'], { copy: false, records: null })
+  const w = world(['keel-browser@keel'], { copy: false, records: null })
   const r = w.setup('claude-installs', '--yes')
   assert.equal(r.status, 1, r.stdout + r.stderr)
   assert.match(r.stdout + r.stderr, /own copy/)
   assert.equal(w.marker(), undefined)
   const s = w.setup('sync')
   assert.equal(s.status, 0, s.stderr + s.stdout)
-  assert.match(w.log(), /install keel-board@keel --scope local/)
+  assert.match(w.log(), /install keel-browser@keel --scope local/)
   assert.equal(w.marker(), undefined)
 })
 
 test('where Claude Code has no record of a tracked plugin, sync says yes itself', () => {
-  const w = world(['keel-board@keel'], { records: { 'caveman@caveman': [{ scope: 'user', installPath: '/x' }] } })
+  const w = world(['keel-browser@keel'], { records: { 'caveman@caveman': [{ scope: 'user', installPath: '/x' }] } })
   const r = w.setup('sync')
   assert.equal(r.status, 0, r.stderr + r.stdout)
   assert.equal(w.marker().installs, 'user')
   assert.doesNotMatch(w.log(), /--scope local/)
   assert.equal(w.userOn()['keel@keel'], false)
-  assert.equal(read(w.local).enabledPlugins['keel-board@keel'], true)
+  assert.equal(read(w.local).enabledPlugins['keel-browser@keel'], true)
 })
 
 test('with a record of a tracked plugin, sync starts no move', () => {
-  const w = world(['keel-board@keel'])
+  const w = world(['keel-browser@keel'])
   assert.equal(w.setup('sync').status, 0)
   assert.equal(w.marker(), undefined)
   assert.match(w.log(), /--scope local/)
@@ -329,9 +329,9 @@ test('with a record of a tracked plugin, sync starts no move', () => {
 
 const user = (installPath: string) => [{ scope: 'user', installPath, version: '1.0.0' }]
 const moved = () => {
-  const w = world(['keel-board@keel'], { user: { enabledPlugins: { 'keel@keel': false, 'keel-board@keel': false } } })
+  const w = world(['keel-browser@keel'], { user: { enabledPlugins: { 'keel@keel': false, 'keel-browser@keel': false } } })
   const ip = join(w.home, '.claude/plugins/installed_plugins.json')
-  put(ip, { version: 2, plugins: { 'keel@keel': user(join(w.home, 'market/plugins/keel')), 'keel-board@keel': user(join(w.home, 'market/plugins/keel-board')) } })
+  put(ip, { version: 2, plugins: { 'keel@keel': user(join(w.home, 'market/plugins/keel')), 'keel-browser@keel': user(join(w.home, 'market/plugins/keel-browser')) } })
   return w
 }
 
@@ -341,7 +341,12 @@ test('claude-keel-master switches a plugin on in the project\'s local file, neve
   const r = run()
   assert.equal(r.status, 0, r.stderr + r.stdout)
   assert.match(r.stdout, /would switch on keel@keel \(local scope\)/)
-  assert.match(r.stdout, /would switch on keel-board@keel \(local scope\)/)
+  assert.doesNotMatch(r.stdout, /keel-board@keel|keel-browser@keel/, 'a master needs keel only: no install of keel-board is asked for')
+  // Without keel's own record it refuses.
+  put(join(w.home, '.claude/plugins/installed_plugins.json'), { version: 2, plugins: {} })
+  const no = run()
+  assert.equal(no.status, 1, no.stderr + no.stdout)
+  assert.match(no.stderr, /keel not installed[\s\S]*missing: keel@keel/)
 })
 
 test('keel-claude in a worktree without its own switches reads the main checkout\'s', () => {
@@ -360,11 +365,12 @@ test('keel-claude in a worktree without its own switches reads the main checkout
 test('apply --dev on a moved Mac: installed for the user, switched off there, on in the checkout', () => {
   const w = world(null, { user: OTHER, records: {} })
   put(join(w.home, '.keel/config/apps.json'), { claude: { installs: 'user' } })
-  const r = spawnSync(process.execPath, ['--import', join(SCRIPTS_DIR, 'node_modules/tsx/dist/loader.mjs'), join(SCRIPTS_DIR, 'plugin-sync.ts'), '--dev-install', w.root, 'keel@keel', 'keel-board@keel'], { encoding: 'utf8', env: w.env, cwd: w.root })
+  const r = spawnSync(process.execPath, ['--import', join(SCRIPTS_DIR, 'node_modules/tsx/dist/loader.mjs'), join(SCRIPTS_DIR, 'plugin-sync.ts'), '--dev-install', w.root, 'keel@keel', 'keel-browser@keel', 'keel-board@keel'], { encoding: 'utf8', env: w.env, cwd: w.root })
   assert.equal(r.status, 0, r.stderr + r.stdout)
-  assert.match(w.log(), /install keel@keel --scope user[\s\S]*install keel-board@keel --scope user/)
-  assert.deepEqual(w.userOn(), { 'caveman@caveman': true, 'keel@keel': false, 'keel-board@keel': false })
-  assert.deepEqual(read(w.local).enabledPlugins, { 'keel@keel': true, 'keel-board@keel': true })
+  assert.match(w.log(), /install keel@keel --scope user[\s\S]*install keel-browser@keel --scope user/)
+  assert.doesNotMatch(w.log(), /keel-board/, 'an older caller still names it')
+  assert.deepEqual(w.userOn(), { 'caveman@caveman': true, 'keel@keel': false, 'keel-browser@keel': false })
+  assert.deepEqual(read(w.local).enabledPlugins, { 'keel@keel': true, 'keel-browser@keel': true })
 })
 
 test('the doctor warns about a listed project with no plugin list', () => {

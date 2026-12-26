@@ -689,9 +689,9 @@ test('Keel in Codex', { skip }, async t => {
     const files = ['keel.rules', 'keel-messaging.rules'].flatMap(f => ['--rules', join(codexHome, 'rules', f)])
     // --resolve-host-executables is what Codex does when it runs a command: without it a check ignores the path.
     const decision = line => JSON.parse(execFileSync('codex', ['execpolicy', 'check', '--resolve-host-executables', ...files, ...line.split(' ')], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })).decision ?? null
-    for (const c of ['linear issue get ABC-1', 'linear issue list', 'keel time', 'keel project profile --json', 'slack message thread C1 1.2', 'keel-board peers --md', 'keel session restart', 'keel-messaging peers --md', 'keel-board auto status', 'keel-messaging send master --text-file /w/KAR-1/resources/ask.md --wait-reply 20m', 'keel-messaging send KAR-1 hi']) assert.equal(decision(c), 'allow', c)
-    for (const c of ['linear issue update ABC-1 --state Done', 'linear comment create ABC-1 hi', 'slack message send C1 hi', 'codex queue --thread A:X-1 --message hi', 'keel worktree remove x', 'keel-board device-run self ping', 'keel-board auto on', 'keel-board auto off']) assert.equal(decision(c), 'prompt', c)
-    for (const c of ['keel project profile --set /x', 'keel project profile set a b', 'keel project add']) assert.equal(decision(c), null, c)
+    for (const c of ['linear issue get ABC-1', 'linear issue list', 'keel time', 'keel project profile --json', 'slack message thread C1 1.2', 'keel-board peers --md', 'keel session restart', 'keel-messaging peers --md', 'keel-board auto status', 'keel-messaging send master --text-file /w/KAR-1/resources/ask.md --wait-reply 20m', 'keel-messaging send KAR-1 hi', 'keel board peers --md', 'keel board auto status', 'keel board desk show KS-D7']) assert.equal(decision(c), 'allow', c)
+    for (const c of ['linear issue update ABC-1 --state Done', 'linear comment create ABC-1 hi', 'slack message send C1 hi', 'codex queue --thread A:X-1 --message hi', 'keel worktree remove x', 'keel-board device-run self ping', 'keel-board auto on', 'keel-board auto off', 'keel board device-run self ping', 'keel board auto on', 'keel board auto off', 'keel board update']) assert.equal(decision(c), 'prompt', c)
+    for (const c of ['keel project profile --set /x', 'keel project profile set a b', 'keel project add', 'keel board open', 'keel board master stop']) assert.equal(decision(c), null, c)
     // Every program an allow rule names is pinned to the shim in ~/.local/bin (the home path written out); no other path matches.
     for (const prog of [...allowedPrograms(readFileSync(join(KEEL, 'codex/keel.rules'), 'utf8')), 'keel-messaging']) {
       const args = { keel: 'time', 'keel-board': 'peers', linear: 'issue list', slack: 'channel list', grain: 'recording list', 'keel-messaging': 'peers' }[prog]
@@ -1458,14 +1458,14 @@ test("keel hook runs keel-board's check at a Codex session's start: only where i
     writeFileSync(join(scripts, 'keel-hook'), readFileSync(join(SCRIPTS, 'keel-hook')))
     for (const f of ['time-log.sh', 'ensure-setup.sh']) writeFileSync(join(scripts, f), '#!/bin/bash\ncat >/dev/null\n')
     put(join(dir, 'plugins/keel/rules/codex.md'), 'CODEX PAGE\n')
-    put(join(dir, 'plugins/keel-board/.claude-plugin/plugin.json'), '{"name":"keel-board"}')
-    const check = join(dir, 'plugins/keel-board/scripts/bootstrap.sh')
+    put(join(dir, 'plugins/keel/board/.claude-plugin/plugin.json'), '{"name":"keel-board"}')
+    const check = join(dir, 'plugins/keel/board/scripts/bootstrap.sh')
     put(check, `#!/bin/bash\necho "$KEEL_BOARD_HOOK $KEEL_BOARD_IF_DOWN" >>"${ran}"\necho '{"systemMessage":"keel-board is behind"}'\n`)
     for (const f of [check, ...['keel-hook', 'time-log.sh', 'ensure-setup.sh'].map(f => join(scripts, f))]) chmodSync(f, 0o755)
     put(join(home, '.keel/config/dev.json'), JSON.stringify({ root: dir }))
     mkdirSync(repo); execFileSync('git', ['init', '-q'], { cwd: repo })
     put(join(repo, '.codex/config.toml'), '[plugins."keel@keel"]\nenabled = true\n')
-    const list = (...on) => put(join(home, '.keel/config/projects.json'), JSON.stringify({ v: 1, projects: { 'p-abc': { id: 'p-abc', name: 'p', roots: [repo], remotes: [], keelPluginsApplied: on } } }))
+    const list = (more = {}) => put(join(home, '.keel/config/projects.json'), JSON.stringify({ v: 1, legacyImported: 'x', projects: { 'p-abc': { id: 'p-abc', name: 'p', roots: [repo], remotes: [], keelPluginsApplied: ['keel@keel'], ...more } } }))
     const start = (extra = {}, more = {}) => {
       rmSync(ran, { force: true })
       const e = { ...process.env, HOME: home, CODEX_HOME: join(home, '.codex'), ...more }
@@ -1476,16 +1476,16 @@ test("keel hook runs keel-board's check at a Codex session's start: only where i
       assert.ok(out.hookSpecificOutput.additionalContext.startsWith('CODEX PAGE'))
       return [out.systemMessage, existsSync(ran) ? readFileSync(ran, 'utf8').trim() : '']
     }
-    list('keel@keel', 'keel-board@keel')
+    list() // no keel-board on its list: the board switch is what counts
     assert.deepEqual(start(), ['keel-board is behind', '1 1'])
     assert.deepEqual(start({ source: 'compact' }), [undefined, ''])
-    assert.deepEqual(start({}, { KEEL_ROOT_KEEL_BOARD: join(dir, 'plugins/keel-board') }), [undefined, ''], "a trial's code")
+    assert.deepEqual(start({}, { KEEL_ROOT_KEEL_BOARD: join(dir, 'plugins/keel/board') }), [undefined, ''], "a trial's code")
     writeFileSync(check, `#!/bin/bash\necho slow >>"${ran}"\nsleep 7\n`)
     const t0 = Date.now()
     assert.deepEqual(start(), [undefined, 'slow'], 'a first build goes on in the background')
     assert.ok(Date.now() - t0 < 9000)
-    list('keel@keel')
-    assert.deepEqual(start(), [undefined, ''], 'keel-board is not on in this project')
+    list({ board: false, keelPluginsApplied: ['keel@keel', 'keel-board@keel'] })
+    assert.deepEqual(start(), [undefined, ''], 'its board is off')
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 

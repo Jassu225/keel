@@ -35,7 +35,7 @@
 // such session is live here, up to a week); a message from the party waited on, handed to the sender, removes it
 // first. An older keel-messaging's `ask-master` asks (`<data>/auto-asks/<unit>.json`) become waits on the master.
 //
-// The timed run reads only local files and the daemon's devices cache (`keel-board devices --json
+// The timed run reads only local files and the daemon's devices cache (`keel board devices --json
 // --cache`); it touches the store only to tell an outcome (`data update`). No timed store reads.
 //
 // stdin: the job JSON (docs/keel-plugins.md, "What the script gets on stdin"). Plain Node, built-ins only.
@@ -77,7 +77,7 @@ const STUCK_TAKE_BACK_MS = 15 * MIN // the file still in inbox/ this long while 
 const GONE_RUNS = 2 // runs a session must be gone before a file in its taking/ is taken back
 const FRESH_MS = 5 * MIN // a module's `seenAt` is current within this
 const NO_MODULE = 'no keel-messaging module in that session yet'
-const OVERRIDE = { 'keel-board': 'KEEL_MESSAGING_KEEL_BOARD', codex: 'KEEL_MESSAGING_CODEX' }
+const OVERRIDE = { board: 'KEEL_MESSAGING_KEEL_BOARD', keel: 'KEEL_MESSAGING_KEEL', codex: 'KEEL_MESSAGING_CODEX' }
 const WAIT_KEEP_MS = 7 * DAY // a reminder that could not be given this long is forgotten
 const WAIT_MAX_TRIES = 5 // runs in which `codex queue` failed clearly for one reminder
 const LEGACY_ASK_MS = 20 * MIN // an older ask-master's timer
@@ -90,8 +90,13 @@ const cmdEnv = () => {
   // The daemon's PATH may lack the shims of ~/.local/bin and Homebrew.
   return { ...process.env, PATH: [process.env.PATH, `${home}/.local/bin`, '/opt/homebrew/bin', '/usr/local/bin'].filter(Boolean).join(':') }
 }
+// The board's command is `keel board`; KEEL_MESSAGING_KEEL_BOARD (tests) names one that takes what follows it.
+const command = (cmd, args) =>
+  cmd === 'board' && !process.env[OVERRIDE[cmd]]
+    ? [process.env[OVERRIDE.keel] || 'keel', ['board', ...args]]
+    : [process.env[OVERRIDE[cmd]] || cmd, args]
 const run = (cmd, args, input, timeout = CALL_TIMEOUT_MS) =>
-  spawnSync(process.env[OVERRIDE[cmd]] || cmd, args, { encoding: 'utf8', input, env: cmdEnv(), maxBuffer: 256 * 1024 * 1024, timeout })
+  spawnSync(...command(cmd, args), { encoding: 'utf8', input, env: cmdEnv(), maxBuffer: 256 * 1024 * 1024, timeout })
 const firstLine = (r, cmd) => {
   if (r.error) return `${cmd}: ${r.error.code === 'ENOENT' ? 'not found on PATH' : r.error.code === 'ETIMEDOUT' ? 'timed out' : r.error.message}`
   return ((r.stderr || r.stdout || `exit ${r.status}`).trim().split('\n')[0] || `exit ${r.status}`).slice(0, 300)
@@ -204,26 +209,26 @@ function loadDevices() {
   // `--cache` reads only the daemon's <dataDir>/devices.json (exit 2 when it is missing). Each device:
   // { deviceId, label, name, self, sessions: [{ sessionId, name, unitId, app?, plugins?, projectId?, status?, startedAt, … }] };
   // an older daemon's sessions have no `plugins` (counted as not having keel-messaging).
-  const r = run('keel-board', ['devices', '--json', '--cache'])
-  if (!ok(r)) throw new Error(`cannot read devices: ${firstLine(r, 'keel-board')}`)
+  const r = run('board', ['devices', '--json', '--cache'])
+  if (!ok(r)) throw new Error(`cannot read devices: ${firstLine(r, 'keel board')}`)
   try {
     const devices = JSON.parse(r.stdout).devices
     if (!Array.isArray(devices)) throw new Error('no devices')
     return devices
   } catch {
-    throw new Error('cannot read devices: keel-board printed no device list')
+    throw new Error('cannot read devices: keel board printed no device list')
   }
 }
 
-/** `keel-board data list`: the store's records for this Mac of the last week, newest first, at most 500. */
+/** `keel board data list`: the store's records for this Mac of the last week, newest first, at most 500. */
 function dataList(project, device) {
   const since = new Date(Date.now() - LIST_SINCE_MS).toISOString()
-  const r = run('keel-board', ['data', 'list', COLLECTION, '--project', project, '--device', device, '--since', since, '--limit', String(LIST_LIMIT)])
-  if (!ok(r)) return { error: `cannot list messages: ${firstLine(r, 'keel-board')}`, unreachable: r.error || r.status !== 1 }
+  const r = run('board', ['data', 'list', COLLECTION, '--project', project, '--device', device, '--since', since, '--limit', String(LIST_LIMIT)])
+  if (!ok(r)) return { error: `cannot list messages: ${firstLine(r, 'keel board')}`, unreachable: r.error || r.status !== 1 }
   try {
     return { records: JSON.parse(r.stdout) }
   } catch {
-    return { error: 'cannot list messages: keel-board printed no JSON', unreachable: false }
+    return { error: 'cannot list messages: keel board printed no JSON', unreachable: false }
   }
 }
 /**
@@ -231,10 +236,10 @@ function dataList(project, device) {
  * it is dropped, not retried); `unreachable` (exit 2, a timeout, no command: kept, tried again next run).
  */
 function dataUpdate(project, uid, patch) {
-  const r = run('keel-board', ['data', 'update', COLLECTION, uid, '--project', project], JSON.stringify(patch))
+  const r = run('board', ['data', 'update', COLLECTION, uid, '--project', project], JSON.stringify(patch))
   if (ok(r)) return { result: 'told' }
-  if (!r.error && r.status === 1) return { result: 'refused', why: firstLine(r, 'keel-board') }
-  return { result: 'unreachable', why: firstLine(r, 'keel-board') }
+  if (!r.error && r.status === 1) return { result: 'refused', why: firstLine(r, 'keel board') }
+  return { result: 'unreachable', why: firstLine(r, 'keel board') }
 }
 
 export async function main(input, { out = (s) => process.stdout.write(`${s}\n`), clock = Date.now } = {}) {

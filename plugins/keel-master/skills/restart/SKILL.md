@@ -13,7 +13,7 @@ You hand off and get replaced by a fresh master in a new window; this one closes
 
 - A Briefing run you started and have not finished (`run start` without `run
   finish`): finish it now — with its counts if the reader reported, else
-  `keel-board briefing run finish <run> --added 0 --updated 0 --failed "restart"`
+  `keel board briefing run finish <run> --added 0 --updated 0 --failed "restart"`
   so the next pass reads the window again.
 - Anything you were in the middle of with the user (a question): note it for the handoff; don't start new work.
 - Sessions you started for the user and are following: list each (peer name, ticket or unit, what it does, what you are waiting for) in the handoff; don't stop or restart them.

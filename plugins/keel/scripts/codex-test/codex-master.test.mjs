@@ -20,7 +20,7 @@ const T = realpathSync(mkdtempSync(join(tmpdir(), 'keel-codex-master-')))
 after(() => rmSync(T, { recursive: true, force: true }))
 const home = join(T, 'home'), codexHome = join(home, '.codex'), main = join(T, 'repo'), market = join(T, 'market'), bin = join(T, 'bin')
 const config = join(codexHome, 'config.toml'), masterDir = join(home, '.keel/plugins/keel-master/data/trial-abc')
-const env = { ...process.env, HOME: home, CODEX_HOME: codexHome, KEEL_ROOT_KEEL: KEEL, KEEL_ROOT_KEEL_MASTER: join(REPO, 'plugins/keel-master'), KEEL_ROOT_KEEL_BOARD: join(REPO, 'plugins/keel-board'), KEEL_APPS: 'codex', PATH: `${bin}:${home}/.local/bin:${process.env.PATH}` }
+const env = { ...process.env, HOME: home, CODEX_HOME: codexHome, KEEL_ROOT_KEEL: KEEL, KEEL_ROOT_KEEL_MASTER: join(REPO, 'plugins/keel-master'), KEEL_ROOT_KEEL_BOARD: join(REPO, 'plugins/keel/board'), KEEL_APPS: 'codex', PATH: `${bin}:${home}/.local/bin:${process.env.PATH}` }
 for (const k of Object.keys(env)) if (/^(CLAUDE|CODEX_THREAD|KEEL_(MASTER|CONFIG|TIME|TRY|RULES|PROJECT|BOARD_DATA))/.test(k)) delete env[k]
 const put = (p, text, mode) => { mkdirSync(dirname(p), { recursive: true }); writeFileSync(p, text); if (mode) chmodSync(p, mode) }
 const session = () => JSON.parse(readFileSync(join(masterDir, 'session.json'), 'utf8'))

@@ -805,8 +805,8 @@ test('a broken file is read from the daemon\'s last good copy; a writer still re
 })
 
 test('the last good copy lives in keel-board\'s data folder, which is the per-Mac one unless KEEL_BOARD_DATA says', () => {
-  assert.equal(flowDataDir({ HOME: '/h' }), '/h/.keel/plugins/keel-board/data')
-  assert.equal(lastGoodPath({ HOME: '/h' }), '/h/.keel/plugins/keel-board/data/projects.last-good.json')
+  assert.equal(flowDataDir({ HOME: '/h' }), '/h/.keel/plugins/keel/data/board')
+  assert.equal(lastGoodPath({ HOME: '/h' }), '/h/.keel/plugins/keel/data/board/projects.last-good.json')
   assert.equal(lastGoodPath({ HOME: '/h', KEEL_BOARD_DATA: '/d' }), '/d/projects.last-good.json')
   assert.equal(lastGoodPath({ HOME: '/h', KEEL_TRY: '1' }), '/h/.claude/plugins/data/keel-board/try/projects.last-good.json')
 })

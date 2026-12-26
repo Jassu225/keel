@@ -1,6 +1,6 @@
 ---
 name: stop
-description: Stop this project's master session - when the user asks you to stop, keep the master stopped (keel-board master stop) and end the turn; when the board's stop request arrives (argument "requested from the board"), close any Briefing run, write a handoff into the master handoffs folder, and end this session without starting a new one (keel master stop). Arguments - why (requested from the board, or what the user asked).
+description: Stop this project's master session - when the user asks you to stop, keep the master stopped (keel board master stop) and end the turn; when the board's stop request arrives (argument "requested from the board"), close any Briefing run, write a handoff into the master handoffs folder, and end this session without starting a new one (keel master stop). Arguments - why (requested from the board, or what the user asked).
 argument-hint: <reason>
 ---
 
@@ -17,7 +17,7 @@ user starts this project's master again. Reason: `$ARGUMENTS`.
   scheduled run comes. Run
 
   ```bash
-  keel-board master stop
+  keel board master stop
   ```
 
   (the project is this master's own, `$KEEL_MASTER_PROJECT`) and end the turn with
@@ -35,7 +35,7 @@ user starts this project's master again. Reason: `$ARGUMENTS`.
 
 - A Briefing run you started and have not finished (`run start` without `run
   finish`): finish it now — with its counts if the reader reported, else
-  `keel-board briefing run finish <run> --added 0 --updated 0 --failed "stop"`
+  `keel board briefing run finish <run> --added 0 --updated 0 --failed "stop"`
   so the next pass reads the window again.
 - Anything you were in the middle of with the user (a question): note it for the handoff; don't start new work.
 - Sessions you started and are following: list each (peer name, ticket or unit,

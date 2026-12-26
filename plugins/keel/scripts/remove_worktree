@@ -248,9 +248,8 @@ if ! ksp_flow_follows "$KEEL_PROJECT_ROOT" || ! ksp_switch backup "$KEEL_PROJECT
     info "This project is not backed up to the cloud — skipping the backup"
 elif [[ "${KEEL_BOARD_BACKED_UP:-}" == "1" ]]; then
     info "Cloud backup done above by the keel-board board (its first step) — skipping a second upload"
-elif ! command -v keel-board >/dev/null 2>&1; then
-    info "keel-board not installed — skipping cloud backup"
-elif ! keel-board backup-enabled; then
+# This keel's own `keel board`, not PATH's: an older `keel` there has no `board`, which would read as "off".
+elif ! "$SCRIPT_DIR/keel" board backup-enabled; then
     info "Cloud backup is off in keel-board settings — skipping it"
 else
     BACKUP_ID=""
@@ -258,7 +257,7 @@ else
         BACKUP_ID=$(grep -m1 -E '^[[:space:]]+identifier:' "$STATE_FILE" | sed 's/.*identifier:[[:space:]]*//; s/^["'"'"']//; s/["'"'"'][[:space:]]*$//')
     fi
     info "Backing up sessions + workflow to the cloud${BACKUP_ID:+ (${BACKUP_ID})}..."
-    if ! keel-board archive "$WORKTREE_PATH" ${BACKUP_ID:+"$BACKUP_ID"}; then
+    if ! "$SCRIPT_DIR/keel" board archive "$WORKTREE_PATH" ${BACKUP_ID:+"$BACKUP_ID"}; then
         error "Cloud backup failed. Aborting removal (nothing was deleted)."
         echo "Fix the GCS settings/credentials, or turn cloud backup off in the keel-board board's Settings, then retry."
         exit 1

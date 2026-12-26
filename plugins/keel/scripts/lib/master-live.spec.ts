@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { masterBeat, masterProcess } from './master-live.mjs';
 
 const LIB = dirname(fileURLToPath(import.meta.url));
-const BOARD = join(LIB, '..', '..', '..', 'keel-board');
+const BOARD = join(LIB, '..', '..', 'board');
 const put = (p: string, v: unknown) => {
   mkdirSync(dirname(p), { recursive: true });
   writeFileSync(p, typeof v === 'string' ? v : JSON.stringify(v));

@@ -1,7 +1,7 @@
 // The wake-up mod's logic, free of `$`: what the files say and what to do
 // about them. register.ts does the I/O. Tested in master.test.ts.
 //
-// Files (contract: plugins/keel-board/docs/briefing.md, "The master"), all under
+// Files (contract: plugins/keel/board/docs/briefing.md, "The master"), all under
 // <dataDir>/master/<project id>/ (one folder per project: every project can have
 // its own master; docs/master-per-project-plan.md):
 //   session.json      { v: 1, app, sessionId, pid, tmuxPane, cwd, startedAt, handoff }

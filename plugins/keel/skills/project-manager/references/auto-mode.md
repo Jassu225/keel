@@ -18,13 +18,13 @@ You may restart this session without asking only:
 
 - before Phase 3 and before Phase 4, where the session rule refuses;
 - at Keel's 50% context note;
-- at the start of Phase 4, when `keel-board master-address --json` says `restartHelps`.
+- at the start of Phase 4, when `keel board master-address --json` says `restartHelps`.
 
 If the dry run or the restart fails, put what it printed in the Plannotator Inbox for the user, and stop.
 
 ## Asking the master
 
-1. Run `keel-board master-address --json`. Do what its `next` lines say: the route and the timer. No `next`: ask in the Plannotator Inbox instead, in this ticket's thread.
+1. Run `keel board master-address --json`. Do what its `next` lines say: the route and the timer. No `next`: ask in the Plannotator Inbox instead, in this ticket's thread.
 2. The first line of your text is `[auto <unit id>] <kind>`:
    - `question`: the question, the options with your recommendation, and what you already checked.
    - `skip?`: a short summary of the work and why it is small, then "skip to implementation?".

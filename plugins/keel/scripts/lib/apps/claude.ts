@@ -205,6 +205,15 @@ export function claudeApp(home: string, env: NodeJS.ProcessEnv, timeout: number)
           return isObj(ep) ? ep : null;
         },
         ...(moved ? { userScope: true } : {}),
+        boardApart: (dir) => {
+          const own = entries(all, 'keel@keel');
+          const e = own.find((x) => typeof x.projectPath === 'string' && real(x.projectPath) === real(dir)) ?? own.find((x) => x.scope === 'user' || x.scope === 'managed');
+          if (!e || typeof e.installPath !== 'string' || !existsSync(e.installPath)) return false;
+          // A clone as the marketplace is read in place, whatever the record's folder holds.
+          const m = isObj(markets) && isObj(markets.keel) ? markets.keel : null;
+          const inPlace = m && isObj(m.source) && m.source.source === 'directory' && typeof m.installLocation === 'string' ? path.join(m.installLocation, 'plugins', 'keel') : null;
+          return !existsSync(path.join(inPlace ?? e.installPath, 'board', 'bin', 'keel-board'));
+        },
       };
     },
     marketDir(market) {
