@@ -493,7 +493,7 @@ function MastersSection({ projectId }: { projectId: string }) {
                       <option key={d.deviceId} value={d.deviceId}>
                         {deviceLabel(d, d.deviceId)}
                         {d.deviceId === self ? ' (this device)' : ''}
-                        {isDeviceStale(d, now) ? ' (asleep)' : ''}
+                        {isDeviceStale(d, now) ? ' (not checking in)' : ''}
                       </option>
                     ))}
                   </select>

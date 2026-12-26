@@ -417,7 +417,7 @@ function MacLine({ m, name, asleep, seen, projectId, canRetry }: { m: MacColumns
         <span className={m.toFix ? 'text-red-300' : m.apps.length ? 'text-emerald-400' : 'text-slate-400'}>
           {m.toFix ? `${m.toFix} ${m.toFix === 1 ? 'thing' : 'things'} to fix` : (m.note ?? 'nothing to fix')}
         </span>
-        <span className="text-slate-500">{!asleep ? `seen ${seen}` : m.self ? `its daemon last checked in ${seen}: this is how it was then` : `asleep or offline, last seen ${seen}: this is how it was then`}</span>
+        <span className="text-slate-500">{!asleep ? `seen ${seen}` : m.self ? `its daemon last checked in ${seen}: this is how it was then` : `not checking in, last seen ${seen} (asleep, offline, or its daemon is down): this is how it was then`}</span>
         {m.retry && canRetry && (
           <button type="button" onClick={() => void retry()} disabled={waiting} className="rounded-sm border border-slate-700 bg-slate-800 px-2 py-0.5 text-slate-200 hover:bg-slate-700 disabled:opacity-60">
             {waiting ? 'Trying…' : 'Try again'}
@@ -443,7 +443,7 @@ function MacLine({ m, name, asleep, seen, projectId, canRetry }: { m: MacColumns
           Not applied: {failure}
         </p>
       )}
-      {waiting && asleep && <p className="mt-0.5 pl-3 text-slate-500">It is asked when it wakes; after 15 minutes the request is dropped.</p>}
+      {waiting && asleep && <p className="mt-0.5 pl-3 text-slate-500">It is asked when it checks in again; after 15 minutes the request is dropped.</p>}
     </li>
   );
 }

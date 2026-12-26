@@ -400,7 +400,7 @@ function DetailsPanel({
         <Section title="SESSIONS">
           <Row label="Now">
             {ownerAsleep ? (
-              <span className="text-slate-400">unknown: {ownerName} is asleep or offline</span>
+              <span className="text-slate-400">unknown: {ownerName} is not checking in (asleep, offline, or its daemon is down)</span>
             ) : live.length > 0 ? (
               <>
                 <span className={working ? 'text-emerald-300' : 'text-slate-300'}>● Running · {working ? 'busy' : 'idle'}</span>

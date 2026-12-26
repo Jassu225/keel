@@ -14,7 +14,7 @@
 import { useShared } from '@/lib/boardData';
 import type { DeviceDoc } from '@/lib/types';
 
-/** A device not heard from for this long is asleep or offline. */
+/** A device not heard from for this long is not checking in: asleep, offline, or its daemon is down. */
 export const DEVICE_STALE_MS = 5 * 60_000;
 /** The master device stale this long: Settings asks for a new master. */
 export const MASTER_STALE_WARN_MS = 60 * 60_000;
@@ -54,7 +54,7 @@ export function deviceLabel(d: Pick<DeviceDoc, 'name' | 'defaultName'> | null | 
   return d?.name?.trim() || d?.defaultName || deviceId.slice(0, 8);
 }
 
-/** Asleep or offline: not seen for 5 min (or never). */
+/** Not checking in (asleep, offline, or its daemon is down; the board can't tell which): not seen for 5 min, or never. */
 export function isDeviceStale(
   d: Pick<DeviceDoc, 'lastSeenAt'> | null | undefined,
   now: number,
