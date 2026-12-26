@@ -9,7 +9,9 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
   `kse_codex_proxy_names`, and what calls it: `lib/terminal.sh`, `keel-claude`,
   `keel-codex`, keel-board's `scripts/bootstrap.sh`) once no Mac has
   `network_proxy = true` in `~/.codex/config.toml` any more. The rest of the proxy
-  left Keel in 2.49.0; the clean-up of tokens in the same file stays.
+  left Keel in 2.49.0; the clean-up of tokens in the same file stays. Mac A has no
+  such line (checked 2026-12-26); check Mac B. Goes together with "Remove what the
+  merge of keel-board into keel left for older code".
 
 - **Pin the allow rules in `~/.codex/rules/default.rules`.** Codex matches an
   allow rule by the command's name, not by where the program lives, so a
@@ -210,27 +212,39 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
   PATH holds a plugin folder older than the installed version. Noted with the
   user on 2026-12-18.
 
-- **Remove what the merge of keel-board into keel left for older code** (user, 2026-12-25),
-  once both Macs run keel 2.54.0 or later without trouble and nobody would go back to an older
-  release any more. Do it together with "Drop the clean-up of a leftover Codex proxy" above.
-  To remove (`docs/keel-board-merge-plan.md`):
+- **Remove what the merge of keel-board into keel left for older code** (user, 2026-12-25).
+  The merge shipped in keel 2.54.0; both Macs run it since 2026-12-26, with a clean doctor for
+  it. Wait until both have run without trouble for a while and nobody would go back to an older
+  release any more (the user says when). Do it together with "Drop the clean-up of a leftover
+  Codex proxy" above. To remove (`docs/keel-board-merge-plan.md`):
   - The second place the resolver looks for `keel-board`: after keel's own `board/`, an older
     copy in `~/.keel/plugins/keel-board/code/current` or an older clone's
     `plugins/keel-board` (`keel-root.sh`, `keel-home.*`, `ksroot.ts` and their twins, the
     shims, the cases in `fixtures/keel-root.json`).
   - The `code/current` link, and what puts it back on an old copy when a person goes back to
-    a keel from before 2.54.0.
-  - The links at `~/.keel/plugins/keel-board/{data,config}` and the code that moves those two.
+    a keel from before 2.54.0 (`linkBoard`, `BOARD_SINCE` in `keel-copies.mjs`).
+  - The links at `~/.keel/plugins/keel-board/{data,config}` and the code that moves those two
+    (`moveBoard` in `keel-home-move.mjs`, step 1b of `bootstrap.sh`, the daemon's start, the
+    events file's old name in `checkpoints.ts`). First point the links inside the data folder
+    (`.env`, `board-settings.json`) at `keel/config/board`: they still go through the old path.
   - The `keel-board` shim, its sandbox entries and its Codex rules, once nothing calls it.
-  - Ignoring a leftover `keel-board@keel` on a project's list, after taking it off the lists.
+  - A leftover `keel-board@keel`: take it off the shared lists, then remove what ignores it and
+    switches it off (`inKeel` in `plugin-list-edit.ts` and its callers, `boardApart` in
+    `lib/apps/claude.ts`, the skipped entry in `release-announce.ts`).
+  - In `keel board update`, building first when the daemon is from an older release.
+  - The upgrade tests from releases before 2.54.0 (`upgrade.spec.ts`, `upgrade-merge.spec.ts`,
+    `upgrade-release.spec.ts`).
+  - By hand, on each Mac: `claude plugin uninstall keel-board@keel`; on Mac A also the copy in
+    `~/keel-board-before-merge` and the `~/.claude/settings.json` sandbox entries that name
+    `plugins/keel-board/bin/keel-board-dev`.
 
 - **Remove the move to `~/.keel` once every Mac has moved.** The release that
   moved Keel's files (`docs/keel-home-plan.md`) carries code only for the move,
-  asked for by the user on 2026-12-17 to be cleaned up after it. When both Macs
-  show the new folders in `keel setup doctor` (`home`), and no session or
-  worktree still runs a keel before 2.20 or a keel-board before 0.33:
+  asked for by the user on 2026-12-17 to be cleaned up after it. Both Macs show the
+  new folders in `keel doctor` (2026-12-26). Once no session or worktree still runs
+  a keel before 2.20 or a keel-board before 0.33:
   - Code: `keel-home-move.mjs` (both copies) and what calls it (`home_move` in
-    `keel-setup`, step 1b of `ensure-setup.sh`, step 2d of keel-board's
+    `keel-setup`, step 1b of `ensure-setup.sh`, step 1b of the board's
     `bootstrap.sh`), the "old folder while only that one is there" rule in
     `keel-home.mjs` and `keel-home.sh`, the shim's line for the old config
     folder (and its version mark), and the doctor's `home` checks.
@@ -290,7 +304,7 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
   Cursor offers today for each row (rules, commands, hooks, MCP, CLI agent,
   transcripts) and decide per part: port, adapter, or Claude-only. What is
   Claude Code's today:
-  - **Already portable:** the CLIs (`linear`, `slack`, `grain`, `keel-board`,
+  - **Already portable:** the CLIs (`linear`, `slack`, `grain`, `keel board`,
     `keel config`, `keel project`, `keel start*`), the keel-board store, board
     and daemon jobs that don't read Claude's files, the agent-browser MCP
     server, the workflow files (`state.yaml`, resources, handoffs) and project
@@ -311,7 +325,7 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
   - **Launchers:** `keel session start`, `keel-claude`, `keel session restart`,
     `keel master start` (`claude` flags: `--plugin-dir`, `--settings`,
     `--rc`), tmux panes, peer names, Remote Control and cross-session messages
-    (auto-mode's channel to the master, `keel-board peers`).
+    (auto-mode's channel to the master, `keel board peers`).
   - **keel-board's session data:** `~/.claude/projects/**/*.jsonl` ingest
     (cards' sessions, waits, activity, subagent transcripts),
     `~/.claude/sessions/<pid>.json` (live sessions), transcript backup and
