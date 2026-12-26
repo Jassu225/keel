@@ -50,6 +50,11 @@ else
   LABEL="com.keel.board"
 fi
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
+. "$PLUGIN_ROOT/scripts/launchd-home.sh"
+if kb_other_home; then
+  echo "[keel-board] HOME ($HOME) is not this account's home folder: the daemon is left alone" >&2
+  exit 0
+fi
 . "$PLUGIN_ROOT/scripts/keel-home.sh"
 . "$PLUGIN_ROOT/scripts/options.sh"
 
@@ -313,6 +318,13 @@ kb_unlock() {
 # fails); tried again while the old one is still being torn down (macOS "5: Input/output
 # error", "37: already in progress").
 kb_job_loaded() { launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1; }
+# Whether the loaded job came from another file than ours (a test's throwaway home once did that, and the
+# real daemon was gone until someone reloaded it): it must be reloaded, never restarted.
+kb_job_foreign() {
+  local from
+  from="$(launchctl print "gui/$(id -u)/$LABEL" 2>/dev/null | sed -n 's/^[[:space:]]*path = //p' | head -1)" || true
+  [ -n "$from" ] && [ "$from" != "$PLIST" ] && ! [ "$from" -ef "$PLIST" ]
+}
 kb_load_job() {
   local i=0
   launchctl enable "gui/$(id -u)/$LABEL" 2>/dev/null || true
@@ -346,7 +358,7 @@ on_exit() {
 }
 trap on_exit EXIT
 if [ "${KEEL_BOARD_IF_DOWN:-}" = 1 ] && [ "$TRY" = 0 ] && [ -f "$DAEMON_DIR/dist/daemon.js" ] \
-  && launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1; then
+  && kb_job_loaded && ! kb_job_foreign; then
   exit 0
 fi
 
@@ -700,6 +712,8 @@ else
   # ensure it is loaded even if the plist was unchanged
   if ! kb_job_loaded; then
     kb_load_job || true
+  elif kb_job_foreign; then
+    if kb_reload_job; then echo "[keel-board] the launchd job was not this Mac's: loaded again from $PLIST" >&2; fi
   elif { [ "$NEED_BUILD" = "1" ] || [ "$BUILD_STALE" = "1" ]; } && [ -z "${KEEL_BOARD_NO_RESTART:-}" ]; then
     # Rebuilt the daemon (or its version changed) but the plist didn't. Nothing
     # under board/ changed: the running daemon takes the version from build.json

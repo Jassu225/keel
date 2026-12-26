@@ -110,6 +110,7 @@ if [ "$TRY" = 0 ] && kh_is_normal_board_data "$DATA_DIR"; then
 fi
 PB_MATCH="pocketbase serve --http=127.0.0.1:$PB_PORT --dir=$PB_DIRS/pocketbase/"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
+. "$PLUGIN_ROOT/scripts/launchd-home.sh"
 
 cmd="${1:-status}"
 
@@ -595,6 +596,7 @@ case "$cmd" in
     ;;
 
   stop)
+    if kb_other_home; then echo "keel board: HOME ($HOME) is not this account's home folder: nothing stopped" >&2; exit 1; fi
     # Stop everything: board UI, daemon (launchd), and PocketBase if it runs
     # (only when it is the store; nothing to stop with Firestore).
     PIDS="$(lsof -ti tcp:"$BOARD_PORT" -sTCP:LISTEN 2>/dev/null || true)"

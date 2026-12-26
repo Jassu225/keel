@@ -143,7 +143,17 @@ function bootstrap(root: string): RunResult {
 
 function restartDaemon(): RunResult {
   const uid = process.getuid?.() ?? 0;
-  return run({ label: 'restart daemon', cmd: 'launchctl', args: ['kickstart', '-k', `gui/${uid}/${LABEL}`], cwd: home });
+  const r = run({ label: 'restart daemon', cmd: 'launchctl', args: ['kickstart', '-k', `gui/${uid}/${LABEL}`], cwd: home });
+  if (r.code !== 0) return r;
+  // kickstart says 0 for a daemon that ends at once too: running 2 s later, or within 15 s, counts.
+  let state: string | undefined;
+  for (let i = 0; i < 7; i++) {
+    state = /^\s*state = (.+)$/m.exec(spawnSync('launchctl', ['print', `gui/${uid}/${LABEL}`], { encoding: 'utf8' }).stdout ?? '')?.[1];
+    if (!state || (state === 'running' && i > 0)) return r;
+    spawnSync('sleep', ['2']);
+  }
+  if (state === 'running') return r;
+  return { code: 1, out: `the daemon did not start again (launchd: ${state}): keel board restart` };
 }
 
 function restartBoard(root: string, keep = false): RunResult | null {

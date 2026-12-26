@@ -417,13 +417,19 @@ function MacLine({ m, name, asleep, seen, projectId, canRetry }: { m: MacColumns
         <span className={m.toFix ? 'text-red-300' : m.apps.length ? 'text-emerald-400' : 'text-slate-400'}>
           {m.toFix ? `${m.toFix} ${m.toFix === 1 ? 'thing' : 'things'} to fix` : (m.note ?? 'nothing to fix')}
         </span>
-        <span className="text-slate-500">{asleep ? `asleep or offline, last seen ${seen}: this is how it was then` : `seen ${seen}`}</span>
+        <span className="text-slate-500">{!asleep ? `seen ${seen}` : m.self ? `its daemon last checked in ${seen}: this is how it was then` : `asleep or offline, last seen ${seen}: this is how it was then`}</span>
         {m.retry && canRetry && (
           <button type="button" onClick={() => void retry()} disabled={waiting} className="rounded-sm border border-slate-700 bg-slate-800 px-2 py-0.5 text-slate-200 hover:bg-slate-700 disabled:opacity-60">
             {waiting ? 'Trying…' : 'Try again'}
           </button>
         )}
       </div>
+      {asleep && m.self && (
+        <div className="mt-0.5 pl-3 text-amber-200/80">
+          Keel&apos;s daemon is not running on this Mac, or can&apos;t reach the store. Until it does, nothing is installed or updated here.
+          <Fix text="keel board restart" />
+        </div>
+      )}
       {m.problem && (
         <div className="mt-0.5 pl-3 text-slate-300">
           {m.problem.why.replace(/[.\s]+$/, '')}.

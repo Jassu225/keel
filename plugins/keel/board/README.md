@@ -815,6 +815,10 @@ What a plugin may use is in `docs/keel-plugins.md`, "Data" and "Board pages".
   `external` has the plugins and programs that aren't Keel's (0.53.0): added, removed and
   their updates switched from the same page (`/api/plugins/external` runs `keel project
   plugins …` in the project's folder), Plannotator without a Remove.
+- **The launchd job is the account's, not HOME's** (2.55.1): `bootstrap.sh` and `keel board stop`
+  do nothing under a HOME that isn't the account's own (`scripts/launchd-home.sh`; a Codex test's
+  throwaway home once replaced the real daemon). A loaded job that came from another file is
+  reloaded from ours, and `keel board update` fails when the daemon doesn't run after its restart.
 - **Available from Keel** (2.55.0): Settings → Plugins lists Keel's own optional plugins the
   project doesn't have, each with **Add**; one it has gets **Set up** (its steps for each Mac)
   and **Remove**. `/api/plugins/keel` runs `keel project plugins add|remove`, only for plugins
