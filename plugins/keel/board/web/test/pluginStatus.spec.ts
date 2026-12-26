@@ -1,7 +1,7 @@
 // Settings → Plugins (lib/pluginStatus.ts): every Mac's published status side by side.
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { cellId, externalArgs, pluginTable, versionOrder } from '@/lib/pluginStatus';
+import { cellId, externalArgs, keelArgs, pluginTable, versionOrder } from '@/lib/pluginStatus';
 import type { DeviceDoc, PluginStatusDoc } from '@/lib/types';
 
 const mac = (deviceId: string, label: string, pluginStatus?: PluginStatusDoc, over: Partial<DeviceDoc> = {}): DeviceDoc => ({ deviceId, label, pluginStatus, ...over }) as DeviceDoc;
@@ -73,6 +73,21 @@ test('what isn’t Keel’s: below Keel’s own, programs first; one yes counts 
   assert.equal(t.rows[2].cells[cellId('a', 'claude')]!.text, '1.0.0 → 2.0.0');
   assert.equal(pluginTable(devices, 'a', 'p', null, { 'b@mk': { updates: false } }).rows[2].cells[cellId('a', 'claude')]!.text, '1.0.0', 'left at its version on purpose');
   assert.equal(pluginTable(devices, 'a', 'p', null).rows.length, 4, 'without the shared settings: what the Macs say');
+});
+
+test('the shared list decides Keel’s rows: one just added shows before any Mac has it, one taken off goes at once', () => {
+  const devices = [mac('a', 'A', status([{ key: 'keel@keel', claude: ok('1.0.0') }, { key: 'keel-slack@keel', claude: ok('1.0.0') }]))];
+  const t = pluginTable(devices, 'a', 'p', null, undefined, ['keel-board@keel', 'keel-linear@keel']);
+  assert.deepEqual(t.rows.map((r) => r.key), ['keel@keel', 'keel-linear@keel']);
+  assert.equal(t.rows[1].cells[cellId('a', 'claude')], null);
+  assert.equal(t.macs[0].toFix, 0);
+});
+
+test('keelArgs: only what Keel offers', () => {
+  const offered = [{ key: 'keel-slack@keel', title: 'Slack', does: '', steps: [] }];
+  assert.deepEqual(keelArgs({ action: 'add', key: 'keel-slack@keel' }, offered), ['add', 'keel-slack@keel']);
+  assert.deepEqual(keelArgs({ action: 'remove', key: 'keel-slack@keel' }, offered), ['remove', 'keel-slack@keel']);
+  for (const b of [{ action: 'seed', key: 'keel-slack@keel' }, { action: 'add', key: 'x@y' }, { action: 'add', key: '--json' }, { action: 'add' }]) assert.equal(keelArgs(b, offered), null);
 });
 
 test('externalArgs: a repository, a key, never an option', () => {

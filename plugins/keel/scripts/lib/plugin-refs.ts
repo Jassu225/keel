@@ -64,6 +64,22 @@ export function listedPlugins(root: string, opts: RefOptions = {}): string[] | n
   return list.filter((x): x is string => typeof x === 'string' && LISTED_RE.test(x));
 }
 
+/**
+ * Whether plugin `name` is on the project's shared list and this Mac hasn't applied that yet: its install is on
+ * the way (keel-board's daemon, `keel setup sync`), so what the profile says of it is not wrong.
+ */
+export function pluginComing(name: string, root: string, opts: RefOptions = {}): boolean {
+  const env = opts.env ?? process.env;
+  const file = opts.registryFile ?? (env.KEEL_CONFIG_DIR ? path.join(env.KEEL_CONFIG_DIR, 'projects.json') : registryPath());
+  try {
+    const entry = findByRoot(readRegistry(file), root, opts.home ?? homedir()) as { settings?: { keelPlugins?: unknown } } | null;
+    const list = entry?.settings?.keelPlugins;
+    return Array.isArray(list) && list.includes(`${name}@keel`) && !pluginOn(name, root, opts);
+  } catch {
+    return false;
+  }
+}
+
 /** The names of the plugins switched on for the project at `root`, `keel` always, sorted. */
 export function pluginsOn(root: string, opts: RefOptions = {}): string[] {
   const on = new Set<string>(['keel']);

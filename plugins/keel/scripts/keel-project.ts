@@ -70,6 +70,7 @@ import { marketplacesDir } from './lib/keel-home.mjs';
 import { cloneUrl, repoKey, sourceFromText } from './lib/market-source.mjs';
 import { externalPlugins } from './lib/external.js';
 import { readRepo } from './lib/external-repo.js';
+import { OPTIONAL_PLUGINS, optionalPlugin, stepLines, withSource, withoutSource } from './lib/optional-plugins.js';
 import { livePluginRoot, pluginsOn } from './lib/plugin-refs.js';
 import {
   planAdd,
@@ -774,7 +775,7 @@ program
     run(() => {
       const { project, root } = target(o.project);
       const settings = isObject(project.settings) ? project.settings : {};
-      const list = Array.isArray(settings.keelPlugins) ? (settings.keelPlugins as unknown[]).filter((x): x is string => typeof x === 'string') : null;
+      let list = Array.isArray(settings.keelPlugins) ? (settings.keelPlugins as unknown[]).filter((x): x is string => typeof x === 'string') : null;
       const markets = isObject(settings.keelMarketplaces) ? settings.keelMarketplaces : {};
       const { manifestOf, isTracked } = manifestsOf(root);
       /** Tracked plugins Claude Code switches on in this checkout now. */
@@ -791,8 +792,10 @@ program
         return [...on].filter((k) => !/^(keel|keel-master)@/.test(k) && isTracked(k)).sort();
       };
       /** `off`: the plugin a person takes off now. Kept in settings.keelPluginsOff, so keel-board never puts it back by itself (keel-messaging); adding it clears that. */
-      const write = (next: string[], addMarkets: Record<string, unknown> = {}, off?: string) =>
+      const write = (next: string[], addMarkets: Record<string, unknown> = {}, off?: string, profile?: (now: unknown) => KeelProfile | null) =>
         updateProject(project.id, (e) => {
+          const changed = profile?.(e.keelProfile);
+          if (changed) e.keelProfile = changed;
           const st: Record<string, unknown> = { ...(isObject(e.settings) ? e.settings : {}) };
           st.keelPlugins = next;
           const was = Array.isArray(st.keelPluginsOff) ? st.keelPluginsOff.filter((x): x is string => typeof x === 'string') : null;
@@ -826,11 +829,13 @@ program
           const appliedRaw = (project as { keelPluginsApplied?: unknown }).keelPluginsApplied;
           const applied = Array.isArray(appliedRaw) ? appliedRaw.filter((x): x is string => typeof x === 'string') : null;
           const on = pluginsOn(root).filter((n) => n !== 'keel');
-          if (o.json) return console.log(JSON.stringify({ project: project.id, plugins: list, marketplaces: markets, applied, on, external: outside }, null, 2));
+          if (o.json) return console.log(JSON.stringify({ project: project.id, plugins: list, marketplaces: markets, applied, on, external: outside, optional: OPTIONAL_PLUGINS }, null, 2));
           console.log(`Shared list of ${project.id}: ${list ? (list.length ? list.join(', ') : 'empty') : 'none yet (start one: keel project plugins seed)'}`);
           console.log(`Applied on this Mac: ${applied ? (applied.length ? applied.join(', ') : 'empty') : 'not yet, so only keel is on here (keel setup sync applies it)'}`);
           console.log(`On here now (keel always): ${on.length ? on.join(', ') : 'only keel'}`);
           for (const x of outside) console.log(`Not Keel's: ${x.key}, from ${cloneUrl(x.from)}${x.updates ? '' : ' (not updated)'}`);
+          const more = OPTIONAL_PLUGINS.filter((p) => !list?.includes(p.key));
+          if (more.length) console.log(`Can be added (keel project plugins add <plugin>): ${more.map((p) => p.key).join(', ')}`);
           return;
         }
         case 'add': {
@@ -860,7 +865,20 @@ program
               return addOutside(plugin, from);
             }
           }
-          const closed = withDependencies(withPlugin(list ?? [], plugin), manifestOf, isTracked);
+          // No list yet: it starts from what Claude Code has on here, or adding one plugin would switch the others off.
+          let first: Seed | null = null;
+          if (!list) {
+            first = firstList(root);
+            list = first.plugins;
+            Object.assign(markets, first.marketplaces);
+          }
+          // A source plugin works only in a project whose profile names its source, so the add does both.
+          const mine = optionalPlugin(plugin);
+          const source = mine?.source;
+          const oldShape = !!source && project.keelProfile === undefined && !!legacyProfile(project);
+          const named = !!source && !oldShape && withSource(project.keelProfile, source) !== null;
+          const profile = source && !oldShape ? (now: unknown) => withSource(now, source) : undefined;
+          const closed = withDependencies(withPlugin(list, plugin), manifestOf, isTracked);
           const typed = o.from === undefined ? null : sourceFromText(o.from);
           if (o.from !== undefined && market === KEEL_MARKET) fail('--from is for another marketplace; the keel one is known', 1);
           if (o.from !== undefined && !typed) fail(`"${o.from}" is not a git URL (https:// or user@host:…) or owner/repo`, 1);
@@ -871,8 +889,8 @@ program
           if (market !== KEEL_MARKET && !isObject(markets[market])) {
             const src = typed ?? knownMarketplaceSource(market) ?? listedMarketplaceSource(market) ?? keelCloneSource(market);
             if (!src) fail(`nothing here says where marketplace ${market} comes from; add --from <git URL or owner/repo>`, 1);
-            write(closed.list, { [market]: src });
-          } else write(closed.list);
+            write(closed.list, { ...first?.marketplaces, [market]: src });
+          } else write(closed.list, first?.marketplaces, undefined, profile);
           console.log(`${plugin} is on in ${project.id}, on every Mac that shares its board.`);
           let added = closed.added;
           if (market !== KEEL_MARKET && !manifestOf(plugin)) {
@@ -886,6 +904,10 @@ program
             } else console.log(`  its files are not on this Mac yet, so the plugins it needs could not be checked: once they are, run this again (keel doctor says why)`);
           }
           if (added.length) console.log(`  with what it needs: ${added.join(', ')}`);
+          if (first?.plugins.length) console.log(`  its plugin list starts with what is on here: ${first.plugins.join(', ')}`);
+          if (named) console.log(`  ${source!.name} is one of the project's sources now. ${mine!.account}`);
+          if (oldShape) console.log(`  its profile is still a profile.json, so ${source!.name} was not added to its sources: add it there`);
+          if (mine?.steps.length) console.log(`Then, once on each Mac (skip what is done there already):\n${stepLines(mine).join('\n')}`);
           return;
         }
         case 'remove': {
@@ -902,7 +924,11 @@ program
           if (next.length === list.length) fail(`${plugin} is not on the list of ${project.id}`, 1);
           const needs = neededBy(next, plugin, manifestOf);
           if (needs.length) fail(`${needs.join(', ')} ${needs.length > 1 ? 'need' : 'needs'} ${plugin.replace(/@.*$/, '')}: take ${needs.length > 1 ? 'them' : 'it'} off first`, 1);
-          write(next, {}, list.find((k) => !next.includes(k)));
+          const gone = list.find((k) => !next.includes(k))!;
+          const source = optionalPlugin(gone)?.source;
+          const unnamed = !!source && withoutSource(project.keelProfile, source.name) !== null;
+          write(next, {}, gone, source ? (now) => withoutSource(now, source.name) : undefined);
+          if (unnamed) console.log(`${source.name} is not one of the project's sources any more.`);
           console.log(`${plugin.replace(/@.*$/, '')} goes off in ${project.id}, on every Mac that shares its board (each Mac switches it off; nothing is uninstalled).`);
           return;
         }

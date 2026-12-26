@@ -815,6 +815,12 @@ What a plugin may use is in `docs/keel-plugins.md`, "Data" and "Board pages".
   `external` has the plugins and programs that aren't Keel's (0.53.0): added, removed and
   their updates switched from the same page (`/api/plugins/external` runs `keel project
   plugins …` in the project's folder), Plannotator without a Remove.
+- **Available from Keel** (2.55.0): Settings → Plugins lists Keel's own optional plugins the
+  project doesn't have, each with **Add**; one it has gets **Set up** (its steps for each Mac)
+  and **Remove**. `/api/plugins/keel` runs `keel project plugins add|remove`, only for plugins
+  in keel's `scripts/lib/optional-plugins.ts`. The rows follow the store's `keelPlugins`, so
+  one just added shows before a Mac has it. The board never takes a token: the steps name the
+  command to type.
 - **Record feeds on PocketBase:** Node has no global `EventSource`, so the PocketBase
   provider's `watchPluginRecords` re-reads on a 3 s probe of the local PocketBase (one
   `getList` of the newest-changed row; the match count, its uid and `updatedAt` make the

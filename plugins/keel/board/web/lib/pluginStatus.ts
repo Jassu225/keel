@@ -44,6 +44,16 @@ export interface PluginRow {
   outside?: { required: boolean; updates: boolean };
 }
 
+/** One of Keel's own plugins a project can add (keel's scripts/lib/optional-plugins.ts). */
+export interface OptionalPlugin {
+  key: string;
+  title: string;
+  does: string;
+  /** Whose account it uses; said before the add. */
+  account?: string;
+  steps: { say: string; link?: string; run?: string; optional?: boolean }[];
+}
+
 /** Where a row keeps a Mac's app (`''`: the one column of a Mac without apps to show). */
 export const cellId = (deviceId: string, app: AppId | ''): string => `${deviceId}:${app}`;
 
@@ -83,14 +93,16 @@ function toCell(c: PluginCell | undefined, newest: string | undefined, keels: bo
 /**
  * The table of one project. `devices`: every Mac's record; `releases`: meta/settings.releases, the newest
  * pushed version of Keel's own plugins by name; `outside`: the project's shared `externalPlugins`, which says
- * which of the plugins that aren't Keel's still belong to it (a Mac's status can be a moment behind).
+ * which of the plugins that aren't Keel's still belong to it (a Mac's status can be a moment behind);
+ * `listed`: its shared `keelPlugins`, the same for Keel's.
  */
-export function pluginTable(devices: readonly DeviceDoc[], self: string, projectId: string, releases: Record<string, unknown> | null | undefined, outside?: Record<string, { updates?: boolean }>): PluginTable {
+export function pluginTable(devices: readonly DeviceDoc[], self: string, projectId: string, releases: Record<string, unknown> | null | undefined, outside?: Record<string, { updates?: boolean }>, listed?: readonly string[]): PluginTable {
   const macs = devices
     .filter((d) => d.forgotten !== true)
     .sort((a, b) => Number(b.deviceId === self) - Number(a.deviceId === self) || (a.label || '~').localeCompare(b.label || '~', 'en', { numeric: true }) || a.deviceId.localeCompare(b.deviceId));
   const statusOf = (d: DeviceDoc) => d.pluginStatus?.projects?.[projectId];
-  const keys = new Set<string>();
+  // keel-board is part of keel: an older list may still name it, and it has no row.
+  const keys = new Set<string>((listed ?? []).filter((k) => k !== 'keel-board@keel'));
   const newest = new Map<string, string>();
   const extra = new Map<string, { title?: string; required: boolean; updates: boolean }>(
     Object.entries(outside ?? {}).map(([key, v]) => [key, { required: false, updates: v?.updates !== false }]),
@@ -102,6 +114,7 @@ export function pluginTable(devices: readonly DeviceDoc[], self: string, project
   };
   for (const d of macs) {
     for (const r of statusOf(d)?.plugins ?? []) {
+      if (listed && r.key !== 'keel@keel' && !listed.includes(r.key)) continue;
       keys.add(r.key);
       seen(r.key, r.claude?.version);
       seen(r.key, r.codex?.version);
@@ -167,6 +180,12 @@ export function pluginTable(devices: readonly DeviceDoc[], self: string, project
     };
   });
   return { macs: columns, rows };
+}
+
+/** What /api/plugins/keel hands `keel project plugins`, or null: only the plugins Keel offers can be added or taken off there. */
+export function keelArgs(b: Record<string, unknown>, offered: readonly OptionalPlugin[]): string[] | null {
+  if (b.action !== 'add' && b.action !== 'remove') return null;
+  return offered.some((p) => p.key === b.key) ? [b.action, b.key as string] : null;
 }
 
 /** What /api/plugins/external hands `keel project plugins`, or null when the request isn't one of its three. */

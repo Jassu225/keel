@@ -432,6 +432,13 @@ keel project profile --set <folder> | --unset [--yes]
 keel project is                      # exit 0 inside a project, 1 outside, no output
 ```
 
+- **Optional plugins** (`lib/optional-plugins.ts`: each one's use, source and steps per Mac;
+  a new plugin of Keel's marketplace needs an entry, `optional-plugins.spec.ts`): `keel project
+  plugins add keel-linear@keel` (or slack, grain) also puts that source in the `keelProfile`,
+  unless it names it already, and `remove` takes it out; both in one write. A project still on
+  a `profile.json` keeps its sources as they are. A project without a list starts it from what
+  Claude Code has on there. Until this Mac has applied the list, `profile check` takes such a
+  source as good (`pluginComing`), so keel-board shares the profile at once.
 - **The list** is `~/.keel/config/projects.json` (`KEEL_CONFIG_DIR` overrides the folder).
 - **The id** is generated once (`<name>-<6 random characters>`) and never derived
   from a path or a remote, so a moved folder or a renamed repository keeps it.

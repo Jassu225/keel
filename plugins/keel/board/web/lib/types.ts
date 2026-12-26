@@ -164,6 +164,8 @@ export interface MasterSetting {
 /** `meta/settings`: the settings every device shares, and the master of each project. */
 /** One project's entry in meta/settings.projectSettings (src/lib/db/types.ts). */
 export interface ProjectSettingsDoc {
+  /** The project's shared list of Keel's plugins and those built on it, `<plugin>@<marketplace>`. */
+  keelPlugins?: string[];
   /** The project's plugins that aren't Keel's, by `<plugin>@<marketplace>` (keel's lib/external.ts). */
   externalPlugins?: Record<string, { updates?: boolean }>;
   gcsArchive?: Record<string, unknown>;

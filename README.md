@@ -60,8 +60,10 @@ keel project plugins add keel-grain@keel        # Grain: the grain CLI, recordin
 keel setup sync                                 # installs what is missing and switches the list on
 ```
 
-Add `keel-linear`, `keel-slack` or `keel-grain` where the project's profile
-names that source; `keel doctor` says when one is missing. Without them,
+The same with one click: the board's Settings → Plugins, "Available from Keel".
+Adding `keel-linear`, `keel-slack` or `keel-grain` also makes it one of the project's
+sources, and shows what is left to do once on each Mac (its token). A Mac has one
+token per service, so every project that adds it uses the same account. Without them,
 keel works on units of work (`keel start`) with no tracker or chat.
 
 The board comes with keel, so it is not on the list: `keel board open` builds and

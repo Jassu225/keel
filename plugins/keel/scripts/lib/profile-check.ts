@@ -8,7 +8,7 @@
  * and a profile that arrives from the store is written even when its references
  * do not resolve on this Mac (the problem is reported, not refused).
  */
-import { commandRefResult, declaredMasterPlugins, parseRef, pluginFolder, pluginOn, promptRefResult, SOURCE_PLUGINS, type RefOptions } from './plugin-refs.js';
+import { commandRefResult, declaredMasterPlugins, parseRef, pluginComing, pluginFolder, pluginOn, promptRefResult, SOURCE_PLUGINS, type RefOptions } from './plugin-refs.js';
 
 export interface CheckContext {
   /** The project's main checkout: where "switched on in the project" is read. */
@@ -29,10 +29,10 @@ const MOVED: Record<string, string> = {
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
-/** Why the project at `root` can't use source `name` (its plugin not installed, or not switched on); null when it can or the source has no plugin. */
+/** Why the project at `root` can't use source `name` (its plugin not installed, or not switched on); null when it can, will once this Mac has applied its plugin list, or the source has no plugin. */
 export function sourcePluginProblem(name: string, root: string, refs: RefOptions = {}): string | null {
   const plugin = SOURCE_PLUGINS[name];
-  if (!plugin) return null;
+  if (!plugin || pluginComing(plugin, root, refs)) return null;
   if (!pluginFolder(plugin, root, refs)) return `${name} needs the ${plugin} plugin, which is not installed for this project (in the checkout: keel project plugins add ${plugin}@keel, after keel project plugins seed if it has no plugin list yet, then keel setup sync)`;
   if (!pluginOn(plugin, root, refs)) return `${name} needs the ${plugin} plugin switched on in this project (keel project plugins add ${plugin}@keel, then keel setup sync)`;
   return null;
