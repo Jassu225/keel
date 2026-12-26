@@ -11,6 +11,9 @@ import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { ask, pluginEnabled } from '../codex-setup.mjs'
 
+// Node's test runner sets this in a terminal, and what the tests read (Codex's output too) would come coloured.
+delete process.env.FORCE_COLOR
+
 const HERE = dirname(fileURLToPath(import.meta.url))
 const SCRIPTS = dirname(HERE), KEEL = dirname(SCRIPTS), REPO = dirname(dirname(KEEL))
 const real = spawnSync('/bin/sh', ['-c', 'command -v codex'], { encoding: 'utf8' }).stdout.trim()

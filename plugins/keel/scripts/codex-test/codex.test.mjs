@@ -10,6 +10,9 @@ import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { allowedPrograms, ask, expandHome, hooksDeclared, mainGitFolders, mcpTables, planSandbox, pluginEnabled, renderRules } from '../codex-setup.mjs'
 
+// Node's test runner sets this in a terminal, and what the tests read (Codex's output too) would come coloured.
+delete process.env.FORCE_COLOR
+
 const HERE = dirname(fileURLToPath(import.meta.url))
 const SCRIPTS = dirname(HERE), KEEL = dirname(SCRIPTS), REPO = dirname(dirname(KEEL))
 const skip = spawnSync('codex', ['--version']).status === 0 ? false : 'codex is not installed'

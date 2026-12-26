@@ -10,6 +10,9 @@ import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { GIT_ID, releaseWorkingTree, REPO, SCRIPTS } from '../lib/spec-remote.js';
 
+// Node's test runner sets this in a terminal, and what the tests read (Codex's output too) would come coloured.
+delete process.env.FORCE_COLOR;
+
 const codex = (process.env.PATH ?? '').split(delimiter).map((d) => join(d, 'codex')).find((p) => existsSync(p));
 const T = realpathSync(mkdtempSync(join(tmpdir(), 'keel-codex-only-')));
 after(() => rmSync(T, { recursive: true, force: true }));

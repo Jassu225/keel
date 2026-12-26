@@ -11,6 +11,9 @@ import { basename, dirname, join } from 'node:path'
 import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
+// Node's test runner sets this in a terminal, and what the tests read (Codex's output too) would come coloured.
+delete process.env.FORCE_COLOR
+
 const HERE = dirname(fileURLToPath(import.meta.url))
 const BOARD = join(HERE, '../../board/src'), TSX = join(BOARD, 'node_modules/tsx/dist/loader.mjs')
 const skip = spawnSync('codex', ['--version']).status !== 0 ? 'codex is not installed' : !existsSync(TSX) ? "keel-board's dependencies are not installed" : false

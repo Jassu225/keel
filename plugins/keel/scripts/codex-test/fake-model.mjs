@@ -39,4 +39,5 @@ const server = http.createServer((req, res) => {
     res.end()
   })
 })
-server.listen(0, '127.0.0.1', () => console.log(server.address().port))
+// A string, not console.log of a number: in a terminal node colours a number, and the codes would end up in Codex's config.
+server.listen(0, '127.0.0.1', () => process.stdout.write(`${server.address().port}\n`))

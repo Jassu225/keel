@@ -34,7 +34,7 @@ In `~/git/ks`, held on purpose until a real Codex PR review has worked: `plugins
 
 ## Known Issues
 
-- **Three `npm run test:codex` tests fail inside Claude Code's sandbox** (the permission-profile ones; the count says 4, with the suite that holds them). The same three fail on the code from before the merge. Not run in a plain terminal since the merge.
+- **`npm run test:codex`: run it in a plain terminal.** 73 of 73 pass there (2026-12-26, Codex 0.179.0, about 6 minutes). Inside Claude Code's sandbox three permission-profile tests fail and two are skipped, before the merge too. In a terminal nearly all failed until the tests switched colours off (`FORCE_COLOR`, set by node's test runner): a coloured port number ended up in Codex's config.
 - **`loginExec (real)`** (board/src) is timing-sensitive: it can fail in a full run and passes alone.
 - **Open on Mac B, the user's to do, not from the merge:** Keel doesn't update Plannotator there until `keel setup external install plannotator`; the Codex hooks of ks-karmasuite and ks-neon need approval (`/hooks`), and until then no Codex session starts in karmasuite there; the Codex profile lacks agent-works' `.git` folders (`keel setup codex`).
 - "Finished" notices are off on purpose: Reminders are off in both projects, and they need a ticket or unit. Question and permission notices don't depend on that.
