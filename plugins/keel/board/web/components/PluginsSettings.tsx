@@ -5,10 +5,11 @@
 // that Mac's daemon to apply the list now (/api/plugins/sync). Keel's own optional plugins are added and
 // taken off here (/api/plugins/keel), with what is left to do on each Mac; below them are the programs Keel needs and the project's plugins from
 // GitHub, which are added and taken off here (/api/plugins/external).
-import { Fragment, useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useState, type ReactNode } from 'react';
 import { agoText, deviceLabel, isDeviceStale } from '@/components/DeviceChip';
 import { LayerBadge } from '@/components/LayerBadge';
 import { SeeLogs, useStreams } from '@/components/StreamPanel';
+import { ModalDialog } from '@/components/ui/ModalDialog';
 import { autoCommandFailure as commandFailure } from '@/lib/auto';
 import { useShared } from '@/lib/boardData';
 import { APP_NAME, cellId, pluginTable, setupLeft, type AppId, type Cell, type MacColumns, type OptionalPlugin, type PluginRow, type Tone } from '@/lib/pluginStatus';
@@ -30,6 +31,7 @@ export function PluginsSettings({ projectId }: { projectId: string }) {
     const plugin = keels.optional.find((p) => p.key === key);
     return plugin ? setupLeft(plugin, board.devices, board.self, projectId, keels.setup) : null;
   };
+  const [asked, setAsked] = useState<{ action: 'add' | 'remove'; plugin: OptionalPlugin } | null>(null);
   const firstOutside = table.rows.find((r) => r.outside)?.key;
   const nameOf = (id: string): string => {
     const d = board.devices.find((x) => x.deviceId === id);
@@ -115,7 +117,7 @@ export function PluginsSettings({ projectId }: { projectId: string }) {
                                 Set up
                               </button>
                             )}
-                            <button type="button" disabled={keels.busy(row.key)} aria-label={`Remove ${row.name}`} title="Off in this project, on every Mac, and out of its sources. Nothing is uninstalled." onClick={() => keels.change('remove', { key: row.key, title: keels.optional.find((p) => p.key === row.key)?.title ?? row.name })} className="underline-offset-2 hover:text-red-300 hover:underline disabled:opacity-60">
+                            <button type="button" disabled={keels.busy(row.key)} aria-label={`Remove ${row.name}`} title="Off in this project, on every Mac, and out of its sources. Nothing is uninstalled." onClick={() => setAsked({ action: 'remove', plugin: keels.optional.find((p) => p.key === row.key)! })} className="underline-offset-2 hover:text-red-300 hover:underline disabled:opacity-60">
                               Remove
                             </button>
                             <SeeLogs streamKey={streamKey(projectId, row.key)} />
@@ -181,10 +183,7 @@ export function PluginsSettings({ projectId }: { projectId: string }) {
                   type="button"
                   disabled={keels.busy(p.key)}
                   aria-label={`Add ${p.title}`}
-                  onClick={() => {
-                    keels.change('add', p);
-                    setSteps(p.key);
-                  }}
+                  onClick={() => setAsked({ action: 'add', plugin: p })}
                   className="rounded-sm border border-slate-700 bg-slate-800 px-3 py-1 text-slate-200 hover:bg-slate-700 disabled:opacity-60"
                 >
                   {keels.busy(p.key) ? 'Working…' : 'Add'}
@@ -196,7 +195,50 @@ export function PluginsSettings({ projectId }: { projectId: string }) {
         </div>
       )}
       <AddPlugin projectId={projectId} />
+      {asked && (
+        <ConfirmChange
+          action={asked.action}
+          name={asked.plugin.title}
+          onCancel={() => setAsked(null)}
+          onConfirm={() => {
+            setAsked(null);
+            keels.change(asked.action, asked.plugin);
+            if (asked.action === 'add') setSteps(asked.plugin.key);
+          }}
+        >
+          {asked.action === 'add' ? (
+            <>
+              <p>{asked.plugin.does}</p>
+              <p>It is installed and switched on in this project, on every Mac that has it.</p>
+              {asked.plugin.account && <p className="text-amber-200/80">{asked.plugin.account}</p>}
+            </>
+          ) : (
+            <p>
+              It goes off in this project, on every Mac{asked.plugin.account ? `, and ${asked.plugin.title} is no longer one of the project's sources` : ''}. Nothing is uninstalled, and you can add it again.
+            </p>
+          )}
+        </ConfirmChange>
+      )}
     </section>
+  );
+}
+
+/** Asked before any plugin is added or removed: either reaches every Mac of the project. */
+function ConfirmChange({ action, name, onCancel, onConfirm, children }: { action: 'add' | 'remove'; name: string; onCancel: () => void; onConfirm: () => void; children: ReactNode }) {
+  const verb = action === 'add' ? 'Add' : 'Remove';
+  return (
+    <ModalDialog title={`${verb} ${name}?`} onCancel={onCancel}>
+      {/* It can open from inside a table's heading cell. */}
+      <div className="space-y-2 whitespace-normal font-normal text-slate-300">{children}</div>
+      <div className="mt-4 flex justify-end gap-2">
+        <button type="button" onClick={onCancel} className="rounded-md border border-slate-700 px-3 py-1.5 text-slate-300 hover:bg-slate-800">
+          Cancel
+        </button>
+        <button type="button" onClick={onConfirm} className={`rounded-md px-3 py-1.5 font-medium text-white ${action === 'add' ? 'bg-indigo-600 hover:bg-indigo-500' : 'bg-red-700 hover:bg-red-600'}`}>
+          {verb}
+        </button>
+      </div>
+    </ModalDialog>
   );
 }
 
@@ -305,6 +347,7 @@ function useOutside(projectId: string) {
 
 function OutsideActions({ row, projectId }: { row: PluginRow; projectId: string }) {
   const { busy, error, done, change } = useOutside(projectId);
+  const [asked, setAsked] = useState(false);
   if (!row.outside) return null;
   if (row.outside.required) return <span className="ml-2 text-slate-500">required</span>;
   return (
@@ -313,9 +356,22 @@ function OutsideActions({ row, projectId }: { row: PluginRow; projectId: string 
         <input type="checkbox" checked={row.outside.updates} disabled={busy} onChange={(e) => void change({ action: 'updates', key: row.key, on: e.target.checked })} />
         updates
       </label>
-      <button type="button" disabled={busy || !!done} aria-label={`Remove ${row.name}`} title="Off in this project, on every Mac. Nothing is uninstalled." onClick={() => void change({ action: 'remove', key: row.key })} className="underline-offset-2 hover:text-red-300 hover:underline disabled:opacity-60">
+      <button type="button" disabled={busy || !!done} aria-label={`Remove ${row.name}`} title="Off in this project, on every Mac. Nothing is uninstalled." onClick={() => setAsked(true)} className="underline-offset-2 hover:text-red-300 hover:underline disabled:opacity-60">
         Remove
       </button>
+      {asked && (
+        <ConfirmChange
+          action="remove"
+          name={row.name}
+          onCancel={() => setAsked(false)}
+          onConfirm={() => {
+            setAsked(false);
+            void change({ action: 'remove', key: row.key });
+          }}
+        >
+          <p>It goes off in this project, on every Mac. Nothing is uninstalled, and you can add it again.</p>
+        </ConfirmChange>
+      )}
       {busy && <span role="status">Saving…</span>}
       {error && (
         <span role="alert" className="whitespace-normal text-red-300">
@@ -330,6 +386,7 @@ function AddPlugin({ projectId }: { projectId: string }) {
   const { busy, error, done, change } = useOutside(projectId);
   const [repo, setRepo] = useState('');
   const [plugin, setPlugin] = useState('');
+  const [asked, setAsked] = useState(false);
   const INPUT = 'mt-1 block w-full rounded-sm border border-slate-700 bg-slate-800 px-2 py-1.5 text-sm text-slate-100 placeholder:text-slate-500 focus:border-indigo-500 focus:outline-hidden';
   const add = async (): Promise<void> => {
     const ok = await change({ action: 'add', repo: repo.trim(), ...(plugin.trim() ? { plugin: plugin.trim() } : {}) });
@@ -338,11 +395,12 @@ function AddPlugin({ projectId }: { projectId: string }) {
     setPlugin('');
   };
   return (
+    <>
     <form
       className="mt-4 text-xs text-slate-300"
       onSubmit={(e) => {
         e.preventDefault();
-        void add();
+        setAsked(true);
       }}
     >
       <div className="flex flex-wrap items-end gap-2">
@@ -370,6 +428,23 @@ function AddPlugin({ projectId }: { projectId: string }) {
       )}
       <p className="mt-2 text-slate-500">A plugin can run commands on every Mac of this project: add only what you trust.</p>
     </form>
+    {asked && (
+      <ConfirmChange
+        action="add"
+        name={plugin.trim() || repo.trim()}
+        onCancel={() => setAsked(false)}
+        onConfirm={() => {
+          setAsked(false);
+          void add();
+        }}
+      >
+        <p>
+          From <code className="break-all text-slate-100">{repo.trim()}</code>. It is installed and switched on in this project, on every Mac that has it.
+        </p>
+        <p className="text-amber-200/80">It can run commands on each of those Macs: add only what you trust.</p>
+      </ConfirmChange>
+    )}
+    </>
   );
 }
 
