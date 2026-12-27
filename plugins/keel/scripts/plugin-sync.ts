@@ -62,6 +62,7 @@ import {
   switchActions,
   userKeys,
 } from './lib/plugin-sync-plan.js';
+import { setupDone } from './lib/setup-done.js';
 import { expandStored, readRegistry, updateProject, type ProjectEntry } from './lib/project.js';
 
 const SCRIPTS = path.dirname(fileURLToPath(import.meta.url));
@@ -558,6 +559,7 @@ function status(): number {
   const inCodex = codex.present() ? codex.status() : 'absent';
   const s = pluginStatus(projects, { claude: hasClaude, codex: inCodex });
   if (process.env.KEEL_TRY !== '1') addExternal(s, hasClaude, inCodex === 'absent' || !inCodex?.setUp ? null : inCodex);
+  s.setup = setupDone();
   if (JSON_OUT) process.stdout.write(`${JSON.stringify({ state: 'ok', ...s })}\n`);
   else for (const line of statusLines(s)) say(line);
   return 0;

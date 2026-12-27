@@ -226,7 +226,7 @@ import {
 } from './lib/inbox.js';
 import { boardFiles, isNormalBoardData, pluginDir } from './lib/keel-home.mjs';
 import { moveBoard } from './lib/keel-home-move.mjs';
-import { PLUGIN_SYNC_FULL_MS, PLUGIN_SYNC_TIMEOUT_MS, MESSAGING_KEY, anyListed, externalSig, messagingDue, parseSyncOutput, projectsDue, syncProblemKey } from './lib/plugin-sync.js';
+import { appliedSig, PLUGIN_SYNC_FULL_MS, PLUGIN_SYNC_TIMEOUT_MS, MESSAGING_KEY, anyListed, externalSig, messagingDue, parseSyncOutput, projectsDue, syncProblemKey } from './lib/plugin-sync.js';
 import { type PluginStatusDoc, parsePluginStatus, safeLine, statusFilesSig } from './lib/plugin-status.js';
 import { readClaudeAccount } from './lib/claude-account.js';
 
@@ -616,6 +616,8 @@ const readJsonFile = (file: string): unknown => {
   }
 };
 
+/** The lists applied here, at the last tick: when they change (the board's Add applies one itself), the status follows at once. */
+let pluginsAppliedSig: string | null = null;
 /** On the clock: a list not applied here yet (or a full pass every 15 min) → `keel setup sync`, one run at a time, never blocking the tick. */
 function pluginSyncTick(): void {
   if (tryMode() || pluginSyncRunning || pluginSyncMissing) return;
@@ -623,6 +625,9 @@ function pluginSyncTick(): void {
   if (now < pluginSyncBusyUntil) return;
   const registry = readJsonFile(REGISTRY_FILE);
   if (!anyListed(registry)) return;
+  const applied = appliedSig(registry);
+  if (pluginsAppliedSig !== null && applied !== pluginsAppliedSig) void publishPluginStatus().catch((e) => log('plugins: status', (e as Error)?.message));
+  pluginsAppliedSig = applied;
   // A plugin that isn't Keel's, added or taken off on any Mac: only a full pass applies those.
   const outside = externalSig(registry);
   const full = now >= pluginSyncFullAt || outside !== pluginSyncOutside;

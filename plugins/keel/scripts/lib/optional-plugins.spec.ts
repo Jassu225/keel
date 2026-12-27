@@ -37,7 +37,7 @@ test('keel project plugins add / remove: list, source and steps in one go, befor
   execFileSync('git', ['init', '-q', '-b', 'main', root])
   put(file, { v: 1, projects: { p1: { id: 'p1', name: 'p1', remotes: [], roots: [root] } } })
   put(join(root, '.claude/settings.local.json'), { enabledPlugins: { 'keel-browser@keel': true } })
-  const env = { ...process.env, HOME: home, KEEL_CONFIG_DIR: join(home, '.keel/config'), CLAUDE_CONFIG_DIR: join(home, '.claude'), KEEL_BOARD_DATA: join(home, 'board') }
+  const env = { ...process.env, HOME: home, KEEL_CONFIG_DIR: join(home, '.keel/config'), CLAUDE_CONFIG_DIR: join(home, '.claude'), KEEL_BOARD_DATA: join(home, 'board'), KEEL_SECURITY_BIN: '/usr/bin/false', LINEAR_API_KEY: '' }
   const kp = (...a: string[]) => spawnSync(join(SCRIPTS_DIR, 'keel-project'), a, { cwd: root, env, encoding: 'utf8' })
   const entry = () => JSON.parse(readFileSync(file, 'utf8')).projects.p1
 

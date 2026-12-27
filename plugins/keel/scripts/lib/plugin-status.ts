@@ -54,6 +54,8 @@ export interface PluginStatus {
   /** Codex is on this Mac and not set up for Keel, or it didn't say what it has. */
   codex?: 'not-set-up' | 'no-answer';
   projects: ProjectStatus[];
+  /** The setup steps of Keel's optional plugins done here or not (lib/setup-done.ts). */
+  setup?: Record<string, boolean>;
 }
 
 /** codex-setup.mjs `plugin-status`. */

@@ -31,6 +31,12 @@ export function externalSig(registry: unknown): string {
   return JSON.stringify(Object.entries(projects).flatMap(([id, p]) => (isObj(p) && isObj(p.settings) && isObj(p.settings.externalPlugins) ? [[id, p.settings.externalPlugins]] : [])));
 }
 
+/** The lists applied on this Mac, by project, as one text. */
+export function appliedSig(registry: unknown): string {
+  const projects = isObj(registry) && isObj(registry.projects) ? registry.projects : {};
+  return JSON.stringify(Object.entries(projects).map(([id, p]) => [id, isObj(p) ? strings(p.keelPluginsApplied) : null]));
+}
+
 const expandHome = (p: string, home: string) => p.replace(/^(~|\$HOME|\$\{HOME\})(?=\/|$)/, home);
 /** Whether one of the project's checkouts is on this Mac (another Mac's project has nothing to apply here). */
 export const hasCheckoutHere = (p: Json, home = homedir(), exists: (p: string) => boolean = existsSync): boolean =>

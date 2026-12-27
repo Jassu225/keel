@@ -71,6 +71,7 @@ import { cloneUrl, repoKey, sourceFromText } from './lib/market-source.mjs';
 import { externalPlugins } from './lib/external.js';
 import { readRepo } from './lib/external-repo.js';
 import { OPTIONAL_PLUGINS, optionalPlugin, stepLines, withSource, withoutSource } from './lib/optional-plugins.js';
+import { setupDone } from './lib/setup-done.js';
 import { livePluginRoot, pluginsOn } from './lib/plugin-refs.js';
 import {
   planAdd,
@@ -829,7 +830,7 @@ program
           const appliedRaw = (project as { keelPluginsApplied?: unknown }).keelPluginsApplied;
           const applied = Array.isArray(appliedRaw) ? appliedRaw.filter((x): x is string => typeof x === 'string') : null;
           const on = pluginsOn(root).filter((n) => n !== 'keel');
-          if (o.json) return console.log(JSON.stringify({ project: project.id, plugins: list, marketplaces: markets, applied, on, external: outside, optional: OPTIONAL_PLUGINS }, null, 2));
+          if (o.json) return console.log(JSON.stringify({ project: project.id, plugins: list, marketplaces: markets, applied, on, external: outside, optional: OPTIONAL_PLUGINS, setup: setupDone() }, null, 2));
           console.log(`Shared list of ${project.id}: ${list ? (list.length ? list.join(', ') : 'empty') : 'none yet (start one: keel project plugins seed)'}`);
           console.log(`Applied on this Mac: ${applied ? (applied.length ? applied.join(', ') : 'empty') : 'not yet, so only keel is on here (keel setup sync applies it)'}`);
           console.log(`On here now (keel always): ${on.length ? on.join(', ') : 'only keel'}`);
@@ -907,7 +908,11 @@ program
           if (first?.plugins.length) console.log(`  its plugin list starts with what is on here: ${first.plugins.join(', ')}`);
           if (named) console.log(`  ${source!.name} is one of the project's sources now. ${mine!.account}`);
           if (oldShape) console.log(`  its profile is still a profile.json, so ${source!.name} was not added to its sources: add it there`);
-          if (mine?.steps.length) console.log(`Then, once on each Mac (skip what is done there already):\n${stepLines(mine).join('\n')}`);
+          if (mine) {
+            const todo = stepLines(mine, setupDone());
+            console.log(todo.length ? `Then, on this Mac:\n${todo.join('\n')}` : 'This Mac has everything it needs.');
+            console.log("What another Mac still needs is in the board's Settings → Plugins.");
+          }
           return;
         }
         case 'remove': {

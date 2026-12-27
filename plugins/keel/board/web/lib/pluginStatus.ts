@@ -51,7 +51,30 @@ export interface OptionalPlugin {
   does: string;
   /** Whose account it uses; said before the add. */
   account?: string;
-  steps: { say: string; link?: string; run?: string; optional?: boolean }[];
+  steps: SetupStep[];
+}
+export interface SetupStep {
+  say: string;
+  /** What says whether a Mac has done it: the key in its status's `setup`. */
+  check: string;
+  link?: string;
+  run?: string;
+  optional?: boolean;
+}
+
+/**
+ * What is left to set up of a plugin: each step that a Mac with this project still needs, with those Macs, and the
+ * Macs that don't say (an older Keel). `here`: this Mac's own answer, just asked.
+ */
+export function setupLeft(plugin: OptionalPlugin, devices: readonly DeviceDoc[], self: string, projectId: string, here?: Record<string, boolean>): { steps: { step: SetupStep; macs: string[] }[]; unknown: string[]; macs: number } {
+  const macs = devices
+    .filter((d) => d.forgotten !== true && (d.pluginStatus?.projects?.[projectId] || (d.deviceId === self && here)))
+    .map((d) => ({ id: d.deviceId, setup: (d.deviceId === self ? here : undefined) ?? d.pluginStatus?.setup }));
+  return {
+    steps: plugin.steps.map((step) => ({ step, macs: macs.filter((m) => m.setup?.[step.check] === false).map((m) => m.id) })).filter((s) => s.macs.length > 0),
+    unknown: macs.filter((m) => plugin.steps.some((s) => m.setup?.[s.check] === undefined)).map((m) => m.id),
+    macs: macs.length,
+  };
 }
 
 /** Where a row keeps a Mac's app (`''`: the one column of a Mac without apps to show). */
@@ -68,7 +91,7 @@ export function versionOrder(a: string, b: string): number {
 const LABEL: Record<string, { text: string; tone: Tone }> = {
   ok: { text: '', tone: 'ok' },
   waiting: { text: 'update waits', tone: 'busy' },
-  pending: { text: 'not applied yet', tone: 'busy' },
+  pending: { text: 'not installed yet', tone: 'busy' },
   off: { text: 'switched off', tone: 'bad' },
   missing: { text: 'not installed', tone: 'bad' },
   failed: { text: 'install failed', tone: 'bad' },
@@ -82,7 +105,7 @@ const RETRIED = new Set(['off', 'missing', 'failed']);
 function toCell(c: PluginCell | undefined, newest: string | undefined, keels: boolean): Cell | null {
   if (!c) return null;
   // A newer Keel's state this board doesn't know: its own word, and its reason.
-  const l = LABEL[c.state] ?? { text: c.state, tone: 'bad' as Tone };
+  const l = c.state === 'pending' && c.version ? { text: 'not on yet', tone: 'busy' as Tone } : (LABEL[c.state] ?? { text: c.state, tone: 'bad' as Tone });
   const more = { ...(c.why ? { why: c.why } : {}), ...(c.fix ? { fix: c.fix } : {}) };
   if (c.state === 'ok' && c.version && newest && versionOrder(c.version, newest) < 0) {
     return { text: `${c.version} → ${newest}`, tone: 'busy', why: keels ? `${newest} is out. This Mac updates by itself, within about an hour while it is awake.` : `Another Mac already has ${newest}.` };

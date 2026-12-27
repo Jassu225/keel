@@ -8,9 +8,10 @@
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { agoText, deviceLabel, isDeviceStale } from '@/components/DeviceChip';
 import { LayerBadge } from '@/components/LayerBadge';
+import { SeeLogs, useStreams } from '@/components/StreamPanel';
 import { autoCommandFailure as commandFailure } from '@/lib/auto';
 import { useShared } from '@/lib/boardData';
-import { APP_NAME, cellId, pluginTable, type AppId, type Cell, type MacColumns, type OptionalPlugin, type PluginRow, type Tone } from '@/lib/pluginStatus';
+import { APP_NAME, cellId, pluginTable, setupLeft, type AppId, type Cell, type MacColumns, type OptionalPlugin, type PluginRow, type Tone } from '@/lib/pluginStatus';
 import { projectEntry } from '@/lib/projectSettings';
 import type { ProjectSettingsDoc } from '@/lib/types';
 
@@ -25,6 +26,10 @@ export function PluginsSettings({ projectId }: { projectId: string }) {
   const table = pluginTable(board.devices, board.self, projectId, releases, entry?.externalPlugins, keels.listed);
   const offered = keels.optional.filter((p) => !keels.listed?.includes(p.key));
   const [steps, setSteps] = useState<string | null>(null);
+  const left = (key: string) => {
+    const plugin = keels.optional.find((p) => p.key === key);
+    return plugin ? setupLeft(plugin, board.devices, board.self, projectId, keels.setup) : null;
+  };
   const firstOutside = table.rows.find((r) => r.outside)?.key;
   const nameOf = (id: string): string => {
     const d = board.devices.find((x) => x.deviceId === id);
@@ -53,7 +58,7 @@ export function PluginsSettings({ projectId }: { projectId: string }) {
       {table.rows.length > 0 && (
         // Wider than the page with several Macs: it scrolls by itself, also from the keyboard. The space below the
         // last row is the scrollbar's, which macOS draws over the content.
-        <div role="region" aria-labelledby="plugins-settings" tabIndex={0} className="relative mt-3 overflow-x-auto rounded-sm border border-slate-800 pb-4">
+        <div role="region" aria-labelledby="plugins-settings" tabIndex={0} className="relative mt-3 overflow-x-auto [container-type:inline-size] rounded-sm border border-slate-800 pb-4">
           <table className="w-full text-left text-xs">
             <caption className="sr-only">Plugins of this project by Mac and app</caption>
             <thead className="bg-slate-950/60 text-slate-400">
@@ -96,12 +101,24 @@ export function PluginsSettings({ projectId }: { projectId: string }) {
                         {row.outside && <OutsideActions row={row} projectId={projectId} />}
                         {keels.optional.some((p) => p.key === row.key) && (
                           <span className="ml-3 inline-flex items-center gap-3 text-slate-400">
-                            <button type="button" aria-expanded={steps === row.key} aria-label={`Set up ${row.name}`} onClick={() => setSteps(steps === row.key ? null : row.key)} className="underline-offset-2 hover:text-slate-200 hover:underline">
-                              Set up
+                            {(steps === row.key || !!left(row.key)?.steps.length) && (
+                              <button
+                                type="button"
+                                aria-expanded={steps === row.key}
+                                aria-label={`Set up ${row.name}`}
+                                onClick={() => {
+                                  setSteps(steps === row.key ? null : row.key);
+                                  void keels.load(); // what this Mac has now
+                                }}
+                                className="underline-offset-2 hover:text-slate-200 hover:underline"
+                              >
+                                Set up
+                              </button>
+                            )}
+                            <button type="button" disabled={keels.busy(row.key)} aria-label={`Remove ${row.name}`} title="Off in this project, on every Mac, and out of its sources. Nothing is uninstalled." onClick={() => keels.change('remove', { key: row.key, title: keels.optional.find((p) => p.key === row.key)?.title ?? row.name })} className="underline-offset-2 hover:text-red-300 hover:underline disabled:opacity-60">
+                              Remove
                             </button>
-                            <button type="button" disabled={!!keels.busy} aria-label={`Remove ${row.name}`} title="Off in this project, on every Mac, and out of its sources. Nothing is uninstalled." onClick={() => void keels.change('remove', row.key)} className="underline-offset-2 hover:text-red-300 hover:underline disabled:opacity-60">
-                              {keels.busy === row.key ? 'Removing…' : 'Remove'}
-                            </button>
+                            <SeeLogs streamKey={streamKey(projectId, row.key)} />
                           </span>
                         )}
                       </th>
@@ -117,7 +134,7 @@ export function PluginsSettings({ projectId }: { projectId: string }) {
                     {steps === row.key && (
                       <tr>
                         <td colSpan={columns.length + 1} className="bg-slate-950/40 px-3 py-2">
-                          <Steps plugin={keels.optional.find((p) => p.key === row.key)} />
+                          <Steps plugin={keels.optional.find((p) => p.key === row.key)} left={left(row.key)} nameOf={nameOf} />
                         </td>
                       </tr>
                     )}
@@ -162,13 +179,17 @@ export function PluginsSettings({ projectId }: { projectId: string }) {
                 </div>
                 <button
                   type="button"
-                  disabled={!!keels.busy}
+                  disabled={keels.busy(p.key)}
                   aria-label={`Add ${p.title}`}
-                  onClick={() => void keels.change('add', p.key).then((ok) => ok && setSteps(p.key))}
+                  onClick={() => {
+                    keels.change('add', p);
+                    setSteps(p.key);
+                  }}
                   className="rounded-sm border border-slate-700 bg-slate-800 px-3 py-1 text-slate-200 hover:bg-slate-700 disabled:opacity-60"
                 >
-                  {keels.busy === p.key ? 'Adding…' : 'Add'}
+                  {keels.busy(p.key) ? 'Working…' : 'Add'}
                 </button>
+                <SeeLogs streamKey={streamKey(projectId, p.key)} />
               </li>
             ))}
           </ul>
@@ -179,75 +200,60 @@ export function PluginsSettings({ projectId }: { projectId: string }) {
   );
 }
 
+const streamKey = (projectId: string, key: string): string => `plugins:${projectId}:${key}`;
+
 /**
- * Keel's own optional plugins and the project's list. The list is the store's, live; after a change here it is
- * what `keel project` answered until the store has it. Nothing to add where this Mac doesn't have the project.
+ * Keel's own optional plugins and the project's list. The list is the store's, live; where the store has none (a
+ * project kept off it), this Mac's own. A change streams into the log panel (components/StreamPanel.tsx).
+ * Nothing to add where this Mac doesn't have the project.
  */
 function useKeels(projectId: string, stored: string[] | undefined) {
+  const streams = useStreams();
   const [optional, setOptional] = useState<OptionalPlugin[]>([]);
+  const [setup, setSetup] = useState<Record<string, boolean> | undefined>();
   const [local, setLocal] = useState<string[] | undefined>();
-  const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const storedKey = JSON.stringify(stored ?? null);
-  const [seenKey, setSeenKey] = useState(storedKey);
-  if (seenKey !== storedKey) {
-    setSeenKey(storedKey);
-    if (stored) setLocal(undefined);
-  }
-  const ask = useCallback(
-    async (body?: { action: 'add' | 'remove'; key: string }): Promise<{ plugins: string[] | null; optional: OptionalPlugin[] }> => {
-      const r = body
-        ? await fetch('/api/plugins/keel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ projectId, ...body }) })
-        : await fetch(`/api/plugins/keel?project=${encodeURIComponent(projectId)}`, { cache: 'no-store' });
-      const d = (await r.json().catch(() => ({}))) as { error?: string; plugins?: string[] | null; optional?: OptionalPlugin[] };
-      if (!r.ok) throw Object.assign(new Error(d.error ?? `failed (${r.status})`), { status: r.status });
-      return { plugins: d.plugins ?? null, optional: d.optional ?? [] };
-    },
-    [projectId],
-  );
-  useEffect(() => {
-    let gone = false;
-    ask().then(
-      (d) => {
-        if (gone) return;
-        setOptional(d.optional);
-        // Only where the store has no list (a project kept off the board's store).
-        if (storedKey === 'null') setLocal(d.plugins ?? undefined);
-      },
-      (e: Error & { status?: number }) => !gone && e.status !== 404 && setError(`Keel's optional plugins could not be read: ${e.message}`),
-    );
-    return () => {
-      gone = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per project; the store's list arrives by itself
-  }, [ask]);
-  const change = async (action: 'add' | 'remove', key: string): Promise<boolean> => {
-    setBusy(key);
-    setError(null);
+  const load = useCallback(async (): Promise<void> => {
     try {
-      const d = await ask({ action, key });
+      const r = await fetch(`/api/plugins/keel?project=${encodeURIComponent(projectId)}`, { cache: 'no-store' });
+      const d = (await r.json().catch(() => ({}))) as { error?: string; plugins?: string[] | null; optional?: OptionalPlugin[]; setup?: Record<string, boolean> };
+      if (r.status === 404) return;
+      if (!r.ok) throw new Error(d.error ?? `failed (${r.status})`);
+      setOptional(d.optional ?? []);
+      setSetup(d.setup);
       setLocal(d.plugins ?? undefined);
-      return true;
+      setError(null);
     } catch (e) {
-      setError(`Not ${action === 'add' ? 'added' : 'removed'}: ${(e as Error).message || 'could not reach the board server.'}`);
-      return false;
-    } finally {
-      setBusy(null);
+      setError(`Keel's optional plugins could not be read: ${(e as Error).message}`);
     }
+  }, [projectId]);
+  useEffect(() => {
+    void load();
+  }, [load]);
+  const change = (action: 'add' | 'remove', p: Pick<OptionalPlugin, 'key' | 'title'>): void => {
+    void streams
+      .run(streamKey(projectId, p.key), { title: `${action === 'add' ? 'Adding' : 'Removing'} ${p.title}`, url: '/api/plugins/keel', body: { projectId, action, key: p.key } })
+      .then(load);
   };
-  return { optional, listed: local ?? stored, busy, error, change };
+  return { optional, setup, load, listed: stored ?? local, error, change, busy: (key: string) => streams.get(streamKey(projectId, key))?.isRunning ?? false };
 }
 
-/** What a person does once on each Mac after an add. */
-function Steps({ plugin }: { plugin?: OptionalPlugin }) {
-  if (!plugin) return null;
+/** What a person still does after an add, and on which Mac; what a Mac has already is left out. */
+function Steps({ plugin, left, nameOf }: { plugin?: OptionalPlugin; left: ReturnType<typeof setupLeft> | null; nameOf: (id: string) => string }) {
+  if (!plugin || !left) return null;
+  const names = (ids: string[]): string => ids.map(nameOf).join(' and ');
   return (
-    <div className="max-w-3xl text-slate-300">
-      <p>Each Mac installs {plugin.title} by itself within a few minutes. Once it shows as installed, do this in a terminal, once on each Mac. Skip what that Mac already has.</p>
+    // As wide as what is on screen, not as the table: it stays put while the table scrolls.
+    <div className="sticky left-3 w-[calc(100cqw-1.5rem)] max-w-3xl text-slate-300">
+      {left.steps.length > 0 ? (
+        <p>Each Mac installs {plugin.title} by itself. Still to do, in a terminal on the Mac named:</p>
+      ) : (
+        left.unknown.length < left.macs && <p>Nothing to set up{left.unknown.length > 0 ? ' on the other Macs' : ''}: what {plugin.title} needs is there.</p>
+      )}
       <ol className="mt-1.5 list-decimal space-y-1 pl-5">
-        {plugin.steps.map((s) => (
+        {left.steps.map(({ step: s, macs }) => (
           <li key={s.say}>
-            {s.say}
+            <span className="font-medium">{names(macs)}:</span> {s.say}
             {s.optional && <span className="text-slate-500"> (optional)</span>}
             {s.link && (
               <>
@@ -266,6 +272,7 @@ function Steps({ plugin }: { plugin?: OptionalPlugin }) {
           </li>
         ))}
       </ol>
+      {left.unknown.length > 0 && <p className="mt-1.5 text-slate-500">Not known yet for {names(left.unknown)}: its Keel is older, or could not check.</p>}
       {plugin.account && <p className="mt-1.5 text-amber-200/80">{plugin.account}</p>}
     </div>
   );

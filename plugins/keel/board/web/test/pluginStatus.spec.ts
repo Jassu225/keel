@@ -1,7 +1,7 @@
 // Settings → Plugins (lib/pluginStatus.ts): every Mac's published status side by side.
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { cellId, externalArgs, keelArgs, pluginTable, versionOrder } from '@/lib/pluginStatus';
+import { cellId, externalArgs, keelArgs, pluginTable, setupLeft, versionOrder } from '@/lib/pluginStatus';
 import type { DeviceDoc, PluginStatusDoc } from '@/lib/types';
 
 const mac = (deviceId: string, label: string, pluginStatus?: PluginStatusDoc, over: Partial<DeviceDoc> = {}): DeviceDoc => ({ deviceId, label, pluginStatus, ...over }) as DeviceDoc;
@@ -56,6 +56,12 @@ test('a Mac without the project, without a status, or whose last look failed say
   assert.deepEqual(t.macs.map((m) => m.toFix), [0, 0, 1]);
 });
 
+test('on its way: installed or not, in words', () => {
+  const pending = { state: 'pending', why: 'w' };
+  const t = pluginTable([mac('a', 'A', status([{ key: 'keel-browser@keel', claude: { ...pending, version: '0.9.0' }, codex: pending }]))], 'a', 'p', null);
+  assert.deepEqual([t.rows[0].cells[cellId('a', 'claude')]!.text, t.rows[0].cells[cellId('a', 'codex')]!.text, t.macs[0].toFix], ['0.9.0, not on yet', 'not installed yet', 0]);
+});
+
 test('a state this board does not know is shown with its reason', () => {
   const t = pluginTable([mac('a', 'A', status([{ key: 'keel@keel', claude: { state: 'strange', why: 'w' } }]))], 'a', 'p', null);
   assert.deepEqual(t.rows[0].cells[cellId('a', 'claude')], { text: 'strange', tone: 'bad', why: 'w' });
@@ -95,4 +101,15 @@ test('externalArgs: a repository, a key, never an option', () => {
   assert.deepEqual(externalArgs({ action: 'add', repo: 'https://github.com/o/r' }), ['add', 'https://github.com/o/r']);
   assert.deepEqual(externalArgs({ action: 'updates', key: 'p@mk', on: false }), ['updates', 'p@mk', 'off']);
   for (const b of [{ action: 'add', repo: '--from=x/y' }, { action: 'add', repo: 'p@mk' }, { action: 'add', repo: 'o/r x' }, { action: 'remove', key: '-x' }, { action: 'seed' }]) assert.equal(externalArgs(b), null);
+});
+
+test('setupLeft: only what a Mac still needs, by Mac; an older Keel is not known, not missing', () => {
+  const ffmpeg = { say: 'ffmpeg', check: 'tool:ffmpeg', run: 'x' };
+  const plugin = { key: 'keel-browser@keel', title: 'B', does: '', steps: [ffmpeg] };
+  const withSetup = (id: string, setup?: Record<string, boolean>) => mac(id, id.toUpperCase(), { ...status([]), ...(setup ? { setup } : {}) });
+  const has = { 'tool:ffmpeg': true };
+  const lacks = { 'tool:ffmpeg': false };
+  assert.deepEqual(setupLeft(plugin, [withSetup('a', has), withSetup('b', has)], 'a', 'p'), { steps: [], unknown: [], macs: 2 });
+  assert.deepEqual(setupLeft(plugin, [withSetup('a', has), withSetup('b', lacks)], 'a', 'p'), { steps: [{ step: ffmpeg, macs: ['b'] }], unknown: [], macs: 2 });
+  assert.deepEqual(setupLeft(plugin, [withSetup('a', lacks), withSetup('b')], 'a', 'p', has), { steps: [], unknown: ['b'], macs: 2 }, 'this Mac: as just asked');
 });

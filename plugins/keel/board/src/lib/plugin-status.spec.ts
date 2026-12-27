@@ -47,7 +47,7 @@ test('parsePluginStatus: the last JSON line, unknown shapes dropped, texts made 
 
 test('statusFilesSig: changes with a file it reads and with a new version in Codex’s cache', () => {
   const t = mkdtempSync(join(tmpdir(), 'kb-pstatus-'));
-  const o = { claudeDir: join(t, 'claude'), codexDir: join(t, 'codex'), configDir: join(t, 'config'), attempts: join(t, 'a.json'), roots: [join(t, 'r')] };
+  const o = { claudeDir: join(t, 'claude'), codexDir: join(t, 'codex'), configDir: join(t, 'config'), attempts: join(t, 'a.json'), roots: [join(t, 'r')], bins: [join(t, 'bin')] };
   const a = statusFilesSig(o);
   assert.equal(statusFilesSig(o), a);
   mkdirSync(join(t, 'r', '.claude'), { recursive: true });
@@ -63,4 +63,10 @@ test('parsePluginStatus: what isn’t Keel’s is kept with its title and marks;
   const read = (p: object) => parsePluginStatus(JSON.stringify({ apps: ['claude'], projects: [{ id: 'p', applied: true, plugins: [], ...p }] }))!.projects.p.external;
   assert.deepEqual(read({ external }), [{ key: 'plannotator', title: 'Plannotator', required: true, claude: { state: 'ask', why: 'w' } }, { key: 'a@mk', updates: false, codex: { state: 'ok', version: '1.0.0' } }]);
   assert.equal(read({}), undefined);
+});
+
+test('parsePluginStatus: setup steps are yes or no, nothing else', () => {
+  const read = (setup?: unknown) => parsePluginStatus(JSON.stringify({ apps: ['claude'], projects: [], setup }))!.setup;
+  assert.deepEqual(read({ 'tool:ffmpeg': true, 'token:linear.LINEAR_API_KEY': false, 'token:x': 'secret' }), { 'tool:ffmpeg': true, 'token:linear.LINEAR_API_KEY': false });
+  assert.equal(read(), undefined);
 });

@@ -44,6 +44,8 @@ export interface PluginStatusDoc {
   error?: string;
   /** The projects with a checkout on this Mac, by id. */
   projects: Record<string, ProjectPluginStatus>;
+  /** Setup steps of Keel's optional plugins, done on this Mac or not, by the step's `check`: yes or no only. Absent: an older keel. */
+  setup?: Record<string, boolean>;
 }
 
 const MAX_TEXT = 240;
@@ -112,7 +114,7 @@ export function parsePluginStatus(output: string, home = homedir()): Omit<Plugin
           : {}),
       };
     }
-    return { apps: j.apps.filter((a): a is string => typeof a === 'string'), ...(typeof j.codex === 'string' ? { codex: j.codex } : {}), projects };
+    return { apps: j.apps.filter((a): a is string => typeof a === 'string'), ...(typeof j.codex === 'string' ? { codex: j.codex } : {}), projects, ...(isObj(j.setup) ? { setup: Object.fromEntries(Object.entries(j.setup).filter(([k, v]) => k.length <= 120 && typeof v === 'boolean').slice(0, MAX_ROWS)) as Record<string, boolean> } : {}) };
   }
   return null;
 }
@@ -137,7 +139,7 @@ const under = (dir: string): string[] => {
  * starts Codex for its hooks). File stats only. Codex notes an approved hook in its config.toml; a
  * plugin's folder in its cache changes with the version it holds.
  */
-export function statusFilesSig(o: { claudeDir: string; codexDir: string; configDir: string; attempts: string; roots: readonly string[] }): string {
+export function statusFilesSig(o: { claudeDir: string; codexDir: string; configDir: string; attempts: string; roots: readonly string[]; bins?: readonly string[] }): string {
   return [
     join(o.claudeDir, 'plugins', 'installed_plugins.json'),
     join(o.claudeDir, 'settings.json'),
@@ -148,6 +150,9 @@ export function statusFilesSig(o: { claudeDir: string; codexDir: string; configD
     join(o.codexDir, 'config.toml'),
     join(o.codexDir, 'hooks.json'),
     ...under(join(o.codexDir, 'plugins', 'cache')).flatMap(under).sort(),
+    // A tool or command put in or taken out; a token saved shows at the next full look.
+    ...(o.bins ?? [join(homedir(), '.local', 'bin'), '/opt/homebrew/bin', '/usr/local/bin']),
+    join(o.codexDir, 'rules'),
     ...o.roots.flatMap((r) => [join(r, '.claude', 'settings.json'), join(r, '.claude', 'settings.local.json')]),
   ]
     .map(mark)

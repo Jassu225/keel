@@ -148,6 +148,8 @@ export interface PluginStatusDoc {
   /** The last look failed: the rest is from before it. */
   error?: string;
   projects: Record<string, { applied: boolean | null; problem?: { why: string; fix?: string; nextTryAt?: number }; plugins: PluginStatusRow[]; external?: ExternalStatusRow[] }>;
+  /** Setup steps of Keel's optional plugins, done there or not, by `check`. Absent: an older keel. */
+  setup?: Record<string, boolean>;
 }
 
 /** One project's master, `meta/settings.masters[projectId]` (src/lib/db/types.ts MasterSetting). */

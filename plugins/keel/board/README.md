@@ -823,7 +823,8 @@ What a plugin may use is in `docs/keel-plugins.md`, "Data" and "Board pages".
   project doesn't have, each with **Add**; one it has gets **Set up** (its steps for each Mac)
   and **Remove**. `/api/plugins/keel` runs `keel project plugins add|remove`, only for plugins
   in keel's `scripts/lib/optional-plugins.ts`. The rows follow the store's `keelPlugins`, so
-  one just added shows before a Mac has it. The board never takes a token: the steps name the
+  one just added shows before a Mac has it. Both stream into a log panel: the change, then
+  `keel setup sync` for this Mac (2.55.3). The board never takes a token: the steps name the
   command to type.
 - **Record feeds on PocketBase:** Node has no global `EventSource`, so the PocketBase
   provider's `watchPluginRecords` re-reads on a 3 s probe of the local PocketBase (one

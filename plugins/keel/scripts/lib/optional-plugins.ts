@@ -11,6 +11,8 @@ type Source = NonNullable<KeelProfile['sources']>[number];
 /** One thing to do after an add: words, with a page to open or a command to type in a terminal. */
 export interface SetupStep {
   say: string;
+  /** What tells whether it is done on a Mac (lib/setup-done.ts): `<kind>:<name>`. */
+  check: string;
   link?: string;
   run?: string;
   /** Only where the Mac or the person wants what `say` names. */
@@ -33,8 +35,8 @@ const account = (service: string, can: string): string =>
 
 /** For a plugin with a command of its own: on PATH, and allowed out of Claude Code's sandbox. */
 const command = (name: string): SetupStep[] => [
-  { say: `Put the ${name} command on this Mac's PATH`, run: 'keel setup shims' },
-  { say: `Let Claude Code run ${name} outside its sandbox`, run: 'keel setup claude-settings', optional: true },
+  { say: `Put the ${name} command on this Mac's PATH`, check: `shim:${name}`, run: 'keel setup shims' },
+  { say: `Let Claude Code run ${name} outside its sandbox`, check: `sandbox:${name}`, run: 'keel setup claude-settings', optional: true },
 ];
 
 export const OPTIONAL_PLUGINS: readonly OptionalPlugin[] = [
@@ -42,7 +44,7 @@ export const OPTIONAL_PLUGINS: readonly OptionalPlugin[] = [
     key: 'keel-browser@keel',
     title: 'Browser testing',
     does: 'Agents test in a Chrome of their own and record the run as a short video.',
-    steps: [{ say: 'Install ffmpeg, for the videos', run: 'keel setup tools', optional: true }],
+    steps: [{ say: 'Install ffmpeg: test runs are recorded with it', check: 'tool:ffmpeg', run: 'keel setup tools ffmpeg' }],
   },
   {
     key: 'keel-grain@keel',
@@ -51,10 +53,10 @@ export const OPTIONAL_PLUGINS: readonly OptionalPlugin[] = [
     source: { name: 'grain', can: ['context'] },
     account: account('Grain', 'read'),
     steps: [
-      { say: 'Make a Personal or Workspace access token', link: 'https://grain.com/app/settings/integrations?tab=api' },
-      { say: 'Save it in the Keychain (it asks; what you paste stays hidden)', run: 'keel config secret grain.GRAIN_API_TOKEN' },
+      { say: 'Make a Personal or Workspace access token', check: 'token:grain.GRAIN_API_TOKEN', link: 'https://grain.com/app/settings/integrations?tab=api' },
+      { say: 'Save it in the Keychain (it asks; what you paste stays hidden)', check: 'token:grain.GRAIN_API_TOKEN', run: 'keel config secret grain.GRAIN_API_TOKEN' },
       ...command('grain'),
-      { say: 'Let agents watch what was on screen in a recording', run: 'keel setup tools crv', optional: true },
+      { say: 'Let agents watch what was on screen in a recording', check: 'tool:crv', run: 'keel setup tools crv', optional: true },
     ],
   },
   {
@@ -69,8 +71,8 @@ export const OPTIONAL_PLUGINS: readonly OptionalPlugin[] = [
     },
     account: account('Linear', 'read and change'),
     steps: [
-      { say: 'Make a personal API key', link: 'https://linear.app/settings/api' },
-      { say: 'Save it in the Keychain (it asks; what you paste stays hidden)', run: 'keel config secret linear.LINEAR_API_KEY' },
+      { say: 'Make a personal API key', check: 'token:linear.LINEAR_API_KEY', link: 'https://linear.app/settings/api' },
+      { say: 'Save it in the Keychain (it asks; what you paste stays hidden)', check: 'token:linear.LINEAR_API_KEY', run: 'keel config secret linear.LINEAR_API_KEY' },
       ...command('linear'),
     ],
   },
@@ -78,7 +80,7 @@ export const OPTIONAL_PLUGINS: readonly OptionalPlugin[] = [
     key: 'keel-messaging@keel',
     title: 'Messaging',
     does: 'Messages between Claude Code and Codex sessions, and between Macs.',
-    steps: [...command('keel-messaging'), { say: 'Let Codex sessions send without asking', run: 'keel setup codex', optional: true }],
+    steps: [...command('keel-messaging'), { say: 'Let Codex sessions send without asking', check: 'codex-rules:keel-messaging', run: 'keel setup codex', optional: true }],
   },
   {
     key: 'keel-slack@keel',
@@ -87,8 +89,8 @@ export const OPTIONAL_PLUGINS: readonly OptionalPlugin[] = [
     source: { name: 'slack', can: ['context', 'updates'] },
     account: account('Slack', 'read and post in'),
     steps: [
-      { say: 'Make a user token (xoxp-) in a Slack app of your workspace', link: 'https://api.slack.com/apps' },
-      { say: 'Save it in the Keychain (it asks; what you paste stays hidden)', run: 'keel config secret slack.SLACK_TOKEN' },
+      { say: 'Make a user token (xoxp-) in a Slack app of your workspace', check: 'token:slack.SLACK_TOKEN', link: 'https://api.slack.com/apps' },
+      { say: 'Save it in the Keychain (it asks; what you paste stays hidden)', check: 'token:slack.SLACK_TOKEN', run: 'keel config secret slack.SLACK_TOKEN' },
       ...command('slack'),
     ],
   },
@@ -115,6 +117,6 @@ export function withoutSource(profile: unknown, name: string): KeelProfile | nul
   return next.length === profile.sources.length ? null : ({ ...profile, sources: next } as KeelProfile);
 }
 
-/** The steps as lines for a terminal. */
-export const stepLines = (p: OptionalPlugin): string[] =>
-  p.steps.map((s) => `  - ${s.say}${s.optional ? ' (optional)' : ''}${s.link ? `: ${s.link}` : ''}${s.run ? `: ${s.run}` : ''}`);
+/** The steps not known to be done here (lib/setup-done.ts), as lines for a terminal. */
+export const stepLines = (p: OptionalPlugin, done: Record<string, boolean>): string[] =>
+  p.steps.filter((s) => done[s.check] !== true).map((s) => `  - ${s.say}${s.optional ? ' (optional)' : ''}${s.link ? `: ${s.link}` : ''}${s.run ? `: ${s.run}` : ''}`);
