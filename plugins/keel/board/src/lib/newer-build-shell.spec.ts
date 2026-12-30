@@ -89,7 +89,7 @@ function wiring(newerVersion: string) {
         HOME: home,
         TMPDIR: process.env.TMPDIR ?? tmpdir(),
         KEEL_BOARD_DATA: data,
-        KEEL_CONFIG_DIR: join(home, '.config', 'keel'),
+        KEEL_CONFIG_DIR: join(home, '.keel', 'config'),
         KEEL_BOARD_NO_RESTART: '1',
         KEEL_BOARD_NO_BROWSER: '1',
         ...more,
@@ -136,8 +136,8 @@ test("kb_keel_copy_root: a cache copy hands over to Keel's copy (>= its version)
     }
     return dir;
   };
-  const code = join(home, '.keel', 'plugins', 'keel-board', 'code');
-  const keel = folder(join(code, '0.40.0'), '0.40.0');
+  const code = join(home, '.keel', 'plugins', 'keel', 'code');
+  const keel = folder(join(code, '0.40.0', 'board'), '0.40.0');
   symlinkSync('0.40.0', join(code, 'current'));
   const cache = (v: string): string => folder(join(home, '.claude', 'plugins', 'cache', 'keel', 'keel-board', v), v);
   const ask = (version: string, root: string, env: Record<string, string> = {}): { status: number | null; out: string } => {
@@ -182,9 +182,9 @@ test('a held rollback: no newer build or copy up to the one left wins over Keel\
     }
     return dir;
   };
-  const code = join(home, '.keel', 'plugins', 'keel-board', 'code');
-  const held = folder(join(code, '0.45.0'), '0.45.0');
-  const left = folder(join(code, '0.46.0'), '0.46.0');
+  const code = join(home, '.keel', 'plugins', 'keel', 'code');
+  const held = folder(join(code, '0.45.0', 'board'), '0.45.0');
+  const left = folder(join(code, '0.46.0', 'board'), '0.46.0');
   symlinkSync('0.45.0', join(code, 'current'));
   const cache = (v: string): string => folder(join(home, '.claude', 'plugins', 'cache', 'keel', 'keel-board', v), v);
   const sh = (call: string, ...args: string[]): { status: number | null; out: string } => {
@@ -216,37 +216,6 @@ test('a held rollback: no newer build or copy up to the one left wins over Keel\
     assert.equal(heldRelease('keel-board', home), null, h);
     assert.equal(sh('kb_keel_copy_root', '0.46.0', cache('0.46.0'), data).status, 1, h);
   }
-});
-
-test('bootstrap.sh and keel board open: a held keel-board that knows no holds (before 0.45) builds itself, never handed back and forth', () => {
-  const w = wiring('99.0.0');
-  const home = join(w.data, '..');
-  const mine = JSON.parse(readFileSync(join(FLOW, '.claude-plugin', 'plugin.json'), 'utf8')).version as string;
-  // This release as Claude Code's cache has it, and as what built last.
-  const cache = join(home, '.claude', 'plugins', 'cache', 'keel', 'keel-board', mine);
-  for (const d of ['.claude-plugin', 'bin', 'scripts', 'src', 'launchd']) cpSync(join(FLOW, d), join(cache, d), { recursive: true, filter: (f) => !f.includes('node_modules') });
-  const build = JSON.stringify({ version: mine, pluginRoot: cache });
-  writeFileSync(join(w.data, 'daemon', 'build.json'), build);
-  writeFileSync(join(w.data, 'web', '.keel-board-build.json'), build);
-  // The one a person went back to, as 0.44.2 acts: back to the newer build, unless told not to.
-  const code = join(home, '.keel', 'plugins', 'keel-board', 'code');
-  const held = copy(code, '0.44.2', '0.44.2');
-  const log = join(home, 'held');
-  for (const [f, what] of [['scripts/bootstrap.sh', 'bootstrap'], ['bin/keel-board', 'cli']]) {
-    mkdirSync(dirname(join(held, f)), { recursive: true });
-    writeFileSync(join(held, f), `#!/bin/bash\nif [ -n "\${KEEL_BOARD_ALLOW_OLDER:-}" ]; then echo "built ${what}" >>"${log}"; exit 0; fi\necho back >>"${log}"; exec "${join(cache, f)}" "$@"\n`);
-    chmodSync(join(held, f), 0o755);
-  }
-  symlinkSync('0.44.2', join(code, 'current'));
-  mkdirSync(join(code, '.meta'));
-  writeFileSync(join(code, '.meta', 'hold.json'), JSON.stringify({ version: '0.44.2', left: mine }));
-  const b = w.run(join(cache, 'scripts', 'bootstrap.sh'), []);
-  assert.equal(b.status, 0, b.stderr);
-  // From the held one: it hands to what built last, once, and is sent back to build itself.
-  assert.equal(w.run(join(held, 'scripts', 'bootstrap.sh'), []).status, 0);
-  const o = w.run(join(held, 'bin', 'keel-board'), ['open']);
-  assert.equal(o.status, 0, o.stderr);
-  assert.deepEqual(readFileSync(log, 'utf8').trim().split('\n'), ['built bootstrap', 'back', 'built bootstrap', 'back', 'built cli']);
 });
 
 // keel's copy with board/ inside: the version folder and its code/.meta are keel's, not board's parent.

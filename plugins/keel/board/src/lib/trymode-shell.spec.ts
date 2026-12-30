@@ -50,7 +50,7 @@ function fixture() {
     newData: join(home, '.keel', 'plugins', 'keel', 'data', 'board'),
     agents: join(home, 'Library', 'LaunchAgents'),
     cfgTry: join(home, '.config', 'keel-try'),
-    cfgLive: join(home, '.config', 'keel'),
+    cfgLive: join(home, '.keel', 'config'),
     logOf: (n: string): string[] => (existsSync(join(log, n)) ? readFileSync(join(log, n), 'utf8').split('\n').filter(Boolean) : []),
     env(more: Record<string, string> = {}): Record<string, string> {
       const e: Record<string, string> = {
@@ -68,17 +68,16 @@ function fixture() {
   return f;
 }
 
-/** The normal setup, faked: its plist (naming its per-repo folder), that folder, and a fake PocketBase for the try folder. */
+/** The normal setup, faked: its plist, its data folder, and a fake PocketBase for the try folder. */
 function liveSetup(f: ReturnType<typeof fixture>) {
-  const repoDir = join(f.flowData, '-Users-x-karmasuite--git');
-  mkdirSync(join(repoDir, 'daemon'), { recursive: true });
-  writeFileSync(join(repoDir, 'project.conf'), 'PROJECT=/x\n');
-  writeFileSync(join(repoDir, 'checkpoints.json'), '{"a":1}\n');
-  writeFileSync(join(repoDir, 'daemon', 'marker'), 'live\n');
+  const dir = f.newData;
+  mkdirSync(join(dir, 'daemon'), { recursive: true });
+  writeFileSync(join(dir, 'checkpoints.json'), '{"a":1}\n');
+  writeFileSync(join(dir, 'daemon', 'marker'), 'live\n');
   const plist = join(f.agents, 'com.keel.board.plist');
-  const body = `<?xml version="1.0"?>\n<plist version="1.0"><dict><key>Label</key><string>com.keel.board</string>\n<key>EnvironmentVariables</key><dict><key>CLAUDE_PLUGIN_DATA</key><string>${repoDir}</string></dict></dict></plist>\n`;
+  const body = `<?xml version="1.0"?>\n<plist version="1.0"><dict><key>Label</key><string>com.keel.board</string>\n<key>EnvironmentVariables</key><dict><key>CLAUDE_PLUGIN_DATA</key><string>${dir}</string></dict></dict></plist>\n`;
   writeFileSync(plist, body);
-  return { repoDir, plist, plistBody: body };
+  return { dir, plist, plistBody: body };
 }
 
 function fakePocketbase(f: ReturnType<typeof fixture>, dataDir: string): void {
@@ -110,6 +109,7 @@ test('bootstrap.sh with KEEL_TRY=1: the normal plist, folder and board port are 
   const live = liveSetup(f);
   const tryData = join(f.flowData, 'try');
   fakePocketbase(f, tryData);
+  const normalBefore = tree(live.dir);
   const liveBefore = tree(f.flowData).filter((p) => !p.startsWith(tryData));
   // A listener standing for the normal board; the lsof stand-in answers for it.
   const listener: ChildProcess = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { stdio: 'ignore' });
@@ -130,11 +130,10 @@ test('bootstrap.sh with KEEL_TRY=1: the normal plist, folder and board port are 
 
   // The normal setup: byte for byte.
   assert.equal(readFileSync(live.plist, 'utf8'), live.plistBody, 'the normal plist is not rewritten');
-  assert.equal(lstatSync(live.repoDir).isDirectory() && !lstatSync(live.repoDir).isSymbolicLink(), true, 'the normal per-repo folder is not renamed or replaced by a symlink');
+  assert.equal(lstatSync(live.dir).isDirectory() && !lstatSync(live.dir).isSymbolicLink(), true, 'the normal folder is not renamed or replaced by a symlink');
   assert.deepEqual(tree(f.flowData).filter((p) => !p.startsWith(tryData)), liveBefore);
-  assert.ok(!existsSync(join(f.flowData, 'mac')), 'no mac/ folder is made');
-  assert.ok(!existsSync(join(f.home, '.keel')), 'nor ~/.keel');
-  assert.equal(readFileSync(join(live.repoDir, 'checkpoints.json'), 'utf8'), '{"a":1}\n');
+  assert.deepEqual(tree(live.dir), normalBefore, 'nothing is added to the normal folder');
+  assert.equal(readFileSync(join(live.dir, 'checkpoints.json'), 'utf8'), '{"a":1}\n');
   // Nothing stopped, nothing looked at on the normal port.
   assert.equal(listener.exitCode, null, 'the process on the normal board port is still running');
   assert.doesNotThrow(() => process.kill(listener.pid!, 0));
@@ -167,32 +166,20 @@ test('bootstrap.sh with KEEL_TRY=1: the normal plist, folder and board port are 
   assert.equal(env.CLAUDE_PLUGIN_OPTION_db_provider, 'pocketbase');
   // Built into the try folder only.
   assert.ok(existsSync(join(tryData, 'daemon', 'dist', 'daemon.js')));
-  assert.ok(!existsSync(join(live.repoDir, 'daemon', 'dist')));
+  assert.ok(!existsSync(join(live.dir, 'daemon', 'dist')));
 });
 
-test('bootstrap.sh without KEEL_TRY (control): the same fixture does move the normal folder and rewrite its job', () => {
+test('bootstrap.sh without KEEL_TRY (control): the same fixture does build into the normal folder and rewrite its job', () => {
   const f = fixture();
   const live = liveSetup(f);
-  fakePocketbase(f, live.repoDir); // the moved folder is where PocketBase lives
+  fakePocketbase(f, live.dir);
   const r = f.run(BOOTSTRAP, [], { KEEL_BOARD_NO_RESTART: '1', KEEL_CONFIG_DIR: f.cfgLive });
   assert.equal(r.status, 0, r.stderr);
-  assert.ok(existsSync(join(f.newData, 'project.conf')), 'moved into ~/.keel');
-  assert.ok(lstatSync(live.repoDir).isSymbolicLink(), 'a symlink is left at the old path');
+  assert.ok(existsSync(join(f.newData, 'daemon', 'dist', 'daemon.js')));
+  assert.equal(readFileSync(join(f.newData, 'checkpoints.json'), 'utf8'), '{"a":1}\n', 'what was there stays');
   assert.notEqual(readFileSync(live.plist, 'utf8'), live.plistBody, 'the normal plist is rewritten');
   assert.ok(f.logOf('launchctl').some((l) => l.includes(live.plist)));
 });
-
-/** A Mac whose keel-board runs from the folder before ~/.keel, with a link from the per-repo days. */
-function macBefore(f: ReturnType<typeof fixture>): string {
-  const mac = join(f.flowData, 'mac');
-  mkdirSync(join(mac, 'master', 'p-1'), { recursive: true });
-  writeFileSync(join(mac, '.env'), 'DB_PROVIDER=firestore\nFIRESTORE_MODE=cloud\nFIREBASE_PROJECT_ID=x\n');
-  writeFileSync(join(mac, 'board-settings.json'), '{"a":1}');
-  writeFileSync(join(mac, 'device.json'), '{"deviceId":"d"}');
-  writeFileSync(join(mac, 'checkpoints.json'), '{"c":1}');
-  writeFileSync(join(f.agents, 'com.keel.board.plist'), '<plist/>');
-  return mac;
-}
 
 /** A launchctl that keeps whether the job is loaded; a bootout takes `linger` more `print`s to show. */
 function launchd(f: ReturnType<typeof fixture>, loaded: boolean, linger = 0): { loaded: () => boolean } {
@@ -215,150 +202,34 @@ const verbs = (f: ReturnType<typeof fixture>, from = 0): string[] => f.logOf('la
 const configOf = (f: ReturnType<typeof fixture>): string => join(f.home, '.keel', 'plugins', 'keel', 'config', 'board');
 const jobOf = (f: ReturnType<typeof fixture>) => plistJson(join(f.agents, 'com.keel.board.plist'));
 
-for (const [how, env] of [
-  ['a session start', {}],
-  // keel-board's own update hands its children the old path: no override.
-  ['keel board update', { KEEL_BOARD_NO_RESTART: '1', KEEL_BOARD_DATA: 'OLD' }],
-] as [string, Record<string, string>][]) {
-  test(`bootstrap.sh moves the folders into keel's while the daemon is not loaded (${how}): the same store, loaded from the new folder`, () => {
-    const f = fixture();
-    const mac = macBefore(f);
-    const job = launchd(f, false);
-    const given = { ...env, ...(env.KEEL_BOARD_DATA ? { KEEL_BOARD_DATA: mac } : {}) };
-    const r = f.run(BOOTSTRAP, [], given);
-    assert.equal(r.status, 0, r.stderr);
-    assert.ok(lstatSync(mac).isSymbolicLink(), r.stderr);
-    assert.equal(readFileSync(join(f.newData, 'checkpoints.json'), 'utf8'), '{"c":1}');
-    assert.match(readFileSync(join(configOf(f), '.env'), 'utf8'), /DB_PROVIDER=firestore/);
-    assert.ok(existsSync(join(f.home, '.keel', 'plugins', 'keel-master', 'data', 'p-1')));
-    assert.ok(!existsSync(join(f.newData, 'pocketbase')), 'still the Firestore store: no PocketBase was set up');
-    assert.equal(jobOf(f).EnvironmentVariables.CLAUDE_PLUGIN_DATA, f.newData);
-    assert.equal(jobOf(f).ProgramArguments[1], join(f.newData, 'daemon', 'dist', 'daemon.js'));
-    assert.ok(existsSync(jobOf(f).ProgramArguments[1]));
-    assert.equal(job.loaded(), true);
-    // A second run finds nothing to move and stops nothing.
-    const before = f.logOf('launchctl').length;
-    const again = f.run(BOOTSTRAP, [], given);
-    assert.equal(again.status, 0, again.stderr);
-    assert.deepEqual(verbs(f, before).filter((v) => v !== 'print'), []);
-  });
+/** A Mac on the Firestore store. */
+function firestoreMac(f: ReturnType<typeof fixture>): void {
+  mkdirSync(configOf(f), { recursive: true });
+  writeFileSync(join(configOf(f), '.env'), 'DB_PROVIDER=firestore\nFIRESTORE_MODE=cloud\nFIREBASE_PROJECT_ID=x\n');
 }
 
-test('bootstrap.sh: with the daemon loaded nothing moves and nothing is stopped, KEEL_BOARD_NO_RESTART or not', () => {
-  for (const env of [{}, { KEEL_BOARD_NO_RESTART: '1' }] as Record<string, string>[]) {
-    const f = fixture();
-    const mac = macBefore(f);
-    const job = launchd(f, true);
-    const r = f.run(BOOTSTRAP, [], env);
-    assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stderr, /not moved yet, the daemon is loaded: keel board restart moves it/);
-    assert.ok(!lstatSync(mac).isSymbolicLink());
-    assert.ok(!existsSync(f.newData));
-    assert.equal(jobOf(f).EnvironmentVariables.CLAUDE_PLUGIN_DATA, mac);
-    assert.equal(job.loaded(), true);
-    const before = f.logOf('launchctl').length;
-    assert.equal(f.run(BOOTSTRAP, [], env).status, 0);
-    assert.deepEqual(verbs(f, before).filter((v) => v !== 'print'), []);
-  }
+test('bootstrap.sh, daemon not loaded: loaded from the one data folder, no PocketBase set up; a second run stops nothing', () => {
+  const f = fixture();
+  firestoreMac(f);
+  const job = launchd(f, false);
+  const r = f.run(BOOTSTRAP, [], {});
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(!existsSync(join(f.newData, 'pocketbase')));
+  assert.equal(jobOf(f).EnvironmentVariables.CLAUDE_PLUGIN_DATA, f.newData);
+  assert.equal(jobOf(f).ProgramArguments[1], join(f.newData, 'daemon', 'dist', 'daemon.js'));
+  assert.equal(job.loaded(), true);
+  const before = f.logOf('launchctl').length;
+  assert.equal(f.run(BOOTSTRAP, [], {}).status, 0);
+  assert.deepEqual(verbs(f, before).filter((v) => v !== 'print'), []);
 });
 
-test('bin/keel-board restart moves them: it waits until the daemon is gone, then starts', () => {
+test('bin/keel-board restart waits until the daemon is gone, then starts', () => {
   const f = fixture();
-  const mac = macBefore(f);
+  firestoreMac(f);
   const job = launchd(f, true, 3);
   const r = f.run(KEEL_BOARD, ['restart'], { STUB_CURL_RC: '0' });
   assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
-  assert.ok(lstatSync(mac).isSymbolicLink(), r.stderr);
-  assert.equal(jobOf(f).EnvironmentVariables.CLAUDE_PLUGIN_DATA, f.newData);
   assert.match(r.stdout, /state = running/);
-  assert.equal(job.loaded(), true);
-});
-
-test('bootstrap.sh: two sessions starting at once move the folder once; the job names the new folder', async () => {
-  const f = fixture();
-  const mac = macBefore(f);
-  const job = launchd(f, false);
-  const start = () => new Promise<string>((done) => {
-    const p = spawn(BOOTSTRAP, [], { env: f.env(), cwd: f.home });
-    let err = '';
-    p.stderr.on('data', (d) => (err += d));
-    p.on('close', () => done(err));
-  });
-  const said = await Promise.all([start(), start()]);
-  assert.ok(lstatSync(mac).isSymbolicLink(), said.join('\n'));
-  assert.equal(readFileSync(join(f.newData, 'checkpoints.json'), 'utf8'), '{"c":1}');
-  assert.equal(readFileSync(join(configOf(f), 'board-settings.json'), 'utf8'), '{"a":1}');
-  assert.equal(jobOf(f).EnvironmentVariables.CLAUDE_PLUGIN_DATA, f.newData);
-  assert.equal(job.loaded(), true);
-});
-
-/** A loaded daemon whose job a run before the move wrote: nothing moved. */
-function loadedBefore(f: ReturnType<typeof fixture>) {
-  const mac = macBefore(f);
-  const job = launchd(f, true);
-  assert.equal(f.run(BOOTSTRAP, [], {}).status, 0);
-  return { mac, job };
-}
-
-test('bootstrap.sh: a run that ends right after the move leaves the daemon no worse off: never stopped, its job still works, the next run loads it', () => {
-  const f = fixture();
-  const mac = macBefore(f);
-  const job = launchd(f, false);
-  // A job from before, naming the old folder.
-  mkdirSync(join(mac, 'daemon', 'dist'), { recursive: true });
-  writeFileSync(join(mac, 'daemon', 'dist', 'daemon.js'), '');
-  const plist = join(f.agents, 'com.keel.board.plist');
-  writeFileSync(plist, `<?xml version="1.0"?>\n<plist version="1.0"><dict><key>Label</key><string>com.keel.board</string><key>ProgramArguments</key><array><string>node</string><string>${mac}/daemon/dist/daemon.js</string></array><key>EnvironmentVariables</key><dict><key>CLAUDE_PLUGIN_DATA</key><string>${mac}</string></dict><key>StandardErrorPath</key><string>${mac}/daemon.err.log</string></dict></plist>\n`);
-  const before = readFileSync(plist, 'utf8');
-  // No temp file for the new job: the run stops between the move and step 3.
-  exe(join(f.stubs, 'mktemp'), 'exit 1');
-  const r = f.run(BOOTSTRAP, [], {});
-  assert.notEqual(r.status, 0);
-  assert.ok(lstatSync(mac).isSymbolicLink(), r.stderr);
-  assert.deepEqual(verbs(f).filter((v) => v !== 'print'), []);
-  assert.equal(readFileSync(plist, 'utf8'), before);
-  // What launchd would run at the next login is still there, by the old path.
-  assert.ok(existsSync(jobOf(f).ProgramArguments[1]));
-  assert.ok(!existsSync(join(f.base, 'loaded')));
-  rmSync(join(f.stubs, 'mktemp'));
-  exe(join(f.stubs, 'mktemp'), `exec /usr/bin/mktemp "$@"`);
-  const next = f.run(BOOTSTRAP, [], {});
-  assert.equal(next.status, 0, next.stderr);
-  assert.equal(job.loaded(), true);
-});
-
-test('bootstrap.sh after the daemon moved the folders itself: the job gets the new paths without a reload', () => {
-  for (const env of [{}, { KEEL_BOARD_NO_RESTART: '1' }] as Record<string, string>[]) {
-    const f = fixture();
-    const { mac, job } = loadedBefore(f);
-    assert.ok(!existsSync(f.newData));
-    // As the daemon does at its start.
-    const moved = f.run(process.execPath, [join(FLOW, 'src', 'lib', 'keel-home-move.mjs'), 'board'], {});
-    assert.equal(moved.status, 0, moved.stderr);
-    assert.ok(lstatSync(mac).isSymbolicLink(), moved.stdout);
-    assert.equal(jobOf(f).EnvironmentVariables.CLAUDE_PLUGIN_DATA, mac);
-    const before = f.logOf('launchctl').length;
-    const r = f.run(BOOTSTRAP, [], env);
-    assert.equal(r.status, 0, r.stderr);
-    assert.equal(jobOf(f).EnvironmentVariables.CLAUDE_PLUGIN_DATA, f.newData, r.stderr);
-    assert.equal(jobOf(f).ProgramArguments[1], join(f.newData, 'daemon', 'dist', 'daemon.js'));
-    assert.deepEqual(verbs(f, before).filter((v) => v !== 'print'), [], r.stderr);
-    assert.equal(job.loaded(), true);
-  }
-});
-
-test('bootstrap.sh: a move that fails leaves the old folder in use, and the daemon is loaded from there', () => {
-  const f = fixture();
-  const mac = macBefore(f);
-  const job = launchd(f, false);
-  mkdirSync(join(f.home, '.keel', 'plugins'), { recursive: true });
-  writeFileSync(join(f.home, '.keel', 'plugins', 'keel-master'), 'in the way');
-  const r = f.run(BOOTSTRAP, [], {});
-  assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stderr, /not moved, left as it was/);
-  assert.ok(!lstatSync(mac).isSymbolicLink());
-  assert.equal(readFileSync(join(mac, 'board-settings.json'), 'utf8'), '{"a":1}');
-  assert.equal(jobOf(f).EnvironmentVariables.CLAUDE_PLUGIN_DATA, mac);
   assert.equal(job.loaded(), true);
 });
 
@@ -394,12 +265,12 @@ test('bootstrap.sh with KEEL_TRY=1 refuses a Firestore store: says why, exits 0,
 
 test('bootstrap.sh with KEEL_TRY=1 pointed at the normal data folder starts nothing', () => {
   const f = fixture();
-  mkdirSync(join(f.flowData, 'mac'), { recursive: true });
-  const r = f.run(BOOTSTRAP, [], { KEEL_TRY: '1', KEEL_CONFIG_DIR: f.cfgTry, KEEL_BOARD_DATA: join(f.flowData, 'mac') });
+  mkdirSync(f.newData, { recursive: true });
+  const r = f.run(BOOTSTRAP, [], { KEEL_TRY: '1', KEEL_CONFIG_DIR: f.cfgTry, KEEL_BOARD_DATA: f.newData });
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stderr, /pointed at the normal data folder/);
   assert.deepEqual(f.logOf('launchctl'), []);
-  assert.deepEqual(readdirSync(join(f.flowData, 'mac')), []);
+  assert.deepEqual(readdirSync(f.newData), []);
 });
 
 test('bin/keel-board under KEEL_TRY=1: status and stop address only the try job, folder and ports', () => {
@@ -422,7 +293,7 @@ test('bin/keel-board under KEEL_TRY=1: status and stop address only the try job,
   assert.ok(f.logOf('pgrep').length > 0 && f.logOf('pgrep').every((l) => l === tryPb), f.logOf('pgrep').join('|'));
   assert.ok(![...f.logOf('launchctl'), ...f.logOf('lsof'), ...f.logOf('pkill')].some((l) => /4317|8090|ingester\.plist|ingester( |$)/.test(l)));
   // Pointed at the normal folder: refused.
-  const bad = f.run(KEEL_BOARD, ['status'], { ...tryEnv, KEEL_BOARD_DATA: join(f.flowData, 'mac') });
+  const bad = f.run(KEEL_BOARD, ['status'], { ...tryEnv, KEEL_BOARD_DATA: f.newData });
   assert.equal(bad.status, 1);
   assert.match(bad.stderr, /normal data folder/);
 });
@@ -486,10 +357,10 @@ test('keel-board-try start: the try config copies *.env without the two keys and
   assert.equal(readFileSync(join(f.cfgTry, 'linear.env'), 'utf8'), 'LINEAR_TEAM=KAR\n');
   assert.ok(!existsSync(join(f.cfgTry, 'plugins.json')) || !readFileSync(join(f.cfgTry, 'plugins.json'), 'utf8').includes('karmasuite'));
   assert.ok(!readdirSync(f.cfgTry).includes('projects.json') || !readFileSync(join(f.cfgTry, 'projects.json'), 'utf8').includes('karmasuite-k3f9x2'), 'the normal projects.json is never copied');
-  assert.match(r.stdout, /created .*keel-try from .*\.config\/keel: 3 \*\.env file\(s\) copied \(KEEL_PROJECT_ROOT_PATH and KEEL_MEMORY_DIR left out of keel\.env\); projects\.json not copied/);
+  assert.match(r.stdout, /created .*keel-try from .*\.keel\/config: 3 \*\.env file\(s\) copied \(KEEL_PROJECT_ROOT_PATH and KEEL_MEMORY_DIR left out of keel\.env\); projects\.json not copied/);
   // The normal config is untouched.
   assert.match(readFileSync(join(f.cfgLive, 'keel.env'), 'utf8'), /KEEL_PROJECT_ROOT_PATH=~\/karmasuite\/karmasuite/);
-  assert.ok(!existsSync(join(f.flowData, 'mac')));
+  assert.ok(!existsSync(f.newData));
 });
 
 test('keel-board-try start on a try project: the try environment reaches Claude, with this clone\'s plugins', () => {
@@ -568,7 +439,7 @@ test('keel-board-try open: builds and starts the board in try mode on 4318 from 
   assert.match(r.stdout + r.stderr, /http:\/\/localhost:4318/);
   assert.ok(f.logOf('lsof').every((l) => l.includes('tcp:4318')));
   assert.ok(existsSync(join(f.flowData, 'try', 'web')), 'the board is built into the try folder');
-  assert.ok(!existsSync(join(f.flowData, 'mac')));
+  assert.ok(!existsSync(f.newData));
   for (let i = 0; i < 20 && !f.logOf('npm').some((l) => l.startsWith('run start')); i++) await new Promise((res) => setTimeout(res, 100));
   assert.ok(f.logOf('npm').some((l) => l === 'run start PORT=4318 KEEL_TRY=1'), f.logOf('npm').join('|'));
   assert.ok(f.logOf('open').includes('http://localhost:4318'), 'the browser is asked for the try URL');
@@ -583,18 +454,18 @@ test('keel-board-try remove_exact deletes exactly the three try places and refus
   const call = (...a: string[]) =>
     f.run('/bin/bash', ['-c', `. "${TRY_BIN}"; remove_exact "$1" "$2"`, 'x', ...a], {});
   const tp = join(f.agents, 'com.keel.board.try.plist');
-  assert.match(call(join(f.flowData, 'mac'), join(f.flowData, 'mac')).stderr, /refusing to delete/, 'not the normal data folder');
+  assert.match(call(f.newData, f.newData).stderr, /refusing to delete/, 'not the normal data folder');
   assert.match(call(live.plist, live.plist).stderr, /refusing to delete/, 'not the normal plist');
   assert.match(call(f.cfgLive, f.cfgLive).stderr, /refusing to delete/, 'not the normal config');
   assert.match(call(join(f.flowData, 'try'), join(f.flowData, 'other')).stderr, /refusing to delete/, 'a path that is not the expected one');
-  assert.ok(existsSync(live.plist) && existsSync(live.repoDir) && existsSync(f.cfgLive));
+  assert.ok(existsSync(live.plist) && existsSync(live.dir) && existsSync(f.cfgLive));
   for (const p of [join(f.flowData, 'try'), f.cfgTry, tp]) {
     const r = call(p, p);
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /deleted/);
     assert.ok(!existsSync(p));
   }
-  assert.ok(existsSync(live.plist) && existsSync(live.repoDir) && existsSync(f.cfgLive), 'the normal setup stays');
+  assert.ok(existsSync(live.plist) && existsSync(live.dir) && existsSync(f.cfgLive), 'the normal setup stays');
 });
 
 test('keel-board-try clean: needs a terminal; with one and a yes it deletes the three try places', (t) => {
@@ -616,7 +487,7 @@ test('keel-board-try clean: needs a terminal; with one and a yes it deletes the 
   assert.ok(!existsSync(f.cfgTry));
   assert.ok(!existsSync(join(f.agents, 'com.keel.board.try.plist')));
   assert.ok(existsSync(live.plist), 'the normal plist stays');
-  assert.ok(existsSync(live.repoDir), 'the normal data folder stays');
+  assert.ok(existsSync(live.dir), 'the normal data folder stays');
   assert.deepEqual(tree(f.cfgLive), before, 'the normal config stays');
 });
 

@@ -49,7 +49,7 @@ const fail = (stderr = 'boom', code = 1): ExecResult => ({ code, signal: null, s
 
 /** The project's shared plugin list as this Mac applied it. */
 const applied = (home: string, project: string, keys: string[]): void =>
-  json(join(home, '.config', 'keel', 'projects.json'), { v: 1, projects: { 'proj-1': { id: 'proj-1', name: 'proj', roots: [project], keelPluginsApplied: keys } } });
+  json(join(home, '.keel', 'config', 'projects.json'), { v: 1, projects: { 'proj-1': { id: 'proj-1', name: 'proj', roots: [project], keelPluginsApplied: keys } } });
 
 /** One project with one plugin `fp` whose jobs are given; `exec` answers from `results` (then ok). */
 function fixture(jobs: unknown[], more: Record<string, unknown[]> = {}): Fixture {
@@ -93,7 +93,7 @@ function fixture(jobs: unknown[], more: Record<string, unknown[]> = {}): Fixture
     problem: (k, t, m) => void f.problems.push([k, t, m]),
     problemSolved: (k) => void f.solved.push(k),
     now: () => f.clock.t,
-    loc: { home, claudeDir, configDir: join(home, '.config', 'keel') },
+    loc: { home, claudeDir, configDir: join(home, '.keel', 'config') },
     exec,
     watch: ((_p: string, _o: unknown, cb: (ev: string, file: string) => void) => {
       f.watchCallbacks.push(cb);

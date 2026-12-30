@@ -61,7 +61,7 @@ function world(plugins: Record<string, { jobs?: unknown; scripts?: string[]; dat
   const root = tmp();
   const home = join(root, 'home');
   const claudeDir = join(home, '.claude');
-  const configDir = join(home, '.config', 'keel');
+  const configDir = join(home, '.keel', 'config');
   const mkDir = join(root, `market-${market}`);
   json(join(claudeDir, 'plugins', 'known_marketplaces.json'), { [market]: { source: { source: 'directory', path: mkDir }, installLocation: mkDir } });
   json(join(mkDir, '.claude-plugin', 'marketplace.json'), { name: market, plugins: Object.keys(plugins).map((n) => ({ name: n, source: `./plugins/${n}` })) });
@@ -79,7 +79,7 @@ function world(plugins: Record<string, { jobs?: unknown; scripts?: string[]; dat
 
 /** The project's shared plugin list as this Mac applied it (world's config folder). */
 const on = (project: string, keys: string[]): void =>
-  json(join(dirname(project), 'home', '.config', 'keel', 'projects.json'), { v: 1, projects: { p: { id: 'p', name: 'p', roots: [project], keelPluginsApplied: keys } } });
+  json(join(dirname(project), 'home', '.keel', 'config', 'projects.json'), { v: 1, projects: { p: { id: 'p', name: 'p', roots: [project], keelPluginsApplied: keys } } });
 
 const JOB = { name: 'push', enabled: true, run: 'scripts/push.sh', on: { start: true } };
 

@@ -3,6 +3,8 @@
 Asked for by the user on 2026-12-17, while planning Codex support: Keel's data
 should not sit inside Claude's folder. Built on 2026-12-17 (keel 2.20.0,
 keel-board 0.33.0), before the first Codex version, as its own release.
+**The move itself is gone since keel 2.56.0** (`keel-home-move.mjs`, the "old folder while only
+that one is there" rule, the doctor's `home` checks): `keel-home.*` know only `~/.keel`.
 
 **As built, where it differs from the plan or settles it:**
 - `keel-home.mjs` and `keel-home.sh` know the paths, one copy per plugin that needs

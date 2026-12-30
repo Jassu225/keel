@@ -124,8 +124,7 @@ export function pluginTable(devices: readonly DeviceDoc[], self: string, project
     .filter((d) => d.forgotten !== true)
     .sort((a, b) => Number(b.deviceId === self) - Number(a.deviceId === self) || (a.label || '~').localeCompare(b.label || '~', 'en', { numeric: true }) || a.deviceId.localeCompare(b.deviceId));
   const statusOf = (d: DeviceDoc) => d.pluginStatus?.projects?.[projectId];
-  // keel-board is part of keel: an older list may still name it, and it has no row.
-  const keys = new Set<string>((listed ?? []).filter((k) => k !== 'keel-board@keel'));
+  const keys = new Set<string>(listed ?? []);
   const newest = new Map<string, string>();
   const extra = new Map<string, { title?: string; required: boolean; updates: boolean }>(
     Object.entries(outside ?? {}).map(([key, v]) => [key, { required: false, updates: v?.updates !== false }]),

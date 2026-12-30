@@ -1,10 +1,10 @@
-// Run: npm test (node:test). `keel board …` (docs/keel-board-merge-plan.md, step 4): the dispatcher, the old
-// name `keel-board` (bin/ and its ~/.local/bin shim), the sandbox excludes and the Codex rules. Everything in a
+// Run: npm test (node:test). `keel board …`: the dispatcher, the sandbox excludes and the
+// Codex rules; `keel-board`, its name before, is gone. Everything in a
 // throwaway HOME with a fake board.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -26,32 +26,27 @@ const temp = () => realpathSync(mkdtempSync(join(tmpdir(), 'keel-board-cmd-')))
 const run = (cmd: string, args: string[], env: Record<string, string> = {}, input = '') =>
   spawnSync(cmd, args, { encoding: 'utf8', input, env: { PATH, HOME: env.HOME ?? temp(), ...env }, timeout: 120_000 })
 
-/** A keel folder with the real dispatcher and old-name script, and a fake board inside it. */
+/** A keel folder with the real dispatcher and a fake board inside it. */
 function keelFolder() {
   const root = join(temp(), 'keel')
   mkdirSync(join(root, 'scripts'), { recursive: true })
-  mkdirSync(join(root, 'bin'), { recursive: true })
   copyFileSync(join(SCRIPTS, 'keel'), join(root, 'scripts', 'keel'))
-  copyFileSync(join(KEEL, 'bin', 'keel-board'), join(root, 'bin', 'keel-board'))
   fake(join(root, 'board', 'bin', 'keel-board'), 'own board')
   return root
 }
 
-test('keel board and keel-board run the board of their own keel: arguments, stdin and exit code as they are', () => {
+test('keel board runs the board of its own keel: arguments, stdin and exit code as they are', () => {
   const root = keelFolder()
-  for (const [cmd, pre] of [[join(root, 'scripts', 'keel'), ['board']], [join(root, 'bin', 'keel-board'), []]] as const) {
-    const r = run(cmd, [...pre, 'data', 'add', 'a b', '', '--x=*'], {}, 'from stdin')
-    assert.equal(r.status, 7, r.stderr)
-    assert.equal(r.stdout, 'own board\n[data]\n[add]\n[a b]\n[]\n[--x=*]\nfrom stdin')
-  }
+  const r = run(join(root, 'scripts', 'keel'), ['board', 'data', 'add', 'a b', '', '--x=*'], {}, 'from stdin')
+  assert.equal(r.status, 7, r.stderr)
+  assert.equal(r.stdout, 'own board\n[data]\n[add]\n[a b]\n[]\n[--x=*]\nfrom stdin')
 })
 
-test('KEEL_ROOT_KEEL_BOARD names another board, for both names', () => {
+test('KEEL_ROOT_KEEL_BOARD names another board', () => {
   const root = keelFolder()
   const trial = join(temp(), 'trial')
   fake(join(trial, 'bin', 'keel-board'), 'trial board')
-  for (const [cmd, pre] of [[join(root, 'scripts', 'keel'), ['board']], [join(root, 'bin', 'keel-board'), []]] as const)
-    assert.equal(run(cmd, [...pre, 'status'], { KEEL_ROOT_KEEL_BOARD: trial }).stdout, 'trial board\n[status]\n')
+  assert.equal(run(join(root, 'scripts', 'keel'), ['board', 'status'], { KEEL_ROOT_KEEL_BOARD: trial }).stdout, 'trial board\n[status]\n')
 })
 
 test("a bare `keel board` asks for the board's list, not its default (status); keel help names it", () => {
@@ -63,7 +58,7 @@ test("a bare `keel board` asks for the board's list, not its default (status); k
   assert.match(run(join(SCRIPTS, 'keel'), ['help']).stdout, /^ {2}keel board …/m)
 })
 
-test('keel setup shims writes keel-board for the board, over an older shim, and it runs keel\'s board/', () => {
+test('keel setup shims takes the keel-board shim away; a program of that name that is not Keel\'s stays', () => {
   const home = temp()
   const clone = join(home, 'clone')
   put(join(clone, 'plugins/keel/.claude-plugin/plugin.json'), '{"name":"keel","version":"9.0.0"}', 0o644)
@@ -74,15 +69,16 @@ test('keel setup shims writes keel-board for the board, over an older shim, and 
   const shim = join(home, '.local/bin/keel-board')
   put(shim, '#!/bin/bash\n# keel-shim v4\n# keel-shim-rev 5\n# keel-shim-rev 6\nn=keel-board c=keel-board-old\nexit 1\n')
   const env = { HOME: home, KEEL_SECURITY_BIN: '/usr/bin/false', KSC_LEGACY_FILES: '', KEEL_CLAUDE_BIN: '/usr/bin/false' }
-  for (let i = 0; i < 2; i++) {
-    const r = run(join(SCRIPTS, 'keel-setup'), ['shims'], env)
-    assert.equal(r.status, 0, r.stderr)
-    assert.match(readFileSync(shim, 'utf8'), /^n=keel-board c=keel-board$/m)
-  }
-  assert.equal(run(shim, ['status'], env).stdout, 'the board\n[status]\n')
+  const shims = () => assert.equal(run(join(SCRIPTS, 'keel-setup'), ['shims'], env).status, 0)
+  shims()
+  assert.equal(existsSync(shim), false)
+  assert.equal(run(join(home, '.local/bin/keel'), ['x'], env).stdout, 'keel\n[x]\n')
+  put(shim, '#!/bin/bash\necho mine\n')
+  shims()
+  assert.equal(readFileSync(shim, 'utf8'), '#!/bin/bash\necho mine\n')
 })
 
-test('the sandbox excludes hold `keel board` and `keel-board` with no keel-board plugin, and the doctor names what is missing', () => {
+test('the sandbox excludes hold `keel board`, the old `keel-board` goes, and the doctor names what is missing', () => {
   const home = temp()
   const settings = join(home, '.claude', 'settings.json')
   put(settings, JSON.stringify({ sandbox: { enabled: true, excludedCommands: ['keel setup', 'keel setup *', 'keel-board', 'keel-board *'] } }), 0o644)
@@ -100,7 +96,8 @@ test('the sandbox excludes hold `keel board` and `keel-board` with no keel-board
   assert.match(before?.message ?? '', /does not exclude: .*\bkeel board\b/)
   run(join(SCRIPTS, 'keel-setup'), ['claude-settings', '--yes'], env)
   const excluded = JSON.parse(readFileSync(settings, 'utf8')).sandbox.excludedCommands as string[]
-  for (const e of ['keel board', 'keel board *', 'keel-board', 'keel-board *']) assert.ok(excluded.includes(e), e)
+  for (const e of ['keel board', 'keel board *']) assert.ok(excluded.includes(e), e)
+  assert.deepEqual(excluded.filter((e) => e.startsWith('keel-board')), [])
   assert.equal(sandbox()?.ok, true)
 })
 
@@ -111,15 +108,14 @@ const rulesOf = (words: string) =>
     .filter(([, p]) => p.startsWith(words))
     .map(([, p, decision]) => `${p.slice(words.length)} ${decision}`)
 
-test('codex rules: each keel-board rule has its `keel board` twin, and `keel board` alone is never allowed', () => {
-  const old = rulesOf('"keel-board", ')
-  assert.ok(old.length >= 6)
-  assert.deepEqual(rulesOf('"keel", "board", '), old)
+test('codex rules: `keel board` alone is never allowed, and nothing is about `keel-board`', () => {
+  assert.ok(rulesOf('"keel", "board", ').length >= 6)
+  assert.doesNotMatch(RULES, /pattern=\["keel-board"/)
   assert.doesNotMatch(RULES, /pattern=\["keel", "board"\]/)
   assert.doesNotMatch(RULES, /pattern=\["keel", \[[^\]]*"board"/)
 })
 
-test('codex execpolicy: `keel board <sub>` is decided as `keel-board <sub>` is', { skip: spawnSync('codex', ['--version']).status !== 0 && 'no codex here' }, () => {
+test('codex execpolicy: what each `keel board <sub>` is decided as', { skip: spawnSync('codex', ['--version']).status !== 0 && 'no codex here' }, () => {
   const home = temp()
   const file = join(home, 'keel.rules')
   writeFileSync(file, renderRules(RULES, home))
@@ -128,10 +124,9 @@ test('codex execpolicy: `keel board <sub>` is decided as `keel-board <sub>` is',
     assert.equal(r.status, 0, r.stderr) // a rule's match / not_match example that fails fails the load
     return (JSON.parse(r.stdout).decision ?? null) as string | null
   }
-  const keel = join(home, '.local/bin/keel'), board = join(home, '.local/bin/keel-board')
+  const keel = join(home, '.local/bin/keel')
   for (const [line, want] of [['', null], ['open', null], ['status', 'allow'], ['peers --md', 'allow'], ['desk show KS-D7', 'allow'], ['auto status', 'allow'], ['auto on', 'prompt'], ['device-run self ping', 'prompt'], ['briefing daily', null]] as const) {
     const args = line ? line.split(' ') : []
-    assert.equal(decision([board, ...args]), want, `keel-board ${line}`)
     assert.equal(decision([keel, 'board', ...args]), want, `keel board ${line}`)
   }
   assert.equal(decision(['./keel', 'board', 'status']), null, 'only the shim')

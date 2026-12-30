@@ -43,7 +43,7 @@ function git(cwd: string, ...args: string[]) {
 function fixture() {
   // realpath: git reports physical paths (macOS /tmp is a symlink)
   const home = realpathSync(mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'keel-project-')))
-  const file = join(home, '.config', 'keel', 'projects.json')
+  const file = join(home, '.keel', 'config', 'projects.json')
   let n = 0
   return {
     home,
@@ -284,7 +284,7 @@ test('remove by id, and what is not there', () => {
 test('a broken registry stops everything instead of being written over', () => {
   const f = fixture()
   const repo = f.repo('git/app')
-  mkdirSync(join(f.home, '.config', 'keel'), { recursive: true })
+  mkdirSync(join(f.home, '.keel', 'config'), { recursive: true })
   writeFileSync(f.file, '{ not json')
   assert.throws(() => readRegistry(f.file), /not valid JSON/)
   assert.throws(() => planAdd(repo, f.opts), /not valid JSON/)
@@ -657,7 +657,7 @@ test('updateProject: one entry read, changed and written under the lock; nothing
   )
   assert.equal(readFileSync(f.file, 'utf8'), before)
   assert.equal(existsSync(`${f.file}.lock`), false, 'released when the change threw')
-  assert.deepEqual(readdirSync(join(f.home, '.config', 'keel')), ['projects.json'], 'no temp file or lock left')
+  assert.deepEqual(readdirSync(join(f.home, '.keel', 'config')), ['projects.json'], 'no temp file or lock left')
 })
 
 test('the lock: a fresh one is waited for and then refused, a stale one is broken, and it is released when the body throws', () => {
@@ -676,7 +676,7 @@ test('the lock: a fresh one is waited for and then refused, a stale one is broke
   utimesSync(lock, old, old)
   assert.equal(withRegistryLock(f.file, () => 'ran'), 'ran')
   assert.equal(existsSync(lock), false)
-  assert.deepEqual(readdirSync(join(f.home, '.config', 'keel')), ['projects.json'], 'the broken lock left nothing behind')
+  assert.deepEqual(readdirSync(join(f.home, '.keel', 'config')), ['projects.json'], 'the broken lock left nothing behind')
 
   assert.throws(() => withRegistryLock(f.file, () => { throw new Error('boom') }), /boom/)
   assert.equal(existsSync(lock), false, 'released after a throw')
@@ -717,7 +717,7 @@ test('the lock: a stale lock with an owner is broken and leaves nothing behind; 
   const old = new Date(Date.now() - 31_000)
   utimesSync(lock, old, old)
   assert.equal(withRegistryLock(f.file, () => 'ran'), 'ran')
-  assert.deepEqual(readdirSync(join(f.home, '.config', 'keel')), ['projects.json'])
+  assert.deepEqual(readdirSync(join(f.home, '.keel', 'config')), ['projects.json'])
 
   // A lock that is fresh is never broken, whatever the wait: the writer gives up instead.
   mkdirSync(lock)

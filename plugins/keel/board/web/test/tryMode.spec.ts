@@ -2,7 +2,7 @@
 // label, ports and PocketBase; and which processes each board may list and stop.
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
+
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { belongsHere, defaultDataDir, isTry, launchdLabel, pocketbaseMatch, tryBoardPort, tryPocketbasePort } from '@/lib/tryMode';
@@ -27,21 +27,12 @@ test('the board in try mode: label, ports and data folder are the try ones; the 
   assert.equal(defaultDataDir({}, '/h'), '/h/.keel/plugins/keel/data/board');
 });
 
-test('the PocketBase pattern also matches one started before the folder moved; never for another folder', () => {
-  const home = realpathSync(mkdtempSync(join(tmpdir(), 'keel-pb-')));
-  const now = join(home, '.keel/plugins/keel/data/board');
-  const old = join(home, '.keel/plugins/keel-board/data');
-  mkdirSync(now, { recursive: true });
-  mkdirSync(join(old, '..'), { recursive: true });
-  symlinkSync(now, old);
+test("the PocketBase pattern matches this folder's own process, never another's", () => {
   const running = (dir: string) => `pocketbase serve --http=127.0.0.1:8090 --dir=${dir}/pocketbase/pb_data`;
-  const match = new RegExp(pocketbaseMatch(8090, now, home));
-  assert.match(running(now), match);
-  assert.match(running(old), match);
-  assert.doesNotMatch(running(join(home, '.claude/plugins/data/keel-board/try')), match);
-  assert.doesNotMatch(running(old), new RegExp(pocketbaseMatch(8091, join(home, 'other'), home)));
-  assert.equal(pocketbaseMatch(8090, join(home, 'other'), home).includes('|'), false);
-  rmSync(home, { recursive: true, force: true });
+  const match = new RegExp(pocketbaseMatch(8090, '/h/.keel/plugins/keel/data/board/'));
+  assert.match(running('/h/.keel/plugins/keel/data/board'), match);
+  assert.doesNotMatch(running('/h/.claude/plugins/data/keel-board/try'), match);
+  assert.doesNotMatch(running('/h/.keel/plugins/keel/data/board'), new RegExp(pocketbaseMatch(8091, '/h/.keel/plugins/keel/data/board')));
 });
 
 test('PocketBase endpoint in try mode ignores the plugin option and POCKETBASE_URL', () => {
@@ -53,7 +44,7 @@ test('PocketBase endpoint in try mode ignores the plugin option and POCKETBASE_U
 
 test('each board lists (and so can stop) only its own daemon and PocketBase', () => {
   const tryDir = '/h/.claude/plugins/data/keel-board/try';
-  const liveDir = '/h/.claude/plugins/data/keel-board/mac';
+  const liveDir = '/h/.keel/plugins/keel/data/board';
   const tryDaemon = `/usr/bin/node ${tryDir}/daemon/dist/daemon.js`;
   const liveDaemon = `/usr/bin/node ${liveDir}/daemon/dist/daemon.js`;
   const tryPb = `${tryDir}/pocketbase/pocketbase serve --http=127.0.0.1:8091 --dir=${tryDir}/pocketbase/pb_data`;
@@ -86,7 +77,7 @@ test('try ports are never a live port (4317, 8090, either way round) or each oth
 
 test('the kill route\'s PocketBase pattern matches only its own setup: the live one never the try one, and the other way', () => {
   const tryDir = '/h/.claude/plugins/data/keel-board/try';
-  const liveDir = '/h/.claude/plugins/data/keel-board/mac';
+  const liveDir = '/h/.keel/plugins/keel/data/board';
   const cmd = (dir: string, port: number) => `${dir}/pocketbase/pocketbase serve --http=127.0.0.1:${port} --dir=${dir}/pocketbase/pb_data --migrationsDir=${dir}/pocketbase/pb_migrations`;
   const live = new RegExp(pocketbaseMatch(8090, liveDir));
   const tr = new RegExp(pocketbaseMatch(8091, tryDir));

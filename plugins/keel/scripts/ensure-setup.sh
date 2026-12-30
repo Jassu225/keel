@@ -53,18 +53,6 @@ if . "$SCRIPTS/lib/keel-root.sh" 2>/dev/null; then
   fi
 fi
 
-# 1b. Keel's shared folders into ~/.keel, once per Mac (normally done by `keel
-# update` or `apply`; here for a plugin updated another way). Looked at without
-# node; lib/keel-home-move.mjs does the rest.
-if [ "$TRY" = 0 ]; then
-  for pair in "$HOME/.config/keel:$HOME/.keel/config" "$HOME/.claude/keel-time:$HOME/.keel/time"; do
-    if [ -d "${pair%%:*}" ] && [ ! -L "${pair%%:*}" ] && [ ! -e "${pair#*:}" ]; then
-      node "$SCRIPTS/lib/keel-home-move.mjs" shared >/dev/null 2>&1
-      break
-    fi
-  done
-fi
-
 # 2. dependencies (an installed plugin's folder ships without node_modules).
 # A clone read in place (directory marketplace) installs into its own scripts/,
 # like `npm ci` there; an installed copy into the data dir, linked in.

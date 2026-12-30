@@ -40,7 +40,7 @@ function fixture() {
   // realpath: git reports physical paths (macOS /tmp is a symlink)
   const base = realpathSync(mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'keel-project-sh-')))
   const home = join(base, 'home')
-  const cfg = join(home, '.config', 'keel')
+  const cfg = join(home, '.keel', 'config')
   const file = join(cfg, 'projects.json')
   mkdirSync(cfg, { recursive: true })
   const profileDirs: string[] = []
@@ -1111,10 +1111,10 @@ test('session name: the label from the per-Mac data folder; the project name onc
   assert.equal(name(mine, { KEEL_BOARD_DATA: data, KEEL_PROJECT_ROOT_PATH: kar }), 'B:ABC-1', 'KEEL_PROJECT_ROOT_PATH plays no part')
   device(1)
   assert.equal(name(kar), 'ABC-1', 'one device: no label')
-  // The default folder (no KEEL_BOARD_DATA) is <home>/.claude/plugins/data/keel-board/mac.
-  const mac = join(f.home, '.claude', 'plugins', 'data', 'keel-board', 'mac')
+  // The default folder (no KEEL_BOARD_DATA) is <home>/.keel/plugins/keel/data/board.
+  const mac = join(f.home, '.keel', 'plugins', 'keel', 'data', 'board')
   mkdirSync(mac, { recursive: true })
-  writeFileSync(join(mac, 'device.json'), JSON.stringify({ deviceCount: 3, label: 'C' }))
+  writeFileSync(join(f.home, '.keel', 'config', 'device.json'), JSON.stringify({ deviceCount: 3, label: 'C' }))
   assert.equal(name(kar, {}), 'C:ABC-1')
 
   // One project followed: unchanged.
@@ -2070,7 +2070,7 @@ function fakePlugin(f: ReturnType<typeof fixture>, name: string, files: Record<s
 
 /** Switch plugins on in the project of `checkout` (added before): its shared list as this Mac applied it. */
 function switchOn(checkout: string, ...names: string[]) {
-  const file = join(dirname(checkout), 'home', '.config', 'keel', 'projects.json')
+  const file = join(dirname(checkout), 'home', '.keel', 'config', 'projects.json')
   const reg = readRegistry(file)
   const entry = findByRoot(reg, checkout, join(dirname(checkout), 'home'))
   assert.ok(entry, `switchOn: ${checkout} is not on the list yet`)

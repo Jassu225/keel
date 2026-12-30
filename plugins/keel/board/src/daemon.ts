@@ -225,7 +225,6 @@ import {
   type ThreadSummary,
 } from './lib/inbox.js';
 import { boardFiles, isNormalBoardData, pluginDir } from './lib/keel-home.mjs';
-import { moveBoard } from './lib/keel-home-move.mjs';
 import { appliedChanges, appliedLists, appliedSig, type AppliedLists, PLUGIN_SYNC_FULL_MS, PLUGIN_SYNC_TIMEOUT_MS, MESSAGING_KEY, anyListed, externalSig, messagingDue, parseSyncOutput, projectsDue, syncProblemKey } from './lib/plugin-sync.js';
 import { type PluginStatusDoc, parsePluginStatus, safeLine, statusFilesSig } from './lib/plugin-status.js';
 import { readClaudeAccount } from './lib/claude-account.js';
@@ -4931,23 +4930,6 @@ const commandQueue = new DeviceCommandQueue(
 
 // ── lifecycle ───────────────────────────────────────────────────────────────
 async function main(): Promise<void> {
-  // Keel's folder move (lib/keel-home-move.mjs): a Mac that only updates itself never runs
-  // bootstrap.sh with the daemon stopped. Its own start moves them, before a file is opened
-  // here, while no board or PocketBase is up (after a reboot, at the latest). Then it exits
-  // and launchd starts it again, on the new paths.
-  if (process.env.KEEL_BOARD_DRYRUN !== '1' && !tryMode() && isNormalBoardData(DATA_DIR)) {
-    try {
-      const moved = moveBoard();
-      for (const line of moved.lines) log(line);
-      if (moved.error) log(`not moved: ${moved.error}`);
-      if (moved.lines.some((l) => l.startsWith('moved '))) {
-        await new Promise<void>((done) => logStream.end(done));
-        process.exit(0);
-      }
-    } catch (e) {
-      log(`not moved: ${(e as Error).message}`);
-    }
-  }
   checkpoints.load();
   checkpoints.forgetOutsiders(); // the followed projects may have changed while the daemon was down
   log(`data folder ${DATA_DIR}`);

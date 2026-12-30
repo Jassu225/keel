@@ -6,7 +6,6 @@
  * No I/O here: plugin-sync.ts gathers `StatusInput`.
  */
 import type { ExternalRow } from './external.js';
-import { inKeel } from './plugin-list-edit.js';
 import { sameList } from './plugin-sync-plan.js';
 
 /**
@@ -123,8 +122,7 @@ export function pluginStatus(projects: StatusProject[], has: { claude: boolean; 
       if (bad && !bad.unknown) return { state: bad.approve ? 'hooks' : 'broken', version: c.version, why: bad.why, ...(bad.fix ? { fix: bad.fix } : {}) };
       return c.held ? { state: 'waiting', version: c.version, why: c.held } : { state: 'ok', version: c.version, ...(bad ? { why: bad.why } : {}) };
     };
-    // No row for what is part of keel now, though a list may still hold it.
-    const keys = ['keel@keel', ...[...new Set(p.list ?? [])].filter((k) => k !== 'keel@keel' && !inKeel(k)).sort()];
+    const keys = ['keel@keel', ...[...new Set(p.list ?? [])].filter((k) => k !== 'keel@keel').sort()];
     out.projects.push({
       id: p.id,
       name: p.name,

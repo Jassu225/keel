@@ -11,7 +11,7 @@ import { fixtureCases, layOut } from './keel-root-fixture.js';
 
 const HOME = '/h';
 const CLAUDE = '/h/.claude';
-const CONFIG = '/h/.config/keel';
+const CONFIG = '/h/.keel/config';
 const CHECKOUT = '/w/karmasuite';
 const CLONE = '/g/ks';
 const CACHE = (name: string, v: string) => `${CLAUDE}/plugins/cache/keel/${name}/${v}`;
@@ -322,7 +322,7 @@ test('liveRoot on a real folder tree (default fs), both twins', () => {
       version: 2,
       plugins: { 'zz-two@other': [{ scope: 'user', installPath: stale, version: '0.1.0' }] },
     });
-    const ctx: RootContext = { home, configDir: join(home, '.config/keel'), cwd: root };
+    const ctx: RootContext = { home, configDir: join(home, '.keel/config'), cwd: root };
     assert.equal(liveRoot('zz', ctx), join(clone, 'plugins/zz'));
     // no plugins/zz-two in the clone → the installed entry
     assert.equal(liveRoot('zz-two', ctx), stale);
@@ -360,7 +360,7 @@ test('liveRoot matches cwd and the checkout through symlinks (process.cwd() is t
     );
     const ctx = (cwd: string, projectPath: string | null = null): RootContext => ({
       home,
-      configDir: join(home, '.config/keel'),
+      configDir: join(home, '.keel/config'),
       cwd,
       projectPath,
     });

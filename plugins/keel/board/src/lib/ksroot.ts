@@ -17,9 +17,8 @@
 //      then a user/managed entry, then the highest version
 //   6. the sibling folder next to this plugin (a clone: plugins/<name>; its
 //      plugin.json must name <name>)
-// keel-board is board/ inside keel (docs/keel-board-merge-plan.md): step 2 and step 4 look there
-// first, then where it was on its own (keel-home.mjs); step 6 is keel's board/, and keel's
-// sibling, from board/, is the folder above it.
+// keel-board is board/ inside keel: steps 2, 4 and 6 look there, and keel's sibling, from
+// board/, is the folder above it.
 // A plugin named keel or keel-* never comes from Claude Code's records (docs/app-neutral-setup-plan.md,
 // "Step 10"), and `claude` is never started. liveRoot is a pure function of its context (and fs
 // reader); web/lib/ksroot.ts carries a twin (ksroot.spec.ts checks they agree).

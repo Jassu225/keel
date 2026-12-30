@@ -26,7 +26,7 @@ function git(cwd: string, ...args: string[]) {
 function fixture() {
   const base = realpathSync(mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'ks-source-guard-')))
   const home = join(base, 'home')
-  const cfg = join(home, '.config', 'keel')
+  const cfg = join(home, '.keel', 'config')
   const file = join(cfg, 'projects.json')
   mkdirSync(cfg, { recursive: true })
   const repo = (name: string, remote?: string) => {

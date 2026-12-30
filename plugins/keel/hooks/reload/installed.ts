@@ -20,8 +20,7 @@
  *      mode "local" (a clone) only
  *   5. the sibling folder next to the keel plugin (a clone: plugins/<name>; its
  *      plugin.json must name <name>)
- * keel-board is board/ inside keel (docs/keel-board-merge-plan.md): step 2 looks at
- * plugins/keel/board, then plugins/keel-board (an older clone); step 5 is keel's board/.
+ * keel-board is board/ inside keel: step 2 is plugins/keel/board, step 5 keel's board/.
  * Never `claude plugin list`: a hooks module runs no `claude`.
  *
  * Pure: every read goes through the `RootFs` handed in (the mod's `$.fs`,
@@ -182,8 +181,8 @@ export async function liveRoot(name: string, ctx: RootContext): Promise<string |
   if (market?.source?.source === 'directory') {
     const location = market.installLocation || market.source.path
     if (location) {
-      const dirs = name === 'keel-board' ? [join(location, 'plugins', 'keel', 'board'), join(location, 'plugins', name)] : [join(location, 'plugins', name)]
-      for (const dir of dirs) if ((await fs.isDir(dir)) && (await declaresName(fs, dir, name))) return dir
+      const dir = name === 'keel-board' ? join(location, 'plugins', 'keel', 'board') : join(location, 'plugins', name)
+      if ((await fs.isDir(dir)) && (await declaresName(fs, dir, name))) return dir
     }
   }
 

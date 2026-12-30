@@ -77,7 +77,7 @@ test('ensure-setup.sh with KEEL_TRY=1: no shim rewrite, no legacy import, nothin
   assert.ok(!existsSync(join(f.cfg, 'projects.json')), 'nothing imported onto the list')
   assert.ok(!existsSync(join(f.cfg, 'projects.import-failed')))
   assert.ok(!existsSync(join(f.cfg, 'plugins.json')), 'the registry from before keel 2.39 is no longer written')
-  assert.ok(!existsSync(join(f.home, '.config', 'keel')), 'the normal config folder is never created')
+  assert.ok(!existsSync(join(f.home, '.keel', 'config')), 'the normal config folder is never created')
   assert.ok(!existsSync(join(f.home, '.keel')), 'nor is ~/.keel')
 })
 
@@ -85,7 +85,7 @@ test('ensure-setup.sh with KEEL_TRY=1 and no KEEL_CONFIG_DIR: writes no registry
   const f = fixture()
   const r = f.run({ KEEL_TRY: '1', KEEL_CONFIG_DIR: '' })
   assert.equal(r.status, 0, r.stderr)
-  assert.ok(!existsSync(join(f.home, '.config', 'keel', 'plugins.json')))
+  assert.ok(!existsSync(join(f.home, '.keel', 'config', 'plugins.json')))
 })
 
 test('ksp_import_legacy itself is a no-op in try mode (every hook that asks the list goes through it)', () => {

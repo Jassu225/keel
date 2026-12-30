@@ -33,25 +33,13 @@ prefix_rule(pattern=["npx", "vercel"], decision="prompt",
 # A message arrives in the other session as if the person had typed it, so they see it first.
 prefix_rule(pattern=["codex", "queue"], decision="prompt")
 
-prefix_rule(pattern=["keel-board", ["status", "devices", "device-id", "peers", "commands", "session", "master-address", "backup-enabled"]], decision="allow")
-prefix_rule(pattern=["keel-board", "desk", "show"], decision="allow")
-# A master's Briefing runs with nobody there to answer. `add`, `evidence` and `run` write to the Desk: in Codex the command
-# itself refuses them outside a master's session (briefing-cli.ts). Never `daily`: it takes and prints any JSON file.
-prefix_rule(pattern=["keel-board", "briefing", ["context", "find", "add", "evidence", "run"]], decision="allow",
-  match=["keel-board briefing context --json", "keel-board briefing run start --trigger schedule"], not_match=["keel-board backup", "keel-board briefing daily set 2026-01-01 --part log-in /x.json"])
-prefix_rule(pattern=["keel-board", "auto", "status"], decision="allow",
-  match=["keel-board auto status"], not_match=["keel-board auto on", "keel-board auto off"])
-prefix_rule(pattern=["keel-board", ["device-run", "backup", "restore", "archive", "start", "stop", "restart", "update"]], decision="prompt",
-  match=["keel-board device-run self ping"])
-prefix_rule(pattern=["keel-board", "auto", ["on", "off"]], decision="prompt",
-  match=["keel-board auto on"], not_match=["keel-board auto status"])
-
-# The same under `keel board`, the name it has now (the rules above stay while the old name does).
 # Never a bare ["keel", "board"] allow: each rule names its subcommands.
 prefix_rule(pattern=["keel", "board", ["status", "devices", "device-id", "peers", "commands", "session", "master-address", "backup-enabled"]], decision="allow",
   match=["keel board status", "keel board peers --md"], not_match=["keel board", "keel board open", "keel board device-run self ping"])
 prefix_rule(pattern=["keel", "board", "desk", "show"], decision="allow",
   match=["keel board desk show KS-D7"], not_match=["keel board desk"])
+# A master's Briefing runs with nobody there to answer. `add`, `evidence` and `run` write to the Desk: in Codex the command
+# itself refuses them outside a master's session (briefing-cli.ts). Never `daily`: it takes and prints any JSON file.
 prefix_rule(pattern=["keel", "board", "briefing", ["context", "find", "add", "evidence", "run"]], decision="allow",
   match=["keel board briefing context --json", "keel board briefing run start --trigger schedule"], not_match=["keel board backup", "keel board briefing daily set 2026-01-01 --part log-in /x.json"])
 prefix_rule(pattern=["keel", "board", "auto", "status"], decision="allow",

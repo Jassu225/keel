@@ -37,10 +37,7 @@ window the keel-board daemon opens): the `secret` keys of
 `scripts/lib/keel-config-keys.txt`, the `gcs` keys, and keel-board's own
 (the `FIRESTORE_*`, `FIREBASE_*` and `POCKETBASE_*` names only: `GCP_*`, `PB_*`,
 `DB_PROVIDER` and `GOOGLE_APPLICATION_CREDENTIALS` can be your own variables for
-project work and stay; the no-proxy lists such as `NO_PROXY` always stay). It also takes out a Codex proxy left over
-from the session that opened the window (Codex's proxy dies with its session):
-the proxy variables that point at the ports named in Codex's own
-`GIT_SSH_COMMAND` marker, never a proxy you set yourself. It runs in
+project work and stay; the no-proxy lists such as `NO_PROXY` always stay). It runs in
 `lib/terminal.sh` (the Ghostty window) and first thing in `scripts/keel-claude`
 and `scripts/keel-codex`. A token you export in your own shell on purpose is
 removed in a Keel session too: that is intended (the rules say never to supply

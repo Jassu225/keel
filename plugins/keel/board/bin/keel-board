@@ -29,7 +29,6 @@
 #   keel board device-run <device> <command> [<arg>] [--project <id|name>] [--from <who>] [--wait [s]] [--auto]
 #                             the message board: a device's daemon runs one command (ping, start-ticket [--auto], new-session, restart-session, backup, auto <unit> on|off, sync-plugins)
 #   keel board commands          the newest commands on the message board, with their outcome
-#   keel board inbox-check       this Mac's Plannotator Inbox: running, on the tailnet, linked; fixes leftover Tailscale mappings and restarts it (--dry-run: only look)
 #   keel board card-owner UNIT   which device a card is on; --project <id|name> (else the cwd's project), --json
 #   keel board card-move UNIT    move a card to this device (only once its owner no longer works it); --project <id|name>
 #   keel board projects find --remote <r> [--remote <r>…] [--json]
@@ -99,16 +98,7 @@ fi
 # `pocketbase serve --http=127.0.0.1:<port> --dir=<data>/pocketbase/pb_data`). The
 # live one never matches the try one (other port, other folder), nor the other way.
 # An ERE for pgrep/pkill -f: the dots of a path match any character, which is harmless.
-# A daemon started before the normal folder moved (src/lib/keel-home-move.mjs) named an
-# old path of it: those match too.
-PB_DIRS="${DATA_DIR%/}"
-if [ "$TRY" = 0 ] && kh_is_normal_board_data "$DATA_DIR"; then
-  for d in "$(kh_board_home data)" "$(kh_plugin_dir keel-board data)" "$HOME/.claude/plugins/data/keel-board/mac"; do
-    if [ "$d" != "${DATA_DIR%/}" ] && { [ -e "$d" ] || [ -L "$d" ]; }; then PB_DIRS="$PB_DIRS|$d"; fi
-  done
-  [ "$PB_DIRS" = "${DATA_DIR%/}" ] || PB_DIRS="($PB_DIRS)"
-fi
-PB_MATCH="pocketbase serve --http=127.0.0.1:$PB_PORT --dir=$PB_DIRS/pocketbase/"
+PB_MATCH="pocketbase serve --http=127.0.0.1:$PB_PORT --dir=${DATA_DIR%/}/pocketbase/"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 . "$PLUGIN_ROOT/scripts/launchd-home.sh"
 
@@ -168,9 +158,6 @@ case "$cmd" in
     # cache copy (scripts/newer-build.sh kb_keel_copy_root; not under either dev marker).
     if [ "$TRY" = 0 ] && KEEL_COPY="$(kb_keel_copy_root "$(jq -r '.version // empty' "$PLUGIN_ROOT/.claude-plugin/plugin.json" 2>/dev/null)" "$PLUGIN_ROOT" "$DATA_DIR")"; then
       echo "[keel-board] Keel's own copy of the board is not older than this copy: handing over to $KEEL_COPY" >&2
-      # Held there by a person: it builds itself, whatever built last. A keel-board from before 0.45
-      # doesn't know holds and would hand back to this copy, for ever.
-      if kb_held >/dev/null; then export KEEL_BOARD_ALLOW_OLDER=1; fi
       exec "$KEEL_COPY/bin/keel-board" open
     fi
     # Rebuild when missing OR when the bundled board source changed — otherwise
@@ -312,11 +299,6 @@ case "$cmd" in
     # every project added on this Mac (keel project add).
     echo "starting daemon (data folder: $DATA_DIR)…"
     "$PLUGIN_ROOT/scripts/bootstrap.sh"
-    # bootstrap may have moved the folder (src/lib/keel-home-move.mjs): what starts now gets the new path.
-    if [ "$TRY" = 0 ]; then
-      DATA_DIR="$(kh_board_data)"
-      export KEEL_BOARD_DATA="$DATA_DIR"
-    fi
     sleep 1
 
     echo "daemon (launchd):"
@@ -470,14 +452,6 @@ case "$cmd" in
     exec node "$DAEMON_DIR/dist/device-cli.js" device-id "$@"
     ;;
 
-  inbox-check)
-    # This Mac's Plannotator Inbox: running, published on the tailnet, linked;
-    # removes leftover Tailscale mappings and restarts it when not (a stopgap
-    # until Plannotator reclaims its own mappings after a reboot).
-    shift
-    exec node "$DAEMON_DIR/dist/inbox-check.js" "$@"
-    ;;
-
   devices|peers|master-address|card-owner|card-move|device-run|commands|master|projects)
     # Every device on the board (label, name, id, last seen, master, stale;
     # from the daemon's devices.json cache, --live the store, --cache never the
@@ -529,11 +503,6 @@ case "$cmd" in
     # also starts it on its own, at most once an hour, when a release is out.
     shift
     [ -f "$DAEMON_DIR/dist/update.js" ] || { echo "keel-board: the daemon isn't built yet (keel board start)" >&2; exit 1; }
-    # A daemon built by an older release (no boardHash) has that release's update code, which
-    # can look for keel-board where it no longer is and build itself again: this copy builds first.
-    if [ "$*" = --no-fetch ] && ! jq -e '.boardHash' "$DAEMON_DIR/build.json" >/dev/null 2>&1; then
-      KEEL_BOARD_NO_RESTART=1 "$PLUGIN_ROOT/scripts/bootstrap.sh" || exit 1
-    fi
     exec node "$DAEMON_DIR/dist/update.js" "$@"
     ;;
 
@@ -608,7 +577,7 @@ case "$cmd" in
     launchctl bootout "gui/$UID_NUM" "$PLIST" 2>/dev/null \
       && echo "daemon stopped" || echo "daemon not running"
     pkill -f "$PB_MATCH" 2>/dev/null && echo "pocketbase stopped" || true
-    # Until both are gone (20 s at most): after `restart` the folders move only then (bootstrap.sh 1b).
+    # Until both are gone (20 s at most).
     for _ in $(seq 1 40); do
       launchctl print "gui/$UID_NUM/$LABEL" >/dev/null 2>&1 || pgrep -f "$PB_MATCH" >/dev/null 2>&1 || break
       sleep 0.5
@@ -630,7 +599,7 @@ case "$cmd" in
     ;;
 
   *)
-    echo "usage: keel board {start|open|close|stop|restart|status|daemon|set-project <path>|archive <worktree>|backup-enabled|session [<unit>] [--json]|device-id [--json]|devices [--json] [--live]|peers [--md|--json]|master-address [--project <id|name>] [--json]|auto on|off|status [--unit <id>] [--json]|device-run <device> <command> [<arg>] [--wait] [--auto]|commands [--json]|master stop|start [--project <id|name>]|inbox-check [--dry-run]|card-owner <unit> [--project <id|name>] [--json]|card-move <unit> [--project <id|name>] [--json]|projects find --remote <r> [--json]|desk show <reference> [--json]|data add|update|get|list <plugin>/<collection> [<uid>] [--project <id>] [--device <id>] [--since <iso>] [--limit <n>]|briefing <command>|backfill-archive [--dry-run] [--force]|backup [--unit <id>] [--dry-run]|restore --unit <id>|migrate-archives [--dry-run]|store-switch --go --project <id> --credentials <key.json>|update [--dry-run] [--no-fetch]}" >&2
+    echo "usage: keel board {start|open|close|stop|restart|status|daemon|set-project <path>|archive <worktree>|backup-enabled|session [<unit>] [--json]|device-id [--json]|devices [--json] [--live]|peers [--md|--json]|master-address [--project <id|name>] [--json]|auto on|off|status [--unit <id>] [--json]|device-run <device> <command> [<arg>] [--wait] [--auto]|commands [--json]|master stop|start [--project <id|name>]|card-owner <unit> [--project <id|name>] [--json]|card-move <unit> [--project <id|name>] [--json]|projects find --remote <r> [--json]|desk show <reference> [--json]|data add|update|get|list <plugin>/<collection> [<uid>] [--project <id>] [--device <id>] [--since <iso>] [--limit <n>]|briefing <command>|backfill-archive [--dry-run] [--force]|backup [--unit <id>] [--dry-run]|restore --unit <id>|migrate-archives [--dry-run]|store-switch --go --project <id> --credentials <key.json>|update [--dry-run] [--no-fetch]}" >&2
     exit 1
     ;;
 esac

@@ -67,9 +67,3 @@ test('a project without a list: only keel, and how to give it one', () => {
   assert.equal(s.projects[0].applied, null)
   assert.match(statusLines(s).join('\n'), /keel project plugins seed/)
 })
-
-test('no row for keel-board: it is part of keel, though a list may still hold it', () => {
-  const list = ['keel-board@keel', 'keel-linear@keel']
-  const p = pluginStatus([proj({ list, applied: list })], { claude: true, codex: codex() }).projects[0]
-  assert.deepEqual([p.applied, p.plugins.map((r) => r.key)], [true, ['keel@keel', 'keel-linear@keel']])
-})

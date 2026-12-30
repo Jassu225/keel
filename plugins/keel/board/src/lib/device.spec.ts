@@ -24,7 +24,7 @@ import {
 } from './device.js';
 
 const tmp = () => mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'keel-board-device-'));
-/** An env whose config folder is a fresh temp dir (never the real ~/.config/keel). */
+/** An env whose config folder is a fresh temp dir (never the real ~/.keel/config). */
 const cfgEnv = (extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv => ({ KEEL_CONFIG_DIR: tmp(), ...extra });
 
 test('hashDeviceId: HMAC-SHA256 keyed "ks-flow-device", first 16 hex, stable', () => {

@@ -16,7 +16,7 @@
 # What is separate (nothing of the normal setup is read for writing, stopped,
 # renamed or rewritten):
 #   data folder     ~/.claude/plugins/data/keel-board/try        (normal: .../mac)
-#   Keel config       ~/.config/keel-try   (a copy of ~/.config/keel/*.env without
+#   Keel config       ~/.config/keel-try   (a copy of ~/.keel/config/*.env without
 #                   KEEL_PROJECT_ROOT_PATH and KEEL_MEMORY_DIR; never projects.json;
 #                   secrets stay in the shared Keychain)
 #   launchd job     com.keel.board.try                   (normal: com.keel.board)
@@ -53,7 +53,7 @@ KEEL_DIR="$(cd "$FLOW_ROOT/.." && pwd)"
 # --- the try setup's own places (derived from HOME, never from the environment) -
 TRY_DATA="$HOME/.claude/plugins/data/keel-board/try"
 TRY_CONFIG="$HOME/.config/keel-try"
-LIVE_CONFIG="$HOME/.config/keel"
+LIVE_CONFIG="$HOME/.keel/config"
 TRY_LABEL="com.keel.board.try"
 TRY_PLIST="$HOME/Library/LaunchAgents/$TRY_LABEL.plist"
 BOARD_PORT="${KEEL_TRY_BOARD_PORT:-4318}"
@@ -308,7 +308,7 @@ cmd_clean() {
   say "  $TRY_DATA"
   say "  $TRY_CONFIG"
   say "  $TRY_PLIST"
-  say "(the normal keel-board, ~/.config/keel and your projects are not touched)"
+  say "(the normal keel-board, ~/.keel/config and your projects are not touched)"
   [ -t 0 ] || die "clean asks once and needs a terminal; nothing deleted"
   local a
   printf 'Delete them? [y/N] '

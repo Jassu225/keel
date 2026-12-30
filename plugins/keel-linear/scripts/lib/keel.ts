@@ -1,5 +1,5 @@
 // The keel plugin's shared helpers, loaded at run time from the keel plugin's
-// own folder: the config loader (lib/env.ts: Keychain and ~/.config/keel, the
+// own folder: the config loader (lib/env.ts: Keychain and ~/.keel/config, the
 // key list) and the source guard (lib/source-guard.ts: refuses a project whose
 // profile does not name this source). One copy for every Keel plugin, so a fix
 // there reaches this CLI without a release here. Plugins never point at each

@@ -31,11 +31,6 @@ export class Checkpoints {
     } catch {
       this.map = {};
     }
-    // The data folder moved (keel-home-move.mjs): its events file has a new name; resume, don't replay.
-    if (!this.map[EVENTS_PATH]) {
-      const old = Object.entries(this.map).find(([p, c]) => c.sessionId === '__events__' && sameFile(p, EVENTS_PATH));
-      if (old) this.map[EVENTS_PATH] = { ...old[1] };
-    }
   }
 
   get(path: string): Checkpoint | undefined {

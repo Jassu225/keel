@@ -333,7 +333,7 @@ function installed(entries: Record<string, unknown[]>): string {
 }
 
 function ctx(files: Record<string, string>, dirs: string[], cwd = `${HOME}/kar/wt/a`, projectPath?: string | null): RootContext {
-  return { home: HOME, configDir: `${HOME}/.config/keel`, claudeDir: `${HOME}/.claude`, cwd, projectPath, pluginsDir: null, env: {}, fs: memFs(files, dirs) }
+  return { home: HOME, configDir: `${HOME}/.keel/config`, claudeDir: `${HOME}/.claude`, cwd, projectPath, pluginsDir: null, env: {}, fs: memFs(files, dirs) }
 }
 
 describe('the live plugin folder', () => {
@@ -355,7 +355,7 @@ describe('the live plugin folder', () => {
     const files = {
       [`${HOME}/.claude/plugins/known_marketplaces.json`]: GITHUB_MARKETS,
       [`${HOME}/.claude/plugins/installed_plugins.json`]: installed({ 'keel@keel': entries }),
-      [`${HOME}/.config/keel/keel.env`]: `KEEL_PROJECT_ROOT_PATH="${HOME}/kar/main"\n`,
+      [`${HOME}/.keel/config/keel.env`]: `KEEL_PROJECT_ROOT_PATH="${HOME}/kar/main"\n`,
     }
     const dirs = [`${CACHE}/keel/1.0.6`, `${CACHE}/keel/1.0.7`]
     expect(await liveRoot('keel', ctx(files, dirs, `${HOME}/kar/wt/a/src`))).toBe(`${CACHE}/keel/1.0.7`)
@@ -365,20 +365,20 @@ describe('the live plugin folder', () => {
     expect(await liveRoot('keel', ctx(files, dirs, `${HOME}/kar/wt/b`))).toBe(`${CACHE}/keel/1.0.6`)
   })
 
-  test("keel-board: the clone's keel/board before its plugins/keel-board; as a sibling, the keel plugin's board/", async () => {
+  test("keel-board: the clone's keel/board, never an older plugins/keel-board; as a sibling, the keel plugin's board/", async () => {
     const at = (dir: string) => ({ [`${dir}/.claude-plugin/plugin.json`]: pluginJson('keel-board', '1.0.0') })
     const board = `${HOME}/git/ks/plugins/keel/board`
     const old = `${HOME}/git/ks/plugins/keel-board`
     const markets = { [`${HOME}/.claude/plugins/known_marketplaces.json`]: DIRECTORY_MARKETS }
     expect(await liveRoot('keel-board', ctx({ ...markets, ...at(board), ...at(old) }, [board, old]))).toBe(board)
-    expect(await liveRoot('keel-board', ctx({ ...markets, ...at(old) }, [old]))).toBe(old)
+    expect(await liveRoot('keel-board', ctx({ ...markets, ...at(old) }, [old]))).toBeNull()
     const loaded = `${CACHE}/keel/2.54.0`
     const sibling = { ...ctx(at(`${loaded}/board`), [`${loaded}/board`]), pluginsDir: `${CACHE}/keel`, keelDir: loaded }
     expect(await liveRoot('keel-board', sibling)).toBe(`${loaded}/board`)
   })
 
   test('a marketplace-mode registry entry is ignored; a clone (local) one counts', async () => {
-    const reg = (mode: string) => ({ [`${HOME}/.config/keel/plugins.json`]: JSON.stringify({ 'keel-board': { root: `${HOME}/clone/keel-board`, mode } }) })
+    const reg = (mode: string) => ({ [`${HOME}/.keel/config/plugins.json`]: JSON.stringify({ 'keel-board': { root: `${HOME}/clone/keel-board`, mode } }) })
     const dirs = [`${HOME}/clone/keel-board`]
     expect(await liveRoot('keel-board', ctx(reg('marketplace'), dirs))).toBeNull()
     expect(await liveRoot('keel-board', ctx(reg('local'), dirs))).toBe(`${HOME}/clone/keel-board`)

@@ -365,10 +365,9 @@ test('keel-claude in a worktree without its own switches reads the main checkout
 test('apply --dev on a moved Mac: installed for the user, switched off there, on in the checkout', () => {
   const w = world(null, { user: OTHER, records: {} })
   put(join(w.home, '.keel/config/apps.json'), { claude: { installs: 'user' } })
-  const r = spawnSync(process.execPath, ['--import', join(SCRIPTS_DIR, 'node_modules/tsx/dist/loader.mjs'), join(SCRIPTS_DIR, 'plugin-sync.ts'), '--dev-install', w.root, 'keel@keel', 'keel-browser@keel', 'keel-board@keel'], { encoding: 'utf8', env: w.env, cwd: w.root })
+  const r = spawnSync(process.execPath, ['--import', join(SCRIPTS_DIR, 'node_modules/tsx/dist/loader.mjs'), join(SCRIPTS_DIR, 'plugin-sync.ts'), '--dev-install', w.root, 'keel@keel', 'keel-browser@keel'], { encoding: 'utf8', env: w.env, cwd: w.root })
   assert.equal(r.status, 0, r.stderr + r.stdout)
   assert.match(w.log(), /install keel@keel --scope user[\s\S]*install keel-browser@keel --scope user/)
-  assert.doesNotMatch(w.log(), /keel-board/, 'an older caller still names it')
   assert.deepEqual(w.userOn(), { 'caveman@caveman': true, 'keel@keel': false, 'keel-browser@keel': false })
   assert.deepEqual(read(w.local).enabledPlugins, { 'keel@keel': true, 'keel-browser@keel': true })
 })

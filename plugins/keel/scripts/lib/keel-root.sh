@@ -28,10 +28,8 @@
 #   6. the sibling folder next to this plugin (a clone: plugins/<name>), or this
 #      plugin's own folder when it is <name> (Claude Code loaded it and Keel has no
 #      copy yet)
-# keel-board is board/ inside keel (docs/keel-board-merge-plan.md): step 2 looks at
-# <root>/plugins/keel/board, then <root>/plugins/keel-board (an older clone); step 4 at
-# keel's code/current/board, then keel-board's own code/current (an older release);
-# step 6 is this plugin's own board/.
+# keel-board is board/ inside keel: step 2 is <root>/plugins/keel/board, step 4 keel's
+# code/current/board, step 6 this plugin's own board/.
 # A plugin named keel or keel-* is the keel marketplace's (keel-copies.mjs gives no
 # other marketplace such a name) and never comes from Claude Code's records: only
 # steps 1, 2, 4 and 6. `claude` is never started.
@@ -68,8 +66,8 @@ KSR_JQ='def trim: if type == "string" then rtrimstr("/") else "" end;
 def json($s): $s | fromjson? // null;
 def ver: [(.version // "0" | tostring | splits("[.+-]") | tonumber? // 0)] + [0, 0, 0] | .[0:3] | map(-.);
 ($n | test("^keel($|-)")) as $own
-| (if $n == "keel-board" then ["keel/board", $n] else [$n] end) as $clone
-| (if $n == "keel-board" then ["keel/code/current/board", $n + "/code/current"] else [$n + "/code/current"] end) as $copy
+| (if $n == "keel-board" then "keel/board" else $n end) as $clone
+| (if $n == "keel-board" then "keel/code/current/board" else $n + "/code/current" end) as $copy
 | ($cwd | trim) as $cwd
 | (if $proj != "" then $proj
    else [$kse | splits("\n") | capture("^\\s*(export\\s+)?KEEL_PROJECT_ROOT_PATH\\s*=\\s*(?<v>.*?)\\s*$")? | .v] | last // ""
@@ -78,10 +76,10 @@ def ver: [(.version // "0" | tostring | splits("[.+-]") | tonumber? // 0)] + [0,
    | trim) as $ks
 | [json($kmr) | objects | .[] | objects] as $mks
 | ($ENV["KEEL_ROOT_" + ($n | ascii_upcase | gsub("-"; "_"))] // empty | select(. != "") | "- " + .),
-  (json($dvr) | objects | .root | strings | select(. != "") | trim as $r | $clone[] | "v " + $r + "/plugins/" + .),
+  (json($dvr) | objects | .root | strings | select(. != "") | "v " + trim + "/plugins/" + $clone),
   ($mks[] | select($own | not) | select(.source.source? == "directory") | (.installLocation // .source.path) | strings
    | "v " + trim + "/plugins/" + $n),
-  ($ENV.HOME // "" | select(. != "") | trim as $h | $copy[] | "r " + $h + "/.keel/plugins/" + .),
+  ($ENV.HOME // "" | select(. != "") | "r " + trim + "/.keel/plugins/" + $copy),
   ([select($own | not) | json($ipr) | objects | .plugins | objects | to_entries[] | select(.key | startswith($n + "@"))
     | .value
     | if type == "array" then .[] else . end | objects
@@ -175,18 +173,20 @@ ksr_shim_ready() { ! ksr_is_keel "$1" || kh_dev_plugin_root "$1" >/dev/null || k
 # list comes in on fd 3, closed for the command, so the command keeps the
 # caller's stdin (a terminal for `keel config secret`'s hidden prompt, or a
 # pipe); v2 read it on stdin, which the command then inherited. v4: Keel's config
-# folder is ~/.keel/config, the old one while that isn't there (lib/keel-home.sh).
+# folder is ~/.keel/config.
 # Revision 5 (keel 2.29.0): the dev marker and Keel's own copy (steps 2 and 4).
 # Revision 6 (keel 2.39.0): a Keel plugin never from Claude Code's records or the old
 # registry. Revision 7 (keel 2.54.0): keel-board is board/ inside keel; an older shim
-# would miss it in a dev clone and run the copy instead. The lines `# keel-shim v4` and
-# `# keel-shim-rev 5` and `6` stay as they are: a keel from before rewrites any shim
+# would miss it in a dev clone and run the copy instead. Revision 8 (keel 2.56.0): no
+# folder from before ~/.keel or from before the board was part of keel. The lines
+# `# keel-shim v4` and `# keel-shim-rev 5` to `7` stay as they are: a keel from before rewrites any shim
 # without its own exact line (ksr_upgrade_shims), which would undo the newer revision;
 # new code looks at KSR_SHIM_REV.
 KSR_SHIM_MARK='# keel-shim v4
 # keel-shim-rev 5
-# keel-shim-rev 6'
-KSR_SHIM_REV='# keel-shim-rev 7'
+# keel-shim-rev 6
+# keel-shim-rev 7'
+KSR_SHIM_REV='# keel-shim-rev 8'
 ksr_write_shim() { # plugin cmd [dir]
   local plug="$1" cmd="$2" dir="${3:-$HOME/.local/bin}" f tmp
   [ -n "$plug" ] && [ -n "$cmd" ] || return 1
@@ -200,7 +200,6 @@ ksr_write_shim() { # plugin cmd [dir]
     printf 'n=%q c=%q\n' "$plug" "$cmd"
     cat <<'EOF'
 pd="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins" kd="${KEEL_CONFIG_DIR:-$HOME/.keel/config}"
-[ -n "${KEEL_CONFIG_DIR:-}" ] || [ -d "$kd" ] || kd="$HOME/.config/keel"
 km="$pd/known_marketplaces.json" ip="$pd/installed_plugins.json" ke="$kd/keel.env" dv="$kd/dev.json"
 [ -r "$km" ] || km=/dev/null; [ -r "$ip" ] || ip=/dev/null; [ -r "$ke" ] || ke=/dev/null; [ -r "$dv" ] || dv=/dev/null
 while IFS= read -r r <&3; do
@@ -225,8 +224,8 @@ EOF
 # Rewrite every shim in <dir> older than this version: v1 (`# ks shim`: a
 # baked-in, versioned folder), v2 (the command inherited the folder list as its
 # stdin), v3 (only the config folder from before ~/.keel), v4 without revision 5
-# (no dev marker, no Keel copy), without revision 6 (Claude Code's records) and
-# without revision 7 (keel-board's old folders only). One
+# (no dev marker, no Keel copy), without revision 6 (Claude Code's records),
+# without 7 (keel-board's old folders only) and without 8 (the old folders too). One
 # whose plugin this Mac has no copy of yet stays (ksr_shim_ready). Returns 0 when it
 # rewrote any.
 ksr_upgrade_shims() { # [dir]

@@ -136,20 +136,19 @@ MARKETPLACE=keel
 # each `keel` subcommand that needs it has its own entry, the rest stay inside
 # (keel root, keel statusline, keel worktree remove, keel spec-metadata, keel help).
 # A plugin's command (linear, slack, grain, keel-messaging) only when that plugin is
-# on this Mac (PLUGIN_EXCLUDED). The board is part of keel: `keel board`, and `keel-board`,
-# its old name, on every Mac.
+# on this Mac (PLUGIN_EXCLUDED). The board is part of keel: `keel board`, on every Mac.
 EXCLUDED=(gh "keel setup" "keel doctor" "keel update" "keel config" "keel project" "keel start" "keel time"
   "keel session start" "keel session restart" "keel master start" "keel master restart" "keel master stop"
-  "keel board" keel-board)
+  "keel board")
 SELF_EXCLUDED="keel setup"
 # plugin:command, excluded when the plugin is found here (ksr_live_root).
 PLUGIN_EXCLUDED=(keel-linear:linear keel-slack:slack keel-grain:grain keel-messaging:keel-messaging)
 # The names keel used before `keel <subcommand>` (renamed in keel 2.14.0, gone in
-# 2.15.0): a Keel shim left of any of them is removed, and their sandbox entries
+# 2.15.0; `keel-board`, now `keel board`, gone in 2.56.0): a Keel shim left of any of them is removed, and their sandbox entries
 # are pruned (claude-settings --yes).
 OLD_KEEL_NAMES=(keel-setup keel-config keel-project keel-start keel-start-ticket keel-start-project keel-time
   keel-root keel-master-view claude-keel claude-keel-start claude-start claude-keel-master claude-keel-restart
-  create-worktree remove_worktree workflow-unit resolve-plugin-dir spec_metadata.sh statusline)
+  create-worktree remove_worktree workflow-unit resolve-plugin-dir spec_metadata.sh statusline keel-board)
 # The Keel plugins (each found with keel root; one not installed is skipped).
 KEEL_PLUGINS=(keel keel-master keel-browser keel-linear keel-slack keel-grain keel-messaging)
 # The ones with a CLI of their own (scripts/ensure-deps.sh installs its dependencies).
@@ -166,7 +165,7 @@ DENY=('Bash(security *)' 'Bash(/usr/bin/security *)')
 # for Codex). One the person denies instead counts as there.
 ASK=('Bash(gcloud)' 'Bash(gcloud *)' 'Bash(vercel)' 'Bash(vercel *)' 'Bash(npx vercel)' 'Bash(npx vercel *)')
 # Commands that get a ~/.local/bin shim (plugin:command).
-SHIMS=(keel:keel keel-linear:linear keel-slack:slack keel-grain:grain keel-board:keel-board keel-messaging:keel-messaging)
+SHIMS=(keel:keel keel-linear:linear keel-slack:slack keel-grain:grain keel-messaging:keel-messaging)
 # Shims earlier versions wrote for commands that are gone (claude-keel-rc is now
 # `keel session start --dir`, claude-keel-rc-restart is keel session restart, keel-claude runs
 # only by path, claude-keel-test is gone: keel-browser is installed like keel-board):
@@ -398,57 +397,6 @@ schema_check() { # data-dir
   [ -n "$1" ] && [ -f "$f" ] || return 0   # version_check says it is unknown
   [ "$(jq -r '.needsProjectMove // false' "$f" 2>/dev/null)" = true ] || return 0
   check keel-board:schema error 0 "the one-time project move is needed: run \`keel board migrate-projects\` in a terminal on one Mac (until then this device's board is read-only and its store writes are off)" "! keel board migrate-projects"
-}
-# Keel's files in ~/.keel (docs/keel-home-plan.md; lib/keel-home-move.mjs status):
-# not moved yet, an old and a new folder both there (the move touches neither), a
-# link that points elsewhere, or a file older code saved over its link. keel-board's
-# folders (board, board-config) move only while its daemon and board are stopped.
-home_check() {
-  [ "${KEEL_TRY:-}" = 1 ] && return 0
-  local st bad=0 name state old now fix
-  st="$(node "$SCRIPT_DIR/lib/keel-home-move.mjs" status 2>/dev/null)" || return 0
-  while IFS=$'\t' read -r name state old now; do
-    [ -n "$name" ] || continue
-    fix="keel setup apply"; case "$name" in (board | board-config) fix="keel board restart" ;; esac
-    case "$state" in
-      (old) bad=1; check "home:$name" warn 0 "$old has not moved to $now yet (Keel still uses it there)" "$fix" ;;
-      (both) bad=1; check "home:$name" warn 0 "$old and $now are both real folders: Keel uses $now, and what is only in the other is not seen" \
-        "compare the two, move what is missing into $now, then move $old away (nothing does this for you)" ;;
-      (elsewhere) bad=1; check "home:$name" warn 0 "the link $old does not lead to $now: older sessions use another folder" "rm $old && ln -s $now $old" ;;
-    esac
-  done < <(jq -r '.folders | to_entries[] | [.key, .value.state, .value.old, .value.now] | @tsv' <<<"$st" 2>/dev/null)
-  while IFS= read -r old; do
-    [ -n "$old" ] || continue
-    fix="keel setup shims"; case "$old" in (*/keel-board/data/* | */data/board/*) fix="keel board restart" ;; esac
-    bad=1; check home:files warn 0 "older code saved $old over its link; the newer of the two is kept when this runs" "$fix"
-  done < <(jq -r '.files[]?' <<<"$st" 2>/dev/null)
-  [ "$bad" = 1 ] || check home info 1 "Keel's files are in $(jq -r '.home' <<<"$st" 2>/dev/null)"
-}
-# Data folders keel-board used before there was one per Mac: one per project
-# (project.conf inside). The Mac's own folder is the one in use; the others are
-# only named, never deleted. A symlink there is the move's own link to the
-# Mac's folder (bootstrap leaves it for older sessions): not a leftover. Several
-# real folders and no folder of the Mac's own (bootstrap refuses to guess which
-# one is in use, and starts nothing): an error naming the command that picks one.
-datadir_check() { # data-dir
-  local dd="$1" root d old=()
-  root="$HOME/.claude/plugins/data/keel-board"
-  [ -d "$root" ] || return 0
-  for d in "$root"/*/; do
-    d="${d%/}"
-    [ -L "$d" ] && continue
-    [ -f "$d/project.conf" ] || continue
-    [ "$d" = "${dd%/}" ] && continue
-    old+=("$d")
-  done
-  [ ${#old[@]} = 0 ] && return 0
-  if [ ${#old[@]} -gt 1 ] && [ -z "${KEEL_BOARD_DATA:-}" ] && [ ! -d "$dd" ]; then
-    check keel-board:datadir error 0 "several per-repo keel-board data folders and no per-Mac folder (${old[*]}): the daemon is not started until you pick the one in use" \
-      "mkdir -p $(dirname "$dd") && mv <the folder in use> $dd"
-    return 0
-  fi
-  check keel-board:datadir info 0 "keel-board folders left from before (one per project), real folders (an older session may have recreated one: it can hold newer data): ${old[*]}; safe to delete once the board works" \
-    "rm -rf the folder(s) named above, when you no longer need them (the doctor never deletes)"
 }
 # A project on this Mac's list with its board on that keel-board's daemon does not
 # follow (its id is not in <data dir>/tracked.json): the cards of that project
@@ -709,8 +657,6 @@ doctor() {
   if xcode-select -p >/dev/null 2>&1; then check tool:swift info 1 "swift found (Command Line Tools)"
   else check tool:swift info 0 "the Command Line Tools are missing: test videos get no address bar, and keel-board can't stop its listeners while the Mac sleeps" "xcode-select --install"; fi
 
-  home_check
-
   has_claude && case "$mode" in
     dev-marketplace) check load info 1 "plugins load from the clone (directory marketplace $MARKETPLACE)" ;;
     marketplace) check load info 1 "plugins installed from the $MARKETPLACE marketplace" ;;
@@ -740,10 +686,6 @@ doctor() {
       "$p is installed ($where), but it loads on demand: an installed copy can stop the launcher's from loading" \
       "! claude plugin uninstall $p@$MARKETPLACE --scope <scope>   (run in the folder named, for a local install)"
   done
-  # keel-board was a plugin of its own; an install left over does no harm.
-  has_claude && jq -e --arg id "keel-board@$MARKETPLACE" '(.plugins[$id] // []) | length > 0' "$ip" >/dev/null 2>&1 \
-    && check plugin:keel-board info 1 "keel-board@$MARKETPLACE is no longer used (the board is part of keel); claude plugin uninstall keel-board@$MARKETPLACE removes it"
-
   copy_check
 
   if [ -d "$KEEL_ROOT_DIR/scripts/node_modules/tsx" ]; then check deps error 1 "keel CLI dependencies installed"
@@ -853,7 +795,7 @@ doctor() {
 
   # The board's checks: on a Mac with a listed project (or one that has run the board).
   local flow; flow="$(ksr_live_root keel-board 2>/dev/null)"
-  if [ -n "$flow" ] && { [ "${nproj:-0}" -gt 0 ] 2>/dev/null || [ -d "$(kh_board_data)" ] || [ -d "$HOME/.claude/plugins/data/keel-board" ]; }; then
+  if [ -n "$flow" ] && { [ "${nproj:-0}" -gt 0 ] 2>/dev/null || [ -d "$(kh_board_data)" ]; }; then
     # One data folder per Mac, whatever projects it follows (the daemon writes tracked.json there).
     local dd; dd="$(kh_board_data)"
     if [ -n "$dd" ] && [ -d "$dd" ]; then check keel-board:data info 1 "keel-board data $dd"
@@ -886,7 +828,6 @@ doctor() {
     version_check "$dd"
     schema_check "$dd"
     errors_check "$dd"
-    datadir_check "$dd"
     flow_projects_check "$dd"
     projects_sync_check "$dd"
   fi
@@ -1648,7 +1589,7 @@ update_marketplace() { # check(0|1)
     [ "$mk" = "$MARKETPLACE" ] || [ -n "$(marketplace_dir "$mk")" ] || continue
     refresh_marketplace "$mk" || { U_STATE=failed U_REASON="$U_REFRESH_ERR"; return; }
   done
-  prune_gone_records "$check" "${UPD_PLUGINS[@]}" keel-board
+  prune_gone_records "$check" "${UPD_PLUGINS[@]}"
   for p in "${UPD_PLUGINS[@]}"; do update_plugin_entries "$check" "$p"; done
   if [ -n "$U_FAILS" ]; then U_STATE=failed U_REASON="$U_FAILS"
   elif [ "$check" = 1 ]; then if [ "$U_ANY" = 1 ]; then U_STATE=available; else U_STATE=current; fi
@@ -1754,7 +1695,7 @@ dependent_plugins() {
     [ -n "$r" ] && [ -d "$r" ] || continue
     while IFS= read -r p; do
       [ -n "$p" ] || continue
-      case " ${UPD_PLUGINS[*]} keel-board $seen" in (*" $p "*) continue ;; esac
+      case " ${UPD_PLUGINS[*]} $seen" in (*" $p "*) continue ;; esac
       seen="$seen$p "
       [ -n "$(ip_entries "$p")" ] || continue
       dep_opted_in "$p" && printf '%s\n' "$p"
@@ -1775,9 +1716,9 @@ dep_opted_in() {
 version_after_run() {
   local v r
   if [ "$1" = keel-board ]; then
-    # Part of keel: keel's version once this run is done, from 2.54.0 on; before that, the manifest of the folder the resolver gives.
+    # Part of keel: keel's version once this run is done.
     v="$(version_after_run keel)"
-    if [ -z "$v" ] || ver_lt "$v" 2.54.0; then v=""; r="$(ksr_live_root keel-board 2>/dev/null)" && v="$(plugin_version "$r")"; fi
+    [ -n "$v" ] || { r="$(ksr_live_root keel-board 2>/dev/null)" && v="$(plugin_version "$r")"; }
     printf '%s' "$v"
     return 0
   fi
@@ -2019,9 +1960,6 @@ copies_cmd() {
     use)
       node "$KEEL_COPIES" use "$@" || return
       kh_dev_root >/dev/null 2>&1 && say "the dev marker is on: the Keel commands run your clone, not this copy (keel setup dev off)" >&2
-      # The daemon and the board run from keel-board's copy: a new one only after a restart.
-      # An older copy gives way to a newer build unless told not to, this once.
-      [ "${1:-}" = keel-board ] && say "to run it: KEEL_BOARD_ALLOW_OLDER=1 keel board restart" >&2
       return 0 ;;
     *) echo "usage: keel setup copies use <plugin> <version> | [status|ensure|update [--check]] [--only keel|others] [--with <plugin,…>] [--json]" >&2; return 2 ;;
   esac
@@ -2113,7 +2051,7 @@ update_clone() { # root check(0|1)
   done
   if [ "$head0" = "$head1" ]; then U_STATE=current; return; fi
   U_STATE=updated U_CHANGED=1
-  git -C "$repo" diff --quiet "$head0" "$head1" -- plugins/keel/board plugins/keel-board 2>/dev/null || U_FLOW_CHANGED=1
+  git -C "$repo" diff --quiet "$head0" "$head1" -- plugins/keel/board 2>/dev/null || U_FLOW_CHANGED=1
   ulog "pulled ${head0:0:7}..${head1:0:7}"
 }
 
@@ -2331,20 +2269,11 @@ migrate_statusline() {
   return 0
 }
 
-# Keel's shared folders into ~/.keel, once per Mac (lib/keel-home-move.mjs): a
-# rename and a link at the old path. keel-board's own folder is moved by its
-# bootstrap.sh, with its daemon stopped. A failure leaves the old folder in use.
-home_move() {
-  [ "${KEEL_TRY:-}" = 1 ] && return 0
-  node "$SCRIPT_DIR/lib/keel-home-move.mjs" shared 2>&1 || true
-}
-
 # `keel setup shims` (quiet; `keel update` runs it from the NEW copy): the
 # shims as this version writes them, and the registry pruned to clone roots
 # that still exist.
 shims_refresh() {
   local reg tmp
-  home_move
   # Keel's own copy, made here the first time (keel 2.29.0: a keel from before runs
   # the NEW copy's `shims` after its update), before any shim is written; no copy → the
   # shims there stay as they are (write_shims). Then the registry from before it.
@@ -2487,8 +2416,6 @@ apply_apps() {
 apply() {
   local dev=0 first=0 a
   for a in "$@"; do case "$a" in --dev) dev=1 ;; --yes) YES=1 ;; --first) first=1 ;; esac; done
-  local moved; moved="$(home_move)"
-  [ -z "$moved" ] || { say "== Keel's files, now in ~/.keel (the old paths are links to it)"; printf '%s\n' "$moved" | sed 's/^/  /'; }
   local cfg; cfg="$(ksc_dir)"
   say "== Keel config folder: $cfg"
   mkdir -p "$cfg" && chmod 700 "$cfg"

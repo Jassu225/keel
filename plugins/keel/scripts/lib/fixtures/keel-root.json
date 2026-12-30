@@ -17,13 +17,13 @@
       "cwd": "work",
       "plugins": {
         ".claude/plugins/cache/keel/keel-board/0.39.0": "keel-board",
-        ".keel/plugins/keel-board/code/0.40.0": "keel-board"
+        ".keel/plugins/keel/code/2.54.0/board": "keel-board"
       },
-      "links": { ".keel/plugins/keel-board/code/current": "0.40.0" },
+      "links": { ".keel/plugins/keel/code/current": "2.54.0" },
       "json": {
         ".claude/plugins/installed_plugins.json": { "version": 2, "plugins": { "keel-board@keel": [{ "scope": "user", "installPath": "@HOME/.claude/plugins/cache/keel/keel-board/0.39.0", "version": "0.39.0" }]}}
       },
-      "expect": ".keel/plugins/keel-board/code/0.40.0"
+      "expect": ".keel/plugins/keel/code/2.54.0/board"
     },
     {
       "name": "a copy that does not declare the name is skipped, and Claude Code's install is not used instead",
@@ -31,9 +31,9 @@
       "cwd": "work",
       "plugins": {
         ".claude/plugins/cache/keel/keel-board/0.39.0": "keel-board",
-        ".keel/plugins/keel-board/code/0.40.0": "something-else"
+        ".keel/plugins/keel/code/2.54.0/board": "something-else"
       },
-      "links": { ".keel/plugins/keel-board/code/current": "0.40.0" },
+      "links": { ".keel/plugins/keel/code/current": "2.54.0" },
       "json": {
         ".claude/plugins/installed_plugins.json": { "version": 2, "plugins": { "keel-board@keel": [{ "scope": "user", "installPath": "@HOME/.claude/plugins/cache/keel/keel-board/0.39.0", "version": "0.39.0" }]}}
       },
@@ -43,30 +43,30 @@
       "name": "the dev marker before Keel's copy",
       "plugin": "keel-board",
       "cwd": "work",
-      "plugins": { "git/keel/plugins/keel-board": "keel-board", ".keel/plugins/keel-board/code/0.40.0": "keel-board" },
-      "links": { ".keel/plugins/keel-board/code/current": "0.40.0" },
+      "plugins": { "git/keel/plugins/keel/board": "keel-board", ".keel/plugins/keel/code/2.54.0/board": "keel-board" },
+      "links": { ".keel/plugins/keel/code/current": "2.54.0" },
       "json": { ".keel/config/dev.json": { "root": "@HOME/git/keel" }},
-      "expect": "git/keel/plugins/keel-board"
+      "expect": "git/keel/plugins/keel/board"
     },
     {
       "name": "a dev marker whose clone lacks the plugin falls through to the copy",
       "plugin": "keel-board",
       "cwd": "work",
-      "plugins": { "git/keel/plugins/keel": "keel", ".keel/plugins/keel-board/code/0.40.0": "keel-board" },
-      "links": { ".keel/plugins/keel-board/code/current": "0.40.0" },
+      "plugins": { "git/keel/plugins/keel": "keel", ".keel/plugins/keel/code/2.54.0/board": "keel-board" },
+      "links": { ".keel/plugins/keel/code/current": "2.54.0" },
       "json": { ".keel/config/dev.json": { "root": "@HOME/git/keel" }},
-      "expect": ".keel/plugins/keel-board/code/0.40.0"
+      "expect": ".keel/plugins/keel/code/2.54.0/board"
     },
     {
       "name": "a keel directory marketplace is not looked at (the dev marker names a clone)",
       "plugin": "keel-board",
       "cwd": "work",
-      "plugins": { "git/keel/plugins/keel-board": "keel-board", ".keel/plugins/keel-board/code/0.40.0": "keel-board" },
-      "links": { ".keel/plugins/keel-board/code/current": "0.40.0" },
+      "plugins": { "git/keel/plugins/keel/board": "keel-board", ".keel/plugins/keel/code/2.54.0/board": "keel-board" },
+      "links": { ".keel/plugins/keel/code/current": "2.54.0" },
       "json": {
         ".claude/plugins/known_marketplaces.json": { "keel": { "source": { "source": "directory", "path": "@HOME/git/keel" }, "installLocation": "@HOME/git/keel" }}
       },
-      "expect": ".keel/plugins/keel-board/code/0.40.0"
+      "expect": ".keel/plugins/keel/code/2.54.0/board"
     },
     {
       "name": "KEEL_ROOT_<NAME> before everything",
@@ -75,10 +75,10 @@
       "env": { "KEEL_ROOT_KEEL_BOARD": "@HOME/elsewhere/keel-board" },
       "plugins": {
         "elsewhere/keel-board": "keel-board",
-        "git/keel/plugins/keel-board": "keel-board",
-        ".keel/plugins/keel-board/code/0.40.0": "keel-board"
+        "git/keel/plugins/keel/board": "keel-board",
+        ".keel/plugins/keel/code/2.54.0/board": "keel-board"
       },
-      "links": { ".keel/plugins/keel-board/code/current": "0.40.0" },
+      "links": { ".keel/plugins/keel/code/current": "2.54.0" },
       "json": { ".keel/config/dev.json": { "root": "@HOME/git/keel" }},
       "expect": "elsewhere/keel-board"
     },
@@ -86,9 +86,9 @@
       "name": "a registry entry is not looked at",
       "plugin": "keel-board",
       "cwd": "work",
-      "plugins": { "git/keel/plugins/keel-board": "keel-board" },
+      "plugins": { "git/keel/plugins/keel/board": "keel-board" },
       "json": {
-        ".keel/config/plugins.json": { "keel-board": { "root": "@HOME/git/keel/plugins/keel-board", "mode": "local" }}
+        ".keel/config/plugins.json": { "keel-board": { "root": "@HOME/git/keel/plugins/keel/board", "mode": "local" }}
       },
       "expect": null
     },
@@ -129,79 +129,13 @@
       "expect": "git/other/plugins/zz-own"
     },
     {
-      "name": "keel-board: the dev clone's keel/board before keel's copy",
+      "name": "keel-board: a folder from before the board was part of keel is not looked at",
       "plugin": "keel-board",
       "cwd": "work",
-      "plugins": {"git/keel/plugins/keel/board": "keel-board", ".keel/plugins/keel/code/2.54.0/board": "keel-board"},
-      "links": {".keel/plugins/keel/code/current": "2.54.0"},
-      "json": {".keel/config/dev.json": {"root": "@HOME/git/keel"}},
-      "expect": "git/keel/plugins/keel/board"
-    },
-    {
-      "name": "keel-board: the dev clone's keel/board before its plugins/keel-board",
-      "plugin": "keel-board",
-      "cwd": "work",
-      "plugins": {"git/keel/plugins/keel/board": "keel-board", "git/keel/plugins/keel-board": "keel-board"},
-      "json": {".keel/config/dev.json": {"root": "@HOME/git/keel"}},
-      "expect": "git/keel/plugins/keel/board"
-    },
-    {
-      "name": "keel-board: a dev clone whose board/ declares another name: its plugins/keel-board",
-      "plugin": "keel-board",
-      "cwd": "work",
-      "plugins": {"git/keel/plugins/keel/board": "something-else", "git/keel/plugins/keel-board": "keel-board"},
-      "json": {".keel/config/dev.json": {"root": "@HOME/git/keel"}},
-      "expect": "git/keel/plugins/keel-board"
-    },
-    {
-      "name": "keel-board: an older clone's plugins/keel-board before board/ in keel's copy",
-      "plugin": "keel-board",
-      "cwd": "work",
-      "plugins": {"git/keel/plugins/keel-board": "keel-board", ".keel/plugins/keel/code/2.54.0/board": "keel-board"},
-      "links": {".keel/plugins/keel/code/current": "2.54.0"},
-      "json": {".keel/config/dev.json": {"root": "@HOME/git/keel"}},
-      "expect": "git/keel/plugins/keel-board"
-    },
-    {
-      "name": "keel-board: board/ in keel's copy, resolved to its version folder",
-      "plugin": "keel-board",
-      "cwd": "work",
-      "plugins": {".keel/plugins/keel/code/2.54.0/board": "keel-board"},
-      "links": {".keel/plugins/keel/code/current": "2.54.0"},
-      "expect": ".keel/plugins/keel/code/2.54.0/board"
-    },
-    {
-      "name": "keel-board: board/ in keel's copy before keel-board's own copy",
-      "plugin": "keel-board",
-      "cwd": "work",
-      "plugins": {".keel/plugins/keel/code/2.54.0/board": "keel-board", ".keel/plugins/keel-board/code/0.53.1": "keel-board"},
+      "plugins": {"git/keel/plugins/keel-board": "keel-board", ".keel/plugins/keel/code/2.54.0/board": "something-else", ".keel/plugins/keel-board/code/0.53.1": "keel-board"},
       "links": {".keel/plugins/keel/code/current": "2.54.0", ".keel/plugins/keel-board/code/current": "0.53.1"},
-      "expect": ".keel/plugins/keel/code/2.54.0/board"
-    },
-    {
-      "name": "keel-board: keel's copy of an older release has no board/: keel-board's own copy",
-      "plugin": "keel-board",
-      "cwd": "work",
-      "plugins": {".keel/plugins/keel/code/2.54.0": "keel", ".keel/plugins/keel-board/code/0.53.1": "keel-board"},
-      "links": {".keel/plugins/keel/code/current": "2.54.0", ".keel/plugins/keel-board/code/current": "0.53.1"},
-      "expect": ".keel/plugins/keel-board/code/0.53.1"
-    },
-    {
-      "name": "keel-board: a board/ that declares another name is skipped for keel-board's own copy",
-      "plugin": "keel-board",
-      "cwd": "work",
-      "plugins": {".keel/plugins/keel/code/2.54.0/board": "something-else", ".keel/plugins/keel-board/code/0.53.1": "keel-board"},
-      "links": {".keel/plugins/keel/code/current": "2.54.0", ".keel/plugins/keel-board/code/current": "0.53.1"},
-      "expect": ".keel/plugins/keel-board/code/0.53.1"
-    },
-    {
-      "name": "keel-board: keel-board's current as a link into keel's board/",
-      "plugin": "keel-board",
-      "cwd": "work",
-      "plugins": {".keel/plugins/keel/code/2.54.0/board": "keel-board"},
-      "links": {".keel/plugins/keel/code/current": "2.54.0", ".keel/plugins/keel-board/code/current": "../../keel/code/current/board"},
-      "json": {".keel/plugins/keel-board/code/.meta/0.53.1.json": {"version": "0.53.1"}},
-      "expect": ".keel/plugins/keel/code/2.54.0/board"
+      "json": {".keel/config/dev.json": {"root": "@HOME/git/keel"}},
+      "expect": null
     },
     {
       "name": "nothing at all",

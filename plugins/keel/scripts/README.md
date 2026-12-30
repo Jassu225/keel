@@ -39,7 +39,7 @@ keel config list
   `sandbox:keel-setup`, an error, listed first). **`keel setup claude-settings
   [--yes] [--keel-board]`** (alias `sandbox`) — Claude runs it once you agree. With
   the sandbox on, it adds the Keel commands to `sandbox.excludedCommands`
-  (`keel board` and its old name `keel-board` on every Mac; a plugin's command only
+  (`keel board` on every Mac; a plugin's command only
   where that plugin is), the
   deny rules `Bash(security *)` / `Bash(/usr/bin/security *)` (the sandbox does
   not block the Keychain, so without them the agent could print a token with
@@ -127,9 +127,9 @@ keel config list
   **`keel setup copies use <plugin> <version>`** — goes back (or forward) to a copy
   still here (`keel setup copies status` lists them; one is kept 14 days after it was
   last used). Held there until a release newer than the one left; naming the one left
-  ends the hold (that copy is kept as long as the hold lasts). After one of keel-board:
-  `KEEL_BOARD_ALLOW_OLDER=1 keel board restart`. A keel older than 2.39 doesn't know holds
-  and updates everything again within the hour; a keel-board older than 0.45 tries to every hour. Claude Code's own
+  ends the hold (that copy is kept as long as the hold lasts). To run its board
+  too: `KEEL_BOARD_ALLOW_OLDER=1 keel board restart`. keel goes back to 2.54.0 at the
+  earliest (before that the board was a plugin of its own). Claude Code's own
   installs stay as they are: a session's hooks run whichever is newer.
   **`keel setup shims`** — quiet: rewrites the
   `~/.local/bin` shims and prunes the registry (what `update` runs from the new
@@ -158,7 +158,7 @@ keel config list
   (a worktree's own), then the KarmaSuite checkout's, then user scope, highest version first
   (an entry whose folder is gone is skipped). Never use `../<plugin>`
   paths, and never store a versioned plugin-cache or copy path: an update leaves the
-  old folder behind. The `~/.local/bin` shims (`# keel-shim v4` plus `# keel-shim-rev 5` and `6`)
+  old folder behind. The `~/.local/bin` shims (`# keel-shim v4` plus `# keel-shim-rev 5` to `8`)
   carry the same resolver inline, with no folder baked in and no `claude` call; the
   SessionStart hook rewrites older ones, each only once its plugin has a copy (an older shim
   still finds Claude Code's install). `lib/fixtures/keel-root.json` is the one set of
@@ -241,8 +241,7 @@ tests; format and lint only where the project's rules, the plan or the user ask 
 `keel board <sub> …` runs `board/bin/keel-board` of this keel by path, with no plugin
 lookup and no node start: arguments, stdin, TTY and exit code pass through. With no
 subcommand it prints the board's own list. `KEEL_ROOT_KEEL_BOARD` names another board
-folder (trials). `keel-board`, its old name (`bin/keel-board` and a `~/.local/bin` shim),
-runs the same file for open sessions and plugins outside this repo. See
+folder (trials). See
 [the board's README](../board/README.md).
 
 ### Statusline, workflow lookup and session name
@@ -465,7 +464,7 @@ git call, about 15 ms; `keel project is` costs a node start):
 | `ksp_profile_file [dir]`, `ksp_profile_dir [dir]` | the project's `profile.json` and its folder; exit 1 without a profile (about 25 ms) |
 | `ksp_profile_get <jq filter> [dir]` | one value of the profile; exit 1 when it does not say |
 | `ksp_project_id [dir]` | the registry id of the project `dir` is in; exit 1 outside one (no node, no second git call) |
-| `ksp_flow_follows [dir]`, `ksp_switch board\|backup [dir]` | whether keel-board's daemon follows this project (its id is in `<keel-board data dir>/tracked.json`; the data dir is `KEEL_BOARD_DATA`, else `~/.keel/plugins/keel-board/data`), and the project's own switch. Ask both before handing keel-board a folder (TypeScript: `flowServes` in `lib/worktree.ts`) |
+| `ksp_flow_follows [dir]`, `ksp_switch board\|backup [dir]` | whether keel-board's daemon follows this project (its id is in `<keel-board data dir>/tracked.json`; the data dir is `KEEL_BOARD_DATA`, else `~/.keel/plugins/keel/data/board`), and the project's own switch. Ask both before handing keel-board a folder (TypeScript: `flowServes` in `lib/worktree.ts`) |
 
 | Any project on the list | Only what the project's profile says |
 |---|---|

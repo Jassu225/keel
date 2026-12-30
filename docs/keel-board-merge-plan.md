@@ -4,6 +4,9 @@ Asked for by the user on 2026-12-24: one plugin instead of two; the daemon and t
 come with Keel. No separate background job for updates. Checked against the code by a Fable
 agent on 2026-12-25; its findings are worked in. Status: **built, tested and
 reviewed (2026-12-26)**; the user tried it in dev mode the same day; released as keel 2.54.0.
+**keel 2.56.0 removed what this plan kept for older code:** the links, the old command name, the
+resolver's second look, the code that moves the folders, and what ignored a leftover
+`keel-board@keel`.
 
 ## What changes for a person
 

@@ -35,7 +35,7 @@ function fixture() {
     return d
   }
   const plugins = mk('.claude', 'plugins')
-  const config = mk('.config', 'keel')
+  const config = mk('.keel', 'config')
   return {
     home,
     mk,
@@ -305,7 +305,6 @@ test('ensure-setup.sh rewrites older shims once, each only when Keel has a copy 
       { mode: 0o755 },
     )
   old('keel', 'keel')
-  old('keel-board', 'keel-board')
   // A v2 shim (the command inherited its folder list as stdin): rewritten too.
   writeFileSync(join(bin, 'keel-config'), '#!/bin/bash\n# keel-shim v2\nn=keel c=keel-config\nwhile IFS= read -r r; do :; done < <(true)\n', { mode: 0o755 })
   writeFileSync(join(bin, 'unrelated'), '#!/bin/sh\necho mine\n', { mode: 0o755 })
@@ -313,8 +312,8 @@ test('ensure-setup.sh rewrites older shims once, each only when Keel has a copy 
   old('keel-linear', 'linear')
   const linear = readFileSync(join(bin, 'linear'), 'utf8')
   // A keel from 2.29 to 2.38 wrote this one.
-  writeFileSync(join(bin, 'keel-messaging'), '#!/bin/bash\n# keel-shim v4\n# keel-shim-rev 5\nn=keel-board c=keel-messaging\n', { mode: 0o755 })
-  for (const p of ['keel', 'keel-board']) {
+  writeFileSync(join(bin, 'keel-messaging'), '#!/bin/bash\n# keel-shim v4\n# keel-shim-rev 5\nn=keel-messaging c=keel-messaging\n', { mode: 0o755 })
+  for (const p of ['keel', 'keel-messaging']) {
     f.plugin(f.mk('.keel', 'plugins', p, 'code', '9.0.0'), p)
     symlinkSync('9.0.0', join(f.home, '.keel', 'plugins', p, 'code', 'current'))
   }
@@ -330,11 +329,11 @@ test('ensure-setup.sh rewrites older shims once, each only when Keel has a copy 
   assert.match(keelShim, /^# keel-shim v4$/m)
   assert.match(keelShim, /^# keel-shim-rev 5$/m, 'the lines a keel from before looks for stay')
   assert.match(keelShim, /^# keel-shim-rev 6$/m, 'the lines a keel from before looks for stay')
-  assert.match(keelShim, /^# keel-shim-rev 7$/m)
+  assert.match(keelShim, /^# keel-shim-rev 7$/m, 'the lines a keel from before looks for stay')
+  assert.match(keelShim, /^# keel-shim-rev 8$/m)
   assert.equal(readFileSync(join(bin, 'linear'), 'utf8'), linear, 'no copy: left as it is')
-  assert.match(readFileSync(join(bin, 'keel-messaging'), 'utf8'), /^# keel-shim-rev 7$/m)
+  assert.match(readFileSync(join(bin, 'keel-messaging'), 'utf8'), /^# keel-shim-rev 8$/m)
   assert.match(keelShim, /^n=keel c=keel$/m)
-  assert.match(readFileSync(join(bin, 'keel-board'), 'utf8'), /^n=keel-board c=keel-board$/m)
   const v2 = readFileSync(join(bin, 'keel-config'), 'utf8')
   assert.match(v2, /^# keel-shim v4$/m)
   assert.match(v2, /^n=keel c=keel-config$/m)

@@ -678,7 +678,7 @@ test('update: a failed install → failed (exit 1), the others still updated', (
 
 test('update: another run holds the lock → busy, exit 3, nothing runs; a stale lock is taken', () => {
   const f = marketplaceFixture()
-  const lock = join(f.home, '.config', 'keel', 'update.lock')
+  const lock = join(f.home, '.keel', 'config', 'update.lock')
   mkdirSync(lock, { recursive: true })
   writeFileSync(join(lock, 'pid'), `${process.pid}\n`) // alive: this test runner
   writeFileSync(join(lock, 'startedAt'), '2026-11-16T10:00:00Z\n')
@@ -694,7 +694,7 @@ test('update: another run holds the lock → busy, exit 3, nothing runs; a stale
   assert.equal(stale.status, 0, stale.stderr)
   assert.equal(stale.out?.state, 'current')
   assert.ok(!existsSync(lock))
-  assert.match(readFileSync(join(f.home, '.config', 'keel', 'update.log'), 'utf8'), /stale update lock \(pid 999999/)
+  assert.match(readFileSync(join(f.home, '.keel', 'config', 'update.log'), 'utf8'), /stale update lock \(pid 999999/)
 })
 
 // A plugin that builds on Keel (marketplace karmasuite): installed in the
@@ -719,9 +719,9 @@ function withDependent(
   data.plugins[`${p}@karmasuite`] = [{ scope: 'local', projectPath: f.proj, installPath: installed, version: '0.11.1' }]
   writeFileSync(ip, JSON.stringify(data))
   execFileSync('git', ['init', '-q', f.proj])
-  mkdirSync(join(f.home, '.config', 'keel'), { recursive: true })
+  mkdirSync(join(f.home, '.keel', 'config'), { recursive: true })
   writeFileSync(
-    join(f.home, '.config', 'keel', 'projects.json'),
+    join(f.home, '.keel', 'config', 'projects.json'),
     JSON.stringify({ v: 1, legacyImported: '2026-12-01T00:00:00.000Z', projects: { ks: { id: 'ks', name: 'karmasuite', roots: [f.proj], keelPluginsApplied: opts.switchedOn === false ? [] : [`${p}@karmasuite`] } } }),
   )
   return { ip }
@@ -802,7 +802,7 @@ test('update: a plugin that builds on Keel is updated after the Keel plugins; th
 })
 
 test("update: `requires` holds a dependent back until the Keel plugin it names is new enough, even in the same run", () => {
-  // keel-board is part of keel: from 2.54.0 keel's version answers for it.
+  // keel-board is part of keel: keel's version answers for it.
   const offered = { autoUpdate: true, requires: { 'keel-board': '>=2.55.0' } }
   // keel stays 2.54.0: held back, and a check does not call it available.
   const f = marketplaceFixture('2.54.0')
@@ -819,7 +819,7 @@ test("update: `requires` holds a dependent back until the Keel plugin it names i
   const u = runUpdate(f.home, f.bin, ['--json'])
   assert.equal(u.out?.state, 'current')
   assert.ok(!lines(join(f.home, 'claude-calls')).some((l) => l.includes('plugin update ks-karmasuite')), 'not installed')
-  assert.match(readFileSync(join(f.home, '.config', 'keel', 'update.log'), 'utf8'), /ks-karmasuite: 0\.11\.2 held back: it requires keel-board/)
+  assert.match(readFileSync(join(f.home, '.keel', 'config', 'update.log'), 'utf8'), /ks-karmasuite: 0\.11\.2 held back: it requires keel-board/)
 
   // keel 2.55.0 comes in the same run: both go.
   const g = marketplaceFixture('2.54.0')
@@ -830,13 +830,6 @@ test("update: `requires` holds a dependent back until the Keel plugin it names i
   const gu = runUpdate(g.home, g.bin, ['--no-restart', '--json'])
   assert.equal(gu.out?.state, 'updated')
   assert.deepEqual({ from: dep(gu.out)?.from, to: dep(gu.out)?.to, held: dep(gu.out)?.held }, { from: '0.11.1', to: '0.11.2', held: undefined })
-
-  // A keel from before 2.54.0: the manifest of the folder the resolver gives answers.
-  const e = marketplaceFixture()
-  withDependent(e, { offered: { autoUpdate: true, requires: { 'keel-board': '>=0.3.0' } } })
-  writeFileSync(join(e.home, 'bump.json'), JSON.stringify({ 'ks-karmasuite': '0.11.2' }))
-  const old = runUpdate(e.home, e.bin, ['--check', '--json'], { KEEL_ROOT_KEEL_BOARD: join(e.cache, 'keel-board', '0.2.2') })
-  assert.match(dep(old.out)?.held ?? '', /requires keel-board >=0\.3\.0, and this Mac has 0\.2\.2/)
 
   // A `requires` it can't read holds it back too.
   const h = marketplaceFixture()
@@ -991,7 +984,7 @@ test('update (clone): --check fetches and compares; update pulls, refreshes shim
 
 test('shims: rewrites the shims from this copy, prunes gone and marketplace registry entries', () => {
   const f = marketplaceFixture()
-  const cfg = join(f.home, '.config', 'keel')
+  const cfg = join(f.home, '.keel', 'config')
   mkdirSync(cfg, { recursive: true })
   writeFileSync(
     join(cfg, 'plugins.json'),
@@ -1011,12 +1004,12 @@ test('shims: rewrites the shims from this copy, prunes gone and marketplace regi
   const reg = JSON.parse(readFileSync(join(cfg, 'plugins.json'), 'utf8')) as Record<string, { root: string; mode: string }>
   assert.equal(reg.keel, undefined, 'the marketplace-mode entry is dropped')
   assert.notEqual(reg['keel-master']?.root, join(f.home, 'gone'), 'the gone root is dropped')
-  const shim = readFileSync(join(f.home, '.local', 'bin', 'keel-board'), 'utf8')
+  const shim = readFileSync(join(f.home, '.local', 'bin', 'keel'), 'utf8')
   assert.match(shim, /^# keel-shim v4$/m)
   assert.deepEqual(lines(join(f.home, 'claude-calls')), [], 'never spawns claude')
 })
 
-// ── keel-board:schema, keel-board:datadir, keel-board:projects (several projects) ────
+// ── keel-board:schema, keel-board:projects (several projects) ────
 
 /** The doctor with a throwaway HOME, a fake `keel-board`, a per-Mac data folder and a project list. */
 function multiDoctor(opts: {
@@ -1024,11 +1017,6 @@ function multiDoctor(opts: {
   tracked?: Record<string, { id: string; name: string; root: string; backup: boolean }> | null
   /** Projects to list, as [folder (relative to HOME), board]. */
   projects?: [string, boolean][]
-  oldFolders?: string[]
-  /** Symlinks to the per-Mac folder at old per-repo paths (what a move leaves behind). */
-  linkedFolders?: string[]
-  /** Remove the per-Mac folder before the doctor runs (bootstrap refused to create it). */
-  noMac?: boolean
   /** Write tracked.json listing every project in `projects` (their ids are not known beforehand). */
   trackAll?: boolean
   /** projects-sync.json: its body (a string is written as it is), made from the projects' ids. */
@@ -1055,20 +1043,12 @@ function multiDoctor(opts: {
       'exit 2\n',
     { mode: 0o755 },
   )
-  const data = join(home, '.claude', 'plugins', 'data', 'keel-board', 'mac')
+  const data = join(home, '.keel', 'plugins', 'keel', 'data', 'board')
   mkdirSync(data, { recursive: true })
   writeFileSync(join(data, '.env'), 'DB_PROVIDER=pocketbase\n')
   if (opts.version) writeFileSync(join(data, 'version-status.json'), JSON.stringify(opts.version))
   if (opts.tracked) writeFileSync(join(data, 'tracked.json'), JSON.stringify(opts.tracked))
-  for (const old of opts.oldFolders ?? []) {
-    mkdirSync(join(home, '.claude', 'plugins', 'data', 'keel-board', old), { recursive: true })
-    writeFileSync(join(home, '.claude', 'plugins', 'data', 'keel-board', old, 'project.conf'), '{}')
-  }
-  for (const link of opts.linkedFolders ?? []) {
-    writeFileSync(join(data, 'project.conf'), '{}') // visible through the link, as a moved folder's was
-    symlinkSync(data, join(home, '.claude', 'plugins', 'data', 'keel-board', link))
-  }
-  const cfg = join(home, '.config', 'keel')
+  const cfg = join(home, '.keel', 'config')
   const file = join(cfg, 'projects.json')
   const ids: string[] = []
   for (const [rel, board] of opts.projects ?? []) {
@@ -1086,7 +1066,6 @@ function multiDoctor(opts: {
     })
     writeFileSync(join(data, 'tracked.json'), JSON.stringify(tracked))
   }
-  if (opts.noMac) rmSync(data, { recursive: true })
   // The legacy import must not add anything on its own.
   const reg = JSON.parse(existsSync(file) ? readFileSync(file, 'utf8') : '{"v":1,"projects":{}}')
   reg.legacyImported = '2026-11-28T10:00:00.000Z'
@@ -1208,39 +1187,6 @@ test('keel-board:schema: nothing to say once the store has moved, or with no sta
   assert.equal(multiDoctor({}).check('keel-board:schema'), undefined, 'no status file yet: keel-board:version says so')
 })
 
-test('keel-board:datadir: per-project folders left from before are named, never deleted; the Mac\'s own is not one', () => {
-  const none = multiDoctor({ version: V2 })
-  assert.equal(none.check('keel-board:datadir'), undefined)
-  const old = multiDoctor({ version: V2, oldFolders: ['-Users-me-karmasuite-.git', 'other-folder'] })
-  const c = old.check('keel-board:datadir')
-  assert.equal(c?.level, 'info')
-  assert.equal(c?.ok, false)
-  assert.match(c?.message ?? '', /left from before/)
-  assert.match(c?.message ?? '', /safe to delete once the board works/)
-  assert.ok(c?.message.includes('-Users-me-karmasuite-.git'))
-  assert.ok(existsSync(join(old.home, '.claude', 'plugins', 'data', 'keel-board', '-Users-me-karmasuite-.git', 'project.conf')), 'nothing deleted')
-  assert.ok(!c?.message.includes('/mac'), 'the in-use folder is not listed')
-})
-
-test('keel-board:datadir: a symlink to the per-Mac folder (the move leaves one) is not a leftover', () => {
-  assert.equal(multiDoctor({ version: V2, linkedFolders: ['-Users-me-karmasuite-.git'] }).check('keel-board:datadir'), undefined)
-  const mixed = multiDoctor({ version: V2, linkedFolders: ['-Users-me-karmasuite-.git'], oldFolders: ['recreated'] }).check('keel-board:datadir')
-  assert.equal(mixed?.level, 'info')
-  assert.ok(mixed?.message.includes('recreated'), 'a real folder next to the per-Mac one is named')
-  assert.ok(!mixed?.message.includes('karmasuite'), 'the symlink is not')
-})
-
-test('keel-board:datadir: several per-repo folders and no per-Mac folder is an error naming the command', () => {
-  const c = multiDoctor({ version: V2, oldFolders: ['repo-a', 'repo-b'], noMac: true }).check('keel-board:datadir')
-  assert.equal(c?.level, 'error')
-  assert.equal(c?.ok, false)
-  assert.match(c?.message ?? '', /repo-a/)
-  assert.match(c?.message ?? '', /repo-b/)
-  assert.match(c?.fix ?? '', /^mkdir -p .*\/plugins\/keel\/data && mv <the folder in use> .*\/plugins\/keel\/data\/board$/)
-  // One folder and no per-Mac one: bootstrap moves it by itself; only named.
-  assert.equal(multiDoctor({ version: V2, oldFolders: ['repo-a'], noMac: true }).check('keel-board:datadir')?.level, 'info')
-})
-
 test('keel-board:projects: a listed project with its board on that the daemon does not follow is named, with why', () => {
   const r = multiDoctor({ version: V2, projects: [['gone', true], ['kept', true], ['quiet', false]] })
   // tracked.json is written after the ids exist: redo with it.
@@ -1255,7 +1201,7 @@ test('keel-board:projects: a listed project with its board on that the daemon do
     env: {
       PATH: `${join(home, 'bin')}:${process.env.PATH ?? ''}`,
       HOME: home,
-      KEEL_CONFIG_DIR: join(home, '.config', 'keel'),
+      KEEL_CONFIG_DIR: join(home, '.keel', 'config'),
       KEEL_SECURITY_BIN: '/usr/bin/false',
       KSC_LEGACY_FILES: '',
       KEEL_CLAUDE_BIN: '/usr/bin/false',
@@ -1356,7 +1302,7 @@ test('projects:sync: a project list that does not parse is an error, with the co
 
 function memoryFixture() {
   const home = realpathSync(mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'ks-memory-')))
-  const cfg = join(home, '.config', 'keel')
+  const cfg = join(home, '.keel', 'config')
   const file = join(cfg, 'projects.json')
   const git = (cwd: string, ...a: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
   // A clone with a bare remote, so the link's push works.
@@ -1675,6 +1621,7 @@ function copyFixture() {
   pluginDir(join(origin, 'plugins', 'keel'), 'keel', '2.54.0')
   pluginDir(join(origin, 'plugins', 'keel', 'board'), 'keel-board', '2.54.0')
   stubCommands(home, join(origin, 'plugins', 'keel'), join(origin, 'plugins', 'keel', 'board'))
+  exe(join(origin, 'plugins', 'keel', 'bin', 'keel'), '#!/bin/bash\n')
   git(origin, 'add', '-A')
   git(origin, 'commit', '-m', 'init')
   builtBoard(home, '2.54.0')
@@ -1713,11 +1660,9 @@ test('shims: the first copies come from Claude Code\'s clone; the shims run them
   const r = c.setup(['shims'])
   assert.equal(r.status, 0, r.stderr)
   assert.equal(readlinkSync(join(c.home, '.keel', 'plugins', 'keel', 'code', 'current')), '2.54.0')
-  // keel-board is keel's board/: its `current` is a link into keel's.
-  assert.equal(readlinkSync(join(c.home, '.keel', 'plugins', 'keel-board', 'code', 'current')), '../../keel/code/current/board')
-  const shim = readFileSync(join(c.home, '.local', 'bin', 'keel-board'), 'utf8')
+  const shim = readFileSync(join(c.home, '.local', 'bin', 'keel'), 'utf8')
   assert.match(shim, /^# keel-shim-rev 5$/m)
-  assert.match(shim, /^n=keel-board c=keel-board$/m)
+  assert.match(shim, /^n=keel c=keel$/m)
   const reg = JSON.parse(readFileSync(join(c.home, '.keel', 'config', 'plugins.json'), 'utf8'))
   assert.deepEqual(Object.keys(reg), ['keel-browser'], 'keel has a copy now; keel-browser has none and keeps its entry')
 })

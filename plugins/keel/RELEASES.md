@@ -2,6 +2,15 @@
 
 The entries below 2026-12-01 are kept as they were written, under the old names (`ks`, `ks-flow`, `ks-master`, `ks-browser`, marketplace `karmasuite`).
 
+## 2026-12-30
+
+- **What Keel kept for its older versions is gone (keel 2.56.0, keel-messaging 0.3.1):** nothing changes in how you use it.
+  - **`keel-board <sub>` no longer works;** the command is `keel board <sub>`. Keel removes the old one from `~/.local/bin`.
+  - **Keel looks for its files only in `~/.keel`.** A Mac still older than 2.54 needs its board folders moved by hand before it updates (README, "Where Keel keeps its files").
+  - **`keel board inbox-check` is gone:** since Plannotator 0.29.3 the Inbox takes its own Tailscale mappings back after a reboot.
+  - **Going back** with `keel setup copies use keel <version>` works down to 2.54.0.
+  - Old links and folders on each Mac stay where they are until you remove them (`docs/backlog.md`).
+
 ## 2026-12-26
 
 - **The board is part of Keel (keel 2.54.0, keel-master 0.11.0, keel-messaging 0.3.0):** keel-board is no longer a plugin of its own. One plugin, one version: a Keel release is a board release. The page and your data are the same.

@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } fro
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
-import { dependsOnKeel, inKeel, keyProblem, neededBy, seedFromClaude, withDependencies, withPlugin, withoutPlugin } from './plugin-list-edit.js'
+import { dependsOnKeel, keyProblem, neededBy, seedFromClaude, withDependencies, withPlugin, withoutPlugin } from './plugin-list-edit.js'
 import { SCRIPTS_DIR } from './env.js'
 
 const tmp = (): string => realpathSync(mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'keel-plist-')))
@@ -26,7 +26,6 @@ test('keyProblem and dependsOnKeel', () => {
 
 test('keel-board is part of keel: refused in one line, never seeded or added as a dependency', () => {
   assert.equal(keyProblem('keel-board@keel'), 'keel-board is part of keel now: there is nothing to add')
-  assert.deepEqual([inKeel('keel-board@keel'), inKeel('keel-board@other'), inKeel('keel-browser@keel')], [true, false, false])
   // An older manifest still naming it brings nothing onto a list, and nothing needs it.
   const old = () => ({ dependencies: ['keel', 'keel-board'] })
   assert.deepEqual(withDependencies(['keel-messaging@keel'], old, () => true), { list: ['keel-messaging@keel'], added: [] })
@@ -99,7 +98,7 @@ test('keel project plugins: seed once, add, remove, list --json; the marketplace
   assert.equal(kp('remove', 'x').status, 0)
   const entry = JSON.parse(readFileSync(join(cfg, 'projects.json'), 'utf8')).projects.p1
   assert.equal(entry.settings.agent, 'codex', 'other settings kept')
-  // A list from before the merge: its keel-board entry stays through other edits (an older Mac needs it), can't be added, can be removed.
+  // A list from before the board was part of keel: its keel-board entry can't be added, can be removed.
   const file = join(cfg, 'projects.json')
   const reg = JSON.parse(readFileSync(file, 'utf8'))
   reg.projects.p1.settings.keelPlugins.push('keel-board@keel')
@@ -107,9 +106,6 @@ test('keel project plugins: seed once, add, remove, list --json; the marketplace
   const board = kp('add', 'keel-board@keel')
   assert.equal(board.status, 1)
   assert.match(board.stderr, /^keel project: keel-board is part of keel now: there is nothing to add\n$/)
-  assert.equal(kp('add', 'keel-slack@keel').status, 0)
-  assert.ok(listed().plugins.includes('keel-board@keel'))
-  assert.equal(kp('remove', 'keel-slack').status, 0)
   assert.equal(kp('remove', 'keel-board').status, 0)
   assert.ok(!listed().plugins.includes('keel-board@keel'))
 })

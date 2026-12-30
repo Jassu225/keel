@@ -54,11 +54,10 @@ test('init from a starter clone: Keel\'s own copy, shims, no ~/.claude, the doct
   if (process.env.KEEL_PEEK) console.log(r.stdout, r.stderr);
   assert.match(r.stdout, /keel runs from .*\.keel\/plugins\/keel\/code\//);
   assert.match(r.stdout, /Keel is installed/);
-  // The copies: keel; keel-board's place is a link to keel's board/.
+  // The copy: keel, the board inside it.
   const v = keelVersion();
   assert.equal(readlinkSync(join(home, '.keel/plugins/keel/code/current')), v);
-  assert.equal(readlinkSync(join(home, '.keel/plugins/keel-board/code/current')), '../../keel/code/current/board');
-  assert.ok(existsSync(join(home, '.keel/plugins/keel-board/code/current/bin/keel-board')), 'the board is there at first install');
+  assert.ok(existsSync(join(home, '.keel/plugins/keel/code/current/board/bin/keel-board')), 'the board is there at first install');
   assert.ok(!existsSync(join(home, '.claude')), 'nothing of Claude Code written');
   // The shim runs the copy, not the starter.
   const root = run(join(home, '.local/bin/keel'), ['root', 'keel']);

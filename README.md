@@ -170,16 +170,15 @@ knows the paths):
 ├── config/                    # used by all: keel.env, projects.json, plugins.json, device.json
 ├── time/                      # used by all: the time logs
 └── plugins/<plugin>/
-    ├── config/                # that plugin's settings (keel-board: .env, board-settings.json, gcs.env)
-    └── data/                  # its data (keel-board: outbox, daemon, caches, logs; keel-master: a folder per project)
+    ├── config/                # that plugin's settings (keel: board/ with .env, board-settings.json, gcs.env)
+    └── data/                  # its data (keel: board/ with outbox, daemon, caches, logs; keel-master: a folder per project)
 ```
 
-A Mac from before moves itself when it updates: each folder is renamed, and its
-old path (`~/.config/keel`, `~/.claude/keel-time`,
-`~/.claude/plugins/data/keel-board/mac`) stays as a link to the new one, so open
-sessions keep working. `keel doctor` (`home`) says when something has not
-moved. Tokens stay in the Keychain; sessions, transcripts and installed plugins
-stay in Claude Code's folder.
+Tokens stay in the Keychain; sessions, transcripts and installed plugins stay in
+Claude Code's folder. Since keel 2.56 nothing is moved from the earlier places any
+more: on a Mac whose Keel is older than 2.54, first move `~/.keel/plugins/keel-board/data`
+to `~/.keel/plugins/keel/data/board` and its `config` to `~/.keel/plugins/keel/config/board`
+by hand, with the board stopped.
 
 ### How config and secrets work
 
@@ -187,7 +186,7 @@ stay in Claude Code's folder.
 |---|---|---|
 | Tokens (Linear, Slack, Grain, backup key) | macOS Keychain, service `keel.<tool>` | the CLIs, the keel-board daemon and board |
 | Plain settings (project path, …) | `~/.keel/config/keel.env`, a plugin's own in `~/.keel/plugins/<plugin>/config/` | the same, plus hooks and launchers |
-| keel-board store settings | `~/.keel/plugins/keel-board/config/.env` | keel-board |
+| keel-board store settings | `~/.keel/plugins/keel/config/board/.env` | keel-board |
 | Plugin folders | Keel's: its own copies, `~/.keel/plugins/<plugin>/code/current` (a clone: the dev marker, `~/.keel/config/dev.json`); a project's own plugins: Claude Code's `known_marketplaces.json` and `installed_plugins.json` | `keel root`, the `~/.local/bin` shims, keel-board |
 
 `keel config` (and the `/keel:config` skill) reads and changes them; tokens are

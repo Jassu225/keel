@@ -83,7 +83,7 @@ test('what isn’t Keel’s: below Keel’s own, programs first; one yes counts 
 
 test('the shared list decides Keel’s rows: one just added shows before any Mac has it, one taken off goes at once', () => {
   const devices = [mac('a', 'A', status([{ key: 'keel@keel', claude: ok('1.0.0') }, { key: 'keel-slack@keel', claude: ok('1.0.0') }]))];
-  const t = pluginTable(devices, 'a', 'p', null, undefined, ['keel-board@keel', 'keel-linear@keel']);
+  const t = pluginTable(devices, 'a', 'p', null, undefined, ['keel-linear@keel']);
   assert.deepEqual(t.rows.map((r) => r.key), ['keel@keel', 'keel-linear@keel']);
   assert.equal(t.rows[1].cells[cellId('a', 'claude')], null);
   assert.equal(t.macs[0].toFix, 0);

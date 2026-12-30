@@ -13,7 +13,7 @@
 # (keel-board-dev off, going back from a newer clone to the installed copy, sets it).
 #
 # kb_keel_copy_root <this copy's version> [<this plugin folder> <data folder>]: Keel's own copy
-# (board/ in ~/.keel/plugins/keel/code/current, else ~/.keel/plugins/keel-board/code/current:
+# (board/ in ~/.keel/plugins/keel/code/current:
 # keel-home.sh kh_copy_root; docs/app-neutral-setup-plan.md "Step 3") and a Claude
 # Code cache copy are two folders of one release, and each session start used to flip the daemon
 # and the board between them. When THIS folder is a Claude Code cache copy (under

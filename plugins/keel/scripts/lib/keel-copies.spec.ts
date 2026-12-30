@@ -160,62 +160,66 @@ test('applied lists bring a plugin in; update moves pointers upward and retires 
 test('use: back to a kept copy, held until a release newer than the one left; the one left ends the hold', () => {
   const m = mac({ installed: ['keel', 'keel-slack'] });
   run('ensure', m.env, m.quiet);
-  m.bump('keel', '2.40.0');
+  m.bump('keel', '2.54.0');
   run('update', m.env, m.quiet);
-  m.bump('keel', '2.41.0');
+  m.bump('keel', '2.60.0');
   run('update', m.env, m.quiet);
+  m.bump('keel', '2.61.0');
+  run('update', m.env, m.quiet);
+  const BOARD_SAID = 'to run its board: KEEL_BOARD_ALLOW_OLDER=1 keel board restart';
   const holds = () => status(m.env).find((x: { plugin: string }) => x.plugin === 'keel')?.heldFrom;
 
-  assert.deepEqual(use('keel', '2.40.0', m.env), { ok: true, from: '2.41.0', to: '2.40.0', held: '2.41.0' });
-  assert.equal(cur(m.home, 'keel'), '2.40.0');
+  assert.deepEqual(use('keel', '2.60.0', m.env), { ok: true, from: '2.61.0', to: '2.60.0', held: '2.61.0', board: BOARD_SAID });
+  assert.equal(cur(m.home, 'keel'), '2.60.0');
   const meta = (v: string) => JSON.parse(readFileSync(join(codeDir('keel', m.home), '.meta', `${v}.json`), 'utf8'));
-  assert.equal(meta('2.40.0').retiredAt, null, 'in use again: never cleaned up');
-  assert.ok(meta('2.41.0').retiredAt);
+  assert.equal(meta('2.60.0').retiredAt, null, 'in use again: never cleaned up');
+  assert.ok(meta('2.61.0').retiredAt);
   // The release left is not taken again; check, update and ensure agree. Other plugins still move.
   m.bump('keel-slack', '0.6.0');
-  assert.deepEqual(run('check', m.env, m.quiet).plugins.find((x: { plugin: string }) => x.plugin === 'keel'), { plugin: 'keel', from: '2.40.0', to: '2.40.0' });
+  assert.deepEqual(run('check', m.env, m.quiet).plugins.find((x: { plugin: string }) => x.plugin === 'keel'), { plugin: 'keel', from: '2.60.0', to: '2.60.0' });
   assert.equal(run('update', m.env, m.quiet).state, 'updated');
   assert.equal(cur(m.home, 'keel-slack'), '0.6.0');
-  assert.equal(cur(m.home, 'keel'), '2.40.0');
+  assert.equal(cur(m.home, 'keel'), '2.60.0');
   assert.equal(run('update', m.env, m.quiet).state, 'current');
   assert.equal(run('ensure', m.env, m.quiet).state, 'current');
 
-  // Further back: still held from the newest one left; a keel that doesn't know holds is said so.
-  const back = use('keel', '1.0.0', m.env);
-  assert.equal(back.ok && back.held, '2.41.0');
-  assert.match((back.ok && back.warning) || '', /does not know this hold/);
+  // Further back: still held from the newest one left.
+  const back = use('keel', '2.54.0', m.env);
+  assert.equal(back.ok && back.held, '2.61.0');
   // However long the hold lasts, the one left stays: it is the way out.
   cleanup(m.home, Date.now() + 90 * 24 * 3600 * 1000);
-  assert.ok(existsSync(join(codeDir('keel', m.home), '2.41.0')));
-  assert.equal(existsSync(join(codeDir('keel', m.home), '2.40.0')), false);
+  assert.ok(existsSync(join(codeDir('keel', m.home), '2.61.0')));
+  assert.equal(existsSync(join(codeDir('keel', m.home), '2.60.0')), false);
   // Forward to the one left: no hold any more.
-  assert.equal(holds(), '2.41.0');
-  assert.deepEqual(use('keel', '2.41.0', m.env), { ok: true, from: '1.0.0', to: '2.41.0', held: null });
+  assert.equal(holds(), '2.61.0');
+  assert.deepEqual(use('keel', '2.61.0', m.env), { ok: true, from: '2.54.0', to: '2.61.0', held: null });
   assert.equal(holds(), undefined);
 
   // A newer release ends a hold by itself, and an old hold file says nothing then.
-  use('keel', '1.0.0', m.env);
-  m.bump('keel', '2.42.0');
+  use('keel', '2.54.0', m.env);
+  m.bump('keel', '2.62.0');
   assert.equal(run('check', m.env, m.quiet).state, 'available');
   run('update', m.env, m.quiet);
-  assert.equal(cur(m.home, 'keel'), '2.42.0');
+  assert.equal(cur(m.home, 'keel'), '2.62.0');
   assert.equal(holds(), undefined);
-  m.bump('keel', '2.43.0');
+  m.bump('keel', '2.63.0');
   run('update', m.env, m.quiet);
-  assert.equal(cur(m.home, 'keel'), '2.43.0');
+  assert.equal(cur(m.home, 'keel'), '2.63.0');
 });
 
 test('use: refuses what is not a kept copy, and changes nothing', () => {
   const m = mac({ installed: ['keel'] });
   run('ensure', m.env, m.quiet);
+  m.bump('keel', '2.60.0');
+  run('update', m.env, m.quiet);
   const why = (p: string, v: string) => { const r = use(p, v, m.env); return r.ok ? '' : r.reason; };
-  assert.match(why('keel', '0.9.0'), /no copy of keel 0\.9\.0 here \(there are: 1\.0\.0\)/);
+  assert.match(why('keel', '2.59.0'), /no copy of keel 2\.59\.0 here \(there are: 1\.0\.0, 2\.60\.0\)/);
   assert.match(why('keel-slack', '0.5.0'), /no copy of keel-slack in use/);
   assert.match(why('../keel', '1.0.0'), /not a plugin's name/);
   assert.match(why('keel', 'current'), /not a version/);
   assert.match(why('keel', '../1.0.0'), /not a version/);
-  assert.equal(cur(m.home, 'keel'), '1.0.0');
-  assert.deepEqual(use('keel', '1.0.0', m.env), { ok: true, from: '1.0.0', to: '1.0.0', held: null });
+  assert.equal(cur(m.home, 'keel'), '2.60.0');
+  assert.deepEqual(use('keel', '2.60.0', m.env), { ok: true, from: '2.60.0', to: '2.60.0', held: null });
   assert.equal(existsSync(join(codeDir('keel', m.home), '.meta', 'hold.json')), false);
   const cli = spawnSync(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), '..', 'keel-copies.mjs'), 'use', 'keel'], { env: m.env, encoding: 'utf8' });
   assert.equal(cli.status, 2);
@@ -308,117 +312,19 @@ test('a stale lock is taken by one run only', () => {
   unlock(file);
 });
 
-// ── keel-board is part of keel (docs/keel-board-merge-plan.md) ──
+// ── keel-board is keel's board/ ──
 
-/** Release `version` of keel with the board inside; keel-board leaves the marketplace. */
-function merged(m: ReturnType<typeof mac>, version: string): void {
-  put(join(m.remote, '.claude-plugin', 'marketplace.json'), JSON.stringify({
-    name: 'keel',
-    plugins: ['keel', 'keel-slack', 'keel-master'].map((n) => ({ name: n, source: `./plugins/${n}` })),
-  }));
-  rmSync(join(m.remote, 'plugins', 'keel-board'), { recursive: true, force: true });
-  put(join(m.remote, 'plugins', 'keel', 'board', '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'keel-board', version }));
-  m.bump('keel', version);
-}
-/** keel-board's own copy, as a Mac from before the merge has it. */
-function ownBoard(home: string, version: string): void {
-  const dir = codeDir('keel-board', home);
-  put(join(dir, version, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'keel-board', version }));
-  put(join(dir, '.meta', `${version}.json`), JSON.stringify({ version, retiredAt: null }));
-  rmSync(join(dir, 'current'), { force: true });
-  symlinkSync(version, join(dir, 'current'));
-}
-const LINK = '../../keel/code/current/board';
-const boardMeta = (home: string, v: string) => JSON.parse(readFileSync(join(codeDir('keel-board', home), '.meta', `${v}.json`), 'utf8'));
-
-test('the board: keel-board\'s current becomes a link to keel\'s board/, its own copies retired; never a version again', () => {
+test('the board: never a copy of its own, and `use` refuses it and a keel from before it was inside', () => {
   const m = mac({ installed: ['keel', 'keel-board'] });
-  run('ensure', m.env, m.quiet);
-  ownBoard(m.home, '0.1.0');
-  put(join(codeDir('keel-board', m.home), '.meta', 'hold.json'), JSON.stringify({ version: '0.1.0', left: '0.2.0' }));
-  merged(m, '2.54.0');
-  const r = run('update', m.env, m.quiet);
-  assert.equal(r.state, 'updated', r.reason ?? '');
-  assert.equal(r.reason, null, 'a marketplace without keel-board is no failure');
+  put(join(m.remote, 'plugins', 'keel', 'board', '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'keel-board', version: '2.54.0' }));
+  m.bump('keel', '2.54.0');
+  const r = run('ensure', m.env, m.quiet);
   assert.equal(r.plugins.find((x: { plugin: string }) => x.plugin === 'keel-board'), undefined);
-  assert.equal(cur(m.home, 'keel-board'), LINK);
-  assert.equal(keelCopyRoot('keel-board', m.home), join(codeDir('keel', m.home), '2.54.0', 'board'));
-  assert.equal(currentVersion('keel-board', m.home), null);
-  assert.equal(heldFrom('keel-board', m.home), null);
-  assert.equal(existsSync(join(codeDir('keel-board', m.home), '.meta', 'hold.json')), false, 'held with keel now');
-  const row = status(m.env).find((x: { plugin: string }) => x.plugin === 'keel-board');
-  assert.deepEqual(row, { plugin: 'keel-board', current: null, partOf: 'keel', copies: ['0.1.0'] });
-  const retired = boardMeta(m.home, '0.1.0').retiredAt;
-  assert.ok(retired, 'retired when the link took over');
-  // Again: nothing changes, and a check says nothing of it.
-  const ino = lstatSync(join(codeDir('keel-board', m.home), 'current')).ino;
-  assert.equal(run('update', m.env, m.quiet).state, 'current');
-  assert.equal(run('ensure', m.env, m.quiet).state, 'current');
-  assert.equal(lstatSync(join(codeDir('keel-board', m.home), 'current')).ino, ino);
-  assert.equal(boardMeta(m.home, '0.1.0').retiredAt, retired);
-  assert.equal(run('check', m.env, m.quiet).plugins.find((x: { plugin: string }) => x.plugin === 'keel-board'), undefined);
-  // 14 days later the old copy goes; the link stays.
-  cleanup(m.home, Date.now() + 15 * 864e5, m.quiet);
-  assert.equal(existsSync(join(codeDir('keel-board', m.home), '0.1.0')), false);
-  assert.equal(cur(m.home, 'keel-board'), LINK);
-  assert.ok(existsSync(join(codeDir('keel-board', m.home), 'current', '.claude-plugin', 'plugin.json')));
-});
-
-test('the board: an older updater moved keel already: ensure (keel setup shims) and link-board still make the link', () => {
-  const m = mac({ installed: ['keel'] });
-  run('ensure', m.env, m.quiet);
-  merged(m, '2.54.0');
-  run('update', m.env, m.quiet);
-  assert.equal(cur(m.home, 'keel-board'), LINK, 'also on a Mac that never had keel-board');
-  ownBoard(m.home, '0.1.0');
-  const r = run('ensure', m.env, m.quiet, 'keel');
-  assert.equal(r.state, 'current');
-  assert.equal(cur(m.home, 'keel-board'), LINK);
-  assert.ok(boardMeta(m.home, '0.1.0').retiredAt);
-  ownBoard(m.home, '0.1.0');
-  const cli = spawnSync(process.execPath, [SCRIPT, 'link-board'], { env: m.env, encoding: 'utf8' });
-  assert.equal(cli.status, 0, cli.stderr);
-  assert.equal(cur(m.home, 'keel-board'), LINK);
-  // A check and a run for the other marketplaces only leave it alone.
-  ownBoard(m.home, '0.1.0');
-  run('check', m.env, m.quiet);
-  run('ensure', m.env, m.quiet, 'others');
-  assert.equal(cur(m.home, 'keel-board'), '0.1.0');
-});
-
-test('the board: use keel from before the merge puts keel-board back on its own newest copy; moving up links it again', () => {
-  const m = mac({ installed: ['keel'] });
-  run('ensure', m.env, m.quiet);
-  ownBoard(m.home, '0.1.0');
-  ownBoard(m.home, '0.2.0');
-  merged(m, '2.54.0');
-  run('update', m.env, m.quiet);
-  const refused = use('keel-board', '0.2.0', m.env);
-  assert.match(refused.ok ? '' : refused.reason, /part of keel now: keel setup copies use keel <version>/);
-
-  const back = use('keel', '1.0.0', m.env);
-  assert.match((back.ok && back.board) || '', /keel-board is on its own copy 0\.2\.0/);
-  assert.equal(cur(m.home, 'keel-board'), '0.2.0');
-  assert.equal(boardMeta(m.home, '0.2.0').retiredAt, null, 'in use: never cleaned up');
-  assert.ok(boardMeta(m.home, '0.1.0').retiredAt);
-  assert.equal(keelCopyRoot('keel-board', m.home), join(codeDir('keel-board', m.home), '0.2.0'));
-  run('update', m.env, m.quiet);
-  assert.equal(cur(m.home, 'keel-board'), '0.2.0', 'keel is held, so is its board');
-
-  const up = use('keel', '2.54.0', m.env);
-  assert.equal(up.ok && up.board, undefined);
-  assert.equal(cur(m.home, 'keel-board'), LINK);
-  assert.ok(boardMeta(m.home, '0.2.0').retiredAt);
-
-  // No copy of its own left: still goes back, and says so.
-  for (const v of ['0.1.0', '0.2.0']) rmSync(join(codeDir('keel-board', m.home), v), { recursive: true, force: true });
-  const bare = use('keel', '1.0.0', m.env);
-  assert.equal(bare.ok, true, bare.ok ? '' : bare.reason);
-  assert.match((bare.ok && bare.board) || '', /board isn't on this Mac/);
-  assert.equal(cur(m.home, 'keel-board'), null);
-  assert.equal(keelCopyRoot('keel-board', m.home), null);
-  use('keel', '2.54.0', m.env);
-  assert.equal(cur(m.home, 'keel-board'), LINK);
+  assert.equal(existsSync(codeDir('keel-board', m.home)), false);
+  const board = use('keel-board', '0.2.0', m.env);
+  assert.match(board.ok ? '' : board.reason, /part of keel: keel setup copies use keel <version>/);
+  const old = use('keel', '2.53.3', m.env);
+  assert.match(old.ok ? '' : old.reason, /from before 2\.54\.0/);
 });
 
 // ── other marketplaces ("Step 5b") ──────────────────────────────────────────
@@ -557,7 +463,8 @@ test('others: requires keel-board is answered by the board inside keel', () => {
   assert.equal(entry(run('check', { ...m.env, KEEL_COPIES_VERSIONS: '{"keel":"2.54.0"}' }, m.quiet, 'others'), 'ks-own')?.to, '0.1.0');
   assert.match(entry(run('check', { ...m.env, KEEL_COPIES_VERSIONS: '{"keel":"2.53.3"}' }, m.quiet, 'others'), 'ks-own')?.held ?? '', /requires keel-board/);
   // What is here: the board/ of keel's copy.
-  merged(m, '2.54.0');
+  put(join(m.remote, 'plugins', 'keel', 'board', '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'keel-board', version: '2.54.0' }));
+  m.bump('keel', '2.54.0');
   run('update', m.env, m.quiet, 'keel');
   assert.equal(run('update', m.env, m.quiet, 'others').state, 'updated');
   assert.equal(cur(m.home, 'ks-own'), '0.1.0');

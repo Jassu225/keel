@@ -51,7 +51,7 @@ test('a Codex session and its subagent: backed up, deleted, restored, and Codex 
     put(join(home, '.keel/config/projects.json'), JSON.stringify({ v: 1, projects: { [P]: { id: P, name: 'demo', roots: [main], remotes: [] } } }))
     put(join(data, 'tracked.json'), JSON.stringify({ [join(main, '.git')]: { id: P, name: 'demo', root: main, backup: true } }))
     const settings = JSON.stringify({ gcsArchive: { enabled: true, bucket: 'b', prefix: 'kb' } })
-    for (const f of [join(data, 'board-settings.json'), join(home, 'board-config/board-settings.json'), join(home, '.keel/plugins/keel-board/config/board-settings.json')]) put(f, settings)
+    for (const f of [join(data, 'board-settings.json'), join(home, 'board-config/board-settings.json'), join(home, '.keel/plugins/keel/config/board/board-settings.json')]) put(f, settings)
     // Not spawnSync: the bucket answers from this process.
     const board = async (script, ...args) => {
       const p = spawn(process.execPath, ['--import', TSX, join(BOARD, `${script}.ts`), '--project', P, '--unit', 'DEM-1', '--json', ...args], {

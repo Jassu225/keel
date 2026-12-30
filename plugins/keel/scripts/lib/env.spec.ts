@@ -1,6 +1,6 @@
 // Run: node --import tsx --test lib/env.spec.ts
 // The config lookup order (lib/env.ts, mirrored by lib/keel-config.sh):
-// real env > Keel store (Keychain secrets, ~/.config/keel/<ns>.env) > legacy files.
+// real env > Keel store (Keychain secrets, ~/.keel/config/<ns>.env) > legacy files.
 import assert from 'node:assert/strict'
 import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'

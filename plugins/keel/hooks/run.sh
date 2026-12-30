@@ -9,8 +9,7 @@
 #      unless it is older than the plugin Claude Code loaded (a copy whose update failed
 #      while Claude Code's went through: the newer scripts beside the newer module)
 #   4. the plugin Claude Code loaded (this file's own plugin)
-# keel-board is board/ inside keel (docs/keel-board-merge-plan.md): 2 is <root>/plugins/keel/board,
-# then <root>/plugins/keel-board; 3 is keel's code/current/board, then keel-board's own copy.
+# keel-board is board/ inside keel: 2 is <root>/plugins/keel/board, 3 keel's code/current/board.
 # stdin, stdout, the arguments and the exit code pass through (exec). Kept small and
 # stable: this file runs from Claude Code's copy, so a change to it reaches a session only
 # with the next Claude Code update of the plugin. The same file is in keel, keel-board and
@@ -52,13 +51,11 @@ if [ -z "$r" ] && [ -f "${KEEL_CONFIG_DIR:-$HOME/.keel/config}/dev.json" ]; then
   d="$(sed -n 's/^.*"root"[[:space:]]*:[[:space:]]*"\([^"]*\)".*$/\1/p' "${KEEL_CONFIG_DIR:-$HOME/.keel/config}/dev.json" 2>/dev/null | head -1)"
   if [ -n "$d" ]; then
     r="${d%/}/plugins/$sub"
-    [ -f "$r/$s" ] || r="${d%/}/plugins/$p"
     [ -f "$r/$s" ] || r=""
   fi
 fi
 if [ -z "$r" ]; then
   c="$HOME/.keel/plugins/$copy"
-  [ -f "$c/$s" ] || c="$HOME/.keel/plugins/$p/code/current"
   if [ -f "$c/$s" ]; then
     r="$(cd "$c" 2>/dev/null && pwd -P)"
     [ -n "$r" ] && _older "$r" "$here" && r=""

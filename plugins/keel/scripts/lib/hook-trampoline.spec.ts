@@ -113,7 +113,7 @@ test('run.sh: a copy older than the plugin Claude Code loaded is skipped; same o
   assert.equal(w.run().stdout, 'copy 1.10.1|a b c|IN', 'an unknown version is not older')
 })
 
-test("run.sh, keel-board: the dev clone's keel/board before its plugins/keel-board; keel's copy's board/ before keel-board's own copy", () => {
+test("run.sh, keel-board: the dev clone's keel/board, then keel's copy's board/; never a folder from before the board was in keel", () => {
   const home = realpathSync(mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'keel-run-')))
   const script = (root: string, label: string) => {
     const f = join(root, 'scripts', 'hello.sh')
@@ -134,14 +134,14 @@ test("run.sh, keel-board: the dev clone's keel/board before its plugins/keel-boa
   }
   assert.equal(run(), 'app')
   copy('keel-board', '0.53.1', '', 'own copy')
-  assert.equal(run(), 'own copy')
+  assert.equal(run(), 'app')
   copy('keel', '2.54.0', 'board', 'board copy')
   assert.equal(run(), 'board copy')
   const clone = join(home, 'git', 'keel')
   mkdirSync(join(home, '.keel', 'config'), { recursive: true })
   writeFileSync(join(home, '.keel', 'config', 'dev.json'), JSON.stringify({ root: clone }))
   script(join(clone, 'plugins', 'keel-board'), 'old clone')
-  assert.equal(run(), 'old clone')
+  assert.equal(run(), 'board copy')
   script(join(clone, 'plugins', 'keel', 'board'), 'clone board')
   assert.equal(run(), 'clone board')
 })

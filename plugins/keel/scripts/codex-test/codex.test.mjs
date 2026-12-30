@@ -692,12 +692,12 @@ test('Keel in Codex', { skip }, async t => {
     const files = ['keel.rules', 'keel-messaging.rules'].flatMap(f => ['--rules', join(codexHome, 'rules', f)])
     // --resolve-host-executables is what Codex does when it runs a command: without it a check ignores the path.
     const decision = line => JSON.parse(execFileSync('codex', ['execpolicy', 'check', '--resolve-host-executables', ...files, ...line.split(' ')], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })).decision ?? null
-    for (const c of ['linear issue get ABC-1', 'linear issue list', 'keel time', 'keel project profile --json', 'slack message thread C1 1.2', 'keel-board peers --md', 'keel session restart', 'keel-messaging peers --md', 'keel-board auto status', 'keel-messaging send master --text-file /w/KAR-1/resources/ask.md --wait-reply 20m', 'keel-messaging send KAR-1 hi', 'keel board peers --md', 'keel board auto status', 'keel board desk show KS-D7']) assert.equal(decision(c), 'allow', c)
-    for (const c of ['linear issue update ABC-1 --state Done', 'linear comment create ABC-1 hi', 'slack message send C1 hi', 'codex queue --thread A:X-1 --message hi', 'keel worktree remove x', 'keel-board device-run self ping', 'keel-board auto on', 'keel-board auto off', 'keel board device-run self ping', 'keel board auto on', 'keel board auto off', 'keel board update']) assert.equal(decision(c), 'prompt', c)
+    for (const c of ['linear issue get ABC-1', 'linear issue list', 'keel time', 'keel project profile --json', 'slack message thread C1 1.2', 'keel session restart', 'keel-messaging peers --md', 'keel-messaging send master --text-file /w/KAR-1/resources/ask.md --wait-reply 20m', 'keel-messaging send KAR-1 hi', 'keel board peers --md', 'keel board auto status', 'keel board desk show KS-D7']) assert.equal(decision(c), 'allow', c)
+    for (const c of ['linear issue update ABC-1 --state Done', 'linear comment create ABC-1 hi', 'slack message send C1 hi', 'codex queue --thread A:X-1 --message hi', 'keel worktree remove x', 'keel board device-run self ping', 'keel board auto on', 'keel board auto off', 'keel board update']) assert.equal(decision(c), 'prompt', c)
     for (const c of ['keel project profile --set /x', 'keel project profile set a b', 'keel project add', 'keel board open', 'keel board master stop']) assert.equal(decision(c), null, c)
     // Every program an allow rule names is pinned to the shim in ~/.local/bin (the home path written out); no other path matches.
     for (const prog of [...allowedPrograms(readFileSync(join(KEEL, 'codex/keel.rules'), 'utf8')), 'keel-messaging']) {
-      const args = { keel: 'time', 'keel-board': 'peers', linear: 'issue list', slack: 'channel list', grain: 'recording list', 'keel-messaging': 'peers' }[prog]
+      const args = { keel: 'time', linear: 'issue list', slack: 'channel list', grain: 'recording list', 'keel-messaging': 'peers' }[prog]
       assert.equal(decision(`${home}/.local/bin/${prog} ${args}`), 'allow', `${prog}: the shim by its full path`)
       for (const other of [`./${prog}`, `/tmp/${prog}`, `${home}/.local/${prog}`, `${wt}/${prog}`]) assert.equal(decision(`${other} ${args}`), null, other)
     }
@@ -1313,7 +1313,7 @@ test('the rendered rules: a command that writes a file to a path it is given ask
   try {
     // The rules as `keel setup codex` writes them for a Mac: pinned to shims that exist (--resolve-host-executables looks at the file).
     const h = join(dir, 'home'), shim = n => join(h, '.local/bin', n)
-    for (const n of ['keel', 'keel-board', 'linear', 'slack', 'grain']) { put(shim(n), '#!/bin/sh\n'); chmodSync(shim(n), 0o755) }
+    for (const n of ['keel', 'linear', 'slack', 'grain']) { put(shim(n), '#!/bin/sh\n'); chmodSync(shim(n), 0o755) }
     put(join(dir, 'keel.rules'), renderRules(readFileSync(join(KEEL, 'codex/keel.rules'), 'utf8'), h))
     const decision = line => { const [prog, ...args] = line.split(' '); return JSON.parse(execFileSync('codex', ['execpolicy', 'check', '--resolve-host-executables', '--rules', join(dir, 'keel.rules'), shim(prog), ...args], { env: { ...process.env, CODEX_HOME: join(dir, 'codex') }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })).decision ?? null }
     for (const c of [

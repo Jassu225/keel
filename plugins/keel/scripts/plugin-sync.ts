@@ -40,7 +40,7 @@ import { claudeApp, json, writeSwitches } from './lib/apps/claude.js';
 import { codexApp } from './lib/apps/codex.js';
 import { describe, tilde } from './lib/apps/text.js';
 import { codeDir, keelCopyRoot, marketplacesDir, pluginDir } from './lib/keel-home.mjs';
-import { KEEL_MARKET, dependsOnKeel, inKeel } from './lib/plugin-list-edit.js';
+import { KEEL_MARKET, dependsOnKeel } from './lib/plugin-list-edit.js';
 import { livePluginRoot } from './lib/plugin-refs.js';
 import { pluginRow, projectsHere, readState, toolChoice, toolRow, toolState, toolsOf } from './lib/external.js';
 import { type CodexStatus, type PluginStatus, pluginStatus, statusLines } from './lib/plugin-status.js';
@@ -461,8 +461,7 @@ function moveInstalls(entries: ProjectEntry[], attempts: Record<string, Attempt>
 /** `apply --dev` on a Mac that has moved: install for the user, then on in that checkout. */
 function devInstall(root: string, keys: string[]): number {
   const mac = macInput(null);
-  // An older caller still names what is part of keel now.
-  for (const key of keys.filter((k) => !inKeel(k))) {
+  for (const key of keys) {
     const mayOn = mayTurnOn(key, mac);
     say(claude.install({ app: 'claude', kind: 'install', key, root, scope: 'user', mayOn }));
     say(claude.switch({ app: 'claude', kind: 'switch', file: path.join(root, '.claude', 'settings.local.json'), set: Object.fromEntries(mayOn.map((k) => [k, true])) }));
@@ -508,8 +507,7 @@ function doctorLines(): string[] {
   const byPerson = Object.keys(on).filter((k) => on[k] === true && tracked(k) && !marker.switchOff?.includes(k)).sort();
   if (byPerson.length) check('claude:user-on', 'info', true, `on for the whole user by your own switch, so on in every folder (Keel leaves them on): ${byPerson.join(', ')}`);
   for (const key of Object.keys(records).sort()) {
-    // A leftover install of what is part of keel now is only switched off, never asked away.
-    if (inKeel(key) || named.has(key) || on[key] === true || !tracked(key) || !entries(key).some((e) => e.scope === 'user')) continue;
+    if (named.has(key) || on[key] === true || !tracked(key) || !entries(key).some((e) => e.scope === 'user')) continue;
     check(`claude:unlisted:${key}`, 'info', false, `${key} is installed for the whole user and no project's list names it`, `claude plugin uninstall ${key} --scope user --keep-data`);
   }
   return out;
@@ -667,8 +665,7 @@ function main(): number {
       out.push({ id: e.id, name: e.name, state: 'waiting', did: [], problems: prev?.problems ?? [], notes: [], turnedOff: [], notice: false });
       continue;
     }
-    const shown = list.filter((k) => !inKeel(k));
-    say(`${e.name}: ${shown.length ? shown.join(', ') : 'only keel'}`);
+    say(`${e.name}: ${list.length ? list.join(', ') : 'only keel'}`);
     const r = syncProject(e);
     if (DRY) {
       for (const p of r.problems) say(`  ${r.state === 'conflict' ? 'conflict' : 'would fail'}: ${p}`);

@@ -5,14 +5,6 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
 
 ## Codex (this Mac's own setup)
 
-- **Drop the clean-up of a leftover Codex proxy** (`lib/session-env.sh`,
-  `kse_codex_proxy_names`, and what calls it: `lib/terminal.sh`, `keel-claude`,
-  `keel-codex`, keel-board's `scripts/bootstrap.sh`) once no Mac has
-  `network_proxy = true` in `~/.codex/config.toml` any more. The rest of the proxy
-  left Keel in 2.49.0; the clean-up of tokens in the same file stays. Mac A has no
-  such line (checked 2026-12-26); check Mac B. Goes together with "Remove what the
-  merge of keel-board into keel left for older code".
-
 - **Pin the allow rules in `~/.codex/rules/default.rules`.** Codex matches an
   allow rule by the command's name, not by where the program lives, so a
   session can write its own `./<name>` script and run it outside the sandbox
@@ -188,10 +180,6 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
   Offline mode (the cached snapshot first) and the outbox overlay move from each
   stream onto the shared copy. The work is in `web/app/api/store/live/route.ts`
   plus a new hub module.
-- **Remove `ks-flow inbox-check` once Plannotator reclaims its own Tailscale
-  mappings after a reboot.** It is a stopgap: the restarted Inbox refuses
-  to publish over its own leftover `tailscale serve` mapping (on its port, and
-  on the 8443 link door).
 
 ## ks
 
@@ -212,48 +200,19 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
   PATH holds a plugin folder older than the installed version. Noted with the
   user on 2026-12-18.
 
-- **Remove what the merge of keel-board into keel left for older code** (user, 2026-12-25).
-  The merge shipped in keel 2.54.0; both Macs run it since 2026-12-26, with a clean doctor for
-  it. Wait until both have run without trouble for a while and nobody would go back to an older
-  release any more (the user says when). Do it together with "Drop the clean-up of a leftover
-  Codex proxy" above. To remove (`docs/keel-board-merge-plan.md`):
-  - The second place the resolver looks for `keel-board`: after keel's own `board/`, an older
-    copy in `~/.keel/plugins/keel-board/code/current` or an older clone's
-    `plugins/keel-board` (`keel-root.sh`, `keel-home.*`, `ksroot.ts` and their twins, the
-    shims, the cases in `fixtures/keel-root.json`).
-  - The `code/current` link, and what puts it back on an old copy when a person goes back to
-    a keel from before 2.54.0 (`linkBoard`, `BOARD_SINCE` in `keel-copies.mjs`).
-  - The links at `~/.keel/plugins/keel-board/{data,config}` and the code that moves those two
-    (`moveBoard` in `keel-home-move.mjs`, step 1b of `bootstrap.sh`, the daemon's start, the
-    events file's old name in `checkpoints.ts`). First point the links inside the data folder
-    (`.env`, `board-settings.json`) at `keel/config/board`: they still go through the old path.
-  - The `keel-board` shim, its sandbox entries and its Codex rules, once nothing calls it.
-  - A leftover `keel-board@keel`: take it off the shared lists, then remove what ignores it and
-    switches it off (`inKeel` in `plugin-list-edit.ts` and its callers, `boardApart` in
-    `lib/apps/claude.ts`, the skipped entry in `release-announce.ts`).
-  - In `keel board update`, building first when the daemon is from an older release.
-  - The upgrade tests from releases before 2.54.0 (`upgrade.spec.ts`, `upgrade-merge.spec.ts`,
-    `upgrade-release.spec.ts`).
-  - By hand, on each Mac: `claude plugin uninstall keel-board@keel`; on Mac A also the copy in
-    `~/keel-board-before-merge` and the `~/.claude/settings.json` sandbox entries that name
-    `plugins/keel-board/bin/keel-board-dev`.
-
-- **Remove the move to `~/.keel` once every Mac has moved.** The release that
-  moved Keel's files (`docs/keel-home-plan.md`) carries code only for the move,
-  asked for by the user on 2026-12-17 to be cleaned up after it. Both Macs show the
-  new folders in `keel doctor` (2026-12-26). Once no session or worktree still runs
-  a keel before 2.20 or a keel-board before 0.33:
-  - Code: `keel-home-move.mjs` (both copies) and what calls it (`home_move` in
-    `keel-setup`, step 1b of `ensure-setup.sh`, step 1b of the board's
-    `bootstrap.sh`), the "old folder while only that one is there" rule in
-    `keel-home.mjs` and `keel-home.sh`, the shim's line for the old config
-    folder (and its version mark), and the doctor's `home` checks.
-  - `bootstrap.sh`'s older one-time move from per-repo folders goes with it.
-  - On each Mac: the links at `~/.config/keel`, `~/.claude/keel-time`,
-    `~/.claude/plugins/data/keel-board/*`, and those inside `~/.keel` (`.env`,
-    `board-settings.json`, `device.json`, `master` in keel-board's `data/`;
-    `gcs.env`, `grain.env` in `config/`). Rebuild the board first: a build made
-    before the move names its old folder.
+- **Remove the old folders' leftovers on each Mac** (user, 2026-12-28). The code for them went in
+  keel 2.56.0. Once both Macs run it, on each: run `keel board restart` and restart sessions
+  opened before the update (their environment may name an old folder), look at each target, then
+  remove
+  - the links at `~/.config/keel`, `~/.claude/keel-time` and
+    `~/.claude/plugins/data/keel-board/*` (not `try/`), the folder `~/.keel/plugins/keel-board`
+    (its links and old copies), and the links inside `~/.keel` (`.env`, `board-settings.json`,
+    `device.json`, `master`, `plugin-options.env` in the board's data; `gcs.env`, `grain.env` in
+    `config/`). First check that no setting names a file by an old path (a key file);
+  - the `keel-board@keel` installs in Claude Code (`claude plugin uninstall keel-board@keel`), and
+    its sandbox entries (`keel setup claude-settings --yes`);
+  - on Mac A also `~/keel-board-before-merge`, and the lines in `~/.claude/settings.json` and
+    `~/.codex/rules/default.rules` that name `plugins/keel-board/bin/keel-board-dev`.
 
 - **Run each project's master in its own worktree.** Today the master runs in
   the project's main checkout, so it sees whatever branch and half-done work is

@@ -5,7 +5,7 @@
 // back to the live ones.
 import { lstatSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { boardHome, isNormalBoardData, normalBoardData, oldFolders, pluginDir, tryBoardData } from './keel-home.mjs';
+import { isNormalBoardData, normalBoardData, tryBoardData } from './keel-home.mjs';
 
 type Env = Record<string, string | undefined>;
 
@@ -93,23 +93,8 @@ const ere = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
  * --dir=<data folder>/pocketbase/pb_data`, so the port AND the data folder both
  * have to match. The live board's pattern therefore never matches the try
  * PocketBase (other port, other folder) and the try board's never the live one.
- * A daemon started before the normal folder moved (keel-home-move.mjs) named an
- * old path of it: those match too.
  */
-export function pocketbaseMatch(port: number, dataDir: string, home: string = homedir()): string {
+export function pocketbaseMatch(port: number, dataDir: string): string {
   const dir = dataDir.replace(/\/+$/, '');
-  const old = isNormalBoardData(dir, home)
-    ? [boardHome('data', home), pluginDir('keel-board', 'data', home), oldFolders(home).board].filter((p) => p !== dir && lexists(p))
-    : [];
-  const dirs = old.length ? `(${[dir, ...old].map(ere).join('|')})` : ere(dir);
-  return `pocketbase serve --http=127\\.0\\.0\\.1:${port} --dir=${dirs}/pocketbase/`;
-}
-
-function lexists(p: string): boolean {
-  try {
-    lstatSync(p);
-    return true;
-  } catch {
-    return false;
-  }
+  return `pocketbase serve --http=127\\.0\\.0\\.1:${port} --dir=${ere(dir)}/pocketbase/`;
 }

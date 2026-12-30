@@ -31,8 +31,7 @@
 # commands it runs so that they print plain text: with NO_COLOR every window of the new
 # app, and the Codex in it, would have no colours.
 # Also out, from any caller: Keel's tokens (the keel-board daemon loads them into its own
-# environment and hands them on to what it starts) and a Codex proxy left over from the
-# session that opened the window, whose proxy dies with it (lib/session-env.sh).
+# environment and hands them on to what it starts; lib/session-env.sh).
 # Terminal.app inherits nothing from the caller (`do script` runs in Terminal's own shell),
 # so only the Ghostty path needs this; keel-claude and keel-codex clean again at their top.
 #
@@ -75,7 +74,7 @@ ks_clean_env() {
   if [ -n "${CODEX_THREAD_ID:-}${CODEX_CI:-}" ]; then
     for v in NO_COLOR TERM COLORTERM LANG LC_CTYPE LC_ALL PAGER GIT_PAGER GH_PAGER; do KS_CLEAN+=(-u "$v"); done
   fi
-  kse_unset_args --window
+  kse_unset_args
   KS_CLEAN+=(${KSE_UNSET[@]+"${KSE_UNSET[@]}"})
 }
 

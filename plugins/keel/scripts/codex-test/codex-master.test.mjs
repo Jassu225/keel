@@ -179,9 +179,9 @@ n=$#; exec "${real}" --sandbox danger-full-access "\${@:2:n-2}" exec --skip-git-
 
   await t.test('without --app it takes the setting the daemon keeps in its settings file', () => {
     const dry = () => spawnSync(join(SCRIPTS, 'claude-keel-master'), ['--project', 'trial-abc', '--dry-run'], { env: { ...env, KEEL_APPS: 'claude,codex' }, cwd: main, encoding: 'utf8' })
-    put(join(home, '.keel/plugins/keel-board/config/board-settings.json'), JSON.stringify({ masters: { 'trial-abc': { deviceId: 'd', app: 'codex' } } }))
+    put(join(home, '.keel/plugins/keel/config/board/board-settings.json'), JSON.stringify({ masters: { 'trial-abc': { deviceId: 'd', app: 'codex' } } }))
     assert.match(dry().stdout, /app: +Codex/)
-    put(join(home, '.keel/plugins/keel-board/config/board-settings.json'), JSON.stringify({ masters: { 'trial-abc': { deviceId: 'd', app: 'other' } } }))
+    put(join(home, '.keel/plugins/keel/config/board/board-settings.json'), JSON.stringify({ masters: { 'trial-abc': { deviceId: 'd', app: 'other' } } }))
     assert.doesNotMatch(dry().stdout, /app: +Codex/)
   })
 

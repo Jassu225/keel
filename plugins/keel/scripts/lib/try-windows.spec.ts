@@ -98,7 +98,7 @@ function fixture() {
   const bin = join(base, 'bin')
   const stubDir = join(base, 'calls')
   const out = join(base, 'claude-out')
-  for (const d of [join(home, '.claude', 'plugins'), join(home, '.config', 'keel'), bin, stubDir]) mkdirSync(d, { recursive: true })
+  for (const d of [join(home, '.claude', 'plugins'), join(home, '.keel', 'config'), bin, stubDir]) mkdirSync(d, { recursive: true })
   for (const [name, body] of [['tmux', STUB_TMUX], ['screen', STUB_SCREEN], ['open', STUB_OPEN], ['osascript', STUB_OSASCRIPT], ['claude', STUB_CLAUDE], ['ps', STUB_PS], ['lsappinfo', '#!/bin/bash\nexit 1\n'], ['ioreg', STUB_IOREG]]) {
     writeFileSync(join(bin, name), body)
     chmodSync(join(bin, name), 0o755)
@@ -420,7 +420,7 @@ function blindFixture(boardExit = 0, { projects = 1, record = 'here' as string |
   const other = join(f.base, 'other-checkout')
   mkdirSync(other, { recursive: true })
   const entries = ids.map((id, n) => [id, { id, name: id.split('-')[0], roots: [n === 0 ? f.repo : join(other, String(n))] }])
-  writeFileSync(join(f.home, '.config', 'keel', 'projects.json'), JSON.stringify({ v: 1, projects: Object.fromEntries(listed ? entries : entries.slice(1)) }))
+  writeFileSync(join(f.home, '.keel', 'config', 'projects.json'), JSON.stringify({ v: 1, projects: Object.fromEntries(listed ? entries : entries.slice(1)) }))
   if (record !== null) {
     const dir = join(f.home, '.keel', 'plugins', 'keel', 'data', 'codex-sessions')
     mkdirSync(dir, { recursive: true })
@@ -641,7 +641,7 @@ function masterFixture() {
   writeFileSync(join(f.repo, '.claude', 'settings.local.json'), JSON.stringify({ enabledPlugins: { 'keel@keel': true, 'keel-board@keel': true } }))
   const entry = [{ scope: 'local', projectPath: f.repo }]
   writeFileSync(join(f.home, '.claude', 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins: { 'keel@keel': entry, 'keel-board@keel': entry } }))
-  writeFileSync(join(f.home, '.config', 'keel', 'projects.json'), JSON.stringify({ version: 1, projects: { [id]: { name: 'personal', roots: [f.repo] } } }))
+  writeFileSync(join(f.home, '.keel', 'config', 'projects.json'), JSON.stringify({ version: 1, projects: { [id]: { name: 'personal', roots: [f.repo] } } }))
   const file = join(dir, 'session.json')
   const old = { v: 1, sessionId: 'old', pid: 4242, tmuxPane: '%3', cwd: f.repo, startedAt: '2026-12-01T10:00:00.000Z', handoff: '/h.md' }
   writeFileSync(file, JSON.stringify(old))
@@ -700,12 +700,10 @@ test("a window opened from a session does not get that session's variables", () 
   assert.equal(readFileSync(join(f.base, 'open-env'), 'utf8').trim(), 'CLAUDE_CONFIG_DIR')
 })
 
-test("a window opened from a session gets none of Keel's tokens and no Codex proxy left over", () => {
+test("a window opened from a session gets none of Keel's tokens", () => {
   const f = fixture()
   const r = f.run('claude-keel-start', [f.repo], {
     ...GHOSTTY(f), SLACK_TOKEN: 'fake', LINEAR_API_KEY: 'fake', POCKETBASE_ADMIN_PASSWORD: 'fake', FIRESTORE_CREDENTIALS: '/fake', GCS_CREDENTIALS: '/fake',
-    HTTPS_PROXY: 'http://127.0.0.1:50885', all_proxy: 'socks5h://127.0.0.1:50886', NODE_USE_ENV_PROXY: '1',
-    GIT_SSH_COMMAND: "CODEX_PROXY_GIT_SSH_COMMAND=1 ssh -o ProxyCommand='nc -X 5 -x 127.0.0.1:50886 %h %p'",
   })
   assert.equal(r.status, 0, r.stderr + r.stdout)
   assert.equal(readFileSync(join(f.base, 'open-env'), 'utf8').trim(), '')

@@ -2,7 +2,7 @@
 
 A per-project Kanban board over your Claude Code sessions, plus macOS notifications the moment a session blocks waiting for you.
 
-The board is part of the **keel** plugin (`plugins/keel/board/`; since keel 2.54.0, before that a plugin of its own). It is installed, updated and versioned with Keel: its version is keel's. Its command is `keel board <sub>`; the old name, `keel-board`, stays on PATH for now and runs the same file. `keel-board` is still what the board, its daemon and its files are called.
+The board is part of the **keel** plugin (`plugins/keel/board/`; since keel 2.54.0, before that a plugin of its own). It is installed, updated and versioned with Keel: its version is keel's. Its command is `keel board <sub>` (`keel-board` until keel 2.56.0). `keel-board` is still what the board, its daemon and its files are called.
 
 `keel-board` watches the append-only JSONL transcripts Claude Code writes for every session, joins them to the keel workflow `state.yaml` files, and renders a live board. **Columns are the workflow phases defined per project** (from `state.yaml`), not hard-coded statuses. Cards are work-units (tickets/projects); each sits in the column of its current phase, and the Claude sessions working it contribute live activity + a "waiting on you" badge.
 
@@ -106,9 +106,7 @@ store` picks the store (`pocketbase`, or `firestore --project <id>
 
 The data folder is `~/.keel/plugins/keel/data/board`, and the config folder
 (`.env`, `board-settings.json`, `plugin-options.env`) is
-`~/.keel/plugins/keel/config/board`. A Mac from before has them in
-`~/.keel/plugins/keel-board/`: `bootstrap.sh` moves each once, only while
-neither the daemon nor the board runs, and leaves a link at the old path.
+`~/.keel/plugins/keel/config/board`.
 
 ### Brand-new setup
 
@@ -147,7 +145,7 @@ For a new person on a new Mac, from nothing. Each step is safe to re-run.
    With Claude Code's sandbox on, Claude running setup first asks you to run
    `! keel setup claude-settings --self` (only `keel setup` leaves the sandbox), then,
    once you agree, runs `keel setup claude-settings --yes` itself: the other Keel
-   commands' sandbox entries (`keel board`'s too, and its old name `keel-board`'s), the Keychain
+   commands' sandbox entries (`keel board`'s too), the Keychain
    deny rules and the statusline env.
 5. **Store.** PocketBase (local, this Mac only) needs nothing. For the shared
    Firestore board, get the `ks-flow-store@ks-flow` service-account key file
@@ -957,8 +955,7 @@ Settings → Devices shows each device's version, amber when it is behind.
 
 ## CLI (`keel board`; `bin/keel-board`)
 
-`keel board <sub>` runs `board/bin/keel-board`. The old `keel-board <sub>` is a
-shim onto the same file, for open sessions and plugins outside this repo.
+`keel board <sub>` runs `board/bin/keel-board`.
 
 | Command | Purpose |
 |---------|---------|
@@ -1739,15 +1736,7 @@ Agents can ask in the [Plannotator Inbox](https://docs.plannotator.ai/open-sourc
 - **Links.** `<url>#thread=<root id>&msg=<message id>` (the first waiting message), where `url` comes from `inbox.json` read every tick, since the Inbox's port changes when it restarts. The daemon reads `url`, `port` and `serverSession` only, never the token. `GET /api/inbox/health` decides `inboxRunning`; when the Inbox is closed the links say so (`plannotator inbox` starts it).
 - **Another Mac's card.** Each Inbox listens only on its own Mac, so another device's card had no Inbox link. With Plannotator's linked machines, two Inboxes are linked once over Tailscale (`plannotator inbox link`; `keel doctor` guides it), and each window shows both Macs' threads; a `#thread=<id>` link to the other Mac's thread opens there too.
   - **What each daemon publishes:** its Inbox's id and the ids linked with it, as `devices/{id}.inboxId` and `inboxLinks`. It reads them from `inbox/machines.json`: the ids only, never a link's token.
-  - **After a reboot: `keel board inbox-check`.** A stopgap until Plannotator fixes this. Tailscale keeps its `serve` mappings across a reboot, and the restarted Inbox then refuses to publish over its own leftover mapping, or to reuse its link door's: "Another tailscale serve mapping already uses port …". `keel board inbox-check` checks, in order:
-  1. Plannotator is installed.
-  2. Tailscale is running.
-  3. The Inbox runs.
-  4. There are no leftover mappings: a mapping on the Inbox's port or a link-door port (8443–8450) that points at a loopback port nothing listens on. Only those are removed.
-  5. The Inbox has a tailnet address.
-  6. The linked Macs are online.
-
-  It removes leftovers and starts or restarts the Inbox (published) as needed, up to two rounds, which is what a reboot can take. `--dry-run` only reports. The person runs it, since restarting the Inbox is theirs to do (Plannotator's own rule for agents).
+  - **After a reboot** the Inbox takes its own Tailscale mappings back (Plannotator 0.29.3 or newer). If it still says "Another tailscale serve mapping already uses port …": `tailscale serve --https=<port> off`, then `plannotator inbox restart`.
 - **The chips:** an "Inbox ↗" chip, beside Slack and PR whenever the card has Inbox threads, opens the first thread that waits on you, else the newest. "⏳ waiting: Inbox" opens that thread too. Both follow the same rule as the sash, below.
   - **The card:** when the viewing device's `inboxLinks` holds the owner's `inboxId`, the sash and the thread rows open the viewing device's own Inbox at that thread ("Inbox ↗ · B"). Otherwise they stay plain rows that say to open the Inbox on the owner, or to link the two Inboxes.
 
@@ -1782,7 +1771,7 @@ Any card with a reminder whose due time has **passed** gets a **red travelling-b
 
 **Requires `terminal-notifier`** (same as the other notifications). When reminders are enabled, `/settings` preflights it (`/api/reminders-preflight`) and offers an **Install** button (`brew install terminal-notifier`); the daemon also logs a one-line warning at startup if it's missing. Without it, every notification is a silent no-op.
 
-> Notifications only fire for sessions **in the tracked project**. The data dir (`<dataDir>` in this file) is one per Mac, `~/.keel/plugins/keel/data/board`, the same for hooks, daemon and board however Keel was loaded. In that layout `.env` and `board-settings.json` are beside it in `../config/`, `device.json` is in `~/.keel/config/`, and `<dataDir>/master/` is `~/.keel/plugins/keel-master/data/`; links in `<dataDir>` lead to them. Set **`KEEL_BOARD_DATA`** to use another folder, with everything in it. `src/lib/keel-home.mjs` and `scripts/keel-home.sh` know these paths; `bootstrap.sh` moved the folder there from `~/.claude/plugins/data/keel-board/mac` (`src/lib/keel-home-move.mjs`).
+> Notifications only fire for sessions **in the tracked project**. The data dir (`<dataDir>` in this file) is one per Mac, `~/.keel/plugins/keel/data/board`, the same for hooks, daemon and board however Keel was loaded. In that layout `.env` and `board-settings.json` are beside it in `../config/`, `device.json` is in `~/.keel/config/`, and `<dataDir>/master/` is `~/.keel/plugins/keel-master/data/`. Set **`KEEL_BOARD_DATA`** to use another folder, with everything in it. `src/lib/keel-home.mjs` and `scripts/keel-home.sh` know these paths.
 
 ## Desk (`/desk`)
 
@@ -1822,8 +1811,6 @@ update, the board's actions and plugin jobs (`jobEnv`, on top of its own
 filter). The daemon's own environment is unchanged. A child script that needs
 a token loads it itself (`loadDataEnv`, the Keel CLIs' Keychain lookup); a
 system tool (git, ps, lsof, tar, zstd, open) keeps the plain environment.
-`scripts/bootstrap.sh` also drops a leftover Codex proxy before it starts the
-board server, through keel's `lib/session-env.sh` when that is installed.
 
 A token kept only in keel-board's own `.env` is therefore no longer passed to
 sessions or plugin jobs (only the `linear` CLI of the Linear ribbon still gets

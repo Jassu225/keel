@@ -598,7 +598,7 @@ test('detectBuild: plugin.json version from build.json; a dirty clone is a dev b
 
 test("detectBuild: Keel's own copy is mode keel, decided without any git call; dev only in dev mode", () => {
   const home = realpathSync(tmp());
-  const root = join(home, '.keel', 'plugins', 'keel-board', 'code', '0.40.0');
+  const root = join(home, '.keel', 'plugins', 'keel', 'code', '2.54.0', 'board');
   mkdirSync(root, { recursive: true });
   const daemonDir = join(tmp(), 'daemon');
   mkdirSync(daemonDir, { recursive: true });

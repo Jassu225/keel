@@ -101,12 +101,9 @@ expand_home() {
 
 # 1) the data folder ---------------------------------------------------------
 # One per Mac (scripts/keel-home.sh): $KEEL_BOARD_DATA, else
-# ~/.keel/plugins/keel/data/board, or one from before (~/.keel/plugins/keel-board/data,
-# ~/.claude/plugins/data/keel-board/mac) until step 1b moves it. $DATA_ROOT
-# holds only folders from before. The daemon decides which projects it
+# ~/.keel/plugins/keel/data/board. The daemon decides which projects it
 # follows (the keel registry); bootstrap no longer needs KEEL_PROJECT_ROOT_PATH and
 # writes no project.conf (an old one is left where it is).
-DATA_ROOT="$HOME/.claude/plugins/data/keel-board"
 DATA_DIR="$(kh_board_data)"
 # Try mode must never run in the normal setup's folder (a stray KEEL_BOARD_DATA).
 if [ "$TRY" = 1 ] && kh_is_normal_board_data "$DATA_DIR"; then
@@ -127,130 +124,12 @@ if [ "$TRY" = 0 ] && [ -f "$DATA_DIR/dev-mode.json" ]; then
   fi
 fi
 
-# One-time move into the per-Mac folder, when it does not exist yet: the folder
-# the existing launchd plist's CLAUDE_PLUGIN_DATA names (the per-repo folder the
-# daemon ran from), else the one per-repo folder with a project.conf, else one
-# of the old `<plugin>-<marketplace>` folders (the move this script made
-# before). A rename, never a copy or a delete; anything else is left (the
-# doctor names leftovers). Right after the rename a symlink is left at the old
-# path pointing at the new folder: a session still running the old bootstrap
-# (SessionStart also runs on /clear and compaction) then reads and writes the
-# same folder instead of recreating an empty one. A symlink there is not a
-# leftover and is never renamed again.
-REFUSE_MOVE=0
-# Try mode: no move, no rename, no symlink, no board stop (none of it is the try setup's).
-if [ "$TRY" = 0 ] && [ ! -d "$DATA_DIR" ]; then
-  FROM=""
-  WHY=""
-  if [ -f "$PLIST" ]; then
-    PLIST_DATA="$(plutil -extract EnvironmentVariables.CLAUDE_PLUGIN_DATA raw -o - "$PLIST" 2>/dev/null || true)"
-    case "$PLIST_DATA" in
-      "$DATA_ROOT"/*)
-        if [ -d "$PLIST_DATA" ] && [ "$PLIST_DATA" != "$DATA_DIR" ]; then
-          FROM="$PLIST_DATA"
-          WHY="the launchd job's data folder"
-        fi
-        ;;
-    esac
-  fi
-  if [ -z "$FROM" ]; then
-    CONFS=()
-    for c in "$DATA_ROOT"/*/project.conf; do
-      # A symlink (left by an earlier move) is not a leftover folder.
-      [ -L "$(dirname "$c")" ] && continue
-      [ -f "$c" ] && [ "$(dirname "$c")" != "$DATA_DIR" ] && CONFS+=("$(dirname "$c")")
-    done
-    if [ "${#CONFS[@]}" -eq 1 ]; then
-      FROM="${CONFS[0]}"
-      WHY="the one per-repo data folder"
-    elif [ "${#CONFS[@]}" -gt 1 ] && [ -z "${KEEL_BOARD_DATA:-}" ]; then
-      # Never start the daemon on an empty per-Mac folder (it would also be
-      # created here, and the next run would take it for the real one): stop,
-      # name the folders, and say which command picks one.
-      REFUSE_MOVE=1
-      CONF_LIST="${CONFS[*]}"
-      MSG="several per-repo data folders under $DATA_ROOT and none named by the launchd job ($CONF_LIST): the daemon is not started. Pick the one in use: mkdir -p $(dirname "$DATA_DIR") && mv <folder> $DATA_DIR (then start a new session or run keel board start)"
-      echo "[keel-board] $MSG" >&2
-      [ "${KEEL_BOARD_HOOK:-}" = 1 ] && jq -nc --arg m "keel-board: $MSG" '{systemMessage: $m}'
-      exit 0
-    fi
-  fi
-  if [ -z "$FROM" ] && [ "$REFUSE_MOVE" = 0 ]; then
-    # Only the named old folders: ${CLAUDE_PLUGIN_DATA} is Claude's own data dir
-    # for an installed plugin and must never be moved away.
-    for legacy in "$HOME/.claude/plugins/data/ks-flow-karmasuite" \
-                  "$HOME/.claude/plugins/data/ks-flow-inline"; do
-      [ -d "$legacy" ] || continue
-      [ -L "$legacy" ] && continue
-      if [ -e "$legacy/daemon/dist" ] || [ -d "$legacy/pocketbase/pb_data" ]; then
-        FROM="$legacy"
-        WHY="the old plugin data folder"
-        break
-      fi
-    done
-  fi
-  if [ -n "$FROM" ]; then
-    mkdir -p "$(dirname "$DATA_DIR")"
-    # The daemon runs from the old folder: stopped first, so it does not write
-    # there again mid-move. Step 3 below loads it again from the new folder
-    # (the plist changes with it).
-    if [ -f "$PLIST" ]; then
-      launchctl bootout "gui/$(id -u)" "$PLIST" 2>/dev/null || true
-    fi
-    # So is a board started from the old folder (`keel board open`): stopped the
-    # way `keel board close` does (whatever listens on the board port; here only a
-    # process whose working folder is the old one, or one lsof cannot place).
-    BOARD_PORT="${CLAUDE_PLUGIN_OPTION_board_port:-4317}"
-    for bpid in $(lsof -ti tcp:"$BOARD_PORT" -sTCP:LISTEN 2>/dev/null || true); do
-      bcwd="$(lsof -a -p "$bpid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1 || true)"
-      case "$bcwd" in
-        "" | "$FROM" | "$FROM"/*)
-          if kill "$bpid" 2>/dev/null; then
-            echo "[keel-board] board stopped (port $BOARD_PORT): it ran from the old data folder; keel board open starts it again" >&2
-          fi
-          ;;
-      esac
-    done
-    if mv "$FROM" "$DATA_DIR"; then
-      # The old path stays valid (see above). Never over something that exists.
-      if [ ! -e "$FROM" ] && [ ! -L "$FROM" ]; then
-        ln -s "$DATA_DIR" "$FROM" 2>/dev/null \
-          || echo "[keel-board] could not link $FROM -> $DATA_DIR (an older session may recreate it)" >&2
-      fi
-      echo "[keel-board] data folder moved ($WHY): $FROM -> $DATA_DIR (a board still running from the old folder: keel board restart)" >&2
-    else
-      echo "[keel-board] could not move $FROM to $DATA_DIR: starting it empty" >&2
-    fi
-  fi
-fi
-
 DAEMON_DIR="$DATA_DIR/daemon"
 mkdir -p "$DATA_DIR"
 # The options the plugin had (scripts/options.sh): saved once from the job, read ever after.
 if [ "$TRY" = 0 ]; then
   kbo_save "$DATA_DIR" "$PLIST" || true
   kbo_load "$DATA_DIR"
-fi
-
-# A per-repo folder that is a real directory again while the per-Mac folder
-# exists (recreated by an older bootstrap in an unreloaded session): left
-# untouched, logged once per set of folders; the doctor (keel-board:datadir) names it.
-if [ "$TRY" = 0 ] && [ -z "${KEEL_BOARD_DATA:-}" ]; then
-  STALE=()
-  for d in "$DATA_ROOT"/*/; do
-    d="${d%/}"
-    [ -L "$d" ] && continue
-    [ -f "$d/project.conf" ] || continue
-    [ "$d" = "$DATA_DIR" ] && continue
-    STALE+=("$d")
-  done
-  if [ "${#STALE[@]}" -gt 0 ]; then
-    STALE_LIST="${STALE[*]}"
-    if [ "$(cat "$DATA_DIR/.stale-folders-logged" 2>/dev/null || true)" != "$STALE_LIST" ]; then
-      echo "[keel-board] per-repo data folder(s) found next to $DATA_DIR, left as they are: $STALE_LIST (an older session may have recreated them; keel doctor names them)" >&2
-      printf '%s' "$STALE_LIST" >"$DATA_DIR/.stale-folders-logged" 2>/dev/null || true
-    fi
-  fi
 fi
 
 # Versioning: one line for the session when this device is behind (or its last
@@ -402,22 +281,6 @@ if ! kb_lock; then
   exit 1
 fi
 
-# 1b) the board's folders into keel's ----------------------------------------
-# ~/.keel/plugins/keel/{data,config}/board (src/lib/keel-home-move.mjs): each swapped
-# with a link in one step, only while neither the daemon nor the board runs. With the
-# job loaded nothing moves; `keel board restart` (it stops first) and the daemon's own
-# start get there. The same run puts right a file older code saved over its link.
-# Not in try mode, nor with another data folder.
-if [ "$TRY" = 0 ] && kh_is_normal_board_data "$DATA_DIR"; then
-  JOB_LOADED=0
-  ! launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1 || JOB_LOADED=1
-  KEEL_BOARD_JOB_LOADED="$JOB_LOADED" KEEL_BOARD_LOCK_PID="$$" node "$PLUGIN_ROOT/src/lib/keel-home-move.mjs" board 2>&1 \
-    | sed 's/^/[keel-board] /' >&2 || true
-  DATA_DIR="$(kh_board_data)"
-  DAEMON_DIR="$DATA_DIR/daemon"
-  ENV_FILE="$(kh_board_file "$DATA_DIR" env)"
-fi
-
 # 2) dependency diff-install + build ----------------------------------------
 # Reinstall only when the bundled manifest differs from the installed copy
 # (the documented $CLAUDE_PLUGIN_DATA pattern), or when dist is missing.
@@ -485,9 +348,6 @@ fi
 # dev marker). A Keel copy isn't under the cache, so it never hands over: no loop.
 if [ "$TRY" = 0 ] && KEEL_COPY="$(kb_keel_copy_root "$PLUGIN_VERSION" "$PLUGIN_ROOT" "$DATA_DIR")"; then
   echo "[keel-board] Keel's own copy of the board is $(jq -r '.version' "$KEEL_COPY/.claude-plugin/plugin.json"), not older than this copy ($PLUGIN_VERSION): handing over to $KEEL_COPY" >&2
-  # Held there by a person: it builds itself, whatever built last. A keel-board from before 0.45
-  # doesn't know holds and would hand back to this copy, for ever.
-  if kb_held >/dev/null; then export KEEL_BOARD_ALLOW_OLDER=1; fi
   kb_unlock
   trap - EXIT
   exec "$KEEL_COPY/scripts/bootstrap.sh"
@@ -688,21 +548,6 @@ $(emit_env)  </dict>
 PLIST
 
 UID_NUM="$(id -u)"
-# Only the data folder's spelling changed (it moved; the old paths are links): the job file is
-# written and the loaded daemon is left as it is, since a reload here could leave the Mac without
-# one. It gets the new paths at the next login.
-if [ "$TRY" = 0 ] && [ -f "$PLIST" ] && kh_is_normal_board_data "$DATA_DIR"; then
-  WAS_JOB="$(cat "$PLIST")"
-  for d in "$(kh_plugin_dir keel-board data)" "$HOME/.claude/plugins/data/keel-board/mac"; do
-    [ "$d" != "$DATA_DIR" ] && [ "$d" -ef "$DATA_DIR" ] || continue
-    # Through variables: bash 3.2 keeps quotes written in a replacement, and trips on a slash in a pattern.
-    was="$d/" now="$DATA_DIR/"
-    WAS_JOB="${WAS_JOB//"$was"/$now}"
-    was="$d<" now="$DATA_DIR<"
-    WAS_JOB="${WAS_JOB//"$was"/$now}"
-  done
-  [ "$WAS_JOB" != "$(cat "$NEW_PLIST")" ] || cp "$NEW_PLIST" "$PLIST"
-fi
 if ! diff -q "$NEW_PLIST" "$PLIST" >/dev/null 2>&1; then
   mv "$NEW_PLIST" "$PLIST"
   # Not loaded after all: said above; on_exit tries once more.

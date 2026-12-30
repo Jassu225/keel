@@ -151,7 +151,7 @@ async function main(): Promise<number> {
   // Built on first use, so a bad key or project surfaces as the check's "Firestore does not answer".
   let fs: ReturnType<typeof createFirestoreProvider> | undefined;
   const firestore = () => (fs ??= createFirestoreProvider(fsCfg));
-  const flowBin = process.env.KEEL_BOARD_BIN || 'keel-board';
+  const flowBin = process.env.KEEL_BOARD_BIN || join(ksPluginRoot('keel-board') ?? '', 'bin', 'keel-board');
 
   const deps: SwitchDeps = {
     isTerminal: !!process.stdin.isTTY,

@@ -59,7 +59,7 @@ esac`,
         HOME: home,
         TMPDIR: base,
         KEEL_BOARD_DATA: data,
-        KEEL_CONFIG_DIR: join(home, '.config', 'keel'),
+        KEEL_CONFIG_DIR: join(home, '.keel', 'config'),
         ...more,
       },
     });

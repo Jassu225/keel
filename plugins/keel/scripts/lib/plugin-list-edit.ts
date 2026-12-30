@@ -17,12 +17,6 @@ export const KEEL_MARKET = 'keel';
 /** Plugins never listed: keel is always on, keel-master is loaded by its launcher, keel-board is part of keel. */
 export const NEVER_LISTED = new Set(['keel', 'keel-master', 'keel-board']);
 
-/**
- * An entry for a plugin that is part of keel now (docs/keel-board-merge-plan.md). A shared list may still hold it, for a
- * Mac on an older keel: here it counts as not listed (never installed, switched off where it is on) and stays on the list.
- */
-export const inKeel = (key: string): boolean => key === `keel-board@${KEEL_MARKET}`;
-
 export type MarketSource = Record<string, unknown>;
 export interface Seed {
   plugins: string[];
