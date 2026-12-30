@@ -226,7 +226,7 @@ import {
 } from './lib/inbox.js';
 import { boardFiles, isNormalBoardData, pluginDir } from './lib/keel-home.mjs';
 import { moveBoard } from './lib/keel-home-move.mjs';
-import { appliedSig, PLUGIN_SYNC_FULL_MS, PLUGIN_SYNC_TIMEOUT_MS, MESSAGING_KEY, anyListed, externalSig, messagingDue, parseSyncOutput, projectsDue, syncProblemKey } from './lib/plugin-sync.js';
+import { appliedChanges, appliedLists, appliedSig, type AppliedLists, PLUGIN_SYNC_FULL_MS, PLUGIN_SYNC_TIMEOUT_MS, MESSAGING_KEY, anyListed, externalSig, messagingDue, parseSyncOutput, projectsDue, syncProblemKey } from './lib/plugin-sync.js';
 import { type PluginStatusDoc, parsePluginStatus, safeLine, statusFilesSig } from './lib/plugin-status.js';
 import { readClaudeAccount } from './lib/claude-account.js';
 
@@ -618,6 +618,23 @@ const readJsonFile = (file: string): unknown => {
 
 /** The lists applied here, at the last tick: when they change (the board's Add applies one itself), the status follows at once. */
 let pluginsAppliedSig: string | null = null;
+/** The applied lists the Activity Log last heard of; a file, so a change made while the daemon was down is still recorded. */
+const PLUGINS_SEEN_FILE = join(DATA_DIR, 'plugins-applied-seen.json');
+/** Each project whose plugins changed on this Mac: a `plugins` row in the Activity Log. */
+function recordPluginChanges(registry: unknown): void {
+  const seen = readJsonFile(PLUGINS_SEEN_FILE) as AppliedLists | null;
+  const lists = appliedLists(registry);
+  // A project not in the list for a moment (an unapplied or hand-edited entry) keeps what was seen.
+  const next = { ...seen, ...lists };
+  if (seen && JSON.stringify(next) === JSON.stringify(seen)) return;
+  try {
+    writeFileSync(PLUGINS_SEEN_FILE, JSON.stringify(next));
+  } catch (e) {
+    log('plugins: could not note the applied lists', (e as Error)?.message);
+    return; // else every tick would record it again
+  }
+  for (const c of appliedChanges(seen, lists)) void recordEvent(masterEvent({ kind: 'plugins', reason: c.text, by: 'daemon', result: 'ok' }), c.id);
+}
 /** On the clock: a list not applied here yet (or a full pass every 15 min) → `keel setup sync`, one run at a time, never blocking the tick. */
 function pluginSyncTick(): void {
   if (tryMode() || pluginSyncRunning || pluginSyncMissing) return;
@@ -627,6 +644,7 @@ function pluginSyncTick(): void {
   if (!anyListed(registry)) return;
   const applied = appliedSig(registry);
   if (pluginsAppliedSig !== null && applied !== pluginsAppliedSig) void publishPluginStatus().catch((e) => log('plugins: status', (e as Error)?.message));
+  if (applied !== pluginsAppliedSig) recordPluginChanges(registry);
   pluginsAppliedSig = applied;
   // A plugin that isn't Keel's, added or taken off on any Mac: only a full pass applies those.
   const outside = externalSig(registry);
@@ -673,6 +691,7 @@ function pluginSyncTick(): void {
       } else if (p.state === 'failed' || p.state === 'conflict') {
         const was = openProblems.has(key);
         const what = p.state === 'conflict' ? 'can’t be applied' : 'was not applied';
+        if (!was) void recordEvent(masterEvent({ kind: 'plugins', reason: `shared plugin list ${what}`, by: 'daemon', result: 'failed', detail: p.problems.join('; ') }), p.id);
         problem(key, `Shared plugin list of ${p.name}`, `${what}: ${p.problems.join('; ')}`);
         if (was && p.notice) notify(`keel-board-problem-${key}`, `Shared plugin list of ${p.name} ${what}`, `${p.problems[0] ?? ''} See the board's Errors page.`);
       }

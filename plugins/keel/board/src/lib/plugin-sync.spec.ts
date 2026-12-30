@@ -1,7 +1,7 @@
 // When the daemon runs keel setup sync (lib/plugin-sync.ts).
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { externalSig, hasCheckoutHere, messagingDue, parseSyncOutput, projectsDue as due } from './plugin-sync.js';
+import { appliedChanges, appliedLists, externalSig, hasCheckoutHere, messagingDue, parseSyncOutput, projectsDue as due } from './plugin-sync.js';
 
 const projectsDue = (r: unknown, a: unknown, now: number) => due(r, a, now, () => true);
 
@@ -21,6 +21,17 @@ test('parseSyncOutput: the last JSON line', () => {
   const r = parseSyncOutput('a line\n{"state":"ok","projects":[{"id":"a","state":"applied"}]}\n');
   assert.equal(r?.state, 'ok');
   assert.equal(r?.projects[0].id, 'a');
+});
+
+test('appliedChanges: what was added and removed per project; nothing the first time or when the same', () => {
+  const now = appliedLists({ projects: { a: { keelPluginsApplied: ['x@keel', 'y@other'] }, b: { keelPluginsApplied: ['z@keel'] }, c: {} } });
+  assert.deepEqual(now, { a: ['x@keel', 'y@other'], b: ['z@keel'] });
+  assert.deepEqual(appliedChanges(null, now), []);
+  assert.deepEqual(appliedChanges(now, now), []);
+  assert.deepEqual(appliedChanges({ a: ['x@keel', 'w@keel'] }, now), [
+    { id: 'a', text: 'added y@other; removed w' },
+    { id: 'b', text: 'added z' },
+  ]);
 });
 
 test('hasCheckoutHere: a root on this Mac, ~ expanded', () => {

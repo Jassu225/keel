@@ -1037,7 +1037,8 @@ export interface MasterEventDoc {
   /** The project whose master it was (absent on events from before masters belonged to projects). */
   projectId?: string | null;
   at: string; // ISO
-  kind: 'start' | 'restart' | 'request';
+  /** `plugins` (keel 2.55.5): not the master's: a project's plugins changed on this device, or its shared list failed to apply (an older board labels it as a request). */
+  kind: 'start' | 'restart' | 'request' | 'plugins';
   /** A request's trigger. */
   trigger?: 'schedule' | 'button' | 'restart' | 'catchup' | 'stop';
   /** A schedule request's slot ('06:00'). */

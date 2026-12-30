@@ -6,6 +6,8 @@
 //   log-in / log-off  briefing_runs with those triggers
 //   master            master_events: the daemon starting / restarting the
 //                     master, requests written or dropped for it
+//   plugins           master_events of kind `plugins`: a project's plugins changed on a
+//                     Mac, or its shared list failed to apply there
 import type { BriefingRunDoc, MasterEventDoc } from './types';
 
 export interface RunUpload {
@@ -45,16 +47,17 @@ export interface BackupRun {
   units?: RunUnit[];
 }
 
-export type ActivityType = 'backup' | 'briefing' | 'log-in' | 'log-off' | 'master';
+export type ActivityType = 'backup' | 'briefing' | 'log-in' | 'log-off' | 'master' | 'plugins';
 
 export type ActivityRow =
   | { type: 'backup'; key: string; at: string; run: BackupRun }
   | { type: 'briefing' | 'log-in' | 'log-off'; key: string; at: string; run: BriefingRunDoc }
-  | { type: 'master'; key: string; at: string; event: MasterEventDoc };
+  | { type: 'master'; key: string; at: string; event: MasterEventDoc }
+  | { type: 'plugins'; key: string; at: string; event: MasterEventDoc };
 
 export type BriefingRow = Extract<ActivityRow, { type: 'briefing' | 'log-in' | 'log-off' }>;
 
-export type ActivityFilter ='all' | 'backup' | 'briefing' | 'log' | 'master';
+export type ActivityFilter ='all' | 'backup' | 'briefing' | 'log' | 'master' | 'plugins';
 
 export const FILTERS: { id: ActivityFilter; label: string }[] = [
   { id: 'all', label: 'All' },
@@ -62,6 +65,7 @@ export const FILTERS: { id: ActivityFilter; label: string }[] = [
   { id: 'briefing', label: 'Briefing' },
   { id: 'log', label: 'Log-in/off' },
   { id: 'master', label: 'Master' },
+  { id: 'plugins', label: 'Plugins' },
 ];
 
 export function isFilter(v: string | null | undefined): v is ActivityFilter {
@@ -81,7 +85,7 @@ export function activityRows(
   const rows: ActivityRow[] = [
     ...backups.map((run): ActivityRow => ({ type: 'backup', key: `backup:${run.uid}`, at: run.startedAt, run })),
     ...briefingRuns.map((run): ActivityRow => ({ type: briefingType(run), key: `briefing:${run.uid}`, at: run.startedAt, run })),
-    ...masterEvents.map((event): ActivityRow => ({ type: 'master', key: `master:${event.uid}`, at: event.at, event })),
+    ...masterEvents.map((event): ActivityRow => ({ type: event.kind === 'plugins' ? 'plugins' : 'master', key: `master:${event.uid}`, at: event.at, event })),
   ];
   return rows.sort((a, b) => (b.at ?? '').localeCompare(a.at ?? '') || a.key.localeCompare(b.key));
 }
@@ -91,7 +95,7 @@ export function activityRows(
  * record from before the device backfill has none either. */
 export function rowDevice(row: ActivityRow): string | null {
   if (row.type === 'backup') return row.run.deviceId ?? null;
-  if (row.type === 'master') return row.event.deviceId ?? null;
+  if (row.type === 'master' || row.type === 'plugins') return row.event.deviceId ?? null;
   return null;
 }
 
@@ -105,7 +109,7 @@ export function rowDevice(row: ActivityRow): string | null {
  */
 export function rowProject(row: ActivityRow, fallback: string | null, legacyProject: string | null = null): string | null {
   if (row.type === 'backup') return row.run.projectId || null;
-  if (row.type === 'master') return row.event.projectId || fallback;
+  if (row.type === 'master' || row.type === 'plugins') return row.event.projectId || fallback;
   return briefingRunProject(row.run, legacyProject);
 }
 
@@ -119,9 +123,9 @@ export function briefingRunsOfProject<T extends Pick<BriefingRunDoc, 'projectId'
   return projectId ? runs.filter((r) => briefingRunProject(r, legacyProject) === projectId) : [];
 }
 
-/** The master events of one project: those about it, and those with no project (from before one master per project) under every project. With no project selected, all. */
+/** The master events of one project: those about it, and those with no project (from before one master per project) under every project. Plugin changes of every project stay (the Project column names it). With no project selected, all. */
 export function masterEventsOfProject(events: readonly MasterEventDoc[], projectId: string | null): MasterEventDoc[] {
-  return projectId ? events.filter((e) => !e.projectId || e.projectId === projectId) : [...events];
+  return projectId ? events.filter((e) => e.kind === 'plugins' || !e.projectId || e.projectId === projectId) : [...events];
 }
 
 export function matches(row: ActivityRow, f: ActivityFilter): boolean {
@@ -157,6 +161,7 @@ export function briefingTriggerLabel(run: Pick<BriefingRunDoc, 'trigger' | 'slot
 export function masterEventLabel(e: Pick<MasterEventDoc, 'kind' | 'trigger' | 'slot'>): string {
   if (e.kind === 'start') return 'Start';
   if (e.kind === 'restart') return 'Hard restart';
+  if (e.kind === 'plugins') return 'Plugin list';
   const what =
     e.trigger === 'schedule'
       ? e.slot
@@ -181,7 +186,7 @@ export type RowStatus = 'ok' | 'partial' | 'failed' | 'running' | 'interrupted' 
 
 export function rowStatus(row: ActivityRow, now: number): RowStatus {
   if (row.type === 'backup') return row.run.status;
-  if (row.type === 'master') {
+  if (row.type === 'master' || row.type === 'plugins') {
     const e = row.event;
     if (e.result) return e.result;
     return now - Date.parse(e.at) < LAUNCH_STALE_MS ? 'running' : 'unknown';

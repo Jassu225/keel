@@ -1342,9 +1342,9 @@ any problem is open.
 
 One history of everything keel-board and the master session do in the background,
 newest first, from every device: with two or more devices, a **Device** column
-names where each Backup and Master row ran (also in the title row of their
+names where each Backup, Master and Plugins row ran (also in the title row of their
 dialogs). Each row has a type chip; filter chips narrow it (All · Backup ·
-Briefing · Log-in/off (older runs) · Master, with counts; `?type=backup|briefing|log|master`
+Briefing · Log-in/off (older runs) · Master · Plugins, with counts; `?type=backup|briefing|log|master|plugins`
 in the URL). Click a row for its details. It replaces the old Backups page:
 `/backups` redirects to `/activity?type=backup`.
 
@@ -1354,8 +1354,9 @@ in the URL). Click a row for its details. It replaces the old Backups page:
 | **Briefing** | `briefing_runs` (each with the `projectId` it was for; a run from before has none and is the old master project's), trigger `schedule` / `button` / `manual` | Scheduled 06:00 (the slot) / Brief me / Manual, status, items added and updated, where Slack was read up to, the master's summary or the error, duration |
 | **Log-in / Log-off** | `briefing_runs`, trigger `log-in` / `log-off` | older runs only: log-in and log-off are stashed since 0.14.0, so no new ones appear |
 | **Master** | `master_events` | the daemon starting the master or hard-restarting it (why, and how the command exited), and each request sent to it — the daemon's schedule and catch-up requests, the board's Brief me now / Restart master, the stop request — written or *dropped* (one of that kind was already waiting). Each event carries the `projectId` whose master it was |
+| **Plugins** (keel 2.55.5) | `master_events`, kind `plugins` | what changed in a project's plugins on that Mac (`added keel-browser`), one row per Mac, whoever applied it (the daemon, the board's Add or Remove, a launcher), or a shared list that failed to apply there and why. The daemon compares `keelPluginsApplied` with `<dataDir>/plugins-applied-seen.json`; its first look only notes the lists. Plugins from GitHub (`externalPlugins`) aren't recorded |
 
-Master rows show for the **selected project** (an event with no `projectId`, from before one master per project, shows under every project); Backup and Briefing rows list every project, with a Project column (a Briefing row shows its run's project). Briefing runs and master events are live through the shared store
+Master rows show for the **selected project** (an event with no `projectId`, from before one master per project, shows under every project); Backup, Briefing and Plugins rows list every project, with a Project column (a Briefing row shows its run's project). Briefing runs and master events are live through the shared store
 subscription; backup rows re-read when `backup_runs` changes and every 30 s
 (a run whose process died turns *interrupted* without a write). A briefing
 run with no end two hours on shows as *interrupted*; a start/restart whose

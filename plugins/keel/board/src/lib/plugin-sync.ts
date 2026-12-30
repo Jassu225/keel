@@ -37,6 +37,34 @@ export function appliedSig(registry: unknown): string {
   return JSON.stringify(Object.entries(projects).map(([id, p]) => [id, isObj(p) ? strings(p.keelPluginsApplied) : null]));
 }
 
+export type AppliedLists = Record<string, string[]>;
+
+/** The lists applied on this Mac, by project; a project with none applied is left out. */
+export function appliedLists(registry: unknown): AppliedLists {
+  const projects = isObj(registry) && isObj(registry.projects) ? registry.projects : {};
+  return Object.fromEntries(Object.entries(projects).flatMap(([id, p]) => {
+    const list = isObj(p) ? strings(p.keelPluginsApplied) : null;
+    return list ? [[id, list]] : [];
+  }));
+}
+
+/**
+ * What changed on this Mac since `before` (the lists last seen), a line per project for the Activity Log:
+ * "added keel-browser; removed keel-grain". Whoever applied it: the daemon, the board's Add, a launcher.
+ * `before` null (never looked): nothing, the lists as they are now are the start.
+ */
+export function appliedChanges(before: AppliedLists | null, now: AppliedLists): { id: string; text: string }[] {
+  if (!before) return [];
+  const names = (keys: string[]) => keys.map((k) => k.replace(/@keel$/, '')).join(', ');
+  return Object.entries(now).flatMap(([id, list]) => {
+    const old = before[id] ?? [];
+    const added = list.filter((k) => !old.includes(k));
+    const removed = old.filter((k) => !list.includes(k));
+    const text = [added.length ? `added ${names(added)}` : '', removed.length ? `removed ${names(removed)}` : ''].filter(Boolean).join('; ');
+    return text ? [{ id, text }] : [];
+  });
+}
+
 const expandHome = (p: string, home: string) => p.replace(/^(~|\$HOME|\$\{HOME\})(?=\/|$)/, home);
 /** Whether one of the project's checkouts is on this Mac (another Mac's project has nothing to apply here). */
 export const hasCheckoutHere = (p: Json, home = homedir(), exists: (p: string) => boolean = existsSync): boolean =>

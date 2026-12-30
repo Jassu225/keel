@@ -8,10 +8,11 @@
 //   Log-in / Log-off  the master's /keel-master:log-in and log-off runs
 //   Master    the daemon starting / hard-restarting the master, and requests
 //             sent to it (schedule, catch-up, Brief me now, Restart master, Stop)
+//   Plugins   a project's plugins changed on a Mac, or its shared list failed there
 // Backup and Briefing rows show every project (the Project column says which one
 // a row is about: lib/activity.ts rowProject); Master rows only the selected
 // project's (one master per project; an event with no project shows under all).
-// Filter chips narrow it by type (?type=backup|briefing|log|master). Briefing
+// Filter chips narrow it by type (?type=backup|briefing|log|master|plugins). Briefing
 // runs and master events are live through the shared provider; backup runs
 // come from /api/backup-runs (their running/interrupted status is checked on
 // the server), re-read whenever backup_runs changes.
@@ -73,6 +74,7 @@ const TYPE: Record<ActivityType, { label: string; className: string }> = {
   'log-in': { label: 'Log-in', className: 'border-emerald-900 bg-emerald-950/50 text-emerald-300' },
   'log-off': { label: 'Log-off', className: 'border-teal-900 bg-teal-950/50 text-teal-300' },
   master: { label: 'Master', className: 'border-amber-900 bg-amber-950/40 text-amber-300' },
+  plugins: { label: 'Plugins', className: 'border-violet-900 bg-violet-950/50 text-violet-300' },
 };
 
 const KIND_LABELS: Record<RunUpload['kind'], string> = {
@@ -149,13 +151,13 @@ function ProjectCell({ id, info }: { id: string | null; info: ReadonlyMap<string
 
 function whatOf(row: ActivityRow): string {
   if (row.type === 'backup') return BACKUP_TRIGGER[row.run.trigger] ?? row.run.trigger;
-  if (row.type === 'master') return `${masterEventLabel(row.event)} · by ${row.event.by}`;
+  if (row.type === 'master' || row.type === 'plugins') return `${masterEventLabel(row.event)} · by ${row.event.by}`;
   return briefingTriggerLabel(row.run);
 }
 
 function durationOf(row: ActivityRow): string {
   if (row.type === 'backup') return fmtSpan(row.run.startedAt, row.run.endedAt);
-  if (row.type === 'master') return '—';
+  if (row.type === 'master' || row.type === 'plugins') return '—';
   return fmtSpan(row.run.startedAt, row.run.endedAt);
 }
 
@@ -213,7 +215,7 @@ function MasterDetails({ event }: { event: MasterEventDoc }) {
 
 function Details({ row }: { row: ActivityRow }) {
   if (row.type === 'backup') return <BackupDetails run={row.run} />;
-  if (row.type === 'master') return <MasterDetails event={row.event} />;
+  if (row.type === 'master' || row.type === 'plugins') return <MasterDetails event={row.event} />;
   return <BriefingDetails run={row.run} />;
 }
 
@@ -421,11 +423,11 @@ function BriefingDialog({ row, status, onClose }: { row: BriefingRow; status: Ro
 function MasterDialog({ event, status, onClose }: { event: MasterEventDoc; status: RowStatus; onClose: () => void }) {
   return (
     <Dialog
-      label="Master event details"
+      label={event.kind === 'plugins' ? 'Plugin change details' : 'Master event details'}
       onClose={onClose}
       title={
         <>
-          <TypeChip type="master" />
+          <TypeChip type={event.kind === 'plugins' ? 'plugins' : 'master'} />
           <h2 className="text-base font-semibold">{fmtWhen(event.at)}</h2>
           <StatusBadge status={status} />
           {event.deviceId && <DeviceChip deviceId={event.deviceId} />}
@@ -439,7 +441,7 @@ function MasterDialog({ event, status, onClose }: { event: MasterEventDoc; statu
         <p className="text-slate-400">No result recorded: the daemon stopped before the command exited. See master/launch.log.</p>
       )}
       <dl className="grid grid-cols-1 gap-y-3 text-xs sm:grid-cols-2 sm:gap-x-6">
-        <Field label="Why">{event.reason}</Field>
+        <Field label={event.kind === 'plugins' ? 'What' : 'Why'}>{event.reason}</Field>
         {event.detail && event.result !== 'failed' && <Field label="Detail">{event.detail}</Field>}
         {event.trigger && <Field label="Request trigger">{event.trigger}</Field>}
         {event.slot && <Field label="Slot">{event.slot}</Field>}
@@ -587,7 +589,8 @@ export function ActivityPage() {
           transcript backups to GCS (the daemon&apos;s daily sweep, the board&apos;s backup buttons, worktree removals).{' '}
           <b className="text-slate-300">Briefing</b>: the master&apos;s passes over Slack.{' '}
           <b className="text-slate-300">Log-in / Log-off</b>: the master&apos;s start- and end-of-day runs.{' '}
-          <b className="text-slate-300">Master</b>: the daemon starting or restarting the master, and requests sent to it.
+          <b className="text-slate-300">Master</b>: the daemon starting or restarting the master, and requests sent to it.{' '}
+          <b className="text-slate-300">Plugins</b>: a project&apos;s plugins added or removed on a Mac, or a list that failed to apply there.
           Click a row for its details.
         </p>
 
@@ -672,7 +675,7 @@ export function ActivityPage() {
       {open && (open.type === 'briefing' || open.type === 'log-in' || open.type === 'log-off') && (
         <BriefingDialog row={open} status={rowStatus(open, now)} onClose={() => setOpenKey(null)} />
       )}
-      {open?.type === 'master' && (
+      {(open?.type === 'master' || open?.type === 'plugins') && (
         <MasterDialog event={open.event} status={rowStatus(open, now)} onClose={() => setOpenKey(null)} />
       )}
     </div>

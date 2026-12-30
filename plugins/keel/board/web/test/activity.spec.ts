@@ -1,7 +1,7 @@
 // The Activity Log's Project column (lib/activity.ts rowProject): a backup run's own project, a master event's own project; a Briefing or Log-in / Log-off row's own project, a run from before it was stamped the old master project's; an event from before one master per project takes the selected project. Master events are filtered to the selected project.
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { activityRows, briefingRunsOfProject, masterEventsOfProject, masterEventLabel, rowProject, type BackupRun } from '@/lib/activity';
+import { activityRows, briefingRunsOfProject, masterEventsOfProject, masterEventLabel, rowDevice, rowProject, type BackupRun } from '@/lib/activity';
 import type { BriefingRunDoc, MasterEventDoc } from '@/lib/types';
 
 const backup = (uid: string, projectId?: string): BackupRun =>
@@ -53,6 +53,15 @@ test('Activity: master events of the selected project; one with no projectId sho
   assert.deepEqual(masterEventsOfProject(events, 'zeta-aaa111').map((e) => e.uid), ['b', 'c', 'd']);
   assert.deepEqual(masterEventsOfProject(events, 'other-eee555').map((e) => e.uid), ['c', 'd']);
   assert.deepEqual(masterEventsOfProject(events, null).map((e) => e.uid), ['a', 'b', 'c', 'd']);
+});
+
+test('Activity: a plugin change is a Plugins row, with its device, whichever project is selected', () => {
+  const e = { ...ev('p', 'zeta-aaa111'), kind: 'plugins', reason: 'added keel-browser', result: 'ok', deviceId: 'mac-b' } as MasterEventDoc;
+  const [row] = activityRows([], [], masterEventsOfProject([e, ev('m', 'zeta-aaa111')], 'karma-ccc333'));
+  assert.equal(row?.type, 'plugins');
+  assert.equal(rowDevice(row!), 'mac-b');
+  assert.equal(rowProject(row!, 'karma-ccc333'), 'zeta-aaa111');
+  assert.equal(masterEventLabel(e), 'Plugin list');
 });
 
 test('Activity: the catch-up and stop requests are labelled', () => {

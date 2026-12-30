@@ -496,7 +496,7 @@ and a **master** chip (live/busy/stale/starting/down, from heartbeat + session.j
   with a type chip and filter chips — Backup (`backup_runs`), Briefing
   (`briefing_runs` schedule / button / manual), Log-in / Log-off
   (older `briefing_runs` with those triggers), Master
-  (`master_events`).
+  (`master_events`), Plugins (`master_events` of kind `plugins`).
 - API routes (server-side writes, like `app/api/reminders`):
   `POST /api/briefing/due`, `POST /api/briefing/archive` (one or many uids),
   `POST /api/briefing/request` (`button` | `restart`, writes the request file

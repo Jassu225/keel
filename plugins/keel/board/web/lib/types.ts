@@ -560,7 +560,8 @@ export interface MasterEventDoc {
   /** The device whose daemon or board recorded it. */
   deviceId?: string;
   at: string;
-  kind: 'start' | 'restart' | 'request';
+  /** `plugins`: a project's plugins changed on this device, or its shared list failed to apply; not about the master. */
+  kind: 'start' | 'restart' | 'request' | 'plugins';
   /** The project whose master it was; absent on an older event (it shows under every project). */
   projectId?: string | null;
   trigger?: 'schedule' | 'button' | 'restart' | 'catchup' | 'stop';
