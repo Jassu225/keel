@@ -167,8 +167,12 @@ async function main(): Promise<void> {
   // `projectId`, and add / context / find work on the current folder's project.
   const current = currentProject(process.cwd());
   const here = current?.id ?? null;
+  const store = provider.briefing();
+  let prefixRead: Promise<string | null> | undefined;
+  const unitPrefix = (): Promise<string | null> =>
+    (prefixRead ??= provider.devices().getProjects().then((rows) => rows.find((r) => r.uid === here)?.unitPrefix ?? null));
   const env: BriefingEnv = {
-    store: provider.briefing(),
+    store,
     projectId: ANY_PROJECT,
     project: here,
     // The current folder's project's Briefing settings (lib/projectsettings.ts).
@@ -176,12 +180,17 @@ async function main(): Promise<void> {
     profileSources: current?.sources ?? [],
     // Desk references at creation: the card number from projects/<id>.nextDesk (a transaction).
     newCard: async () => {
-      if (!here) return null;
-      const devices = provider.devices();
-      const prefix = (await devices.getProjects()).find((r) => r.uid === here)?.unitPrefix;
-      if (!prefix) return null;
-      return cardRef(prefix, await devices.nextDeskNumber(here, 1));
+      const prefix = here ? await unitPrefix() : null;
+      return prefix && here ? cardRef(prefix, await provider.devices().nextDeskNumber(here, 1)) : null;
     },
+    ...(store.claimDeskRefs
+      ? {
+          claimRefs: async (uid: string) => {
+            const prefix = here ? await unitPrefix() : null;
+            return prefix && here ? store.claimDeskRefs!(ANY_PROJECT, uid, { counterProject: here, prefix, atLeast: 1 }) : null;
+          },
+        }
+      : {}),
     now: () => new Date(),
   };
   // Only the commands that read runs need the legacy rule (an old run has no projectId).

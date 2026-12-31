@@ -21,7 +21,7 @@ registerHooks({
   resolve(specifier, context, nextResolve) {
     let base = null;
     if (specifier.startsWith('@/')) base = join(root, specifier.slice(2));
-    else if ((specifier.startsWith('./') || specifier.startsWith('../')) && context.parentURL?.startsWith('file:')) {
+    else if ((specifier.startsWith('./') || specifier.startsWith('../')) && context.parentURL?.startsWith('file:') && !context.parentURL.includes('/node_modules/')) {
       base = resolve(dirname(fileURLToPath(context.parentURL)), specifier);
     }
     const hit = base && find(base);

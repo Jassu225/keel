@@ -593,3 +593,21 @@ test('add: a new item gets its Desk references as it is written; a card keeps it
   assert.equal('ref' in rn ? rn.ref : undefined, undefined);
   assert.equal((await e.store.getBriefingItem(P, rn.uid))!.ref, undefined);
 });
+
+test('add with claimRefs: the item is written first, then gets its references; a failed claim leaves it without', async () => {
+  const e = env();
+  const claimRefs = async (uid: string) => {
+    const d = (await e.store.getBriefingItem(P, uid))!;
+    assert.equal(d.ref, undefined, 'already in the store, without one');
+    const refs = { ref: 'KS-D4.1', groupRef: 'KS-D4' };
+    return (await e.store.claimBriefingItemRefs(P, uid, refs)) ? refs : null;
+  };
+  const newCard = async () => assert.fail('not used');
+  const one = (n: number, rec: string) => parseInput(raw(grainSrc(n, rec), { kind: 'promise', dueRule: 'promise', promise: 'none' }));
+  const [r] = await add({ ...e, newCard, claimRefs }, [one(100, 'rec-1')]);
+  assert.equal('ref' in r && r.ref, 'KS-D4.1');
+  assert.equal((await e.store.getBriefingItem(P, r.uid))!.groupRef, 'KS-D4');
+  const [f] = await add({ ...e, newCard, claimRefs: async () => { throw new Error('offline'); } }, [one(200, 'rec-2')]);
+  assert.equal('action' in f && f.action, 'created');
+  assert.equal('ref' in f, false);
+});

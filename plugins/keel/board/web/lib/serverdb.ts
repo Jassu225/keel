@@ -15,6 +15,7 @@ import { ReadOnlyError, readOnlyReason, readOnlyResponse, settingsUnread } from 
 import { assertStillMine, PB_LOCK_OPTIONS, PB_MERGE_BUDGET_MS, PB_REQUEST_TIMEOUT_MS, withFileLock, type HeldLock } from './fileLock';
 import type { NextResponse } from 'next/server';
 import { readScopeCache } from './storeCache';
+import { refsInCard } from './desk';
 import { deviceId } from './device';
 import { pocketbaseUrl } from './pbEndpoint';
 import type { BriefingItemDoc, DeviceCommandDoc, DeviceDoc, MasterEventDoc, MasterRequestDoc, ProjectDoc, ReminderDoc, SettingsDoc } from './types';
@@ -748,26 +749,37 @@ export async function getProjectDoc(id: string): Promise<ProjectDoc | null> {
 }
 
 /**
- * The project's next Desk card number (`projects/<id>.nextDesk`, one transaction),
- * so an item made on the board has its reference when it is written. Null when it
- * can't be had now (PocketBase, offline, held, writes queued, no row): the master
- * device's deskRefs job gives the reference then (src/lib/briefing/refs.ts).
+ * Give an item just created its Desk references, in one transaction that reads its
+ * whole card (twin of src/lib/db/providers/firestore.ts claimDeskRefs), so two
+ * writers adding to one card at once never get the same one. Null when it can't be
+ * done now (PocketBase, offline, held, writes queued, no row): the master device's
+ * deskRefs job gives them then.
  */
-export async function nextDeskNumber(id: string): Promise<number | null> {
+export async function claimDeskRefs(uid: string, projectId: string, prefix: string): Promise<{ ref: string; groupRef: string } | null> {
   const cfg = serverConfig();
   if (cfg.dbProvider === 'pocketbase') return null;
   if (settingsUnread(cfg.dataDir) || readOnlyReason(cfg.dataDir) || outboxEntries(cfg.dataDir).length > 0) return null;
   try {
     const fs = await adminFirestore(cfg);
-    const ref = fs.doc(`${FS_PROJECTS}/${id}`);
+    const items = fs.collection(projectPath(cfg, FS_BRIEFING_ITEMS));
+    const doc = items.doc(uid);
+    const row = fs.doc(`${FS_PROJECTS}/${projectId}`);
     return await withTimeout(
       fs.runTransaction(async (tx) => {
-        const snap = await tx.get(ref);
-        if (!snap.exists) return null;
-        const c = (snap.data() as { nextDesk?: unknown }).nextDesk;
-        const n = typeof c === 'number' && Number.isFinite(c) ? Math.max(Math.floor(c), 1) : 1;
-        tx.update(ref, { nextDesk: n + 1 });
-        return n;
+        const item = (await tx.get(doc)).data() as BriefingItemDoc | undefined;
+        if (!item || item.ref) return null;
+        const [group, proj] = await Promise.all([tx.get(items.where('groupKey', '==', item.groupKey)), tx.get(row)]);
+        if (!proj.exists) return null;
+        const members = group.docs.map((d) => d.data() as BriefingItemDoc).filter((m) => m.projectId === projectId);
+        let next: number | null = null;
+        const refs = refsInCard(members, () => {
+          const c = (proj.data() as { nextDesk?: unknown }).nextDesk;
+          next = typeof c === 'number' && Number.isFinite(c) ? Math.max(Math.floor(c), 1) : 1;
+          return `${prefix.toUpperCase()}-D${next}`;
+        });
+        if (next !== null) tx.update(row, { nextDesk: next + 1 });
+        tx.update(doc, refs);
+        return refs;
       }),
     );
   } catch {

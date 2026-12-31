@@ -493,7 +493,7 @@ export default function ProcessesPage() {
 
         <Section
           title="Listeners"
-          note="Each collection the daemon follows (one snapshot listener each), then the board's own, one set per open board tab."
+          note="Each collection the daemon follows (one snapshot listener each), then what each open board tab reads (the board has one listener per query, shared by all tabs and kept 5 minutes after the last one closes)."
         >
           {st && st.store === 'pocketbase' ? (
             <p className="text-sm text-slate-500">PocketBase: the daemon reads the store directly, no listeners.</p>

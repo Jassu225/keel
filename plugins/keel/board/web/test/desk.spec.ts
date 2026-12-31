@@ -9,6 +9,7 @@ import {
   masterBriefingApplies,
   parseDeskRef,
   refsForNewItem,
+  refsInCard,
   buildSlackItem,
   buildTypedItem,
   decideSlack,
@@ -237,4 +238,11 @@ test('refsForNewItem: joins the card\'s number, one past its highest index; else
   assert.equal(await refsForNewItem([], async () => { throw new Error('offline') }), null);
   assert.deepEqual(parseDeskRef('ks-d7.2'), { prefix: 'KS', card: 7, item: 2 });
   assert.equal(parseDeskRef('KS-12'), null);
+});
+
+test('refsInCard: joins the card one past its highest; a new number only for a card with none', () => {
+  const a = slackItem({ uid: 'a', ref: 'KS-D7.3', groupRef: 'KS-D7' });
+  const b = slackItem({ uid: 'b' });
+  assert.deepEqual(refsInCard([a, b], () => assert.fail('has a number')), { ref: 'KS-D7.4', groupRef: 'KS-D7' });
+  assert.deepEqual(refsInCard([b], () => 'KS-D9'), { ref: 'KS-D9.1', groupRef: 'KS-D9' });
 });

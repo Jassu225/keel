@@ -75,8 +75,16 @@ export function parseDeskRef(text: string): { prefix: string; card: number; item
   return { prefix: m[1].toUpperCase(), card, item };
 }
 
+/** A written item's references from its card as a transaction read it (twin of src/lib/briefing/refs.ts refsInCard, without remembered ones). `nextCard` is called only for a card with no number yet. */
+export function refsInCard(members: readonly BriefingItemDoc[], nextCard: () => string): { ref: string; groupRef: string } {
+  const groupRef = members.find((m) => m.groupRef && parseDeskRef(m.groupRef)?.item === null)?.groupRef ?? nextCard();
+  let top = 0;
+  for (const m of members) if (m.groupRef === groupRef) top = Math.max(top, (m.ref ? parseDeskRef(m.ref)?.item : null) ?? 0);
+  return { ref: `${groupRef}.${top + 1}`, groupRef };
+}
+
 /**
- * A new item's references when the board writes it: its card's (an item of the
+ * PocketBase only (Firestore: refsInCard, in a transaction). A new item's references when the board writes it: its card's (an item of the
  * card, `members`, has one), else a new card from `newCard`; the index one past
  * the card's highest. Null when no card number can be had now.
  */

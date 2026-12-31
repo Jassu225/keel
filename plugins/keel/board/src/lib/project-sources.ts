@@ -98,14 +98,25 @@ const same = (a: readonly string[], b: readonly string[]): boolean => a.length =
  * it, which leaves the row alone) a merge when the row exists and its `sources`
  * differ (an absent field counts as none, so an empty list is written once).
  * A project with no row yet is skipped (ensureProjectRows creates it first).
+ * The sources depend on what each Mac has installed, and the row is shared: only
+ * the project's master device (`masterOf`) changes it, so two Macs that differ
+ * don't rewrite it back and forth. Any Mac may fill a row that has none yet, or
+ * write where the project names no master device.
  */
-export function sourcesToPublish(rows: Pick<ProjectDoc, 'uid' | 'sources'>[], found: Map<string, string[]>): SourcesMerge[] {
+export function sourcesToPublish(
+  rows: Pick<ProjectDoc, 'uid' | 'sources'>[],
+  found: Map<string, string[]>,
+  self: string,
+  masterOf: (projectId: string) => string | null | undefined,
+): SourcesMerge[] {
   const out: SourcesMerge[] = [];
   for (const row of rows) {
     const next = found.get(row.uid);
     if (!next) continue;
     const sorted = [...new Set(next)].sort();
     const cur = row.sources === undefined ? undefined : [...row.sources].sort();
+    const master = masterOf(row.uid);
+    if (cur !== undefined && master && master !== self) continue;
     if (cur === undefined ? true : !same(cur, sorted)) out.push({ id: row.uid, sources: sorted });
   }
   return out;

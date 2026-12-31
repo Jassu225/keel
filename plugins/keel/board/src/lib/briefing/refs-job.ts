@@ -7,7 +7,7 @@ import type { BriefingItemDoc, BriefingStore } from '../db/types.js';
 import { assignInGroup, cardRef, groupRefOf, highestCard, type RememberedRefs } from './refs.js';
 
 export interface FillDeps {
-  store: Pick<BriefingStore, 'getBriefingItems' | 'claimBriefingItemRefs' | 'claimNewDeskCard'>;
+  store: Pick<BriefingStore, 'getBriefingItems' | 'claimBriefingItemRefs' | 'claimDeskRefs'>;
   /** The project whose `nextDesk` counter numbers its cards (the store's project argument is ANY_PROJECT). */
   counterProject?: string;
   /** The store's project argument (the collections are flat: ANY_PROJECT). */
@@ -36,29 +36,21 @@ export async function fillDeskRefs(projectId: string, prefix: string, openItems:
       for (const m of members) deps.written.add(m.uid); // the listener's copy is behind the store
       continue;
     }
-    let groupRef = groupRefOf(members, deps.remembered);
-    let started: string | null = null;
-    if (!groupRef) {
-      const atLeast = highestCard([...mine, ...members], deps.remembered) + 1;
-      const first = members.filter((m) => !m.ref).sort((a, b) => a.receivedAt.localeCompare(b.receivedAt))[0];
-      if (deps.store.claimNewDeskCard) {
-        // The number and the first item's claim in one transaction: no number is used up when another Mac got there first.
-        const got = await deps.store.claimNewDeskCard(deps.storeProject, first.uid, { counterProject: deps.counterProject ?? projectId, prefix, atLeast });
-        deps.written.add(first.uid);
-        if (!got) continue; // given elsewhere: its card's other items join it on the next pass
-        groupRef = got.groupRef;
-        started = first.uid;
-        deps.remembered[first.uid] = got;
+    const atLeast = highestCard([...mine, ...members], deps.remembered) + 1;
+    if (deps.store.claimDeskRefs) {
+      for (const m of members.filter((x) => !x.ref).sort((a, b) => a.receivedAt.localeCompare(b.receivedAt) || a.key.localeCompare(b.key))) {
+        const got = await deps.store.claimDeskRefs(deps.storeProject, m.uid, { counterProject: deps.counterProject ?? projectId, prefix, atLeast, remembered: deps.remembered });
+        deps.written.add(m.uid);
+        if (!got) continue; // given elsewhere first: theirs stands
+        deps.remembered[m.uid] = got;
         deps.saveRemembered(deps.remembered);
-        deps.log?.(`${got.ref} → ${first.uid}`);
+        deps.log?.(`${got.ref} → ${m.uid}`);
         count++;
-      } else {
-        groupRef = cardRef(prefix, await deps.nextDesk(atLeast));
       }
+      continue;
     }
-    const claimedFirst = started;
-    const rest = claimedFirst ? members.map((m) => (m.uid === claimedFirst ? { ...m, ref: deps.remembered[m.uid].ref, groupRef: groupRef! } : m)) : members;
-    for (const a of assignInGroup(rest, groupRef, deps.remembered)) {
+    const groupRef = groupRefOf(members, deps.remembered) ?? cardRef(prefix, await deps.nextDesk(atLeast));
+    for (const a of assignInGroup(members, groupRef, deps.remembered)) {
       // Remembered before it is written: a crash in between gives the same reference next time.
       deps.remembered[a.uid] = { ref: a.ref, groupRef: a.groupRef };
       deps.saveRemembered(deps.remembered);

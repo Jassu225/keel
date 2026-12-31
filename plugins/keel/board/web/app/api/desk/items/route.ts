@@ -12,8 +12,8 @@ import { randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { applyTypedText, buildTypedItem, isTyped, resolveDueAt } from '@/lib/desk';
 import { deskProjectOf } from '@/lib/deskProject';
-import { withDeskRefs } from '@/lib/deskRefs';
-import { createBriefingItem, getBriefingItems, putBriefingItem, queuedWriteRefusal } from '@/lib/serverdb';
+import { createWithDeskRefs } from '@/lib/deskRefs';
+import { getBriefingItems, putBriefingItem, queuedWriteRefusal } from '@/lib/serverdb';
 
 export const dynamic = 'force-dynamic';
 
@@ -37,13 +37,12 @@ export async function POST(req: Request): Promise<NextResponse> {
     return NextResponse.json({ error: 'a valid dueAt (ISO) or relative ("30m" / "2h" / "1d") is required' }, { status: 400 });
   }
   // Its Desk reference (KS-D7) is given as it is written.
-  const item = await withDeskRefs(buildTypedItem({ projectId: project.projectId, text, dueAt: due, uuid: randomUUID(), now }), project.row);
   try {
-    await createBriefingItem(item);
+    const item = await createWithDeskRefs(buildTypedItem({ projectId: project.projectId, text, dueAt: due, uuid: randomUUID(), now }), project.row);
+    return NextResponse.json({ ok: true, item });
   } catch (e) {
     return NextResponse.json({ error: (e as Error)?.message ?? 'write failed' }, { status: 500 });
   }
-  return NextResponse.json({ ok: true, item });
 }
 
 export async function PATCH(req: Request): Promise<NextResponse> {

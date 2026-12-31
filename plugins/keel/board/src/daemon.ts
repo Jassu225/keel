@@ -2915,7 +2915,8 @@ async function ensureProjectRows(): Promise<void> {
 let publishingSources = false;
 /**
  * Each followed project's profile `sources` (keel's scripts/project-context run
- * in its checkout) onto `projects/<id>.sources`, only where the row differs.
+ * in its checkout) onto `projects/<id>.sources`, only where the row differs, and
+ * by the project's master device (sourcesToPublish).
  * Same gate as the other project-row writes; the rows come from the `projects`
  * listener (Firestore) or one read (PocketBase), never a timed Firestore read.
  */
@@ -2938,7 +2939,7 @@ async function publishProjectSources(): Promise<void> {
         foundSources.set(c.id, out.sources);
       }
     }
-    for (const m of sourcesToPublish(rows, found)) {
+    for (const m of sourcesToPublish(rows, found, SELF.deviceId, (id) => sharedSettings?.masters?.[id]?.deviceId)) {
       await devicesStore.setProjectSources(m.id, m.sources);
       log(`projects: ${m.id}: sources ${m.sources.join(', ') || '(none)'} put on the row`);
     }

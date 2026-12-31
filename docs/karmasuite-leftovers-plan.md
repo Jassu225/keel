@@ -1,7 +1,7 @@
 # Move the KarmaSuite leftovers out of Keel
 
 Asked for by the user on 2026-12-30 (backlog item "Move the KarmaSuite leftovers out of the Keel
-plugins"). Status: **steps 1 to 3 made on 2026-12-30, not pushed; step 4 open.**
+plugins"). Status: **steps 1 to 3 released in keel 2.57.0 (2026-12-31); step 4 open.**
 
 Goal: Keel knows no project. What is KarmaSuite's own is in KarmaSuite's plugins (the KS repo) and
 its profile. KarmaSuite tickets keep working as today; other projects stop getting KarmaSuite text.
@@ -64,8 +64,8 @@ which project owned the old single master.
 
 ## How it is done
 
-No new command, no new profile field, no KarmaSuite page (user, 2026-12-30). Steps 1 to 3 are made,
-not pushed.
+No new command, no new profile field, no KarmaSuite page (user, 2026-12-30). Steps 1 to 3 are
+released.
 
 ### Step 1: the skills (A, B)
 

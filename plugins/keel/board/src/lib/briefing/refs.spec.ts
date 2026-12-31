@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { BriefingItemDoc, ProjectDoc } from '../db/types.js';
-import { assignInGroup, cardNumber, groupRefOf, highestCard, itemIndex, parseDeskRef } from './refs.js';
+import { assignInGroup, cardNumber, groupRefOf, highestCard, itemIndex, parseDeskRef, refsInCard } from './refs.js';
 import { DeskRefError, formatDeskRef, itemsOfRef, projectOfRef } from './show.js';
 
 const item = (uid: string, receivedAt: string, extra: Partial<BriefingItemDoc> = {}): BriefingItemDoc =>
@@ -164,17 +164,19 @@ test('claimBriefingItemRefs: one Mac wins; the other sees it was given and forge
   assert.equal((await store.getBriefingItem('any', 'x'))!.ref, 'KS-D1.1');
 });
 
-test('fillDeskRefs with claimNewDeskCard: a card number is used only when the claim wins; the card\'s other items join it', async () => {
+test('fillDeskRefs with claimDeskRefs: a card number is used only when the claim wins; the card\'s other items join it', async () => {
   const { MemoryBriefing } = await import('../db/providers/memory.js');
   const { fillDeskRefs } = await import('./refs-job.js');
   const store = new MemoryBriefing();
   let counter = 1;
-  const claimNewDeskCard = async (_p: string, uid: string, card: { prefix: string; atLeast: number }) => {
+  const claimDeskRefs = async (_p: string, uid: string, card: { prefix: string; atLeast: number; remembered?: Record<string, { ref: string; groupRef: string }> }) => {
     const d = store.items.get(uid);
     if (!d || d.ref) return null; // the transaction: nothing taken
-    const n = Math.max(counter, card.atLeast);
-    counter = n + 1;
-    const refs = { ref: `${card.prefix}-D${n}.1`, groupRef: `${card.prefix}-D${n}` };
+    const refs = refsInCard([...store.items.values()].filter((m) => m.groupKey === d.groupKey), uid, () => {
+      const n = Math.max(counter, card.atLeast);
+      counter = n + 1;
+      return `${card.prefix}-D${n}`;
+    }, card.remembered);
     store.items.set(uid, { ...d, ...refs });
     return refs;
   };
@@ -190,7 +192,7 @@ test('fillDeskRefs with claimNewDeskCard: a card number is used only when the cl
       getBriefingItems: async (p: string, f?: { groupKey?: string }) =>
         f?.groupKey === 'gb' ? [item('b1', '2026-12-02T00:00:00Z', { groupKey: 'gb' })] : store.getBriefingItems(p, f),
       claimBriefingItemRefs: store.claimBriefingItemRefs.bind(store),
-      claimNewDeskCard,
+      claimDeskRefs,
     },
     storeProject: 'any',
     nextDesk: async () => {
@@ -205,4 +207,16 @@ test('fillDeskRefs with claimNewDeskCard: a card number is used only when the cl
   assert.equal(store.items.get('a2')!.ref, 'KS-D1.2');
   assert.equal(store.items.get('b1')!.ref, 'KS-D9.1');
   assert.equal(counter, 2, 'b1 used no number');
+});
+
+test('refsInCard: the place after the highest; a remembered one comes back only while nobody took it; nextCard only for a new card', () => {
+  const never = (): string => {
+    throw new Error('the card has a number');
+  };
+  const x = item('x', '2026-12-01T00:00:00Z', { groupKey: 'g' });
+  const y = item('y', '2026-12-01T00:01:00Z', { groupKey: 'g', ref: 'KS-D3.2', groupRef: 'KS-D3' });
+  assert.deepEqual(refsInCard([x, y], 'x', never), { ref: 'KS-D3.3', groupRef: 'KS-D3' });
+  assert.deepEqual(refsInCard([x], 'x', () => 'KS-D9'), { ref: 'KS-D9.1', groupRef: 'KS-D9' });
+  assert.deepEqual(refsInCard([x, y], 'x', never, { x: { ref: 'KS-D3.1', groupRef: 'KS-D3' } }), { ref: 'KS-D3.1', groupRef: 'KS-D3' });
+  assert.deepEqual(refsInCard([x, y], 'x', never, { x: { ref: 'KS-D3.2', groupRef: 'KS-D3' } }), { ref: 'KS-D3.3', groupRef: 'KS-D3' });
 });

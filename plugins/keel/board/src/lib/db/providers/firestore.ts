@@ -52,7 +52,9 @@ import { storeWriteBlock, storeWriteWaits } from '../../versioning.js';
 import { applyMerge } from '../merge.js';
 import { planOp } from '../write-plan.js';
 import { readStamps, withServerTime } from '../server-time.js';
+import { cardRef, refsInCard } from '../../briefing/refs.js';
 import type {
+  DeskCardClaim,
   BackupRunDoc,
   BackupStore,
   BackupUnitDoc,
@@ -321,22 +323,29 @@ class FirestoreBriefing implements BriefingStore {
     );
   }
 
-  async claimNewDeskCard(
-    projectId: string,
-    uid: string,
-    card: { counterProject: string; prefix: string; atLeast: number },
-  ): Promise<{ ref: string; groupRef: string } | null> {
-    const doc = briefingItemsCol(this.fs, projectId).doc(uid);
+  async claimDeskRefs(projectId: string, uid: string, card: DeskCardClaim): Promise<{ ref: string; groupRef: string } | null> {
+    const items = briefingItemsCol(this.fs, projectId);
+    const doc = items.doc(uid);
     const row = this.fs.collection(PROJECTS).doc(card.counterProject);
     return timed(
       this.fs.runTransaction(async (tx) => {
-        const [snap, proj] = await Promise.all([tx.get(doc), tx.get(row)]);
-        if (!snap.exists || (snap.data() as BriefingItemDoc).ref) return null;
-        if (!proj.exists) throw new Error(`no project row ${card.counterProject}`);
-        const n = nextNumber((proj.data() as { nextDesk?: unknown }).nextDesk, card.atLeast);
-        const groupRef = `${card.prefix.toUpperCase()}-D${n}`;
-        const refs = { ref: `${groupRef}.1`, groupRef };
-        tx.update(row, { nextDesk: n + 1 });
+        const snap = await tx.get(doc);
+        const item = snap.data() as BriefingItemDoc | undefined;
+        if (!item || item.ref) return null;
+        const [group, proj] = await Promise.all([tx.get(items.where('groupKey', '==', item.groupKey)), tx.get(row)]);
+        const members = group.docs.map((d) => d.data() as BriefingItemDoc).filter((m) => m.projectId === item.projectId);
+        let next: number | null = null;
+        const refs = refsInCard(
+          members,
+          uid,
+          () => {
+            if (!proj.exists) throw new Error(`no project row ${card.counterProject}`);
+            next = nextNumber((proj.data() as { nextDesk?: unknown }).nextDesk, card.atLeast);
+            return cardRef(card.prefix, next);
+          },
+          card.remembered,
+        );
+        if (next !== null) tx.update(row, { nextDesk: next + 1 });
         tx.update(doc, refs);
         return refs;
       }),

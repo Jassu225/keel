@@ -104,56 +104,6 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
 
 ## ks-flow
 
-- **Two writers adding to the same Desk card at the same moment can clash on its
-  references.** A card's number comes from a transaction on
-  `projects/<id>.nextDesk`, but an item's place on the card (`KS-D7.<n>`) is one
-  past the highest the writer read. So two items written to one card at once (the
-  master's pass and a link pasted on the board, say) can get the same `.n`, or a
-  brand-new card can take two numbers. Nothing checks references for uniqueness.
-  Noted 2026-12-15 (keel-board 0.29); fix with a per-card counter in a
-  transaction, or a check in the `deskRefs` job that renumbers a clash once.
-
-- **Each Mac's installed plugins drift apart, and the project's sources with
-  them.** Since keel 2.16 a project's `linear`, `slack` and `grain` sources
-  count only while their plugin is installed and switched on in the project
-  (`scripts/project-context`). That is read per Mac, but every daemon writes
-  its own answer to the shared `projects/<id>.sources`. Two Macs that differ
-  (keel-grain on one only, say) rewrite the row back and forth, and the board
-  and Briefing on one Mac go by what the other Mac has. Noted with the user on
-  2026-12-15, to be addressed later: decide whether sources are per device
-  (`devices/<id>` per project) or whose answer wins (the master device's), and
-  whether the doctor or the board should say when the Macs differ.
-- **Master throttles sessions when the 7-day plan usage runs ahead of pace.**
-  Several ticket sessions at once can use up the account's 7-day Claude limit
-  before it resets, and nothing warns the master or slows them down. Decided
-  with the user on 2026-12-09:
-  1. **Source: the status line only.** The keel `scripts/statusline` already
-     gets `rate_limits.seven_day` / `five_hour` (`used_percentage`,
-     `resets_at`) on stdin; it also writes them, with a timestamp, to a shared
-     file in keel-board's data folder. Never call
-     `GET api.anthropic.com/api/oauth/usage`: it is undocumented and strictly
-     limited per account (429, Retry-After up to 3600 s, shared with every
-     Claude Code session's own polling), and with no session running there is
-     nothing to throttle.
-  2. **Detect:** the daemon reads that file every few minutes and projects the
-     usage at reset (used % × window ÷ time elapsed, the status line's colour
-     math). Past a threshold (default 90% projected) it drops
-     `/keel-master:throttle on` into the master's `requests/`; back under it, or
-     after the reset, `/keel-master:throttle off`.
-  3. **Pause:** a keel `PreToolUse` hook reads a throttle file naming the
-     unit(s) allowed to run and blocks every other ticket session's tool calls
-     ("Paused by the master: 7-day usage limit; wait for your turn"). Sessions
-     keep their context.
-  4. **One at a time:** the master writes the allowed unit into the throttle
-     file and tells that session it's its turn; when it finishes or goes idle,
-     the turn passes to the next (oldest first unless the user orders them).
-     Cap default 1 running session, configurable (e.g. 2).
-  5. **Master rules:** the user's standing permission for the master to pause
-     and resume sessions, only through this throttle.
-
-  Open: the threshold and cap defaults (to confirm with the user). The limit is
-  per account, so when both Macs share one account, the reading and the
-  throttle go through the shared board.
 - **Keep each Mac's ks-docs clone current.** Nothing pulls `~/git/ks-docs`
   today, so docs committed on one Mac stay invisible to the other Mac's agents
   until someone pulls there by hand. Add a `docs` job on the daemon's 15 s
@@ -163,42 +113,14 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
   commits or pushes. A pull that can't fast-forward goes to the Errors page
   after its 3rd failure. It can reuse `memory-sync.ts`'s git runner
   (`LOGIN_PRELUDE`, so SSH and `gh` credentials work under launchd).
-- **Board tabs share one set of Firestore listeners.** Today every open board
-  tab's live stream (`/api/store/live`) attaches its own listeners (about 11
-  queries across the board, Briefing and Activity scopes). Firestore bills per
-  listener, so:
-  - a new tab or a reload reads every doc of every query again (several hundred
-    reads: 200+ cards, sessions, reminders, 60 days of Briefing items, runs, events);
-  - every change costs one read per open tab.
-
-  Instead, the board server keeps one listener per query for the whole process
-  (started by the first stream, stopped about 5 minutes after the last one
-  closes) and fans each snapshot out to every stream:
-  - a new tab or a reload is served from memory with 0 reads;
-  - each change costs one read, however many tabs are open.
-
-  Offline mode (the cached snapshot first) and the outbox overlay move from each
-  stream onto the shared copy. The work is in `web/app/api/store/live/route.ts`
-  plus a new hub module.
-
 ## ks
 
-- **After `/reload-plugins`, a session may keep running the old plugins'
-  commands.** Claude Code puts each plugin's `bin/` folder on a session's PATH,
-  and `/reload-plugins` adds the new version's folders without removing the old
-  ones, which stay first. Seen on Mac B, 2026-12-18: the KarmaSuite master,
-  started before that day's update and reloaded since, resolved
-  `keel-board-dev` to keel-board 0.33.1's cache folder; its PATH held the old
-  bin folders (keel-board 0.33.1, keel 2.20.1, ks-karmasuite, keel-linear/slack/
-  grain 0.1.2) ahead of the new ones. The keel module's update reload therefore
-  may leave sessions on old CLI code until they restart. To do: check where
-  `~/.local/bin` (the Keel shims, which resolve the live copy) sits against
-  those folders in a reloaded session, and whether a plugin `bin/` command
-  shadows a shim; then either have the module restart a session after an
-  update instead of reloading (`keel session restart`, at an idle moment),
-  have the shims come first, or warn (status line, doctor) when a session's
-  PATH holds a plugin folder older than the installed version. Noted with the
-  user on 2026-12-18.
+- **After `/reload-plugins`, KarmaSuite's own commands stay on the old version** (KS repo).
+  Claude Code adds each plugin's `bin/` folder at the end of a session's PATH and
+  leaves the old version's there, first, after a reload. Keel's commands don't have
+  this: their `~/.local/bin` shims come before those folders and find the live copy
+  (checked 2026-12-31). `ks-karmasuite`'s (`ks-loom-*`, `ks-update`, `quality-*`) have
+  no shim, so an updated session runs the old ones until it restarts.
 
 - **Run each project's master in its own worktree.** Today the master runs in
   the project's main checkout, so it sees whatever branch and half-done work is
@@ -352,11 +274,6 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
     the rulebook into every karmasuite session at start, and only in
     `keel session start` sessions.
 
-- **Try `linear issue batch-update --state` on real tickets.** The single-ticket
-  fix that keeps an issue's place in the manual order is verified (KAR-13002);
-  the batch path, which puts back the place of each issue the new state moved,
-  is not.
-
 - **Improve the keel workflow from Anthropic's articles** (user, 2026-12-24). Read all of
   the articles below, then improve the keel workflow from what they say:
   1. The AI-native SDLC playbook: https://claude.com/resources/articles/the-ai-native-sdlc-playbook
@@ -388,3 +305,35 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
   the ticket's app, find that app's live session in the worktree, check it and replace
   it with what `--codex-session <id>` already does; leave the other app's session alone
   and say so; a Codex session still restarts only itself.
+
+- **Master throttles sessions when the 7-day plan usage runs ahead of pace.**
+  Several ticket sessions at once can use up the account's 7-day Claude limit
+  before it resets, and nothing warns the master or slows them down. Decided
+  with the user on 2026-12-09:
+  1. **Source: the status line only.** The keel `scripts/statusline` already
+     gets `rate_limits.seven_day` / `five_hour` (`used_percentage`,
+     `resets_at`) on stdin; it also writes them, with a timestamp, to a shared
+     file in keel-board's data folder. Never call
+     `GET api.anthropic.com/api/oauth/usage`: it is undocumented and strictly
+     limited per account (429, Retry-After up to 3600 s, shared with every
+     Claude Code session's own polling), and with no session running there is
+     nothing to throttle.
+  2. **Detect:** the daemon reads that file every few minutes and projects the
+     usage at reset (used % × window ÷ time elapsed, the status line's colour
+     math). Past a threshold (default 90% projected) it drops
+     `/keel-master:throttle on` into the master's `requests/`; back under it, or
+     after the reset, `/keel-master:throttle off`.
+  3. **Pause:** a keel `PreToolUse` hook reads a throttle file naming the
+     unit(s) allowed to run and blocks every other ticket session's tool calls
+     ("Paused by the master: 7-day usage limit; wait for your turn"). Sessions
+     keep their context.
+  4. **One at a time:** the master writes the allowed unit into the throttle
+     file and tells that session it's its turn; when it finishes or goes idle,
+     the turn passes to the next (oldest first unless the user orders them).
+     Cap default 1 running session, configurable (e.g. 2).
+  5. **Master rules:** the user's standing permission for the master to pause
+     and resume sessions, only through this throttle.
+
+  Open: the threshold and cap defaults (to confirm with the user). The limit is
+  per account, so when both Macs share one account, the reading and the
+  throttle go through the shared board.

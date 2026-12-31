@@ -68,10 +68,12 @@ the store (Firestore merges nested maps), and an older device reads only
 (`KS-D7`), and every item one, `<card>.<i>` (`KS-D7.2`), stored on the item as
 `groupRef` and `ref`. They are given **as the item is written**, on any Mac:
 `briefing add` and the board's `+ Add` and pasted Slack link
-(`web/lib/deskRefs.ts`) read the card's items by `groupKey` (archived ones too):
-the item joins the card's number when one has it, else the card takes
-`projects/<id>.nextDesk` (a transaction); its index is one past the card's
-highest (`refsForNewItem`, `src/lib/briefing/refs.ts`, twin in `web/lib/desk.ts`).
+(`web/lib/deskRefs.ts`) write the item, then give it its references in one
+transaction that reads its whole card by `groupKey` (archived items too;
+`claimDeskRefs`): the item joins the card's number when one has it, else the card
+takes `projects/<id>.nextDesk`; its index is one past the card's highest
+(`refsInCard`, `src/lib/briefing/refs.ts`, twin in `web/lib/desk.ts`). So two
+writers adding to one card at once never get the same reference (keel 2.57.1).
 Only when no number can be had then (offline, writes queued, PocketBase from the
 board, no unit prefix) is the item written without one. Then the daemon of the Mac
 that wrote it fills it in as its outbox flushes those writes to the store (the
@@ -79,11 +81,10 @@ flush reports the paths it wrote), and once per daemon start each Mac fills in t
 open items still without one (job `deskRefsAtStart`, which then does nothing; it
 also numbers the open items from before 0.29, so an old card may get a higher
 number than one made meanwhile). No timer. `src/lib/briefing/refs-job.ts`: each
-item is claimed in a transaction (`claimBriefingItemRefs`: written only when the
-item has none, those two fields only, the one item write that is not whole-doc),
-so two Macs never number one item (a new card's number is taken in the same
-transaction that claims its first item, `claimNewDeskCard`, so a Mac that loses
-the race uses up no number); what this Mac gave is remembered in
+item is claimed by the same transaction, which writes only when the item has none,
+and those two fields only (the one item write that is not whole-doc), so two Macs
+never number one item and a Mac that loses the race uses up no number;
+what this Mac gave is remembered in
 `<dataDir>/master/<projectId>/desk-refs.json`, so an item whose reference a racing
 whole-doc write dropped gets the same one back at the next start. Given once, never changed; items archived before 0.29
 have none. `keel board desk show <ref> [--json]` prints a card or an item from

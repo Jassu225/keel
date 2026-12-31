@@ -40,11 +40,19 @@ test('sourcesToPublish: only rows whose sources differ; absent counts as none; u
     ['d', []],
     ['g', ['slack']], // no row: skipped
   ]);
-  assert.deepEqual(sourcesToPublish(rows, found), [
+  assert.deepEqual(sourcesToPublish(rows, found, 'mac-a', () => null), [
     { id: 'b', sources: ['grain', 'slack'] },
     { id: 'c', sources: [] },
   ]);
-  assert.deepEqual(sourcesToPublish(rows, new Map()), []);
+  assert.deepEqual(sourcesToPublish(rows, new Map(), 'mac-a', () => null), []);
+});
+
+test('sourcesToPublish: only the master device changes a row; any Mac fills one that has none', () => {
+  const rows = [{ uid: 'a', sources: ['slack'] }, { uid: 'b' }];
+  const found = new Map([['a', ['grain', 'slack']], ['b', ['slack']]]);
+  const master = () => 'mac-a';
+  assert.deepEqual(sourcesToPublish(rows, found, 'mac-a', master), [{ id: 'a', sources: ['grain', 'slack'] }, { id: 'b', sources: ['slack'] }]);
+  assert.deepEqual(sourcesToPublish(rows, found, 'mac-b', master), [{ id: 'b', sources: ['slack'] }]);
 });
 
 test('projectPluginsMap: sorted, de-duplicated lists by project id; the signature is the same for the same lists in any order', () => {

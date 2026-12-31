@@ -40,6 +40,8 @@ export interface BriefingEnv {
   profileSources?: string[];
   /** A new Desk card reference for the folder's project (`KS-D7`, from its counter), or null when none can be had now (lib/briefing/refs.ts). */
   newCard?: () => Promise<string | null>;
+  /** Give an item just written its references in one transaction (BriefingStore.claimDeskRefs); null when it can't now. Set: `newCard` isn't used. */
+  claimRefs?: (uid: string) => Promise<{ ref: string; groupRef: string } | null>;
   now: () => Date;
 }
 
@@ -388,8 +390,8 @@ async function addOne(env: BriefingEnv, input: BriefingItemInput): Promise<AddRe
   if (!existing) {
     const groupKey = groupKeyOf(input.source);
     const group = await env.store.getBriefingItems(env.projectId, { groupKey });
-    // Its Desk references, given as it is written (the master device's deskRefs job only fills in what this could not).
-    const refs = await refsForNewItem(group.filter((i) => i.projectId === projectId), env.newCard);
+    // Its Desk references: here, or right after the write (claimRefs); the deskRefs job only fills in what this could not.
+    let refs = env.claimRefs ? null : await refsForNewItem(group.filter((i) => i.projectId === projectId), env.newCard);
     let linkedTo = input.linkedTo;
     if (linkedTo === undefined) {
       const archived = group.filter((i) => i.status === 'archived');
@@ -435,6 +437,7 @@ async function addOne(env: BriefingEnv, input: BriefingItemInput): Promise<AddRe
       ...(refs ?? {}),
     };
     await env.store.upsertBriefingItem(env.projectId, doc);
+    if (env.claimRefs) refs = await env.claimRefs(uid).catch(() => null);
     return { uid, key, action: 'created', dueAt, ...(refs ? { ref: refs.ref } : {}) };
   }
 

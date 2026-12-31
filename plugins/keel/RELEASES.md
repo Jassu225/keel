@@ -2,6 +2,12 @@
 
 The entries below 2026-12-01 are kept as they were written, under the old names (`ks`, `ks-flow`, `ks-master`, `ks-browser`, marketplace `karmasuite`).
 
+## 2026-12-31
+
+- **The board reads less from Firestore (keel 2.57.1):** all open board tabs share one set of listeners, kept 5 minutes after the last tab closes. A second tab or a reload no longer reads every card, session and Desk item again, and a change is read once, however many tabs are open.
+- **Two items added to one Desk card at the same moment get different references (keel 2.57.1):** before, both could become `KS-D7.3`.
+- **Two Macs with different plugins no longer overwrite each other's list of a project's sources (keel 2.57.1):** the project's master device decides. This takes effect once both Macs have this version.
+
 ## 2026-12-30
 
 - **Keel's skills know no project any more (keel 2.57.0, keel-master 0.12.0, keel-browser 0.9.1, keel-linear 0.2.6, keel-grain 0.3.1):** KarmaSuite's folder tree, tech stack, code examples and plan page are out of them. They take a project's layout, commands and conventions from its own instructions and rules.

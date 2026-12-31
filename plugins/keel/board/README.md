@@ -221,7 +221,9 @@ its data in, so give it its own GCP project.
 **Every read and write uses the Admin SDK.** That covers the daemon, the CLIs
 and the board's own Next.js server. The browser never talks to Firestore: the
 board server streams it the live collections over Server-Sent Events
-(`/api/store/live?scope=board,briefing,activity`), one stream per tab for all three: a browser keeps at most 6 connections per site, so a stream per page part would starve every other request once two tabs are open. So there is no Firebase Auth,
+(`/api/store/live?scope=board,briefing,activity`), one stream per tab for all three: a browser keeps at most 6 connections per site, so a stream per page part would starve every other request once two tabs are open. The
+server keeps one listener per query for every tab, until 5 minutes after the last one closes
+(`web/lib/liveHub.ts`), so a new tab or a reload reads nothing again. So there is no Firebase Auth,
 no browser API key, and no client access at all.
 
 **No timed reads: listeners only.** Nothing reads Firestore on a timer. The
@@ -1779,7 +1781,7 @@ One page for what needs you. It replaces the Briefing, Daily log and Notes pages
 
 - **Slack or Typed:** a card with a Slack `source` is tagged **Slack** (the master's pass, or a Slack link you paste); one without is tagged **Typed** (made on the board with **+ Add**, id `typed:<uuid>`, `createdBy: 'you'`). A typed item has text and an optional due time; with no due time it is an FYI (Worth knowing, never past warm). Typed items can be edited; Slack items stay as the master wrote them. There are no personal items.
 - **+ Add a Slack link** works only where Settings → Briefing is on and the project's profile names `slack` in its sources. The server reads the message with `conversations.history` (or `conversations.replies` for a thread link; `/api/desk/slack`, names through `/api/desk/slack/names`, cached in `slack_names`). It needs the history read scope of the link's channel type. A thread that already has a card gets the link as evidence, not a second card.
-- **Which projects use Slack:** each daemon writes its followed projects' profile `sources` into `projects/<id>.sources` (through keel's `project-context`, refreshed every 5 minutes); the board reads them.
+- **Which projects use Slack:** each daemon writes its followed projects' profile `sources` into `projects/<id>.sources` (through keel's `project-context`, refreshed every 5 minutes); the board reads them. They depend on what each Mac has installed, so only the project's master device changes a row that has them.
 - **Notes are gone:** no Notes page, no Settings → Notes, no note reminders. Old notes stay in the store. `scripts/one-off/notes-to-desk.ts --project <id> [--dry-run]` (run once by hand, outside Claude's sandbox, after both Macs run 0.14.0) turns non-personal, non-Trash notes into items (Slack notes → Slack items, one per thread; plain notes → typed; archived → archived, resolution done) and gives existing items without a `projectId` the named project. It only adds. Personal notes and Trash stay hidden.
 - **No Daily log:** log-in and log-off are stashed in keel-master, so no new daily logs are written. Existing ones stay in the store untouched.
 

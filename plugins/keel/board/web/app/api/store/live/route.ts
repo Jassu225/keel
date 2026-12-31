@@ -4,6 +4,9 @@
 // Firebase Auth, browser API key or security rules are needed (the database's
 // rules stay deny-all for clients; it is shared with other apps).
 //
+// The listeners are shared: one per query for every open tab, kept 5 minutes after the
+// last tab closes (lib/liveHub.ts), so a new tab or a reload reads nothing again.
+//
 // Offline mode: the last snapshot per scope is kept at <dataDir>/cache/<scope>.json
 // and sent first, so a board opened offline shows the last known state; writes
 // still waiting in the outbox (lib/outbox.ts) are laid over every snapshot, so
@@ -34,9 +37,10 @@
 // The queries mirror the PocketBase branch of each hook (lib/useBoard.ts,
 // lib/useBriefing.ts, lib/useActivity.ts).
 import type { DocumentData, Firestore, Query } from 'firebase-admin/firestore';
-import { outboxEntries, outboxFiles, overlay } from '@/lib/outbox';
+import { outboxEntries, outboxFiles, overlay, withTimeout } from '@/lib/outbox';
 import { adminFirestore, serverConfig } from '@/lib/serverdb';
 import { readScopeCache, writeScopeCache } from '@/lib/storeCache';
+import { follow, type Attach } from '@/lib/liveHub';
 import { openStream } from '@/lib/liveRegistry';
 import { pendingStamps, readStamps } from '@/lib/serverTime';
 import { MAX_RECORDS, matchesQuery, parseRecordsParam, type RecordsQuery } from '@/lib/pluginRecords';
@@ -60,12 +64,16 @@ const EMIT_MS = 300;
 /** No live data this long after opening → report offline (firebase-admin
  * listeners retry silently while the network is down, they don't fail). */
 const OFFLINE_AFTER_MS = 12_000;
+/** Data from memory doesn't say the store is reachable: ask it (one doc read), again this often until it answers. */
+const PROBE_EVERY_MS = 10_000;
 
 type Scope = 'board' | 'briefing' | 'activity' | 'pluginRecords';
 type Doc = Record<string, unknown>;
 
 interface Source {
   key: string;
+  /** What makes this query another one than the same key's in another stream (lib/liveHub.ts). */
+  variant?: string;
   /** A query, or a single doc path (meta/settings). */
   query?: Query<DocumentData>;
   doc?: string;
@@ -109,7 +117,8 @@ function sources(fs: Firestore, scope: Scope, records: RecordsQuery[] = []): Sou
     ];
   }
   if (scope === 'briefing') {
-    const since = new Date(Date.now() - WINDOW_DAYS * 86_400_000).toISOString();
+    // A whole day, so every tab opened that day asks the same query.
+    const since = new Date(Date.now() - WINDOW_DAYS * 86_400_000).toISOString().slice(0, 10);
     const items = path('briefingItems');
     return [
       // Two single-field queries (no composite index), merged by the client.
@@ -122,6 +131,7 @@ function sources(fs: Firestore, scope: Scope, records: RecordsQuery[] = []): Sou
       },
       {
         key: 'recentItems',
+        variant: since,
         query: col('briefingItems').where('archivedAt', '>=', since),
         coll: items,
         idField: 'uid',
@@ -147,6 +157,7 @@ function sources(fs: Firestore, scope: Scope, records: RecordsQuery[] = []): Sou
       if (q.device !== undefined) query = query.where('device', '==', q.device);
       return {
         key: `r${i}`,
+        variant: JSON.stringify([q.plugin, q.collection, q.projectId, q.device ?? null]),
         query,
         coll: path('pluginRecords'),
         idField: 'uid',
@@ -174,6 +185,21 @@ function sources(fs: Firestore, scope: Scope, records: RecordsQuery[] = []): Sou
     },
   ];
 }
+
+/** A source's Firestore listener, as lib/liveHub.ts attaches it. */
+const attachTo =
+  (fs: Firestore, s: Source): Attach =>
+  (next, fail) =>
+    s.doc
+      ? fs.doc(s.doc).onSnapshot((snap) => next(snap.exists ? [readStamps(snap.data() as Doc)] : [], []), fail)
+      : s.query!.onSnapshot(
+          (snap) =>
+            next(
+              snap.docs.map((d) => readStamps(d.data() as Doc)),
+              snap.docChanges().map((c) => ({ id: c.doc.id, data: readStamps(c.doc.data() as Doc), removed: c.type === 'removed' })),
+            ),
+          fail,
+        );
 
 const SCOPES: Scope[] = ['board', 'briefing', 'activity', 'pluginRecords'];
 /** Scopes with a disk cache (<dataDir>/cache/<scope>.json): a plugin's records are read live only. */
@@ -205,6 +231,7 @@ export async function GET(req: Request): Promise<Response> {
   /** Writes the cache now if a save is pending (set by start()). */
   let flushCache: (() => void) | undefined;
   let offlineTimer: ReturnType<typeof setTimeout> | undefined;
+  let probeTimer: ReturnType<typeof setTimeout> | undefined;
   const flushTimers: Record<string, ReturnType<typeof setTimeout>> = {};
   let closed = false;
   /** This stream's entry on the Processes page (lib/liveRegistry.ts). */
@@ -216,6 +243,7 @@ export async function GET(req: Request): Promise<Response> {
     timers.forEach((t) => clearInterval(t));
     for (const t of Object.values(flushTimers)) clearTimeout(t);
     if (offlineTimer) clearTimeout(offlineTimer);
+    if (probeTimer) clearTimeout(probeTimer);
     flushCache?.(); // a closing board keeps its last few seconds of changes
     unsubs.forEach((u) => u());
   };
@@ -244,7 +272,12 @@ export async function GET(req: Request): Promise<Response> {
       req.signal.addEventListener('abort', close);
 
       const list = scopes.flatMap((sc) =>
-        sources(fs, sc, records).map((s) => ({ ...s, key: `${sc}.${s.key}` })),
+        sources(fs, sc, records).map((s) => ({
+          ...s,
+          key: `${sc}.${s.key}`,
+          // A plugin's `r<i>` is only its place in this tab's list: the query itself is the id.
+          id: sc === 'pluginRecords' ? `${sc}:${s.variant}` : `${sc}.${s.key}:${s.variant ?? ''}`,
+        })),
       );
       tracked = openStream(scopes, list.map((s) => s.key));
       /** The cache stays one file per scope, with the scope's own keys. */
@@ -346,14 +379,30 @@ export async function GET(req: Request): Promise<Response> {
 
       // 2. Live listeners replace it as their snapshots arrive.
       const pending = new Set(list.map((s) => s.key));
+      let anyFromMemory = false;
+      /** True while follow() runs: data it hands over then is the shared listener's, from memory. */
+      let following = false;
+      const online = (): void => {
+        if (closed) return;
+        liveReady = true;
+        status(true);
+      };
+      /** Every query had data in memory, maybe from before the network went: online only once the store answers. */
+      const probe = (): void => {
+        if (closed || liveReady) return;
+        withTimeout(fs.doc('meta/settings').get()).then(online, () => {
+          if (closed) return;
+          probeTimer = setTimeout(probe, PROBE_EVERY_MS);
+        });
+      };
       const arrived = (key: string): void => {
         if (!pending.delete(key) || pending.size > 0) return;
-        liveReady = true;
         if (!readySent) {
           send('ready');
           readySent = true;
         }
-        status(true);
+        if (anyFromMemory) probe();
+        else online();
       };
       const fail = (key: string) => (e: Error) => {
         console.error(`[keel-board] live ${key} listener stopped: ${e.message}`);
@@ -363,41 +412,30 @@ export async function GET(req: Request): Promise<Response> {
         close();
       };
       for (const s of list) {
-        if (s.doc) {
-          unsubs.push(
-            fs.doc(s.doc).onSnapshot((snap) => {
-              current[s.key] = snap.exists ? [readStamps(snap.data() as Doc)] : [];
-              tracked?.data(s.key);
+        if (closed) break; // the tab went, or a listener failed, while this ran
+        following = true;
+        const { leave } = follow(s.id, attachTo(fs, s), {
+          onDocs: (docs, changes) => {
+            current[s.key] = docs;
+            tracked?.data(s.key);
+            saveCache();
+            if (pending.has(s.key)) {
+              // The first live result replaces the cached one wholesale.
+              if (following) anyFromMemory = true;
               emitFull(s);
-              saveCache();
               arrived(s.key);
-            }, fail(s.key)),
-          );
-        } else if (s.query) {
-          let first = true;
-          unsubs.push(
-            s.query.onSnapshot((snap) => {
-              current[s.key] = snap.docs.map((d) => readStamps(d.data() as Doc));
-              tracked?.data(s.key);
-              saveCache();
-              if (first) {
-                // The first live result replaces the cached one wholesale.
-                first = false;
-                emitFull(s);
-                arrived(s.key);
-                return;
-              }
-              const d = (dirty[s.key] ??= new Map());
-              const field = s.idField;
-              for (const c of snap.docChanges()) {
-                const doc = readStamps(c.doc.data() as Doc);
-                const id = field ? String(doc[field] ?? c.doc.id) : c.doc.id;
-                d.set(id, c.type === 'removed' ? null : doc);
-              }
-              schedule(s);
-            }, fail(s.key)),
-          );
-        }
+              return;
+            }
+            if (s.doc || !changes) return emitFull(s);
+            const d = (dirty[s.key] ??= new Map());
+            for (const c of changes) d.set(s.idField ? String(c.data[s.idField] ?? c.id) : c.id, c.removed ? null : c.data);
+            schedule(s);
+          },
+          onFail: fail(s.key),
+        });
+        following = false;
+        unsubs.push(leave);
+        if (closed) leave();
       }
 
       // 3. Queued writes come and go: re-send the overlaid view and the count.

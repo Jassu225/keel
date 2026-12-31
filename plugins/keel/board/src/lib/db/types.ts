@@ -1059,6 +1059,14 @@ export interface BriefingItemFilter {
   groupKey?: string;
 }
 
+export interface DeskCardClaim {
+  counterProject: string;
+  prefix: string;
+  atLeast: number;
+  /** References this daemon gave before (lib/briefing/refs.ts RememberedRefs). */
+  remembered?: Record<string, { ref: string; groupRef: string }>;
+}
+
 /** The briefing CLI's and the daemon's side. Writes replace the whole doc. */
 export interface BriefingStore {
   getBriefingItems(projectId: string, filter?: BriefingItemFilter): Promise<BriefingItemDoc[]>;
@@ -1072,13 +1080,15 @@ export interface BriefingStore {
    */
   claimBriefingItemRefs(projectId: string, uid: string, refs: { ref: string; groupRef: string }): Promise<boolean>;
   /**
-   * Start a Desk card with this item (`<prefix>-D<n>.1`), taking n from
-   * `projects/<counterProject>.nextDesk` (never below `atLeast`) in the same
-   * transaction that claims the item, so no number is used up when another Mac
-   * gave the item its reference first (then null). Absent: the caller takes the
-   * number and claims in two steps (one Mac: PocketBase, tests).
+   * Give a written item its Desk references in one transaction that reads its
+   * whole card: the card's number (else the next of `projects/<counterProject>.nextDesk`,
+   * never below `atLeast`) and the place after the card's highest, so two writers
+   * adding to one card at once never get the same reference and a new card takes
+   * one number. Null, nothing used up, when the item has one already or isn't in
+   * the store (its write is still queued). Absent: the caller works them out and
+   * claims in steps (one Mac: PocketBase, tests).
    */
-  claimNewDeskCard?(projectId: string, uid: string, card: { counterProject: string; prefix: string; atLeast: number }): Promise<{ ref: string; groupRef: string } | null>;
+  claimDeskRefs?(projectId: string, uid: string, card: DeskCardClaim): Promise<{ ref: string; groupRef: string } | null>;
   /** Newest first. */
   getBriefingRuns(projectId: string): Promise<BriefingRunDoc[]>;
   getBriefingRun(projectId: string, uid: string): Promise<BriefingRunDoc | null>;

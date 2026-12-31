@@ -89,7 +89,8 @@ export function assignInGroup(
 }
 
 /**
- * A new item's references, given when it is written: its card's (an item of the
+ * A new item's references, given when it is written, on a store without
+ * `claimDeskRefs` (PocketBase, one Mac): its card's (an item of the
  * card, `members`, already has one), else a new card number from `newCard` (the
  * project's counter, a transaction). Null when `newCard` can't give one (no unit
  * prefix, the store not reachable): the master device's `deskRefs` job gives it later.
@@ -110,6 +111,30 @@ export async function refsForNewItem(
   }
   let top = 0;
   for (const m of members) if (m.groupRef === groupRef) top = Math.max(top, itemIndex(m.ref) ?? 0);
+  return { ref: itemRef(groupRef, top + 1), groupRef };
+}
+
+/**
+ * One written item's references, worked out from the card as a transaction read
+ * it (`members`: every item of the card, this one included). A remembered one
+ * comes back while no other item took it; else one past the card's highest. A
+ * card with no number yet takes `nextCard()`, called only then.
+ */
+export function refsInCard(
+  members: readonly BriefingItemDoc[],
+  uid: string,
+  nextCard: () => string,
+  remembered: RememberedRefs = {},
+): { ref: string; groupRef: string } {
+  const groupRef = groupRefOf(members, remembered) ?? nextCard();
+  const mine = remembered[uid];
+  if (mine?.groupRef === groupRef && !members.some((m) => m.uid !== uid && m.ref === mine.ref)) return { ref: mine.ref, groupRef };
+  let top = 0;
+  for (const m of members) {
+    if (m.groupRef === groupRef) top = Math.max(top, itemIndex(m.ref) ?? 0);
+    const r = remembered[m.uid];
+    if (r?.groupRef === groupRef) top = Math.max(top, itemIndex(r.ref) ?? 0);
+  }
   return { ref: itemRef(groupRef, top + 1), groupRef };
 }
 

@@ -1,5 +1,5 @@
-// lib/liveRegistry.ts — the board's own Firestore listeners (app/api/store/live:
-// one set per open browser stream), for the Processes page. Kept on globalThis:
+// lib/liveRegistry.ts — what each open browser stream reads (app/api/store/live;
+// the listeners behind it are shared, lib/liveHub.ts), for the Processes page. Kept on globalThis:
 // each route is its own bundle, and a module-level map would not be shared.
 
 export type BoardListenerState = 'connecting' | 'live' | 'failed';
