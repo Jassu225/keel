@@ -75,7 +75,10 @@ The plan is approved when none of these blocks it:
   what to do, what they should see); together they cover the brief's acceptance
   criteria. A P0 marked `(no video)` is tested by a query or command instead of
   in a browser; that is fine only when nothing shows on screen. A P0 that cannot
-  be run, or a brief criterion with no P0, blocks.
+  be run, or a brief criterion with no P0, blocks. So does a P0 that names no
+  needs (its data, and a setting, sign-in or tool when it takes one) or leaves
+  out how to get one that isn't there yet; something only the user can give is
+  fine once the plan says they were asked.
 - **Complete:** no open questions; phases small enough to verify one by one;
   automated checks named; migrations and rollbacks considered where the change
   has any.

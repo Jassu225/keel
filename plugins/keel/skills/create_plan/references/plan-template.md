@@ -17,7 +17,9 @@ The P0 requirements are what this change must meet, each with the test that show
 - **Who runs it.** Outside auto-mode it is the checklist the user verifies by hand. In auto-mode each test is run in a browser at the end and recorded on video.
 - **`(no video)`.** The exception: when nothing a test checks can be seen in the app (a database comparison, a command's output), end the P0's heading with `(no video)`. Its steps are then the query or command, and it is run but not recorded.
 - **Steps someone can follow with nothing else.** Every test says where to start (URL, who is signed in, which data), what to do and what they should see.
-- **Data.** For each test, say what its data must show: the condition the change depends on (plus a case without it, when the point is that others are unaffected), or the part of the app it must reach. Name the records only when they are already known (the ticket names them, or the research found them), and describe customer records rather than naming them. Otherwise leave the choice to the test run, which picks and, where needed, creates the data (never in production).
+- **Needs.** What must be in place before the test runs: its data and, when they matter, a setting, who is signed in (a role, a second account), a tool. For what isn't there yet, how to get it (a page, a seed tool).
+- **What only the user can give** (a sign-in, access, a missing tool): ask for all of it once, while planning. In auto-mode: one message in the Plannotator Inbox, without waiting.
+- **Data** must show the condition the change depends on (plus a case without it, when others must be unaffected), or reach the changed part of the app. Name records only when already known (the ticket, the research); describe customer records, never name them. Otherwise the test run picks or creates them (never in production).
 
 ## Rules for the success criteria
 
@@ -58,7 +60,7 @@ Every phase has both kinds, always apart:
 ## P0 requirements
 
 ### P0-1: [The requirement, one sentence]
-- **Data:** [What the data must show; the records too, only when already known; else "chosen at test time"]
+- **Needs:** [Data (what it must show, or the records), settings, sign-in, tools; how to get what isn't there]
 - [ ] **Test:**
   1. [Step]
   2. [Step]

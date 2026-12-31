@@ -64,20 +64,6 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
       doesn't start for it, and the same on the card.
   - A master-only plugin (`ks-master`) still gives a master in Codex its skills only.
 
-- **Ship the CLIs as plain JavaScript, run by `node`.** The `linear`, `slack`
-  and `grain` CLIs (and keel's own TypeScript scripts) are TypeScript run
-  through `tsx` at every call. The `tsx` command opens a local socket before
-  the script runs, which a Codex sandbox refuses whenever the person's
-  permission profile has a `deny` entry (`listen EPERM … tsx-501/<pid>.pipe`);
-  the fix of 2026-12-19 runs them with `node --import tsx` instead, which has
-  no socket but still compiles the TypeScript on every call. The lasting form
-  is to compile them to JavaScript (keel already has `npm run build`) and have
-  the shims run `node <file>.js`: no TypeScript compiler at run time, a faster
-  start, and nothing `tsx` does that a sandbox can refuse. To decide: build at
-  release (committed output, or a release step) or at install (`keel setup
-  deps`), and how a clone in development keeps working without a build after
-  each edit. Added at the user's request on 2026-12-19.
-
 ## ks-flow
 
 - **Keep each Mac's ks-docs clone current.** Nothing pulls `~/git/ks-docs`
@@ -112,25 +98,6 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
   remove that line and write the worktree's file itself. Claude's docs describe
   the worktree's own file only as one left by an earlier version, so check that
   it is still read before building on it.
-
-- **Test videos: find and create the missing data before testing, so no case
-  is skipped.** Test runs sometimes skip a case because its data isn't there,
-  when that data could have been created. keel-browser's `test-video` skill
-  already says to check the data (step 1) and to create what's missing (step 2),
-  but that isn't enough in practice. Asked for by the user on 2026-12-15:
-  1. **A short research step before testing.** For every case: what data,
-     settings and access it needs, whether the test environment has them, and,
-     when not, how to make them (which page, seed or fixture tool, and what has
-     to exist first).
-  2. **Make the changes it finds,** for all the cases, and read them back,
-     before the first recording starts.
-  3. **Skipping is the last resort.** NOT RUN only for data that can't be
-     created, with what was tried and why it failed.
-
-  Keep today's limits: never in production, no more data than the cases need,
-  everything created listed in `report.md`. To settle first: look at recent runs
-  with NOT RUN cases to see why each was skipped, and whether the research
-  belongs in the skill or earlier, in the plan's P0 **Data** lines.
 
 - **Make Keel work in Cursor and Gemini CLI too: separate what is Claude Code's.**
   Codex comes first: `codex-support.md` has what was found, the agreed shape (one
@@ -337,3 +304,24 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
   Looked at again on 2026-12-31: pinning doesn't help for `npx`, `tsx`, `pnpm`, `vitest`
   and `docker`, which run any code; those would have to come off the list. Its line for
   `keel-board-dev` names the old folder (now `plugins/keel/board/bin`).
+
+- **Ship the CLIs as plain JavaScript, run by `node`.** The `linear`, `slack`
+  and `grain` CLIs (and keel's own TypeScript scripts) are TypeScript run
+  through `tsx` at every call. The `tsx` command opens a local socket before
+  the script runs, which a Codex sandbox refuses whenever the person's
+  permission profile has a `deny` entry (`listen EPERM … tsx-501/<pid>.pipe`);
+  the fix of 2026-12-19 runs them with `node --import tsx` instead, which has
+  no socket but still compiles the TypeScript on every call. The lasting form
+  is to compile them to JavaScript (keel already has `npm run build`) and have
+  the shims run `node <file>.js`: no TypeScript compiler at run time, a faster
+  start, and nothing `tsx` does that a sandbox can refuse. To decide: build at
+  release (committed output, or a release step) or at install (`keel setup
+  deps`), and how a clone in development keeps working without a build after
+  each edit. Added at the user's request on 2026-12-19.
+  Measured on 2026-12-31 (Node 24.21, `--help`, no network; slack / linear / grain): today
+  239 / 274 / 208 ms; Node running the TypeScript itself, no `tsx`, no build 183 / 187 /
+  155 ms; one compiled file 84 / 100 / 63 ms. Suggested if it is done: Node's own
+  TypeScript, with `tsx` as the fallback for an older Node. It needs `.ts` in place of
+  `.js` in the imports and 6 lines changed (an enum in `linear-cli.ts`, constructor
+  parameter properties in `keel-project.ts` and `lib/project.ts`). Compiling is faster but
+  puts about 3.3 MB of built files into the repo and a build into every release.

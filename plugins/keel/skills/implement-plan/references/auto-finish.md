@@ -18,11 +18,12 @@ For "The finish (auto-mode)" of SKILL.md: auto-mode is on and every phase is com
 
 One review video for the whole change, made with keel-browser's `test-video` skill (`keel-browser:test-video`). Output goes where that skill puts it (`.keel-test-runs/<ticket number>/`).
 
+- **Everything ready first.** Before the first recording, make the skill's table of needs for all the P0s together, from each one's **Needs** (an older plan: **Data**), and create what is missing. Look in the ticket's Inbox thread for what the user answered since the plan.
 - **A P0 without the mark `(no video)`** is recorded as its own part: `raw-N.webm` + `chapters-N.json`, N in the plan's P0 order. Follow its steps and check its expected result. There is one title card per check, so a P0 may have several chapters.
 - **A P0 marked `(no video)`** in the plan is run but not recorded: no part, no title card, no chapter. Its PASS or FAIL and its evidence (the query or command, and what it returned) go in `report.md`.
 - **Only the mark skips the recording.** When an unmarked P0 turns out to have nothing on screen, ask the master (`question`) whether it may be marked. On a yes, add the mark to the plan.
 - **Join:** one `finish-video.mjs` run over every part (the skill's step 5, parts form) makes `review.mp4` + `review.vtt`. Write `report.md` beside them. When every P0 is marked, there is no video, and `report.md` goes in the same folder.
-- **A P0 that fails is a finding.** When the cause is in this change: fix it, run the checks again, commit, push (then the re-review comment, as above), record that P0's part again (replacing only its `raw-N.webm` and `chapters-N.json`) and join all the parts again. Whatever still fails is reported as failed. A P0 whose data couldn't be prepared (the master gave no answer) is reported as NOT RUN, with the reason.
+- **A P0 that fails is a finding.** When the cause is in this change: fix it, run the checks again, commit, push (then the re-review comment, as above), record that P0's part again (replacing only its `raw-N.webm` and `chapters-N.json`) and join all the parts again. Whatever still fails is reported as failed. A P0 whose needs couldn't be met is reported as NOT RUN, with what was tried and why it failed; the others still run. What only the user can do (a sign-in, a second account) goes to them in the Inbox, not to the master.
 - **The parts are intermediates:** never present them as videos to watch.
 - **The plan:** tick a P0's Test box when its test passed.
 

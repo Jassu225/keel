@@ -57,10 +57,21 @@ data must show, pick records that show it. Otherwise:
 the condition (the inputs: a mapping, a setting) and the result. A page that
 shows only the outcome leaves the viewer taking the inputs on trust.
 
-Then check that data exists in the environment under test, read-only (look in
-the app, or use the project's read-only tools). Where it's missing, plan how
-to create it (step 2). Write the plan down: per check, its records and the
-condition they show, kept out of cards and notes when they are customer data.
+**Then find out what every check needs, all of them before the first
+recording.** Write one table, a row per check:
+- **Needs:** its records and the condition they show, the settings, who must be
+  signed in (a role, a second account), and any tool or outside system. Start
+  from the plan's own list when it has one.
+- **There?** Looked up in the environment under test, read-only (in the app,
+  or with the project's read-only tools), never assumed.
+- **If not, how to make it:** the page, seed or fixture tool, and what has to
+  exist first. Read the code or the project's docs when you don't know how such
+  a record comes to be: "I found none" is where this starts, not a reason to
+  skip.
+
+Ask the user for everything only they can give (a sign-in, a second account,
+access) in one go, not check by check. Keep customer data out of cards and
+notes.
 
 Output folder: `<checkout>/.keel-test-runs/<ticket number>/` (`ABC-123`; with
 no ticket, `YYYY-MM-DD_HH-MM-SS`), created with `mkdir -p`. If it already
@@ -94,15 +105,21 @@ the user signs in once per checkout.
 4. A page stuck loading for a long time (a cold preview) gets one reload
    before you treat it as a failure; note it in the transcript.
 
-5. **Prepare the data** step 1 found missing, before recording. Set up the
-   condition the check needs (or the report describes, to reproduce a
-   problem) through the app itself, or the project's own seed or fixture
-   tools, and only in an environment that allows it (a local or preview
-   environment, never production). Create no more than the checks need, and
-   read it back to confirm it's in place. Where it can't be created (no write
-   access, it needs an outside system, it exists only in production), don't
-   fake it or test on stand-in data: ask the user (in auto-mode, the master)
-   and, without an answer, mark that check NOT RUN with the reason.
+5. **Prepare everything** step 1's table says is missing, for all the checks,
+   before the first recording. Set up the condition each check needs (or the
+   report describes, to reproduce a problem) through the app itself, or the
+   project's own seed or fixture tools, and only in an environment that allows
+   it (a local or preview environment, never production). Create no more than
+   the checks need, and read it back to confirm it's in place: every row of the
+   table is then there or blocked.
+6. **NOT RUN is the last resort**, only for a check whose needs can't be met
+   (no write access, an outside system, it exists only in production, nobody
+   can sign in). When one way fails, try the next with the access you were
+   given: another page, the seed tool, another record. Don't fake it or test on
+   stand-in data: ask the user (in auto-mode the master, and for what only the
+   user can do, the Plannotator Inbox). Without an answer, mark that check NOT
+   RUN with what you tried and why it failed. One blocked check doesn't hold up
+   the others: run them.
 
 Then go to the page where the first check starts.
 
@@ -309,7 +326,7 @@ tokens or customer data (use the test data's names and amounts).
    why) goes into your report.
 4. Write `<dir>/report.md`: one row per check with its title, the data it ran
    on (customer data described, not named), PASS, FAIL, REPRODUCED (a
-   before-the-fix case) or NOT RUN, what you saw (or why it didn't run), and its start time in the review video. Then
+   before-the-fix case) or NOT RUN, what you saw (or what you tried and why it didn't run), and its start time in the review video. Then
    list the data you created in step 2, so it can be found and removed.
 
 ## 6. Report back
