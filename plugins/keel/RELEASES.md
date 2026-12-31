@@ -4,6 +4,7 @@ The entries below 2026-12-01 are kept as they were written, under the old names 
 
 ## 2026-12-31
 
+- **A download can't overwrite your files in Claude Code either (keel 2.57.2):** `slack`, `linear` and `grain` run outside the sandbox, so a wrong `--out` could replace `~/.local/bin/keel` or `~/.zshrc`. In a Claude Code session they now save only inside the checkout, the temp and scratch folders, Grain's storage folder and `~/Downloads`; Codex sessions had this already. In both, never into a `.git`, `.claude` or `.codex` folder. Your own terminal isn't limited; a command typed with `!` in a session is.
 - **The board reads less from Firestore (keel 2.57.1):** all open board tabs share one set of listeners, kept 5 minutes after the last tab closes. A second tab or a reload no longer reads every card, session and Desk item again, and a change is read once, however many tabs are open.
 - **Two items added to one Desk card at the same moment get different references (keel 2.57.1):** before, both could become `KS-D7.3`.
 - **Two Macs with different plugins no longer overwrite each other's list of a project's sources (keel 2.57.1):** the project's master device decides. This takes effect once both Macs have this version.

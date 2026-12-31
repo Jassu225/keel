@@ -3,20 +3,6 @@
 Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
 (the release notes record it then).
 
-## Codex (this Mac's own setup)
-
-- **Pin the allow rules in `~/.codex/rules/default.rules`.** Codex matches an
-  allow rule by the command's name, not by where the program lives, so a
-  session can write its own `./<name>` script and run it outside the sandbox
-  without a question. Keel's own rules files are pinned since keel 2.23.0
-  (`host_executable`, written per Mac by `keel setup codex`), but Keel never
-  edits `default.rules`, where the user allowed the project's commands by hand
-  on Mac A (2026-12-18), so those still match by name. Noted by the user on
-  2026-12-18, to revisit: remove those allow lines, or add a
-  `host_executable(name = "<prog>", paths = ["<full path>"])` line for each;
-  and decide whether `keel setup` / the doctor should warn about unpinned allow
-  rules in other rules files (it must not edit the user's file itself).
-
 ## Keel (updates and guards)
 
 - **Shared memory as a part of Keel, for every project and both apps** (user,
@@ -78,16 +64,6 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
       doesn't start for it, and the same on the card.
   - A master-only plugin (`ks-master`) still gives a master in Codex its skills only.
 
-- **Check `--out` paths in Claude Code sessions too.** Since keel 2.23.2 the
-  `slack`, `linear` and `grain` CLIs refuse an output path (`--out`,
-  `--output`, `--dir`) outside the checkout and `$TMPDIR`, but only in a Codex
-  session (`CODEX_THREAD_ID`; `lib/write-guard.ts`). A Claude Code session runs
-  those CLIs outside the sandbox (its sandbox exclusion), so an agent there can
-  still have a download overwrite any file the user can write, such as
-  `~/.local/bin/keel`. Added at the user's request on 2026-12-18. To decide:
-  apply the same check in Claude Code sessions (and how to tell one apart:
-  `CLAUDECODE` / `CLAUDE_CODE_SESSION_ID`), or leave it to Claude Code's own
-  permission prompts.
 - **Ship the CLIs as plain JavaScript, run by `node`.** The `linear`, `slack`
   and `grain` CLIs (and keel's own TypeScript scripts) are TypeScript run
   through `tsx` at every call. The `tsx` command opens a local socket before
@@ -114,13 +90,6 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
   after its 3rd failure. It can reuse `memory-sync.ts`'s git runner
   (`LOGIN_PRELUDE`, so SSH and `gh` credentials work under launchd).
 ## ks
-
-- **After `/reload-plugins`, KarmaSuite's own commands stay on the old version** (KS repo).
-  Claude Code adds each plugin's `bin/` folder at the end of a session's PATH and
-  leaves the old version's there, first, after a reload. Keel's commands don't have
-  this: their `~/.local/bin` shims come before those folders and find the live copy
-  (checked 2026-12-31). `ks-karmasuite`'s (`ks-loom-*`, `ks-update`, `quality-*`) have
-  no shim, so an updated session runs the old ones until it restarts.
 
 - **Run each project's master in its own worktree.** Today the master runs in
   the project's main checkout, so it sees whatever branch and half-done work is
@@ -205,10 +174,6 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
   `docs/pocketbase-gaps.md`. In short: every collection open with no login, a web page may
   write (`--origins` doesn't stop it; a `pb_hooks` guard did in a scratch run), no live
   updates in the daemon on Node 24, no device message board, no TTL.
-- **keel-messaging: a waiting message follows its ticket to another Mac** (second review,
-  2026-12-18). A record's `device` is fixed when it is sent, so a message for a ticket or
-  master that moves to another Mac before it is delivered waits on the old Mac. The new
-  Mac's daemon would need to take over such records (e.g. when the card moves).
 - **keel-messaging: deliver into Claude Code through Channels** (user, 2026-12-18; look
   again in a few weeks). Channels push an MCP server's events into a running session,
   queued like a peer's message, with no folder to check. Today a research preview: only
@@ -216,11 +181,6 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
   `channelsEnabled`), else `--dangerously-load-development-channels` on every start.
   When it is stable and a plugin of ours can register, replace the module's folder check.
   Docs: https://code.claude.com/docs/en/channels
-- **TTLs for the whole store** (user, 2026-12-18). Records are kept by hand-written rules
-  per collection today (device commands 30 days, the newest 10 master handoffs, …) or
-  not cleaned at all. Decide one approach for every keel-board collection, Firestore TTL
-  policies or the daemon's own sweep (PocketBase has no TTL), and how long each kind is
-  kept: keel-messaging's messages first, then the rest.
 - **Codex: what is still open:** the list is in `codex-support.md`, "Still pending".
 - **Move the KarmaSuite leftovers out of the Keel plugins.** Plan:
   `docs/karmasuite-leftovers-plan.md` (2026-12-30). Keel should know
@@ -306,6 +266,25 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
   it with what `--codex-session <id>` already does; leave the other app's session alone
   and say so; a Codex session still restarts only itself.
 
+- **A Vercel plugin for Keel** (for example `keel-vercel`; asked for by the user through
+  the KS session, 2026-12-31). Generic like keel-linear and keel-slack, in Claude Code and
+  in Codex, with no KarmaSuite value in it. It brings:
+  - **Vercel's MCP connection** from its own `.mcp.json`, so both apps have it without
+    anyone adding it by hand.
+  - **The skill or rule** a project needs to find a branch's preview deployment and its
+    build state.
+
+  Today KarmaSuite's source rule (`ks-karmasuite`, `rules/sources/vercel.md`) says to use
+  the Vercel MCP server, which is added by hand in the karmasuite checkout as `vercel`, in
+  Claude Code only; Codex has none. The user decided not to put Vercel into
+  `ks-karmasuite`. When the plugin exists: remove the hand-added server on each Mac, or
+  Claude Code has two; sign in once per app and Mac; give the team grant again.
+
+- **keel-messaging: a waiting message follows its ticket to another Mac** (second review,
+  2026-12-18). A record's `device` is fixed when it is sent, so a message for a ticket or
+  master that moves to another Mac before it is delivered waits on the old Mac. The new
+  Mac's daemon would need to take over such records (e.g. when the card moves).
+
 - **Master throttles sessions when the 7-day plan usage runs ahead of pace.**
   Several ticket sessions at once can use up the account's 7-day Claude limit
   before it resets, and nothing warns the master or slows them down. Decided
@@ -337,3 +316,24 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
   Open: the threshold and cap defaults (to confirm with the user). The limit is
   per account, so when both Macs share one account, the reading and the
   throttle go through the shared board.
+
+- **TTLs for the whole store** (user, 2026-12-18). Records are kept by hand-written rules
+  per collection today (device commands 30 days, the newest 10 master handoffs, …) or
+  not cleaned at all. Decide one approach for every keel-board collection, Firestore TTL
+  policies or the daemon's own sweep (PocketBase has no TTL), and how long each kind is
+  kept: keel-messaging's messages first, then the rest.
+
+- **Pin the allow rules in `~/.codex/rules/default.rules`.** Codex matches an
+  allow rule by the command's name, not by where the program lives, so a
+  session can write its own `./<name>` script and run it outside the sandbox
+  without a question. Keel's own rules files are pinned since keel 2.23.0
+  (`host_executable`, written per Mac by `keel setup codex`), but Keel never
+  edits `default.rules`, where the user allowed the project's commands by hand
+  on Mac A (2026-12-18), so those still match by name. Noted by the user on
+  2026-12-18, to revisit: remove those allow lines, or add a
+  `host_executable(name = "<prog>", paths = ["<full path>"])` line for each;
+  and decide whether `keel setup` / the doctor should warn about unpinned allow
+  rules in other rules files (it must not edit the user's file itself).
+  Looked at again on 2026-12-31: pinning doesn't help for `npx`, `tsx`, `pnpm`, `vitest`
+  and `docker`, which run any code; those would have to come off the list. Its line for
+  `keel-board-dev` names the old folder (now `plugins/keel/board/bin`).
