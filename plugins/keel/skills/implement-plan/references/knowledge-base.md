@@ -44,7 +44,9 @@ Either every file you created, updated or deprecated under content/ (path + one 
 
 ## 4. Offer the review, then commit and push
 
-Before the implementation phase closes. Show the writer's report and offer the user a review of the changes in `{kb}` (`git status`, `git diff`). They may mark the concepts they checked `verified: { by: human:<name>, at: ... }`, and may run `/keel-master:docs-review` in the master session for a strict second opinion. Then, with the user's go-ahead, commit and push yourself, also when they don't review now: a concept without `verified` already tells every reader it is unchecked.
+Before the implementation phase closes. **Check the writer's changes first:** read `{kb}/CLAUDE.md` fully yourself, then go through the diff and the new files and fix what breaks a rule, sources and times (from `date -u`, never made up) in particular. Your own later edits there follow it too.
+
+Then show the writer's report and offer the user a review of the changes in `{kb}` (`git status`, `git diff`). They may mark the concepts they checked `verified: { by: human:<name>, at: ... }`, and may run `/keel-master:docs-review` in the master session for a strict second opinion. Then, with the user's go-ahead, commit and push yourself, also when they don't review now: a concept without `verified` already tells every reader it is unchecked.
 
 - **Stage** only the `content/` files this step created or changed, by path (never `git add .` or `-A`): the user's own edits to the tooling stay out.
 - **Message:** `docs: (<the ticket's or unit's id>) <what was added or updated>`, or the form {kb}/CLAUDE.md gives, ending with the session's attribution lines.

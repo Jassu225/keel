@@ -6,7 +6,7 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
 ## Keel (updates and guards)
 
 - **Shared memory as a part of Keel, for every project and both apps** (user,
-  2026-12-23). Today the sync between Macs is KarmaSuite's plugin's (`ks-karmasuite`,
+  2026-12-23; parked by the user on 2026-12-31). Today the sync between Macs is KarmaSuite's plugin's (`ks-karmasuite`,
   jobs `memory-push` and `memory-pull`), only for its project, and carries Claude
   Code's memory only: Codex reads none of it. Keel has just the setup
   (`keel setup memory init|link`). Wanted:
@@ -66,15 +66,6 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
 
 ## ks-flow
 
-- **Keep each Mac's ks-docs clone current.** Nothing pulls `~/git/ks-docs`
-  today, so docs committed on one Mac stay invisible to the other Mac's agents
-  until someone pulls there by hand. Add a `docs` job on the daemon's 15 s
-  clock (about every 30 minutes, and once at start) that runs
-  `git pull --ff-only` only when the clone is on `main` with a clean tree. With
-  a docs writer's changes waiting for review, it skips that round. It never
-  commits or pushes. A pull that can't fast-forward goes to the Errors page
-  after its 3rd failure. It can reuse `memory-sync.ts`'s git runner
-  (`LOGIN_PRELUDE`, so SSH and `gh` credentials work under launchd).
 ## ks
 
 - **Make Keel work in Cursor and Gemini CLI too: separate what is Claude Code's.**
@@ -165,20 +156,6 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
     requests go), and how a reaction reaches a session.
   - **Sandbox:** a long-lived `slack` call must still be the bare first word
     of its Bash call (the exclusion rule).
-- **Load ks-docs' `CLAUDE.md` for agents that work in ks-docs.** Docs writers
-  skip it, even though the writer's prompt says to read it first. Claude Code
-  loads a nested `CLAUDE.md` only under the session's working directory, and
-  `~/git/ks-docs` lies outside the karmasuite checkout, so it is never loaded
-  on its own (a `content/CLAUDE.md` would not load either). Two options:
-  - **A ks hook (preferred):** the first time an agent reads, greps or edits
-    under `~/git/ks-docs` (tracked per agent id), add the rulebook to its
-    context. It acts like the native nested load, reaches subagents and plain
-    `claude` sessions, and costs nothing in sessions that never touch ks-docs.
-  - **`keel session start` launcher:** `--add-dir ~/git/ks-docs` with
-    `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1`. Built-in, but it loads
-    the rulebook into every karmasuite session at start, and only in
-    `keel session start` sessions.
-
 - **Improve the keel workflow from Anthropic's articles** (user, 2026-12-24; parked by the user on 2026-12-31). Read all of
   the articles below, then improve the keel workflow from what they say:
   1. The AI-native SDLC playbook: https://claude.com/resources/articles/the-ai-native-sdlc-playbook

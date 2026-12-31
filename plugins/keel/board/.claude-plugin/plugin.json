@@ -1,5 +1,5 @@
 {
   "name": "keel-board",
-  "version": "2.57.4",
+  "version": "2.57.5",
   "description": "Not a plugin of its own: the board inside keel. Its name and version are read here (docs/keel-board-merge-plan.md, decision 2); the version is keel's."
 }
