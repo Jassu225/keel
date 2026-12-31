@@ -77,28 +77,6 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
   (`LOGIN_PRELUDE`, so SSH and `gh` credentials work under launchd).
 ## ks
 
-- **Run each project's master in its own worktree.** Today the master runs in
-  the project's main checkout, so it sees whatever branch and half-done work is
-  there. Asked for by the user on 2026-12-17.
-  1. **One worktree per project for the master**, made by Start master when it
-     is missing. Git allows `main` in only one checkout, so it sits on the
-     latest `origin/main` without a branch of its own.
-  2. **Keeping it current:** the keel-master mod fetches and moves it to the
-     latest `origin/main` before the first message and from time to time while
-     the master is idle. When that fails it says so and changes nothing.
-  3. **`keel-master` switched on only there**, with the master's variables, in
-     the worktree's own `.claude/settings.local.json`, in place of
-     `--plugin-dir` at every start. This changes today's "never installed" rule.
-
-  Tested on 2026-12-17 (`claude plugin list`, Claude Code 2.1.351): a worktree
-  reads the main checkout's `settings.local.json` and its own, and nothing flows
-  back to the main checkout or to other worktrees. When both name a plugin, the
-  main checkout wins. `claude plugin install --scope local` run in a worktree
-  writes `keel-master: false` into the main checkout's file, so Keel has to
-  remove that line and write the worktree's file itself. Claude's docs describe
-  the worktree's own file only as one left by an earlier version, so check that
-  it is still read before building on it.
-
 - **Make Keel work in Cursor and Gemini CLI too: separate what is Claude Code's.**
   Codex comes first: `codex-support.md` has what was found, the agreed shape (one
   plugin, a folder per app) and the order. Check that shape against these two
@@ -201,7 +179,7 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
     the rulebook into every karmasuite session at start, and only in
     `keel session start` sessions.
 
-- **Improve the keel workflow from Anthropic's articles** (user, 2026-12-24). Read all of
+- **Improve the keel workflow from Anthropic's articles** (user, 2026-12-24; parked by the user on 2026-12-31). Read all of
   the articles below, then improve the keel workflow from what they say:
   1. The AI-native SDLC playbook: https://claude.com/resources/articles/the-ai-native-sdlc-playbook
   2. Unhobbling agent harnesses: https://claude.dev/blog/unhobbling-agent-harnesses
@@ -211,7 +189,7 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
   6. Prompting Claude Opus 5.5: https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-opus-5-5
   7. Getting the most out of Opus 5.5 in Claude and Claude Code: https://claude.dev/blog/getting-the-most-out-of-opus-5-5/
 
-- **Architect: check every implementation plan before it is approved** (user, 2026-12-24:
+- **Architect: check every implementation plan before it is approved** (user, 2026-12-24; parked by the user on 2026-12-31:
   to think about later; not connected to anything). The improved text is a draft in
   `plugins/keel/stash/skills/architect/SKILL.md` (4,000 characters; the old one is
   `stash/commands/architect.md`, 15,600). Tried on nine past plans with the code of that

@@ -7,7 +7,9 @@ INVOKE_DIR="$(pwd)"
 # Creates a git worktree for a unit of work, with a new branch.
 # Usage: ./create-worktree <worktree-name> [base-branch] [-b new-branch-name]
 #        ./create-worktree --print-path <worktree-name>   (where it would go; creates nothing)
-# Creates a new branch based on the specified branch (or current branch)
+# Creates a new branch based on the specified branch. Without one: on the latest of
+# the repository's default branch (`main`), fetched from origin first, whatever the
+# main checkout is on or how old it is. The main checkout itself is never changed.
 #
 # What every project gets: the worktree, a copy of workflow/, and a task list of
 # its own (the one key of the worktree's own .claude/settings.local.json). The
@@ -220,28 +222,28 @@ if [[ $# -lt 1 ]]; then
     echo "" >&2
     echo "Arguments:" >&2
     echo "  worktree-name    Name for the worktree directory (required)" >&2
-    echo "  base-branch      Base branch to create from (optional, defaults to current branch)" >&2
+    echo "  base-branch      Base branch to create from (optional, defaults to the latest main from origin)" >&2
     echo "" >&2
     echo "Options:" >&2
     echo "  -b new-branch-name  Name for the new branch (optional, defaults to worktree-name)" >&2
     echo "" >&2
     echo "Examples:" >&2
-    echo "  $0 my-feature                          # Creates branch 'my-feature' from current branch" >&2
-    echo "  $0 my-feature main                     # Creates branch 'my-feature' from main" >&2
-    echo "  $0 my-feature -b feature/KAR-123       # Creates branch 'feature/KAR-123' from current branch" >&2
-    echo "  $0 my-feature main -b feature/KAR-123  # Creates branch 'feature/KAR-123' from main" >&2
+    echo "  $0 my-feature                          # Creates branch 'my-feature' from the latest main" >&2
+    echo "  $0 my-feature main                     # Creates branch 'my-feature' from the local main" >&2
+    echo "  $0 my-feature -b feature/KAR-123       # Creates branch 'feature/KAR-123' from the latest main" >&2
+    echo "  $0 my-feature main -b feature/KAR-123  # Creates branch 'feature/KAR-123' from the local main" >&2
     exit 1
 fi
 
 WORKTREE_NAME="$1"
 WORKTREE_PATH="${WORKTREES_BASE_DIR}/${WORKTREE_NAME}"
 
-# Get base branch - use provided argument or current branch
+# Get base branch - the provided argument; else the current branch, until "The latest
+# default branch" below finds a better one (a repository without a remote has none)
 if [[ $# -ge 2 ]]; then
     BASE_BRANCH="$2"
 else
     BASE_BRANCH="$(cd "$MAIN_REPO_DIR" && git rev-parse --abbrev-ref HEAD)"
-    info "No base branch specified, using current branch: ${BASE_BRANCH}"
 fi
 
 # Set new branch name to worktree name if not provided via -b
@@ -317,7 +319,42 @@ if [[ -z "$REUSE_BRANCH" ]] && [[ $# -lt 2 ]] && git -C "$MAIN_REPO_DIR" ls-remo
         TRACK_FLAG="--track"
         info "Branch '${NEW_BRANCH_NAME}' is on origin — recreating it from there"
     else
-        warn "Branch '${NEW_BRANCH_NAME}' is on origin but could not be fetched — basing on ${BASE_BRANCH}"
+        warn "Branch '${NEW_BRANCH_NAME}' is on origin but could not be fetched — starting a new one"
+    fi
+fi
+
+# The latest default branch: a new branch starts from what is on origin now. The
+# main checkout can be weeks behind, or on another branch, and research and plans
+# made on it describe code that has changed since.
+if [[ -z "$REUSE_BRANCH" ]] && [[ -z "$TRACK_FLAG" ]] && [[ $# -lt 2 ]] && git -C "$MAIN_REPO_DIR" remote get-url origin > /dev/null 2>&1; then
+    DEFAULT_BRANCH="$(git -C "$MAIN_REPO_DIR" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || true)"
+    DEFAULT_BRANCH="${DEFAULT_BRANCH#origin/}"
+    FETCHED=""
+    for b in ${DEFAULT_BRANCH:-main master}; do
+        info "Fetching the latest ${b}..."
+        if GIT_TERMINAL_PROMPT=0 git -C "$MAIN_REPO_DIR" fetch --quiet origin "+refs/heads/${b}:refs/remotes/origin/${b}"; then
+            DEFAULT_BRANCH="$b" FETCHED=1
+            break
+        elif [[ -z "$DEFAULT_BRANCH" ]] && git -C "$MAIN_REPO_DIR" show-ref --verify --quiet "refs/remotes/origin/${b}"; then
+            DEFAULT_BRANCH="$b"
+            break
+        fi
+    done
+    REMOTE_REF="refs/remotes/origin/${DEFAULT_BRANCH}"
+    if [[ -n "$DEFAULT_BRANCH" ]] && git -C "$MAIN_REPO_DIR" show-ref --verify --quiet "$REMOTE_REF"; then
+        [[ -n "$FETCHED" ]] || warn "Could not fetch the latest ${DEFAULT_BRANCH}: starting from the copy of $(git -C "$MAIN_REPO_DIR" log -1 --format=%cd --date=short "$REMOTE_REF")"
+        BASE_BRANCH="origin/${DEFAULT_BRANCH}"
+        TRACK_FLAG="--no-track" # its upstream is its own branch, once pushed
+        # Commits made on the local default branch and not pushed yet come along, when it has everything origin has.
+        if git -C "$MAIN_REPO_DIR" show-ref --verify --quiet "refs/heads/${DEFAULT_BRANCH}" && [[ "$(git -C "$MAIN_REPO_DIR" rev-list --count "${REMOTE_REF}..refs/heads/${DEFAULT_BRANCH}")" != 0 ]]; then
+            if git -C "$MAIN_REPO_DIR" merge-base --is-ancestor "$REMOTE_REF" "refs/heads/${DEFAULT_BRANCH}"; then
+                BASE_BRANCH="$DEFAULT_BRANCH"
+            else
+                warn "The local ${DEFAULT_BRANCH} has commits that are not on origin: they are not in the new branch"
+            fi
+        fi
+    else
+        warn "Could not fetch the latest ${DEFAULT_BRANCH:-main}: starting from ${BASE_BRANCH}, as the main checkout has it"
     fi
 fi
 

@@ -28,6 +28,7 @@ A ticket session in auto-mode sends you messages. The first line of its own text
 
 ## Rules
 
+- **Code:** before you or a subagent look anything up in the code, run `git fetch origin`. Then read `origin/main`, not the files here, which may be old: `git grep <text> origin/main`, `git show origin/main:<path>`.
 - **Never start a session unasked.** Start sessions only when the user asks you for work, and then as the delegate skill says. Never restart, replace or end a session the user did not ask about.
 - **Write paths:** only `keel board briefing …`, `keel board device-run`, and what the delegate skill starts. Never write the store, the board's files or PocketBase directly.
 - **Never archive.** When something looks done, add evidence with `keel board briefing evidence`, and tell the user to archive it on the board. Only they decide that something is done, not theirs, or won't be done.

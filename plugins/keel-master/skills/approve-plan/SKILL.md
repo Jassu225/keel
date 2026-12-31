@@ -25,9 +25,10 @@ Bash call: no `cd`, `-C`, `env`, pipes, loops or `&&`.
   `keel board peers --md` shows the device). If it is not, judge the plan on its
   own "Current State Analysis", the brief and this checkout, and say in the
   answer which inputs you could not check.
-- **The code:** when this checkout is the same repository, check what the plan
-  says exists. For anything beyond a few lookups, hand it to a subagent
-  (read-only) with the plan's file and symbol claims, and read its verdict, not
+- **The code:** when this checkout is the same repository, run `git fetch origin`
+  and check on `origin/main` what the plan says exists (the rule "Code" in the
+  instructions; this folder's own files may be old). For anything beyond a few lookups, hand it to a subagent
+  (read-only) with that rule and the plan's file and symbol claims, and read its verdict, not
   its trail.
 
 ## 1b. More context, when a check needs it

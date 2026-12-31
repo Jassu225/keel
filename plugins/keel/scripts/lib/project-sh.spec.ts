@@ -816,6 +816,78 @@ test('create-worktree: every project gets a worktree; the folder, copies and set
   assert.equal(mineSettings.env.CLAUDE_CODE_TASK_LIST_ID, `${f.id(mine)}-abc-1`)
 })
 
+/** A repo with a real origin (a bare one beside it) that moved on by a commit since the last fetch: `latest`. */
+function behindOrigin(f: ReturnType<typeof fixture>, branch = 'main') {
+  const origin = join(f.base, 'origin.git'), other = join(f.base, 'other')
+  const dir = f.repo('work/app', origin)
+  git(f.base, 'init', '-q', '--bare', '-b', branch, origin)
+  if (branch !== 'main') git(dir, 'branch', '-m', branch)
+  git(dir, 'push', '-q', '-u', 'origin', branch)
+  git(f.base, 'clone', '-q', origin, other)
+  git(other, 'commit', '-q', '--allow-empty', '-m', 'newer')
+  git(other, 'push', '-q', 'origin', branch)
+  f.add(dir)
+  const at = (d: string, ref = 'HEAD') => git(d, 'rev-parse', ref).toString().trim()
+  return { dir, origin, other, at, old: at(dir), latest: at(other), wt: (name: string) => join(f.base, 'work/app-worktree', name) }
+}
+
+test('create-worktree: a new branch starts from the latest main on origin, whatever the main checkout is on, and leaves that checkout alone', () => {
+  const f = fixture()
+  const r = behindOrigin(f)
+  git(r.dir, 'checkout', '-q', '-b', 'something-else')
+  const made = f.run('create-worktree', ['t-1'], { cwd: r.dir })
+  assert.equal(made.status, 0, made.err)
+  assert.equal(r.at(r.wt('t-1')), r.latest)
+  assert.equal(r.at(r.dir), r.old, 'the main checkout did not move')
+  assert.equal(r.at(r.dir, 'main'), r.old, 'nor did its main')
+  assert.throws(() => git(r.wt('t-1'), 'rev-parse', '--abbrev-ref', '@{u}'), 'a push must not go to main')
+  // A base that is named wins.
+  const named = f.run('create-worktree', ['t-2', 'something-else'], { cwd: r.dir })
+  assert.equal(named.status, 0, named.err)
+  assert.equal(r.at(r.wt('t-2')), r.old)
+  // The ticket's own branch on origin still comes first.
+  git(r.other, 'checkout', '-q', '-b', 't-3')
+  git(r.other, 'commit', '-q', '--allow-empty', '-m', 'work on t-3')
+  git(r.other, 'push', '-q', 'origin', 't-3')
+  const again = f.run('create-worktree', ['t-3'], { cwd: r.dir })
+  assert.equal(again.status, 0, again.err)
+  assert.equal(r.at(r.wt('t-3')), r.at(r.other))
+})
+
+test('create-worktree: commits on the local main that are not pushed come along; when origin moved on too, origin wins and it says so', () => {
+  const f = fixture()
+  const r = behindOrigin(f)
+  git(r.dir, 'commit', '-q', '--allow-empty', '-m', 'mine')
+  const split = f.run('create-worktree', ['t-1'], { cwd: r.dir })
+  assert.equal(split.status, 0, split.err)
+  assert.equal(r.at(r.wt('t-1')), r.latest)
+  assert.match(split.err, /local main has commits that are not on origin/)
+  git(r.dir, 'reset', '-q', '--hard', 'origin/main')
+  git(r.dir, 'commit', '-q', '--allow-empty', '-m', 'mine')
+  const ahead = f.run('create-worktree', ['t-2'], { cwd: r.dir })
+  assert.equal(ahead.status, 0, ahead.err)
+  assert.equal(r.at(r.wt('t-2')), r.at(r.dir))
+})
+
+test('create-worktree: origin out of reach, it starts from the last copy of main and says so; another default branch is followed', () => {
+  const f = fixture()
+  const r = behindOrigin(f)
+  git(r.dir, 'checkout', '-q', '-b', 'something-else')
+  git(r.dir, 'commit', '-q', '--allow-empty', '-m', 'not main')
+  git(r.dir, 'remote', 'set-url', 'origin', join(f.base, 'gone.git'))
+  const off = f.run('create-worktree', ['t-1'], { cwd: r.dir })
+  assert.equal(off.status, 0, off.err)
+  assert.equal(r.at(r.wt('t-1')), r.old)
+  assert.match(off.err, /Could not fetch the latest main: starting from the copy of \d{4}-\d\d-\d\d/)
+
+  const g = fixture()
+  const d = behindOrigin(g, 'develop')
+  git(d.dir, 'remote', 'set-head', 'origin', 'develop')
+  const made = g.run('create-worktree', ['t-1'], { cwd: d.dir })
+  assert.equal(made.status, 0, made.err)
+  assert.equal(d.at(d.wt('t-1')), d.latest)
+})
+
 test('create-worktree: a setup step that fails stops it, and the worktree and its path stay', () => {
   const { f, kar } = withProfile({ worktree: { setup: ['echo one > one', 'false', 'echo three > three'] } })
   const r = f.run('create-worktree', ['kar-2'], { cwd: kar })
