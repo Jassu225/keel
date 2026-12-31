@@ -4,12 +4,18 @@ The entries below 2026-12-01 are kept as they were written, under the old names 
 
 ## 2026-12-30
 
+- **Keel's skills know no project any more (keel 2.57.0, keel-master 0.12.0, keel-browser 0.9.1, keel-linear 0.2.6, keel-grain 0.3.1):** KarmaSuite's folder tree, tech stack, code examples and plan page are out of them. They take a project's layout, commands and conventions from its own instructions and rules.
+  - **The knowledge base** is the one in the project's profile (`knowledge.path`), for tickets as for units. Without one, those steps are skipped, and a ticket's Phase 4 no longer waits for a release. The step is now called "Update the knowledge base".
+  - **`/keel-master:docs-review` works for any project with a knowledge base.** That base's own `CLAUDE.md` is the standard, and its `review-examples.md`, if there, adds the project's own examples.
+  - **`/keel:create_pr` uses the repository's own PR template,** and asks for a ticket only where the project's rules want one.
+  - **Sign in once more per checkout** in keel-browser, on apps that aren't local: the sign-in is saved under a neutral name now.
+
 - **What Keel kept for its older versions is gone (keel 2.56.0, keel-messaging 0.3.1):** nothing changes in how you use it.
   - **`keel-board <sub>` no longer works;** the command is `keel board <sub>`. Keel removes the old one from `~/.local/bin`.
   - **Keel looks for its files only in `~/.keel`.** A Mac still older than 2.54 needs its board folders moved by hand before it updates (README, "Where Keel keeps its files").
   - **`keel board inbox-check` is gone:** since Plannotator 0.29.3 the Inbox takes its own Tailscale mappings back after a reboot.
   - **Going back** with `keel setup copies use keel <version>` works down to 2.54.0.
-  - Old links and folders on each Mac stay where they are until you remove them (`docs/backlog.md`).
+  - Old links and folders on each Mac stay where they are until you remove them (done on both Macs, 2026-12-30).
 
 ## 2026-12-26
 

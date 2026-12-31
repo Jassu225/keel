@@ -200,20 +200,6 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
   PATH holds a plugin folder older than the installed version. Noted with the
   user on 2026-12-18.
 
-- **Remove the old folders' leftovers on each Mac** (user, 2026-12-28). The code for them went in
-  keel 2.56.0. Once both Macs run it, on each: run `keel board restart` and restart sessions
-  opened before the update (their environment may name an old folder), look at each target, then
-  remove
-  - the links at `~/.config/keel`, `~/.claude/keel-time` and
-    `~/.claude/plugins/data/keel-board/*` (not `try/`), the folder `~/.keel/plugins/keel-board`
-    (its links and old copies), and the links inside `~/.keel` (`.env`, `board-settings.json`,
-    `device.json`, `master`, `plugin-options.env` in the board's data; `gcs.env`, `grain.env` in
-    `config/`). First check that no setting names a file by an old path (a key file);
-  - the `keel-board@keel` installs in Claude Code (`claude plugin uninstall keel-board@keel`), and
-    its sandbox entries (`keel setup claude-settings --yes`);
-  - on Mac A also `~/keel-board-before-merge`, and the lines in `~/.claude/settings.json` and
-    `~/.codex/rules/default.rules` that name `plugins/keel-board/bin/keel-board-dev`.
-
 - **Run each project's master in its own worktree.** Today the master runs in
   the project's main checkout, so it sees whatever branch and half-done work is
   there. Asked for by the user on 2026-12-17.
@@ -314,7 +300,8 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
   policies or the daemon's own sweep (PocketBase has no TTL), and how long each kind is
   kept: keel-messaging's messages first, then the rest.
 - **Codex: what is still open:** the list is in `codex-support.md`, "Still pending".
-- **Move the KarmaSuite leftovers out of the Keel plugins.** Keel should know
+- **Move the KarmaSuite leftovers out of the Keel plugins.** Plan:
+  `docs/karmasuite-leftovers-plan.md` (2026-12-30). Keel should know
   no project, but KarmaSuite still shows up in ~80 files under `plugins/`
   (`git grep -il "karmasuite\|ks-docs\|ks-karmasuite\|karmie" -- plugins`).
   The user moves them out; each goes to `ks-karmasuite` (or its profile) or

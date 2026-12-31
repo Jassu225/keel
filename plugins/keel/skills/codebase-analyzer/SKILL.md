@@ -73,54 +73,38 @@ Structure your analysis like this:
 [2-3 sentence summary of how it works]
 
 ### Entry Points
-- `apps/www/src/server/api/routers/funds/createFund/createFund.ts` - Allocation tRPC router
+- `src/api/invoices.ts:45` - The endpoint that creates an invoice
 
 ### Core Implementation
 
-#### 1. tRPC Procedure Definition (`apps/www/src/server/api/routers/funds/createFund/createFund.ts:45-78`)
-- Defines input validation using Zod schema at line 47
-- Calls allocation engine service at line 62
-- Returns formatted response at line 75
+#### 1. Endpoint (`src/api/invoices.ts:45-78`)
+- Checks the input against a schema at line 47
+- Calls the billing service at line 62
+- Returns the saved invoice at line 75
 
-#### 2. Allocation Engine (`packages/engines/src/getEngine.ts:15-89`)
-- Entry point for allocation calculations
-- Loads fund configuration at line 23
-- Processes allocations via getAllocations at line 45
-- Validates restrictions using BrokenRestriction at line 67
+#### 2. Billing service (`src/billing/create.ts:15-89`)
+- Loads the customer's rates at line 23
+- Computes the total at line 45
+- Refuses a closed period at line 67
 
-#### 3. Database Access (`packages/prisma/prisma/schema.prisma`)
-- Fund model definition at line 234
-- Allocation model with relations at line 312
-- Transaction model for GL sync at line 456
-
-#### 4. GL Integration (`packages/general-ledger-external/src/quickbooks/GLQuickBooksOnlineTransaction.ts:89-145`)
-- Syncs transactions to QuickBooks Online
-- Maps KarmaSuite allocation to QBO format at line 102
-- Handles authentication refresh at line 125
+#### 3. Database (`db/schema.sql:234`)
+- `invoices`, with its lines in `invoice_lines` (line 312)
 
 ### Data Flow
-1. Request arrives at `apps/www/src/pages/api/trpc/[trpc].ts:12`
-2. Routed to `apps/www/src/server/api/routers/funds/createFund/createFund.ts:45`
-3. Input validated via Zod schema
-4. Engine called at `packages/engines/src/getEngine.ts:15`
-5. Allocations computed in `packages/engines/src/getAllocations/index.ts:34`
-6. Results stored via Prisma at `packages/prisma/src/client.ts:89`
+1. Request arrives at `src/server.ts:12`
+2. Routed to `src/api/invoices.ts:45`
+3. Total computed in `src/billing/create.ts:45`
+4. Saved at `src/billing/create.ts:81`
 
 ### Key Patterns
-- **tRPC Router Pattern**: Procedures defined in `apps/www/src/server/api/routers/`
-- **Engine Pattern**: Business logic isolated in `packages/engines/`
-- **Repository Pattern**: Data access via Prisma client in `packages/prisma/`
-- **GL Adapter Pattern**: External GL systems wrapped in `packages/general-ledger-external/`
+- **Service layer**: endpoints hold no business logic; it is in `src/billing/`
 
 ### Configuration
-- Feature flags from Hypertune at `apps/www/src/utils/hypertune.ts:23`
-- Environment config at `apps/www/.env`
-- Prisma connection at `packages/prisma/prisma/schema.prisma:1-10`
+- `BILLING_CURRENCY`, read at `src/config.ts:23`
 
 ### Error Handling
-- tRPC errors thrown with TRPCError at `apps/www/src/server/api/routers/funds/createFund/createFund.ts:89`
-- Sentry error tracking at `apps/www/src/utils/sentry.ts:34`
-- Validation errors from Zod schema failures
+- A failed input check returns 400 (`src/api/invoices.ts:49`)
+- A closed period raises `PeriodClosed`, turned into a 409 at `src/server.ts:34`
 ```
 
 ## Important Guidelines

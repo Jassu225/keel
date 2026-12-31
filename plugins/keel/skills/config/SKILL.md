@@ -1,6 +1,6 @@
 ---
 name: config
-description: Read or change the Keel plugins' configuration — the KarmaSuite project path, the Linear / Slack / Grain tokens, the backup bucket, keel-board's store and Briefing settings. Use when asked what is configured, to set, change, rotate or remove a token or setting, or runs /keel:config.
+description: Read or change the Keel plugins' configuration — the project path, the Linear / Slack / Grain tokens, the backup bucket, keel-board's store and Briefing settings. Use when asked what is configured, to set, change, rotate or remove a token or setting, or runs /keel:config.
 ---
 
 # Keel config

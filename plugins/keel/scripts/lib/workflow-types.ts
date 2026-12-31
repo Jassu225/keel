@@ -85,7 +85,7 @@ export interface PhaseIteration {
   ended_at: string | null;
   /** The Claude session id that started this iteration; absent = unknown. */
   session?: string;
-  /** The implementation: the ks-docs substep's outcome (see /keel:project-manager). */
+  /** The implementation: the knowledge-base substep's outcome (see /keel:project-manager). */
   docs?: Record<string, unknown>;
 }
 

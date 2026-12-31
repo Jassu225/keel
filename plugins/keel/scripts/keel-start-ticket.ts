@@ -52,7 +52,7 @@ interface ParsedIssueUrl {
 
 function parseIssueUrl(url: string): ParsedIssueUrl {
   // Parse Linear issue URL: https://linear.app/{workspace}/issue/{identifier}/{slug}
-  // Example: https://linear.app/karmasuite/issue/KAR-123/fix-bug-in-login
+  // Example: https://linear.app/acme/issue/KAR-123/fix-bug-in-login
   // identifier = KAR-123 (used for Linear API lookup)
   // slug = fix-bug-in-login (used for directory name)
   // A bare identifier (KAR-123, kar-123) works too: only the identifier is used.
@@ -356,7 +356,7 @@ ${chalk.cyan('Usage:')}
   keel start <issue-url | KAR-123> [output-path] [--no-launch] [--auto] [--app codex|claude] [-- <agent args…>]
 
 ${chalk.cyan('Arguments:')}
-  issue-url      Linear issue URL (e.g., https://linear.app/karmasuite/issue/KAR-123/fix-bug), or just its identifier (KAR-123)
+  issue-url      Linear issue URL (e.g., https://linear.app/acme/issue/KAR-123/fix-bug), or just its identifier (KAR-123)
   output-path    Optional output file path (default: ./workflow/{username}/tickets/{identifier}/state.yaml)
   --auto         Auto-mode on: writes auto: { on, since, by } into state.yaml (by: $KEEL_AUTO_BY, else
                  keel start) and starts the session with Remote Control. Claude Code only
@@ -379,7 +379,7 @@ ${chalk.cyan('Reopened tickets:')}
   are preserved.
 
 ${chalk.cyan('Example:')}
-  LINEAR_API_KEY=lin_api_xxx npx tsx keel-start-ticket.ts https://linear.app/karmasuite/issue/KAR-123/fix-bug
+  LINEAR_API_KEY=lin_api_xxx npx tsx keel-start-ticket.ts https://linear.app/acme/issue/KAR-123/fix-bug
 `);
     process.exit(0);
   }

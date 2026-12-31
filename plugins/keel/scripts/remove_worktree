@@ -92,9 +92,9 @@ if [[ -z "$WORKTREE_PATH" ]]; then
     echo "  -D               Also delete the underlying branch"
     echo ""
     echo "Examples:"
-    echo "  $0 ../karmasuite-worktree/my-feature        # Remove worktree only"
-    echo "  $0 -D ../karmasuite-worktree/my-feature     # Remove worktree and delete branch"
-    echo "  $0 ../karmasuite-worktree/my-feature -D     # -D can be in any position"
+    echo "  $0 ../app-worktree/my-feature        # Remove worktree only"
+    echo "  $0 -D ../app-worktree/my-feature     # Remove worktree and delete branch"
+    echo "  $0 ../app-worktree/my-feature -D     # -D can be in any position"
     exit 1
 fi
 

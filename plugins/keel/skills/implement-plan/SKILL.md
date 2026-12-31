@@ -9,7 +9,7 @@ allowed-tools: Read, Write, Edit, Glob, Grep, Bash, Agent, Task, TaskCreate, Tas
 
 You are the orchestrator. Subagents read, analyse and write the code. You create the tasks, check their results, run the checks, commit and tick the plan. Don't read the research document or do deep analysis yourself.
 
-`{dir}` is the workflow folder given with this command: `$ARGUMENTS` (for example `workflow/jaswanth/tickets/kar-123`). Missing: ask for it. `references/` is beside this file (`skills/implement-plan/references/` in the folder `keel root keel` prints). Read a reference in full when its condition holds, and again when its text has left your context.
+`{dir}` is the workflow folder given with this command: `$ARGUMENTS` (for example `workflow/sam/tickets/abc-123`). Missing: ask for it. `references/` is beside this file (`skills/implement-plan/references/` in the folder `keel root keel` prints). Read a reference in full when its condition holds, and again when its text has left your context.
 
 ## Before anything else
 
@@ -18,9 +18,9 @@ Read `{dir}/state.yaml`. If it is missing or lacks a required field (`identifier
 1. **Session:** this session must not be the one that ran the plan phase (Phase 3). Compare the output of `keel session id` (its own command) with that phase's `session` and each of its iterations' `session`. A missing `session` never refuses, and nothing refuses when the plan phase is `SKIPPED`. On a match stop, and tell the user the implementation needs a fresh session (`/keel:project-manager`, "The plan and the implementation each get their own session").
 2. **Auto-mode:** `auto.on` true: read `references/auto-mode.md` now, before you act on 1. It replaces every question to the user below.
 3. **Version:** phase numbers here are version 2's. A file without `version:` is version 1: the plan is Phase 9, the implementation Phase 10. Find phases by `name`, keep the file's numbers, never convert it (`WORKFLOW-VERSIONS.md` in the keel folder).
-4. **Root key:** with `unit:`, first read "Unit Workflow" in `/keel:project-manager`. Its rules replace this command's Linear, Slack and `~/git/ks-docs` steps. `project:` is the retired workflow: stop and point the user to `keel start`.
+4. **Root key:** with `unit:`, first read "Unit Workflow" in `/keel:project-manager`. Its rules replace this command's Linear and Slack steps. `project:` is the retired workflow: stop and point the user to `keel start`.
 5. **Phase start:** look at the implementation phase. "A newer plan" means the plan phase has more `iterations` than it.
-   - Its last iteration has `docs.status: awaiting-release`, and there is no newer plan: the steps are done. Go to "Wait for the release".
+   - Its last iteration has `docs.status: awaiting-release`, and there is no newer plan: the steps are done. Go to "Wait for the release". Any other `docs.status`, while `IN_PROGRESS`: to "Complete the phase".
    - `COMPLETED`, and no newer plan: ask the user what is left to do, and record nothing before they answer.
    - `IN_PROGRESS` with this session as its `session`, and no newer plan: already recorded.
    - Else record the start as `/keel:project-manager` does ("Running a phase", 4). A newer plan is a new iteration, also while `IN_PROGRESS`: set `ended_at` on the last one first.
@@ -52,20 +52,20 @@ In auto-mode, once step 6 is done, read `references/auto-finish.md` and follow i
 
 ## Wait for the release
 
-The user merges and deploys; never do either. The knowledge base describes what is live, so it is written only after the release.
+The user merges and deploys; never do either. The knowledge base describes what is live: it is written after the release.
 
-1. Outside auto-mode, tell the user the PR is ready, with its link: once it is merged and deployed they tell you it is released (here, or later through `/keel:project-manager`), and you update ks-docs then.
-2. Record `docs: { status: "awaiting-release" }` on the implementation phase's last iteration in `state.yaml`. The phase stays `IN_PROGRESS` until "Update ks-docs" is done. A unit whose profile has no `knowledge.path` has no knowledge base and no wait: record `status: "unavailable"` instead.
+1. Outside auto-mode, tell the user the PR is ready, with its link: once it is merged and deployed they tell you it is released (here, or later through `/keel:project-manager`), and (with a knowledge base) you update it then.
+2. Record `docs: { status: "awaiting-release" }` on the implementation phase's last iteration in `state.yaml`. The phase stays `IN_PROGRESS` until "Update the knowledge base" is done. A project without a knowledge base (below) has no wait: record `status: "unavailable"` instead.
 3. Changes asked for before the release: make them, run the checks, commit, push, re-run the code review on what changed, post the profile's re-review comment (keel-rules.md, "Pull Requests"), and wait again.
 
-## Update ks-docs
+## Update the knowledge base
 
-Once per implementation iteration, and only when the user says the change is released (merged and deployed). Their word starts it whenever it comes, in auto-mode too. They are there then, so this step's questions go to them, not the master.
+Once per implementation iteration, only when the user says the change is released (merged and deployed), in auto-mode too. They are there then: this step's questions go to them, not the master.
 
-Only a project with a knowledge base has this step. Read `references/ks-docs.md` and follow it. Its `{kb}` is `~/git/ks-docs`; for a unit, the profile's `knowledge.path`.
+Only a project with a knowledge base has this step: `{kb}` is `knowledge.path` in the project's profile (`keel project profile --json`). Read `references/knowledge-base.md` and follow it.
 
 ## Complete the phase
 
-Once `docs` has a final status (not `awaiting-release`) and the ks-docs changes are pushed, or the user said to hold them. A unit without a knowledge base: once the user says the work is done.
+Once `docs` has a final status (not `awaiting-release`) and the knowledge-base changes are pushed, or the user said to hold them. Without a knowledge base: once the user says the work is done.
 
 Ask the user whether to mark the phase completed (auto-mode: don't ask). Then write `status: "COMPLETED"` on it and `ended_at` on its last iteration, run `/keel:create_handoff {dir}`, and say the implementation is complete. `/keel:project-manager` ends a phase this way too: do it once.

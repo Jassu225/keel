@@ -1,15 +1,15 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://karmasuite.com/schemas/project-state.schema.json",
-  "title": "KarmaSuite Workflow State",
-  "description": "Schema for KarmaSuite project workflow state files",
+  "$id": "keel:schemas/project-state.schema.json",
+  "title": "Keel Workflow State",
+  "description": "Schema for Keel project workflow state files",
   "type": "object",
   "required": ["project", "phases"],
   "additionalProperties": false,
   "properties": {
     "worktree_dir": {
       "type": "string",
-      "description": "Absolute path to the git worktree directory, with ~ for home (e.g., '~/karmasuite/karmasuite-worktree/my-feature')"
+      "description": "Absolute path to the git worktree directory, with ~ for home (e.g., '~/code/app-worktree/my-feature')"
     },
     "auto": {
       "type": "object",

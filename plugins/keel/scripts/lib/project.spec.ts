@@ -290,7 +290,7 @@ test('a broken registry stops everything instead of being written over', () => {
   assert.throws(() => planAdd(repo, f.opts), /not valid JSON/)
   assert.throws(() => resolveProject(repo, f.opts), /not valid JSON/)
   writeFileSync(f.file, JSON.stringify({ projects: [] }))
-  assert.throws(() => readRegistry(f.file), /not a KarmaSuite project registry/)
+  assert.throws(() => readRegistry(f.file), /not a Keel project registry/)
   assert.equal(readFileSync(f.file, 'utf8'), JSON.stringify({ projects: [] }), 'left as it was')
 })
 

@@ -21,7 +21,7 @@ This skill's folder holds two scripts:
 
 ## 1. Plan the checks
 
-List the checks before recording: for each, a short title ("Filter by ENA"),
+List the checks before recording: for each, a short title ("Filter by Paid"),
 what you do, and what you expect to see. Each check is one chapter. Keep them
 on one origin (the app's URL): chapters are kept in the page's
 `localStorage`.
@@ -62,7 +62,7 @@ the app, or use the project's read-only tools). Where it's missing, plan how
 to create it (step 2). Write the plan down: per check, its records and the
 condition they show, kept out of cards and notes when they are customer data.
 
-Output folder: `<checkout>/.keel-test-runs/<ticket number>/` (`KAR-13284`; with
+Output folder: `<checkout>/.keel-test-runs/<ticket number>/` (`ABC-123`; with
 no ticket, `YYYY-MM-DD_HH-MM-SS`), created with `mkdir -p`. If it already
 holds an earlier run, ask the user whether to replace it or keep it (then use
 `<ticket number>-2`, …). Use absolute paths in every tool call. Only if the
@@ -134,7 +134,7 @@ times line up with the video, then show the opening card:
 ```
 
 ```js
-__ksVideo.card("Comments column in Fund DD", "5 checks · PR preview", 6000, "KAR-123 · Browser test");
+__ksVideo.card("Comments column in Open invoices", "5 checks · PR preview", 6000, "KAR-123 · Browser test");
 __ksVideo.hold(6000)
 ```
 
@@ -163,7 +163,7 @@ where you are and what you click or type, then what you observed.
 
 - `__ksVideo.note(text)` adds a caption. Only two kinds of note:
   - **A step**, before the action it describes: the page and what you click
-    or type. "Fund DD, City of Miami CDBG: double-click Alarcon's Comment
+    or type. "Open invoices, Acme Ltd: double-click the first Comment
     cell." "Type 'Hiring delayed to Jan'." "Click outside the grid to save."
   - **Observed**, once at the end of the check, after you've read the value
     and checked it: "Observed: comment saved, spinner shown, editor closed."
@@ -183,7 +183,7 @@ where you are and what you click or type, then what you observed.
 
 1. **Title card**, one `ab_eval`:
    ```js
-   __ksVideo.card("Filter by ENA", "Only the 6 ENA rows remain", 6000, "Check 3 of 5");
+   __ksVideo.card("Filter by Paid", "Only the 6 Paid rows remain", 6000, "Check 3 of 5");
    __ksVideo.hold(6000)
    ```
    Card arguments: title (what's tested), subtitle (what should happen, with
@@ -191,7 +191,7 @@ where you are and what you click or type, then what you observed.
    label ("Check 3 of 5").
 2. **Do the check.** Batch actions whose outcome you can predict (see
    Driving the app). Put a step note right before each action:
-   `["eval", "__ksVideo.note(\"Expense Actuals: open the Fund filter, choose ENA.\")"]`.
+   `["eval", "__ksVideo.note(\"Invoices: open the Status filter, choose Paid.\")"]`.
    A note can't be taken back: when the action after it fails, its caption
    stays in the video with nothing happening. Retry the action before going
    on; when it still can't be done, the next note says so. For an action you
@@ -220,12 +220,12 @@ where you are and what you click or type, then what you observed.
    `innerText`, `textContent` or any DOM read that includes off-screen content
    as evidence for an Observed note or a verdict: the video must show what the
    note claims. Then:
-   `__ksVideo.note("Observed: 6 rows, all ENA; total $12,400.")`. A note
+   `__ksVideo.note("Observed: 6 rows, all Paid; total $12,400.")`. A note
    starting "Observed" returns a `warning` when no `show()` in the last minute
    had its element wholly in view; fix that before the verdict.
 4. **Verdict banner**, one `ab_eval`:
    ```js
-   __ksVideo.verdict(true, "6 ENA rows shown, total matches");
+   __ksVideo.verdict(true, "6 Paid rows shown, total matches");
    __ksVideo.hold(6000)
    ```
    Use `false` and say what went wrong when it fails. Keep going with the next

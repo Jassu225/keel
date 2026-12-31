@@ -9,7 +9,7 @@ allowed-tools: Write, Read, Edit, Bash, AskUserQuestion, Skill
 
 You are helping the user create a comprehensive context document for a feature or problem they want to work on.
 
-> **Unit workflow:** when `state.yaml` has a top-level `unit:` block (work started with `keel start`, not from a Linear ticket), read "Unit Workflow" in `/keel:project-manager` first. Its rules replace this command's Linear, Slack and `~/git/ks-docs` steps.
+> **Unit workflow:** when `state.yaml` has a top-level `unit:` block (work started with `keel start`, not from a Linear ticket), read "Unit Workflow" in `/keel:project-manager` first. Its rules replace this command's Linear and Slack steps.
 
 > **Auto-mode:** this phase always stays with the user, even when the ticket's auto-mode is on: run every step as written, with the user. Auto-mode takes over after this phase (`/keel:project-manager`, "Auto-mode"), so make the document complete enough that later phases need no one: no loose ends in the assumptions.
 
@@ -19,7 +19,7 @@ You are helping the user create a comprehensive context document for a feature o
 The user has provided a project directory path: `{project-directory-path}`
 This will be used to create the file at: `{project-directory-path}/resources/user-context.md`
 
-Example: `workflow/jaswanth/basic-egl-optimisation` → `workflow/jaswanth/basic-egl-optimisation/resources/user-context.md`
+Example: `workflow/sam/tickets/abc-123` → `workflow/sam/tickets/abc-123/resources/user-context.md`
 
 ## Process
 
@@ -27,9 +27,9 @@ Follow these steps in order. **Each step is iterative** - keep asking clarifying
 
 **Show where we are.** The user sees Steps 1 to 6 (7 and 8 only write the file). Start every message in them with a heading, `### Step N of 6: <name>`, with the names Customer Problem, Current Workflow, Solution, Key Assumptions, Final Summary and Preview. Ask about one step at a time. When a step is settled, say in one line what you noted for it, then open the next one: "Customer problem is clear: new contributors can't get set up from the README. Next, how they manage today." When the request already answers a step, still show the step: say what you understood and ask whether it is right.
 
-**Pull the knowledge base first:** before Step 1, if `~/git/ks-docs` exists, run `git -C ~/git/ks-docs pull --ff-only origin main` as its own Bash command, so the concepts pushed from other devices are here. It runs inside the sandbox (`-C` skips the `git` exclusion), which works through the checkout's write grant for `~/git/ks-docs`. If it fails (offline, not on `main`, can't fast-forward, or `Operation not permitted`: that grant is missing), tell the user in one line, with `! git -C ~/git/ks-docs pull --ff-only origin main` to run themselves, and carry on with the local copy.
+**Pull the knowledge base first:** `{kb}` is `knowledge.path` in the project's profile (`keel project profile --json`); none: skip this and the next paragraph. Before Step 1, if `{kb}` exists, run `git -C {kb} pull --ff-only origin main` as its own Bash command, so the concepts pushed from other devices are here. It runs inside the sandbox (`-C` skips the `git` exclusion), which works through the checkout's write grant for `{kb}`. If it fails (offline, not on `main`, can't fast-forward, or `Operation not permitted`: that grant is missing), tell the user in one line, with `! git -C {kb} pull --ff-only origin main` to run themselves, and carry on with the local copy.
 
-**Business context:** when the user names a feature, page, term, rule or integration, look it up in the knowledge base (grep `~/git/ks-docs/content/`, read the matching concepts; `content/domain/terminology.md` has the acronyms). Use it to understand what they mean and ask sharper questions, for example who uses the page or which rule applies. The document records what the user says: don't copy concepts into it, and ask rather than assume when a concept and the user disagree.
+**Business context:** when the user names a feature, page, term, rule or integration, look it up in the knowledge base (grep `{kb}/content/`, read the matching concepts; its glossary, if it has one, has the acronyms). Use it to understand what they mean and ask sharper questions, for example who uses the page or which rule applies. The document records what the user says: don't copy concepts into it, and ask rather than assume when a concept and the user disagree.
 
 ### Step 1: Gather Customer Problem
 Ask: "What problem are customers facing? Describe the pain point or frustration."

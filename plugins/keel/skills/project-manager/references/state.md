@@ -46,7 +46,7 @@ phases:
       - started_at: "2026-01-28T10:30:00Z"
         ended_at: "2026-01-28T14:00:00Z"
         session: "6d10-session-c"
-        docs: { status: "updated", files: ["codebase/allocation-engine.md"], note: "Added refund re-allocation gotcha", commit: "bdeee34", at: "2026-01-28T13:55:00Z" }
+        docs: { status: "updated", files: ["domain/invoices.md"], note: "Refunds now reopen the invoice", commit: "bdeee34", at: "2026-01-28T13:55:00Z" }
       - started_at: "2026-02-01T12:30:00Z"   # the current iteration: started, not ended
         ended_at: null
         session: "9c2d-session-e"
@@ -66,7 +66,7 @@ A skipped phase:
 - `sessions`, `engaged_minutes` and `time_spent` are written by Keel from the time log: leave them as they are.
 - `phases` is the file's last key and `iterations` its phase's last: a new phase or iteration goes at the end of its list, any other key above it.
 - The iteration number is the length of `iterations`. It names the plan file, zero-padded: `implementation-plan-01.md`, `implementation-plan-02.md`.
-- `docs` is written by `/keel:implement-plan` ("Wait for the release", "Update ks-docs"), on Phase 4's last iteration only.
+- `docs` is written by `/keel:implement-plan` ("Wait for the release", "Update the knowledge base"), on Phase 4's last iteration only.
 - `prs[]` is written by `/keel:create_pr`, which has its shape (`url`, `branch`, `created_at`, `review_thread`, no other keys).
 - An old file may hold PR links in `slack.pr_review_threads[]` instead: entries `{channel_id, channel_name, ts, url, pr_url}`, with the PR link in `pr_url` and no `branch` or `created_at` (`gh pr view <pr_url> --json headRefName,createdAt` has them). Read them there, never write them: move the entries to `prs[]` at the next state update.
 

@@ -66,7 +66,7 @@ IMPORTANT: Be thorough. Every checkbox item in the plan must become a task; one 
 ## Tasks from the analysis
 
 First look at your task list: keep the tasks an earlier session left that match, create no second copy. Else one task per TASK:
-- **Its title:** the task's subject, in the imperative ("Phase 1: Add DueDate column to Prisma schema").
+- **Its title:** the task's subject, in the imperative ("Phase 1: Add the due date column to the schema").
 - **Its description:** its FILES, CHANGES and CONVENTIONS, and the path `{dir}/resources/codebase-research.md`.
 
 Then record on each task which others block it, from PARALLEL_GROUP and BLOCKED_BY:

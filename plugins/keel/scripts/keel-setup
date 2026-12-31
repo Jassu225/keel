@@ -3003,7 +3003,7 @@ memory_check() { # keel-board data dir (or "")
     have="$(jq -r '.autoMemoryDirectory // empty | strings' "$s" 2>/dev/null)"
     case "$have" in
       "$want"/?*|"$clone"/?*) check memory:project info 1 "$proj keeps its memory in $have" ;;
-      *) check memory:project warn 0 "the KarmaSuite checkout's memory is not in the shared repo" "keel setup memory link" ;;
+      *) check memory:project warn 0 "the project checkout's memory is not in the shared repo" "keel setup memory link" ;;
     esac
   fi
   un="$(memory_unlinked | paste -sd ';' - | sed 's/;/; /g')"

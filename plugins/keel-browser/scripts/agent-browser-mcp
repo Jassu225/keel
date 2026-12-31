@@ -48,7 +48,7 @@ if [ "${#checkout}" -gt 24 ]; then
   checkout="${checkout:0:15}-$(printf '%s' "$checkout" | shasum | cut -c1-8)"
 fi
 export AGENT_BROWSER_SESSION="${AGENT_BROWSER_SESSION:-ks-$checkout}"
-export AGENT_BROWSER_RESTORE="${AGENT_BROWSER_RESTORE:-karmasuite}"
+export AGENT_BROWSER_RESTORE="${AGENT_BROWSER_RESTORE:-keel}"
 
 # The saved sign-in is encrypted (AES-256-GCM) with a key kept in the login
 # Keychain, generated there on first use, so the file under

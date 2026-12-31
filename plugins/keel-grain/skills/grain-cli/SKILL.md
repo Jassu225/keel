@@ -56,7 +56,7 @@ Using the other kind doesn't warn — it errors or silently returns less. `grain
 | Add detail to a list | `grain recording list -i participants,ai_summary --limit 20` |
 | One call, everything | `grain recording get <id> -i all --ai-format markdown` |
 | Transcript to stdout or file | `grain recording transcript <id> [-f json\|txt\|vtt\|srt] [-o file]` |
-| **Derive a watch window** | `grain recording window <id> [--speakers "Jon,Jaswanth"] [--match <regex>] [--pad 15]` |
+| **Derive a watch window** | `grain recording window <id> [--speakers "Sam,Priya"] [--match <regex>] [--pad 15]` |
 | Media file | `grain recording download <id> [-o call.mp4]` |
 | **Archive media + transcript** | `grain recording export <id...> [-f vtt,srt] [--no-media] [--dir <path>] [--force]` |
 | **Actually watch a call** | `grain recording watch <id...> [-w "what to look for"] [--from 12:30 --to 18:00] [--max-frames 60]` |
@@ -98,7 +98,7 @@ If several match, add `-i participants` and pick the one whose attendees fit the
 
 ```bash
 grain recording window <id> --match "share my screen|let me illustrate"   # find the share boundary
-grain recording window <id> --speakers "Jon,Jaswanth" --after 20:00       # bound by who is talking
+grain recording window <id> --speakers "Sam,Priya" --after 20:00       # bound by who is talking
 ```
 
 It prints the suggested `--from/--to`, the matching segment count, and **the transcript lines at both boundaries** so you can see whether you have caught the real edge or 50 seconds of small talk. One request, no media. A run that did this properly corrected its caller's proposed window at *both* ends before spending anything — that is the highest-leverage step in the whole workflow.
@@ -118,18 +118,18 @@ jq -r '[.[] | select(.text|test("wrapper|budgeting";"i"))]
        | "from=\((first.start/1000|floor) - 15 | if . < 0 then 0 else . end)s to=\((last.end/1000|ceil) + 15)s matches=\(length)"' /tmp/t.json
 
 # or "the last stretch between these two people" — bound by speaker within the tail
-jq -r '[.[] | select(.start > 2400000) | select(.speaker|test("Jonathan|Jaswanth";"i"))]
+jq -r '[.[] | select(.start > 2400000) | select(.speaker|test("Samuel|Priya";"i"))]
        | "from=\((first.start/1000|floor) - 15 | if . < 0 then 0 else . end)s to=\((last.end/1000|ceil) + 15)s"' /tmp/t.json
 ```
 
 Sanity-check the window before spending on it: a topic regex that matches across the whole call (`matches=15` spread over 20 minutes) means the window is too wide to be useful — tighten the pattern or intersect it with a speaker or a time bound.
 
-Speaker names come from Grain and are usually full names, so match given names loosely (`John` → `Jonathan Allen`). Padding matters: the on-screen artefact being discussed often appears a few seconds before or after the words.
+Speaker names come from Grain and are usually full names, so match given names loosely (`Sam` → `Samuel Reed`). Padding matters: the on-screen artefact being discussed often appears a few seconds before or after the words.
 
 **3 — Watch just that window.** Restate the question as `--why` so the manifest is written around it:
 
 ```bash
-grain recording watch <id> --from 2380 --to 2839 -w "what did Jonathan and Jaswanth decide about <topic>, and what was on screen"
+grain recording watch <id> --from 2380 --to 2839 -w "what did Samuel and Priya decide about <topic>, and what was on screen"
 ```
 
 Seconds are fine for `--from`/`--to`. Omit `--to` for "through the end of the call".

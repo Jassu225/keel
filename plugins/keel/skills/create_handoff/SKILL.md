@@ -99,9 +99,9 @@ task: [brief task description]
 **DON'T write:**
 ```markdown
 ## Artifacts
-- `workflow/jaswanth/project/user-context.md`
-- `workflow/jaswanth/project/state.yaml`
-- `workflow/jaswanth/project/resources/codebase-research.md`
+- `workflow/sam/tickets/abc-123/user-context.md`
+- `workflow/sam/tickets/abc-123/state.yaml`
+- `workflow/sam/tickets/abc-123/resources/codebase-research.md`
 ```
 This just lists project files that already exist.
 
@@ -118,7 +118,7 @@ This duplicates `state.yaml`.
 ```markdown
 ## Linear Tickets
 | Ticket | Title | Status |
-| KAR-11009 | EGL Issue Groups Query | Done |
+| ABC-123 | Invoice list query | Done |
 ...
 ```
 This duplicates the tickets themselves.

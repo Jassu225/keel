@@ -73,20 +73,20 @@ Planning only, in plan mode: no tasks, no code changes (`/keel:create_plan` has 
 
 ### Phase 4: Implementation
 
-It ends with the release, then ks-docs: steps of `/keel:implement-plan` ("Wait for the release", "Update ks-docs"), not phases.
+It ends with the release, then the knowledge base: steps of `/keel:implement-plan` ("Wait for the release", "Update the knowledge base"), not phases. A project without a knowledge base has neither: `docs` is `unavailable`, and the phase is complete when the user says so.
 
 - After the PR and its code review, the user merges and deploys; never do either. The iteration gets `docs: { status: "awaiting-release" }` and Phase 4 stays `IN_PROGRESS`.
-- Only when the user says it is released, run "Update ks-docs"; it records its outcome in `docs`.
-- Mark Phase 4 `COMPLETED` only when `docs` has a final status (not `awaiting-release`) and the ks-docs changes are pushed, or the user said to hold them.
-- Resuming a waiting Phase 4 (`awaiting-release`, or a PR in `prs[]` and no `docs`): show the PR and its state (`gh pr view <number> --json state,mergedAt`) and ask whether it is released. Yes: run "Update ks-docs", only that section of `/keel:implement-plan`, never its steps again. No: leave it waiting.
+- Only when the user says it is released, run "Update the knowledge base"; it records its outcome in `docs`.
+- Mark Phase 4 `COMPLETED` only when `docs` has a final status (not `awaiting-release`) and the knowledge-base changes are pushed, or the user said to hold them.
+- Resuming a waiting Phase 4 (`awaiting-release`, or a PR in `prs[]` and no `docs`; without a knowledge base record `unavailable` instead): show the PR and its state (`gh pr view <number> --json state,mergedAt`) and ask whether it is released. Yes: run "Update the knowledge base", only that section of `/keel:implement-plan`, never its steps again. No: leave it waiting.
 
 ### Knowledge base (all phases)
 
-`~/git/ks-docs/content` holds the product and business knowledge. Use it whenever a phase needs such context, also where its command names none: start at `index.md` or grep, read only the matching concepts. A concept without `verified` is agent-written: confirm it in the code or with the user. Its `## Known issues` are not fixed yet: don't assume the code is right there. Only "Update ks-docs" writes to it.
+`{kb}` is `knowledge.path` in the project's profile (`keel project profile --json`). None: skip every knowledge-base step. `{kb}/content` holds the product and business knowledge. Use it whenever a phase needs such context, also where its command names none: start at `index.md` or grep, read only the matching concepts. A concept without `verified` is agent-written: confirm it in the code or with the user. The open issues it lists are not fixed yet: don't assume the code is right there. Only "Update the knowledge base" writes to it.
 
 ## Unit Workflow
 
-`state.yaml` has `unit:` instead of `ticket:`. Read `references/unit.md` before any phase. Its rules replace what this file and every phase command say about Linear, Slack and `~/git/ks-docs`.
+`state.yaml` has `unit:` instead of `ticket:`. Read `references/unit.md` before any phase. Its rules replace what this file and every phase command say about Linear and Slack.
 
 ## Auto-mode
 

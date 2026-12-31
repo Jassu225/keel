@@ -2,7 +2,7 @@
 
 Three sets of rules (the whole plan, the P0 requirements, the success criteria), then the template.
 
-Write the plan in the structure under "Template". Keep its headings word for word: `/keel:implement-plan`, the master's plan check and people find a plan's parts by them. Replace the text in `[brackets]`, and leave out an "(if applicable)" part that does not apply. `{dir}` is the workflow folder. "The project's own" means what the research found, and what the project's rules, README, package scripts, Makefile or CI config say.
+Write the plan in the structure under "Template". Keep its headings word for word: `/keel:implement-plan`, the master's plan check and people find a plan's parts by them. Replace the text in `[brackets]`, and leave out an "(if applicable)" part that does not apply. `{dir}` is the workflow folder. "The project's own" means what the research found, and what the project's instructions, rules, README, package scripts, Makefile or CI config say.
 
 ## Rules for the whole plan
 
@@ -44,7 +44,7 @@ Every phase has both kinds, always apart:
 
 ## Current State Analysis
 
-[What exists now, what's missing, key constraints discovered. Each bullet of the matching knowledge-base concepts' `## Known issues`, and whether the plan works around it, fixes it or leaves it alone]
+[What exists now, what's missing, key constraints discovered. Each open issue the matching knowledge-base concepts list, and whether the plan works around it, fixes it or leaves it alone]
 
 ### Key Discoveries:
 - [Important finding with file:line reference]
@@ -161,7 +161,7 @@ Not here, but in the plan: whatever acts on a view whose filter, scope or sort t
 1. [Specific step to verify feature]
 2. [Edge case to test manually]
 
-## [Project name]-Specific Considerations
+## Project-Specific Considerations
 
 ### Components to Use:
 - [The project's own shared components and styling patterns this work uses]

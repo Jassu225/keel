@@ -63,7 +63,7 @@ grain recording transcript <id> -f json -j > "$TMPDIR/transcript.json"
 
 Segments carry `start`/`end` in milliseconds plus speaker names. Read enough of it to understand the call — not just the region you think matters. Then bound the window on speakers, topic, or position ("at the end"), with ~15s of padding either side because the on-screen artefact often appears just before or after the words. Sanity-check the span: if a topic match spreads across twenty minutes, the window is too wide to be useful — tighten it.
 
-Speaker names come from Grain as full names, so match given names loosely (`John` → `Jonathan Allen`). If the requester refers to themselves ("where I said…"), you cannot resolve that from the API — use the surrounding context, and if two speakers fit, ask.
+Speaker names come from Grain as full names, so match given names loosely (`Sam` → `Samuel Reed`). If the requester refers to themselves ("where I said…"), you cannot resolve that from the API — use the surrounding context, and if two speakers fit, ask.
 
 **3. Decide whether to watch at all.** If the answer is purely verbal — a decision, a date, a commitment — the transcript answered it and `grain recording get <id> -i ai_summary,ai_action_items` is cheaper still. Say that you skipped the video and why. Watch when the question is about something visual: a deck, a demo, a UI, a diagram, an error, a spreadsheet.
 

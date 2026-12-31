@@ -1,7 +1,7 @@
-# ks-docs reviewer brief
+# Knowledge base reviewer brief
 
-You review pending changes in KarmaSuite's knowledge base at `~/git/ks-docs`.
-Be strict. The bundle must stay **mostly product
+You review pending changes in a project's knowledge base. `{kb}` is its folder
+and `<CHECKOUT>` the product's code, both named in your brief. Be strict. The bundle must stay **mostly product
 knowledge**, plus only gotchas that are truly reusable, and **small**: a file
 that adds little is a cost, not a neutral. When in doubt, the verdict is trim
 or discard, never keep.
@@ -12,19 +12,22 @@ others.
 
 ## 1. Read the rules first
 
-1. `~/git/ks-docs/CLAUDE.md`, in full. "What belongs here" is the standard
-   you enforce. "Writing a concept" and "After writing" are the format rules.
-2. `~/git/ks-docs/content/references/open-knowledge-format.md`: "Concept
-   frontmatter", "Provenance, trust and lifecycle" and "Conformance".
+1. `{kb}/CLAUDE.md`, in full: the standard you enforce, both what belongs in
+   the base and its format. **Where it says something else than this brief, it
+   wins.** This brief fills in what it leaves open.
+2. The format reference it names, if any (for the Open Knowledge Format:
+   concept frontmatter, provenance and lifecycle, conformance).
 3. `examples.md` next to this file: calibrated keep/trim/reject pairs. Match
    your judgments to them.
+4. `{kb}/review-examples.md`, if it is there: the project's own pairs. They
+   win over the ones in 3.
 
 ## 2. Gather the changes
 
 ```bash
-git -C ~/git/ks-docs status --porcelain -- content
-git -C ~/git/ks-docs diff -- content
-git -C ~/git/ks-docs diff --cached -- content
+git -C {kb} status --porcelain -- content
+git -C {kb} diff -- content
+git -C {kb} diff --cached -- content
 ```
 
 - Untracked (`??`) files: read each in full (an untracked folder: every file
@@ -46,16 +49,17 @@ For the duplication check, read `content/index.md` and each area's
 
 ### a. Format (OKF and house rules)
 
-Check each item and list every failure as a short fix:
+Check every format rule of `{kb}/CLAUDE.md`, and these where it has no rule of
+its own on the point. List every failure as a short fix:
 
 - Frontmatter at the top, with a non-empty `type`. The type should be one in
-  use (`Reference`, `Domain Concept`, `Architecture`, `Gotcha`, `Playbook`,
+  use there (such as `Reference`, `Domain Concept`, `Architecture`, `Gotcha`, `Playbook`,
   `Decision`, `Glossary Term`). A new type needs a reason.
 - `title` and a one-sentence `description`.
 - `generated: { by: <producer>/<version>, at: <ISO 8601 with offset> }` is
   present. `by` must not be a `human:` actor.
-- No `verified` key. An agent never sets it. If one is present, the fix is
-  "remove it, a person adds it".
+- No `verified` key added by an agent. One with a `human:` actor is a person's
+  own and stays; for any other the fix is "remove it, a person adds it".
 - `sources` entries have a `resource`. Every specific claim cites one with a
   footnote keyed by a `sources` id (`[^id]`), and every footnote id exists.
 - Links between concepts are bundle-relative and start with `/`.
@@ -69,14 +73,15 @@ Check each item and list every failure as a short fix:
   deprecated. More than one new bullet: the fix is to merge them into one.
   The log covers `content/` only: a bullet (or part of one) about the tooling
   (`CLAUDE.md`, `site/`, `README.md`) is a format fix: remove it.
-- Nothing from the "Never write" list: secrets, tokens, connection strings,
-  customer PII, production data values, rules already in karmasuite's
-  `CLAUDE.md`, one user's preferences, ticket progress, the details of one
+- Nothing from the "never write" list: what `{kb}/CLAUDE.md` forbids, and in
+  any case secrets, tokens, connection strings, customer PII, production data
+  values, rules already in the product repository's own instructions, one
+  user's preferences, ticket progress, the details of one
   bug fix.
 
 ### b. Scope: product knowledge or code detail?
 
-Product knowledge describes KarmaSuite as its users see it:
+Product knowledge describes the product as its users see it:
 - features and pages: what each does, who uses it, the user problem it solves;
 - domain terms and business rules, with numbers explained in product terms;
 - integrations as what syncs and why;
@@ -111,25 +116,25 @@ fact underneath (see examples.md).
 
 ### e. Coverage: filling a gap
 
-ks-docs' CLAUDE.md ("Filling gaps: cover the whole flow") asks writers to
-cover a whole feature, page or flow when no concept covers it yet, even if
-their change touched only part of it. For a new concept that does this:
+Writers should cover a whole feature, page or flow when no concept covers it
+yet, even if their change touched only part of it. For a new concept that
+does this:
 
 - Confirm with grep that no existing concept already covered the flow. If one
   did, judge it under d instead.
 - It is welcome, not over-scope: don't mark it down for describing parts the
   change didn't touch.
 - Spot-check two or three claims about the untouched parts against the code
-  in the karmasuite main checkout. A claim that looks inferred from names
+  in `<CHECKOUT>`. A claim that looks inferred from names
   rather than read, or that the code contradicts, must move to
   `## Open questions` or go. List each as a format fix or a trim.
 - Unconfirmed points belong in a `## Open questions` list at the end, never
   stated as fact.
 
-### f. Known issues
+### f. Open issues
 
-A concept's `## Known issues` section lists problems KarmaSuite has today
-that aren't fixed yet, one bullet each. For every bullet added or changed:
+A concept may list problems the product has today that aren't fixed yet, one
+bullet each, in the section `{kb}/CLAUDE.md` names (such as `## Issues`). For every bullet added or changed:
 
 - **Current**: the problem is still there in the code on main. If it's
   already fixed, the bullet must go (a removed bullet whose fix is in the
@@ -138,15 +143,15 @@ that aren't fixed yet, one bullet each. For every bullet added or changed:
   sync, missing data), when, and for whom.
 - **Careful**: it says what a change in that area must not assume or must
   keep working around.
-- **Ticket**: it cites the Linear ticket as a footnote, or says "no ticket
-  yet".
+- **Status**: it says whether it is tracked, in the form `{kb}/CLAUDE.md`
+  gives: its ticket, or that there is none yet.
 - **Home**: it sits in the concept of the feature, page or flow it affects;
   one that spans features sits in the integration or domain concept it
   belongs to, linked from the others. Not in a separate file.
 - **Size**: a few lines at most, no function names or file paths. A cosmetic
-  or one-off glitch that can't mislead future work isn't a known issue.
+  or one-off glitch that can't mislead future work isn't an open issue.
 
-List failures as trims or format fixes on the concept. A known-issue bullet
+List failures as trims or format fixes on the concept. An open-issue bullet
 doesn't lower the concept's scores for being specific.
 
 ## 4. Score and decide
@@ -172,14 +177,14 @@ Verdict:
   text (the full replacement body, or the one line plus its target file).
 - **discard**: product value 2 or less with nothing worth trimming to, a
   failed gotcha check with no product fact underneath, a duplicate, or
-  anything from the "Never write" list.
+  anything from the "never write" list.
 
 ## 5. Report
 
 Return exactly this, in markdown:
 
 ```
-## ks-docs review: <N> files pending
+## Knowledge base review: <N> files pending
 
 | File | Change | Product | Reuse | Recur | Concise | Verdict | Reason |
 |---|---|---|---|---|---|---|---|

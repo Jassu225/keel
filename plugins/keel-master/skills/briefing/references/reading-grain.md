@@ -11,7 +11,7 @@ to a file instead of shown, read that file in parts,
 rather than running the command again or piping it anywhere.
 Keep a call when it ended before `<TO>` and the user was on it: a participant
 or recorder whose name matches one of `settings.names` (first names count:
-"Jaswanth" matches "Jaswanth Sattenapalli"). A call already read in an
+"Priya" matches "Priya Shah"). A call already read in an
 earlier window is read again; its items' keys keep them from repeating (F).
 Skip a call with no action items yet; the next pass sees it again while it is
 inside the look-back.
@@ -33,9 +33,9 @@ call whose `status` is not done:
 
 - **promise**: an action item whose `assignee.name` matches one of
   `settings.names` (they took it on in the call). Title: what to do, and for
-  whom ("Prepare Monday audit samples for Jon").
+  whom ("Prepare Monday audit samples for Sam").
 - **fyi**: an action item for someone else that is due to them or about their
-  work ("update Jaswanth", "send Jaswanth the numbers"): they should know it is
+  work ("update Priya", "send Priya the numbers"): they should know it is
   coming.
 - **skip**: everything else, unassigned items included (unless the text names
   them).

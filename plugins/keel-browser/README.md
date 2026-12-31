@@ -39,7 +39,7 @@ enabled in that project (`keel doctor` says which).
     Chrome profiles, accounts or tabs are reachable from it, and it never
     attaches to your running Chrome.
   - **A saved sign-in per checkout:** the launcher sets
-    `AGENT_BROWSER_RESTORE=karmasuite`, so agent-browser saves the browser's
+    `AGENT_BROWSER_RESTORE=keel`, so agent-browser saves the browser's
     cookies and storage under `~/.agent-browser/namespaces/ks-browser/` and
     loads them on every launch. agent-browser joins that name with the
     session's, so each checkout keeps its own. The first time a non-local app
@@ -110,7 +110,7 @@ enabled in that project (`keel doctor` says which).
 ## Output
 
 The `test-video` skill writes to `<checkout>/.keel-test-runs/<ticket number>/`
-(a timestamp when there's no ticket), which is in the karmasuite checkout's
+(a timestamp when there's no ticket), which is in the checkout's
 `.git/info/exclude`. In a ticket's worktree it is deleted with the worktree
 (`keel worktree remove`, the board's Remove): copy a video you want to keep, or
 upload it, before removing. `finish-video.mjs` runs in the sandboxed shell, which
@@ -146,5 +146,5 @@ worktree's config was written (`KEEL_BROWSER_WINDOW`, `KEEL_BROWSER_TOOLS`,
 session). The `AGENT_BROWSER_*` overrides
 (`AGENT_BROWSER_SESSION`, `AGENT_BROWSER_RESTORE`, `AGENT_BROWSER_ENCRYPTION_KEY`)
 never reach the launcher in Codex: it always names the browser after the
-checkout, saves the sign-in under `karmasuite`, and takes the encryption key from
+checkout, saves the sign-in under `keel`, and takes the encryption key from
 the login Keychain. To change one, use Claude Code, or edit the launcher.

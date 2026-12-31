@@ -1,5 +1,5 @@
 #!/bin/bash
-# keel-claude — start `claude` for KarmaSuite: behind keel session start (the command to
+# keel-claude — start `claude` in a project: behind keel session start (the command to
 # type) and the other Keel launchers (keel session restart, keel master start,
 # keel start). Not on PATH: they run it by its path.
 #

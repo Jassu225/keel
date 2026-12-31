@@ -11,7 +11,7 @@ Ask one question at a time. `{dir}` below is `workflow/{username}/automated-demo
 
 ## Step 1: What to show
 
-1. Ask which feature or page to show, and what the viewer should see happen (for example "the expense allocation workflow").
+1. Ask which feature or page to show, and what the viewer should see happen (for example "creating an invoice").
 2. Ask for the app's base URL (default `http://localhost:3000`).
 3. Take the ticket or unit from the checkout's `state.yaml`, when there is one. It is never required.
 

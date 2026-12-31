@@ -44,7 +44,7 @@ part says how) — one item per message, never merged:
 grant export"). `why`: one line, why it is on the list and why that due time
 ("DM from Priya, +4 h"; "She needs it before the 3 pm demo"). `quick: true`
 for an ask that takes under ~5 minutes (a yes/no, a link, an approval).
-`unit`: the KAR-… id when the message or thread names a ticket or a board
+`unit`: the ticket's id when the message or thread names a ticket or a board
 unit's PR, else leave it out. `links`: PRs, tickets, docs in the message,
 `{ label, url }`.
 

@@ -67,7 +67,7 @@ Derives a watch window from the transcript — **1 request, no media**. The step
 
 | Flag | Default | Effect |
 |---|---|---|
-| `-s, --speakers <names>` | – | Comma-separated, loose substring match (`"Jon,Jaswanth"` matches `Jonathan Allen`) |
+| `-s, --speakers <names>` | – | Comma-separated, loose substring match (`"Sam,Priya"` matches `Samuel Reed`) |
 | `-m, --match <regex>` | – | Keep only segments whose text matches, case-insensitive |
 | `-p, --pad <seconds>` | `15` | Padding either side — on-screen artefacts appear before and after the words |
 | `--after` / `--before <tc>` | – | Restrict the search to part of the call |

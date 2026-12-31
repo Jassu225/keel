@@ -1,6 +1,6 @@
 # Workflow Guide
 
-This document explains how the KarmaSuite project manager workflow operates.
+This document explains how Keel's project-manager workflow operates.
 
 ## Getting Started
 
@@ -37,7 +37,7 @@ forward: phases advance in the worktree session, so the copy in the main repo
 is the stale one.
 
 **Existing worktrees**: a worktree already at
-`../karmasuite-worktree/{branch}` is worked in as it stands — branch and
+`../<project>-worktree/{branch}` is worked in as it stands — branch and
 uncommitted work untouched, nothing created. The refreshed `state.yaml` is
 copied in, the reuse is announced, and Claude launches after 10 seconds (press
 ENTER to go immediately). Only when there is no worktree does `create-worktree`

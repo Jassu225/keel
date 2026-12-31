@@ -1,15 +1,15 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://karmasuite.com/schemas/ticket-state.schema.json",
-  "title": "KarmaSuite Ticket Workflow State",
-  "description": "Schema for KarmaSuite single ticket workflow state files",
+  "$id": "keel:schemas/ticket-state.schema.json",
+  "title": "Keel Ticket Workflow State",
+  "description": "Schema for Keel single ticket workflow state files",
   "type": "object",
   "required": ["ticket", "phases"],
   "additionalProperties": false,
   "properties": {
     "worktree_dir": {
       "type": "string",
-      "description": "Absolute path to the git worktree directory, with ~ for home (e.g., '~/karmasuite/karmasuite-worktree/my-feature')"
+      "description": "Absolute path to the git worktree directory, with ~ for home (e.g., '~/code/app-worktree/my-feature')"
     },
     "app": { "type": "string", "enum": ["claude", "codex"], "description": "The agent (AI app) the work runs in: written by `keel start`, changed by `--app`; absent = claude" },
     "auto": {
@@ -354,7 +354,7 @@
             "properties": {
               "docs": {
                 "type": "object",
-                "description": "Phase 10: the outcome of the knowledge-base step (/keel:implement-plan, \"Update ks-docs\")",
+                "description": "Phase 10: the outcome of the knowledge-base step (/keel:implement-plan, \"Update the knowledge base\")",
                 "required": ["status"],
                 "additionalProperties": false,
                 "properties": {

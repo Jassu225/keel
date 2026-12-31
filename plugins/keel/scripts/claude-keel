@@ -1,5 +1,5 @@
 #!/bin/bash
-# keel session start — the way to start Claude for KarmaSuite (in the checkout or one of
+# keel session start — the way to start Claude in a project (in the checkout or one of
 # its worktrees). A plain `claude` gets the plugins, rules, task list and tokens
 # too; keel session start adds (scripts/keel-claude):
 #   - the session (peer) name: the workflow unit (KAR-123), prefixed with this

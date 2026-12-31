@@ -42,6 +42,17 @@ test("the shared texts name none of an app's own tools", () => {
   assert.deepEqual(hits, [])
 })
 
+// Keel knows no project: a project's paths, stack, ticket keys and conventions are in its own instructions,
+// its plugin's rules and its profile. A hit is a project's name or ticket key back in
+// a text every project gets; its page names and stack words can't be told apart here.
+test("no plugin's skills or rules name a project", () => {
+  const plugins = readdirSync(dirname(KEEL)).map(p => join(dirname(KEEL), p)).filter(p => existsSync(join(p, 'skills')) || existsSync(join(p, 'rules')))
+  assert.ok(plugins.length >= 6, 'the plugins were found')
+  const all = plugins.flatMap(p => ['skills', 'rules', 'instructions.md'].flatMap(d => markdown(join(p, d))))
+  const hits = all.flatMap(f => readFileSync(f, 'utf8').split('\n').flatMap((line, i) => (/karmasuite|karmie|ks-docs|\bKAR\b(?!-123\b)/i.test(line) ? [`${relative(dirname(KEEL), f)}:${i + 1}: ${line.trim().slice(0, 100)}`] : [])))
+  assert.deepEqual(hits, [])
+})
+
 test('the long skills people name reach Codex whole (it shows the first 8,000 bytes)', () => {
   for (const s of ['project-manager', 'create_plan', 'implement-plan']) assert.ok(statSync(join(KEEL, 'skills', s, 'SKILL.md')).size <= 8000, s)
 })

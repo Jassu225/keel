@@ -58,14 +58,13 @@ In auto-mode it is a progress note: leave out the last line.
 
 ## The commit message
 
-One commit per phase. The id is the ticket's, from `state.yaml` (it is also in its Linear URL).
+One commit per phase, in the project's own format (its instructions or rules). Where it has none, with the ticket's or unit's id from `state.yaml`:
 
 ```
-type(scope): (KAR-XXXX) description
+type(scope): (ABC-123) description
 
-feat(GL): (KAR-1234) add DueDate field to QBO transaction
-fix(engines): (KAR-1235) correct allocation calculation for multi-fund
-refactor(prisma): (KAR-1236) alphabetize Organization model attributes
+feat(invoices): (ABC-123) add a due date
+fix(export): (ABC-124) keep empty rows
 ```
 
 ## Mismatch or stuck

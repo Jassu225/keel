@@ -1,15 +1,15 @@
 ---
 name: create_pr
-description: Create a pull request (PR) with conventional commit title and standard template. Takes branch-name for which the PR needs to be created and an optional target-branch (defaults to main) for which the PR needs to be created against. Triggers - Create a PR, Create PR.
+description: Create a pull request (PR) with a conventional commit title and the repository's own PR template. Takes branch-name for which the PR needs to be created and an optional target-branch (defaults to main) for which the PR needs to be created against. Triggers - Create a PR, Create PR.
 argument-hint: <branch-name> [target-branch]
 allowed-tools: Bash(git:*), Bash(gh:*), Read
 ---
 
 # Create Pull Request
 
-Create a pull request for the specified branch with a conventional commit title and standardized description template.
+Create a pull request for the specified branch with a conventional commit title and the repository's own description template.
 
-> **Unit workflow:** when `state.yaml` has a top-level `unit:` block (work started with `keel start`, not from a Linear ticket), read "Unit Workflow" in `/keel:project-manager` first. Its rules replace this command's Linear, Slack and `~/git/ks-docs` steps.
+> **Unit workflow:** when `state.yaml` has a top-level `unit:` block (work started with `keel start`, not from a Linear ticket), read "Unit Workflow" in `/keel:project-manager` first. Its rules replace this command's Linear and Slack steps.
 
 > **Auto-mode:** when the workflow's `state.yaml` has `auto.on`, nobody waits on the user. The command only creates and records the PR: it never sends the PR for review in Slack (the project's review-request step), never asks to install an extension (step 9: decline it, say the PRs are only manually stacked) and does not suggest a code review (step 12: `/keel:implement-plan`'s finish runs the project's review loop). A missing ticket number (step 1) goes to the project's master as `question` (keel-rules.md, "Auto-mode: asking the master").
 
@@ -20,12 +20,12 @@ Create a pull request for the specified branch with a conventional commit title 
 
 ## Workflow
 
-### 1. Extract Linear Ticket
+### 1. Find the Ticket
 
-Extract the Linear ticket number (KAR-XXX pattern) from the branch name `$1`.
+The ticket's id is `ticket.identifier` in the workflow's `state.yaml`, else the one in the branch name `$1` (such as `abc-123`).
 
-- If found, use it for the "Closes" section
-- If NOT found, ask the user to provide the Linear ticket number before proceeding
+- If found, use it for the "Closes" section, as the project's rules say
+- If NOT found, and the project's rules want a ticket in every PR, ask the user for it before proceeding. Without such a rule, go on without one
 
 ### 2. Ensure Branch is Pushed
 
@@ -87,6 +87,7 @@ type(scope): brief description
 - The description should be derived from the branch name or primary commit message
 - Keep it concise and lowercase (except for proper nouns)
 - Do not end with a period
+- Where the project's instructions or rules give a title format (a ticket id in it, for example), follow that
 
 ### 7. Generate Changelog
 
@@ -97,33 +98,26 @@ Create a changelog from the commit messages and changed files:
 
 ### 8. Create the Pull Request
 
-Use the GitHub CLI to create the PR with this exact template format:
+The body follows the repository's own PR template: `pull_request_template.md` or `pull-request-template.md` (any case) in `.github/`, the root or `docs/`, or a file in the folder `.github/PULL_REQUEST_TEMPLATE/`. A file with anything added to one of these names is not the template. `gh pr create --body` doesn't add it by itself, so read it, keep its headings and checklist, and fill it in: the ticket, the changelog from step 7, and a tick only on what is true. Only without one, use the plain template below.
 
 ```bash
 gh pr create --base ${2:-main} --head $1 --title "TYPE(SCOPE): DESCRIPTION" --body "BODY_CONTENT"
 ```
 
-**PR Body Template:**
+**Plain template, for a repository without its own:**
 
 ```markdown
 ## Closes
 
-KAR-{ticket_number}
-
-## ✅ Checklist
-
--   [ ] The PR title follows the [conventional-commit](https://www.conventionalcommits.org/en/v1.0.0/) convention.
--   [ ] The PR description or title contains an issue tag from Linear
--   [ ] If the PR involves visual changes, I have included screenshots of the before/after of the changes.
--   [ ] If the changes involve any new Environment Variables, I have added them on Vercel.
--   [ ] If the changes necessitate updates to the documentation, I have revised the [Notion documentation](https://www.notion.so/karmasuite/Module-Documentation-4d52c08eb7e94cd8ac3024e2d78884e1?pvs=13).
--   [ ] I have added or updated the tests related to the changes made.
-
----
+{ticket id; leave the section out without a ticket}
 
 ## Changelog
 
 {auto_generated_changelog}
+
+## Testing
+
+{what was run and checked}
 ```
 
 ### 9. Link Into a Stack (target branch is not `main`)
@@ -159,13 +153,13 @@ If this PR belongs to a keel workflow (a `{project-directory-path}/state.yaml` i
 
 ```yaml
 prs:
-  - url: "https://github.com/karmasuite/karmasuite/pull/5643"
-    branch: "kar-11291-improve-error-messages"
+  - url: "https://github.com/acme/app/pull/123"
+    branch: "abc-123-improve-error-messages"
     created_at: "2026-07-05T12:00:00Z"
     review_thread: null
 ```
 
-- `review_thread` starts as `null` — it gets filled in later when the PR is sent for review through one of the project's sources (for KarmaSuite: in Slack, with its `pr-review-request` template).
+- `review_thread` starts as `null` — it gets filled in later when the PR is sent for review through one of the project's sources.
 - Create the `prs` array if it doesn't exist yet.
 - If no workflow state.yaml is known from context, skip this step silently.
 
@@ -175,6 +169,6 @@ After the PR is created, have it reviewed before requesting human review: with `
 
 ## Important Notes
 
-- Always verify the Linear ticket was extracted or provided before creating the PR
+- Where the project wants a ticket in every PR, never create one without it
 - If any step fails, report the error clearly and ask how to proceed
 - The PR should be created as a regular PR (not draft)

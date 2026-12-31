@@ -2,7 +2,7 @@
 name: create_plan
 description: Create detailed implementation plans for tickets and units of work through interactive research
 argument-hint: [project-directory-path]
-allowed-tools: Read, Write, Edit, Glob, Grep, Task, AskUserQuestion, ExitPlanMode, SendMessage, Bash(linear:*), Bash(keel-board:*), Bash(keel session id)
+allowed-tools: Read, Write, Edit, Glob, Grep, Task, AskUserQuestion, ExitPlanMode, SendMessage, Bash(linear:*), Bash(keel board:*), Bash(keel session id), Bash(keel project profile:*)
 ---
 
 # Implementation Plan Creator
@@ -20,7 +20,7 @@ No agent starts before these three.
 
 **Workflow version:** phase numbers here are version 2's. A `state.yaml` without `version:` is version 1, where the plan is Phase 9 and the implementation Phase 10: find phases by `name`, keep that file's numbers, never convert it (`WORKFLOW-VERSIONS.md` in that keel folder).
 
-**Unit workflow:** when `state.yaml` has a top-level `unit:` block (work started with `keel start`, not from a Linear ticket), first read "Unit Workflow" in `/keel:project-manager` (its `references/unit.md`). Its rules replace this command's Linear, Slack and `~/git/ks-docs` steps.
+**Unit workflow:** when `state.yaml` has a top-level `unit:` block (work started with `keel start`, not from a Linear ticket), first read "Unit Workflow" in `/keel:project-manager` (its `references/unit.md`). Its rules replace this command's Linear and Slack steps.
 
 ## Auto-mode
 
@@ -38,13 +38,13 @@ About to edit another file: stop at once. Implementation is Phase 4, in its own 
 
 ## Start
 
-`{dir}` is the workflow folder, `$ARGUMENTS`. Without it, ask for the path (e.g. `workflow/jaswanth/tickets/kar-123`).
+`{dir}` is the workflow folder, `$ARGUMENTS`. Without it, ask for the path (e.g. `workflow/sam/tickets/abc-123`).
 
 1. Read `{dir}/state.yaml`. A `project` root key is the retired 10-phase workflow: stop, and point the user to `keel start`.
 2. The iteration number is the count of Phase 3's `iterations` (none: 1). The plan's file is `{dir}/resources/implementation-plan-{NN}.md`, `{NN}` that number zero-padded (`implementation-plan-01.md`).
 3. Read the inputs yourself, in full (the whole file, never a part), before any agent starts: the ticket in full (`linear issue get {ticket.identifier}`), `{dir}/resources/user-context.md` if it exists, and `{dir}/resources/codebase-research.md`.
 4. Iteration 2+: read the latest earlier plan (`implementation-plan-*.md`) in full; its checked boxes are work done. The new plan refers to it and covers only what is new or changed.
-5. **Knowledge base:** grep `~/git/ks-docs/content/` (or start at `content/index.md`) for the feature, page, terms and business rules of this work, and read the matching concepts: who uses the feature, which rules and numbers it must respect, what integrations sync. A concept without a `verified` key is a lead to confirm in the code, not a fact. Their `## Known issues` are broken behavior the plan must not rely on: the plan names each one (the template says how).
+5. **Knowledge base:** `{kb}` is `knowledge.path` in the project's profile (`keel project profile --json`); none: skip this. Grep `{kb}/content/` (or start at its `index.md`) for the feature, page, terms and business rules of this work, and read the matching concepts: who uses it, which rules and numbers it must respect, what syncs. A concept without a `verified` key is a lead to confirm in the code, not a fact. The open issues they list are broken behavior the plan must not rely on: the plan names each one (the template says how).
 
 Always tell the user when `state.yaml` is missing or lacks required fields (a ticket: `ticket.identifier`), when `linear issue get` fails or returns no data, and when `codebase-research.md` is missing or empty though Phase 2 was not skipped.
 
@@ -69,11 +69,11 @@ Once the approach is agreed, show an outline: a 1-2 sentence overview and the ph
 
 ## Step 4: Write the plan
 
-Read `references/plan-template.md`. In KarmaSuite (the `karmasuite/karmasuite` repository) read `references/karmasuite.md` too: it fills the places where the template asks for the project's own.
+Read `references/plan-template.md`.
 
 Write the plan in the template's structure, where plan mode keeps its plan (outside plan mode: in its own file, "Start", 2):
 - **P0 requirements**, in every plan: what the change must meet, each with a test someone can follow with nothing else. The template has the full rules.
-- Follow the project's conventions: its own rules, which its plugin added to this session's context at its start (a project without such a plugin has none).
+- Follow the project's conventions: its repository's instructions, and the rules its plugin added to this session's context, if it has one.
 - No open questions in the final plan: when one comes up, stop and research or ask at once.
 
 ## Step 5: Finalize

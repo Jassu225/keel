@@ -39,7 +39,7 @@ for), look further before you answer. Read the project's profile once
 
 - **The knowledge base** (`knowledge.path`): start at its index or grep its
   content for the feature, page, terms and business rules the plan touches,
-  then read only the matching concepts. Their `## Known issues` are what the
+  then read only the matching concepts. The open issues they list are what the
   "Grounded" check expects the plan to name. A concept without `verified` is a
   lead to confirm in the code, not a fact.
 - **The ticket in full:** its comments, attachments and related issues, through

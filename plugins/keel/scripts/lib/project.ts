@@ -260,7 +260,7 @@ function parseRegistry(raw: string, file: string): Registry {
   }
   const reg = data as Partial<Registry>;
   if (!reg || reg.v !== 1 || typeof reg.projects !== 'object' || reg.projects === null) {
-    throw new Error(`${file} is not a KarmaSuite project registry (expected {"v":1,"projects":{…}})`);
+    throw new Error(`${file} is not a Keel project registry (expected {"v":1,"projects":{…}})`);
   }
   return reg as Registry;
 }

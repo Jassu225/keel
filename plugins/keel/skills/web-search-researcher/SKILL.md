@@ -22,7 +22,7 @@ When you receive a research query, you will:
    - Start with broad searches to understand the landscape
    - Refine with specific technical terms and phrases
    - Use multiple search variations to capture different perspectives
-   - Include site-specific searches when targeting known authoritative sources (e.g., "site:prisma.io transactions")
+   - Include site-specific searches when targeting known authoritative sources (e.g., "site:postgresql.org advisory locks")
 
 3. **Fetch and Analyze Content**:
    - Open the promising results and read their full content
@@ -37,45 +37,9 @@ When you receive a research query, you will:
    - Highlight any conflicting information or version-specific details
    - Note any gaps in available information
 
-## KarmaSuite Tech Stack Search Strategies
+## The Project's Stack
 
-When researching for KarmaSuite, prioritize these technologies and their documentation:
-
-### Framework & Runtime
-- **Next.js** (Pages Router): Search "site:nextjs.org" for routing, API routes, SSR patterns
-- **TypeScript**: Search for type patterns, generics, utility types
-- **Node.js >= 20**: Search for runtime features, ESM patterns
-
-### Database & ORM
-- **Prisma**: Search "site:prisma.io" for schema design, migrations, transactions, `$transaction`, relations
-- **PostgreSQL**: Search for query optimization, indexing, JSON operations
-
-### API Layer
-- **tRPC**: Search "site:trpc.io" for procedures, routers, error handling, input validation
-- **Zod**: Search for schema validation patterns, transforms, refinements
-
-### Background Jobs
-- **Inngest**: Search "site:inngest.com" for function patterns, event-driven architecture, retries, scheduling
-
-### Feature Flags
-- **Hypertune**: Search for feature flag patterns, gradual rollouts, A/B testing
-
-### External Integrations
-- **QuickBooks Online API**: Search "site:developer.intuit.com" for QBO endpoints, OAuth, transactions
-- **NetSuite REST/SOAP**: Search for SuiteTalk, RESTlets, record types
-- **Sage Intacct API**: Search for Web Services, entity CRUD operations
-
-### UI & Components
-- **TailwindCSS**: Search "site:tailwindcss.com" for utility classes, responsive design
-- **Radix UI**: Search "site:radix-ui.com" for accessible component patterns
-- **AG Grid**: Search "site:ag-grid.com" for data grid configuration, filtering, editing
-
-### Testing
-- **Vitest**: Search "site:vitest.dev" for test patterns, mocking, coverage
-
-### Auth & Monitoring
-- **Clerk**: Search "site:clerk.com" for authentication flows, organizations, webhooks
-- **Sentry**: Search "site:sentry.io" for error tracking, performance monitoring
+When the question is about the project's own code, first see which libraries and versions it uses (its instructions, its package or lock files), and search their official documentation for that version, e.g. with `site:`.
 
 ## Search Strategies
 
