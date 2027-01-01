@@ -346,19 +346,28 @@ absolute one; `~/…` is stored as typed.
    - master events
    - backup runs and units (so the next sweep doesn't re-upload everything)
    - `slack_names`
-3. **It copies, and only adds.** A row the database does not have is added.
+   - plugins' records (`pluginRecords`). Each Mac's jobs follow only the records
+     addressed to it, so no other Mac acts on this one's.
+3. **It brings the projects.** One the database lacks is created from this Mac's
+   row. One it has (the same id, or the same git remote under another id) stays
+   as it is, and this Mac's rows go under its id, backup rows excepted. The unit and
+   Desk counters are raised to cover both Macs, never lowered. A Desk card
+   whose number another card there already has gets the next free one; a card
+   of a Slack thread the database has too takes its number there. The command
+   lists the numbers that changed.
+4. **It copies, and only adds.** A row the database does not have is added.
    A row the database already has is left as it is and is not compared (the
    same Briefing item or daily log can exist on both sides: the shared
    board's stays). Nothing is deleted, in either store.
-4. **Settings.** A new, empty database gets its settings from this Mac, and
+5. **Settings.** A new, empty database gets its settings from this Mac, and
    this Mac becomes the master device. A database other Macs already use is
    left as it is: this Mac joins that board. A database from before devices
    needs the one-time backfill first; the command says so and stops.
-5. **It switches** this Mac to Firestore (the four `.env` lines above, written
+6. **It switches** this Mac to Firestore (the four `.env` lines above, written
    by `keel setup store firestore`) and restarts keel-board. The daemon's startup
    backfill writes the cards and sessions.
 
-If it stops before step 5, the Mac is still on its own store as it was: run it
+If it stops before step 6, the Mac is still on its own store as it was: run it
 again. keel-board keeps running during the copy, so a note changed in those
 seconds stays in this Mac's store.
 

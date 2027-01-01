@@ -9,13 +9,15 @@
 //               database by id: rows to add, rows already there (a preview); one y/N
 //   3. copy     after the yes, read and sort again, then write the rows to add,
 //               whole documents, straight to Firestore (not through the offline
-//               outbox), and read back
+//               outbox), and read back. Projects go first (lib/store-switch-projects.ts):
+//               one the database lacks is created from this Mac's row, one it has
+//               gets its unit and Desk counters raised, so no number is given twice
 //   4. settings a database with no meta/settings gets one from this Mac's, with
 //               this Mac as the master; one that has it is left alone
 //   5. switch   keel setup writes the store lines into the data folder's .env
 //   6. restart  keel board restart
 //
-// Nothing is deleted or replaced in either store and .env is written after the
+// Nothing is deleted or replaced in either store (the two counters are only raised) and .env is written after the
 // copy, so a run that stops before step 5 leaves the Mac on its own store as it
 // was, and running it again writes the rows still missing. Everything it touches is handed in
 // (`SwitchDeps`), so the tests run it with no store, terminal or process.
@@ -24,6 +26,7 @@ import type { StoreOp } from './db/outbox.js';
 import type { SettingsDoc } from './db/types.js';
 import { sharedBlocks } from './device-backfill.js';
 import { storeMode, type StoreMode } from './config.js';
+import { countersOf, matchProjects, raiseCounters, settleDeskRefs, withProjectIds } from './store-switch-projects.js';
 import { initialSchemaVersion, PROJECT_ROW_COLLECTIONS, SCHEMA_VERSION } from './versioning.js';
 
 /** What this Mac's store holds that the daemon cannot rebuild; each is a top-level Firestore collection. */
@@ -36,14 +39,39 @@ export const COLLECTIONS = [
   'backupRuns',
   'backupUnits',
   'slack_names',
+  // Safe to copy: a Mac's jobs follow only the records addressed to it, and this Mac keeps which it has handed on (jobs-state.json).
+  'pluginRecords',
 ] as const;
 export type Collection = (typeof COLLECTIONS)[number];
 
 /** Rows that belong to one Mac: a row without `deviceId` is stamped with this Mac's. */
 const DEVICE_OWNED: ReadonlySet<string> = new Set(['masterEvents', 'backupRuns', 'backupUnits']);
 
+/** Collections whose rows keep the project id they have: a backup row's id and its files in the bucket are named after it. */
+const KEEPS_PROJECT: ReadonlySet<string> = new Set(['backupUnits', 'backupRuns']);
+
 /** Ops per write batch (Firestore's limit is 500). */
 export const BATCH = 400;
+/** Bytes of documents per write batch (Firestore takes 10 MiB a request; a plugin's record can be 900 KB). */
+export const BATCH_BYTES = 4_000_000;
+
+/** The ops in batches within both limits, in order. */
+export function batches(ops: readonly StoreOp[]): StoreOp[][] {
+  const out: StoreOp[][] = [];
+  let size = 0;
+  for (const op of ops) {
+    const bytes = Buffer.byteLength(JSON.stringify(op.data ?? {}));
+    const last = out.at(-1);
+    if (last && last.length < BATCH && size + bytes <= BATCH_BYTES) {
+      last.push(op);
+      size += bytes;
+    } else {
+      out.push([op]);
+      size = bytes;
+    }
+  }
+  return out;
+}
 
 export interface Row {
   id: string;
@@ -107,7 +135,13 @@ export function copyOps(coll: Collection, rows: Row[], selfId: string): StoreOp[
 
 /** The database side: reads by collection and the few device-store calls the move needs. */
 export interface Target {
+  /** A collection's rows; of `pluginRecords` the ids are enough. */
   list(coll: Collection): Promise<Row[]>;
+  listProjects(): Promise<Row[]>;
+  /** Create `projects/<id>` unless it exists: false when it did. */
+  createProject(row: Row): Promise<boolean>;
+  /** Merge what `fn` returns for the row into it, in one transaction (null: nothing); the row after it. */
+  changeProject(id: string, fn: (row: Record<string, unknown>) => Record<string, unknown> | null): Promise<Record<string, unknown>>;
   getSettings(): Promise<SettingsDoc | null>;
   getLegacyProject(): Promise<unknown | null>;
   /** Create meta/settings unless it exists: false when it did. */
@@ -141,6 +175,8 @@ export interface SwitchDeps {
   ksSetup: string | null;
   /** This Mac's rows of each collection (a row with no id is an error). */
   readSource: () => Promise<Record<Collection, Row[]>>;
+  /** This Mac's `projects` rows. */
+  readProjects: () => Promise<Row[]>;
   /** The shared settings blocks this Mac holds (its own meta/settings, else board-settings.json). */
   sharedSettings: () => Promise<Partial<SettingsDoc>>;
   /** This Mac's store meta/settings.schemaVersion, or null when it has none. */
@@ -177,6 +213,48 @@ export function schemaMismatch(source: number, target: number, project: string):
     ? `This Mac's store is on data format ${source} and Firestore project ${project} on ${target}: run \`keel board migrate-projects\` on this Mac first (it moves this Mac's store data), then this again. Nothing written.`
     : `Firestore project ${project} is on data format ${target} and this Mac's store on ${source}: run \`keel board migrate-projects\` on a Mac that uses Firestore project ${project} first, then this again. Nothing written.`;
 }
+
+/**
+ * The projects, before any row of theirs: create the ones the database lacks, raise
+ * the counters of the others. Then this Mac's Desk items to add, their card numbers
+ * settled against the items the database has (read after the raise, so no Mac can be
+ * given one of this Mac's numbers any more). A second run finds nothing left to do.
+ */
+async function moveProjects(
+  from: { sorted: Record<Collection, Sorted>; projects: Row[]; ids: Map<string, string>; items: Row[] },
+  target: Target,
+  renumbered: Array<{ from: string; to: string }>,
+): Promise<Row[]> {
+  const rows = new Map<string, Record<string, unknown>>();
+  for (const p of from.projects) {
+    const id = from.ids.get(p.id) ?? p.id;
+    const atLeast = countersOf(p, from.items);
+    if (id === p.id) await target.createProject({ id, data: { ...p.data, ...raiseCounters(p.data, atLeast) } });
+    rows.set(id, await target.changeProject(id, (row) => raiseCounters(row, atLeast)));
+  }
+  let add = from.sorted.briefingItems.add;
+  const theirs = add.length ? await target.list('briefingItems') : [];
+  for (const [id, row] of rows) {
+    const mine = add.filter((r) => r.data.projectId === id);
+    if (!mine.length) continue;
+    const there = theirs.filter((r) => r.data.projectId === id);
+    const prefix = typeof row.unitPrefix === 'string' && row.unitPrefix ? row.unitPrefix : undefined;
+    const count = settleDeskRefs(mine, there, prefix, 1).used;
+    let next = 1;
+    if (count) {
+      await target.changeProject(id, (cur) => {
+        next = raisedDesk(cur);
+        return { nextDesk: next + count };
+      });
+    }
+    const plan = settleDeskRefs(mine, there, prefix, next);
+    renumbered.push(...plan.changed);
+    add = [...add.filter((r) => r.data.projectId !== id), ...plan.rows];
+  }
+  return add;
+}
+
+const raisedDesk = (row: Record<string, unknown>): number => (typeof row.nextDesk === 'number' ? row.nextDesk : 1);
 
 /** Exit code: 0 moved, 1 refused, declined or failed, 2 usage. */
 export async function storeSwitch(args: SwitchArgs, d: SwitchDeps): Promise<number> {
@@ -230,20 +308,23 @@ export async function storeSwitch(args: SwitchArgs, d: SwitchDeps): Promise<numb
 
   // ── 2. count, then ask ────────────────────────────────────────────────────
   // Reads both sides and sorts the rows. A failure reads as a sentence, never a throw.
-  const plan = async (): Promise<{ sorted: Record<Collection, Sorted> } | { problem: string }> => {
+  const plan = async (): Promise<{ sorted: Record<Collection, Sorted>; projects: Row[]; there: Set<string>; ids: Map<string, string>; items: Row[] } | { problem: string }> => {
     const sorted = {} as Record<Collection, Sorted>;
     let mine: Record<Collection, Row[]>;
+    let projects: Row[];
     try {
-      mine = await d.readSource();
+      [mine, projects] = await Promise.all([d.readSource(), d.readProjects()]);
     } catch (e) {
       return { problem: `This Mac's store could not be read (${msg(e)}). Nothing written.` };
     }
     try {
-      for (const coll of COLLECTIONS) sorted[coll] = sortRows(mine[coll], await d.target.list(coll));
+      const theirs = await d.target.listProjects();
+      const ids = matchProjects(projects, theirs);
+      for (const coll of COLLECTIONS) sorted[coll] = sortRows(KEEPS_PROJECT.has(coll) ? mine[coll] : withProjectIds(mine[coll], ids), await d.target.list(coll));
+      return { sorted, projects, there: new Set(theirs.map((p) => p.id)), ids, items: mine.briefingItems };
     } catch (e) {
       return { problem: `Firestore could not be read (${msg(e)}). Nothing written.` };
     }
-    return { sorted };
   };
   const preview = await plan();
   if ('problem' in preview) {
@@ -269,6 +350,8 @@ export async function storeSwitch(args: SwitchArgs, d: SwitchDeps): Promise<numb
     }
   }
   say(`This Mac's store against Firestore project ${project} (counted now; counted again when you answer):`);
+  const joined = preview.projects.filter((p) => preview.there.has(preview.ids.get(p.id) ?? p.id)).length;
+  say(`  ${'projects'.padEnd(14)} add ${preview.projects.length - joined}, already there ${joined}`);
   for (const coll of COLLECTIONS) {
     const s = preview.sorted[coll];
     say(`  ${coll.padEnd(14)} add ${s.add.length}, already there ${s.there}`);
@@ -287,6 +370,13 @@ export async function storeSwitch(args: SwitchArgs, d: SwitchDeps): Promise<numb
     say(fresh.problem);
     return 1;
   }
+  const renumbered: Array<{ from: string; to: string }> = [];
+  try {
+    fresh.sorted.briefingItems.add = await moveProjects(fresh, d.target, renumbered);
+  } catch (e) {
+    say(`The projects could not be written to Firestore (${msg(e)}). This Mac is still on its own store; run the command again.`);
+    return 1;
+  }
   const ops: StoreOp[] = [];
   const written: Array<{ coll: Collection; ids: string[] }> = [];
   for (const coll of COLLECTIONS) {
@@ -295,9 +385,11 @@ export async function storeSwitch(args: SwitchArgs, d: SwitchDeps): Promise<numb
     ops.push(...copyOps(coll, rows, d.selfId));
   }
   try {
-    for (let i = 0; i < ops.length; i += BATCH) {
-      await d.target.apply(ops.slice(i, i + BATCH));
-      say(`  wrote ${Math.min(i + BATCH, ops.length)}/${ops.length}`);
+    let done = 0;
+    for (const batch of batches(ops)) {
+      await d.target.apply(batch);
+      done += batch.length;
+      say(`  wrote ${done}/${ops.length}`);
     }
   } catch (e) {
     say(`Writing to Firestore failed (${msg(e)}). This Mac is still on its own store; run the command again.`);
@@ -365,6 +457,9 @@ export async function storeSwitch(args: SwitchArgs, d: SwitchDeps): Promise<numb
   const restarted = d.restart();
   const total = ops.length;
   say(`Moved this Mac to Firestore project ${project}: ${total} row${total === 1 ? '' : 's'} copied.`);
+  if (renumbered.length) {
+    say(`Desk cards whose number another Mac's card already had: ${renumbered.map((c) => `${c.from} is now ${c.to}`).join(', ')}.`);
+  }
   if (restarted !== 0) {
     say(`keel-board did not restart (exit ${restarted}): run keel board restart.`);
     return 1;

@@ -24,7 +24,7 @@ import { ksPluginRoot, liveRoot, rootContext } from './lib/ksroot.js';
 import { COLLECTIONS, keyPath, storeInEnv, storeSwitch, type Collection, type Row, type SwitchDeps } from './lib/store-switch.js';
 import { tryMode } from './lib/trymode.js';
 import { boardFiles } from './lib/keel-home.mjs';
-import type { SettingsDoc } from './lib/db/types.js';
+import type { DocDb, SettingsDoc } from './lib/db/types.js';
 
 // The children get the environment this process started with: loading the data
 // folder's .env below would hand them the old store lines, which keel setup is
@@ -71,7 +71,7 @@ function ask(question: string): Promise<string> {
 }
 
 /** This Mac's own store, which the running daemon serves. */
-function localSource(cfg: Config): Pick<SwitchDeps, 'localProblem' | 'readSource' | 'sharedSettings' | 'sourceSchemaVersion'> {
+function localSource(cfg: Config): Pick<SwitchDeps, 'localProblem' | 'readSource' | 'readProjects' | 'sharedSettings' | 'sourceSchemaVersion'> {
   const docs = directFirestoreDocDb(cfg);
   const settings = () => docs.get('meta/settings') as Promise<SettingsDoc | null>;
   const noAnswer = (): Promise<never> => new Promise((_, no) => setTimeout(() => no(new Error(`no answer on port ${cfg.storePort} in 10 s`)), 10_000).unref());
@@ -90,6 +90,7 @@ function localSource(cfg: Config): Pick<SwitchDeps, 'localProblem' | 'readSource
       const all = await Promise.all(COLLECTIONS.map(async (c) => [c, await docs.list(c)] as const));
       return Object.fromEntries(all) as Record<Collection, Row[]>;
     },
+    readProjects: () => docs.list('projects'),
     async sourceSchemaVersion() {
       const v = (await settings())?.schemaVersion;
       return typeof v === 'number' ? v : null;
@@ -130,6 +131,9 @@ async function main(): Promise<number> {
   // Built on first use, so a bad key or project surfaces as the check's "Firestore does not answer".
   let fs: ReturnType<typeof createFirestoreProvider> | undefined;
   const firestore = () => (fs ??= createFirestoreProvider(fsCfg));
+  // Direct, like `apply`: this Mac's outbox and write gate are about its own store.
+  let direct: DocDb | undefined;
+  const cloud = () => (direct ??= directFirestoreDocDb(fsCfg));
   const flowBin = process.env.KEEL_BOARD_BIN || join(ksPluginRoot('keel-board') ?? '', 'bin', 'keel-board');
 
   const deps: SwitchDeps = {
@@ -152,7 +156,18 @@ async function main(): Promise<number> {
     ...localSource(base),
     target: {
       async list(coll) {
-        return (await firestore().docDb!().list(coll)).map((r) => ({ id: r.id, data: r.data }));
+        return cloud().list(coll, coll === 'pluginRecords' ? ['uid'] : undefined);
+      },
+      listProjects: () => cloud().list('projects'),
+      createProject: (row) => cloud().create(`projects/${row.id}`, row.data),
+      async changeProject(id, fn) {
+        let now: Record<string, unknown> | null = null;
+        const changed = await cloud().transact!(`projects/${id}`, (cur) => {
+          if (!cur) throw new Error(`projects/${id} is not there`);
+          now = cur;
+          return fn(cur);
+        });
+        return changed ?? now!;
       },
       getSettings: () => firestore().devices().getSettings(),
       getLegacyProject: () => firestore().devices().getLegacyProject(),

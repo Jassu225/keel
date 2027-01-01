@@ -4,6 +4,7 @@ The entries below 2026-12-01 are kept as they were written, under the old names 
 
 ## 2027-01-01
 
+- **Moving a one-Mac board online brings everything along (keel 2.59.1):** `keel board store-switch` now also copies what plugins saved on the board, such as messages between sessions, and keeps the Desk and unit numbering going, so no number is given twice. If another Mac's card already has the same Desk number, yours gets a new one and the command says which.
 - **A board on one Mac works like a shared one (keel 2.59.0):** a board now keeps its data in Firenook, a local look-alike of Firestore, instead of PocketBase. That is the default on every Mac, and Firestore online stays a choice, suggested only when you add a second Mac (setup asks; Settings → Devices has the steps). The board updates live there too, and the Commands page, Desk references and everything else that needed Firestore work. Nothing to set up: it comes with the board and starts with it. Macs on the shared Firestore see no change.
 - **PocketBase is gone (keel 2.59.0):** if your board was on it, it starts fresh. Cards and sessions are read again from disk; reminders, Desk items and the backup index are not carried over. The old data stays in `~/.keel/plugins/keel/data/board/pocketbase`. `keel setup store local` is the new name of `keel setup store pocketbase` (the old word still works).
 

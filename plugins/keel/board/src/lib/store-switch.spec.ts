@@ -8,6 +8,8 @@ import { createMemoryProvider } from './db/providers/memory.js';
 import { SCHEMA_VERSION } from './versioning.js';
 import {
   BATCH,
+  BATCH_BYTES,
+  batches,
   COLLECTIONS,
   copyOps,
   keyPath,
@@ -37,6 +39,8 @@ interface Rig {
 function rig(opts: {
   source?: Partial<Record<Collection, Row[]>>;
   db?: Record<string, Record<string, unknown>>;
+  /** This Mac's `projects` rows. */
+  projects?: Row[];
   answer?: string;
   ksSetupCode?: number;
   restartCode?: number;
@@ -58,6 +62,12 @@ function rig(opts: {
   let target: Target = {
     async list(coll) {
       return (await db.list(coll)).map((r) => ({ id: r.id, data: r.data }));
+    },
+    listProjects: () => db.list('projects'),
+    createProject: (r) => db.create(`projects/${r.id}`, r.data),
+    changeProject: async (id, fn) => {
+      const changed = await db.transact(`projects/${id}`, (cur) => fn(cur!));
+      return changed ?? (await db.get(`projects/${id}`))!;
     },
     getSettings: () => devices.getSettings(),
     getLegacyProject: () => devices.getLegacyProject(),
@@ -87,6 +97,7 @@ function rig(opts: {
     keyProblem: () => null,
     ksSetup: '/keel/scripts/keel-setup',
     readSource: async () => ({ ...empty(), ...source }),
+    readProjects: async () => opts.projects ?? [],
     sharedSettings: async () => opts.shared ?? {},
     sourceSchemaVersion: async () => opts.sourceSchema ?? null,
     target,
@@ -546,4 +557,100 @@ test('settings created meanwhile by another Mac on another data format: stop bef
   assert.equal(await storeSwitch(ARGS, r.deps), 1);
   assert.match(r.said.join('\n'), /Another Mac created the database's settings just now\. This Mac's store is on data format 1/);
   assert.equal(r.calls.some((c) => c.startsWith('keel-setup') || c === 'restart'), false);
+});
+
+// ── projects, Desk numbers and plugin records ───────────────────────────────
+
+const SCHEMA = { masterDeviceId: 'mac-b', schemaVersion: 2 };
+const proj = (id: string, data: Record<string, unknown> = {}): Row => row(id, { name: id, unitPrefix: 'KS', createdAt: '2026-11-01T00:00:00Z', remotes: [`github.com/me/${id.split('-')[0]}`], ...data });
+const desk = (id: string, groupKey: string, ref: string | null, projectId = 'app-1'): Row =>
+  row(id, { projectId, groupKey, ...(ref ? { ref, groupRef: ref.split('.')[0] } : {}) });
+const refs = async (r: Rig): Promise<Record<string, unknown>> => Object.fromEntries((await r.db.list('briefingItems')).map((i) => [i.id, i.data.ref]));
+
+test('a new database: the project goes along with its counters, so the next Desk card gets a new number', async () => {
+  const r = rig({ projects: [proj('app-1', { nextDesk: 8, nextUnit: 5, profile: { sources: [] } })], source: { briefingItems: [desk('i7', 'g7', 'KS-D7.1')] } });
+  assert.equal(await storeSwitch(ARGS, r.deps), 0);
+  const p = await r.db.get('projects/app-1');
+  assert.deepEqual([p?.nextDesk, p?.nextUnit, p?.unitPrefix, p?.profile], [8, 5, 'KS', { sources: [] }]);
+  assert.deepEqual(await refs(r), { i7: 'KS-D7.1' });
+  assert.ok(r.said.some((l) => /projects +add 1, already there 0/.test(l)));
+});
+
+test('a counter behind the cards is raised past the highest card', async () => {
+  const r = rig({ projects: [proj('app-1')], source: { briefingItems: [desk('i3', 'g3', 'KS-D3.1')] } });
+  await storeSwitch(ARGS, r.deps);
+  assert.equal((await r.db.get('projects/app-1'))?.nextDesk, 4);
+});
+
+test('a shared database: counters only go up, a taken number gets a new one, a shared thread joins its card', async () => {
+  const r = rig({
+    db: {
+      'meta/settings': SCHEMA,
+      'projects/app-1': proj('app-1', { nextDesk: 3, nextUnit: 9, name: 'theirs' }).data,
+      'briefingItems/t1': desk('t1', 'other', 'KS-D1.1').data,
+      'briefingItems/t2': desk('t2', 'thread', 'KS-D2.1').data,
+    },
+    projects: [proj('app-1', { nextDesk: 6, nextUnit: 4 })],
+    source: {
+      briefingItems: [
+        desk('m1b', 'mine', 'KS-D1.2'), // D1 is another card there
+        desk('m1a', 'mine', 'KS-D1.1'),
+        desk('m4', 'thread', 'KS-D4.1'), // the same thread: D2 there
+        desk('m5', 'kept', 'KS-D5.1'),
+        desk('m0', 'none', null),
+      ],
+    },
+  });
+  assert.equal(await storeSwitch(ARGS, r.deps), 0);
+  assert.deepEqual(await refs(r), { t1: 'KS-D1.1', t2: 'KS-D2.1', m1a: 'KS-D6.1', m1b: 'KS-D6.2', m4: 'KS-D2.2', m5: 'KS-D5.1', m0: undefined });
+  const p = await r.db.get('projects/app-1');
+  assert.deepEqual([p?.nextDesk, p?.nextUnit, p?.name], [7, 9, 'theirs']);
+  assert.match(r.said.join('\n'), /KS-D1 is now KS-D6/);
+  assert.match(r.said.join('\n'), /KS-D4 is now KS-D2/);
+
+  // again, as after a stop before the switch: nothing is written and no number is used up
+  const again = rig({ db: Object.fromEntries(r.db.docs), projects: [proj('app-1', { nextDesk: 6, nextUnit: 4 })], source: { briefingItems: [desk('m1a', 'mine', 'KS-D1.1'), desk('m5', 'kept', 'KS-D5.1')] } });
+  const before = again.snapshot();
+  assert.equal(await storeSwitch(ARGS, again.deps), 0);
+  assert.equal(again.snapshot(), before);
+});
+
+test('the same repository under another id there: the rows take the shared id and no second project is made', async () => {
+  const r = rig({
+    db: { 'meta/settings': SCHEMA, 'projects/app-9': proj('app-9', { nextDesk: 2, unitPrefix: 'APP' }).data },
+    projects: [proj('app-1', { nextDesk: 3 })],
+    sourceSchema: 2,
+    source: {
+      briefingItems: [desk('m1', 'g', 'KS-D1.1')],
+      pluginRecords: [row('rec', { projectId: 'app-1', plugin: 'p', device: 'mac-a' })],
+      backupRuns: [row('b1', { projectId: 'app-1' })],
+    },
+  });
+  assert.equal(await storeSwitch(ARGS, r.deps), 0);
+  assert.deepEqual((await r.db.list('projects')).map((p) => p.id), ['app-9']);
+  const i = await r.db.get('briefingItems/m1');
+  assert.deepEqual([i?.projectId, i?.ref], ['app-9', 'APP-D3.1']);
+  assert.equal((await r.db.get('pluginRecords/rec'))?.projectId, 'app-9');
+  assert.equal((await r.db.get('pluginRecords/rec'))?.device, 'mac-a', 'still addressed to this Mac only');
+  assert.equal((await r.db.get('backupRuns/b1'))?.projectId, 'app-1', "a backup's files are named after its project");
+});
+
+test('a project that cannot be written stops before any row and the switch', async () => {
+  const r = rig({
+    projects: [proj('app-1')],
+    source: { reminders: [row('r1')] },
+    wrap: (t) => ({ ...t, createProject: async () => { throw new Error('denied'); } }),
+  });
+  assert.equal(await storeSwitch(ARGS, r.deps), 1);
+  assert.match(r.said.join('\n'), /projects could not be written.*denied.*still on its own store/);
+  assert.equal(r.db.docs.size, 0);
+  assert.equal(r.calls.includes('restart'), false);
+});
+
+test('batches: by count and by size, in order', () => {
+  const big = { op: 'set' as const, path: 'pluginRecords/x', data: { t: 'x'.repeat(900_000) } };
+  const out = batches(Array.from({ length: 10 }, () => big));
+  assert.deepEqual(out.map((b) => b.length), [4, 4, 2]);
+  assert.ok(4 * 900_000 < BATCH_BYTES);
+  assert.deepEqual(batches([]), []);
 });
