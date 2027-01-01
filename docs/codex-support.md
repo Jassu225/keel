@@ -2,7 +2,7 @@
 
 Research of 2026-12-17, with Codex CLI 0.178.0. The first version is built and released
 since then: what it has is in `codex-v1-plan.md`, "As built", and what is missing is below,
-"Still pending". The tables are the research as it was; `claude-code-vs-codex.md` compares the
+"Still pending". The tables are the research as it was; `apps-compared.md` compares the
 two apps as they are now.
 
 **How each row was checked:**
@@ -229,8 +229,7 @@ should be on the phone again without any step, as with Claude Code.
    load. A skill gets a second version only where the apps really differ, as in
    Plannotator.
 
-Gemini CLI and Cursor are not researched; the shape should be checked against
-them before the adapter's verbs are fixed.
+Gemini CLI and Cursor are not researched yet (`backlog.md` has the entry).
 
 ## Proposed order
 
@@ -245,19 +244,22 @@ them before the adapter's verbs are fixed.
 
 ## Still pending
 
-As of 2026-12-23 (keel 2.44.1). What is built is in `codex-v1-plan.md`, "As built". Remove a line
+As of 2027-01-01 (keel 2.59.1). What is built is in `codex-v1-plan.md`, "As built". Remove a line
 when it ships.
 
-**The larger parts**
+**To do**
 
-1. **keel-board:** `keel session restart <ticket>` from outside a
-   Codex session (it prints the line to type).
-2. **A project's own plugin:** Keel's side is built (keel 2.45.0; `keel-plugins.md`, "In Codex too"). KarmaSuite's
-   plugins have their Codex form since 2026-12-23, not yet seen in a real session: no database ticket of
-   KarmaSuite in Codex until its production guard was seen refusing there.
-3. **Permissions.** The profile itself is still made by hand on each Mac, in `~/.codex/config.toml`;
-   `keel setup codex` adds the folders Keel needs to it. An `allow` rule in
-   `~/.codex/rules/default.rules` also skips the question, unlike Claude Code's `excludedCommands`.
+1. **See KarmaSuite's plugins work in a real Codex session.** They have their Codex form since
+   2026-12-23 (Keel's side: keel 2.45.0, `keel-plugins.md`, "In Codex too"). No database ticket of
+   KarmaSuite runs in Codex until its production guard was seen refusing a command there. A test, not a build.
+2. **The permission profile** is still made by hand on each Mac, in `~/.codex/config.toml`;
+   `keel setup codex` adds the folders Keel needs to it.
+3. **Phase 3:** nothing but the text stops Codex from changing code before the plan is approved. Refuse
+   changes outside the unit's folder until then, if its hooks can do that reliably. Codex also
+   stopped once in this phase without a question or a reason.
+
+**In the backlog as entries of their own:** restarting a session from outside it, the person's own
+`allow` rules, shared memory, approving a plugin's hooks again at each release, `pr-review` from a Codex master.
 
 **Also open**
 
@@ -271,8 +273,6 @@ when it ships.
 - **Skills still cut off at 8,000 bytes:** any long skill (Codex puts only the first 8,000 bytes
   of a named skill in the context, with no mark). `rules/codex.md` tells the agent to read the
   whole `SKILL.md` before following one; it names no skill.
-- **Phase 3:** Codex stopped once without a question or a reason. Refuse changes outside
-  the unit's folder until the plan is approved, if its hooks can do that reliably.
 - **`CLAUDE.local.md` and Claude Code's memory:** the rules ask Codex to read the first. Having a
   hook add it is parked by the user (2027-01-01): a file named for one app is the wrong base where only
   Codex is used; they think about one that names no app. The memory doesn't reach Codex at all.
@@ -331,9 +331,9 @@ Real Codex 0.178.0, throwaway home, a fake local model (details in
   typed command. Today's mod is the fallback.
 - Whether a skill the model opens is always seen by the hook (seen in all three
   sessions, always in a subagent).
-- Whether keel-browser's MCP server starts in Codex.
-- How a Codex session sends a message to a Claude Code one.
-- Whether one ticket may move between Claude Code and Codex from phase to phase.
+
+Settled since: keel-browser works in Codex (`apps-compared.md`); a Codex session messages a
+Claude Code one through keel-messaging; a ticket stays in the app it was started in (keel 2.58.0).
 
 ## Sources
 

@@ -115,7 +115,10 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
   `channelsEnabled`), else `--dangerously-load-development-channels` on every start.
   When it is stable and a plugin of ours can register, replace the module's folder check.
   Docs: https://code.claude.com/docs/en/channels
-- **Codex: what is still open:** the list is in `codex-support.md`, "Still pending".
+- **Codex: what is still open** (checked 2027-01-01; most of it is built): see KarmaSuite's
+  plugins and their production guard work in a real Codex session (first, a test), the
+  permission profile made by hand, and no code changes before the plan is approved.
+  Details in `codex-support.md`, "Still pending".
 - **Move the KarmaSuite leftovers out of the Keel plugins.** Plan:
   `docs/karmasuite-leftovers-plan.md` (2026-12-30). Keel should know
   no project, but KarmaSuite still shows up in ~80 files under `plugins/`

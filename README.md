@@ -202,9 +202,8 @@ move to a `sensitive` `userConfig` value.
 ## Keel in Codex
 
 Keel can also take a ticket through its four phases in OpenAI's Codex CLI, in auto-mode too, and
-a project's master can run there. Not there yet: a Codex session on its board card (running, history,
-backup, notices) and a project's own plugin (its hooks and skills). `docs/claude-code-vs-codex.md`
-compares the two apps, one table for each part of Keel.
+a project's master can run there. `docs/apps-compared.md` has every feature, how each app does it, and
+what is still missing.
 
 **Setup, once per Mac:**
 
