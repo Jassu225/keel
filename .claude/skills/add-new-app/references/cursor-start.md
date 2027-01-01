@@ -1,24 +1,42 @@
-# Starting point for Cursor
+# Starting point for Cursor, now Grok Build
 
-What was known on **2027-01-01**. **Nothing here was tried on the real app.** Most of it comes from one short look at documentation pages that day, made for another question (whether Cursor has a task list). Treat every line as a lead for stage 1, and replace this file's content with a pointer to `docs/cursor-support.md` once the research exists.
+What was known on **2027-01-01**. **Nothing here was tried on the real app.** Most of it comes from one short look at documentation pages that day, made for another question (whether Cursor has a task list). Treat every line as a lead for stage 1, and replace this file's content with a pointer to `docs/grok-support.md` once the research exists.
 
 The backlog entry "Make Keel work in Cursor and Gemini CLI too" in `docs/backlog.md` is the user's note on this work.
 
-## First thing to settle: what "Cursor" is now
+## Settled: the app is the Grok Build CLI, command `grok`
 
-- On 2027-01-01 the documentation pages under Cursor's own site answered with redirects to Grok Build's documentation, and Cursor's changelog page said that Cursor is now Grok Build. The original Cursor pages were not read.
-- **Unknown:** whether the app the user means is the editor, its terminal agent, or Grok Build's terminal agent; which of them the user has and is signed in to; what the product is called in their account.
-- **Do:** find the current official docs by searching, read the changelog back to the change of name, and then **ask the user which app and which surface they want Keel in** before researching further. This is a real question for them, and the first one.
+**The user's decision (2027-01-01): "by Cursor CLI, I mean Grok Build CLI, the latest one".** Don't ask which app again. Cursor is now Grok Build: Cursor's CLI docs redirect to Grok Build's. Not the targets: the editor and its agents window, and the legacy `cursor-agent`.
 
-## Two surfaces
+**First check: is `grok` there?** On 2027-01-01 Mac A had none, though the user had updated the app: `/Applications/Cursor.app` 3.36.4, whose own `grok-build` command opens the editor; `~/.grok/` held only the desktop app's files (`build-desktop`, `agent-host-daemon`); `cursor-agent` and `agent` in `~/.local/bin` were the legacy CLI of 2026-01-23. Mac B wasn't looked at. If `command -v grok` finds nothing, the install and the sign-in are the user's to do; the docs part of stage 1 can go on meanwhile.
 
-Read in the docs, not tried:
+Read in the docs on 2027-01-01, not tried:
 
-- **An editor window with agents.** It reads MCP servers from `.cursor/mcp.json` in the project and in the home folder.
-- **A terminal agent**, command `grok`. Its config is a `config.toml` with `[mcp_servers]` tables and a `grok mcp add` command; it also reads `.cursor/mcp.json`. It has a headless mode, a protocol for driving it from outside (ACP), and `grok --resume <id>`.
-- **An older terminal agent**, `cursor-agent`, is called "legacy" there; its docs were not read. On 2027-01-01 this Mac had the editor (`/Applications/Cursor.app`, `cursor` on PATH) and `cursor-agent` in `~/.local/bin`, and no `grok`; whether `cursor-agent` still works, or is the one to use, is unknown.
+- **Install:** `curl -fsSL https://x.ai/cli/unified/install.sh | bash`. It "adds `grok` to your `PATH`"; where the program lands isn't said (`keel setup` and the daemon need to know: their PATH is bare).
+- **Or move the legacy CLI over:** `cursor-agent update --channel grok` (changelog, 2.0.5). Since 2.0.9 the installer makes a `cursor-agent` command when that name is free, so **that name may be either program**: tell them apart by version, never by name.
+- **Sign in:** `grok` opens the browser at its first start. **Update:** `grok update`. **Version:** `grok about` (changelog, 2.0.9). Newest seen: 2.0.31 of 2026-12-29; 2.0.5 was of 2026-11-30, so nearly a release a day: write the version beside every measurement.
+- **Other traits:** a `config.toml` with `[mcp_servers]` tables, `grok mcp add`, it also reads `.cursor/mcp.json`; a headless mode; `grok acp`, a protocol for driving it from outside; `grok --resume <id>`.
 
-Keel starts sessions from a launcher in a terminal window, so the terminal agent is the likely target. Note for the registry: **the app's id, its product name and its command may all differ** (`cursor` on PATH opens the editor). `lib/apps.sh` assumes the command is named like the id (`registry.md`).
+For the registry: **the app's id, its product name and its command may all differ** (`cursor` opens the editor). `lib/apps.sh` assumes the command is named like the id (`registry.md`). My pick, to confirm with the user among the stage 3 questions: id and command `grok`, name "Grok Build".
+
+### The docs pages
+
+The addresses were seen as links on the overview page; only the overview pages and the first part of the changelog were opened. Base: `https://docs.grok.com/build/`.
+
+| Topic | Page |
+|---|---|
+| Overview, install | `overview` |
+| Hooks | `features/hooks` |
+| Plugins, skills, marketplaces | `features/skills-plugins-marketplaces` |
+| Rules, `AGENTS.md` | `features/project-rules` |
+| MCP | `features/mcp-servers` |
+| Permissions; sandbox | `features/permissions`; `features/sandbox` |
+| Plan mode; subagents; sessions | `features/plan-mode`; `features/subagents`; `features/sessions` |
+| Headless | `cli/headless-scripting` |
+| Every setting, custom models | `settings/reference`, and `#modelid` there |
+| What 2.0 changed | `whats-new`; the changelog is `https://grok.com/product/build/changelog` |
+
+The table below was filled partly from pages about the editor and partly from the terminal agent's. Check which one a line is about before you use it.
 
 ## What the docs said, by part of Keel
 
@@ -34,7 +52,7 @@ Keel starts sessions from a launcher in a terminal window, so the terminal agent
 | Sandbox, permissions | A docs page exists | Everything |
 | Subagents | Exist (plan mode applies in them) | Clean context, limits, events |
 | Sessions | Resume by id | Where session files are; names; a way to wake an idle session (ACP may be it) |
-| A model that isn't the maker's | A separate web search on 2027-01-01 (one pass; only a search summary of the maker's forum thread "Cursor CLI - Custom endpoint and api key support" was seen, not the thread) found no setting for a custom model endpoint in the terminal agent, only an open request on the maker's forum and a third-party relay | Confirm. If true, there is no fake-model rung: `testing.md`, "If the app can't take another model" |
+| A model that isn't the maker's | A separate web search on 2027-01-01 (one pass; only a search summary of the maker's forum thread "Cursor CLI - Custom endpoint and api key support" was seen, not the thread) found no setting for a custom model endpoint in the terminal agent, only an open request on the maker's forum and a third-party relay. **That was about the old Cursor CLI, it seems:** Grok Build's overview links "Custom models" to its settings reference (`settings/reference#modelid`, not opened) | Read that section first: it decides how everything else is tested. If no endpoint can be set, there is no fake-model rung: `testing.md`, "If the app can't take another model" |
 | Reading other apps' files | A search summary of its changelog (2027-01-01, not read) speaks of compatibility with Claude Code's hooks | What it loads from a checkout set up for Claude Code and Codex: likely the first surprise. `inventory-system.md`, "Beside the other apps' files" |
 | Skills in a shared folder | Plannotator installs one set of skills into `~/.agents/skills`, which (per its source, read 2026-12-17) Codex, Gemini CLI, Cursor and others read | Whether that is still so, and whether Keel wants it: Keel's skills must load only where Keel is switched on |
 

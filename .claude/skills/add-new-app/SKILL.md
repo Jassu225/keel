@@ -56,7 +56,7 @@ Detail for each is in `references/flow.md`. Don't start a stage before the one a
 | Before asking the user anything; before proposing a design | `references/decisions.md` |
 | Before trusting a doc, before each trial, before calling a step done | `references/traps.md` |
 | Stages 1, 5 and 6: the four kinds of test, a fake model, what only the user can run | `references/testing.md` |
-| The app is Cursor | `references/cursor-start.md` |
+| The app is Cursor or Grok Build (the same one now) | `references/cursor-start.md` |
 
 ## What the user does
 

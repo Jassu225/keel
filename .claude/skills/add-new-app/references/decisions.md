@@ -28,6 +28,7 @@ Read this before any question to the user and before any design. Part 1 is settl
 | **Only sessions Keel started count.** No support for a plain launch of the app | Every "what if the person runs the app bare" case doubled the work |
 | **A session always runs in a visible window; never tmux.** The window stays at the shell when the session ends. A restart opens a new window, then closes the old one | The user wants to see and scroll every session. tmux was removed and came back by mistake twice |
 | **Plan and implementation each run in a session of their own**, in every app, enforced, not only asked | Context. Codex's first version only asked, and a side note caught it |
+| **No guard of Keel's against code before the plan is approved.** In a normal run the agent asks the person to switch plan mode on where it can't itself; in auto-mode no app uses plan mode, and the text is what holds (2027-01-01) | Plan mode already blocks it, and auto-mode is then the same in every app |
 | **The master is a session like any other** for messaging; no verb of its own | The user had to say it twice |
 | **New sessions are the master's to start**; a ticket session only replaces itself | Existing rule; holds in every app |
 

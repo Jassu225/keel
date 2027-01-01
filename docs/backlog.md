@@ -52,7 +52,13 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
   - Codex drops the approval of a plugin's hooks at every release. KarmaSuite's repository
     builds the way out for its plugins (user, 2027-01-01; given to its session): one fixed
     entry in `~/.codex/hooks.json`, approved once, that finds the plugin's current folder.
-    Here only if it needs something from Keel, such as a check that the entry is there.
+    Built there as `ks-karmasuite` 0.15.0, held back until Keel has its part: today a Codex
+    session would start with that entry missing or not approved, so without the guard.
+    To decide (user): how Keel checks it. Proposed by that session: a plugin names a check
+    command in `keel-plugin.json`, which Keel runs before a Codex session. Recommended here:
+    the plugin only names the entry it needs there, and Keel's own check (`codex-setup.mjs
+    ready`, which already asks Codex for every hook and its approval) refuses the session
+    without it: no new command to run, one place that decides.
   - A master-only plugin (`ks-master`) still gives a master in Codex its skills only.
 
 ## ks-flow
@@ -63,8 +69,8 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
   (`.claude/skills/add-new-app/`) leads the work: research, questions, plan, build, tests.
   Say "add Cursor to Keel". The shape agreed: a core that knows no app and an adapter per
   app, checked against these two before it is fixed. What each app does today is in
-  `docs/apps-compared.md`; the new app becomes a column there. Cursor's documentation now
-  leads to Grok Build's (seen 2027-01-01), so which app is meant is the first question.
+  `docs/apps-compared.md`; the new app becomes a column there. **Next** (user, 2027-01-01):
+  Cursor's, which is the Grok Build CLI, command `grok`, not the editor and not `cursor-agent`.
 - **keel-messaging: deliver into Claude Code through Channels** (user, 2026-12-18; look
   again in a few weeks). Channels push an MCP server's events into a running session,
   queued like a peer's message, with no folder to check. Today a research preview: only
