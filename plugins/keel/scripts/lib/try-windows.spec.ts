@@ -605,6 +605,49 @@ test('keel session restart --codex-session: not for a Claude or Codex session, a
   }
 })
 
+test('keel session restart <unit> from outside, for a ticket of Codex: its live session is replaced, the Claude Code one beside it is not', () => {
+  const { f, run } = daemonFixture()
+  const dry = run(['T-1', '--dry-run'])
+  assert.equal(dry.status, 0, dry.stderr + dry.stdout)
+  assert.match(dry.stdout, /replacing Codex session pid 4242/)
+  assert.match(dry.stdout, /a Claude Code session is open in this worktree too; it is left alone/)
+  assert.ok(!f.calls().some((c) => c[0] === 'open'))
+  // From a Claude Code session that isn't the ticket's (a master), too.
+  assert.match(run(['T-1', '--dry-run'], { CLAUDE_PID: '77' }).stdout, /replacing Codex session pid 4242/)
+  // The Claude Code session of this worktree restarts itself, as before.
+  assert.doesNotMatch(run(['T-1', '--dry-run'], { CLAUDE_PID: '9999' }).stdout, /Codex session pid/)
+  const r = run(['T-1'])
+  assert.equal(r.status, 0, r.stderr + r.stdout)
+  assert.deepEqual(applyWords(f), ['4242', f.repo, "/keel:project-manager Let's work on ./workflow/me/units/t-1/ project", 'codex'])
+  assert.equal(f.claude(), null, 'never Claude Code instead')
+})
+
+test('keel session restart <unit> from outside: of several live records of Codex the one heard from last; stale ones and other folders do not count', () => {
+  const { f, run } = daemonFixture()
+  const dir = join(f.home, '.keel', 'plugins', 'keel', 'data', 'codex-sessions')
+  const rec = (id: string, more: object) => writeFileSync(join(dir, `${id}.live.json`), JSON.stringify({ sessionId: id, pid: 4242, procStart: 'Mon Dec 1 10:00:00 2026', cwd: f.repo, statusAt: '2026-12-01T12:00:00Z', ...more }))
+  rec('sess-2', {})
+  rec('sess-3', { pid: 4343, statusAt: '2026-12-01T11:00:00Z' })
+  rec('stale', { procStart: 'Tue Dec 2 10:00:00 2026', statusAt: '2026-12-09T12:00:00Z' })
+  rec('elsewhere', { cwd: '/tmp', statusAt: '2026-12-09T12:00:00Z' })
+  writeFileSync(join(dir, 'broken.live.json'), '{')
+  const r = run(['T-1', '--dry-run'])
+  assert.equal(r.status, 0, r.stderr + r.stdout)
+  assert.match(r.stdout, /2 Codex sessions are open in this worktree; only the one heard from last/)
+  assert.match(r.stdout, /replacing Codex session pid 4242/)
+})
+
+test('keel session restart <unit> from outside: no live Codex session, or another app\'s only: the line to type, exit 1, nothing opened', () => {
+  for (const over of [{ record: null }, { lstart: 'Tue Dec  2 11:11:11 2026' }, { cwd: '/tmp' }]) {
+    const { f, run } = daemonFixture(over)
+    const r = run(['T-1'])
+    assert.equal(r.status, 1, r.stdout)
+    assert.match(r.stderr, /T-1 runs in Codex, and no Codex session Keel started is open/)
+    assert.match(r.stderr, /keel session start --app codex/)
+    assert.ok(!f.calls().some((c) => c[0] === 'open'))
+  }
+})
+
 test("keel session restart never ends Codex's shared server or the ChatGPT app", () => {
   for (const above of ['/Users/x/.local/bin/codex app-server', '/Applications/ChatGPT.app/Contents/MacOS/ChatGPT', '/bin/zsh -c codex --no-daemon']) {
     const { f, run } = codexFixture(above)

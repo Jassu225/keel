@@ -35,9 +35,9 @@ What a project's own plugin brings is compared in that plugin's repository (Karm
 | Follow a session from the phone | Works | Remote control is off in our ChatGPT workspace, and Keel starts Codex without the shared server it needs |
 | Memory shared between Macs | Works | Codex keeps its own; nothing of Claude Code's reaches it |
 | Plan mode switched on by the agent | Works | The person types `/plan` |
-| Nothing is changed before the plan is approved | Plan mode blocks it | In plan mode, yes; without it only the text says so |
+| Nothing is changed before the plan is approved | Plan mode blocks it; in auto-mode only the text says so | In plan mode, yes; in auto-mode, or without plan mode, only the text says so |
 | Research subagents can't edit files | Blocked | Only their text says so |
-| Restart a ticket's session from outside it | Works | Prints the line to type |
+| Restart a ticket's session from outside it | Works | Works |
 | A project's own hooks after an update | Run at once | The person approves them again in `/hooks` |
 | Notice when an MCP server asks for input | Works | No such event |
 | A master's own project plugins | Whole plugin | Skills only |
@@ -57,7 +57,7 @@ What a project's own plugin brings is compared in that plugin's repository (Karm
 | Session's id, for scripts | **App** `$CLAUDE_CODE_SESSION_ID`; `keel session id` prints it | **App** `$CODEX_THREAD_ID`; `keel session id` prints it |
 | Keel's tokens kept out | **Keel** `scripts/lib/session-env.sh`, in the window and in the launcher | **Keel** The same |
 | Restart from inside | **Keel** `keel session restart`: a new window opens, then ends the old process, found through `$CLAUDE_PID` | **Keel** The same command; the process is the `codex --no-daemon` above it. Where the sandbox hides it, the board's daemon does it from Keel's live record |
-| Restart from outside | **Keel** The board knows the process (`keel board session`) | **Partly** Prints the line to type; the board's daemon can do it only when the session itself asked |
+| Restart from outside | **Keel** The board knows the process (`keel board session`) | **Keel** The same command; the session is found through Keel's live record |
 | Servers and watchers left running | **Keel** `scripts/session-procs.mjs` lists them for the handoff, and stops them | **Partly** Stopped with the session, without the list |
 | Session in the cloud | **App** `claude --cloud`; prints the link | **App** `codex exec --cloud`; prints an id, takes no name, needs a GitHub origin |
 | Follow it from the phone | **App** Remote Control (`--rc`) | **Missing** See section 1 |

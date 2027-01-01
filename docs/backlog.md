@@ -49,20 +49,10 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
     only", even when it has a Codex form.
   Built (keel 2.45.0): a project's own plugin with a Codex form follows the project's list in
   Codex too (`docs/keel-plugins.md`, "In Codex too"). Left from it:
-  - Codex drops the approval of a plugin's hooks at every release, so a session doesn't start
-    until the person approved them again. An auto run that restarts then stops there, in a
-    window nobody looks at. The user accepts the approval per release for KarmaSuite's plugins
-    (2026-12-23) and parked the rest that day; it is in the KS repo's
-    `docs/claude-code-vs-codex.md`, section 6, too. Two ideas, neither decided:
-    - **Approve once per Mac:** the plugin's hook entries go into the person's own
-      `~/.codex/hooks.json` and call one fixed launcher that finds the plugin's current
-      folder, as Keel's own hooks do (`keel hook event`). Known: such an entry stays
-      approved when the script behind it changes (`codex-support.md`, "Hook approval").
-      Not measured: `onFailure` there. It fires in every folder, so the launcher has to
-      leave at once where the plugin is off. The user wants to see first how Plannotator
-      does its hooks in Codex.
-    - **Say it:** a macOS notice when an update needs the approval and when a session
-      doesn't start for it, and the same on the card.
+  - Codex drops the approval of a plugin's hooks at every release. KarmaSuite's repository
+    builds the way out for its plugins (user, 2027-01-01; given to its session): one fixed
+    entry in `~/.codex/hooks.json`, approved once, that finds the plugin's current folder.
+    Here only if it needs something from Keel, such as a check that the entry is there.
   - A master-only plugin (`ks-master`) still gives a master in Codex its skills only.
 
 ## ks-flow
@@ -75,9 +65,6 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
   app, checked against these two before it is fixed. What each app does today is in
   `docs/apps-compared.md`; the new app becomes a column there. Cursor's documentation now
   leads to Grok Build's (seen 2027-01-01), so which app is meant is the first question.
-  To correct in the plugin with the next release: the comment on `AGENTS` in
-  `scripts/lib/agents.mjs` ("one more entry here": about 130 files name an app) and "changed
-  by `--app`" in `schemas/v2/ticket-state.schema.json` (a ticket stays in its app).
 - **keel-messaging: deliver into Claude Code through Channels** (user, 2026-12-18; look
   again in a few weeks). Channels push an MCP server's events into a running session,
   queued like a peer's message, with no folder to check. Today a research preview: only
@@ -86,8 +73,7 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
   When it is stable and a plugin of ours can register, replace the module's folder check.
   Docs: https://code.claude.com/docs/en/channels
 - **Codex: what is still open** (checked 2027-01-01; most of it is built): see KarmaSuite's
-  plugins and their production guard work in a real Codex session (first, a test), the
-  permission profile made by hand, and no code changes before the plan is approved.
+  plugins and their production guard work in a real Codex session (a test).
   Details in `codex-support.md`, "Still pending".
 - **Move the KarmaSuite leftovers out of the Keel plugins.** Plan:
   `docs/karmasuite-leftovers-plan.md` (2026-12-30). Keel should know
@@ -149,15 +135,6 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
   or the master sees it; when planning was skipped, on the session's own short plan
   before any code changes (KAR-13794, the reason for this, skipped planning). The session
   fixes the plan; real choices go to the user, or to the master in auto-mode.
-
-- **Restart a Codex ticket's session from outside it** (user, 2026-12-24: too niche for
-  now, keep it last). `keel session restart <ticket>` typed in another terminal, or the
-  master's `device-run … restart-session`, only prints the line to type on a Codex ticket.
-  With a Claude Code session open in the same worktree too, it replaces that one and
-  leaves the Codex one open. From inside the session it works in both apps. Wanted: take
-  the ticket's app, find that app's live session in the worktree, check it and replace
-  it with what `--codex-session <id>` already does; leave the other app's session alone
-  and say so; a Codex session still restarts only itself.
 
 - **A Vercel plugin for Keel** (for example `keel-vercel`; asked for by the user through
   the KS session, 2026-12-31). Generic like keel-linear and keel-slack, in Claude Code and

@@ -303,7 +303,10 @@ about this **separately** from the rest (`--sandbox` answers yes; it is never do
 into a plain profile (`default_permissions = "<name>"` and an ordinary `[permissions.<name>.filesystem]`
 table; no inline table or dotted keys); for any
 other, `keel doctor` (the `codex:sandbox` line) prints the lines to add by hand. A key
-you already have with another value stays as it is and is reported.
+you already have with another value stays as it is and is reported. **With no profile at all** (and no
+`sandbox_mode`, `[sandbox_workspace_write]` or `[profiles.x]` of your own), the same question offers to make
+one: `keel`, which is Codex's own `:workspace` plus those folders, no network. It also lets a session write
+in a folder you haven't marked as trusted in Codex, where it could only read before; the question says so.
 
 Codex can also limit which hosts sandboxed commands reach, with a proxy of its own
 (`[features] network_proxy = true` and a `[permissions.<name>.network.domains]` list). Keel

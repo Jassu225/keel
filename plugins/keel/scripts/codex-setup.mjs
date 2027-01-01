@@ -941,6 +941,26 @@ export function planSandbox(toml, folders = [], { home = HOME } = {}) {
   return { plain: true, name: p.name, add, kept, toml: lines.join('\n') }
 }
 
+/** The name of the profile Keel makes where there is none. */
+const NEW_PROFILE = 'keel'
+/**
+ * For a config with no permission profile: the same text with one of Keel's making, `keel`, which is Codex's own `:workspace` and
+ * nothing else, and the default. planSandbox then adds the folders to it. { toml } or { why } when the config already chooses its
+ * sandbox the older way (`sandbox_mode`, `[sandbox_workspace_write]`, a `[profiles.x]` or `profile` that may), or has profiles that aren't the
+ * default: the person's own set-up, never mixed with a profile. Untouched lines stay byte for byte.
+ */
+export function withProfile(toml) {
+  const lines = toml.split('\n'), secs = sectionsOf(lines)
+  const own = { sandbox_mode: 1, sandbox_workspace_write: 1, permissions: 1, profile: 1, profiles: 1 }
+  const first = s => s.parts[0] ?? null
+  const top = contentOf(lines, secs[0]).map(i => dottedKey(lines[i])?.parts[0])
+  const found = [...top, ...secs.slice(1).map(s => (s.array ? dottedKey(lines[s.head].replace(/^[ \t]*\[\[/, ''))?.parts[0] : first(s)))].find(k => k && Object.hasOwn(own, k))
+  if (found) return { why: `it sets \`${found}\` itself` }
+  const at = contentOf(lines, secs[0]).length ? afterContent(lines, secs[0]) : 0
+  lines.splice(at, 0, `default_permissions = "${NEW_PROFILE}"`, ...(at === secs[0].end && secs.length > 1 ? [''] : []))
+  return { toml: `${lines.join('\n').replace(/\n*$/, '\n')}\n[permissions.${NEW_PROFILE}]\nextends = ":workspace"\n` }
+}
+
 /** Plugin names switched on in the project at a main checkout (its shared list as applied here: lib/plugin-list.mjs), keel always. */
 function enabledNames(main) {
   return new Set(pluginsOn(main))
@@ -1033,7 +1053,10 @@ async function offerSandbox() {
   for (const n of [...needs.notes, ...needs.skipped]) console.log(`keel: ${n}`)
   if (!needs.folders.length) return 0
   const toml = read(CONFIG) ?? ''
-  const plan = planSandbox(toml, needs.folders)
+  const was = planSandbox(toml, needs.folders)
+  const made = was.none ? withProfile(toml) : null
+  if (made?.why) return 0 // a sandbox of the person's own, without a profile: the doctor says what it would need
+  const plan = made ? planSandbox(made.toml, needs.folders) : was
   if (!plan.plain) {
     if (!plan.none) console.log(`\nNot done: Keel can't add what its commands need to your Codex permission profile, because ${plan.why}. Add by hand: ${handLines(needs.folders)}`)
     return 0
@@ -1041,8 +1064,12 @@ async function offerSandbox() {
   for (const k of plan.kept) console.log(`\nLeft as it is: ${k.key} is "${k.have}"; Keel's commands want "${k.want}".`)
   if (!plan.add.length) return 0
   const tilde2 = x => (x.startsWith(HOME + '/') ? '~' + x.slice(HOME.length) : x)
-  const what = `add what Keel's commands need to your Codex permission profile "${plan.name}" (${tilde(CONFIG)})`
+  const what = made ? `make a Codex permission profile "${plan.name}" with what Keel's commands need (${tilde(CONFIG)})` : `add what Keel's commands need to your Codex permission profile "${plan.name}" (${tilde(CONFIG)})`
   const details = [
+    ...(made ? [
+      '  Codex has no profile here, so a ticket\'s git add and git commit stop and ask. The new one is Codex\'s own ":workspace" (a session writes in its folder and the temporary folders, no network) plus the folders below.',
+      '  One thing changes elsewhere: in a folder you have not marked as trusted in Codex, a session could only read; with a default profile it can write there too.',
+    ] : []),
     `  folders, in [permissions.${tomlKey(plan.name)}.filesystem]:`,
     ...plan.add.map(f => `    ${tilde2(f.path)} = "${f.mode}"  (${f.why})`),
     'Only these lines are added; the rest of the file stays as it is, and a copy is kept next to it (config.toml.keel-bak-<date and time>). Codex reads the file again afterwards and the change is undone if it can\'t.',
@@ -1053,10 +1080,11 @@ async function offerSandbox() {
     const rl = createInterface({ input: process.stdin, output: process.stdout })
     const a = await rl.question(`\nAlso ${what}?\n${details} [y/N] `)
     rl.close()
-    if (!/^y(es)?$/i.test(a.trim())) { console.log('The permission profile was left as it is.'); return 0 }
+    if (!/^y(es)?$/i.test(a.trim())) { console.log(made ? 'No permission profile was made.' : 'The permission profile was left as it is.'); return 0 }
   }
   const r = applySandbox(plan)
   if (!r.ok) { console.log(`\nCodex can't read ${tilde(CONFIG)} with those lines (${r.broken}), so it was put back as it was (a copy: ${tilde(r.backup)}). Add them by hand: ${handLines(plan.add, tomlKey(plan.name))}`); return 1 }
+  if (made) console.log(`done: made the profile "${plan.name}" and its default_permissions line`)
   console.log(`done: added ${plan.add.map(f => tilde2(f.path)).join(', ')} to the profile "${plan.name}" (a copy of the old file: ${tilde(r.backup)})`)
   return 0
 }
@@ -1182,7 +1210,12 @@ function sandboxLine(line) {
   if (!needs.folders.length) return
   const toml = read(CONFIG) ?? ''
   const plan = planSandbox(toml, needs.folders)
-  if (plan.none) return line('codex:sandbox', 'info', true, `Codex has no permission profile (default_permissions): nothing to add. Inside one, Keel's commands would need ${handLines(needs.folders)}`)
+  if (plan.none) {
+    const { why } = withProfile(toml)
+    return why
+      ? line('codex:sandbox', 'info', true, `Codex has no permission profile (default_permissions), and Keel makes none because ${why}. Inside one, Keel's commands would need ${handLines(needs.folders)}`)
+      : line('codex:sandbox', 'info', false, 'Codex has no permission profile (default_permissions), so a ticket\'s git add and git commit may stop and ask', 'keel setup codex (it asks first), or --sandbox: makes one with the folders Keel needs')
+  }
   if (!plan.plain) return line('codex:sandbox', 'warn', false, `Keel can't add what its commands need to your Codex permission profile, because ${plan.why}. Add by hand: ${handLines(needs.folders)}`, `edit ${tilde(CONFIG)} yourself`)
   const missing = plan.add.map(f => `${tilde(f.path)} = "${f.mode}"`)
   const parts = [

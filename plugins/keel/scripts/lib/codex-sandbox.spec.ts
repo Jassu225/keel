@@ -464,14 +464,47 @@ test('an inline-table profile: nothing written, the doctor prints the lines to a
   assert.match(line, /Add by hand: in \[permissions\.<profile>\.filesystem\]: "~\/work\/app\/\.git\/objects" = "write", .*"~\/git\/kb" = "write"/, line)
 })
 
-test('no default_permissions: nothing is offered or written, the doctor only informs', () => {
-  const x = mac('approval_policy = "on-request"\n')
-  const before = x.config()
-  const out = x.run('setup', '--sandbox')
+test('no permission profile: --sandbox makes one of the folders alone, every old line kept; without a yes nothing is written; the doctor says so', () => {
+  const x = mac('# mine\napproval_policy = "on-request"\n')
+  const before = x.config(), doctor = () => x.run('doctor').stdout.split('\n').find((l) => l.startsWith('codex:sandbox\t')) ?? ''
+  assert.match(doctor(), /^codex:sandbox\tinfo\t0\t.*no permission profile.*\tkeel setup codex/)
+  const asked = x.run('setup')
   assert.equal(x.config(), before)
-  assert.doesNotMatch(out.stdout, /Not done: (add what|Keel can't)/)
-  const line = x.run('doctor').stdout.split('\n').find((l) => l.startsWith('codex:sandbox\t')) ?? ''
-  assert.match(line, /^codex:sandbox\tinfo\t1\t/, line)
+  assert.match(asked.stdout, /Not done: make a Codex permission profile "keel"/)
+  assert.match(asked.stdout, /not marked as trusted in Codex, a session could only read; with a default profile it can write there too/)
+  const out = x.run('setup', '--sandbox')
+  assert.equal(out.status, 0, out.stdout + out.stderr)
+  const after = x.config()
+  let at = 0
+  for (const line of before.split('\n')) { at = after.split('\n').indexOf(line, at); assert.ok(at >= 0, `line kept: ${line}`); at++ }
+  const p = m.profileOf(after)
+  assert.equal(p.plain, true)
+  assert.equal(p.name, 'keel')
+  assert.equal(m.profileDenies(after), false)
+  assert.ok(after.indexOf('default_permissions') < after.indexOf('\n['), 'above every table')
+  for (const l of ['extends = ":workspace"', '"~/git/kb" = "write"', '"~/work/app/.git/objects" = "write"']) assert.ok(after.split('\n').includes(l), l)
+  assert.ok(!after.includes('.network'), 'the network is the person\'s')
+  assert.match(doctor(), /^codex:sandbox\twarn\t1\t/)
+  x.run('setup', '--sandbox')
+  assert.equal(x.config(), after, 'a second run changes nothing')
+})
+
+test('no permission profile, but a sandbox of the person\'s own: nothing is offered or written, the doctor only informs', () => {
+  for (const own of ['sandbox_mode = "workspace-write"\n', '[sandbox_workspace_write]\nnetwork_access = true\n', '[profiles.x]\nmodel = "m"\n', '[permissions.other]\nextends = ":workspace"\n']) {
+    const x = mac(own), before = x.config()
+    const out = x.run('setup', '--sandbox')
+    assert.equal(x.config(), before, own)
+    assert.doesNotMatch(out.stdout, /Not done: (add what|make a|Keel can't)/)
+    assert.match(x.run('doctor').stdout, /(^|\n)codex:sandbox\tinfo\t1\t/, own)
+  }
+})
+
+test('withProfile: an empty config, one of comments, one that starts with a table', () => {
+  for (const toml of ['', '# only a comment\n', '[features]\na = true\n']) {
+    const made = m.withProfile(toml).toml, p = m.profileOf(made)
+    assert.equal(p.plain, true, toml)
+    assert.equal(p.name, 'keel', toml)
+  }
 })
 
 test('a write Codex cannot read is rolled back and said so', () => {

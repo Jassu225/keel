@@ -23,7 +23,8 @@ function fixture() {
     writeFileSync(join(stubs, name), `#!/bin/bash\necho "$*" >>"${log(name)}"\n${body}\n`, { mode: 0o755 })
   }
   stub('launchctl', '[ "$1" != print ] || exit 1')
-  stub('npm', 'case "$*" in *"run build"*) mkdir -p dist; : >dist/daemon.js ;; *) mkdir -p node_modules ;; esac')
+  // The install brings the local store's program too: without it the next start builds again.
+  stub('npm', 'case "$*" in *"run build"*) mkdir -p dist; : >dist/daemon.js ;; *) b=node_modules/@firenook/cli-darwin-' + process.arch + '/bin; mkdir -p "$b"; : >"$b/firenook"; chmod +x "$b/firenook" ;; esac')
   for (const n of ['curl', 'lsof', 'pkill', 'pgrep', 'open', 'osascript']) stub(n, 'exit 1')
   stub('terminal-notifier', '')
 

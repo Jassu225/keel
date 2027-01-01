@@ -244,7 +244,7 @@ Gemini CLI and Cursor are not researched yet (`backlog.md` has the entry).
 
 ## Still pending
 
-As of 2027-01-01 (keel 2.59.1). What is built is in `codex-v1-plan.md`, "As built". Remove a line
+As of 2027-01-01 (keel 2.60.0). What is built is in `codex-v1-plan.md`, "As built". Remove a line
 when it ships.
 
 **To do**
@@ -252,17 +252,18 @@ when it ships.
 1. **See KarmaSuite's plugins work in a real Codex session.** They have their Codex form since
    2026-12-23 (Keel's side: keel 2.45.0, `keel-plugins.md`, "In Codex too"). No database ticket of
    KarmaSuite runs in Codex until its production guard was seen refusing a command there. A test, not a build.
-2. **The permission profile** is still made by hand on each Mac, in `~/.codex/config.toml`;
-   `keel setup codex` adds the folders Keel needs to it.
-3. **Phase 3:** nothing but the text stops Codex from changing code before the plan is approved. Refuse
-   changes outside the unit's folder until then, if its hooks can do that reliably. Codex also
-   stopped once in this phase without a question or a reason.
 
-**In the backlog as entries of their own:** restarting a session from outside it, the person's own
+**In the backlog as entries of their own:** the person's own
 `allow` rules, shared memory, approving a plugin's hooks again at each release, `pr-review` from a Codex master.
 
 **Also open**
 
+- **No code before the plan is approved: nothing to build** (user, 2027-01-01). In a normal run the agent
+  asks the person for `/plan`, and plan mode blocks changes. In auto-mode neither app uses plan mode, so
+  the text is what holds in both. Codex once stopped in this phase without a question or a reason.
+- **A default permission profile reaches untrusted folders too** (measured 2027-01-01, Codex 0.179.0, `thread/start`
+  in throwaway homes): with none, an untrusted folder gets `:read-only` and a trusted one `:workspace`; with a
+  `default_permissions` that extends `:workspace`, both can write. The network stays off in all four.
 - **Reload after an update: nothing to build.** Claude Code runs `/reload-plugins` by itself when a newer
   Keel is installed. In Codex, hooks run the new version anyway, and an open session gets the new skill list
   and texts at its next message (measured 2026-12-23 with Codex 0.179.0, the plugin on in the worktree only,

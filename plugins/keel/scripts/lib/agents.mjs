@@ -14,7 +14,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { appsPresent } from './apps.mjs'
 
-/** A new agent is one more entry here (and in keel-board's two lists). */
+/** The agents by id. A new one is far more than an entry here (about 130 files name an app): the skill add-new-app in Keel's repository leads it. */
 export const AGENTS = [
   { id: 'claude', name: 'Claude Code' },
   { id: 'codex', name: 'Codex' },

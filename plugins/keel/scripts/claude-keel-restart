@@ -56,8 +56,12 @@
 # Codex: run inside a session Keel started (`codex --no-daemon`, scripts/keel-codex),
 # this replaces it the same way: the process is the one above this script, since
 # keel-board doesn't know Codex sessions (where a sandbox hides it: the daemon, below). In any other Codex session (the ChatGPT app,
-# Codex's shared server, which runs other sessions too) and for a Codex ticket named from
-# outside, it prints the line that starts the next one, and changes nothing.
+# Codex's shared server, which runs other sessions too) it prints the line that starts the next one, and changes nothing.
+#
+# A Codex ticket named from outside (another terminal, the master's `device-run … restart-session <unit>`): its state.yaml says
+# the app, and Keel's live records which Codex session runs in its worktree (live_codex_session). That one is replaced with the
+# same checks as --codex-session, below. A Claude Code session open in the same worktree is left alone. A Codex session
+# itself still replaces only its own.
 #
 # Codex under a sandbox that hides processes (a permission profile with deny entries: `ps` shows nothing
 # above this command) can't find its own process, nor open a window. Then the restart goes through keel-board's
@@ -415,10 +419,46 @@ board_info() {
   [ -n "$DIR" ] || { echo "keel session restart: $TICKET has no live worktree" >&2; exit 1; }
 }
 
+# The Codex session of Keel's that runs in $DIR now: its id, from the live records whose process is alive and started when the
+# record says; of several, the one heard from last. Two lines: the id (or nothing), and how many processes there are.
+live_codex_session() {
+  local rec line at id pid start cwd best="" best_at="" pids=""
+  for rec in "$(kh_plugin_dir keel data)/codex-sessions/"*.live.json; do
+    [ -f "$rec" ] || continue
+    line="$(jq -r '[.statusAt // .startedAt, .sessionId, .pid, .procStart, .cwd] | map(. // "" | tostring | gsub("[\n\u001f]"; " ")) | join("\u001f")' "$rec" 2>/dev/null)" || continue
+    IFS=$'\037' read -r at id pid start cwd <<<"$line"
+    [[ "$id" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] && [[ "$pid" =~ ^[0-9]+$ ]] && [ -n "$cwd" ] || continue
+    [ "$(real "$cwd")" = "$(real "$DIR")" ] || continue
+    [ "$(squash "$(TZ=UTC ps -p "$pid" -o lstart= 2>/dev/null || true)")" = "$(squash "$start")" ] || continue
+    case " $pids " in (*" $pid "*) ;; (*) pids="$pids $pid" ;; esac
+    if [ -z "$best" ] || [[ "$at" > "$best_at" ]]; then best="$id"; best_at="$at"; fi
+  done
+  echo "$best"
+  wc -w <<<"$pids" | tr -d ' '
+}
+
+# A Codex ticket named from outside its session: find that session, then go on as with --codex-session. A Claude Code session
+# of this worktree that asks for its own restart is not that: it goes on below.
+if [ -z "$IN_CODEX" ] && [ -z "$CODEX_SESSION" ]; then
+  board_info
+  if [ "$(node "$SCRIPT_DIR/lib/agents.mjs" ticket "$DIR" 2>/dev/null || true)" = codex ] \
+    && ! jq -e --arg me "${CLAUDE_PID:-}" 'any(.liveSessions[]?; (.pid | tostring) == $me)' <<<"$INFO" >/dev/null; then
+    { read -r CODEX_SESSION || true; read -r COUNT || true; } < <(live_codex_session)
+    if [ -z "$CODEX_SESSION" ]; then
+      echo "keel session restart: $TICKET runs in Codex, and no Codex session Keel started is open in $DIR (or ps can't be run here)" >&2
+      kcx_next_line "$DIR" "${WF#"$DIR"/}" >&2
+      exit 1
+    fi
+    [ "${COUNT:-1}" -le 1 ] || echo "Note: $COUNT Codex sessions are open in this worktree; only the one heard from last is replaced."
+    [ "$(jq '.liveSessions | length' <<<"$INFO")" = 0 ] || echo "Note: a Claude Code session is open in this worktree too; it is left alone."
+    [ -z "$RC" ] && [ ${#LOCAL_PLUGINS[@]} -eq 0 ] || echo "Note: --rc and --local-plugin are for Claude Code; left out."
+  fi
+fi
+
 # The daemon's side of a Codex restart (--codex-session <id>): replace exactly that session, checked against its
 # live record, and no other (never a Claude session). One path with the in-session one: codex_window.
 if [ -n "$CODEX_SESSION" ]; then
-  board_info
+  [ -n "${INFO:-}" ] || board_info
   REC="$(kh_plugin_dir keel data)/codex-sessions/$CODEX_SESSION.live.json"
   [ -f "$REC" ] || { echo "keel session restart: no live record for Codex session $CODEX_SESSION" >&2; exit 1; }
   IFS=$'\037' read -r R_ID R_PID R_START R_CWD < <(jq -r '[.sessionId, .pid, .procStart, .cwd] | map(. // "" | tostring | gsub("[\n\u001f]"; " ")) | join("\u001f")' "$REC" 2>/dev/null) || true
@@ -562,15 +602,9 @@ if [ -n "$IN_CODEX" ]; then
   exit 0
 fi
 
-board_info
-
 # The calling session if it is one of the ticket's, else the newest one.
 TARGET="$(jq -c --arg me "${CLAUDE_PID:-}" '
   (.liveSessions | map(select((.pid | tostring) == $me)) | first) // .activeSession' <<<"$INFO")"
-if [ "$TARGET" = "null" ] && [ "$(node "$SCRIPT_DIR/lib/agents.mjs" ticket "$DIR" 2>/dev/null || true)" = codex ]; then
-  kcx_next_line "$DIR" "$WF" >&2
-  exit 1
-fi
 [ "$TARGET" != "null" ] || { echo "keel session restart: no live Claude session for $TICKET" >&2; kcx_next_line "$DIR" "${WF#"$DIR"/}" claude >&2; exit 1; }
 PID="$(jq -r .pid <<<"$TARGET")"
 LIVE_COUNT="$(jq '.liveSessions | length' <<<"$INFO")"
