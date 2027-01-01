@@ -224,3 +224,18 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
   `.js` in the imports and 6 lines changed (an enum in `linear-cli.ts`, constructor
   parameter properties in `keel-project.ts` and `lib/project.ts`). Compiling is faster but
   puts about 3.3 MB of built files into the repo and a build into every release.
+
+- **`keel doctor` covers the plugins of other marketplaces that work with Keel** (user,
+  2027-01-01). Seen that day on Mac A: KarmaSuite's plugin needs an entry in
+  `~/.codex/hooks.json` (`userHooks`, keel 2.61.0), and the doctor said nothing about it,
+  good or bad, because no KarmaSuite worktree was set up for Codex yet
+  (`codex:plugin-hooks` asks Codex in such a worktree). Nor does it list those plugins'
+  versions beside Keel's own.
+  Idea, to be decided when it is picked up:
+  - **What Keel can tell by itself,** for each such plugin on a project's list: its version
+    in each app and whether that is the newest, whether its `requires` is met, and its
+    `userHooks` entries, without needing a Codex worktree.
+  - **What only the plugin knows:** it names a check of its own in `keel-plugin.json` (a
+    script that prints lines in the doctor's form), and the doctor runs it and shows the
+    lines under the plugin's name. KarmaSuite's `ks-codex-hooks check` is a first one. A
+    check only reads, has a time limit, and one that fails or hangs never stops the doctor.
