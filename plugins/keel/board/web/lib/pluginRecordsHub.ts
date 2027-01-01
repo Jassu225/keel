@@ -1,16 +1,10 @@
 'use client';
 // lib/pluginRecordsHub.ts — the live records of a plugin's board page (lib/pluginRecords.ts), over the
-// same two backends as the board's own hooks:
-//   Firestore   the board server's stream (app/api/store/live, scope pluginRecords). A tab has ONE stream,
-//               so the page's hooks share one registration: every query a mounted hook asks for goes
-//               into one `records` parameter, and the stream reopens when the set changes.
-//   PocketBase  the browser reads the local PocketBase directly (collection plugin_records): a load and a
-//               reload on every change, each hook with its own listener (removed with the function
-//               subscribe() returns: collection.unsubscribe() would drop the page's other hooks').
+// board server's stream (app/api/store/live, scope pluginRecords). A tab has ONE stream, so the page's
+// hooks share one registration: every query a mounted hook asks for goes into one `records` parameter,
+// and the stream reopens when the set changes.
 import { openLive, type LiveHandle } from './liveStore';
-import { getPb } from './pocketbase';
-import { MAX_RECORDS, newestFirst, pbRowToRecord, queryKey, recordsParam, type PluginRecord, type RecordsQuery } from './pluginRecords';
-import type { BoardConfig } from './types';
+import { MAX_RECORDS, newestFirst, queryKey, recordsParam, type PluginRecord, type RecordsQuery } from './pluginRecords';
 
 export type RecordsListener = (records: PluginRecord[]) => void;
 
@@ -57,7 +51,8 @@ function scheduleReopen(): void {
   });
 }
 
-function subscribeFirestore(q: RecordsQuery, listener: RecordsListener): () => void {
+/** Follow one query; the listener gets the whole list (newest first) now and on every change. Returns the stop function. */
+export function subscribeRecords(q: RecordsQuery, listener: RecordsListener): () => void {
   const key = queryKey(q);
   let sub = subs.get(key);
   if (!sub) {
@@ -75,41 +70,4 @@ function subscribeFirestore(q: RecordsQuery, listener: RecordsListener): () => v
       scheduleReopen();
     }
   };
-}
-
-function subscribePocketbase(cfg: BoardConfig, q: RecordsQuery, listener: RecordsListener): () => void {
-  const pb = getPb(cfg);
-  let cancelled = false;
-  let unsubscribe: (() => Promise<void>) | undefined;
-  const load = async (): Promise<void> => {
-    // The columns of pb_migrations/1700000009_plugin_records.js: `coll` is the record's `collection` (PocketBase
-    // keeps that word), `projectKey` its project; the whole record is in `data`.
-    const filter = pb.filter(
-      `plugin={:plugin} && coll={:collection} && projectKey={:projectId}${q.device !== undefined ? ' && device={:device}' : ''}`,
-      { ...q },
-    );
-    const rows = await pb
-      .collection('plugin_records')
-      .getFullList({ filter })
-      .then((rs) => rs.map((r) => pbRowToRecord(r as unknown as Record<string, unknown>)).filter((r): r is PluginRecord => r !== null))
-      .catch(() => [] as PluginRecord[]); // collection missing until the migration runs
-    if (!cancelled) listener(newestFirst(rows, MAX_RECORDS));
-  };
-  void load();
-  pb.collection('plugin_records')
-    .subscribe('*', () => void load())
-    .then((fn) => {
-      unsubscribe = fn;
-      if (cancelled) void fn();
-    })
-    .catch(() => {});
-  return () => {
-    cancelled = true;
-    void unsubscribe?.();
-  };
-}
-
-/** Follow one query; the listener gets the whole list (newest first) now and on every change. Returns the stop function. */
-export function subscribeRecords(cfg: BoardConfig, q: RecordsQuery, listener: RecordsListener): () => void {
-  return cfg.dbProvider === 'pocketbase' ? subscribePocketbase(cfg, q, listener) : subscribeFirestore(q, listener);
 }

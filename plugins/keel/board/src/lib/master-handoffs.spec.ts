@@ -168,7 +168,7 @@ test('store: put and delete through the device store; the listener sees the docs
   const doc = { uid: `${P}__a.md`, projectId: P, name: 'a.md', content: 'x', deviceId: 'dev-a', createdAt: '2026-12-02T10:00:00.000Z', size: 1 };
   return store.putMasterHandoff!(doc).then(async () => {
     assert.deepEqual(db.docs.get(`masterHandoffs/${doc.uid}`), doc);
-    const src = liveSources(db, store, 'dev-a')!;
+    const src = liveSources(db, store, 'dev-a');
     let got: Array<{ uid: string }> = [];
     const stop = src.masterHandoffs.attach((v) => (got = v), () => {});
     stop();

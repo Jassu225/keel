@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, writeFil
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { masterDirOf, masterStatus, placeOf, pocketbaseTarget, remoteMasterStatus, writeRequest, writeStartRequest, type MasterTarget } from '@/lib/masterFiles';
+import { masterDirOf, masterStatus, placeOf, remoteMasterStatus, writeRequest, writeStartRequest, type MasterTarget } from '@/lib/masterFiles';
 import type { DeviceDoc } from '@/lib/types';
 
 const KARMA = 'karma-ccc333';
@@ -117,20 +117,4 @@ test('remoteMasterStatus: reads devices/<id>.masters[projectId], not another pro
   const old = { ...target, device: { ...device, masters: undefined } as unknown as DeviceDoc };
   assert.equal(remoteMasterStatus(old, KARMA, NOW).state, 'none');
   assert.equal(remoteMasterStatus({ ...target, stopped: true }, KARMA, NOW).stopped, true);
-});
-
-test('pocketbaseTarget: the settings row still decides no master / stopped; a row with no master set up leaves this device’s files', () => {
-  data();
-  const none = { local: true, masterDeviceId: null, stopped: false };
-  assert.deepEqual(pocketbaseTarget(null, KARMA), none);
-  assert.deepEqual(pocketbaseTarget(undefined, KARMA), none);
-  assert.deepEqual(pocketbaseTarget({}, KARMA), none);
-  // `masters` present: a project with no entry has none; one with an entry is this device's, stopped or not.
-  const masters = { [KARMA]: { deviceId: 'dev-a', stopped: true, stoppedAt: null }, [ZETA]: { deviceId: null, stopped: false, stoppedAt: null } };
-  assert.deepEqual(pocketbaseTarget({ masters }, KARMA), { local: true, masterDeviceId: 'dev-a', stopped: true });
-  assert.deepEqual(pocketbaseTarget({ masters }, ZETA), { local: true, masterDeviceId: null, none: true, stopped: false });
-  assert.deepEqual(pocketbaseTarget({ masters }, 'other-ddd444'), { local: true, masterDeviceId: null, none: true, stopped: false });
-  // The retired fields, until `masters` is filled in.
-  assert.equal(pocketbaseTarget({ masterDeviceId: 'dev-a', masterProjectId: KARMA }, KARMA).masterDeviceId, 'dev-a');
-  assert.equal((pocketbaseTarget({ masterDeviceId: 'dev-a', masterProjectId: KARMA }, ZETA) as { none?: boolean }).none, true);
 });

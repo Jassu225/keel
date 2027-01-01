@@ -1,15 +1,20 @@
 // The agents list (lib/agents.ts), the default agent in POST/GET /api/settings, and the card's agent from state.yaml.
-// PocketBase mode on a throwaway data folder: no store is reachable, the board's own file is the copy.
+// A Mac's own store (a fake one) and a throwaway data folder.
 import { strict as assert } from 'node:assert';
 import { chmodSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { Firestore } from 'firebase-admin/firestore';
+import { FakeFirestore, localBoard } from './fakeFirestore';
 import { GET, POST } from '@/app/api/settings/route';
 import { AGENTS, agentId, agentInfo, agentOf } from '@/lib/agents';
 import { installedAgents, onThisMac } from '@/lib/agentsServer';
 import { projectAgent, seedEntry, seedPatch } from '@/lib/projectSettings';
 import type { WorkUnitDoc } from '@/lib/types';
+
+const fake = new FakeFirestore();
+fake.install(Firestore.prototype);
 
 const KARMA = 'karma-ccc333';
 const card = (state: Record<string, unknown> | null): Pick<WorkUnitDoc, 'state'> => ({ state });
@@ -65,9 +70,8 @@ test('installedAgents: found on PATH or ~/.local/bin, else asked of the login sh
 
 function setup(file: Record<string, unknown>): string {
   const d = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'keel-board-agent-settings-'));
-  process.env.KEEL_BOARD_DATA = d;
-  process.env.DB_PROVIDER = 'pocketbase';
-  process.env.KEEL_TRY = '';
+  fake.docs.clear();
+  localBoard(d);
   writeFileSync(join(d, 'tracked.json'), JSON.stringify({ '/x/.git': { id: KARMA, name: 'KarmaSuite', root: '/x', backup: true } }));
   writeFileSync(join(d, 'board-settings.json'), JSON.stringify(file));
   return d;

@@ -6,10 +6,10 @@
 // unfinished run of another device by that device's heartbeat, not by a pid;
 // `lastSweepAt` is this device's last sweep.
 //
-// From the daemon's backup-status.json (Firestore: the newest 100 runs, kept
+// From the daemon's backup-status.json (the newest 100 runs, kept
 // current by its backupRuns listener, each with its status; lib/daemonFiles.ts),
-// so the Activity Log's poll reads no store. Without a fresh file (PocketBase,
-// the daemon down) the CLI (`transcript-backup --runs`) produces it: the run
+// so the Activity Log's poll reads no store. Without a fresh file
+// (the daemon down) the CLI (`transcript-backup --runs`) produces it: the run
 // status rules live in one place, the daemon's code, not here as well.
 import { execFile } from 'node:child_process';
 import { childEnv } from '@/lib/child-env';

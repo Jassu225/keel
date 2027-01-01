@@ -1,7 +1,7 @@
 // lib/plugin-records.ts — what a plugin's record is, apart from any store: names,
 // the size limit, building a record, merging a patch into `data`, and filtering
 // and ordering a list (docs/keel-plugins.md "Data: `data`"). The stores
-// (lib/db/devicestore.ts, providers/pocketbase.ts) and `keel board data`
+// (lib/db/devicestore.ts) and `keel board data`
 // (data-cli.ts) share it, so every store orders and limits the same way.
 import { randomUUID } from 'node:crypto';
 import type { PluginRecordDoc, PluginRecordFilter } from './db/types.js';

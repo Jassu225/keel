@@ -23,12 +23,12 @@ import { ProjectsSettings } from '@/components/ProjectsSettings';
 import { agentInfo } from '@/lib/agents';
 import { setMasterApp, setMasterDevice, setMasterStopped } from '@/lib/masterActions';
 import { followsProject, masterView } from '@/lib/masterView';
-import { colourOf, effectiveMasterProject, masterApps, masterSettingOf } from '@/lib/projects';
+import { colourOf, masterApps } from '@/lib/projects';
 import { BRIEFING_SOURCES, DEFAULT_READ_FROM, parseReadFrom } from '@/lib/desk';
 import { useSelectedProject } from '@/lib/selectedProject';
 import { projectBlock } from '@/lib/projectSettings';
 import { LABEL_MAX, isValidLabel, labelFormatError, normalizeLabel } from '@/lib/device-label';
-import type { DeviceDoc, MasterStatus } from '@/lib/types';
+import type { DeviceDoc } from '@/lib/types';
 import { compareSemver } from '@/lib/versioning';
 
 /** board-settings.json `briefing` (docs/briefing.md). */
@@ -60,6 +60,9 @@ async function postDevices(changes: DevicesChange[]): Promise<void> {
 
 /** The one-off device backfill, run once on the device that has used keel-board so far. */
 const BACKFILL_CMD = 'npx tsx ../scripts/one-off/backfill-devices.ts --dry-run';
+
+/** Moves a board from this Mac's own store to Firestore online (src/store-switch.ts). */
+const STORE_SWITCH_CMD = 'keel board store-switch --go --project <gcp project id> --credentials <key.json>';
 
 /**
  * Settings → Devices: every device that runs keel-board on this store (any
@@ -96,7 +99,7 @@ function DeviceVersion({ device: d, storeVersion }: { device: DeviceDoc; storeVe
 }
 
 function DevicesSection() {
-  const { board, now } = useShared();
+  const { board, now, config, tryMode } = useShared();
   const { devices, settings, self } = board;
   const [names, setNames] = useState<Record<string, string>>({});
   const [labels, setLabels] = useState<Record<string, string>>({});
@@ -346,9 +349,41 @@ function DevicesSection() {
               device within a minute.
             </p>
           </form>
+          {config.storeMode === 'local' && !tryMode && <AddAnotherMac />}
         </>
       )}
     </section>
+  );
+}
+
+/**
+ * Settings → Devices, on a board whose data is on this Mac (the default): how to
+ * share it with a second Mac. Shown here only, where a person looks for it; one
+ * Mac needs nothing online. The move itself is typed in a terminal (store-switch asks).
+ */
+function AddAnotherMac() {
+  return (
+    <details className="mt-4 rounded-sm border border-slate-800 bg-slate-950/40 px-3 py-2 text-xs text-slate-400">
+      <summary className="cursor-pointer font-medium text-slate-300">Adding another Mac?</summary>
+      <p className="mt-2">
+        This board&apos;s data is on this Mac, which is all one Mac needs. To see two or more Macs on one board, move it
+        to an online Firestore database:
+      </p>
+      <ol className="mt-2 list-decimal space-y-2 pl-5">
+        <li>
+          In Google Cloud, make a project with a Firestore database, and a service account with the role Cloud Datastore
+          User. Download its key file.
+        </li>
+        <li>
+          On this Mac, in a terminal. It shows what it will copy and asks first:
+          <pre className="mt-1 overflow-x-auto font-mono text-[11px] text-slate-200">{STORE_SWITCH_CMD}</pre>
+        </li>
+        <li>
+          On the other Mac, set up Keel and answer yes to &quot;Do you already use Keel on another Mac?&quot;. If Keel is
+          already there, run the command of step 2 on it too.
+        </li>
+      </ol>
+    </details>
   );
 }
 
@@ -363,39 +398,10 @@ function DevicesSection() {
  */
 function MastersSection({ projectId }: { projectId: string }) {
   const { board, now } = useShared();
-  const { config } = useShared();
   const { masterOf } = useSelectedProject();
   const { devices, settings, self, projects } = board;
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // PocketBase (one Mac): no device publishes a status to the store, so each row's status is this board's own, from its master files.
-  const local = config.dbProvider === 'pocketbase';
-  const [served, setServed] = useState<Record<string, MasterStatus>>({});
-  const projectIds = projects.filter((p) => p.uid === projectId).map((p) => p.uid).join(',');
-  useEffect(() => {
-    if (!local || !projectIds) return;
-    let live = true;
-    const load = async (): Promise<void> => {
-      for (const id of projectIds.split(',')) {
-        try {
-          const r = await fetch(`/api/briefing/master?project=${encodeURIComponent(id)}`, { cache: 'no-store' });
-          if (r.ok && live) {
-            const status = (await r.json()) as MasterStatus;
-            setServed((prev) => ({ ...prev, [id]: status }));
-          }
-        } catch {
-          // board server restarting: keep what was read
-        }
-      }
-    };
-    void load();
-    const t = setInterval(() => void load(), 15_000);
-    return () => {
-      live = false;
-      clearInterval(t);
-    };
-  }, [local, projectIds]);
-
   const rows = projects.filter((p) => p.uid === projectId);
   const choices = devices
     .filter((d) => d.forgotten !== true)
@@ -448,14 +454,12 @@ function MastersSection({ projectId }: { projectId: string }) {
               projectId: p.uid,
               self,
               devices,
-              served: local ? (served[p.uid] ?? null) : null,
+              served: null,
               now,
               settingsBriefing: projectBlock(settings as unknown as Record<string, unknown>, p.uid, 'briefing') ?? null,
             });
-            // PocketBase with no master set under Masters: a master running here still shows, from its files.
-            const here = local && !setting.deviceId ? (served[p.uid] ?? null) : null;
-            const shownState = here && here.state !== 'none' ? here.state : view.shown;
-            const l = masterLabel(here && here.state !== 'none' ? here : view.status, shownState);
+            const shownState = view.shown;
+            const l = masterLabel(view.status, shownState);
             const current = setting.deviceId ? devices.find((d) => d.deviceId === setting.deviceId) : undefined;
             // A daemon runs a master only for a project it follows (the current device stays listed, so the row reads true).
             const offered = choices.filter((d) => followsProject(d, p.uid) || d.deviceId === setting.deviceId);
@@ -465,7 +469,7 @@ function MastersSection({ projectId }: { projectId: string }) {
             const apps = masterApps(current, setting.app);
             const running = shownState === 'live' || shownState === 'busy' || shownState === 'starting' || shownState === 'stale';
             // The app of the master running now (its published record; absent: Claude Code), which a change here doesn't touch.
-            const runningApp = running ? agentInfo((here && here.state !== 'none' ? here : view.status)?.session?.app).id : null;
+            const runningApp = running ? agentInfo(view.status?.session?.app).id : null;
             return (
               <li key={p.uid} className="rounded-sm border border-slate-800 bg-slate-950/40 p-3">
                 <div className="flex flex-wrap items-center gap-3">

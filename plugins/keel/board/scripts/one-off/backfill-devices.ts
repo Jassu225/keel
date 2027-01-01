@@ -53,8 +53,8 @@ async function main(): Promise<number> {
   const { backfillDevices, sharedBlocks } = await import('../../src/lib/device-backfill.js');
 
   const cfg = loadConfig();
-  if (cfg.dbProvider !== 'firestore') {
-    console.error(`the store is ${cfg.dbProvider}: nothing to backfill (a PocketBase daemon sets itself up)`);
+  if (cfg.storeMode !== 'cloud') {
+    console.error(`the store is this Mac's own: nothing to backfill (its daemon sets it up)`);
     return 1;
   }
   const data = dataDir();

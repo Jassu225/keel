@@ -4,8 +4,7 @@
 // The root layout mounts BoardDataProvider (app/providers.tsx), so the board,
 // the Desk and Activity Log pages and the shared header all read the same
 // data, and a move between pages keeps the subscription (and the shared
-// clock) instead of re-loading. Two subscriptions to one PocketBase collection
-// would also fight: unsubscribe() drops every listener on that collection.
+// clock) instead of re-loading.
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { stageOf } from './briefing-escalation';
 import { useActivity, type ActivityData } from './useActivity';

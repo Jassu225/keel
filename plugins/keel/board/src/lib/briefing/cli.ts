@@ -481,8 +481,8 @@ async function addOne(env: BriefingEnv, input: BriefingItemInput): Promise<AddRe
   const same = JSON.stringify(doc) === JSON.stringify(existing);
   if (!same) {
     // Re-read right before the write: the person may have archived the item
-    // on the board since the read above. Residual race: the store has no
-    // transaction (PocketBase REST), so an archive landing between this read
+    // on the board since the read above. Residual race: this is not one
+    // transaction, so an archive landing between this read
     // and the write below is still overwritten — a window of milliseconds.
     if ((await env.store.getBriefingItem(env.projectId, uid))?.status === 'archived')
       return { uid, key, skipped: 'archived' };

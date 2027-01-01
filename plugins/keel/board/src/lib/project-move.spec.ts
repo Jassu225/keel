@@ -1,16 +1,11 @@
 // Tests for lib/project-move.ts (`keel board migrate-projects`). The Firestore
 // side is the in-memory DocDb behind docDbMoveStore (and a small fake of
 // firebase-admin for firestoreMoveStore's preconditions); the bucket, the
-// terminal, the clock and the 90 s wait are small fakes; PocketBase is a fake
-// client with the record calls the move makes. Nothing here starts a process
-// or reaches a network.
+// terminal, the clock and the 90 s wait are small fakes. Nothing here starts a
+// process or reaches a network.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, unlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { MemoryDocDb } from './db/docdb.js';
-import { withFileLock } from './db/file-lock.js';
 import type { SettingsDoc } from './db/types.js';
 import { PROJECT_COLOURS } from './projects.js';
 import { standing } from './versioning.js';
@@ -35,7 +30,6 @@ import {
   migrateProjects,
   movedObjectName,
   needsProject,
-  pocketbaseMoveStore,
   sameContent,
   takeOverPatch,
   takeOverVerdict,
@@ -50,9 +44,6 @@ import {
   type MoveDeps,
   type MoveOp,
   type MoveStore,
-  type PbCollection,
-  type PbLike,
-  type PbRecord,
   type RegistryProject,
   type Row,
   renameCase,
@@ -66,8 +57,6 @@ const GCS = { bucket: 'b', prefix: 'keel-board' };
 const P = `keel-board/${T}/`;
 /** A fence that always holds (the store tests that are not about fencing). */
 const NO_FENCE: Fence = () => {};
-/** The meta-settings lock file of the PocketBase tests (a throwaway folder). */
-const LOCK = join(mkdtempSync(join(tmpdir(), 'ks-move-lock-')), 'locks', 'meta-settings.lock');
 
 type Doc = Record<string, unknown>;
 
@@ -1301,242 +1290,6 @@ test('firestoreMoveStore: update on a missing doc is skipped, never recreated; a
   assert.equal(fs.docs.get('workUnits/L')?.data.t, 'two (late)');
 });
 
-// ── PocketBase ──────────────────────────────────────────────────────────────
-
-class FakePb implements PbLike {
-  tables = new Map<string, PbRecord[]>();
-  writes = 0;
-  failAt: number | null = null;
-  /** Before each write (a concurrent writer). */
-  beforeWrite: ((what: string, pb: FakePb) => void) | null = null;
-  private seq = 0;
-  constructor(seedTables: Record<string, Array<Record<string, unknown>>>) {
-    for (const [t, rows] of Object.entries(seedTables)) this.tables.set(t, rows.map((r) => ({ id: `rec${this.seq++}`, ...structuredClone(r) })));
-  }
-  private write(what: string): void {
-    this.beforeWrite?.(what, this);
-    const n = this.writes++;
-    if (this.failAt !== null && n === this.failAt) throw new Crash('pocketbase went away');
-  }
-  collection(name: string): PbCollection {
-    const rows = () => {
-      if (!this.tables.has(name)) this.tables.set(name, []);
-      return this.tables.get(name)!;
-    };
-    return {
-      getFullList: async () => structuredClone(rows()),
-      getOne: async (id) => {
-        const r = rows().find((x) => x.id === id);
-        if (!r) throw Object.assign(new Error('missing'), { status: 404 });
-        return structuredClone(r);
-      },
-      create: async (body) => {
-        this.write(`create ${name}`);
-        const idField = ['reminders', 'backup_units', 'backup_runs'].includes(name) ? 'uid' : 'key';
-        if (rows().some((r) => r[idField] === body[idField] && (name !== 'backup_units' || r.projectKey === body.projectKey))) {
-          throw Object.assign(new Error('unique'), { status: 400 });
-        }
-        const rec = { id: `rec${this.seq++}`, ...structuredClone(body) };
-        rows().push(rec);
-        return structuredClone(rec);
-      },
-      update: async (id, body) => {
-        this.write(`update ${name} ${id}`);
-        const r = rows().find((x) => x.id === id);
-        if (!r) throw Object.assign(new Error('missing'), { status: 404 });
-        Object.assign(r, structuredClone(body));
-        return structuredClone(r);
-      },
-      delete: async (id) => {
-        this.write(`delete ${name} ${id}`);
-        const list = rows();
-        const i = list.findIndex((x) => x.id === id);
-        if (i < 0) throw Object.assign(new Error('missing'), { status: 404 });
-        list.splice(i, 1);
-        return true;
-      },
-    };
-  }
-  /** Tables by their id column, without PocketBase's own record ids (they change on a rename). */
-  view(): string {
-    const out: Record<string, unknown> = {};
-    for (const [t, rows] of [...this.tables].sort(([a], [b]) => a.localeCompare(b))) {
-      out[t] = rows.map(({ id: _id, ...rest }) => rest).sort((a, b) => String(a.key ?? a.uid).localeCompare(String(b.key ?? b.uid)) || String(a.projectKey).localeCompare(String(b.projectKey)));
-    }
-    return JSON.stringify(out);
-  }
-}
-
-function pbSeed(): Record<string, Array<Record<string, unknown>>> {
-  return {
-    meta: [{ key: 'settings', data: { masterDeviceId: 'mac-a', schemaVersion: 1 } }],
-    devices: [{ key: 'mac-a', data: { label: 'A', defaultName: 'Mac A', projectPath: '/Users/x/karmasuite/karmasuite' } }],
-    projects: [{ key: HASH, projectKey: HASH, data: { projectId: HASH, projectPath: '/Users/x/karmasuite/karmasuite' } }],
-    work_units: [
-      { key: 'KAR-1', projectKey: HASH, data: { unitId: 'KAR-1', title: 'one' } },
-      { key: 'KAR-2', projectKey: HASH, data: { unitId: 'KAR-2', title: 'two' } },
-    ],
-    sessions: [
-      { key: 's1', projectKey: HASH, inProject: true, archived: true, data: { sessionId: 's1', inProject: true, archived: false } },
-      { key: 's2', projectKey: HASH, inProject: false, archived: false, data: { sessionId: 's2', inProject: false } },
-    ],
-    reminders: [
-      { uid: 'r1', projectKey: HASH, unitKey: 'KAR-1', data: { uid: 'r1', kind: 'custom', projectId: HASH, unitId: 'KAR-1' } },
-      { uid: 'n1', projectKey: HASH, unitKey: '', data: { uid: 'n1', kind: 'note', projectId: HASH } },
-    ],
-    backup_units: [{ uid: 'KAR-1', projectKey: HASH, data: { uid: 'KAR-1', identifier: 'KAR-1', sessions: {} } }],
-    backup_runs: [{ uid: 'run1', projectKey: HASH, startedAt: 'x', data: { uid: 'run1', startedAt: 'x' } }],
-    briefing_items: [{ uid: 'b1', projectKey: HASH, data: { uid: 'b1' } }],
-  };
-}
-
-function pbDeps(pb: FakePb, said: string[]): MoveDeps {
-  return {
-    isTerminal: true,
-    selfId: 'mac-a',
-    runId: 'run-1',
-    now: () => NOW,
-    sleep: async () => {},
-    out: (l) => said.push(l),
-    ask: async () => 'y',
-    store: pocketbaseMoveStore(pb, LOCK),
-    bucket: null,
-    followed: [KS],
-    registry: [KS],
-    backupHint: { pocketbaseDir: '/data/pocketbase/pb_data' },
-  };
-}
-
-test('PocketBase: the same move on this Mac\'s store; projectKey follows the registry id', async () => {
-  const pb = new FakePb(pbSeed());
-  const said: string[] = [];
-  assert.equal(await migrateProjects(GO, pbDeps(pb, said)), 0, said.join('\n'));
-  assert.match(said.join('\n'), /Store: PocketBase \(this Mac\)/);
-  assert.match(said.join('\n'), /cp -R '\/data\/pocketbase\/pb_data'/);
-  const t = (n: string) => pb.tables.get(n) ?? [];
-  // cards: key → uid, data uid/projectId, projectKey the registry id; old records gone
-  assert.deepEqual(
-    t('work_units').map((r) => [r.key, r.projectKey, (r.data as Doc).uid, (r.data as Doc).projectId]),
-    [
-      [`${T}~KAR-1`, T, `${T}~KAR-1`, T],
-      [`${T}~KAR-2`, T, `${T}~KAR-2`, T],
-    ],
-  );
-  // sessions: tagged in place; the archived column (written without data) is kept
-  const s1 = t('sessions').find((r) => r.key === 's1')!;
-  assert.equal(s1.projectKey, T);
-  assert.equal((s1.data as Doc).projectId, T);
-  assert.equal(s1.archived, true);
-  const s2 = t('sessions').find((r) => r.key === 's2')!;
-  assert.equal(s2.projectKey, HASH, 'outside the project: untouched');
-  // reminders: the card's tagged, the note left
-  assert.equal(t('reminders').find((r) => r.uid === 'r1')!.projectKey, T);
-  assert.equal(t('reminders').find((r) => r.uid === 'n1')!.projectKey, HASH);
-  // backup rows
-  assert.deepEqual(t('backup_units').map((r) => [r.uid, r.projectKey, (r.data as Doc).uid]), [[`${T}~KAR-1`, T, `${T}~KAR-1`]]);
-  assert.equal(t('backup_runs')[0].projectKey, T);
-  assert.equal(t('backup_runs')[0].startedAt, 'x');
-  // the person's rows are not touched
-  assert.equal(t('briefing_items')[0].projectKey, HASH);
-  // the project row next to the legacy one
-  assert.deepEqual(t('projects').map((r) => r.key).sort(), [HASH, T].sort());
-  // meta
-  const settings = t('meta')[0].data as SettingsDoc;
-  assert.equal(settings.schemaVersion, 2);
-  assert.equal(settings.projectMove?.state, 'done');
-  assert.equal(settings.masterDeviceId, 'mac-a');
-  // a second run: nothing left
-  const again: string[] = [];
-  const before = pb.view();
-  assert.equal(await migrateProjects(GO, pbDeps(pb, again)), 0);
-  assert.match(again.join('\n'), /Already moved/);
-  assert.equal(pb.view(), before);
-});
-
-test('PocketBase: a crash at any write is finished by the next run, same end state', async () => {
-  const reference = new FakePb(pbSeed());
-  assert.equal(await migrateProjects(GO, pbDeps(reference, [])), 0);
-  const want = reference.view();
-  const total = reference.writes;
-  assert.ok(total > 5, `${total} writes`);
-  for (let n = 0; n < total; n++) {
-    const pb = new FakePb(pbSeed());
-    pb.failAt = n;
-    assert.equal(await migrateProjects(GO, pbDeps(pb, [])), 1, `crash at ${n}`);
-    // nothing lost: every card is under its old or its new key
-    const keys = new Set((pb.tables.get('work_units') ?? []).map((r) => r.key));
-    for (const u of ['KAR-1', 'KAR-2']) assert.ok(keys.has(u) || keys.has(`${T}~${u}`), `${u} after crash ${n}`);
-    pb.failAt = null;
-    const said: string[] = [];
-    assert.equal(await migrateProjects(GO, pbDeps(pb, said)), 0, `resume ${n}: ${said.join('\n')}`);
-    assert.equal(noBeat(pb.view()), noBeat(want), `end state after a crash at write ${n}`);
-  }
-});
-
-test('L12 PocketBase: backup_units are found by projectKey and uid together; another project\'s record with the same uid is not touched', async () => {
-  const seedTables = pbSeed();
-  seedTables.backup_units.push({ uid: `${T}~KAR-1`, projectKey: 'zzz-other', data: { uid: `${T}~KAR-1`, projectId: 'zzz-other', note: 'not ours' } });
-  const pb = new FakePb(seedTables);
-  const said: string[] = [];
-  assert.equal(await migrateProjects(GO, pbDeps(pb, said)), 0, said.join('\n'));
-  const units = (pb.tables.get('backup_units') ?? []).map((r) => [r.uid, r.projectKey, (r.data as Doc).note ?? (r.data as Doc).identifier]);
-  assert.deepEqual(units.sort(), [
-    [`${T}~KAR-1`, T, 'KAR-1'],
-    [`${T}~KAR-1`, 'zzz-other', 'not ours'],
-  ]);
-});
-
-test('L7/L8 PocketBase: a tagged record deleted since read is not recreated; a changed old record is kept, then copied again', async () => {
-  const pb = new FakePb(pbSeed());
-  pb.beforeWrite = (what, p) => {
-    if (what.startsWith('create work_units') && p.beforeWrite) {
-      const r = p.tables.get('work_units')!.find((x) => x.key === 'KAR-1')!;
-      r.data = { unitId: 'KAR-1', title: 'one (late)' };
-      // and a session goes away before the tags
-      p.tables.set('sessions', p.tables.get('sessions')!.filter((x) => x.key !== 's1'));
-      p.beforeWrite = null;
-    }
-  };
-  const said: string[] = [];
-  assert.equal(await migrateProjects(GO, pbDeps(pb, said)), 1, said.join('\n'));
-  assert.match(said.join('\n'), /1 changed since read: kept/);
-  assert.match(said.join('\n'), /sessions: 0 given the project \(1 deleted since read: not recreated\)/);
-  assert.equal((pb.tables.get('sessions') ?? []).some((r) => r.key === 's1'), false);
-  const again: string[] = [];
-  assert.equal(await migrateProjects(GO, pbDeps(pb, again)), 0, again.join('\n'));
-  const units = pb.tables.get('work_units') ?? [];
-  assert.equal(units.some((r) => r.key === 'KAR-1'), false);
-  assert.equal((units.find((r) => r.key === `${T}~KAR-1`)!.data as Doc).title, 'one (late)');
-});
-
-test('M9 PocketBase: a legacy row under the project\'s key is filled with the project; legacy-meta-project is never a project', async () => {
-  const seedTables = pbSeed();
-  seedTables.projects = [
-    { key: T, projectKey: HASH, data: { projectId: HASH, projectPath: '/Users/x/karmasuite/karmasuite' } },
-    { key: 'legacy-meta-project', projectKey: HASH, data: { projectId: HASH, projectPath: '/Users/x/karmasuite/karmasuite' } },
-  ];
-  const pb = new FakePb(seedTables);
-  const said: string[] = [];
-  assert.equal(await migrateProjects(GO, pbDeps(pb, said)), 0, said.join('\n'));
-  const t = said.join('\n');
-  assert.match(t, new RegExp(`projects/${T}: to be created`));
-  assert.doesNotMatch(t, /other projects in the store/);
-  assert.match(t, new RegExp(`Created projects/${T} \\(karmasuite, `));
-  const rows = pb.tables.get('projects')!;
-  assert.equal(rows.length, 2, 'filled in place, nothing added');
-  const row = rows.find((r) => r.key === T)!;
-  assert.equal(row.projectKey, T);
-  const d = row.data as Doc;
-  assert.equal(d.name, 'karmasuite');
-  assert.equal(d.colour, PROJECT_COLOURS[0]);
-  assert.deepEqual(d.remotes, KS.remotes);
-  assert.equal(d.projectPath, '/Users/x/karmasuite/karmasuite', 'the legacy fields are kept');
-  assert.deepEqual(rows.find((r) => r.key === 'legacy-meta-project')!.data, { projectId: HASH, projectPath: '/Users/x/karmasuite/karmasuite' }, 'never touched');
-  // a project row already there is not filled again
-  assert.equal(await pocketbaseMoveStore(pb, LOCK).createProject({ uid: T, name: 'other name', colour: '#000000', remotes: [], createdAt: 'x', createdBy: 'y' }, NO_FENCE), false);
-  assert.equal((pb.tables.get('projects')!.find((r) => r.key === T)!.data as Doc).name, 'karmasuite');
-});
-
 test('M9 docDbMoveStore: a doc under the project\'s id without name or colour is filled; a project doc is not', async () => {
   const db = new MemoryDocDb({ [`projects/${T}`]: { projectPath: '/p' }, 'projects/other-proj': { name: 'other', colour: '#111111' } });
   const s = docDbMoveStore(db, 'mem');
@@ -1547,37 +1300,7 @@ test('M9 docDbMoveStore: a doc under the project\'s id without name or colour is
   assert.equal(db.docs.get('projects/other-proj')?.name, 'other');
 });
 
-test('PocketBase: meta/settings is read again by id right before it is written', async () => {
-  const pb = new FakePb(pbSeed());
-  const store = pocketbaseMoveStore(pb, LOCK);
-  const reads: string[] = [];
-  const meta = pb.collection('meta');
-  const orig = pb.collection.bind(pb);
-  pb.collection = (name: string) => (name === 'meta' ? { ...meta, getOne: async (id: string) => (reads.push(id), meta.getOne(id)) } : orig(name));
-  const out = await store.transactSettings((cur) => ({ schemaVersion: (cur?.schemaVersion ?? 0) + 1 }));
-  assert.equal(out?.schemaVersion, 2);
-  assert.equal(reads.length, 1);
-});
 
-test('round 27 PocketBase: a lock taken over between the read and the write aborts the claim/beat write and the row writes (nothing written)', async () => {
-  const pb = new FakePb(pbSeed());
-  const lock = join(mkdtempSync(join(tmpdir(), 'ks-move-lock27-')), 'locks', 'meta-settings.lock');
-  const store = pocketbaseMoveStore(pb, lock);
-  const before = pb.view();
-  const steal = (): void => writeFileSync(lock, JSON.stringify({ pid: 2 ** 22 + 12345, at: 'x', token: 'other' }));
-  const meta = pb.collection('meta');
-  const orig = pb.collection.bind(pb);
-  pb.collection = (name: string) => (name === 'meta' ? { ...meta, getOne: async (id: string) => { const r = await meta.getOne(id); steal(); return r; } } : orig(name));
-  await assert.rejects(store.transactSettings(() => ({ projectMove: { state: 'running' } as never })), /the lock was lost before the write/);
-  assert.equal(pb.view(), before, 'the stale read was not written over meta/settings');
-  pb.collection = orig;
-  // a row write: the fence reads the claim (the lock is "taken over" then), the write is refused
-  unlinkSync(lock);
-  const settings = pb.collection('meta');
-  pb.collection = (name: string) => (name === 'meta' ? { ...settings, getFullList: async () => { const r = await settings.getFullList(); steal(); return r; } } : orig(name));
-  await assert.rejects(store.apply([{ op: 'set', path: 'workUnits/KAR-9', data: { unitId: 'KAR-9', projectId: HASH } } as never], NO_FENCE), /the lock was lost before the write/);
-  assert.equal(pb.view(), before, 'no row written');
-});
 
 test('the row the move creates carries the registry\'s unitPrefix, and has none when the registry has none', async () => {
   const withPrefix = rig({ over: { followed: [{ ...KS, unitPrefix: 'KSU' }], registry: [{ ...KS, unitPrefix: 'KSU' }] } });
@@ -1692,27 +1415,6 @@ test('M2 firestoreMoveStore: create only while absent, replace and a guarded upd
   assert.deepEqual((await s.apply([{ op: 'update', path: 'workUnits/A', data: { y: 1 }, guard: g('A') }], NO_FENCE)).skipped, ['workUnits/A']);
 });
 
-test('M2 PocketBase: create only while absent; replace and a guarded update compare the record hash first', async () => {
-  const pb = new FakePb({ work_units: [{ key: 'A', projectKey: T, data: { t: 'a' } }, { key: 'C', projectKey: T, data: { t: 'c' } }], backup_units: [{ uid: `${T}~K`, projectKey: T, data: { uid: `${T}~K`, t: 'k' } }] });
-  const s = pocketbaseMoveStore(pb, LOCK);
-  const rows = new Map([...(await s.list('workUnits')), ...(await s.list('backupUnits'))].map((r) => [r.id, r]));
-  const g = (id: string) => ({ version: rows.get(id)!.version!, ref: rows.get(id)!.ref });
-  pb.tables.get('work_units')!.find((r) => r.key === 'C')!.data = { t: 'c (late)' };
-  const res = await s.apply([
-    { op: 'create', path: 'workUnits/A', data: { t: 'not this', projectId: T } },
-    { op: 'create', path: 'workUnits/N', data: { t: 'new', projectId: T } },
-    { op: 'replace', path: 'workUnits/C', data: { t: 'not this', projectId: T }, guard: g('C') },
-    { op: 'replace', path: 'workUnits/A', data: { t: 'a2', projectId: T }, guard: g('A') },
-    { op: 'update', path: `backupUnits/${T}~K`, data: { linked: true }, guard: g(`${T}~K`) },
-  ], NO_FENCE);
-  assert.deepEqual(res.skipped, ['workUnits/A', 'workUnits/C']);
-  const wu = (k: string) => pb.tables.get('work_units')!.find((r) => r.key === k)!;
-  assert.deepEqual(wu('A').data, { t: 'a2', projectId: T });
-  assert.deepEqual(wu('N').data, { t: 'new', projectId: T });
-  assert.deepEqual(wu('C').data, { t: 'c (late)' });
-  assert.deepEqual(pb.tables.get('backup_units')![0].data, { uid: `${T}~K`, t: 'k', linked: true });
-  assert.deepEqual((await s.apply([{ op: 'update', path: `backupUnits/${T}~K`, data: { again: true }, guard: g(`${T}~K`) }], NO_FENCE)).skipped, [`backupUnits/${T}~K`], 'changed since read');
-});
 
 // ── round 25 L2: a folder named like a project that holds old-layout unit files ──
 
@@ -1750,27 +1452,6 @@ test('L2: a move with a unit folder named like the project: the folder is listed
 
 // ── round 25 L3: twin rows ──────────────────────────────────────────────────
 
-test('L3 PocketBase: old rows sharing one id are reported, none moved, not "left to move": a re-run does not claim again', async () => {
-  const seedTables = pbSeed();
-  const HASH2 = 'f0e1d2c3b4a59687';
-  seedTables.backup_units.push({ uid: 'KAR-1', projectKey: HASH2, data: { uid: 'KAR-1', identifier: 'KAR-1', sessions: {}, note: 'the other key' } });
-  const pb = new FakePb(seedTables);
-  const said: string[] = [];
-  assert.equal(await migrateProjects(GO, pbDeps(pb, said)), 0, said.join('\n'));
-  const t = said.join('\n');
-  assert.match(t, /backupUnits +rename 0; already new: 0/);
-  assert.match(t, /backupUnits +2 old row\(s\) share an id with another old row .*none of them is moved/);
-  assert.match(t, /2 old row\(s\) share an id with another old row .*none of them moved; look at them by hand:\n {4}backupUnits\/KAR-1/);
-  assert.deepEqual((pb.tables.get('backup_units') ?? []).map((r) => [r.uid, r.projectKey]).sort(), [['KAR-1', HASH], ['KAR-1', HASH2]], 'both kept as they were');
-  const c = await countV1(pocketbaseMoveStore(pb, LOCK));
-  assert.equal(c.total, 0, 'twins are not rows to move');
-  assert.equal(c.twins, 2);
-  const again: string[] = [];
-  const writes = pb.writes;
-  assert.equal(await migrateProjects(GO, pbDeps(pb, again)), 0);
-  assert.match(again.join('\n'), /Already moved/);
-  assert.equal(pb.writes, writes, 'no claim, nothing written');
-});
 
 // ── round 26 M2: fencing (every write holds only while the claim is this run's at its commit) ──
 
@@ -1885,41 +1566,7 @@ test('M2 firestoreMoveStore: each batch is one transaction that reads the claim;
   assert.equal(fs.docs.get(`projects/${T}`)?.data.name, 'karmasuite');
 });
 
-test('M2 PocketBase: each write is fenced under the lock, op by op: after a take-over mid-batch no later op lands', async () => {
-  const pb = new FakePb(pbSeed());
-  let n = 0;
-  pb.beforeWrite = (what, p) => {
-    if (!what.startsWith('create work_units') || n++ > 0) return;
-    const m = p.tables.get('meta')![0];
-    const data = m.data as Doc;
-    m.data = { ...data, projectMove: { ...(data.projectMove as Doc), by: 'mac-b', run: 'run-b' } };
-  };
-  const said: string[] = [];
-  assert.equal(await migrateProjects(GO, pbDeps(pb, said)), 1, said.join('\n'));
-  assert.match(said.join('\n'), /This move was taken over by mac-b \(mac-b\); stopping/);
-  const keys = (pb.tables.get('work_units') ?? []).map((r) => String(r.key)).sort();
-  assert.deepEqual(keys, [`${T}~KAR-1`, 'KAR-1', 'KAR-2'].sort(), 'the op already past its fence landed; the next one did not');
-});
 
-test('M5 PocketBase: the move\'s meta/settings read-modify-writes and its row writes wait for the meta-settings lock', async () => {
-  const pb = new FakePb(pbSeed());
-  const s = pocketbaseMoveStore(pb, LOCK);
-  let release!: () => void;
-  const held = withFileLock(LOCK, () => new Promise<void>((res) => (release = res))); // the board or the daemon holds it
-  await new Promise((res) => setTimeout(res, 20));
-  let landed = 0;
-  const claim = s.transactSettings(() => ({ schemaVersion: 2 })).then(() => landed++);
-  const row = s.apply([{ op: 'create', path: 'workUnits/N', data: { t: 'n', projectId: T } }], NO_FENCE).then(() => landed++);
-  await new Promise((res) => setTimeout(res, 150));
-  assert.equal(landed, 0, 'both wait while the lock is held');
-  assert.equal((pb.tables.get('meta')![0].data as Doc).schemaVersion, 1);
-  assert.equal(pb.writes, 0);
-  release();
-  await held;
-  await Promise.all([claim, row]);
-  assert.equal((pb.tables.get('meta')![0].data as Doc).schemaVersion, 2);
-  assert.ok((pb.tables.get('work_units') ?? []).some((r) => r.key === 'N'));
-});
 
 // ── round 26 M4: a re-run after done ────────────────────────────────────────
 

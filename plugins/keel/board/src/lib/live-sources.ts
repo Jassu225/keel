@@ -44,9 +44,8 @@ export interface LiveSources {
   projects: LiveSpec<ProjectDoc[]>;
 }
 
-/** The listener specs, or null where the store can't listen (PocketBase: a local server, read directly as before). */
-export function liveSources(db: DocDb | undefined, store: DeviceStore, self: string): LiveSources | null {
-  if (!db?.watch || !db.watchDoc || !store.watchSettings || !store.watchDevices || !store.watchForeignCards || !store.watchMasterRequests || !store.watchDeviceCommands) return null;
+/** The listener specs. */
+export function liveSources(db: DocDb, store: DeviceStore, self: string): LiveSources {
   return {
     settings: { name: 'settings', label: 'Shared settings (meta/settings)', attach: (d, e) => store.watchSettings!(d, e) },
     devices: { name: 'devices', label: 'Devices', attach: (d, e) => store.watchDevices!(d, e) },

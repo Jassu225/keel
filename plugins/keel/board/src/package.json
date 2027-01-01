@@ -15,10 +15,11 @@
     "@google-cloud/storage": "^7.14.0",
     "chokidar": "^3.6.0",
     "firebase-admin": "^12.7.0",
-    "pocketbase": "^0.27.0",
     "yaml": "^2.4.1"
   },
   "optionalDependencies": {
+    "@firenook/cli-darwin-arm64": "0.2.7",
+    "@firenook/cli-darwin-x64": "0.2.7",
     "fsevents": "^2.3.3"
   },
   "devDependencies": {

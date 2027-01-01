@@ -1,5 +1,5 @@
 // /api/processes — what Keel runs on this Mac, for the Processes page: every
-// keel-board process (daemon, board, PocketBase, the daemon's sleep helper, an
+// keel-board process (daemon, board, this Mac's own store, the daemon's sleep helper, an
 // update in progress, and whatever the daemon or the board started and is still
 // running), the Claude sessions the daemon published for this device, the
 // daemon's and the board's store listeners, and every Keel plugin's version.
@@ -17,13 +17,13 @@
 //        {name:'Node', version:'24.21.0'}] — the daemon's Keel version from the
 //        version-status.json it writes, the board's from the version `keel board open`
 //        recorded when it built it (.keel-board-version), Next.js from its package,
-//        Node and PocketBase from their binaries.
+//        Node and the store from their binaries.
 // POST → { pid } kills that process (SIGTERM). The pid is re-validated against a
 //        fresh `ps` scan: ONLY a process that classifies as a keel-board daemon may
 //        be killed, so a crafted request can't terminate an arbitrary pid.
 //
 // Gathered from `ps` (pid + start time + command) joined to `lsof` (pid →
-// listening TCP port). Classifies the daemon, PocketBase, and the board itself.
+// listening TCP port). Classifies the daemon, its store, and the board itself.
 import { execFileSync } from 'node:child_process';
 import { readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -66,6 +66,8 @@ interface ProcInfo {
   parentPid?: number;
 }
 
+/** This Mac's own store (src/lib/localstore.ts). */
+const STORE = 'store';
 const DAEMON = 'keel-board daemon';
 const BOARD = 'board (web)';
 
@@ -145,9 +147,9 @@ function versionsOf(name: string, pid: number, command: string): Version[] {
       const bin = program(command);
       add('Node', bin && /\/node$/.test(bin) ? binaryVersion(bin) : null);
     }
-  } else if (name === 'PocketBase') {
+  } else if (name === STORE) {
     const bin = program(command);
-    add('PocketBase', bin ? binaryVersion(bin) : null);
+    add('Firenook', bin ? binaryVersion(bin) : null);
   }
   return out;
 }
@@ -182,7 +184,7 @@ function listeningPorts(): Map<number, number> {
 function classify(command: string, port: number | null, boardPort: number): string | null {
   if (/dist\/daemon\.js\b/.test(command) || /\bdaemon\.(js|ts)\b/.test(command))
     return DAEMON;
-  if (/\bpocketbase\b/i.test(command)) return 'PocketBase';
+  if (/\bfirenook firestore\b/.test(command)) return STORE;
   if (port === boardPort && /\b(next|node)\b/.test(command)) return BOARD;
   // The daemon's sleep helper (src/lib/power.ts), built into <dataDir>/cache.
   if (/\/cache\/power-watch-[0-9a-f]{12}\b/.test(command)) return 'sleep watcher';

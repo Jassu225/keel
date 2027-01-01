@@ -1,7 +1,7 @@
 // lib/backup-runs.ts — history of backup sweeps, for the board's Activity Log (Backup rows).
 //
 // Every real sweep (daily, a board button, a removal, by hand) is one doc in the
-// store (PocketBase `backup_runs`, or Firestore's flat `backupRuns`) carrying
+// store (Firestore's flat `backupRuns`) carrying
 // the `projectId` it ran for (one run per project per sweep), written as it starts and rewritten whole as it ends. A run whose end never
 // arrived shows up anyway — "running" while its process lives, "interrupted"
 // after — instead of vanishing. Status, reindex and dry runs upload nothing and

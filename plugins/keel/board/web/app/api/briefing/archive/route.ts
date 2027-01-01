@@ -39,7 +39,7 @@ export async function POST(req: Request): Promise<NextResponse> {
       if (item.status !== 'open') continue;
       // Re-read each item right before its write, so a master `add`/`evidence`
       // that landed since the read above (or during the earlier writes) is
-      // kept. Residual race: PocketBase REST has no transaction, so a CLI write
+      // kept. Residual race: this is not one transaction, so a CLI write
       // in the gap between this read and the put is still overwritten.
       const [fresh] = await getBriefingItems([item.uid]);
       if (!fresh || fresh.status !== 'open') continue;

@@ -2,10 +2,8 @@
 // useBoard — the board's store subscription (one instance, in
 // lib/boardData.tsx's provider; pages read it with useBoardData()). It subscribes to the
 // devices, the shared settings, the projects, work-units, and in-project sessions in real time and keeps the board
-// components provider-agnostic: they never import a backend. Which backend it
-// talks to is decided by cfg.dbProvider (resolved identically on the daemon):
-//   - pocketbase (default): REST initial load + SSE realtime, local server.
-//   - firestore: the board server's live stream (app/api/store/live, firebase-admin).
+// components free of it: they never talk to the store. It comes from the
+// board server's live stream (app/api/store/live, firebase-admin).
 //
 // One board for several devices: `devices` holds every device's record (its
 // worktrees, Inbox, last Linear read), `settings` is meta/settings (null until
@@ -17,7 +15,6 @@
 // (lib/projects.ts, lib/selectedProject.tsx).
 import { useEffect, useRef, useState } from 'react';
 import { openLive, type LiveStatus } from './liveStore';
-import { getPb } from './pocketbase';
 import type { BoardConfig, DeviceDoc, ProjectDoc, ReminderDoc, SessionDoc, SettingsDoc, WorkUnitDoc } from './types';
 
 export interface BoardData {
@@ -35,7 +32,7 @@ export interface BoardData {
   reminders: ReminderDoc[];
   connected: boolean;
   /** Firestore offline mode: are the live listeners up, and how many writes
-   * wait in the outbox. null with PocketBase. */
+   * wait in the outbox. */
   storeStatus: LiveStatus | null;
   /** Re-pull everything from the store. Reusable by any UI action (e.g. after
    * removing a worktree) and by the header's manual refresh button. The live
@@ -61,9 +58,6 @@ export function useBoard(cfg: BoardConfig): BoardData {
     const register = (fn: () => Promise<void>): void => {
       reloadRef.current = fn;
     };
-    if (cfg.dbProvider === 'pocketbase') {
-      return subscribePocketbase(cfg, setters, register);
-    }
     return subscribeFirestore(cfg, setters, register);
   }, [cfg]);
 
@@ -94,82 +88,6 @@ interface Setters {
 
 type RegisterReload = (fn: () => Promise<void>) => void;
 
-/** PocketBase: one REST load up front, then re-load on any matching SSE event.
- * The dataset is small, so re-fetching the full list on change is simpler and
- * flicker-free compared with merging per-record deltas. */
-function subscribePocketbase(cfg: BoardConfig, s: Setters, register: RegisterReload): () => void {
-  const pb = getPb(cfg);
-  let cancelled = false;
-
-  const reload = async (): Promise<void> => {
-    try {
-      const [devs, meta, projs, wus, sess, rems] = await Promise.all([
-        pb
-          .collection('devices')
-          .getFullList()
-          .then((rs) => rs.map((r) => ({ ...(r.data as DeviceDoc), deviceId: String(r.key) })))
-          .catch(() => [] as DeviceDoc[]),
-        pb
-          .collection('meta')
-          .getFirstListItem(pb.filter('key={:k}', { k: 'settings' }))
-          .then((r) => r.data as SettingsDoc)
-          .catch(() => null),
-        pb
-          .collection('projects')
-          .getFullList()
-          // The legacy meta/project row shares the table: it has no name or colour.
-          .then((rs) =>
-            rs
-              .map((r) => ({ ...(r.data as ProjectDoc), uid: String(r.key) }))
-              .filter((p) => typeof p.name === 'string' && typeof p.colour === 'string'),
-          )
-          .catch(() => [] as ProjectDoc[]),
-        pb
-          .collection('work_units')
-          .getFullList()
-          .then((rs) => rs.map((r) => r.data as WorkUnitDoc)),
-        pb
-          .collection('sessions')
-          .getFullList({ filter: 'inProject=true' })
-          .then((rs) => rs.map((r) => r.data as SessionDoc)),
-        pb
-          .collection('reminders')
-          .getFullList()
-          .then((rs) => rs.map((r) => r.data as ReminderDoc))
-          .catch(() => [] as ReminderDoc[]),
-      ]);
-      if (cancelled) return;
-      s.setConnected(true);
-      s.setDevices(devs);
-      s.setSettings(meta);
-      s.setProjects(projs);
-      s.setWorkUnits(wus);
-      s.setSessions(sess);
-      s.setReminders(rems);
-    } catch {
-      if (!cancelled) s.setConnected(false);
-    }
-  };
-
-  register(reload);
-  void reload();
-
-  // Every project's rows: the board filters on the client, as it does on Firestore.
-  const cols = ['devices', 'meta', 'projects', 'work_units', 'sessions', 'reminders'];
-  for (const col of cols) {
-    pb.collection(col)
-      .subscribe('*', () => void reload())
-      .catch(() => {
-        // realtime unavailable (or the collection predates the migration) — the initial load still rendered
-      });
-  }
-
-  return () => {
-    cancelled = true;
-    for (const col of cols) pb.collection(col).unsubscribe().catch(() => {});
-  };
-}
-
 /** Firestore: the board's server streams the store (app/api/store/live); the
  * browser never talks to Firestore itself. */
 function subscribeFirestore(cfg: BoardConfig, s: Setters, register: RegisterReload): () => void {
@@ -177,7 +95,7 @@ function subscribeFirestore(cfg: BoardConfig, s: Setters, register: RegisterRelo
     onSnap: (key, docs) => {
       if (key === 'devices') s.setDevices(docs as DeviceDoc[]);
       else if (key === 'settings') s.setSettings((docs[0] as SettingsDoc | undefined) ?? null);
-      // A legacy per-project doc from before devices shares the collection: it has no name or colour (as on PocketBase above).
+      // A legacy per-project doc from before devices shares the collection: it has no name or colour.
       else if (key === 'projects') s.setProjects((docs as ProjectDoc[]).filter((p) => typeof p.uid === 'string' && typeof p.name === 'string' && typeof p.colour === 'string'));
       else if (key === 'workUnits') s.setWorkUnits(docs as WorkUnitDoc[]);
       else if (key === 'sessions') s.setSessions(docs as SessionDoc[]);

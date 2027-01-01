@@ -12,7 +12,7 @@
 // Status comes from the daemon's backup-status.json (Firestore: kept current
 // from its listeners, the bucket listed only after a backup; lib/daemonFiles.ts),
 // so the board's polls read no store and list no bucket. Without a fresh file
-// (PocketBase, the daemon down) it comes from the CLI (`transcript-backup
+// (the daemon down) it comes from the CLI (`transcript-backup
 // --status`, below), which lists the bucket and reads the store once per call.
 // `lastSweepAt` is when the last sweep finished.
 //

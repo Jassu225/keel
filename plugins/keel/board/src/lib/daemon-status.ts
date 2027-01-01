@@ -19,13 +19,14 @@ export interface DaemonStatusFile {
   /** board/'s content this daemon was started from (<daemon>/build.json boardHash); absent from an older daemon or bootstrap. */
   boardHash?: string;
   dev: boolean;
-  store: 'firestore' | 'pocketbase';
+  /** `cloud` (Firestore) or `local`; `firestore` / `pocketbase` from a daemon before keel 2.59.0. */
+  store: 'cloud' | 'local';
   /** Listeners stopped for the Mac's sleep (lib/power.ts). */
   paused: boolean;
   pausedSince: string | null;
-  /** The sleep helper; null on PocketBase (no listeners to stop). */
+  /** The sleep helper; null when it is not built. */
   power: PowerWatchStatus | null;
-  /** One per collection the daemon follows (lib/live-mirror.ts); empty on PocketBase. */
+  /** One per collection the daemon follows (lib/live-mirror.ts). */
   listeners: LiveStatus[];
   /** The plugin jobs of the followed projects (lib/plugin-jobs-runner.ts); absent from an older daemon. */
   jobs?: JobStatus[];

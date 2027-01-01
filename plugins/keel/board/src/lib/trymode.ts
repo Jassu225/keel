@@ -1,7 +1,7 @@
 // lib/trymode.ts — "try mode": KEEL_TRY=1, set only by stash/bin/keel-board-try. A second,
 // separate keel-board for trying a branch on one project without touching the live
-// one: its own data folder (datadir.mjs), launchd label, board and PocketBase
-// ports, and a PocketBase store only. Everything that reaches outside those
+// one: its own data folder (datadir.mjs), launchd label, board and store
+// ports, and a local store only. Everything that reaches outside those
 // (shared memory, the master session, self-update, release announcements, the
 // cloud backup sweep) is off in the daemon; this file is the one place that
 // says which, so a new side effect is gated here and nowhere else.
@@ -12,11 +12,11 @@ export { tryDataDir };
 /** launchd label of the live daemon, and of the try one. */
 export const LIVE_LABEL = 'com.keel.board';
 export const TRY_LABEL = 'com.keel.board.try';
-/** Ports: the live defaults and the try ones (KEEL_TRY_BOARD_PORT / KEEL_TRY_PB_PORT override them, for tests; never to a live port). */
+/** Ports: the live defaults and the try ones (KEEL_TRY_BOARD_PORT / KEEL_TRY_STORE_PORT override them, for tests; never to a live port). */
 export const LIVE_BOARD_PORT = 4317;
-export const LIVE_PB_PORT = 8090;
+export const LIVE_STORE_PORT = 8090;
 export const TRY_BOARD_PORT = 4318;
-export const TRY_PB_PORT = 8091;
+export const TRY_STORE_PORT = 8091;
 
 /** Whether this process runs in try mode (KEEL_TRY=1). */
 export function tryMode(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -34,10 +34,10 @@ function validPort(v: string | undefined): number | null {
  * what listens or runs there, so the try setup must not own them), never the
  * other try port, and a real port number; a value that fails any of that is
  * not used, the default is (4318 / 8091), and `problem` says why. Only
- * KEEL_TRY_BOARD_PORT / KEEL_TRY_PB_PORT are read: the plugin options are ignored
+ * KEEL_TRY_BOARD_PORT / KEEL_TRY_STORE_PORT are read: the plugin options are ignored
  * in try mode (Claude may fill them with the live ports).
  */
-export function tryPorts(env: NodeJS.ProcessEnv = process.env): { board: number; pb: number; problem: string | null } {
+export function tryPorts(env: NodeJS.ProcessEnv = process.env): { board: number; store: number; problem: string | null } {
   const problems: string[] = [];
   const one = (name: string, raw: string | undefined, dflt: number): number => {
     if (raw === undefined || raw === '') return dflt;
@@ -46,27 +46,27 @@ export function tryPorts(env: NodeJS.ProcessEnv = process.env): { board: number;
       problems.push(`${name}=${raw} is not a port number`);
       return dflt;
     }
-    if (n === LIVE_BOARD_PORT || n === LIVE_PB_PORT) {
-      problems.push(`${name}=${raw} is the live keel-board's ${n === LIVE_BOARD_PORT ? 'board' : 'PocketBase'} port`);
+    if (n === LIVE_BOARD_PORT || n === LIVE_STORE_PORT) {
+      problems.push(`${name}=${raw} is the live keel-board's ${n === LIVE_BOARD_PORT ? 'board' : 'store'} port`);
       return dflt;
     }
     return n;
   };
   let board = one('KEEL_TRY_BOARD_PORT', env.KEEL_TRY_BOARD_PORT, TRY_BOARD_PORT);
-  let pb = one('KEEL_TRY_PB_PORT', env.KEEL_TRY_PB_PORT, TRY_PB_PORT);
-  if (board === pb) {
-    problems.push(`the try board and PocketBase ports are both ${board}`);
+  let store = one('KEEL_TRY_STORE_PORT', env.KEEL_TRY_STORE_PORT, TRY_STORE_PORT);
+  if (board === store) {
+    problems.push(`the try board and store ports are both ${board}`);
     board = TRY_BOARD_PORT;
-    pb = TRY_PB_PORT;
+    store = TRY_STORE_PORT;
   }
-  return { board, pb, problem: problems.length ? problems.join('; ') : null };
+  return { board, store, problem: problems.length ? problems.join('; ') : null };
 }
 
 /** Why the try ports in the environment are refused (the defaults are used instead), or null. */
 export function tryPortsRefusal(env: NodeJS.ProcessEnv = process.env): string | null {
   if (!tryMode(env)) return null;
   const { problem } = tryPorts(env);
-  return problem && `try mode refuses its ports: ${problem}. Defaults: board ${TRY_BOARD_PORT}, PocketBase ${TRY_PB_PORT}.`;
+  return problem && `try mode refuses its ports: ${problem}. Defaults: board ${TRY_BOARD_PORT}, store ${TRY_STORE_PORT}.`;
 }
 
 /**
@@ -77,26 +77,14 @@ export function tryBoardPort(env: NodeJS.ProcessEnv = process.env): number | nul
   return tryMode(env) ? tryPorts(env).board : null;
 }
 
-/** The PocketBase port in try mode: 8091 (tryPorts). Null outside try mode. */
-export function tryPocketbasePort(env: NodeJS.ProcessEnv = process.env): number | null {
-  return tryMode(env) ? tryPorts(env).pb : null;
+/** The local store's port in try mode: 8091 (tryPorts). Null outside try mode. */
+export function tryStorePort(env: NodeJS.ProcessEnv = process.env): number | null {
+  return tryMode(env) ? tryPorts(env).store : null;
 }
 
 /** The launchd label for this mode. */
 export function launchdLabel(env: NodeJS.ProcessEnv = process.env): string {
   return tryMode(env) ? TRY_LABEL : LIVE_LABEL;
-}
-
-/**
- * Why try mode cannot run on this store, or null. Only PocketBase (a local
- * folder of its own): a Firestore database is shared with the live setup.
- */
-export function tryStoreRefusal(provider: string, env: NodeJS.ProcessEnv = process.env): string | null {
-  if (!tryMode(env) || provider === 'pocketbase') return null;
-  return (
-    `try mode needs the PocketBase store, not ${provider}: a Firestore database is shared with your normal keel-board, ` +
-    'and a test board must not write into it. Unset db_provider / DB_PROVIDER for the try setup.'
-  );
 }
 
 /** The daemon's side effects, each on or off. In try mode only the local ones stay on. */
@@ -139,7 +127,7 @@ export function tryModeLogLine(env: NodeJS.ProcessEnv = process.env): string | n
     !g.jobs && 'plugin jobs',
   ].filter(Boolean);
   return (
-    `TRY MODE (KEEL_TRY=1): label ${TRY_LABEL}, board port ${tryBoardPort(env)}, PocketBase port ${tryPocketbasePort(env)}, ` +
-    `PocketBase store only; off: ${off.join(', ')}`
+    `TRY MODE (KEEL_TRY=1): label ${TRY_LABEL}, board port ${tryBoardPort(env)}, store port ${tryStorePort(env)}, ` +
+    `local store only; off: ${off.join(', ')}`
   );
 }

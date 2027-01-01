@@ -98,7 +98,7 @@ export function tryCarry(env: NodeJS.ProcessEnv = process.env): { env: Record<st
     return { error: `try mode (KEEL_TRY=1) but this daemon lacks ${missing.join(', ')}: not opening a session that could not stay in try mode (it would run against the live ~/.keel/config)` };
   }
   const board = env.KEEL_TRY_BOARD_PORT || '4318';
-  const pb = env.KEEL_TRY_PB_PORT || '8091';
+  const store = env.KEEL_TRY_STORE_PORT || '8091';
   const carried: Record<string, string> = {
     KEEL_TRY: '1',
     KEEL_BOARD_DATA: env.KEEL_BOARD_DATA!,
@@ -106,10 +106,10 @@ export function tryCarry(env: NodeJS.ProcessEnv = process.env): { env: Record<st
     KEEL_ROOT_KEEL: env.KEEL_ROOT_KEEL!,
     KEEL_ROOT_KEEL_BOARD: env.KEEL_ROOT_KEEL_BOARD!,
     KEEL_TRY_BOARD_PORT: board,
-    KEEL_TRY_PB_PORT: pb,
+    KEEL_TRY_STORE_PORT: store,
     CLAUDE_PLUGIN_OPTION_board_port: board,
-    CLAUDE_PLUGIN_OPTION_pocketbase_port: pb,
-    CLAUDE_PLUGIN_OPTION_db_provider: 'pocketbase',
+    CLAUDE_PLUGIN_OPTION_store_port: store,
+    CLAUDE_PLUGIN_OPTION_db_provider: 'local',
     KEEL_PROJECT_ROOT_PATH: '',
     KEEL_MEMORY_DIR: '',
   };

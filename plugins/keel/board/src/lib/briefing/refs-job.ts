@@ -1,6 +1,6 @@
 // lib/briefing/refs-job.ts — the daemon's `deskRefs` job for one project: the
 // open items that were written without Desk references (offline, writes queued,
-// PocketBase from the board, no unit prefix then) and the ones from before
+// no unit prefix then) and the ones from before
 // references existed get theirs. The items' creators give them as they write
 // (refsForNewItem); this only fills in. See refs.ts for the scheme.
 import type { BriefingItemDoc, BriefingStore } from '../db/types.js';

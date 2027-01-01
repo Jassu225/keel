@@ -5,12 +5,6 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
 
 ## Keel (updates and guards)
 
-- **PocketBase: its security and technology gaps** (user, 2026-12-18: shelved then; next to
-  pick since 2027-01-01: one Mac without Firestore is a case that must work well). The list, what was tried and what was found to work:
-  `docs/pocketbase-gaps.md`. In short: every collection open with no login, a web page may
-  write (`--origins` doesn't stop it; a `pb_hooks` guard did in a scratch run), no live
-  updates in the daemon on Node 24, no device message board, no TTL.
-
 - **Shared memory as a part of Keel, for every project and both apps** (user,
   2026-12-23; parked by the user on 2026-12-31). Today the sync between Macs is KarmaSuite's plugin's (`ks-karmasuite`,
   jobs `memory-push` and `memory-pull`), only for its project, and carries Claude
@@ -246,7 +240,7 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
 - **TTLs for the whole store** (user, 2026-12-18). Records are kept by hand-written rules
   per collection today (device commands 30 days, the newest 10 master handoffs, …) or
   not cleaned at all. Decide one approach for every keel-board collection, Firestore TTL
-  policies or the daemon's own sweep (PocketBase has no TTL), and how long each kind is
+  policies or the daemon's own sweep (the local store: check whether Firenook has TTL), and how long each kind is
   kept: keel-messaging's messages first, then the rest.
 
 - **Pin the allow rules in `~/.codex/rules/default.rules`.** Codex matches an

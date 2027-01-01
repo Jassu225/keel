@@ -8,7 +8,7 @@
 #                   with this clone's plugins (--plugin-dir). The try daemon and
 #                   board start from that session's SessionStart hook.
 #   keel-board-try open     open the try board (http://localhost:4318)
-#   keel-board-try stop     stop the try daemon, board and PocketBase (and only those),
+#   keel-board-try stop     stop the try daemon, board and store (and only those),
 #                   then print how to add each try project in normal mode
 #   keel-board-try status   the try job, ports, data folder and project list
 #   keel-board-try clean    after stop: delete the try data folder, config folder and plist
@@ -20,8 +20,8 @@
 #                   KEEL_PROJECT_ROOT_PATH and KEEL_MEMORY_DIR; never projects.json;
 #                   secrets stay in the shared Keychain)
 #   launchd job     com.keel.board.try                   (normal: com.keel.board)
-#   ports           board 4318, PocketBase 8091               (normal: 4317, 8090)
-#   store           PocketBase only, a fresh one (a Firestore store is refused)
+#   ports           board 4318, store 8091               (normal: 4317, 8090)
+#   store           its own on this Mac, a fresh one (never a Firestore)
 #   daemon          no shared-memory sync, no master session, no self-update, no
 #                   release announce, no cloud backup sweep
 # Time logs still go to the real ~/.claude/keel-time, on purpose.
@@ -57,28 +57,28 @@ LIVE_CONFIG="$HOME/.keel/config"
 TRY_LABEL="com.keel.board.try"
 TRY_PLIST="$HOME/Library/LaunchAgents/$TRY_LABEL.plist"
 BOARD_PORT="${KEEL_TRY_BOARD_PORT:-4318}"
-PB_PORT="${KEEL_TRY_PB_PORT:-8091}"
+STORE_PORT="${KEEL_TRY_STORE_PORT:-8091}"
 BOARD_URL="http://localhost:$BOARD_PORT"
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'keel-board-try: %s\n' "$*" >&2; exit 1; }
 
-# The try ports (KEEL_TRY_BOARD_PORT / KEEL_TRY_PB_PORT can override the defaults, for
+# The try ports (KEEL_TRY_BOARD_PORT / KEEL_TRY_STORE_PORT can override the defaults, for
 # tests) are never the normal ones and never each other: `stop` kills what listens
-# on them, so 8090 here would stop the normal PocketBase.
+# on them, so 8090 here would stop the normal store.
 check_ports() {
   local name val
-  for name in "board:$BOARD_PORT" "PocketBase:$PB_PORT"; do
+  for name in "board:$BOARD_PORT" "store:$STORE_PORT"; do
     val="${name#*:}"
     case "$val" in
       "" | *[!0-9]*) die "the try ${name%%:*} port '$val' is not a number" ;;
     esac
     [ "$val" -ge 1 ] && [ "$val" -le 65535 ] || die "the try ${name%%:*} port $val is not a port number (1-65535)"
     case "$val" in
-      4317 | 8090) die "the try ${name%%:*} port $val is the normal keel-board's port: try mode never uses it (defaults: board 4318, PocketBase 8091)" ;;
+      4317 | 8090) die "the try ${name%%:*} port $val is the normal keel-board's port: try mode never uses it (defaults: board 4318, store 8091)" ;;
     esac
   done
-  [ "$BOARD_PORT" != "$PB_PORT" ] || die "the try board and PocketBase ports are both $BOARD_PORT: they must differ"
+  [ "$BOARD_PORT" != "$STORE_PORT" ] || die "the try board and store ports are both $BOARD_PORT: they must differ"
   return 0
 }
 
@@ -86,7 +86,7 @@ check_ports() {
 try_env() {
   check_ports
   # Anything of the normal setup's store or cloud that the shell might carry.
-  unset POCKETBASE_URL DB_PROVIDER FIRESTORE_MODE FIREBASE_PROJECT_ID FIRESTORE_CREDENTIALS \
+  unset DB_PROVIDER FIRESTORE_MODE FIREBASE_PROJECT_ID FIRESTORE_CREDENTIALS \
         FIREBASE_CLIENT_EMAIL FIREBASE_PRIVATE_KEY FIRESTORE_EMULATOR_HOST \
         KEEL_MASTER_DIR \
         CLAUDE_PLUGIN_OPTION_firestore_mode CLAUDE_PLUGIN_OPTION_gcp_project_id \
@@ -103,10 +103,10 @@ try_env() {
   export KEEL_ROOT_KEEL="$KEEL_DIR"
   export KEEL_ROOT_KEEL_BOARD="$FLOW_ROOT"
   export CLAUDE_PLUGIN_OPTION_board_port="$BOARD_PORT"
-  export CLAUDE_PLUGIN_OPTION_pocketbase_port="$PB_PORT"
-  export CLAUDE_PLUGIN_OPTION_db_provider=pocketbase
+  export CLAUDE_PLUGIN_OPTION_store_port="$STORE_PORT"
+  export CLAUDE_PLUGIN_OPTION_db_provider=local
   export KEEL_TRY_BOARD_PORT="$BOARD_PORT"
-  export KEEL_TRY_PB_PORT="$PB_PORT"
+  export KEEL_TRY_STORE_PORT="$STORE_PORT"
 }
 
 # --- the try Keel config folder -------------------------------------------------
@@ -203,7 +203,7 @@ TRY MODE
   data        $TRY_DATA
   Keel config   $TRY_CONFIG
   job         $TRY_LABEL   (normal: com.keel.board, untouched)
-  store       PocketBase on port $PB_PORT, fresh; not shared with other Macs
+  store       on this Mac, port $STORE_PORT, fresh; not shared with other Macs
   off         shared memory sync, master session, self-update, release announce, cloud backup
   stop        keel-board-try stop      open the board: keel-board-try open      remove all: keel-board-try clean
 Starting Claude in $folder with this clone's keel and keel-board...
@@ -269,7 +269,7 @@ cmd_status() {
   fi
   say "try job   $TRY_LABEL: $state"
   local p
-  for p in "board:$BOARD_PORT" "pocketbase:$PB_PORT"; do
+  for p in "board:$BOARD_PORT" "store:$STORE_PORT"; do
     if lsof -ti tcp:"${p#*:}" -sTCP:LISTEN >/dev/null 2>&1; then say "port      ${p#*:} (${p%%:*}): listening"; else say "port      ${p#*:} (${p%%:*}): free"; fi
   done
   say "board     $BOARD_URL"

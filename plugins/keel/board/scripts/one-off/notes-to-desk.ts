@@ -44,7 +44,7 @@ async function main(): Promise<number> {
   const { notesToDesk, untagged } = await import('../../src/lib/briefing/notes-to-desk.js');
 
   // A sandboxed shell (a Claude session, its `!` commands) can't read .env files
-  // and would quietly fall back to PocketBase: say so instead.
+  // and would quietly take the local store: say so instead.
   const envPath = `${picked.dir}/.env`;
   try {
     (await import('node:fs')).readFileSync(envPath);
@@ -56,8 +56,8 @@ async function main(): Promise<number> {
     }
   }
   const cfg = loadConfig();
-  if (cfg.dbProvider !== 'firestore') {
-    console.error(`the store is ${cfg.dbProvider}: this script is for the shared Firestore store`);
+  if (cfg.storeMode !== 'cloud') {
+    console.error(`the store is this Mac's own: this script is for the shared Firestore store`);
     return 1;
   }
   const provider = createProvider(cfg);

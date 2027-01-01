@@ -24,8 +24,7 @@
 // arrives before the tick that sees the gap is judged the same way.
 //
 // The last data stays readable while a listener is down (`live` says whether it
-// is current). Where the store has no listeners (PocketBase, a local server),
-// nothing is added here and the jobs read the store directly.
+// is current).
 import type { Unsubscribe } from './db/types.js';
 
 export interface LiveSpec<T> {

@@ -12,8 +12,8 @@
 # TRY MODE (KEEL_TRY=1, set only by stash/bin/keel-board-try): a second, separate keel-board
 # for trying this clone on one project. Own data folder (~/.claude/plugins/data/
 # keel-board/try, KEEL_BOARD_DATA overrides), own launchd job (com.keel.board.try),
-# own ports (board 4318, PocketBase 8091), PocketBase only (a Firestore store is
-# refused here: it is shared with the normal keel-board). Step 1's move/rename/
+# own ports (board 4318, store 8091), always a store of its own on this Mac (never
+# the Firestore the normal keel-board shares). Step 1's move/rename/
 # symlink is skipped whole, and nothing of the normal setup is stopped,
 # renamed or rewritten: not its job, its plist, its folder or port 4317.
 # Run as the SessionStart hook (KEEL_BOARD_HOOK=1, keel's hooks.json), it does nothing
@@ -33,15 +33,15 @@ TRY=0
 if [ "$TRY" = 1 ]; then
   LABEL="com.keel.board.try"
   TRY_BOARD_PORT="${KEEL_TRY_BOARD_PORT:-4318}"
-  TRY_PB_PORT="${KEEL_TRY_PB_PORT:-8091}"
+  TRY_STORE_PORT="${KEEL_TRY_STORE_PORT:-8091}"
   # Never the normal keel-board's ports (4317, 8090), never each other, numbers
   # only: a try board on a live port could stop or answer for the live one.
-  case "$TRY_BOARD_PORT$TRY_PB_PORT" in *[!0-9]*) TRY_PORT_BAD=1 ;; esac
-  if [ -n "${TRY_PORT_BAD:-}" ] || [ -z "$TRY_BOARD_PORT" ] || [ -z "$TRY_PB_PORT" ] \
+  case "$TRY_BOARD_PORT$TRY_STORE_PORT" in *[!0-9]*) TRY_PORT_BAD=1 ;; esac
+  if [ -n "${TRY_PORT_BAD:-}" ] || [ -z "$TRY_BOARD_PORT" ] || [ -z "$TRY_STORE_PORT" ] \
      || [ "$TRY_BOARD_PORT" = 4317 ] || [ "$TRY_BOARD_PORT" = 8090 ] \
-     || [ "$TRY_PB_PORT" = 4317 ] || [ "$TRY_PB_PORT" = 8090 ] \
-     || [ "$TRY_BOARD_PORT" = "$TRY_PB_PORT" ]; then
-    echo "[keel-board] try mode: ports $TRY_BOARD_PORT / $TRY_PB_PORT refused (not 4317 or 8090, not equal, numbers only): nothing started" >&2
+     || [ "$TRY_STORE_PORT" = 4317 ] || [ "$TRY_STORE_PORT" = 8090 ] \
+     || [ "$TRY_BOARD_PORT" = "$TRY_STORE_PORT" ]; then
+    echo "[keel-board] try mode: ports $TRY_BOARD_PORT / $TRY_STORE_PORT refused (not 4317 or 8090, not equal, numbers only): nothing started" >&2
     exit 0
   fi
   # Its own Keel config folder (stash/bin/keel-board-try makes it): never ~/.keel/config.
@@ -241,38 +241,25 @@ if [ "${KEEL_BOARD_IF_DOWN:-}" = 1 ] && [ "$TRY" = 0 ] && [ -f "$DAEMON_DIR/dist
   exit 0
 fi
 
-# The store, decided before anything is built (try mode refuses Firestore here).
-# Resolve the effective provider the SAME way the daemon/board do (see
-# src/lib/config.ts): explicit db_provider wins; else firestore iff a cloud
-# project is configured; else pocketbase (the zero-config local default).
+# The store, resolved the SAME way the daemon and the board do (src/lib/config.ts
+# storeMode): `local`, this Mac's own, unless the person moved it online (`cloud`).
+# The local one the daemon runs (src/lib/localstore.ts; its program comes with the
+# npm install below). Try mode is always local.
 # The raw names in $DATA_DIR/.env count too (the daemon and board load that file).
 # Always exit 0: a missing .env is "no value", and a failing $(envval …) in a
 # plain assignment would stop the script under set -e.
 ENV_FILE="$(kh_board_file "$DATA_DIR" env)"
 envval() { [ -f "$ENV_FILE" ] || return 0; sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*['\"]\{0,1\}\([^'\"]*\)['\"]\{0,1\}[[:space:]]*$/\1/p" "$ENV_FILE" | tail -1; }
-# A file that does not end with a newline gets one before a line is appended to it.
-env_end_newline() {
-  [ -s "$1" ] || return 0
-  [ -z "$(tail -c 1 "$1")" ] || printf '\n' >>"$1"
-}
 : "${CLAUDE_PLUGIN_OPTION_db_provider:=$(envval DB_PROVIDER)}"
 : "${CLAUDE_PLUGIN_OPTION_firestore_mode:=$(envval FIRESTORE_MODE)}"
 : "${CLAUDE_PLUGIN_OPTION_gcp_project_id:=$(envval FIREBASE_PROJECT_ID)}"
-DBP="${CLAUDE_PLUGIN_OPTION_db_provider:-}"
-if [ -z "$DBP" ]; then
-  if [ "${CLAUDE_PLUGIN_OPTION_firestore_mode:-emulator}" = "cloud" ] \
-     && [ -n "${CLAUDE_PLUGIN_OPTION_gcp_project_id:-}" ]; then
-    DBP=firestore
-  else
-    DBP=pocketbase
-  fi
-fi
-
-if [ "$TRY" = 1 ] && [ "$DBP" != "pocketbase" ]; then
-  MSG="try mode (KEEL_TRY=1) needs the PocketBase store, not $DBP: a Firestore database is shared with your normal keel-board and a test board must not write into it. Nothing was started. Unset db_provider / DB_PROVIDER for the try setup."
-  echo "[keel-board] $MSG" >&2
-  [ "${KEEL_BOARD_HOOK:-}" = 1 ] && jq -nc --arg m "keel-board (try): $MSG" '{systemMessage: $m}'
-  exit 0
+STORE=local
+if [ "$TRY" = 0 ] && [ "${CLAUDE_PLUGIN_OPTION_firestore_mode:-}" = cloud ]; then
+  case "${CLAUDE_PLUGIN_OPTION_db_provider:-}" in
+    local | pocketbase) ;; # pocketbase: a board from before keel 2.59.0
+    firestore) STORE=cloud ;;
+    *) [ -z "${CLAUDE_PLUGIN_OPTION_gcp_project_id:-}" ] || STORE=cloud ;;
+  esac
 fi
 
 if ! kb_lock; then
@@ -314,6 +301,10 @@ else
     fi
   fi
 fi
+# The local store's program is an optional package: npm says 0 when it could not
+# fetch it, and a data folder moved to a Mac with another processor has the wrong one.
+STORE_BIN="$DAEMON_DIR/node_modules/@firenook/cli-darwin-$(node -p process.arch 2>/dev/null || true)/bin/firenook"
+if [ "$STORE" = local ] && [ ! -x "$STORE_BIN" ]; then NEED_BUILD=1; fi
 
 # The release the daemon reports (board/'s manifest version, keel's, not its
 # package.json) and the plugin folder it came from: <daemon>/build.json. A new
@@ -387,6 +378,9 @@ if [ "$NEED_BUILD" = "1" ]; then
     exit 1
   fi
   rm -rf "$DAEMON_DIR/dist.prev" "$DAEMON_DIR/.unbuilt"
+  if [ "$STORE" = local ] && [ ! -x "$STORE_BIN" ]; then
+    echo "[keel-board] npm could not fetch this Mac's store ($STORE_BIN): run keel board start again with a connection" >&2
+  fi
 fi
 if [ "$NEED_BUILD" = "1" ] || [ "$BUILD_STALE" = "1" ]; then
   mkdir -p "$DAEMON_DIR"
@@ -397,57 +391,8 @@ if [ "$NEED_BUILD" = "1" ] || [ "$BUILD_STALE" = "1" ]; then
   mv "$DAEMON_DIR/build.json.tmp" "$DAEMON_DIR/build.json"
 fi
 
-# 2b) PocketBase store -------------------------------------------------------
-PB_VERSION=0.39.2
-if [ "$DBP" = "pocketbase" ]; then
-  PB_DIR="$DATA_DIR/pocketbase"
-  mkdir -p "$PB_DIR"
-  # Schema migrations are always refreshed from the bundled plugin.
-  rm -rf "$PB_DIR/pb_migrations"
-  cp -R "$PLUGIN_ROOT/pocketbase/pb_migrations" "$PB_DIR/pb_migrations"
-
-  if [ ! -x "$PB_DIR/pocketbase" ]; then
-    OS="$(uname -s | tr '[:upper:]' '[:lower:]')"
-    ARCH="$(uname -m)"
-    case "$ARCH" in
-      x86_64 | amd64) ARCH=amd64 ;;
-      arm64 | aarch64) ARCH=arm64 ;;
-    esac
-    ASSET="pocketbase_${PB_VERSION}_${OS}_${ARCH}.zip"
-    URL="https://github.com/pocketbase/pocketbase/releases/download/v${PB_VERSION}/${ASSET}"
-    echo "[keel-board] downloading PocketBase ${PB_VERSION} (${OS}/${ARCH})" >&2
-    TMP_ZIP="$(mktemp -t keel-board-pb)"
-    if curl -fsSL "$URL" -o "$TMP_ZIP"; then
-      unzip -o -q "$TMP_ZIP" pocketbase -d "$PB_DIR"
-      chmod +x "$PB_DIR/pocketbase"
-    else
-      echo "[keel-board] PocketBase download failed ($URL) — board store unavailable until resolved" >&2
-    fi
-    rm -f "$TMP_ZIP"
-  fi
-
-  # Ensure a superuser exists so the first-run admin installer doesn't block.
-  # (Operational reads/writes use public collection rules — no auth needed.)
-  if [ -x "$PB_DIR/pocketbase" ]; then
-    PB_EMAIL="keel-board@example.com"
-    if grep -q '^POCKETBASE_ADMIN_PASSWORD=' "$ENV_FILE" 2>/dev/null; then
-      PB_PASS="$(grep '^POCKETBASE_ADMIN_PASSWORD=' "$ENV_FILE" | head -1 | cut -d= -f2-)"
-    else
-      # Finite input → no SIGPIPE (a piped `tr </dev/urandom | head` aborts the
-      # script under `set -o pipefail`).
-      PB_PASS="$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | cut -c1-24)"
-      mkdir -p "$(dirname "$ENV_FILE")"
-      env_end_newline "$ENV_FILE"
-      printf 'POCKETBASE_ADMIN_EMAIL=%s\nPOCKETBASE_ADMIN_PASSWORD=%s\n' \
-        "$PB_EMAIL" "$PB_PASS" >>"$ENV_FILE"
-    fi
-    "$PB_DIR/pocketbase" superuser upsert "$PB_EMAIL" "$PB_PASS" \
-      --dir="$PB_DIR/pb_data" --migrationsDir="$PB_DIR/pb_migrations" >/dev/null 2>&1 || true
-  fi
-fi
-
-# 2c) Firestore key check -----------------------------------------------------
-if [ "$DBP" = "firestore" ]; then
+# 2b) Firestore key check -----------------------------------------------------
+if [ "$STORE" = cloud ]; then
   FS_CRED="${CLAUDE_PLUGIN_OPTION_firestore_credentials:-$(envval FIRESTORE_CREDENTIALS)}"
   if [ -n "$FS_CRED" ] && [ ! -r "$(expand_home "$FS_CRED")" ]; then
     echo "[keel-board] Firestore key $FS_CRED is not readable — the daemon can't reach the store (keel setup store firestore ...)" >&2
@@ -476,12 +421,12 @@ emit_env() {
       [ -n "$v" ] || continue
       printf '    <key>CLAUDE_PLUGIN_OPTION_%s</key><string>%s</string>\n' "$k" "$v"
     done
-    printf '    <key>CLAUDE_PLUGIN_OPTION_db_provider</key><string>pocketbase</string>\n'
-    printf '    <key>CLAUDE_PLUGIN_OPTION_pocketbase_port</key><string>%s</string>\n' "$TRY_PB_PORT"
+    printf '    <key>CLAUDE_PLUGIN_OPTION_db_provider</key><string>local</string>\n'
+    printf '    <key>CLAUDE_PLUGIN_OPTION_store_port</key><string>%s</string>\n' "$TRY_STORE_PORT"
     printf '    <key>CLAUDE_PLUGIN_OPTION_board_port</key><string>%s</string>\n' "$TRY_BOARD_PORT"
     printf '    <key>KEEL_TRY</key><string>1</string>\n'
     printf '    <key>KEEL_TRY_BOARD_PORT</key><string>%s</string>\n' "$TRY_BOARD_PORT"
-    printf '    <key>KEEL_TRY_PB_PORT</key><string>%s</string>\n' "$TRY_PB_PORT"
+    printf '    <key>KEEL_TRY_STORE_PORT</key><string>%s</string>\n' "$TRY_STORE_PORT"
     printf '    <key>KEEL_BOARD_DATA</key><string>%s</string>\n' "$DATA_DIR"
     printf '    <key>KEEL_CONFIG_DIR</key><string>%s</string>\n' "$KEEL_CONFIG_DIR"
     printf '    <key>KEEL_MEMORY_DIR</key><string></string>\n'
@@ -498,7 +443,7 @@ emit_env() {
   # which the daemon loads itself) at the key file instead.
   for k in project_path workflow_user db_provider firestore_mode gcp_project_id \
            firestore_credentials \
-           pocketbase_port idle_minutes notify_throttle_sec board_port; do
+           store_port idle_minutes notify_throttle_sec board_port; do
     v="$(eval "printf '%s' \"\${CLAUDE_PLUGIN_OPTION_${k}:-}\"")"
     [ -n "$v" ] || continue
     printf '    <key>CLAUDE_PLUGIN_OPTION_%s</key><string>%s</string>\n' "$k" "$v"
@@ -512,12 +457,6 @@ emit_env() {
     if [ -n "$dev_root" ] && [ "$(cd "$dev_root" 2>/dev/null && pwd -P)" = "$(cd "$PLUGIN_ROOT" && pwd -P)" ]; then
       printf '    <key>KEEL_ROOT_KEEL</key><string>%s</string>\n' "${KEEL_ROOT_KEEL:-$(cd "$PLUGIN_ROOT/.." && pwd)}"
     fi
-  fi
-  # Only point firebase-admin at the emulator when firestore is the active
-  # provider in emulator mode — pocketbase users never touch Firestore.
-  if [ "$DBP" = "firestore" ] && [ "${CLAUDE_PLUGIN_OPTION_firestore_mode:-emulator}" = "emulator" ]; then
-    printf '    <key>FIRESTORE_EMULATOR_HOST</key><string>%s</string>\n' \
-      "${FIRESTORE_EMULATOR_HOST:-127.0.0.1:8080}"
   fi
 }
 

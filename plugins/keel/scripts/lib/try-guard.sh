@@ -166,7 +166,7 @@ ktg_check() {
 # `env -u NAME` words come first, so a new window's environment matches
 # keel-board-try's exactly. Keep KTG_TRY_UNSET the same list as try_env's `unset`.
 KTG_TRY_REQUIRED="KEEL_BOARD_DATA KEEL_CONFIG_DIR KEEL_ROOT_KEEL KEEL_ROOT_KEEL_BOARD"
-KTG_TRY_UNSET="POCKETBASE_URL DB_PROVIDER FIRESTORE_MODE FIREBASE_PROJECT_ID FIRESTORE_CREDENTIALS
+KTG_TRY_UNSET="DB_PROVIDER FIRESTORE_MODE FIREBASE_PROJECT_ID FIRESTORE_CREDENTIALS
   FIREBASE_CLIENT_EMAIL FIREBASE_PRIVATE_KEY FIRESTORE_EMULATOR_HOST KEEL_MASTER_DIR
   CLAUDE_PLUGIN_OPTION_firestore_mode CLAUDE_PLUGIN_OPTION_gcp_project_id
   CLAUDE_PLUGIN_OPTION_firestore_credentials CLAUDE_PLUGIN_OPTION_firestore_client_email
@@ -184,7 +184,7 @@ ktg_try_env_args() {
     printf 'try mode (KEEL_TRY=1) lacks%s: refusing to open a session that could not stay in try mode. Start it with stash/bin/keel-board-try.\n' "$missing" >&2
     return 1
   fi
-  local board="${KEEL_TRY_BOARD_PORT:-4318}" pb="${KEEL_TRY_PB_PORT:-8091}"
+  local board="${KEEL_TRY_BOARD_PORT:-4318}" store="${KEEL_TRY_STORE_PORT:-8091}"
   local unset_args=()
   for v in $KTG_TRY_UNSET; do
     unset_args+=(-u "$v")
@@ -197,10 +197,10 @@ ktg_try_env_args() {
     "KEEL_ROOT_KEEL=$KEEL_ROOT_KEEL"
     "KEEL_ROOT_KEEL_BOARD=$KEEL_ROOT_KEEL_BOARD"
     "KEEL_TRY_BOARD_PORT=$board"
-    "KEEL_TRY_PB_PORT=$pb"
+    "KEEL_TRY_STORE_PORT=$store"
     "CLAUDE_PLUGIN_OPTION_board_port=$board"
-    "CLAUDE_PLUGIN_OPTION_pocketbase_port=$pb"
-    CLAUDE_PLUGIN_OPTION_db_provider=pocketbase
+    "CLAUDE_PLUGIN_OPTION_store_port=$store"
+    CLAUDE_PLUGIN_OPTION_db_provider=local
     KEEL_PROJECT_ROOT_PATH=
     KEEL_MEMORY_DIR=)
 }

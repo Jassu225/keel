@@ -3,7 +3,24 @@
 // Transactions are serializable as the real ones: what one read is checked at its commit,
 // a query's whole result included, and it runs again when that changed meanwhile.
 // Also used by the daemon's provider test (src/lib/db/desk-claim.spec.ts).
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 type Data = Record<string, unknown>;
+
+const isMap = (v: unknown): v is Data => !!v && typeof v === 'object' && !Array.isArray(v);
+const mergeDeep = (a: Data, b: Data): Data => {
+  const out = { ...a };
+  for (const [k, v] of Object.entries(b)) out[k] = isMap(v) && isMap(out[k]) ? mergeDeep(out[k] as Data, v) : v;
+  return out;
+};
+
+/** The board on a Mac's own store, in this data folder (as the daemon leaves it at its first start). */
+export function localBoard(dir: string): void {
+  Object.assign(process.env, { KEEL_BOARD_DATA: dir, DB_PROVIDER: 'local', KEEL_TRY: '' });
+  mkdirSync(join(dir, 'store'), { recursive: true });
+  writeFileSync(join(dir, 'store', 'project-id'), 'demo-test\n');
+}
 type Filter = [string, string, unknown];
 
 export class FakeFirestore {
@@ -38,6 +55,8 @@ export class FakeFirestore {
         if (this.docs.has(path)) throw Object.assign(new Error('exists'), { code: 6 });
         this.set(path, d);
       },
+      set: async (d: Data, o?: { merge?: boolean }) => this.set(path, o?.merge ? mergeDeep(this.docs.get(path) ?? {}, d) : d),
+      delete: async () => this.delete(path),
       onSnapshot: (next: (s: unknown) => void) => this.listen(path, () => this.snap(path), next),
     };
     return ref;

@@ -1,6 +1,6 @@
 #!/bin/bash
 # The board's init: the board is part of keel and is set up with it, so this hands over
-# to keel's setup (../scripts/keel-setup). The daemon, PocketBase or Firestore and the
+# to keel's setup (../scripts/keel-setup). The daemon, the store and the
 # board then install themselves on first use (SessionStart bootstrap + `keel board open`).
 set -e
 PLUGIN_DIR="$(cd "$(dirname "$0")" && pwd)"

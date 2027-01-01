@@ -40,16 +40,15 @@ export interface PluginRecordsResult {
 /** The plugin's records of one collection in the project, live, newest first. */
 export function usePluginRecords(collection: string, { projectId, device }: PluginRecordsOptions): PluginRecordsResult {
   const plugin = useContext(PluginContext);
-  const { config } = useShared();
   const [state, setState] = useState<{ key: string; records: PluginRecord[] } | null>(null);
   const query = useMemo(() => (plugin && projectId ? validQuery({ plugin, collection, projectId, device }) : null), [plugin, collection, projectId, device]);
   const key = query ? JSON.stringify(query) : '';
 
   useEffect(() => {
     if (!query) return;
-    return subscribeRecords(config, query, (records) => setState({ key, records }));
+    return subscribeRecords(query, (records) => setState({ key, records }));
     // `query` is derived from `key`: it changes exactly when the key does.
-  }, [config, key]);
+  }, [key]);
 
   if (!query) return { records: [], loaded: true };
   return state && state.key === key ? { records: state.records, loaded: true } : { records: [], loaded: false };

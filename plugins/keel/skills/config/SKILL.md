@@ -33,7 +33,7 @@ namespace. `legacy` means it still comes from the old file: suggest
 
 ## keel-board settings (per project)
 
-- The store: `! keel setup store pocketbase` or
+- The store: `! keel setup store local` or
   `! keel setup store firestore --project <gcp id> --credentials <key.json>`.
 - The Briefing schedule, names and the other board settings: the board's
   `/settings` page (each section has its own Save).

@@ -43,7 +43,7 @@ function argOf(c: DeviceCommandDoc): string {
 }
 
 export default function CommandsPage() {
-  const { activity, config } = useShared();
+  const { activity } = useShared();
   const { id: projectId } = useSelectedProject();
   const [open, setOpen] = useState<string | null>(null);
   const [status, setStatus] = useState<'all' | 'problems'>('all');
@@ -83,10 +83,6 @@ export default function CommandsPage() {
           another Mac). Only a fixed list runs (ping, start-ticket, new-session, restart-session, backup, auto), with checked
           arguments and never a first message for Claude. Kept 30 days.
         </p>
-
-        {config.dbProvider === 'pocketbase' && (
-          <p className="mt-3 text-sm text-amber-300">The message board needs the Firestore store.</p>
-        )}
 
         <div className="mt-4 overflow-hidden rounded-lg border border-slate-800">
           <table className="w-full text-left text-sm">

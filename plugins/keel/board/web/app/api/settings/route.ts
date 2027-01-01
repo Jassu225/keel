@@ -26,14 +26,13 @@
 // mirrors other devices' saves into the file and never lets an older store
 // copy overwrite a newer local save. A read takes the store's copy when it is
 // at least as new as the file's. Before the device backfill (no meta/settings)
-// and on PocketBase (one device; its daemon pushes the file into its store)
 // only the file is written, as always.
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { NextResponse } from 'next/server';
 import { applyDevicesChanges, DevicesError, parseChanges } from '@/lib/devicesdb';
 import { loadDataEnv } from '@/lib/envfile';
-import { getSettingsDoc, mergeSettingsDoc, serverConfig, SHARED_SETTINGS_BLOCKS, queuedWriteRefusal } from '@/lib/serverdb';
+import { getSettingsDoc, mergeSettingsDoc, SHARED_SETTINGS_BLOCKS, queuedWriteRefusal } from '@/lib/serverdb';
 import type { SettingsDoc } from '@/lib/types';
 import { boardDataDir as dataDir } from '@/lib/tryMode';
 import { isProjectId } from '@/lib/projects';
@@ -184,10 +183,9 @@ function withStore(raw: Raw, doc: SettingsDoc | null | undefined): Raw {
   return out;
 }
 
-/** The settings as stored: the file, with the store's newer shared blocks (Firestore). */
+/** The settings as stored: the file, with the store's newer shared blocks. */
 async function readEffective(): Promise<{ raw: Raw; doc: SettingsDoc | null | undefined }> {
   const raw = readRaw();
-  if (serverConfig().dbProvider !== 'firestore') return { raw, doc: undefined };
   const doc = await getSettingsDoc();
   return { raw: withStore(raw, doc), doc };
 }
@@ -384,12 +382,12 @@ export async function POST(req: Request): Promise<NextResponse> {
   writeFileSync(tmp, JSON.stringify(content, null, 2));
   renameSync(tmp, settingsPath());
 
-  // Device mode on Firestore: meta/settings exists (or, offline, the daemon's
+  // Device mode: meta/settings exists (or, offline, the daemon's
   // mirror left its masterDeviceId in the file). Before the backfill the store
   // is not touched: a partial meta/settings would switch every daemon over.
   let storeWarning: string | undefined;
   const deviceMode = doc != null || (doc === undefined && typeof raw.masterDeviceId === 'string' && raw.masterDeviceId !== '');
-  if (serverConfig().dbProvider === 'firestore' && deviceMode && Object.keys(storePatch).length) {
+  if (deviceMode && Object.keys(storePatch).length) {
     try {
       await mergeSettingsDoc(storePatch as Partial<SettingsDoc>);
     } catch (e) {

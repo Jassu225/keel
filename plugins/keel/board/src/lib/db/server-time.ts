@@ -8,9 +8,7 @@
 //   Firestore    providers/firestore.ts firestoreStore turns it into
 //                FieldValue.serverTimestamp() when the write is applied (an
 //                offline edit is stamped when it arrives, not when it was typed);
-//   in-memory    docdb.ts stamps it with its clock;
-//   PocketBase   the provider stamps it itself (it is one Mac's own store, so
-//                its clock is the store's; strictly after the row's last stamp).
+//   in-memory    docdb.ts stamps it with its clock.
 // Only TOP-LEVEL fields of a doc carry it (a Timestamp nested in a map is not
 // converted on the way out).
 //

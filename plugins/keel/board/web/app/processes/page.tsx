@@ -400,7 +400,7 @@ export default function ProcessesPage() {
                   pid <span className="font-mono text-slate-300">{st!.pid}</span>, started {agoText(st!.startedAt, now)}
                 </span>
                 <span>
-                  store <span className="text-slate-300">{st!.store === 'firestore' ? 'Firestore' : 'PocketBase'}</span>
+                  store <span className="text-slate-300">{st!.store === 'local' ? 'on this Mac' : 'Firestore'}</span>
                 </span>
                 <span className="inline-flex items-center gap-1.5">
                   sleep watcher{' '}
@@ -495,9 +495,7 @@ export default function ProcessesPage() {
           title="Listeners"
           note="Each collection the daemon follows (one snapshot listener each), then what each open board tab reads (the board has one listener per query, shared by all tabs and kept 5 minutes after the last one closes)."
         >
-          {st && st.store === 'pocketbase' ? (
-            <p className="text-sm text-slate-500">PocketBase: the daemon reads the store directly, no listeners.</p>
-          ) : st && st.listeners.length > 0 ? (
+          {st && st.listeners.length > 0 ? (
             <div className="overflow-hidden rounded-lg border border-slate-800">
               <table className="w-full text-left text-sm">
                 <thead className={TABLE_HEAD}>

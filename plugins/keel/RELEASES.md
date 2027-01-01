@@ -4,6 +4,9 @@ The entries below 2026-12-01 are kept as they were written, under the old names 
 
 ## 2027-01-01
 
+- **A board on one Mac works like a shared one (keel 2.59.0):** a board now keeps its data in Firenook, a local look-alike of Firestore, instead of PocketBase. That is the default on every Mac, and Firestore online stays a choice, suggested only when you add a second Mac (setup asks; Settings → Devices has the steps). The board updates live there too, and the Commands page, Desk references and everything else that needed Firestore work. Nothing to set up: it comes with the board and starts with it. Macs on the shared Firestore see no change.
+- **PocketBase is gone (keel 2.59.0):** if your board was on it, it starts fresh. Cards and sessions are read again from disk; reminders, Desk items and the backup index are not carried over. The old data stays in `~/.keel/plugins/keel/data/board/pocketbase`. `keel setup store local` is the new name of `keel setup store pocketbase` (the old word still works).
+
 - **A ticket stays in the app it was started in (keel 2.58.0):** `--app` chooses the app for new work only; on a ticket already started, the other app is refused with the reason. Tickets started before this stay in the app they are in now.
 - **Codex has a real task list (new plugin keel-tasks 0.1.0, keel 2.58.0):** each task has its full description and what it waits for, kept in the ticket's workflow folder, so it lasts through a restart. Codex's own had titles only and was gone with the session. It is added by itself to every project on a Mac with Codex; Claude Code keeps its own list and doesn't get the plugin.
 - **A plugin can say which apps it is for (keel 2.58.0):** `"apps": ["codex"]` in its `keel-plugin.json`. Settings → Plugins then shows "not needed" under Claude Code.

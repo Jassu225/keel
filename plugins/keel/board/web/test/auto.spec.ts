@@ -1,16 +1,20 @@
 // The AUTO switch: the card's auto-mode from state.yaml (lib/auto.ts) and POST /api/auto
 // (this device's card writes its state.yaml through the daemon's auto-cli; another device's posts the `auto` command).
-// PocketBase mode on a throwaway data folder: no store is reachable.
+// A Mac's own store (a fake one) and a throwaway data folder.
 import { strict as assert } from 'node:assert';
-import { createServer, type Server } from 'node:http';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { Firestore } from 'firebase-admin/firestore';
+import { FakeFirestore, localBoard } from './fakeFirestore';
 import { POST } from '@/app/api/auto/route';
 import { autoCommandFailure, autoControl, autoOf, cardStatePath, parseAutoRequest } from '@/lib/auto';
 import { isProjectId } from '@/lib/projects';
 import type { WorkUnitDoc } from '@/lib/types';
+
+const fake = new FakeFirestore();
+fake.install(Firestore.prototype);
 
 const KARMA = 'karma-ccc333';
 const card = (state: Record<string, unknown> | null): Pick<WorkUnitDoc, 'state'> => ({ state });
@@ -51,9 +55,8 @@ const err = async (r: Response): Promise<string> => ((await r.json()) as { error
 function setup(follow: boolean): { data: string; root: string } {
   const data = mkdtempSync(join(base, 'data-'));
   const root = mkdtempSync(join(base, 'root-'));
-  process.env.KEEL_BOARD_DATA = data;
-  process.env.DB_PROVIDER = 'pocketbase';
-  process.env.KEEL_TRY = '';
+  fake.docs.clear();
+  localBoard(data);
   process.env.KEEL_DEVICE_ID = 'this-mac';
   if (follow) writeFileSync(join(data, 'tracked.json'), JSON.stringify({ [`${root}/.git`]: { id: KARMA, name: 'KarmaSuite', root, backup: true } }));
   return { data, root };
@@ -72,7 +75,7 @@ test('POST /api/auto: this device’s card for a project this Mac does not follo
   assert.match(await err(r), /does not follow/);
 });
 
-test('POST /api/auto: another device’s card needs a device on the board (404 here: no store)', async () => {
+test('POST /api/auto: another device’s card needs a device on the board (404 here)', async () => {
   setup(true);
   const r = await post({ projectId: KARMA, unit: 'KAR-1', on: true, deviceId: 'other-mac' });
   assert.equal(r.status, 404);
@@ -102,79 +105,48 @@ test('autoControl: a finished card shows a plain AUTO badge when on, never a swi
   assert.equal(autoControl(false, false), 'none');
 });
 
-/** A PocketBase that answers the work_units lookup: `cards` by key (the card uid), each `{ data }`. */
-async function fakePocketBase(cards: Record<string, Record<string, unknown>>): Promise<{ server: Server; url: string; asked: string[] }> {
-  const asked: string[] = [];
-  const server = createServer((req, res) => {
-    const u = new URL(req.url ?? '/', 'http://x');
-    const filter = u.searchParams.get('filter') ?? '';
-    asked.push(`${u.pathname} ${filter}`);
-    const key = Object.keys(cards).find((k) => filter.includes(`"${k}"`) || filter.includes(`'${k}'`));
-    res.setHeader('content-type', 'application/json');
-    res.end(JSON.stringify({ page: 1, perPage: 1, totalItems: key ? 1 : 0, totalPages: key ? 1 : 0, items: key ? [{ id: 'r1', key, data: cards[key] }] : [] }));
-  });
-  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
-  return { server, url: `http://127.0.0.1:${(server.address() as { port: number }).port}`, asked };
-}
+const putCard = (unit: string, c: Record<string, unknown>): void => fake.set(`workUnits/${KARMA}~${unit}`, { uid: `${KARMA}~${unit}`, ...c });
 
 test('POST /api/auto: this device’s card runs auto-cli on the state.yaml the card’s store row names, with --by board; a path in the request is ignored', async () => {
   const { data } = setup(true);
   const path = '/w/workflow/x/tickets/kar-9/state.yaml';
-  const pb = await fakePocketBase({ [`${KARMA}~KAR-9`]: { stateYamlPath: path, deviceId: 'this-mac' } });
-  process.env.POCKETBASE_URL = pb.url;
-  try {
-    const log = join(data, 'calls.json');
-    stubWriter(data, `require('node:fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2)) + '\\n'); console.log('auto-mode ok');\n`);
-    const on = await post({ projectId: KARMA, unit: 'KAR-9', on: true, deviceId: 'this-mac', stateYamlPath: '/etc/passwd' });
-    const onBody = (await on.json()) as { remote?: boolean; error?: string };
-    assert.equal(on.status, 200, onBody.error);
-    assert.equal(onBody.remote, false);
-    const off = await post({ projectId: KARMA, unit: 'KAR-9', on: false });
-    assert.equal(off.status, 200);
-    const calls = readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
-    assert.deepEqual(calls, [
-      ['--path', path, '--unit', 'KAR-9', '--by', 'board', 'on'],
-      ['--path', path, '--unit', 'KAR-9', '--by', 'board', 'off'],
-    ]);
-  } finally {
-    pb.server.close();
-    delete process.env.POCKETBASE_URL;
-  }
+  putCard('KAR-9', { stateYamlPath: path, deviceId: 'this-mac' });
+  const log = join(data, 'calls.json');
+  stubWriter(data, `require('node:fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2)) + '\\n'); console.log('auto-mode ok');\n`);
+  const on = await post({ projectId: KARMA, unit: 'KAR-9', on: true, deviceId: 'this-mac', stateYamlPath: '/etc/passwd' });
+  const onBody = (await on.json()) as { remote?: boolean; error?: string };
+  assert.equal(on.status, 200, onBody.error);
+  assert.equal(onBody.remote, false);
+  const off = await post({ projectId: KARMA, unit: 'KAR-9', on: false });
+  assert.equal(off.status, 200);
+  const calls = readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual(calls, [
+    ['--path', path, '--unit', 'KAR-9', '--by', 'board', 'on'],
+    ['--path', path, '--unit', 'KAR-9', '--by', 'board', 'off'],
+  ]);
 });
 
 test('POST /api/auto: no card, or a card of another device, is refused before anything runs', async () => {
   const { data } = setup(true);
   const log = join(data, 'calls.json');
   stubWriter(data, `require('node:fs').appendFileSync(${JSON.stringify(log)}, 'ran\\n');\n`);
-  const pb = await fakePocketBase({ [`${KARMA}~KAR-7`]: { stateYamlPath: '/w/workflow/x/tickets/kar-7/state.yaml', deviceId: 'other-mac' } });
-  process.env.POCKETBASE_URL = pb.url;
-  try {
-    const none = await post({ projectId: KARMA, unit: 'KAR-404', on: true });
-    assert.equal(none.status, 404);
-    assert.match(await err(none), /no such card/);
-    const theirs = await post({ projectId: KARMA, unit: 'KAR-7', on: true });
-    assert.equal(theirs.status, 409);
-    assert.match(await err(theirs), /another device/);
-    assert.throws(() => readFileSync(log), /ENOENT/, 'the writer never ran');
-  } finally {
-    pb.server.close();
-    delete process.env.POCKETBASE_URL;
-  }
+  putCard('KAR-7', { stateYamlPath: '/w/workflow/x/tickets/kar-7/state.yaml', deviceId: 'other-mac' });
+  const none = await post({ projectId: KARMA, unit: 'KAR-404', on: true });
+  assert.equal(none.status, 404);
+  assert.match(await err(none), /no such card/);
+  const theirs = await post({ projectId: KARMA, unit: 'KAR-7', on: true });
+  assert.equal(theirs.status, 409);
+  assert.match(await err(theirs), /another device/);
+  assert.throws(() => readFileSync(log), /ENOENT/, 'the writer never ran');
 });
 
 test('POST /api/auto: a refusing writer is a 500 with its message', async () => {
   const { data } = setup(true);
-  const pb = await fakePocketBase({ [`${KARMA}~KAR-404`]: { stateYamlPath: '/w/workflow/x/tickets/kar-9/state.yaml', deviceId: 'this-mac' } });
-  process.env.POCKETBASE_URL = pb.url;
-  try {
-    stubWriter(data, "console.error('auto: its folder is not KAR-404\\'s'); process.exit(1);\n");
-    const r = await post({ projectId: KARMA, unit: 'KAR-404', on: true });
-    assert.equal(r.status, 500);
-    assert.match(await err(r), /auto-mode not changed: auto: its folder is not KAR-404/);
-  } finally {
-    pb.server.close();
-    delete process.env.POCKETBASE_URL;
-  }
+  putCard('KAR-404', { stateYamlPath: '/w/workflow/x/tickets/kar-9/state.yaml', deviceId: 'this-mac' });
+  stubWriter(data, "console.error('auto: its folder is not KAR-404\\'s'); process.exit(1);\n");
+  const r = await post({ projectId: KARMA, unit: 'KAR-404', on: true });
+  assert.equal(r.status, 500);
+  assert.match(await err(r), /auto-mode not changed: auto: its folder is not KAR-404/);
 });
 
 test('autoCommandFailure: the daemon’s reason once a posted auto command failed, was refused or expired; nothing while it runs or when done', () => {

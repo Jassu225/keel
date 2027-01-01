@@ -33,15 +33,9 @@ function first<T>(spec: { attach: (d: (v: T) => void, e: (err: Error) => void) =
   return got as T;
 }
 
-test('liveSources: null where the store cannot listen', () => {
-  const db = seeded();
-  const store = docDeviceStore(db);
-  assert.equal(liveSources(undefined, store, 'dev-a'), null);
-});
-
 test('liveSources: each listener sees what its job reads', () => {
   const db = seeded();
-  const src = liveSources(db, docDeviceStore(db), 'dev-a')!;
+  const src = liveSources(db, docDeviceStore(db), 'dev-a');
   assert.equal(first(src.settings)?.masterDeviceId, 'dev-a');
   assert.deepEqual(first(src.devices).map((d) => d.deviceId), ['dev-a', 'dev-b']);
   assert.deepEqual(first(src.foreignCards), [{ uid: 'KAR-2', deviceId: 'dev-b' }], 'by doc id (the card uid)');

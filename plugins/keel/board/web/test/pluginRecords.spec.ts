@@ -1,10 +1,9 @@
 // The records a plugin's board page reads (lib/pluginRecords.ts, lib/pluginRecordsHub.ts): what a query may hold, the
-// `records` parameter the live stream is opened with, newest-first order, and both shapes of a PocketBase row.
+// `records` parameter the live stream is opened with, and newest-first order.
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { matchesQuery, newestFirst, parseRecordsParam, pbRowToRecord, queryKey, recordsParam, validQuery, MAX_QUERIES, type PluginRecord } from '@/lib/pluginRecords';
+import { matchesQuery, newestFirst, parseRecordsParam, queryKey, recordsParam, validQuery, MAX_QUERIES } from '@/lib/pluginRecords';
 import { subscribeRecords } from '@/lib/pluginRecordsHub';
-import type { BoardConfig } from '@/lib/types';
 
 const q = { plugin: 'keel-messaging', collection: 'messages', projectId: 'karma-ccc333' };
 
@@ -55,25 +54,7 @@ test('newestFirst: createdAt descending, uid breaking ties, capped', () => {
   assert.deepEqual(newestFirst(docs, 2).map((d) => d.uid), ['c', 'b']);
 });
 
-test('pbRowToRecord: the whole record in `data`, or its fields as columns with the plugin\'s object in `data`', () => {
-  const record: PluginRecord = { uid: 'u1', ...q, device: 'd1', data: { text: 'hi' }, createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-02T00:00:00Z', createdBy: 'devA' };
-  assert.deepEqual(pbRowToRecord({ id: 'pbid', uid: 'u1', data: record }), record);
-  assert.deepEqual(pbRowToRecord({ id: 'pbid', ...record }), record);
-  // columns only: no device, created/updated from PocketBase's own fields
-  assert.deepEqual(pbRowToRecord({ id: 'pbid', plugin: 'p', collection: 'c', projectId: 'karma-ccc333', data: { n: 1 }, created: 'x', updated: 'y' }), {
-    uid: 'pbid',
-    plugin: 'p',
-    collection: 'c',
-    projectId: 'karma-ccc333',
-    data: { n: 1 },
-    createdAt: 'x',
-    updatedAt: 'y',
-    createdBy: '',
-  });
-  assert.equal(pbRowToRecord({ id: 'pbid', data: {} }), null);
-});
-
-// ── the hub: Firestore goes through the one stream every tab shares ──────────
+// ── the hub: one stream every tab shares ──────────
 
 class FakeEventSource {
   static OPEN = 1;
@@ -96,7 +77,6 @@ class FakeEventSource {
   }
 }
 
-const cfg = { dbProvider: 'firestore' } as BoardConfig;
 const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
 
 test('the hub: hooks mounting together open ONE stream (scope pluginRecords) carrying every query; snaps reach the right listener, newest first', async () => {
@@ -104,8 +84,8 @@ test('the hub: hooks mounting together open ONE stream (scope pluginRecords) car
   const other = { ...q, collection: 'rules' };
   const got: Record<string, string[]> = {};
   const stops = [
-    subscribeRecords(cfg, q, (rs) => (got.messages = rs.map((r) => r.uid))),
-    subscribeRecords(cfg, other, (rs) => (got.rules = rs.map((r) => r.uid))),
+    subscribeRecords(q, (rs) => (got.messages = rs.map((r) => r.uid))),
+    subscribeRecords(other, (rs) => (got.rules = rs.map((r) => r.uid))),
   ];
   await tick();
   assert.equal(FakeEventSource.all.length, 1);

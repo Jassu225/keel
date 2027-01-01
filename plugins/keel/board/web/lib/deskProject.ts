@@ -9,7 +9,7 @@ import { parseReadFrom, type BriefingSource } from '@/lib/desk';
 import { readFileSync } from 'node:fs';
 import { boardDataDir } from './boardConfig';
 import { isProjectId } from './projects';
-import { getProjectDoc, getSettingsDoc, serverConfig } from './serverdb';
+import { getProjectDoc, getSettingsDoc } from './serverdb';
 import { readTrackedProjects } from './trackedFile';
 import type { ProjectDoc } from './types';
 import { boardFiles } from './keel-home.mjs';
@@ -42,14 +42,12 @@ export async function briefingOf(projectId: string): Promise<{ enabled: boolean;
     // no settings file: Briefing is off
   }
   let src: Record<string, unknown> = file;
-  if (serverConfig().dbProvider === 'firestore') {
-    const doc = (await getSettingsDoc().catch(() => undefined)) as Record<string, unknown> | null | undefined;
-    const stamp = (v: unknown): string => (typeof v === 'string' ? v : '');
-    const own = (s: Record<string, unknown>) => projectEntry(s, projectId);
-    if (doc) {
-      const storeNewer = own(doc) ? stamp(own(doc)!.updatedAt) >= stamp(own(file)?.updatedAt) : !own(file) && stamp(doc.sharedUpdatedAt) >= stamp(file.sharedUpdatedAt);
-      if (storeNewer) src = doc;
-    }
+  const doc = (await getSettingsDoc().catch(() => undefined)) as Record<string, unknown> | null | undefined;
+  const stamp = (v: unknown): string => (typeof v === 'string' ? v : '');
+  const own = (s: Record<string, unknown>) => projectEntry(s, projectId);
+  if (doc) {
+    const storeNewer = own(doc) ? stamp(own(doc)!.updatedAt) >= stamp(own(file)?.updatedAt) : !own(file) && stamp(doc.sharedUpdatedAt) >= stamp(file.sharedUpdatedAt);
+    if (storeNewer) src = doc;
   }
   const block = projectBlock(src, projectId, 'briefing');
   return { enabled: !!block && block.enabled === true, readFrom: parseReadFrom(block?.sources) };

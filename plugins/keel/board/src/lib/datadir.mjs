@@ -29,7 +29,7 @@ export function macDataDir(home = homedir()) {
 
 /**
  * Try mode: KEEL_TRY=1, set only by stash/bin/keel-board-try. A separate data folder,
- * launchd label, ports and PocketBase store; the live keel-board is never touched.
+ * launchd label, ports and store; the live keel-board is never touched.
  * @param {NodeJS.ProcessEnv} [env]
  * @returns {boolean}
  */

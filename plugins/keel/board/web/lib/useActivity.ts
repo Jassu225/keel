@@ -1,25 +1,20 @@
 'use client';
 // useActivity — the live parts of the Activity Log that the Briefing hook does
-// not already hold: `master_events` (newest EVENTS) and a change signal for
+// not already hold: `master_events` (the newest) and a change signal for
 // `backup_runs`. Backup runs themselves still come from GET /api/backup-runs,
 // since a run's running / interrupted status needs its process checked on the
 // server (src/lib/backup-runs.ts); `backupRunsVersion` goes up on every change
 // to the collection so the page re-fetches at once instead of waiting to poll.
-// Same two backends as useBriefing: PocketBase (REST load + SSE) or Firestore
-// (the board server's live stream, app/api/store/live). Mounted once, by BoardDataProvider: one subscription per
-// collection (PocketBase's unsubscribe() drops every listener on it).
+// From the board server's live stream (app/api/store/live). Mounted once, by BoardDataProvider.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { openLive } from './liveStore';
-import { getPb } from './pocketbase';
 import type { BoardConfig, DeviceCommandDoc, MasterEventDoc } from './types';
-
-const EVENTS = 200;
 
 export interface ActivityData {
   masterEvents: MasterEventDoc[];
   /** Bumped on each change to backup_runs. */
   backupRunsVersion: number;
-  /** The message board's newest commands (Firestore only), newest first. */
+  /** The message board's newest commands, newest first. */
   deviceCommands: DeviceCommandDoc[];
   loaded: boolean;
   refresh: () => Promise<void>;
@@ -40,44 +35,11 @@ export function useActivity(cfg: BoardConfig): ActivityData {
       setMasterEvents(docs.filter(Boolean).sort(byAtDesc));
       setLoaded(true);
     };
-    return cfg.dbProvider === 'pocketbase'
-      ? subscribePocketbase(cfg, emit, bump, (fn) => (reloadRef.current = fn))
-      : subscribeFirestore(emit, bump, (docs) => setCommands(docs.filter(Boolean).sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''))), (fn) => (reloadRef.current = fn));
+    return subscribeFirestore(emit, bump, (docs) => setCommands(docs.filter(Boolean).sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''))), (fn) => (reloadRef.current = fn));
   }, [cfg]);
 
   const refresh = useCallback(() => reloadRef.current(), []);
   return { masterEvents, backupRunsVersion, deviceCommands, loaded, refresh };
-}
-
-function subscribePocketbase(
-  cfg: BoardConfig,
-  emit: (docs: MasterEventDoc[]) => void,
-  bump: () => void,
-  register: (fn: () => Promise<void>) => void,
-): () => void {
-  const pb = getPb(cfg);
-  let cancelled = false;
-  const load = async (): Promise<void> => {
-    // Master events are about the person, not a project: every row.
-    const docs = await pb
-      .collection('master_events')
-      .getList(1, EVENTS, { sort: '-at' })
-      .then((res) => res.items.map((r) => r.data as MasterEventDoc))
-      .catch(() => [] as MasterEventDoc[]); // collection missing until the migration runs
-    if (!cancelled) emit(docs);
-  };
-  register(load);
-  void load();
-  pb.collection('master_events')
-    .subscribe('*', () => void load())
-    .catch(() => {});
-  pb.collection('backup_runs')
-    .subscribe('*', () => bump())
-    .catch(() => {});
-  return () => {
-    cancelled = true;
-    for (const col of ['master_events', 'backup_runs']) pb.collection(col).unsubscribe().catch(() => {});
-  };
 }
 
 /** Firestore: the board server's live stream (app/api/store/live). */

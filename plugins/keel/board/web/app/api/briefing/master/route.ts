@@ -1,5 +1,5 @@
 // GET /api/briefing/master?project=<id> — is the project's master session up?
-// On the master device (and on PocketBase, or before the device backfill): from
+// On the master device (and before the device backfill): from
 // <dataDir>/master/<id>/session.json + heartbeat.json and a live check of its
 // pid (lib/masterFiles.ts). On another device: from the status the master
 // device's daemon publishes to devices/{master}.masters[id], as this device's

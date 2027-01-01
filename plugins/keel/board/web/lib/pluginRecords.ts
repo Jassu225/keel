@@ -1,6 +1,6 @@
 // lib/pluginRecords.ts — pure: the records a plugin keeps in the store (`keel board data`, collection
-// `pluginRecords`; PocketBase `plugin_records`) as a board page reads them. Shared by the browser (the
-// hook, the PocketBase rows) and the live route (the query the server follows).
+// `pluginRecords`) as a board page reads them. Shared by the browser (the
+// hook) and the live route (the query the server follows).
 //
 //   { uid, plugin, collection, projectId, device?, data, createdAt, updatedAt, createdBy }
 //
@@ -87,28 +87,3 @@ export function newestFirst<T extends { createdAt?: unknown; uid?: unknown }>(do
     .slice(0, max);
 }
 
-/**
- * A PocketBase `plugin_records` row as a record: `data` holds the whole record (pb_migrations/1700000009_plugin_records.js,
- * like the board's other collections). A row with the record's fields as columns and the plugin's own object in
- * `data` is read too.
- */
-export function pbRowToRecord(row: Record<string, unknown>): PluginRecord | null {
-  const d = row.data;
-  const whole = isObject(d) && typeof d.uid === 'string' && typeof d.plugin === 'string' && typeof d.collection === 'string' && typeof d.createdAt === 'string';
-  const r = whole ? (d as Record<string, unknown>) : row;
-  const uid = typeof r.uid === 'string' ? r.uid : typeof row.id === 'string' ? row.id : '';
-  if (!uid || typeof r.plugin !== 'string' || typeof r.collection !== 'string') return null;
-  const projectId = typeof r.projectId === 'string' ? r.projectId : typeof r.projectKey === 'string' ? r.projectKey : '';
-  const str = (v: unknown): string => (typeof v === 'string' ? v : '');
-  return {
-    uid,
-    plugin: r.plugin,
-    collection: r.collection,
-    projectId,
-    ...(typeof r.device === 'string' && r.device ? { device: r.device } : {}),
-    data: whole ? (isObject(r.data) ? r.data : {}) : isObject(d) ? d : {},
-    createdAt: str(r.createdAt) || str(row.created),
-    updatedAt: str(r.updatedAt) || str(row.updated),
-    createdBy: str(r.createdBy),
-  };
-}

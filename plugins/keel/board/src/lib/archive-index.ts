@@ -1,7 +1,7 @@
 // lib/archive-index.ts — what the transcript backup has uploaded, per unit.
 //
 // Which session file was last uploaded, at what size/mtime, and under which
-// object name. Lives in the store (PocketBase `backup_units`, or Firestore's
+// object name. Lives in the store (Firestore's
 // flat `backupUnits` collection), one doc per unit and project: its uid is
 // `<projectId>~<safeId(identifier)>` and the doc carries `projectId` (D4). The
 // backup CLI is its only reader and writer; the board sees it through

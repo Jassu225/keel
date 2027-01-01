@@ -19,7 +19,7 @@ import type { ProjectSettingsDoc } from '@/lib/types';
 const TONE: Record<Tone, string> = { ok: 'text-slate-200', busy: 'text-sky-300', bad: 'text-red-300', quiet: 'text-slate-500' };
 
 export function PluginsSettings({ projectId }: { projectId: string }) {
-  const { board, now, config } = useShared();
+  const { board, now } = useShared();
   const [open, setOpen] = useState<string | null>(null);
   const releases = (board.settings as { releases?: Record<string, unknown> | null } | null)?.releases;
   const entry = projectEntry((board.settings ?? {}) as Record<string, unknown>, projectId) as ProjectSettingsDoc | undefined;
@@ -53,7 +53,7 @@ export function PluginsSettings({ projectId }: { projectId: string }) {
 
       <ul className="mt-3 space-y-1.5 text-xs">
         {table.macs.map((m) => (
-          <MacLine key={m.deviceId} m={m} name={nameOf(m.deviceId)} asleep={asleep(m.deviceId)} seen={agoText(seenAt(m.deviceId), now)} projectId={projectId} canRetry={config.dbProvider !== 'pocketbase'} />
+          <MacLine key={m.deviceId} m={m} name={nameOf(m.deviceId)} asleep={asleep(m.deviceId)} seen={agoText(seenAt(m.deviceId), now)} projectId={projectId} />
         ))}
       </ul>
 
@@ -468,7 +468,7 @@ function Fix({ text }: { text?: string }) {
 }
 
 /** One Mac above the table: how it is, when it was last heard of, and what stops its whole list. */
-function MacLine({ m, name, asleep, seen, projectId, canRetry }: { m: MacColumns; name: string; asleep: boolean; seen: string; projectId: string; canRetry: boolean }) {
+function MacLine({ m, name, asleep, seen, projectId }: { m: MacColumns; name: string; asleep: boolean; seen: string; projectId: string }) {
   const { activity } = useShared();
   const [uid, setUid] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -500,7 +500,7 @@ function MacLine({ m, name, asleep, seen, projectId, canRetry }: { m: MacColumns
           {m.toFix ? `${m.toFix} ${m.toFix === 1 ? 'thing' : 'things'} to fix` : (m.note ?? 'nothing to fix')}
         </span>
         <span className="text-slate-500">{!asleep ? `seen ${seen}` : m.self ? `its daemon last checked in ${seen}: this is how it was then` : `not checking in, last seen ${seen} (asleep, offline, or its daemon is down): this is how it was then`}</span>
-        {m.retry && canRetry && (
+        {m.retry && (
           <button type="button" onClick={() => void retry()} disabled={waiting} className="rounded-sm border border-slate-700 bg-slate-800 px-2 py-0.5 text-slate-200 hover:bg-slate-700 disabled:opacity-60">
             {waiting ? 'Trying…' : 'Try again'}
           </button>

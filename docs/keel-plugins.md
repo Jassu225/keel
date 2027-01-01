@@ -377,7 +377,7 @@ prints it. A record is handed over once per Mac; the job marks what it did with
 ## Data: `data`
 
 A plugin keeps records in the board's shared store, the one every Mac of the board
-reads (Firestore, or PocketBase on a one-Mac board). The store's key stays with
+reads (a shared Firestore, or a Mac's own store). The store's key stays with
 keel-board: a plugin never opens the store itself, it runs `keel board data`.
 
 ```jsonc

@@ -1,5 +1,5 @@
 // Plugin records (`keel board data`): the helpers (lib/plugin-records.ts), the store (docDeviceStore on the
-// in-memory DocDb, which runs the Firestore code, and PocketBase behind a fake client), the declaration
+// in-memory DocDb, which runs the Firestore code), the declaration
 // check (lib/plugin-records-check.ts) and the command itself (lib/plugin-data.ts). Throwaway folders only.
 import { strict as assert } from 'node:assert';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -8,11 +8,8 @@ import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
 import { MemoryDocDb } from './db/docdb.js';
 import { docDeviceStore } from './db/devicestore.js';
-import { createPocketbaseProvider } from './db/providers/pocketbase.js';
 import { createMemoryProvider } from './db/providers/memory.js';
-import { WriteGate } from './db/write-gate.js';
 import type { PluginRecordDoc } from './db/types.js';
-import type { Config } from './config.js';
 import { MAX_RECORD_BYTES, finishList, newPluginRecord, parseCollectionArg, recordDataProblem, recordPatchProblem } from './plugin-records.js';
 import { collectionProblem } from './plugin-records-check.js';
 import { runData, type DataDeps } from './plugin-data.js';
@@ -172,134 +169,6 @@ test('store: watchPluginRecords gives the matching records at once and again on 
   await store.addPluginRecord!(rec({ uid: 'c', device: 'dev-a' }));
   assert.equal(seen.length, m, 'stopped');
   assert.deepEqual(errors, []);
-});
-
-// ── PocketBase behind a fake client ──────────────────────────────────────────
-
-type Row = { id: string; uid: string; plugin: string; coll: string; projectKey: string; device: string; createdAt: string; updatedAt: string; data: Record<string, unknown> };
-
-function fakePb(rows: Row[]) {
-  let n = 0;
-  const matches = (filter: string, r: Row): boolean => {
-    // the fake `filter()` below renders `field="value"` pairs joined by ` && `
-    return filter.split(' && ').every((p) => {
-      const m = /^(\w+)="(.*)"$/.exec(p)!;
-      return String((r as unknown as Record<string, unknown>)[m[1]]) === m[2];
-    });
-  };
-  const subs: Array<() => void> = [];
-  const calls: Array<{ filter: string; sort?: string; fields?: string }> = [];
-  return {
-    subs,
-    calls,
-    collection: (name: string) => {
-      assert.equal(name, 'plugin_records');
-      return {
-        getFullList: async (o: { filter: string }) => rows.filter((r) => matches(o.filter, r)),
-        getFirstListItem: async (filter: string) => {
-          const hit = rows.find((r) => matches(filter, r));
-          if (!hit) throw Object.assign(new Error('not found'), { status: 404 });
-          return hit;
-        },
-        create: async (body: Omit<Row, 'id'>) => {
-          rows.push({ id: `p${++n}`, ...body });
-          subs.forEach((f) => f());
-        },
-        update: async (id: string, body: Partial<Row>) => {
-          Object.assign(rows.find((r) => r.id === id)!, body);
-          subs.forEach((f) => f());
-        },
-        getList: async (_page: number, _per: number, o: { filter: string; sort?: string; fields?: string }) => {
-          calls.push(o);
-          const hits = rows.filter((r) => matches(o.filter, r)).sort((x, y) => String(y.updatedAt).localeCompare(String(x.updatedAt)));
-          return { totalItems: hits.length, items: hits.slice(0, 1).map((r) => ({ uid: r.uid, updatedAt: r.updatedAt })) };
-        },
-      };
-    },
-    filter: (expr: string, params: Record<string, string>) => expr.replace(/(\w+)=\{:(\w+)\}/g, (_m, f, p) => `${f}="${params[p]}"`),
-  };
-}
-
-test('PocketBase: add, get, merge keeps an older field, list filters and orders', async () => {
-  const rows: Row[] = [];
-  const store = createPocketbaseProvider({ pocketbaseUrl: 'http://127.0.0.1:1' } as Config, new WriteGate(() => null, () => {})).devices() as unknown as ReturnType<typeof docDeviceStore> & { pb: unknown; recordsLockFile: () => string };
-  const pb = fakePb(rows);
-  store.pb = pb;
-  const lockDir = tmp();
-  store.recordsLockFile = () => join(lockDir, 'plugin-records.lock');
-
-  await store.addPluginRecord!(rec({ uid: 'a', createdAt: '2026-12-18T10:00:00.000Z', data: { text: 'hi', older: 1 } }));
-  await store.addPluginRecord!(rec({ uid: 'b', createdAt: '2026-12-18T11:00:00.000Z', device: 'dev-a' }));
-  await store.addPluginRecord!(rec({ uid: 'c', createdAt: '2026-12-18T12:00:00.000Z', projectId: 'other-bbbbbb' }));
-  await assert.rejects(store.addPluginRecord!(rec({ uid: 'big', data: { s: 'x'.repeat(MAX_RECORD_BYTES) } })), /at most 900000/);
-  assert.equal(rows.length, 3);
-  assert.equal(rows[1].device, 'dev-a');
-  assert.equal(rows[0].device, '', 'no device is an empty column');
-  assert.equal((await store.getPluginRecord!('a'))?.device, null, 'and null in the record');
-
-  await store.mergePluginRecord!('a', { text: 'new' }, '2026-12-18T13:00:00.000Z');
-  const a = (await store.getPluginRecord!('a'))!;
-  assert.deepEqual(a.data, { text: 'new', older: 1 });
-  assert.equal(a.updatedAt, '2026-12-18T13:00:00.000Z');
-  assert.equal(rows[0].updatedAt, '2026-12-18T13:00:00.000Z');
-  await assert.rejects(store.mergePluginRecord!('zzz', { a: 1 }, 'x'), /no plugin record zzz/);
-
-  const f = { plugin: 'my-plugin', collection: 'notes' };
-  assert.deepEqual((await store.listPluginRecords!(f)).map((r) => r.uid), ['c', 'b', 'a']);
-  assert.deepEqual((await store.listPluginRecords!({ ...f, projectId: 'proj-aaaaaa' })).map((r) => r.uid), ['b', 'a']);
-  assert.deepEqual((await store.listPluginRecords!({ ...f, device: 'dev-a' })).map((r) => r.uid), ['b']);
-  assert.deepEqual((await store.listPluginRecords!({ ...f, limit: 1, since: '2026-12-18T11:00:00.000Z' })).map((r) => r.uid), ['c']);
-});
-
-test('PocketBase watch: a 3 s probe (getList) re-reads only when its signature changes, an update counts, an error goes to onError, unsubscribe stops it', async () => {
-  const rows: Row[] = [];
-  const store = createPocketbaseProvider({ pocketbaseUrl: 'http://127.0.0.1:1' } as Config, new WriteGate(() => null, () => {})).devices() as unknown as ReturnType<typeof docDeviceStore> & { pb: unknown; recordsLockFile: () => string; recordsWatchMs: number };
-  const pb = fakePb(rows);
-  store.pb = pb;
-  store.recordsLockFile = () => join(tmp(), 'plugin-records.lock');
-  assert.equal(store.recordsWatchMs, 3000, 'the probe runs every 3 s');
-  store.recordsWatchMs = 5;
-  const f = { plugin: 'my-plugin', collection: 'notes' };
-  await store.addPluginRecord!(rec({ uid: 'a', createdAt: '2026-12-18T10:00:00.000Z', updatedAt: '2026-12-18T10:00:00.000Z' }));
-  const wait = (ms = 40) => new Promise((r) => setTimeout(r, ms));
-
-  const seen: string[][] = [];
-  const errors: string[] = [];
-  const stop = store.watchPluginRecords!(f, (rs) => seen.push(rs.map((r) => r.uid)), (e) => errors.push(e.message));
-  await wait();
-  assert.equal(seen.length, 1, 'the initial load only: the probes found the signature unchanged');
-  assert.ok(pb.calls.length >= 3, 'and kept probing');
-  assert.ok(pb.calls.every((c) => c.fields === 'uid,updatedAt' && /plugin="my-plugin"/.test(c.filter)), 'a one-row probe of the same filter');
-
-  await store.addPluginRecord!(rec({ uid: 'b', createdAt: '2026-12-18T11:00:00.000Z', updatedAt: '2026-12-18T11:00:00.000Z' }));
-  await wait();
-  assert.equal(seen.length, 2);
-  assert.deepEqual(seen.at(-1), ['b', 'a']);
-
-  await store.mergePluginRecord!('a', { x: 1 }, '2026-12-18T12:00:00.000Z');
-  await wait();
-  assert.equal(seen.length, 3, 'an update of an older record changes the signature too');
-
-  await wait();
-  assert.equal(seen.length, 3, 'nothing changed: no re-read');
-
-  // a record of another collection is not this watch's business
-  await store.addPluginRecord!(rec({ uid: 'z', collection: 'other', createdAt: '2026-12-18T13:00:00.000Z', updatedAt: '2026-12-18T13:00:00.000Z' }));
-  await wait();
-  assert.equal(seen.length, 3);
-
-  const real = pb.collection;
-  pb.collection = () => ({ getList: async () => { throw new Error('pocketbase is down'); } }) as unknown as ReturnType<typeof real>;
-  await wait();
-  assert.ok(errors.includes('pocketbase is down'));
-  pb.collection = real;
-
-  stop();
-  const after = pb.calls.length;
-  await store.addPluginRecord!(rec({ uid: 'c', createdAt: '2026-12-18T14:00:00.000Z', updatedAt: '2026-12-18T14:00:00.000Z' }));
-  await wait();
-  assert.equal(pb.calls.length, after, 'no probe after unsubscribe');
-  assert.equal(seen.length, 3);
 });
 
 // ── the declaration check ────────────────────────────────────────────────────

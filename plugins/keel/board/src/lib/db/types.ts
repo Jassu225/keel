@@ -285,7 +285,6 @@ export interface MasterRequestDoc {
 /**
  * `masterHandoffs/{<projectId>__<file name>}`: a master handoff file, kept so a master moved to
  * another device starts with them (lib/master-handoffs.ts). The newest ten per project;
- * Firestore only (PocketBase is one Mac).
  */
 export interface MasterHandoffDoc {
   /** = doc id (lib/master-handoffs.ts handoffDocId). */
@@ -418,7 +417,7 @@ export interface DeviceStore {
    * exists (the row's prefix; a number handed out offline is never handed out
    * again); `nextUnit` is written as n + 1 and n is returned. Throws
    * ProjectRowMissingError without a row, an ordinary Error when the store
-   * can't be written. PocketBase serializes it on this Mac with a lock file.
+   * can't be written.
    */
   nextUnitNumber(id: string, atLeast: number): Promise<number>;
   /**
@@ -480,7 +479,7 @@ export interface DeviceStore {
   raiseVersion?(patch: (current: SettingsDoc | null) => Partial<SettingsDoc> | null): Promise<SettingsDoc | null>;
   /** meta/settings, live (null while it does not exist). Absent where the store can't listen. */
   watchSettings?(onChange: (settings: SettingsDoc | null) => void, onError?: (e: Error) => void): Unsubscribe;
-  /** Put a master handoff in the store (a whole doc, through the outbox). Absent where the store has no handoffs (PocketBase). */
+  /** Put a master handoff in the store (a whole doc, through the outbox). */
   putMasterHandoff?(doc: MasterHandoffDoc): Promise<void>;
   deleteMasterHandoff?(uid: string): Promise<void>;
   /** The waiting masterRequests, live, oldest first. Absent where the store can't listen. */
@@ -488,7 +487,7 @@ export interface DeviceStore {
 }
 
 /**
- * A plugin's record in the board's shared store (`pluginRecords/{uid}`; PocketBase `plugin_records`),
+ * A plugin's record in the board's shared store (`pluginRecords/{uid}`),
  * written by `keel board data` for a plugin whose keel-plugin.json declares `data.collections`
  * (docs/keel-plugins.md "Data"). `data` is the plugin's own JSON object.
  */
@@ -554,7 +553,7 @@ export interface ProjectDoc {
  * `profileVersions/{<projectId>-<ms>}`: an earlier profile of a project, kept by the daemon that
  * replaced it (the newest PROFILE_KEEP per project). `<ms>` is `updatedAt`'s time, so saving the
  * same version twice writes the same doc; a `replaced` one is a hand edit a newer profile from
- * another device overwrote, keyed by the moment it was replaced. PocketBase: `profile_versions`.
+ * another device overwrote, keyed by the moment it was replaced.
  */
 export interface ProfileVersionDoc {
   /** = the doc id. */
@@ -599,7 +598,7 @@ export class ProjectRowMissingError extends Error {
 
 /** Project-level document — RETIRED as `meta/project` once the device backfill
  * ran (its facts moved to devices/{id}, its columns to the board). Legacy
- * daemons (no meta/settings yet) still write it; PocketBase keeps its row. */
+ * daemons (no meta/settings yet) still write it. */
 export interface LegacyProjectDoc {
   projectId: string; // stable hash of PROJECT_COMMON_DIR
   projectPath: string;
@@ -1098,7 +1097,7 @@ export interface BriefingStore {
    * adding to one card at once never get the same reference and a new card takes
    * one number. Null, nothing used up, when the item has one already or isn't in
    * the store (its write is still queued). Absent: the caller works them out and
-   * claims in steps (one Mac: PocketBase, tests).
+   * claims in steps (tests).
    */
   claimDeskRefs?(projectId: string, uid: string, card: DeskCardClaim): Promise<{ ref: string; groupRef: string } | null>;
   /** Newest first. */
@@ -1157,7 +1156,7 @@ export interface DbProvider {
   /** Devices, meta/settings, masterRequests, card owners. */
   devices(): DeviceStore;
   /** Path-level access (the device backfill). Firestore and the in-memory fake only. */
-  docDb?(): DocDb;
+  docDb(): DocDb;
   /** Offline mode (lib/db/outbox.ts): the write queue. Firestore only; the
    * daemon flushes it. */
   outbox?(): Outbox;

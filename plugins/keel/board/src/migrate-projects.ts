@@ -24,29 +24,23 @@
 // straight to the store (never the outbox) while every daemon waits.
 // Exit codes: 0 moved / nothing to move / report only, 1 refused, declined or
 // failed, 2 usage.
-import PocketBase from 'pocketbase';
 import { getApps } from 'firebase-admin/app';
 import { FieldPath, getFirestore } from 'firebase-admin/firestore';
 import { createInterface } from 'node:readline';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { dataDir, loadConfig } from './lib/config.js';
 import { deviceIdentity } from './lib/device.js';
-import { PB_REQUEST_TIMEOUT_MS } from './lib/db/file-lock.js';
 import { directFirestoreDocDb } from './lib/db/providers/firestore.js';
 import { copyObject, deleteObject, listObjects, readArchiveSettings, resolveGcsConfig, statObject } from './lib/archive-core.js';
 import { defaultKsProjectRunner, isProjectId, loadContexts, readTracked, trackedProjects } from './lib/projects.js';
-import { POCKETBASE_DATA } from './lib/paths.js';
 import {
   countV1,
   firestoreMoveStore,
   migrateProjects,
-  pocketbaseMoveStore,
   type BucketOps,
   type FsLike,
   type FsTx,
   type MoveStore,
-  type PbLike,
   type RegistryProject,
 } from './lib/project-move.js';
 
@@ -74,40 +68,6 @@ function parseArgs(argv: string[]): Args | null {
   // --take-over only finishes a move, so only with --go.
   if (out.takeOver && !out.go) return null;
   return out;
-}
-
-/** How long one PocketBase request of the move may take. */
-const PB_TIMEOUT_MS = PB_REQUEST_TIMEOUT_MS;
-
-/**
- * The move's own PocketBase client: the SDK with a per-request timeout and
- * nothing else. Never the daemon's provider (lib/db/providers/pocketbase.ts),
- * whose writes honour the write gate that keeps every daemon read-only during
- * the move; the move is the one writer then.
- */
-function directPocketBase(url: string): PocketBase {
-  const pb = new PocketBase(url);
-  const send = pb.send.bind(pb) as (path: string, options?: Record<string, unknown>) => Promise<unknown>;
-  (pb as unknown as { send: typeof send }).send = (path, options) => {
-    const ctl = new AbortController();
-    let timedOut = false;
-    const timer = setTimeout(() => {
-      timedOut = true;
-      ctl.abort();
-    }, PB_TIMEOUT_MS);
-    const theirs = options?.signal as AbortSignal | undefined;
-    if (theirs) {
-      if (theirs.aborted) ctl.abort();
-      else theirs.addEventListener('abort', () => ctl.abort(), { once: true });
-    }
-    return send(path, { ...options, signal: ctl.signal })
-      .catch((e: unknown) => {
-        throw timedOut ? new Error(`PocketBase ${path} timed out after ${PB_TIMEOUT_MS / 1000}s`) : e;
-      })
-      .finally(() => clearTimeout(timer));
-  };
-  pb.autoCancellation(false);
-  return pb;
 }
 
 function ask(question: string): Promise<string> {
@@ -150,38 +110,26 @@ function followed(reg: RegistryProject[]): RegistryProject[] {
 
 async function buildStore(): Promise<{ store: MoveStore; gcpProject: string | null } | { problem: string }> {
   const cfg = loadConfig();
-  if (cfg.dbProvider === 'firestore') {
-    if (!cfg.gcpProjectId && cfg.firestoreMode === 'cloud') return { problem: 'Firestore is the store but no project id is set (keel setup store firestore)' };
-    const where = cfg.firestoreMode === 'emulator' ? `Firestore emulator (${cfg.gcpProjectId || 'ks-flow-emulator'})` : `Firestore project ${cfg.gcpProjectId}`;
-    // directFirestoreDocDb: no outbox, no write gate. It starts firebase-admin's
-    // `keel-board` app; the rows' writes use that app's Firestore itself, each batch
-    // one transaction that also reads the claim (lib/project-move.ts firestoreMoveStore).
-    const docDb = directFirestoreDocDb(cfg);
-    const apps = getApps();
-    const app = apps.find((a) => a.name === 'keel-board') ?? (apps.length === 1 ? apps[0] : undefined);
-    if (!app) return { problem: 'the Firestore client did not start (no firebase-admin app named keel-board)' };
-    const raw = getFirestore(app);
-    // The rows' writes on firebase-admin's own Firestore: each batch a transaction
-    // (Transaction.getAll/create/set/update/delete), each update's key a FieldPath.
-    const fs: FsLike = {
-      doc: (path) => raw.doc(path),
-      collection: (path) => raw.collection(path) as unknown as ReturnType<FsLike['collection']>,
-      runTransaction: (fn) => raw.runTransaction((tx) => fn(tx as unknown as FsTx)),
-      fieldPath: (key) => new FieldPath(key),
-    };
-    return { store: firestoreMoveStore(docDb, fs, where), gcpProject: cfg.gcpProjectId ?? null };
-  }
-  if (cfg.dbProvider === 'pocketbase') {
-    const pb = directPocketBase(cfg.pocketbaseUrl);
-    try {
-      await pb.health.check();
-    } catch (e) {
-      return { problem: `PocketBase does not answer at ${cfg.pocketbaseUrl} (${(e as Error).message}). It runs with the daemon: run keel board start, then this again` };
-    }
-    // The lock the board and the daemon take around their meta/settings read-modify-writes.
-    return { store: pocketbaseMoveStore(pb as unknown as PbLike, join(dataDir(), 'locks', 'meta-settings.lock')), gcpProject: null };
-  }
-  return { problem: `this Mac's store is ${cfg.dbProvider}: there is nothing to move` };
+  if (cfg.storeMode === 'local') return { problem: "this Mac's own store has the per-project format from its start: there is nothing to move" };
+  if (!cfg.gcpProjectId) return { problem: 'Firestore is the store but no project id is set (keel setup store firestore)' };
+  const where = `Firestore project ${cfg.gcpProjectId}`;
+  // directFirestoreDocDb: no outbox, no write gate. It starts firebase-admin's
+  // `keel-board` app; the rows' writes use that app's Firestore itself, each batch
+  // one transaction that also reads the claim (lib/project-move.ts firestoreMoveStore).
+  const docDb = directFirestoreDocDb(cfg);
+  const apps = getApps();
+  const app = apps.find((a) => a.name === 'keel-board') ?? (apps.length === 1 ? apps[0] : undefined);
+  if (!app) return { problem: 'the Firestore client did not start (no firebase-admin app named keel-board)' };
+  const raw = getFirestore(app);
+  // The rows' writes on firebase-admin's own Firestore: each batch a transaction
+  // (Transaction.getAll/create/set/update/delete), each update's key a FieldPath.
+  const fs: FsLike = {
+    doc: (path) => raw.doc(path),
+    collection: (path) => raw.collection(path) as unknown as ReturnType<FsLike['collection']>,
+    runTransaction: (fn) => raw.runTransaction((tx) => fn(tx as unknown as FsTx)),
+    fieldPath: (key) => new FieldPath(key),
+  };
+  return { store: firestoreMoveStore(docDb, fs, where), gcpProject: cfg.gcpProjectId ?? null };
 }
 
 /** The bucket from the store's shared gcsArchive block, else this Mac's board-settings.json; env GCS_BUCKET wins, as for the backup. */
@@ -258,7 +206,7 @@ async function main(args: Args): Promise<number> {
       bucketProblem: problem,
       followed: followed(reg),
       registry: reg,
-      backupHint: { gcpProject: built.gcpProject, pocketbaseDir: POCKETBASE_DATA },
+      backupHint: { gcpProject: built.gcpProject },
     },
   );
 }

@@ -1,22 +1,26 @@
 // POST /api/briefing/request (projectId, Briefing gating, the project’s own files) and the master actions of POST /api/settings.
-// PocketBase mode on an empty data folder: no store is reachable, the board decides from its own files.
+// A Mac's own store (a fake, empty one) and an empty data folder: the board decides from its own files.
 import { strict as assert } from 'node:assert';
 import { existsSync, mkdtempSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { Firestore } from 'firebase-admin/firestore';
+import { FakeFirestore, localBoard } from './fakeFirestore';
 import { POST as requestPost } from '@/app/api/briefing/request/route';
 import { GET as masterGet } from '@/app/api/briefing/master/route';
 import { POST as settingsPost } from '@/app/api/settings/route';
+
+const fake = new FakeFirestore();
+fake.install(Firestore.prototype);
 
 const KARMA = 'karma-ccc333';
 
 /** A data folder that follows KARMA (tracked.json), with Briefing on or off. */
 function setup(briefingEnabled: boolean): string {
   const d = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'keel-board-routes-'));
-  process.env.KEEL_BOARD_DATA = d;
-  process.env.DB_PROVIDER = 'pocketbase';
-  process.env.KEEL_TRY = '';
+  fake.docs.clear();
+  localBoard(d);
   writeFileSync(join(d, 'tracked.json'), JSON.stringify({ '/x/.git': { id: KARMA, name: 'KarmaSuite', root: '/x', backup: true } }));
   writeFileSync(join(d, 'board-settings.json'), JSON.stringify({ briefing: { enabled: briefingEnabled } }));
   return d;
@@ -90,15 +94,15 @@ test('settings: the master actions are validated before any store is touched (40
   }
 });
 
-test('settings: a master action with a valid body goes to the device store: with none reachable it never answers ok', async () => {
+test('settings: a master action with a valid body goes to the device store: with no settings there it never answers ok', async () => {
   setup(true);
   const r = await post(settingsPost, { action: 'masterStop', projectId: KARMA, stopped: true });
   assert.notEqual(r.status, 200);
 });
 
-test('PocketBase: a stopped project, or one with no master, is refused from the mirrored settings, as on Firestore', async () => {
+test('a stopped project, or one with no master, is refused from the mirrored settings', async () => {
   const d = setup(false);
-  // The daemon's mirror of the settings row (read for the polled status; PocketBase itself is unreachable here).
+  // The daemon's mirror of the settings row (read for the polled status).
   writeFileSync(
     join(d, 'board-settings.json'),
     JSON.stringify({ briefing: { enabled: false }, masters: { [KARMA]: { deviceId: 'dev-x', stopped: true, stoppedAt: '2026-12-01T10:00:00Z' } } }),

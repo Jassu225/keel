@@ -112,7 +112,7 @@ in `<dataDir>/master/` itself any more.
 
 **Auto-mode sessions.** A ticket the user put on auto-mode (`/keel:auto on`, `keel board device-run <device|self> start-ticket … --auto`, the board card's switch) runs without asking them: its questions, phase-skip proposals and plan reach the master as messages whose first line is `[auto <unit id>] question`, `skip?` or `plan`, over Remote Control where the sender's app has it (`keel board master-address --json` gives the sender the master's Address, whether it is `reachable`, and in `next` what to do), else by another route the sender's instructions give. The master answers the way a message came, or the way its label says. A `[auto <unit id>] note` (the session telling it asked the Inbox after 20 minutes) needs no reply. The master answers `answer`, `skip` / `no-skip`, `approve` / `changes` with the same first-line form; for anything not trivial a subagent researches first, it skips a phase only for a clear, small change, it checks plans with `approve-plan`, and it asks the user in the Plannotator Inbox only when it is unsure, relaying the answer. The rules are in `instructions.md`; the sender's side is in keel's auto-mode page (`skills/project-manager/references/auto-mode.md`).
 
-**Handoffs travel with the master.** From keel-board 0.16 the master handoffs go through the store (collection `masterHandoffs`): every device's daemon uploads the `*.md` files in its `master/<project id>/handoffs/` that the store lacks (newest 10 per project kept; files over 512 KB skipped), and the daemon of the project's master device writes the missing ones into its own `handoffs/`, never overwriting or deleting a local file. So moving a master to another Mac needs no copying. (A PocketBase board is one Mac and has nothing to carry.)
+**Handoffs travel with the master.** From keel-board 0.16 the master handoffs go through the store (collection `masterHandoffs`): every device's daemon uploads the `*.md` files in its `master/<project id>/handoffs/` that the store lacks (newest 10 per project kept; files over 512 KB skipped), and the daemon of the project's master device writes the missing ones into its own `handoffs/`, never overwriting or deleting a local file. So moving a master to another Mac needs no copying.
 
 **Moving old handoffs by hand** (only before keel-board 0.16, once; a new master with no handoff
 starts clean). The old ones are in the project's `workflow/<user>/keel-master/handoffs`;
@@ -173,8 +173,7 @@ still waits for idle before taking a request, so a request stays in
 
 In the project's sandbox, `keel board`, `slack` (keel-slack), `keel time`, `keel start`,
 `keel start` and `keel session restart` must be excluded first-word commands
-(`"keel board *"`, `"keel session restart *"`, …), and PocketBase on 127.0.0.1
-reachable.
+(`"keel board *"`, `"keel session restart *"`, …).
 
 ## Checks
 

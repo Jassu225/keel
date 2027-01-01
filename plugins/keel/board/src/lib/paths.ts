@@ -24,13 +24,8 @@ export const DAEMON_LOG_PATH = join(DATA_DIR, 'daemon.log');
 export const CHECKPOINTS_PATH = join(DATA_DIR, 'checkpoints.json');
 export const PROJECT_CONF_PATH = join(DATA_DIR, 'project.conf');
 
-/** PocketBase install + state (the local default provider). The binary is
- * downloaded by bootstrap; pb_data holds its SQLite store; pb_migrations is
- * copied in from the plugin so `serve` provisions the schema on first run. */
-export const POCKETBASE_DIR = join(DATA_DIR, 'pocketbase');
-export const POCKETBASE_BIN = join(POCKETBASE_DIR, 'pocketbase');
-export const POCKETBASE_DATA = join(POCKETBASE_DIR, 'pb_data');
-export const POCKETBASE_MIGRATIONS = join(POCKETBASE_DIR, 'pb_migrations');
+/** A local store's folder (lib/localstore.ts): its data and its rules file. */
+export const STORE_DIR = join(DATA_DIR, 'store');
 
 /**
  * Claude Code encodes a session cwd into a projects/ dir name by replacing

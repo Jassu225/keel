@@ -27,7 +27,7 @@ export async function POST(req: Request): Promise<NextResponse> {
 
   try {
     // Read right before the write (only the pure applyDue in between), so the
-    // item written is the latest one. Residual race: PocketBase REST has no
+    // item written is the latest one. Residual race: this is not one
     // transaction, so a CLI `add`/`evidence` landing between this read and the
     // put is overwritten (the master re-reads before its own writes too).
     const [item] = await getBriefingItems([uid]);

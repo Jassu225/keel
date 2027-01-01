@@ -32,7 +32,7 @@ import { fileURLToPath } from 'node:url';
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { loadConfig } from './lib/config.js';
 import { childEnv } from './lib/child-env.js';
-import { daemonGates, tryBackupAllowed, tryMode, tryModeLogLine, tryStoreRefusal } from './lib/trymode.js';
+import { daemonGates, tryBackupAllowed, tryMode, tryModeLogLine } from './lib/trymode.js';
 import { createProvider } from './lib/db/index.js';
 import { startOutboxFlusher } from './lib/db/outbox-flusher.js';
 import type {
@@ -158,7 +158,7 @@ import {
 } from './lib/derive.js';
 import { parseComplete, readRange } from './lib/jsonl.js';
 import { Checkpoints, decideFileProject } from './lib/checkpoints.js';
-import { startPocketbase, type PbHandle } from './lib/pbserver.js';
+import { startLocalStore, type LocalStore } from './lib/localstore.js';
 import {
   currentPhase,
   derivePhaseModel,
@@ -181,6 +181,7 @@ import {
   EVENTS_PATH,
   expandTilde,
   workflowDir,
+  STORE_DIR,
 } from './lib/paths.js';
 import { commonDir, isInProject, listWorktrees, toplevel } from './lib/worktree.js';
 import {
@@ -231,46 +232,6 @@ import { type PluginStatusDoc, parsePluginStatus, safeLine, statusFilesSig } fro
 import { readClaudeAccount } from './lib/claude-account.js';
 
 const cfg = loadConfig();
-// Try mode (KEEL_TRY=1, lib/trymode.ts): PocketBase only. Refused before any store is created.
-{
-  const refusal = tryStoreRefusal(cfg.dbProvider);
-  if (refusal) await idleRefused(refusal);
-}
-
-/**
- * The daemon may not run with this config (review round 25 L9). Its launchd job
- * has an unconditional KeepAlive (scripts/bootstrap.sh writes `<true/>`), so any
- * exit, whatever its code, is a restart 10 s later: a loop. So it idles instead:
- * no store is opened, one line now and one every hour. When the data folder's
- * `.env` changes (the config read at start comes from it) it exits, so launchd
- * starts it again with the new config; `keel board stop` / a bootout ends it too.
- */
-async function idleRefused(refusal: string): Promise<never> {
-  const say = (line: string): void => console.error(`[keel-board ${new Date().toISOString()}] ${line}`);
-  say(`${refusal} Idle: no store is opened; this repeats every hour until the config changes.`);
-  const envFile = boardFiles(DATA_DIR).env;
-  const stamp = (): string => {
-    try {
-      const st = statSync(envFile);
-      return `${st.mtimeMs}:${st.size}`;
-    } catch {
-      return 'none';
-    }
-  };
-  const first = stamp();
-  let saidAt = Date.now();
-  setInterval(() => {
-    if (stamp() !== first) {
-      say(`${envFile} changed: exiting, so launchd starts the daemon again with it.`);
-      process.exit(0);
-    }
-    if (Date.now() - saidAt >= 60 * 60_000) {
-      saidAt = Date.now();
-      say(`still idle: ${refusal}`);
-    }
-  }, 60_000);
-  return new Promise<never>(() => {});
-}
 /** Which side effects this daemon may have (every one is off in try mode). */
 const GATES = daemonGates();
 const provider = createProvider(cfg);
@@ -446,7 +407,7 @@ function markSettingsRead(): void {
   if (versionStatus.readOnlyWhy === SETTINGS_UNREAD) versionTick(sharedSettings);
   else if (!versionStatus.readOnly) releaseHeldWrites();
   // Commands that arrived before the read were not taken (the claim needs a writable store).
-  const cmds = live?.deviceCommands.get();
+  const cmds = live.deviceCommands.get();
   if (cmds?.length) void commandQueue.take(cmds);
 }
 
@@ -496,7 +457,7 @@ function versionTick(settings: SettingsDoc | null, read: boolean = settingsRead)
     log(
       d.status.readOnly
         ? d.status.readOnlyWhy === SETTINGS_UNREAD
-          ? `version: store writes wait for the first read of meta/settings (Firestore: queued in the outbox; PocketBase: dropped): ${readOnlyReason(d.status)}`
+          ? `version: store writes wait for the first read of meta/settings (queued in the outbox): ${readOnlyReason(d.status)}`
           : `version: store writes are OFF (dropped, not queued) and the board is read-only: ${readOnlyReason(d.status) ?? `the store's data format is ${d.status.storeSchemaVersion}, this code writes ${CODE.schemaVersion}`}`
         : 'version: store writes are back on',
     );
@@ -868,7 +829,7 @@ async function maybeRaiseVersion(): Promise<void> {
   }
 }
 
-/** This board's settings file's shared blocks (for a PocketBase store's own meta/settings). */
+/** This board's settings file's shared blocks (for a new local store's meta/settings). */
 function localSharedSettings(): ReturnType<typeof sharedBlocks> {
   try {
     return sharedBlocks(JSON.parse(readFileSync(boardFiles(DATA_DIR).settings, 'utf8')));
@@ -879,35 +840,20 @@ function localSharedSettings(): ReturnType<typeof sharedBlocks> {
 
 /**
  * Is meta/settings there? Switches device mode on when it appears. A store
- * that can't be read keeps the current mode. PocketBase is one device's own
- * store: with no meta/settings there, the daemon creates it itself.
+ * that can't be read keeps the current mode. A local store is this Mac's own:
+ * with no meta/settings there, the daemon creates it itself.
  */
 async function checkDeviceMode(): Promise<void> {
   let settings: SettingsDoc | null | undefined;
-  if (live) {
-    // The listener's copy (it applies each change itself); none yet: the direct
-    // read's (settingsFallbackTick), else wait for either.
-    settings = live.settings.get();
-    if (settings === undefined) settings = polledSettings;
-    if (settings === undefined) return;
-  } else {
-    try {
-      settings = await devicesStore.getSettings();
-    } catch (e) {
-      if (!deviceMode) log('devices: meta/settings not readable, keeping the one-device behaviour for now:', (e as Error)?.message);
-      return;
-    }
-  }
-  if (!settings && provider.name === 'pocketbase') {
-    // Found missing: the create is that first read's outcome. A start's
-    // `settings-unread` stays until it succeeded (review round 26 L1: the
-    // provider lets this one create through while writes only wait; a failed
-    // create throws here, keeps the device read-only, and the next devices
-    // tick tries again). The settings it makes then clear it (applySettings).
-    // The data format it starts on (spec section 3): 2 on an empty store, 1
-    // when old project rows are there (they still need keel board migrate-projects).
-    const counts = await pocketbaseRowCounts();
-    const schemaVersion = initialSchemaVersion(counts);
+  // The listener's copy (it applies each change itself); none yet: the direct
+  // read's (settingsFallbackTick), else wait for either.
+  settings = live.settings.get();
+  if (settings === undefined) settings = polledSettings;
+  if (settings === undefined) return;
+  if (!settings && cfg.storeMode === 'local' && provider.name === 'firestore') {
+    // Found missing: this Mac's store is new. A failed create throws here and the
+    // next devices tick tries again. The data format is an empty store's (spec section 3).
+    const schemaVersion = initialSchemaVersion({});
     await devicesStore.createSettings({
       ...localSharedSettings(),
       masterDeviceId: SELF.deviceId,
@@ -915,7 +861,7 @@ async function checkDeviceMode(): Promise<void> {
       schemaVersion,
     });
     settings = await devicesStore.getSettings();
-    log(`devices: created meta/settings in PocketBase (this device is the master device; data format ${schemaVersion})`);
+    log(`devices: created meta/settings in this Mac's store (this device is the master device; data format ${schemaVersion})`);
   }
   if (!settings) {
     if (!backfillAsked) {
@@ -925,7 +871,6 @@ async function checkDeviceMode(): Promise<void> {
     markSettingsRead(); // read: none there
     return;
   }
-  if (!live) applySettings(settings);
   await maybeRaiseVersion().catch((e) => log('version: raise failed (retried next minute):', (e as Error)?.message));
   if (!deviceMode) {
     deviceMode = true;
@@ -960,7 +905,7 @@ function settingsDirectRetry(ms: number): void {
 
 /** Each tick, and at start: the direct read of meta/settings when it is due (see above). */
 function settingsFallbackTick(): void {
-  if (!live || settingsRead || settingsPolling || live.settings.get() !== undefined) return;
+  if (settingsRead || settingsPolling || live.settings.get() !== undefined) return;
   const waited = Date.now() - STARTED_AT;
   const backoff = mirror.status().some((s) => s.name === 'settings' && s.state === 'failed');
   if (waited < SETTINGS_DIRECT_AFTER_MS && !backoff) {
@@ -991,25 +936,11 @@ function settingsFallbackTick(): void {
     });
 }
 
-/** How many rows PocketBase holds in the collections the project move rewrites (initialSchemaVersion). */
-async function pocketbaseRowCounts(): Promise<Record<string, number>> {
-  const src = provider.source();
-  const bk = provider.backups();
-  const [workUnits, sessions, backupUnits, backupRuns] = await Promise.all([
-    src.getWorkUnits(ANY_PROJECT),
-    src.getSessions(ANY_PROJECT),
-    bk.getBackupUnits(ANY_PROJECT),
-    bk.getBackupRuns(ANY_PROJECT),
-  ]);
-  return { workUnits: workUnits.length, sessions: sessions.length, backupUnits: backupUnits.length, backupRuns: backupRuns.length };
-}
-
 // ── live copies of the store (lib/live-mirror.ts, lib/live-sources.ts) ──────
 // No job reads Firestore on a timer: each collection a job needs is followed by
 // one snapshot listener, and the jobs read its latest data from memory. The
 // clock's one 15 s timer calls mirror.ensure() first: a listener that stopped
-// is attached again after a backoff, a healthy one costs nothing. PocketBase (a
-// local server) has no listeners here: its jobs read it directly, as before.
+// is attached again after a backoff, a healthy one costs nothing.
 // Each problem goes to <dataDir>/errors.json (the board's Errors page) and,
 // when new, to a macOS notice.
 
@@ -1052,8 +983,7 @@ let pluginJobs: PluginJobRunner | null = null;
 /** The profile and settings of each project, in step between projects.json and the store (lib/profile-sync.ts); null in try mode. */
 let profileSync: ProfileSync | null = null;
 const DAEMON_STARTED_AT = new Date().toISOString();
-/** Set in main() from the config. */
-let storeKind: 'firestore' | 'pocketbase' = 'firestore';
+const storeKind = cfg.storeMode;
 let pausedSince: string | null = null;
 let daemonStatusTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -1138,54 +1068,52 @@ let settingsArrived: () => void = () => {};
 /** The first meta/settings snapshot (startup waits for it, at most 10 s, before the device-mode check). */
 const settingsReady = new Promise<void>((res) => (settingsArrived = res));
 
-const LIVE = liveSources(provider.docDb?.(), devicesStore, SELF.deviceId);
-const live = LIVE
-  ? {
-      settings: mirror.add(
-        tap(LIVE.settings, (s) => {
-          settingsArrived();
-          if (s) applySettings(s);
-          else markSettingsRead(); // no meta/settings (before the backfill): read, nothing there
-        }),
-      ),
-      // Each change rewrites devices.json at once (peers, the board's master status).
-      devices: mirror.add(
-        tap(LIVE.devices, (list) => {
-          saveDevicesCache(list);
-          pluginJobs?.onDevices(list);
-        }),
-      ),
-      foreignCards: mirror.add(
-        tap(LIVE.foreignCards, (list) => {
-          onForeignCards(list);
-          maybeSyncUnitCounters();
-        }),
-      ),
-      reminders: mirror.add(LIVE.reminders),
-      openItems: mirror.add(LIVE.openItems),
-      // A run or an index entry changed: the board's backup status follows in ~5 s.
-      backupRuns: mirror.add(tap(LIVE.backupRuns, () => kickBackupStatus())),
-      backupUnits: mirror.add(tap(LIVE.backupUnits, () => kickBackupStatus())),
-      // The message board (lib/device-commands.ts): commands for this device.
-      // Taken only once meta/settings was read (before it the store is read-only here: markSettingsRead takes them then).
-      deviceCommands: mirror.add(tap(LIVE.deviceCommands, (list) => (settingsRead ? void commandQueue.take(list) : undefined))),
-      // Each project's shared row (D2): a followed project's is created or realigned from it.
-      projects: mirror.add(tap(LIVE.projects, (rows) => {
-        onProjectRows(rows);
-        void ensureProjectRows().catch((e) => log('projects: rows not checked', (e as Error)?.message));
-        void syncUnitPrefixes().catch((e) => log('projects: unit prefixes not checked', (e as Error)?.message));
-      })),
-      // Only on the master device (syncMasterRequestsListener).
-      masterRequests: mirror.add(
-        tap(LIVE.masterRequests, (list) => {
-          if (list.length) void masterRequests.take(list);
-        }),
-        false,
-      ),
-      // Every device uploads its handoff files and the project's master device downloads the ones it lacks (syncMasterHandoffs); off outside device mode and on PocketBase.
-      masterHandoffs: mirror.add(tap(LIVE.masterHandoffs, () => kickHandoffSync()), false),
-    }
-  : null;
+const LIVE = liveSources(provider.docDb(), devicesStore, SELF.deviceId);
+const live = {
+  settings: mirror.add(
+    tap(LIVE.settings, (s) => {
+      settingsArrived();
+      if (s) applySettings(s);
+      else markSettingsRead(); // no meta/settings (before the backfill): read, nothing there
+    }),
+  ),
+  // Each change rewrites devices.json at once (peers, the board's master status).
+  devices: mirror.add(
+    tap(LIVE.devices, (list) => {
+      saveDevicesCache(list);
+      pluginJobs?.onDevices(list);
+    }),
+  ),
+  foreignCards: mirror.add(
+    tap(LIVE.foreignCards, (list) => {
+      onForeignCards(list);
+      maybeSyncUnitCounters();
+    }),
+  ),
+  reminders: mirror.add(LIVE.reminders),
+  openItems: mirror.add(LIVE.openItems),
+  // A run or an index entry changed: the board's backup status follows in ~5 s.
+  backupRuns: mirror.add(tap(LIVE.backupRuns, () => kickBackupStatus())),
+  backupUnits: mirror.add(tap(LIVE.backupUnits, () => kickBackupStatus())),
+  // The message board (lib/device-commands.ts): commands for this device.
+  // Taken only once meta/settings was read (before it the store is read-only here: markSettingsRead takes them then).
+  deviceCommands: mirror.add(tap(LIVE.deviceCommands, (list) => (settingsRead ? void commandQueue.take(list) : undefined))),
+  // Each project's shared row (D2): a followed project's is created or realigned from it.
+  projects: mirror.add(tap(LIVE.projects, (rows) => {
+    onProjectRows(rows);
+    void ensureProjectRows().catch((e) => log('projects: rows not checked', (e as Error)?.message));
+    void syncUnitPrefixes().catch((e) => log('projects: unit prefixes not checked', (e as Error)?.message));
+  })),
+  // Only on the master device (syncMasterRequestsListener).
+  masterRequests: mirror.add(
+    tap(LIVE.masterRequests, (list) => {
+      if (list.length) void masterRequests.take(list);
+    }),
+    false,
+  ),
+  // Every device uploads its handoff files and the project's master device downloads the ones it lacks (syncMasterHandoffs); off outside device mode.
+  masterHandoffs: mirror.add(tap(LIVE.masterHandoffs, () => kickHandoffSync()), false),
+};
 
 // ── shared settings (lib/sharedsettings.ts) ─────────────────────────────────
 // meta/settings holds the blocks every device shares; board-settings.json
@@ -1345,28 +1273,12 @@ function saveDeviceFile(next: DeviceFile): void {
 }
 
 async function refreshDeviceLabel(): Promise<void> {
-  let devices: DeviceDoc[];
-  if (live) {
-    // The devices listener's copy: no read here.
-    const d = live.devices.get();
-    if (!d) {
-      if (!labelReadFailing) log('devices: label check waits for the devices listener');
-      labelReadFailing = true;
-      return;
-    }
-    devices = d;
-  } else {
-    try {
-      // Offline, firebase-admin retries reads until its own deadline: don't hold the heartbeat.
-      devices = await Promise.race([
-        devicesStore.getDevices(),
-        new Promise<never>((_, rej) => setTimeout(() => rej(new Error('timed out after 10s')), 10_000).unref()),
-      ]);
-    } catch (e) {
-      if (!labelReadFailing) log('devices: label check skipped until the devices are readable again:', (e as Error)?.message);
-      labelReadFailing = true;
-      return;
-    }
+  // The devices listener's copy: no read here.
+  const devices = live.devices.get();
+  if (!devices) {
+    if (!labelReadFailing) log('devices: label check waits for the devices listener');
+    labelReadFailing = true;
+    return;
   }
   labelReadFailing = false;
   const masterId = sharedSettings?.masterDeviceId ?? null;
@@ -1547,7 +1459,7 @@ let codexProcs: CodexProcess[] = []; // Codex sessions from keel's live records
 const codexHistory = new CodexHistory(); // and the ones before, from Codex's own files
 const codexSigs = new Map<string, string>(); // Codex session id → last-written doc signature (write gate)
 let eventsOffset = 0;
-let pbHandle: PbHandle | null = null;
+let localStore: LocalStore | null = null;
 
 // ── Plannotator Inbox (lib/inbox) ─────────────────────────────────────────
 const PLANNOTATOR_DIR = plannotatorDataDir();
@@ -2428,22 +2340,11 @@ function reconstructStopState(): void {
 }
 
 async function reminderTick(): Promise<void> {
-  // The reminders listener's copy (Firestore); PocketBase is read directly.
+  // The reminders listener's copy.
   // No data yet: this tick is skipped whole, so the startup catch-up and a
   // wake's re-fire wait for the first snapshot instead of being used up.
-  let reminders: ReminderDoc[];
-  if (live) {
-    const r = live.reminders.get();
-    if (!r) return;
-    reminders = r;
-  } else {
-    try {
-      reminders = await writer.getReminders(ANY_PROJECT);
-    } catch (e) {
-      log('getReminders failed', (e as { message?: string })?.message);
-      return; // transient — retry next tick
-    }
-  }
+  const reminders = live.reminders.get();
+  if (!reminders) return;
   const now = Date.now();
   const wake =
     reminderLastTickMs !== 0 && now - reminderLastTickMs > Math.max(2 * REMINDER_TICK_MS, 120_000);
@@ -2817,8 +2718,8 @@ function projectRowsApply(): boolean {
 /**
  * May this daemon write rows under `projectId`? Followed; meta/settings read
  * once in this run (M2); this device not read-only, on any store (behind on the
- * data format, or waiting for the project move: the PocketBase provider and the
- * outbox drop such writes too); and (where rows apply) its store row confirmed.
+ * data format, or waiting for the project move: the outbox
+ * drops such writes too); and (where rows apply) its store row confirmed.
  */
 function mayWriteProject(projectId: string | null | undefined): boolean {
   const id = followedId(projectId);
@@ -2858,8 +2759,8 @@ let ensuringRows = false;
  * Mac takes the store's id (`keel project reid <local> <store's>`, the keel
  * plugin's; it failing is a problem `job:project-reid:<local>` and the project
  * stays unwritten); else the row is created (name, the first free colour,
- * remotes). Rows come from the `projects` listener (Firestore) or one read
- * (PocketBase); never on a timer of its own.
+ * remotes). Rows come from the `projects` listener,
+ * never on a timer of its own.
  */
 async function ensureProjectRows(): Promise<void> {
   if (ensuringRows || !projectRowsApply() || versionStatus.readOnly) return;
@@ -2869,11 +2770,9 @@ async function ensureProjectRows(): Promise<void> {
   let realigned = false;
   try {
     let rows: ProjectDoc[];
-    if (live) {
-      const got = live.projects.get();
-      if (!got) return; // the listener has not delivered yet: its first snapshot calls this again
-      rows = got;
-    } else rows = await devicesStore.getProjects();
+    const got = live.projects.get();
+    if (!got) return; // the listener has not delivered yet: its first snapshot calls this again
+    rows = got;
     const used = rows.map((r) => r.colour).filter((c): c is string => typeof c === 'string');
     for (const c of pending) {
       if (rows.some((r) => r.uid === c.id)) {
@@ -2924,15 +2823,14 @@ let publishingSources = false;
  * in its checkout) onto `projects/<id>.sources`, only where the row differs, and
  * by the project's master device (sourcesToPublish).
  * Same gate as the other project-row writes; the rows come from the `projects`
- * listener (Firestore) or one read (PocketBase), never a timed Firestore read.
+ * listener, never a timed Firestore read.
  */
 async function publishProjectSources(): Promise<void> {
   if (publishingSources || !projectRowsApply() || !settingsRead || versionStatus.readOnly || contexts.length === 0) return;
   publishingSources = true;
   try {
-    const rows = live ? live.projects.get() : await devicesStore.getProjects();
+    const rows = live.projects.get();
     if (!rows) return;
-    if (!live) pbProjectRows = rows;
     const run = defaultProjectContextRunnerAsync();
     const found = new Map<string, string[]>();
     for (const c of contexts) {
@@ -3106,7 +3004,7 @@ async function syncUnitPrefixes(): Promise<void> {
   syncingPrefixes = true;
   let adopted = false;
   try {
-    const rows = live ? live.projects.get() : await devicesStore.getProjects();
+    const rows = live.projects.get();
     if (!rows) return;
     await syncUnitPrefixRows(contexts, rows, {
       store: devicesStore,
@@ -3142,7 +3040,7 @@ async function syncUnitPrefixes(): Promise<void> {
 function unitNames(projectId: string): string[] {
   const out = new Set<string>();
   for (const u of units.values()) if (u.projectId === projectId && u.identifier) out.add(u.identifier);
-  for (const f of live?.foreignCards.get() ?? []) {
+  for (const f of live.foreignCards.get() ?? []) {
     const { projectId: p, unit } = splitUid(f.uid);
     if (p === projectId) out.add(unit);
   }
@@ -3341,7 +3239,7 @@ function startPluginJobs(): void {
     followed: () => contexts.map((c) => ({ id: c.id, name: c.name, root: c.roots[0].root })),
     deviceId: SELF.deviceId,
     device: (projectId) => {
-      const self = live?.devices.get()?.find((d) => d.deviceId === SELF.deviceId);
+      const self = live.devices.get()?.find((d) => d.deviceId === SELF.deviceId);
       return { label: self?.label || self?.name || SELF.defaultName, isMaster: isMasterDevice(sharedSettings, projectId, SELF.deviceId) };
     },
     canPublish: deviceWritesOpen,
@@ -3384,7 +3282,7 @@ function onProjectSettings(settings: SettingsDoc): void {
 function startProfileSync(): void {
   if (tryMode()) return; // try mode must never write the real projects.json
   const deviceLabel = (id: string): string => {
-    const d = live?.devices.get()?.find((x) => x.deviceId === id);
+    const d = live.devices.get()?.find((x) => x.deviceId === id);
     return d?.label || d?.name || id.slice(0, 8);
   };
   profileSync = new ProfileSync({
@@ -3395,8 +3293,7 @@ function startProfileSync(): void {
     followed: () => contexts.map((c) => ({ id: c.id, name: c.name, root: c.roots[0].root })),
     rows: async () => {
       if (!contextsLoaded) return null; // which projects this Mac follows is not known yet: a pass would list them as not followed
-      if (live) return live.projects.live() ? (live.projects.get() ?? null) : null;
-      return devicesStore.getProjects(); // PocketBase: a local server, read on a trigger only
+      return live.projects.live() ? (live.projects.get() ?? null) : null;
     },
     settings: () => (settingsRead ? sharedSettings : null),
     mayWrite: mayWriteProject,
@@ -3765,19 +3662,12 @@ function backupScriptPath(): string {
 
 /** The backup run history; null when the store cannot be read. */
 async function backupRuns(): Promise<BackupRun[] | null> {
-  if (live) {
-    // The backupRuns listener's copy (the newest 100: today's sweep and the
-    // catch-up's 24 h are among them); none yet: the check waits for it.
-    const docs = live.backupRuns.get();
-    if (!docs) return null;
-    const ctx = { self: backupSelf() };
-    return docs.map((d) => ({ ...d, status: runStatus(d, ctx) })).sort((a, b) => b.startedAt.localeCompare(a.startedAt));
-  }
-  try {
-    return await listRuns(provider.backups(), ANY_PROJECT, { self: backupSelf() });
-  } catch {
-    return null; // store down: the sweep it would start reports that itself
-  }
+  // The backupRuns listener's copy (the newest 100: today's sweep and the
+  // catch-up's 24 h are among them); none yet: the check waits for it.
+  const docs = live.backupRuns.get();
+  if (!docs) return null;
+  const ctx = { self: backupSelf() };
+  return docs.map((d) => ({ ...d, status: runStatus(d, ctx) })).sort((a, b) => b.startedAt.localeCompare(a.startedAt));
 }
 
 let backupChecking = false;
@@ -3796,12 +3686,11 @@ function bucketSig(bucket: string, root: string, units: Array<{ uid: string }>, 
 }
 
 /**
- * The `backupStatus` job (Firestore): <dataDir>/backup-status.json from the
+ * The `backupStatus` job: <dataDir>/backup-status.json from the
  * listeners and the cached bucket listing, so the board never reads the store
- * or lists the bucket on its polls. PocketBase: the board runs the CLI as before.
+ * or lists the bucket on its polls.
  */
 async function backupStatusTick(): Promise<void> {
-  if (!live) return;
   const runDocs = live.backupRuns.get();
   const unitDocs = live.backupUnits.get();
   if (!runDocs || !unitDocs) return; // the listeners have not delivered yet
@@ -3911,8 +3800,8 @@ async function backupTick(): Promise<void> {
   // index for now: wait for it rather than start a second one beside it.
   // Only this device's: each device sweeps its own worktrees.
   // No snapshot of the runs yet: not knowing today's sweep, wait for it.
-  if (live && !runs) return;
-  if (runs && activeRun(runs, backupSelf())) return;
+  if (!runs) return;
+  if (activeRun(runs, backupSelf())) return;
   for (const c of due) {
     const s = backupSettings(c.id);
     const dueByClock =
@@ -4017,8 +3906,6 @@ function masterStopped(projectId: string): boolean {
   return sharedSettings?.masters?.[projectId]?.stopped === true;
 }
 
-/** The projects as the store has them (the `projects` listener; PocketBase: the last read of publishProjectSources). */
-let pbProjectRows: ProjectDoc[] = [];
 /** Each followed project's profile sources as this device read them (publishProjectSources), ahead of the row. */
 const foundSources = new Map<string, string[]>();
 
@@ -4026,7 +3913,7 @@ const foundSources = new Map<string, string[]>();
 function projectSourcesOf(projectId: string): string[] | null {
   const own = foundSources.get(projectId);
   if (own) return own;
-  const row = (live ? live.projects.get() ?? [] : pbProjectRows).find((r) => r.uid === projectId);
+  const row = (live.projects.get() ?? []).find((r) => r.uid === projectId);
   return row ? row.sources ?? [] : null;
 }
 
@@ -4061,7 +3948,7 @@ async function briefingNoticeTick(): Promise<void> {
   const projects = masterProjectsHere();
   if (!projects.length) return;
   // The open items listener's copy (Firestore); none yet: next minute.
-  const items = live ? live.openItems.get() : await briefingStore.getBriefingItems(ANY_PROJECT, { status: 'open' });
+  const items = live.openItems.get();
   if (!items) return;
   const now = new Date();
   for (const projectId of projects) {
@@ -4088,7 +3975,7 @@ async function briefingNoticeTick(): Promise<void> {
 
 /**
  * Desk references that could not be given as an item was written (offline,
- * writes queued, PocketBase from the board, no unit prefix then), and the
+ * writes queued, no unit prefix then), and the
  * items from before references existed (lib/briefing/refs-job.ts). No timer:
  * - `deskRefsAtStart` runs once per daemon start, on any Mac that follows the
  *   project: the open items without one (the listener's copy, no extra read);
@@ -4108,7 +3995,7 @@ function deskRefsFill(items: readonly BriefingItemDoc[]): Promise<boolean> {
     const all = [...new Set(items.filter((i) => !i.ref && i.projectId).map((i) => i.projectId))].filter((id) => !!followedId(id));
     const projects = all.filter((id) => mayWriteProject(id));
     for (const projectId of projects) {
-      const rows = live ? live.projects.get() ?? [] : pbProjectRows;
+      const rows = live.projects.get() ?? [];
       const prefix = rows.find((r) => r.uid === projectId)?.unitPrefix;
       if (!prefix) {
         if (!deskRefsNoPrefix.has(projectId)) log(`desk refs ${projectId}: the project has no unit prefix yet; its items get references once it has one`);
@@ -4129,7 +4016,7 @@ function deskRefsFill(items: readonly BriefingItemDoc[]): Promise<boolean> {
 /** The `deskRefsAtStart` job: once per start, when the store is writable and the open items are known; then it does nothing. */
 async function deskRefsAtStartTick(): Promise<void> {
   if (deskRefsStarted || !settingsRead || versionStatus.readOnly) return;
-  const items = live ? live.openItems.get() : await briefingStore.getBriefingItems(ANY_PROJECT, { status: 'open' });
+  const items = live.openItems.get();
   if (!items) return;
   if (await deskRefsFill(items)) deskRefsStarted = true;
 }
@@ -4470,9 +4357,9 @@ function masterProjectsHere(): string[] {
   return GATES.master ? mastersOnDevice(sharedSettings, SELF.deviceId).filter((id) => !!ctxById(id)) : [];
 }
 
-/** Store-side master work applies in device mode, and not on PocketBase (one device, the board uses local files). */
+/** Store-side master work applies in device mode. */
 function masterStoreSide(): boolean {
-  return deviceMode && provider.name !== 'pocketbase';
+  return deviceMode;
 }
 
 /** The project the one master before projects had their own belonged to (a masterRequests doc without a projectId is for it). */
@@ -4481,7 +4368,7 @@ function legacyMasterProject(): string | null {
     masterProjectId: sharedSettings?.masterProjectId,
     rootPath: process.env.KEEL_PROJECT_ROOT_PATH ?? null,
     followed: contexts.map((c) => ({ id: c.id, name: c.name, roots: c.roots.map((r) => r.root) })),
-    rows: live ? live.projects.get() ?? [] : pbProjectRows,
+    rows: live.projects.get() ?? [],
   });
 }
 
@@ -4497,7 +4384,7 @@ async function fillMasters(): Promise<void> {
   if (!s || s.masters != null || fillingMasters || !contextsLoaded || !deviceWritesOpen()) return;
   fillingMasters = true;
   try {
-    const rows = live ? live.projects.get() : await devicesStore.getProjects();
+    const rows = live.projects.get();
     if (!rows) return;
     const ctx = { rootPath: process.env.KEEL_PROJECT_ROOT_PATH ?? null, followed: contexts.map((c) => ({ id: c.id, name: c.name, roots: c.roots.map((r) => r.root) })), rows };
     if (!mastersFillIn(s, SELF.deviceId, ctx)) return; // nothing to fill in yet (waits for the old master device, or a project)
@@ -4545,7 +4432,7 @@ function onMastersChanged(before: SettingsDoc['masters'] | undefined, now: Setti
 /** Its name for logs and events: name ?? defaultName, else the id. */
 async function deviceLabel(deviceId: string): Promise<string> {
   try {
-    const d = live ? live.devices.get()?.find((x) => x.deviceId === deviceId) : await devicesStore.getDevice(deviceId);
+    const d = live.devices.get()?.find((x) => x.deviceId === deviceId);
     return d?.name || d?.defaultName || deviceId;
   } catch {
     return deviceId;
@@ -4577,7 +4464,7 @@ function reportUnfollowedMasters(): void {
     if (unfollowedReported.has(id)) continue;
     unfollowedReported.add(id);
     log(`master ${id}: assigned to this device, but this Mac doesn't follow the project (keel project list) — no master runs for it`);
-    const name = (live ? live.projects.get() ?? [] : pbProjectRows).find((r) => r.uid === id)?.name ?? id;
+    const name = (live.projects.get() ?? []).find((r) => r.uid === id)?.name ?? id;
     problem(`master-unfollowed:${id}`, `Master for ${name}`, `master assigned here but this Mac doesn't follow ${name}`);
   }
   for (const id of [...unfollowedReported]) {
@@ -4601,7 +4488,7 @@ async function seedProjectSettings(): Promise<void> {
   // Only once the store is at the per-project data format: a dev build (which never
   // raises it) would otherwise seed entries that devices still on 4 never follow.
   if ((s.schemaVersion ?? 0) < SCHEMA_VERSION) return;
-  const rows = live ? live.projects.get() : await devicesStore.getProjects();
+  const rows = live.projects.get();
   const ids = new Set<string>([...(rows ?? []).map((r) => r.uid), ...contexts.map((c) => c.id)]);
   if (!seedPatch(s as unknown as Record<string, unknown>, ids)) return;
   seedingProjectSettings = true;
@@ -4613,7 +4500,7 @@ async function seedProjectSettings(): Promise<void> {
       return p as Partial<SettingsDoc> | null;
     };
     if (devicesStore.raiseVersion) {
-      // The doc as written: taken at once (PocketBase has no listener to bring it back).
+      // The doc as written: taken at once.
       const next = await devicesStore.raiseVersion(change);
       if (next && added.length) applySettings(next);
     } else {
@@ -4737,19 +4624,14 @@ const masterRequests = new MasterRequestQueue(devicesStore, handleMasterRequest,
   return !!projectId && masterHere(projectId);
 });
 
-/** The masterRequests listener runs while this device runs a master (Firestore). */
+/** The masterRequests listener runs while this device runs a master. */
 function syncMasterRequestsListener(): void {
-  live && mirror.want('masterRequests', masterStoreSide() && masterProjectsHere().length > 0);
+  mirror.want('masterRequests', masterStoreSide() && masterProjectsHere().length > 0);
 }
 
-/** The `masterRequests` job: keeps the listener on a master device only; PocketBase reads them. */
+/** The `masterRequests` job: keeps the listener on a master device only. */
 async function masterRequestsTick(): Promise<void> {
-  if (live) {
-    syncMasterRequestsListener();
-    return;
-  }
-  if (!masterStoreSide() || !masterProjectsHere().length) return;
-  await masterRequests.take();
+  syncMasterRequestsListener();
 }
 
 // ── master handoffs through the store (lib/master-handoffs.ts) ──────────────
@@ -4768,7 +4650,7 @@ let handoffKick: ReturnType<typeof setTimeout> | null = null;
 
 /** The listener runs on every device in device mode on a store that has them (Firestore). */
 function syncHandoffListener(): void {
-  live && mirror.want('masterHandoffs', GATES.master && masterStoreSide());
+  mirror.want('masterHandoffs', GATES.master && masterStoreSide());
 }
 
 /** The listener changed, or this device became a master device: sync soon (one run for a burst). */
@@ -4783,7 +4665,7 @@ function kickHandoffSync(): void {
 
 async function masterHandoffsTick(): Promise<void> {
   syncHandoffListener();
-  if (!live || !GATES.master || !masterStoreSide()) return;
+  if (!GATES.master || !masterStoreSide()) return;
   if (handoffSyncing) {
     handoffSyncAgain = true;
     return;
@@ -4949,7 +4831,7 @@ async function main(): Promise<void> {
   log(`data folder ${DATA_DIR}`);
   const tryLine = tryModeLogLine();
   if (tryLine) log(tryLine);
-  log(`db_provider=${cfg.dbProvider} firestore_mode=${cfg.firestoreMode}`);
+  log(`store: ${cfg.storeMode === 'cloud' ? `Firestore project ${cfg.gcpProjectId}` : 'on this Mac'}`);
   // Problems left open by the last run, before anything can succeed: the first
   // success of each job or listener resolves its own. (Read later, the first
   // project load below could not close a projects-list problem left by an update,
@@ -4959,12 +4841,12 @@ async function main(): Promise<void> {
   await reloadContexts(true);
   // A decision under a project not followed now (realigned or dropped while the daemon was down) is made again.
   if (contextsLoaded) checkpoints.forgetUnfollowed(new Set(contexts.map((c) => c.id)));
-  // PocketBase is a local server we own — start it (and its migrations) and
-  // wait for health BEFORE any write. Dry-run uses the in-memory provider, so
-  // skip it there.
-  storeKind = cfg.dbProvider === 'pocketbase' ? 'pocketbase' : 'firestore';
-  if (cfg.dbProvider === 'pocketbase' && process.env.KEEL_BOARD_DRYRUN !== '1') {
-    pbHandle = await startPocketbase(cfg.pocketbasePort, log);
+  // A local store runs as this daemon's child: started, and answering, before any
+  // write. Dry-run uses the in-memory provider, so not there.
+  if (cfg.storeMode === 'local' && process.env.KEEL_BOARD_DRYRUN !== '1') {
+    const old = join(DATA_DIR, 'pocketbase', 'pb_data');
+    if (existsSync(old) && !existsSync(join(STORE_DIR, 'data'))) log(`store: this Mac's earlier board (PocketBase) is not carried over; its data stays in ${old}`);
+    localStore = await startLocalStore(cfg.storePort, STORE_DIR, log);
   }
   // Versioning: publish this build's status first (the write gate reads it), so
   // code still behind on the data format writes nothing before its first read.
@@ -5046,14 +4928,12 @@ async function main(): Promise<void> {
   });
   saveDaemonStatus();
   for (const key of [...openProblems]) {
-    // A listener this run doesn't keep (none on PocketBase; masterRequests off this device) can't recover.
+    // A listener this run doesn't keep (masterRequests off this device) can't recover.
     if (key.startsWith('listener:') && !mirror.status().some((s) => `listener:${s.name}` === key && s.state !== 'off')) problemSolved(key);
   }
-  if (live) {
-    await Promise.race([settingsReady, new Promise<void>((res) => setTimeout(res, 10_000).unref())]);
-    // Not delivered: a direct read now when the listener already failed, else at 20 s (M6).
-    settingsFallbackTick();
-  }
+  await Promise.race([settingsReady, new Promise<void>((res) => setTimeout(res, 10_000).unref())]);
+  // Not delivered: a direct read now when the listener already failed, else at 20 s (M6).
+  settingsFallbackTick();
   await Promise.race([
     checkDeviceMode().catch((e) => log('devices: check failed', (e as Error)?.message)),
     new Promise<void>((res) => setTimeout(res, 10_000).unref()),
@@ -5096,7 +4976,7 @@ function shutdown(): void {
   profileSync?.stop();
   mirror.stopAll();
   checkpoints.flush();
-  pbHandle?.stop();
+  localStore?.stop();
   if (writer.close) writer.close().finally(() => process.exit(0));
   else process.exit(0);
 }

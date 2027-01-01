@@ -24,7 +24,7 @@ import { configDir } from './keel-home.mjs';
 /** A project id as `keel project` makes them (plugins/keel/scripts/lib/project.ts ID_RE). */
 export const PROJECT_ID_RE = /^[a-z0-9][a-z0-9-]{1,63}$/;
 
-/** "Any project": a store call about the person (Briefing, notes, master events), or a read of every project's rows. Firestore ignores the argument; PocketBase leaves out its projectKey filter. */
+/** "Any project": a store call about the person (Briefing, notes, master events), or a read of every project's rows. The store ignores the argument. */
 export const ANY_PROJECT = '';
 
 export const isProjectId = (id: unknown): id is string => typeof id === 'string' && PROJECT_ID_RE.test(id);

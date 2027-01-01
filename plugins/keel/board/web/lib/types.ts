@@ -430,13 +430,8 @@ export interface BoardConfig {
   projectRootPath: string | null;
   /** The data dir this board is reading (one per Mac). */
   dataDir: string;
-  /** Which backend the daemon is writing to — drives how useBoard reads.
-   * Resolved identically on the daemon side (see src/lib/config.ts). */
-  dbProvider: 'pocketbase' | 'firestore';
-  firestoreMode: 'emulator' | 'cloud';
-  gcpProjectId: string;
-  /** PocketBase REST/realtime base URL (pocketbase provider only). */
-  pocketbaseUrl: string;
+  /** Where the store is, as the daemon decides it (lib/storeMode.ts). */
+  storeMode: 'local' | 'cloud';
   /** This device's id (lib/device.ts: KEEL_DEVICE_ID, else the daemon's device.json). */
   deviceId: string;
 }

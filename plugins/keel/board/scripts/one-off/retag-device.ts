@@ -32,8 +32,8 @@ async function main(): Promise<number> {
   const { retagDevice } = await import('../../src/lib/device-retag.js');
 
   const cfg = loadConfig();
-  if (cfg.dbProvider !== 'firestore') {
-    console.error(`the store is ${cfg.dbProvider}: nothing to do`);
+  if (cfg.storeMode !== 'cloud') {
+    console.error(`the store is this Mac's own: nothing to do`);
     return 1;
   }
   // Not device.json: that is what the wrong id was written to.

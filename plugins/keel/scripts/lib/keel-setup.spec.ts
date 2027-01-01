@@ -156,7 +156,7 @@ test('claude-settings --yes adds the Keychain deny rules and the ask rules; doct
 // keel-board:device — this device on the shared board. A fake board folder's `keel-board`
 // (KEEL_ROOT_KEEL_BOARD, which `keel board` runs) answers `device-id --json`; a fake daemon store-check (in the data dir, where
 // bootstrap builds the real one) answers whether meta/settings exists.
-function deviceDoctor(store: 'firestore' | 'pocketbase', check: object | null, version: object | null = null) {
+function deviceDoctor(store: 'firestore' | 'local', check: object | null, version: object | null = null) {
   const home = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'keel-setup-'))
   mkdirSync(join(home, '.claude'), { recursive: true })
   writeFileSync(join(home, '.claude', 'settings.json'), '{}')
@@ -177,7 +177,7 @@ function deviceDoctor(store: 'firestore' | 'pocketbase', check: object | null, v
     join(data, '.env'),
     store === 'firestore'
       ? 'DB_PROVIDER=firestore\nFIRESTORE_MODE=cloud\nFIREBASE_PROJECT_ID=test-project\n'
-      : 'DB_PROVIDER=pocketbase\n',
+      : 'DB_PROVIDER=local\n',
   )
   if (version) writeFileSync(join(data, 'version-status.json'), JSON.stringify(version))
   if (check) {
@@ -238,16 +238,16 @@ test('keel-board:device: the store does not answer → unknown, not the backfill
   assert.doesNotMatch(device?.fix ?? '', /backfill/)
 })
 
-test('keel-board:device: PocketBase → just the id and name', () => {
-  const { device } = deviceDoctor('pocketbase', null)
+test("keel-board:device: this Mac's own store → just the id and name", () => {
+  const { device } = deviceDoctor('local', null)
   assert.equal(device?.ok, true)
   assert.equal(device?.message, 'this device: Test Mac (0123456789abcdef)')
 })
 
-test('keel-board:store: PocketBase says the board is this Mac only and names the move; Firestore does not', () => {
-  const pb = deviceDoctor('pocketbase', null).store
+test("keel-board:store: a Mac's own store says it is all one Mac needs and names the move for a second one; Firestore does not", () => {
+  const pb = deviceDoctor('local', null).store
   assert.equal(pb?.level, 'info')
-  assert.match(pb?.message ?? '', /this Mac only/)
+  assert.match(pb?.message ?? '', /this Mac's own, all that one Mac needs/)
   assert.match(pb?.message ?? '', /keel board store-switch --go --project <id> --credentials <key\.json>/)
   const fs = deviceDoctor('firestore', { ok: true, devicesSetUp: true, masterDeviceId: 'x' }).store
   assert.match(fs?.message ?? '', /^keel-board store: firestore \(project test-project\)/)
@@ -270,7 +270,7 @@ const VERSION_BASE = {
 }
 
 test('keel-board:version: no status file yet → unknown, start the daemon', () => {
-  const { version } = deviceDoctor('pocketbase', null)
+  const { version } = deviceDoctor('local', null)
   assert.equal(version?.ok, false)
   assert.equal(version?.level, 'info')
   assert.match(version?.message ?? '', /unknown/)
@@ -278,28 +278,28 @@ test('keel-board:version: no status file yet → unknown, start the daemon', () 
 })
 
 test('keel-board:version: up to date → ok with the version; a dev build says so', () => {
-  const { version } = deviceDoctor('pocketbase', null, VERSION_BASE)
+  const { version } = deviceDoctor('local', null, VERSION_BASE)
   assert.equal(version?.ok, true)
   assert.equal(version?.message, 'Keel 1.4.2 (data format 1), up to date with the store')
-  const dev = deviceDoctor('pocketbase', null, { ...VERSION_BASE, dev: true, devReason: 'uncommitted changes' }).version
+  const dev = deviceDoctor('local', null, { ...VERSION_BASE, dev: true, devReason: 'uncommitted changes' }).version
   assert.equal(dev?.ok, true)
   assert.match(dev?.message ?? '', /; dev build: uncommitted changes$/)
 })
 
 test('keel-board:version: behind on the release → a warning naming both versions', () => {
-  const { version } = deviceDoctor('pocketbase', null, { ...VERSION_BASE, storeVersion: '1.5.0', versionBehind: true })
+  const { version } = deviceDoctor('local', null, { ...VERSION_BASE, storeVersion: '1.5.0', versionBehind: true })
   assert.equal(version?.level, 'warn')
   assert.equal(version?.ok, false)
   assert.equal(version?.message, "Keel 1.4.2 on this device is behind the store's 1.5.0; it updates itself")
   assert.equal(version?.fix, 'keel update')
   // Behind because a person went back.
-  const held = deviceDoctor('pocketbase', null, { ...VERSION_BASE, storeVersion: '1.5.0', versionBehind: true, heldFrom: '1.5.0' }).version
+  const held = deviceDoctor('local', null, { ...VERSION_BASE, storeVersion: '1.5.0', versionBehind: true, heldFrom: '1.5.0' }).version
   assert.match(held?.message ?? '', /behind the store's 1\.5\.0; held by keel setup copies use until a release newer than 1\.5\.0/)
   assert.equal(held?.fix, 'keel setup copies use keel 1.5.0, then keel board restart')
 })
 
 test('keel-board:version: behind on the data format → an error: read-only, with the failed update', () => {
-  const { version } = deviceDoctor('pocketbase', null, {
+  const { version } = deviceDoctor('local', null, {
     ...VERSION_BASE,
     storeVersion: '2.0.0',
     storeSchemaVersion: 2,
@@ -316,12 +316,12 @@ test('keel-board:version: behind on the data format → an error: read-only, wit
 
 // keel-board:release — the daemon's hourly `keel-setup update --check` (version-status.json .release).
 test('keel-board:release: absent → no line; available → a warning naming the versions; current → ok', () => {
-  assert.equal(deviceDoctor('pocketbase', null, VERSION_BASE).release, undefined)
+  assert.equal(deviceDoctor('local', null, VERSION_BASE).release, undefined)
   const plugins = [
     { plugin: 'keel', installed: '1.0.6', latest: '1.0.7' },
     { plugin: 'keel-board', installed: '0.3.0', latest: '0.3.0' },
   ]
-  const avail = deviceDoctor('pocketbase', null, {
+  const avail = deviceDoctor('local', null, {
     ...VERSION_BASE,
     release: { checkedAt: '2026-11-16T10:00:00Z', state: 'available', plugins, reason: null },
   }).release
@@ -329,7 +329,7 @@ test('keel-board:release: absent → no line; available → a warning naming the
   assert.equal(avail?.ok, false)
   assert.equal(avail?.message, 'a new Keel release: keel 1.0.6 → 1.0.7 (checked 2026-11-16 10:00)')
   assert.match(avail?.fix ?? '', /^keel update/)
-  const cur = deviceDoctor('pocketbase', null, {
+  const cur = deviceDoctor('local', null, {
     ...VERSION_BASE,
     release: { checkedAt: '2026-11-16T10:00:00Z', state: 'current', plugins: [], reason: null },
   }).release
@@ -1045,7 +1045,7 @@ function multiDoctor(opts: {
   )
   const data = join(home, '.keel', 'plugins', 'keel', 'data', 'board')
   mkdirSync(data, { recursive: true })
-  writeFileSync(join(data, '.env'), 'DB_PROVIDER=pocketbase\n')
+  writeFileSync(join(data, '.env'), 'DB_PROVIDER=local\n')
   if (opts.version) writeFileSync(join(data, 'version-status.json'), JSON.stringify(opts.version))
   if (opts.tracked) writeFileSync(join(data, 'tracked.json'), JSON.stringify(opts.tracked))
   const cfg = join(home, '.keel', 'config')
@@ -1719,4 +1719,32 @@ test('update (keel mode) with Claude Code installs: one plugins entry per plugin
   const apps = (up.out as unknown as { apps: { claudeCode?: { plugin: string }[] } }).apps
   assert.ok(apps.claudeCode?.some((p) => p.plugin === 'keel'), JSON.stringify(apps))
   assert.ok(lines(join(c.home, 'claude-calls')).some((l) => l.includes('plugin marketplace update keel')), 'the app part ran')
+})
+
+test('keel setup store: the store is not changed while changes wait in the outbox for the one in use; the same store again is fine', () => {
+  const home = realpathSync(mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'keel-setup-')))
+  const data = join(home, '.keel', 'plugins', 'keel', 'data', 'board')
+  const conf = join(home, '.keel', 'plugins', 'keel', 'config', 'board')
+  mkdirSync(join(data, 'outbox'), { recursive: true })
+  mkdirSync(conf, { recursive: true })
+  const env = { PATH: process.env.PATH ?? '', HOME: home, TMPDIR: process.env.TMPDIR ?? tmpdir(), KEEL_ROOT_KEEL_BOARD: join(SCRIPTS_DIR, '..', 'board') }
+  const store = (...a: string[]) => spawnSync(join(SCRIPTS_DIR, 'keel-setup'), ['store', ...a], { encoding: 'utf8', env, timeout: 20_000 })
+  const key = join(home, 'key.json')
+  writeFileSync(key, '{}')
+  const cloud = ['firestore', '--project', 'p', '--credentials', key]
+  const file = () => readFileSync(join(conf, '.env'), 'utf8')
+  assert.equal(store('pocketbase').status, 0, 'the word from before keel 2.59.0')
+  assert.match(file(), /^DB_PROVIDER=local$/m)
+  assert.equal(store(...cloud).status, 0)
+  writeFileSync(join(data, 'outbox', '1.json'), '{}')
+  const no = store('local')
+  assert.equal(no.status, 1)
+  assert.match(no.stdout + no.stderr, /not changed: .*haven't reached its store/)
+  assert.match(file(), /^DB_PROVIDER=firestore$/m)
+  assert.equal(store(...cloud).status, 0)
+  rmSync(join(data, 'outbox', '1.json'))
+  assert.equal(store('local').status, 0)
+  writeFileSync(join(data, 'outbox', '2.json'), '{}')
+  assert.equal(store(...cloud).status, 1)
+  assert.match(file(), /^DB_PROVIDER=local$/m)
 })

@@ -15,7 +15,6 @@
     "@ui-sdk/react": "0.1.0-beta.24",
     "firebase-admin": "^12.7.0",
     "next": "^16.4.6",
-    "pocketbase": "^0.27.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

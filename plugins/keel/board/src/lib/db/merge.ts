@@ -1,7 +1,6 @@
 // lib/db/merge.ts — what a `merge` write does to a document, the same for every
 // store: Firestore's `set(data, {merge: true})` (providers/firestore.ts does it
-// natively), the in-memory DocDb (docdb.ts), PocketBase's read-modify-write
-// (providers/pocketbase.ts) and the outbox's folding of queued writes (outbox.ts).
+// natively), the in-memory DocDb (docdb.ts) and the outbox's folding of queued writes (outbox.ts).
 //
 //   - Deep: a non-empty map in `data` is merged key by key into the stored map
 //     (a stored value that is not a map is replaced by it); anything else (a

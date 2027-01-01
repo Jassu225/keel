@@ -16,10 +16,7 @@ const TIMEOUT_MS = 8_000;
 
 async function main(): Promise<void> {
   const cfg = loadConfig();
-  const where =
-    cfg.dbProvider === 'firestore'
-      ? `${cfg.firestoreMode === 'cloud' ? cfg.gcpProjectId : 'emulator'}`
-      : cfg.pocketbaseUrl;
+  const where = cfg.storeMode === 'cloud' ? (cfg.gcpProjectId ?? '') : `127.0.0.1:${cfg.storePort}`;
   let ok = false;
   let error = '';
   let masterDeviceId: string | null = null;
@@ -60,12 +57,12 @@ async function main(): Promise<void> {
       error = (e as Error).message;
     }
   }
-  const pending = cfg.dbProvider === 'firestore' ? outboxCount(join(dataDir(), 'outbox')) : 0;
-  const failed = cfg.dbProvider === 'firestore' ? outboxCount(join(dataDir(), 'outbox', 'failed')) : 0;
+  const pending = outboxCount(join(dataDir(), 'outbox'));
+  const failed = outboxCount(join(dataDir(), 'outbox', 'failed'));
   if (process.argv.includes('--json')) {
     console.log(
       JSON.stringify({
-        provider: cfg.dbProvider,
+        provider: cfg.storeMode,
         where,
         ok,
         error: error || undefined,
@@ -83,7 +80,7 @@ async function main(): Promise<void> {
     );
     return;
   }
-  console.log(`  ${cfg.dbProvider} (${where}): ${ok ? 'reachable' : `NOT reachable — ${error}`}`);
+  console.log(`  ${cfg.storeMode === 'cloud' ? 'Firestore' : 'on this Mac'} (${where}): ${ok ? 'reachable' : `NOT reachable — ${error}`}`);
   console.log(`  this device: ${self.deviceId} (${name ?? self.defaultName})`);
   if (ok) {
     console.log(
@@ -92,9 +89,7 @@ async function main(): Promise<void> {
         : '  devices: NOT set up — run the one-time backfill (plugins/keel/board/scripts/one-off/backfill-devices.ts)',
     );
   }
-  if (cfg.dbProvider === 'firestore') {
-    console.log(`  offline outbox: ${pending} write(s) waiting to sync${failed ? `, ${failed} refused (outbox/failed/)` : ''}`);
-  }
+  console.log(`  offline outbox: ${pending} write(s) waiting to sync${failed ? `, ${failed} refused (outbox/failed/)` : ''}`);
 }
 
 main()

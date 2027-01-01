@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // store-switch.ts — `keel board store-switch --go --project <gcp id> --credentials <key.json>`:
-// brings this Mac, whose store is PocketBase, onto the shared Firestore database
+// brings this Mac, whose store is its own, onto the shared Firestore database
 // (copy what the daemon can't rebuild, set up the database's settings if it has
 // none, point this Mac's .env at Firestore, restart keel-board). The steps are in
 // lib/store-switch.ts; this file reads the arguments and builds the real stores.
@@ -9,22 +9,22 @@
 //
 // Typed by a person in a terminal on that Mac, asks once, has no --yes.
 // Exit codes: 0 moved, 1 refused, declined or failed, 2 usage.
-import PocketBase from 'pocketbase';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { dataDir, loadConfig, type Config } from './lib/config.js';
-import { ANY_PROJECT, firstTrackedRoot } from './lib/projects.js';
+import { firstTrackedRoot } from './lib/projects.js';
 import { deviceIdentity } from './lib/device.js';
 import { sharedBlocks } from './lib/device-backfill.js';
-import { createFirestoreProvider, directFirestoreStore } from './lib/db/providers/firestore.js';
-import { createPocketbaseProvider, withTimeout } from './lib/db/providers/pocketbase.js';
+import { createFirestoreProvider, directFirestoreDocDb, directFirestoreStore } from './lib/db/providers/firestore.js';
+import { outboxCount } from './lib/db/outbox.js';
 import { expandHome } from './lib/ksconfig.js';
 import { ksPluginRoot, liveRoot, rootContext } from './lib/ksroot.js';
-import { keyPath, storeInEnv, storeSwitch, type Collection, type Row, type SwitchDeps } from './lib/store-switch.js';
+import { COLLECTIONS, keyPath, storeInEnv, storeSwitch, type Collection, type Row, type SwitchDeps } from './lib/store-switch.js';
 import { tryMode } from './lib/trymode.js';
 import { boardFiles } from './lib/keel-home.mjs';
+import type { SettingsDoc } from './lib/db/types.js';
 
 // The children get the environment this process started with: loading the data
 // folder's .env below would hand them the old store lines, which keel setup is
@@ -70,53 +70,33 @@ function ask(question: string): Promise<string> {
   });
 }
 
-function pocketbaseSource(cfg: Config, projectId: string): Pick<SwitchDeps, 'pocketbaseProblem' | 'readSource' | 'sharedSettings' | 'sourceSchemaVersion'> {
-  const prov = createPocketbaseProvider(cfg);
-  const pb = withTimeout(new PocketBase(cfg.pocketbaseUrl), 30_000);
-  pb.autoCancellation(false);
-  const rows = (coll: Collection, docs: object[]): Row[] =>
-    docs.map((d) => {
-      const data = d as Record<string, unknown>;
-      const id = typeof data.uid === 'string' ? data.uid : '';
-      if (!id) throw new Error(`${coll}: a row has no uid`);
-      return { id, data };
-    });
+/** This Mac's own store, which the running daemon serves. */
+function localSource(cfg: Config): Pick<SwitchDeps, 'localProblem' | 'readSource' | 'sharedSettings' | 'sourceSchemaVersion'> {
+  const docs = directFirestoreDocDb(cfg);
+  const settings = () => docs.get('meta/settings') as Promise<SettingsDoc | null>;
+  const noAnswer = (): Promise<never> => new Promise((_, no) => setTimeout(() => no(new Error(`no answer on port ${cfg.storePort} in 10 s`)), 10_000).unref());
   return {
-    async pocketbaseProblem() {
+    async localProblem() {
+      const waiting = outboxCount(dataDir());
+      if (waiting) return `${waiting} change(s) still wait for this Mac's store: run keel board start, then try again`;
       try {
-        await pb.health.check();
+        await Promise.race([settings(), noAnswer()]);
         return null;
       } catch (e) {
-        return `${cfg.pocketbaseUrl}: ${(e as Error).message}`;
+        return (e as Error).message;
       }
     },
     async readSource() {
-      const slack = (await pb.collection('slack_names').getFullList())
-        .map((r) => ({ uid: String(r.uid ?? ''), name: String(r.name ?? '') }))
-        .filter((s) => s.uid && s.name);
-      // Every page: getMasterEvents' one page is capped by PocketBase.
-      // Every row, whatever its projectKey (one Mac's own store: all of it moves).
-      const events = (await pb.collection('master_events').getFullList(projectId ? { filter: pb.filter('projectKey={:k}', { k: projectId }) } : {})).map(
-        (r) => r.data as object,
-      );
-      return {
-        reminders: rows('reminders', await prov.writer().getReminders(projectId)),
-        briefingItems: rows('briefingItems', await prov.briefing().getBriefingItems(projectId)),
-        briefingRuns: rows('briefingRuns', await prov.briefing().getBriefingRuns(projectId)),
-        dailyLogs: rows('dailyLogs', await prov.briefing().getDailyLogs(projectId)),
-        masterEvents: rows('masterEvents', events),
-        backupRuns: rows('backupRuns', await prov.backups().getBackupRuns(projectId)),
-        backupUnits: rows('backupUnits', await prov.backups().getBackupUnits(projectId)),
-        slack_names: rows('slack_names', slack),
-      };
+      const all = await Promise.all(COLLECTIONS.map(async (c) => [c, await docs.list(c)] as const));
+      return Object.fromEntries(all) as Record<Collection, Row[]>;
     },
     async sourceSchemaVersion() {
-      const v = (await prov.devices().getSettings())?.schemaVersion;
+      const v = (await settings())?.schemaVersion;
       return typeof v === 'number' ? v : null;
     },
     async sharedSettings() {
-      // The daemon made this Mac's PocketBase meta/settings from board-settings.json; that file is the fallback.
-      const own = await prov.devices().getSettings();
+      // The daemon made the store's meta/settings from board-settings.json; that file is the fallback.
+      const own = await settings();
       if (own) return sharedBlocks(own);
       try {
         return sharedBlocks(JSON.parse(readFileSync(boardFiles(dataDir()).settings, 'utf8')));
@@ -129,7 +109,7 @@ function pocketbaseSource(cfg: Config, projectId: string): Pick<SwitchDeps, 'poc
 
 async function main(): Promise<number> {
   if (tryMode()) {
-    console.error('[keel-board store-switch] try mode (KEEL_TRY=1) is PocketBase only: it never moves onto the shared Firestore. Run this in your normal keel-board, without keel-board-try.');
+    console.error('[keel-board store-switch] try mode (KEEL_TRY=1) keeps its own store: it never moves onto the shared Firestore. Run this in your normal keel-board, without keel-board-try.');
     return 1;
   }
   const base = loadConfig();
@@ -140,8 +120,7 @@ async function main(): Promise<number> {
   const keyFile = credentials ? expandHome(credentials) : '';
   const fsCfg: Config = {
     ...base,
-    dbProvider: 'firestore',
-    firestoreMode: 'cloud',
+    storeMode: 'cloud',
     gcpProjectId: project,
     firestoreCredentials: keyFile,
     // the key file named here wins over any client-email / private-key pair in the environment
@@ -155,7 +134,7 @@ async function main(): Promise<number> {
 
   const deps: SwitchDeps = {
     isTerminal: !!process.stdin.isTTY,
-    store: base.dbProvider,
+    store: base.storeMode,
     selfId: deviceIdentity(dataDir()).deviceId,
     backfillCommand: backfillCommand(),
     now: () => new Date(),
@@ -170,7 +149,7 @@ async function main(): Promise<number> {
       }
     },
     ksSetup: findKsSetup(),
-    ...pocketbaseSource(base, ANY_PROJECT),
+    ...localSource(base),
     target: {
       async list(coll) {
         return (await firestore().docDb!().list(coll)).map((r) => ({ id: r.id, data: r.data }));
@@ -185,7 +164,7 @@ async function main(): Promise<number> {
       try {
         return storeInEnv(readFileSync(boardFiles(dataDir()).env, 'utf8'));
       } catch {
-        return 'pocketbase';
+        return 'local';
       }
     },
     restart: () => spawnSync(flowBin, ['restart'], { stdio: 'inherit', env: startEnv }).status ?? 1,

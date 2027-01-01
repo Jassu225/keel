@@ -1,5 +1,5 @@
 // Tests for lib/store-switch.ts. The database is the in-memory DocDb behind
-// createMemoryProvider(); PocketBase, the terminal, keel-setup and the restart are
+// createMemoryProvider(); this Mac's store, the terminal, keel-setup and the restart are
 // small fakes that record what they were asked. Nothing here starts a process.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -41,7 +41,7 @@ function rig(opts: {
   ksSetupCode?: number;
   restartCode?: number;
   shared?: Record<string, unknown>;
-  /** This Mac's PocketBase meta/settings.schemaVersion (null: none). */
+  /** This Mac's store meta/settings.schemaVersion (null: none). */
   sourceSchema?: number | null;
   wrap?: (t: Target) => Target;
   over?: Partial<SwitchDeps>;
@@ -73,7 +73,7 @@ function rig(opts: {
   if (opts.wrap) target = opts.wrap(target);
   const deps: SwitchDeps = {
     isTerminal: true,
-    store: 'pocketbase',
+    store: 'local',
     selfId: 'mac-a',
     backfillCommand: 'run-the-backfill',
     now: () => NOW,
@@ -83,7 +83,7 @@ function rig(opts: {
       opts.onAsk?.({ source, db });
       return opts.answer ?? 'y';
     },
-    pocketbaseProblem: async () => null,
+    localProblem: async () => null,
     keyProblem: () => null,
     ksSetup: '/keel/scripts/keel-setup',
     readSource: async () => ({ ...empty(), ...source }),
@@ -94,7 +94,7 @@ function rig(opts: {
       calls.push(`keel-setup ${args.join(' ')}`);
       return opts.ksSetupCode ?? 0;
     },
-    storeAfterSwitch: () => 'firestore',
+    storeAfterSwitch: () => 'cloud',
     restart: () => {
       calls.push('restart');
       return opts.restartCode ?? 0;
@@ -146,12 +146,12 @@ test('keyPath: a ~ stays as typed, everything else is made absolute against the 
 });
 
 test('storeInEnv: reads the store the way the config does, from the file text', () => {
-  assert.equal(storeInEnv(''), 'pocketbase');
-  assert.equal(storeInEnv('DB_PROVIDER=firestore\n'), 'firestore');
-  assert.equal(storeInEnv("FIRESTORE_MODE=cloud\nDB_PROVIDER='pocketbase'\n"), 'pocketbase');
-  assert.equal(storeInEnv('FIRESTORE_MODE=cloud\nFIREBASE_PROJECT_ID=keel-board\n'), 'firestore');
-  assert.equal(storeInEnv('FIRESTORE_MODE=cloud\n'), 'pocketbase');
-  assert.equal(storeInEnv('DB_PROVIDER=pocketbase\nDB_PROVIDER=firestore\n'), 'pocketbase', 'the first line counts');
+  assert.equal(storeInEnv(''), 'local');
+  assert.equal(storeInEnv('DB_PROVIDER=firestore\n'), 'local', 'no cloud mode');
+  assert.equal(storeInEnv("FIRESTORE_MODE=cloud\nDB_PROVIDER='pocketbase'\n"), 'local');
+  assert.equal(storeInEnv('FIRESTORE_MODE=cloud\nFIREBASE_PROJECT_ID=keel-board\n'), 'cloud');
+  assert.equal(storeInEnv('FIRESTORE_MODE=cloud\n'), 'local');
+  assert.equal(storeInEnv('DB_PROVIDER=pocketbase\nDB_PROVIDER=firestore\n'), 'local', 'the first line counts');
 });
 
 test('copyOps: whole documents at <collection>/<id>; device-owned rows without a deviceId get this Mac', () => {
@@ -200,7 +200,7 @@ test('a run onto an empty database copies, creates the settings, then keel-setup
   });
   assert.ok(r.said.some((l) => /reminders +add 1, already there 0/.test(l)));
   assert.ok(r.said.some((l) => /keel-board keeps running during the copy/.test(l)));
-  assert.match(r.said.at(-1) ?? '', /keel setup store pocketbase, then keel board restart/);
+  assert.match(r.said.at(-1) ?? '', /keel setup store local, then keel board restart/);
 });
 
 test('a run onto a database that has its settings leaves them and every row it has, adds the rest, removes nothing', async () => {
@@ -265,8 +265,8 @@ test('"yes" in any case is a yes', async () => {
 
 const refusals: Array<[string, Partial<SwitchDeps>, RegExp, number, Parameters<typeof rig>[0]?]> = [
   ['stdin is not a terminal', { isTerminal: false }, /needs a terminal/, 1],
-  ['this Mac is already on Firestore', { store: 'firestore' }, /already on Firestore/, 1],
-  ['PocketBase does not answer', { pocketbaseProblem: async () => 'connection refused' }, /PocketBase does not answer.*keel board start/, 1],
+  ['this Mac is already on Firestore', { store: 'cloud' }, /already on the shared Firestore/, 1],
+  ['this Mac\'s store does not answer', { localProblem: async () => 'connection refused' }, /This Mac's store does not answer.*keel board start/, 1],
   ['the key file cannot be read', { keyProblem: () => 'ENOENT' }, /cannot be read \(ENOENT\)/, 1],
   ['keel-setup is not found', { ksSetup: null }, /keel setup was not found/, 1],
   [
@@ -320,11 +320,11 @@ test('refusal: --project or --credentials missing is a usage error, exit 2', asy
 });
 
 test('a settings doc with an older data format is fine', async () => {
-  const r = rig({ db: { 'meta/settings': { masterDeviceId: 'x', schemaVersion: 2 } } }); // older than this code (3), same as the rig's PocketBase
+  const r = rig({ db: { 'meta/settings': { masterDeviceId: 'x', schemaVersion: 2 } } }); // older than this code (3), same as the rig's store
   assert.equal(await storeSwitch(ARGS, r.deps), 0);
 });
 
-test('a PocketBase read that fails writes nothing and asks nothing', async () => {
+test('a local store read that fails writes nothing and asks nothing', async () => {
   const r = rig({
     over: {
       readSource: async () => {
@@ -364,7 +364,7 @@ test('a failed read-back stops before the settings and the switch', async () => 
   assert.equal(r.calls.some((c) => c.startsWith('keel-setup') || c === 'restart' || c === 'createSettings'), false);
 });
 
-test('a failed write says the Mac is still on PocketBase and goes no further', async () => {
+test('a failed write says the Mac is still on its own store and goes no further', async () => {
   const r = rig({
     source: { reminders: [row('r1')] },
     wrap: (t) => ({
@@ -375,7 +375,7 @@ test('a failed write says the Mac is still on PocketBase and goes no further', a
     }),
   });
   assert.equal(await storeSwitch(ARGS, r.deps), 1);
-  assert.match(r.said.join('\n'), /Writing to Firestore failed \(permission denied\).*still on PocketBase/);
+  assert.match(r.said.join('\n'), /Writing to Firestore failed \(permission denied\).*still on its own store/);
   assert.equal(r.calls.some((c) => c.startsWith('keel-setup') || c === 'restart' || c === 'createSettings'), false);
 });
 
@@ -383,7 +383,7 @@ test('keel-setup failing leaves no restart; the copy stays and running again com
   const source = { reminders: [row('r1', { updatedAt: '2026-11-30T09:00:00Z' })], backupRuns: [row('run1')] };
   const first = rig({ source, ksSetupCode: 3 });
   assert.equal(await storeSwitch(ARGS, first.deps), 1);
-  assert.match(first.said.join('\n'), /keel setup store failed \(exit 3\).*still on PocketBase/);
+  assert.match(first.said.join('\n'), /keel setup store failed \(exit 3\).*still on its own store/);
   assert.equal(first.calls.includes('restart'), false);
   assert.ok(await first.db.get('reminders/r1'), 'the copy is harmless and stays');
 
@@ -429,7 +429,7 @@ test('a restart that fails is reported and the exit code is 1', async () => {
 
 // ── read again after the yes ────────────────────────────────────────────────
 
-test('a row that appears in PocketBase while the question is on screen is copied', async () => {
+test('a row that appears in this Mac\'s store while the question is on screen is copied', async () => {
   const r = rig({
     source: { reminders: [row('r1')] },
     onAsk: ({ source }) => {
@@ -467,17 +467,17 @@ test('a read that fails after the yes writes nothing and exits 1', async () => {
   });
   const before = r.snapshot();
   assert.equal(await storeSwitch(ARGS, r.deps), 1);
-  assert.match(r.said.join('\n'), /PocketBase could not be read \(database is locked\)\. Nothing written/);
+  assert.match(r.said.join('\n'), /This Mac's store could not be read \(database is locked\)\. Nothing written/);
   assert.equal(r.snapshot(), before);
   assert.equal(r.calls.some((c) => c.startsWith('apply') || c.startsWith('keel-setup') || c === 'restart'), false);
 });
 
 // ── the .env check after keel-setup ───────────────────────────────────────────
 
-test('keel-setup exiting 0 with the .env still on PocketBase: said, exit 1, no restart', async () => {
-  const r = rig({ over: { storeAfterSwitch: () => 'pocketbase' } });
+test('keel-setup exiting 0 with the .env still on its own store: said, exit 1, no restart', async () => {
+  const r = rig({ over: { storeAfterSwitch: () => 'local' } });
   assert.equal(await storeSwitch(ARGS, r.deps), 1);
-  assert.match(r.said.join('\n'), /store lines were not written.*still on PocketBase/);
+  assert.match(r.said.join('\n'), /store lines were not written.*still on its own store/);
   assert.equal(r.calls.includes('restart'), false);
 });
 
@@ -489,7 +489,7 @@ test('the key path is handed to keel-setup exactly as given', async () => {
 
 // ── the data format of the two stores (spec section 4) ──────────────────────
 
-test('the new database takes the PocketBase data format: stated, else from its rows', async () => {
+test('the new database takes the local data format: stated, else from its rows', async () => {
   const stated = rig({ sourceSchema: 2, source: { backupRuns: [row('run1', { projectId: 'karmasuite-k3f9x2' })] } });
   assert.equal(await storeSwitch(ARGS, stated.deps), 0);
   assert.equal((await stated.db.get('meta/settings'))?.schemaVersion, 2, 'copied as stated');
@@ -504,8 +504,8 @@ test('the new database takes the PocketBase data format: stated, else from its r
 });
 
 for (const [name, sourceSchema, target, text] of [
-  ['PocketBase not moved yet, Firestore moved', 1, 2, /PocketBase is on data format 1 and Firestore project ks-flow on 2: run `keel board migrate-projects` on this Mac first/],
-  ['PocketBase moved, Firestore not yet', 2, 1, /Firestore project ks-flow is on data format 1 and this Mac's PocketBase on 2: run `keel board migrate-projects` on a Mac that uses Firestore project ks-flow first/],
+  ['this Mac\'s store not moved yet, Firestore moved', 1, 2, /This Mac's store is on data format 1 and Firestore project ks-flow on 2: run `keel board migrate-projects` on this Mac first/],
+  ['this Mac\'s store moved, Firestore not yet', 2, 1, /Firestore project ks-flow is on data format 1 and this Mac's store on 2: run `keel board migrate-projects` on a Mac that uses Firestore project ks-flow first/],
 ] as const) {
   test(`refusal: different data formats (${name}): nothing written, nothing asked`, async () => {
     const r = rig({ sourceSchema, source: { reminders: [row('r1')] }, db: { 'meta/settings': { masterDeviceId: 'mac-b', schemaVersion: target } } });
@@ -517,7 +517,7 @@ for (const [name, sourceSchema, target, text] of [
   });
 }
 
-test('refusal: a PocketBase with no stated format but old backup rows is on format 1 against a moved database', async () => {
+test('refusal: a local store with no stated format but old backup rows is on format 1 against a moved database', async () => {
   const r = rig({ source: { backupUnits: [row('KAR-1')] }, db: { 'meta/settings': { masterDeviceId: 'mac-b', schemaVersion: 2 } } });
   assert.equal(await storeSwitch(ARGS, r.deps), 1);
   assert.match(r.said.join('\n'), /run `keel board migrate-projects` on this Mac first/);
@@ -544,6 +544,6 @@ test('settings created meanwhile by another Mac on another data format: stop bef
     }),
   });
   assert.equal(await storeSwitch(ARGS, r.deps), 1);
-  assert.match(r.said.join('\n'), /Another Mac created the database's settings just now\. This Mac's PocketBase is on data format 1/);
+  assert.match(r.said.join('\n'), /Another Mac created the database's settings just now\. This Mac's store is on data format 1/);
   assert.equal(r.calls.some((c) => c.startsWith('keel-setup') || c === 'restart'), false);
 });

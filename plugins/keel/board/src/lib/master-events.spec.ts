@@ -57,12 +57,12 @@ test('recordMasterEvent: a failing store is logged, never thrown', async () => {
   const logs: unknown[][] = [];
   const failing = {
     upsertMasterEvent: async (_p: string, _d: MasterEventDoc): Promise<void> => {
-      throw new Error('pocketbase down');
+      throw new Error('store down');
     },
   };
   await recordMasterEvent(failing, 'p', masterEvent({ kind: 'start', reason: 'x', by: 'board' }, NOW), (...a) => logs.push(a));
   assert.equal(logs.length, 1);
-  assert.match(String(logs[0]![1]), /pocketbase down/);
+  assert.match(String(logs[0]![1]), /store down/);
 });
 
 test('MemoryBriefing.getMasterEvents: newest first, limited', async () => {

@@ -37,11 +37,11 @@
 //     --runs                upload nothing; print the run history as JSON (what
 //                           the board's Activity Log reads for its Backup rows)
 //
-// Every real sweep is recorded in the store (PocketBase backup_runs; see
+// Every real sweep is recorded in the store (backupRuns; see
 // lib/backup-runs.ts), one row per project per sweep with its projectId: when it
 // started, what started it, and what it uploaded.
 // The upload index lives there too (backup_units; see lib/archive-index.ts), so
-// a sweep needs the store up — PocketBase runs with the daemon. Only a --force
+// a sweep needs the store up — a local one runs with the daemon. Only a --force
 // run (a worktree removal) goes ahead without it: it ignores the index anyway,
 // and failing would block the worktree's deletion.
 //
@@ -256,7 +256,7 @@ async function main(): Promise<void> {
     // Another device's unfinished run: running while its heartbeat is fresh (lib/backup-runs.ts).
     const lastSeen = new Map((await devices()).map((d) => [d.deviceId, d.lastSeenAt]));
     const runs = await listRuns(store, projectId, { self, lastSeen }).catch((e: Error) => e);
-    if (runs instanceof Error) return fail(args, `could not read the backup history: the keel-board store is not reachable — is the daemon running (PocketBase), or is this Mac offline (Firestore)? (${runs.message})`);
+    if (runs instanceof Error) return fail(args, `could not read the backup history: the keel-board store is not reachable — is the daemon running (keel board start), or is this Mac offline? (${runs.message})`);
     return emitAndExit({ ok: true, runs, lastSweepAt: lastSweepAt(runs, self) }, 0);
   }
 
@@ -277,7 +277,7 @@ async function main(): Promise<void> {
   const isStoreUp = await store.getBackupRuns(projectId).then(() => true, () => false);
   const isSweep = !args.status && !args.reindex;
   if (!isStoreUp && (args.reindex || (isSweep && !args.force))) {
-    return fail(args, 'the keel-board store is not reachable, and it holds the backup index — is the daemon running (PocketBase: `keel board start`), or is this Mac offline (Firestore)?');
+    return fail(args, 'the keel-board store is not reachable, and it holds the backup index — is the daemon running (`keel board start`), or is this Mac offline?');
   }
   if (!isStoreUp && isSweep) log('WARNING: the keel-board store is not reachable — this run is not recorded and the index is not updated.');
 

@@ -7,10 +7,10 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Firestore } from 'firebase-admin/firestore';
-import { FakeFirestore } from './fakeFirestore';
+import { FakeFirestore, localBoard } from './fakeFirestore';
 
 const dir = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'keel-board-live-'));
-Object.assign(process.env, { KEEL_BOARD_DATA: dir, DB_PROVIDER: 'firestore', FIRESTORE_MODE: 'emulator', FIREBASE_PROJECT_ID: 'fake', KEEL_TRY: '' });
+localBoard(dir);
 const fake = new FakeFirestore();
 fake.install(Firestore.prototype);
 const { GET } = await import('@/app/api/store/live/route');
@@ -41,7 +41,7 @@ async function openTab(scope = 'board') {
 }
 
 test('the fake is what the board reads', () => {
-  assert.deepEqual([serverConfig().dbProvider, serverConfig().dataDir], ['firestore', dir]);
+  assert.deepEqual([serverConfig().storeMode, serverConfig().dataDir], ['local', dir]);
 });
 
 test('a second tab and a reload attach no listener, start with everything, and every tab gets each change', async () => {

@@ -29,8 +29,7 @@
 //               create) is one transaction that reads meta/settings and the batch's
 //               docs, checks the claim and each op's condition, and writes; a
 //               take-over (which writes meta/settings) in between makes it retry or
-//               fail, never land. On PocketBase each write is made under the
-//               meta-settings lock file after reading the claim. Self-fence: when
+//               fail, never land. Self-fence: when
 //               the last beat that landed (this Mac's clock) is SELF_FENCE_MS old,
 //               the move stops before its next write. Bucket objects cannot be
 //               fenced against the store: the claim and the self-fence are checked
@@ -98,7 +97,6 @@ import type { GcsConfig } from './archive-core.js';
 import { cardUid, isProjectId, pickColour, resolveProjectArg, rowsSharingRemote, UID_SEPARATOR } from './projects.js';
 import { isUnitTail, parseObjectName, projectRoot } from './transcript-archive.js';
 import { PROJECT_MOVE_SCHEMA, SCHEMA_VERSION } from './versioning.js';
-import { assertStillMine, PB_LOCK_OPTIONS, withFileLock, type HeldLock } from './db/file-lock.js';
 
 /** Ops per write batch (Firestore's limit). */
 export const BATCH = 500;
@@ -168,11 +166,11 @@ export interface Row {
   data: Record<string, unknown>;
   /** The row as read, comparable: Firestore's updateTime, else a hash of the stored record. */
   version?: string;
-  /** The store's own handle for a guarded write: Firestore's updateTime, PocketBase's record id. */
+  /** The store's own handle for a guarded write: Firestore's updateTime. */
   ref?: unknown;
 }
 
-/** A doc as it was read: `version` to compare, `ref` the store's own handle (Firestore's updateTime, PocketBase's record id). */
+/** A doc as it was read: `version` to compare, `ref` the store's own handle (Firestore's updateTime). */
 export interface Guard {
   version: string;
   ref?: unknown;
@@ -206,10 +204,9 @@ export interface ApplyResult {
   skipped: string[];
 }
 
-/** The store the move runs on: Firestore (by path) or this Mac's PocketBase. */
+/** The store the move runs on: Firestore, by path. */
 export interface MoveStore {
-  kind: 'firestore' | 'pocketbase';
-  /** For the report: `Firestore project ks-flow`, `PocketBase (this Mac)`. */
+  /** For the report: `Firestore project ks-flow`. */
   describe: string;
   getSettings(): Promise<SettingsDoc | null>;
   /** Read meta/settings and merge `fn`'s patch into it in one transaction; the merged doc, or null when `fn` returned null (nothing written). */
@@ -218,7 +215,7 @@ export interface MoveStore {
   list(coll: MoveCollection, fields?: string[]): Promise<Row[]>;
   /** Create projects/<doc.uid> unless it exists: false when it did. Only while `fence` holds at commit. */
   createProject(doc: ProjectDoc, fence: Fence): Promise<boolean>;
-  /** Direct writes (never an outbox), at most BATCH ops, only while `fence` holds at commit (else it throws: on Firestore nothing of the batch lands, on PocketBase nothing from the op it failed at); throws on failure. */
+  /** Direct writes (never an outbox), at most BATCH ops, only while `fence` holds at commit (else it throws and nothing of the batch lands); throws on failure. */
   apply(ops: MoveOp[], fence: Fence): Promise<ApplyResult>;
 }
 
@@ -280,8 +277,8 @@ export interface MoveDeps {
   followed: RegistryProject[];
   /** Every project of this Mac's registry, followed or not (`--project` may name one). */
   registry: RegistryProject[];
-  /** For the suggested backup commands: the Firestore project id, or the PocketBase data folder. */
-  backupHint?: { gcpProject?: string | null; pocketbaseDir?: string | null };
+  /** For the suggested backup commands: the Firestore project id. */
+  backupHint?: { gcpProject?: string | null };
   /** Run `fn` every `ms` until the returned stop is called (the beats); default setInterval, unref'd. */
   every?: (ms: number, fn: () => void) => () => void;
   /** This process's id in the claim (default a random one). */
@@ -291,13 +288,13 @@ export interface MoveDeps {
 const msg = (e: unknown): string => (e as Error)?.message ?? String(e);
 const str = (v: unknown): string | null => (typeof v === 'string' && v ? v : null);
 const plain = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
-/** An error's code: Cloud Storage's HTTP status, Firestore's gRPC code, PocketBase's `status`. */
+/** An error's code: Cloud Storage's HTTP status, Firestore's gRPC code. */
 const codeOf = (e: unknown): number => {
   const o = e as { code?: unknown; status?: unknown } | null;
   return typeof o?.code === 'number' ? o.code : typeof o?.status === 'number' ? o.status : Number(o?.code) || 0;
 };
 /** A read or transaction that gave up waiting (it may still have committed). */
-export const isTimeout = (e: unknown): boolean => /timed? ?out/i.test(msg(e)) || (e as Error)?.name === 'PocketbaseTimeout';
+export const isTimeout = (e: unknown): boolean => /timed? ?out/i.test(msg(e));
 
 /** JSON with sorted keys: the same doc hashes the same whatever its key order. */
 function stableJson(v: unknown): string {
@@ -553,8 +550,7 @@ export interface MovePlan extends BucketPlan {
   /** Old docs to rename, per collection (twins left out). */
   rename: Record<RenamedCollection, Row[]>;
   /**
-   * Old docs that share their id with another old doc (PocketBase keeps
-   * backup_units per old project key): which one is the project's cannot be
+   * Old docs that share their id with another old doc (rows from before projects were shared): which one is the project's cannot be
    * told, so none of them is moved; reported for a person, like a bucket
    * conflict, and not "left to move".
    */
@@ -575,15 +571,15 @@ export interface MovePlan extends BucketPlan {
   bucketSkipped: boolean;
 }
 
-/** PocketBase's key for the retired meta/project row in its `projects` table (lib/db/providers/pocketbase.ts LEGACY_PROJECT_KEY): never a project. */
+/** An earlier id of the retired meta/project row: never a project. */
 export const LEGACY_PROJECT_KEY = 'legacy-meta-project';
 
-/** A projects row that is a project (name and colour), not the retired meta/project one, which older PocketBase code kept under a project id. */
+/** A projects row that is a project (name and colour), not the retired meta/project one, which older code kept under a project id. */
 function isProjectData(d: unknown): boolean {
   return !!d && typeof (d as { name?: unknown }).name === 'string' && typeof (d as { colour?: unknown }).colour === 'string';
 }
 
-/** Project rows only (PocketBase keeps a legacy meta/project row in the same table). */
+/** Project rows only (a legacy meta/project row may be beside them). */
 function projectRows(rows: Row[]): ProjectDoc[] {
   return rows
     .filter((r) => r.id !== LEGACY_PROJECT_KEY && isProjectData(r.data))
@@ -596,7 +592,7 @@ function filledProject(cur: Record<string, unknown>, doc: ProjectDoc): Record<st
   return { ...cur, ...plain(doc as unknown as Record<string, unknown>) };
 }
 
-/** A collection's rows by id; where two share one (PocketBase keys backup_units by project and uid), the project's own wins and another project's is not this project's doc. */
+/** A collection's rows by id; where two share one (rows from before projects were shared), the project's own wins and another project's is not this project's doc. */
 function rowsById(rows: Row[], projectId: string): Map<string, Row> {
   const out = new Map<string, Row>();
   for (const r of rows) {
@@ -741,17 +737,12 @@ function today(now: Date): string {
 }
 
 /** The two backup commands to run before the move (printed, never run). */
-export function backupCommands(store: MoveStore, bucket: BucketOps | null, hint: MoveDeps['backupHint'], now: Date): string[] {
+export function backupCommands(bucket: BucketOps | null, hint: MoveDeps['backupHint'], now: Date): string[] {
   const date = today(now);
   const out: string[] = [];
   const b = bucket?.gcs.bucket;
-  if (store.kind === 'firestore') {
-    const where = b ? `gs://${b}/ks-flow-backup-${date}/firestore` : `gs://<a bucket of yours>/ks-flow-backup-${date}/firestore`;
-    out.push(`gcloud firestore export ${where} --project ${hint?.gcpProject || '<gcp project>'}`);
-  } else {
-    const dir = hint?.pocketbaseDir || '<data folder>/pocketbase/pb_data';
-    out.push(`cp -R '${dir}' '${dir}.backup-${date}'   (with keel-board stopped: keel board stop)`);
-  }
+  const where = b ? `gs://${b}/ks-flow-backup-${date}/firestore` : `gs://<a bucket of yours>/ks-flow-backup-${date}/firestore`;
+  out.push(`gcloud firestore export ${where} --project ${hint?.gcpProject || '<gcp project>'}`);
   if (b) {
     const src = bucket!.gcs.prefix ? `gs://${b}/${bucket!.gcs.prefix}` : `'gs://${b}/*'`;
     const dest = bucket!.gcs.prefix ? `gs://${b}/ks-flow-backup-${date}/objects` : `gs://<another bucket>/ks-flow-backup-${date}/objects`;
@@ -1107,7 +1098,7 @@ export async function migrateProjects(args: MoveArgs, d: MoveDeps): Promise<numb
   }
   say('');
   say('Back up first (run these yourself; this command never does):');
-  for (const c of backupCommands(d.store, d.bucket, d.backupHint, d.now())) say(`  ${c}`);
+  for (const c of backupCommands(d.bucket, d.backupHint, d.now())) say(`  ${c}`);
   say('');
   if (takeOver) say(`Taking over: this Mac finishes the move ${deviceLabel(plan.devices, takeOver)} started at ${pm!.startedAt}.`);
   else if (resuming) {
@@ -1539,9 +1530,8 @@ async function relink(
  * tests use (nothing runs between the last read and the write). On Firestore
  * the move uses firestoreMoveStore, whose checks are inside one transaction.
  */
-export function docDbMoveStore(db: DocDb, describe: string, kind: MoveStore['kind'] = 'firestore'): MoveStore {
+export function docDbMoveStore(db: DocDb, describe: string): MoveStore {
   return {
-    kind,
     describe,
     async getSettings() {
       return (await db.get(SETTINGS_PATH)) as SettingsDoc | null;
@@ -1662,7 +1652,7 @@ const timeVersion = (t: FsTime | undefined): string | undefined => (t ? `${t.sec
  * names each top-level key as a FieldPath (a key with a dot stays one field).
  */
 export function firestoreMoveStore(db: DocDb, fs: FsLike, describe: string): MoveStore {
-  const base = docDbMoveStore(db, describe, 'firestore');
+  const base = docDbMoveStore(db, describe);
   const settingsOf = (snap: FsSnap): SettingsDoc | null => (snap.exists === false ? null : ((snap.data() ?? null) as SettingsDoc | null));
   /** An update of `data`'s top-level keys, each named as a FieldPath (never a dotted path). */
   const update = (tx: FsTx, ref: unknown, data: Record<string, unknown>): void => {
@@ -1733,290 +1723,6 @@ export function firestoreMoveStore(db: DocDb, fs: FsLike, describe: string): Mov
         }),
         'transaction of a batch',
       );
-    },
-  };
-}
-
-// ── a MoveStore over this Mac's PocketBase ──────────────────────────────────
-
-/** The few PocketBase client calls the move makes (the SDK's RecordService has them). */
-export interface PbRecord {
-  id: string;
-  [field: string]: unknown;
-}
-export interface PbCollection {
-  getFullList(): Promise<PbRecord[]>;
-  getOne(id: string): Promise<PbRecord>;
-  create(body: Record<string, unknown>): Promise<PbRecord>;
-  update(id: string, body: Record<string, unknown>): Promise<PbRecord>;
-  delete(id: string): Promise<unknown>;
-}
-export interface PbLike {
-  collection(name: string): PbCollection;
-}
-
-/** Each store collection's PocketBase table, its id column and the columns mirrored out of `data`. */
-const PB_TABLES: Record<MoveCollection, { table: string; idField: 'key' | 'uid'; mirror: (data: Record<string, unknown>) => Record<string, unknown> }> = {
-  workUnits: { table: 'work_units', idField: 'key', mirror: (d) => ({ projectKey: str(d.projectId) ?? '' }) },
-  sessions: {
-    table: 'sessions',
-    idField: 'key',
-    mirror: (d) => ({ projectKey: str(d.projectId) ?? '', inProject: d.inProject === true, archived: d.archived === true }),
-  },
-  reminders: { table: 'reminders', idField: 'uid', mirror: (d) => ({ projectKey: str(d.projectId) ?? '', unitKey: str(d.unitId) ?? '' }) },
-  backupUnits: { table: 'backup_units', idField: 'uid', mirror: (d) => ({ projectKey: str(d.projectId) ?? '' }) },
-  backupRuns: { table: 'backup_runs', idField: 'uid', mirror: (d) => ({ projectKey: str(d.projectId) ?? '', startedAt: str(d.startedAt) ?? '' }) },
-  devices: { table: 'devices', idField: 'key', mirror: () => ({}) },
-  projects: { table: 'projects', idField: 'key', mirror: () => ({}) },
-};
-
-/** backup_units is unique on (projectKey, uid): a uid alone does not name one record there. */
-const COMPOSITE: ReadonlySet<MoveCollection> = new Set(['backupUnits']);
-
-const statusOf = (e: unknown): number => (e as { status?: number } | null)?.status ?? 0;
-
-/** A record's version: its `updated` time when the table has one (keel-board's have none), else a hash of the record. */
-function pbVersion(r: PbRecord): string {
-  if (typeof r.updated === 'string' && r.updated) return r.updated;
-  const { id: _id, collectionId: _c, collectionName: _n, expand: _e, ...rest } = r;
-  return contentVersion(rest);
-}
-
-/**
- * The move on PocketBase (one Mac's own store). The client is the move's own
- * (migrate-projects.ts builds it), never the daemon's provider, so its writes
- * pass while the provider's write gate holds the daemon read-only. A doc is a
- * record whose id column (`key` or `uid`) holds the doc id and whose `data`
- * holds the doc; `projectKey` (the old sha hash) follows `data.projectId` on
- * every record the move writes, so the board's projectKey filters see the
- * registry id. backup_units records are looked up by projectKey and uid
- * together (its unique index). Writes go one record at a time, in order: a
- * rename's new record is created before the old one is deleted. Not atomic
- * across a batch, which the move does not need (every step is checked and can
- * be run again). PocketBase's API has no conditional write: a guarded delete
- * and an `update` read the record just before writing it, so a write landing
- * between that read and the write is not seen (the daemon is read-only for the
- * whole move, which is what keeps that window empty).
- *
- * `lockFile` is `<dataDir>/locks/meta-settings.lock`, the lock the board and the
- * daemon take around their own read-modify-writes of meta/settings: every
- * read-modify-write of meta/settings here (claim, beat, take-over, done) runs
- * under it, and so does every row write, after reading the claim and running
- * the fence (so a take-over, which needs the lock, cannot land between the
- * fence and the write).
- */
-export function pocketbaseMoveStore(pb: PbLike, lockFile: string): MoveStore {
-  // The shared lock options: a lock is left over only when its holder is dead (round 27), and each write
-  // below asks `held.stillMine()` right before it (a lost lock aborts: the caller's normal retry applies).
-  const locked = <T>(fn: (held: HeldLock) => Promise<T>): Promise<T> => withFileLock(lockFile, fn, PB_LOCK_OPTIONS);
-  const records = async (coll: MoveCollection): Promise<PbRecord[]> => {
-    const t = PB_TABLES[coll];
-    return (await pb.collection(t.table).getFullList()).filter((r) => typeof r[t.idField] === 'string' && r[t.idField]);
-  };
-  const keyOf = (coll: MoveCollection, id: string, projectKey: string | null): string => (COMPOSITE.has(coll) ? `${projectKey ?? ''}\u0000${id}` : id);
-  const recKey = (coll: MoveCollection, r: PbRecord): string => keyOf(coll, r[PB_TABLES[coll].idField] as string, str(r.projectKey) ?? '');
-  /** The project key a write to `id` of a composite table is for: the data's project, else the uid's `<projectId>~`. */
-  const projectKeyFor = (id: string, data: Record<string, unknown> | undefined): string | null =>
-    str(data?.projectId) ?? (id.includes(UID_SEPARATOR) ? id.slice(0, id.indexOf(UID_SEPARATOR)) : null);
-  const settingsRecord = async (): Promise<PbRecord | null> => (await pb.collection('meta').getFullList()).find((r) => r.key === 'settings') ?? null;
-  const dataOf = (r: PbRecord | null | undefined): Record<string, unknown> => (r?.data && typeof r.data === 'object' ? (r.data as Record<string, unknown>) : {});
-  const split = (path: string): { coll: MoveCollection; id: string } => {
-    const i = path.indexOf('/');
-    const coll = path.slice(0, i) as MoveCollection;
-    if (!(coll in PB_TABLES) || coll === 'devices' || coll === 'projects') throw new Error(`not a collection the move writes: ${path}`);
-    return { coll, id: path.slice(i + 1) };
-  };
-  return {
-    kind: 'pocketbase',
-    describe: 'PocketBase (this Mac)',
-    async getSettings() {
-      const r = await settingsRecord();
-      return r ? (dataOf(r) as unknown as SettingsDoc) : null;
-    },
-    async transactSettings(fn) {
-      // No transactions over PocketBase's API: the read-modify-write runs under
-      // the meta-settings lock, which the board and the daemon take for theirs.
-      return locked(async (held) => {
-        const found = await settingsRecord();
-        if (!found) {
-          fn(null);
-          return null;
-        }
-        const r = await pb.collection('meta').getOne(found.id);
-        const cur = dataOf(r);
-        const patch = fn(cur as unknown as SettingsDoc);
-        if (!patch) return null;
-        const next = { ...cur, ...plain(patch as Record<string, unknown>) };
-        assertStillMine(held, 'meta/settings');
-        await pb.collection('meta').update(r.id, { data: next });
-        return next as unknown as SettingsDoc;
-      });
-    },
-    async list(coll) {
-      const out: Row[] = [];
-      for (const r of await records(coll)) {
-        const id = r[PB_TABLES[coll].idField] as string;
-        const data = dataOf(r);
-        out.push({ id, data: coll === 'devices' ? { ...data, deviceId: id } : data, version: pbVersion(r), ref: r.id });
-      }
-      return out.sort((a, b) => a.id.localeCompare(b.id));
-    },
-    async createProject(doc, fence) {
-      // false only for a project row already there. A row under that key with
-      // no name or colour is the retired meta/project, which older code kept
-      // under a project id: it is filled with the project (its own fields
-      // kept) and counts as created. LEGACY_PROJECT_KEY is never a project id
-      // the move is given, so that row is never touched.
-      const fill = async (held: HeldLock): Promise<boolean | null> => {
-        const cur = (await records('projects')).find((r) => r.key === doc.uid);
-        if (!cur) return null;
-        if (isProjectData(cur.data)) return false;
-        assertStillMine(held, `projects/${doc.uid}`);
-        await pb.collection('projects').update(cur.id, { projectKey: doc.uid, data: filledProject(dataOf(cur), doc) });
-        return true;
-      };
-      return locked(async (held) => {
-        fence(dataOf(await settingsRecord()) as unknown as SettingsDoc);
-        const had = await fill(held);
-        if (had !== null) return had;
-        try {
-          assertStillMine(held, `projects/${doc.uid}`);
-          await pb.collection('projects').create({ key: doc.uid, projectKey: doc.uid, data: plain(doc) });
-          return true;
-        } catch (e) {
-          if (statusOf(e) !== 400) throw e;
-          const again = await fill(held);
-          if (again === null) throw e;
-          return again;
-        }
-      });
-    },
-    async apply(ops, fence) {
-      if (ops.length > BATCH) throw new Error(`a batch holds at most ${BATCH} writes (got ${ops.length})`);
-      const cache = new Map<MoveCollection, Map<string, PbRecord>>();
-      const table = async (coll: MoveCollection) => {
-        let m = cache.get(coll);
-        if (!m) cache.set(coll, (m = new Map((await records(coll)).map((r) => [recKey(coll, r), r]))));
-        return m;
-      };
-      const skipped: string[] = [];
-      /** One op under the lock, after the fence on the claim as read there (the fallback is op by op: each one fenced). */
-      const one = async (o: MoveOp, held: HeldLock): Promise<void> => {
-        fence(dataOf(await settingsRecord()) as unknown as SettingsDoc);
-        const { coll, id } = split(o.path);
-        const t = PB_TABLES[coll];
-        /** The record table, for a write: the lock must still be ours (round 27). */
-        const w = (): ReturnType<PbLike['collection']> => {
-          assertStillMine(held, o.path);
-          return pb.collection(t.table);
-        };
-        const m = await table(coll);
-        if (isGuardedDelete(o)) {
-          // Delete the record that was read, and only while it is the same.
-          const recId = typeof o.guard.ref === 'string' ? o.guard.ref : null;
-          if (!recId) throw new Error(`no record id for the guarded delete of ${o.path}`);
-          let now: PbRecord;
-          try {
-            now = await pb.collection(t.table).getOne(recId);
-          } catch (e) {
-            if (statusOf(e) === 404) return; // gone already: done
-            throw e;
-          }
-          if (pbVersion(now) !== o.guard.version) {
-            skipped.push(o.path);
-            return;
-          }
-          try {
-            await w().delete(recId);
-          } catch (e) {
-            if (statusOf(e) !== 404) throw e;
-          }
-          m.delete(recKey(coll, now));
-          return;
-        }
-        const pk = COMPOSITE.has(coll) ? projectKeyFor(id, o.data) : null;
-        let cur = m.get(keyOf(coll, id, pk));
-        if (!cur && COMPOSITE.has(coll) && !pk) {
-          const same = [...m.values()].filter((r) => r[t.idField] === id);
-          if (same.length === 1) cur = same[0];
-        }
-        if (o.op === 'delete') {
-          if (!cur) return;
-          try {
-            await w().delete(cur.id);
-          } catch (e) {
-            if (statusOf(e) !== 404) throw e;
-          }
-          m.delete(recKey(coll, cur));
-          return;
-        }
-        if (o.op === 'create') {
-          // Only while there is none: one there already (or created since this batch read the table) is left as it is.
-          if (cur) {
-            skipped.push(o.path);
-            return;
-          }
-          const data = plain(o.data);
-          let rec: PbRecord;
-          try {
-            rec = await w().create({ [t.idField]: id, ...t.mirror(data), data });
-          } catch (e) {
-            if (statusOf(e) === 400 && (await records(coll)).some((r) => recKey(coll, r) === keyOf(coll, id, pk))) {
-              skipped.push(o.path);
-              return;
-            }
-            throw e;
-          }
-          const stored = { ...rec, [t.idField]: id, data } as PbRecord;
-          m.set(recKey(coll, stored), stored);
-          return;
-        }
-        if (o.op === 'replace' || (o.op === 'update' && o.guard)) {
-          // Only while the record is the one that was read (its hash, as for a guarded delete).
-          const recId = typeof o.guard!.ref === 'string' ? o.guard!.ref : null;
-          if (!recId) throw new Error(`no record id for the guarded ${o.op} of ${o.path}`);
-          let now: PbRecord;
-          try {
-            now = await pb.collection(t.table).getOne(recId);
-          } catch (e) {
-            if (statusOf(e) !== 404) throw e;
-            skipped.push(o.path); // gone since read
-            return;
-          }
-          if (pbVersion(now) !== o.guard!.version) {
-            skipped.push(o.path); // changed since read
-            return;
-          }
-          cur = now;
-        }
-        if (o.op === 'update' && !cur) {
-          skipped.push(o.path); // deleted since read: never recreated
-          return;
-        }
-        const whole = o.op === 'set' || o.op === 'replace';
-        const data = whole ? plain(o.data ?? {}) : { ...dataOf(cur), ...plain(o.data ?? {}) };
-        // A merge into a record keeps its other columns (a session's `archived` column is written
-        // without its data); only projectKey follows the data. A new or replaced record gets them all.
-        const cols = cur && !whole ? { projectKey: str(data.projectId) ?? '' } : t.mirror(data);
-        const body = { ...cols, data };
-        let rec: PbRecord;
-        if (cur) {
-          try {
-            rec = await w().update(cur.id, body);
-          } catch (e) {
-            if ((o.op === 'update' || o.op === 'replace') && statusOf(e) === 404) {
-              skipped.push(o.path);
-              m.delete(recKey(coll, cur));
-              return;
-            }
-            throw e;
-          }
-        } else rec = await w().create({ [t.idField]: id, ...body });
-        const stored = { ...rec, [t.idField]: id, data } as PbRecord;
-        m.set(recKey(coll, stored), stored);
-      };
-      for (const o of ops) await locked((held) => one(o, held));
-      return { skipped };
     },
   };
 }

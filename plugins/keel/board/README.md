@@ -20,7 +20,7 @@ keel project list ─► each one's git common dir (git rev-parse --git-common-d
 ~/.claude/projects/<in-project dirs>/<sessionId>.jsonl ──► ingester daemon (launchd, always-on)
                                                             │ filter by common-dir, derive, batch upsert
                                                             ▼
-keel's hooks (hooks.json)                              DB provider (PocketBase default / Firestore)
+keel's hooks (hooks.json)                              the store (this Mac's own / a shared Firestore)
   PreToolUse[AskUserQuestion|ExitPlanMode]                 {workUnits,sessions,…} (flat)  
   PermissionRequest, Elicitation                           │ real-time (SSE / onSnapshot)
   │ filter on .cwd → terminal-notifier + events.jsonl      ▼
@@ -55,7 +55,7 @@ Ingestion bookkeeping (byte offsets, inode) stays in a local `checkpoints.json` 
 
 Each card's header is a **status ribbon** in the colour Linear uses for that state (before the first sync, Linear's default colour for the status). Its **↻ refreshes the whole card** now: the board appends a `RefreshCard` event to `events.jsonl`, and the daemon runs the per-card form (`runFor`) of every clock job that has one, in table order — `worktrees` (the one `git worktree list`), `liveSessions` (re-read the running Claude processes), `stateYaml` (re-parse this card's `state.yaml` copies, ignoring the mtime gate), `linear` (`batch-get` for this ticket alone), `inbox` (the same read as the tick: one read covers every card) — then catches up the card's session transcripts and rewrites it with `cardRefreshedAt` (and `cardRefreshError` naming any step that failed). The board re-reads the backup status at the same time. `reminders`, the `backup` sweep and `rotateLogs` have no per-card form: they notify, upload or roll logs rather than read card data. The spinner stops when `cardRefreshedAt` moves; a failed step, or no answer in 60s, shows `!` with the reason in its tooltip.
 
-Event-driven work stays off the clock: the chokidar watchers, the session-upsert (1s) and device-recompute (0.7s) debounces, and PocketBase's respawn. At start-up, backfill scans `state.yaml` and a reminder pass runs after the stop-nudges are re-armed; the clock's first tick follows 15s later.
+Event-driven work stays off the clock: the chokidar watchers, the session-upsert (1s) and device-recompute (0.7s) debounces, and the local store's respawn. At start-up, backfill scans `state.yaml` and a reminder pass runs after the stop-nudges are re-armed; the clock's first tick follows 15s later.
 
 **Live sessions (pid per card).** Claude Code writes `~/.claude/sessions/<pid>.json` (pid, session id, cwd, process start time, tmux pane) when a session starts and deletes it on a clean exit. The daemon reads that folder on each add/unlink and on the `liveSessions` tick, which catches a crash's leftover file. A file counts only while its pid is alive **and** `ps lstart` matches its recorded start time, since macOS reuses pids. Each live interactive process whose `cwd` is inside a card's worktree goes on that card as `liveSessions[]` (newest first). The newest one is also stored as `activeSession`: `{ pid, sessionId, cwd, procStart, startedAt, tmuxPane, name }`. Only fields that never change for the process are kept, so busy/idle flips don't rewrite the card. `keel board session <unit> --json` reads them back. The keel plugin's `keel session restart` uses it to find the session to replace. A session moved to the background goes on in a process of its own (`kind: "bg"`): `keel board peers` lists that one, which has the Remote Control address, in place of the terminal it came from; the card keeps the terminal.
 
@@ -99,9 +99,8 @@ version is not newer than Keel's own copy hands the build over to that copy
 copies use` holds, a newer one up to the version left does too), so the daemon
 runs from one folder per release (`docs/app-neutral-setup-plan.md`, "Step 3").
 The board's page is built and opened only by `keel board open` (or `start`).
-PocketBase is only downloaded and started when it is the store. `keel setup
-store` picks the store (`pocketbase`, or `firestore --project <id>
---credentials <key.json>`). The board's Remove runs `keel worktree remove -D
+`keel setup store` picks the store (`local`, this Mac's own, or `firestore
+--project <id> --credentials <key.json>`, shared between Macs). The board's Remove runs `keel worktree remove -D
 {{path}}` from the project root unless Settings names another command.
 
 The data folder is `~/.keel/plugins/keel/data/board`, and the config folder
@@ -147,7 +146,7 @@ For a new person on a new Mac, from nothing. Each step is safe to re-run.
    once you agree, runs `keel setup claude-settings --yes` itself: the other Keel
    commands' sandbox entries (`keel board`'s too), the Keychain
    deny rules and the statusline env.
-5. **Store.** PocketBase (local, this Mac only) needs nothing. For the shared
+5. **Store.** This Mac's own store needs nothing. For the shared
    Firestore board, get the `ks-flow-store@ks-flow` service-account key file
    from whoever runs the GCP project and copy it onto the Mac yourself (AirDrop,
    a password manager): it is a secret file, never sent through chat or
@@ -181,28 +180,49 @@ once (`scripts/options.sh`).
 |-----|---------|-------|
 | `project_path` | — | Old: one project's root. The daemon follows the project list, not this. |
 | `workflow_user` | auto | The `workflow/<username>/` segment. |
-| `db_provider` | auto | Blank ⇒ `pocketbase` (local default) unless a cloud Firestore project is set ⇒ `firestore`. Force with `pocketbase`/`firestore`. |
-| `pocketbase_port` | 8090 | Localhost port for the bundled PocketBase server (`pocketbase` provider). |
-| `firestore_mode` | `emulator` | `emulator` (local, no GCP) or `cloud`. Only used when `db_provider=firestore`. |
+| `db_provider` | auto | `local` (this Mac's own store) or `firestore` (with `firestore_mode=cloud`). Blank: Firestore when a cloud project is set, else local. `pocketbase`, from before keel 2.59.0, means `local`. |
+| `store_port` | 8090 | The local store's port on 127.0.0.1. |
+| `firestore_mode` | — | `cloud` for the shared Firestore; anything else is the local store. |
 | `gcp_project_id` | — | Required when `cloud`. |
 | `firestore_credentials` | — | Path to the Admin SDK service-account key JSON (daemon, board server, CLIs). Raw env: `FIRESTORE_CREDENTIALS`. Falls back to Application Default Credentials. |
 | `idle_minutes` | 30 | Idle threshold. |
 | `notify_throttle_sec` | 20 | Repeat-notification suppression window. |
 | `board_port` | 4317 | Next.js board port. |
 
-### Local-only (no cloud) — the default
+### This Mac's own store — the default
 
-Out of the box the board uses **PocketBase**: `bootstrap.sh` downloads a single
-local PocketBase binary into `<dataDir>/pocketbase/`, and the daemon
-starts it (and applies the bundled schema migrations) automatically. No GCP, no
-emulator, no credentials. The board reads from it live over SSE.
+Every board starts here, whether or not you have Google Cloud, and one Mac needs
+no more. Firestore online is a choice, for a board you want online, and suggested
+when you add a second Mac: `keel setup` asks whether you use Keel on another Mac,
+and Settings → Devices shows the steps.
 
-To use Firestore locally instead, set `db_provider=firestore` and run the
-emulator:
+The board keeps its data on this Mac: nothing to
+set up, no account, no credentials, works offline. The daemon runs
+[Firenook](https://github.com/firenook-dev/firenook) (Apache-2.0), a program that
+answers as Firestore and saves to a folder, so the board has one code path: the
+only difference is where the store is (`storeMode` in `src/lib/config.ts`, twin
+`web/lib/storeMode.ts`).
 
-```bash
-firebase emulators:start --only firestore
-```
+- **The program** is an npm package pinned in `src/package.json`
+  (`@firenook/cli-darwin-arm64` / `-x64`), installed with the daemon's other
+  packages and checked against the lock file. It is run directly, not through
+  Firenook's launcher, which looks for updates daily.
+- **The daemon starts it** (`src/lib/localstore.ts`) before anything else, starts
+  it again when it ends, and stops it with itself. Its log lines are in the
+  daemon's log as `[store]`.
+- **The data** is in `<dataDir>/store`. To back it up, run
+  `keel board stop` and copy the folder. It grows with use and doesn't shrink by itself.
+- **Who can reach it:** it listens on 127.0.0.1 only, but like Google's own
+  emulator it answers any web page open in this Mac's browser. So the data is
+  under a random project id, made once in `<dataDir>/store/project-id` (readable
+  by your user only), which Firenook never tells: a page that doesn't know it
+  finds nothing and can't change or clear the board. Keep that file with the
+  data: without it the board starts empty. An option to refuse pages outright is
+  asked for in [firenook#295](https://github.com/firenook-dev/firenook/issues/295).
+- **A board from before keel 2.59.0** kept its data in PocketBase. It isn't
+  carried over: cards and sessions are read again from disk; reminders, Desk
+  items and the backup index start empty. The old data stays in
+  `<dataDir>/pocketbase/pb_data`.
 
 ### Store: Firestore (cloud)
 
@@ -261,8 +281,7 @@ wake the same way. The screens waking also resumes a paused daemon, in case the
 wake notice was missed; how long the timer has ticked never does, since a
 DarkWake on power can tick it for hours.
 
-The board's live data comes from its SSE stream's listeners. On PocketBase (a
-local server) the daemon reads the store directly, as before.
+The board's live data comes from its SSE stream's listeners.
 
 **Problems: the Errors page (`/errors`).** Each device's daemon records what
 fails in `<dataDir>/errors.json`:
@@ -286,7 +305,7 @@ the `(default)` database and also uses only the Admin SDK) are unaffected.
 database's ruleset: only ever deploy this deny-all file, never a rule that
 allows anything.
 
-**Writes are whole documents**, like PocketBase's `data` column: a cleared
+**Writes are whole documents**: a cleared
 field (a note's due time) is gone, not merged back. The exceptions are
 `devices/<id>` (the daemon and the board each merge only their own fields) and
 the backfill's `deviceId` tags.
@@ -305,7 +324,7 @@ FIRESTORE_CREDENTIALS=/Users/<you>/Documents/tkns/GCP/ks-flow/ks-flow-store.json
 `roles/datastore.user`. Its key is referenced by path. The private key is
 never copied into the launchd plist.
 
-**Moving from PocketBase:** one command, typed in a terminal on that Mac
+**Moving from this Mac's own store:** one command, typed in a terminal on that Mac
 (it asks once before it writes, and has no `--yes`):
 
 ```
@@ -315,7 +334,7 @@ keel board store-switch --go --project ks-flow --credentials <key.json>
 A relative key path is taken from the folder you run it in and stored as an
 absolute one; `~/…` is stored as typed.
 
-1. **It checks** that it can: this Mac is on PocketBase and PocketBase answers
+1. **It checks** that it can: this Mac is on its own store and it answers
    (it runs with the daemon), the key file reads, Firestore answers, and the
    database's data format is not newer than this board's.
 2. **It counts and asks.** Per collection it prints how many rows it would
@@ -339,14 +358,14 @@ absolute one; `~/…` is stored as typed.
    by `keel setup store firestore`) and restarts keel-board. The daemon's startup
    backfill writes the cards and sessions.
 
-If it stops before step 5, the Mac is still on PocketBase as it was: run it
+If it stops before step 5, the Mac is still on its own store as it was: run it
 again. keel-board keeps running during the copy, so a note changed in those
-seconds stays in PocketBase.
+seconds stays in this Mac's store.
 
-**Rollback:** `keel setup store pocketbase`, then `keel board restart`. PocketBase
-still holds the data as of the switch (keep `pocketbase/pb_data`); what was
+**Rollback:** `keel setup store local`, then `keel board restart`. This Mac's store
+still holds the data as of the switch (keep `<dataDir>/store`); what was
 written after the switch stays in Firestore. No command copies data from
-Firestore back to PocketBase.
+Firestore back to it.
 
 **Offline mode.** firebase-admin keeps no local copy, so keel-board keeps its own.
 
@@ -379,8 +398,8 @@ needs Slack, so neither runs offline.
 
 One board can span several Macs: each device runs its own daemon and board, all
 on the same Firestore store, and every board shows every device's cards.
-Nothing counts devices: three or five work the same way as two. PocketBase is
-local, so a PocketBase board is one device.
+Nothing counts devices: three or five work the same way as two. A board on
+a Mac's own store is that one device.
 
 ### What a device is
 
@@ -695,7 +714,7 @@ and `meta/settings.projectSettings[<id>]`. The design is in
 - **Newest wins**, by the store's clock:
   - Firestore stamps `profileUpdatedAt` with server time, so an offline edit is
     stamped when it arrives.
-  - On PocketBase, one Mac's store, the Mac's clock is the store's clock.
+  - On a Mac's own store, its clock is the store's clock.
 - **A Mac compares three copies**: the file, what it last synced
   (`<dataDir>/projects.synced.json`) and the store.
   - It pushes a local edit.
@@ -719,7 +738,7 @@ and `meta/settings.projectSettings[<id>]`. The design is in
     store. Until it lists a project, keel warns that the Mac hasn't synced
     and `create-worktree` stops.
 - **Store changes are additive:** optional `projects` fields, plus the new
-  `profileVersions` collection (PocketBase migration `1700000008_profiles.js`).
+  `profileVersions` collection.
   Saved versions past the newest 10 are the one delete this adds.
 
 ### Shared plugin lists applied here (`src/lib/plugin-sync.ts`, 0.39.0)
@@ -787,8 +806,7 @@ Any plugin switched on in a project can give the daemon jobs, in a
 
 What a plugin may use is in `docs/keel-plugins.md`, "Data" and "Board pages".
 
-- **Records:** one store collection for every plugin, `pluginRecords` (PocketBase
-  `plugin_records`, migration `1700000009`), `{ uid, plugin, collection, projectId,
+- **Records:** one store collection for every plugin, `pluginRecords`, `{ uid, plugin, collection, projectId,
   device?, data, createdAt, updatedAt, createdBy }`. Plugins reach it only through
   `keel board data add|update|get|list` (`src/data-cli.ts`), which checks that the
   plugin is switched on in the project and declares the collection in
@@ -827,10 +845,6 @@ What a plugin may use is in `docs/keel-plugins.md`, "Data" and "Board pages".
   one just added shows before a Mac has it. Each asks to confirm first (2.55.4). Both stream into a log panel: the change, then
   `keel setup sync` for this Mac (2.55.3). The board never takes a token: the steps name the
   command to type.
-- **Record feeds on PocketBase:** Node has no global `EventSource`, so the PocketBase
-  provider's `watchPluginRecords` re-reads on a 3 s probe of the local PocketBase (one
-  `getList` of the newest-changed row; the match count, its uid and `updatedAt` make the
-  signature), reloading only when that changes. Firestore uses its snapshot listener.
 - **Pages:** `scripts/plugin-pages.mjs` lists every switched-on plugin's
   `board.pages`; `keel board open` copies each page (its entry and the files it imports
   from its folder) into the built board as `plugin-pages/<plugin>/<id>`, writes
@@ -962,14 +976,14 @@ Settings → Devices shows each device's version, amber when it is behind.
 
 | Command | Purpose |
 |---------|---------|
-| `keel board start` | Start the daemon (+ PocketBase); builds/installs on first run. |
+| `keel board start` | Start the daemon (and this Mac's own store, when it is the one in use); builds/installs on first run. |
 | `keel board open` | Build and open the board UI in the browser. |
 | `keel board close` | Stop the board UI server. |
-| `keel board stop` | Stop everything — board UI, daemon, and PocketBase. |
+| `keel board stop` | Stop everything — board UI, daemon, and this Mac's own store. |
 | `keel board restart` | `stop`, then `start`: the daemon and the board come back and re-read their config. Run it after a `keel config` change (the daemon reads config once, at start; `start` alone keeps a running daemon). |
 | `keel board update [--dry-run] [--no-fetch]` | The same as `keel update`, recorded for the board: fetch the newest release (a clone: only on a clean `main`), rebuild, restart the daemon and the board where `board/` changed. `--no-fetch`: rebuild and restart only. The daemon runs it on its own when the store holds a newer version or its hourly check finds a new release. See [Versioning](#versioning). |
-| `keel board status` | Status of all services: daemon, store (PocketBase, or Firestore with its offline outbox count), board UI. |
-| `keel board store-switch --go --project <id> --credentials <key.json>` | Move this Mac from PocketBase onto the shared Firestore database: copy what the daemon can't rebuild (it only adds rows the database does not have; nothing replaced or deleted), switch `.env`, restart. Asks once; needs a terminal. See "Moving from PocketBase". |
+| `keel board status` | Status of all services: daemon, store (where it is, with its offline outbox count), board UI. |
+| `keel board store-switch --go --project <id> --credentials <key.json>` | Move this Mac from its own store onto the shared Firestore database: copy what the daemon can't rebuild (it only adds rows the database does not have; nothing replaced or deleted), switch `.env`, restart. Asks once; needs a terminal. See "Moving from this Mac's own store". |
 | `keel board daemon` | Run the ingester in the foreground (debug). |
 | `keel board set-project <path>` | Retired: projects are added with `keel project add`, in the project's folder. |
 | `keel board backup [target] [options]` | **The one uploader.** Targets: nothing = every live worktree; `--unit <id>`; `--worktree <path> [--identifier <id>]` (one worktree, live or about to be deleted); `--completed` (units whose worktree is gone). Options: `--since-hours <n>`, `--force`, `--dry-run`, `--json`, `--reindex` (upload nothing; rebuild the store's backup index from the bucket), `--runs` (upload nothing; print the run history), `--trigger <daily\|manual\|unit\|removal\|completed>` (recorded with the run; inferred from the target when left out). |
@@ -989,7 +1003,7 @@ Settings → Devices shows each device's version, amber when it is behind.
 
 ## Board UI
 
-`keel board open` builds and serves the Next.js board (dark theme). Every page shares one header: keel-board with its version, Keel's (the one the board was built from; amber when the daemon runs another, until `keel board open` rebuilds it) and the project, tabs **Board · Desk · Activity Log · Commands**, and on the right the **bell** (Desk items hot or overdue on every project, red when above zero), the **Inbox** button (opens the Plannotator Inbox; badge = open questions plus new messages), the selected project's **master** chip (live, busy, no heartbeat, starting, down, stopped, not started, no master; "on <name>" when it runs on another device, "device offline" once that device is stale), **Check for updates** (below), a **this device: <name>** chip, and links to Processes and Settings. The **Processes** page lists this Mac's keel-board daemon(s), board and PocketBase with what each runs: Keel's version (the daemon's own, the board's build), Next.js, Node and PocketBase. A daemon or board built from a clone rather than an installed release (`<data>/daemon/build.json`, `<data>/web/.keel-board-build.json`: the folder it was built from) has a **dev** label, its folder in the tooltip, so a board and a daemon built from different copies show it. Header actions (back up all, kill, Processes) act on this device only, and their tooltips say so. A page's own controls sit in a row under it.
+`keel board open` builds and serves the Next.js board (dark theme). Every page shares one header: keel-board with its version, Keel's (the one the board was built from; amber when the daemon runs another, until `keel board open` rebuilds it) and the project, tabs **Board · Desk · Activity Log · Commands**, and on the right the **bell** (Desk items hot or overdue on every project, red when above zero), the **Inbox** button (opens the Plannotator Inbox; badge = open questions plus new messages), the selected project's **master** chip (live, busy, no heartbeat, starting, down, stopped, not started, no master; "on <name>" when it runs on another device, "device offline" once that device is stale), **Check for updates** (below), a **this device: <name>** chip, and links to Processes and Settings. The **Processes** page lists this Mac's keel-board daemon(s), board and this Mac's own store (when it runs one) with what each runs: Keel's version (the daemon's own, the board's build), Next.js, Node and Firenook. A daemon or board built from a clone rather than an installed release (`<data>/daemon/build.json`, `<data>/web/.keel-board-build.json`: the folder it was built from) has a **dev** label, its folder in the tooltip, so a board and a daemon built from different copies show it. Header actions (back up all, kill, Processes) act on this device only, and their tooltips say so. A page's own controls sit in a row under it.
 
 **Check for updates** (the header button) asks `POST /api/update/check` (a POST, not a GET: it runs a command, and only a write is held to the board's own origin by `web/proxy.ts`), which runs `keel update --check --json` on this Mac (it refreshes the marketplaces and installs nothing) and answers `{ ok, upToDate, plugins: [{ name, installed, latest }], raw }`. A small popover says "every Keel plugin is the newest release", or which plugins have a new release; `ok: false` means the check itself failed (another update running, offline), with the reason and the command's output. With a release out, **Update now** posts `/api/update/run`, which streams `keel board update` into a bottom-right log panel, like a backup's (**See logs** is not needed: the panel stays until hidden). The update restarts the board at its end, so the stream stops: the panel then says "Board restarting…" and the page polls `/api/version` (every 500 ms) until the board answers as another process (`instance`: pid and start time, or another build) or comes back after being down, then reloads. The update gets the board's environment without `NODE_ENV`, `PORT`, `KEEL_BOARD_PLUGIN_ROOT` and Next's and npm's own variables (`NODE_ENV=production` would make npm skip the dev dependencies the rebuild needs). The command runs detached with its output in `<dataDir>/update-run.log`, so the restart does not kill it halfway; one runs at a time, and the read-only mode does not block it (an update is what ends it).
 
@@ -1011,7 +1025,7 @@ The Board's controls:
   pull, reused by UI actions such as worktree removal).
 - **▤ processes** — the running-processes page (below).
 - **⚙ settings** — the settings page (below).
-- **kill** — two-step kill switch that stops the daemon + PocketBase. They
+- **kill** — two-step kill switch that stops the daemon and this Mac's own store. They
   restart and re-backfill on the next Claude session, so it's reversible.
 
 Only cards whose worktree is a **current** git worktree on the card's own device
@@ -1172,7 +1186,7 @@ single `removeCommand`), never in the store, since it runs through a shell.
   `{ action: 'masterDevice', projectId, deviceId | null }` or
   `{ action: 'masterStop', projectId, stopped }`: `meta/settings.masters`, merged,
   `stoppedAt` set when stopping and cleared on start; a newly picked device starts with its master stopped); the live subscription
-  brings it back. Moving the project the old single master belonged to also writes `masterDeviceId`, so a device still on 0.14 stops supervising it. While `masters` does not exist yet and the old master is on another device with no `masterProjectId`, the write is refused (409: "Waiting for <device> to carry the old master over"): that device's daemon fills `masters` in on its first 0.15 start, the board never guesses the project. On PocketBase the status shown is this device's own, from its master files. It warns when a master's device has been stale over an hour.
+  brings it back. Moving the project the old single master belonged to also writes `masterDeviceId`, so a device still on 0.14 stops supervising it. While `masters` does not exist yet and the old master is on another device with no `masterProjectId`, the write is refused (409: "Waiting for <device> to carry the old master over"): that device's daemon fills `masters` in on its first 0.15 start, the board never guesses the project. It warns when a master's device has been stale over an hour.
   See [One master per project](#one-master-per-project).
 - **Tracked project** — re-point the board at another repo. The path is
   validated as a git repo; the daemon re-points and re-backfills on save.
@@ -1232,7 +1246,7 @@ time, and listening port** — so a stray/duplicate instance is visible at a
 glance (e.g. an old manually-started `node dist/daemon.js` left running alongside
 the launchd-managed one, which makes every notification fire twice). Built from
 `ps` joined to `lsof` (pid → listening TCP port); classifies the **daemon**,
-**PocketBase** (8090), and the **board** (4317). The daemon row shows no port —
+this Mac's own **store** (8090), and the **board** (4317). The daemon row shows no port —
 it's a file-watcher/ingester and opens no socket. If more than one **keel-board
 daemon** appears, a warning banner shows: the newest is badged **kept** and the
 older one(s) get a **Kill** button (a stray manual daemon is invariably the
@@ -1421,7 +1435,7 @@ does not silently skip a day.
 
 **Run history (board → Activity Log, Backup rows).** Every real sweep — the daily one, the
 board's buttons, a worktree removal, a run by hand — is one record in the store
-(PocketBase `backup_runs`, or Firestore `backupRuns`): when it
+(`backupRuns`): when it
 started, what started it, its outcome, how many units it checked and how many
 were already current (nothing to upload, no errors), and per unit every object
 it uploaded — each with its uncompressed and uploaded (zstd) size, totalled per
@@ -1434,8 +1448,8 @@ today's sweep has happened, so one device's sweep never stands in for
 another's. Each run and each unit's index entry carries its `deviceId`. Status, reindex and dry runs upload nothing and are not recorded.
 
 **The store is required.** The backup index (below) lives in the store too, so a
-sweep refuses to run when PocketBase is down rather than re-uploading every
-unit it can no longer see as backed up. PocketBase runs with the daemon. The one
+sweep refuses to run when the store can't be reached rather than re-uploading every
+unit it can no longer see as backed up. A local store runs with the daemon. The one
 exception is a `--force` run (a worktree removal): it ignores the index anyway,
 and failing it would block the worktree's deletion; it goes ahead unrecorded.
 
@@ -1622,8 +1636,7 @@ GCS — an object's `updated` is when it was uploaded and its `size` is the
 
 Bookkeeping therefore lives in three places, most convenient first:
 
-1. **The backup index** in the store (PocketBase `backup_units`, or Firestore
-   `backupUnits`): one doc per unit, the size/mtime/object of each
+1. **The backup index** in the store (`backupUnits`): one doc per unit, the size/mtime/object of each
    session file it uploaded, its workflow and its time log. It used to be
    `archive-index.json` in the board's data folder; the first sweep after the move
    imports that file and renames it `archive-index.json.imported`.
@@ -1890,7 +1903,7 @@ version raised (its `plugin.json` files, `board/`'s too, and marketplace.json), 
 let the daemon update itself).
 
 **Try mode is deprecated** and stashed (`stash/bin/keel-board-try`, off PATH; `KEEL_TRY=1`): it still works,
-on a fresh PocketBase and only in a folder with no Keel install, but dev mode is
+on a fresh local store and only in a folder with no Keel install, but dev mode is
 the way to test. It prints a deprecation line on every run.
 
 See `docs/IMPLEMENTATION_PLAN.md` for the full design.

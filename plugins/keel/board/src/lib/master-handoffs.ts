@@ -3,7 +3,7 @@
 // A project's master writes its handoffs to <dataDir>/master/<projectId>/handoffs/
 // on one Mac, so a master moved to another Mac started without them. Each daemon
 // now keeps the newest ten per project in `masterHandoffs/{<projectId>__<file>}`
-// (Firestore only: PocketBase is one Mac) and the project's master device's
+// and the project's master device's
 // daemon writes the ones it lacks back into its own folder.
 //
 // planHandoffSync is the pure part: from what is on disk, what the store holds

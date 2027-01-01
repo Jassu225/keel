@@ -46,6 +46,7 @@ import {
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { dataDir, type Config } from '../../config.js';
+import { localProject } from '../../localstore.js';
 import { Outbox, type DocStore, type StoreOp } from '../outbox.js';
 import { docDeviceStore, nextNumber, PROJECTS } from '../devicestore.js';
 import { storeWriteBlock, storeWriteWaits } from '../../versioning.js';
@@ -76,32 +77,23 @@ import type {
   WorkUnitDoc,
 } from '../types.js';
 
-const APP_NAME = 'keel-board';
 const MAX_BATCH = 500;
+/** One firebase-admin app per store, so the move from a local store to the cloud one (store-switch.ts) can hold both. */
+const appName = (cfg: Config): string => (cfg.storeMode === 'local' ? 'keel-board-local' : 'keel-board');
 
 function getApp(cfg: Config): App {
-  const existing = getApps().find((a) => a.name === APP_NAME);
+  const name = appName(cfg);
+  const existing = getApps().find((a) => a.name === name);
   if (existing) return existing;
-
-  if (cfg.firestoreMode === 'emulator') {
-    // firebase-admin honors FIRESTORE_EMULATOR_HOST automatically; just
-    // ensure it is set so we never touch a real project by accident.
-    if (!process.env.FIRESTORE_EMULATOR_HOST) {
-      process.env.FIRESTORE_EMULATOR_HOST = '127.0.0.1:8080';
-    }
-    return initializeApp(
-      { projectId: cfg.gcpProjectId || 'ks-flow-emulator' },
-      APP_NAME,
-    );
-  }
+  if (cfg.storeMode === 'local') return initializeApp({ projectId: localProject(join(dataDir(), 'store')) }, name);
 
   // cloud
   if (!cfg.gcpProjectId) {
-    throw new Error('firestore_mode=cloud requires a project id (gcp_project_id / FIREBASE_PROJECT_ID)');
+    throw new Error('the cloud store needs a project id (keel setup store firestore)');
   }
   return initializeApp(
     { credential: resolveCredential(cfg), projectId: cfg.gcpProjectId },
-    APP_NAME,
+    name,
   );
 }
 
@@ -127,9 +119,30 @@ function resolveCredential(cfg: Config): Credential {
   return applicationDefault();
 }
 
+/**
+ * The client of this config's store. firebase-admin takes a local address from
+ * the environment, once, when the client is made; it is set only for that
+ * moment, so a cloud client made in the same process never goes to it.
+ */
 function db(cfg: Config): Firestore {
-  return getFirestore(getApp(cfg));
+  const fs = clients.get(appName(cfg));
+  if (fs) return fs;
+  const before = { host: process.env.FIRESTORE_EMULATOR_HOST, meta: process.env.METADATA_SERVER_DETECTION };
+  try {
+    if (cfg.storeMode === 'local') {
+      process.env.FIRESTORE_EMULATOR_HOST = `127.0.0.1:${cfg.storePort}`;
+      process.env.METADATA_SERVER_DETECTION = 'none'; // no Google credentials are looked for
+    } else delete process.env.FIRESTORE_EMULATOR_HOST;
+    const made = getFirestore(getApp(cfg));
+    clients.set(appName(cfg), made);
+    return made;
+  } finally {
+    if (before.host === undefined) delete process.env.FIRESTORE_EMULATOR_HOST;
+    else process.env.FIRESTORE_EMULATOR_HOST = before.host;
+    if (cfg.storeMode !== 'local' && before.meta === undefined) delete process.env.METADATA_SERVER_DETECTION;
+  }
 }
+const clients = new Map<string, Firestore>();
 
 function projectRef(fs: Firestore, _projectId: string) {
   return fs.collection('meta').doc('project');
@@ -209,7 +222,7 @@ export function firestoreStore(fs: Firestore): DocStore {
 }
 
 /** Direct writes to this config's Firestore, bypassing the outbox (one-off
- * tools such as the PocketBase migration, which want errors to surface). */
+ * tools such as the store switch, which want errors to surface). */
 export function directFirestoreStore(cfg: Config): DocStore {
   return firestoreStore(db(cfg));
 }
@@ -391,8 +404,7 @@ class FirestoreBriefing implements BriefingStore {
 }
 
 /**
- * The daemon's writer. Whole-doc `set` like the stores above, matching the
- * PocketBase provider (its `data` column is replaced on every upsert): a merge
+ * The daemon's writer. Whole-doc `set` like the stores above: a merge
  * would keep fields the new doc no longer has (a cleared `dueAt`, keys dropped
  * from a card's `state`). Only `markArchived` merges, as it writes one field.
  */

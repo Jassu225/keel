@@ -8,7 +8,6 @@ import {
   briefingApplies,
   masterBriefingApplies,
   parseDeskRef,
-  refsForNewItem,
   refsInCard,
   buildSlackItem,
   buildTypedItem,
@@ -226,16 +225,7 @@ test('masterBriefingApplies: Briefing on AND a source checked under Read from (S
   assert.equal(masterBriefingApplies(true, undefined), false);
 });
 
-test('refsForNewItem: joins the card\'s number, one past its highest index; else a new card; null when none can be had', async () => {
-  const card = async () => 'KS-D9';
-  const none = async () => null;
-  const a = slackItem({ uid: 'a', ref: 'KS-D7.1', groupRef: 'KS-D7' });
-  const b = slackItem({ uid: 'b', ref: 'KS-D7.3', groupRef: 'KS-D7', status: 'archived' });
-  assert.deepEqual(await refsForNewItem([a, b], card), { ref: 'KS-D7.4', groupRef: 'KS-D7' });
-  assert.deepEqual(await refsForNewItem([], card), { ref: 'KS-D9.1', groupRef: 'KS-D9' });
-  assert.deepEqual(await refsForNewItem([slackItem({ uid: 'c' })], card), { ref: 'KS-D9.1', groupRef: 'KS-D9' }, 'a card with no reference yet takes a new number');
-  assert.equal(await refsForNewItem([], none), null);
-  assert.equal(await refsForNewItem([], async () => { throw new Error('offline') }), null);
+test('parseDeskRef: an item\'s reference in any case; a ticket is none', () => {
   assert.deepEqual(parseDeskRef('ks-d7.2'), { prefix: 'KS', card: 7, item: 2 });
   assert.equal(parseDeskRef('KS-12'), null);
 });

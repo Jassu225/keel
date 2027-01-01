@@ -97,7 +97,7 @@
 #                                  with Homebrew; only those, after a yes. `crv`, named
 #                                  only: claude-real-video for grain recording watch
 #                                  (pipx and ffmpeg from Homebrew, then pipx install)
-#   keel setup store pocketbase | firestore --project <gcp id> --credentials <key.json>
+#   keel setup store local | firestore --project <gcp id> --credentials <key.json>
 #                                  keel-board's store, written to its per-project .env
 #   keel setup memory init <git-url> [--dir <path>] [--yes]   optional, suggested once
 #                                  2+ devices share the keel-board board: clone the private
@@ -800,24 +800,17 @@ doctor() {
     local dd; dd="$(kh_board_data)"
     if [ -n "$dd" ] && [ -d "$dd" ]; then check keel-board:data info 1 "keel-board data $dd"
     else check keel-board:data warn 0 "keel-board has no data folder on this Mac yet" "keel board start"; fi
-    local dbp="" cred="" fmode="" gproj=""
+    local dbp="" cred="" gproj=""
     if [ -n "$dd" ]; then
-      dbp="$(ksc_file_value DB_PROVIDER "$(kh_board_file "$dd" env)" 2>/dev/null || true)"
       cred="$(ksc_expand_home "$(ksc_file_value FIRESTORE_CREDENTIALS "$(kh_board_file "$dd" env)" 2>/dev/null || true)")"
-      fmode="$(ksc_file_value FIRESTORE_MODE "$(kh_board_file "$dd" env)" 2>/dev/null || true)"
       gproj="$(ksc_file_value FIREBASE_PROJECT_ID "$(kh_board_file "$dd" env)" 2>/dev/null || true)"
     fi
-    # The same choice the daemon makes (keel-board src/lib/config.ts resolveDbProvider):
-    # an explicit DB_PROVIDER wins; else Firestore when a cloud project is set.
-    local how="DB_PROVIDER"
-    if [ -z "$dbp" ]; then
-      how="auto"
-      if [ "$fmode" = cloud ] && [ -n "$gproj" ]; then dbp=firestore; else dbp=pocketbase; fi
+    dbp=local; [ -z "$dd" ] || dbp="$(store_now "$(kh_board_file "$dd" env)")"
+    if [ "$dbp" = firestore ]; then
+      check keel-board:store info 1 "keel-board store: firestore${gproj:+ (project $gproj)}"
+    else
+      check keel-board:store info 1 "keel-board store: this Mac's own, all that one Mac needs (to share one board with another Mac, move it online: keel board store-switch --go --project <id> --credentials <key.json>)"
     fi
-    if [ "$dbp" = firestore ]; then check keel-board:store info 1 "keel-board store: firestore${gproj:+ (project $gproj)} [$how]"
-    elif [ "$dbp" = pocketbase ]; then
-      check keel-board:store info 1 "keel-board store: pocketbase [$how]; a PocketBase board is this Mac only (to share one Firestore board: keel board store-switch --go --project <id> --credentials <key.json>)"
-    else check keel-board:store info 1 "keel-board store: $dbp [$how]"; fi
     if [ "$dbp" = firestore ] && [ -n "$cred" ] && [ ! -r "$cred" ]; then
       check keel-board:firestore-key error 0 "Firestore key $cred is not readable" "keel setup store firestore --project <id> --credentials <key.json>"
     fi
@@ -2330,9 +2323,10 @@ apply_projects() {
   done
 }
 
-# Join the keel-board board other Macs share (Firestore), before any project is added: the
-# daemon then brings each project's settings (its plugin list too) onto this Mac, and
-# `keel project add` joins the project's id. Asked only while no store is chosen here.
+# Every Mac starts with its own store; an online Firestore database is for a person with
+# Keel on another Mac too. Asked before any project is added: on a shared board the daemon
+# brings each project's settings (its plugin list too) onto this Mac, and `keel project add`
+# joins the project's id. Asked only while no store is chosen here.
 apply_store() { # first(0|1)
   local dd envf key gcp
   ksr_live_root keel-board >/dev/null 2>&1 || return 0
@@ -2342,13 +2336,15 @@ apply_store() { # first(0|1)
   [ -n "$(ksc_file_value DB_PROVIDER "$envf" 2>/dev/null)$(ksc_file_value FIREBASE_PROJECT_ID "$envf" 2>/dev/null)" ] && return 0
   say "== keel-board's store"
   if ! interactive; then
-    say "  not chosen: this Mac keeps its own board (PocketBase). To share one with your other Macs:"
+    say "  this Mac keeps its own board. Only if you use Keel on another Mac too, they can share one:"
     say "  keel setup store firestore --project <gcp id> --credentials <key.json>"
     return 0
   fi
-  say "  One board can span your Macs (a Firestore database). Another Mac's settings come from it."
-  key=""; read -rp "  Join one? The service-account key file (empty: this Mac alone): " key || key=""
-  if [ -z "$key" ]; then say "  this Mac alone (PocketBase): keel setup store firestore … joins one later"; return 0; fi
+  if ! ask "  Do you already use Keel on another Mac?"; then say "  this Mac keeps its own board: nothing to set up"; return 0; fi
+  say "  Your Macs can share one board through an online Firestore database. If the other Mac"
+  say "  isn't on one yet, move it first: its board's Settings → Devices has the steps."
+  key=""; read -rp "  The database's service-account key file (empty: not now, this Mac keeps its own board): " key || key=""
+  if [ -z "$key" ]; then say "  not now. Later: keel board store-switch --go --project <gcp id> --credentials <key.json>"; return 0; fi
   gcp=""; read -rp "  Its Google Cloud project id: " gcp || gcp=""
   [ -n "$gcp" ] || { say "  no project id: not joined (keel setup store firestore --project <id> --credentials $key)"; return 0; }
   store firestore --project "$gcp" --credentials "$key" | sed 's/^/  /'
@@ -2726,6 +2722,13 @@ set_env_line() { # file key value
   { grep -v -E "^[[:space:]]*$2[[:space:]]*=" "$1" 2>/dev/null; printf '%s=%s\n' "$2" "$3"; } >"$tmp" && mv "$tmp" "$1"
   chmod 600 "$1"
 }
+# The store this .env names, as the daemon decides it (keel-board src/lib/config.ts storeMode).
+store_now() { # env file -> firestore|local
+  local p; p="$(ksc_file_value DB_PROVIDER "$1" 2>/dev/null || true)"
+  if [ "$(ksc_file_value FIRESTORE_MODE "$1" 2>/dev/null || true)" = cloud ] &&
+    { [ "$p" = firestore ] || { [ -z "$p" ] && [ -n "$(ksc_file_value FIREBASE_PROJECT_ID "$1" 2>/dev/null || true)" ]; }; }; then echo firestore
+  else echo local; fi
+}
 store() {
   local kind="${1:-}"; shift || true
   local gcp="" cred=""
@@ -2737,8 +2740,19 @@ store() {
   dd="$(kh_board_data)"
   local envf; envf="$(kh_board_file "$dd" env)"
   mkdir -p "$dd" "$(dirname "$envf")"; touch "$envf"
+  # Changes that wait in the outbox belong to the store they were made for: the next
+  # daemon would send them to the other one and delete them.
+  local was; was="$(store_now "$envf")"
+  case "$kind:$was" in
+    local:firestore | pocketbase:firestore | firestore:local)
+      if ls "$dd"/outbox/*.json >/dev/null 2>&1; then
+        say "not changed: this Mac has changes that haven't reached its store yet ($dd/outbox). Run keel board start with a connection, wait until keel board status says 0 waiting, then try again."
+        return 1
+      fi ;;
+  esac
   case "$kind" in
-    pocketbase) set_env_line "$envf" DB_PROVIDER pocketbase ;;
+    # pocketbase: the name before keel 2.59.0.
+    local | pocketbase) kind=local; set_env_line "$envf" DB_PROVIDER local ;;
     firestore)
       [ -n "$gcp" ] && [ -n "$cred" ] || { say "usage: keel setup store firestore --project <gcp id> --credentials <key.json>"; return 2; }
       [ -r "$(ksc_expand_home "$cred")" ] || { say "can't read $cred"; return 1; }
@@ -2749,7 +2763,7 @@ store() {
       set_env_line "$envf" FIREBASE_PROJECT_ID "$gcp"
       set_env_line "$envf" FIRESTORE_MODE cloud
       set_env_line "$envf" DB_PROVIDER firestore ;;
-    *) say "usage: keel setup store pocketbase | firestore --project <gcp id> --credentials <key.json>"; return 2 ;;
+    *) say "usage: keel setup store local | firestore --project <gcp id> --credentials <key.json>"; return 2 ;;
   esac
   say "keel-board store → $kind ($envf). Restart:  keel board restart && keel board open"
 }

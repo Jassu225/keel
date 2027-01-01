@@ -17,22 +17,19 @@
 //
 // Firestore: firebase-admin through the outbox (serverdb fsWrite / fsRead:
 // offline writes wait there, offline reads come from the live stream's last
-// snapshot). PocketBase: `devices` / `meta` rows keyed by `key` with the doc in
-// `data` (pb_migrations/1700000007_devices.js), read-modify-write of `data`.
-import type PocketBase from 'pocketbase';
+// snapshot).
 import { outboxEntries, overlay } from './outbox';
 import { AGENTS, agentInfo } from './agents';
 import { isProjectId, masterApps, masterSettingOf } from './projects';
 import { legacyMasterProject } from './masterFiles';
 import { followsProject } from './masterView';
-import { adminFirestore, fsRead, fsWrite, getProjectDoc, pbClient, pbMergeData, pbMergeLocked, pbWriteGate, plainData, serverConfig, settingsLockPath, SETTINGS_PATH, type PbRows, type ServerConfig } from './serverdb';
+import { adminFirestore, fsRead, fsWrite, getProjectDoc, plainData, serverConfig, SETTINGS_PATH, type ServerConfig } from './serverdb';
 import { readScopeCache } from './storeCache';
 import { deviceId as selfDeviceId } from './device';
 import { isValidLabel, labelFormatError, normalizeLabel } from './device-label';
 import type { DeviceDoc, MasterSetting, SettingsDoc } from './types';
 
 const DEVICES = 'devices';
-const META = 'meta';
 /** As components/DeviceChip.tsx: a device not seen this long is asleep or offline. */
 const STALE_MS = 5 * 60_000;
 const NAME_MAX = 40;
@@ -59,16 +56,6 @@ export class DevicesError extends Error {
 
 // ── reads ─────────────────────────────────────────────────────────────────────
 
-async function pbRow(pb: PocketBase, col: string, key: string): Promise<{ id: string; data: Record<string, unknown> } | null> {
-  try {
-    const r = await pb.collection(col).getFirstListItem(pb.filter('key={:k}', { k: key }));
-    return { id: r.id, data: (r.data ?? {}) as Record<string, unknown> };
-  } catch (e) {
-    if ((e as { status?: number })?.status === 404) return null;
-    throw e;
-  }
-}
-
 export interface DevicesState {
   devices: DeviceDoc[];
   settings: SettingsDoc | null;
@@ -77,13 +64,6 @@ export interface DevicesState {
 
 export async function readDevices(cfg: ServerConfig = serverConfig()): Promise<DevicesState> {
   const self = selfDeviceId(cfg.dataDir);
-  if (cfg.dbProvider === 'pocketbase') {
-    const pb = pbClient(cfg);
-    const recs = await pb.collection(DEVICES).getFullList();
-    const devices = recs.map((r) => ({ ...(r.data as DeviceDoc), deviceId: String(r.key) }));
-    const settings = ((await pbRow(pb, META, 'settings'))?.data as SettingsDoc | undefined) ?? null;
-    return { devices, settings, self };
-  }
   const fs = await adminFirestore(cfg);
   return fsRead<DevicesState>(
     async () => {
@@ -118,20 +98,6 @@ export interface Merge {
 
 async function applyMerges(cfg: ServerConfig, merges: Merge[]): Promise<void> {
   if (merges.length === 0) return;
-  if (cfg.dbProvider === 'pocketbase') {
-    // The write gate (read-only: nothing written), as fsWrite's outbox has it.
-    pbWriteGate(cfg);
-    const pb = pbClient(cfg);
-    for (const m of merges) {
-      const [col, key] = m.path.split('/') as [string, string];
-      // Rows exist (validated before): only the fields asked, over a fresh read (serverdb pbMergeData).
-      // meta/settings under its lock file, as every other writer of it on this Mac (review round 26 M5).
-      if (!(await pbRow(pb, col, key))) continue;
-      if (m.path === SETTINGS_PATH) await pbMergeLocked(settingsLockPath(cfg.dataDir), pb as unknown as PbRows, col, key, plainData(m.data));
-      else await pbMergeData(pb as unknown as PbRows, col, key, plainData(m.data));
-    }
-    return;
-  }
   // One batch through the outbox (all or none).
   await fsWrite(
     cfg,

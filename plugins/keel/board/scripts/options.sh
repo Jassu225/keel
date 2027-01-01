@@ -3,7 +3,7 @@
 # get none, so what the launchd job holds is saved once to plugin-options.env in the board's
 # config folder, and every run reads it (docs/keel-board-merge-plan.md, decision 7). An
 # option already in the environment wins. Sourced after keel-home.sh; bash 3.2.
-KBO_KEYS="project_path workflow_user db_provider firestore_mode gcp_project_id firestore_credentials pocketbase_port idle_minutes notify_throttle_sec board_port"
+KBO_KEYS="project_path workflow_user db_provider firestore_mode gcp_project_id firestore_credentials store_port idle_minutes notify_throttle_sec board_port"
 
 kbo_file() { # <data folder>
   local env

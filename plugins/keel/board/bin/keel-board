@@ -2,14 +2,14 @@
 # keel board — the board's command (keel's `keel board <sub>`; its old name `keel-board` on PATH
 # runs this same file).
 #
-#   keel board start             start the daemon (+ PocketBase when it is the store) and the board (no browser tab); builds/installs on first run
+#   keel board start             start the daemon (with this Mac's own store, unless it is a shared Firestore) and the board (no browser tab); builds/installs on first run
 #   keel board open              build and open the board UI in the browser
 #   keel board close             stop the board UI server
-#   keel board stop              stop everything — board UI, daemon, and PocketBase (if running)
+#   keel board stop              stop everything — board UI, daemon, and this Mac's own store (if running)
 #   keel board restart           stop, then start: daemon and board re-read their config (after a keel config change)
-#   keel board status            print daemon, store (PocketBase or Firestore + offline outbox) and board status
+#   keel board status            print daemon, store (this Mac's own or a shared Firestore, + offline outbox) and board status
 #   keel board store-switch --go --project <gcp id> --credentials <key.json>
-#                             move this Mac from PocketBase onto the shared Firestore database: copy, switch, restart (asks first; needs a terminal)
+#                             move this Mac from its own store onto the shared Firestore database: copy, switch, restart (asks first; needs a terminal)
 #   keel board migrate-projects [--project <id|name>] [--go [--take-over <device id>]]
 #                             the one-time move of the store and bucket into the per-project format (report; --go asks once, then moves; needs a terminal;
 #                             --take-over finishes a move another Mac claimed and left, once it has not been seen for 10 min)
@@ -50,8 +50,8 @@ PLUGIN_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 #
 # TRY MODE (KEEL_TRY=1, set only by stash/bin/keel-board-try): a separate test setup. Its
 # own data folder (.../keel-board/try), launchd job (com.keel.board.try),
-# board port (4318) and PocketBase port (8091); every command below addresses
-# those and nothing of the normal setup (not its job, folder, board or PocketBase).
+# board port (4318) and store port (8091); every command below addresses
+# those and nothing of the normal setup (not its job, folder, board or store).
 . "$PLUGIN_ROOT/scripts/keel-home.sh"
 TRY=0
 [ "${KEEL_TRY:-}" = 1 ] && TRY=1
@@ -76,29 +76,29 @@ if [ "$TRY" = 1 ]; then
   LABEL="com.keel.board.try"
   # The port options are ignored here: what the environment holds may be the normal ports.
   BOARD_PORT="${KEEL_TRY_BOARD_PORT:-4318}"
-  PB_PORT="${KEEL_TRY_PB_PORT:-8091}"
+  STORE_PORT="${KEEL_TRY_STORE_PORT:-8091}"
   # Never the normal ports (stop and close kill what listens on them) and never each other.
-  for _p in "board:$BOARD_PORT" "PocketBase:$PB_PORT"; do
+  for _p in "board:$BOARD_PORT" "store:$STORE_PORT"; do
     case "${_p#*:}" in
       "" | *[!0-9]*) echo "keel-board: the try ${_p%%:*} port '${_p#*:}' is not a number: refusing." >&2; exit 1 ;;
-      4317 | 8090) echo "keel-board: the try ${_p%%:*} port ${_p#*:} is the normal keel-board's port: refusing (try defaults: board 4318, PocketBase 8091)." >&2; exit 1 ;;
+      4317 | 8090) echo "keel-board: the try ${_p%%:*} port ${_p#*:} is the normal keel-board's port: refusing (try defaults: board 4318, store 8091)." >&2; exit 1 ;;
     esac
     { [ "${_p#*:}" -ge 1 ] && [ "${_p#*:}" -le 65535 ]; } || { echo "keel-board: the try ${_p%%:*} port ${_p#*:} is not a port number: refusing." >&2; exit 1; }
   done
-  [ "$BOARD_PORT" != "$PB_PORT" ] || { echo "keel-board: the try board and PocketBase ports are both $BOARD_PORT: refusing." >&2; exit 1; }
+  [ "$BOARD_PORT" != "$STORE_PORT" ] || { echo "keel-board: the try board and store ports are both $BOARD_PORT: refusing." >&2; exit 1; }
 else
   LABEL="com.keel.board"
   # The options the plugin had (scripts/options.sh), as the daemon's job has them.
   . "$PLUGIN_ROOT/scripts/options.sh"
   kbo_load "$DATA_DIR"
   BOARD_PORT="${CLAUDE_PLUGIN_OPTION_board_port:-4317}"
-  PB_PORT="${CLAUDE_PLUGIN_OPTION_pocketbase_port:-8090}"
+  STORE_PORT="${CLAUDE_PLUGIN_OPTION_store_port:-8090}"
 fi
-# Only this setup's PocketBase: its port AND its own data folder (the daemon starts
-# `pocketbase serve --http=127.0.0.1:<port> --dir=<data>/pocketbase/pb_data`). The
+# Only this setup's own store: its port AND its own data folder (the daemon starts
+# `firenook firestore --host 127.0.0.1 --port <port> --rules <data>/store/firestore.rules …`). The
 # live one never matches the try one (other port, other folder), nor the other way.
 # An ERE for pgrep/pkill -f: the dots of a path match any character, which is harmless.
-PB_MATCH="pocketbase serve --http=127.0.0.1:$PB_PORT --dir=${DATA_DIR%/}/pocketbase/"
+STORE_MATCH="firenook firestore --host 127.0.0.1 --port $STORE_PORT --rules ${DATA_DIR%/}/store/"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 . "$PLUGIN_ROOT/scripts/launchd-home.sh"
 
@@ -294,7 +294,7 @@ case "$cmd" in
 
   start)
     # Start (or refresh) the daemon — bootstrap installs/builds on first run,
-    # downloads PocketBase, and loads the always-on launchd agent that spawns it —
+    # and loads the always-on launchd agent that spawns it —
     # then the board (no browser tab). No project to pick: the daemon follows
     # every project added on this Mac (keel project add).
     echo "starting daemon (data folder: $DATA_DIR)…"
@@ -329,7 +329,7 @@ case "$cmd" in
     ;;
 
   status)
-    [ "$TRY" = 1 ] && echo "TRY MODE (KEEL_TRY=1): job $LABEL, board port $BOARD_PORT, PocketBase port $PB_PORT"
+    [ "$TRY" = 1 ] && echo "TRY MODE (KEEL_TRY=1): job $LABEL, board port $BOARD_PORT, store port $STORE_PORT"
     echo "data folder: $DATA_DIR"
     echo "followed projects (tracked.json, written by the daemon):"
     if [ -f "$DATA_DIR/tracked.json" ] && [ "$(jq 'length' "$DATA_DIR/tracked.json" 2>/dev/null || echo 0)" != 0 ]; then
@@ -351,15 +351,6 @@ case "$cmd" in
     else
       echo "  (daemon not built yet)"
     fi
-    if pgrep -f "$PB_MATCH" >/dev/null 2>&1; then
-      echo "pocketbase (port $PB_PORT):"
-      if curl -fsS "http://127.0.0.1:$PB_PORT/api/health" >/dev/null 2>&1; then
-        echo "  healthy"
-      else
-        echo "  running (starting up…)"
-      fi
-    fi
-
     echo "board UI (port $BOARD_PORT):"
     if lsof -ti tcp:"$BOARD_PORT" -sTCP:LISTEN >/dev/null 2>&1; then
       echo "  running → http://localhost:$BOARD_PORT"
@@ -542,7 +533,7 @@ case "$cmd" in
     ;;
 
   store-switch)
-    # Typed by a person in a terminal on a PocketBase Mac: copies what the daemon
+    # Typed by a person in a terminal on a Mac with its own store: copies what the daemon
     # can't rebuild into Firestore, sets the database's settings up when it has
     # none, points the data folder's .env at Firestore and restarts keel-board.
     shift
@@ -566,8 +557,8 @@ case "$cmd" in
 
   stop)
     if kb_other_home; then echo "keel board: HOME ($HOME) is not this account's home folder: nothing stopped" >&2; exit 1; fi
-    # Stop everything: board UI, daemon (launchd), and PocketBase if it runs
-    # (only when it is the store; nothing to stop with Firestore).
+    # Stop everything: board UI, daemon (launchd), and this Mac's own store if it
+    # still runs (the daemon stops it; nothing to stop with a shared Firestore).
     PIDS="$(lsof -ti tcp:"$BOARD_PORT" -sTCP:LISTEN 2>/dev/null || true)"
     if [ -n "$PIDS" ]; then
       echo "$PIDS" | xargs kill 2>/dev/null && echo "board stopped" || echo "could not stop board" >&2
@@ -576,10 +567,10 @@ case "$cmd" in
     fi
     launchctl bootout "gui/$UID_NUM" "$PLIST" 2>/dev/null \
       && echo "daemon stopped" || echo "daemon not running"
-    pkill -f "$PB_MATCH" 2>/dev/null && echo "pocketbase stopped" || true
+    pkill -f "$STORE_MATCH" 2>/dev/null && echo "store stopped" || true
     # Until both are gone (20 s at most).
     for _ in $(seq 1 40); do
-      launchctl print "gui/$UID_NUM/$LABEL" >/dev/null 2>&1 || pgrep -f "$PB_MATCH" >/dev/null 2>&1 || break
+      launchctl print "gui/$UID_NUM/$LABEL" >/dev/null 2>&1 || pgrep -f "$STORE_MATCH" >/dev/null 2>&1 || break
       sleep 0.5
     done
     ;;

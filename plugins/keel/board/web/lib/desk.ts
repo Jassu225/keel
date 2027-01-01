@@ -83,23 +83,6 @@ export function refsInCard(members: readonly BriefingItemDoc[], nextCard: () => 
   return { ref: `${groupRef}.${top + 1}`, groupRef };
 }
 
-/**
- * PocketBase only (Firestore: refsInCard, in a transaction). A new item's references when the board writes it: its card's (an item of the
- * card, `members`, has one), else a new card from `newCard`; the index one past
- * the card's highest. Null when no card number can be had now.
- */
-export async function refsForNewItem(
-  members: readonly BriefingItemDoc[],
-  newCard: () => Promise<string | null>,
-): Promise<{ ref: string; groupRef: string } | null> {
-  let groupRef: string | null = members.find((m) => m.groupRef && parseDeskRef(m.groupRef)?.item === null)?.groupRef ?? null;
-  if (!groupRef) groupRef = await newCard().catch(() => null);
-  if (!groupRef) return null;
-  let top = 0;
-  for (const m of members) if (m.groupRef === groupRef) top = Math.max(top, (m.ref ? parseDeskRef(m.ref)?.item : null) ?? 0);
-  return { ref: `${groupRef}.${top + 1}`, groupRef };
-}
-
 // ── ids (twin of src/lib/briefing/keys.ts) ──────────────────────────────────
 
 /** `key` with every character outside [A-Za-z0-9_-] replaced by `_`. */

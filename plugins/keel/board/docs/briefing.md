@@ -21,7 +21,7 @@ and those designs differ, this file wins.
 
 | Part | Owns | Depends on |
 |---|---|---|
-| A · store + CLI | `pocketbase/pb_migrations/1700000005_briefing.js`, `src/lib/db/types.ts` (briefing types + store interface), every provider in `src/lib/db/providers/`, `src/lib/briefing/*` (escalation, grouping, CLI), `src/briefing-cli.ts`, the `briefing` verb in `bin/keel-board`, the `briefing` block in `src/lib/boardsettings.ts`, `web/lib/briefing-escalation.ts` (verbatim copy) | this contract |
+| A · store + CLI | `src/lib/db/types.ts` (briefing types + store interface), every provider in `src/lib/db/providers/`, `src/lib/briefing/*` (escalation, grouping, CLI), `src/briefing-cli.ts`, the `briefing` verb in `bin/keel-board`, the `briefing` block in `src/lib/boardsettings.ts`, `web/lib/briefing-escalation.ts` (verbatim copy) | this contract |
 | B · daemon | `src/daemon.ts` (new jobs only), `src/lib/briefing/notices.ts`, `src/lib/master.ts` | A |
 | C · board | everything under `web/` except `web/lib/briefing-escalation.ts` | this contract (A's module by its API below) |
 | D · master | `plugins/keel-master/**`, `plugins/keel/scripts/claude-keel-master`, the `--master` mode of `plugins/keel/scripts/claude-keel-restart`, the `keel-master` entry in `.claude-plugin/marketplace.json` | this contract |
@@ -30,7 +30,7 @@ and those designs differ, this file wins.
 
 Store convention (as `reminders`, `backup_runs`): each record has `uid`,
 `projectKey`, the full doc in `data` (json), and a few fields mirrored out so
-reads filter server-side. Rules public (`""`) — PocketBase binds 127.0.0.1.
+reads filter server-side. Only the daemon, the CLIs and the board's server read or write it.
 
 | Collection | uid | Mirrored fields | Indexes |
 |---|---|---|---|
@@ -74,8 +74,8 @@ transaction that reads its whole card by `groupKey` (archived items too;
 takes `projects/<id>.nextDesk`; its index is one past the card's highest
 (`refsInCard`, `src/lib/briefing/refs.ts`, twin in `web/lib/desk.ts`). So two
 writers adding to one card at once never get the same reference (keel 2.57.1).
-Only when no number can be had then (offline, writes queued, PocketBase from the
-board, no unit prefix) is the item written without one. Then the daemon of the Mac
+Only when no number can be had then (offline, writes queued,
+no unit prefix) is the item written without one. Then the daemon of the Mac
 that wrote it fills it in as its outbox flushes those writes to the store (the
 flush reports the paths it wrote), and once per daemon start each Mac fills in the
 open items still without one (job `deskRefsAtStart`, which then does nothing; it
@@ -361,7 +361,7 @@ not a setting: the master reads it each pass (`slack user me --json`).
   - Every new master's first message: `/keel-master:start` (its own skill — "Let's resume working on this project" made a master in the karmasuite checkout resume a ticket workflow instead);
     it reads the newest file in the master handoffs folder first.
 - **Handoffs move with the master** (store collection `masterHandoffs`,
-  `src/lib/master-handoffs.ts`; Firestore only, nothing on PocketBase):
+  `src/lib/master-handoffs.ts`):
   - Doc `masterHandoffs/<projectId>__<file name>` (the name made safe for an id),
     fields `{ uid, projectId, name, content, deviceId, createdAt (the file's
     mtime), size }`.
@@ -411,7 +411,7 @@ not a setting: the master reads it each pass (`slack user me --json`).
   name written anywhere, and the person's own messages (to spot promises and
   replies; never shown as items). No channel is read in full.
 - **Sandbox**: in the master's project `keel board` must be a sandbox-excluded
-  command (by its first two words; `keel-board`, its old name, too; like `slack`), and PocketBase on 127.0.0.1 reachable.
+  command (by its first two words; `keel-board`, its old name, too; like `slack`).
 - **Other devices' boards** cannot read a master's files: its device's daemon
   publishes `devices/{id}.masters` — `{ [projectId]: status }` for the projects
   whose master runs there, written whole when it changes (state, heartbeat, pid,
@@ -423,8 +423,7 @@ not a setting: the master reads it each pass (`slack user me --json`).
   whoever it was for. A device assigned a project's master that it does not
   follow logs it once and reports "master assigned here but this Mac doesn't
   follow <project>" on the Errors page. The first `masters` is written only if
-  `masters` is still absent, in a transaction (PocketBase: read again, then
-  write).
+  `masters` is still absent, in a transaction.
 
 ## Daemon
 
@@ -518,7 +517,7 @@ and a **master** chip (live/busy/stale/starting/down, from heartbeat + session.j
 - Several notices owed in one tick (startup catch-up, a pass that adds late items, slot re-nags) become one summary notice.
 - `add` merges `links` and `evidence` instead of replacing them.
 - **`notices.json` replaces `item.notified`.** The daemon used to record each notice on the item (re-read, then upsert the whole doc), which raced the board: an archive or due change landing in between was reverted. Now it keeps `<masterDir>/notices.json` `{v: 1, items: {<uid>: {hot?, overdue?, lastNag?}}}` (atomic write before the notice is sent; uids no longer open are pruned) and never writes an item. A due change needs no clearing: the daemon counts a notice only if sent after the latest `dueHistory` entry, so moving a due time (CLI or board) re-arms every notice. The CLI still refuses a `notified` field in its input.
-- **Writers re-read before writing.** The CLI's `add` (update) and `evidence`, and the board's archive, re-read the item right before the write and skip one archived meanwhile (`{skipped: 'archived'}`); the due route reads right before its write. A write landing in the milliseconds between that read and the write can still be lost: PocketBase REST has no transaction.
+- **Writers re-read before writing.** The CLI's `add` (update) and `evidence`, and the board's archive, re-read the item right before the write and skip one archived meanwhile (`{skipped: 'archived'}`); the due route reads right before its write. A write landing in the milliseconds between that read and the write can still be lost: it is not one transaction.
 - **`archivedAt` is mirrored** on `briefing_items` (`''` while open; index (projectKey, archivedAt)). The board loads `status = 'open' || archivedAt >= now − 60 days` (Firestore: two queries), so an item archived today that fell due long ago still shows, and the Daily log reaches back 60 days.
 - **A master in Codex** (`session.json` `app: "codex"`, keel-board 0.44.0): no module and no heartbeat file. The daemon takes its requests (`src/lib/master-codex.ts`): when Keel's live record of the thread says idle, one request is moved to `done/` and queued as a turn built from its trigger and slot; a failure, or a request no turn began for within 90 s, is written beside it as `<name>.dropped` and is on the Activity Log. `keel master restart|stop` in that session leaves `handoffs/.ask.json`, which the daemon checks (a handoff file of that folder, written since this master started, asked within 10 minutes) and runs. `meta/settings.masters[<project>].app` is the setting, `devices/<id>.apps` what a device can run.
 - **Finding the master's process.** `session.json` has `pid: null` until the mod fills it, so `keel master start`, `keel master restart` and the board look the process up by session id in `~/.claude/sessions/*.json` (`kind: interactive`, a live pid running `claude`), as the daemon does through its live sessions. With no process found and `session.json` under 3 minutes old the master is **starting**: `keel master start` refuses to start another, `keel master restart` exits 1 (with `--force` too: it restarts only a process it found), and the board shows `starting`. The restart's own relaunch passes `KEEL_MASTER_REPLACING=<old session id>` so `keel master start` may replace the session it just stopped. The board counts the heartbeat only when its `sessionId` is session.json's.

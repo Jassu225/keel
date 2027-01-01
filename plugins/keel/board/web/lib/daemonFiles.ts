@@ -18,7 +18,7 @@ function readJson<T>(name: string): T | null {
   }
 }
 
-/** The daemon rewrites backup-status.json every minute: older than this, it isn't running (or is on PocketBase). */
+/** The daemon rewrites backup-status.json every minute: older than this, it isn't running. */
 const BACKUP_STATUS_FRESH_MS = 5 * 60_000;
 
 export interface BackupStatusFile {
@@ -144,7 +144,8 @@ export interface DaemonStatus {
   startedAt: string;
   version: string;
   dev: boolean;
-  store: 'firestore' | 'pocketbase';
+  /** `firestore` from a daemon before keel 2.59.0. */
+  store: 'cloud' | 'local' | 'firestore';
   paused: boolean;
   pausedSince: string | null;
   power: { state: 'building' | 'running' | 'restarting' | 'off'; pid: number | null; note: string | null } | null;

@@ -34,7 +34,7 @@
 // full copy of the collection per write.
 //   event: fail    data: { key, error }       — a listener stopped (client reconnects)
 //   : ping                                    — heartbeat every 25 s
-// The queries mirror the PocketBase branch of each hook (lib/useBoard.ts,
+// The queries are those of the hooks (lib/useBoard.ts,
 // lib/useBriefing.ts, lib/useActivity.ts).
 import type { DocumentData, Firestore, Query } from 'firebase-admin/firestore';
 import { outboxEntries, outboxFiles, overlay, withTimeout } from '@/lib/outbox';
@@ -213,9 +213,6 @@ export async function GET(req: Request): Promise<Response> {
   const records = scopes.includes('pluginRecords') ? parseRecordsParam(new URL(req.url).searchParams.get('records')) : [];
   if (!records) return new Response('records must be a JSON list of {plugin, collection, projectId, device?}', { status: 400 });
   const cfg = serverConfig();
-  if (cfg.dbProvider !== 'firestore') {
-    return new Response('the store is not Firestore', { status: 409 });
-  }
 
   let fs: Firestore;
   try {

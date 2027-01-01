@@ -263,7 +263,7 @@ const TRY_ENV: NodeJS.ProcessEnv = {
   KEEL_ROOT_KEEL: '/clone/plugins/keel',
   KEEL_ROOT_KEEL_BOARD: '/clone/plugins/keel-board',
   KEEL_TRY_BOARD_PORT: '4318',
-  KEEL_TRY_PB_PORT: '8091',
+  KEEL_TRY_STORE_PORT: '8091',
 };
 
 test('tryCarry: nothing outside try mode; in it, the list with quoting that survives spaces and quotes', () => {
@@ -273,10 +273,10 @@ test('tryCarry: nothing outside try mode; in it, the list with quoting that surv
   assert.ok(c && !('error' in c));
   assert.match(c.prefix, /^env KEEL_TRY='1' /);
   assert.deepEqual(Object.keys(c.env), [
-    'KEEL_TRY', 'KEEL_BOARD_DATA', 'KEEL_CONFIG_DIR', 'KEEL_ROOT_KEEL', 'KEEL_ROOT_KEEL_BOARD', 'KEEL_TRY_BOARD_PORT', 'KEEL_TRY_PB_PORT',
-    'CLAUDE_PLUGIN_OPTION_board_port', 'CLAUDE_PLUGIN_OPTION_pocketbase_port', 'CLAUDE_PLUGIN_OPTION_db_provider', 'KEEL_PROJECT_ROOT_PATH', 'KEEL_MEMORY_DIR',
+    'KEEL_TRY', 'KEEL_BOARD_DATA', 'KEEL_CONFIG_DIR', 'KEEL_ROOT_KEEL', 'KEEL_ROOT_KEEL_BOARD', 'KEEL_TRY_BOARD_PORT', 'KEEL_TRY_STORE_PORT',
+    'CLAUDE_PLUGIN_OPTION_board_port', 'CLAUDE_PLUGIN_OPTION_store_port', 'CLAUDE_PLUGIN_OPTION_db_provider', 'KEEL_PROJECT_ROOT_PATH', 'KEEL_MEMORY_DIR',
   ]);
-  assert.equal(c.env.CLAUDE_PLUGIN_OPTION_db_provider, 'pocketbase');
+  assert.equal(c.env.CLAUDE_PLUGIN_OPTION_db_provider, 'local');
   assert.equal(c.env.KEEL_PROJECT_ROOT_PATH, '');
   // Round trip through a real shell: the words `env` would receive.
   const out = execFileSync('/bin/sh', ['-c', `set -- ${c.prefix.replace(/^env /, '')}; printf '%s\\n' "$@"`], { encoding: 'utf8' }).split('\n');

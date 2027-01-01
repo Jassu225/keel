@@ -1,23 +1,11 @@
 // The projects collection: the shared `projects/{id}` rows (getProjects,
 // createProjectIfAbsent) on the DocDb store (Firestore's code, run on the
-// in-memory fake) and on PocketBase (a fake client behind the real class).
+// in-memory fake).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { MemoryDocDb } from './docdb.js';
 import { docDeviceStore } from './devicestore.js';
-import { createPocketbaseProvider } from './providers/pocketbase.js';
-import { WriteGate } from './write-gate.js';
 import { ProjectRowMissingError, UnitPrefixTakenError, type ProjectDoc } from './types.js';
-import type { Config } from '../config.js';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-
-/** A lock file in a throwaway folder (never the real data folder). */
-const lockIn = (): (() => string) => {
-  const dir = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'keel-board-lock-'));
-  return () => join(dir, 'next-unit.lock');
-};
 
 const proj = (over: Partial<ProjectDoc> = {}): ProjectDoc => ({
   uid: 'karmasuite-k3f9x2',
@@ -42,53 +30,6 @@ test('docDeviceStore: createProjectIfAbsent creates once, never replaces; getPro
     ['other-aaaaaa', 'other', '#3b82f6'],
   ]);
   assert.deepEqual((await db.get('projects/karmasuite-k3f9x2'))?.remotes, ['github.com/acme/karmasuite']);
-});
-
-// A PocketBase client with just what PocketbaseDevices calls on `projects`.
-function fakePb(rows: Array<{ id: string; key: string; data: Record<string, unknown> }>, cards: Array<{ id: string; key: string; data: Record<string, unknown> }> = []) {
-  let n = rows.length;
-  return {
-    collection: (name: string) => {
-      if (name === 'work_units') {
-        return {
-          getFullList: async () => cards,
-          getFirstListItem: async (filter: string) => {
-            const hit = cards.find((r) => filter === `key="${r.key}"`);
-            if (!hit) throw Object.assign(new Error('not found'), { status: 404 });
-            return hit;
-          },
-        };
-      }
-      assert.equal(name, 'projects');
-      return {
-        getFullList: async () => rows,
-        getFirstListItem: async (filter: string) => {
-          const hit = rows.find((r) => filter.includes(`"${r.key}"`));
-          if (!hit) throw Object.assign(new Error('not found'), { status: 404 });
-          return hit;
-        },
-        create: async (body: { key: string; data: Record<string, unknown> }) => {
-          if (rows.some((r) => r.key === body.key)) throw Object.assign(new Error('unique'), { status: 400 });
-          rows.push({ id: `r${++n}`, ...body });
-        },
-      };
-    },
-    filter: (_expr: string, params: { v: string }) => `key="${params.v}"`,
-  };
-}
-
-test('PocketBase: projects rows by key; the retired meta/project row is not a project; a second create says false', async () => {
-  const rows = [{ id: 'r1', key: '0123456789abcdef', data: { projectId: '0123456789abcdef', projectPath: '/p', commonDir: '/p/.git', updatedAt: 'x' } }];
-  // An open write gate: the default one reads this machine's version-status.json.
-  const store = createPocketbaseProvider({ pocketbaseUrl: 'http://127.0.0.1:1' } as Config, new WriteGate(() => null, () => {})).devices();
-  (store as unknown as { pb: unknown }).pb = fakePb(rows);
-  assert.deepEqual(await store.getProjects(), [], 'the legacy row is skipped');
-  assert.equal(await store.createProjectIfAbsent(proj()), true);
-  assert.equal(await store.createProjectIfAbsent(proj({ name: 'again' })), false);
-  const all = await store.getProjects();
-  assert.equal(all.length, 1);
-  assert.deepEqual(all[0], proj());
-  assert.equal(rows.length, 2, 'the legacy row stays beside it');
 });
 
 test('docDeviceStore: mergeDevice merges deep; `replace` writes a field whole and deletes one it does not carry (M7)', async () => {
@@ -163,39 +104,6 @@ test('docDeviceStore: a store without transactions cannot hand out numbers (an o
   await assert.rejects(store.nextUnitNumber('karmasuite-k3f9x2', 1), (e: unknown) => !(e instanceof ProjectRowMissingError) && /no transactions/.test((e as Error).message));
 });
 
-test('PocketBase: setUnitPrefix and nextUnitNumber read-modify-write the project row; the same refusals; writes off throws', async () => {
-  const rows = [
-    { id: 'r1', key: 'karmasuite-k3f9x2', data: proj() as unknown as Record<string, unknown> },
-    { id: 'r2', key: 'other-aaaaaa', data: proj({ uid: 'other-aaaaaa', name: 'other', unitPrefix: 'OTH' }) as unknown as Record<string, unknown> },
-    { id: 'r3', key: 'legacy', data: { projectId: 'x', projectPath: '/p' } },
-  ];
-  const pb = {
-    ...fakePb(rows),
-  };
-  const collection = pb.collection;
-  (pb as { collection: unknown }).collection = (name: string) => ({
-    ...collection(name),
-    update: async (id: string, body: { data: Record<string, unknown> }) => {
-      Object.assign(rows.find((r) => r.id === id)!, body);
-    },
-  });
-  const store = createPocketbaseProvider({ pocketbaseUrl: 'http://127.0.0.1:1' } as Config, new WriteGate(() => null, () => {})).devices();
-  (store as unknown as { pb: unknown }).pb = pb;
-  (store as unknown as { lockFile: () => string }).lockFile = lockIn();
-  await store.setUnitPrefix('karmasuite-k3f9x2', 'AGW');
-  assert.equal(rows[0].data.unitPrefix, 'AGW');
-  assert.equal(rows[0].data.name, 'karmasuite', 'the rest of the row stays');
-  await assert.rejects(store.setUnitPrefix('karmasuite-k3f9x2', 'oth'), UnitPrefixTakenError);
-  await assert.rejects(store.setUnitPrefix('legacy', 'ZZ'), ProjectRowMissingError, 'the retired meta/project row is not a project');
-  assert.equal(await store.nextUnitNumber('karmasuite-k3f9x2', 1), 1);
-  assert.equal(await store.nextUnitNumber('karmasuite-k3f9x2', 7), 7);
-  assert.equal(rows[0].data.nextUnit, 8);
-
-  const off = createPocketbaseProvider({ pocketbaseUrl: 'http://127.0.0.1:1' } as Config, new WriteGate(() => 'read-only', () => {})).devices();
-  (off as unknown as { pb: unknown }).pb = pb;
-  await assert.rejects(off.nextUnitNumber('karmasuite-k3f9x2', 1), (e: unknown) => !(e instanceof ProjectRowMissingError) && /not written/.test((e as Error).message));
-  assert.equal(rows[0].data.nextUnit, 8, 'nothing written');
-});
 
 // ── review round 25 M1, L12: numbers never repeat ──────────────────────────
 
@@ -237,39 +145,6 @@ test('docDeviceStore.raiseNextUnit: only upward; getCardUnits: the project\'s un
   assert.deepEqual((await store.getCardUnits!('karmasuite-k3f9x2')).sort(), ['AGW-7', 'KAR-12']);
 });
 
-test('PocketBase nextUnitNumber (L12): two calls at once get two numbers (a lock file around the read-modify-write); cards are skipped', async () => {
-  const rows = [{ id: 'r1', key: 'karmasuite-k3f9x2', data: proj({ unitPrefix: 'AGW' }) as unknown as Record<string, unknown> }];
-  const cards = [{ id: 'c1', key: 'karmasuite-k3f9x2~AGW-1', data: {} }];
-  const base = fakePb(rows, cards);
-  // Every read waits a little, so two unserialized calls would both read the same counter.
-  const slow = <T>(v: T): Promise<T> => new Promise((r) => setTimeout(() => r(v), 15));
-  const pb = {
-    ...base,
-    collection: (name: string) => {
-      const c = base.collection(name) as Record<string, (...a: never[]) => Promise<unknown>>;
-      return {
-        ...c,
-        getFirstListItem: async (f: string) => slow(structuredClone(await (c.getFirstListItem as (f: string) => Promise<unknown>)(f))),
-        update: async (id: string, body: { data: Record<string, unknown> }) => {
-          await slow(null);
-          Object.assign(rows.find((r) => r.id === id)!, structuredClone(body));
-        },
-      };
-    },
-  };
-  const store = createPocketbaseProvider({ pocketbaseUrl: 'http://127.0.0.1:1' } as Config, new WriteGate(() => null, () => {})).devices();
-  (store as unknown as { pb: unknown }).pb = pb;
-  const lock = lockIn();
-  (store as unknown as { lockFile: () => string }).lockFile = lock;
-  const got = await Promise.all([store.nextUnitNumber('karmasuite-k3f9x2', 1), store.nextUnitNumber('karmasuite-k3f9x2', 1), store.nextUnitNumber('karmasuite-k3f9x2', 1)]);
-  assert.deepEqual(got.sort(), [2, 3, 4], 'AGW-1 has a card; then one number each');
-  assert.equal(rows[0].data.nextUnit, 5);
-  assert.equal(await store.raiseNextUnit!('karmasuite-k3f9x2', 9), true);
-  assert.equal(await store.raiseNextUnit!('karmasuite-k3f9x2', 4), false);
-  assert.equal(rows[0].data.nextUnit, 9);
-  const { existsSync } = await import('node:fs');
-  assert.equal(existsSync(lock()), false, 'the lock is gone afterwards');
-});
 
 test('docDeviceStore: setProjectSources merges the list into an existing row only', async () => {
   const store = docDeviceStore(new MemoryDocDb());

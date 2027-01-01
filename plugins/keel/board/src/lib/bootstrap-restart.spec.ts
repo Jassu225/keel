@@ -19,8 +19,8 @@ function mac() {
   const data = join(home, 'data');
   const board = join(base, 'board');
   const plist = join(home, 'Library', 'LaunchAgents', 'com.keel.board.plist');
-  for (const d of [stubs, join(home, 'Library', 'LaunchAgents'), join(data, 'pocketbase')]) mkdirSync(d, { recursive: true });
-  for (const d of ['.claude-plugin', 'bin', 'scripts', 'src', 'pocketbase']) {
+  for (const d of [stubs, data, join(home, 'Library', 'LaunchAgents')]) mkdirSync(d, { recursive: true });
+  for (const d of ['.claude-plugin', 'bin', 'scripts', 'src']) {
     cpSync(join(BOARD, d), join(board, d), { recursive: true, filter: (f) => !f.includes('node_modules') });
   }
   const exe = (file: string, body: string) => writeFileSync(file, `#!/bin/bash\n${body}\n`, { mode: 0o755 });
@@ -40,9 +40,8 @@ case "$1" in
 esac`,
   );
   // `npm install` passes; `npm run build` writes dist/daemon.js (which build it is), or fails with <base>/fail.
-  exe(join(stubs, 'npm'), `echo "$1" >>"${base}/npm"\n[ "$1" = run ] || exit 0\n[ ! -f "${base}/fail" ] || exit 1\nmkdir -p dist && grep -c . daemon.ts >dist/daemon.js`);
+  exe(join(stubs, 'npm'), `echo "$1" >>"${base}/npm"\n[ "$1" = run ] || { [ -f "${base}/no-store" ] && exit 0; d=node_modules/@firenook/cli-darwin-${process.arch}/bin; mkdir -p $d; : >$d/firenook; chmod +x $d/firenook; exit 0; }\n[ ! -f "${base}/fail" ] || exit 1\nmkdir -p dist && grep -c . daemon.ts >dist/daemon.js`);
   for (const c of ['curl', 'lsof', 'pkill', 'pgrep', 'open']) exe(join(stubs, c), 'exit 1');
-  exe(join(data, 'pocketbase', 'pocketbase'), 'exit 0');
 
   const calls = (name: string): string[] => (existsSync(join(base, name)) ? readFileSync(join(base, name), 'utf8').split('\n').filter(Boolean) : []);
   const json = <T>(file: string): T => JSON.parse(readFileSync(join(data, file), 'utf8')) as T;
@@ -141,13 +140,13 @@ test('a failed build keeps the daemon built before, moves nothing on, and the ne
 test("the plugin's options are saved once from the launchd job, 0600, and read on every run; the environment wins", () => {
   const m = mac();
   const entry = (k: string, v: string) => `<key>CLAUDE_PLUGIN_OPTION_${k}</key><string>${v}</string>`;
-  writeFileSync(join(m.data, '.env'), 'DB_PROVIDER=pocketbase\n');
+  writeFileSync(join(m.data, '.env'), 'DB_PROVIDER=local\n');
   writeFileSync(
     m.plist,
     `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>EnvironmentVariables</key><dict>${[
       entry('board_port', '4999'),
       entry('idle_minutes', '12'),
-      entry('db_provider', 'pocketbase'),
+      entry('db_provider', 'local'),
       entry('firestore_private_key', 'SECRET'),
     ].join('')}</dict></dict></plist>`,
   );
@@ -198,4 +197,25 @@ test('a reload never ends with no daemon: a disabled job, launchd still busy wit
   assert.equal(never.status, 0, never.stderr);
   assert.match(never.stderr, /did not load: run `keel board restart`/);
   assert.doesNotMatch(never.stderr, /\(re\)loaded/);
+});
+
+test("a local store whose program npm could not fetch: said, and fetched by the next run; a board on the cloud does not need it", () => {
+  const m = mac();
+  m.version('9.0.0');
+  writeFileSync(join(m.base, 'no-store'), '');
+  const first = m.run();
+  assert.equal(first.status, 0, first.stderr);
+  assert.match(first.stderr, /npm could not fetch this Mac's store/);
+  m.daemonRuns();
+  rmSync(join(m.base, 'no-store'));
+  const second = m.run();
+  assert.deepEqual(m.calls('npm'), ['install', 'run']);
+  assert.doesNotMatch(second.stderr, /could not fetch/);
+  m.daemonRuns();
+  m.run();
+  assert.deepEqual(m.calls('npm'), []);
+
+  rmSync(join(m.data, 'daemon', 'node_modules', '@firenook'), { recursive: true });
+  m.run({ CLAUDE_PLUGIN_OPTION_firestore_mode: 'cloud', CLAUDE_PLUGIN_OPTION_db_provider: 'firestore', CLAUDE_PLUGIN_OPTION_gcp_project_id: 'p' });
+  assert.deepEqual(m.calls('npm'), []);
 });

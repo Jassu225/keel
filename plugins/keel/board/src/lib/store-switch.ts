@@ -1,11 +1,11 @@
 // lib/store-switch.ts — `keel board store-switch --go`: bring this Mac, whose store
-// is PocketBase, onto the shared Firestore database. One command, typed by a
+// is its own (lib/localstore.ts), onto the shared Firestore database. One command, typed by a
 // person in a terminal; it asks once before it writes and has no --yes.
 //
-//   1. check    this Mac is on PocketBase and it answers; the key file reads;
+//   1. check    this Mac is on its own store and it answers; the key file reads;
 //               keel setup is found; Firestore answers; its data format is not
 //               newer than this build's; it is not a database from before devices
-//   2. count    what PocketBase holds that the daemon cannot rebuild, against the
+//   2. count    what this Mac's store holds that the daemon cannot rebuild, against the
 //               database by id: rows to add, rows already there (a preview); one y/N
 //   3. copy     after the yes, read and sort again, then write the rows to add,
 //               whole documents, straight to Firestore (not through the offline
@@ -16,16 +16,17 @@
 //   6. restart  keel board restart
 //
 // Nothing is deleted or replaced in either store and .env is written after the
-// copy, so a run that stops before step 5 leaves the Mac on PocketBase as it
+// copy, so a run that stops before step 5 leaves the Mac on its own store as it
 // was, and running it again writes the rows still missing. Everything it touches is handed in
 // (`SwitchDeps`), so the tests run it with no store, terminal or process.
 import { resolve } from 'node:path';
 import type { StoreOp } from './db/outbox.js';
 import type { SettingsDoc } from './db/types.js';
 import { sharedBlocks } from './device-backfill.js';
+import { storeMode, type StoreMode } from './config.js';
 import { initialSchemaVersion, PROJECT_ROW_COLLECTIONS, SCHEMA_VERSION } from './versioning.js';
 
-/** What PocketBase holds that the daemon cannot rebuild; each is a top-level Firestore collection. */
+/** What this Mac's store holds that the daemon cannot rebuild; each is a top-level Firestore collection. */
 export const COLLECTIONS = [
   'reminders',
   'briefingItems',
@@ -83,8 +84,8 @@ export function keyPath(typed: string, cwd: string): string {
   return resolve(cwd, typed);
 }
 
-/** The store a data folder's .env names, as the config reads it: the first DB_PROVIDER line, else Firestore when a cloud project is set, else PocketBase. */
-export function storeInEnv(text: string): string {
+/** The store a data folder's .env names, as the config reads it (storeMode). */
+export function storeInEnv(text: string): StoreMode {
   const value = (key: string): string | undefined => {
     for (const line of text.split('\n')) {
       const m = new RegExp(`^\\s*${key}\\s*=\\s*(.*?)\\s*$`).exec(line);
@@ -92,9 +93,7 @@ export function storeInEnv(text: string): string {
     }
     return undefined;
   };
-  const explicit = value('DB_PROVIDER');
-  if (explicit) return explicit;
-  return value('FIRESTORE_MODE') === 'cloud' && value('FIREBASE_PROJECT_ID') ? 'firestore' : 'pocketbase';
+  return storeMode({ provider: value('DB_PROVIDER'), mode: value('FIRESTORE_MODE'), project: value('FIREBASE_PROJECT_ID') });
 }
 
 /** The set ops for the rows to copy, whole documents at `<collection>/<id>`. */
@@ -125,8 +124,8 @@ export interface SwitchArgs {
 export interface SwitchDeps {
   /** Is stdin a terminal? */
   isTerminal: boolean;
-  /** This Mac's store now: `pocketbase` or `firestore`. */
-  store: string;
+  /** This Mac's store now: `local` or `cloud`. */
+  store: StoreMode;
   selfId: string;
   /** The ready-to-paste one-time backfill command, for a database from before devices. */
   backfillCommand: string;
@@ -134,23 +133,23 @@ export interface SwitchDeps {
   out: (line: string) => void;
   /** Ask one question; the answer line. */
   ask: (question: string) => Promise<string>;
-  /** Null when this Mac's PocketBase answers, else why not. */
-  pocketbaseProblem: () => Promise<string | null>;
+  /** Null when this Mac's store answers, else why not. */
+  localProblem: () => Promise<string | null>;
   /** Null when the key file reads, else why not. */
   keyProblem: (file: string) => string | null;
   /** keel's scripts/keel-setup, or null when it is not found. */
   ksSetup: string | null;
   /** This Mac's rows of each collection (a row with no id is an error). */
   readSource: () => Promise<Record<Collection, Row[]>>;
-  /** The shared settings blocks this Mac holds (its PocketBase meta/settings, else board-settings.json). */
+  /** The shared settings blocks this Mac holds (its own meta/settings, else board-settings.json). */
   sharedSettings: () => Promise<Partial<SettingsDoc>>;
-  /** This Mac's PocketBase meta/settings.schemaVersion, or null when it has none. */
+  /** This Mac's store meta/settings.schemaVersion, or null when it has none. */
   sourceSchemaVersion: () => Promise<number | null>;
   target: Target;
   /** Run keel setup with these arguments; its exit code. */
   runKsSetup: (bin: string, args: string[]) => number;
   /** The store this Mac's data folder .env names now, read from the file (not from this process's environment). */
-  storeAfterSwitch: () => string;
+  storeAfterSwitch: () => StoreMode;
   /** Run `keel board restart`; its exit code. */
   restart: () => number;
 }
@@ -158,7 +157,7 @@ export interface SwitchDeps {
 const msg = (e: unknown): string => (e as Error)?.message ?? String(e);
 
 /**
- * The data format of this Mac's PocketBase: its meta/settings' schemaVersion,
+ * The data format of this Mac's store: its meta/settings' schemaVersion,
  * else what a new meta/settings would get from its rows (initialSchemaVersion:
  * 1 when it holds backup rows, which are of a project, else 2).
  */
@@ -175,8 +174,8 @@ function targetSchema(settings: SettingsDoc): number {
 export function schemaMismatch(source: number, target: number, project: string): string | null {
   if (source === target) return null;
   return source < target
-    ? `This Mac's PocketBase is on data format ${source} and Firestore project ${project} on ${target}: run \`keel board migrate-projects\` on this Mac first (it moves this Mac's PocketBase data), then this again. Nothing written.`
-    : `Firestore project ${project} is on data format ${target} and this Mac's PocketBase on ${source}: run \`keel board migrate-projects\` on a Mac that uses Firestore project ${project} first, then this again. Nothing written.`;
+    ? `This Mac's store is on data format ${source} and Firestore project ${project} on ${target}: run \`keel board migrate-projects\` on this Mac first (it moves this Mac's store data), then this again. Nothing written.`
+    : `Firestore project ${project} is on data format ${target} and this Mac's store on ${source}: run \`keel board migrate-projects\` on a Mac that uses Firestore project ${project} first, then this again. Nothing written.`;
 }
 
 /** Exit code: 0 moved, 1 refused, declined or failed, 2 usage. */
@@ -193,13 +192,13 @@ export async function storeSwitch(args: SwitchArgs, d: SwitchDeps): Promise<numb
     say('store-switch asks before it writes, so it needs a terminal: run it yourself in one (it has no --yes).');
     return 1;
   }
-  if (d.store !== 'pocketbase') {
-    say(d.store === 'firestore' ? 'This Mac is already on Firestore: there is nothing to move.' : `This Mac's store is ${d.store}, not PocketBase: there is nothing to move.`);
+  if (d.store !== 'local') {
+    say('This Mac is already on the shared Firestore: there is nothing to move.');
     return 1;
   }
-  const pbProblem = await d.pocketbaseProblem();
+  const pbProblem = await d.localProblem();
   if (pbProblem) {
-    say(`PocketBase does not answer (${pbProblem}). It runs with the daemon: run keel board start, then this again.`);
+    say(`This Mac's store does not answer (${pbProblem}). It runs with the daemon: run keel board start, then this again.`);
     return 1;
   }
   const keyProblem = d.keyProblem(credentials);
@@ -237,7 +236,7 @@ export async function storeSwitch(args: SwitchArgs, d: SwitchDeps): Promise<numb
     try {
       mine = await d.readSource();
     } catch (e) {
-      return { problem: `PocketBase could not be read (${msg(e)}). Nothing written.` };
+      return { problem: `This Mac's store could not be read (${msg(e)}). Nothing written.` };
     }
     try {
       for (const coll of COLLECTIONS) sorted[coll] = sortRows(mine[coll], await d.target.list(coll));
@@ -256,7 +255,7 @@ export async function storeSwitch(args: SwitchArgs, d: SwitchDeps): Promise<numb
   try {
     stated = await d.sourceSchemaVersion();
   } catch (e) {
-    say(`PocketBase could not be read (${msg(e)}). Nothing written.`);
+    say(`This Mac's store could not be read (${msg(e)}). Nothing written.`);
     return 1;
   }
   const rowCounts = (sorted: Record<Collection, Sorted>): Record<string, number> =>
@@ -269,12 +268,12 @@ export async function storeSwitch(args: SwitchArgs, d: SwitchDeps): Promise<numb
       return 1;
     }
   }
-  say(`This Mac's PocketBase against Firestore project ${project} (counted now; counted again when you answer):`);
+  say(`This Mac's store against Firestore project ${project} (counted now; counted again when you answer):`);
   for (const coll of COLLECTIONS) {
     const s = preview.sorted[coll];
     say(`  ${coll.padEnd(14)} add ${s.add.length}, already there ${s.there}`);
   }
-  say('Rows the database already has are left as they are and are not compared. Nothing is deleted, in either store. keel-board keeps running during the copy, so a note you change in the next few seconds stays in PocketBase.');
+  say('Rows the database already has are left as they are and are not compared. Nothing is deleted, in either store. keel-board keeps running during the copy, so a note you change in the next few seconds stays in this Mac\'s store.');
   const answer = (await d.ask(`Move this Mac to Firestore project ${project}? [y/N] `)).trim().toLowerCase();
   if (answer !== 'y' && answer !== 'yes') {
     say('nothing written');
@@ -301,7 +300,7 @@ export async function storeSwitch(args: SwitchArgs, d: SwitchDeps): Promise<numb
       say(`  wrote ${Math.min(i + BATCH, ops.length)}/${ops.length}`);
     }
   } catch (e) {
-    say(`Writing to Firestore failed (${msg(e)}). This Mac is still on PocketBase; run the command again.`);
+    say(`Writing to Firestore failed (${msg(e)}). This Mac is still on its own store; run the command again.`);
     return 1;
   }
   const missing: string[] = [];
@@ -338,7 +337,7 @@ export async function storeSwitch(args: SwitchArgs, d: SwitchDeps): Promise<numb
         const theirs = await d.target.getSettings();
         const why = theirs ? schemaMismatch(doc.schemaVersion as number, targetSchema(theirs), project) : null;
         if (why) {
-          say(`Another Mac created the database's settings just now. ${why.replace(/ Nothing written\.$/, '')} The rows copied are harmless; this Mac is still on PocketBase.`);
+          say(`Another Mac created the database's settings just now. ${why.replace(/ Nothing written\.$/, '')} The rows copied are harmless; this Mac is still on its own store.`);
           return 1;
         }
         say('Another Mac created the database\'s settings just now: this Mac joins that board.');
@@ -352,13 +351,13 @@ export async function storeSwitch(args: SwitchArgs, d: SwitchDeps): Promise<numb
   // ── 5. switch ─────────────────────────────────────────────────────────────
   const code = d.runKsSetup(d.ksSetup, ['store', 'firestore', '--project', project, '--credentials', credentials]);
   if (code !== 0) {
-    say(`keel setup store failed (exit ${code}). The rows copied are harmless; this Mac is still on PocketBase. Fix that, then run the command again.`);
+    say(`keel setup store failed (exit ${code}). The rows copied are harmless; this Mac is still on its own store. Fix that, then run the command again.`);
     return 1;
   }
 
   // keel setup can exit 0 with the .env write failed (an unwritable data folder): look at the file.
-  if (d.storeAfterSwitch() !== 'firestore') {
-    say('keel setup finished but the store lines were not written to this Mac\'s .env: this Mac is still on PocketBase. Check that the keel-board data folder is writable, then run the command again.');
+  if (d.storeAfterSwitch() !== 'cloud') {
+    say('keel setup finished but the store lines were not written to this Mac\'s .env: this Mac is still on its own store. Check that the keel-board data folder is writable, then run the command again.');
     return 1;
   }
 
@@ -371,6 +370,6 @@ export async function storeSwitch(args: SwitchArgs, d: SwitchDeps): Promise<numb
     return 1;
   }
   say('keel-board was restarted and now uses Firestore.');
-  say("To go back: keel setup store pocketbase, then keel board restart. This Mac's PocketBase store is still on disk as it was at the move; what you write from now on stays in Firestore.");
+  say("To go back: keel setup store local, then keel board restart. This Mac's own store is still on disk as it was at the move; what you write from now on stays in Firestore.");
   return 0;
 }

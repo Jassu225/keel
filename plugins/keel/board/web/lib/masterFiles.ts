@@ -11,7 +11,7 @@ import { projectBlock } from './projectSettings';
 import { cachedDevice } from './daemonFiles';
 import { deviceId, deviceIdentity } from './device';
 import { effectiveMasterProject, isProjectId, masterSettingOf } from './projects';
-import { addMasterRequestDoc, getDeviceDoc, getSettingsDoc, serverConfig } from './serverdb';
+import { addMasterRequestDoc, getDeviceDoc, getSettingsDoc } from './serverdb';
 import { readTrackedProjects } from './trackedFile';
 import { expandHome } from './ksconfig';
 import type {
@@ -182,8 +182,7 @@ export function writeStartRequest(projectId: string, now = Date.now()): { droppe
 // status its daemon publishes to devices/{id}.masters[projectId]
 // (src/lib/master.ts readMasterStatus, the same read as masterStatus() above)
 // and asks through a masterRequests doc (with the projectId), which the master
-// device's daemon turns into these files. On PocketBase (one device) and
-// before the device backfill, always the local files. A project with no master
+// device's daemon turns into these files. Before the device backfill, the local files. A project with no master
 // device has status "none" and no files are read.
 
 /** The master device's heartbeat older than this: asleep or offline. */
@@ -234,23 +233,8 @@ export function placeOf(
   return { place: set.deviceId === self ? 'here' : 'elsewhere', deviceId: set.deviceId, stopped: set.stopped };
 }
 
-/**
- * PocketBase (one device): the master is always this device's, but the shared
- * settings row still says whether a project has one and whether it is stopped
- * (no master / stopped are refused as on Firestore). A row that holds no master
- * setting at all (no `masters`, no old masterDeviceId: never set up) leaves
- * this device's files as they were.
- */
-export function pocketbaseTarget(settings: MirroredSettings | null | undefined, projectId: string): MasterTarget {
-  if (!settings || (!settings.masters && !settings.masterDeviceId)) return { local: true, masterDeviceId: null, stopped: false };
-  const p = placeOf(settings, projectId, deviceId(boardDataDir()));
-  if (p.place === 'none') return { local: true, masterDeviceId: null, none: true, stopped: p.stopped };
-  return { local: true, masterDeviceId: p.deviceId, stopped: p.stopped };
-}
-
 /** Where the project's master runs, as this board sees it. */
 export async function masterTarget(projectId: string): Promise<MasterTarget> {
-  if (serverConfig().dbProvider !== 'firestore') return pocketbaseTarget(await getSettingsDoc(), projectId);
   const settings = await getSettingsDoc();
   // No meta/settings (before the device backfill): this device's files.
   if (settings === null) return { local: true, masterDeviceId: null, stopped: false };
@@ -271,7 +255,6 @@ export async function masterTarget(projectId: string): Promise<MasterTarget> {
  */
 export function masterTargetFromFiles(projectId: string): MasterTarget {
   const mirror = mirroredSettings();
-  if (serverConfig().dbProvider !== 'firestore') return pocketbaseTarget(mirror, projectId);
   // Before the device backfill the mirror has no master at all: this device's files.
   if (!mirror || (!mirror.masters && !mirror.masterDeviceId)) return { local: true, masterDeviceId: null, stopped: false };
   const self = deviceId(boardDataDir());

@@ -484,8 +484,7 @@ export function storeWriteBlock(dataDir: string): string | null {
  * meta/settings yet (`settings-unread`). An outbox QUEUES its writes then (the
  * flush waits for the read, and parks an entry below the store's data format);
  * behind on the data format or waiting for the project move, writes are
- * DROPPED. Direct writes (create, transactions) are refused either way, but
- * PocketBase's meta/settings create, which is that first read's outcome.
+ * DROPPED. Direct writes (create, transactions) are refused either way.
  */
 export function storeWriteWaits(dataDir: string): boolean {
   return blockOf(dataDir).why === SETTINGS_UNREAD;

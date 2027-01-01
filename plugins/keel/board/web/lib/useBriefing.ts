@@ -1,8 +1,8 @@
 'use client';
 // useBriefing — live subscription to the Briefing collections (docs/briefing.md,
 // "Data"): briefing_items and briefing_runs for the Desk page (the daily logs
-// are no longer read). Same two backends as useBoard: PocketBase (REST load +
-// SSE re-load) or Firestore (the board server's live stream, app/api/store/live).
+// are no longer read). They come from the board
+// server's live stream (app/api/store/live).
 //
 // What it loads: every OPEN item, plus items archived within the last
 // WINDOW_DAYS (by `archivedAt`, so an item archived today that fell due long
@@ -10,12 +10,9 @@
 // without pulling the whole history on every change); the newest runs.
 import { useEffect, useRef, useState } from 'react';
 import { openLive } from './liveStore';
-import { getPb } from './pocketbase';
 import type { BoardConfig, BriefingItemDoc, BriefingRunDoc } from './types';
 
 export const WINDOW_DAYS = 60;
-/** Newest runs kept: the Desk shows the last one, the Activity Log lists them. */
-const RUNS = 100;
 
 export interface BriefingData {
   items: BriefingItemDoc[];
@@ -24,8 +21,6 @@ export interface BriefingData {
   loaded: boolean;
   refresh: () => Promise<void>;
 }
-
-const sinceIso = (): string => new Date(Date.now() - WINDOW_DAYS * 86_400_000).toISOString();
 
 export function useBriefing(cfg: BoardConfig): BriefingData {
   const [items, setItems] = useState<BriefingItemDoc[]>([]);
@@ -38,9 +33,7 @@ export function useBriefing(cfg: BoardConfig): BriefingData {
     const register = (fn: () => Promise<void>): void => {
       reloadRef.current = fn;
     };
-    return cfg.dbProvider === 'pocketbase'
-      ? subscribePocketbase(cfg, s, register)
-      : subscribeFirestore(cfg, s, register);
+    return subscribeFirestore(s, register);
   }, [cfg]);
 
   return { items, runs, loaded, refresh: () => reloadRef.current() };
@@ -55,78 +48,9 @@ interface Setters {
 const byStartedDesc = (a: BriefingRunDoc, b: BriefingRunDoc): number =>
   (b.startedAt ?? '').localeCompare(a.startedAt ?? '');
 
-function subscribePocketbase(
-  cfg: BoardConfig,
-  s: Setters,
-  register: (fn: () => Promise<void>) => void,
-): () => void {
-  const pb = getPb(cfg);
-  // Every project's items arrive (the page filters by `projectId`): no projectKey filter.
-  let cancelled = false;
-  // A master run writes many records in a burst; coalesce into one trailing re-load.
-  let inFlight: Promise<void> | null = null;
-  let again = false;
-
-  const load = async (): Promise<void> => {
-    const [items, runs] = await Promise.all([
-      pb
-        .collection('briefing_items')
-        .getFullList({
-          filter: pb.filter("status='open' || archivedAt>={:since}", {
-            since: sinceIso(),
-          }),
-        })
-        .then((rs) => rs.map((r) => r.data as BriefingItemDoc).filter(Boolean))
-        .catch(() => [] as BriefingItemDoc[]),
-      pb
-        .collection('briefing_runs')
-        .getList(1, RUNS, { sort: '-startedAt' })
-        .then((res) => res.items.map((r) => r.data as BriefingRunDoc).filter(Boolean))
-        .catch(() => [] as BriefingRunDoc[]),
-    ]);
-    if (cancelled) return;
-    s.setItems(items);
-    s.setRuns(runs.sort(byStartedDesc));
-    s.setLoaded(true);
-  };
-
-  const reload = async (): Promise<void> => {
-    if (inFlight) {
-      again = true;
-      return inFlight;
-    }
-    inFlight = (async () => {
-      do {
-        again = false;
-        await load();
-      } while (again && !cancelled);
-    })().finally(() => {
-      inFlight = null;
-    });
-    return inFlight;
-  };
-
-  register(reload);
-  void reload();
-
-  const cols = ['briefing_items', 'briefing_runs'];
-  for (const col of cols) {
-    pb.collection(col)
-      .subscribe('*', () => void reload())
-      .catch(() => {
-        // collection missing (migration not applied yet) or realtime down
-      });
-  }
-  return () => {
-    cancelled = true;
-    for (const col of cols) pb.collection(col).unsubscribe().catch(() => {});
-  };
-}
-
 /** Firestore: the board server's live stream (app/api/store/live). Open items
  * and those archived in the window arrive as two keys, merged by uid. */
 function subscribeFirestore(
-  _cfg: BoardConfig,
   s: Setters,
   register: (fn: () => Promise<void>) => void,
 ): () => void {

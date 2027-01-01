@@ -23,9 +23,9 @@ const TRY_KEYS = [
   'KEEL_ROOT_KEEL',
   'KEEL_ROOT_KEEL_BOARD',
   'KEEL_TRY_BOARD_PORT',
-  'KEEL_TRY_PB_PORT',
+  'KEEL_TRY_STORE_PORT',
   'CLAUDE_PLUGIN_OPTION_board_port',
-  'CLAUDE_PLUGIN_OPTION_pocketbase_port',
+  'CLAUDE_PLUGIN_OPTION_store_port',
   'CLAUDE_PLUGIN_OPTION_db_provider',
   'KEEL_PROJECT_ROOT_PATH',
   'KEEL_MEMORY_DIR',
@@ -127,7 +127,7 @@ function fixture() {
     KEEL_ROOT_KEEL: ksDir,
     KEEL_ROOT_KEEL_BOARD: flowDir,
     KEEL_TRY_BOARD_PORT: '4318',
-    KEEL_TRY_PB_PORT: '8091',
+    KEEL_TRY_STORE_PORT: '8091',
   }
   mkdirSync(tryEnv.KEEL_BOARD_DATA, { recursive: true })
   mkdirSync(tryEnv.KEEL_CONFIG_DIR, { recursive: true })
@@ -179,10 +179,10 @@ function expectedTry(f: ReturnType<typeof fixture>): Record<string, string> {
     KEEL_ROOT_KEEL: f.tryEnv.KEEL_ROOT_KEEL,
     KEEL_ROOT_KEEL_BOARD: f.tryEnv.KEEL_ROOT_KEEL_BOARD,
     KEEL_TRY_BOARD_PORT: '4318',
-    KEEL_TRY_PB_PORT: '8091',
+    KEEL_TRY_STORE_PORT: '8091',
     CLAUDE_PLUGIN_OPTION_board_port: '4318',
-    CLAUDE_PLUGIN_OPTION_pocketbase_port: '8091',
-    CLAUDE_PLUGIN_OPTION_db_provider: 'pocketbase',
+    CLAUDE_PLUGIN_OPTION_store_port: '8091',
+    CLAUDE_PLUGIN_OPTION_db_provider: 'local',
     KEEL_PROJECT_ROOT_PATH: '',
     KEEL_MEMORY_DIR: '',
   }
@@ -437,7 +437,7 @@ test("keel session restart in Codex that can't see its own process asks keel-boa
   assert.deepEqual(ok.boardCalls(), [`device-run self restart-session T-1 --project ${ok.id} --session x --from keel session restart --wait 30`])
   assert.match(r.stdout, /keel-board's daemon replaces the session/)
   assert.ok(!ok.f.calls().some((c) => c[0] === 'open'), 'this process opens no window itself')
-  // The daemon can't do it (a PocketBase store, no Firestore, a refusal): the line to type, exit 1, so an auto-mode session knows.
+  // The daemon can't do it (no store, a refusal): the line to type, exit 1, so an auto-mode session knows.
   const bad = blindFixture(1)
   const b = bad.run()
   assert.equal(b.status, 1, b.stdout)
@@ -807,7 +807,7 @@ test('claude-keel-restart under KEEL_TRY=1 refuses when a try variable is missin
 // ── round 27: a new window matches keel-board-try's environment exactly ──────────
 
 const TRY_UNSET = [
-  'POCKETBASE_URL', 'DB_PROVIDER', 'FIRESTORE_MODE', 'FIREBASE_PROJECT_ID', 'FIRESTORE_CREDENTIALS',
+  'DB_PROVIDER', 'FIRESTORE_MODE', 'FIREBASE_PROJECT_ID', 'FIRESTORE_CREDENTIALS',
   'FIREBASE_CLIENT_EMAIL', 'FIREBASE_PRIVATE_KEY', 'FIRESTORE_EMULATOR_HOST', 'KEEL_MASTER_DIR',
   'CLAUDE_PLUGIN_OPTION_firestore_mode', 'CLAUDE_PLUGIN_OPTION_gcp_project_id', 'CLAUDE_PLUGIN_OPTION_firestore_credentials',
   'CLAUDE_PLUGIN_OPTION_firestore_client_email', 'CLAUDE_PLUGIN_OPTION_firestore_private_key', 'CLAUDE_PLUGIN_OPTION_project_path',

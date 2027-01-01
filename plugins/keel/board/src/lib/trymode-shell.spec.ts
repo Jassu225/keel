@@ -39,7 +39,7 @@ function fixture() {
   exe(join(stubs, 'mktemp'), `if [ $# -eq 0 ]; then exec /usr/bin/mktemp "${base}/tmp.XXXXXXXX"; fi\nexec /usr/bin/mktemp "$@"`);
   exe(join(stubs, 'open'), `${L('open')}\nexit 0`);
   exe(join(stubs, 'curl'), `${L('curl')}\nexit "\${STUB_CURL_RC:-1}"`);
-  exe(join(stubs, 'npm'), `echo "$* PORT=$PORT KEEL_TRY=$KEEL_TRY" >> "${log}/npm"\ncase "$*" in *"run build"*) mkdir -p dist; : > dist/daemon.js ;; *install*) mkdir -p node_modules ;; esac\nexit 0`);
+  exe(join(stubs, 'npm'), `echo "$* PORT=$PORT KEEL_TRY=$KEEL_TRY" >> "${log}/npm"\ncase "$*" in *"run build"*) mkdir -p dist; : > dist/daemon.js ;; *install*) d=node_modules/@firenook/cli-darwin-${process.arch}/bin; mkdir -p $d; : > $d/firenook; chmod +x $d/firenook ;; esac\nexit 0`);
   exe(join(stubs, 'claude'), `echo "$*" > "${log}/claude-args"\nenv > "${log}/claude-env"\nexit 0`);
   const f = {
     base,
@@ -68,7 +68,7 @@ function fixture() {
   return f;
 }
 
-/** The normal setup, faked: its plist, its data folder, and a fake PocketBase for the try folder. */
+/** The normal setup, faked: its plist, its data folder. */
 function liveSetup(f: ReturnType<typeof fixture>) {
   const dir = f.newData;
   mkdirSync(join(dir, 'daemon'), { recursive: true });
@@ -78,10 +78,6 @@ function liveSetup(f: ReturnType<typeof fixture>) {
   const body = `<?xml version="1.0"?>\n<plist version="1.0"><dict><key>Label</key><string>com.keel.board</string>\n<key>EnvironmentVariables</key><dict><key>CLAUDE_PLUGIN_DATA</key><string>${dir}</string></dict></dict></plist>\n`;
   writeFileSync(plist, body);
   return { dir, plist, plistBody: body };
-}
-
-function fakePocketbase(f: ReturnType<typeof fixture>, dataDir: string): void {
-  exe(join(dataDir, 'pocketbase', 'pocketbase'), 'exit 0');
 }
 
 function tree(dir: string): string[] {
@@ -108,7 +104,7 @@ test('bootstrap.sh with KEEL_TRY=1: the normal plist, folder and board port are 
   const f = fixture();
   const live = liveSetup(f);
   const tryData = join(f.flowData, 'try');
-  fakePocketbase(f, tryData);
+  mkdirSync(f.flowData, { recursive: true });
   const normalBefore = tree(live.dir);
   const liveBefore = tree(f.flowData).filter((p) => !p.startsWith(tryData));
   // A listener standing for the normal board; the lsof stand-in answers for it.
@@ -122,7 +118,7 @@ test('bootstrap.sh with KEEL_TRY=1: the normal plist, folder and board port are 
     KEEL_ROOT_KEEL: join(FLOW, '..'),
     KEEL_ROOT_KEEL_BOARD: FLOW,
     CLAUDE_PLUGIN_OPTION_board_port: liveBoardPort, // what a session might carry: the live port
-    CLAUDE_PLUGIN_OPTION_pocketbase_port: '8090',
+    CLAUDE_PLUGIN_OPTION_store_port: '8090',
     STUB_LISTENER_PID: String(listener.pid),
     STUB_LISTENER_PORT: liveBoardPort,
   });
@@ -162,8 +158,8 @@ test('bootstrap.sh with KEEL_TRY=1: the normal plist, folder and board port are 
   assert.equal(env.KEEL_ROOT_KEEL_BOARD, FLOW);
   assert.equal(env.KEEL_ROOT_KEEL, join(FLOW, '..'));
   assert.equal(env.CLAUDE_PLUGIN_OPTION_board_port, '4318', 'the live port in the session options does not reach the job');
-  assert.equal(env.CLAUDE_PLUGIN_OPTION_pocketbase_port, '8091');
-  assert.equal(env.CLAUDE_PLUGIN_OPTION_db_provider, 'pocketbase');
+  assert.equal(env.CLAUDE_PLUGIN_OPTION_store_port, '8091');
+  assert.equal(env.CLAUDE_PLUGIN_OPTION_db_provider, 'local');
   // Built into the try folder only.
   assert.ok(existsSync(join(tryData, 'daemon', 'dist', 'daemon.js')));
   assert.ok(!existsSync(join(live.dir, 'daemon', 'dist')));
@@ -172,7 +168,6 @@ test('bootstrap.sh with KEEL_TRY=1: the normal plist, folder and board port are 
 test('bootstrap.sh without KEEL_TRY (control): the same fixture does build into the normal folder and rewrite its job', () => {
   const f = fixture();
   const live = liveSetup(f);
-  fakePocketbase(f, live.dir);
   const r = f.run(BOOTSTRAP, [], { KEEL_BOARD_NO_RESTART: '1', KEEL_CONFIG_DIR: f.cfgLive });
   assert.equal(r.status, 0, r.stderr);
   assert.ok(existsSync(join(f.newData, 'daemon', 'dist', 'daemon.js')));
@@ -208,13 +203,12 @@ function firestoreMac(f: ReturnType<typeof fixture>): void {
   writeFileSync(join(configOf(f), '.env'), 'DB_PROVIDER=firestore\nFIRESTORE_MODE=cloud\nFIREBASE_PROJECT_ID=x\n');
 }
 
-test('bootstrap.sh, daemon not loaded: loaded from the one data folder, no PocketBase set up; a second run stops nothing', () => {
+test('bootstrap.sh, daemon not loaded: loaded from the one data folder, a second run stops nothing', () => {
   const f = fixture();
   firestoreMac(f);
   const job = launchd(f, false);
   const r = f.run(BOOTSTRAP, [], {});
   assert.equal(r.status, 0, r.stderr);
-  assert.ok(!existsSync(join(f.newData, 'pocketbase')));
   assert.equal(jobOf(f).EnvironmentVariables.CLAUDE_PLUGIN_DATA, f.newData);
   assert.equal(jobOf(f).ProgramArguments[1], join(f.newData, 'daemon', 'dist', 'daemon.js'));
   assert.equal(job.loaded(), true);
@@ -233,34 +227,14 @@ test('bin/keel-board restart waits until the daemon is gone, then starts', () =>
   assert.equal(job.loaded(), true);
 });
 
-test('bootstrap.sh with KEEL_TRY=1 refuses a Firestore store: says why, exits 0, starts and builds nothing', () => {
+test('bootstrap.sh with KEEL_TRY=1 never uses a Firestore the environment names: the try job has a local store', () => {
   const f = fixture();
-  const live = liveSetup(f);
-  // The hook runs only in a listed project: the session's folder (HOME here) is on the try list.
-  spawnSync('git', ['init', '-q', f.home]);
-  mkdirSync(f.cfgTry, { recursive: true });
-  writeFileSync(join(f.cfgTry, 'projects.json'), JSON.stringify({ v: 1, legacyImported: '2026-12-01T00:00:00.000Z', projects: { p: { id: 'p', name: 'p', roots: [f.home] } } }));
-  const r = f.run(BOOTSTRAP, [], {
-    KEEL_TRY: '1',
-    KEEL_BOARD_HOOK: '1',
-    KEEL_CONFIG_DIR: f.cfgTry,
-    CLAUDE_PLUGIN_OPTION_db_provider: 'firestore',
-  });
+  liveSetup(f);
+  const r = f.run(BOOTSTRAP, [], { KEEL_TRY: '1', KEEL_CONFIG_DIR: f.cfgTry, CLAUDE_PLUGIN_OPTION_db_provider: 'firestore', CLAUDE_PLUGIN_OPTION_firestore_mode: 'cloud', CLAUDE_PLUGIN_OPTION_gcp_project_id: 'shared' });
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stderr, /try mode \(KEEL_TRY=1\) needs the PocketBase store, not firestore/);
-  assert.match(r.stdout, /systemMessage/);
-  assert.ok(!existsSync(join(f.agents, 'com.keel.board.try.plist')));
-  assert.deepEqual(f.logOf('launchctl'), []);
-  assert.deepEqual(f.logOf('npm'), []);
-  assert.equal(readFileSync(live.plist, 'utf8'), live.plistBody);
-  // The same through .env in the try folder.
-  const tryData = join(f.flowData, 'try');
-  mkdirSync(tryData, { recursive: true });
-  writeFileSync(join(tryData, '.env'), 'DB_PROVIDER=firestore\n');
-  const r2 = f.run(BOOTSTRAP, [], { KEEL_TRY: '1', KEEL_CONFIG_DIR: f.cfgTry });
-  assert.equal(r2.status, 0, r2.stderr);
-  assert.match(r2.stderr, /not firestore/);
-  assert.deepEqual(f.logOf('launchctl'), []);
+  const env = plistJson(join(f.agents, 'com.keel.board.try.plist')).EnvironmentVariables;
+  assert.equal(env.CLAUDE_PLUGIN_OPTION_db_provider, 'local');
+  assert.ok(!JSON.stringify(env).includes('shared'));
 });
 
 test('bootstrap.sh with KEEL_TRY=1 pointed at the normal data folder starts nothing', () => {
@@ -275,7 +249,7 @@ test('bootstrap.sh with KEEL_TRY=1 pointed at the normal data folder starts noth
 
 test('bin/keel-board under KEEL_TRY=1: status and stop address only the try job, folder and ports', () => {
   const f = fixture();
-  const tryEnv = { KEEL_TRY: '1', KEEL_CONFIG_DIR: f.cfgTry, CLAUDE_PLUGIN_OPTION_board_port: '4317', CLAUDE_PLUGIN_OPTION_pocketbase_port: '8090' };
+  const tryEnv = { KEEL_TRY: '1', KEEL_CONFIG_DIR: f.cfgTry, CLAUDE_PLUGIN_OPTION_board_port: '4317', CLAUDE_PLUGIN_OPTION_store_port: '8090' };
   const st = f.run(KEEL_BOARD, ['status'], tryEnv);
   assert.equal(st.status, 0, st.stderr);
   assert.match(st.stdout, /TRY MODE/);
@@ -288,9 +262,9 @@ test('bin/keel-board under KEEL_TRY=1: status and stop address only the try job,
   const uid = process.getuid!();
   assert.ok(f.logOf('launchctl').includes(`bootout gui/${uid} ${join(f.agents, 'com.keel.board.try.plist')}`), f.logOf('launchctl').join('|'));
   assert.ok(f.logOf('lsof').every((l) => l.includes('tcp:4318')), f.logOf('lsof').join('|'));
-  const tryPb = `-f pocketbase serve --http=127.0.0.1:8091 --dir=${join(f.flowData, 'try')}/pocketbase/`;
-  assert.ok(f.logOf('pkill').length > 0 && f.logOf('pkill').every((l) => l === tryPb), f.logOf('pkill').join('|'));
-  assert.ok(f.logOf('pgrep').length > 0 && f.logOf('pgrep').every((l) => l === tryPb), f.logOf('pgrep').join('|'));
+  const tryStore = `-f firenook firestore --host 127.0.0.1 --port 8091 --rules ${join(f.flowData, 'try')}/store/`;
+  assert.ok(f.logOf('pkill').length > 0 && f.logOf('pkill').every((l) => l === tryStore), f.logOf('pkill').join('|'));
+  assert.ok(f.logOf('pgrep').length > 0 && f.logOf('pgrep').every((l) => l === tryStore), f.logOf('pgrep').join('|'));
   assert.ok(![...f.logOf('launchctl'), ...f.logOf('lsof'), ...f.logOf('pkill')].some((l) => /4317|8090|ingester\.plist|ingester( |$)/.test(l)));
   // Pointed at the normal folder: refused.
   const bad = f.run(KEEL_BOARD, ['status'], { ...tryEnv, KEEL_BOARD_DATA: f.newData });
@@ -304,9 +278,9 @@ test('bin/keel-board without KEEL_TRY (control): the normal job, folder and port
   assert.equal(st.status, 0, st.stderr);
   assert.ok(f.logOf('lsof').some((l) => l.includes('tcp:4317')));
   assert.ok(f.logOf('launchctl').includes(`bootout gui/${process.getuid!()} ${join(f.agents, 'com.keel.board.plist')}`));
-  // L7: the live stop matches its own PocketBase (live port AND its own data folder), not every `pocketbase serve`.
-  assert.deepEqual(f.logOf('pkill'), [`-f pocketbase serve --http=127.0.0.1:8090 --dir=${f.newData}/pocketbase/`]);
-  assert.ok(!f.logOf('pkill').some((l) => /8091|\/try\//.test(l)), 'never the try PocketBase');
+  // L7: the live stop matches its own store (live port AND its own data folder), not every one.
+  assert.deepEqual(f.logOf('pkill'), [`-f firenook firestore --host 127.0.0.1 --port 8090 --rules ${f.newData}/store/`]);
+  assert.ok(!f.logOf('pkill').some((l) => /8091|\/try\//.test(l)), 'never the try store');
   assert.ok(f.logOf('lsof').every((l) => l.includes('-sTCP:LISTEN')), `L6: ${f.logOf('lsof').join('|')}`);
 });
 
@@ -371,7 +345,6 @@ test('keel-board-try start on a try project: the try environment reaches Claude,
     KEEL_BOARD_DATA: '/should/be/overridden',
     KEEL_CONFIG_DIR: '/should/be/overridden',
     KEEL_MEMORY_DIR: '/should/be/overridden',
-    POCKETBASE_URL: 'http://127.0.0.1:8090',
     DB_PROVIDER: 'firestore',
   });
   assert.equal(r.status, 0, r.stderr);
@@ -388,9 +361,8 @@ test('keel-board-try start on a try project: the try environment reaches Claude,
   assert.equal(env.KEEL_ROOT_KEEL, join(FLOW, '..'));
   assert.equal(env.KEEL_ROOT_KEEL_BOARD, FLOW);
   assert.equal(env.CLAUDE_PLUGIN_OPTION_board_port, '4318');
-  assert.equal(env.CLAUDE_PLUGIN_OPTION_pocketbase_port, '8091');
-  assert.equal(env.CLAUDE_PLUGIN_OPTION_db_provider, 'pocketbase');
-  assert.equal(env.POCKETBASE_URL, undefined);
+  assert.equal(env.CLAUDE_PLUGIN_OPTION_store_port, '8091');
+  assert.equal(env.CLAUDE_PLUGIN_OPTION_db_provider, 'local');
   assert.equal(env.DB_PROVIDER, undefined);
   assert.ok(!existsSync(join(f.cfgTry, 'keel.env')), 'an existing try config is not rebuilt');
 });
@@ -425,7 +397,7 @@ test('keel-board-try status: job, ports, folders and the try project list', () =
   f.registry();
   const r = f.run(TRY_BIN, ['status'], {});
   assert.equal(r.status, 0, r.stderr);
-  for (const part of ['com.keel.board.try: not loaded', '4318 (board): free', '8091 (pocketbase): free', join(f.flowData, 'try'), 'Side project (personal-a1b2c3)', 'plain-d4e5f6']) {
+  for (const part of ['com.keel.board.try: not loaded', '4318 (board): free', '8091 (store): free', join(f.flowData, 'try'), 'Side project (personal-a1b2c3)', 'plain-d4e5f6']) {
     assert.ok(r.stdout.includes(part), `${part} in:\n${r.stdout}`);
   }
   const up = f.run(TRY_BIN, ['status'], { STUB_LAUNCHCTL_PRINT: '0' });
@@ -583,11 +555,11 @@ test('try ports: 4317 / 8090 / each other / not a number are refused by keel-boa
   mkdirSync(f.cfgTry, { recursive: true });
   f.registry();
   const cases: Array<[Record<string, string>, RegExp]> = [
-    [{ KEEL_TRY_PB_PORT: '8090' }, /PocketBase port 8090 is the normal keel-board's port/],
+    [{ KEEL_TRY_STORE_PORT: '8090' }, /store port 8090 is the normal keel-board's port/],
     [{ KEEL_TRY_BOARD_PORT: '4317' }, /board port 4317 is the normal keel-board's port/],
     [{ KEEL_TRY_BOARD_PORT: '8090' }, /board port 8090/],
-    [{ KEEL_TRY_BOARD_PORT: '5000', KEEL_TRY_PB_PORT: '5000' }, /both 5000/],
-    [{ KEEL_TRY_PB_PORT: 'abc' }, /not a number/],
+    [{ KEEL_TRY_BOARD_PORT: '5000', KEEL_TRY_STORE_PORT: '5000' }, /both 5000/],
+    [{ KEEL_TRY_STORE_PORT: 'abc' }, /not a number/],
     [{ KEEL_TRY_BOARD_PORT: '70000' }, /not a port number/],
   ];
   for (const [env, why] of cases) {
@@ -609,10 +581,10 @@ test('try ports: 4317 / 8090 / each other / not a number are refused by keel-boa
   assert.deepEqual(f.logOf('lsof'), [], 'no lsof');
   assert.deepEqual(f.logOf('claude-args'), []);
   // Good overrides still work, and the plugin options stay ignored in try mode.
-  const ok = f.run(KEEL_BOARD, ['stop'], { KEEL_TRY: '1', KEEL_CONFIG_DIR: f.cfgTry, KEEL_TRY_BOARD_PORT: '5000', KEEL_TRY_PB_PORT: '5001' });
+  const ok = f.run(KEEL_BOARD, ['stop'], { KEEL_TRY: '1', KEEL_CONFIG_DIR: f.cfgTry, KEEL_TRY_BOARD_PORT: '5000', KEEL_TRY_STORE_PORT: '5001' });
   assert.equal(ok.status, 0, ok.stderr);
   assert.ok(f.logOf('lsof').every((l) => l.includes('tcp:5000')));
-  assert.ok(f.logOf('pkill').every((l) => l.includes('127.0.0.1:5001 ')));
+  assert.ok(f.logOf('pkill').every((l) => l.includes('--port 5001 ')));
 });
 
 // --- L6: lsof only for listeners ---------------------------------------------------

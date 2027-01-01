@@ -90,7 +90,7 @@ export function assignInGroup(
 
 /**
  * A new item's references, given when it is written, on a store without
- * `claimDeskRefs` (PocketBase, one Mac): its card's (an item of the
+ * `claimDeskRefs` (a test's): its card's (an item of the
  * card, `members`, already has one), else a new card number from `newCard` (the
  * project's counter, a transaction). Null when `newCard` can't give one (no unit
  * prefix, the store not reachable): the master device's `deskRefs` job gives it later.
