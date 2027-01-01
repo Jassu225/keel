@@ -1,5 +1,9 @@
 # Plan: the first Codex version of Keel
 
+> **Since changed:** a ticket stays in the app it was started in (keel 2.58.0), and Codex no longer needs
+> Claude Code on the same Mac (keel 2.31.0, 2.39.0). Where the plan below says otherwise, it is history.
+> What holds today is in `apps-compared.md`.
+
 Approved by the user on 2026-12-17, after a second agent's check. Being built; see
 "As built" at the end. Background, and what was
 tested before: `codex-support.md`.

@@ -276,7 +276,7 @@ when it ships.
 - **`CLAUDE.local.md` and Claude Code's memory:** the rules ask Codex to read the first. Having a
   hook add it is parked by the user (2027-01-01): a file named for one app is the wrong base where only
   Codex is used; they think about one that names no app. The memory doesn't reach Codex at all.
-- **Phone:** waits for remote control in the ChatGPT workspace (asked Jon). The status
+- **Phone:** waits for remote control in the ChatGPT workspace (asked 2026-12-17). The status
   line's two `-c` then have to move into the user's config.
 
 ## Details worth keeping from the tests

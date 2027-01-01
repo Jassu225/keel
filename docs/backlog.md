@@ -69,45 +69,15 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
 
 ## ks
 
-- **Make Keel work in Cursor and Gemini CLI too: separate what is Claude Code's.**
-  Codex comes first: `codex-support.md` has what was found, the agreed shape (one
-  plugin, a folder per app) and the order. Check that shape against these two
-  before fixing it. Cursor's documentation now leads to Grok Build's (seen 2027-01-01), so look at that
-  first. Its to-do list is described as kept per session, with no word of dependencies; it takes stdio MCP
-  servers, so keel-tasks can stand in where its own list isn't enough. Keel is built on Claude Code throughout. To run it in Cursor, split each part into a
-  core that knows no agent and an adapter per agent. First step: list what
-  Cursor offers today for each row (rules, commands, hooks, MCP, CLI agent,
-  transcripts) and decide per part: port, adapter, or Claude-only. What is
-  Claude Code's today:
-  - **Already portable:** the CLIs (`linear`, `slack`, `grain`, `keel board`,
-    `keel config`, `keel project`, `keel start*`), the keel-board store, board
-    and daemon jobs that don't read Claude's files, the agent-browser MCP
-    server, the workflow files (`state.yaml`, resources, handoffs) and project
-    profiles.
-  - **Packaging:** plugins and marketplaces (`.claude-plugin/`,
-    `installed_plugins.json`, `known_marketplaces.json`), `keel root`'s
-    resolver and the `~/.local/bin` shims, `keel setup` install/update/doctor,
-    `claude plugin` commands, `.claude/settings.local.json` (switches, sandbox
-    excludes, Keychain deny rules, `autoMemoryDirectory`, task list id).
-  - **Prompts:** slash commands (`/keel:*`), skills, agents (subagent types,
-    `SendMessage`), `rules/keel-rules.md` added by a SessionStart hook,
-    `CLAUDE.md`.
-  - **Hooks:** shell hooks (SessionStart, Stop, PreToolUse, WorktreeCreate,
-    `time-log.sh`, notify-stop) and the function-hook modules (keel's status
-    line and `/keel-project` pane, reload-plugins, phase/session guards;
-    keel-master's request submitter and heartbeat), which have no Cursor
-    counterpart.
-  - **Launchers:** `keel session start`, `keel-claude`, `keel session restart`,
-    `keel master start` (`claude` flags: `--plugin-dir`, `--settings`,
-    `--rc`), tmux panes, peer names, Remote Control and cross-session messages
-    (auto-mode's channel to the master, `keel board peers`).
-  - **keel-board's session data:** `~/.claude/projects/**/*.jsonl` ingest
-    (cards' sessions, waits, activity, subagent transcripts),
-    `~/.claude/sessions/<pid>.json` (live sessions), transcript backup and
-    restore, the master session itself.
-  - **Other:** usage limits from the status line (`rate_limits`; the throttle
-    entry above depends on it), Plannotator's Inbox (a Claude Code mod), auto
-    memory.
+- **Make Keel work in Cursor and Gemini CLI too.** The skill `add-new-app`
+  (`.claude/skills/add-new-app/`) leads the work: research, questions, plan, build, tests.
+  Say "add Cursor to Keel". The shape agreed: a core that knows no app and an adapter per
+  app, checked against these two before it is fixed. What each app does today is in
+  `docs/apps-compared.md`; the new app becomes a column there. Cursor's documentation now
+  leads to Grok Build's (seen 2027-01-01), so which app is meant is the first question.
+  To correct in the plugin with the next release: the comment on `AGENTS` in
+  `scripts/lib/agents.mjs` ("one more entry here": about 130 files name an app) and "changed
+  by `--app`" in `schemas/v2/ticket-state.schema.json` (a ticket stays in its app).
 - **keel-messaging: deliver into Claude Code through Channels** (user, 2026-12-18; look
   again in a few weeks). Channels push an MCP server's events into a running session,
   queued like a peer's message, with no folder to check. Today a research preview: only

@@ -2,7 +2,7 @@
 
 Proposed 2026-12-18 (user: "Let's do it", after asking whether Linear, Slack and keel-browser
 work in Codex as they are). Revised after a Fable review that ran the real Codex 0.178.0 in a
-throwaway `CODEX_HOME`. Built, not yet tried in a real Codex session (step 9).
+throwaway `CODEX_HOME`. Built since; what holds today is in `apps-compared.md`.
 
 ## Today
 

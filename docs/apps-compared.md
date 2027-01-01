@@ -222,6 +222,7 @@ Claude Code runs a shell hook per job (`hooks/hooks.json`, through `hooks/run.sh
 |---|---|---|
 | Plugin's manifest | **App** `.claude-plugin/plugin.json` | **App** `plugin.json` at the plugin's root |
 | List of plugins | **App** `.claude-plugin/marketplace.json` | **App** `.agents/plugins/marketplace.json` |
+| What it reads of Keel's files for other apps | **Not needed** Nothing found: it ignores a plugin's root `plugin.json` | **Keel** Without a valid manifest and marketplace file of its own it reads Claude Code's, whose hooks file it then rejects whole; so each plugin has a root `plugin.json` with its `$schema` line |
 | Setup on a Mac | **Keel** `keel setup apply`, `keel setup claude-settings` | **Keel** `keel setup codex` (`scripts/codex-setup.mjs`), then `/hooks` by the person |
 | Project's shared plugin list applied | **Keel** `keel setup sync` through `scripts/lib/apps/claude.ts` | **Keel** The same through `scripts/lib/apps/codex.ts` |
 | On in one project only | **App** The checkout's `.claude/settings.local.json`; its worktrees read it too | **Keel** Installed but off for the user; each worktree's `.codex/config.toml` switches it on, written at every start |
