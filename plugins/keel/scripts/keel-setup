@@ -150,7 +150,7 @@ OLD_KEEL_NAMES=(keel-setup keel-config keel-project keel-start keel-start-ticket
   keel-root keel-master-view claude-keel claude-keel-start claude-start claude-keel-master claude-keel-restart
   create-worktree remove_worktree workflow-unit resolve-plugin-dir spec_metadata.sh statusline keel-board)
 # The Keel plugins (each found with keel root; one not installed is skipped).
-KEEL_PLUGINS=(keel keel-master keel-browser keel-linear keel-slack keel-grain keel-messaging)
+KEEL_PLUGINS=(keel keel-master keel-browser keel-linear keel-slack keel-grain keel-messaging keel-tasks)
 # The ones with a CLI of their own (scripts/ensure-deps.sh installs its dependencies).
 CLI_PLUGINS=(keel-linear keel-slack keel-grain)
 # Where Claude may turn the sandbox on (managed settings win; any of them on = on).
@@ -1507,7 +1507,7 @@ versions() {
 #   that builds on Keel has `dependent: true`; one held back by its `requires` has
 #   from == to, `held` (why) and `offered` (the version it would get).)
 # Exit: 0 updated / current / available, 1 refused / failed, 2 usage, 3 busy.
-UPD_PLUGINS=(keel keel-master keel-browser keel-linear keel-slack keel-grain keel-messaging)
+UPD_PLUGINS=(keel keel-master keel-browser keel-linear keel-slack keel-grain keel-messaging keel-tasks)
 U_JSON=0 U_LOG="" U_LOCK="" U_STATE="" U_MODE="" U_REASON="" U_PLUG="" U_PROJ="" U_CHANGED=0 U_FLOW_CHANGED=0 U_FAILS=""
 U_ANY=0 U_REFRESHED=" " U_REFRESH_ERR="" U_DEP_CHANGED=0 U_APP_PLUG="" U_APP_PROJ=""
 U_CLAUDE="$(keel_app_bin claude 2>/dev/null || echo "${KEEL_CLAUDE_BIN:-claude}")"

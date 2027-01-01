@@ -215,6 +215,8 @@ keel project agent codex --this-mac   # or only on this Mac
 keel start "<what to do>" --app codex # or choose per start
 ```
 
+Work stays in the app it was started in: `--app` chooses for new work only.
+
 Keel's plugins are installed in Codex switched off; each Keel worktree switches them on
 for itself. Codex reads a worktree's settings only when the project's main checkout is
 trusted: answer yes when Codex asks, the first time you run it there. Arguments for Codex

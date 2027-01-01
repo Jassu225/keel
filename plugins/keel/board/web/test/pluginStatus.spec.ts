@@ -28,6 +28,8 @@ test('this Mac first, a row per plugin of any Mac, keel on top, others’ market
   assert.deepEqual(t.macs.map((m) => [m.deviceId, m.self, m.apps]), [['a', true, ['claude', 'codex']], ['b', false, ['claude']]]);
   assert.deepEqual(t.rows.map((r) => r.key), ['keel@keel', 'keel-board@keel', 'x@other']);
   assert.deepEqual(t.rows[1].cells[cellId('a', 'codex')], { text: 'Claude Code only', tone: 'quiet', why: 'w' });
+  const other = pluginTable([mac('a', 'A', status([{ key: 'keel-tasks@keel', claude: { state: 'none', why: 'w' }, codex: ok('1.0.0') }]))], 'a', 'p', null);
+  assert.deepEqual(other.rows[0].cells[cellId('a', 'claude')], { text: 'not needed', tone: 'quiet', why: 'w' }, 'a plugin for Codex only');
   assert.equal(t.rows[1].cells[cellId('b', 'claude')], null, 'not in that Mac’s list');
   assert.deepEqual(t.macs.map((m) => m.toFix), [0, 0]);
 });

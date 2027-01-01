@@ -61,6 +61,8 @@ export interface MacInput {
   codex: CodexState | null;
   /** The Claude Code manifest of `name` from marketplace `market` on this Mac, or null when its copy isn't here. */
   manifest: (name: string, market: string) => Manifest | null;
+  /** The apps a plugin says it is for (keel-plugin.json `apps`); null: it names none, so every app. */
+  apps?: (key: string) => string[] | null;
   /** Names of the keel marketplace's plugins (every one is tracked). */
   keelPlugins: Set<string>;
 }
@@ -109,6 +111,9 @@ export function marketplaceActions(p: ProjectInput, mac: MacInput): { actions: A
   }
   return { actions, problems };
 }
+
+/** Whether Claude Code gets a plugin: one for other apps only (keel-tasks: Codex) is neither installed nor on there. */
+const forClaude = (key: string, mac: MacInput): boolean => mac.apps?.(key)?.includes('claude') ?? true;
 
 /** Whether plugin key `key` is one Keel tracks on this Mac: the keel marketplace's, or one whose manifest depends on keel. */
 function tracked(key: string, mac: MacInput): boolean {
@@ -209,7 +214,7 @@ export function userKeys(projects: ProjectInput[], mac: MacInput): { keys: strin
       notes.push(`${key}: it does not depend on keel, so Keel does not install it (it stays each Mac's own)`);
       continue;
     }
-    keys.add(key);
+    if (forClaude(key, mac)) keys.add(key);
   }
   return { keys: [KEEL_KEY, ...keys], notes };
 }
@@ -218,14 +223,15 @@ export function userKeys(projects: ProjectInput[], mac: MacInput): { keys: strin
 export function installActions(p: ProjectInput, mac: MacInput): Plan {
   const plan: Plan = { problems: listProblems(p, mac), notes: [], actions: [], turnsOff: [] };
   if (plan.problems.length) return plan;
+  const inClaude = [KEEL_KEY, ...p.list.filter((k) => forClaude(k, mac))];
   if (mac.claude?.userScope) {
-    for (const key of [KEEL_KEY, ...p.list]) {
+    for (const key of inClaude) {
       const root = p.roots.find((r) => !mac.claude!.installedFor(key, r));
       if (root) plan.actions.push({ app: 'claude', kind: 'install', key, root, scope: 'user', mayOn: mayTurnOn(key, mac, p.keep) });
     }
   } else if (mac.claude) {
     for (const root of p.roots) {
-      for (const key of [KEEL_KEY, ...p.list]) {
+      for (const key of inClaude) {
         if (!mac.claude.installedFor(key, root)) plan.actions.push({ app: 'claude', kind: 'install', key, root });
       }
     }
@@ -259,6 +265,7 @@ export function switchActions(p: ProjectInput, mac: MacInput): Plan {
   const off = new Set<string>();
   if (mac.claude) {
     const claude = mac.claude;
+    const inClaude = (key: string) => (want(key) && !forClaude(key, mac) ? false : want(key));
     // A checkout's file is read in its worktrees too, and a worktree can have an install of its own.
     const files: { file: string; root: string | null }[] = [
       ...p.roots.map((root) => ({ file: join(root, '.claude', 'settings.local.json'), root })),
@@ -269,17 +276,17 @@ export function switchActions(p: ProjectInput, mac: MacInput): Plan {
       const set: Record<string, boolean> = {};
       if (root) {
         // The checkout's file: every listed plugin and keel on; a tracked plugin it names, or one installed for it, off.
-        for (const key of [KEEL_KEY, ...p.list]) if (now[key] !== true) set[key] = true;
+        for (const key of [KEEL_KEY, ...p.list]) if (inClaude(key) && now[key] !== true) set[key] = true;
         // A tracked plugin the file names, or one installed for this checkout (a user-scope `true` would win otherwise), off.
         const candidates = new Set([...Object.keys(now), ...claude.installedKeys(root)]);
         for (const key of candidates) {
-          const w = want(key);
+          const w = inClaude(key);
           if (w === false && now[key] !== false) set[key] = false;
         }
       } else {
         // A worktree's own file: only the tracked plugins it already names get the list's value.
         for (const key of Object.keys(now)) {
-          const w = want(key);
+          const w = inClaude(key);
           if (w !== undefined && now[key] !== w) set[key] = w;
         }
       }

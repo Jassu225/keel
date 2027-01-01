@@ -11,7 +11,7 @@ export interface TicketWorkflowState {
   worktree_dir: string | null;
   /** Auto-mode; kept by a restart, set by --auto (and by /keel:auto and keel-board). */
   auto?: AutoState;
-  /** The agent the ticket runs in (lib/agents.mjs); absent = Claude Code. Set by --app, kept by a restart. */
+  /** The agent the ticket runs in (lib/agents.mjs); absent = Claude Code. Set at the ticket's start, never changed after (lockNote). */
   app?: string;
   ticket: {
     id: string;

@@ -116,6 +116,10 @@ export function parseSyncOutput(stdout: string): { state: string; reason?: strin
 export const syncProblemKey = (id: string) => `plugin-sync:${id}`;
 
 export const MESSAGING_KEY = 'keel-messaging@keel';
+export const TASKS_KEY = 'keel-tasks@keel';
+
+type Mac = { forgotten?: boolean; projectPlugins?: Record<string, string[]>; apps?: string[] };
+type Due = { id: string; name: string; why: string };
 
 /**
  * The projects that need keel-messaging and don't have it on their shared list: a project on a second Mac, or
@@ -124,22 +128,23 @@ export const MESSAGING_KEY = 'keel-messaging@keel';
  * (keel-messaging needs the board), and one a person took it off (`settings.keelPluginsOff`).
  * `devices`: every Mac's published record; a Mac has a project when its `projectPlugins` names it.
  */
-export function messagingDue(
-  registry: unknown,
-  devices: readonly { forgotten?: boolean; projectPlugins?: Record<string, string[]>; apps?: string[] }[],
-  here: (p: Json) => boolean = (p) => hasCheckoutHere(p),
-): { id: string; name: string; why: string }[] {
+export const messagingDue = (registry: unknown, devices: readonly Mac[], here?: (p: Json) => boolean): Due[] =>
+  pluginDue(MESSAGING_KEY, (macs) => [...(macs.length > 1 ? [`it is on ${macs.length} Macs`] : []), ...codexUsed(macs)], registry, devices, here);
+
+/** The same for keel-tasks, Codex's task list: a project on a Mac that has Codex. */
+export const tasksDue = (registry: unknown, devices: readonly Mac[], here?: (p: Json) => boolean): Due[] => pluginDue(TASKS_KEY, codexUsed, registry, devices, here);
+
+const codexUsed = (macs: readonly Mac[]): string[] => (macs.some((d) => d.apps?.includes('codex')) ? ['Codex can be used in it'] : []);
+
+function pluginDue(key: string, reasons: (macs: readonly Mac[]) => string[], registry: unknown, devices: readonly Mac[], here: (p: Json) => boolean = (p) => hasCheckoutHere(p)): Due[] {
   const projects = isObj(registry) && isObj(registry.projects) ? registry.projects : {};
-  const due: { id: string; name: string; why: string }[] = [];
+  const due: Due[] = [];
   for (const [id, p] of Object.entries(projects)) {
     if (!isObj(p) || !isObj(p.settings) || p.board === false || !here(p)) continue;
     const list = strings(p.settings.keelPlugins);
-    if (!list || list.includes(MESSAGING_KEY) || strings(p.settings.keelPluginsOff)?.includes(MESSAGING_KEY)) continue;
+    if (!list || list.includes(key) || strings(p.settings.keelPluginsOff)?.includes(key)) continue;
     const macs = devices.filter((d) => !d.forgotten && d.projectPlugins && Object.hasOwn(d.projectPlugins, id));
-    const why = [
-      ...(macs.length > 1 ? [`it is on ${macs.length} Macs`] : []),
-      ...(macs.some((d) => d.apps?.includes('codex')) ? ['Codex can be used in it'] : []),
-    ];
+    const why = reasons(macs);
     if (why.length) due.push({ id, name: typeof p.name === 'string' && p.name ? p.name : id, why: why.join(' and ') });
   }
   return due;

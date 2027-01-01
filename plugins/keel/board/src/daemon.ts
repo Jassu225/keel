@@ -166,6 +166,7 @@ import {
   unitCompleted,
 } from './lib/phasemodel.js';
 import { joinUnit, sameOrUnder, sessionMatchesUnit } from './lib/join.js';
+import { TaskLists } from './lib/tasks.js';
 import { CLAUDE_SESSIONS_DIR, readLiveProcesses, toLiveSession, type LiveProcess } from './lib/claude-sessions.js';
 import { peerSessions, peerSessionsSig } from './lib/peers.js';
 import { CodexHistory, codexResumed, codexSessionDoc, codexSessionsDir, codexStopDoc, readCodexProcesses } from './lib/codex-sessions.js';
@@ -225,7 +226,7 @@ import {
   type ThreadSummary,
 } from './lib/inbox.js';
 import { boardFiles, isNormalBoardData, pluginDir } from './lib/keel-home.mjs';
-import { appliedChanges, appliedLists, appliedSig, type AppliedLists, PLUGIN_SYNC_FULL_MS, PLUGIN_SYNC_TIMEOUT_MS, MESSAGING_KEY, anyListed, externalSig, messagingDue, parseSyncOutput, projectsDue, syncProblemKey } from './lib/plugin-sync.js';
+import { appliedChanges, appliedLists, appliedSig, type AppliedLists, PLUGIN_SYNC_FULL_MS, PLUGIN_SYNC_TIMEOUT_MS, MESSAGING_KEY, anyListed, externalSig, messagingDue, parseSyncOutput, projectsDue, syncProblemKey, TASKS_KEY, tasksDue } from './lib/plugin-sync.js';
 import { type PluginStatusDoc, parsePluginStatus, safeLine, statusFilesSig } from './lib/plugin-status.js';
 import { readClaudeAccount } from './lib/claude-account.js';
 
@@ -1442,6 +1443,7 @@ const checkpoints = new Checkpoints();
 const accs = new Map<string, SessionAcc>(); // sessionId → accumulator
 const sessionDocs = new Map<string, SessionDoc>(); // last materialized doc
 const units = new Map<string, WorkUnitDoc>(); // stateYamlPath → work-unit
+const taskLists = new TaskLists(); // each card's task list (lib/tasks.ts), read with the state.yaml scan
 const stateMtimes = new Map<string, number>(); // stateYamlPath → last-parsed mtimeMs (read-I/O gate)
 const lastUnitSig = new Map<string, string>(); // card uid → last-written doc signature (write gate)
 const sessionProject = new Map<string, string>(); // sessionId → the followed project its folder is in
@@ -1618,7 +1620,7 @@ const JOB_TITLES: Record<string, string> = {
   projectSources: 'Project sources (profile)',
   projectPlugins: 'Project plugins (switched on)',
   pluginStatus: 'Plugin status (Settings → Plugins)',
-  messaging: 'keel-messaging for projects on several Macs or with Codex',
+  messaging: 'keel-messaging and keel-tasks for the projects that need them',
   pluginSync: 'Shared plugin lists (keel setup sync)',
   'projects-list': 'Followed projects (keel project list)',
   'project-reid': 'Project id realign (keel project reid)',
@@ -2013,7 +2015,11 @@ async function recomputeProject(): Promise<void> {
     isLive,
   });
   // join sessions onto each card, then their Inbox threads (by session id / worktree)
-  const joined = deduped.map((u) => attachInbox(joinUnit(u, sessions, liveSessions, codexProcs.map(toLiveSession)), inboxThreads));
+  const joined = deduped.map((u) => {
+    const card = attachInbox(joinUnit(u, sessions, liveSessions, codexProcs.map(toLiveSession)), inboxThreads);
+    const tasks = taskLists.get(u.stateYamlPath);
+    return tasks ? { ...card, tasks } : card;
+  });
   lastJoined.clear();
   for (const u of joined) lastJoined.set(u.uid ?? u.unitId, u);
   // Every ticket with a live worktree, Done ones included: they sit in the Done
@@ -3034,31 +3040,36 @@ async function publishPluginStatus(): Promise<void> {
   }
 }
 
-let addingMessaging = false;
+let addingPlugins = false;
 /**
- * keel-messaging onto the shared list of each project that came to a second Mac or to a Mac with Codex
- * (messagingDue). From the daemon's own files, no store read; the list then travels and is applied like any
- * other edit. Every Mac may do it: the result is the same. A failure is the job's problem and is tried again.
+ * keel-messaging and keel-tasks onto the shared list of each project that needs them (messagingDue, tasksDue).
+ * From the daemon's own files, no store read; the list then travels and is applied like any other edit. Every
+ * Mac may do it: the result is the same. A failure is the job's problem and is tried again.
  */
-async function messagingTick(): Promise<void> {
-  if (tryMode() || addingMessaging || !deviceWritesOpen()) return;
-  const due = messagingDue(readJsonFile(REGISTRY_FILE), readDevicesCache(DATA_DIR)?.devices ?? []);
+async function autoPluginsTick(): Promise<void> {
+  if (tryMode() || addingPlugins || !deviceWritesOpen()) return;
+  const [registry, devices] = [readJsonFile(REGISTRY_FILE), readDevicesCache(DATA_DIR)?.devices ?? []];
+  const due = [
+    ...messagingDue(registry, devices).map((p) => ({ ...p, key: MESSAGING_KEY, now: 'its sessions can now message each other' })),
+    ...tasksDue(registry, devices).map((p) => ({ ...p, key: TASKS_KEY, now: 'Codex now keeps a task list that lasts through a restart' })),
+  ];
   if (!due.length) return;
-  addingMessaging = true;
+  addingPlugins = true;
   try {
     const failed: string[] = [];
     for (const p of due) {
-      const r = await defaultKsProjectRun()(['plugins', 'add', MESSAGING_KEY, '--project', p.id], homedir());
+      const plugin = p.key.replace(/@.*$/, '');
+      const r = await defaultKsProjectRun()(['plugins', 'add', p.key, '--project', p.id], homedir());
       if (r.code !== 0) {
-        failed.push(`${p.name}: ${(r.error ?? r.stderr.trim()) || `exit ${r.code}`}`);
+        failed.push(`${plugin} in ${p.name}: ${(r.error ?? r.stderr.trim()) || `exit ${r.code}`}`);
         continue;
       }
-      log(`plugins: keel-messaging put on the shared list of ${p.name}: ${p.why}`);
-      notify(`keel-board-messaging-${p.id}`, `keel-messaging is on in ${p.name}`, `Because ${p.why}: its sessions can now message each other. Restart open Codex sessions there.`);
+      log(`plugins: ${plugin} put on the shared list of ${p.name}: ${p.why}`);
+      notify(`keel-board-${plugin.replace(/^keel-/, '')}-${p.id}`, `${plugin} is on in ${p.name}`, `Because ${p.why}: ${p.now}. Restart open Codex sessions there.`);
     }
-    if (failed.length) throw new Error(`keel-messaging was not switched on in ${failed.join('; ')}`);
+    if (failed.length) throw new Error(`not switched on: ${failed.join('; ')}`);
   } finally {
-    addingMessaging = false;
+    addingPlugins = false;
   }
 }
 
@@ -3242,6 +3253,8 @@ function workflowRoots(ctx: ProjectContext): string[] {
 
 function scanAllStateYaml(): void {
   for (const ctx of contexts) for (const root of workflowRoots(ctx)) scanStateYaml(root, ctx);
+  const worktrees = new Set(knownWorktrees);
+  if (taskLists.scan([...units.values()].filter((u) => u.worktreeDir && worktrees.has(realpathOr(u.worktreeDir))))) scheduleProjectRecompute();
 }
 
 /**
@@ -3654,8 +3667,8 @@ function startWatchers(): void {
       // every Mac's Settings (every minute file stats only; keel is asked when a file changed, and every 15 min).
       pluginStatus: { every: PROJECT_PLUGINS_MS, run: publishPluginStatus },
 
-      // keel-messaging for a project that came to a second Mac or to Codex (every minute; files only).
-      messaging: { every: PROJECT_PLUGINS_MS, run: messagingTick },
+      // keel-messaging and keel-tasks for the projects that need them (every minute; files only).
+      messaging: { every: PROJECT_PLUGINS_MS, run: autoPluginsTick },
 
       // Each project's shared plugin list, applied on this Mac by keel's `keel setup sync`: a list
       // pulled from the store lands in projects.json, so a tick sees it; a full pass every 15 min

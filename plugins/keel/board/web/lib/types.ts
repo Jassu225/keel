@@ -54,6 +54,16 @@ export interface InboxThreadRef {
   questions: InboxQuestionRef[];
 }
 
+/** One task of a card's list (src/lib/tasks.ts). */
+export interface CardTask {
+  id: string;
+  subject: string;
+  status: 'pending' | 'in_progress' | 'completed';
+  /** The unfinished tasks it waits for. */
+  waitsFor?: string[];
+  owner?: string;
+}
+
 export interface InboxCardState {
   needsYou: boolean;
   stopped: boolean;
@@ -339,6 +349,8 @@ export interface WorkUnitDoc {
   phases?: Array<PhaseRef & { status?: string }>;
   /** The card's Plannotator Inbox threads; null/absent when none has anything for the person. */
   inbox?: InboxCardState | null;
+  /** Its session's task list, Claude Code's or Codex's (absent without one, and from an older daemon). */
+  tasks?: CardTask[];
   /** Claude Code processes running in this unit's worktree right now, newest first. */
   liveSessions?: LiveSession[];
   /** The newest of liveSessions. */

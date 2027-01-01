@@ -5,6 +5,12 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
 
 ## Keel (updates and guards)
 
+- **PocketBase: its security and technology gaps** (user, 2026-12-18: shelved then; next to
+  pick since 2027-01-01: one Mac without Firestore is a case that must work well). The list, what was tried and what was found to work:
+  `docs/pocketbase-gaps.md`. In short: every collection open with no login, a web page may
+  write (`--origins` doesn't stop it; a `pb_hooks` guard did in a scratch run), no live
+  updates in the daemon on Node 24, no device message board, no TTL.
+
 - **Shared memory as a part of Keel, for every project and both apps** (user,
   2026-12-23; parked by the user on 2026-12-31). Today the sync between Macs is KarmaSuite's plugin's (`ks-karmasuite`,
   jobs `memory-push` and `memory-pull`), only for its project, and carries Claude
@@ -24,7 +30,8 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
     project whose memory is still under `~/.claude`; a Mac without Claude Code.
 
 - **KarmaSuite's `pr-review` from a Codex master** (`ks-master`, KS repo; user,
-  2026-12-22, and 2026-12-24: Codex reviews PRs on GitHub as Claude Code does).
+  2026-12-22, and 2026-12-24: Codex reviews PRs on GitHub as Claude Code does;
+  parked by the user on 2027-01-01: it waits on an admin).
   The skill starts a Codex cloud session with the same task as Claude Code's, by
   `keel session start --cloud --app codex`. Codex cloud works for this
   account without a repository (2026-12-24), but refused AgentWorks's
@@ -71,7 +78,9 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
 - **Make Keel work in Cursor and Gemini CLI too: separate what is Claude Code's.**
   Codex comes first: `codex-support.md` has what was found, the agreed shape (one
   plugin, a folder per app) and the order. Check that shape against these two
-  before fixing it. Keel is built on Claude Code throughout. To run it in Cursor, split each part into a
+  before fixing it. Cursor's documentation now leads to Grok Build's (seen 2027-01-01), so look at that
+  first. Its to-do list is described as kept per session, with no word of dependencies; it takes stdio MCP
+  servers, so keel-tasks can stand in where its own list isn't enough. Keel is built on Claude Code throughout. To run it in Cursor, split each part into a
   core that knows no agent and an adapter per agent. First step: list what
   Cursor offers today for each row (rules, commands, hooks, MCP, CLI agent,
   transcripts) and decide per part: port, adapter, or Claude-only. What is
@@ -105,11 +114,6 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
   - **Other:** usage limits from the status line (`rate_limits`; the throttle
     entry above depends on it), Plannotator's Inbox (a Claude Code mod), auto
     memory.
-- **PocketBase: its security and technology gaps** (user, 2026-12-18: shelved; make the
-  system work first). The list, what was tried and what was found to work:
-  `docs/pocketbase-gaps.md`. In short: every collection open with no login, a web page may
-  write (`--origins` doesn't stop it; a `pb_hooks` guard did in a scratch run), no live
-  updates in the daemon on Node 24, no device message board, no TTL.
 - **keel-messaging: deliver into Claude Code through Channels** (user, 2026-12-18; look
   again in a few weeks). Channels push an MCP server's events into a running session,
   queued like a peer's message, with no folder to check. Today a research preview: only

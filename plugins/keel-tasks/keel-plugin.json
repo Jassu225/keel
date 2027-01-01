@@ -1,0 +1,4 @@
+{
+  "apps": ["codex"],
+  "requires": { "keel": ">=2.58.0" }
+}

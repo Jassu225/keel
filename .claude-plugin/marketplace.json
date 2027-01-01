@@ -11,7 +11,7 @@
       "name": "keel",
       "source": "./plugins/keel",
       "description": "Keel: phased development workflows with Claude (slash commands, agents, launchers, rules and the status line)",
-      "version": "2.57.5",
+      "version": "2.58.0",
       "author": {
         "name": "Jaswanth Sai Sattenapalli"
       },
@@ -111,6 +111,21 @@
         "testing",
         "video",
         "agent-browser"
+      ]
+    },
+    {
+      "name": "keel-tasks",
+      "source": "./plugins/keel-tasks",
+      "description": "Codex's task list, one per ticket: descriptions, statuses and dependencies, kept in the ticket's workflow folder",
+      "version": "0.1.0",
+      "author": {
+        "name": "Jaswanth Sai Sattenapalli"
+      },
+      "repository": "https://github.com/Jassu225/keel",
+      "keywords": [
+        "keel",
+        "tasks",
+        "codex"
       ]
     }
   ]

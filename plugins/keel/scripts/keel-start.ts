@@ -59,7 +59,7 @@ import { askStore, decidePrefix, pickUnitNumber, remoteBranchNames, saveToStore,
 import { highestNumber } from './lib/unit-prefix.js';
 import { schemaFile, WORKFLOW_VERSION } from './lib/workflow-types.js';
 import { autoReadyFor } from './lib/auto-ready.mjs';
-import { DEFAULT_AGENT, appOf, badAgent, defaultsFor, isAgent, isAutoOn, pickAgent, pickNote, setTicketApp } from './lib/agents.mjs';
+import { DEFAULT_AGENT, appOf, badAgent, defaultsFor, isAgent, isAutoOn, lockNote, pickAgent, pickNote, setTicketApp } from './lib/agents.mjs';
 import { claimTicketDevice, createWorktreeAndLaunchClaude, findExistingWorktree, requireAgent } from './lib/worktree.js';
 
 loadEnv();
@@ -406,15 +406,17 @@ async function main(): Promise<void> {
 
   // The agent, settled before anything is written or made.
   const unitApp = existing ? appOf(fs.readFileSync(existing.file, 'utf8')) : undefined;
+  const locked = lockNote(args.app, unitApp);
+  if (locked) fail(locked);
   const picked = pickAgent({ flag: args.app, ticket: unitApp, ...(args.app || existing ? {} : defaultsFor(root)), isTyped: true });
   const note = pickNote(picked);
   if (note) console.log(chalk.yellow(`  ${note}`));
-  if (!isAgent(picked.id)) fail(`this unit runs in "${picked.id}", which this version of Keel doesn't know: keel update, or pick one with --app`);
+  if (!isAgent(picked.id)) fail(`this unit runs in "${picked.id}", which this version of Keel doesn't know: keel update`);
   if (picked.id !== DEFAULT_AGENT && existing && isAutoOn(fs.readFileSync(existing.file, 'utf8'))) {
     const ready = autoReadyFor(picked.id, root);
     if (!ready.ok) fail(`${ready.reason} Or turn auto-mode off first (the AUTO switch on its card).`);
   }
-  requireAgent(picked.id);
+  requireAgent(picked.id, !!existing);
 
   // 4. Its state. Starting a unit again is not a reset: phases, PRs and time
   // stay. A state that is already there is never written again from here: the

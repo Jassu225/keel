@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import chalk from 'chalk';
 import { execSync, spawn, spawnSync, type SpawnSyncReturns } from 'child_process';
-import { DEFAULT_AGENT, absentNote, agentName } from './agents.mjs';
+import { DEFAULT_AGENT, absentFix, absentNote, agentName } from './agents.mjs';
 import { appsPresent } from './apps.mjs';
 import * as readline from 'readline';
 import { envWithoutLoaded, SCRIPTS_DIR } from './env.js';
@@ -347,10 +347,10 @@ export function warnAutoStops(app: string): void {
 }
 
 /** Stops a start whose agent can't run here, before anything is made: Codex missing, or not set up for Keel. Says why. */
-export function requireAgent(app: string): void {
+export function requireAgent(app: string, started = false): void {
   const absent = absentNote(app, appsPresent());
   if (absent) {
-    console.error(`keel start: ${absent}: pick another with --app`);
+    console.error(`keel start: ${absent}: ${absentFix(started)}`);
     process.exit(1);
   }
   if (app !== 'codex') return;

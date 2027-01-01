@@ -5,15 +5,14 @@
 // agent a ticket gets"). No dependencies: keel session start runs it on a bare install.
 //
 //   agents.mjs session <dir> [--app <id>] [--typed]   the agent for a session in <dir>, on stdout;
-//                                                     notes on stderr. With --app, the folder's
-//                                                     ticket is recorded as that agent's.
+//                                                     notes on stderr. A ticket's folder takes
+//                                                     only the ticket's own agent (lockNote).
 //   agents.mjs ticket <dir>                           the agent of the ticket in <dir>; nothing when none
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { appsPresent } from './apps.mjs'
-import { autoReadyFor } from './auto-ready.mjs'
 
 /** A new agent is one more entry here (and in keel-board's two lists). */
 export const AGENTS = [
@@ -58,6 +57,15 @@ export function pickAgent({ flag, ticket, mac, project, isTyped = false, present
   if (!isTyped && chosen !== builtin) return { id: builtin, from: 'builtin', skipped: chosen }
   return { id: chosen, from }
 }
+
+/**
+ * A ticket stays in the app it was started in: its sessions, tasks and waits are that app's. Why `flag` can't
+ * start it, or null. @param {string | undefined} flag @param {string | undefined} ticket the ticket's agent, undefined when it is new
+ */
+export const lockNote = (flag, ticket) =>
+  flag && ticket && flag !== ticket ? `this ticket was started in ${agentName(ticket)} and stays in it: leave --app out` : null
+/** What to do about an app this Mac lacks (absentNote). @param {boolean} started */
+export const absentFix = started => (started ? 'this ticket was started in it: install it, or go on with the ticket on a Mac that has it' : 'pick another with --app')
 
 /** The line for the person when a default was passed over, else null. */
 export function pickNote(picked) {
@@ -113,20 +121,13 @@ function main([cmd, dir = '.', ...rest]) {
   if (cmd !== 'session') { console.error('usage: agents.mjs session <dir> [--app <id>] [--typed] | ticket <dir>'); return 2 }
   const at = rest.indexOf('--app'), flag = at >= 0 ? rest[at + 1] : undefined
   if (at >= 0 && !isAgent(flag)) { console.error(`keel session start: ${badAgent(flag ?? '')}`); return 2 }
-  const file = stateFileOf(dir)
-  const picked = pickAgent({ flag, ticket: file ? appOf(readFileSync(file, 'utf8')) : undefined, ...(flag || file ? {} : defaultsFor(dir)), isTyped: rest.includes('--typed') })
-  if (!isAgent(picked.id)) { console.error(`keel session start: this ticket runs in "${picked.id}", which this version of Keel doesn't know: keel update, or pick one with --app`); return 1 }
+  const file = stateFileOf(dir), ticket = file ? appOf(readFileSync(file, 'utf8')) : undefined
+  const locked = lockNote(flag, ticket)
+  if (locked) { console.error(`keel session start: ${locked}`); return 1 }
+  const picked = pickAgent({ flag, ticket, ...(flag || file ? {} : defaultsFor(dir)), isTyped: rest.includes('--typed') })
+  if (!isAgent(picked.id)) { console.error(`keel session start: this ticket runs in "${picked.id}", which this version of Keel doesn't know: keel update`); return 1 }
   const absent = absentNote(picked.id, appsPresent())
-  if (absent) { console.error(`keel session start: ${absent}: pick another with --app`); return 1 }
-  if (flag && file) {
-    if (flag !== DEFAULT_AGENT && isAutoOn(readFileSync(file, 'utf8'))) {
-      const ready = autoReadyFor(flag, dir)
-      if (!ready.ok) { console.error(`keel session start: ${ready.reason} Or turn auto-mode off first (/keel:auto off).`); return 1 }
-    }
-    // Moved only to an agent that can start here: Codex says why when it can't.
-    if (flag === 'codex' && spawnSync(process.execPath, [join(SCRIPTS, 'codex-setup.mjs'), 'able'], { stdio: ['ignore', 'ignore', 'inherit'] }).status !== 0) return 1
-    setTicketApp(file, flag)
-  }
+  if (absent) { console.error(`keel session start: ${absent}: ${absentFix(!!file)}`); return 1 }
   const note = pickNote(picked)
   if (note) console.error(note)
   console.log(picked.id)

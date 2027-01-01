@@ -176,7 +176,7 @@ test('Keel in Codex', { skip }, async t => {
 
   await t.test("the plugins Claude Code has installed come into Codex with it, are on in a worktree only where the project's list has them, and the browser server runs in the worktree", async () => {
     const entry = n => [`${n}@keel`, [{ scope: 'user', installPath: join(market, 'plugins', n), version: '0.0.0' }]]
-    const optional = ['keel-linear', 'keel-messaging', 'keel-slack', 'keel-grain', 'keel-browser']
+    const optional = ['keel-linear', 'keel-messaging', 'keel-slack', 'keel-grain', 'keel-browser', 'keel-tasks']
     const installed = join(home, '.claude/plugins/installed_plugins.json'), file = join(wt, '.codex/config.toml')
     // Codex offers every plugin of the list; only what Claude Code has installed is installed (off).
     const offered = JSON.parse(execFileSync('codex', ['plugin', 'list', '--json', '--available', '-m', 'keel'], { env, encoding: 'utf8' }))
@@ -316,6 +316,27 @@ test('Keel in Codex', { skip }, async t => {
     assert.ok(JSON.parse(run.requests[0]).tools.some(x => x.name === 'update_plan'), 'the plan list is on')
     assert.deepEqual(timeLog().map(e => e.event), ['SessionStart', 'UserPromptSubmit', 'PostToolUse', 'Stop', 'SessionEnd'])
     assert.equal(timeLog()[0].phase, '2')
+  })
+
+  await t.test("keel-tasks: where the project has it, its tools take the place of Codex's own list, and a task they make is in the unit's folder", async () => {
+    const list = join(wt, 'workflow/me/units/t-1/tasks')
+    try {
+      switchOn('keel-tasks')
+      assert.equal(keel('worktree', wt).status, 0)
+      assert.match(readFileSync(join(wt, '.codex/config.toml'), 'utf8'), /\[tools\.update_plan\]\nenabled = false/)
+      Object.assign(env, { FAKE_ASK_TOOL: 'mcp__tasks.TaskCreate', FAKE_ASK: JSON.stringify({ subject: 'Add the column', description: 'In schema.ts' }) })
+      const run = await codexExec(wt, 'hello')
+      const tools = JSON.parse(run.requests[0]).tools, names = JSON.stringify(tools)
+      assert.ok(!tools.some(x => x.name === 'update_plan'), 'one list, not two')
+      for (const n of ['TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet']) assert.ok(names.includes(`"${n}"`), `${n}: ${tools.map(x => x.name)}`)
+      assert.match(run.requests[1], /Created #1: Add the column/, run.text)
+      assert.equal(JSON.parse(readFileSync(join(list, '1.json'), 'utf8')).description, 'In schema.ts')
+    } finally {
+      delete env.FAKE_ASK_TOOL; delete env.FAKE_ASK
+      rmSync(list, { recursive: true, force: true })
+      switchOn()
+      keel('worktree', wt)
+    }
   })
 
   await t.test("a project's own plugin of another marketplace: on in its worktrees only, whole; no session starts until its hooks are approved, and again after a release", async () => {
@@ -640,7 +661,7 @@ test('Keel in Codex', { skip }, async t => {
     writeFileSync(shim, was); chmodSync(shim, 0o755)
   })
 
-  await t.test('keel session start --app codex: the ticket becomes Codex\'s, the first message names the skill, Codex runs by itself', () => {
+  await t.test('keel session start --app codex: refused for a ticket of Claude Code; for Codex\'s own the first message names the skill, Codex runs by itself', () => {
     // The real codex for every question Keel asks it; only the session itself is printed, not run.
     const real = execFileSync('/bin/bash', ['-c', 'command -v codex'], { env, encoding: 'utf8' }).trim()
     put(join(home, 'bin/codex'), `#!/bin/bash\n[ "$1" = --no-daemon ] && { shift 9; printf 'CODEX|%s' "$@"; exit 0; }\nexec "${real}" "$@"\n`)
@@ -648,6 +669,11 @@ test('Keel in Codex', { skip }, async t => {
     const e = { ...env, PATH: `${home}/bin:${env.PATH}` }
     const start = (...a) => spawnSync(join(home, '.local/bin/keel'), ['session', 'start', ...a], { env: e, cwd: wt, encoding: 'utf8' })
     rmSync(join(wt, '.codex'), { recursive: true })
+    // The ticket was started in Claude Code: it stays there. From here on it is one started in Codex.
+    const file = join(wt, 'workflow/me/units/t-1/state.yaml'), refused = start('--app', 'codex', 'hi')
+    assert.equal(refused.status, 1, refused.stdout)
+    assert.match(refused.stderr, /was started in Claude Code and stays in it/)
+    writeFileSync(file, readFileSync(file, 'utf8').replace(/^worktree_dir:.*$/m, m => `${m}\napp: codex`))
     const first = start('--app', 'codex', "/keel:project-manager Let's work on ./w/ project")
     assert.equal(first.stdout, "CODEX|$keel:project-manager Let's work on ./w/ project", first.stderr)
     assert.match(readFileSync(join(wt, 'workflow/me/units/t-1/state.yaml'), 'utf8'), /^app: codex$/m)
@@ -751,8 +777,7 @@ test('Keel in Codex', { skip }, async t => {
       assert.ok(existsSync(join(codexHome, 'rules/keel-messaging.rules')))
     } finally { renameSync(away, folder) }
   })
-  await t.test('auto-mode in Codex: keel auto-ready wants a route to the master, and keel session start --app codex refuses an auto ticket without one', () => {
-    const state = join(wt, 'workflow/me/units/t-1/state.yaml'), was = readFileSync(state, 'utf8')
+  await t.test('auto-mode in Codex: keel auto-ready wants a route to the master', () => {
     const board = join(T, 'fake-board')
     const devices = d => { put(join(board, 'bin/keel-board'), `#!/bin/bash\n[ "$1 $2 $3" = "devices --json --cache" ] || exit 2\ncat <<'JSON'\n${JSON.stringify({ source: 'cache', devices: [d] })}\nJSON\n`); chmodSync(join(board, 'bin/keel-board'), 0o755) }
     const e = { ...env, KEEL_ROOT_KEEL_BOARD: board }
@@ -769,15 +794,7 @@ test('Keel in Codex', { skip }, async t => {
       assert.match(ready('--app', 'codex').stderr, /isn't switched on in this project on B, which runs the master/)
       devices({ label: 'B', self: false, masterProjects: ['trial-abc'], projectPlugins: { 'trial-abc': ['keel', 'keel-messaging'] } })
       assert.equal(ready('--app', 'codex').status, 0)
-      // A ticket in auto-mode moves to Codex only with a route.
-      writeFileSync(state, was.replace('worktree_dir', 'auto:\n  on: true\nworktree_dir'))
-      switchOn()
-      const start = (...a) => spawnSync(join(home, '.local/bin/keel'), ['session', 'start', ...a], { env: e, cwd: wt, encoding: 'utf8' })
-      const refused = start('--app', 'codex', 'hi')
-      assert.equal(refused.status, 1, refused.stdout)
-      assert.match(refused.stderr, /needs a route to the project's master/)
-      assert.equal(readFileSync(state, 'utf8'), was.replace('worktree_dir', 'auto:\n  on: true\nworktree_dir'), 'the ticket is as it was')
-    } finally { writeFileSync(state, was); switchOn() }
+    } finally { switchOn() }
   })
 
   await t.test('the Plannotator Inbox goes into Codex only when asked (--inbox), pre-approved; the doctor and autostops say what an auto run would stop at', () => {
@@ -805,7 +822,7 @@ test('Keel in Codex', { skip }, async t => {
 
   await t.test('what Codex has installed is asked for once per run, however many plugins; and a git marketplace upgrade has a 30 s limit', () => {
     const entry = n => [`${n}@keel`, [{ scope: 'user', installPath: join(market, 'plugins', n), version: '0.0.0' }]]
-    const optional = ['keel-linear', 'keel-messaging', 'keel-slack', 'keel-grain', 'keel-browser']
+    const optional = ['keel-linear', 'keel-messaging', 'keel-slack', 'keel-grain', 'keel-browser', 'keel-tasks']
     const installed = join(home, '.claude/plugins/installed_plugins.json'), was = existsSync(installed) ? readFileSync(installed, 'utf8') : null
     const log = join(T, 'codex-calls.log'), wrapper = join(T, 'codex-counting')
     writeFileSync(wrapper, `#!/bin/bash\necho "$*" >>"${log}"\nexec codex "$@"\n`); chmodSync(wrapper, 0o755)

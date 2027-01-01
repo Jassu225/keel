@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Starts the task list's MCP server (stdio) for this checkout.
+set -euo pipefail
+exec node "$(cd "$(dirname "$0")" && pwd)/tasks-mcp.mjs"

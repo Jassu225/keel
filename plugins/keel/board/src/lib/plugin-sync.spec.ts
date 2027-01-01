@@ -1,7 +1,7 @@
 // When the daemon runs keel setup sync (lib/plugin-sync.ts).
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { appliedChanges, appliedLists, externalSig, hasCheckoutHere, messagingDue, parseSyncOutput, projectsDue as due } from './plugin-sync.js';
+import { appliedChanges, appliedLists, externalSig, hasCheckoutHere, messagingDue, parseSyncOutput, projectsDue as due, tasksDue } from './plugin-sync.js';
 
 const projectsDue = (r: unknown, a: unknown, now: number) => due(r, a, now, () => true);
 
@@ -59,6 +59,15 @@ test('messagingDue: a second Mac or Codex turns it on; a person\'s removal, no l
   assert.deepEqual(why({ keelPlugins: ['keel-board@keel'] }, two), ['it is on 2 Macs'], 'a list from before the merge');
   assert.deepEqual(messagingDue(reg({}, false), two, () => true), [], 'its board is off on this Mac');
   assert.deepEqual(messagingDue(reg({}), two, () => false), [], 'no checkout here');
+});
+
+test('tasksDue: only where Codex can be used, and never again once a person took it off', () => {
+  const reg = (settings: object = {}) => ({ projects: { a: { name: 'A', roots: ['~/a'], settings: { keelPlugins: [], ...settings } } } });
+  const mac = (...apps: string[]) => ({ projectPlugins: { a: [] }, apps });
+  assert.deepEqual(tasksDue(reg(), [mac('claude'), mac('claude')], () => true), [], 'two Macs, no Codex');
+  assert.deepEqual(tasksDue(reg(), [mac('claude'), mac('codex')], () => true), [{ id: 'a', name: 'A', why: 'Codex can be used in it' }]);
+  assert.deepEqual(tasksDue(reg({ keelPluginsOff: ['keel-tasks@keel'] }), [mac('codex')], () => true), []);
+  assert.deepEqual(tasksDue(reg({ keelPlugins: ['keel-tasks@keel'] }), [mac('codex')], () => true), []);
 });
 
 test('externalSig: changes with a project’s outside plugins and nothing else', () => {

@@ -1236,6 +1236,19 @@ test('keel-claude: the task list id stays what the checkout\'s settings say; els
   assert.equal(id(mine), 'main', 'a main checkout keeps its branch name')
 })
 
+test("keel-claude: Claude Code's own task list is on; a value of the person's own stays", () => {
+  const f = fixture()
+  const mine = f.repo('mine')
+  f.add(mine)
+  f.imported()
+  const bin = join(f.base, 'bin')
+  mkdirSync(bin, { recursive: true })
+  writeFileSync(join(bin, 'claude'), '#!/bin/bash\necho "todo=${CLAUDE_CODE_ENABLE_TODO_TOOLS:-}"\n', { mode: 0o755 })
+  const go = (value: string) => f.run('keel-claude', ['hi'], { cwd: mine, env: { CLAUDE_CODE_ENABLE_TODO_TOOLS: value, PATH: `${bin}:${process.env.PATH ?? ''}` } }).out
+  assert.match(go(''), /^todo=1$/m)
+  assert.match(go('0'), /^todo=0$/m)
+})
+
 // ── 8. keel-setup doctor ──────────────────────────────────────────────────────
 
 test('doctor: the configured checkout must be on the project list', () => {

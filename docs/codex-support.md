@@ -66,7 +66,7 @@ mechanism can serve both apps:
 | Project instructions | `CLAUDE.md`, or `AGENTS.md` when there is no `CLAUDE.md` or `CLAUDE.local.md` in the folder or above it (2.1.277+) | `AGENTS.md`, up to 32 KiB unless raised. `@file` imports are not expanded | **Yes**: the text in `AGENTS.md`, and a `CLAUDE.md` holding only `@AGENTS.md`, which keeps working beside a `CLAUDE.local.md` | Codex tried; Claude Code docs |
 | Personal instructions, not committed | `CLAUDE.local.md`, added to the shared file | None that is added. `AGENTS.local.md` is ignored; `AGENTS.override.md` **replaces** `AGENTS.md` in that folder. `developer_instructions` in a trusted project's `.codex/config.toml` is added, but a launcher's own value would win over it | **Yes, with Keel's help**: keep `CLAUDE.local.md`; Keel's SessionStart hook adds it in Codex sessions | Codex files tried; the hook proposed |
 | Plan mode and plan review | `ExitPlanMode`; Plannotator hooks it | `/plan`; no `ExitPlanMode`. Plannotator reads the plan from the transcript in a `Stop` hook | **Mostly**: the skill writes the plan file in both; only the approval step differs | Docs, Plannotator's source |
-| Task list | `TaskCreate`, `TaskUpdate`, `TaskList`: one list per worktree (`CLAUDE_CODE_TASK_LIST_ID`), so a new session still has it. A task has a description and can wait for others | `update_plan`: a flat list of steps, each pending, in progress (one at a time) or completed. No description, no "waits for", and nothing found that carries it into a new session. Off by default in 0.178; `[tools.update_plan] enabled = true` in the worktree's config switches it on (Keel writes it) | **Mostly**: the skills say what to do with the list, `rules/codex.md` names the tool. The plan file's checkboxes are what lasts in both | Session (AGW-5), Codex's source |
+| Task list | `TaskCreate`, `TaskUpdate`, `TaskList`: one list per worktree (`CLAUDE_CODE_TASK_LIST_ID`), so a new session still has it. A task has a description and can wait for others | `update_plan`: a flat list of steps, each pending, in progress (one at a time) or completed. No description, no "waits for", and nothing found that carries it into a new session. Off by default in 0.178; `[tools.update_plan] enabled = true` in the worktree's config switches it on (Keel writes it) | **Mostly**: the skills say what to do with the list, `rules/codex.md` names the tool. The plan file's checkboxes are what lasts in both. Since keel 2.58.0 Codex gets keel-tasks' list, which has both; Claude Code keeps its own. A ticket stays in the app it was started in | Session (AGW-5), Codex's source |
 | Memory | `autoMemoryDirectory` | Own local store | **No**: separate at first | Docs |
 
 ### Hooks, and what the mods do today
@@ -273,19 +273,9 @@ when it ships.
   whole `SKILL.md` before following one; it names no skill.
 - **Phase 3:** Codex stopped once without a question or a reason. Refuse changes outside
   the unit's folder until the plan is approved, if its hooks can do that reliably.
-- **Task list.** In Phase 4 of AGW-5 Codex put the 14 tasks of the analysis into
-  `update_plan` before the code, and also into the plan file, as boxes under "### Tasks" in
-  each phase. It wrote the order into the names ("… after cleanup helpers"). What is left,
-  against Claude Code's list (see the table):
-  - the boxes in the plan file are the copy a new session, in either app, can go on from;
-    `rules/codex.md` now asks for them always (before, only luck: `implement-plan` asks for them
-    where there is no task tool)
-  - a task's details (files, changes, conventions) are only in the conversation: lost at a
-    compaction, and at a restart in the middle of Phase 4
-  - subagents that work side by side can't all show as in progress.
-- **`CLAUDE.local.md` and Claude Code's memory:** the rules ask Codex to read the first;
-  a hook should add it. The memory doesn't reach Codex at all.
-- **`state.yaml`:** which app ran each phase. `app` is one value for the whole ticket.
+- **`CLAUDE.local.md` and Claude Code's memory:** the rules ask Codex to read the first. Having a
+  hook add it is parked by the user (2027-01-01): a file named for one app is the wrong base where only
+  Codex is used; they think about one that names no app. The memory doesn't reach Codex at all.
 - **Phone:** waits for remote control in the ChatGPT workspace (asked Jon). The status
   line's two `-c` then have to move into the user's config.
 

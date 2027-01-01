@@ -33,6 +33,7 @@ Use MAXIMUM reasoning effort on the whole plan:
 - What depends on what among the tasks of each phase?
 - Which tasks of a phase touch DIFFERENT files and can safely run in parallel?
 - Which change the SAME files, or need another task's output, and must run in sequence?
+- Can a task be split, so that less has to wait for it?
 - Any gaps, ambiguities or conflicts in the plan?
 
 ## Step 3: Clarifying questions
@@ -55,12 +56,11 @@ TASK: Phase {N}: {imperative subject}
 FILES: {comma-separated list of the files to read and modify}
 CHANGES: {the exact changes to make, in detail}
 CONVENTIONS: {the project's conventions that apply to this task, written out}
-PARALLEL_GROUP: {phase number}.{group letter} (same group = can run in parallel; tasks sharing files get different groups in the same phase)
-BLOCKED_BY: {the task subjects this depends on, or 'None'}
+BLOCKED_BY: {the subjects of the tasks of the same phase it must wait for, or 'None'}
 
 Project conventions: {the project's own rules, copied from this session's context, where the project's plugin put them at its start; 'none' when the project has none}. Write the ones that apply to a task into its CONVENTIONS: the subagent that implements it sees nothing else.
 
-IMPORTANT: Be thorough. Every checkbox item in the plan must become a task; one already ticked (- [x]) is done and gets none. A phase whose boxes are all ticked is done: no task for its changes either. Group the tasks of a phase by the files they touch: same files = different parallel group (sequential), different files = same parallel group (parallel).
+IMPORTANT: Be thorough. Every checkbox item in the plan must become a task; one already ticked (- [x]) is done and gets none. A phase whose boxes are all ticked is done: no task for its changes either. A task waits only for a task whose output it needs, or for the earlier one of two that change the same file; each starts as soon as those are done, so name no other.
 ```
 
 ## Tasks from the analysis
@@ -69,9 +69,10 @@ First look at your task list: keep the tasks an earlier session left that match,
 - **Its title:** the task's subject, in the imperative ("Phase 1: Add the due date column to the schema").
 - **Its description:** its FILES, CHANGES and CONVENTIONS, and the path `{dir}/resources/codebase-research.md`.
 
-Then record on each task which others block it, from PARALLEL_GROUP and BLOCKED_BY:
+Then record on each task which others block it:
+- Those its BLOCKED_BY names. Two tasks of a phase that change the same file and don't name each other: the later waits for the earlier.
 - A task of phase N+1 is blocked by every task of phase N.
-- In one phase, tasks with different group letters share files: they run one after the other, the later blocked by the earlier.
-- In one phase, tasks with the same group letter get no block: they can run in parallel.
+
+A task an ended session left in progress: look at what of it is in the code, then have the rest done.
 
 **The list in the plan file** (no task list, or one that ends with the session or holds only titles): a `/keel:create_plan` plan has boxes only on its success criteria and P0 tests, not on its changes. Add each TASK to the plan as a `- [ ]` line at the end of its phase, under `### Tasks`. Those boxes are the task list the next session finds; tick one when its phase is committed, not when its subagent reports.

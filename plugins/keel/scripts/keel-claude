@@ -206,6 +206,10 @@ else
   fi
 fi
 
+# Claude Code's task list, which it leaves out on its newer models (Opus 5.6) unless this is set; a value of the
+# person's own stays. (Codex gets keel-tasks' in place of its own: codex-setup.mjs.)
+export CLAUDE_CODE_ENABLE_TODO_TOOLS="${CLAUDE_CODE_ENABLE_TODO_TOOLS:-1}"
+
 # The system prompt's additions: the Keel rules (in a project on the list), then
 # each --append-rules file. One file as it is; several joined into one, since
 # the launch passes a single --append-system-prompt-file. Claude records the

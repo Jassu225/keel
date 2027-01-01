@@ -29,7 +29,7 @@ import { phasesLast, schemaFile, workflowVersion, WORKFLOW_VERSION, type SlackTh
 import { autoBlock, mergeWithExistingState, withAutoBlock, type TicketWorkflowState } from './lib/ticket-state.js';
 import { parseSlackMessageUrl } from './lib/slack.js';
 import { claimTicketDevice, createWorktreeAndLaunchClaude, findExistingWorktree, offerCloudRestore, requireAgent, warnAutoStops } from './lib/worktree.js';
-import { DEFAULT_AGENT, badAgent, defaultsFor, isAgent, pickAgent, pickNote, setTicketApp } from './lib/agents.mjs';
+import { DEFAULT_AGENT, badAgent, defaultsFor, isAgent, lockNote, pickAgent, pickNote, setTicketApp } from './lib/agents.mjs';
 import { autoReadyFor } from './lib/auto-ready.mjs';
 import { guardSource } from './lib/source-guard.js';
 
@@ -461,16 +461,22 @@ ${chalk.cyan('Example:')}
     }
 
     // The agent, settled before anything is written or made.
+    const ticketApp = existingState ? (existingState.app ?? DEFAULT_AGENT) : undefined;
+    const locked = lockNote(flag, ticketApp);
+    if (locked) {
+      console.error(chalk.red(`keel start: ${locked}`));
+      process.exit(1);
+    }
     const picked = pickAgent({
       flag,
-      ticket: existingState ? (existingState.app ?? DEFAULT_AGENT) : undefined,
+      ticket: ticketApp,
       ...(flag || existingState ? {} : defaultsFor(baseDir)),
       isTyped: true, // a ticket follows the project's default whoever starts it (the board, the master, auto-mode)
     });
     const note = pickNote(picked);
     if (note) console.log(chalk.yellow(`  ${note}`));
     if (!isAgent(picked.id)) {
-      console.error(chalk.red(`keel start: this ticket runs in "${picked.id}", which this version of Keel doesn't know: keel update, or pick one with --app`));
+      console.error(chalk.red(`keel start: this ticket runs in "${picked.id}", which this version of Keel doesn't know: keel update`));
       process.exit(1);
     }
     if (picked.id !== DEFAULT_AGENT && (auto || existingState?.auto?.on)) {
@@ -483,7 +489,7 @@ ${chalk.cyan('Example:')}
       for (const w of ready.warnings) console.log(chalk.yellow(`  ${w}`));
       warnAutoStops(picked.id);
     }
-    requireAgent(picked.id);
+    requireAgent(picked.id, !!existingState);
 
     // Try to get Slack thread from ticket attachments, then prompt if not found.
     // A thread already recorded is reused as-is, so a reopen does not re-prompt.

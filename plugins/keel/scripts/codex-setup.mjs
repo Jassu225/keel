@@ -1375,11 +1375,11 @@ export function profileName(toml) {
 
 /**
  * plugins: the names to switch on besides keel; others: the same for other marketplaces' plugins, by id; mcp: the tables mcpTables made; gitDir + profile: a linked worktree's own git dir
- * (realpath) and the permission profile to name it in. A session writes the worktree's index and HEAD there, but not its
+ * (realpath) and the permission profile to name it in; hasTasks: keel-tasks' server is in `mcp`. A session writes the worktree's index and HEAD there, but not its
  * commondir, gitdir or config.worktree (they decide which config git reads outside the sandbox). Codex keeps `.codex/` read-only
  * in the sandbox, so a session can't widen this.
  */
-export function worktreeConfig({ plugins = [], others = [], mcp = [], writable = [], gitDir = null, profile = null }) {
+export function worktreeConfig({ plugins = [], others = [], mcp = [], writable = [], gitDir = null, profile = null, hasTasks = false }) {
   return `${MARK}: what Codex needs in this worktree. Kept out of git (.git/info/exclude).
 # CLAUDE.md is read where there is no AGENTS.md.
 project_doc_fallback_filenames = ["CLAUDE.md"]
@@ -1388,9 +1388,9 @@ ${writable.length ? `\n[sandbox_workspace_write]\nwritable_roots = [${writable.m
 [permissions.${tomlKey(profile)}.filesystem]
 ${[[gitDir, 'write'], [`${gitDir}/commondir`, 'read'], [`${gitDir}/gitdir`, 'read'], [`${gitDir}/config.worktree`, 'read']].map(([p, m]) => `${JSON.stringify(p)} = "${m}"`).join('\n')}
 ` : ''}
-# Its own plan list, off by default: the skills keep one.
+# ${hasTasks ? "Codex's own plan list is off: keel-tasks' is the one list." : "Codex's own plan list, off by default: the skills keep one."}
 [tools.update_plan]
-enabled = true
+enabled = ${!hasTasks}
 
 [plugins."keel@keel"]
 enabled = true
@@ -1420,11 +1420,12 @@ function worktree(arg) {
   const entry = projectEntries().find(p => (p?.roots ?? []).some(r => sameDir(expandHome(r), main)))
   const others = [...new Set([...(listedPlugins(main) ?? []).filter(isOther).filter(hasForm), ...externalOn(entry?.id)])]
   const seen = new Set()
-  const mcp = plugins.flatMap(n => { const root = rootOf(n); return root ? mcpTables(n, root, dir, process.env, seen) : [] })
+  const tables = Object.fromEntries(plugins.map(n => { const root = rootOf(n); return [n, root ? mcpTables(n, root, dir, process.env, seen) : []] }))
+  const mcp = Object.values(tables).flat(), hasTasks = !!tables['keel-tasks']?.length
   // A linked worktree (its git dir is not the common one) under a named permission profile gets its own git dir in that profile.
   const own = git(dir, 'rev-parse', '--absolute-git-dir'), shared = commonDirOf(dir)
   const gitDir = (() => { try { return own && shared && realpathSync(own) !== shared ? realpathSync(own) : null } catch { return null } })()
-  write(file, worktreeConfig({ plugins, others, mcp, writable: kb && existsSync(kb) ? [kb] : [], gitDir, profile: gitDir ? profileName(read(CONFIG) ?? '') : null }))
+  write(file, worktreeConfig({ plugins, others, mcp, writable: kb && existsSync(kb) ? [kb] : [], gitDir, profile: gitDir ? profileName(read(CONFIG) ?? '') : null, hasTasks }))
   const common = git(dir, 'rev-parse', '--path-format=absolute', '--git-common-dir')
   const exclude = join(common, 'info', 'exclude'), line = `/${rel}`
   const was = read(exclude) ?? ''

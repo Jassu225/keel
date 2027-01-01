@@ -94,6 +94,12 @@ export const OPTIONAL_PLUGINS: readonly OptionalPlugin[] = [
       ...command('slack'),
     ],
   },
+  {
+    key: 'keel-tasks@keel',
+    title: 'Task list',
+    does: 'For Codex: a task list that lasts through a restart, with what each task waits for, shown on the card. Claude Code has its own. Keel adds it by itself where Codex is used.',
+    steps: [],
+  },
 ];
 
 export const optionalPlugin = (nameOrKey: string): OptionalPlugin | undefined =>

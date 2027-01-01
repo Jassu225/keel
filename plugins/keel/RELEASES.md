@@ -2,6 +2,15 @@
 
 The entries below 2026-12-01 are kept as they were written, under the old names (`ks`, `ks-flow`, `ks-master`, `ks-browser`, marketplace `karmasuite`).
 
+## 2027-01-01
+
+- **A ticket stays in the app it was started in (keel 2.58.0):** `--app` chooses the app for new work only; on a ticket already started, the other app is refused with the reason. Tickets started before this stay in the app they are in now.
+- **Codex has a real task list (new plugin keel-tasks 0.1.0, keel 2.58.0):** each task has its full description and what it waits for, kept in the ticket's workflow folder, so it lasts through a restart. Codex's own had titles only and was gone with the session. It is added by itself to every project on a Mac with Codex; Claude Code keeps its own list and doesn't get the plugin.
+- **A plugin can say which apps it is for (keel 2.58.0):** `"apps": ["codex"]` in its `keel-plugin.json`. Settings → Plugins then shows "not needed" under Claude Code.
+- **A card's details show its tasks (keel 2.58.0):** a TASKS part with how many are done, each task's state and what it waits for, for Claude Code and Codex.
+- **The implementation starts a task as soon as it can (keel 2.58.0):** when one finishes, what it unblocked starts at once, at most 4 side by side. Before, a whole group had to finish first.
+- **Claude Code has its task list again (keel 2.58.0):** its newer models leave it out unless a setting is on. Keel now switches it on in the sessions it starts.
+
 ## 2026-12-31
 
 - **Knowledge base changes are checked against its own rules (keel 2.57.5):** after the writer is done, the session reads the knowledge base's `CLAUDE.md` itself and goes through every change before you see it, sources and times in particular. Before, only the writer read the rules, and what it got wrong could reach you.

@@ -33,7 +33,7 @@ The plan is `{dir}/resources/implementation-plan-{NN}.md`. `NN` is the number of
 2. **Analysis.** Read `references/analysis-and-tasks.md` and spawn its subagent. It returns clarifying questions and a task list. Put the questions to the user and wait for the answers.
 3. **Tasks.** Put every task of the analysis on your task list, each with what it waits for, before any implementation subagent starts. The full list is the contract. No task list, or one that ends with the session or holds only titles: the plan file's checkboxes are the list as well ("The list in the plan file" in that reference).
 4. **Each phase, in order,** finished and verified before the next starts. Read `references/phase.md` before the first.
-   - **Batches:** tasks on different files that need nothing from each other run in parallel, at most 4 subagents at once, spawned in one message. The others run in sequence.
+   - **Running them:** start a subagent for each task that waits for nothing, at most 4 at once. When one is done, start what it unblocked; don't wait for the others.
    - **Results:** read each report, and settle a reported problem before going on. Check yourself every file more than one task touched and what crosses tasks (shared interfaces, type changes that ripple). The rest you may spot-check. Mark a task in progress when its subagent starts, done when its result holds.
    - **Checks,** once all its tasks are done: the type check and the existing tests, run by you. No hook runs them.
    - **Summary:** when every check passes, show the phase summary and wait for the user's yes after their manual test, unless they said not to pause.

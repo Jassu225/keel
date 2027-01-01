@@ -139,10 +139,16 @@ test('keel session start: Codex as the default reaches a typed session outside a
   assert.match(run('claude-keel', ['hi']).stdout, /^CLAUDE .*hi$/m)
   ticket('codex')
   assert.match(run('claude-keel', ['hi']).stderr, /not set up for Keel/)
-  assert.match(run('claude-keel', ['--app', 'claude', 'hi']).stdout, /^CLAUDE .*hi$/m)
-  assert.equal(appOf(readFileSync(state, 'utf8')), 'claude', '--app moves the ticket')
-  assert.equal(run('claude-keel', ['--app', 'codex', 'hi']).status, 1)
-  assert.equal(appOf(readFileSync(state, 'utf8')), 'claude', 'not to an agent that cannot start')
+  // A ticket stays in the app it was started in, whichever that is.
+  for (const [own, other, name] of [['codex', 'claude', 'Codex'], ['claude', 'codex', 'Claude Code']]) {
+    ticket(own)
+    const r = run('claude-keel', ['--app', other, 'hi'])
+    assert.equal(r.status, 1)
+    assert.match(r.stderr, new RegExp(`this ticket was started in ${name} and stays in it`))
+    assert.doesNotMatch(r.stdout, /CLAUDE|CODEX/)
+    assert.equal(appOf(readFileSync(state, 'utf8')), own)
+  }
+  assert.match(run('claude-keel', ['--app', 'claude', 'hi']).stdout, /^CLAUDE .*hi$/m, 'its own app, named')
   rmSync(state)
 })
 
@@ -177,17 +183,6 @@ test('a session nobody typed (a new window: the master, the board) passes the de
   assert.match(r.stderr, /default agent is Codex/)
   ticket('codex')
   assert.equal(spawnSync(process.execPath, [join(SCRIPTS, 'lib/agents.mjs'), 'session', repo], { cwd: T, env, encoding: 'utf8' }).stdout.trim(), 'codex')
-  rmSync(state)
-})
-
-test('a ticket in auto-mode moves to Codex only where the session can reach the master', () => {
-  put(state, `version: 2\nworktree_dir: "${repo}"\nauto:\n  on: true\nunit:\n  identifier: T-1\n  name: "T"\n  url: null\nphases: []\n`)
-  const r = run('claude-keel', ['--app', 'codex', 'hi'])
-  assert.equal(r.status, 1)
-  assert.match(r.stderr, /Auto-mode in Codex needs a route to the project's master/)
-  assert.match(r.stderr, /keel-messaging, which isn't switched on in this project/)
-  assert.match(r.stderr, /turn auto-mode off first/)
-  assert.equal(appOf(readFileSync(state, 'utf8')), 'claude')
   rmSync(state)
 })
 
@@ -299,4 +294,15 @@ test('keel session id: the id of the session it runs in, in either app', () => {
   // Claude Code started from a Codex shell inherits its variable.
   assert.deepEqual(id({ CODEX_THREAD_ID: 'co', CLAUDE_CODE_SESSION_ID: 'cl', CLAUDE_PID: '7' }), [0, 'cl'])
   assert.deepEqual(id({}), [1, ''])
+})
+
+test('keel start: work already started stays in its app', () => {
+  project({})
+  const start = (...a: string[]) => run('keel-start', [...a, '--no-launch'])
+  const first = start('Lock me in')
+  assert.equal(first.status, 0, first.stderr)
+  const again = start('Lock me in', '--app', 'codex')
+  assert.notEqual(again.status, 0)
+  assert.match(again.stderr, /this ticket was started in Claude Code and stays in it/)
+  assert.equal(start('Lock me in', '--app', 'claude').status, 0)
 })

@@ -17,7 +17,7 @@ import { sameList } from './plugin-sync-plan.js';
  * failed    not installed: the last try failed (why)
  * hooks     Codex skips its hooks until the person approves them
  * broken    its hooks don't load
- * none      it has no Codex form
+ * none      not for this app: it has no Codex form, or (Claude Code) it says it is for other apps
  * ask       a program Keel needs, whose installer waits for the person's yes
  */
 export type PluginState = 'ok' | 'waiting' | 'pending' | 'off' | 'missing' | 'failed' | 'hooks' | 'broken' | 'none' | 'ask';
@@ -83,7 +83,7 @@ export interface StatusProject {
 
 const SYNC = 'keel setup sync';
 
-export function pluginStatus(projects: StatusProject[], has: { claude: boolean; codex: CodexStatus | null | 'absent' }): PluginStatus {
+export function pluginStatus(projects: StatusProject[], has: { claude: boolean; codex: CodexStatus | null | 'absent'; apps?: (key: string) => string[] | null }): PluginStatus {
   const codex = has.codex !== 'absent' && has.codex?.codex && has.codex.setUp ? has.codex : null;
   const out: PluginStatus = { apps: [...(has.claude ? (['claude'] as const) : []), ...(codex ? (['codex'] as const) : [])], projects: [] };
   if (!codex && has.codex !== 'absent') {
@@ -101,6 +101,7 @@ export function pluginStatus(projects: StatusProject[], has: { claude: boolean; 
       return { state: 'missing', why: `${app} doesn't have it here`, fix: SYNC };
     };
     const claudeCell = (key: string): PluginCell => {
+      if (has.apps?.(key)?.includes('claude') === false) return { state: 'none', why: 'Claude Code has this itself: the plugin is for other apps' };
       let best: PluginCell | null = null;
       for (const read of p.claude) {
         const { version, on } = read(key);
@@ -143,13 +144,13 @@ const WORDS: Record<PluginState, string> = {
 };
 /** The same for a person, a line each. */
 export function statusLines(s: PluginStatus): string[] {
-  const cell = (c: PluginCell) => [c.version, WORDS[c.state]].filter(Boolean).join(', ');
+  const cell = (c: PluginCell, none = WORDS.none) => [c.version, c.state === 'none' ? none : WORDS[c.state]].filter(Boolean).join(', ');
   const out: string[] = [];
   for (const p of s.projects) {
     out.push(p.name);
     if (p.problem) out.push(`  ${p.problem.why}${p.problem.fix ? ` → ${p.problem.fix}` : ''}`);
     for (const r of [...p.plugins, ...(p.external ?? [])]) {
-      out.push(`  ${r.key}: ${[r.claude && `Claude Code ${cell(r.claude)}`, r.codex && `Codex ${cell(r.codex)}`].filter(Boolean).join(' · ')}`);
+      out.push(`  ${r.key}: ${[r.claude && `Claude Code ${cell(r.claude, 'not needed')}`, r.codex && `Codex ${cell(r.codex)}`].filter(Boolean).join(' · ')}`);
       for (const c of [r.claude, r.codex]) if (c?.why && c.state !== 'none' && c.state !== 'failed') out.push(`    ${c.why}${c.fix ? ` → ${c.fix}` : ''}`);
     }
   }

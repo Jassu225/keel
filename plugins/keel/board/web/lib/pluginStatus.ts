@@ -102,8 +102,9 @@ const LABEL: Record<string, { text: string; tone: Tone }> = {
 };
 const RETRIED = new Set(['off', 'missing', 'failed']);
 
-function toCell(c: PluginCell | undefined, newest: string | undefined, keels: boolean): Cell | null {
+function toCell(c: PluginCell | undefined, newest: string | undefined, keels: boolean, app: AppId): Cell | null {
   if (!c) return null;
+  if (c.state === 'none' && app === 'claude') return { text: 'not needed', tone: 'quiet', ...(c.why ? { why: c.why } : {}) };
   // A newer Keel's state this board doesn't know: its own word, and its reason.
   const l = c.state === 'pending' && c.version ? { text: 'not on yet', tone: 'busy' as Tone } : (LABEL[c.state] ?? { text: c.state, tone: 'bad' as Tone });
   const more = { ...(c.why ? { why: c.why } : {}), ...(c.fix ? { fix: c.fix } : {}) };
@@ -180,7 +181,7 @@ export function pluginTable(devices: readonly DeviceDoc[], self: string, project
       const r = (row.outside ? status.external : status.plugins)?.find((x) => x.key === row.key);
       let asked = false;
       for (const app of apps) {
-        const c = toCell(r?.[app], newest.get(row.key), row.market === 'keel');
+        const c = toCell(r?.[app], newest.get(row.key), row.market === 'keel', app);
         row.cells[cellId(d.deviceId, app)] = c;
         // One yes answers for every app.
         if (c?.tone === 'bad' && !(asked && r?.[app]?.state === 'ask')) toFix++;

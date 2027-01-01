@@ -616,6 +616,16 @@ export interface LegacyProjectDoc {
 }
 
 /** A work-unit = a card. Its column is currentPhase. */
+/** One task of a card's list: what the board shows, without its description. */
+export interface CardTask {
+  id: string;
+  subject: string;
+  status: 'pending' | 'in_progress' | 'completed';
+  /** The unfinished tasks it waits for. */
+  waitsFor?: string[];
+  owner?: string;
+}
+
 export interface WorkUnitDoc {
   /** `<projectId>~<unitId>` = the doc id (lib/projects.ts cardUid). */
   uid: string;
@@ -663,6 +673,8 @@ export interface WorkUnitDoc {
   codexSessions?: LiveSession[];
   /** The card's Plannotator Inbox threads; null when none has anything for the person. */
   inbox?: InboxCardState | null;
+  /** Its session's task list (lib/tasks.ts); absent without one, and from an older daemon. */
+  tasks?: CardTask[];
   /** The entire parsed state.yaml, verbatim — so the board can surface any
    * field without new plumbing. The typed fields above are extracted from it
    * for convenient rendering. `app` (the ticket's agent: `claude` | `codex`,

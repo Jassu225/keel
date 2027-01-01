@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { SCRIPTS_DIR } from './env.js'
-import { type MacInput, type ProjectInput, installActions, mayTurnOn, userKeys } from './plugin-sync-plan.js'
+import { type MacInput, type ProjectInput, installActions, mayTurnOn, switchActions, userKeys } from './plugin-sync-plan.js'
 
 // ── planner ──
 
@@ -50,6 +50,21 @@ test('planner: what the move installs and may switch on leaves out keel-master, 
     notes: ["other@karmasuite: it does not depend on keel, so Keel does not install it (it stays each Mac's own)"],
   })
   assert.deepEqual(mayTurnOn('ks-suite@karmasuite', m, ['ks-master']), ['keel-grain@keel', 'keel@keel', 'ks-suite@karmasuite'])
+})
+
+test('planner: a plugin for Codex only is never installed or on in Claude Code, and is in Codex', () => {
+  const key = 'keel-grain@keel', list = [key, 'keel-browser@keel']
+  for (const userScope of [false, true]) {
+    const m: MacInput = { ...mac(userScope, ['keel@keel']), apps: (k) => (k === key ? ['codex'] : null), codex: { has: new Set(), hasManifest: () => true, worktrees: [] } }
+    const installs = installActions(proj(list), m).actions.filter((a) => a.kind === 'install')
+    assert.ok(!installs.some((a) => a.app === 'claude' && a.key === key))
+    assert.ok(installs.some((a) => a.app === 'claude' && a.key === 'keel-browser@keel'))
+    assert.ok(installs.some((a) => a.app === 'codex' && a.key === key))
+    assert.deepEqual(userKeys([proj(list)], m).keys, ['keel@keel', 'keel-browser@keel'])
+    // One an older Keel switched on there goes off.
+    const on = { ...m, claude: { ...m.claude!, enabled: () => ({ 'keel@keel': true, 'keel-browser@keel': true, [key]: true }) } }
+    assert.deepEqual(switchActions(proj(list, { roots: ['/r'] }), on).actions, [{ app: 'claude', kind: 'switch', file: '/r/.claude/settings.local.json', set: { [key]: false } }])
+  }
 })
 
 // ── end to end ──

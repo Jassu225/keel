@@ -745,6 +745,7 @@ that has Codex, which can reach the master for auto-mode only through it. The da
 plugins add keel-messaging@keel` and sends one notice. It leaves alone a project without a list or
 with its board off on this Mac, and one where a person took keel-messaging off: `keel project plugins remove`
 notes that in `settings.keelPluginsOff` (synced like the list), and `add` clears it.
+keel-tasks, Codex's task list, goes on the same way (`tasksDue`) for a project on a Mac that has Codex.
 
 ### Plugin jobs (`src/lib/plugin-jobs.ts`, `plugin-jobs-runner.ts`)
 
@@ -1273,7 +1274,7 @@ both (unknown argument or command) instead of starting a ticket without auto-mod
 `start-ticket <KAR-123> --app claude|codex` (`args.app`, only on `start-ticket`, only a
 known agent) hands `--app` to `keel start`, so the ticket runs in that agent; without it the
 project's default applies. An older daemon refuses the unknown argument, never starts the
-ticket in the wrong agent. `--auto` with `--app codex` works where `keel auto-ready` says the
+ticket in the wrong agent. A ticket already started in the other app is refused. `--auto` with `--app codex` works where `keel auto-ready` says the
 session can reach the master; keel drops `--rc` for a Codex session itself.
 
 **How a command runs:**

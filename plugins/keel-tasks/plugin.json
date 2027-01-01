@@ -1,0 +1,11 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "keel-tasks",
+  "version": "0.1.0",
+  "description": "Codex's task list, one per ticket: descriptions, statuses and dependencies, kept in the ticket's workflow folder",
+  "extensions": {
+    "com.openai": {
+      "hooks": {}
+    }
+  }
+}

@@ -15,6 +15,7 @@ A plugin can give Keel seven things:
 |---|---|---|
 | `events` | scripts run at a Keel event (today: a new worktree) | keel (`create-worktree`) |
 | `commands` | scripts a project's profile may name (a source's `start`) | keel (`keel start`) |
+| `apps` | the apps the plugin is for; left out: every app. Without `claude` in it, Keel neither installs it in Claude Code nor switches it on there, and the board's table says "not needed" (keel-tasks: `["codex"]`). To leave Codex out, give the plugin no Codex form | keel (`keel setup sync`) |
 | `masterPlugins` | master-only plugins a profile may load into the project's master session | keel (`keel master start`) |
 | `jobs` | background jobs | keel-board's daemon |
 | `data` | its own records in the board's shared store | keel-board (`keel board data`, the daemon) |
@@ -62,6 +63,7 @@ my-plugin/
   "commands": {
     "start-item": "scripts/start-item.sh"       // a profile names it as "my-plugin:start-item"
   },
+  "apps": ["codex"],                            // only for an app that lacks something; leave it out otherwise
   "masterPlugins": ["my-master"],               // a profile's master.plugins may then load "my-master"
   "jobs": [
     {

@@ -183,6 +183,14 @@ function masterPluginsOf(name: string, market: string): string[] {
   return Array.isArray(m) ? m.filter((x): x is string => typeof x === 'string') : [];
 }
 
+/** The apps plugin `key` says it is for (keel-plugin.json `apps`); null: it names none. */
+function appsOf(key: string): string[] | null {
+  const [name, market] = [key.replace(/@.*$/, ''), key.replace(/^[^@]*@/, '')];
+  const dir = market === KEEL_MARKET ? keelPluginFolders().get(name) : otherPluginDir(name, market);
+  const a = dir ? (json(path.join(dir, 'keel-plugin.json')) as { apps?: unknown } | null)?.apps : null;
+  return Array.isArray(a) && a.length ? a.filter((x): x is string => typeof x === 'string') : null;
+}
+
 /** `codexDirs` null: Claude Code only (the move). */
 function macInput(codexDirs: string[] | null): MacInput {
   let state = claude.loaded(codexDirs ?? []);
@@ -195,6 +203,7 @@ function macInput(codexDirs: string[] | null): MacInput {
     claude: state,
     codex: codexDirs ? codex.loaded(codexDirs) : null,
     keelPlugins: new Set(keelPlugins.keys()),
+    apps: appsOf,
     manifest: (name, market): Manifest | null => {
       const dir = market === KEEL_MARKET ? keelPlugins.get(name) : otherPluginDir(name, market);
       const m = dir ? json(path.join(dir, '.claude-plugin', 'plugin.json')) : null;
@@ -555,7 +564,7 @@ function status(): number {
       };
     });
   const inCodex = codex.present() ? codex.status() : 'absent';
-  const s = pluginStatus(projects, { claude: hasClaude, codex: inCodex });
+  const s = pluginStatus(projects, { claude: hasClaude, codex: inCodex, apps: appsOf });
   if (process.env.KEEL_TRY !== '1') addExternal(s, hasClaude, inCodex === 'absent' || !inCodex?.setUp ? null : inCodex);
   s.setup = setupDone();
   if (JSON_OUT) process.stdout.write(`${JSON.stringify({ state: 'ok', ...s })}\n`);

@@ -22,7 +22,7 @@
 // while the drawer slides out. The details close when the card goes (after a removal).
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Drawer, DrawerBackdrop, DrawerClose, DrawerContent, DrawerTitle } from '@ui-sdk/react/drawer';
-import type { InboxAddress, ReminderDoc, SessionDoc, WorkUnitDoc } from '@/lib/types';
+import type { CardTask, InboxAddress, ReminderDoc, SessionDoc, WorkUnitDoc } from '@/lib/types';
 import { useShared } from '@/lib/boardData';
 import { uidOf } from '@/lib/projects';
 import { cardDetails, formatMinutes, resumeLatest, workflowLabel, type DetailsSession, type ThreadLink } from '@/lib/cardDetails';
@@ -121,6 +121,29 @@ function Row({ label, children }: { label: React.ReactNode; children: React.Reac
     <div className="grid grid-cols-[8.5rem_minmax(0,1fr)] gap-3 text-[13px] leading-5">
       <span className="truncate text-slate-400">{label}</span>
       <span className="min-w-0 wrap-break-word text-slate-200">{children}</span>
+    </div>
+  );
+}
+
+const TASK_GLYPH: Record<CardTask['status'], { glyph: string; cls: string; says: string }> = {
+  completed: { glyph: '✓', cls: 'text-emerald-400', says: 'done' },
+  in_progress: { glyph: '●', cls: 'text-sky-300', says: 'in progress' },
+  pending: { glyph: '○', cls: 'text-slate-500', says: 'not started' },
+};
+
+/** One task of the session's list: its state, its title, and what it still waits for. */
+function TaskRow({ t }: { t: CardTask }) {
+  const g = TASK_GLYPH[t.status];
+  return (
+    <div className="flex gap-2 text-[13px] leading-5">
+      <span className={`w-3 shrink-0 text-center ${g.cls}`} role="img" aria-label={g.says} title={g.says}>
+        {g.glyph}
+      </span>
+      <span className="w-7 shrink-0 font-mono text-xs leading-5 text-slate-500">#{t.id}</span>
+      <span className={`min-w-0 wrap-break-word ${t.status === 'completed' ? 'text-slate-400' : 'text-slate-200'}`}>
+        {t.subject}
+        {t.waitsFor && <span className="text-slate-500"> · waits for {t.waitsFor.map((id) => `#${id}`).join(', ')}</span>}
+      </span>
     </div>
   );
 }
@@ -294,6 +317,7 @@ function DetailsPanel({
     d?.dueDate ? `Due ${d.dueDate}` : null,
   ].filter(Boolean);
   const workflowDir = unit.stateYamlPath ? unit.stateYamlPath.replace(/\/state\.ya?ml$/, '') : null;
+  const tasks = unit.tasks ?? [];
   const threads = unit.inbox?.threads ?? [];
   const waitsOnYou = threads.filter((t) => t.questions.length > 0).length;
   const color = statusColor(unit);
@@ -394,6 +418,14 @@ function DetailsPanel({
                 <strong>{formatMinutes(d.engagedMinutes)} engaged</strong>
               </Row>
             )}
+          </Section>
+        )}
+
+        {tasks.length > 0 && (
+          <Section title={`TASKS · ${tasks.filter((t) => t.status === 'completed').length} of ${tasks.length} done`}>
+            {tasks.map((t) => (
+              <TaskRow key={t.id} t={t} />
+            ))}
           </Section>
         )}
 
