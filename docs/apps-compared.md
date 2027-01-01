@@ -38,7 +38,7 @@ What a project's own plugin brings is compared in that plugin's repository (Karm
 | Nothing is changed before the plan is approved | Plan mode blocks it; in auto-mode only the text says so | In plan mode, yes; in auto-mode, or without plan mode, only the text says so |
 | Research subagents can't edit files | Blocked | Only their text says so |
 | Restart a ticket's session from outside it | Works | Works |
-| A project's own hooks after an update | Run at once | The person approves them again in `/hooks` |
+| A project's own hooks after an update | Run at once | The person approves them again in `/hooks`, unless the plugin uses one fixed entry in `~/.codex/hooks.json` |
 | Notice when an MCP server asks for input | Works | No such event |
 | A master's own project plugins | Whole plugin | Skills only |
 
@@ -227,7 +227,7 @@ Claude Code runs a shell hook per job (`hooks/hooks.json`, through `hooks/run.sh
 | Project's shared plugin list applied | **Keel** `keel setup sync` through `scripts/lib/apps/claude.ts` | **Keel** The same through `scripts/lib/apps/codex.ts` |
 | On in one project only | **App** The checkout's `.claude/settings.local.json`; its worktrees read it too | **Keel** Installed but off for the user; each worktree's `.codex/config.toml` switches it on, written at every start |
 | Plugins' MCP servers | **App** `.mcp.json` | **Keel** Written into each worktree's config, so they run in that worktree with its `KEEL_*` variables |
-| A project's own plugin | **App** Loaded whole | **Partly** Loaded whole with a `.codex-plugin/plugin.json`; its hooks need approval again at each release |
+| A project's own plugin | **App** Loaded whole | **Partly** Loaded whole with a `.codex-plugin/plugin.json`; its hooks need approval again at each release, unless it names one fixed entry in `~/.codex/hooks.json` (`userHooks`), which Keel checks |
 | Finding a plugin's files | **Keel** `keel root <plugin>` | **Keel** The same |
 | Update | **Keel** `keel update` | **Keel** `keel update`, which also brings Codex's copies level |
 | Open sessions after an update | **Keel** The module runs `/reload-plugins` when idle | **App** Hooks run the new version at once, skills come at the next message; the status line after a restart |

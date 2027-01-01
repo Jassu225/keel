@@ -244,7 +244,7 @@ Gemini CLI and Cursor are not researched yet (`backlog.md` has the entry).
 
 ## Still pending
 
-As of 2027-01-01 (keel 2.60.0). What is built is in `codex-v1-plan.md`, "As built". Remove a line
+As of 2027-01-01 (keel 2.61.0). What is built is in `codex-v1-plan.md`, "As built". Remove a line
 when it ships.
 
 **To do**
@@ -254,7 +254,7 @@ when it ships.
    KarmaSuite runs in Codex until its production guard was seen refusing a command there. A test, not a build.
 
 **In the backlog as entries of their own:** the person's own
-`allow` rules, shared memory, approving a plugin's hooks again at each release, `pr-review` from a Codex master.
+`allow` rules, shared memory, `pr-review` from a Codex master.
 
 **Also open**
 

@@ -507,6 +507,28 @@ test('withProfile: an empty config, one of comments, one that starts with a tabl
   }
 })
 
+test('userHooksOf: what a plugin needs in the person\'s hooks file; what cannot be read is never "none"', () => {
+  const of = (text: string | null) => { const d = tmp(); if (text !== null) writeFileSync(join(d, 'keel-plugin.json'), text); return m.userHooksOf(d) }
+  const one = { event: 'PreToolUse', command: 'x', setup: 'do y' }
+  assert.deepEqual(of(null), [])
+  for (const none of [{}, { jobs: [] }, { userHooks: {} }, { userHooks: { other: [one] } }]) assert.deepEqual(of(JSON.stringify(none)), [], JSON.stringify(none))
+  assert.deepEqual(of(JSON.stringify({ userHooks: { codex: [one] } })), [one])
+  for (const bad of ['{', '[1', 'null', ...[{ userHooks: null }, { userHooks: [] }, { userHooks: { codex: {} } }, { userHooks: { codex: [{ ...one, command: '' }] } }, { userHooks: { codex: [{ event: 'x', command: 'y' }] } }].map((v) => JSON.stringify(v))]) assert.equal(of(bad), 'bad', bad)
+})
+
+test('userHooksProblem: missing, not approved, switched off, another event or a plugin\'s own hook of that name all count as not there', () => {
+  const need = [{ event: 'PreToolUse', command: 'x', setup: 'do\n y' }], on = { command: 'x', eventName: 'preToolUse', trustStatus: 'trusted', enabled: true }
+  const p = (...hooks: object[]) => m.userHooksProblem('acme', need, hooks)
+  assert.equal(p(on), null)
+  assert.equal(p({ ...on, eventName: 'pre_tool_use' }), null)
+  assert.equal(p().fix, 'do y')
+  for (const other of [{ ...on, eventName: 'stop' }, { ...on, pluginId: 'acme@m' }, { ...on, command: 'x y' }]) assert.match(p(other).text, /is not in/)
+  assert.match(p({ ...on, trustStatus: 'untrusted' }).text, /until you approve it/)
+  assert.match(p({ ...on, enabled: false }).text, /switched off/)
+  assert.ok(m.userHooksProblem('acme', 'bad', [on]))
+  assert.equal(m.userHooksProblem('acme', [], []), null)
+})
+
 test('a write Codex cannot read is rolled back and said so', () => {
   const x = mac(PROFILE)
   const before = x.config()

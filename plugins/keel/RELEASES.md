@@ -4,6 +4,7 @@ The entries below 2026-12-01 are kept as they were written, under the old names 
 
 ## 2027-01-01
 
+- **A project's plugin can keep its Codex hook approval through releases (keel 2.61.0):** it uses one fixed entry in your own `~/.codex/hooks.json`, approved once, and names it in its `keel-plugin.json`. Keel then starts no Codex session where that entry is missing, not approved or switched off, and says what to do; `keel doctor` and Settings → Plugins show it too.
 - **A Codex ticket can be restarted from outside (keel 2.60.0):** `keel session restart <ticket>`, typed in another terminal or sent by the master, now replaces the ticket's Codex session as it does a Claude Code one. Before, it only printed the line to type. If a Claude Code session is open in the same worktree, it is left alone.
 - **Setup can make Codex's permission profile (keel 2.60.0):** on a Mac without one, `keel setup codex` offers to create it with the folders Keel needs, so a ticket's commits don't stop and ask. It shows what changes first and never touches a sandbox set-up of your own.
 - **Moving a one-Mac board online brings everything along (keel 2.59.1):** `keel board store-switch` now also copies what plugins saved on the board, such as messages between sessions, and keeps the Desk and unit numbering going, so no number is given twice. If another Mac's card already has the same Desk number, yours gets a new one and the command says which.

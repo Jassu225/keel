@@ -407,6 +407,35 @@ export function hooksDeclared(dir) {
   if (h !== undefined && h !== null) return named(h)
   return file ? (root ? 'unnamed' : 'yes') : 'no'
 }
+/**
+ * The entries of the person's own ~/.codex/hooks.json a plugin can't do without (its keel-plugin.json `userHooks.codex`:
+ * [{ event, command, setup }], docs/keel-plugins.md): one fixed command keeps its approval through the plugin's
+ * releases, which its own hooks don't. 'bad' when what is there can't be read: never taken for "needs none".
+ */
+export function userHooksOf(dir) {
+  const file = join(dir, 'keel-plugin.json')
+  if (!existsSync(file)) return []
+  const said = json(file)
+  if (!said || typeof said !== 'object') return 'bad'
+  const list = said.userHooks?.codex
+  if (said.userHooks === undefined || (said.userHooks && typeof said.userHooks === 'object' && !Array.isArray(said.userHooks) && list === undefined)) return []
+  const text = v => typeof v === 'string' && !!v.trim()
+  return Array.isArray(list) && list.every(h => text(h?.event) && text(h?.command) && text(h?.setup)) ? list : 'bad'
+}
+/** Why an entry of the person's own hooks file that plugin <id> needs would not run, given hooks/list; null when all do. */
+export function userHooksProblem(name, needs, hooks) {
+  if (needs === 'bad') return { text: `the hooks ${name} needs in ~/.codex/hooks.json can't be read from its keel-plugin.json (userHooks.codex)` }
+  const event = e => String(e ?? '').replace(/_/g, '').toLowerCase()
+  for (const n of needs) {
+    const there = hooks.filter(h => !h.pluginId && h.command === n.command && event(h.eventName) === event(n.event))
+    // A hook switched off in /hooks still says trusted.
+    if (there.some(h => ['trusted', 'managed'].includes(h.trustStatus) && h.enabled !== false)) continue
+    if (!there.length) return { fix: n.setup.replace(/\s+/g, ' ').trim().slice(0, 500), text: `a hook ${name} needs, maybe a guard, is not in ~/.codex/hooks.json` }
+    const off = there.some(h => ['trusted', 'managed'].includes(h.trustStatus))
+    return { approve: true, text: `Codex skips a hook ${name} needs, maybe a guard, ${off ? 'because it is switched off in /hooks' : 'until you approve it'}: ${n.command.replace(/\s+/g, ' ')}` }
+  }
+  return null
+}
 /** Why the hooks of plugin <id> would not all run, given what hooks/list said where it is on; null when they would. */
 function hooksProblem(id, hooks) {
   const v = codexHas(id)?.version
@@ -416,15 +445,17 @@ function hooksProblem(id, hooks) {
   const said = v ? hooksDeclared(copyOf(id, v)) : 'no'
   if (said === 'yes' && !mine.length) return { text: `Codex loads none of ${nameOf(id)}'s hooks, its guards too, though the plugin names them: its hooks file has something Codex doesn't take` }
   if (said === 'unnamed') return { text: `Codex loads none of ${nameOf(id)}'s hooks, its guards too: the plugin.json at its root doesn't name them (extensions."com.openai".hooks)` }
-  return null
+  return v ? userHooksProblem(nameOf(id), userHooksOf(copyOf(id, v)), hooks) : null
 }
+/** Whether plugin <id>, at Codex's version of it, has hooks that must be approved: its own, or entries it needs in the person's file. */
+const needsHooks = (id, v) => hooksDeclared(copyOf(id, v)) !== 'no' || userHooksOf(copyOf(id, v)).length > 0
 /** The `bin/` folders of the other marketplaces' plugins a folder switches on, joined as PATH has them: Claude Code puts a plugin's bin/ on PATH, Codex doesn't. */
 function bins(arg) {
   const dirs = othersOn(git(resolve(arg), 'rev-parse', '--show-toplevel') ?? resolve(arg)).map(id => rootOf(nameOf(id))).filter(Boolean).map(r => join(r, 'bin')).filter(d => existsSync(d) && !d.includes(':'))
   if (dirs.length) console.log(dirs.join(':'))
   return 0
 }
-const approveIn = dir => `In a terminal: cd ${JSON.stringify(dir)} && codex, then type /hooks, approve them and quit. Keel can't do that for you.`
+const approveIn = dir => `In a terminal: cd ${JSON.stringify(dir)} && codex, then type /hooks, approve what waits there (or switch it on) and quit. Keel can't do that for you.`
 /** Every plugin that isn't of the keel marketplace a folder's Keel config switches on. */
 const switchedOn = dir => { const text = read(join(dir, '.codex', 'config.toml')) ?? ''; return text.startsWith(MARK) ? enabledPlugins(text).filter(isOther) : [] }
 /** Plugins that don't build on Keel (`keel setup external`, lib/external.ts): their ids in Codex, all or one project's as switched on here. */
@@ -1254,7 +1285,7 @@ async function doctor() {
     if (!there) continue
     for (const id of othersOn(dir)) {
       const bad = hooksProblem(id, there.hooks)
-      line('codex:plugin-hooks', 'warn', !bad, bad ? `${p.name ?? p.id}: ${bad.text}; no Codex session starts there until then` : `${p.name ?? p.id}: the hooks of ${nameOf(id)} run in Codex`, bad?.approve ? approveIn(dir) : '')
+      line('codex:plugin-hooks', 'warn', !bad, bad ? `${p.name ?? p.id}: ${bad.text}; no Codex session starts there until then` : `${p.name ?? p.id}: the hooks of ${nameOf(id)} run in Codex`, bad?.approve ? approveIn(dir) : bad?.fix ?? '')
     }
   }
   sandboxLine(line)
@@ -1491,7 +1522,7 @@ async function ready(arg) {
   // A project's own plugin brings its connections and the guard on them together: never the one without the other.
   for (const id of othersOn(dir).filter(i => !lacking.includes(i))) {
     const bad = hooksProblem(id, state.hooks)
-    if (bad) { console.error(`keel: Codex was not started: ${bad.text}. ${bad.approve ? `${approveIn(dir)} Then start again.` : `The plugin has to be fixed first${inClaude('; or start')}`}`); return 1 }
+    if (bad) { console.error(`keel: Codex was not started: ${bad.text}. ${bad.approve ? `${approveIn(dir)} Then start again.` : bad.fix ? `${bad.fix.replace(/[.\s]*$/, '.')} Then start again.` : `The plugin has to be fixed first${inClaude('; or start')}`}`); return 1 }
   }
   return 0
 }
@@ -1541,8 +1572,8 @@ async function pluginStatus() {
     const silent = 'Codex did not say whether its hooks are approved'
     for (const id of [...listed(p).filter(isOther), ...externalOn(p.id)].filter(i => out.plugins[i]?.version)) {
       const h = there && switchedOn(dir).includes(id) ? hooksProblem(id, there.hooks) : undefined
-      if (h) bad[id] = { why: h.text, approve: !!h.approve, ...(h.approve ? { fix: approveIn(dir) } : {}) }
-      else if (h === undefined && hooksDeclared(copyOf(id, out.plugins[id].version)) !== 'no') bad[id] = { unknown: true, why: dir ? silent : 'whether its hooks are approved shows once the project has a Codex worktree here' }
+      if (h) bad[id] = { why: h.text, approve: !!h.approve, ...(h.approve ? { fix: approveIn(dir) } : h.fix ? { fix: h.fix } : {}) }
+      else if (h === undefined && needsHooks(id, out.plugins[id].version)) bad[id] = { unknown: true, why: dir ? silent : 'whether its hooks are approved shows once the project has a Codex worktree here' }
     }
     if (keels === undefined) keels = (there ?? await ask(HOME))?.hooks ?? null
     const mine = keels?.filter(isOurs) ?? [], open = unapproved(mine).length

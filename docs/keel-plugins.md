@@ -9,7 +9,7 @@ shared plugin list names it (`keel project plugins add <plugin>@<marketplace>`,
 depend on `keel` to be on a list. A plugin switched on only in Claude Code's own
 settings loads there, but Keel doesn't read its `keel-plugin.json`.
 
-A plugin can give Keel seven things:
+A plugin can give Keel these things:
 
 | Key | What it does | Who runs it |
 |---|---|---|
@@ -20,6 +20,7 @@ A plugin can give Keel seven things:
 | `jobs` | background jobs | keel-board's daemon |
 | `data` | its own records in the board's shared store | keel-board (`keel board data`, the daemon) |
 | `board` | its own pages on the board | keel-board's board |
+| `userHooks` | the entries it needs in the person's own hooks file of an app (see "Hooks that keep their approval") | keel (before a Codex session starts, `keel doctor`, the board's Plugins table) |
 | `sandbox` | the folders of its own its commands write, for a Codex permission profile (see "Sandbox folders") | keel (`keel setup codex`, its doctor) |
 
 And two keys about its own updates:
@@ -82,6 +83,7 @@ my-plugin/
       "on": { "record": "notes" }               // a record of its "notes" for this Mac arrived
     }
   ],
+  "userHooks": { "codex": [{ "event": "PreToolUse", "command": "…", "setup": "…" }] },  // entries it needs in ~/.codex/hooks.json
   "sandbox": { "write": ["data/cache"] },       // folders of its own its commands write: offered to a Codex permission profile
   "data": { "collections": ["notes"] },          // records in the shared store: my-plugin/notes
   "board": {
@@ -279,7 +281,7 @@ What Codex 0.179.0 does with it (measured):
 - **Hooks have to be approved** by the person (`/hooks`), and again after any change to the
   plugin, a skill's text or the version alone included. Codex skips the others without a word.
   Keel therefore starts no Codex session where such a plugin's hooks aren't approved or
-  aren't loaded. So a plugin released often asks for approval often.
+  aren't loaded. So a plugin released often asks for approval often; the next section has the way out.
 - **A guard needs `"onFailure": "block"`** on its hook entry (Claude Code knows it too):
   without it a hook that crashes or times out lets the call through. An unknown value there
   makes Codex drop the whole hooks file. A hook can deny or block, not ask.
@@ -288,6 +290,31 @@ What Codex 0.179.0 does with it (measured):
   it in later (keel-board's daemon runs it every 15 minutes).
 - **`bin/`:** Codex doesn't put it on PATH. Keel does, at the start of a session.
 - **MCP tools** are named `mcp__<server>__<tool>`, without the plugin's name, `-` as `_`.
+
+### Hooks that keep their approval: `userHooks`
+
+An entry in the person's own `~/.codex/hooks.json` is approved by its text and its place in the file, not by
+what it runs. So a plugin can have one fixed entry there, calling a small launcher of its own that finds the
+plugin's current folder (`keel root <plugin>`) and runs the hook. The person approves it once, and releases
+don't ask again. **What that gives up:** changed hook code then runs without Codex asking.
+
+```jsonc
+// keel-plugin.json (keel 2.61.0)
+"userHooks": {
+  "codex": [{
+    "event": "PreToolUse",
+    "command": "\"$HOME/.local/bin/my-hook\" guard",                        // as it stands in hooks.json
+    "setup": "run `! my-plugin-hooks install`, then approve it in Codex's /hooks"  // what the person is told when it is missing
+  }]
+}
+```
+
+- **Keel only checks.** Where the plugin is on, no Codex session starts while an entry is missing, not approved or
+  switched off, or while this part of the file can't be read. Putting the entry there is the plugin's own command, run by the person.
+- **The plugin's side:** `"hooks": {}` in `.codex-plugin/plugin.json` (left out, Codex loads `hooks/hooks.json` and asks at
+  each release). Append the entry at the end: one put before another takes that one's approval. `"onFailure": "block"` for a
+  guard. The launcher runs in every folder, so it leaves at once where the plugin is off, and refuses where the plugin is on but can't be found.
+- **An older Keel doesn't know this key** and would start a session without the check: add `"requires": { "keel": ">=2.61.0" }`.
 
 ## Master-only plugins: `masterPlugins`
 

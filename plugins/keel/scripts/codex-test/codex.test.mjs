@@ -340,7 +340,7 @@ test('Keel in Codex', { skip }, async t => {
   })
 
   await t.test("a project's own plugin of another marketplace: on in its worktrees only, whole; no session starts until its hooks are approved, and again after a release", async () => {
-    const acme = join(T, 'acme'), plugin = join(acme, 'plugins/acme-app'), id = 'acme-app@acme', kept = readFileSync(registry, 'utf8'), keptConfig = readFileSync(config, 'utf8')
+    const acme = join(T, 'acme'), plugin = join(acme, 'plugins/acme-app'), id = 'acme-app@acme', keptHooks = readFileSync(hooksFile, 'utf8'), kept = readFileSync(registry, 'utf8'), keptConfig = readFileSync(config, 'utf8')
     const known = join(home, '.claude/plugins/known_marketplaces.json'), keptKnown = readFileSync(known, 'utf8')
     const release = (version, root = null) => {
       put(join(acme, '.claude-plugin/marketplace.json'), JSON.stringify({ name: 'acme', owner: { name: 'x' }, plugins: [{ name: 'acme-app', source: './plugins/acme-app', version }] }))
@@ -436,6 +436,35 @@ test('Keel in Codex', { skip }, async t => {
       keel('update')
       assert.match(keel('ready', wt).stderr, /has something Codex doesn't take/)
 
+      // The other way: none of its own, one entry it needs in the person's hooks file (keel-plugin.json userHooks.codex).
+      const needed = '"$HOME/.local/bin/acme-hook" guard'
+      const guarded = version => {
+        release(version)
+        put(join(plugin, '.codex-plugin/plugin.json'), JSON.stringify({ name: 'acme-app', version, description: 'd', hooks: {} }))
+        put(join(plugin, 'keel-plugin.json'), JSON.stringify({ userHooks: { codex: [{ event: 'PreToolUse', command: needed, setup: 'run acme-hooks install, then approve it in /hooks' }] } }))
+        keel('update')
+      }
+      guarded('0.5.0')
+      r = keel('ready', wt)
+      assert.equal(r.status, 1)
+      assert.match(r.stderr, /a hook acme-app needs, maybe a guard, is not in ~\/\.codex\/hooks\.json\. run acme-hooks install, then approve it in \/hooks\. Then start again/)
+      assert.equal(seen().hooks.fix, 'run acme-hooks install, then approve it in /hooks')
+      const mine = JSON.parse(keptHooks)
+      mine.hooks.PreToolUse.push({ matcher: 'Bash', hooks: [{ type: 'command', command: needed, timeout: 5, onFailure: 'block' }] })
+      writeFileSync(hooksFile, JSON.stringify(mine))
+      assert.match(keel('ready', wt).stderr, /Codex skips a hook acme-app needs, maybe a guard, until you approve it[\s\S]*type \/hooks/)
+      const entry = (await asked(wt)).hooks.find(h => h.command === needed), before = readFileSync(config, 'utf8')
+      const state2 = more => writeFileSync(config, `${before}\n[hooks.state.${JSON.stringify(entry.key)}]\ntrusted_hash = "${entry.currentHash}"\n${more}`)
+      state2('')
+      r = keel('ready', wt)
+      assert.equal(r.status, 0, r.stderr)
+      assert.equal(seen().hooks, undefined)
+      assert.match(keel('doctor').stdout, /codex:plugin-hooks\twarn\t1/)
+      guarded('0.5.1')
+      assert.equal(keel('ready', wt).status, 0, 'a release asks for no new approval')
+      state2('enabled = false\n')
+      assert.match(keel('ready', wt).stderr, /switched off in \/hooks/)
+
       // Off the list: off in the worktree, left in Codex, and the session starts again.
       reg.projects['trial-abc'].keelPluginsApplied = []
       writeFileSync(registry, JSON.stringify(reg))
@@ -443,7 +472,7 @@ test('Keel in Codex', { skip }, async t => {
       assert.doesNotMatch(readFileSync(join(wt, '.codex/config.toml'), 'utf8'), /acme/)
       assert.equal(keel('ready', wt).status, 0)
     } finally {
-      writeFileSync(registry, kept); writeFileSync(known, keptKnown); writeFileSync(config, keptConfig)
+      writeFileSync(registry, kept); writeFileSync(known, keptKnown); writeFileSync(config, keptConfig); writeFileSync(hooksFile, keptHooks)
       keel('worktree', wt)
     }
   })

@@ -49,16 +49,6 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
     only", even when it has a Codex form.
   Built (keel 2.45.0): a project's own plugin with a Codex form follows the project's list in
   Codex too (`docs/keel-plugins.md`, "In Codex too"). Left from it:
-  - Codex drops the approval of a plugin's hooks at every release. KarmaSuite's repository
-    builds the way out for its plugins (user, 2027-01-01; given to its session): one fixed
-    entry in `~/.codex/hooks.json`, approved once, that finds the plugin's current folder.
-    Built there as `ks-karmasuite` 0.15.0, held back until Keel has its part: today a Codex
-    session would start with that entry missing or not approved, so without the guard.
-    To decide (user): how Keel checks it. Proposed by that session: a plugin names a check
-    command in `keel-plugin.json`, which Keel runs before a Codex session. Recommended here:
-    the plugin only names the entry it needs there, and Keel's own check (`codex-setup.mjs
-    ready`, which already asks Codex for every hook and its approval) refuses the session
-    without it: no new command to run, one place that decides.
   - A master-only plugin (`ks-master`) still gives a master in Codex its skills only.
 
 ## ks-flow
