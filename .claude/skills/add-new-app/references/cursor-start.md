@@ -8,7 +8,9 @@ The backlog entry "Make Keel work in Cursor and Gemini CLI too" in `docs/backlog
 
 **The user's decision (2027-01-01): "by Cursor CLI, I mean Grok Build CLI, the latest one".** Don't ask which app again. Cursor is now Grok Build: Cursor's CLI docs redirect to Grok Build's. Not the targets: the editor and its agents window, and the legacy `cursor-agent`.
 
-**First check: is `grok` there?** On 2027-01-01 Mac A had none, though the user had updated the app: `/Applications/Cursor.app` 3.36.4, whose own `grok-build` command opens the editor; `~/.grok/` held only the desktop app's files (`build-desktop`, `agent-host-daemon`); `cursor-agent` and `agent` in `~/.local/bin` were the legacy CLI of 2026-01-23. Mac B wasn't looked at. If `command -v grok` finds nothing, the install and the sign-in are the user's to do; the docs part of stage 1 can go on meanwhile.
+**It is on Mac A** (seen 2027-01-01, late evening): `~/.local/bin/grok`, a link to `~/.grok/bin/grok`, which leads to `~/.grok/downloads/agent-host-2.0.31-macos-aarch64`; `agent`, `agent-host` and `gork` are the same program. `~/.grok/auth.json` is there, so the user seems signed in; not started or measured yet. Mac B wasn't looked at. Updating the desktop app (`/Applications/Cursor.app`) doesn't bring the CLI, and that app's own `grok-build` command opens the editor.
+
+**Read its guide on disk first:** `~/.grok/docs/user-guide/*.md`, 29 pages that came with the install, so they should match the installed version: hooks (10), plugins (09), skills (08), project rules (12), sandbox (18), permissions (22), plan mode (19), sessions (17), headless (14), status line (25), config (05, 26). Pages 05, 08, 09, 10, 12, 14, 17, 18, 22 and 26 mention `.claude/`: read there what it loads of another app's files. Never read `auth.json`.
 
 Read in the docs on 2027-01-01, not tried:
 
@@ -52,7 +54,7 @@ The table below was filled partly from pages about the editor and partly from th
 | Sandbox, permissions | A docs page exists | Everything |
 | Subagents | Exist (plan mode applies in them) | Clean context, limits, events |
 | Sessions | Resume by id | Where session files are; names; a way to wake an idle session (ACP may be it) |
-| A model that isn't the maker's | A separate web search on 2027-01-01 (one pass; only a search summary of the maker's forum thread "Cursor CLI - Custom endpoint and api key support" was seen, not the thread) found no setting for a custom model endpoint in the terminal agent, only an open request on the maker's forum and a third-party relay. **That was about the old Cursor CLI, it seems:** Grok Build's overview links "Custom models" to its settings reference (`settings/reference#modelid`, not opened) | Read that section first: it decides how everything else is tested. If no endpoint can be set, there is no fake-model rung: `testing.md`, "If the app can't take another model" |
+| A model that isn't the maker's | **Yes, says its guide** (`11-custom-models.md`, 2.0.31, skimmed, not tried): `[model.<name>]` with `base_url` in `~/.grok/config.toml`, with sections for OpenAI's Chat Completions and Responses, Anthropic, and a local OpenAI-compatible server. So the fake-model rung looks possible | Try it first, in a throwaway `GROK_HOME`: it decides how everything else is tested. Whether it starts without a sign-in then |
 | Reading other apps' files | A search summary of its changelog (2027-01-01, not read) speaks of compatibility with Claude Code's hooks | What it loads from a checkout set up for Claude Code and Codex: likely the first surprise. `inventory-system.md`, "Beside the other apps' files" |
 | Skills in a shared folder | Plannotator installs one set of skills into `~/.agents/skills`, which (per its source, read 2026-12-17) Codex, Gemini CLI, Cursor and others read | Whether that is still so, and whether Keel wants it: Keel's skills must load only where Keel is switched on |
 
