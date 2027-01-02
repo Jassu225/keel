@@ -1,0 +1,45 @@
+#!/bin/bash
+# The browser of a test profile (`keel project browser`), started on that profile.
+# agent-browser runs this as its browser, with --user-data-dir=<profile>/data among
+# the arguments; <profile>/browser names the app ("Google Chrome", "Microsoft Edge").
+#   test-profile-browser <browser arguments…>     starts it
+#   test-profile-browser --check <profile folder>  exit 0 when profile and app are here
+# One browser at a time: a second one on the same folder would hand its page to the
+# first and quit, which would disturb the session testing there. So it is refused.
+# KEEL_APPS_DIR: where apps are, for tests.
+set -u
+
+app_of() { # <profile folder> → the browser's executable
+  local name dir
+  name="$(head -1 "$1/browser" 2>/dev/null)"
+  case "$name" in (''|.*|*/*) return 1 ;; esac
+  for dir in "${KEEL_APPS_DIR:-/Applications}" "$HOME/Applications"; do
+    [ -x "$dir/$name.app/Contents/MacOS/$name" ] && { printf '%s\n' "$dir/$name.app/Contents/MacOS/$name"; return 0; }
+  done
+  return 1
+}
+
+if [ "${1:-}" = "--check" ]; then
+  [ -d "${2:-}/data" ] && app_of "$2" >/dev/null
+  exit
+fi
+
+data=""
+for arg in "$@"; do case "$arg" in (--user-data-dir=*) data="${arg#*=}" ;; esac; done
+[ -n "$data" ] || { echo "test-profile-browser: no --user-data-dir" >&2; exit 2; }
+profile="$(dirname "$data")"
+exe="$(app_of "$profile")" || { echo "test-profile-browser: the browser of the test profile \"$(basename "$profile")\" isn't installed" >&2; exit 2; }
+
+# The browser's own lock: a link to <host>-<pid>. One left by a crash names a dead or another process.
+pid="$(readlink "$data/SingletonLock" 2>/dev/null)"; pid="${pid##*-}"
+case "$pid" in
+  (''|*[!0-9]*) ;;
+  (*) running="$(ps -ww -o command= -p "$pid" 2>/dev/null)"
+      # A sandbox may refuse `ps`: then a process with that number counts as the browser.
+      if [ -z "$running" ] && kill -0 "$pid" 2>/dev/null; then running="$data"; fi
+      if printf '%s' "$running" | grep -qF -- "$data"; then
+        echo "test-profile-browser: the test profile \"$(basename "$profile")\" is in use (process $pid): another session is testing with it, or its sign-in window is still open. Close that one first." >&2
+        exit 3
+      fi ;;
+esac
+exec "$exe" "$@"

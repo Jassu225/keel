@@ -17,7 +17,7 @@ Go through the plan's open boxes once and do what is left, except the P0 tests a
 
 ## 3. The P0 tests
 
-You run them, in the browser with the agent-browser tools (keel-browser's `test-video` skill, `keel-browser:test-video`, says how to sign in and to choose the data). Never in production: an app running on this machine can still use the production database, so find out which one it uses before a test that writes. When it is production, or you can't tell, ask the user (auto-mode: those P0s are NOT RUN).
+You run them, in the browser with the agent-browser tools, and record them. **First invoke keel-browser's skill `keel-browser:test-video` and read all of it**, also when you read it earlier in this session or are running the tests again: it says how to choose the data, sign in, test and record. Don't drive the browser without it. Never in production: an app running on this machine can still use the production database, so find out which one it uses before a test that writes. When it is production, or you can't tell, ask the user (auto-mode: those P0s are NOT RUN).
 
 - **Everything ready first.** Before the first test, make that skill's table of needs for all the P0s together, from each one's **Needs** (an older plan: **Data**), and create what is missing. In auto-mode look in the ticket's Inbox thread for what the user answered since the plan.
 - **What only the user can give** (a sign-in, a second account, a missing env file): ask for all of it at once. Outside auto-mode ask here and wait; in auto-mode it goes to them in the Inbox, not to the master. Never look for a secret elsewhere.
@@ -26,11 +26,11 @@ You run them, in the browser with the agent-browser tools (keel-browser's `test-
 - **The plan:** tick a P0's Test box when its test passed, and the manual boxes this showed.
 - **No agent-browser tools in this session:** outside auto-mode give the user the P0s with their steps, say that keel-browser would run them, and wait for their results. In auto-mode every P0 that needs the browser is NOT RUN.
 
-**Auto-mode: one review video** for the whole change. Outside auto-mode, record only when the user asks for it.
+**One review video** for the whole change, in every mode. Leave it out only when the user says so.
 
 - A P0 without the mark `(no video)` is recorded as its own part: `raw-N.webm` + `chapters-N.json`, N in the plan's P0 order. There is one title card per check, so a P0 may have several chapters. Output goes where the skill puts it (`.keel-test-runs/<ticket number>/`).
 - A P0 marked `(no video)` has no part, no title card, no chapter. Its PASS or FAIL and its evidence go in `report.md`.
-- Only the mark skips the recording. When an unmarked P0 turns out to have nothing on screen, ask the master (`question`) whether it may be marked. On a yes, add the mark to the plan.
+- Only the mark skips the recording. When an unmarked P0 turns out to have nothing on screen, ask whether it may be marked: the user, in auto-mode the master (`question`). On a yes, add the mark to the plan.
 - After a fix, record that P0's part again, replacing only its two files.
 - Join: one `finish-video.mjs` run over every part (the skill's step 5, parts form) makes `review.mp4` + `review.vtt`. Write `report.md` beside them. When every P0 is marked, there is no video, and `report.md` goes in the same folder.
 - The parts are intermediates: never present them as videos to watch.
@@ -49,7 +49,9 @@ Docs the project keeps beside its code (a docs folder, READMEs) and wants in ste
 
 Say: the PR link; the review's outcome; per P0 PASS, FAIL or NOT RUN with what was checked (not run: why); the docs written; the test data created; the plan's boxes that stay open, and why; when the project has a knowledge base, that it is updated once they say the change is released.
 
+Add the path of the one review video and of its transcript, and each P0's chapter start time (a `(no video)` one: its evidence in a line). Never report before the final video is ready, unless every P0 is `(no video)` or the user wanted none.
+
 - **Outside auto-mode:** here, in the chat, one line per P0.
-- **Auto-mode:** one message in the Plannotator Inbox (`plannotator_inbox`; the `plannotator` skill says how), in this ticket's thread. Add the path of the one review video and of its transcript, and each P0's chapter start time (a `(no video)` one: its evidence in a line). Never stop before the final video is ready, unless every P0 is `(no video)`.
+- **Auto-mode:** one message in the Plannotator Inbox (`plannotator_inbox`; the `plannotator` skill says how), in this ticket's thread.
 
 Then "Wait for the release" in SKILL.md.

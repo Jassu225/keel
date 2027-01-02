@@ -138,7 +138,8 @@ Claude Code runs a shell hook per job (`hooks/hooks.json`, through `hooks/run.sh
 | Task list | **App** Its own, one per worktree (`CLAUDE_CODE_TASK_LIST_ID`), switched on by `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` | **Keel** keel-tasks' MCP server, with the same four tools; files in the ticket's `tasks/`. Codex's `update_plan` is switched off | **App** `TodoWrite` (measured); comes back with a resumed session, not in a new one (docs) |
 | `state.yaml` broken: agent is told | **Keel** `time-log.sh` after a tool call (`lib/state-check.sh`) | **Keel** `keel-hook`, the same check | **Keel** The same check, from `PostToolUse` (proposed) |
 | Time per phase | **Keel** `scripts/time-log.sh` and `keel time` | **Keel** The same script, called by `keel-hook` with `KEEL_APP=codex` | **Keel** The same script (proposed) |
-| Test video | **Keel** keel-browser's MCP server and `test-video` | **Keel** The same | **Keel** The same (proposed); a plugin's MCP server starts in the worktree (measured), keel-browser's own not tried |
+| Test video | **Keel** keel-browser's MCP server and `test-video` | **Keel** The same | **Keel** The same (proposed); a plugin's MCP server starts in the worktree (measured), keel-browser's own used in the real try |
+| Tests signed in with a test profile (`keel project browser`) | **Keel** keel-browser's launcher, in any Chromium browser | **Keel** The same | **Keel** The same |
 
 ## 8. Auto-mode
 

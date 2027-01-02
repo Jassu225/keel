@@ -17,6 +17,7 @@ import {
 import { useShared } from '@/lib/boardData';
 import { LayerBadge } from '@/components/LayerBadge';
 import { AgentSettings } from '@/components/AgentSettings';
+import { BrowserSettings } from '@/components/BrowserSettings';
 import { PluginsSettings } from '@/components/PluginsSettings';
 import { ProfileSettings } from '@/components/ProfileSettings';
 import { ProjectsSettings } from '@/components/ProjectsSettings';
@@ -1064,6 +1065,8 @@ export default function Settings() {
             <MastersSection projectId={projectId} />
 
             <AgentSettings projectId={projectId} />
+
+            <BrowserSettings key={`browser-${projectId}`} projectId={projectId} />
 
             <PluginsSettings key={projectId} projectId={projectId} />
 

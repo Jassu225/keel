@@ -499,6 +499,21 @@ ksp_project_config_json() {
   ' "$file" 2>/dev/null
 }
 
+# This Mac's override $1 (its dotted key) for the project the folder $2 (default: the
+# current one) is in. Exit 1, printing nothing, without one. Only the override counts,
+# never a value in the synced `settings`: what is read here is this Mac's own choice.
+ksp_override() {
+  local file root entry value
+  file="$(ksp_registry_read)"
+  [ -s "$file" ] || return 1
+  root="$(ksp_main_root "${2:-$PWD}")" || return 1
+  entry="$(_ksp_entry "$root" "$file")" || return 1
+  value="$(jq -r --arg id "$(printf '%s' "$entry" | cut -f2)" --arg key "$1" \
+    '.projects[$id].overrides? | objects | .[$key] | strings' "$file" 2>/dev/null)"
+  [ -n "$value" ] || return 1
+  printf '%s\n' "$value"
+}
+
 # ── keel-board ─────────────────────────────────────────────────────────────────
 
 # The id of the project the folder $1 (default: the current one) is in, when

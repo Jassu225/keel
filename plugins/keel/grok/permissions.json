@@ -8,7 +8,7 @@
     "keel setup remote-control", "keel setup shims", "keel setup dev", "keel setup copies", "keel setup sync", "keel setup external",
     "keel setup claude-installs", "keel setup deps", "keel setup memory", "keel setup codex", "keel setup grok",
     "keel project add", "keel project remove", "keel project reid", "keel project set", "keel project prefix", "keel project override",
-    "keel project plugins", "keel project agent", "keel project sync-write", "keel project import-legacy",
+    "keel project plugins", "keel project agent", "keel project browser", "keel project sync-write", "keel project import-legacy",
     "keel project profile*--set*", "keel project profile*--unset*", "keel project profile set", "keel project profile unset",
     "keel project profile import", "keel project profile replace",
     "keel session restart*--master*", "keel session restart*--stop*", "keel session restart*--force*", "keel session restart*--handoff*",

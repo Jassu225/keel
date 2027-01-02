@@ -34,10 +34,33 @@ enabled in that project (`keel doctor` says which).
     `KEEL_BROWSER_TOOLS`.
   - **Window size:** 1512×982 (a 14" MacBook Pro screen, in points), hidden
     or visible. Set `KEEL_BROWSER_WINDOW=WxH` to override.
-  - **Browser:** agent-browser launches its own Chrome (found from your
-    installed one) with a clean profile, hidden by default. None of your
-    Chrome profiles, accounts or tabs are reachable from it, and it never
+  - **Browser:** agent-browser launches its own Chrome with a clean profile,
+    hidden by default. None of your Chrome profiles, accounts or tabs are
+    reachable from it, and it never
     attaches to your running Chrome.
+  - **Test profiles, for apps behind a real sign-in:** Google refuses a sign-in
+    typed in an automated browser, so an app behind Google (or behind Vercel with
+    Google) can't be tested with a clean one. `keel project browser <name>` makes a
+    browser profile that Keel keeps only for tests and opens it in a normal window of
+    your browser: sign in there to the sites the tests need (not to the browser itself: no
+    sync), then quit it (Cmd-Q). The project's tests on this
+    Mac then start on it, from the next session. The board's Settings, "Browser
+    tests", does the same.
+    - `--browser chrome|edge|brave|vivaldi|chromium` picks the browser; the profile
+      stays with it, for the sign-in and the tests. Several projects may share a
+      profile. `keel project browser --sign-in` opens it again, `none` goes back to a
+      clean browser, and no argument lists them.
+    - **Your own browser profiles are never read.** An agent can use every account you
+      sign in to in the test profile, mail included, so sign in only to what the tests
+      need. The skill tells it to stay on the app; nothing blocks the rest.
+    - **Its sign-ins are not protected by the Keychain:** agent-browser starts a profile
+      folder without it, so the sign-in window has to as well. Only your user can read
+      the folder (`~/.keel/plugins/keel-browser/data/profiles/<name>/`), but any program
+      you run can. To sign out for good, sign out of the sites, then delete the folder.
+    - One browser at a time per profile: a second session is refused
+      (`scripts/test-profile-browser`) until the first one's browser closes.
+    - A company's policy may block an automated browser, or a sign-in outside its
+      managed profile.
   - **A saved sign-in per checkout:** the launcher sets
     `AGENT_BROWSER_RESTORE=keel`, so agent-browser saves the browser's
     cookies and storage under `~/.agent-browser/namespaces/ks-browser/` and
@@ -147,4 +170,5 @@ session). The `AGENT_BROWSER_*` overrides
 (`AGENT_BROWSER_SESSION`, `AGENT_BROWSER_RESTORE`, `AGENT_BROWSER_ENCRYPTION_KEY`)
 never reach the launcher in Codex: it always names the browser after the
 checkout, saves the sign-in under `keel`, and takes the encryption key from
-the login Keychain. To change one, use Claude Code, or edit the launcher.
+the login Keychain. The test profile chosen for the project works there too:
+the launcher reads it itself. To change one, use Claude Code, or edit the launcher.

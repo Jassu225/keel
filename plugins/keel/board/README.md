@@ -1189,6 +1189,9 @@ single `removeCommand`), never in the store, since it runs through a shell.
   Mac's own choice (`overrides.agent`, never shared). Same as `keel project agent`. It
   counts for what a person types (`keel start`, `keel session start`); the master, the
   board and auto-mode start Claude Code for now.
+- **Browser tests** (Project settings, where keel-browser is on) — the test profile (a
+  browser profile Keel keeps for tests, signed in to once by hand) the project's tests use, or none. This Mac's own choice, never in the store: the
+  page reads and sets it with `keel project browser` (`/api/browser-profiles`).
 - **Master** (Project settings) — the selected project's master: the **device** that runs its
   master (None, or a device that is not forgotten and **follows the project**, since a daemon runs a master only for a project it follows; an asleep one is marked; the server refuses any other with a 409), the
   master's **status** (live, busy, starting, stopped, down, none, or "device

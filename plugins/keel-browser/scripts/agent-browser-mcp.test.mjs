@@ -2,7 +2,7 @@
 // no network, no Keychain, no real browser. Run it: node --test plugins/keel-browser/scripts/agent-browser-mcp.test.mjs
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, test } from 'node:test'
@@ -162,4 +162,70 @@ test("a home folder with an apostrophe in its name (O'Brien) does not break the 
   assert.equal(r.status, 0, r.stderr)
   assert.match(r.stdout, /^ran 2\.0\.0 mcp --tools core,debug,state,tabs$/m, r.stdout + r.stderr)
   assert.ok(existsSync(join(odd, '.keel/plugins/keel-browser/data/agent-browser/2.0.0/node_modules/.bin/agent-browser')), 'installed under that home')
+})
+
+// ── the test profile chosen for a project (`keel project browser`) ───────────
+const showEnv = '#!/bin/bash\nfor k in PROFILE EXECUTABLE_PATH NAMESPACE RESTORE STATE; do n="AGENT_BROWSER_$k"; echo "$k=${!n-<unset>}"; done\n'
+const seen = r => Object.fromEntries(r.stdout.split('\n').filter(l => l.includes('=')).map(l => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]))
+const project = join(T, 'project'), worktree = join(T, 'project-wt'), STARTER = join(HERE, 'test-profile-browser')
+mkdirSync(project)
+for (const a of [['init', '-q', '-b', 'main'], ['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '--allow-empty', '-m', 'x'], ['worktree', 'add', '-q', worktree]]) spawnSync('git', ['-C', project, ...a])
+function profileHome(chosen, app = 'Microsoft Edge') {
+  const h = mkdtempSync(join(T, 'profile-')), dir = join(h, '.keel/plugins/keel-browser/data/profiles/work')
+  exe(join(h, '.local/bin/keel'), `#!/bin/bash\n[ "$1 $2" = "root keel" ] && echo "${KEEL}"\n`)
+  exe(join(h, '.keel/plugins/keel-browser/data/agent-browser/9.0.0/node_modules/.bin/agent-browser'), showEnv)
+  exe(join(h, 'apps/Microsoft Edge.app/Contents/MacOS/Microsoft Edge'), '#!/bin/bash\necho "edge $*"\n[ -n "$STAY" ] && sleep 20\nexit 0\n')
+  mkdirSync(join(dir, 'data'), { recursive: true })
+  writeFileSync(join(dir, 'browser'), `${app}\n`)
+  mkdirSync(join(h, '.keel/config'), { recursive: true })
+  const overrides = chosen ? { 'plugins.keel-browser.testProfile': chosen } : {}
+  writeFileSync(join(h, '.keel/config/projects.json'), JSON.stringify({ v: 1, projects: { p: { id: 'p', name: 'p', remotes: [], roots: [project], overrides } } }))
+  return { HOME: h, KEEL_APPS_DIR: join(h, 'apps'), KEEL_AGENT_BROWSER_VERSION: '9.0.0', dir }
+}
+const startIn = (cwd, { dir: _dir, ...extra }) => spawnSync('/bin/bash', [LAUNCHER], { env: { ...env, ...extra }, cwd, encoding: 'utf8', timeout: 60_000 })
+
+test('a chosen test profile: its folder, its own browser, nothing saved beside it, in the worktrees too', () => {
+  const extra = { ...profileHome('work'), AGENT_BROWSER_STATE: '/x' }
+  for (const cwd of [project, worktree]) {
+    const r = startIn(cwd, extra), got = seen(r)
+    assert.equal(got.PROFILE, join(extra.dir, 'data'), r.stderr)
+    assert.equal(got.EXECUTABLE_PATH, STARTER)
+    assert.match(got.NAMESPACE, /^ks-[0-9a-f]{7}$/)
+    assert.equal(got.RESTORE, '<unset>')
+    assert.equal(got.STATE, '<unset>')
+  }
+})
+
+test('no choice, whatever the environment says: a clean browser with its saved sign-in', () => {
+  const got = seen(startIn(project, { ...profileHome(null), AGENT_BROWSER_PROFILE: 'Default', AGENT_BROWSER_EXECUTABLE_PATH: '/x' }))
+  assert.deepEqual([got.PROFILE, got.EXECUTABLE_PATH, got.NAMESPACE, got.RESTORE], ['<unset>', '<unset>', 'ks-browser', 'keel'])
+})
+
+test('a profile that is gone, a path, or a browser that is not installed: a clean browser, and it says so', () => {
+  for (const h of [profileHome('gone'), profileHome('../profiles/work'), profileHome('work', 'Vivaldi')]) {
+    const r = startIn(project, h), got = seen(r)
+    assert.equal(got.PROFILE, '<unset>')
+    assert.equal(got.RESTORE, 'keel')
+    assert.match(r.stderr, /keel project browser/)
+  }
+})
+
+test('the starter runs the browser of the profile, and refuses a second one on a profile in use', () => {
+  const { dir, ...extra } = profileHome('work'), arg = `--user-data-dir=${join(dir, 'data')}`
+  const run = () => spawnSync(STARTER, ['--x', arg], { env: { ...env, ...extra }, encoding: 'utf8' })
+  assert.equal(run().stdout, `edge --x ${arg}\n`)
+  const first = spawn(STARTER, [arg], { env: { ...env, ...extra, STAY: '1' }, stdio: 'ignore' })
+  try {
+    symlinkSync(`my-host.local-${first.pid}`, join(dir, 'data/SingletonLock'))
+    spawnSync('sleep', ['0.5'])
+    const second = run()
+    assert.equal(second.status, 3, second.stdout)
+    assert.match(second.stderr, /"work" is in use/)
+  } finally {
+    first.kill()
+  }
+  rmSync(join(dir, 'data/SingletonLock'))
+  if (spawnSync('ps', ['-p', String(process.pid)]).status !== 0) return // a sandbox without `ps` can't tell whose number it is
+  symlinkSync(`my-host.local-${process.pid}`, join(dir, 'data/SingletonLock')) // left by a crash, its number reused
+  assert.equal(run().status, 0)
 })

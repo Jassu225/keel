@@ -89,6 +89,14 @@ watch: `ab_close`, then `ab_open` with `extraArgs: ["--headed"]`. The saved
 sign-in carries over either way. The sign-in is saved for this checkout, so
 the user signs in once per checkout.
 
+The user may instead have chosen a **test profile** for the project (`keel
+project browser`; only they choose): a browser profile kept for tests that they
+signed in to. The browser then starts signed in, and keeps what it is signed in
+to. **You hold real accounts there:** open only the app under test and the
+sign-in pages it leads to, never mail or another site. One session at a time can
+use a profile: when the browser doesn't start because it is in use, say so and
+wait; never end the other one.
+
 1. `ab_open` the app's URL. If the app is signed in, go on.
 2. If it shows a sign-in page:
    - **A local address** (`localhost`, `127.0.0.1`): sign in with a local test
@@ -100,6 +108,13 @@ the user signs in once per checkout.
      in that window and tell you when they're done. Never type their
      credentials. Then `ab_close` (this saves the sign-in) and `ab_open` the
      URL again.
+   - **"Continue with Google"** in a test profile that is signed in to Google:
+     press it, and pick the account that is offered.
+   - **Google refuses the browser** ("This browser or app may not be secure"):
+     don't try again or work around it. Tell the user they can sign in
+     in a test profile: `keel project browser <name>` in their own terminal (or
+     the board's Settings, "Browser tests"; `--sign-in` opens it again). A newly
+     chosen one counts from the next session.
 3. Stay on the app under test: no other sites, and no changes to data the
    checks don't need.
 4. A page stuck loading for a long time (a cold preview) gets one reload

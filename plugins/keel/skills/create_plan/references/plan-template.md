@@ -14,7 +14,7 @@ Write the plan in the structure under "Template". Keep its headings word for wor
 The P0 requirements are what this change must meet, each with the test that shows it.
 
 - **One list.** It replaces the manual-verification steps for these cases: a case listed there is not repeated under "Manual Verification" or "Manual Testing Steps".
-- **Who runs it.** The agent, in a browser, after the PR's code review (auto-mode: also recorded on video); the user only where the project has no keel-browser.
+- **Who runs it.** The agent, in a browser, after the PR's code review, recorded on video; the user only where the project has no keel-browser.
 - **`(no video)`.** The exception: when nothing a test checks can be seen in the app (a database comparison, a command's output), end the P0's heading with `(no video)`. Its steps are then the query or command, and it is run but not recorded.
 - **Steps someone can follow with nothing else.** Every test says where to start (URL, who is signed in, which data), what to do and what they should see.
 - **Needs.** What must be in place before the test runs: its data and, when they matter, a setting, who is signed in (a role, a second account), a tool. For what isn't there yet, how to get it (a page, a seed tool).

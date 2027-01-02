@@ -14,6 +14,7 @@
  *   keel project profile --set <folder> | --unset [--yes]   give it one by hand, or take it away
  *   keel project profile show [--json]            the effective profile and its kind (new or legacy)
  *   keel project profile check [--json]           the entry's keelProfile against the checks, references resolved; exit 1 on problems
+ *   keel project browser [<name>|none] [--browser <id>] [--sign-in]   the test profile browser tests use on this Mac (lib/test-profiles.ts)
  *   keel project profile import [--from <plugin folder>] [--dry-run]   the legacy profile.json as a keelProfile
  *   keel project profile set <dotted.path> <json value> | unset <dotted.path>   edit the keelProfile (refused when it brings a problem)
  *   keel project profile replace [--project <id>]   the whole keelProfile from the JSON object on stdin (refused when it brings a problem)
@@ -66,6 +67,7 @@ import { AGENTS, DEFAULT_AGENT, agentName, badAgent, isAgent } from './lib/agent
 import { brokenProfiles, findProfile, legacyProfile, profileFileProblem } from './lib/profile.js';
 import { moveProjectLogs, renameSessionCache, timeLogDir } from './lib/time-log-files.js';
 import { KEEL_MARKET, KEY_RE, dependsOnKeel, keyProblem, neededBy, seedFromClaude, type Seed, withDependencies, withPlugin, withoutPlugin } from './lib/plugin-list-edit.js';
+import { BROWSERS, TEST_PROFILE_KEY, browsersHere, createProfile, isProfileName, openSignIn, testProfiles, type TestProfile } from './lib/test-profiles.js';
 import { marketplacesDir } from './lib/keel-home.mjs';
 import { cloneUrl, repoKey, sourceFromText } from './lib/market-source.mjs';
 import { externalPlugins } from './lib/external.js';
@@ -184,6 +186,12 @@ function save(registry: Parameters<typeof writeRegistry>[0]): void {
   }
 }
 
+/** The test profile keel-browser uses for the project on this Mac: its name, or '' for none. */
+function chosenTestProfile(p: ProjectEntry): string {
+  const v = isObject(p.overrides) ? p.overrides[TEST_PROFILE_KEY] : undefined;
+  return typeof v === 'string' ? v : '';
+}
+
 function describe(p: ProjectEntry): string {
   const lines = [
     `  id       ${p.id}`,
@@ -195,6 +203,7 @@ function describe(p: ProjectEntry): string {
     p.unitPrefix ? `  prefix   ${p.unitPrefix}  (unit ids ${p.unitPrefix}-1, ${p.unitPrefix}-2, …)` : '  prefix   none yet (keel start makes one, or: keel project prefix <up to 4 letters or digits>)',
     ...(p.profile ? [`  profile  ${p.profile}`] : []),
     ...(p.keelProfile ? [`  profile  keelProfile in the list${p.keelProfileUpdatedAt ? ` (updated ${p.keelProfileUpdatedAt})` : ''}`] : []),
+    ...(chosenTestProfile(p) ? [`  browser  tests use the test profile "${chosenTestProfile(p)}" (this Mac only)`] : []),
     ...(p.overrides && Object.keys(p.overrides).length ? [`  overrides ${Object.keys(p.overrides).join(', ')}`] : []),
   ];
   return lines.join('\n');
@@ -764,6 +773,68 @@ program
   );
 
 program
+  .command('browser [profile]')
+  .description(
+    'Browser tests (keel-browser) signed in: the test profile this project uses on this Mac. A new name makes one and opens it, for you to sign in once; `none` for a clean browser. Without a value, the profiles and the choice',
+  )
+  .option('--browser <id>', `a new profile's browser: ${BROWSERS.map((b) => b.id).join(', ')} (default: the first of them here)`)
+  .option('--sign-in', "open the profile's window again, to sign in")
+  .option('--json', 'the choice, the profiles and the browsers here, as JSON')
+  .option('--project <id>', 'the project (default: the one this folder is in)')
+  .action((value: string | undefined, o: { browser?: string; signIn?: boolean; json?: boolean; project?: string }) =>
+    run(() => {
+      const { project, root } = target(o.project);
+      const list = testProfiles();
+      const here = browsersHere();
+      const chosen = chosenTestProfile(project);
+      const openWindow = (p: TestProfile): void => {
+        const problem = openSignIn(p);
+        if (problem) fail(problem, 1);
+        console.log(`${p.browser} opens on the test profile "${p.name}". Sign in there to the sites the tests need, not to the browser itself (no sync), then quit it with Cmd-Q: tests can't use the profile while it is open.`);
+      };
+      if (value === undefined && o.signIn) {
+        const p = list.find((x) => x.name === chosen);
+        if (!p) return fail('no test profile is chosen for this project: keel project browser <name>', 1);
+        return openWindow(p);
+      }
+      if (value === undefined) {
+        const isOn = pluginsOn(root).some((p) => p.replace(/@.*$/, '') === 'keel-browser');
+        if (o.json) return console.log(JSON.stringify({ project: project.id, chosen: chosen || null, isOn, profiles: list, browsers: here }, null, 2));
+        const gone = chosen !== '' && !list.some((p) => p.name === chosen) ? ', which is not here any more: a clean browser is used' : '';
+        console.log(`Browser tests in ${project.id} on this Mac: ${chosen ? `the test profile "${chosen}"${gone}` : 'a clean browser, signed in nowhere'}.`);
+        if (!isOn) console.log('keel-browser is not on for this project: keel project plugins add keel-browser@keel');
+        if (list.length) console.log('\nTest profiles on this Mac:');
+        for (const p of list) console.log(`  ${p.name === chosen ? '✓' : ' '} ${p.name.padEnd(16)} ${p.browser || '(no browser noted: choose it once more)'}`);
+        console.log(`\nChoose one, or make one: keel project browser <name> [--browser ${here.map((b) => b.id).join('|') || BROWSERS[0].id}]`);
+        console.log('Sign in again: keel project browser --sign-in   None: keel project browser none');
+        return;
+      }
+      const isNone = value === 'none';
+      if (!isNone && !isProfileName(value)) fail(`"${value}" can't be a test profile's name: lowercase letters, digits and dashes, e.g. personal`, 1);
+      let profile = list.find((p) => p.name === value);
+      const isNew = !isNone && !profile;
+      const browser = o.browser ? BROWSERS.find((b) => b.id === o.browser) : here[0];
+      if (!isNone && o.browser && !browser) fail(`--browser is one of: ${BROWSERS.map((b) => b.id).join(', ')}`, 1);
+      if (profile?.browser && o.browser && profile.browser !== browser?.app) fail(`the test profile "${value}" is ${profile.browser}'s. Make another one, with another name`, 1);
+      if (!isNone && !profile?.browser) {
+        if (!browser || !here.includes(browser)) return fail(browser ? `${browser.app} isn't installed on this Mac` : `none of these browsers is on this Mac: ${BROWSERS.map((b) => b.app).join(', ')}`, 1);
+        profile = createProfile(value, browser);
+      }
+      updateProject(project.id, (e) => {
+        const next: Record<string, unknown> = { ...(isObject(e.overrides) ? e.overrides : {}) };
+        if (isNone) delete next[TEST_PROFILE_KEY];
+        else next[TEST_PROFILE_KEY] = value;
+        if (Object.keys(next).length === 0) delete e.overrides;
+        else Object.assign(e, { overrides: next });
+      });
+      if (!profile) return console.log(`Browser tests in ${project.id} use a clean browser on this Mac, from the next session.`);
+      console.log(`Browser tests in ${project.id} use the test profile "${profile.name}" (${profile.browser}) on this Mac, from the next session.`);
+      if (isNew) console.log('An agent testing there can use every account you sign in to in it, mail included.');
+      if (isNew || o.signIn) openWindow(profile);
+    }),
+  );
+
+program
   .command('plugins [action] [plugin] [value]')
   .description(
     "The project's shared plugins (synced to every Mac and app): list (default), add <owner/repo or git URL> [--plugin <name>] or <plugin>@<marketplace> [--from <owner/repo or git URL>], remove <plugin>, updates <plugin> on|off (a plugin that isn't Keel's: whether every Mac updates it), seed (start Keel's list from Claude Code's switches here; only when there is none)",
@@ -999,7 +1070,7 @@ overrideCmd
   .option('--project <id>', 'the project (default: the one this folder is in)')
   .action((key: string, value: string, o: { project?: string }) =>
     run(() => {
-      const bad = checkOverrideKey(key) ?? (key === 'agent' && !isAgent(value) ? badAgent(value) : null);
+      const bad = checkOverrideKey(key) ?? (key === 'agent' && !isAgent(value) ? badAgent(value) : null) ?? (key === TEST_PROFILE_KEY && !isProfileName(value) ? 'not the name of a test profile: `keel project browser` lists them' : null);
       if (bad) fail(bad, 1);
       if (value === '') fail('an override needs a value; to remove one: keel project override unset <key>', 1);
       const { project } = target(o.project);

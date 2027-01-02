@@ -2,7 +2,10 @@
 # Starts the agent-browser MCP server (stdio) for this checkout.
 #
 # agent-browser launches its own Chrome with a clean profile: none of the
-# user's Chrome profiles, accounts or tabs are reachable from it.
+# user's Chrome profiles, accounts or tabs are reachable from it. The one
+# exception is a test profile, which Keel keeps and the user signed in to for
+# this: with one chosen for this project on this Mac (`keel project browser`, or
+# the board's Settings) it starts on that ("The test profile" below).
 #
 # - One browser per checkout (AGENT_BROWSER_SESSION, ks-<checkout folder>,
 #   shortened with a hash when long), so ticket sessions testing in
@@ -29,8 +32,8 @@ AGENT_BROWSER_VERSION="${KEEL_AGENT_BROWSER_VERSION:-latest}"
 plugin_root="$(cd "$(dirname "$0")/.." && pwd)"
 root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 
-# Never the user's own Chrome or a copy of one of their profiles, whatever a
-# checkout or the environment says:
+# Never the user's own Chrome, nor a copy of one of their profiles,
+# whatever a checkout or the environment says:
 # - the plugin's config file replaces agent-browser's default ones
 #   (~/.agent-browser/config.json and a checkout's ./agent-browser.json);
 # - settings that would attach to a running Chrome or load a profile are
@@ -49,6 +52,41 @@ if [ "${#checkout}" -gt 24 ]; then
 fi
 export AGENT_BROWSER_SESSION="${AGENT_BROWSER_SESSION:-ks-$checkout}"
 export AGENT_BROWSER_RESTORE="${AGENT_BROWSER_RESTORE:-keel}"
+
+# --- Keel's own folder, for its data folder and the project list --------------
+keel_root=""
+keel_bin="$HOME/.local/bin/keel"
+[ -x "$keel_bin" ] || keel_bin="$(command -v keel 2>/dev/null || true)"
+if [ -n "$keel_bin" ]; then keel_root="$("$keel_bin" root keel 2>/dev/null || true)"; fi
+
+# --- The test profile ------------------------------------------------------------
+# A browser folder of Keel's own, per account, that the user signed in to by hand in
+# a normal window of their Chromium browser (keel's scripts/lib/test-profiles.ts).
+# - It runs in that same browser, through test-profile-browser, which also refuses
+#   a second browser on a profile in use.
+# - Nothing is saved or restored beside it (AGENT_BROWSER_RESTORE): the folder keeps
+#   the sign-ins itself, and a restore would lay old ones over them.
+# - A namespace per profile, so a browser started without it, or on another one, is
+#   never reused.
+test_profile=""
+if [ -n "$keel_root" ] && [ -f "$keel_root/scripts/lib/project.sh" ]; then
+  # In a shell of its own, which it can't stop or change (project.sh isn't written for `set -e`).
+  test_profile="$(/bin/bash -c '. "$1" && ksp_override plugins.keel-browser.testProfile "$2"' _ "$keel_root/scripts/lib/project.sh" "$root" 2>/dev/null || true)"
+fi
+if [ -n "$test_profile" ]; then
+  profile_dir=""
+  case "$test_profile" in
+    (*[!a-z0-9-]*) ;;
+    (*) profile_dir="$(. "$keel_root/scripts/lib/keel-home.sh" && kh_plugin_dir keel-browser data)/profiles/$test_profile" ;;
+  esac
+  if [ -n "$profile_dir" ] && "$plugin_root/scripts/test-profile-browser" --check "$profile_dir"; then
+    export AGENT_BROWSER_PROFILE="$profile_dir/data" AGENT_BROWSER_EXECUTABLE_PATH="$plugin_root/scripts/test-profile-browser"
+    AGENT_BROWSER_NAMESPACE="ks-$(printf '%s' "$test_profile" | shasum | cut -c1-7)"; export AGENT_BROWSER_NAMESPACE
+    unset AGENT_BROWSER_RESTORE AGENT_BROWSER_SESSION_NAME AGENT_BROWSER_STATE
+  else
+    echo "agent-browser-mcp: the test profile chosen for this project (\"$test_profile\") or its browser isn't on this Mac; starting a clean browser. Choose again with: keel project browser" >&2
+  fi
+fi
 
 # The saved sign-in is encrypted (AES-256-GCM) with a key kept in the login
 # Keychain, generated there on first use, so the file under
@@ -99,15 +137,10 @@ export AGENT_BROWSER_INIT_SCRIPTS="$plugin_root/skills/test-video/scripts/title-
 mcp_args=(mcp --tools "${KEEL_BROWSER_TOOLS:-core,debug,state,tabs}")
 
 ab_base=""
-keel_bin="$HOME/.local/bin/keel"
-[ -x "$keel_bin" ] || keel_bin="$(command -v keel 2>/dev/null || true)"
-if [ -n "$keel_bin" ]; then
-  keel_root="$("$keel_bin" root keel 2>/dev/null || true)"
-  if [ -n "$keel_root" ] && [ -f "$keel_root/scripts/lib/keel-home.sh" ]; then
-    # shellcheck disable=SC1091
-    . "$keel_root/scripts/lib/keel-home.sh"
-    ab_base="$(kh_plugin_dir keel-browser data)/agent-browser"
-  fi
+if [ -n "$keel_root" ] && [ -f "$keel_root/scripts/lib/keel-home.sh" ]; then
+  # shellcheck disable=SC1091
+  . "$keel_root/scripts/lib/keel-home.sh"
+  ab_base="$(kh_plugin_dir keel-browser data)/agent-browser"
 fi
 
 # Days a copy may go without a start before it is deleted.
