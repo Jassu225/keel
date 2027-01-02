@@ -68,7 +68,24 @@ test('implement-plan records its own start and end', () => {
   assert.ok(readFileSync(join(KEEL, 'skills/project-manager/references/auto-mode.md'), 'utf8').includes('`skills/implement-plan/references/auto-mode.md`'))
 })
 
+// One finish with and without auto-mode: the docs in the repository come after the tests and before the merge.
+test('the implementation ends with the PR, its review, the P0 tests, then the docs', () => {
+  const page = readFileSync(join(KEEL, 'skills/implement-plan/references/finish.md'), 'utf8')
+  assert.deepEqual([...page.matchAll(/^## \d\. (.+)$/gm)].map(m => m[1]), ['The PR', 'The code review', 'The P0 tests', 'The docs in this repository', 'The report'])
+  assert.ok(readFileSync(join(KEEL, 'skills/implement-plan/SKILL.md'), 'utf8').includes('read `references/finish.md`'))
+  // The plan's heading is the one the finish looks for.
+  assert.match(readFileSync(join(KEEL, 'skills/create_plan/references/plan-template.md'), 'utf8'), /^## Docs \(if applicable\)$/m)
+  assert.match(page, /the plan's "Docs" section/)
+})
+
 // The other three share one text for both ends, which leans on a step of project-manager by its number.
+test("a yes given before a session switch is written and read in the same words", () => {
+  // The handoff carries it to the next session, which then doesn't ask again.
+  for (const s of ['project-manager', 'create_handoff']) {
+    assert.match(readFileSync(join(KEEL, 'skills', s, 'SKILL.md'), 'utf8'), /User said yes to Phase N/, s)
+  }
+})
+
 test("the context, research and plan skills record their phase when run by themselves", () => {
   const section = "A phase's command run by itself"
   assert.ok(readFileSync(join(KEEL, 'skills/project-manager/references/state.md'), 'utf8').includes(`\n## ${section}\n`))
@@ -104,6 +121,6 @@ test('the texts a session starts with stay short', () => {
 
 test('the auto texts and the auto skill are among those checked', () => {
   const rel = texts.map(f => relative(KEEL, f))
-  for (const f of ['rules/keel-rules.md', 'rules/keel-rules-ticket.md', 'skills/auto/SKILL.md', 'skills/project-manager/references/auto-mode.md', 'skills/implement-plan/references/auto-finish.md']) assert.ok(rel.includes(f), f)
+  for (const f of ['rules/keel-rules.md', 'rules/keel-rules-ticket.md', 'skills/auto/SKILL.md', 'skills/project-manager/references/auto-mode.md', 'skills/implement-plan/references/finish.md']) assert.ok(rel.includes(f), f)
   assert.ok(texts.includes(join(MASTER, 'skills/approve-plan/SKILL.md')))
 })

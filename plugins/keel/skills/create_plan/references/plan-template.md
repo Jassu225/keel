@@ -14,7 +14,7 @@ Write the plan in the structure under "Template". Keep its headings word for wor
 The P0 requirements are what this change must meet, each with the test that shows it.
 
 - **One list.** It replaces the manual-verification steps for these cases: a case listed there is not repeated under "Manual Verification" or "Manual Testing Steps".
-- **Who runs it.** Outside auto-mode it is the checklist the user verifies by hand. In auto-mode each test is run in a browser at the end and recorded on video.
+- **Who runs it.** The agent, in a browser, after the PR's code review (auto-mode: also recorded on video); the user only where the project has no keel-browser.
 - **`(no video)`.** The exception: when nothing a test checks can be seen in the app (a database comparison, a command's output), end the P0's heading with `(no video)`. Its steps are then the query or command, and it is run but not recorded.
 - **Steps someone can follow with nothing else.** Every test says where to start (URL, who is signed in, which data), what to do and what they should see.
 - **Needs.** What must be in place before the test runs: its data and, when they matter, a setting, who is signed in (a role, a second account), a tool. For what isn't there yet, how to get it (a page, a seed tool).
@@ -134,13 +134,20 @@ Not here, but in the plan: whatever acts on a view whose filter, scope or sort t
 - [ ] No console errors in the browser (if it has a page)
 - [ ] No regressions in related features
 
-**Implementation Note**: After completing this phase and all automated verification passes, pause here for manual confirmation from the human that the manual testing was successful before proceeding to the next phase. (In auto-mode `/keel:implement-plan` does not pause: the P0 tests run at the end.)
+**Implementation Note**: After completing this phase and all automated verification passes, pause here for the user's yes before the commit (auto-mode: no pause). The P0 tests run at the end, after the PR.
 
 ---
 
 ## Phase 2: [Descriptive Name]
 
 [Similar structure with both automated and manual success criteria...]
+
+---
+
+## Docs (if applicable)
+
+[Docs kept in this repository (a docs folder, READMEs) that the project wants in step with its code; not the knowledge base. Never a phase: written last, in the same PR, once the P0 tests pass.]
+- [ ] `[the doc's path]`: [what changes in it]
 
 ---
 
@@ -159,7 +166,7 @@ Not here, but in the plan: whatever acts on a view whose filter, scope or sort t
 - [End-to-end scenarios]
 
 ### Manual Testing Steps:
-[Cases beyond the P0 requirements only; the P0 list above is the one list for the rest.]
+[Only cases no P0 covers.]
 1. [Specific step to verify feature]
 2. [Edge case to test manually]
 
@@ -181,7 +188,7 @@ Not here, but in the plan: whatever acts on a view whose filter, scope or sort t
 
 ## Code Quality Requirements
 
-The type check and the tests are run once per phase, during phase verification. The type check is `quality-typecheck.sh` where it is on PATH, else the project's own command: name it here (its README, package scripts, Makefile, CI config). Format and lint are not part of a phase: name them here only where the project's rules or the user ask for them.
+The type check and the tests are run once per phase. The type check is `quality-typecheck.sh` where it is on PATH, else the project's own command: name it here. Format and lint: only where the project's rules or the user ask for them.
 
 ## Commit Message Format
 

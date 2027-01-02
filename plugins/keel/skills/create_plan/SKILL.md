@@ -57,26 +57,25 @@ Always tell the user when `state.yaml` is missing or lacks required fields (a ti
 
 ## Step 2: Design
 
-Never write the whole plan in one go: get the user's agreement at each major step, and let them change course.
+Settle with the user what changes the plan (the approach, a point only they can decide) before writing it, and let them change course.
 
 1. When the user corrects you, read the files or folders they name, start agents for what the correction raises, and go on only once you have verified it yourself.
 2. Anything else still open: agents as in Step 1. Wait for all of them.
 3. Present the current state, the design options with pros and cons, and the open questions. Ask which approach fits. If the available information shows no approach, tell the user.
 
-## Step 3: Outline
+## Step 3: Write the plan
 
-Once the approach is agreed, show an outline: a 1-2 sentence overview and the phases, each small enough to test alone, with what it accomplishes. Ask whether the phasing, its order and its granularity are right, and write details only after that feedback.
-
-## Step 4: Write the plan
+Once the approach is agreed, write the full plan at once: no outline or summary to approve first. The user reviews it once, whole, in Step 4.
 
 Read `references/plan-template.md`.
 
 Write the plan in the template's structure, where plan mode keeps its plan (outside plan mode: in its own file, "Start", 2):
+- **Phases** each small enough to test alone.
 - **P0 requirements**, in every plan: what the change must meet, each with a test someone can follow with nothing else. The template has the full rules.
 - Follow the project's conventions: its repository's instructions, and the rules its plugin added to this session's context, if it has one.
 - No open questions in the final plan: when one comes up, stop and research or ask at once.
 
-## Step 5: Finalize
+## Step 4: Finalize
 
 1. **Approval:** present the plan for approval the way plan mode does, which also ends plan mode. Only outside plan mode ask in a message, with the plan's path and a short summary. On feedback, revise the plan and present it again.
 2. **Save it:** once approved, write the whole plan, word for word, to its own file ("Start", 2).

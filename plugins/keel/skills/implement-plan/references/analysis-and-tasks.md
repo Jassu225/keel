@@ -61,6 +61,7 @@ BLOCKED_BY: {the subjects of the tasks of the same phase it must wait for, or 'N
 Project conventions: {the project's own rules, copied from this session's context, where the project's plugin put them at its start; 'none' when the project has none}. Write the ones that apply to a task into its CONVENTIONS: the subagent that implements it sees nothing else.
 
 IMPORTANT: Be thorough. Every checkbox item in the plan must become a task; one already ticked (- [x]) is done and gets none. A phase whose boxes are all ticked is done: no task for its changes either. A task waits only for a task whose output it needs, or for the earlier one of two that change the same file; each starts as soon as those are done, so name no other.
+The plan's "Docs" section, or a phase that changes only docs, comes last: name its tasks "Docs: {subject}" instead of "Phase {N}: ...", and leave out the P0 tests. Both are done after the PR.
 ```
 
 ## Tasks from the analysis
@@ -71,7 +72,7 @@ First look at your task list: keep the tasks an earlier session left that match,
 
 Then record on each task which others block it:
 - Those its BLOCKED_BY names. Two tasks of a phase that change the same file and don't name each other: the later waits for the earlier.
-- A task of phase N+1 is blocked by every task of phase N.
+- A task of phase N+1 is blocked by every task of phase N, and a "Docs" task by every other one.
 
 A task an ended session left in progress: look at what of it is in the code, then have the rest done.
 

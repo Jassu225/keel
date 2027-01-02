@@ -72,7 +72,7 @@ task: [brief task description]
 [Only when this session is about to be replaced and had shells running: what `keel session restart --stop-shells` stopped (command, folder, port), and why each ran. The next session starts again only what it needs. Otherwise omit]
 
 ## Resume Point
-[Exact next action to take]
+[Exact next action to take. When the user already said yes to starting the next phase, begin with: User said yes to Phase N. Never write it without their yes]
 ```
 
 ## What to Include vs Exclude

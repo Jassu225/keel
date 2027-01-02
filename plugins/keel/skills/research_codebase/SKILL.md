@@ -10,7 +10,7 @@ You are tasked with conducting comprehensive research across the codebase to ans
 
 > **Unit workflow:** when `state.yaml` has a top-level `unit:` block (work started with `keel start`, not from a Linear ticket), read "Unit Workflow" in `/keel:project-manager` first. Its rules replace this command's Linear and Slack steps.
 
-> **Auto-mode:** read `auto.on` from the workflow's `state.yaml` once at the start. When it is set, nobody waits on the user: skip the research-plan check (Initial Setup, steps 4 and 5) and go straight to the steps below; skip the follow-up question at the end of Step 7; a question you cannot answer from the code goes to the project's master as `question` (keel-rules.md, "Auto-mode: asking the master"). The phase-skip proposal after this phase is `/keel:project-manager`'s.
+> **Auto-mode:** read `auto.on` from the workflow's `state.yaml` once at the start. When it is set, nobody waits on the user: skip the follow-up question at the end of Step 7; a question you cannot answer from the code goes to the project's master as `question` (keel-rules.md, "Auto-mode: asking the master"). The phase-skip proposal after this phase is `/keel:project-manager`'s.
 
 > **Phase record:** this is Phase 2, `codebase-research`. Before the Initial Setup, record its start, and once the user has no follow-up questions its end (auto-mode: after Step 7), as "A phase's command run by itself" says (`skills/project-manager/references/state.md` in the folder `keel root keel` prints).
 
@@ -31,18 +31,17 @@ When this command is invoked with a project directory path:
 2. **Read existing research**: Check if `{project-directory-path}/resources/codebase-research.md` exists. If it does, read it FULLY to understand what's already been documented. Note which sections exist — this prevents duplicate research.
 3. **Read any other files referenced** in the user context (tickets, docs, etc.) FULLY before proceeding.
 3a. **Read the knowledge base**: `{kb}`, the project's knowledge base, is `knowledge.path` in its profile (`keel project profile --json`); none: skip this. Phase 4 of earlier tickets writes to it. If `{kb}/content/index.md` exists, read it and the `index.md` of each relevant area folder, and grep `{kb}/content/` for the terms in the user context. Read the matching concepts FULLY. List the open issues they name under a "Known issues (from the knowledge base)" section of the research document, each confirmed in the code or marked unconfirmed. Weigh the concepts by `{kb}/CLAUDE.md` ("Reading"): a concept with no `verified` key is agent-written and unchecked, `status: deprecated` or a past `stale_after` is history. Treat them as leads that tell you where to look, never as findings: research still confirms each claim in the code. Read only; never write to it in this phase.
-4. **Present a research plan**: Based on the user context, tell the user what areas of the codebase you plan to research and why. Ask: "Does this cover what you need, or should I adjust the focus?"
-5. Wait for the user to confirm or adjust. If they provide additional context, incorporate it.
+4. **Show the research plan**: Based on the user context, tell the user in a short list what areas of the codebase you will research and why. Then go on without waiting for a confirmation. When they write something about it while you work, adjust the research.
 
 **Output**: This command maintains a single living research document at `{project-directory-path}/resources/codebase-research.md`. All findings are consolidated into this one file, organized by topic sections.
 
 ---
 
-## Steps to follow after the user confirms the research plan:
+## Steps to follow after showing the research plan:
 
 ### Step 1: Decompose the research plan into sub-tasks
 
-- Break down the confirmed research plan into composable research areas
+- Break down the research plan into composable research areas
 - **Cross-reference with existing research**: Identify which areas already have documentation and which are new
 - Take time to ultrathink about the underlying patterns, connections, and architectural implications from the user context
 - Identify specific components, patterns, or concepts to investigate
@@ -175,7 +174,7 @@ update_log:
 - If updating, highlight what's new vs. what was already documented
 - Include key file references for easy navigation
 - **Return the research file path**: `{project-directory-path}/resources/codebase-research.md`
-- Ask if they have follow-up questions or need clarification (auto-mode: do not ask; end here)
+- Ask if they have follow-up questions (auto-mode: do not ask; end here). Under `/keel:project-manager` its closing question is this one: ask only that
 
 ### Step 8: Handle follow-up questions
 

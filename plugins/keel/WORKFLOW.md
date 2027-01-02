@@ -71,12 +71,12 @@ plan was 9 and the implementation 10: see [WORKFLOW-VERSIONS.md](WORKFLOW-VERSIO
 
 For each phase, the project manager will:
 
-1. Ask if you want to proceed or skip
+1. Ask once if you want to start or skip it (not again when you already said yes, also before a session switch)
 2. Update `state.yaml` to `IN_PROGRESS`
 3. Execute the phase command
 4. Confirm completion and update `state.yaml` to `COMPLETED`
 5. Generate a handoff document via `/keel:create_handoff`
-6. Ask if you're ready for the next phase
+6. Go on with the next phase, if you said yes to it when this one ended
 
 Phases can be skipped — they are marked as `SKIPPED` in `state.yaml`.
 
@@ -124,4 +124,5 @@ registration, so the semantic phases (2, 3, 4) get it like any other — no
 
 - **Phase 3 is planning only** — no code changes happen until Phase 4
 - **Codebase research (Phase 2)** produces an incrementally updatable document — re-run `/keel:research_codebase` to refresh it with new findings at any point
+- **Phase 4 ends with one finish**, with and without auto-mode: the PR, its code review, the P0 tests in the browser (fixed until they pass), the docs kept in the repository, a report. You merge and deploy. A separate knowledge base is updated only after the release
 - **Handoffs** are generated between phases to document decisions and context

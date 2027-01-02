@@ -29,7 +29,7 @@ Project conventions: {the project's own rules that apply to this task, copied fr
 
 ## The checks
 
-After all tasks of a phase are done, and before the summary. Everything must pass before the user is asked to verify.
+After all tasks of a phase are done, and before the summary. Everything must pass before the user is asked for their yes.
 
 - **Type check:** once per phase. Run `quality-typecheck.sh` (it checks only the changed files) and fix what it reports. Where it is not on PATH, find the project's own type check (its README, package scripts, Makefile, CI config).
 - **Tests:** run the existing tests yourself; hooks never run them. They must all still pass.
@@ -51,10 +51,15 @@ Automated verification:
 - Typecheck: [PASS/FAIL, or "the project has none"]
 - Tests: [PASS/FAIL]
 
-Please verify the implementation. Once verified, I'll commit and proceed to Phase [N+1].
+I test [the P0s this phase covers] in the browser after the PR.
+Yours to check now, if you want: [what no P0 covers, or leave the line out]
+
+Commit this and go on with Phase [N+1]? [the last phase: "Commit this, then open the PR, have it reviewed, test it and write the docs?"]
 ```
 
-In auto-mode it is a progress note: leave out the last line.
+Without the agent-browser tools, the P0 line says that the user gets the tests to do after the PR.
+
+In auto-mode it is a progress note: leave out the question.
 
 ## The commit message
 
