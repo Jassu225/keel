@@ -130,12 +130,13 @@ unset CLAUDE_PLUGIN_ROOT CLAUDE_PLUGIN_DATA
 # An app that starts a turn without a prompt (KHA_WAKES) also doesn't wait for its SessionStart hook: that one can come
 # after the first prompt, and would end the turn in the time log and in the live record. The prompt says at once that it
 # was there (LATE: this SessionStart lost the race). And a tool call in an idle session is a new turn (WOKE).
-LATE="" WOKE=""
+LATE="" WOKE="" PROMPTED=""
+is_late() { [ -n "$PROMPTED" ] && [ $(($(date +%s) - $(stat -f %m "$PROMPTED" 2>/dev/null || echo 0))) -lt 10 ]; }
 if [ -n "$KHA_WAKES" ] && [ -z "$AGENT" ]; then
   PROMPTED="$(kh_plugin_dir keel data)/$KHA_RECORDS/$SESSION.prompted"
   case "$EVENT" in
     (UserPromptSubmit) mkdir -p "$(dirname "$PROMPTED")" && : >"$PROMPTED" ;;
-    (SessionStart) [ $(($(date +%s) - $(stat -f %m "$PROMPTED" 2>/dev/null || echo 0))) -ge 10 ] || LATE=1 ;;
+    (SessionStart) ! is_late || LATE=1 ;;
     (PreToolUse) ! grep -q '"status":"idle"' "${PROMPTED%.prompted}.live.json" 2>/dev/null || WOKE=1 ;;
   esac
 fi
@@ -246,6 +247,8 @@ if { [ "$EVENT" = PostToolUse ] || [ "$EVENT" = Stop ]; } && [ -z "${KEEL_MASTER
 fi
 [ "$EVENT" = UserPromptSubmit ] || guard_alone
 
+# Looked at again right before the line is written: the prompt may have come meanwhile.
+[ "$EVENT" != SessionStart ] || ! is_late || LATE=1
 # A Stop the hook blocked is no stop: the session goes on, so it is not logged and stays busy.
 if [ -n "$WOKE" ]; then
   jq -c '{hook_event_name: "UserPromptSubmit", session_id, cwd}' <<<"$INPUT" 2>/dev/null | KEEL_APP="$KHA_APP" "$SCRIPTS/time-log.sh" >/dev/null
@@ -463,6 +466,8 @@ live_record() {
     [ -n "$pid" ] || { rm -f "$LIVE"; return 0; } # none found: no record, and an old one isn't this process
     jq -nc --arg id "$SESSION" --argjson pid "$pid" --arg ps "$pstart" --arg cwd "$CWD" --arg now "$now" --arg s "$want" --arg n "$name" --arg log "$LOG" \
       '{sessionId: $id, pid: $pid, procStart: $ps, cwd: $cwd, log: $log, startedAt: $now, status: $s, statusAt: $now, name: (if $n == "" then null else $n end)}' >"$tmp" 2>/dev/null && mv -f "$tmp" "$LIVE"
+    # The prompt came while this was written: its "busy" may be what was just replaced.
+    if [ "$EVENT" = SessionStart ] && [ "$want" = idle ] && is_late; then jq -c '.status = "busy"' "$LIVE" >"$tmp" 2>/dev/null && mv -f "$tmp" "$LIVE"; fi
   fi
   rm -f "$tmp"
 }

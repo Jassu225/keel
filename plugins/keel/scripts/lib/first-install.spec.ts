@@ -184,3 +184,34 @@ test('with only Claude Code: no Codex check; the built-in agent is Claude Code',
   const a = run(process.execPath, [join(home, '.keel/plugins/keel/code/current/scripts/lib/apps.mjs'), 'present'], { extra: { KEEL_APPS: 'claude' } });
   assert.equal(a.stdout.trim(), 'claude');
 });
+
+test('with only Grok Build: its command alone changes nothing; apply asks, then it is an app like the others', { timeout: 300_000 }, () => {
+  const grok = join(home, '.local/bin/grok');
+  writeFileSync(grok, `#!/bin/bash\ncase "$1" in --version) echo "grok 2.0.31 (x)" ;; inspect) echo '{"projectTrusted":false}' ;; esac\n`);
+  chmodSync(grok, 0o755);
+  // The other two are not on this Mac, wherever the machine running the test has them.
+  const { KEEL_APPS: _, ...rest } = env;
+  const only = { ...rest, KEEL_CLAUDE_BIN: '/nonexistent/claude', KEEL_CODEX_BIN: '/nonexistent/codex' };
+  const keel = (...a: string[]) => spawnSync(join(home, '.local/bin/keel'), a, { cwd: join(home, 'work/proj'), env: only, encoding: 'utf8', input: '', timeout: 300_000 });
+  const apps = () => (JSON.parse(keel('doctor', '--json').stdout) as { checks: { id: string; ok: boolean; message: string; fix?: string }[] }).checks;
+  const before = apps().find((c) => c.id === 'apps');
+  assert.equal(before?.ok, false);
+  assert.match(before?.fix ?? '', /keel setup grok/);
+  // Nobody at a terminal and no --yes: it says what it would do.
+  assert.match(keel('setup', 'apply').stdout, /== Grok Build[\s\S]*Nothing changed\. To do it: keel setup grok --yes/);
+  const r = keel('setup', 'apply', '--yes');
+  assert.match(r.stdout, /Grok Build is set up for Keel on this Mac/, r.stderr);
+  const now = apps();
+  assert.equal(now.find((c) => c.id === 'apps')?.message, 'apps: Grok Build');
+  assert.ok(now.some((c) => c.id === 'grok:command' && c.ok) && !now.some((c) => c.id.startsWith('codex')));
+  // A project's list counts as applied with nothing to install: its files are written at a session's start.
+  const add = keel('project', 'plugins', 'add', 'keel-linear@keel');
+  assert.equal(add.status, 0, add.stderr);
+  const s = keel('setup', 'sync', '--json');
+  assert.equal(s.status, 0, s.stderr + s.stdout);
+  const p = Object.values(JSON.parse(readFileSync(join(home, '.keel/config/projects.json'), 'utf8')).projects as Record<string, { keelPluginsApplied?: string[] }>)[0];
+  assert.ok(p.keelPluginsApplied?.includes('keel-linear@keel'), JSON.stringify(p.keelPluginsApplied));
+  const a = run(process.execPath, [join(home, '.keel/plugins/keel/code/current/scripts/lib/agents.mjs'), 'session', home], { extra: { ...only, KEEL_APPS: 'grok' } });
+  assert.equal(a.stdout.trim(), 'grok');
+  assert.ok(!existsSync(join(home, '.claude')) && !existsSync(join(home, '.codex')) && !existsSync(join(home, '.grok')));
+});

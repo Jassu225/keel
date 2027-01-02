@@ -1,6 +1,6 @@
 # Plan: the first Grok version of Keel
 
-**Status** (2027-01-02): approved: the user said to start once Fable approved it, and Fable did, with changes that are in the text below. Steps 1 to 3 are built and tested; step 4 is next. Background and every measurement: `grok-support.md`; each feature beside the other apps: `apps-compared.md`. "Measured" means the real Grok 2.0.31, mostly with a stand-in model.
+**Status** (2027-01-02): approved: the user said to start once Fable approved it, and Fable did, with changes that are in the text below. Steps 1 to 4 are built and tested; step 5 is next. Background and every measurement: `grok-support.md`; each feature beside the other apps: `apps-compared.md`. "Measured" means the real Grok 2.0.31, mostly with a stand-in model.
 
 ## What you get
 
@@ -196,5 +196,28 @@ From the skill's greps, 2027-01-02: 128 files know Codex, 25 hold a two-way swit
 - The session's name (`A:KAR-123`) is in Keel's record from the start.
 
 Checked: `npm run test:grok` (the real Grok, a stand-in model, a home where Claude Code has Keel installed and off, a linked worktree of a trusted checkout): skills and hooks load in the worktree only; the plan refused in the research session, typed, read or opened in a shell; after the plan no edit outside the workflow folder, a subagent's neither; the live record and the question wait of a full-screen window. Codex: the 71 events give the same output as before step 2.
+
+**Step 4 (2027-01-02), on branch `grok-v1`.**
+
+- `scripts/keel-grok` writes the worktree's files, asks Grok what it would load (`grok-files.mjs ready`, from `grok inspect --json`) and refuses with the reason when a skill, a hook event, a permission rule or an MCP server of Keel's is missing, the project isn't trusted, or Keel is on for the whole user in Claude Code. `keel start --app grok` asks about the trust before it makes anything (`able`).
+- What Codex's launcher and setup did for themselves is shared now: `lib/launch.sh`, `lib/project-rules.sh`, `lib/mcp-servers.mjs`.
+- The permission rules are made at each start from `codex/keel.rules` and `grok/permissions.json` (Grok's additions). A rule that can't be read stops the start. A test walks every subcommand of `keel`, `keel setup`, `keel project` and the board: a new one fails it until someone decides how it runs.
+- **No rule against writing in `.grok/`** (the user's decision). It would also stop shell writes, but in the normal mode it made every `rg` ask. The hook of step 3 still refuses edits there through Grok's file tools.
+- `keel setup grok [--yes|--remove]` writes `grok.on` in `~/.keel/config/apps.json` and nothing else. The doctor's lines: `grok:command`, `grok:trust:<project>`, `grok:keel-twice`, `grok:own-hooks`, `grok:mode`. On a Mac with only Grok, `keel setup apply` asks once. `keel update` and `keel setup sync` have nothing to do for Grok; a project's list counts as applied.
+- A session started with a first message whose hooks leave no record within a minute is said in a macOS notice.
+- `keel session restart` refuses a Grok ticket from outside too, until step 5; before, it would have taken a Claude Code session of the same worktree for it.
+- The race of step 3 was wider than thought: under load the prompt came between the check and the line. It is looked at again right before the line is written, and the live record corrects itself.
+
+**The security check, with the real Grok** (stand-in commands, a stand-in model):
+
+| Tried | Result |
+|---|---|
+| `gh`, `gcloud`, `vercel`, `npx --yes vercel`, `linear issue update`, `git push`, `git -C . push`, `keel setup …`, `~/.local/bin/keel session restart --rc --master --stop`; in chains, behind `env A=1` and in `bash -c` | Asked, with everything else allowed too |
+| `security` | Refused |
+| A reading command with a redirect to a file, or with another command beside it, in the normal mode | Asked |
+| The full-screen app in "allow everything", taken from Claude Code's settings | A free command ran; `gh` waited for the person |
+| `"$HOME/.local/bin/keel" setup grok --remove`, `$(echo git) push` | **Ran unasked:** Grok doesn't work out a variable or a command in the program's place. The rules guard against accidents; they are not a wall |
+
+Checked: 729 tests in `scripts`, `npm run test:grok` (12, twice at once), Codex's suite (74), the 71 recorded Codex events with the same output.
 
 **Step 1, checked** without any app: 699 tests in `scripts`, 1005 in the board's daemon (1 skipped), 258 in its pages, 112 in keel-messaging. Codex's suite (the real Codex, a stand-in model): 74 pass. Claude Code: its plugin validation and the keel module's tests, no session started. Grok itself was not run. `claude plugin test` reports one file that doesn't load, `codex-only.test.ts`, on `main` too: it is written for node.

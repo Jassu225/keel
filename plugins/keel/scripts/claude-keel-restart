@@ -448,7 +448,14 @@ live_codex_session() {
 # of this worktree that asks for its own restart is not that: it goes on below.
 if [ -z "$IN_CODEX" ] && [ -z "$CODEX_SESSION" ]; then
   board_info
-  if [ "$(node "$SCRIPT_DIR/lib/agents.mjs" ticket "$DIR" 2>/dev/null || true)" = codex ] \
+  TICKET_APP="$(node "$SCRIPT_DIR/lib/agents.mjs" ticket "$DIR" 2>/dev/null || true)"
+  # An app whose session this script can't replace yet: a Claude Code session found in its worktree would be another one.
+  case "$TICKET_APP" in
+    ("" | claude | codex) ;;
+    (grok) echo "keel session restart: $TICKET runs in Grok Build, whose session Keel can't replace yet: quit it, then run: cd \"$DIR\" && keel session start" >&2; exit 1 ;;
+    (*) echo "keel session restart: $TICKET runs in \"$TICKET_APP\", which this version of Keel doesn't know: keel update" >&2; exit 1 ;;
+  esac
+  if [ "$TICKET_APP" = codex ] \
     && ! jq -e --arg me "${CLAUDE_PID:-}" 'any(.liveSessions[]?; (.pid | tostring) == $me)' <<<"$INFO" >/dev/null; then
     { read -r CODEX_SESSION || true; read -r COUNT || true; } < <(live_codex_session)
     if [ -z "$CODEX_SESSION" ]; then

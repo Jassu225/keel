@@ -1,7 +1,7 @@
 # Keel in each app: every feature, and how each app does it
 
 As of 2027-01-01: keel 2.59.1, Claude Code 2.1.358, Codex 0.179.0. Read from Keel's code, not from a fresh run
-of both apps. Grok Build 2.0.31: research only, **nothing of it is built**; each cell ends with how it is known:
+of both apps. Grok Build 2.0.31: **built up to the start of a session, on branch `grok-v1`, not released** (`docs/grok-v1-plan.md`, "As built"); each cell ends with how it is known:
 (measured), (docs) = read in its guide, (proposed) = an idea (`docs/grok-support.md`).
 
 Each row is something Keel does. Each app has a column that says **how** it is done there: which event, setting,
@@ -50,8 +50,8 @@ What a project's own plugin brings is compared in that plugin's repository (Karm
 | Is the app on this Mac | **Keel** `scripts/lib/apps.mjs`, `apps.sh`: the `claude` command on PATH or in its usual folders, or Keel is running inside it | **Keel** The same, for the `codex` command | **Keel** The same, for the `grok` command; its installer links it in `~/.local/bin` (measured) |
 | Which app a ticket gets | **Keel** `scripts/lib/agents.mjs`: `--app`, the ticket's `app`, this Mac's choice, the project's default, else the one app present (Claude Code when both are) | **Keel** The same | **Keel** The same (proposed) |
 | A ticket stays in its app | **Keel** `app:` in `state.yaml`; another `--app` is refused (`lockNote`) | **Keel** The same | **Keel** The same (proposed) |
-| Launcher | **Keel** `scripts/keel-claude` runs `claude` | **Keel** `scripts/keel-codex` runs `codex --no-daemon`, so closing the window ends the session | **Keel** A `keel-grok` that runs `grok` (proposed) |
-| Check before the start | **Not needed** A plugin that is switched on loads | **Keel** `codex-setup.mjs ready` asks Codex what it would load and refuses the start when Keel is not in it: Codex leaves it out without a word | **Keel** `grok inspect --json` shows plugins, skills and trust, but not a plugin's hook errors (measured); the check (proposed) |
+| Launcher | **Keel** `scripts/keel-claude` runs `claude` | **Keel** `scripts/keel-codex` runs `codex --no-daemon`, so closing the window ends the session | **Keel** `scripts/keel-grok` runs `grok` (measured) |
+| Check before the start | **Not needed** A plugin that is switched on loads | **Keel** `codex-setup.mjs ready` asks Codex what it would load and refuses the start when Keel is not in it: Codex leaves it out without a word | **Keel** `grok-files.mjs ready` asks `grok inspect --json` and refuses the start when a skill, hook, rule or server of Keel's is missing, or the project isn't trusted (measured) |
 | First message | **App** Argument of `claude`; a skill is `/keel:name` | **App** Argument of `codex`; the launcher turns `/keel:name` into `$keel:name` | **App** Argument of `grok`; a skill typed with hyphens, `/keel:create-plan`, is expanded (measured) |
 | Session in a new window | **Keel** `scripts/lib/terminal.sh`: Ghostty, else Terminal.app, else no window (macOS `screen`) | **Keel** The same | **Keel** The same (proposed); the full-screen app runs in a plain terminal (measured) |
 | Session's name | **App** `claude --name`, and `sessionTitle` from the SessionStart hook | **Keel** No flag for it: at the first prompt the hook names the thread (`codex-setup.mjs name`) | **Partly** Grok takes none from outside: the name is in Keel's own record (`keel-hook`), for the window, peers and the board. `/rename` typed in the session sets Grok's own (measured) |
@@ -69,7 +69,7 @@ What a project's own plugin brings is compared in that plugin's repository (Karm
 |---|---|---|---|
 | Keel's rules (`rules/keel-rules.md`, and `keel-rules-ticket.md` except in a master) | **App** `--append-system-prompt-file` from the launcher; a plain `claude` gets them from the SessionStart hook | **App** SessionStart hook's `additionalContext` | **App** `--rules "<text>"`: 30,000 characters arrived whole in the system prompt; a subagent doesn't get it (measured) |
 | Room for a hook's text | **App** 10,000 characters | **App** About 2,500 tokens, raised by `additionalContextLimit` in `codex/hooks.json` | **Missing** A `SessionStart` or `UserPromptSubmit` hook's text never reaches the model (measured). Use `--rules` |
-| What is different in this app | **Not needed** The shared texts name no app | **Keel** `rules/codex.md`, first in the SessionStart text | **Keel** `rules/grok.md` (proposed) |
+| What is different in this app | **Not needed** The shared texts name no app | **Keel** `rules/codex.md`, first in the SessionStart text | **Keel** `rules/grok.md`, in the `--rules` text (measured) |
 | Auto-mode page, while auto is on | **App** In the system prompt | **App** SessionStart hook | **App** With `--rules` (proposed) |
 | Project's own rules, from its profile | **Keel** SessionStart hook (`scripts/ensure-setup.sh`) | **Keel** The same script, called by `scripts/keel-hook` | **Keel** With `--rules`, not a hook (proposed) |
 | Messaging rule | **App** keel-messaging's own SessionStart hook | **Keel** `keel-hook` adds the same file where the plugin is on; else `rules/codex-queue.md` | **Keel** With `--rules` (proposed) |
@@ -99,7 +99,7 @@ What a project's own plugin brings is compared in that plugin's repository (Karm
 |---|---|---|---|
 | Locator, analyzer, pattern finder, web researcher, simplifier, recording watcher | **Keel** Skills that a plain subagent is told to use | **Keel** The same skills | **Keel** The same skills (proposed) |
 | Clean context for a subagent | **App** Starts fresh | **App** Only with `fork_turns: "none"`: `rules/codex.md` says so | **App** Starts fresh (measured) |
-| Research ones change no file | **App** `disallowed-tools` in the skill | **Partly** Only their text: Codex ignores that line, and a subagent has the session's permissions | **Keel** No read-only type with the real model (measured, one turn). A `generalPurpose` subagent, told on `rules/grok.md` that it only reads (proposed) |
+| Research ones change no file | **App** `disallowed-tools` in the skill | **Partly** Only their text: Codex ignores that line, and a subagent has the session's permissions | **Keel** No read-only type with the real model (measured, one turn). A `generalPurpose` subagent, told on `rules/grok.md` that it only reads (the page is built, whether it is followed is not measured) |
 | A question to a running one | **App** `SendMessage` | **App** A message to the subagent | **App** `resume` with its id (the tool's own text, session) |
 
 ## 6. Hooks, event by event
@@ -188,7 +188,7 @@ Claude Code runs a shell hook per job (`hooks/hooks.json`, through `hooks/run.sh
 | Restore, then go on | **App** `claude --resume <id>` | **App** `codex resume <id>` | **App** `grok -r <id>` goes on, also after `agent-host/sessions/<id>` was moved away and back; without that folder it is not found (measured) |
 | Task list on the card | **Keel** Reads `~/.claude/tasks/<list>/` (`board/src/lib/tasks.ts`) | **Keel** Reads the ticket's `tasks/` | **Keel** The board reads the session's `plan.json` (docs; proposed) |
 | macOS notices | **Keel** `board/scripts/notify-*.sh`, from its hooks | **Keel** The same scripts, called by `keel-hook` | **Keel** The same scripts (proposed) |
-| Start a ticket on another Mac | **Keel** `keel board device-run <device> start-ticket` | **Keel** The same, with `--app codex` | **Keel** The same, with `--app grok` (proposed) |
+| Start a ticket on another Mac | **Keel** `keel board device-run <device> start-ticket` | **Keel** The same, with `--app codex` | **Keel** The same, with `--app grok` (not tried) |
 | Ticket, phase, PRs, Linear, AUTO, Desk, Activity Log | **Keel** From `state.yaml` and the store: no app involved | **Keel** The same | **Keel** The same (proposed) |
 
 ## 12. What you see in the session
@@ -210,7 +210,7 @@ Claude Code runs a shell hook per job (`hooks/hooks.json`, through `hooks/run.sh
 | Same name, another program | **Not needed** Only leaves the sandbox | **Keel** `host_executable` pins each name to `~/.local/bin`: Codex matches a name at any path | **Partly** `./keel` and a full path are not let through, but the rule runs whichever `keel` is first on `PATH`. A command that changes `PATH` asks, even with an allow rule; once let through, the change holds (measured). So the gap is only where the person let it through, or runs with `--always-approve`, which asks about nothing anyway |
 | Profile with `deny` entries | **Not needed** | **Keel** Nothing leaves the sandbox then, so setup adds the folders Keel needs to your profile | **Keel** With the sandbox on, no command can leave it (docs): setup would name the folders Keel needs, in the person's `sandbox.toml` (proposed). Git in a linked worktree works under `workspace` (docs) |
 | `git add`, `git commit` in a worktree | **App** Works | **Keel** The worktree's git folder in its `.codex/config.toml`, the main checkout's in your profile | **App** Work, in the `workspace` sandbox too (scratch repository under `/private/tmp`, which that sandbox always lets it write: to be tried elsewhere) |
-| `git push`, `gh` | **App** As your settings say | **App** As your rules say; asked each time under a `deny` profile | **Keel** An `ask` rule in the worktree (held for `git push`, measured). Without one Grok follows Claude Code's mode, and `bypassPermissions` runs them unasked (measured) |
+| `git push`, `gh` | **App** As your settings say | **App** As your rules say; asked each time under a `deny` profile | **Keel** An `ask` rule in the worktree (held, measured). Without one Grok follows Claude Code's mode, and `bypassPermissions` runs them unasked (measured) |
 | `gcloud`, `vercel` ask first | **App** `ask` rules | **App** `prompt` rules | **App** `ask` rules, which win over `allow` (docs) |
 | Agent may not read the Keychain | **App** `deny` rule for `security` | **Missing** No rule from Keel | **App** A `deny` rule; it held against a full path, `env`, `bash -c` and a chain, not for the command with no argument (measured) |
 | Where `linear`, `slack`, `grain` may write a file | **Keel** In the commands (`scripts/lib/write-guard.ts`): checkout, `$TMPDIR`, scratch folder, Downloads, Grain's folder | **Keel** In the same place: checkout and `$TMPDIR` | **Keel** The same guard, once it knows `GROK_SESSION_ID` (proposed) |
@@ -224,14 +224,14 @@ Claude Code runs a shell hook per job (`hooks/hooks.json`, through `hooks/run.sh
 | Plugin's manifest | **App** `.claude-plugin/plugin.json` | **App** `plugin.json` at the plugin's root | **Not needed** Keel is no plugin in Grok (proposed) |
 | List of plugins | **App** `.claude-plugin/marketplace.json` | **App** `.agents/plugins/marketplace.json` | **App** `.grok-plugin/marketplace.json`; also takes `.claude-plugin/` (docs). A copy of the repository was added as it is, all 8 listed (measured) |
 | What it reads of Keel's files for other apps | **Not needed** Nothing found: it ignores a plugin's root `plugin.json` | **Keel** Without a valid manifest and marketplace file of its own it reads Claude Code's, whose hooks file it then rejects whole; so each plugin has a root `plugin.json` with its `$schema` line | **Partly** Claude Code's plugins that are on for the whole user, with their hooks, and `CLAUDE.md`; not one that is on only in a project; none of Codex's files. `[plugins] disabled` stops one (measured) |
-| Setup on a Mac | **Keel** `keel setup apply`, `keel setup claude-settings` | **Keel** `keel setup codex` (`scripts/codex-setup.mjs`), then `/hooks` by the person | **Keel** `keel setup grok` (proposed) |
-| Project's shared plugin list applied | **Keel** `keel setup sync` through `scripts/lib/apps/claude.ts` | **Keel** The same through `scripts/lib/apps/codex.ts` | **Keel** `scripts/lib/apps/grok.ts` (proposed) |
+| Setup on a Mac | **Keel** `keel setup apply`, `keel setup claude-settings` | **Keel** `keel setup codex` (`scripts/codex-setup.mjs`), then `/hooks` by the person | **Keel** `keel setup grok` (`scripts/grok-setup.mjs`); trusting a project is the person's, once, in Grok |
+| Project's shared plugin list applied | **Keel** `keel setup sync` through `scripts/lib/apps/claude.ts` | **Keel** The same through `scripts/lib/apps/codex.ts` | **Not needed** Nothing is installed in Grok; the launcher writes the files of the plugins on the list |
 | On in one project only | **App** The checkout's `.claude/settings.local.json`; its worktrees read it too | **Keel** Installed but off for the user; each worktree's `.codex/config.toml` switches it on, written at every start | **Keel** Skills and hooks written into the worktree's `.grok/`, at every start; the folder must be trusted (measured). Not as a plugin: a `false` in Claude Code's settings stops it (measured) |
-| Plugins' MCP servers | **App** `.mcp.json` | **Keel** Written into each worktree's config, so they run in that worktree with its `KEEL_*` variables | **App** `[mcp_servers]` in the worktree's `.grok/config.toml` (docs) |
+| Plugins' MCP servers | **App** `.mcp.json` | **Keel** Written into each worktree's config, so they run in that worktree with its `KEEL_*` variables | **App** `[mcp_servers]` in the worktree's `.grok/config.toml` (rule and table built; a test server measured) |
 | A project's own plugin | **App** Loaded whole | **Partly** Loaded whole with a `.codex-plugin/plugin.json`; its hooks need approval again at each release, unless it names one fixed entry in `~/.codex/hooks.json` (`userHooks`), which Keel checks | **Keel** Its skills and hooks written into the worktree, once it says it is ready for Grok (proposed) |
 | Finding a plugin's files | **Keel** `keel root <plugin>` | **Keel** The same | **Keel** The same (proposed) |
 | Update | **Keel** `keel update` | **Keel** `keel update`, which also brings Codex's copies level | **Keel** `keel update` moves Keel's own copy; the worktree's files are written again at the next start (proposed) |
 | Open sessions after an update | **Keel** The module runs `/reload-plugins` when idle | **App** Hooks run the new version at once, skills come at the next message; the status line after a restart | **Partly** Hooks run the new version at once; skills and rules with the next session (proposed) |
 | Keel's rules after an update | **Partly** After a restart | **Partly** After a restart | **Partly** Only in a new session: a resumed one keeps the old `--rules` (measured) |
-| Doctor | **Keel** `keel doctor` | **Keel** `keel doctor`, its `codex:*` lines | **Keel** `grok:*` lines (proposed) |
+| Doctor | **Keel** `keel doctor` | **Keel** `keel doctor`, its `codex:*` lines | **Keel** `keel doctor`, its `grok:*` lines |
 | Tests without an account | **App** `claude plugin validate`, `claude plugin test` | **Keel** `npm run test:codex`: the real Codex with a fake model (`scripts/codex-test/`) | **Keel** The real Grok with a fake model, no sign-in (measured) (`scripts/grok-test/`) |

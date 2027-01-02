@@ -95,6 +95,7 @@ test('the texts a session starts with stay short', () => {
     [join(KEEL, 'rules/keel-rules-ticket.md'), 2900],
     [join(KEEL, 'skills/project-manager/references/auto-mode.md'), 2900],
     [join(KEEL, 'rules/codex.md'), 1500],
+    [join(KEEL, 'rules/grok.md'), 1500],
     [join(MASTER, 'instructions.md'), 5000],
     [join(dirname(KEEL), 'keel-messaging/rules/messaging.md'), 600],
   ]

@@ -6,7 +6,7 @@ Done: turns with a stand-in model; hooks, rules, skills, subagents, an MCP serve
 Answered by the user 2027-01-02 (stage 3): fix the guards now (built, keel 2.61.1); the first version is one ticket through all four phases; Codex's parts become shared as Grok needs them, Codex tested after each step; a few short turns with the real model before the plan.
 Those turns ran (below).
 The plan, `grok-v1-plan.md` (stage 4): approved 2027-01-02.
-Stage 5 (build): steps 1 to 3 of the plan are built on branch `grok-v1`. Next: step 4.
+Stage 5 (build): steps 1 to 4 of the plan are built on branch `grok-v1`. Next: step 5.
 Waiting on the user: nothing.
 External marketplaces: asked 2027-01-01, not now.
 Not releasable yet: of Keel, only the refusals below are built for it.
@@ -87,6 +87,10 @@ Everything Keel would put in place. Nothing of it is built; the use of each is a
 | Updates | nothing: Keel's files are written at each start; `cli.auto_update` is the person's | user | proposed |
 
 Permission rules are read once, when a session starts (docs).
+
+How a rule matches (measured): without `*` or `[` it is a prefix with no word end (`Bash(keel time)` also takes `keel timeout`), with one it is a glob over the whole command. `deny` wins over `ask`, `ask` over `allow`. `ask` and `deny` also find a command in a chain, behind `env`, a path or `bash -c`; a variable or `$(…)` in the program's place hides it.
+
+`grok inspect --json` (about 50 ms, no session) says what a folder would load: `projectTrusted`, `skills`, `hooks` (event in snake_case, `target` the command), `plugins`, `mcpServers`, and `permissions` with the rules left out under `skipped` (measured).
 
 ## What today's code would do in a Grok session
 

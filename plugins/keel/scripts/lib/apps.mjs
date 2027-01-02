@@ -40,8 +40,12 @@ export const extraDirs = home => [join(home, '.local/bin'), join(home, '.claude/
  */
 export function appBin(id, env = process.env) {
   if (env.KEEL_APPS !== undefined) return appsFromList(env.KEEL_APPS).includes(id) ? (env[OVERRIDE[id]] || APP_BINS[id]) : null
+  if (OPT_IN.includes(id) && !isSetUp(id, env, env.HOME || homedir())) return null
+  return commandOf(id, env)
+}
+/** The app's command, set up for Keel or not; null when this Mac doesn't have it. @param {keyof typeof APP_BINS} id @param {Record<string, string | undefined>} [env] */
+export function commandOf(id, env = process.env) {
   const home = env.HOME || homedir()
-  if (OPT_IN.includes(id) && !isSetUp(id, env, home)) return null
   const forced = env[OVERRIDE[id]]
   if (forced) return existsSync(forced) || !forced.includes('/') ? forced : null
   const dirs = [...(env.PATH ?? '').split(':'), ...extraDirs(home)].filter(Boolean)

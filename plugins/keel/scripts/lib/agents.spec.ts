@@ -101,8 +101,7 @@ test('Grok Build counts only once it is set up for Keel here: its command alone 
     assert.equal(appBin('grok', { HOME: h, PATH: '/nonexistent' }), null)
   } finally { rmSync(d, { recursive: true, force: true }) }
   assert.match(absentNote('grok', ['claude']) ?? '', /Grok Build is not set up for Keel on this Mac \(keel setup grok\)/)
-  assert.match(notReadyNote('grok') ?? '', /can't start Grok Build yet/)
-  assert.equal(notReadyNote('codex'), null)
+  assert.equal(notReadyNote('grok'), null)
   assert.equal(pickAgent({ isTyped: true, present: ['codex', 'grok'] }).id, 'codex')
 })
 
@@ -341,10 +340,12 @@ test('keel start: work already started stays in its app', () => {
   assert.equal(start('Lock me in', '--app', 'claude').status, 0)
 })
 
-test('--app grok is refused before anything starts, by keel session start', () => {
+test('--app grok before keel setup grok: refused, and nothing starts', () => {
   project({})
-  const r = spawnSync(join(SCRIPTS, 'claude-keel'), ['--app', 'grok'], { cwd: repo, env: { ...env, KEEL_APPS: 'claude,grok' }, encoding: 'utf8' })
+  put(join(bin, 'grok'), '#!/bin/bash\necho "GROK $*"\n', 0o755)
+  const r = run('claude-keel', ['--app', 'grok'])
   assert.equal(r.status, 1)
-  assert.match(r.stderr, /can't start Grok Build yet/)
-  assert.doesNotMatch(r.stdout, /CLAUDE|CODEX/)
+  assert.match(r.stderr, /Grok Build is not set up for Keel on this Mac \(keel setup grok\)/)
+  assert.doesNotMatch(r.stdout, /CLAUDE|CODEX|GROK/)
+  rmSync(join(bin, 'grok'))
 })

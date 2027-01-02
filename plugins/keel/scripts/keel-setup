@@ -36,6 +36,9 @@
 #                                  profile (--sandbox: the main checkouts' git folders, the knowledge base;
 #                                  only missing lines, only a plain profile, a backup first).
 #                                  Approving the hooks is yours: /hooks in Codex
+#   keel setup grok [--yes|--remove]   optional: use Grok Build on this Mac too. Notes that in
+#                                  Keel's own settings; installs nothing and changes none of Grok's.
+#                                  Trusting a project's folder is yours, once, in Grok
 #   keel setup version [--json]      each Keel plugin's version: the copy the commands run,
 #                                  the one Claude loads, the marketplace's newest, and
 #                                  keel-board's daemon and store; with the fix when behind
@@ -634,7 +637,7 @@ doctor() {
   [ "$json" = 1 ] || say "load mode: $mode"
   local apps; apps="$(keel_apps_present | paste -sd ' ' -)"
   if [ -n "$apps" ]; then check apps info 1 "apps: $(printf '%s' "$apps" | sed 's/ /, /; s/claude/Claude Code/; s/codex/Codex/; s/grok/Grok Build/')"
-  else check apps error 0 "neither Claude Code nor Codex is installed on this Mac: Keel runs its sessions in one of them" "install Claude Code or Codex, then: keel setup apply"; fi
+  else check apps error 0 "no app for Keel is set up on this Mac: it runs its sessions in Claude Code, Codex or Grok Build" "install Claude Code or Codex, then: keel setup apply (Grok Build: keel setup grok)"; fi
   # First, because nothing else in setup works from Claude without it.
   if has_claude && sandbox_enabled && ! is_excluded "$SELF_EXCLUDED"; then
     check sandbox:keel-setup error 0 "the sandbox is on and runs keel setup inside it, so setup can't write ~/.local/bin, your shell's startup file or Claude's settings; exclude keel setup first" "! keel setup claude-settings --self"
@@ -838,6 +841,8 @@ doctor() {
   fi
   checking Codex
   codex_check
+  checking "Grok Build"
+  grok_check
   messaging_check
   checking
 
@@ -919,6 +924,14 @@ codex_check() {
   while IFS=$'\t' read -r id level ok msg fix; do
     [ -n "$msg" ] && check "$id" "$level" "$ok" "$msg" "$fix"
   done < <(node "$SCRIPT_DIR/codex-setup.mjs" doctor 2>/dev/null)
+}
+# Grok Build, once it is set up here: grok-setup.mjs.
+grok_check() {
+  have node || return 0
+  local id level ok msg fix
+  while IFS=$'\t' read -r id level ok msg fix; do
+    [ -n "$msg" ] && check "$id" "$level" "$ok" "$msg" "$fix"
+  done < <(node "$SCRIPT_DIR/grok-setup.mjs" doctor 2>/dev/null)
 }
 # Codex keeps its own copies of the plugins: bring them level with the Keel that is here
 # now (the NEW copy's script). Never fails the update; does nothing where Codex isn't set up.
@@ -2369,8 +2382,15 @@ apply_board() {
 # settings); then each project's shared plugin list, applied (keel setup sync).
 apply_apps() {
   local apps; apps="$(keel_apps_present | paste -sd ' ' -)"
+  # Only Grok Build is here: asked once, since its command alone isn't a wish to use Keel with it.
+  if [ -z "$apps" ] && have node && node "$SCRIPT_DIR/grok-setup.mjs" found; then
+    say "== Grok Build"
+    node "$SCRIPT_DIR/grok-setup.mjs" setup $([ "$YES" = 1 ] && echo --yes) || true
+    apps="$(keel_apps_present | paste -sd ' ' -)"
+    [ -n "$apps" ] || return 0
+  fi
   if [ -z "$apps" ]; then
-    say "== apps"; say "  neither Claude Code nor Codex is installed: install one, then run keel setup apply again"
+    say "== apps"; say "  no app for Keel is installed: install Claude Code, Codex or Grok Build, then run keel setup apply again"
     return 0
   fi
   if has_claude; then say "== Claude Code (settings)"; claude_settings $([ "$YES" = 1 ] && echo --yes) || true; fi
@@ -3258,6 +3278,7 @@ case "$sub" in
   deps) deps_cmd "$@" ;;
   memory) memory_cmd "$@" ;;
   codex) have node || { echo "keel setup codex needs node: keel setup tools" >&2; exit 1; }; node "$SCRIPT_DIR/codex-setup.mjs" setup "$@" ;;
+  grok) have node || { echo "keel setup grok needs node: keel setup tools" >&2; exit 1; }; node "$SCRIPT_DIR/grok-setup.mjs" setup "$@" ;;
   -h|--help|help) awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0" ;;
   *) echo "keel setup: unknown command $sub (try: keel setup help)" >&2; exit 2 ;;
 # `exit` on the same line as `esac`: `keel update` may rewrite this file
