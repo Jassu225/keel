@@ -59,7 +59,7 @@
 # Codex's shared server, which runs other sessions too) it prints the line that starts the next one, and changes nothing.
 #
 # A Codex ticket named from outside (another terminal, the master's `device-run … restart-session <unit>`): its state.yaml says
-# the app, and Keel's live records which Codex session runs in its worktree (live_codex_session). That one is replaced with the
+# the app, and Keel's live records which Codex session runs in its worktree (live_session). That one is replaced with the
 # same checks as --codex-session, below. A Claude Code session open in the same worktree is left alone. A Codex session
 # itself still replaces only its own.
 #
@@ -75,6 +75,11 @@
 # does, with a longer wait (KEEL_RESTART_DELAY) so the daemon writes its outcome before the old session ends.
 # It never replaces a Claude session. --dry-run, inside Codex, says which path would run, checks this session's live record is in this
 # checkout and the checkout's project is known (exit 1 when not), and sends nothing.
+#
+# Grok Build: from inside, or with a unit's name from outside, the same window and --apply stage. Only a session
+# scripts/keel-grok started (its command begins `grok --rules`), when Keel's live record of it
+# (<keel data>/grok-sessions/<id>.live.json), the process's start time and its folder agree; from inside it also has to
+# be above this command. A Grok opened by hand, a subagent, and any form about a master are refused.
 #
 # In try mode (KEEL_TRY=1) the new window's command carries the try variables
 # (lib/try-guard.sh): its environment is not this one's, and the replacement
@@ -104,12 +109,19 @@ LOG="$HOME/Library/Logs/claude-keel-restart.log"
 IN_CODEX=""
 [ -z "${CODEX_THREAD_ID:-}" ] || [ -n "${CLAUDE_PID:-}" ] || IN_CODEX=1
 codex_refuse() { echo "keel session restart: $1 is not for a Codex session: $2" >&2; exit 2; }
-# Called from a Grok Build session (GROK_AGENT is in its shells): Keel runs no session there yet, so every session this
-# command could find is another one. Without this an agent there passed for a person in a terminal, and ended the
-# ticket's Claude Code session or a project's master. Claude Code or Codex started inside Grok Build has its own variable.
-if [ -n "${GROK_AGENT:-}" ] && [ -z "${CLAUDE_PID:-}${CODEX_THREAD_ID:-}" ]; then
-  echo "keel session restart: not for a Grok Build session: Keel doesn't support Grok Build yet, and this would end another session. Ask the user to run it in their own terminal" >&2
-  exit 2
+# Called from a Grok Build session (GROK_AGENT is in its shells): like Codex, its own session and nothing else, and no
+# master (none runs there). Claude Code or Codex started inside Grok Build has its own variable.
+IN_GROK=""
+[ -z "${GROK_AGENT:-}" ] || [ -n "${CLAUDE_PID:-}${CODEX_THREAD_ID:-}" ] || IN_GROK=1
+grok_refuse() { echo "keel session restart: $1 is not for a Grok Build session: $2" >&2; exit 2; }
+if [ -n "$IN_GROK" ]; then
+  for a in "$@"; do
+    case "$a" in
+      (--dry-run | --rc | --stop-shells) ;;
+      (--local-plugin) grok_refuse "$a" "it is for Claude Code" ;;
+      (-*) grok_refuse "$a" "it replaces or ends another session" ;;
+    esac
+  done
 fi
 
 squash() { tr -s ' ' <<<"$1" | sed 's/^ //; s/ $//'; }
@@ -233,6 +245,10 @@ fi
 if [ -n "$STOP_SHELLS" ]; then
   if [ -n "$IN_CODEX" ]; then
     echo "Nothing to stop by hand in Codex: what this session started and left running is stopped when it is replaced."
+    exit 0
+  fi
+  if [ -n "$IN_GROK" ]; then
+    echo "Nothing to stop by hand in Grok Build: what this session started and left running is stopped when it is replaced."
     exit 0
   fi
   [ -n "${CLAUDE_PID:-}" ] || { echo "keel session restart: --stop-shells works inside a Claude session only" >&2; exit 2; }
@@ -374,11 +390,13 @@ if [ -n "$MASTER" ]; then
   echo "Restart scheduled: this master ends in ~2 s and its window closes; the new one is where the line above says."
   exit 0
 fi
-if [ -n "$IN_CODEX" ] && [ -n "$TICKET" ]; then
+if [ -n "$IN_CODEX$IN_GROK" ] && [ -n "$TICKET" ]; then
   # Only this checkout's own unit: naming another one is naming another session.
   OWN="$("$SCRIPT_DIR/workflow-unit" 2>/dev/null | cut -f3 || true)"
   if [ -z "$OWN" ] || [ "$OWN" = "-" ] || [ "$(tr '[:lower:]' '[:upper:]' <<<"$TICKET")" != "$(tr '[:lower:]' '[:upper:]' <<<"$OWN")" ]; then
-    codex_refuse "$TICKET" "a Codex session replaces only its own (${OWN:-not a ticket checkout}); leave the name out"
+    OWN="(${OWN:-not a ticket checkout}); leave the name out"
+    [ -z "$IN_GROK" ] || grok_refuse "$TICKET" "a Grok Build session replaces only its own $OWN"
+    codex_refuse "$TICKET" "a Codex session replaces only its own $OWN"
   fi
 fi
 if [ -z "$TICKET" ]; then
@@ -389,20 +407,37 @@ if [ -z "$TICKET" ]; then
   }
 fi
 
-# Opens the window that replaces the Codex session with pid $1: in $2, first message $3, for unit $4; $5 = the
+# What a session does once its dry run worked: the Keel rules only say to follow this (rules/keel-rules-ticket.md).
+# --stop-shells does nothing in Codex and Grok Build.
+next_steps() { # codex | grok | claude
+  local n=1
+  echo "Next, in this order:"
+  if [ "$1" = claude ]; then
+    echo "$n. keel session restart --stop-shells"
+    echo "   It stops what this session's shells left running, and prints each with its folder and port."
+    n=$((n + 1))
+  fi
+  echo "$n. Write the handoff.$([ "$1" != claude ] || echo ' Copy those lines under "Was running", with why each ran.')"
+  echo "   The new session starts from this handoff. This conversation does not carry over."
+  echo "$((n + 1)). Tell the user in one line: this session ends now, the next one opens in a new window."
+  echo "$((n + 2)). keel session restart$2$([ "$1" != claude ] || [ -n "$2" ] || echo '   (with --rc when the user wants Remote Control)')"
+  echo "   Your last command. Nothing after it runs: the session ends a few seconds later."
+}
+
+# Opens the window that replaces the Codex or Grok Build session with pid $1: in $2, first message $3, for unit $4; $5 = the
 # workflow dir relative to $2 (for the line to type when no window can be opened); $6 = seconds the old session
-# is left running (default 2). The window runs this script as --apply … codex: the one stage for every path.
-codex_window() { # pid dir prompt unit rel [delay]
+# is left running (default 2); $7 = the app. The window runs this script as --apply … <app>: the one stage for every path.
+codex_window() { # pid dir prompt unit rel [delay] [app]
   . "$SCRIPT_DIR/lib/keel-config.sh"
   . "$SCRIPT_DIR/lib/peer-name.sh"
-  # A window gets no KEEL_* (lib/terminal.sh). Codex's hooks run `keel` from PATH, so a
+  # A window gets no KEEL_* (lib/terminal.sh). These apps' hooks run `keel` from PATH, so a
   # session working from a clone (KEEL_ROOT_<NAME>) has to hand that on.
   local ROOTS=() v
   for v in $(compgen -e KEEL_ROOT_ || true); do ROOTS+=("$v=${!v}"); done
   [ -z "${6-}" ] || ROOTS+=("KEEL_RESTART_DELAY=$6")
   KS_WINDOW_BG=1 ks_start_window "$2" "$(ks_peer_name_in "$2" 2>/dev/null || echo "$4")" \
-    env ${ROOTS[@]+"${ROOTS[@]}"} "$SELF" --apply "$1" "$2" "$3" codex \
-    || { echo "keel session restart: could not open a terminal window (Ghostty or Terminal.app); the running session is left as it is" >&2; kcx_next_line "$2" "$5" >&2; return 1; }
+    env ${ROOTS[@]+"${ROOTS[@]}"} "$SELF" --apply "$1" "$2" "$3" "${7:-codex}" \
+    || { echo "keel session restart: could not open a terminal window (Ghostty or Terminal.app); the running session is left as it is" >&2; kcx_next_line "$2" "$5" "${7:-codex}" >&2; return 1; }
 }
 
 # The keel-board CLI from its plugin folder on this Mac (never a lookup that starts
@@ -426,17 +461,18 @@ board_info() {
   [ -n "$DIR" ] || { echo "keel session restart: $TICKET has no live worktree" >&2; exit 1; }
 }
 
-# The Codex session of Keel's that runs in $DIR now: its id, from the live records whose process is alive and started when the
+# The session of Keel's in an app (codex, grok) that runs in $DIR now: its id, from the live records whose process is alive and started when the
 # record says; of several, the one heard from last. Two lines: the id (or nothing), and how many processes there are.
-live_codex_session() {
+live_session() { # app
   local rec line at id pid start cwd best="" best_at="" pids=""
-  for rec in "$(kh_plugin_dir keel data)/codex-sessions/"*.live.json; do
+  for rec in "$(kh_plugin_dir keel data)/$1-sessions/"*.live.json; do
     [ -f "$rec" ] || continue
     line="$(jq -r '[.statusAt // .startedAt, .sessionId, .pid, .procStart, .cwd] | map(. // "" | tostring | gsub("[\n\u001f]"; " ")) | join("\u001f")' "$rec" 2>/dev/null)" || continue
     IFS=$'\037' read -r at id pid start cwd <<<"$line"
     [[ "$id" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] && [[ "$pid" =~ ^[0-9]+$ ]] && [ -n "$cwd" ] || continue
     [ "$(real "$cwd")" = "$(real "$DIR")" ] || continue
     [ "$(squash "$(TZ=UTC ps -p "$pid" -o lstart= 2>/dev/null || true)")" = "$(squash "$start")" ] || continue
+    [ "$1" != grok ] || [ -n "$(ps -p "$pid" -o command= 2>/dev/null | head -1 | sed "s/^/$pid /" | kgk_session_pid)" ] || continue
     case " $pids " in (*" $pid "*) ;; (*) pids="$pids $pid" ;; esac
     if [ -z "$best" ] || [[ "$at" > "$best_at" ]]; then best="$id"; best_at="$at"; fi
   done
@@ -444,20 +480,99 @@ live_codex_session() {
   wc -w <<<"$pids" | tr -d ' '
 }
 
+# Replaces Grok Build session $1 in $DIR (WF: its workflow folder, TICKET) when Keel's live record, the process and its
+# folder all agree that it is a session Keel started there; $2 = the pid found above this command, when run from inside.
+grok_replace() { # session [own pid]
+  local rec id pid start cwd p_cwd rel prompt wait
+  rec="$(kh_plugin_dir keel data)/grok-sessions/$1.live.json"
+  [ -f "$rec" ] || { echo "keel session restart: no live record for Grok Build session $1" >&2; return 1; }
+  IFS=$'\037' read -r id pid start cwd < <(jq -r '[.sessionId, .pid, .procStart, .cwd] | map(. // "" | tostring | gsub("[\n\u001f]"; " ")) | join("\u001f")' "$rec" 2>/dev/null) || true
+  if [ "${id:-}" != "$1" ] || ! [[ "${pid:-}" =~ ^[0-9]+$ ]] || { [ -n "${2-}" ] && [ "$2" != "$pid" ]; }; then
+    echo "keel session restart: Keel's live record doesn't name this Grok Build session's process" >&2
+    return 1
+  fi
+  if [ "$(squash "$(TZ=UTC ps -p "$pid" -o lstart= 2>/dev/null || true)")" != "$(squash "${start:-none}")" ] \
+    || [ -z "$(ps -p "$pid" -o command= 2>/dev/null | head -1 | sed "s/^/$pid /" | kgk_session_pid)" ]; then
+    echo "keel session restart: pid $pid is no longer Grok Build session $1 as Keel started it" >&2
+    return 1
+  fi
+  p_cwd="$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1 || true)"
+  for cwd in "${cwd:-}" "$p_cwd"; do
+    if [ -z "$cwd" ] || [ -z "$(real "$cwd")" ] || [ "$(real "$cwd")" != "$(real "$DIR")" ]; then
+      echo "keel session restart: Grok Build session $1 works in ${cwd:-an unreadable folder}, not in $TICKET's worktree $DIR" >&2
+      return 1
+    fi
+  done
+  # The next session is refused in another app than the ticket's: say so while this one still runs.
+  if [ "$(node "$SCRIPT_DIR/lib/agents.mjs" ticket "$DIR" 2>/dev/null || true)" != grok ]; then
+    echo "keel session restart: $TICKET's state.yaml doesn't say it runs in Grok Build (app: grok), so no new session could start there" >&2
+    return 1
+  fi
+  rel="${WF#"$DIR"/}"
+  [ "$rel" = "$WF" ] || rel="./$rel"
+  prompt="/keel:project-manager Let's work on $rel/ project"
+  echo "$TICKET: replacing Grok Build session pid $pid with a fresh one in a new window, in $DIR"
+  echo "First message: $prompt"
+  if [ -n "$DRY" ]; then
+    echo "(dry run: nothing killed)"
+    [ -z "${2-}" ] || next_steps grok ""
+    return 0
+  fi
+  # A daemon's device command writes its outcome back first; from inside, 2 s as for the others.
+  wait=2; [ -n "${2-}" ] || wait=10
+  case "${KEEL_RESTART_DELAY:-}" in ('' | *[!0-9]*) ;; (*) wait="$KEEL_RESTART_DELAY" ;; esac
+  codex_window "$pid" "$DIR" "$prompt" "$TICKET" "$rel" "$wait" grok || return 1
+  echo "Restart scheduled: the Grok Build session ends in ~$wait s."
+}
+
+# Grok Build: GROK_SESSION_ID is in its shells. A subagent has an id of its own, which keel-hook noted with its parent's.
+if [ -n "$IN_GROK" ]; then
+  SID="${GROK_SESSION_ID:-}"
+  [[ "$SID" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] || { echo "keel session restart: GROK_SESSION_ID is not a session id" >&2; exit 1; }
+  [ ! -f "$(kh_plugin_dir keel data)/grok-sessions/parents/$SID" ] || grok_refuse "this" "a subagent never replaces the session it works for. Tell that session instead"
+  STATE="$("$SCRIPT_DIR/workflow-unit" 2>/dev/null | cut -f1 || true)"
+  [ -n "$STATE" ] || { echo "keel session restart: not in a ticket checkout" >&2; exit 2; }
+  DIR="$(git rev-parse --show-toplevel)"
+  WF="$(dirname "$STATE")"
+  [ -z "$RC" ] || echo "Note: --rc is for Claude Code; left out."
+  PID="$(kcx_above | kgk_session_pid)"
+  if [ -z "$PID" ]; then
+    # A Grok the person opened by hand: not Keel's to end.
+    kcx_next_line "$DIR" "${WF#"$DIR"/}" grok
+    [ -z "$DRY" ] || exit 1
+    exit 0
+  fi
+  grok_replace "$SID" "$PID" || { kcx_next_line "$DIR" "${WF#"$DIR"/}" grok >&2; exit 1; }
+  exit 0
+fi
+
 # A Codex ticket named from outside its session: find that session, then go on as with --codex-session. A Claude Code session
 # of this worktree that asks for its own restart is not that: it goes on below.
 if [ -z "$IN_CODEX" ] && [ -z "$CODEX_SESSION" ]; then
   board_info
   TICKET_APP="$(node "$SCRIPT_DIR/lib/agents.mjs" ticket "$DIR" 2>/dev/null || true)"
-  # An app whose session this script can't replace yet: a Claude Code session found in its worktree would be another one.
+  # A Claude Code session found in the worktree of another app's ticket is another one, unless it asks for itself.
   case "$TICKET_APP" in
     ("" | claude | codex) ;;
-    (grok) echo "keel session restart: $TICKET runs in Grok Build, whose session Keel can't replace yet: quit it, then run: cd \"$DIR\" && keel session start" >&2; exit 1 ;;
+    (grok)
+      if ! jq -e --arg me "${CLAUDE_PID:-}" 'any(.liveSessions[]?; (.pid | tostring) == $me)' <<<"$INFO" >/dev/null; then
+        { read -r SID || true; read -r COUNT || true; } < <(live_session grok)
+        if [ -z "$SID" ]; then
+          echo "keel session restart: $TICKET runs in Grok Build, and no Grok Build session Keel started is open in $DIR (or ps can't be run here)" >&2
+          kcx_next_line "$DIR" "${WF#"$DIR"/}" grok >&2
+          exit 1
+        fi
+        [ "${COUNT:-1}" -le 1 ] || echo "Note: $COUNT Grok Build sessions are open in this worktree; only the one heard from last is replaced."
+        [ "$(jq '.liveSessions | length' <<<"$INFO")" = 0 ] || echo "Note: a Claude Code session is open in this worktree too; it is left alone."
+        [ -z "$RC" ] && [ ${#LOCAL_PLUGINS[@]} -eq 0 ] || echo "Note: --rc and --local-plugin are for Claude Code; left out."
+        grok_replace "$SID" || exit 1
+        exit 0
+      fi ;;
     (*) echo "keel session restart: $TICKET runs in \"$TICKET_APP\", which this version of Keel doesn't know: keel update" >&2; exit 1 ;;
   esac
   if [ "$TICKET_APP" = codex ] \
     && ! jq -e --arg me "${CLAUDE_PID:-}" 'any(.liveSessions[]?; (.pid | tostring) == $me)' <<<"$INFO" >/dev/null; then
-    { read -r CODEX_SESSION || true; read -r COUNT || true; } < <(live_codex_session)
+    { read -r CODEX_SESSION || true; read -r COUNT || true; } < <(live_session codex)
     if [ -z "$CODEX_SESSION" ]; then
       echo "keel session restart: $TICKET runs in Codex, and no Codex session Keel started is open in $DIR (or ps can't be run here)" >&2
       kcx_next_line "$DIR" "${WF#"$DIR"/}" >&2
@@ -506,23 +621,6 @@ if [ -n "$CODEX_SESSION" ]; then
   echo "Restart scheduled: the Codex session ends in ~$WAIT s."
   exit 0
 fi
-
-# What a session does once its dry run worked: the Keel rules only say to follow this (rules/keel-rules-ticket.md).
-# --stop-shells does nothing in Codex.
-next_steps() { # codex | claude
-  local n=1
-  echo "Next, in this order:"
-  if [ "$1" = claude ]; then
-    echo "$n. keel session restart --stop-shells"
-    echo "   It stops what this session's shells left running, and prints each with its folder and port."
-    n=$((n + 1))
-  fi
-  echo "$n. Write the handoff.$([ "$1" = codex ] || echo ' Copy those lines under "Was running", with why each ran.')"
-  echo "   The new session starts from this handoff. This conversation does not carry over."
-  echo "$((n + 1)). Tell the user in one line: this session ends now, the next one opens in a new window."
-  echo "$((n + 2)). keel session restart$2$([ "$1" = codex ] || [ -n "$2" ] || echo '   (with --rc when the user wants Remote Control)')"
-  echo "   Your last command. Nothing after it runs: the session ends a few seconds later."
-}
 
 # Codex that can't see its own process (a sandbox that hides processes: ps shows nothing above this command) and can't
 # open a window or stop it: ask keel-board's daemon on this Mac, which replaces the session from its live record.

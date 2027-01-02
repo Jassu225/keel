@@ -289,14 +289,20 @@ test('keel session restart from a Codex session: only its own unit; never --mast
   rmSync(state)
 })
 
-test('keel session restart from a Grok Build session is refused in every form: the sessions it could find are other ones', () => {
+test('keel session restart from a Grok Build session: every form about a master, another session or unit is refused; without a session of its own it ends nothing', () => {
   ticket('claude')
   const run = (extra: NodeJS.ProcessEnv, ...a: string[]) => spawnSync(join(SCRIPTS, 'claude-keel-restart'), a, { cwd: repo, env: { ...env, GROK_AGENT: '1', ...extra }, encoding: 'utf8' })
-  for (const a of [[], ['T-1'], ['--dry-run'], ['--stop-shells'], ['--master', '--project', 'trial-abc', '--dry-run'], ['--master', '--stop'], ['--apply', '1', repo, 'p', 'claude'], ['--apply-master', '1', '-', 'trial-abc', 'stop']]) {
+  for (const a of [['T-2'], ['--dry-run', '--master'], ['--stop'], ['--force'], ['T-1', '--codex-session', 'x'], ['--local-plugin', 'x'], ['--master', '--project', 'trial-abc', '--dry-run'], ['--master', '--stop'], ['--apply', '1', repo, 'p', 'claude'], ['--apply-master', '1', '-', 'trial-abc', 'stop']]) {
     const r = run({}, ...a)
     assert.equal(r.status, 2, a.join(' ') + r.stdout + r.stderr)
     assert.match(r.stderr, /not for a Grok Build session/)
   }
+  for (const a of [[], ['T-1'], ['--dry-run']]) {
+    const r = run({ GROK_SESSION_ID: '../x' }, ...a)
+    assert.equal(r.status, 1, a.join(' ') + r.stdout + r.stderr)
+    assert.match(r.stderr, /not a session id/)
+  }
+  assert.match(run({}, '--stop-shells').stdout, /Nothing to stop by hand in Grok Build/)
   // Claude Code or Codex started inside Grok Build is that app's session.
   for (const own of [{ CLAUDE_PID: '1' }, { CODEX_THREAD_ID: 'x' }]) assert.doesNotMatch(run(own, '--dry-run').stderr, /Grok Build/)
   rmSync(state)

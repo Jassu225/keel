@@ -53,7 +53,7 @@ exit 0
 const STUB_OPEN = `#!/bin/bash
 n=$(ls "$STUB_DIR" | wc -l | tr -d ' ')
 printf '%s\\0' open "$@" > "$STUB_DIR/call-$n-open"
-env | grep -E '^(CLAUDE|CODEX_|KEEL_|TMUX|NO_COLOR|TERM=|COLORTERM|PAGER|SLACK_TOKEN|LINEAR_API_KEY|POCKETBASE_|FIRESTORE_|GCS_|GIT_SSH_COMMAND|[A-Za-z_]*[Pp][Rr][Oo][Xx][Yy])' | cut -d= -f1 | sort > "$STUB_DIR/../open-env"
+env | grep -E '^(CLAUDE|CODEX_|KEEL_|TMUX|NO_COLOR|TERM=|COLORTERM|PAGER|SLACK_TOKEN|LINEAR_API_KEY|POCKETBASE_|FIRESTORE_|GCS_|GIT_SSH_COMMAND|GROK_|CURSOR_|GIT_EDITOR|GIT_TERMINAL_PROMPT|FORCE_COLOR|CI=|[A-Za-z_]*[Pp][Rr][Oo][Xx][Yy])' | cut -d= -f1 | sort > "$STUB_DIR/../open-env"
 [ -z "\${STUB_NO_WINDOW:-}" ] || exit 1
 : > "$STUB_DIR/../in-window" # from here on pid 4242 has been ended by the window
 while [ $# -gt 0 ] && [ "$1" != -e ]; do shift; done
@@ -645,6 +645,91 @@ test('keel session restart <unit> from outside: no live Codex session, or anothe
     assert.match(r.stderr, /T-1 runs in Codex, and no Codex session Keel started is open/)
     assert.match(r.stderr, /keel session start --app codex/)
     assert.ok(!f.calls().some((c) => c[0] === 'open'))
+  }
+})
+
+/**
+ * A ticket of Grok Build with a session of Keel's: pid 4242, with a live record; 4243 is a shell below it, which runs the
+ * command when `inside`. `second`: another record, of pid 4343.
+ */
+function grokFixture(over: { app?: string; record?: object | null; command?: string; lstart?: string; procCwd?: string; above?: number; second?: object } = {}) {
+  const { f, run } = daemonFixture({ record: null, procCwd: over.procCwd })
+  const unit = join(f.repo, 'workflow', 'me', 'units', 't-1', 'state.yaml')
+  writeFileSync(unit, readFileSync(unit, 'utf8').replace('app: codex', `app: ${over.app ?? 'grok'}`))
+  writeFileSync(join(f.bin, 'ps'), `#!/bin/bash
+case "$*" in
+  *-A*) echo '1 0 Mon Dec  1 10:00:00 2026 /sbin/launchd' ;;
+  *lstart=*) echo '${over.lstart ?? 'Mon Dec  1 10:00:00 2026'}' ;;
+  '-p 4242 -o ppid=' | '-p 4343 -o ppid=') echo 1 ;;
+  '-p 4243 -o ppid=') echo ${over.above ?? 4242} ;;
+  *ppid=) echo 4243 ;;
+  '-p 4242 -o command=' | '-p 4343 -o command=') echo '${over.command ?? '/Users/x/.grok/bin/grok --rules # Keel rules'}' ;;
+  *command=) echo '/bin/bash -c keel session restart' ;;
+esac
+`)
+  const dir = join(f.home, '.keel', 'plugins', 'keel', 'data', 'grok-sessions')
+  mkdirSync(join(dir, 'parents'), { recursive: true })
+  const base = { sessionId: 'g-1', pid: 4242, procStart: 'Mon Dec 1 10:00:00 2026', cwd: f.repo, statusAt: '2026-12-01T12:00:00Z' }
+  if (over.record !== null) writeFileSync(join(dir, 'g-1.live.json'), JSON.stringify({ ...base, ...over.record }))
+  if (over.second) writeFileSync(join(dir, 'g-2.live.json'), JSON.stringify({ ...base, sessionId: 'g-2', ...over.second }))
+  writeFileSync(join(dir, 'parents', 'child-1'), 'g-1\n')
+  const IN = { GROK_AGENT: '1', GROK_SESSION_ID: 'g-1', GROK_HOST_SERVER_HOOK_ENV: '{}', CURSOR_AGENT: '1', CURSOR_REQUEST_ID: 'r', GIT_EDITOR: 'true', GIT_TERMINAL_PROMPT: '0', FORCE_COLOR: '0', CI: 'true' }
+  return { f, outside: (...a: string[]) => run(a), inside: (a: string[] = [], more: Record<string, string> = {}) => run(a, { ...IN, ...more }), opened: () => f.calls().some((c) => c[0] === 'open') }
+}
+const GROK_APPLY = (f: ReturnType<typeof fixture>) => ['4242', f.repo, "/keel:project-manager Let's work on ./workflow/me/units/t-1/ project", 'grok']
+
+test('keel session restart in a Grok Build session of its own: the same new window, with grok, and nothing of the old session in it', () => {
+  const { f, inside, opened } = grokFixture()
+  const dry = inside(['--dry-run'])
+  assert.equal(dry.status, 0, dry.stderr + dry.stdout)
+  assert.match(dry.stdout, /replacing Grok Build session pid 4242[\s\S]*dry run[\s\S]*Next, in this order:\n1\. Write the handoff/)
+  assert.doesNotMatch(dry.stdout, /stop-shells|Remote Control/)
+  assert.ok(!opened())
+  const r = inside(['t-1', '--rc'])
+  assert.equal(r.status, 0, r.stderr + r.stdout)
+  assert.match(r.stdout, /--rc is for Claude Code; left out/)
+  assert.deepEqual(applyWords(f), GROK_APPLY(f))
+  assert.equal(readFileSync(join(f.base, 'open-env'), 'utf8').trim(), '', "Grok's marks, its GIT_EDITOR=true and its plain-text settings stay behind")
+  assert.equal(f.claude(), null, 'never Claude Code instead')
+})
+
+test('keel session restart in Grok Build refuses what is not provably this session; nothing is opened', () => {
+  const cases: [string, Parameters<typeof grokFixture>[0], Record<string, string>, number, RegExp][] = [
+    ['a subagent', {}, { GROK_SESSION_ID: 'child-1' }, 2, /a subagent never replaces/],
+    ['opened by hand', { command: '/Users/x/.grok/bin/grok' }, {}, 0, /keel session start --app grok/],
+    ['not above this command', { above: 1 }, {}, 0, /keel session start --app grok/],
+    ['no record', { record: null }, {}, 1, /no live record/],
+    ["another session's process", { record: { pid: 4343 } }, {}, 1, /doesn't name this Grok Build session's process/],
+    ['another start time', { lstart: 'Tue Dec  2 11:11:11 2026' }, {}, 1, /no longer Grok Build session/],
+    ['recorded in another folder', { record: { cwd: '/tmp' } }, {}, 1, /works in \/tmp, not in/],
+    ["another app's ticket", { app: 'claude' }, {}, 1, /doesn't say it runs in Grok Build/],
+    ['working in another folder', { procCwd: '/tmp' }, {}, 1, /works in \/tmp, not in/],
+  ]
+  for (const [why, over, env, status, msg] of cases) {
+    const g = grokFixture(over)
+    const r = g.inside([], env)
+    assert.equal(r.status, status, why + r.stdout + r.stderr)
+    assert.match(r.stdout + r.stderr, msg, why)
+    assert.ok(!g.opened(), why)
+    assert.notEqual(g.inside(['--dry-run'], env).status, 0, `${why}: a dry run says no`)
+  }
+})
+
+test('keel session restart <unit> from outside, for a ticket of Grok Build: its session, with the Claude Code one beside it left alone', () => {
+  const g = grokFixture({ second: { pid: 4343, statusAt: '2026-12-01T11:00:00Z' } })
+  const dry = g.outside('T-1', '--dry-run')
+  assert.equal(dry.status, 0, dry.stderr + dry.stdout)
+  assert.match(dry.stdout, /2 Grok Build sessions are open[\s\S]*Claude Code session is open[\s\S]*replacing Grok Build session pid 4242/)
+  assert.doesNotMatch(dry.stdout, /Next, in this order/)
+  const r = g.outside('T-1')
+  assert.equal(r.status, 0, r.stderr + r.stdout)
+  assert.deepEqual(applyWords(g.f), GROK_APPLY(g.f))
+  for (const over of [{ record: null }, { command: '/Users/x/.grok/bin/grok' }, { lstart: 'Tue Dec  2 11:11:11 2026' }]) {
+    const none = grokFixture(over)
+    const n = none.outside('T-1')
+    assert.equal(n.status, 1, n.stdout)
+    assert.match(n.stderr, /no Grok Build session Keel started is open[\s\S]*keel session start --app grok/)
+    assert.ok(!none.opened())
   }
 })
 

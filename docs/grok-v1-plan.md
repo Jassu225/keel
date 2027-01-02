@@ -1,6 +1,6 @@
 # Plan: the first Grok version of Keel
 
-**Status** (2027-01-02): approved: the user said to start once Fable approved it, and Fable did, with changes that are in the text below. Steps 1 to 4 are built and tested; step 5 is next. Background and every measurement: `grok-support.md`; each feature beside the other apps: `apps-compared.md`. "Measured" means the real Grok 2.0.31, mostly with a stand-in model.
+**Status** (2027-01-02): approved: the user said to start once Fable approved it, and Fable did, with changes that are in the text below. Steps 1 to 5 are built and tested; step 6 is next. Background and every measurement: `grok-support.md`; each feature beside the other apps: `apps-compared.md`. "Measured" means the real Grok 2.0.31, mostly with a stand-in model.
 
 ## What you get
 
@@ -205,7 +205,7 @@ Checked: `npm run test:grok` (the real Grok, a stand-in model, a home where Clau
 - **No rule against writing in `.grok/`** (the user's decision). It would also stop shell writes, but in the normal mode it made every `rg` ask. The hook of step 3 still refuses edits there through Grok's file tools.
 - `keel setup grok [--yes|--remove]` writes `grok.on` in `~/.keel/config/apps.json` and nothing else. The doctor's lines: `grok:command`, `grok:trust:<project>`, `grok:keel-twice`, `grok:own-hooks`, `grok:mode`. On a Mac with only Grok, `keel setup apply` asks once. `keel update` and `keel setup sync` have nothing to do for Grok; a project's list counts as applied.
 - A session started with a first message whose hooks leave no record within a minute is said in a macOS notice.
-- `keel session restart` refuses a Grok ticket from outside too, until step 5; before, it would have taken a Claude Code session of the same worktree for it.
+- `keel session restart` refused a Grok ticket from outside too, until step 5; before, it would have taken a Claude Code session of the same worktree for it.
 - The race of step 3 was wider than thought: under load the prompt came between the check and the line. It is looked at again right before the line is written, and the live record corrects itself.
 
 **The security check, with the real Grok** (stand-in commands, a stand-in model):
@@ -219,5 +219,16 @@ Checked: `npm run test:grok` (the real Grok, a stand-in model, a home where Clau
 | `"$HOME/.local/bin/keel" setup grok --remove`, `$(echo git) push` | **Ran unasked:** Grok doesn't work out a variable or a command in the program's place. The rules guard against accidents; they are not a wall |
 
 Checked: 729 tests in `scripts`, `npm run test:grok` (12, twice at once), Codex's suite (74), the 71 recorded Codex events with the same output.
+
+**Step 5 (2027-01-02), on branch `grok-v1`.**
+
+- From inside and with a ticket's name, `claude-keel-restart` ends a Grok session only when all of these agree: Keel's live record of it, the process (`grok --rules`, which only `keel-grok` starts), its start time, its folder now, and the ticket's `app`. From inside it must also be above the command; it is (measured: Grok's commands run below the window's process).
+- Found through Keel's own records, not Grok's list: the list also names a Grok opened by hand.
+- Otherwise nothing is ended, and the line that starts the next session is printed. A subagent, a master in any form, and another unit's name are refused.
+- Everything Grok gives its commands stays out of the next window and the next session (`lib/session-env.sh`): more than the plan knew, such as `GIT_SEQUENCE_EDITOR`, `GIT_CONFIG_*`, `MAVEN_OPTS`. A person's own `MAVEN_OPTS`, `GRADLE_OPTS` and `GROK_HOME` stay.
+- A command detached with `nohup … &` is stopped too: it has the session's id in its environment (`session-procs.mjs`). What a hook started is left alone.
+- **Grok's commands get `/usr/bin` first in `PATH`**, whatever Grok was started with. So a test's stand-in for a system command isn't used unless it is put first again: the first runs of the restart test opened three real windows, which stopped at "Grok Build is not set up". The test's own `keel` now puts the stand-ins first, and refuses when it can't.
+
+Checked with the real Grok: a full-screen session of Keel's replaced itself, its detached server was stopped, the next session started in the same worktree, and a Grok opened by hand beside it went on with its server. Suites: 735 tests in `scripts`, `npm run test:grok` (13), Codex's (74), the 71 recorded Codex events unchanged.
 
 **Step 1, checked** without any app: 699 tests in `scripts`, 1005 in the board's daemon (1 skipped), 258 in its pages, 112 in keel-messaging. Codex's suite (the real Codex, a stand-in model): 74 pass. Claude Code: its plugin validation and the keel module's tests, no session started. Grok itself was not run. `claude plugin test` reports one file that doesn't load, `codex-only.test.ts`, on `main` too: it is written for node.

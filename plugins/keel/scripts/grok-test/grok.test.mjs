@@ -65,7 +65,10 @@ test('Keel in Grok Build', { skip, timeout: 180_000 }, async t => {
   mkdirSync(env.TMPDIR, { recursive: true })
   mkdirSync(main); git(main, 'init', '-q', '-b', 'main'); put(join(main, 'a.txt'), 'a\n'); put(join(main, '.gitignore'), 'workflow/\n'); git(main, 'add', '.'); git(main, 'commit', '-q', '-m', 'x'); git(main, 'worktree', 'add', '-q', wt, '-b', 'work')
   put(join(home, '.keel/config/projects.json'), JSON.stringify({ v: 1, legacyImported: 'x', projects: { p: { id: 'p', name: 'p', roots: [main], remotes: [], board: false, keelPluginsApplied: ['keel@keel'] } } }))
-  put(join(home, '.local/bin/keel'), `#!/bin/bash\nexec "${join(SCRIPTS, 'keel')}" "$@"\n`, 0o755)
+  // Grok's commands run with /usr/bin first in PATH, whatever it was started with: without the stand-ins put first again, a
+  // restart would open a real window on this screen, which runs with the person's own home.
+  for (const c of ['open', 'osascript']) put(join(T, 'bin', c), '#!/bin/bash\nexit 1\n', 0o755)
+  put(join(home, '.local/bin/keel'), `#!/bin/bash\nexport PATH="${join(T, 'bin')}:$PATH"\n[ "$(command -v open)" = "${join(T, 'bin/open')}" ] || { echo 'not the stand-in' >&2; exit 9; }\nexec "${join(SCRIPTS, 'keel')}" "$@"\n`, 0o755)
   put(join(home, '.keel/config/apps.json'), '{"grok":{"on":true}}')
   mkdirSync(join(T, 'bin'), { recursive: true }); symlinkSync(grok, join(T, 'bin/grok'))
   for (const c of ['gh', 'gcloud', 'vercel', 'security', 'linear']) put(join(T, 'bin', c), `#!/bin/bash\necho "RAN-${c} $*" | tee -a "${join(T, 'ran')}"\n`, 0o755)
@@ -201,5 +204,43 @@ test('Keel in Grok Build', { skip, timeout: 180_000 }, async t => {
     assert.equal(ps('-o', 'lstart=', '-p', String(live.pid)), live.procStart)
     await ended; model.kill()
     assert.equal(find('.live.json'), undefined)
+  })
+
+  await t.test('full-screen: keel session restart ends its own window and what it left running, and opens the next one; a Grok opened by hand beside it stays', { timeout: 90_000 }, async () => {
+    state('other', 'PENDING', 'null')
+    put(join(folder, 'state.yaml'), readFileSync(join(folder, 'state.yaml'), 'utf8').replace('version: 2\n', 'version: 2\napp: grok\n'))
+    const data = join(home, '.keel/plugins/keel/data/grok-sessions'), opened = join(T, 'opened')
+    // The next window: Ghostty's `open`, played by a terminal of 200 by 50 that runs the command it is given.
+    mkdirSync(join(home, 'Applications/Ghostty.app'), { recursive: true })
+    put(join(T, 'bin/window.py'), 'import os,pty,sys,select,time,fcntl,termios,struct\npid,fd=pty.fork()\nif pid==0: os.execvp(sys.argv[1],sys.argv[1:])\nfcntl.ioctl(fd,termios.TIOCSWINSZ,struct.pack("HHHH",50,200,0,0))\nt=time.time()\nwhile time.time()-t<60:\n    if select.select([fd],[],[],0.5)[0]:\n        try: got=os.read(fd,65536)\n        except OSError: break\n        if not got: break\n        open(__file__+".screen","ab").write(got)\n')
+    put(join(T, 'bin/open'), `#!/bin/bash\nenv | cut -d= -f1 | sort > "${opened}.env"; printf '%s\\n' "$*" > "${opened}"\nwhile [ "$1" != -e ]; do shift; done; shift\nTERM=xterm-256color nohup python3 "${join(T, 'bin/window.py')}" "$@" >/dev/null 2>&1 &\n`, 0o755)
+    for (const c of ['osascript', 'ioreg', 'lsappinfo']) put(join(T, 'bin', c), '#!/bin/bash\nexit 0\n', 0o755)
+    const left = id => Number(readFileSync(join(T, `left-${id}`), 'utf8')), alive = pid => { try { process.kill(pid, 0); return true } catch { return false } }
+    const lives = () => (existsSync(data) ? readdirSync(data) : []).filter(f => f.endsWith('.live.json')).flatMap(f => { try { return [JSON.parse(readFileSync(join(data, f), 'utf8'))] } catch { return [] } })
+    const until = async (what, ok, s = 25) => { for (let i = 0; i < s * 10; i++) { const r = ok(); if (r) return r; await new Promise(r => setTimeout(r, 100)) } assert.fail(`waited ${s} s for: ${what}; ${JSON.stringify(lives())}; ${readdirSync(T).filter(f => /^(said|left)-/.test(f)).map(f => `${f}: ${readFileSync(join(T, f), 'utf8')}`).join(' | ')}`) }
+    const { model } = await startModel([shell(`nohup node -e 'setTimeout(()=>{},90000)' >/dev/null 2>&1 & echo $! > "${T}/left-$GROK_SESSION_ID"`), shell(`~/.local/bin/keel session restart > "${T}/said-$GROK_SESSION_ID" 2>&1`)])
+    const window = cmd => spawn('python3', [join(HERE, 'tui.py'), T, wt, '80', 'hello'], { stdio: 'ignore', env: { ...process.env, TUI_CMD: cmd, TUI_FLAGS: '--always-approve', TUI_OUT: join(T, `screen-${cmd === grok ? 'hand' : 'keel'}`) } })
+    const uis = [window(grok)], pids = []
+    try {
+      const hand = await until('the one opened by hand to finish', () => lives().find(r => r.status === 'idle' && existsSync(join(T, `said-${r.sessionId}`))))
+      pids.push(left(hand.sessionId))
+      says(readFileSync(join(T, `said-${hand.sessionId}`), 'utf8'), /can't replace this session itself[\s\S]*keel session start --app grok/)
+      assert.ok(!existsSync(opened))
+      uis.push(window(launcher))
+      await until('the next window', () => existsSync(opened))
+      model.kill()
+      const mine = lives().find(r => r.pid !== hand.pid)
+      pids.push(left(mine.sessionId))
+      const next = await until('the next session', () => lives().find(r => ![hand.pid, mine.pid].includes(r.pid)))
+      pids.push(next.pid)
+      assert.equal(next.cwd, wt)
+      await until('the old one and its server to end', () => !alive(mine.pid) && !alive(left(mine.sessionId)))
+      assert.ok(alive(hand.pid) && alive(left(hand.sessionId)), 'the one opened by hand, and its server, go on')
+      assert.deepEqual(readFileSync(`${opened}.env`, 'utf8').split('\n').filter(k => /^(CURSOR_|GROK_(?!HOME$)|GIT_|NO_COLOR|FORCE_COLOR|CI$|.*PAGER$|.*COLOR|.*_OPTS$|__CURSOR|GPG_TTY)/.test(k)), [])
+    } finally {
+      model.kill()
+      await Promise.all(uis.map(u => u.exitCode ?? u.signalCode ?? new Promise(done => { u.on('close', done); u.kill() })))
+      for (const p of pids) try { process.kill(p) } catch { /* gone */ }
+    }
   })
 })

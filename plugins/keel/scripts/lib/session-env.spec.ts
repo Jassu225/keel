@@ -178,3 +178,10 @@ test('worktree.ts: --print-path, the session launcher and create-worktree run wi
   const uses = code.filter((l) => /\benv:\s*(\{\s*\.\.\.)?envWithoutLoaded\(\)/.test(l)).length
   assert.equal(uses, 3)
 })
+
+test("what Grok Build gives its commands goes, only when one of them starts the session; a person's own values stay", () => {
+  const grok = { GROK_SESSION_ID: 'g', GROK_PERMISSION_CLI_RULES: '[]', CURSOR_AGENT: '1', CURSOR_REQUEST_ID: 'r', GIT_EDITOR: 'true', GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'k', GIT_TERMINAL_PROMPT: '0', CI: 'true', PAGER: 'cat', NO_COLOR: '1', MAVEN_OPTS: '-Dstyle.color=never', GPG_TTY: '' }
+  const own = { GROK_HOME: '/h', GROK_AUTH_PATH: '/a', XAI_API_KEY: 'x', GRADLE_OPTS: '-Xmx2g' }
+  assert.deepEqual(names({ GROK_AGENT: '1', ...grok, ...own }), ['GROK_AGENT', ...Object.keys(grok)].sort())
+  assert.deepEqual(names({ ...grok, ...own }), [])
+})

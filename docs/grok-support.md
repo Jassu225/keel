@@ -6,7 +6,7 @@ Done: turns with a stand-in model; hooks, rules, skills, subagents, an MCP serve
 Answered by the user 2027-01-02 (stage 3): fix the guards now (built, keel 2.61.1); the first version is one ticket through all four phases; Codex's parts become shared as Grok needs them, Codex tested after each step; a few short turns with the real model before the plan.
 Those turns ran (below).
 The plan, `grok-v1-plan.md` (stage 4): approved 2027-01-02.
-Stage 5 (build): steps 1 to 4 of the plan are built on branch `grok-v1`. Next: step 5.
+Stage 5 (build): steps 1 to 5 of the plan are built on branch `grok-v1`. Next: step 6.
 Waiting on the user: nothing.
 External marketplaces: asked 2027-01-01, not now.
 Not releasable yet: of Keel, only the refusals below are built for it.
@@ -45,7 +45,7 @@ Two limits hold for every result here. The guide describes two routes, a daemon 
 | File tools in hooks: `read_file` (`target_file`), `write`, `search_replace` and `Delete` (`file_path`), each with `resolvedPath`, the absolute path | measured |
 | A skill typed with hyphens (`/trial:long-one`) is put whole into the prompt, `$ARGUMENTS` filled in, cut near 100 KB. With `_` it is not recognised and stays plain text. A skill the model chooses itself it opens with Read | measured; the last: its instructions, session |
 | An MCP server starts in the worktree, with `HOME`, `PATH` and little else | measured |
-| Commands get `GROK_SESSION_ID`, `GROK_AGENT=1`, `CURSOR_AGENT=1`, and both `NO_COLOR` and `FORCE_COLOR`, pagers set to `cat`: to strip before another session starts from there | measured |
+| Commands get `GROK_SESSION_ID`, `GROK_AGENT=1`, `CURSOR_AGENT=1`, and both `NO_COLOR` and `FORCE_COLOR`, pagers set to `cat`: to strip before another session starts from there (`lib/session-env.sh` has the whole list). They run in a login shell with `/usr/bin` first in `PATH`, below the window's process | measured |
 | `active_sessions.json` has each open session's id, pid, process start and folder; the entry goes when the window closes | measured |
 | `grok -r <id>` goes on with the whole conversation, also after `agent-host/sessions/<id>` was moved away and back; without that folder the id is not found | measured |
 | `--allow "Bash(keel *)"` lets through `keel x`, with a heredoc, `2>&1` or `< file`, `keel x && keel y`, and `env`, `command`, `nice` or `time` before it. Not: bare `keel`, `./keel`, a full path, `cd . && keel`, `X=1 keel`, `keel … \| cat`, a redirect to a file, `$(…)`, `bash -c` | measured |

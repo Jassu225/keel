@@ -17,6 +17,10 @@
 # of the removed names in their own shell on purpose loses it in a Keel session:
 # intended, since the rules say never to supply a token.
 #
+# From a Grok Build session (GROK_AGENT is set) also what Grok gives its commands: its marks, and the settings that make
+# them print plainly and never wait for a person. With GIT_EDITOR=true a `git commit` in the next session or window would
+# never open an editor. GROK_HOME and an API key stay. Measured on 2.0.31 (docs/grok-support.md).
+#
 # bash 3.2 (macOS): no ${v,,}, no associative arrays.
 
 _KSE_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -38,6 +42,26 @@ kse_secret_names() {
   return 0
 }
 
+# What Grok Build gave this command, one name per line; nothing outside Grok.
+kse_grok_names() {
+  [ -n "${GROK_AGENT:-}" ] || return 0
+  local v
+  for v in $(compgen -e); do
+    case "$v" in
+      (GROK_AGENT | GROK_AGENT_HOST_* | GROK_HOST_SERVER_* | GROK_PERMISSION_* | GROK_SANDBOX_HOST_* | GROK_SESSION_* | GROK_LEGACY_STORAGE_IMPORT) echo "$v" ;;
+      (CURSOR_AGENT | CURSOR_API_ENDPOINT | CURSOR_CONVERSATION_ID | CURSOR_PRIVATE_INFERENCE_CONFIG | CURSOR_REQUEST_ID | CURSOR_RIPGREP_PATH | AGENT_TRANSCRIPTS) echo "$v" ;;
+      (NO_COLOR | FORCE_COLOR | CLICOLOR | CLICOLOR_FORCE | NPM_CONFIG_COLOR | PIP_NO_COLOR | PIP_PROGRESS_BAR | CARGO_TERM_COLOR) echo "$v" ;;
+      (NODE_DISABLE_COMPILE_CACHE | __CURSOR_SANDBOX_ENV_*) echo "$v" ;;
+      # A person's own value stays.
+      (MAVEN_OPTS) [ "$MAVEN_OPTS" != '-Dstyle.color=never' ] || echo "$v" ;;
+      (GRADLE_OPTS) [ "$GRADLE_OPTS" != '-Dorg.gradle.console=plain' ] || echo "$v" ;;
+      (GPG_TTY) [ -n "$GPG_TTY" ] || echo "$v" ;;
+      (PAGER | GIT_PAGER | GH_PAGER | MANPAGER | SYSTEMD_PAGER | AWS_PAGER) echo "$v" ;;
+      (GIT_EDITOR | GIT_SEQUENCE_EDITOR | GIT_TERMINAL_PROMPT | GIT_CONFIG_COUNT | GIT_CONFIG_KEY_* | GIT_CONFIG_VALUE_* | CI) echo "$v" ;;
+    esac
+  done
+}
+
 # KSE_UNSET=(-u NAME …): the names above, each once, for `env`.
 kse_unset_args() {
   local n seen=" "
@@ -47,7 +71,7 @@ kse_unset_args() {
     case "$seen" in *" $n "*) continue ;; esac
     seen="$seen$n "
     KSE_UNSET+=(-u "$n")
-  done < <(kse_secret_names)
+  done < <(kse_secret_names; kse_grok_names)
   return 0
 }
 

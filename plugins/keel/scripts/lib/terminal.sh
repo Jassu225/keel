@@ -71,8 +71,8 @@ ks_clean_env() {
   for v in $(compgen -e); do
     case "$v" in CLAUDE_CONFIG_DIR | CODEX_HOME) ;; CLAUDE* | CODEX_* | KEEL_* | TMUX*) KS_CLEAN+=(-u "$v") ;; esac
   done
-  # GROK_AGENT in a new window would make a person's own commands there pass for an agent's (claude-keel-restart refuses it).
-  for v in GROK_AGENT GROK_SESSION_ID CURSOR_AGENT; do [ -z "${!v:-}" ] || KS_CLEAN+=(-u "$v"); done
+  # GROK_AGENT in a new window would make a person's own commands there pass for an agent's.
+  for v in GROK_AGENT GROK_SESSION_ID CURSOR_AGENT; do [ -z "${!v:-}" ] || KS_CLEAN+=(-u "$v"); done # the rest: kse_unset_args
   if [ -n "${CODEX_THREAD_ID:-}${CODEX_CI:-}${GROK_AGENT:-}" ]; then
     for v in NO_COLOR TERM COLORTERM LANG LC_CTYPE LC_ALL PAGER GIT_PAGER GH_PAGER; do KS_CLEAN+=(-u "$v"); done
   fi

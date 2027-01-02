@@ -23,6 +23,8 @@
 //   3. its environment has CLAUDE_PID=<claude-pid>, which every command a session
 //      runs inherits, and no app, terminal, tmux or other Claude is above it. macOS
 //      hides the environment of its own programs (/bin/sleep, /bin/zsh), hence 2.
+// A Grok Build session's commands have GROK_SESSION_ID=<its id> instead (a subagent's: the subagent's id). Keel's own
+// records say which ids belong to the window's process (keel-hook).
 // A pid counts only with the start time it was seen with, so a newer process that
 // reused the number is never touched. Never touched either: the caller's own
 // processes, and what outlives a session on purpose (KEEP).
@@ -30,10 +32,11 @@
 // Every `claude` that scripts/keel-claude starts gets a watcher, so closing the
 // window, /exit and a crash clean up too. A /clear keeps the process, so nothing stops.
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { pluginDir } from './lib/keel-home.mjs';
 
 /** Shared or long-lived on purpose: these, and whatever they started, are left alone. */
 const KEEP = [
@@ -41,14 +44,16 @@ const KEEP = [
   /^(\S*\/)?screen(\s|$)/i, // holds a session started without a window (lib/terminal.sh); its own process shows as SCREEN
   /agent-browser/, // keel-browser's browser: the next session in the checkout uses it
   /plannotator/, // the Inbox serves every session
+  /\/keel-grok(\s|$)/, // the launcher's own look, a minute after the start, whether its hooks run; it ends by itself
   /keel-board|keel-setup/, // the board, its daemon, an update in progress
   /^(\S*\/)?(watchman|ssh-agent|gpg-agent)(\s|$)/,
   /^(\/System|\/Users\/[^/]+)?\/Applications\/(?!Xcode)[^\n]*?\.app\/Contents\//, // an app someone opened
 ];
 /** Above an orphan, these mean it is a person's own (a terminal) or another session's. */
-const FOREIGN = [/^(\S*\/)?claude(\s|$)/, /^(\S*\/)?login(\s|$)/, /\/claude\/versions\//];
-/** A Codex session of Keel's (scripts/keel-codex): its shells carry no mark of their own, so all below it counts as its own. */
-const CODEX = /^(\S*\/)?codex --no-daemon(\s|$)/;
+const FOREIGN = [/^(\S*\/)?claude(\s|$)/, /^(\S*\/)?grok --rules(\s|$)/, /^(\S*\/)?login(\s|$)/, /\/claude\/versions\//];
+/** A Codex or Grok Build session of Keel's (scripts/keel-codex, keel-grok): its shells carry no mark of their own, so all below it counts as its own. */
+const CODEX = /^(\S*\/)?(codex --no-daemon|grok --rules)(\s|$)/;
+const GROK = /^(\S*\/)?grok --rules(\s|$)/;
 /** The Bash tool's shells source this snapshot; MCP servers don't. */
 const TOOL_SHELL = /\.claude\/shell-snapshots\//;
 
@@ -78,11 +83,30 @@ export function parsePs(text) {
 const snapshot = () => parsePs(out('ps', ['-A', '-ww', '-o', 'pid=,ppid=,lstart=,args=']));
 
 /** The pids whose environment names this session, as a Bash tool's command has it (a hook's also has the plugin or project folder). */
-export function parseMarked(text, claudePid) {
-  const re = new RegExp(`\\sCLAUDE_PID=${claudePid}(\\s|$)`);
+export function parseMarked(text, claudePid, grokIds = []) {
+  const re = new RegExp(`\\s(${[`CLAUDE_PID=${claudePid}`, ...grokIds.map((id) => `GROK_SESSION_ID=${id}`)].join('|')})(\\s|$)`);
   return text.split('\n').filter((l) => re.test(l) && !/\sCLAUDE_(PLUGIN_ROOT|PROJECT_DIR)=/.test(l)).map((l) => Number.parseInt(l, 10)).filter((n) => n > 1);
 }
-const marked = (claudePid) => parseMarked(out('ps', ['-A', '-E', '-ww', '-o', 'pid=,command=']), claudePid);
+const marked = (claudePid, grokIds) => parseMarked(out('ps', ['-A', '-E', '-ww', '-o', 'pid=,command=']), claudePid, grokIds);
+
+/** The ids of the Grok Build sessions that ran in process `pid` (one window can hold several, one after another), and of their subagents. */
+function grokSessions(pid) {
+  const dir = join(pluginDir('keel', 'data'), 'grok-sessions');
+  const read = (d, f) => { try { return readFileSync(join(d, f), 'utf8'); } catch { return ''; } };
+  const list = (d) => { try { return readdirSync(d); } catch { return []; } };
+  const squash = (s) => String(s ?? '').trim().replace(/\s+/g, ' ');
+  const start = squash(out('env', ['TZ=UTC', 'ps', '-p', String(pid), '-o', 'lstart=']));
+  const ids = new Set();
+  for (const f of start ? list(dir) : []) {
+    if (!f.endsWith('.live.json')) continue;
+    try {
+      const r = JSON.parse(read(dir, f));
+      if (Number(r.pid) === pid && squash(r.procStart) === start) ids.add(r.sessionId);
+    } catch { /* not a record */ }
+  }
+  for (const f of ids.size ? list(join(dir, 'parents')) : []) if (ids.has(read(join(dir, 'parents'), f).trim())) ids.add(f);
+  return [...ids].filter((id) => /^[A-Za-z0-9_-]+$/.test(id));
+}
 
 const kept = (p) => KEEP.some((re) => re.test(p.args));
 
@@ -180,11 +204,11 @@ function writeRecord(pid, start, procs) {
 const alive = (procs, list) => list.filter((p) => procs.get(p.pid)?.start === p.start);
 
 /** What the session's shells have running now, by all three rules. */
-function collect(claudePid, start, procs = snapshot()) {
+function collect(claudePid, start, procs = snapshot(), grokIds = []) {
   const skip = ownChain(procs, claudePid);
   const found = new Map();
   const recorded = alive(procs, readRecord(claudePid, start)).filter((p) => !skip.has(p.pid) && !kept(procs.get(p.pid)));
-  for (const p of [...recorded, ...orphans(procs, marked(claudePid), skip), ...below(procs, claudePid, skip)]) {
+  for (const p of [...recorded, ...orphans(procs, marked(claudePid, grokIds), skip), ...below(procs, claudePid, skip)]) {
     found.set(p.pid, { ...p, shell: p.shell || found.get(p.pid)?.shell === true });
   }
   return [...found.values()].filter((p) => p.shell);
@@ -263,9 +287,9 @@ async function end(claudePid, closeTyped) {
   const before = snapshot();
   const claude = before.get(claudePid);
   const shell = shellAbove(before, claudePid);
-  const left = claude && CODEX.test(claude.args)
-    ? below(before, claudePid, ownChain(before, claudePid))
-    : collect(claudePid, claude?.start, before);
+  const grokIds = claude && GROK.test(claude.args) ? grokSessions(claudePid) : [];
+  const left = collect(claudePid, claude?.start, before, grokIds);
+  if (claude && CODEX.test(claude.args)) left.push(...below(before, claudePid, ownChain(before, claudePid)));
   if (claude) {
     const running = () => snapshot().get(claudePid)?.start === claude.start;
     try { process.kill(claudePid, 'SIGTERM'); } catch { /* gone */ }
@@ -277,7 +301,7 @@ async function end(claudePid, closeTyped) {
     }
   }
   // After the session is gone, not before: a background shell that ends while it runs starts a new turn.
-  const now = new Map([...left, ...collect(claudePid, claude?.start)].map((p) => [p.pid, p]));
+  const now = new Map([...left, ...collect(claudePid, claude?.start, snapshot(), grokIds)].map((p) => [p.pid, p]));
   const rest = alive(snapshot(), [...now.values()]);
   if (rest.length) {
     console.log('Stopping what the old session left running:');

@@ -53,12 +53,14 @@ kcx_above() {
 # Of those (stdin), the Codex session Keel started: one that runs by itself. Never
 # Codex's shared server or the ChatGPT app: ending that ends every session in it.
 kcx_session_pid() { sed -nE 's#^([0-9]+) ([^ ]*/)?codex --no-daemon( .*)?$#\1#p' | tail -1; }
+# The same for Grok Build: one scripts/keel-grok started, the nearest. One opened by hand has no --rules first.
+kgk_session_pid() { sed -nE 's#^([0-9]+) ([^ ]*/)?grok --rules( .*)?$#\1#p' | head -1; }
 kcx_next_line() { # worktree, workflow dir in it (relative to it, or absolute when it is outside), app (default codex)
   local rel="$2"
   case "$rel" in (/* | ./*) ;; (*) rel="./$rel" ;; esac
   echo "Keel can't replace this session itself. After the handoff, the user starts the next one with:"
-  if [ "${3:-codex}" = codex ]; then
-    echo "cd \"$1\" && keel session start --app codex \"/keel:project-manager Let's work on $rel/ project\""
+  if [ "${3:-codex}" != claude ]; then
+    echo "cd \"$1\" && keel session start --app ${3:-codex} \"/keel:project-manager Let's work on $rel/ project\""
   else
     echo "cd \"$1\" && keel session start \"/keel:project-manager Let's work on $rel/ project\""
   fi

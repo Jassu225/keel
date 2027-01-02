@@ -130,9 +130,9 @@ test('end closes a window Keel opened, without --close-shell too', async () => {
   assert.equal(win.signalCode, 'SIGHUP')
 })
 
-test('end on a Codex session stops all it started: its shells carry no mark', async () => {
+for (const [name, command] of [['Codex', '/Users/u/.local/bin/codex --no-daemon go'], ['Grok Build', '/Users/u/.grok/bin/grok --rules # Keel go']]) test(`end on a ${name} session stops all it started: its shells carry no mark`, async () => {
   const [codex, dev, inbox] = [sleeper(), sleeper(), sleeper()]
-  const env = fakePs([`${codex.pid} 1 ${AT} /Users/u/.local/bin/codex --no-daemon go`, `${dev.pid} ${codex.pid} ${AT} node dev`, `${inbox.pid} ${codex.pid} ${AT} plannotator serve`])
+  const env = fakePs([`${codex.pid} 1 ${AT} ${command}`, `${dev.pid} ${codex.pid} ${AT} node dev`, `${inbox.pid} ${codex.pid} ${AT} plannotator serve`])
   const r = spawnSync(process.execPath, [join(SCRIPTS_DIR, 'session-procs.mjs'), 'end', String(codex.pid)], { env, encoding: 'utf8', timeout: 30_000 })
   assert.equal(r.status, 0, r.stderr)
   assert.ok(await gone(codex))
@@ -140,6 +140,13 @@ test('end on a Codex session stops all it started: its shells carry no mark', as
   assert.match(r.stdout, /left running:\n- `node dev`/)
   assert.equal(inbox.exitCode ?? inbox.signalCode, null)
   inbox.kill()
+})
+
+test("a Grok Build session's detached commands are known by its id and its subagents'; a hook's are not", () => {
+  const line = (pid: number, env: string) => `  ${pid} node dev ${env} GROK_AGENT=1`
+  const text = [line(10, 'GROK_SESSION_ID=g-1'), line(11, 'GROK_SESSION_ID=child'), line(12, 'GROK_SESSION_ID=g-10'), line(13, 'CLAUDE_PROJECT_DIR=/wt GROK_SESSION_ID=g-1')].join('\n')
+  assert.deepEqual(parseMarked(text, 4242, ['g-1', 'child']), [10, 11])
+  assert.deepEqual(parseMarked(text, 4242), [])
 })
 
 test('end closes the shell the session was typed in only with --close-shell', async () => {
