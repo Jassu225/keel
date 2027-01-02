@@ -36,7 +36,7 @@ Detail for each is in `references/flow.md`. Don't start a stage before the one a
 
 | # | Stage | You produce | Done when |
 |---|---|---|---|
-| 1 | **Research** the app: the web first, then the real CLI | `docs/<app>-support.md`; a new column in every table of `docs/apps-compared.md`: the mechanism, and whether it was measured or only read | Every part of the inventory has an answer or a named unknown |
+| 1 | **Research** the app: the web first, then the real CLI | `docs/<app>-support.md`; its **settings and plugin files** map; a new column in every table of `docs/apps-compared.md`: the mechanism, and whether it was measured or only read | Every part of the inventory has an answer or a named unknown |
 | 2 | **Fit decision** per part | The table's mark in each cell (**App**, **Keel**, **Partly**, **Missing**, **Not needed**); for **Keel** which kind, and shared with an adapter or the app's own | No cell is `?`, or it is a question for the user |
 | 3 | **Questions** to the user, in one go | One Inbox message: each question with your recommendation first | Every question has a pick |
 | 4 | **Plan** the first version | `docs/<app>-v1-plan.md`, reviewed once by an independent agent | The user approved it |
@@ -63,6 +63,7 @@ Detail for each is in `references/flow.md`. Don't start a stage before the one a
 Only these. Gather them, don't drip them.
 
 - Says which app and surface is meant, installs it and signs in; trusts a folder or approves hooks inside the app when it asks.
+- Says which external marketplaces this system depends on, when they want to. Ask for every new app, at the start of stage 1, as a nudge that those plugins need work too; then help coordinate with the sessions that work on them (`references/flow.md`).
 - Runs a command in their own terminal when your sandbox can't (a real session needs a window; a sandbox inside a sandbox proves nothing). Give the exact steps, and read the result yourself.
 - Types tokens. You never see one.
 - Decides: what the first version covers, what becomes shared code, a trade-off in their own config of the app, a workaround that isn't clean, a gap to leave open, test runs that cost usage, when to commit and release.

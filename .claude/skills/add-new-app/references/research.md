@@ -87,6 +87,9 @@ At first the column says what the app offers and what you propose. Nothing the f
 - "How it was checked."
 - Summary: the three or four findings that shape the work, and the parts that need real work, in order of effort.
 - One table per area with what Keel uses today, what the app has, what to do.
+- "Settings and plugin files", one map of everything Keel would put in place for the app. Two tables:
+  - **Plugin files**, a column per app: the plugin's manifest, the marketplace list, hooks, skills, MCP servers, rules. For the new app: its own file name, which other apps' files it accepts instead, and so whether Keel needs a new file at all. Run the app's own validator on Keel's real plugins, and its marketplace command on a copy of the repository, in a throwaway home. Passing a validator shows the form is right, not that the plugin works.
+  - **Settings**, a row per need: a plugin on in one project only (also by a path to Keel's one shared copy); commands allowed, asked about and forbidden; the sandbox (its default, its profiles, the folders Keel writes, whether one command can be let out); which environment variables a command gets; the status line; folder trust; Keel's rules; updates. Each with the key, the file it goes in, who may set it (the person, a project, a flag), whether a worktree reads it, whether Keel already writes the same for another app, and how it is known.
 - "Details worth keeping from the tests": the exact facts a later reader would otherwise measure again.
 - "Not known yet": each with how it could be settled and who can settle it.
 - Sources, with links.

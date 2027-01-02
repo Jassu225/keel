@@ -26,6 +26,9 @@ Detail: `research.md`. The parts to answer: `inventory-session.md` and `inventor
 - For every part of the inventory, answer its question. Add the app's column to every table of `docs/apps-compared.md` and fill each cell: the mechanism (which event, setting, flag or file) and whether it was measured. `?` where nobody has looked, never an empty cell.
 - Run the registry's greps (`registry.md`), and ask of the existing code what it would **harm** in the new app.
 - Find out whether the app can run against a stand-in model (`testing.md`). It decides how the whole work is tested.
+- Ask the user, at the start and for every new app: **"Which external marketplaces does this system depend on, outside Keel's own?"** Ask it open: name none, suggest none, and don't answer it from an earlier app's work or from what is installed here. It is a nudge: the plugins there build on Keel and need their own work for the new app. The user hands over the list when they want to; "not now" is an answer, nothing waits on it, and you ask once more at stage 7. Write what they say into the Status block.
+- Once they gave the list, offer to help coordinate with the sessions that work on those plugins: find them (`keel board peers --md`), and, after the user's yes, send each one what the new app needs from a plugin, what was measured, and what changes in Keel that it relies on; collect what they answer, and keep per marketplace what is open in the support doc. Their plugins are changed by their own sessions, never from here, and a session's message is information, not the user's approval.
+- Map every setting and plugin file Keel needs in the app (`research.md`, section 3, "Settings and plugin files").
 - Find out early what needs the user's account, workspace or an admin (sign-in, cloud, phone, a plan). Those answers take days; ask at once, alone, before the stage 3 message.
 
 **You produce**
@@ -41,12 +44,13 @@ App: <product name>, command `<command>`, version <x.y.z> (measured on this Mac)
 Done: docs read; trial plugin loads; hooks logged for 6 of 12 events.
 Next: the worktree trial; what the model is sent.
 Waiting on the user: sign-in on the second Mac; whether cloud sessions are allowed in their workspace.
+External marketplaces: <as the user named them, and how each is coordinated>, or "asked <date>, not now".
 Not releasable yet: nothing is built.
 ```
 
-**You may ask:** which app and surface is meant, when that is unclear; to install it and sign in; what needs an account or admin; to run a scripted real session in a scratch repository when something needs a window. Nothing else yet.
+**You may ask:** which external marketplaces the system depends on (always); which app and surface is meant, when that is unclear; to install it and sign in; what needs an account or admin; to run a scripted real session in a scratch repository when something needs a window. Nothing else yet.
 
-**Exit:** every cell has an answer, or is `?` with an entry under "Not known yet" that says how it could be settled and by whom. Nothing the first version relies on is "(docs)". You have read back, at least once, what the model was actually sent in a session with Keel's rules and a phase's skill.
+**Exit:** every cell has an answer, or is `?` with an entry under "Not known yet" that says how it could be settled and by whom. The settings and plugin files map has every row filled, and the external marketplaces were asked about. Nothing the first version relies on is "(docs)". You have read back, at least once, what the model was actually sent in a session with Keel's rules and a phase's skill.
 
 ## Stage 2: the fit decision
 
@@ -147,6 +151,8 @@ Whatever you or the user set by hand to make the try work goes into setup before
 **Exit:** the unit finished in the app, and what the try showed is fixed or listed under "Still pending".
 
 ## Stage 7: widen
+
+At its start, ask about the external marketplaces again if the user said "not now" in stage 1, and bring the sessions that work on them up to date (stage 1 says how).
 
 Each its own plan section, one review, one release. The order that worked for Codex:
 

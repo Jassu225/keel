@@ -105,6 +105,12 @@ This was the longest part of the Codex work and the one with the most false beli
 - **Check:** install the trial plugin from a local folder and from git; list what loaded.
 - **Lesson:** Codex skipped the manifest without its `$schema` line, with no error, and then read the other app's hooks file, where a key it didn't know made it reject the whole file. A required key is found by trying, and is written into the spec. For a plugin that is not Keel's, a manifest at the root cost it its MCP servers; only the app's own manifest folder worked. Try both places.
 
+### Every setting in one place
+- **Where:** what Keel sets today: `keel setup claude-settings` and `statusline` in `scripts/keel-setup`; `scripts/codex-setup.mjs`, `codex/` and each worktree's `.codex/config.toml`; the switches `scripts/plugin-sync.ts` writes.
+- **Ask:** for each of those, what is the app's own key, in which file, and who may set it? Is it needed at all, given the app's defaults?
+- **Check:** read the app's whole config reference once, not only the pages of the parts you are on. Fill the map of `research.md`, section 3.
+- **Lesson:** for Grok Build the findings were spread over fourteen tables, and the user had to ask for the list. Making it turned up a project key for plugin folders that the trials had missed, after "needs a real copy in each worktree" was already written down as the only way.
+
 ### Beside the other apps' files [What it reads of Keel's files for other apps]
 - **Where:** what Keel writes per app in one checkout and one home: `.claude/settings.local.json`, `.claude-plugin/`, `hooks/hooks.json`, `.mcp.json`; `.codex/config.toml`, root `plugin.json`, `.agents/plugins/marketplace.json`, `plugins/keel/codex/`; `CLAUDE.md`.
 - **Ask:** which of these does the new app read by itself, as "compatibility" with another app or through a shared format or folder? Would a hook of another app then run inside the new app (and log its time as that app: `time-log.sh` takes a missing `KEEL_APP` as Claude Code), or a skill or MCP server load twice? Would what Keel writes for the new app (an `AGENTS.md`, a shared skills folder, a manifest at the plugin's root) be read by Claude Code or Codex?
@@ -141,4 +147,5 @@ This was the longest part of the Codex work and the one with the most false beli
 
 - **Every place that lists the apps:** `registry.md`.
 - **Texts:** `CLAUDE.md`, `README.md`, `plugins/keel/README.md`, `plugins/keel/scripts/README.md`, each plugin's README, `docs/keel-plugins.md` for plugin authors.
+- **External marketplaces this system depends on:** the user names them, every time (`flow.md`, stage 1). Never fill them in yourself.
 - **Other plugins that depend on Keel:** each must say whether it works in the app (`"apps"` in `keel-plugin.json` limits where `keel setup sync` installs one). A project's own plugins are that project's work; tell its maintainers what they need, don't do it in Keel.

@@ -95,6 +95,7 @@ Ask these; don't decide them. Gather them for the stage 3 message.
 10. **A change the store's older readers can't take** (`SCHEMA_VERSION`): say which records, what an older Mac gets wrong.
 11. **The app's default** for a project or a Mac, the master's app, and whether an installed app is set up by itself or after a question.
 12. **When to commit, when to release**, each time.
+13. **Which external marketplaces the system depends on**, and how each is coordinated. Asked for every new app, at the start of stage 1, as an open question that names none; "not now" is an answer.
 
 You decide everything else, and say what you decided in one line ("Decided: X; to undo, Y") when it can be undone.
 

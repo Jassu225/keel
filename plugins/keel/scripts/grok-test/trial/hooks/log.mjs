@@ -1,0 +1,11 @@
+import {appendFileSync,readFileSync} from 'node:fs'
+const e=process.argv[2]; const input=readFileSync(0,'utf8')
+appendFileSync(process.env.TRIAL_LOG||process.env.HOME+'/hooks.jsonl',JSON.stringify({e,cwd:process.cwd(),input:JSON.parse(input||'{}'),env:Object.keys(process.env).sort()})+'\n')
+const out=(ev,t)=>console.log(JSON.stringify({hookSpecificOutput:{hookEventName:ev,additionalContext:t}}))
+const marks=(t,n)=>Array.from({length:n},(_,i)=>`${t}-${String(i).padStart(3,'0')} `+'x'.repeat(90)).join('\n')
+if(e==='SessionStart') out(e,marks('START',300))
+if(e==='UserPromptSubmit') out(e,'PROMPT-CTX')
+if(e==='PreToolUse'&&input.includes('forbidden')) console.log(JSON.stringify({hookSpecificOutput:{hookEventName:e,permissionDecision:'deny',permissionDecisionReason:'DENY-REASON'}}))
+if(e==='PostToolUse') out(e,'POST-CTX')
+if(e==='SubagentStart') out(e,'SUB-CTX')
+if(e==='Stop'&&!JSON.parse(input).stopHookActive&&!JSON.parse(input).stop_hook_active) console.log(JSON.stringify({decision:'block',reason:'STOP-BLOCK'}))
