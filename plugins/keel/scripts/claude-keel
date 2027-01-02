@@ -21,7 +21,8 @@
 # let one start its next session with its permissions off.
 #
 # --app picks the agent; without it the folder's ticket decides, else the project's
-# default (lib/agents.mjs). Codex starts through scripts/keel-codex.
+# default (lib/agents.mjs). Codex starts through scripts/keel-codex, Grok Build
+# through scripts/keel-grok.
 #
 # --rc (no value) turns Remote Control on for this one session, whatever the
 # setting; the name is the session's own.
@@ -55,6 +56,7 @@ fi
 if [ "$AGENT" != claude ]; then
   case "$AGENT" in
     codex) NAME=Codex ;;
+    grok) NAME="Grok Build" ;;
     *) echo "keel session start: no launcher for \"$AGENT\"" >&2; exit 1 ;;
   esac
   [ -z "$NEEDS_CLAUDE" ] || { echo "keel session start: $NEEDS_CLAUDE is for Claude Code only; this session would be $NAME (--app claude starts Claude Code)" >&2; exit 2; }

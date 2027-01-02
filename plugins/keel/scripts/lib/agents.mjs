@@ -22,7 +22,7 @@ import { OPT_IN, appsPresent } from './apps.mjs'
 export const AGENTS = [
   { id: 'claude', name: 'Claude Code', launcher: 'keel-claude', isAuto: true },
   { id: 'codex', name: 'Codex', launcher: 'keel-codex', isAuto: true },
-  { id: 'grok', name: 'Grok Build', launcher: null, isAuto: false },
+  { id: 'grok', name: 'Grok Build', launcher: 'keel-grok', isAuto: false },
 ]
 /** The agent of a ticket from before `app` existed, and the built-in where it is here with others (or none is). */
 export const DEFAULT_AGENT = 'claude'

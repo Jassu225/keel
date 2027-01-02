@@ -1428,7 +1428,7 @@ test("keel-codex names a skill `$<plugin>:name` for keel and any keel-<other> pl
     writeFileSync(join(dir, 'scripts/keel-codex'), readFileSync(join(SCRIPTS, 'keel-codex'))); chmodSync(join(dir, 'scripts/keel-codex'), 0o755)
     // keel-codex sources lib/session-env.sh (which reads the key list beside it) before anything else.
     mkdirSync(join(dir, 'scripts/lib'), { recursive: true })
-    for (const f of ['session-env.sh', 'keel-config-keys.txt']) writeFileSync(join(dir, 'scripts/lib', f), readFileSync(join(SCRIPTS, 'lib', f)))
+    for (const f of ['session-env.sh', 'keel-config-keys.txt', 'launch.sh']) writeFileSync(join(dir, 'scripts/lib', f), readFileSync(join(SCRIPTS, 'lib', f)))
     mkdirSync(join(dir, 'bin'), { recursive: true })
     writeFileSync(join(dir, 'bin/codex'), '#!/bin/bash\nfor a in "$@"; do echo "arg:$a"; done\n'); chmodSync(join(dir, 'bin/codex'), 0o755)
     const sent = (...args) => spawnSync('/bin/bash', [join(dir, 'scripts/keel-codex'), ...args], { env: { ...process.env, PATH: `${join(dir, 'bin')}:${process.env.PATH}` }, cwd: dir, encoding: 'utf8' }).stdout.split('\n').filter(l => l.startsWith('arg:') && !/^arg:(--no-daemon|-c|mcp_servers|tui|features|suppress)/.test(l)).map(l => l.slice(4))

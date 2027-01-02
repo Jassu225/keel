@@ -73,6 +73,8 @@ Keel's files there stay out of `git status`, each by its own name, so a file som
 
 **A project's own plugin** has its skills and hooks written there only when its `keel-plugin.json` lists `grok` in `"apps"`. Otherwise the launcher names it in one line and goes on. So until a project's plugin is made ready, a ticket there runs in Grok **without that plugin's guards**, such as one that protects a database.
 
+**KarmaSuite's plugins are made ready for Grok at the end, once Keel's own part is done** (the user, 2027-01-02): their hooks adapted to Grok's tool names, tested there, and `grok` added to their `"apps"`. Until then, no KarmaSuite ticket runs in Grok.
+
 ## Two kinds of Mac
 
 **A Mac that only has the `grok` command:** nothing changes. Keel counts Grok as present only after you ran `keel setup grok` there (kept in `~/.keel/config/apps.json`), now and after the release. The board's agent pickers look for the program themselves today, so they have to ask the same place.

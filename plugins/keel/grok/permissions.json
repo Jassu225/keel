@@ -1,0 +1,22 @@
+{
+  "//": "What Keel's permission rules for Grok Build have beside the commands in codex/keel.rules, which lib/grok-permissions.mjs reads (docs/grok-v1-plan.md, step 4). `ask` wins over `allow`, so a changing command under an allowed one is named here. `*` matches anything, spaces too; an ask or deny without one matches whatever starts with it.",
+  "allow": ["keel session id", "keel auto-ready"],
+  "ask": [
+    "git push", "git -* push", "git -* push *",
+    "g[h]", "gh *", "npx *vercel", "npx *vercel *",
+    "keel update", "keel hook", "keel master",
+    "keel setup apply", "keel setup claude-settings", "keel setup sandbox", "keel setup store", "keel setup statusline", "keel setup tools",
+    "keel setup remote-control", "keel setup shims", "keel setup dev", "keel setup copies", "keel setup sync", "keel setup external",
+    "keel setup claude-installs", "keel setup deps", "keel setup memory", "keel setup codex", "keel setup grok",
+    "keel project add", "keel project remove", "keel project reid", "keel project set", "keel project prefix", "keel project override",
+    "keel project plugins", "keel project agent", "keel project sync-write",
+    "keel project profile*--set*", "keel project profile*--unset*", "keel project profile set", "keel project profile unset",
+    "keel project profile import", "keel project profile replace",
+    "keel session restart*--master*", "keel session restart*--stop*", "keel session restart*--force*", "keel session restart*--handoff*",
+    "keel session restart*--project*", "keel session restart*--apply*", "keel session restart*--codex-session*",
+    "keel board open", "keel board close", "keel board daemon", "keel board card-owner", "keel board card-move", "keel board data",
+    "keel board backfill-archive", "keel board migrate-archives", "keel board migrate-projects", "keel board store-switch",
+    "keel board install-daemon", "keel board set-project", "keel board briefing daily"
+  ],
+  "deny": ["security"]
+}

@@ -95,30 +95,13 @@ if . "$SCRIPTS/lib/keel-config.sh" 2>/dev/null && . "$SCRIPTS/lib/project.sh" 2>
 
 $(cat "$ROOT/rules/keel-rules-ticket.md")"
   fi
-  PROFILE_KIND=""
-  [ "$LISTED" = 1 ] && PROFILE_KIND="$(ksp_profile_kind "$CWD" 2>/dev/null || true)"
-  if [ "$PROFILE_KIND" = new ]; then
-    # The new shape (keelProfile in the list): each rules entry is a reference
-    # <plugin>:<path>.md into a plugin switched on in the project. One that does
-    # not resolve on this Mac is skipped, with a note.
-    while IFS= read -r ref; do
-      [ -n "$ref" ] || continue
-      if rules_file="$(ksp_ref_file "$ref" "$CWD")"; then
-        CTX="${CTX:+$CTX
+  # The project's own rules, from its profile (lib/project-rules.sh).
+  PROFILE_RULES=""
+  [ "$LISTED" = 1 ] && . "$SCRIPTS/lib/project-rules.sh" && PROFILE_RULES="$(kpr_rules "$CWD")"
+  [ -z "$PROFILE_RULES" ] || CTX="${CTX:+$CTX
 
-}$(cat "$rules_file")"
-      else
-        echo "keel: the project's rules file $ref does not resolve here (its plugin is not switched on in this project, or the file is missing); not loaded." >&2
-      fi
-    done < <(ksp_profile_json "$CWD" 2>/dev/null | jq -r '(.rules // [])[] | strings' 2>/dev/null)
-  elif [ "$LISTED" = 1 ] && PROFILE_DIR="$(ksp_profile_dir "$CWD")"; then
-    while IFS= read -r rules; do
-      case "$rules" in ''|/*|*..*) continue ;; esac
-      [ -f "$PROFILE_DIR/$rules" ] || continue
-      CTX="${CTX:+$CTX
-
-}$(cat "$PROFILE_DIR/$rules")"
-    done < <(jq -r '(.rules // [])[] | strings' "$PROFILE_DIR/profile.json" 2>/dev/null)
+}$PROFILE_RULES"
+  if [ "$LISTED" = 1 ] && [ "$(ksp_profile_kind "$CWD" 2>/dev/null || true)" != new ] && PROFILE_DIR="$(ksp_profile_dir "$CWD")"; then
     # The project's own plugin brings more than the profile this plugin reads:
     # its skills and its hooks (a guard, its checks). Those load only where
     # Claude has that plugin switched on, so say when it is not. Only when this

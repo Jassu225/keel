@@ -74,7 +74,7 @@ function launcherFixture() {
     copyFileSync(join(SCRIPTS_DIR, f), join(scripts, f))
     chmodSync(join(scripts, f), 0o755)
   }
-  for (const f of ['session-env.sh', 'keel-config-keys.txt', 'keel-config.sh', 'keel-home.sh', 'keel-root.sh', 'project.sh', 'peer-name.sh', 'try-guard.sh', 'gitlink-guard.sh']) {
+  for (const f of ['session-env.sh', 'keel-config-keys.txt', 'keel-config.sh', 'keel-home.sh', 'keel-root.sh', 'project.sh', 'peer-name.sh', 'try-guard.sh', 'gitlink-guard.sh', 'launch.sh']) {
     copyFileSync(join(SCRIPTS_DIR, 'lib', f), join(scripts, 'lib', f))
   }
   // What the launchers run before the app: stand-ins that need no token and succeed.

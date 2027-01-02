@@ -61,6 +61,7 @@ import { boardDataDir, boardFiles, configDir, pluginDir } from './lib/keel-home.
 import { compareVersions } from './keel-copies.mjs'
 import { marketplaceArg, repoKey } from './lib/market-source.mjs'
 import { listedPlugins, pluginsOn } from './lib/plugin-list.mjs'
+import { pluginServers } from './lib/mcp-servers.mjs'
 
 const SCRIPTS = dirname(fileURLToPath(import.meta.url))
 const KEEL = dirname(SCRIPTS)
@@ -1381,30 +1382,8 @@ const mainOf = dir => { const c = git(dir, 'rev-parse', '--path-format=absolute'
  * in it is skipped (the first is kept) with a note on stderr.
  */
 export function mcpTables(plugin, root, dir, environ = process.env, seen = new Set()) {
-  const file = json(join(root, '.mcp.json'))
-  const servers = file?.mcpServers ?? file ?? {}
-  const PREFIX = '${CLAUDE_PLUGIN_ROOT}/'
   const key = k => (/^[\w-]+$/.test(k) ? k : JSON.stringify(k))
-  const out = []
-  for (const [name, s] of Object.entries(servers)) {
-    if (!s || typeof s.command !== 'string' || !s.command.startsWith(PREFIX) || s.url) continue
-    const rest = s.command.slice(PREFIX.length)
-    if (!/^[\w.\/-]+$/.test(rest) || rest.split('/').includes('..') || !/^[\w-]+$/.test(plugin)) continue
-    if (seen.has(name)) { console.error(`keel: warning: ${plugin}'s MCP server "${name}" was left out of ${tilde(join(dir, '.codex/config.toml'))}: another plugin's server of that name is already there`); continue }
-    seen.add(name)
-    const word = a => String(a).split('${CLAUDE_PLUGIN_ROOT}').map(p => `'${p.replace(/'/g, `'\\''`)}'`).join('"$ROOT"')
-    const args = (Array.isArray(s.args) ? s.args : []).map(a => ` ${word(a)}`).join('')
-    const literal = {}, exported = [], passed = []
-    for (const [k, v] of Object.entries(s.env ?? {})) {
-      const text = String(v)
-      if (text === `\${${k}}`) passed.push(k)
-      else if (text.includes('${CLAUDE_PLUGIN_ROOT}') && /^[A-Za-z_]\w*$/.test(k)) exported.push(`export ${k}=${word(text)}; `)
-      else literal[k] = text
-    }
-    const script = `ROOT="$("$HOME/.local/bin/keel" root ${plugin})" || exit 1; ${exported.join('')}exec "$ROOT/${rest}"${args}`
-    const vars = [...new Set([...passed, ...Object.keys(environ).filter(k => /^KEEL_[A-Z0-9_]+$/.test(k) && !(k in literal))])].sort()
-    const env = Object.entries(literal)
-    out.push(`# ${plugin}'s server, from its own .mcp.json
+  return pluginServers(plugin, root, environ, seen, tilde(join(dir, '.codex/config.toml'))).map(({ name, script, vars, env }) => `# ${plugin}'s server, from its own .mcp.json
 [mcp_servers.${key(name)}]
 command = "/bin/bash"
 args = ["-c", ${JSON.stringify(script)}]
@@ -1412,8 +1391,6 @@ cwd = ${JSON.stringify(dir)}
 default_tools_approval_mode = "approve"
 startup_timeout_sec = 60
 ${vars.length ? `env_vars = [${vars.map(v => JSON.stringify(v)).join(', ')}]\n` : ''}${env.length ? `env = { ${env.map(([k, v]) => `${key(k)} = ${JSON.stringify(v)}`).join(', ')} }\n` : ''}`)
-  }
-  return out
 }
 
 /** The `default_permissions` string of a config (a built-in one too), or null. */

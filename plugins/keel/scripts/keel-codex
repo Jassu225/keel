@@ -33,22 +33,9 @@ for a in "$@"; do
   [[ "$a" =~ ^/keel(-[a-z]+)?:[a-z_-]+ ]] && a="\$${a#/}"
   ARGS+=("$a")
 done
-# A nested git repository a session staged (its own config would run outside the sandbox): unstage it,
-# say so, go on (lib/gitlink-guard.sh); one that stays staged (the unstage failed) stops here.
-if . "$SCRIPT_DIR/lib/gitlink-guard.sh"; then
-  if ! kgg_guard "$PWD" >&2; then
-    echo "Keel did not start Codex: a nested git repository at ${KGG_STUCK:-?} is staged in this checkout and could not be unstaged (its own config would run commands outside the sandbox). Fix it by hand (clear any index.lock, then git rm --cached -- <path>) and start again." >&2
-    exit 1
-  fi
-  kgg_report "$PWD" >&2
-fi
-# This project's shared plugin list, applied here before the app starts (keel setup sync; quick when it
-# is applied already; a list that failed waits its turn). A failure is one line; the session starts anyway.
-ks_sync_list() {
-  "$SCRIPT_DIR/keel-setup" sync --project "$PWD" --if-changed </dev/null >&2 \
-    || echo "keel: this project's shared plugin list was not applied here (keel setup sync to see why); starting anyway" >&2
-}
-[ -n "${KEEL_TRY:-}" ] || ks_sync_list
+. "$SCRIPT_DIR/lib/launch.sh" || exit 1
+kl_guard Codex
+[ -n "${KEEL_TRY:-}" ] || kl_sync_list
 node "$SCRIPT_DIR/codex-setup.mjs" worktree . || exit 1
 node "$SCRIPT_DIR/codex-setup.mjs" ready . || exit 1
 # The commands of the project's own plugins (their bin/), as Claude Code puts them on PATH. Last: they shadow nothing.

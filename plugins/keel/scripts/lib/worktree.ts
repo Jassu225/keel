@@ -358,13 +358,15 @@ export function requireAgent(app: string, started = false): void {
     console.error(`keel start: ${absent}: ${absentFix(started)}`);
     process.exit(1);
   }
-  if (app !== 'codex') return;
-  const res = spawnSync(process.execPath, [path.join(SCRIPTS_DIR, 'codex-setup.mjs'), 'able'], { stdio: ['ignore', 'ignore', 'inherit'] });
+  // Codex: not set up for Keel. Grok Build: it doesn't trust the project yet, so it would load nothing of Keel.
+  const check = app === 'codex' ? ['codex-setup.mjs', 'able'] : app === 'grok' ? ['grok-files.mjs', 'able', '.'] : null;
+  if (!check) return;
+  const res = spawnSync(process.execPath, [path.join(SCRIPTS_DIR, check[0]), ...check.slice(1)], { stdio: ['ignore', 'ignore', 'inherit'] });
   if (res.status !== 0) process.exit(1);
 }
 
 /**
- * Launch the session in `worktreePath`: Codex via `keel-codex`, Claude Code via `keel-claude` (scripts/keel-claude).
+ * Launch the session in `worktreePath`: Codex via `keel-codex`, Grok Build via `keel-grok`, Claude Code via `keel-claude` (scripts/keel-claude).
  *
  * With the plugins installed that is a plain `claude`: the plugins, rules,
  * task list (the worktree's settings.local.json, written by create-worktree)

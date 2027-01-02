@@ -1,0 +1,67 @@
+#!/bin/bash
+# keel-grok — start a Grok Build session in this folder, with Keel on: behind keel session start and
+# keel start when the agent is Grok Build (lib/agents.mjs). Not on PATH.
+#
+#   keel-grok [grok args…] [<first message>]
+#
+# Writes what Grok loads of Keel into the folder's own .grok/ (grok-files.mjs write) and asks Grok what it
+# would load before starting, since Grok says nothing when it leaves Keel out (… ready). The rules go in
+# with --rules: what a start hook says never reaches the model. Never --trust: trusting a folder is the
+# person's. Grok's permission mode stays the person's too (docs/grok-v1-plan.md).
+#
+# exec keeps this pid, the one Grok lists for its window, so the check below finds the session's record.
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+KEEL_DIR="$(dirname "$SCRIPT_DIR")"
+# No Keel token reaches the session, whatever started this launcher; first thing (lib/session-env.sh).
+. "$SCRIPT_DIR/lib/session-env.sh" || exit 1
+kse_clean
+for lib in apps keel-config project project-rules peer-name launch; do . "$SCRIPT_DIR/lib/$lib.sh" || exit 1; done
+
+[ -z "${KEEL_MASTER_LAUNCH:-}" ] || { echo "keel: a project's master can't run in Grok Build yet" >&2; exit 1; }
+BIN="$(keel_app_bin grok)" || { echo "keel: Grok Build is not set up for Keel on this Mac: keel setup grok" >&2; exit 1; }
+# Every hook runs this shim; without it none of them does anything, silently.
+[ -x "$HOME/.local/bin/keel" ] || { echo "keel: ~/.local/bin/keel is missing, which Keel's hooks in Grok Build run: keel setup shims" >&2; exit 1; }
+
+ARGS=() HEADLESS="" MESSAGE=""
+SKILL='^/(keel(-[a-z]+)?):([a-z_-]+)'
+for a in "$@"; do
+  # A skill is `/<plugin>:some_name` in Claude Code and `/<plugin>-some-name` in Grok Build.
+  if [[ "$a" =~ $SKILL ]]; then a="/${BASH_REMATCH[1]}-${BASH_REMATCH[3]//_/-}${a:${#BASH_REMATCH[0]}}"; fi
+  case "$a" in
+    (-p | --single | --single=* | --prompt-file | --prompt-file=* | --prompt-json | --prompt-json=*) HEADLESS=1 ;;
+    (--rules | --rules=*) echo "keel: --rules is taken: Keel's own rules go in with it. Put yours in the project's CLAUDE.md" >&2; exit 2 ;;
+  esac
+  ARGS+=("$a")
+  MESSAGE="$a"
+done
+case "$MESSAGE" in (-*) MESSAGE="" ;; esac
+
+kl_guard "Grok Build"
+[ -n "${KEEL_TRY:-}" ] || kl_sync_list
+node "$SCRIPT_DIR/grok-files.mjs" write . || exit 1
+node "$SCRIPT_DIR/grok-files.mjs" ready . || exit 1
+
+# Keel's rules, a ticket's, the project's own, and what differs here.
+RULES="$(cat "$KEEL_DIR/rules/keel-rules.md" "$KEEL_DIR/rules/keel-rules-ticket.md")
+
+$(kpr_rules "$PWD")
+
+$(cat "$KEEL_DIR/rules/grok.md")"
+
+# Not another session's child, whatever terminal this was typed in.
+unset CLAUDE_PID CLAUDE_CODE_SESSION_ID CLAUDECODE CODEX_THREAD_ID GROK_SESSION_ID GROK_AGENT CURSOR_AGENT KEEL_NO_WINDOW
+
+NAME="$(ks_peer_name_in "$PWD" 2>/dev/null || true)"
+if [ -z "$HEADLESS" ] && [ -t 1 ]; then
+  [ -z "$NAME" ] || printf '\033]0;%s\007' "$NAME"
+  # A session whose hooks don't run keeps no time and has no card, and nobody would notice: say so once. Only
+  # with a first message: without one there may be no session to record yet.
+  [ -z "$MESSAGE" ] || (
+    trap '' HUP
+    sleep "${KEEL_GROK_CHECK_AFTER:-60}"
+    kill -0 $$ 2>/dev/null || exit 0
+    grep -qE "\"pid\": ?$$[,}]" "$(kh_plugin_dir keel data)/grok-sessions/"*.live.json 2>/dev/null && exit 0
+    osascript -e 'on run a' -e 'display notification ("Keel does not see the Grok Build session " & item 1 of a & ": no time log, no card. Run keel doctor.") with title "Keel"' -e 'end run' "${NAME:-in $PWD}"
+  ) </dev/null >/dev/null 2>&1 &
+fi
+exec "$BIN" --rules "$RULES" ${ARGS[@]+"${ARGS[@]}"}
