@@ -17,7 +17,7 @@ Go through the plan's open boxes once and do what is left, except the P0 tests a
 
 ## 3. The P0 tests
 
-You run them, in the browser with the agent-browser tools, and record them. **First invoke keel-browser's skill `keel-browser:test-video` and read all of it**, also when you read it earlier in this session or are running the tests again: it says how to choose the data, sign in, test and record. Don't drive the browser without it. Never in production: an app running on this machine can still use the production database, so find out which one it uses before a test that writes. When it is production, or you can't tell, ask the user (auto-mode: those P0s are NOT RUN).
+**Use the `keel-browser:test-video` skill** to run and record them, every time, a repeated run included. Never in production: an app running on this machine can still use the production database, so find out which one it uses before a test that writes. When it is production, or you can't tell, ask the user (auto-mode: those P0s are NOT RUN).
 
 - **Everything ready first.** Before the first test, make that skill's table of needs for all the P0s together, from each one's **Needs** (an older plan: **Data**), and create what is missing. In auto-mode look in the ticket's Inbox thread for what the user answered since the plan.
 - **What only the user can give** (a sign-in, a second account, a missing env file): ask for all of it at once. Outside auto-mode ask here and wait; in auto-mode it goes to them in the Inbox, not to the master. Never look for a secret elsewhere.
