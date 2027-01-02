@@ -116,9 +116,12 @@ import { unitIdsCommand } from './lib/unit-ids.js';
 import { masterStopChange } from './lib/master-device.js';
 import { formatPeers, formatPeersMarkdown, masterAddress, peerRows, type PeerRow } from './lib/peers.js';
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { APPS, COMMANDS, isCommandName } from './lib/device-commands.js';
+import { grokSessionsDir } from './lib/grok-sessions.js';
 import { readClaudeAccount } from './lib/claude-account.js';
-import type { DeviceCommandDoc, DeviceDoc, DeviceStore, ProjectDoc } from './lib/db/types.js';
+import type { DeviceCommandDoc, DeviceDoc, DeviceStore, PeerApp, ProjectDoc } from './lib/db/types.js';
 import {
   gitCommonDirOf,
   projectForCli,
@@ -146,13 +149,24 @@ function timed<T>(p: Promise<T>): Promise<T> {
 
 /**
  * Who is asking: a Claude Code session ($CLAUDE_PID, set only in Claude's own shells) or a Codex
- * session ($CODEX_THREAD_ID, its session id). Claude's wins when both are set.
+ * session ($CODEX_THREAD_ID, its session id), or a Grok Build one ($GROK_SESSION_ID; a subagent's is its
+ * own, and keel-hook noted the session it works for). Claude's wins, then Codex's: either can be started inside Grok.
  */
-function askerIds(): { callerPid: number | null; callerSessionId: string | null; app: 'claude' | 'codex' | null } {
+function askerIds(): { callerPid: number | null; callerSessionId: string | null; app: PeerApp | null } {
   const pid = Number(process.env.CLAUDE_PID);
   if (Number.isInteger(pid) && pid > 0) return { callerPid: pid, callerSessionId: null, app: 'claude' };
   const thread = process.env.CODEX_THREAD_ID?.trim();
   if (thread) return { callerPid: null, callerSessionId: thread, app: 'codex' };
+  const grok = process.env.GROK_AGENT ? process.env.GROK_SESSION_ID?.trim() : undefined;
+  if (grok && /^[A-Za-z0-9_-]+$/.test(grok)) {
+    let id = grok;
+    try {
+      id = readFileSync(join(grokSessionsDir(), 'parents', grok), 'utf8').trim() || grok;
+    } catch {
+      // not a subagent
+    }
+    return { callerPid: null, callerSessionId: id, app: 'grok' };
+  }
   return { callerPid: null, callerSessionId: null, app: null };
 }
 

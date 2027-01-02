@@ -39,6 +39,7 @@ import type {
   BriefingItemDoc,
   DeviceDoc,
   DeviceMasterStatus,
+  AgentSession,
   LiveSession,
   MasterEventDoc,
   MasterHandoffDoc,
@@ -169,9 +170,10 @@ import {
 import { joinUnit, sameOrUnder, sessionMatchesUnit } from './lib/join.js';
 import { TaskLists } from './lib/tasks.js';
 import { CLAUDE_SESSIONS_DIR, readLiveProcesses, toLiveSession, type LiveProcess } from './lib/claude-sessions.js';
-import { peerSessions, peerSessionsSig } from './lib/peers.js';
+import { peerSessions, peerSessionsSig, splitSessions } from './lib/peers.js';
 import { CodexHistory, codexResumed, codexSessionDoc, codexSessionsDir, codexStopDoc, readCodexProcesses } from './lib/codex-sessions.js';
 import type { CodexProcess } from './lib/codex-sessions.js';
+import { GrokHistory, grokSessionsDir, isGrokSetUp } from './lib/grok-sessions.js';
 import { SessionPlugins } from './lib/session-plugins.js';
 import { parseStateYaml, worktreeHolding } from './lib/stateyaml.js';
 import {
@@ -1457,8 +1459,10 @@ let knownWorktrees: string[] = []; // every followed project's current worktrees
 let liveSessions: LiveSession[] = []; // Claude processes running now, cards' fields (lib/claude-sessions)
 let liveProcs: LiveProcess[] = []; // who can be messaged (peers), with Remote Control id and busy/idle: a session moved to the background as its own process
 let codexProcs: CodexProcess[] = []; // Codex sessions from keel's live records
+let grokProcs: CodexProcess[] = []; // Grok Build's, the same way
 const codexHistory = new CodexHistory(); // and the ones before, from Codex's own files
-const codexSigs = new Map<string, string>(); // Codex session id → last-written doc signature (write gate)
+const grokHistory = new GrokHistory();
+const otherSigs = new Map<string, string>(); // Codex or Grok session id → last-written doc signature (write gate)
 let eventsOffset = 0;
 let localStore: LocalStore | null = null;
 
@@ -1929,7 +1933,7 @@ async function recomputeProject(): Promise<void> {
   });
   // join sessions onto each card, then their Inbox threads (by session id / worktree)
   const joined = deduped.map((u) => {
-    const card = attachInbox(joinUnit(u, sessions, liveSessions, codexProcs.map(toLiveSession)), inboxThreads);
+    const card = attachInbox(joinUnit(u, sessions, liveSessions, codexProcs.map(toLiveSession), grokLive()), inboxThreads);
     const tasks = taskLists.get(u.stateYamlPath);
     return tasks ? { ...card, tasks } : card;
   });
@@ -1988,31 +1992,39 @@ async function recomputeProject(): Promise<void> {
  * publish this device's sessions for `keel board peers` when they changed.
  */
 function rescanLiveSessions(): void {
-  const running = (): string => JSON.stringify([liveSessions, codexProcs.map(toLiveSession)]);
+  const running = (): string => JSON.stringify([liveSessions, codexProcs.map(toLiveSession), grokLive()]);
   const before = running();
   const read = readLiveProcesses();
   liveProcs = read.peers;
-  codexProcs = readCodexProcesses();
   liveSessions = read.terminals.map(toLiveSession);
-  const codexChanged = rescanCodexDocs();
-  if (codexChanged || running() !== before) scheduleProjectRecompute();
+  const docsChanged = rescanOtherApps();
+  if (docsChanged || running() !== before) scheduleProjectRecompute();
   publishPeerSessions();
 }
 
+/** The running Grok Build sessions as a card keeps them. */
+const grokLive = (): AgentSession[] => grokProcs.map((p) => ({ ...toLiveSession(p), app: 'grok' }));
+
 /**
- * The Codex sessions of the followed projects as session docs (lib/codex-sessions.ts),
- * beside Claude Code's in sessionDocs: the cards' join, the Inbox match and the reminders
+ * Re-read the running Codex and Grok Build sessions, and both apps' sessions of the followed projects as
+ * session docs (lib/codex-sessions.ts, lib/grok-sessions.ts), beside Claude Code's in sessionDocs: the cards' join, the Inbox match and the reminders
  * read them the same way. Written only when one changed. True: a doc changed.
  */
-function rescanCodexDocs(): boolean {
-  const live = new Map(codexProcs.map((p) => [p.sessionId, p]));
+function rescanOtherApps(): boolean {
+  codexProcs = readCodexProcesses();
+  const withGrok = isGrokSetUp();
+  grokProcs = withGrok ? readCodexProcesses({ dir: grokSessionsDir() }) : [];
   let changed = false;
   // A folder that is gone is not asked about: projectOfCwd would keep its "no project", and a
   // worktree made again at that path would stay hidden until the followed projects change.
   const followed = (cwd: string): boolean => (cwdProject.has(cwd) || existsSync(cwd)) && projectOfCwd(cwd) !== null;
-  for (const s of codexHistory.scan(codexProcs, followed)) {
+  const found = [
+    ...codexHistory.scan(codexProcs, followed).map((s) => ({ s, app: 'codex' as const, p: codexProcs.find((p) => p.sessionId === s.sessionId) })),
+    ...(withGrok ? grokHistory.scan(grokProcs, followed) : []).map((s) => ({ s, app: 'grok' as const, p: grokProcs.find((p) => p.sessionId === s.sessionId) })),
+  ];
+  for (const { s, app, p } of found) {
     const projectId = projectOfCwd(s.cwd)!;
-    const doc = codexSessionDoc(s, live.get(s.sessionId), { projectId, deviceId: SELF.deviceId, worktreePath: worktreePathFor(s.cwd), nowIso: nowIso() });
+    const doc = codexSessionDoc(s, p, { app, projectId, deviceId: SELF.deviceId, worktreePath: worktreePathFor(s.cwd), nowIso: nowIso() });
     const sig = docSig(doc);
     const had = sessionDocs.get(s.sessionId);
     if (!had || docSig(had) !== sig) {
@@ -2021,11 +2033,11 @@ function rescanCodexDocs(): boolean {
       changed = true;
     }
     // Until the project's store row is confirmed (D2) it waits: confirmProject writes it, or a later scan.
-    if (codexSigs.get(s.sessionId) === sig || !mayWriteProject(projectId)) continue;
-    codexSigs.set(s.sessionId, sig);
+    if (otherSigs.get(s.sessionId) === sig || !mayWriteProject(projectId)) continue;
+    otherSigs.set(s.sessionId, sig);
     writer.upsertSession(projectId, doc).catch((e) => {
-      codexSigs.delete(s.sessionId); // the next scan tries again
-      log('upsertSession (codex) failed', (e as Error)?.message);
+      otherSigs.delete(s.sessionId); // the next scan tries again
+      log(`upsertSession (${app}) failed`, (e as Error)?.message);
     });
   }
   return changed;
@@ -2048,11 +2060,12 @@ function publishPeerSessions(): void {
     readClaudeAccount(),
     codexProcs,
     (cwd, app) => (app === 'claude' ? sessionPlugins.claude(cwd, rootOfCwd(cwd)) : app === 'codex' ? sessionPlugins.codex(cwd) : []),
+    grokProcs,
   );
   const sig = peerSessionsSig(sessions);
   if (sig === lastPeerSig) return;
   lastPeerSig = sig;
-  devicesStore.mergeDevice(SELF.deviceId, { sessions }).catch((e) => {
+  devicesStore.mergeDevice(SELF.deviceId, splitSessions(sessions)).catch((e) => {
     lastPeerSig = null; // try again next tick
     log('devices: sessions not published', (e as Error)?.message);
   });
@@ -2260,7 +2273,7 @@ function latestActivity(doc: SessionDoc | undefined): number {
  * set of stopped sessions, every REMINDER_TICK_MS — cheap. */
 function subagentActivityMs(sid: string): number {
   const acc = accs.get(sid);
-  if (!acc) return Date.parse(sessionDocs.get(sid)?.subagentActivity ?? '') || -1; // Codex: its doc has it
+  if (!acc) return Date.parse(sessionDocs.get(sid)?.subagentActivity ?? '') || -1; // another app's: its doc has it
   const subDir = join(acc.projectDir, sid, 'subagents');
   let files: string[];
   try {
@@ -2391,8 +2404,9 @@ async function reminderTick(): Promise<void> {
     const restartBatch: Array<{ sid: string; st: StopState; label: string; detail: string; agent: string }> = [];
     for (const [sid, st] of [...stopState]) {
       const codex = codexProcs.find((p) => p.sessionId === sid);
-      const doc = sessionDocs.get(sid) ?? (codex ? codexStopDoc(codex) : undefined);
-      const app = codex ? 'codex' : doc?.app ?? 'claude';
+      const other = codex ?? grokProcs.find((p) => p.sessionId === sid);
+      const doc = sessionDocs.get(sid) ?? (other ? codexStopDoc(other) : undefined);
+      const app = codex ? 'codex' : other ? 'grok' : doc?.app ?? 'claude';
       const agent = app === 'claude' ? 'Claude' : appName(app);
       // The session's project's reminder settings (its card's; none matched yet: the top-level ones).
       const ownUnit = doc ? [...units.values()].find((u) => sessionMatchesUnit(doc, u)) : undefined;
@@ -2405,8 +2419,8 @@ async function reminderTick(): Promise<void> {
       const lastAct = Math.max(latestActivity(doc), subagentActivityMs(sid), stoppedMs);
       // Genuine resume: activity well past the stop (margin clears the turn-end
       // line, which trails the Stop event by a few seconds) → drop + unpause.
-      // A Codex session's live record says so itself.
-      if ((codex && codexResumed(codex, stoppedMs)) || lastAct - stoppedMs > RESUME_MARGIN_MS) {
+      // A Codex or Grok Build session's live record says so itself.
+      if ((other && codexResumed(other, stoppedMs)) || lastAct - stoppedMs > RESUME_MARGIN_MS) {
         stopState.delete(sid);
         const pauseRec = reminders.find((r) => r.kind === 'pause' && r.sessionId === sid);
         if (pauseRec) await writer.deleteReminder(pauseRec.projectId || ANY_PROJECT, pauseRec.uid).catch((e) => log('reminders: pause record not deleted', (e as Error)?.message));
@@ -3133,10 +3147,9 @@ async function backfill(): Promise<void> {
 
   // workflow state.yaml backfill — across every project's main checkout AND every worktree
   scanAllStateYaml();
-  // Before the first cards are written: without them each restart would take the Codex
+  // Before the first cards are written: without them each restart would take the other apps'
   // sessions, and their Inbox questions, off the cards until the next tick.
-  codexProcs = readCodexProcesses();
-  rescanCodexDocs();
+  rescanOtherApps();
   await recomputeProject();
 }
 
@@ -3383,11 +3396,12 @@ function startWatchers(): void {
   procWatcher.on('unlink', rescanLiveSessions);
   procWatcher.on('error', (e) => log('sessions watcher error (continuing):', (e as Error)?.message));
 
-  // keel's records of the Codex sessions: a start, a turn, a wait and its end show at once,
+  // keel's records of the Codex and Grok Build sessions: a start, a turn, a wait and its end show at once,
   // not at the next tick. (The folder is made here: a watch on a missing one sees nothing.)
   try {
-    mkdirSync(codexSessionsDir(), { recursive: true });
-    const codexWatcher = chokidar.watch(codexSessionsDir(), { ignoreInitial: true, usePolling: usePoll, depth: 0 });
+    const dirs = [codexSessionsDir(), grokSessionsDir()];
+    for (const d of dirs) mkdirSync(d, { recursive: true });
+    const codexWatcher = chokidar.watch(dirs, { ignoreInitial: true, usePolling: usePoll, depth: 0 });
     let codexTimer: NodeJS.Timeout | null = null;
     codexWatcher.on('all', (_event, p) => {
       if (codexTimer || !/\.(live|wait)\.json$/.test(p)) return;
@@ -3396,9 +3410,9 @@ function startWatchers(): void {
         rescanLiveSessions();
       }, 500);
     });
-    codexWatcher.on('error', (e) => log('codex sessions watcher error (continuing):', (e as Error)?.message));
+    codexWatcher.on('error', (e) => log('other apps\' sessions watcher error (continuing):', (e as Error)?.message));
   } catch (e) {
-    log('codex sessions: not watched, read every tick only', (e as Error)?.message);
+    log('other apps\' sessions: not watched, read every tick only', (e as Error)?.message);
   }
 
   // The board's "Start master" drops master/<project>/start-request.json: act

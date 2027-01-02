@@ -21,7 +21,7 @@ import { DEVICE_STALE_MS, agoText, cleanSessions } from './device-list.js';
  * This device's sessions as published: one per live process, oldest first.
  * `projectOf` names the followed project a folder is in, for a session off
  * any card (the card's own project wins). `codexProcs` are the Codex sessions
- * (lib/codex-sessions.ts): `app: 'codex'`, no account, no Remote Control.
+ * (lib/codex-sessions.ts), `grokProcs` Grok Build's (lib/grok-sessions.ts): their `app`, no account, no Remote Control.
  * `pluginsOf` gives a session's switched-on plugins; without it none are published.
  */
 export function peerSessions(
@@ -32,8 +32,10 @@ export function peerSessions(
   account: string | null = null,
   codexProcs: readonly LiveProcess[] = [],
   pluginsOf?: (cwd: string, app: PeerApp) => string[],
+  grokProcs: readonly LiveProcess[] = [],
 ): PeerSession[] {
-  return [...procs.map((p) => ({ p, app: 'claude' as PeerApp })), ...codexProcs.map((p) => ({ p, app: 'codex' as PeerApp }))]
+  const of = (app: PeerApp, list: readonly LiveProcess[]): { p: LiveProcess; app: PeerApp }[] => list.map((p) => ({ p, app }));
+  return [...of('claude', procs), ...of('codex', codexProcs), ...of('grok', grokProcs)]
     .map(({ p, app }): PeerSession => {
       // The longest matching worktree wins (a worktree nested in the checkout).
       const card = cards
@@ -86,7 +88,7 @@ export interface PeerRow {
   address: string | null;
   /** Why there is no address (no Remote Control, another Claude account, …); null when there is one or no session. */
   unreachable: string | null;
-  /** This is the session asking (its pid is $CLAUDE_PID on this device, or its session id $CODEX_THREAD_ID). */
+  /** This is the session asking (its pid is $CLAUDE_PID on this device, or its session id $CODEX_THREAD_ID or Grok Build's). */
   you: boolean;
 }
 
@@ -108,6 +110,13 @@ export interface PeerSource {
   lastSeenAt?: string | null;
   forgotten?: boolean;
   sessions?: PeerSession[];
+  agentSessions?: PeerSession[];
+}
+
+/** What a device publishes: Claude Code's and Codex's in `sessions`, every later app's in `agentSessions` (why: db/types.ts DeviceDoc). */
+export function splitSessions(all: readonly PeerSession[]): { sessions: PeerSession[]; agentSessions: PeerSession[] } {
+  const isFirst = (s: PeerSession): boolean => !s.app || s.app === 'claude' || s.app === 'codex';
+  return { sessions: all.filter(isFirst), agentSessions: all.filter((s) => !isFirst(s)) };
 }
 
 /** Rows for every device that isn't forgotten: this one first, then by label, then by id. */
@@ -133,7 +142,7 @@ export function peerRows(
         stale: !Number.isFinite(seen) || now - seen > DEVICE_STALE_MS,
         lastSeenAt: d.lastSeenAt || null,
       };
-      return { device, sessions: cleanSessions(d.sessions) };
+      return { device, sessions: [...cleanSessions(d.sessions), ...cleanSessions(d.agentSessions)] };
     })
     .sort(
       (a, b) =>
@@ -174,7 +183,7 @@ export function peerRows(
  * How a Claude Code session reaches this one. On the same Mac: its name, or Remote
  * Control's id. On another Mac: Remote Control only, and only within one account, so a
  * session on another account has none (both hashes must be known to tell; an older
- * daemon publishes none). Codex sessions have no address here.
+ * daemon publishes none). Codex and Grok Build sessions have no address here.
  */
 export function peerAddress(
   s: PeerSession,

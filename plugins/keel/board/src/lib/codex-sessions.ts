@@ -21,7 +21,7 @@ import { basename, dirname, join } from 'node:path';
 import { alive, squash, startTimes } from './claude-sessions.js';
 import type { LiveProcess } from './claude-sessions.js';
 import { sameOrUnder } from './join.js';
-import type { SessionDoc } from './db/types.js';
+import type { PeerApp, SessionDoc } from './db/types.js';
 import { pluginDir } from './keel-home.mjs';
 
 /** Where keel's hook writes the records. */
@@ -363,15 +363,15 @@ export class CodexHistory {
 
 const isoOf = (ms: number | null): string | null => (ms === null ? null : new Date(ms).toISOString());
 
-/** A Codex session as the store keeps it, in the shape of a Claude Code one with `app: 'codex'`. `p`: its live record, while it runs. */
+/** A Codex session (or `o.app`'s: lib/grok-sessions.ts) as the store keeps it, in the shape of a Claude Code one with its `app`. `p`: its live record, while it runs. */
 export function codexSessionDoc(
   s: CodexSession,
   p: CodexProcess | undefined,
-  o: { projectId: string; deviceId: string; worktreePath: string | null; nowIso: string },
+  o: { app?: PeerApp; projectId: string; deviceId: string; worktreePath: string | null; nowIso: string },
 ): SessionDoc {
   return {
     sessionId: s.sessionId,
-    app: 'codex',
+    app: o.app ?? 'codex',
     projectId: o.projectId,
     deviceId: o.deviceId,
     unitId: null,

@@ -1,6 +1,6 @@
 # Plan: the first Grok version of Keel
 
-**Status** (2027-01-02): approved: the user said to start once Fable approved it, and Fable did, with changes that are in the text below. Steps 1 to 5 are built and tested; step 6 is next. Background and every measurement: `grok-support.md`; each feature beside the other apps: `apps-compared.md`. "Measured" means the real Grok 2.0.31, mostly with a stand-in model.
+**Status** (2027-01-02): approved: the user said to start once Fable approved it, and Fable did, with changes that are in the text below. Steps 1 to 6 are built and tested; step 7 is next. Background and every measurement: `grok-support.md`; each feature beside the other apps: `apps-compared.md`. "Measured" means the real Grok 2.0.31, mostly with a stand-in model.
 
 ## What you get
 
@@ -230,5 +230,16 @@ Checked: 729 tests in `scripts`, `npm run test:grok` (12, twice at once), Codex'
 - **Grok's commands get `/usr/bin` first in `PATH`**, whatever Grok was started with. So a test's stand-in for a system command isn't used unless it is put first again: the first runs of the restart test opened three real windows, which stopped at "Grok Build is not set up". The test's own `keel` now puts the stand-ins first, and refuses when it can't.
 
 Checked with the real Grok: a full-screen session of Keel's replaced itself, its detached server was stopped, the next session started in the same worktree, and a Grok opened by hand beside it went on with its server. Suites: 735 tests in `scripts`, `npm run test:grok` (13), Codex's (74), the 71 recorded Codex events unchanged.
+
+**Step 6 (2027-01-02), on branch `grok-v1`.**
+
+- A Grok session is on its card like the others: running, busy, idle or waiting on you, from Keel's own records, read by the code that reads Codex's. Only on a Mac where `keel setup grok` was run.
+- **More than planned: ended sessions stay on the card** with their title, last activity and Inbox questions, from Grok's `agent-host/sessions/<id>/meta.json` (`board/src/lib/grok-sessions.ts`). A subagent's has no title, and Keel's hook notes its parent.
+- New optional fields, so the data format stays: `agentSessions` on a card and on a Mac's record. An older Keel reads neither.
+- `keel board peers` lists the session by its name, without a route; asked from inside Grok, it marks the caller, also from a subagent. `keel board session` and the Processes page name the app.
+- The logo, and the line that goes on with a session (run with the real Grok: the conversation is there, under the same id).
+- The pickers and the notices' name were done in step 1.
+
+Checked: 1009 tests in the board's daemon (1 skipped), 258 in its pages, 112 in keel-messaging, `npm run test:grok` (14). Not looked at in a browser with a real Grok session: that is step 8.
 
 **Step 1, checked** without any app: 699 tests in `scripts`, 1005 in the board's daemon (1 skipped), 258 in its pages, 112 in keel-messaging. Codex's suite (the real Codex, a stand-in model): 74 pass. Claude Code: its plugin validation and the keel module's tests, no session started. Grok itself was not run. `claude plugin test` reports one file that doesn't load, `codex-only.test.ts`, on `main` too: it is written for node.

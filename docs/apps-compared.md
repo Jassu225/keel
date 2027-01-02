@@ -173,23 +173,23 @@ Claude Code runs a shell hook per job (`hooks/hooks.json`, through `hooks/run.sh
 | Same app, another Mac | **App** Remote Control, within one Claude account; else keel-messaging | **Keel** keel-messaging | **Keel** keel-messaging (proposed) |
 | To the other app | **Keel** keel-messaging | **Keel** keel-messaging | **Keel** keel-messaging (proposed) |
 | Receiving one from keel-messaging | **Keel** A file in the session's inbox; the module submits it when idle | **Keel** The daemon's job runs `codex queue` | **Keel** A waiting background command, whose end starts a turn (the waking measured; the use proposed) |
-| List of sessions on every Mac | **Keel** `keel board peers` | **Keel** The same, without an account or a Remote Control address | **Keel** The same (proposed) |
+| List of sessions on every Mac | **Keel** `keel board peers` | **Keel** The same, without an account or a Remote Control address | **Keel** The same, with no route: no messages to Grok in the first version. Published apart (`devices/<id>.agentSessions`), since an older Keel would take it for Claude Code |
 | Plannotator Inbox | **App** Its plugin's tool | **App** Its MCP server, added by `keel setup codex --inbox` | **App** Its MCP server, in `[mcp_servers]` (proposed). Plannotator connects no Grok by itself, and its guide sends such apps to that server; an answer may then not wake the session (read in its guide) |
 
 ## 11. Board
 
 | Feature | Claude Code | Codex | Grok Build |
 |---|---|---|---|
-| Running sessions | **App** `~/.claude/sessions/<pid>.json`, by folder (`board/src/lib/claude-sessions.ts`) | **Keel** `<session id>.live.json`, written by `keel-hook` (`board/src/lib/codex-sessions.ts`) | **App** `~/.grok/active_sessions.json` (measured) |
-| Busy or idle | **App** In the same file | **Keel** In the live record: a prompt makes it busy, a stop idle | **Keel** From `UserPromptSubmit`, `Notification` `task_complete` (a turn that started by itself), `Stop`, `StopFailure` and `StopCancelled`, leaving out events with `agent_type` (the events measured; the use proposed) |
+| Running sessions | **App** `~/.claude/sessions/<pid>.json`, by folder (`board/src/lib/claude-sessions.ts`) | **Keel** `<session id>.live.json`, written by `keel-hook` (`board/src/lib/codex-sessions.ts`) | **Keel** The same kind of record, in `grok-sessions/`, read by the same code; on the card in a field of its own, `agentSessions` |
+| Busy or idle | **App** In the same file | **Keel** In the live record: a prompt makes it busy, a stop idle | **Keel** From `UserPromptSubmit`, `Notification` `task_complete` (a turn that started by itself), `Stop`, `StopFailure` and `StopCancelled`, leaving out events with `agent_type` (measured) |
 | Waits on you | **Keel** A question still open in the session's transcript, and the events its hooks leave for the board (`board/src/lib/derive.ts`) | **Partly** `<session id>.wait.json`. A long command you allowed keeps "waiting" until it ends; a subagent's question doesn't show | **App** `Notification`: `permission_prompt`, and `elicitation_dialog` for a question (measured) |
-| Earlier sessions | **App** `~/.claude/projects/**/*.jsonl` | **App** First line of `~/.codex/sessions/**/rollout-*.jsonl`; OpenAI calls the format unstable | **App** `~/.grok/agent-host/sessions/<id>/meta.json` (title, folder, dates), and the transcript under `agent-host/projects/` (measured) |
+| Earlier sessions | **App** `~/.claude/projects/**/*.jsonl` | **App** First line of `~/.codex/sessions/**/rollout-*.jsonl`; OpenAI calls the format unstable | **App** `~/.grok/agent-host/sessions/<id>/meta.json` (title, folder, dates; measured), read by `board/src/lib/grok-sessions.ts`; xAI documents no such file |
 | Backup of sessions | **Keel** To `transcript/` in the bucket | **Keel** To `codex/<day>/`, whole files | **Keel** Both folders, `agent-host/sessions/<id>` and the transcript: the transcript alone can't be resumed (measured) |
 | Restore, then go on | **App** `claude --resume <id>` | **App** `codex resume <id>` | **App** `grok -r <id>` goes on, also after `agent-host/sessions/<id>` was moved away and back; without that folder it is not found (measured) |
 | Task list on the card | **Keel** Reads `~/.claude/tasks/<list>/` (`board/src/lib/tasks.ts`) | **Keel** Reads the ticket's `tasks/` | **Keel** The board reads the session's `plan.json` (docs; proposed) |
-| macOS notices | **Keel** `board/scripts/notify-*.sh`, from its hooks | **Keel** The same scripts, called by `keel-hook` | **Keel** The same scripts (proposed) |
+| macOS notices | **Keel** `board/scripts/notify-*.sh`, from its hooks | **Keel** The same scripts, called by `keel-hook` | **Keel** The same scripts, saying "Grok Build" |
 | Start a ticket on another Mac | **Keel** `keel board device-run <device> start-ticket` | **Keel** The same, with `--app codex` | **Keel** The same, with `--app grok` (not tried) |
-| Ticket, phase, PRs, Linear, AUTO, Desk, Activity Log | **Keel** From `state.yaml` and the store: no app involved | **Keel** The same | **Keel** The same (proposed) |
+| Ticket, phase, PRs, Linear, AUTO, Desk, Activity Log | **Keel** From `state.yaml` and the store: no app involved | **Keel** The same | **Keel** The same; AUTO is refused with the reason |
 
 ## 12. What you see in the session
 

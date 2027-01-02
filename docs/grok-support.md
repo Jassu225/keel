@@ -6,7 +6,7 @@ Done: turns with a stand-in model; hooks, rules, skills, subagents, an MCP serve
 Answered by the user 2027-01-02 (stage 3): fix the guards now (built, keel 2.61.1); the first version is one ticket through all four phases; Codex's parts become shared as Grok needs them, Codex tested after each step; a few short turns with the real model before the plan.
 Those turns ran (below).
 The plan, `grok-v1-plan.md` (stage 4): approved 2027-01-02.
-Stage 5 (build): steps 1 to 5 of the plan are built on branch `grok-v1`. Next: step 6.
+Stage 5 (build): steps 1 to 6 of the plan are built on branch `grok-v1`. Next: step 7.
 Waiting on the user: nothing.
 External marketplaces: asked 2027-01-01, not now.
 Not releasable yet: of Keel, only the refusals below are built for it.

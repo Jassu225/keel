@@ -59,7 +59,7 @@ const timeLog = () => { const d = join(home, '.keel/time/p'); return existsSync(
 
 const folder = join(wt, 'workflow/me/units/t-1')
 const phase = (k, name, status, session) => `  - number: ${k}\n    name: ${name}\n    status: ${status}\n    started_at: null\n    ended_at: null\n    session: ${session}\n    iterations: []\n`
-const state = (context, status, plan) => put(join(folder, 'state.yaml'), 'version: 2\nunit:\n  identifier: T-1\n  name: "T"\n  url: null\nworktree_dir: "' + wt + '"\nphases:\n' + phase(1, 'context-creation', 'COMPLETED', context) + phase(2, 'codebase-research', 'COMPLETED', context) + phase(3, 'planning', status, plan))
+const state = (context, status, plan) => put(join(folder, 'state.yaml'), 'version: 2\napp: grok\nunit:\n  identifier: T-1\n  name: "T"\n  url: null\nworktree_dir: "' + wt + '"\nphases:\n' + phase(1, 'context-creation', 'COMPLETED', context) + phase(2, 'codebase-research', 'COMPLETED', context) + phase(3, 'planning', status, plan))
 
 test('Keel in Grok Build', { skip, timeout: 180_000 }, async t => {
   mkdirSync(env.TMPDIR, { recursive: true })
@@ -150,6 +150,15 @@ test('Keel in Grok Build', { skip, timeout: 180_000 }, async t => {
     assert.equal(git(wt, 'status', '--porcelain'), '')
   })
 
+  await t.test("the card's resume line goes on with the session, and Keel sees it under the same id", async () => {
+    await run('remember-this', [shell('true')], { cmd: launcher })
+    const id = timeLog().at(-1).session, before = timeLog().length
+    const r = await run('go on', [], { cmd: join(SCRIPTS, 'claude-keel'), args: ['--app', 'grok', '--', '--always-approve', '-r', id] })
+    assert.equal(r.code, 0, r.text.slice(0, 500))
+    says(r.all, /remember-this/)
+    assert.ok(timeLog().length > before); assert.equal(timeLog().at(-1).session, id)
+  })
+
   await t.test("the permission rules, everything else allowed: what asks doesn't run, what reads does", async () => {
     ranNow()
     const origin = join(T, 'origin.git'); git(T, 'init', '-q', '--bare', origin); git(wt, 'remote', 'add', 'origin', origin)
@@ -208,7 +217,6 @@ test('Keel in Grok Build', { skip, timeout: 180_000 }, async t => {
 
   await t.test('full-screen: keel session restart ends its own window and what it left running, and opens the next one; a Grok opened by hand beside it stays', { timeout: 90_000 }, async () => {
     state('other', 'PENDING', 'null')
-    put(join(folder, 'state.yaml'), readFileSync(join(folder, 'state.yaml'), 'utf8').replace('version: 2\n', 'version: 2\napp: grok\n'))
     const data = join(home, '.keel/plugins/keel/data/grok-sessions'), opened = join(T, 'opened')
     // The next window: Ghostty's `open`, played by a terminal of 200 by 50 that runs the command it is given.
     mkdirSync(join(home, 'Applications/Ghostty.app'), { recursive: true })

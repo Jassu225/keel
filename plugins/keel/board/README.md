@@ -65,6 +65,8 @@ Event-driven work stays off the clock: the chokidar watchers, the session-upsert
 - **Earlier ones** come from Codex's own files, `rollout-*.jsonl` under `~/.codex/sessions` and `archived_sessions`. OpenAI calls their format unstable, so only the first line is read (id, folder, start, branch, a subagent's parent), and the file's time is the last activity. A format this can't read costs the card its earlier Codex sessions, not the running one. Their backup: [Codex's session files](#codexs-session-files).
 - **In the store** they are `sessions` docs with `app: 'codex'` (absent: Claude Code), without message counts. An older board shows them as sessions like any other.
 
+**Grok Build sessions on the card** (only where `keel setup grok` was run). The same, from `<keel data>/grok-sessions/`; earlier ones from Grok's `agent-host/sessions/<id>/meta.json` (`lib/grok-sessions.ts`). They are in fields of their own, `agentSessions` on the card and on the device's record, each with its `app`: an older Keel takes an app it doesn't know for Claude Code. Their transcripts are not backed up.
+
 ### Work-unit sourcing & I/O
 
 A ticket's `state.yaml` lives in its worktree while in progress; on completion the workflow is copied back to the main checkout and the worktree is deleted. The same unit can therefore appear in both places, so the daemon dedups per unit by **source precedence**: a **worktree copy always overrides the main-checkout copy**, and the main copy wins only once no worktree carries that unit (i.e. after cleanup).

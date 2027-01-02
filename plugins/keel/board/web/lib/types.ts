@@ -357,6 +357,8 @@ export interface WorkUnitDoc {
   activeSession?: LiveSession | null;
   /** Codex processes running in this unit's worktree right now, newest first (absent from an older daemon). */
   codexSessions?: LiveSession[];
+  /** The same for the later apps (Grok Build), each with its `app` (absent from an older daemon). */
+  agentSessions?: (LiveSession & { app: string })[];
   /**
    * The entire parsed state.yaml, verbatim (for surfacing any field): `auto` (lib/auto.ts) and `app`, the
    * ticket's agent (`claude` | `codex`; absent = Claude Code; lib/agents.ts agentOf) are read from it.

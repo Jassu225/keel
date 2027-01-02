@@ -9,6 +9,7 @@
 //     follows (docs/ks-flow-multi-project-spec.md D6).
 //     activeSession: { pid, sessionId, cwd, procStart, startedAt, tmuxPane, name } | null
 //     codexSessions: the Codex ones, in the same shape; activeSession and the exit code are Claude Code's only
+//     agentSessions: the later apps' (Grok Build), each with its `app`
 //     deviceId/device: the card's owner device (id, name); local: it is this one
 //   keel board session            every unit with a live session (every project), one per line
 //
@@ -22,6 +23,7 @@
 import { dirname } from 'node:path';
 import { dataDir, loadConfig } from './lib/config.js';
 import { createProvider } from './lib/db/index.js';
+import { appName } from './lib/db/types.js';
 import type { DeviceDoc, WorkUnitDoc } from './lib/db/types.js';
 import { deviceId } from './lib/device.js';
 import { deviceName } from './lib/card-owner.js';
@@ -48,6 +50,7 @@ function summary(u: WorkUnitDoc) {
     activeSession: u.activeSession ?? null,
     liveSessions: u.liveSessions ?? [],
     codexSessions: u.codexSessions ?? [],
+    agentSessions: u.agentSessions ?? [],
     deviceId: owner,
     device: owner ? deviceName(devices.get(owner), owner) : null,
     // A card with no owner yet (before the device backfill) is this device's.
@@ -114,6 +117,8 @@ async function main(): Promise<void> {
     );
   else if (out.codexSessions.length)
     console.log(`${out.unitId}: Codex, pid ${out.codexSessions[0].pid}, session ${out.codexSessions[0].sessionId}, in ${out.codexSessions[0].cwd}`);
+  else if (out.agentSessions.length)
+    console.log(`${out.unitId}: ${appName(out.agentSessions[0].app)}, pid ${out.agentSessions[0].pid}, session ${out.agentSessions[0].sessionId}, in ${out.agentSessions[0].cwd}`);
   else console.log(`${out.unitId}: no live session`);
   process.exit(out.local && out.activeSession ? 0 : 1);
 }

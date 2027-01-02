@@ -254,7 +254,7 @@ export default function ProcessesPage() {
         <p className="text-xs text-slate-400">
           What Keel runs on this Mac: the Keel plugins&apos; versions, the keel-board daemon and its
           store listeners, the board&apos;s own listeners, and every process (keel-board&apos;s, what
-          the daemon or the board started, and the Claude sessions). Refreshed every 5 s.
+          the daemon or the board started, and the sessions of every app). Refreshed every 5 s.
         </p>
 
         {err && <p className="mt-3 text-sm text-rose-400">{err}</p>}

@@ -109,6 +109,11 @@ export interface DeviceDoc {
   label?: string | null;
   /** This device's running Claude sessions, for `keel board peers` (lib/peers.ts): written by its daemon when they change (checked every 15 s). */
   sessions?: PeerSession[];
+  /**
+   * Its running sessions in apps later than Codex (Grok Build). Apart from `sessions`: an older Keel takes an
+   * app it doesn't know for Claude Code and would offer a way to message it. Absent from an older daemon.
+   */
+  agentSessions?: PeerSession[];
   /** Retired (replaced by `sessions`): the daemon clears it to null. */
   liveSessionNames?: string[] | null;
   defaultName: string;
@@ -670,6 +675,8 @@ export interface WorkUnitDoc {
   /** The Codex processes running in this unit's worktree right now, newest first. Apart from
    * liveSessions on purpose: scripts end the process those name as a Claude Code one. */
   codexSessions?: LiveSession[];
+  /** The same for every later app (Grok Build), each with its `app`; absent from an older daemon. */
+  agentSessions?: AgentSession[];
   /** The card's Plannotator Inbox threads; null when none has anything for the person. */
   inbox?: InboxCardState | null;
   /** Its session's task list (lib/tasks.ts); absent without one, and from an older daemon. */
@@ -737,6 +744,11 @@ export interface LiveSession {
   /** tmux pane id (`%42`) the session runs in, if it runs in tmux. */
   tmuxPane: string | null;
   name: string | null;
+}
+
+/** A running session of an app other than Claude Code and Codex. */
+export interface AgentSession extends LiveSession {
+  app: PeerApp;
 }
 
 export interface OpenAsk {

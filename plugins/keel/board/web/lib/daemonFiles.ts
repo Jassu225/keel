@@ -92,7 +92,7 @@ export function cachedDevice(deviceId: string): CachedDevice | null {
   return (Array.isArray(j?.devices) ? j!.devices : []).find((d) => d?.deviceId === deviceId) ?? null;
 }
 
-/** One Claude session this device published (devices.json `sessions`). */
+/** One session this device published (devices.json `sessions`, `agentSessions`). `app`: absent, Claude Code. */
 export interface CachedSession {
   pid: number;
   name: string | null;
@@ -100,13 +100,14 @@ export interface CachedSession {
   folder: string | null;
   unitId: string | null;
   sessionId: string | null;
+  app?: string;
 }
 
-/** This device's own Claude sessions, as its daemon last published them. */
+/** This device's own sessions, of every app, as its daemon last published them. */
 export function selfSessions(): CachedSession[] {
-  const j = readJson<{ devices?: { self?: boolean; sessions?: CachedSession[] }[] }>('devices.json');
+  const j = readJson<{ devices?: { self?: boolean; sessions?: CachedSession[]; agentSessions?: CachedSession[] }[] }>('devices.json');
   const self = (Array.isArray(j?.devices) ? j!.devices : []).find((d) => d?.self);
-  return (Array.isArray(self?.sessions) ? self!.sessions : []).filter((s) => !!s && Number.isInteger(s.pid));
+  return [self?.sessions, self?.agentSessions].flatMap((l) => (Array.isArray(l) ? l : [])).filter((s) => !!s && Number.isInteger(s.pid));
 }
 
 export interface DaemonListener {

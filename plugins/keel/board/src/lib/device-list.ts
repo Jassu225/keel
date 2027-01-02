@@ -34,6 +34,8 @@ export interface DeviceRow {
   stale: boolean;
   /** Its running Claude sessions as it published them (devices/{id}.sessions; lib/peers.ts). */
   sessions: PeerSession[];
+  /** The same for apps later than Codex (devices/{id}.agentSessions), else absent. */
+  agentSessions?: PeerSession[];
   /** Each master's status as its device published it (devices/{id}.masters, by project id), else absent. */
   masters?: Record<string, Record<string, unknown>>;
   /** The Keel plugins switched on in each project on that Mac (devices/{id}.projectPlugins, by project id), else absent. */
@@ -105,6 +107,7 @@ export function listDevices(
       forgotten: d.forgotten === true,
       stale: false,
       sessions: cleanSessions(d.sessions),
+      ...(cleanSessions(d.agentSessions).length ? { agentSessions: cleanSessions(d.agentSessions) } : {}),
       ...(d.masters && typeof d.masters === 'object' && Object.keys(d.masters).length
         ? { masters: d.masters as unknown as Record<string, Record<string, unknown>> }
         : {}),
@@ -148,6 +151,7 @@ export function readDevicesCache(dataDir: string): DevicesCache | null {
         forgotten: r.forgotten === true,
         stale: r.stale === true,
         sessions: cleanSessions(r.sessions),
+        ...(cleanSessions(r.agentSessions).length ? { agentSessions: cleanSessions(r.agentSessions) } : {}),
         ...(r.masters && typeof r.masters === 'object' && !Array.isArray(r.masters) ? { masters: r.masters as Record<string, Record<string, unknown>> } : {}),
         ...(cleanProjectPlugins(r.projectPlugins) ? { projectPlugins: cleanProjectPlugins(r.projectPlugins) } : {}),
         ...(cleanApps(r.apps) ? { apps: cleanApps(r.apps) } : {}),

@@ -25,5 +25,6 @@ test('Codex: a long quiet turn works, a finished one doesn\'t, a subagent at wor
 test('running sessions: both apps, newest first; an older daemon names no Codex ones', () => {
   const s = (pid: number, startedAt: string): LiveSession => ({ pid, startedAt }) as LiveSession;
   assert.deepEqual(runningSessions({ liveSessions: [s(1, at(9))], codexSessions: [s(2, at(3))] }).map((x) => x.pid), [2, 1]);
+  assert.deepEqual(runningSessions({ liveSessions: [s(1, at(9))], agentSessions: [{ ...s(3, at(1)), app: 'grok' }] }).map((x) => x.pid), [3, 1]);
   assert.deepEqual(runningSessions({}), []);
 });

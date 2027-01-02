@@ -30,6 +30,7 @@ import { homedir } from 'node:os';
 import { join, sep } from 'node:path';
 import { NextResponse } from 'next/server';
 import { readVersionStatus } from '@/lib/readonly';
+import { agentInfo } from '@/lib/agents';
 import { DAEMON_STATUS_FRESH_MS, readDaemonStatusFile, selfSessions } from '@/lib/daemonFiles';
 import { boardStreams } from '@/lib/liveRegistry';
 import { installedPlugins } from '@/lib/installedPlugins';
@@ -286,12 +287,12 @@ function collectProcesses(): ProcInfo[] {
     const r = byPid.get(s.pid);
     if (!r || listed.has(r.pid)) continue;
     const what = [s.name, s.status].filter(Boolean).join(' · ');
-    push(r, 'Claude session', what ? { detail: what } : {});
+    push(r, s.app && s.app !== 'claude' ? `${agentInfo(s.app).name} session` : 'Claude session', what ? { detail: what } : {});
   }
 
   // daemons first (so duplicates are obvious), then keel-board's, then children under their parent, then sessions.
   const rank = (p: ProcInfo): number =>
-    p.name === DAEMON ? 0 : p.parentPid ? 2 : p.name === 'Claude session' ? 3 : 1;
+    p.name === DAEMON ? 0 : p.parentPid ? 2 : p.name.endsWith(' session') ? 3 : 1;
   processes.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name) || a.pid - b.pid);
   return processes;
 }

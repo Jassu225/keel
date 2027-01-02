@@ -25,7 +25,7 @@ export function sessionWorking(s: SessionDoc, now: number): boolean {
   return recent(s.lastActivity, now) || recent(s.subagentActivity, now);
 }
 
-/** The processes running in a card's worktree, of both apps, newest first. */
-export function runningSessions(u: Pick<WorkUnitDoc, 'liveSessions' | 'codexSessions'>): LiveSession[] {
-  return [...(u.liveSessions ?? []), ...(u.codexSessions ?? [])].sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+/** The processes running in a card's worktree, of every app, newest first. */
+export function runningSessions(u: Pick<WorkUnitDoc, 'liveSessions' | 'codexSessions' | 'agentSessions'>): LiveSession[] {
+  return [...(u.liveSessions ?? []), ...(u.codexSessions ?? []), ...(u.agentSessions ?? [])].sort((a, b) => b.startedAt.localeCompare(a.startedAt));
 }
