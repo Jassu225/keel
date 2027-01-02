@@ -27,10 +27,12 @@
 #   kha_messaging_on <dir>  0: keel-messaging too
 #   kha_fill <log>          how full the session's context is, in percent, or nothing
 #   kha_plan_mode <log>     0: plan mode is on
+#   kha_no_plan_mode        0: this event switches to a plan mode Keel has its own review for, here on this Mac
 #   kha_pid <session>       the process of the session's window, or nothing
 #   kha_name <session>      the name the app itself shows for the session, or nothing
 #   kha_name_lost <session> 0: the session lost its name to a newer one
 #   kha_set_name <session> <name>  names it in the app
+#   kha_title <pid> <name>  writes the name into the title of the session's window, where the app itself doesn't
 
 kha_use() { # app
   case "$1" in
@@ -73,6 +75,7 @@ kha_use() { # app
       kha_fill() { tail -n 400 "$1" 2>/dev/null | grep -F '"type":"token_count"' | tail -1 | jq -r '.payload.info // empty | select((.model_context_window // 0) > 0) | (100 * .last_token_usage.total_tokens / .model_context_window | floor)' 2>/dev/null; }
       # Codex 0.178 never says "plan" in a hook's permission_mode; its session log has the mode of each turn.
       kha_plan_mode() { [ -f "$1" ] && [ "$(grep -oE '"collaboration_mode_kind":"[a-z_]+"' "$1" | tail -1)" = '"collaboration_mode_kind":"plan"' ]; }
+      kha_no_plan_mode() { return 1; }
       _kha_named() { tail -n 2000 "${CODEX_HOME:-$HOME/.codex}/session_index.jsonl" 2>/dev/null | grep -F "\"id\":\"$1\"" | tail -1; }
       kha_name() { _kha_named "$1" | jq -r '.thread_name // empty' 2>/dev/null; }
       # codex-setup.mjs name gives the older session of two with one name a suffix.
@@ -97,6 +100,7 @@ kha_use() { # app
         def asks:
           if .hook_event_name == "Notification" and .notification_type == "permission_prompt" then {tool: "PermissionRequest", until: "turn"}
           elif .hook_event_name == "PreToolUse" and .tool_name == "AskUserQuestion" then {tool: "AskUserQuestion", until: "turn"}
+          elif .hook_event_name == "PreToolUse" and .tool_name == "Bash" and ((.tool_input.command? // "" | strings) | test("^\\s*keel plan-review(\\s|$)")) then {tool: "ExitPlanMode", until: "review"}
           else null end;
         def edits: if .hook_event_name == "PreToolUse" and (.tool_name | IN("Write", "Edit", "Delete", "NotebookEdit")) then (.tool_input.file_path // null) else null end;
         def logged: if .hook_event_name == "Interrupt" then .hook_event_name = "Stop" else . end;'
@@ -128,6 +132,12 @@ kha_use() { # app
       }
       # The hooks run in Grok's background service, not under the window: its own list names the window's process. At the
       # very start the entry may still be on its way.
+      # Only seen while Grok's own title is off (keel setup grok). A hook has no terminal: the window's process has.
+      kha_title() {
+        local tty
+        tty="$(ps -o tty= -p "$1" 2>/dev/null | tr -d ' ')"
+        case "$tty" in (tty*) printf '\033]0;%s\007' "${2//[[:cntrl:]]/}" >"/dev/$tty" ;; esac
+      }
       kha_pid() {
         local p n
         for n in 1 2 3 4 5; do
@@ -151,6 +161,9 @@ kha_use() { # app
       kha_messaging_on() { return 1; }
       kha_fill() { :; } # auto-mode, which the nudge is for, doesn't run here
       kha_plan_mode() { [ "$(jq -r '.permission_mode // empty' <<<"$INPUT" 2>/dev/null)" = plan ]; }
+      # The plan is reviewed with `keel plan-review`. Grok's own plan mode would open its review as well, whatever a hook
+      # answers (measured), and its plan tool asks for a short plan.
+      kha_no_plan_mode() { [ "$(jq -r '.tool_name // empty' <<<"$INPUT" 2>/dev/null)" = EnterPlanMode ] && . "$SCRIPTS/lib/plannotator.sh" && kpl_bin >/dev/null; }
       kha_name() { :; }
       kha_name_lost() { return 1; }
       kha_set_name() { :; }

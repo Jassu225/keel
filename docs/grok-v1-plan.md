@@ -67,7 +67,7 @@
 
 Keel's files there stay out of `git status`, each by its own name, so a file someone else adds to `.grok/` still shows. At a start the launcher refuses when `.grok/hooks/` holds an untracked file Keel did not write, and the hook refuses file edits under the worktree's `.grok/`.
 
-**Permissions in the worktree:** Keel's reading commands run freely. A written `ask` rule covers every Keel command that changes something, `git push`, `gh`, `gcloud` and `vercel`. `security` is refused. Everything else, file edits included, follows your own mode: on this Mac that is "allow everything", taken from Claude Code's settings. The launcher says so in one line.
+**Permissions in the worktree:** Keel's reading commands run freely. A written `ask` rule covers every Keel command that changes something, `gcloud` and `vercel`. `git push` and `gh` had one until the first real try (2027-01-02): the user took it out, so your own settings decide, as in Claude Code. `security` is refused. Everything else, file edits included, follows your own mode: on this Mac that is "allow everything", taken from Claude Code's settings. The launcher says so in one line.
 
 **If a repository commits its own `.grok/config.toml`** or a file with one of Keel's names there, the launcher refuses with the reason, as it does for Codex.
 
@@ -128,7 +128,7 @@ Each step ends with `npm test` and Codex's suite, and with a check in Claude Cod
 
 ## Open until the real tries
 
-- **How the plan review goes with Keel's refusal in place.** The plan has to be copied from `~/.cursor/plans/` into the ticket, and the agent has to go on to a new session instead of trying to edit.
+- **How the plan's review goes with the real model and real clicks** (`keel plan-review`, below), also one left open for hours. The agent then has to go on to a new session instead of trying to edit.
 - Whether the real model keeps to Keel's rules over a long session, and after a compaction.
 - Whether its subagents really only read.
 - Whether keel-browser's own MCP server works from the worktree's file; a test server did.
@@ -203,7 +203,7 @@ Checked: `npm run test:grok` (the real Grok, a stand-in model, a home where Clau
 - What Codex's launcher and setup did for themselves is shared now: `lib/launch.sh`, `lib/project-rules.sh`, `lib/mcp-servers.mjs`.
 - The permission rules are made at each start from `codex/keel.rules` and `grok/permissions.json` (Grok's additions). A rule that can't be read stops the start. A test walks every subcommand of `keel`, `keel setup`, `keel project` and the board: a new one fails it until someone decides how it runs.
 - **No rule against writing in `.grok/`** (the user's decision). It would also stop shell writes, but in the normal mode it made every `rg` ask. The hook of step 3 still refuses edits there through Grok's file tools.
-- `keel setup grok [--yes|--remove]` writes `grok.on` in `~/.keel/config/apps.json` and nothing else. The doctor's lines: `grok:command`, `grok:trust:<project>`, `grok:keel-twice`, `grok:own-hooks`, `grok:mode`. On a Mac with only Grok, `keel setup apply` asks once. `keel update` and `keel setup sync` have nothing to do for Grok; a project's list counts as applied.
+- `keel setup grok [--yes|--remove]` writes `grok.on` in `~/.keel/config/apps.json` and, in Grok's settings, Keel's status line and its own window title off. The doctor's lines: `grok:command`, `grok:trust:<project>`, `grok:keel-twice`, `grok:own-hooks`, `grok:statusline`, `grok:title`, `grok:mode`. On a Mac with only Grok, `keel setup apply` asks once. `keel update` and `keel setup sync` have nothing to do for Grok; a project's list counts as applied.
 - A session started with a first message whose hooks leave no record within a minute is said in a macOS notice.
 - `keel session restart` refused a Grok ticket from outside too, until step 5; before, it would have taken a Claude Code session of the same worktree for it.
 - The race of step 3 was wider than thought: under load the prompt came between the check and the line. It is looked at again right before the line is written, and the live record corrects itself.
@@ -215,7 +215,7 @@ Checked: `npm run test:grok` (the real Grok, a stand-in model, a home where Clau
 | `gh`, `gcloud`, `vercel`, `npx --yes vercel`, `linear issue update`, `git push`, `git -C . push`, `keel setup …`, `~/.local/bin/keel session restart --rc --master --stop`; in chains, behind `env A=1` and in `bash -c` | Asked, with everything else allowed too |
 | `security` | Refused |
 | A reading command with a redirect to a file, or with another command beside it, in the normal mode | Asked |
-| The full-screen app in "allow everything", taken from Claude Code's settings | A free command ran; `gh` waited for the person |
+| The full-screen app in "allow everything", taken from Claude Code's settings | A free command ran; `gh` waited for the person (its rule and `git push`'s were taken out after the first real try) |
 | `"$HOME/.local/bin/keel" setup grok --remove`, `$(echo git) push` | **Ran unasked:** Grok doesn't work out a variable or a command in the program's place. The rules guard against accidents; they are not a wall |
 
 Checked: 729 tests in `scripts`, `npm run test:grok` (12, twice at once), Codex's suite (74), the 71 recorded Codex events with the same output.
@@ -230,6 +230,34 @@ Checked: 729 tests in `scripts`, `npm run test:grok` (12, twice at once), Codex'
 - **Grok's commands get `/usr/bin` first in `PATH`**, whatever Grok was started with. So a test's stand-in for a system command isn't used unless it is put first again: the first runs of the restart test opened three real windows, which stopped at "Grok Build is not set up". The test's own `keel` now puts the stand-ins first, and refuses when it can't.
 
 Checked with the real Grok: a full-screen session of Keel's replaced itself, its detached server was stopped, the next session started in the same worktree, and a Grok opened by hand beside it went on with its server. Suites: 735 tests in `scripts`, `npm run test:grok` (13), Codex's (74), the 71 recorded Codex events unchanged.
+
+**The plan's review (2027-01-02), the user's decision during step 8:** in Plannotator, with one review, not two. For Grok only, so that no other app's agent comes across it: the command refuses in the other apps, `keel help` leaves it out, and only `rules/grok.md` names it.
+
+- The agent writes the plan straight to the ticket's file, runs `keel plan-review` and ends its turn. The command opens the newest plan with `plannotator annotate … --gate --json`, waits, and prints the decision with the next step: changes (revise, run it again), approved (end the phase), closed without deciding (no approval: ask). Grok puts the waiting command in the background after 30 s and starts a turn when it ends (measured up to 170 s).
+- It takes no argument, so it may run unasked: it opens nothing but the plan.
+- **Why not a hook on Grok's plan tool** (`CreatePlan`), measured with a stand-in model: allowed, Grok's own review opens as well; refused with the person's approval as the reason, its review still opens at the turn's end, says no plan was written, and the session stays in plan mode, where it can't save the plan to the ticket. Claude Code's `PermissionRequest`, which Plannotator's own plugin uses, doesn't exist in Grok.
+- **What is lost is small.** Plan mode gives Grok no other model or settings: one tool more (`CreatePlan`), one less (`Execute`), and instructions, which ask for a concise plan without tables. The useful ones (questions early, diagrams) are on `rules/grok.md`.
+- `--no-plan` doesn't keep the agent out of plan mode; the hook does, in the session that makes the plan and only with Plannotator here. In hooks the switch is called `enter_plan_mode`. The person can still switch it on.
+- The card says that a plan waits until the command ends (`until: review` in the session's record).
+
+**The status line (2027-01-02), asked for during step 8; the plan had left it out.**
+
+- Two lines, as in Codex: session, model, context and branch; then ticket, AUTO and phase. No usage limits: Grok doesn't send them. `scripts/grok-statusline`, run as `keel grok-statusline`, about 0.1 s a time.
+- Grok takes a status line only from `~/.grok/config.toml`, so `keel setup grok` sets it there, for every project. In a folder outside Keel's projects it prints nothing and Grok shows no row.
+- No status line there: Keel's is added. Another one: shown, and replaced only after a yes at the terminal (`--yes` leaves it alone); it is kept in `apps.json`, and `--remove` puts it back. Every other line of the file stays. What Keel can't read for sure (a dotted key, an inline table) it leaves alone and says what to write.
+- Text only: Grok ignores the mouse in that row. Pointing at it, a click and Cmd or Ctrl with a click did nothing, on a link too, while a link in the conversation lit up and opened (measured). It hands a link on to the terminal, so opening a ticket's is the terminal's to do (Ghostty: not tried).
+- After the change Keel asks `grok inspect` whether Grok takes it; if not, the file goes back to what it was.
+
+Checked: `lib/grok-statusline.spec.ts`, and in the real Grok's window with a stand-in model.
+
+**The window's title (2027-01-02), the user's decision.** Grok wrote its own title for the conversation over the session's name, so each session had to be renamed by hand.
+
+- `keel setup grok` sets `enabled = false` under `[ui.notifications.title]`. Only the user's settings can: `GROK_CONFIG` for one session is ignored (measured). So every Grok session on the Mac loses the spinner and "Action required" in its title. A person's own `enabled = true` is changed only after a yes at the terminal; `--remove` puts back what was there.
+- Keel's hook writes the session's name to the window's terminal at the session's start and at each prompt (`kha_title`, `lib/hook-apps.sh`).
+- `grok inspect` calls `ui.notifications` an unrecognized key, though the guide has it and the window follows it (2.0.31). Setup doesn't take that for a refusal.
+- Grok's own list of sessions still has its own title; `/rename` is the only way to change that.
+
+Checked in the real Grok's window: the name stays through a second prompt and `/new`, and a folder without Keel shows `grok`.
 
 **Step 7 (2027-01-02), on branch `grok-v1`.**
 

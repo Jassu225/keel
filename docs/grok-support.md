@@ -42,6 +42,8 @@ Two limits hold for every result here. The guide describes two routes, a daemon 
 | Grok doesn't wait for `SessionStart` hooks: a slow one ends after the first `UserPromptSubmit`'s | measured |
 | A question is `PreToolUse` with `ask_user_question`, then `Notification` `elicitation_dialog`; its `PostToolUse` comes with the answer | measured, full-screen |
 | Plan mode: `enter_plan_mode`, then `permission_mode: plan` in every event, `CreatePlan` with the plan's text in `tool_input`, then `Stop` with `permission_mode: plan` while the plan waits for review | measured, full-screen |
+| A `PreToolUse` hook can't replace the plan's review: with `CreatePlan` allowed or refused, Grok's own opens. It can refuse the switch to plan mode; `--no-plan` doesn't stop it. A hook's `timeout` of hours is kept (50 s tried) | measured, full-screen |
+| A command still running after `block_until_ms` (30 s by default) goes to the background, and its end starts a new turn that names the task, not its output | measured, full-screen, 170 s |
 | File tools in hooks: `read_file` (`target_file`), `write`, `search_replace` and `Delete` (`file_path`), each with `resolvedPath`, the absolute path | measured |
 | A skill typed with hyphens (`/trial:long-one`) is put whole into the prompt, `$ARGUMENTS` filled in, cut near 100 KB. With `_` it is not recognised and stays plain text. A skill the model chooses itself it opens with Read | measured; the last: its instructions, session |
 | An MCP server starts in the worktree, with `HOME`, `PATH` and little else | measured |
@@ -131,6 +133,8 @@ Three headless turns on the user's account, run by the user (`grok-test/real.sh`
 - A folder of its own with `paths`, and the checkout as `--add-dir`: the plugin's hooks ran, and a command read the checkout's history and wrote a file there. For keel-master the same is possible with that folder's own `.grok/skills/` and `.grok/hooks/` (not tried), since `paths` fails on a Mac with Claude Code.
 - `--permission-mode acceptEdits` alone approved no edit in a headless run, though the guide says it does; `[permission] allow = ["Edit"]` in the project's file did.
 - `GROK_CONFIG` with `plugins.paths`: ignored, as the guide says. With `ui.status_line` too, so Keel can't set a status line for one session.
+- The mouse on a `command` status line (2.0.31): Grok ignores it, on a link too. A link in the conversation lights up and opens. The row's link does reach the terminal as OSC 8.
+- `[ui.notifications.title]` `enabled = false` in the user's file: the window's title stays `grok`, and what another program writes there stays. In `GROK_CONFIG` it is ignored. `grok inspect` lists it as an unrecognized key all the same.
 - Full-screen: the pid in `active_sessions.json` is the window's own process. Ending it (TERM) closed Grok, ran `SessionEnd` and `Stop`, emptied the list, and left no process. A variable set at the start reached the hooks; it reaches the agent's commands too (the review, headless).
 - A background command of Grok's own ends with the window; one detached with `nohup … &` goes on. A headless run waits for its background command instead of ending.
 - An MCP server's request for input was shown on the screen; no hook fired for it in about 20 seconds.
@@ -140,7 +144,7 @@ Three headless turns on the user's account, run by the user (`grok-test/real.sh`
 
 Not tried: `disabled` with a full id (`<scope>/<hash>/<name>`); `git commit` in a worktree under `workspace` outside the temp folders (the guide says git's folders are let through).
 
-Need a real model or the person: how well the real model follows Keel's own, much longer skills; whether a `generalPurpose` subagent keeps to a text that says read only; plan mode's review, the question dialog and the status line on the screen; Remote Control; cloud sessions; `grok usage --json`; whether an Inbox answer wakes the session.
+Need a real model or the person: how well the real model follows Keel's own, much longer skills; whether a `generalPurpose` subagent keeps to a text that says read only; plan mode's review, the question dialog on the screen; Remote Control; cloud sessions; `grok usage --json`; whether an Inbox answer wakes the session.
 
 ## From the web docs (read 2027-01-01, not tried)
 

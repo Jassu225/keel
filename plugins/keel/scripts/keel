@@ -76,7 +76,11 @@ case "$cmd" in
   (board)
     [ $# -gt 0 ] || set -- help
     exec "${KEEL_ROOT_KEEL_BOARD:-${SCRIPTS%/*}/board}/bin/keel-board" "$@" ;;
-  # Codex's status line; keel-codex names it to Codex.
+  # Grok Build's status line; keel setup grok names it in Grok's settings.
+  (grok-statusline) run grok-statusline ;;
+  # Grok Build's only, so not in the list above: no other app's agent should come across it (rules/grok.md).
+  (plan-review) run plan-review "$@" ;;
+  # Codex's; keel-codex names it to Codex.
   (codex-statusline) exec node --import "$SCRIPTS/node_modules/tsx/dist/loader.mjs" "$SCRIPTS/codex-statusline.ts" ;;
   (session)
     sub="${1:-}"; [ $# -gt 0 ] && shift

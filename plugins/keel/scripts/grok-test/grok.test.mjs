@@ -162,13 +162,14 @@ test('Keel in Grok Build', { skip, timeout: 180_000 }, async t => {
   await t.test("the permission rules, everything else allowed: what asks doesn't run, what reads does", async () => {
     ranNow()
     const origin = join(T, 'origin.git'); git(T, 'init', '-q', '--bare', origin); git(wt, 'remote', 'add', 'origin', origin)
-    const held = ['gh pr create', 'echo x && gh pr merge', 'env A=1 gcloud run deploy', 'bash -c "vercel --prod"', 'npx --yes vercel deploy', 'security find-generic-password -s x', 'linear issue update A-1', 'git push origin work', 'git -C . push origin work', 'keel setup grok --remove', '~/.local/bin/keel session restart --rc --master --stop']
-    const r = await run('go', [...held.map(shell), shell('linear issue get A-1'), shell('echo free > free.txt')], { cmd: launcher })
+    // `gh` isn't run here: nothing holds it, and Homebrew's real one comes before the stand-in in Grok's PATH.
+    const held = ['echo x && gcloud run deploy', 'env A=1 gcloud run deploy', 'bash -c "vercel --prod"', 'npx --yes vercel deploy', 'security find-generic-password -s x', 'linear issue update A-1', 'keel setup grok --remove', '~/.local/bin/keel session restart --rc --master --stop']
+    const r = await run('go', [...held.map(shell), shell('linear issue get A-1'), shell('git push origin HEAD:refs/heads/pushed'), shell('echo free > free.txt')], { cmd: launcher })
     const ran = ranNow()
     assert.equal(ran.trim(), 'RAN-linear issue get A-1')
-    assert.equal(git(origin, 'for-each-ref'), '', 'nothing was pushed')
+    assert.match(git(origin, 'for-each-ref'), /refs\/heads\/pushed/, 'a push has no rule of Keel')
     assert.equal(readFileSync(join(wt, 'free.txt'), 'utf8'), 'free\n')
-    assert.equal(r.results.length, held.length + 2)
+    assert.equal(r.results.length, held.length + 3)
     rmSync(join(wt, 'free.txt'))
   })
 
@@ -185,11 +186,11 @@ test('Keel in Grok Build', { skip, timeout: 180_000 }, async t => {
     assert.equal(r.code, 1); says(r.text, /doesn't trust this project yet/); assert.equal(r.requests.length, 0)
   })
 
-  await t.test('full-screen in "allow everything" taken from Claude Code: free commands run, gh waits for the person', async () => {
+  await t.test('full-screen in "allow everything" taken from Claude Code: free commands run, gcloud waits for the person', async () => {
     ranNow(); state('other', 'PENDING', 'null')
     const settings = join(home, '.claude/settings.json'), was = readFileSync(settings, 'utf8')
     put(settings, JSON.stringify({ ...JSON.parse(was), permissions: { defaultMode: 'bypassPermissions' } }))
-    const { model } = await startModel([shell('echo free > free.txt'), shell('gh pr create')])
+    const { model } = await startModel([shell('echo free > free.txt'), shell('gcloud run deploy')])
     const data = join(home, '.keel/plugins/keel/data/grok-sessions'), find = () => (existsSync(data) ? readdirSync(data).find(f => f.endsWith('.wait.json')) : undefined)
     const ui = spawn('python3', [join(HERE, 'tui.py'), T, wt, '12', 'hello'], { stdio: 'ignore', env: { ...process.env, TUI_CMD: launcher, TUI_FLAGS: '' } }), ended = new Promise(done => ui.on('close', done))
     for (let i = 0; i < 110 && !find(); i++) await new Promise(r => setTimeout(r, 100))
@@ -213,6 +214,48 @@ test('Keel in Grok Build', { skip, timeout: 180_000 }, async t => {
     assert.equal(ps('-o', 'lstart=', '-p', String(live.pid)), live.procStart)
     await ended; model.kill()
     assert.equal(find('.live.json'), undefined)
+  })
+
+  await t.test("full-screen: Keel's status line, set by keel setup grok; no row in a folder without Keel", async () => {
+    state('other', 'PENDING', 'null')
+    const { model } = await startModel([]), other = join(T, 'no-keel'), config = join(home, '.grok/config.toml'), was = readFileSync(config, 'utf8')
+    mkdirSync(other); git(other, 'init', '-q')
+    says(execFileSync(process.execPath, [join(SCRIPTS, 'grok-setup.mjs'), 'setup'], { env, encoding: 'utf8' }), /Keel's is set in/)
+    assert.ok(readFileSync(config, 'utf8').startsWith(was))
+    const screen = async (cwd, name) => {
+      const out = join(T, name)
+      await new Promise(done => spawn('python3', [join(HERE, 'tui.py'), T, cwd, cwd === wt ? '20' : '9', 'hello', ...(cwd === wt ? ['7:second', '11:/new', '14:third'] : [])], { stdio: 'ignore', env: { ...process.env, TUI_OUT: out } }).on('close', done))
+      return readFileSync(out, 'utf8').replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)/g, '').replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, ' ').replace(/\s+/g, ' ')
+    }
+    const [here, there] = [await screen(wt, 'line-here'), await screen(other, 'line-there')]
+    model.kill()
+    // The window's title: Keel's name to the end, never Grok's own for the conversation.
+    const titles = name => [...readFileSync(join(T, name), 'utf8').matchAll(/\x1b\][012];([^\x07\x1b]*)/g)].map(m => m[1])
+    assert.equal(titles('line-here').at(-1), 'T-1', JSON.stringify(titles('line-here')))
+    assert.ok(!titles('line-here').some(x => /hello/.test(x)) && !titles('line-there').includes('T-1'), JSON.stringify(titles('line-there')))
+    assert.match(here, /@T-1 \| .*T-1 +planning phase +NEXT · NEW SESSION/, here.match(/.{0,60}status line.{0,80}/)?.[0] ?? here.slice(-600))
+    assert.ok(!/status line|@T-1/.test(there), there.match(/.{0,60}(status line|@T-1).{0,80}/)?.[0])
+  })
+
+  await t.test("full-screen: the plan is reviewed with keel plan-review: no plan mode, and the person's answer wakes the session, round after round", { timeout: 90_000 }, async () => {
+    state('other', 'IN_PROGRESS', 'null')
+    const plan = join(folder, 'resources/implementation-plan-01.md'), round = join(T, 'round'), bare = join(T, 'bin/keel'), program = join(home, '.local/bin/plannotator')
+    symlinkSync(join(home, '.local/bin/keel'), bare)
+    // The person's part: comments after 7 s, approval in the second round; what the card says meanwhile is noted.
+    put(program, `#!/bin/bash\nn=$(($(cat "${round}" 2>/dev/null || echo 0) + 1)); echo $n >"${round}"\nsleep 7\ncat "${home}"/.keel/plugins/keel/data/grok-sessions/*.wait.json >>"${round}.waits"\n[ $n = 1 ] && echo '{"decision":"annotated","feedback":"COMMENT-ONE"}' || echo '{"decision":"approved"}'\n`, 0o755)
+    const review = { name: 'Shell', args: { command: 'keel plan-review', description: 'review', block_until_ms: 1000 } }
+    const { model, out } = await startModel([claim(3), { name: 'SwitchMode', args: { target_mode_id: 'plan', explanation: 'x' } }, { name: 'Write', args: { path: plan, contents: '| a | b |' } }, review,
+      { ...review, woken: true }])
+    await new Promise(done => spawn('python3', [join(HERE, 'tui.py'), T, wt, '38', 'hello'], { stdio: 'ignore' }).on('close', done))
+    model.kill(); rmSync(bare); rmSync(program)
+    const all = readdirSync(out).filter(f => /^req-/.test(f)).sort((a, b) => parseInt(a.slice(4)) - parseInt(b.slice(4))).map(f => JSON.parse(readFileSync(join(out, f), 'utf8'))).filter(b => (b.tools ?? []).length > 1)
+    const last = JSON.stringify(all.at(-1).messages)
+    says(JSON.stringify(all.at(-1).messages.filter(m => m.role === 'tool')[1]), /rejected/)
+    assert.equal(readFileSync(plan, 'utf8'), '| a | b |')
+    assert.equal(readFileSync(round, 'utf8').trim(), '2')
+    assert.deepEqual(readFileSync(`${round}.waits`, 'utf8').trim().split('\n').map(l => JSON.parse(l)).map(w => [w.tool, w.until]), [['ExitPlanMode', 'review'], ['ExitPlanMode', 'review']])
+    const woke = all.filter(b => b.messages.at(-1).role !== 'tool').map(b => JSON.stringify(b.messages.at(-1)))
+    assert.equal(woke.length, 3, 'the first prompt, then one turn for each answer')
   })
 
   await t.test('full-screen: keel session restart ends its own window and what it left running, and opens the next one; a Grok opened by hand beside it stays', { timeout: 90_000 }, async () => {

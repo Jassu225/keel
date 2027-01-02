@@ -6,7 +6,8 @@
 # .grok/hooks/keel.json (grok-files.mjs); what it does differently is in its entry there, and:
 #   no text at SessionStart or at a prompt (Grok drops it): the launcher gives the rules
 #   PreToolUse   also refuses a file edit in the worktree's .grok/, and, once the session ran the
-#                plan, anywhere but in the ticket's workflow folder (EDITS, phase-guard.ts edit)
+#                plan, anywhere but in the ticket's workflow folder (EDITS, phase-guard.ts edit);
+#                and, in that session, the switch to Grok's plan mode (kha_no_plan_mode)
 #   PreToolUse in an idle session is a new turn (WOKE); a SessionStart after the first prompt
 #                counts for nothing (LATE)
 # The text below describes Codex. One fixed command for all:
@@ -77,7 +78,8 @@
 #                    until "turn": over when that call has run, or with the turn's next step. until "prompt": over with
 #                    the person's next message (a plan to review; request_user_input_async, which doesn't stop the
 #                    session: it may end its turn with the question still open). key is a checksum of the call, never
-#                    its text. Read only beside a live record that counts, so a crashed session's is harmless.
+#                    its text. until "review": over when `keel plan-review` ends, which takes the record away itself.
+#                    Read only beside a live record that counts, so a crashed session's is harmless.
 #
 #   SessionStart     keel-board's own check (its bootstrap.sh) in a project with its board on: starts it when it
 #                    isn't running, and shows its line when this Mac is behind. Waits 5 s at most; a first build
@@ -314,6 +316,14 @@ if [ -n "$EDITS" ]; then
   [ -z "$WHY" ] || jq -n --arg r "$WHY" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}}'
 fi
 
+# The switch to an app's own plan mode, in the session that makes the plan, where Keel has its own review for it.
+if [ "$EVENT" = PreToolUse ] && [ -z "$EDITS" ] && [ -f "$STATE" ] && kha_no_plan_mode; then
+  case "$(node --import "$SCRIPTS/node_modules/tsx/dist/loader.mjs" "$SCRIPTS/phase-guard.ts" "$SESSION" "$STATE" "$SEEN" edit / 2>/dev/null)" in
+    ("" | free) ;;
+    (*) jq -n '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "Keel: no plan mode for this plan. Write it to its own file in the ticket\u0027s folder, then run `keel plan-review`."}}' ;;
+  esac
+fi
+
 # ── what the session waits on the person for (see the header) ───────────────────────────
 WAIT="${SEEN%.json}.wait.json"
 call_key() { jq -cS '[.tool_name, (.tool_input | if type == "object" then (.command // .) else . end)]' <<<"$INPUT" 2>/dev/null | cksum | tr -d ' '; }
@@ -330,7 +340,7 @@ wait_over() { # 0: this event ends the wait on file
     (Stop | PreToolUse | PostToolUse) ;;
     (*) return 1 ;;
   esac
-  [ "$(jq -r .until "$WAIT" 2>/dev/null)" != prompt ] || return 1
+  case "$(jq -r .until "$WAIT" 2>/dev/null)" in (prompt | review) return 1 ;; esac
   case "$EVENT" in
     (Stop) return 0 ;;
     # An app that doesn't say which call it asks about (key null): the next one that has run.
@@ -473,6 +483,13 @@ live_record() {
 }
 # Not a subagent's events: its Stop would say the session is idle while it still works.
 [ -n "$AGENT" ] || [ -n "$NUDGED" ] || live_record
+# After the live record, which has the window's process. At each prompt too: another program may have written there since.
+case "$EVENT" in
+  (SessionStart | UserPromptSubmit)
+    if [ -z "$AGENT" ] && [ -s "$NAMED" ] && declare -F kha_title >/dev/null && P="$(jq -r '.pid // empty' "$LIVE" 2>/dev/null)" && [ -n "$P" ]; then
+      kha_title "$P" "$(head -1 "$NAMED")" 2>/dev/null
+    fi ;;
+esac
 # After the live record: the master's session.json takes the pid from it.
 case "$EVENT" in
   (SessionStart | UserPromptSubmit) [ -n "$AGENT" ] || [ -z "${KEEL_MASTER_LAUNCH:-}" ] || node "$SCRIPTS/codex-master.mjs" claim "$SESSION" >/dev/null 2>&1 ;;

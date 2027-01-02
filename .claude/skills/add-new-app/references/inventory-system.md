@@ -65,7 +65,7 @@ A project's master is one long-running session that answers auto-mode sessions, 
 ## What you see in the session (table section 12)
 
 ### Status line [Name, context, branch; Ticket, phase, AUTO; Usage limits; Status line in a session Keel didn't start]
-- **Where:** Claude Code: `hooks/register.tsx`, `hooks/statusline/`, `scripts/statusline`. Codex: `scripts/codex-statusline.ts`, passed by `scripts/keel-codex`. Both ask `scripts/project-context`.
+- **Where:** Claude Code: `hooks/register.tsx`, `hooks/statusline/`, `scripts/statusline`. Codex: `scripts/codex-statusline.ts`, passed by `scripts/keel-codex`. Grok Build: `scripts/grok-statusline`, set for the user by `keel setup grok` (`lib/grok-config.mjs`), so it prints nothing outside a listed project.
 - **Ask:** can the app show a custom status line? From a command, an MCP server, a config of built-in items? With colours and links? How often is it refreshed? What data does it get (context fill, model, usage)? Does a project's config choose it, or only the user's, or a flag?
 - **Check:** in a real window, by the user. A picture helps: ask for one.
 - **Lesson:** the first answer for Codex was "built-in items only". It was wrong: a provider can draw the same two lines. Look for a second mechanism before writing "can't".
@@ -96,6 +96,7 @@ This was the longest part of the Codex work and the one with the most false beli
 - **Ask:** can a rule make the app ask before a command, and does it win over the person's own allow? Can a command be forbidden? Can a hook deny a tool call, and can it make the app ask? How is a folder trusted, and what is not loaded from an untrusted one?
 - **Check:** each rule with the app's checker, then for real.
 - **Lesson:** a sandbox hides files, not the environment. List the variable names of a session started each way (by the launcher, by the daemon, by a restart) and see that no token is among them. Which hosts a sandboxed command may reach is the person's setting, not Keel's.
+- **Lesson (Grok Build), `git push` and `gh`:** Keel writes no rule that asks before them; the person's own settings decide. Keel's first Grok rules asked every time, and a finish has many pushes (the PR, each fix, the docs), so the user took them out. Two questions to keep apart for each app: does the command **ask** (a permission rule), and can it **work** (the sandbox: network, the GitHub sign-in)? Claude Code's `excludedCommands` answers only the second. Where the app's sandbox is off by default, as in Grok, nothing needs to be let out; with it on, try both commands before you say they work. In a test, never let the model run `gh` unheld: the app's shell may put the real one before your stand-in.
 
 ## Plugins, install and update (table section 14)
 

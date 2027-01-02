@@ -236,7 +236,7 @@ function ready(arg) {
   const why = inspectProblem(inspect(dir), realpathSync(dir), { names, files: new Map([...files, [CONFIG, { text: read(join(dir, CONFIG)) ?? '', mode: 0o644 }]]) })
   if (why) throw new Error(why)
   const mode = modeOf()
-  if (mode.isAll) console.error(`keel: Grok Build runs in "allow everything" here (from ${mode.from}): it asks only before git push, gh, gcloud, vercel and the Keel commands that change something`)
+  if (mode.isAll) console.error(`keel: Grok Build runs in "allow everything" here (from ${mode.from}): it asks only before gcloud, vercel and the Keel commands that change something`)
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {

@@ -40,10 +40,10 @@ test("Grok's rules hold every command of Codex's file, and a rule that can't be 
 test('what runs unasked, what asks, what is refused', () => {
   const want = {
     allow: ['keel doctor', 'keel doctor --json', 'keel session id', 'keel session restart', 'keel session restart --rc', 'keel session restart --dry-run', 'keel setup version --json', 'keel project list', 'keel board peers --md', 'linear issue get KAR-1'],
-    ask: ['git push', 'git push origin x', 'git -C /x push', 'gh', 'gh pr create', 'gcloud run deploy', 'vercel --prod', 'npx vercel', 'npx --yes vercel deploy', 'keel update', 'keel setup grok --remove', 'keel setup codex --yes', 'keel session restart KAR-1 --master --stop',
+    ask: ['gcloud run deploy', 'vercel --prod', 'npx vercel', 'npx --yes vercel deploy', 'keel update', 'keel setup grok --remove', 'keel setup codex --yes', 'keel session restart KAR-1 --master --stop',
       'keel session restart --rc --apply 1 /x p codex', 'keel session restart KAR-1 --codex-session x', 'keel project profile --set /x', 'keel project profile --json --set /x', 'keel project plugins add x@y', 'keel config secret linear.X', 'keel board store-switch --go', 'keel board master stop --project x', 'keel project import-legacy /x', 'keel board open', 'linear issue update KAR-1', 'linear issue files KAR-1'],
     deny: ['security find-generic-password -s x'],
-    mode: ['ls', 'git status', 'git commit -m "x push y"', 'keel timeout', 'keel doctorx', 'ghostty', 'npx tsc vercel.json', 'rm -rf x'],
+    mode: ['ls', 'git status', 'git push origin x', 'git -C /x push', 'gh pr create', 'git commit -m "x push y"', 'keel timeout', 'keel doctorx', 'ghostty', 'npx tsc vercel.json', 'rm -rf x'],
   }
   for (const [how, list] of Object.entries(want)) for (const c of list) assert.equal(verdict(c), how, c)
 })
@@ -52,7 +52,7 @@ test('every subcommand of keel, keel setup, keel project and the board: allowed,
   // A new subcommand fails here until someone decides: codex/keel.rules, grok/permissions.json, or this list with why.
   const left: Record<string, string> = {
     'keel help': 'prints', 'keel setup help': 'prints', 'keel setup doctor': 'only names keel doctor', 'keel setup update': 'only names keel update', 'keel setup versions': 'reads',
-    'keel statusline': 'prints', 'keel codex-statusline': 'prints', 'keel setup': 'its subcommands', 'keel project': 'its subcommands', 'keel session': 'its subcommands', 'keel board': 'its subcommands',
+    'keel statusline': 'prints', 'keel codex-statusline': 'prints', 'keel grok-statusline': 'prints', 'keel setup': 'its subcommands', 'keel project': 'its subcommands', 'keel session': 'its subcommands', 'keel board': 'its subcommands',
     'keel project profile': 'its options', 'keel board briefing': "the master's, which doesn't run in Grok", 'keel board desk': 'desk show is allowed', 'keel board auto': 'on and off ask', 'keel board projects': 'reads', 'keel board master': 'start and stop ask',
   }
   const arms = (text: string, indent: number) => [...text.matchAll(new RegExp(`^ {${indent}}\\(?([a-z][a-z |-]*)\\)`, 'gm'))].flatMap(m => m[1].split('|').map(x => x.trim())).filter(x => !x.startsWith('-'))
@@ -112,7 +112,7 @@ const good = () => {
 }
 const answer = (x: object) => put(seenFile, JSON.stringify(x))
 
-test('keel setup grok: nothing without a yes; then only its own word in apps.json', () => {
+test('keel setup grok: nothing without a yes; then its own word in apps.json and its status line', () => {
   put(apps, '{"claude":{"installs":"user"}}')
   const no = run('keel-setup', ['grok'])
   assert.match(no.stdout, /Nothing changed/); assert.equal(readFileSync(apps, 'utf8'), '{"claude":{"installs":"user"}}')
@@ -120,8 +120,9 @@ test('keel setup grok: nothing without a yes; then only its own word in apps.jso
   const yes = run('keel-setup', ['grok', '--yes'])
   assert.equal(yes.status, 0, yes.stderr)
   assert.match(yes.stdout, /is set up for Keel[\s\S]*P: Grok Build doesn't trust it yet/)
-  assert.deepEqual(JSON.parse(readFileSync(apps, 'utf8')), { claude: { installs: 'user' }, grok: { on: true } })
-  assert.ok(!existsSync(join(home, '.grok')) && !existsSync(join(home, '.claude')))
+  assert.deepEqual(JSON.parse(readFileSync(apps, 'utf8')), { claude: { installs: 'user' }, grok: { on: true, titleBefore: 'section' } })
+  assert.match(readFileSync(join(home, '.grok/config.toml'), 'utf8'), /^\[ui\.status_line\]\ntype = "command"\ncommand = "~\/\.local\/bin\/keel grok-statusline"\n\n\[ui\.notifications\.title\]\nenabled = false\n$/)
+  assert.ok(!existsSync(join(home, '.claude'))); assert.deepEqual(readdirSync(join(home, '.grok')), ['config.toml'])
   run('keel-setup', ['grok', '--remove'])
   assert.equal(JSON.parse(readFileSync(apps, 'utf8')).grok.on, false)
   put(apps, 'broken')
@@ -132,9 +133,9 @@ test('keel setup grok: nothing without a yes; then only its own word in apps.jso
 test("its doctor lines: the version, each project's trust, Keel on twice, a command that is gone", () => {
   const lines = () => spawnSync(process.execPath, [join(SCRIPTS, 'grok-setup.mjs'), 'doctor'], { env, encoding: 'utf8' }).stdout.trim().split('\n').map(l => l.split('\t'))
   answer({ ...good(), plugins: [{ name: 'keel', enabled: true }] })
-  assert.deepEqual(lines().map(l => l.slice(0, 3).join(' ')), ['grok:command info 1', 'grok:trust:p info 1', 'grok:keel-twice warn 0'])
+  assert.deepEqual(lines().map(l => l.slice(0, 3).join(' ')), ['grok:command info 1', 'grok:trust:p info 1', 'grok:keel-twice warn 0', 'grok:statusline info 0', 'grok:title info 0'])
   answer({ projectTrusted: false })
-  assert.deepEqual(lines().map(l => l.slice(0, 3).join(' ')), ['grok:command info 1', 'grok:trust:p info 0'])
+  assert.deepEqual(lines().map(l => l.slice(0, 3).join(' ')), ['grok:command info 1', 'grok:trust:p info 0', 'grok:statusline info 0', 'grok:title info 0'])
   // Grok says "trusted" of a checkout with nothing to trust; its own list, then a scratch checkout, tell.
   const list = join(home, '.grok/trusted_folders.toml'), trust = () => lines().find(l => l[0] === 'grok:trust:p')![2]
   put(join(bin, 'grok-real'), readFileSync(join(bin, 'grok'), 'utf8'), 0o755)

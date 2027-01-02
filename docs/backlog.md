@@ -239,3 +239,15 @@ Ideas agreed on but not scheduled. Newest first. Remove an entry when it ships
     script that prints lines in the doctor's form), and the doctor runs it and shows the
     lines under the plugin's name. KarmaSuite's `ks-codex-hooks check` is a first one. A
     check only reads, has a time limit, and one that fails or hangs never stops the doctor.
+
+## Last of all (only when nothing else is left)
+
+- **keel-browser's server under the plugin's own name** (user, 2027-01-02). The MCP
+  lists of Codex and Grok Build show `agent-browser`, the name in
+  `plugins/keel-browser/.mcp.json`; only Claude Code puts the plugin's name in front.
+  Rename the server to `keel-browser` there, for all apps at once. It only changes a
+  label. What goes with it: the tool names in the `test-video` skill (each app's form),
+  the permission rules that name the server (Keel writes Grok's from the same file; a
+  person's own, and a project's, have to be changed by hand), and Codex's test. The
+  program itself stays `agent-browser`, so what looks for its process
+  (`session-procs.mjs`) stays as it is.

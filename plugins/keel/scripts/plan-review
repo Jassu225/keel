@@ -1,0 +1,53 @@
+#!/bin/bash
+# keel plan-review — the user reviews this checkout's newest plan (resources/implementation-plan-NN.md) in Plannotator.
+# For Grok Build only (docs/grok-v1-plan.md, "The plan's review"): the other apps have their own plan mode, so it refuses
+# there, and only rules/grok.md names it. It runs until
+# the user decides, then prints the decision and what the agent does next, so the rules needn't explain the loop.
+# It takes no argument: an app may allow it unasked, and it can open nothing but the plan.
+#
+# Exit: 0 the user decided (or closed the review), 2 not a Grok session, or an argument, 1 no plan or Plannotator failed, 3 no Plannotator here.
+# While it runs the session's card says a plan waits (keel-hook writes the record, `until: review`); its end takes that away.
+set -u
+SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$SCRIPTS/lib/keel-home.sh"; . "$SCRIPTS/lib/plannotator.sh"
+OUT="" CHILD=""
+finish() {
+  [ -z "$CHILD" ] || kill "$CHILD" 2>/dev/null
+  [ -z "$OUT" ] || rm -f "$OUT"
+  local id wait
+  id="$("$SCRIPTS/keel" session id 2>/dev/null)" || return 0
+  wait="$(kh_plugin_dir keel data)/grok-sessions/$id.wait.json"
+  [ "$(jq -r .until "$wait" 2>/dev/null)" != review ] || rm -f "$wait"
+}
+trap finish EXIT
+trap 'exit 143' TERM INT HUP
+fail() { echo "keel plan-review: $1" >&2; exit "${2:-1}"; }
+
+# As keel session id tells the apps apart: Claude Code or Codex may have been started from a Grok session.
+[ -n "${GROK_SESSION_ID:-}" ] && [ -z "${CLAUDE_PID:-}${CODEX_THREAD_ID:-}" ] || fail "only for a session in Grok Build. Here, present the plan the way this app's plan mode does." 2
+[ $# -eq 0 ] || fail "takes no argument: it opens the newest plan of this checkout's ticket" 2
+IFS=$'\t' read -r STATE _ < <("$SCRIPTS/workflow-unit")
+[ -n "${STATE:-}" ] || fail "no ticket or unit belongs to this checkout"
+PLAN="$(ls "$(dirname "$STATE")"/resources/implementation-plan-*.md 2>/dev/null | sort -V | tail -1)"
+[ -n "$PLAN" ] || fail "no plan yet: write $(dirname "$STATE")/resources/implementation-plan-01.md first"
+if ! BIN="$(kpl_bin)"; then
+  fail "Plannotator isn't on this Mac. Switch to plan mode and present $PLAN there, word for word. Once it is approved, end the phase and implement nothing in this session." 3
+fi
+
+OUT="$(mktemp "${TMPDIR:-/tmp}/keel-plan-review.XXXXXX")" || fail "no temporary file"
+"$BIN" annotate "$PLAN" --gate --json >"$OUT" & CHILD=$!
+wait "$CHILD"; CODE=$?; CHILD=""
+DECISION="$(jq -r '.decision // empty' "$OUT" 2>/dev/null)" FEEDBACK="$(jq -r '.feedback // empty' "$OUT" 2>/dev/null)"
+case "$DECISION" in
+  (approved)
+    echo "The user APPROVED the plan: $PLAN"
+    [ -z "$FEEDBACK" ] || printf '\nTheir notes, to carry into the implementation (put them in the handoff; the plan stays as approved):\n\n%s\n' "$FEEDBACK"
+    printf '\nNext: end the plan phase as its skill says. Implement nothing in this session.\n' ;;
+  (annotated)
+    printf 'The user wants CHANGES to the plan: %s\n\n%s\n\nNext: revise that file, then run `keel plan-review` again.\n' "$PLAN" "${FEEDBACK:-(no text came with it: ask the user what to change)}" ;;
+  (dismissed)
+    echo "The user closed the review WITHOUT DECIDING. This is no approval. Ask whether to open it again (their comments are kept), and do nothing else." ;;
+  (*)
+    cat "$OUT" >&2
+    fail "Plannotator ended without a decision (exit $CODE). This is no approval: tell the user." ;;
+esac

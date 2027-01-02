@@ -37,7 +37,9 @@
 #                                  only missing lines, only a plain profile, a backup first).
 #                                  Approving the hooks is yours: /hooks in Codex
 #   keel setup grok [--yes|--remove]   optional: use Grok Build on this Mac too. Notes that in
-#                                  Keel's own settings; installs nothing and changes none of Grok's.
+#                                  Keel's own settings; installs nothing. In Grok's it sets only
+#                                  Keel's status line (another one: asks) and its own window title
+#                                  off, which covers the session's name; --remove puts both back.
 #                                  Trusting a project's folder is yours, once, in Grok
 #   keel setup version [--json]      each Keel plugin's version: the copy the commands run,
 #                                  the one Claude loads, the marketplace's newest, and

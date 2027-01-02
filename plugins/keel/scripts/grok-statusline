@@ -1,0 +1,11 @@
+#!/bin/bash
+# grok-statusline — Keel's status line in Grok Build (`keel grok-statusline`, set for the user by `keel setup grok`:
+# Grok takes the command only from ~/.grok/config.toml). So it runs in every Grok session, and prints nothing outside
+# a listed project, which takes the row away. What it draws: grok-statusline.ts.
+SCRIPTS="$(cd "$(dirname "$0")" && pwd)"
+INPUT="$(cat)"
+DIR="$(jq -r '.workspace.current_dir // .cwd // empty' <<<"$INPUT" 2>/dev/null)"
+[ -z "$DIR" ] || cd "$DIR" 2>/dev/null || exit 0
+. "$SCRIPTS/lib/keel-config.sh" 2>/dev/null && . "$SCRIPTS/lib/project.sh" 2>/dev/null && ksp_project_root >/dev/null 2>&1 || exit 0
+node --import "$SCRIPTS/node_modules/tsx/dist/loader.mjs" "$SCRIPTS/grok-statusline.ts" <<<"$INPUT" 2>/dev/null
+exit 0

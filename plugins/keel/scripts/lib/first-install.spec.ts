@@ -6,7 +6,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { GIT_ID, releaseWorkingTree, REPO, SCRIPTS } from './spec-remote.js';
@@ -213,5 +213,5 @@ test('with only Grok Build: its command alone changes nothing; apply asks, then 
   assert.ok(p.keelPluginsApplied?.includes('keel-linear@keel'), JSON.stringify(p.keelPluginsApplied));
   const a = run(process.execPath, [join(home, '.keel/plugins/keel/code/current/scripts/lib/agents.mjs'), 'session', home], { extra: { ...only, KEEL_APPS: 'grok' } });
   assert.equal(a.stdout.trim(), 'grok');
-  assert.ok(!existsSync(join(home, '.claude')) && !existsSync(join(home, '.codex')) && !existsSync(join(home, '.grok')));
+  assert.ok(!existsSync(join(home, '.claude')) && !existsSync(join(home, '.codex')) && readdirSync(join(home, '.grok')).join() === 'config.toml');
 });

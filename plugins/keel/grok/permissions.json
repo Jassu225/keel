@@ -1,9 +1,8 @@
 {
-  "//": "What Keel's permission rules for Grok Build have beside the commands in codex/keel.rules, which lib/grok-permissions.mjs reads (docs/grok-v1-plan.md, step 4). `ask` wins over `allow`, so a changing command under an allowed one is named here. `*` matches anything, spaces too; an ask or deny without one matches whatever starts with it.",
-  "allow": ["keel session id", "keel auto-ready"],
+  "//": "What Keel's permission rules for Grok Build have beside the commands in codex/keel.rules, which lib/grok-permissions.mjs reads (docs/grok-v1-plan.md, step 4). `ask` wins over `allow`, so a changing command under an allowed one is named here. `*` matches anything, spaces too; an ask or deny without one matches whatever starts with it. `git push` and `gh` have no rule on purpose (the user, 2027-01-02): the person's own settings decide, as in Claude Code.",
+  "allow": ["keel session id", "keel auto-ready", "keel plan-review"],
   "ask": [
-    "git push", "git -* push", "git -* push *",
-    "g[h]", "gh *", "npx *vercel", "npx *vercel *",
+    "npx *vercel", "npx *vercel *",
     "keel update", "keel hook", "keel master",
     "keel setup apply", "keel setup claude-settings", "keel setup sandbox", "keel setup store", "keel setup statusline", "keel setup tools",
     "keel setup remote-control", "keel setup shims", "keel setup dev", "keel setup copies", "keel setup sync", "keel setup external",

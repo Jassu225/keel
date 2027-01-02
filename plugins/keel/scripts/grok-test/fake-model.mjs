@@ -1,4 +1,5 @@
 // Chat Completions stand-in. FAKE_CALLS: JSON array of {name, args}, asked one per request, then "done".
+// A call with `woken: true` comes only in a new turn: before it the turn ends.
 // FAKE_SUB_CALLS: the same for a subagent (a request whose tools lack Task, or one with FAKE_SUB_MARK in a user message: a
 // generalPurpose subagent has Task too, and would start itself over and over). A request with under 2 tools is the title call: text only.
 import http from 'node:http'
@@ -18,7 +19,8 @@ http.createServer((req, res) => {
     const ran = b.messages.filter(m => m.role === 'tool').length
     const isSub = !!process.env.FAKE_SUB_MARK && b.messages.some(m => m.role === 'user' && JSON.stringify(m.content).includes(process.env.FAKE_SUB_MARK))
     const names = (b.tools || []).map(t => t.function?.name)
-    const c = names.length < 2 ? undefined : (names.includes('Task') && !isSub ? calls : subCalls)[ran]
+    const next = names.length < 2 ? undefined : (names.includes('Task') && !isSub ? calls : subCalls)[ran]
+    const c = next?.woken && b.messages.at(-1)?.role === 'tool' ? undefined : next
     const delta = c ? { role: 'assistant', tool_calls: [{ index: 0, id: `c${k}`, type: 'function', function: { name: c.name, arguments: JSON.stringify(c.args) } }] } : { role: 'assistant', content: 'done' }
     const usage = { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 }
     const base = { id: `r${k}`, object: 'chat.completion.chunk', created: 1, model: 'fake' }

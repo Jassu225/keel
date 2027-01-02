@@ -107,6 +107,26 @@ test('what the session waits for: a question, a permission, a plan to review', (
   assert.deepEqual(lines(notices).sort(), ['notify-permission grok -', 'notify-stop grok -', 'notify-waiting grok AskUserQuestion', 'notify-waiting grok ExitPlanMode'])
 })
 
+test('keel plan-review: the card says a plan waits until the command itself takes that away, or the person writes', () => {
+  hook('shell', { tool_input: { command: 'keel plan-review' } })
+  assert.deepEqual([rec('main-1.wait.json').tool, rec('main-1.wait.json').until], ['ExitPlanMode', 'review'])
+  for (const e of ['shell-after', 'stop', 'shell']) { hook(e); assert.ok(existsSync(join(data, 'main-1.wait.json')), e) }
+  hook('prompt'); assert.ok(!existsSync(join(data, 'main-1.wait.json')))
+  hook('shell', { tool_input: { command: 'echo keel plan-review' } }); assert.ok(!existsSync(join(data, 'main-1.wait.json')))
+})
+
+test("Grok's plan mode is refused only in the session that makes the plan, and only with Plannotator here", () => {
+  const enter = () => hook('shell', { tool_name: 'enter_plan_mode', toolName: 'enter_plan_mode', tool_input: {} }), program = join(home, '.local/bin/plannotator')
+  put(join(bin, 'plannotator'), '#!/bin/bash\n', 0o755)
+  assert.equal(enter(), null, 'another session')
+  put(stateFile, state('other', ['IN_PROGRESS', 'main-1']))
+  assert.match(refusal(enter()), /keel plan-review/)
+  rmSync(join(bin, 'plannotator')); rmSync(program, { force: true })
+  const was = env.PATH
+  env.PATH = was!.split(':').filter(d => !existsSync(join(d, 'plannotator'))).join(':')
+  try { assert.equal(enter(), null, 'no Plannotator: its own plan mode stays') } finally { env.PATH = was }
+})
+
 test("the plan's skill is refused in the session that did the research: typed, read from either copy, or opened in a shell", () => {
   put(stateFile, state('main-1', ['PENDING', 'null']))
   const typed = (prompt: string) => hook('prompt', { prompt })
