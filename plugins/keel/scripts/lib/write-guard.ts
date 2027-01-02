@@ -7,10 +7,10 @@
  * ~/.local/bin/keel, drop a file into ~/.codex/rules or plant a hook. So the CLIs refuse, themselves, a
  * path outside the session's own places: the current folder's checkout and $TMPDIR; in Claude Code also
  * its scratch folder, Grain's storage folder and ~/Downloads. The session is known by what its app sets
- * in every shell it starts ($CODEX_THREAD_ID, $CLAUDECODE; a `!` command has it too); a person's own
- * terminal has neither and is not limited. The path is resolved first (the deepest existing part
+ * in every shell it starts ($CODEX_THREAD_ID, $CLAUDECODE, $GROK_AGENT; a `!` command has it too in the first
+ * two); a person's own terminal has none and is not limited. The path is resolved first (the deepest existing part
  * through its symlinks, the rest as written), so a link inside the checkout that points out of it does
- * not get through. A path with a `.git`, `.claude` or `.codex` folder in it is refused as well: a hook,
+ * not get through. A path with a `.git`, `.claude`, `.codex` or `.grok` folder in it is refused as well: a hook,
  * a setting or a rules file written there is run or read later, outside any sandbox.
  *
  * A guard for these commands, not a wall. One copy for the keel-slack, keel-linear and keel-grain CLIs:
@@ -71,14 +71,15 @@ export interface GuardOptions {
 }
 
 /** Folders below an allowed one that hold what an app or git runs or obeys. */
-const NEVER = ['.git', '.claude', '.codex'];
+const NEVER = ['.git', '.claude', '.codex', '.grok'];
 
 /** Why an agent session may not write to `path`, or null when it may (also whenever this is not a session's shell). */
 export function outputRefusal(path: string, opts: GuardOptions = {}): string | null {
   const env = opts.env ?? process.env;
   const codex = !!env.CODEX_THREAD_ID;
-  if (!codex && !env.CLAUDECODE) return null;
-  const who = codex ? 'a Codex session' : 'a Claude Code session';
+  const claude = !codex && !!env.CLAUDECODE;
+  if (!codex && !claude && !env.GROK_AGENT) return null;
+  const who = codex ? 'a Codex session' : claude ? 'a Claude Code session' : 'a Grok Build session';
   const cwd = opts.cwd ?? process.cwd();
   let home: string;
   try {
@@ -98,7 +99,7 @@ export function outputRefusal(path: string, opts: GuardOptions = {}): string | n
   if (checkout && !within(home, checkout)) roots.push(checkout);
   const grain = env.GRAIN_STORAGE_DIR?.replace(/^~(?=\/|$)/, home) || join(home, 'Documents', 'Grain');
   // Claude Code's scratch folder is not $TMPDIR for a command outside its sandbox.
-  const more = codex ? [] : [env.CLAUDE_CODE_TMPDIR, `/tmp/claude-${process.getuid?.() ?? ''}`, grain, join(home, 'Downloads')];
+  const more = !claude ? [] : [env.CLAUDE_CODE_TMPDIR, `/tmp/claude-${process.getuid?.() ?? ''}`, grain, join(home, 'Downloads')];
   for (const t of [env.TMPDIR, tmpdir(), ...more]) {
     if (!t) continue;
     try {
@@ -115,7 +116,7 @@ export function outputRefusal(path: string, opts: GuardOptions = {}): string | n
   }
   // Only what is below the root counts: a checkout may itself sit under one (.claude/worktrees/x).
   if (target.slice(root.length).split(sep).some((part) => NEVER.includes(part.toLowerCase()))) {
-    return `${who} may not write into a .git, .claude or .codex folder (${target}).`;
+    return `${who} may not write into a .git, .claude, .codex or .grok folder (${target}).`;
   }
   return null;
 }

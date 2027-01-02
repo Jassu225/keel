@@ -104,6 +104,13 @@ LOG="$HOME/Library/Logs/claude-keel-restart.log"
 IN_CODEX=""
 [ -z "${CODEX_THREAD_ID:-}" ] || [ -n "${CLAUDE_PID:-}" ] || IN_CODEX=1
 codex_refuse() { echo "keel session restart: $1 is not for a Codex session: $2" >&2; exit 2; }
+# Called from a Grok Build session (GROK_AGENT is in its shells): Keel runs no session there yet, so every session this
+# command could find is another one. Without this an agent there passed for a person in a terminal, and ended the
+# ticket's Claude Code session or a project's master. Claude Code or Codex started inside Grok Build has its own variable.
+if [ -n "${GROK_AGENT:-}" ] && [ -z "${CLAUDE_PID:-}${CODEX_THREAD_ID:-}" ]; then
+  echo "keel session restart: not for a Grok Build session: Keel doesn't support Grok Build yet, and this would end another session. Ask the user to run it in their own terminal" >&2
+  exit 2
+fi
 
 squash() { tr -s ' ' <<<"$1" | sed 's/^ //; s/ $//'; }
 # The real path of a folder, empty when it is not there.

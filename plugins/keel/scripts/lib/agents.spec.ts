@@ -269,6 +269,19 @@ test('keel session restart from a Codex session: only its own unit; never --mast
   rmSync(state)
 })
 
+test('keel session restart from a Grok Build session is refused in every form: the sessions it could find are other ones', () => {
+  ticket('claude')
+  const run = (extra: NodeJS.ProcessEnv, ...a: string[]) => spawnSync(join(SCRIPTS, 'claude-keel-restart'), a, { cwd: repo, env: { ...env, GROK_AGENT: '1', ...extra }, encoding: 'utf8' })
+  for (const a of [[], ['T-1'], ['--dry-run'], ['--stop-shells'], ['--master', '--project', 'trial-abc', '--dry-run'], ['--master', '--stop'], ['--apply', '1', repo, 'p', 'claude'], ['--apply-master', '1', '-', 'trial-abc', 'stop']]) {
+    const r = run({}, ...a)
+    assert.equal(r.status, 2, a.join(' ') + r.stdout + r.stderr)
+    assert.match(r.stderr, /not for a Grok Build session/)
+  }
+  // Claude Code or Codex started inside Grok Build is that app's session.
+  for (const own of [{ CLAUDE_PID: '1' }, { CODEX_THREAD_ID: 'x' }]) assert.doesNotMatch(run(own, '--dry-run').stderr, /Grok Build/)
+  rmSync(state)
+})
+
 test('keel project agent: the shared default, this Mac\'s own, and removing them', () => {
   project({ settings: { reminders: { enabled: true } } })
   const agent = (...a: string[]) => spawnSync(process.execPath, ['--import', join(SCRIPTS, 'node_modules/tsx/dist/loader.mjs'), join(SCRIPTS, 'keel-project.ts'), 'agent', ...a], { cwd: repo, env, encoding: 'utf8' })

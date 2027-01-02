@@ -1,12 +1,13 @@
 # Keel in the Grok Build CLI: research
 
-**Status** (2027-01-01): stage 1 of 8, research; first full pass done, reviewed once by an independent agent that ran the trials again, and corrected.
+**Status** (2027-01-02): stages 1 (research) and 2 (a mark in every cell) of 8 done, but for what needs a real model or the person; reviewed once by an independent agent that ran the trials again, and corrected. The trials of 2027-01-02 came after that review.
 App: Grok Build, command `grok`, version 2.0.31, the `[unified]` build (measured on Mac A).
 Done: turns with a stand-in model; hooks, rules, skills, subagents, an MCP server, worktrees, permission rules, the full-screen app in a pseudo-terminal; the column in `apps-compared.md`.
-Next: the `?` cells and "Not known yet" below; then the fit decision (stage 2).
-Waiting on the user: nothing.
+Answered by the user 2027-01-02 (stage 3): fix the guards now (built, keel 2.61.1); the first version is one ticket through all four phases; Codex's parts become shared as Grok needs them, Codex tested after each step; a few short turns with the real model before the plan.
+Next: those turns (`grok-test/real.sh`), then the plan (stage 4).
+Waiting on the user: running `real.sh` on their account.
 External marketplaces: asked 2027-01-01, not now.
-Not releasable yet: nothing of Keel is built for it.
+Not releasable yet: of Keel, only the refusals below are built for it.
 
 ## How it was checked
 
@@ -19,7 +20,7 @@ Two limits hold for every result here. The guide describes two routes, a daemon 
 1. **Grok is close to Claude Code, with exceptions that fail quietly.** Plugins, `hooks.json`, `SKILL.md`, `.mcp.json`, `CLAUDE.md` and `${CLAUDE_PLUGIN_ROOT}` are read as they are, and a hook's input has Claude Code's field names beside Grok's (measured). Not as they are: `SessionStart` matchers (Grok's sources are `new` and `load`, so Keel's `startup|resume|clear|compact` never match), the events `PermissionRequest`, `Elicitation` and `WorktreeCreate` (each a load error, the rest loads), and the tool names in hook input (measured).
 2. **A start hook can't give the model text.** What `SessionStart` and `UserPromptSubmit` hooks add never arrived, in six output forms, from four places, headless and full-screen (measured). `--rules` does it: 30,000 characters arrived whole in the system prompt and stayed there after `/compact`. Its limits (measured): a subagent doesn't get it, and a resumed session keeps the text it started with, even when `--rules` is given again. New rules need a new session.
 3. **"On in one project only" needs no copy and no install.** `[plugins] paths` in a worktree's `.grok/config.toml` can name a plugin folder, `~/…` and a `current` link included; it loads there and not in the main checkout (measured, skill and hooks; MCP server too in the review). So it can point at Keel's own copy. Conditions: the folder is under the home folder, not in `~/.grok/plugins/`, and the project is trusted. `[plugins] enabled` is the other way, and works only for a plugin inside the repository's `.grok/plugins/` or `.claude/plugins/`.
-4. **It loads Claude Code's plugins that are on for the whole user**, with their hooks (measured in a session with a stand-in plugin). One that is off for the user and on in a project, or installed for a project, is not loaded, so Keel's normal setups are left alone. Turning off Grok's Claude Code switches doesn't stop it; `[plugins] disabled` does. Such a copy wins over a plugin of the same name from `paths`. Any other plugin a person has on for the user in Claude Code runs its hooks in Grok too. Keel's real hooks were not run in Grok: a throwaway home doesn't keep them from the real board's launchd job.
+4. **It loads Claude Code's plugins that are on for the whole user**, with their hooks (measured in a session with a stand-in plugin). One that is off for the user and on in a project, or installed for a project, is not loaded, so Keel's normal setups are left alone. Turning off Grok's Claude Code switches doesn't stop it; `[plugins] disabled` does. Such a copy wins over a plugin of the same name from `paths`, and `disabled` with the name switches off both, so the two can't be sorted out from the project: Keel must be off for the user in Claude Code, which its setup already sees to on a Mac that has moved. Any other plugin a person has on for the user in Claude Code runs its hooks in Grok too. Keel's real hooks were not run in Grok: a throwaway home doesn't keep them from the real board's launchd job.
 5. **An idle session can be woken.** A background command that ends starts a new turn (measured, full-screen). That could carry messages and the master's requests without a daemon watcher. Such a turn has no `UserPromptSubmit`.
 6. **Subagents need care.** `explore` was offered Write, StrReplace and Delete, and they worked (measured), though the guide and the web docs say it cannot edit (the web page: no shell either). In a subagent `GROK_SESSION_ID` is the subagent's own id, and `UserPromptSubmit` and `SessionEnd` fire for it. Anything of Keel keyed on the session id, or that takes `SessionEnd` for the end of the ticket's session, must look at `agent_type`.
 7. **Nothing warns when a guard is missing.** In an untrusted folder no plugin loads, with exit code 0 and no message; a hook whose program is missing is skipped. `"failClosed": true` on a hook makes the call refused instead (measured). A changed hook runs without a new approval: no Codex-like trap, and no protection either.
@@ -67,10 +68,10 @@ Everything Keel would put in place. Nothing of it is built; the use of each is a
 | Need | Key | Where | How known |
 |---|---|---|---|
 | A plugin on in one project only | `[plugins] paths` | project, trusted | measured |
-| Keep out a copy that is on in Claude Code | `[plugins] disabled` | project or user | measured by name; together with `paths` for the same name: not tried |
-| Let `keel`, `linear`, `slack`, `grain` run | `[permission] allow`, or `--allow` | project or user; flag | the flag measured; the key docs |
-| Never run `security` | `[permission] deny`, or `--deny`; `security` with and without an argument | project or user; flag | the flag measured; the key docs |
-| Ask before `gcloud`, `vercel` | `[permission] ask` | project or user | docs |
+| Keep out a copy that is on for the user in Claude Code | none: `[plugins] disabled` with its name also drops the one from `paths`. Switch it off for the user in Claude Code | | measured by name; by full id not tried |
+| Let `keel`, `linear`, `slack`, `grain` run | `[permission] allow`, or `--allow` | project or user; flag | measured, flag and key |
+| Never run `security` | `[permission] deny`, or `--deny`; `security` with and without an argument | project or user; flag | measured, flag and key |
+| Ask before `gcloud`, `vercel` | `[permission] ask` | project or user | measured: asks under `--always-approve` too |
 | Sandbox | none needed while it is off. For a person who turns it on: a profile in `sandbox.toml` with `read_write` for the folders Keel writes. One command can't be let out, so Keel's commands must work inside it | user; a project's `.grok/sandbox.toml` can only add names | docs |
 | Keep tokens from commands | Keel's own cleaning of the environment; `[shell_environment_policy]` could add to it, but hooks, MCP servers and the status line get Grok's whole environment either way | user | docs |
 | Status line | `[ui.status_line]` `type = "command"`, `command` | user only: a project's file gives only `[mcp_servers]`, `[plugins]` and `[permission]` | docs (web) |
@@ -80,20 +81,42 @@ Everything Keel would put in place. Nothing of it is built; the use of each is a
 
 Permission rules are read once, when a session starts (docs).
 
+## What today's code would do in a Grok session
+
+Read from the code (keel 2.61.0), not run. **Fixed in keel 2.61.1:** the first three rows; the restart's refusal was seen in the real CLI (stand-in model). Nothing of Keel loads in Grok until something puts it there, but an agent in Grok can already type `keel`, which is on `PATH`.
+
+Grok's commands have no variable of Claude Code's or Codex's (measured), so Keel takes an agent in Grok for a person in a terminal. `GROK_AGENT=1` is the mark to add.
+
+| Where | What happens | Weight |
+|---|---|---|
+| `claude-keel-restart`, a ticket | `keel session restart` picks the ticket's newest live Claude Code session and replaces that one | Ends another session |
+| `claude-keel-restart --master` | The check that only a master may restart itself is skipped, so any Grok session could restart or stop a project's master | Ends another session |
+| `lib/write-guard.ts` | The `slack`, `linear` and `grain` commands limit where a session may write files only for the two known apps | A guard is off |
+| `keel session id` | Empty, so a phase records no session, and the check that plan and implementation run in their own sessions refuses nothing | A guard is off |
+| `time-log.sh` | Time is logged as Claude Code's (`KEEL_APP` absent means `claude`) | Wrong record |
+| `time-log.sh`, `session-end.sh` | `SessionEnd` also fires for a subagent, and `Stop` at shutdown | Wrong end, to be checked by `agent_type` and `reason` |
+| `ensure-setup.sh` | Never runs: its `SessionStart` matcher names sources Grok doesn't have | Setup missing, silently |
+| `hooks/hooks.json` | `PermissionRequest`, `Elicitation` and `WorktreeCreate` are load errors | Board notices missing |
+| `routes.mjs`, `peers.ts`, `agents.ts`, `_common.sh` | A Grok session is shown and addressed as Claude Code | Wrong name, a route that doesn't exist |
+
+The others come with the first version. The full list of two-way switches is in the skill's `registry.md`.
+
+## Trials of 2027-01-02
+
+- `[permission]` in a worktree's `.grok/config.toml`: `allow`, `deny` (with and without an argument) and `ask` all held; the main checkout without the file was not affected.
+- `paths` naming a `current` link: moved between two commands of one turn, the next hook ran from the new version.
+- A folder of its own with `paths`, and the checkout as `--add-dir`: the plugin's hooks ran, and a command read the checkout's history and wrote a file there. This is the way for keel-master.
+- `--permission-mode acceptEdits` alone approved no edit in a headless run, though the guide says it does; `[permission] allow = ["Edit"]` in the project's file did.
+- `GROK_CONFIG` with `plugins.paths`: ignored, as the guide says.
+- A background command of Grok's own ends with the window; one detached with `nohup … &` goes on. A headless run waits for its background command instead of ending.
+- An MCP server's request for input was shown on the screen; no hook fired for it in about 20 seconds.
+- `/rename <name>` as the first prompt did not name the session: the title came from the next prompt. No flag names a session at its start, so Keel's own record must hold the name, as for Codex.
+
 ## Not known yet
 
-Can be tried with the kit:
-- `[plugins] paths` beside a user-wide copy of the same name that is `disabled`.
-- `git commit` in a worktree under the `workspace` profile, with the repository outside `/tmp`.
-- The `[permission]` keys in a project's file (the docs allow them).
-- An MCP server asking for input. (Docs: todos come back with a resumed session; `allowed-tools` grants and restricts nothing.)
-- How an update reaches an open session; what is left running after one ends.
-- How a session is named from outside (`/rename` typed in it works); how keel-master loads for one session (`--plugin-dir` gives only its hooks; a folder of its own with `paths` may do it).
-- How a changed `PATH` can be kept from Keel's allow rule.
+Not tried: `disabled` with a full id (`<scope>/<hash>/<name>`); `git commit` in a worktree under `workspace` outside the temp folders (the guide says git's folders are let through).
 
-Need a real model or the person: how well the real model follows the skills; whether `explore` is offered the edit tools there too; plan mode's review, the question dialog and the status line on the screen; Remote Control; cloud sessions.
-
-Need reading: Plannotator's own support (its program lists Grok as an Inbox host; its guide names Cursor); what the existing code would harm in Grok (the greps of the skill's `registry.md`).
+Need a real model or the person: how well the real model follows the skills; whether `explore` is offered the edit tools there too; plan mode's review, the question dialog and the status line on the screen; Remote Control; cloud sessions; `grok usage --json`; whether an Inbox answer wakes the session.
 
 ## From the web docs (read 2027-01-01, not tried)
 

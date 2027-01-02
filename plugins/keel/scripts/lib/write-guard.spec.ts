@@ -51,7 +51,7 @@ test('in Codex: a link inside the checkout that points out of it is followed (al
 })
 
 test('in Codex: a .git or .codex folder is refused even inside the checkout', () => {
-  for (const p of [join(wt, '.git/hooks/pre-commit'), join(wt, '.codex/rules/x.rules'), join(wt, 'sub/.codex/config.toml'), join(wt, '.claude/settings.local.json'), join(wt, 'sub/.CLAUDE/x')]) assert.match(refusal(p) ?? '', /\.git, \.claude or \.codex/, p)
+  for (const p of [join(wt, '.git/hooks/pre-commit'), join(wt, '.codex/rules/x.rules'), join(wt, 'sub/.codex/config.toml'), join(wt, '.claude/settings.local.json'), join(wt, 'sub/.CLAUDE/x'), join(wt, '.grok/config.toml')]) assert.match(refusal(p) ?? '', /\.git, \.claude, \.codex or \.grok/, p)
 })
 
 test('in Codex: only what is below the checkout counts for .git/.codex (a checkout that sits under a .codex folder still works)', () => {
@@ -59,7 +59,7 @@ test('in Codex: only what is below the checkout counts for .git/.codex (a checko
   mkdirSync(odd, { recursive: true })
   execFileSync('git', ['init', '-q'], { cwd: odd })
   assert.equal(refusal(join(odd, 'out.txt'), { cwd: odd }), null)
-  assert.match(refusal(join(odd, '.codex/x'), { cwd: odd }) ?? '', /\.git, \.claude or \.codex/)
+  assert.match(refusal(join(odd, '.codex/x'), { cwd: odd }) ?? '', /\.git, \.claude, \.codex or \.grok/)
 })
 
 test('in Codex, outside any checkout only $TMPDIR is allowed (a plain folder, and a folder that holds the home, count for nothing)', () => {
@@ -77,7 +77,7 @@ test('in Claude Code: the same paths are refused, in its own name', () => {
   for (const p of [join(home, '.local/bin/keel'), join(home, '.zshrc'), join(home, '.claude/settings.json'), home, '/etc/hosts', join(wt, 'link-out/keel'), join(wt, 'dangling-keel')]) {
     assert.match(refusal(p, { env: claude }) ?? '', /^a Claude Code session may write files only inside/, p)
   }
-  for (const p of ['.git/hooks/pre-commit', '.claude/settings.local.json', '.codex/config.toml']) assert.match(refusal(join(wt, p), { env: claude }) ?? '', /\.git, \.claude or \.codex/, p)
+  for (const p of ['.git/hooks/pre-commit', '.claude/settings.local.json', '.codex/config.toml']) assert.match(refusal(join(wt, p), { env: claude }) ?? '', /\.git, \.claude, \.codex or \.grok/, p)
 })
 
 test('in Claude Code: the checkout, $TMPDIR, its scratch folder, Grain\'s storage and ~/Downloads are allowed, there yet or not', () => {
@@ -102,6 +102,15 @@ test('in Claude Code: a worktree below .claude/worktrees is a checkout like any 
   assert.equal(refusal(join(odd, 'out.txt'), { cwd: odd, env: claude }), null)
 })
 
+test('in Grok Build: held to the checkout and $TMPDIR, as in Codex; another app started inside it goes by its own name', () => {
+  const grok = { GROK_AGENT: '1', TMPDIR: tmp } as NodeJS.ProcessEnv
+  for (const p of [join(home, '.local/bin/keel'), join(home, 'Downloads/x.pdf'), '/etc/hosts', join(wt, 'link-out/keel')]) assert.match(refusal(p, { env: grok }) ?? '', /^a Grok Build session may write files only inside/, p)
+  for (const p of [join(wt, 'out.txt'), join(tmp, 'a/b')]) assert.equal(refusal(p, { env: grok }), null, p)
+  assert.match(refusal(join(wt, '.grok/config.toml'), { env: grok }) ?? '', /\.git, \.claude, \.codex or \.grok/)
+  assert.match(refusal('/etc/hosts', { env: { ...grok, ...claude } }) ?? '', /^a Claude Code session/)
+  assert.match(refusal('/etc/hosts', { env: { ...grok, ...codex } }) ?? '', /^a Codex session/)
+})
+
 // The CLIs: refused before anything is fetched (the allowed side of the guard is the unit tests above: a CLI that gets past it would call the API). Skipped where a plugin's dependencies are not installed.
 const PLUGINS = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
 const cli = (plugin: string, file: string, args: string[], env: NodeJS.ProcessEnv) => {
@@ -122,7 +131,7 @@ const CASES: Array<[string, string, string[], string]> = [
 ]
 for (const [plugin, file, args, target] of CASES) {
   const ready = existsSync(join(PLUGINS, plugin, 'scripts/node_modules/tsx'))
-  for (const [app, session] of [['Codex', { CODEX_THREAD_ID: 't-1' }], ['Claude Code', { CLAUDECODE: '1' }]] as const) test(`${plugin} ${args.slice(0, 2).join(' ')}: refuses ${target} in ${app} and does not touch it`, { skip: !ready && 'dependencies not installed' }, () => {
+  for (const [app, session] of [['Codex', { CODEX_THREAD_ID: 't-1' }], ['Claude Code', { CLAUDECODE: '1' }], ['Grok Build', { GROK_AGENT: '1' }]] as const) test(`${plugin} ${args.slice(0, 2).join(' ')}: refuses ${target} in ${app} and does not touch it`, { skip: !ready && 'dependencies not installed' }, () => {
     const r = cli(plugin, file, [...args, join(home, target)], { ...session, TMPDIR: tmp })
     assert.equal(r.status, 1, r.stdout + r.stderr)
     assert.match(r.stderr, new RegExp(`refused: a ${app} session may write files only inside`))

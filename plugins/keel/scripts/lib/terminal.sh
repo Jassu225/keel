@@ -29,7 +29,7 @@
 # the try variables (lib/try-guard.sh, ktg_try_env_*).
 # From a Codex session, CODEX_* too (CODEX_HOME stays), and what Codex sets for the
 # commands it runs so that they print plain text: with NO_COLOR every window of the new
-# app, and the Codex in it, would have no colours.
+# app, and the Codex in it, would have no colours. From a Grok Build session the same, and its marks.
 # Also out, from any caller: Keel's tokens (the keel-board daemon loads them into its own
 # environment and hands them on to what it starts; lib/session-env.sh).
 # Terminal.app inherits nothing from the caller (`do script` runs in Terminal's own shell),
@@ -71,7 +71,9 @@ ks_clean_env() {
   for v in $(compgen -e); do
     case "$v" in CLAUDE_CONFIG_DIR | CODEX_HOME) ;; CLAUDE* | CODEX_* | KEEL_* | TMUX*) KS_CLEAN+=(-u "$v") ;; esac
   done
-  if [ -n "${CODEX_THREAD_ID:-}${CODEX_CI:-}" ]; then
+  # GROK_AGENT in a new window would make a person's own commands there pass for an agent's (claude-keel-restart refuses it).
+  for v in GROK_AGENT GROK_SESSION_ID CURSOR_AGENT; do [ -z "${!v:-}" ] || KS_CLEAN+=(-u "$v"); done
+  if [ -n "${CODEX_THREAD_ID:-}${CODEX_CI:-}${GROK_AGENT:-}" ]; then
     for v in NO_COLOR TERM COLORTERM LANG LC_CTYPE LC_ALL PAGER GIT_PAGER GH_PAGER; do KS_CLEAN+=(-u "$v"); done
   fi
   kse_unset_args

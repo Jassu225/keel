@@ -2,6 +2,10 @@
 
 The entries below 2026-12-01 are kept as they were written, under the old names (`ks`, `ks-flow`, `ks-master`, `ks-browser`, marketplace `karmasuite`).
 
+## 2027-01-02
+
+- **An agent in Grok Build can't end your other sessions (keel 2.61.1):** Keel doesn't run in Grok Build yet, but an agent there could type `keel session restart` or `keel master stop` and was taken for you, so it could have ended a ticket's Claude Code session or a project's master. Those commands now refuse there. `slack`, `linear` and `grain` also save files only inside the checkout or the temp folder there, and no agent in any app may use them to write into a `.grok` folder.
+
 ## 2027-01-01
 
 - **A project's plugin can keep its Codex hook approval through releases (keel 2.61.0):** it uses one fixed entry in your own `~/.codex/hooks.json`, approved once, and names it in its `keel-plugin.json`. Keel then starts no Codex session where that entry is missing, not approved or switched off, and says what to do; `keel doctor` and Settings → Plugins show it too.
