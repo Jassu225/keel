@@ -14,9 +14,13 @@
 . "$(dirname "${BASH_SOURCE[0]}")/keel-home.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/options.sh"
 CONTEXT_MJS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/notify-context.mjs"
-# The app the session runs in: keel's Codex hook (keel hook event) sets KEEL_APP; Claude Code's hooks don't.
-AGENT_NAME=Claude
-[ "${KEEL_APP:-}" != codex ] || AGENT_NAME=Codex
+# The app the session runs in: keel's hook for the other apps (keel hook event) sets KEEL_APP; Claude Code's hooks don't.
+case "${KEEL_APP:-claude}" in
+  claude) AGENT_NAME=Claude ;;
+  codex) AGENT_NAME=Codex ;;
+  grok) AGENT_NAME="Grok Build" ;;
+  *) AGENT_NAME="$KEEL_APP" ;;
+esac
 
 # Set DATA_DIR (+ dependent paths): the per-Mac folder. Call this once, right
 # after read_payload, before any function that touches DATA_DIR. (The cwd
@@ -100,7 +104,7 @@ append_event() {
   ts=$(date -u +%Y-%m-%dT%H:%M:%S.000Z)
   mkdir -p "$DATA_DIR"
   jq -nc --arg ts "$ts" --arg sid "$sid" --arg kind "$kind" --arg id "$id" --arg cwd "$cwd" --arg pid "${PROJECT_ID:-}" --arg app "${KEEL_APP:-}" \
-    '{ts:$ts, sessionId:$sid, kind:$kind, id:$id, cwd:$cwd} + (if $app == "codex" then {app:$app} else {} end) + (if $pid == "" then {} else {projectId:$pid} end)' >>"$EVENTS"
+    '{ts:$ts, sessionId:$sid, kind:$kind, id:$id, cwd:$cwd} + (if $app == "" or $app == "claude" then {} else {app:$app} end) + (if $pid == "" then {} else {projectId:$pid} end)' >>"$EVENTS"
 }
 
 # Fire a macOS notification via terminal-notifier (backgrounded — never blocks

@@ -2,6 +2,7 @@
 // board loads no external assets; decorative by default (aria-hidden) — give
 // the button around them its own label.
 import type { SVGProps } from 'react';
+import { agentInfo } from '@/lib/agents';
 
 type IconProps = SVGProps<SVGSVGElement> & { size?: number };
 
@@ -148,10 +149,13 @@ export const ClaudeLogo = (p: LogoProps) => <Logo {...p} label="Claude Code" pat
 /** The OpenAI mark (Codex). */
 export const CodexLogo = (p: LogoProps) => <Logo {...p} label="Codex" path={OPENAI_PATH} color="#FFFFFF" />;
 
+/** A prompt, `>_`. */
+const TERMINAL_PATH = 'M3 6.4 4.9 4.5 12.4 12 4.9 19.5 3 17.6 8.6 12ZM12 16.8h9v2.7h-9Z';
+
 const AGENT_LOGOS: Record<string, (p: LogoProps) => React.JSX.Element> = { claude: ClaudeLogo, codex: CodexLogo };
 
-/** The logo of an agent id (lib/agents.ts); an unknown id is Claude Code's, as everywhere. */
+/** The logo of an agent id (lib/agents.ts); one without a logo gets a plain terminal mark with its name, never another's logo. */
 export function AgentLogo({ agent, ...rest }: LogoProps & { agent: string }) {
-  const L = AGENT_LOGOS[agent] ?? ClaudeLogo;
-  return <L {...rest} />;
+  const L = AGENT_LOGOS[agent];
+  return L ? <L {...rest} /> : <Logo {...rest} label={agentInfo(agent).name} path={TERMINAL_PATH} color="#94A3B8" />;
 }

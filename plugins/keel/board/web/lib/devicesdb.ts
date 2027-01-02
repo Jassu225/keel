@@ -19,7 +19,7 @@
 // offline writes wait there, offline reads come from the live stream's last
 // snapshot).
 import { outboxEntries, overlay } from './outbox';
-import { AGENTS, agentInfo } from './agents';
+import { MASTER_APPS, agentInfo } from './agents';
 import { isProjectId, masterApps, masterSettingOf } from './projects';
 import { legacyMasterProject } from './masterFiles';
 import { followsProject } from './masterView';
@@ -304,7 +304,7 @@ export function parseChanges(body: unknown): DevicesChange[] {
     }
     if (c?.action === 'masterApp') {
       if (!isProjectId(c.projectId)) throw new DevicesError('masterApp: projectId must be a project id', 400);
-      if (typeof c.app !== 'string' || !AGENTS.some((a) => a.id === c.app)) throw new DevicesError(`masterApp: app must be one of: ${AGENTS.map((a) => a.id).join(', ')}`, 400);
+      if (typeof c.app !== 'string' || !MASTER_APPS.includes(c.app)) throw new DevicesError(`masterApp: app must be one of: ${MASTER_APPS.join(', ')}`, 400);
       return { action: 'masterApp', projectId: c.projectId, app: c.app };
     }
     if (c?.action === 'masterStop') {

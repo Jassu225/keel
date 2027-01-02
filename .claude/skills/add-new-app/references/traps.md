@@ -69,6 +69,7 @@ The rules that came out of them are in `testing.md`, section 3; each rule there 
 
 What `decisions.md` ("How the work is run", "How to ask") doesn't already say:
 
+- **An empty throwaway home hid what another app's settings do** (Grok, 2027-01-02). Grok follows Claude Code's plugin switches, hooks, allow rules and permission mode, so a design that loaded in an empty home loaded nothing on a real Mac, silently. **Give the test home the other apps' files as a real Keel Mac has them (installed for the user, switched off there) for every loading and permission test.**
 - **Calling something broken, or impossible, from reading it.** A skill the user had used hours earlier; a cloud start that exists; a status line the docs said couldn't be drawn. Run it, or say "read only".
 - **Several builders in one working tree:** one stashed the whole tree, one copied a stale backup over uncommitted work, they overwrote each other's temp files, a rename under a running builder broke a build. Give each its own files and its own temp folder, and snapshot the tree first.
 - **A work-around made silently** when the sandbox refused a write. Say it; the user can do the write.

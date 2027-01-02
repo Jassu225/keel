@@ -7,10 +7,10 @@ import { useMemo, useState } from 'react';
 import { Badge, EmptyState, PageShell, TimeAgo, useDevices, usePluginRecords, type PluginPageProps } from '@keel-board/sdk';
 import { firstLine, groupConversations, senderIndex, type App, type Conversation, type Message, type Party, type Target } from './threads';
 
-const APP_NAME: Record<App, string> = { claude: 'Claude Code', codex: 'Codex' };
+const APP_NAME: Record<App, string> = { claude: 'Claude Code', codex: 'Codex', grok: 'Grok Build' };
 
 function AppBadge({ app }: { app: App }) {
-  return <Badge tone={app === 'codex' ? 'info' : 'neutral'}>{APP_NAME[app]}</Badge>;
+  return <Badge tone={app === 'codex' ? 'info' : 'neutral'}>{APP_NAME[app] ?? app}</Badge>;
 }
 
 function PartyName({ party }: { party: Party }) {

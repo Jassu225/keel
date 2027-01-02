@@ -12,7 +12,7 @@
 #
 #   keel session start [--rc] [--local-plugin <name>]… ["<first message>"] [-- <agent args…>]
 #   keel session start --dir <dir> …          in a new window (claude-keel-start); else in this terminal
-#   keel session start --app codex|claude …   in that agent
+#   keel session start --app codex|claude|grok …   in that agent
 #
 # Everything after -- goes to the agent's own command as it is, after the first message
 # for claude, before it for codex (`-- resume <id>`). Before it come only Keel's options
@@ -43,7 +43,7 @@ while [ $# -gt 0 ]; do
 done
 if [ ${#STRAY[@]} -gt 0 ] || [ ${#MESSAGE[@]} -gt 1 ]; then
   { echo "keel session start: what goes to the agent itself comes last, after --, and a first message is one text in quotes:"
-    echo "  keel session start [--app codex|claude] [\"<first message>\"] -- <the agent's own arguments>"; } >&2
+    echo "  keel session start [--app codex|claude|grok] [\"<first message>\"] -- <the agent's own arguments>"; } >&2
   exit 2
 fi
 [ -z "${KEEL_SESSION_CHECK-}" ] || exit 0 # claude-keel-start, before it opens a window
@@ -52,8 +52,12 @@ AGENT=claude
 if [ ${#APP[@]} -gt 0 ] || command -v node >/dev/null 2>&1; then
   AGENT="$(node "$SCRIPT_DIR/lib/agents.mjs" session . ${APP[@]+"${APP[@]}"} --typed)" || exit $?
 fi
-if [ "$AGENT" = codex ]; then
-  [ -z "$NEEDS_CLAUDE" ] || { echo "keel session start: $NEEDS_CLAUDE is for Claude Code only; this session would be Codex (--app claude starts Claude Code)" >&2; exit 2; }
-  exec "$SCRIPT_DIR/keel-codex" ${AGENT_ARGS[@]+"${AGENT_ARGS[@]}"} ${MESSAGE[@]+"${MESSAGE[@]}"}
+if [ "$AGENT" != claude ]; then
+  case "$AGENT" in
+    codex) NAME=Codex ;;
+    *) echo "keel session start: no launcher for \"$AGENT\"" >&2; exit 1 ;;
+  esac
+  [ -z "$NEEDS_CLAUDE" ] || { echo "keel session start: $NEEDS_CLAUDE is for Claude Code only; this session would be $NAME (--app claude starts Claude Code)" >&2; exit 2; }
+  exec "$SCRIPT_DIR/keel-$AGENT" ${AGENT_ARGS[@]+"${AGENT_ARGS[@]}"} ${MESSAGE[@]+"${MESSAGE[@]}"}
 fi
 exec ${RC_ENV[@]+"${RC_ENV[@]}"} "$SCRIPT_DIR/keel-claude" ${ARGS[@]+"${ARGS[@]}"} ${MESSAGE[@]+"${MESSAGE[@]}"} ${AGENT_ARGS[@]+"${AGENT_ARGS[@]}"}

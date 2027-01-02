@@ -720,7 +720,10 @@ export interface PeerSession {
 }
 
 /** The apps a session can run in. */
-export type PeerApp = 'claude' | 'codex';
+export type PeerApp = 'claude' | 'codex' | 'grok';
+const APP_NAMES: Record<PeerApp, string> = { claude: 'Claude Code', codex: 'Codex', grok: 'Grok Build' };
+/** What an app is called; absent: Claude Code (a record from before `app`); one this version doesn't know: its id. */
+export const appName = (app: string | null | undefined): string => (app ? APP_NAMES[app as PeerApp] ?? app : APP_NAMES.claude);
 
 /** A live interactive Claude Code process. Only the fields that stay fixed for
  * the process's life are kept, so its busy/idle flips don't rewrite the card. */

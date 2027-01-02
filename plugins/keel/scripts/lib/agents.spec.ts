@@ -7,7 +7,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { absentNote, appOf, builtinAgent, isAutoOn, pickAgent, pickNote, withApp } from './agents.mjs'
+import { absentNote, appOf, builtinAgent, isAutoOn, notReadyNote, pickAgent, pickNote, withApp } from './agents.mjs'
 import { appBin, appsPresent } from './apps.mjs'
 
 const SCRIPTS = dirname(dirname(fileURLToPath(import.meta.url)))
@@ -83,6 +83,27 @@ test('apps.mjs: KEEL_APPS decides for tests; else the command on PATH or where i
     assert.equal(sh('-', { CLAUDECODE: '1' }).split('\n').includes('claude'), true)
     assert.equal(sh('-').split('\n').includes('claude'), false)
   } finally { rmSync(d, { recursive: true, force: true }) }
+})
+
+test('Grok Build counts only once it is set up for Keel here: its command alone changes nothing', () => {
+  const d = mkdtempSync(join(tmpdir(), 'keel-grok-')), h = join(d, 'home'), cfg = join(h, '.keel/config/apps.json')
+  try {
+    mkdirSync(join(h, '.local/bin'), { recursive: true }); mkdirSync(dirname(cfg), { recursive: true })
+    writeFileSync(join(h, '.local/bin/grok'), '')
+    const e = { HOME: h, PATH: '/usr/bin:/bin:/opt/homebrew/bin' }
+    const both = () => [appsPresent(e).includes('grok'), execFileSync('/bin/bash', ['-c', `. "${SCRIPTS}/lib/apps.sh"; keel_app_present grok && echo yes || echo no`], { encoding: 'utf8', env: e }).trim()]
+    assert.deepEqual(both(), [false, 'no'])
+    for (const [text, on] of [['{"grok":{"on":true}}', true], ['{"grok":{"on":"true"}}', false], ['{"grok":{}}', false], ['not json', false]] as const) {
+      writeFileSync(cfg, text)
+      assert.deepEqual(both(), [on, on ? 'yes' : 'no'], text)
+    }
+    writeFileSync(cfg, '{"grok":{"on":true}}'); rmSync(join(h, '.local/bin/grok'))
+    assert.equal(appBin('grok', { HOME: h, PATH: '/nonexistent' }), null)
+  } finally { rmSync(d, { recursive: true, force: true }) }
+  assert.match(absentNote('grok', ['claude']) ?? '', /Grok Build is not set up for Keel on this Mac \(keel setup grok\)/)
+  assert.match(notReadyNote('grok') ?? '', /can't start Grok Build yet/)
+  assert.equal(notReadyNote('codex'), null)
+  assert.equal(pickAgent({ isTyped: true, present: ['codex', 'grok'] }).id, 'codex')
 })
 
 test('app in state.yaml: absent is Claude Code; setting it changes one line', () => {
@@ -222,7 +243,7 @@ test('keel session start --dir drops --rc for a Codex session and says so; Claud
   // Nothing may start from a test: no Ghostty to find, an osascript that fails, and no screen. What is checked is the note before it.
   for (const c of ['osascript', 'screen']) put(join(bin, c), '#!/bin/bash\nexit 1\n', 0o755)
   const start = () => spawnSync(join(SCRIPTS, 'claude-keel-start'), [repo, '--rc'], { cwd: repo, env: { ...env, KEEL_GHOSTTY_DIRS: join(T, 'no-apps') }, encoding: 'utf8' })
-  assert.match(start().stderr, /Remote Control is Claude Code's; this session is Codex, so it starts without --rc/)
+  assert.match(start().stderr, /Remote Control is Claude Code's; this session is in another app \(codex\), so it starts without --rc/)
   ticket()
   assert.doesNotMatch(start().stderr, /starts without --rc/)
   rmSync(state)
@@ -318,4 +339,12 @@ test('keel start: work already started stays in its app', () => {
   assert.notEqual(again.status, 0)
   assert.match(again.stderr, /this ticket was started in Claude Code and stays in it/)
   assert.equal(start('Lock me in', '--app', 'claude').status, 0)
+})
+
+test('--app grok is refused before anything starts, by keel session start', () => {
+  project({})
+  const r = spawnSync(join(SCRIPTS, 'claude-keel'), ['--app', 'grok'], { cwd: repo, env: { ...env, KEEL_APPS: 'claude,grok' }, encoding: 'utf8' })
+  assert.equal(r.status, 1)
+  assert.match(r.stderr, /can't start Grok Build yet/)
+  assert.doesNotMatch(r.stdout, /CLAUDE|CODEX/)
 })

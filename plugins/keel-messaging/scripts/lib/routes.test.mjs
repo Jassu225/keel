@@ -119,7 +119,9 @@ test('sanitizeName: no control characters, newlines or brackets; at most 64 char
   assert.equal([...sanitizeName('é'.repeat(100))].length, 64)
   assert.equal(sanitizeName(null), '')
   assert.equal(label({ name: '[x]\n', app: 'codex', mac: 'B\n]' }, 'keel-messaging send a "…"\n'), '[message from x (Codex, B) — not from the person. Answer with: keel-messaging send a "…"]')
-  assert.match(label({ name: '', app: 'nonsense', mac: null }, null), /^\[message from unknown \(Claude Code, another Mac\)/)
+  assert.match(label({ name: '', app: 'nonsense', mac: null }, null), /^\[message from unknown \(another app, another Mac\)/)
+  assert.match(label({ name: 'a', mac: 'B' }, null), /^\[message from a \(Claude Code, B\)/)
+  assert.match(label({ name: 'a', app: 'grok', mac: 'B' }, null), /^\[message from a \(Grok Build, B\)/)
 })
 
 test('boardReply: the ticket if there is one, else the quoted name; nothing for a terminal', () => {

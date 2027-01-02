@@ -12,6 +12,8 @@
 //   `codex-setup.mjs worktree` copies into the checkout's Codex config), and in the project on
 //   the Mac that runs the project's master (keel-board's devices data, `projectPlugins`).
 //
+//   Any other agent: no, whatever else holds (`isAuto` in agents.mjs).
+//
 //   auto-ready.mjs <dir> [--app <id>]   exit 0: ready (warnings, if any, on stderr)
 //                                       exit 1: refused, the reason and the fix on stderr
 //                                       exit 2: usage
@@ -21,7 +23,7 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { DEFAULT_AGENT, agentName, appOf, isAgent, stateFileOf } from './agents.mjs'
+import { AGENTS, DEFAULT_AGENT, agentName, appOf, isAgent, stateFileOf } from './agents.mjs'
 import { appBin } from './apps.mjs'
 import { pluginsOn } from './plugin-list.mjs'
 
@@ -39,6 +41,7 @@ const PLUGIN = 'keel-messaging'
  * @returns {{ ok: true, warnings: string[] } | { ok: false, reason: string }}
  */
 export function decide({ app, project, messagingHere, devices, inboxMcp = null, claudeHere = true }) {
+  if (!AGENTS.find(a => a.id === app)?.isAuto) return { ok: false, reason: `Auto-mode doesn't work in ${agentName(app)} yet. Work on this ticket with auto-mode off.` }
   const codexMaster = Array.isArray(devices?.devices) && !!project && devices.devices.some(d => Array.isArray(d?.masterProjects) && d.masterProjects.includes(project) && d.masters?.[project]?.session?.app === 'codex')
   if (app === DEFAULT_AGENT && !codexMaster) return { ok: true, warnings: [] }
   const name = agentName(app)
@@ -119,7 +122,7 @@ function main(argv) {
   const at = argv.indexOf('--app')
   const flag = at >= 0 ? argv[at + 1] : undefined
   const dir = resolve(argv.find((a, i) => !a.startsWith('--') && argv[i - 1] !== '--app') ?? '.')
-  if (at >= 0 && !isAgent(flag)) { console.error('usage: keel auto-ready <dir> [--app claude|codex]'); return 2 }
+  if (at >= 0 && !isAgent(flag)) { console.error('usage: keel auto-ready <dir> [--app claude|codex|grok]'); return 2 }
   const file = flag ? '' : stateFileOf(dir)
   const app = flag ?? (file ? appOf(readFileSync(file, 'utf8')) : DEFAULT_AGENT)
   const r = autoReadyFor(app, dir)

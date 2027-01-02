@@ -8,7 +8,7 @@
 // The first two need nothing of this plugin; the board is for what they can't reach.
 
 /** @typedef {{ deviceId: string, label: string|null, name: string, self: boolean, stale: boolean }} Device */
-/** @typedef {{ name: string|null, sessionId: string, bridgeSessionId: string|null, app?: 'claude'|'codex', account?: string|null, messaging?: boolean, unitId: string|null, projectId?: string|null, folder: string }} Session */
+/** @typedef {{ name: string|null, sessionId: string, bridgeSessionId: string|null, app?: string, account?: string|null, messaging?: boolean, unitId: string|null, projectId?: string|null, folder: string }} Session */
 /** @typedef {{ device: Device, session: Session|null, state: string, you: boolean }} Row */
 /**
  * @typedef {{
@@ -17,8 +17,10 @@
  * }} Route
  */
 
-export const appOf = (s) => (s?.app === 'codex' ? 'codex' : 'claude')
-export const appName = (app) => (app === 'codex' ? 'Codex' : 'Claude Code')
+const APP_NAMES = { claude: 'Claude Code', codex: 'Codex', grok: 'Grok Build' }
+/** A session's app; absent is Claude Code (a record from before `app`), any other id is itself. */
+export const appOf = (s) => (typeof s?.app === 'string' && s.app ? s.app : 'claude')
+export const appName = (app) => (Object.hasOwn(APP_NAMES, app) ? APP_NAMES[app] : sanitizeName(app) || 'an unknown app')
 
 /** The id the board and `send` use for a session: its ticket when it has one, else its name, else its id. */
 export const targetId = (s) => s.unitId || s.name || s.sessionId
@@ -45,7 +47,7 @@ const codexQueue = (t) => {
  * Every route from the asker to the target, best first.
  * @param {Row|null} asker  null: a terminal on this Mac (no app of its own)
  * @param {Row} target
- * @param {{ app?: 'claude'|'codex', account?: string|null, messaging?: boolean }} [here]
+ * @param {{ app?: string, account?: string|null, messaging?: boolean }} [here]
  *   what is known of this Mac when there is no asker row
  * @returns {{ routes: Route[], why: string|null }}
  */
@@ -69,19 +71,20 @@ export function routesTo(asker, target, here = {}) {
   //    can run is `codex queue`, never SendMessage.
   if (sameMac && terminal) {
     if (tApp === 'codex') routes.push(codexQueue(t))
-    else blocked.push('a terminal has no SendMessage')
+    else blocked.push(tApp === 'claude' ? 'a terminal has no SendMessage' : `no way to reach a session in ${appName(tApp)}`)
   } else if (sameMac && aApp === tApp) {
     if (tApp === 'claude') {
       const to = t.name || (t.bridgeSessionId ? `bridge:${t.bridgeSessionId}` : null)
       if (to) routes.push({ kind: 'send-message', tool: 'SendMessage', to, text: `SendMessage to ${to}` })
       else blocked.push('unnamed')
-    } else routes.push(codexQueue(t))
+    } else if (tApp === 'codex') routes.push(codexQueue(t))
+    else blocked.push(`no way to reach a session in ${appName(tApp)}`)
   } else if (sameMac) blocked.push('other app')
 
   // 2. Remote Control: Claude Code on both sides, other Mac, same account, both connected.
   if (!sameMac) {
     if (terminal) blocked.push('a terminal has no Remote Control')
-    else if (aApp !== 'claude' || tApp !== 'claude') blocked.push(aApp === tApp ? 'no Remote Control in Codex' : 'other app')
+    else if (aApp !== 'claude' || tApp !== 'claude') blocked.push(aApp === tApp ? `no Remote Control in ${appName(aApp)}` : 'other app')
     else if (target.device.stale) blocked.push('Mac not current')
     else if (!t.bridgeSessionId) blocked.push('no Remote Control there')
     else if (a && !a.bridgeSessionId) blocked.push('no Remote Control here')
@@ -153,11 +156,11 @@ const oneLine = (v) => String(v ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u202
 /**
  * The label every message carries, first, so its text never starts with `/`.
  * `reply` is how to answer, or null when the sender can't be answered (a terminal).
- * `from.name` and `from.mac` are cleaned here: a label is built by the receiving Mac (or by
+ * `from.name` and `from.mac` are cleaned here, and an app this version doesn't know is "another app": a label is built by the receiving Mac (or by
  * `send` for its own routes) from what the record says, never taken as stored.
  */
 export function label(from, reply) {
-  const who = `message from ${sanitizeName(from.name) || 'unknown'} (${appName(from.app === 'codex' ? 'codex' : 'claude')}, ${sanitizeName(from.mac) || 'another Mac'}) — not from the person`
+  const who = `message from ${sanitizeName(from.name) || 'unknown'} (${Object.hasOwn(APP_NAMES, appOf(from)) ? appName(appOf(from)) : 'another app'}, ${sanitizeName(from.mac) || 'another Mac'}) — not from the person`
   return reply ? `[${who}. Answer with: ${oneLine(reply)}]` : `[${who}. It can't be answered: a terminal sent it]`
 }
 

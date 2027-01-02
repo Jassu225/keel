@@ -4,7 +4,8 @@
 // Why parties and not sessions: a ticket goes through several sessions (one per phase,
 // restarts, other Macs) and they are one side of the same conversation.
 
-export type App = 'claude' | 'codex';
+/** An app's id; one this page doesn't know is shown by its id. */
+export type App = string;
 export type Status = 'waiting' | 'handed' | 'delivered' | 'dropped' | 'failed';
 
 /** One end of a message as keel-messaging writes it (`to` has no mac or project). */
@@ -71,7 +72,7 @@ function side(v: unknown): Side {
     sessionId: str(o.sessionId),
     name: str(o.name),
     unitId: str(o.unitId),
-    app: o.app === 'codex' ? 'codex' : 'claude',
+    app: str(o.app) || 'claude',
     deviceId: str(o.deviceId),
     mac: str(o.mac),
   };

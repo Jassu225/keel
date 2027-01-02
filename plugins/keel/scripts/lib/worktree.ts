@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import chalk from 'chalk';
 import { execSync, spawn, spawnSync, type SpawnSyncReturns } from 'child_process';
-import { DEFAULT_AGENT, absentFix, absentNote, agentName } from './agents.mjs';
+import { DEFAULT_AGENT, absentFix, absentNote, agentName, launcherOf, notReadyNote } from './agents.mjs';
 import { appsPresent } from './apps.mjs';
 import * as readline from 'readline';
 import { envWithoutLoaded, SCRIPTS_DIR } from './env.js';
@@ -348,6 +348,11 @@ export function warnAutoStops(app: string): void {
 
 /** Stops a start whose agent can't run here, before anything is made: Codex missing, or not set up for Keel. Says why. */
 export function requireAgent(app: string, started = false): void {
+  const notReady = notReadyNote(app);
+  if (notReady) {
+    console.error(`keel start: ${notReady}`);
+    process.exit(1);
+  }
   const absent = absentNote(app, appsPresent());
   if (absent) {
     console.error(`keel start: ${absent}: ${absentFix(started)}`);
@@ -383,9 +388,11 @@ function launchSession(worktreePath: string, workflowRelPath: string, auto = fal
   console.log(chalk.bold(`   /keel:project-manager Let's work on ./${workflowRelPath}/ project\n`));
   process.chdir(worktreePath);
 
-  const launcher = path.join(SCRIPTS_DIR, app === 'codex' ? 'keel-codex' : 'keel-claude');
+  const script = launcherOf(app);
+  if (!script) throw new Error(`no launcher for ${app}`); // requireAgent refused it already
+  const launcher = path.join(SCRIPTS_DIR, script);
   const launch = autoLaunch(auto, app);
-  const claude = spawn(launcher, app === 'codex' ? [...agentArgs, initialPrompt] : [...launch.args, initialPrompt, ...agentArgs], {
+  const claude = spawn(launcher, app === DEFAULT_AGENT ? [...launch.args, initialPrompt, ...agentArgs] : [...agentArgs, initialPrompt], {
     stdio: 'inherit',
     env: { ...envWithoutLoaded(), ...launch.env },
   });

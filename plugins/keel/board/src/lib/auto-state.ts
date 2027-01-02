@@ -39,6 +39,9 @@ export function cleanBy(by: unknown): string {
   return typeof by === 'string' ? by.replace(/[\u0000-\u001f]/g, '').trim().slice(0, 64) : '';
 }
 
+/** A ticket's `app` that is not Claude Code. */
+const isOtherApp = (app: unknown): app is string => typeof app === 'string' && app !== '' && app !== 'claude';
+
 function replaceFile(path: string, text: string): void {
   mkdirSync(dirname(path), { recursive: true });
   const tmp = join(dirname(path), `.${basename(path)}.${process.pid}.${Date.now()}.tmp`);
@@ -60,7 +63,7 @@ function replaceFile(path: string, text: string): void {
  * written (`changed: false`, the existing block returned). Throws when the file
  * can't be read or parsed, or is not a mapping, and for turning it ON in a ticket
  * whose `app` is not Claude Code, unless `keel auto-ready` says its session can reach the master
- * (`ready`, injectable; a Claude Code ticket, one with no `app` or an unknown one, never runs it,
+ * (`ready`, injectable; a Claude Code ticket, one with no `app`, never runs it,
  * so its switch works beside an older keel; turning it off always works). This is the one place
  * `auto` is written, so `keel board auto`, the board's switch and the `auto` command all refuse here.
  */
@@ -78,8 +81,8 @@ export function writeAuto(path: string, opts: { on: boolean; by: string; now?: D
   }
   if (opts.on) {
     const app = doc.get('app');
-    // Only a known agent other than Claude Code is checked; an absent or unknown `app` counts as Claude Code, as elsewhere.
-    if (app === 'codex') {
+    // Any other agent is checked (keel auto-ready refuses one it doesn't know); an absent `app` is Claude Code.
+    if (isOtherApp(app)) {
       const dir = dirOfState(path);
       const r = dir ? (opts.ready ?? keelAutoReady)(dir, app) : { ok: false as const, reason: `can't find the checkout of ${path}` };
       if (!r.ok) throw new Error(r.reason);
@@ -108,7 +111,7 @@ function readyNeeded(path: string, on: boolean): { dir: string | null; app: stri
   const cur = doc.get('auto', true) as unknown;
   if (isMap(cur) && cur.get('on') === true) return null;
   const app = doc.get('app');
-  return app === 'codex' ? { dir: dirOfState(path), app } : null;
+  return isOtherApp(app) ? { dir: dirOfState(path), app } : null;
 }
 
 /**

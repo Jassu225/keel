@@ -9,7 +9,7 @@
 // A choice of an agent this Mac doesn't have is allowed; the page says it isn't installed.
 import { useEffect, useRef, useState } from 'react';
 import { LayerBadge } from '@/components/LayerBadge';
-import { AGENTS, DEFAULT_AGENT, agentId } from '@/lib/agents';
+import { AGENTS, DEFAULT_AGENT, agentId, offeredAgents } from '@/lib/agents';
 
 const SELECT =
   'mt-1 rounded-sm border border-slate-700 bg-slate-800 px-2 py-1.5 text-sm text-slate-100 focus:border-indigo-500 focus:outline-hidden disabled:opacity-60';
@@ -105,8 +105,9 @@ export function AgentSettings({ projectId }: { projectId: string }) {
     setBusy(null);
   };
 
-  // Agents of the list that this Mac lacks (an unknown answer counts as installed: no false alarm).
-  const missing = AGENTS.filter((a) => installed[a.id] === false);
+  const offered = offeredAgents(installed, agent, override);
+  // Agents on offer that this Mac lacks (an unknown answer counts as installed: no false alarm).
+  const missing = offered.filter((a) => installed[a.id] === false);
   const notInstalled =
     missing.length > 0 ? (
       <p className="mt-1 text-[11px] text-amber-400" data-testid="agent-missing">
@@ -143,7 +144,7 @@ export function AgentSettings({ projectId }: { projectId: string }) {
           </label>
           <div className="flex items-center gap-3">
             <select id="agent-default" value={agent} disabled={busy !== null} onChange={(e) => void saveAgent(e.target.value)} className={SELECT}>
-              {AGENTS.map((a) => (
+              {offered.map((a) => (
                 <option key={a.id} value={a.id}>
                   {a.name}
                 </option>
@@ -165,7 +166,7 @@ export function AgentSettings({ projectId }: { projectId: string }) {
             <div className="flex items-center gap-3">
               <select id="agent-override" value={override ?? ''} disabled={busy !== null} onChange={(e) => void saveOverride(e.target.value)} className={SELECT}>
                 <option value="">Same as the project</option>
-                {AGENTS.map((a) => (
+                {offered.map((a) => (
                   <option key={a.id} value={a.id}>
                     {a.name}
                   </option>

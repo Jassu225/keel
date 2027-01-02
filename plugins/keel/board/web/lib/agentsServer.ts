@@ -3,10 +3,11 @@
 // Homebrew's folder, as /api/reminders-preflight notes). The Settings page says so next to the
 // choice; it never blocks it.
 import { execFileSync } from 'node:child_process';
-import { accessSync, constants } from 'node:fs';
+import { accessSync, constants, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { AGENTS } from './agents';
+import { configDir } from './keel-home.mjs';
 
 type Env = Record<string, string | undefined>;
 
@@ -37,7 +38,16 @@ function onLoginPath(binary: string): boolean {
   }
 }
 
-/** Each agent of the list, installed here or not. `login` looks a name up the way the user's terminal would (a stub in tests). */
+/** Whether an opt-in agent was set up on this Mac (`<id>.on` in Keel's apps.json, as keel's lib/apps.mjs reads it). */
+function isSetUp(id: string, env: Env, home: string): boolean {
+  try {
+    return JSON.parse(readFileSync(join(configDir(env, home), 'apps.json'), 'utf8'))?.[id]?.on === true;
+  } catch {
+    return false;
+  }
+}
+
+/** Each agent of the list, installed here or not (an opt-in one: and set up here). `login` looks a name up the way the user's terminal would (a stub in tests). */
 export function installedAgents(env: Env = process.env, home = homedir(), login: (binary: string) => boolean = onLoginPath): Record<string, boolean> {
-  return Object.fromEntries(AGENTS.map((a) => [a.id, onThisMac(a.binary, env, home) || login(a.binary)]));
+  return Object.fromEntries(AGENTS.map((a) => [a.id, (!a.isOptIn || isSetUp(a.id, env, home)) && (onThisMac(a.binary, env, home) || login(a.binary))]));
 }

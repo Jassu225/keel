@@ -49,20 +49,20 @@ if [ -z "$HAS_APP" ] && command -v node >/dev/null 2>&1; then
   PICKED="$(node "$SCRIPT_DIR/lib/agents.mjs" session "$ABS")" || exit $?
   set -- --app "$PICKED" "$@"
 fi
-# Remote Control is Claude Code's only: dropped for a Codex session (before its flag, not after --).
-CODEX_SESSION=""
+# Remote Control is Claude Code's only: dropped for a session in another app (before its flag, not after --).
+OTHER_APP=""
 for ((i = 1; i <= $#; i++)); do
   case "${!i}" in
     --) break ;;
-    --app) j=$((i + 1)); [ "${!j-}" != codex ] || CODEX_SESSION=1 ;;
-    --app=codex) CODEX_SESSION=1 ;;
+    --app) j=$((i + 1)); OTHER_APP="${!j-}" ;;
+    --app=*) OTHER_APP="${!i#--app=}" ;;
   esac
 done
-if [ -n "$CODEX_SESSION" ]; then
+if [ -n "$OTHER_APP" ] && [ "$OTHER_APP" != claude ]; then
   KEPT=() OWN=""
   for a in "$@"; do
     if [ -z "$OWN" ] && [ "$a" = -- ]; then OWN=1; fi
-    if [ -z "$OWN" ] && [ "$a" = --rc ]; then echo "claude-keel-start: Remote Control is Claude Code's; this session is Codex, so it starts without --rc" >&2; continue; fi
+    if [ -z "$OWN" ] && [ "$a" = --rc ]; then echo "claude-keel-start: Remote Control is Claude Code's; this session is in another app ($OTHER_APP), so it starts without --rc" >&2; continue; fi
     KEPT+=("$a")
   done
   set -- ${KEPT[@]+"${KEPT[@]}"}

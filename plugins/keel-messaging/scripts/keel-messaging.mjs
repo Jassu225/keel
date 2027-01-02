@@ -12,7 +12,7 @@ import { readFileSync, realpathSync } from 'node:fs'
 import { basename } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { dataDir, inboxRoot } from './lib/paths.mjs'
-import { appOf, askerRow, findTarget, label, routesTo, targetId, withRoutes } from './lib/routes.mjs'
+import { appName, appOf, askerRow, findTarget, label, routesTo, targetId, withRoutes } from './lib/routes.mjs'
 import { clearWaits, parseWait, writeWait } from './lib/waits.mjs'
 
 const MAX_BYTES = 838_860 // 80 % of the store's 1 MiB per record
@@ -88,7 +88,7 @@ function peersCells(rows) {
       return [
         r.device.label || r.device.name,
         `${s.name || s.sessionId.slice(0, 8)}${r.you ? ' (you)' : ''}`,
-        appOf(s) === 'codex' ? 'Codex' : 'Claude Code',
+        appName(appOf(s)),
         s.unitId || '-',
         clip(s.title, 40) || '-',
         r.state || '-',

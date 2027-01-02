@@ -378,7 +378,7 @@ export interface LiveSession {
 export interface SessionDoc {
   sessionId: string;
   /** The app it ran in; absent: Claude Code. */
-  app?: 'claude' | 'codex';
+  app?: 'claude' | 'codex' | 'grok';
   /** The project the session's folder belongs to (multi-project; optional until the daemon writes it). */
   projectId?: string;
   deviceId?: string;

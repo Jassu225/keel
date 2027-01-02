@@ -15,7 +15,7 @@
       "type": "string",
       "description": "Absolute path to the git worktree directory, with ~ for home (e.g., '~/code/app-worktree/my-feature')"
     },
-    "app": { "type": "string", "enum": ["claude", "codex"], "description": "The agent (AI app) the work runs in: written by `keel start` once; it stays in that app; absent = claude" },
+    "app": { "type": "string", "enum": ["claude", "codex", "grok"], "description": "The agent (AI app) the work runs in: written by `keel start` once; it stays in that app; absent = claude" },
     "auto": {
       "type": "object",
       "description": "Auto-mode: the agent runs the phases after Phase 1 without waiting on the user (questions and the plan go to the project's master). Written by the agent (`/keel:auto`), `keel-start-ticket --auto` and keel-board's switch; absent = off",
@@ -321,7 +321,7 @@
             "additionalProperties": false,
             "properties": {
               "id": { "type": "string", "description": "The session's id, as its app names it" },
-              "app": { "type": "string", "enum": ["claude", "codex"], "description": "The app it ran in; absent = unknown (logged before keel 2.46.0)" },
+              "app": { "type": "string", "enum": ["claude", "codex", "grok"], "description": "The app it ran in; absent = unknown (logged before keel 2.46.0)" },
               "started_at": { "type": "string", "format": "date-time", "description": "Its first event in this phase (ISO 8601)" },
               "ended_at": { "type": ["string", "null"], "format": "date-time", "description": "Its last event in this phase; null while it is still in it, or when its end was never seen" }
             }

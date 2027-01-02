@@ -211,7 +211,7 @@ export function cardDetails(state: unknown): CardDetails | null {
 }
 
 /** What each app takes after `--` to go on with one of its sessions. */
-const RESUME_ARGS: Record<string, (id: string) => string> = { claude: (id) => `--resume ${id}`, codex: (id) => `resume ${id}` };
+const RESUME_ARGS: Record<string, (id: string) => string> = { claude: (id) => `--resume ${id}`, codex: (id) => `resume ${id}`, grok: (id) => `-r ${id}` };
 
 /**
  * The card's latest session, in the last phase it worked on, and the line that goes on with it: in

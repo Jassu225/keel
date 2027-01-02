@@ -146,7 +146,7 @@ esac
 
 case "$event" in
     SessionStart | UserPromptSubmit | PostToolUse)
-        if [ "${KEEL_APP:-}" != codex ] && . "$scripts/lib/state-check.sh" 2>/dev/null; then
+        if [ "${KEEL_APP:-claude}" = claude ] && . "$scripts/lib/state-check.sh" 2>/dev/null; then
             broken=$(kst_problem "$state_file" "$session")
             [ -z "$broken" ] || jq -n --arg e "$event" --arg c "$broken" '{hookSpecificOutput: {hookEventName: $e, additionalContext: $c}}'
         fi

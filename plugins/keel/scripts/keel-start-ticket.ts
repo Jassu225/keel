@@ -353,7 +353,7 @@ async function main() {
 ${chalk.bold('Keel Start Ticket')} - Initialize a Keel workflow from a single Linear ticket
 
 ${chalk.cyan('Usage:')}
-  keel start <issue-url | KAR-123> [output-path] [--no-launch] [--auto] [--app codex|claude] [-- <agent args…>]
+  keel start <issue-url | KAR-123> [output-path] [--no-launch] [--auto] [--app codex|claude|grok] [-- <agent args…>]
 
 ${chalk.cyan('Arguments:')}
   issue-url      Linear issue URL (e.g., https://linear.app/acme/issue/KAR-123/fix-bug), or just its identifier (KAR-123)

@@ -62,7 +62,7 @@ const CODEX_SESSION = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 /** The only arguments a command may carry. */
 const ARGS = new Set(['ticket', 'dir', 'unit', 'project', 'auto', 'on', 'app', 'session']);
 /** The agents a start-ticket may name (keel's scripts/lib/agents.mjs AGENTS; keel itself refuses one it doesn't know). */
-export const APPS: readonly string[] = ['claude', 'codex'];
+export const APPS: readonly string[] = ['claude', 'codex', 'grok'];
 /** The commands that may name a project (D13). */
 const TAKES_PROJECT = new Set<DeviceCommandName>(['start-ticket', 'new-session', 'restart-session', 'backup', 'auto', 'sync-plugins']);
 

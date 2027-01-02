@@ -633,7 +633,7 @@ doctor() {
   CHECKS=() ERRORS=0 LIVE=$((1 - json))
   [ "$json" = 1 ] || say "load mode: $mode"
   local apps; apps="$(keel_apps_present | paste -sd ' ' -)"
-  if [ -n "$apps" ]; then check apps info 1 "apps: $(printf '%s' "$apps" | sed 's/ /, /; s/claude/Claude Code/; s/codex/Codex/')"
+  if [ -n "$apps" ]; then check apps info 1 "apps: $(printf '%s' "$apps" | sed 's/ /, /; s/claude/Claude Code/; s/codex/Codex/; s/grok/Grok Build/')"
   else check apps error 0 "neither Claude Code nor Codex is installed on this Mac: Keel runs its sessions in one of them" "install Claude Code or Codex, then: keel setup apply"; fi
   # First, because nothing else in setup works from Claude without it.
   if has_claude && sandbox_enabled && ! is_excluded "$SELF_EXCLUDED"; then

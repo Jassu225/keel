@@ -25,18 +25,18 @@ usage: keel <command> [args…]
   keel setup …              set up and repair the Keel plugins
   keel config …             read or change the configuration and tokens
   keel project …            the projects Keel works in on this Mac
-  keel start …              start new work: "<words>", --backlog "<entry>", or a ticket (KAR-123) [--auto] [--app codex|claude] [-- <agent args…>]
+  keel start …              start new work: "<words>", --backlog "<entry>", or a ticket (KAR-123) [--auto] [--app codex|claude|grok] [-- <agent args…>]
   keel time …               time spent on a unit (no argument: this checkout's)
-  keel auto-ready <dir> [--app codex|claude]   whether a session of that agent can run in auto-mode there (exit 1 and why when not)
+  keel auto-ready <dir> [--app codex|claude|grok]   whether a session of that agent can run in auto-mode there (exit 1 and why when not)
   keel root <plugin>        a plugin's folder on this Mac
   keel statusline           the status line command (Claude's statusLine setting)
   keel spec-metadata        date, git commit, branch and repository, for documents
 
   keel session start […]    a session in this terminal; --dir <dir>: in a new terminal window;
-                            --app codex|claude: in that agent (else the ticket's, else the default);
+                            --app codex|claude|grok: in that agent (else the ticket's, else the default);
                             -- <args…>: last, everything after it goes to that agent as it is
                             (keel session start --app codex -- resume <id>)
-                            --cloud "<task>" [--app codex|claude] [--name <name>] [--dir <checkout>]:
+                            --cloud "<task>" [--app codex|claude|grok] [--name <name>] [--dir <checkout>]:
                             a cloud session; prints its link (Codex: its id), opens no window
   keel session id           this session's id, as its app names it
   keel session restart […]  replace a ticket's session with a fresh one, in a new window

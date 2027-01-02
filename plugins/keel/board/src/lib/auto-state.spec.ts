@@ -156,10 +156,16 @@ test('writeAuto: a Codex ticket needs keel auto-ready (asked with its folder and
   assert.equal(writeAuto(on, { on: true, by: 'board', now: NOW, ready: never }).changed, false);
 });
 
-test('writeAuto: a Claude Code ticket (app claude, none, an unknown one) never runs the check, so it works beside an older keel without the command', () => {
+test('writeAuto: a Claude Code ticket (app claude or none) never runs the check, so it works beside an older keel without the command', () => {
   const never: AutoReadyCheck = () => assert.fail('a Claude ticket must not ask keel');
-  for (const head of ['app: claude\n', '', 'app: gemini\n']) {
+  for (const head of ['app: claude\n', '']) {
     assert.equal(writeAuto(state(`${head}${FILE}`), { on: true, by: 'you', now: NOW, ready: never }).auto.on, true, head);
+  }
+  // Any other app is asked about, one this version doesn't know too.
+  for (const app of ['grok', 'gemini']) {
+    const asked: string[] = [];
+    const no: AutoReadyCheck = (_dir, a) => (asked.push(a), { ok: false, reason: 'not in this app' });
+    assert.throws(() => writeAuto(state(`app: ${app}\n${FILE}`), { on: true, by: 'you', now: NOW, ready: no }), /not in this app|find the checkout/);
   }
 });
 

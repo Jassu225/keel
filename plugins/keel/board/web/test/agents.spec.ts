@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import { Firestore } from 'firebase-admin/firestore';
 import { FakeFirestore, localBoard } from './fakeFirestore';
 import { GET, POST } from '@/app/api/settings/route';
-import { AGENTS, agentId, agentInfo, agentOf } from '@/lib/agents';
+import { AGENTS, agentId, agentInfo, agentOf, offeredAgents } from '@/lib/agents';
 import { installedAgents, onThisMac } from '@/lib/agentsServer';
 import { projectAgent, seedEntry, seedPatch } from '@/lib/projectSettings';
 import type { WorkUnitDoc } from '@/lib/types';
@@ -19,17 +19,23 @@ fake.install(Firestore.prototype);
 const KARMA = 'karma-ccc333';
 const card = (state: Record<string, unknown> | null): Pick<WorkUnitDoc, 'state'> => ({ state });
 
-test('agents: one list; an unknown or missing id counts as Claude Code', () => {
-  assert.deepEqual(AGENTS.map((a) => [a.id, a.name]), [['claude', 'Claude Code'], ['codex', 'Codex']]);
+test('agents: one list; a missing id is Claude Code, an unknown one is shown as itself', () => {
+  assert.deepEqual(AGENTS.map((a) => [a.id, a.name]), [['claude', 'Claude Code'], ['codex', 'Codex'], ['grok', 'Grok Build']]);
   for (const v of ['codex']) assert.equal(agentId(v), 'codex');
   for (const v of [undefined, null, '', 'gemini', 5, {}, 'CODEX']) assert.equal(agentId(v), 'claude', String(v));
-  assert.equal(agentInfo('gemini').name, 'Claude Code');
+  assert.equal(agentInfo('gemini').name, 'gemini');
+  assert.equal(agentInfo(undefined).name, 'Claude Code');
+  const shown = (i: Record<string, boolean>, ...chosen: string[]): string[] => offeredAgents(i, ...chosen).map((a) => a.id);
+  assert.deepEqual(shown({}), ['claude', 'codex']);
+  assert.deepEqual(shown({ grok: true }), ['claude', 'codex', 'grok']);
+  assert.deepEqual(shown({ grok: false }, 'grok'), ['claude', 'codex', 'grok']);
 });
 
-test('agentOf: the card’s agent is state.yaml’s top-level app, Claude Code when absent or unknown', () => {
+test('agentOf: the card’s agent is state.yaml’s top-level app, Claude Code when absent, its own id when unknown', () => {
   assert.equal(agentOf(card({ app: 'codex' })).id, 'codex');
   assert.equal(agentOf(card({ app: 'claude' })).id, 'claude');
-  for (const s of [null, {}, { app: 'gemini' }, { app: 1 }]) assert.equal(agentOf(card(s as never)).id, 'claude', JSON.stringify(s));
+  assert.equal(agentOf(card({ app: 'gemini' })).id, 'gemini');
+  for (const s of [null, {}, { app: 1 }]) assert.equal(agentOf(card(s as never)).id, 'claude', JSON.stringify(s));
   assert.equal(agentOf(null).id, 'claude');
   assert.equal(agentOf(card({ app: 'codex' })).name, 'Codex');
 });
@@ -56,14 +62,20 @@ test('installedAgents: found on PATH or ~/.local/bin, else asked of the login sh
   const root = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'keel-board-agents-'));
   const asked: string[] = [];
   const login = (b: string): boolean => (asked.push(b), b === 'codex');
-  assert.deepEqual(installedAgents({ PATH: '' }, root, login), { claude: false, codex: true });
+  assert.deepEqual(installedAgents({ PATH: '' }, root, login), { claude: false, codex: true, grok: false });
   assert.deepEqual(asked, ['claude', 'codex']);
   mkdirSync(join(root, '.local', 'bin'), { recursive: true });
   writeFileSync(join(root, '.local', 'bin', 'claude'), '');
   chmodSync(join(root, '.local', 'bin', 'claude'), 0o755);
   asked.length = 0;
-  assert.deepEqual(installedAgents({ PATH: '' }, root, login), { claude: true, codex: true });
+  assert.deepEqual(installedAgents({ PATH: '' }, root, login), { claude: true, codex: true, grok: false });
   assert.deepEqual(asked, ['codex'], 'the shell is asked only for what is not found');
+  // Grok Build: its program alone doesn't count, only once it was set up here.
+  const grok = (b: string): boolean => b === 'grok';
+  assert.equal(installedAgents({ PATH: '' }, root, grok).grok, false);
+  mkdirSync(join(root, '.keel', 'config'), { recursive: true });
+  writeFileSync(join(root, '.keel', 'config', 'apps.json'), '{"grok":{"on":true}}');
+  assert.equal(installedAgents({ PATH: '' }, root, grok).grok, true);
 });
 
 // ── the setting ─────────────────────────────────────────────────────────────

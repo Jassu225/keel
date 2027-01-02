@@ -51,6 +51,7 @@ import type {
   SettingsDoc,
   WorkUnitDoc,
 } from './lib/db/types.js';
+import { appName } from './lib/db/types.js';
 import { syncUnitPrefixRows } from './lib/unit-prefix-sync.js';
 import { defaultProjectContextRunnerAsync, parseProjectContext, projectPluginsMap, sourcesToPublish } from './lib/project-sources.js';
 import { backupSettings, briefingSettings, reminderSettings } from './lib/boardsettings.js';
@@ -1813,7 +1814,7 @@ function rescanUnitStateYaml(uid: string): void {
 function catchUpUnitSessions(uid: string): void {
   for (const sessionId of lastJoined.get(uid)?.sessionIds ?? []) {
     const doc = sessionDocs.get(sessionId);
-    if (doc?.filePath && doc.app !== 'codex') onSession(doc.filePath); // Codex's: the live session scan just did
+    if (doc?.filePath && (doc.app ?? 'claude') === 'claude') onSession(doc.filePath); // another app's: the live session scan just did
   }
 }
 
@@ -2046,7 +2047,7 @@ function publishPeerSessions(): void {
     projectOfCwd,
     readClaudeAccount(),
     codexProcs,
-    (cwd, app) => (app === 'codex' ? sessionPlugins.codex(cwd) : sessionPlugins.claude(cwd, rootOfCwd(cwd))),
+    (cwd, app) => (app === 'claude' ? sessionPlugins.claude(cwd, rootOfCwd(cwd)) : app === 'codex' ? sessionPlugins.codex(cwd) : []),
   );
   const sig = peerSessionsSig(sessions);
   if (sig === lastPeerSig) return;
@@ -2152,8 +2153,8 @@ function ingestEvents(): void {
     // AskUserQuestion/ExitPlanMode are governed by the JSONL tool_use — ignore
     // them here to avoid double-counting (they carry no tool_use_id).
     if (kind !== 'PermissionRequest' && kind !== 'Elicitation') continue;
-    // A Codex session's waits come from keel's hook, which also says when they are over (lib/codex-sessions.ts): the event is only its notice.
-    if (ev.app === 'codex') continue;
+    // Another app's waits come from keel's hook, which also says when they are over (lib/codex-sessions.ts): the event is only its notice.
+    if (ev.app && ev.app !== 'claude') continue;
     // The hooks name the session's project (tracked.json): a hint until its transcript says.
     if (typeof ev.projectId === 'string' && followedId(ev.projectId) && !sessionProject.has(sessionId)) sessionProject.set(sessionId, ev.projectId);
     const acc = accs.get(sessionId);
@@ -2391,7 +2392,8 @@ async function reminderTick(): Promise<void> {
     for (const [sid, st] of [...stopState]) {
       const codex = codexProcs.find((p) => p.sessionId === sid);
       const doc = sessionDocs.get(sid) ?? (codex ? codexStopDoc(codex) : undefined);
-      const agent = codex || doc?.app === 'codex' ? 'Codex' : 'Claude';
+      const app = codex ? 'codex' : doc?.app ?? 'claude';
+      const agent = app === 'claude' ? 'Claude' : appName(app);
       // The session's project's reminder settings (its card's; none matched yet: the top-level ones).
       const ownUnit = doc ? [...units.values()].find((u) => sessionMatchesUnit(doc, u)) : undefined;
       const settings = reminderSettings(ownUnit?.projectId);

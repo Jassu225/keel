@@ -11,6 +11,7 @@
 // prints one table, grouped by device (this one first). A device not seen for
 // 5 min is shown with its last-known sessions and "last seen …".
 import { basename } from 'node:path';
+import { appName } from './db/types.js';
 import type { DeviceDoc, PeerApp, PeerSession, SessionDoc, WorkUnitDoc } from './db/types.js';
 import type { LiveProcess } from './claude-sessions.js';
 import { sameOrUnder } from './join.js';
@@ -306,7 +307,7 @@ export function masterAddress(rows: readonly PeerRow[], project: { id: string; n
   if (!master.address && best.unreachable === 'other account')
     why = `${master.peer} on ${master.device} is signed in to another Claude account, which Remote Control can't reach`;
   else if (!master.address && best.unreachable === 'other app')
-    why = `${master.peer} on ${master.device} runs in ${best.session.app === 'codex' ? 'Codex' : best.session.app}, which has no Remote Control`;
+    why = `${master.peer} on ${master.device} runs in ${appName(best.session.app)}, which has no Remote Control`;
   else if (!master.address) why = `${master.peer} on ${master.device} has no Remote Control address`;
   else if (!master.fresh) why = `${master.peer} is on ${master.device}, which is not current (${master.state})`;
   // The asker's own side. Codex has no Remote Control. A Claude Code session needs a Remote Control address of its own
@@ -316,7 +317,7 @@ export function masterAddress(rows: readonly PeerRow[], project: { id: string; n
   // we know of, so it is not reachable either, never judged on the master alone.
   let restartHelps = false;
   if (!why) {
-    if (askerApp === 'codex') why = 'no Remote Control in this app';
+    if (askerApp && askerApp !== 'claude') why = 'no Remote Control in this app';
     else if (!self.address) {
       why = you?.session
         ? 'this session has no Remote Control address of its own'
@@ -342,7 +343,7 @@ export function projectColumn(rows: readonly PeerRow[], names: ReadonlyMap<strin
   });
 }
 
-const appText = (s: PeerSession): string => ((s.app ?? 'claude') === 'codex' ? 'Codex' : 'Claude Code');
+const appText = (s: PeerSession): string => appName(s.app);
 const deviceText = (d: PeerDevice): string => `${d.label ? `${d.label} · ` : ''}${d.name}${d.self ? ' (this Mac)' : ''}`;
 const cut = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 const peerName = (r: PeerRow): string => (r.session ? `${r.session.name ?? `(unnamed, ${r.session.folder})`}${r.you ? ' (you)' : ''}` : '—');

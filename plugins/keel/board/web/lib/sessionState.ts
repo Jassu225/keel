@@ -1,4 +1,4 @@
-// lib/sessionState.ts — what a card's sessions are doing, the same for both apps.
+// lib/sessionState.ts — what a card's sessions are doing, the same for every app.
 import type { LiveSession, SessionDoc, WorkUnitDoc } from './types';
 
 /**
@@ -16,12 +16,12 @@ export function subagentWorking(s: SessionDoc, now: number): boolean {
 }
 
 /**
- * Whether a session is working now. Claude Code: by its last activity. Codex: `activity`
+ * Whether a session is working now. Claude Code: by its last activity. The others: `activity`
  * is Keel's own record of the turn, so a long quiet turn counts and a finished one stops
  * at once; its subagents count by their last activity.
  */
 export function sessionWorking(s: SessionDoc, now: number): boolean {
-  if (s.app === 'codex') return s.activity === 'active' || subagentWorking(s, now);
+  if (s.app && s.app !== 'claude') return s.activity === 'active' || subagentWorking(s, now);
   return recent(s.lastActivity, now) || recent(s.subagentActivity, now);
 }
 

@@ -102,3 +102,13 @@ test('keel auto-ready: the ticket of the folder says the agent', () => {
   devices({ label: 'B', self: false, masterProjects: ['trial-abc'], projectPlugins: { 'trial-abc': ['keel'] } })
   assert.equal(ready().status, 1)
 })
+
+test('an app auto-mode does not work in is refused whatever else holds', () => {
+  const ready = { project: 'p', messagingHere: true, devices: { devices: [{ self: true, masterProjects: ['p'], projectPlugins: { p: ['keel-messaging'] } }] } }
+  assert.equal(decide({ app: 'codex', ...ready }).ok, true)
+  for (const app of ['grok', 'gemini']) {
+    const r = decide({ app, ...ready })
+    assert.equal(r.ok, false)
+    assert.match(r.ok ? '' : r.reason, /Auto-mode doesn't work in/)
+  }
+})

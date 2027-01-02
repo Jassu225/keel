@@ -150,6 +150,7 @@ const hash = (s) => createHash('sha256').update(s).digest('hex')
 
 const hasPlugin = (s) => Array.isArray(s.plugins) && s.plugins.includes(PLUGIN)
 const isCodex = (s) => s.app === 'codex'
+const isClaude = (s) => (s.app ?? 'claude') === 'claude'
 const newest = (rows) => [...rows].sort((a, b) => (Date.parse(b.startedAt) || 0) - (Date.parse(a.startedAt) || 0))[0] ?? null
 const noPlugin = (s) => ({ failed: `${s.name || s.sessionId} has no keel-messaging switched on in its project` })
 
@@ -175,7 +176,7 @@ export function findSession(sessions, to, projectId, { ready = () => true, avoid
 }
 
 function pick(mine, to, ready) {
-  const usable = (s) => hasPlugin(s) && (isCodex(s) || ready(s))
+  const usable = (s) => hasPlugin(s) && (isCodex(s) || (isClaude(s) && ready(s)))
   let lacking = null
   let notReady = null
   if (to?.sessionId) {
@@ -523,7 +524,7 @@ export async function main(input, { out = (s) => process.stdout.write(`${s}\n`),
   counts.waiting += waitingNow.length - todo.length // seen but not workable now (no devices cache)
   const sentLast = (key) => (state.sent[key] = (state.sent[key] ?? []).filter((t) => t > Date.now() - RATE_MS))
   // A Claude Code session takes a message only when its module said it runs: the marker is in the inbox tree.
-  if (todo.length && live.some((s) => !isCodex(s) && hasPlugin(s))) await inbox()
+  if (todo.length && live.some((s) => isClaude(s) && hasPlugin(s))) await inbox()
   const ready = (s) => moduleSeen(s.sessionId)
 
   for (const rec of todo) {

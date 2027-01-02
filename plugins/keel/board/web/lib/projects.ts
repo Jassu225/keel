@@ -6,6 +6,7 @@
 //
 // The stream sends every project's rows; the board filters them here by the
 // selected project (D12). A row with no `projectId` belongs to no project.
+import { MASTER_APPS } from './agents';
 import type { DeviceCommandDoc, MasterSetting, ProjectDoc, ReminderDoc, SessionDoc, SettingsDoc, WorkUnitDoc } from './types';
 
 // ── ids, uids, colours (twins of src/lib/projects.ts) ───────────────────────
@@ -209,7 +210,7 @@ export function masterSettingOf(
  * the device has that app; else the one app it has; else Claude Code (keel's claude-keel-master decides the same way).
  */
 export function masterApps(device: { apps?: string[] | null } | null | undefined, app: string | null | undefined): { offered: string[]; next: string } {
-  const has = Array.isArray(device?.apps) ? device.apps.filter((a) => a === 'claude' || a === 'codex') : [];
+  const has = Array.isArray(device?.apps) ? device.apps.filter((a) => MASTER_APPS.includes(a)) : [];
   const offered = has.length ? has : ['claude'];
   return { offered, next: app && offered.includes(app) ? app : offered.length === 1 ? offered[0]! : 'claude' };
 }
