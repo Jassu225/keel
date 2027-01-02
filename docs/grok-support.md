@@ -6,7 +6,7 @@ Done: turns with a stand-in model; hooks, rules, skills, subagents, an MCP serve
 Answered by the user 2027-01-02 (stage 3): fix the guards now (built, keel 2.61.1); the first version is one ticket through all four phases; Codex's parts become shared as Grok needs them, Codex tested after each step; a few short turns with the real model before the plan.
 Those turns ran (below).
 The plan, `grok-v1-plan.md` (stage 4): approved 2027-01-02.
-Stage 5 (build): steps 1 and 2 of the plan are built on branch `grok-v1`. Next: step 3.
+Stage 5 (build): steps 1 to 3 of the plan are built on branch `grok-v1`. Next: step 4.
 Waiting on the user: nothing.
 External marketplaces: asked 2027-01-01, not now.
 Not releasable yet: of Keel, only the refusals below are built for it.
@@ -38,6 +38,11 @@ Two limits hold for every result here. The guide describes two routes, a daemon 
 | `Stop` also runs at the session's end, with `reason: shutdown` and `stop_hook_active: false`, before or after `SessionEnd`; a script must not take it for a turn's end | measured |
 | Tool names in hooks differ from the model's: `run_terminal_command` for `Shell`, `spawn_subagent` for `Task`, `probe__ping` for an MCP tool. Matchers accept Claude Code's names (`Bash`, `Read`, `AskUserQuestion`) | measured |
 | `UserPromptSubmit` also runs for a subagent's prompt, with its own session id and an `agent_type` | measured |
+| `SubagentStart` has the top session's id as `session_id`, also for a subagent of a subagent, and the new one's as `agent_id`; the subagent's later events have only their own, and a `Notification` not even `agent_type` | measured |
+| Grok doesn't wait for `SessionStart` hooks: a slow one ends after the first `UserPromptSubmit`'s | measured |
+| A question is `PreToolUse` with `ask_user_question`, then `Notification` `elicitation_dialog`; its `PostToolUse` comes with the answer | measured, full-screen |
+| Plan mode: `enter_plan_mode`, then `permission_mode: plan` in every event, `CreatePlan` with the plan's text in `tool_input`, then `Stop` with `permission_mode: plan` while the plan waits for review | measured, full-screen |
+| File tools in hooks: `read_file` (`target_file`), `write`, `search_replace` and `Delete` (`file_path`), each with `resolvedPath`, the absolute path | measured |
 | A skill typed with hyphens (`/trial:long-one`) is put whole into the prompt, `$ARGUMENTS` filled in, cut near 100 KB. With `_` it is not recognised and stays plain text. A skill the model chooses itself it opens with Read | measured; the last: its instructions, session |
 | An MCP server starts in the worktree, with `HOME`, `PATH` and little else | measured |
 | Commands get `GROK_SESSION_ID`, `GROK_AGENT=1`, `CURSOR_AGENT=1`, and both `NO_COLOR` and `FORCE_COLOR`, pagers set to `cat`: to strip before another session starts from there | measured |

@@ -63,7 +63,7 @@ export function observePhases(
 /** `keel:create_plan`, `/keel:create_plan` or `create_plan` → `plan`; likewise `implement-plan`; anything else null. */
 export function ruleKindOf(name: string | undefined): SessionRuleKind | null {
   const bare = (name ?? '').trim().replace(/^\//, '').replace(/^keel:/, '')
-  if (bare === 'create_plan') return 'plan'
+  if (bare === 'create_plan' || bare === 'create-plan') return 'plan'
   if (bare === 'implement-plan') return 'implement'
   return null
 }

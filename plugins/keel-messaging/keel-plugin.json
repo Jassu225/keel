@@ -1,4 +1,5 @@
 {
+  "apps": ["claude", "codex"],
   "requires": { "keel": ">=2.54.0" },
   "sandbox": { "write": ["data/waits"] },
   "data": { "collections": ["messages"] },

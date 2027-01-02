@@ -1,0 +1,660 @@
+{
+ "start": {
+  "hookEventName": "session_start",
+  "sessionId": "main-1",
+  "cwd": "@WT",
+  "workspaceRoot": "@WT",
+  "permissionMode": "default",
+  "source": "new",
+  "hook_event_name": "SessionStart",
+  "session_id": "main-1",
+  "permission_mode": "default"
+ },
+ "prompt": {
+  "hookEventName": "user_prompt_submit",
+  "sessionId": "main-1",
+  "cwd": "@WT",
+  "workspaceRoot": "@WT",
+  "promptId": "40968f89-10c3-4ba1-b313-0734ac5578f0",
+  "permissionMode": "bypassPermissions",
+  "prompt": "/keel-create-plan go",
+  "hook_event_name": "UserPromptSubmit",
+  "session_id": "main-1",
+  "permission_mode": "bypassPermissions"
+ },
+ "shell": {
+  "hookEventName": "pre_tool_use",
+  "sessionId": "main-1",
+  "cwd": "@WT",
+  "workspaceRoot": "@WT",
+  "transcriptPath": "@HOME/.grok/agent-host/projects/private-tmp-claude-501-s-001086530310-scratchpad-g1-wt/agent-transcripts/main-1/main-1.jsonl",
+  "permissionMode": "bypassPermissions",
+  "toolName": "run_terminal_command",
+  "toolUseId": "c2",
+  "toolInput": {
+   "command": "env | grep -E \"GROK|CURSOR\" ; git status --short",
+   "description": "t"
+  },
+  "toolInputTruncated": false,
+  "hook_event_name": "PreToolUse",
+  "session_id": "main-1",
+  "transcript_path": "@HOME/.grok/agent-host/projects/private-tmp-claude-501-s-001086530310-scratchpad-g1-wt/agent-transcripts/main-1/main-1.jsonl",
+  "permission_mode": "bypassPermissions",
+  "tool_name": "run_terminal_command",
+  "tool_input": {
+   "command": "env | grep -E \"GROK|CURSOR\" ; git status --short",
+   "description": "t"
+  },
+  "tool_use_id": "c2"
+ },
+ "shell-after": {
+  "hookEventName": "post_tool_use",
+  "sessionId": "main-1",
+  "cwd": "@WT",
+  "workspaceRoot": "@WT",
+  "transcriptPath": "@HOME/.grok/agent-host/projects/private-tmp-claude-501-s-001086530310-scratchpad-g1-wt/agent-transcripts/main-1/main-1.jsonl",
+  "permissionMode": "bypassPermissions",
+  "toolName": "run_terminal_command",
+  "toolUseId": "c2",
+  "toolInput": {
+   "command": "env | grep -E \"GROK|CURSOR\" ; git status --short",
+   "description": "t"
+  },
+  "toolInputTruncated": false,
+  "toolResultTruncated": false,
+  "durationMs": 82,
+  "isBackgrounded": false,
+  "hook_event_name": "PostToolUse",
+  "session_id": "main-1",
+  "transcript_path": "@HOME/.grok/agent-host/projects/private-tmp-claude-501-s-001086530310-scratchpad-g1-wt/agent-transcripts/main-1/main-1.jsonl",
+  "permission_mode": "bypassPermissions",
+  "tool_name": "run_terminal_command",
+  "tool_input": {
+   "command": "env | grep -E \"GROK|CURSOR\" ; git status --short",
+   "description": "t"
+  },
+  "tool_use_id": "c2",
+  "duration_ms": 82
+ },
+ "read": {
+  "hookEventName": "pre_tool_use",
+  "sessionId": "main-1",
+  "cwd": "@WT",
+  "workspaceRoot": "@WT",
+  "transcriptPath": "@HOME/.grok/agent-host/projects/private-tmp-claude-501-s-001086530310-scratchpad-g1-wt/agent-transcripts/main-1/main-1.jsonl",
+  "permissionMode": "bypassPermissions",
+  "toolName": "read_file",
+  "toolUseId": "c3",
+  "toolInput": {
+   "target_file": "@WT/.grok/skills/keel-create-plan/SKILL.md"
+  },
+  "toolInputTruncated": false,
+  "resolvedPath": "@WT/.grok/skills/keel-create-plan/SKILL.md",
+  "hook_event_name": "PreToolUse",
+  "session_id": "main-1",
+  "transcript_path": "@HOME/.grok/agent-host/projects/private-tmp-claude-501-s-001086530310-scratchpad-g1-wt/agent-transcripts/main-1/main-1.jsonl",
+  "permission_mode": "bypassPermissions",
+  "tool_name": "read_file",
+  "tool_input": {
+   "target_file": "@WT/.grok/skills/keel-create-plan/SKILL.md"
+  },
+  "tool_use_id": "c3"
+ },
+ "read-after": {
+  "hookEventName": "post_tool_use",
+  "sessionId": "main-1",
+  "cwd": "@WT",
+  "workspaceRoot": "@WT",
+  "transcriptPath": "@HOME/.grok/agent-host/projects/private-tmp-claude-501-s-001086530310-scratchpad-g1-wt/agent-transcripts/main-1/main-1.jsonl",
+  "permissionMode": "bypassPermissions",
+  "toolName": "read_file",
+  "toolUseId": "c3",
+  "toolInput": {
+   "target_file": "@WT/.grok/skills/keel-create-plan/SKILL.md"
+  },
+  "toolInputTruncated": false,
+  "toolResultTruncated": false,
+  "durationMs": 15,
+  "isBackgrounded": false,
+  "hook_event_name": "PostToolUse",
+  "session_id": "main-1",
+  "transcript_path": "@HOME/.grok/agent-host/projects/private-tmp-claude-501-s-001086530310-scratchpad-g1-wt/agent-transcripts/main-1/main-1.jsonl",
+  "permission_mode": "bypassPermissions",
+  "tool_name": "read_file",
+  "tool_input": {
+   "target_file": "@WT/.grok/skills/keel-create-plan/SKILL.md"
+  },
+  "tool_use_id": "c3",
+  "duration_ms": 15
+ },
+ "write": {
+  "hookEventName": "pre_tool_use",
+  "sessionId": "main-1",
+  "cwd": "@WT",
+  "workspaceRoot": "@WT",
+  "transcriptPath": "@HOME/.grok/agent-host/projects/private-tmp-claude-501-s-001086530310-scratchpad-g1-wt/agent-transcripts/main-1/main-1.jsonl",
+  "permissionMode": "bypassPermissions",
+  "toolName": "write",
+  "toolUseId": "c4",
+  "toolInput": {
+   "file_path": "@WT/new.txt",
+   "content": "one"
+  },
+  "toolInputTruncated": false,
+  "resolvedPath": "@WT/new.txt",
+  "hook_event_name": "PreToolUse",
+  "session_id": "main-1",
+  "transcript_path": "@HOME/.grok/agent-host/projects/private-tmp-claude-501-s-001086530310-scratchpad-g1-wt/agent-transcripts/main-1/main-1.jsonl",
+  "permission_mode": "bypassPermissions",
+  "tool_name": "write",
+  "tool_input": {
+   "file_path": "@WT/new.txt",
+   "content": "one"
+  },
+  "tool_use_id": "c4"
+ },
+ "write-after": {
+  "hookEventName": "post_tool_use",
+  "sessionId": "main-1",
+  "cwd": "@WT",
+  "workspaceRoot": "@WT",
+  "transcriptPath": "@HOME/.grok/agent-host/projects/private-tmp-claude-501-s-001086530310-scratchpad-g1-wt/agent-transcripts/main-1/main-1.jsonl",
+  "permissionMode": "bypassPermissions",
+  "toolName": "write",
+  "toolUseId": "c4",
+  "toolInput": {
+   "file_path": "@WT/new.txt",
+   "content": "one"
+  },
+  "toolInputTruncated": false,
+  "toolResultTruncated": false,
+  "durationMs": 17,
+  "isBackgrounded": false,
+  "hook_event_name": "PostToolUse",
+  "session_id": "main-1",
+  "transcript_path": "@HOME/.grok/agent-host/projects/private-tmp-claude-501-s-001086530310-scratchpad-g1-wt/agent-transcripts/main-1/main-1.jsonl",
+  "permission_mode": "bypassPermissions",
+  "tool_name": "write",
+  "tool_input": {
+   "file_path": "@WT/new.txt",
+   "content": "one"
+  },
+  "tool_use_id": "c4",
+  "duration_ms": 17
+ },
+ "edit": {
+  "hookEventName": "pre_tool_use",
+  "sessionId": "main-1",
+  "cwd": "@WT",
+  "workspaceRoot": "@WT",
+  "transcriptPath": "@HOME/.grok/agent-host/projects/private-tmp-claude-501-s-001086530310-scratchpad-g1-wt/agent-transcripts/main-1/main-1.jsonl",
+  "permissionMode": "bypassPermissions",
+  "toolName": "search_replace",
+  "toolUseId": "c5",
+  "toolInput": {
+   "new_string": "two",
+   "old_string": "one",
+   "file_path": "@WT/new.txt"
+  },
+  "toolInputTruncated": false,
+  "resolvedPath": "@WT/new.txt",
+  "hook_event_name": "PreToolUse",
+  "session_id": "main-1",
+  "transcript_path": "@HOME/.grok/agent-host/projects/private-tmp-claude-501-s-001086530310-scratchpad-g1-wt/agent-transcripts/main-1/main-1.jsonl",
+  "permission_mode": "bypassPermissions",
+  "tool_name": "search_replace",
+  "tool_input": {
+   "new_string": "two",
+   "old_string": "one",
+   "file_path": "@WT/new.txt"
+  },
+  "tool_use_id": "c5"
+ },
+ "edit-after": {
+  "hookEventName": "post_tool_use",
+  "sessionId": "main-1",
+  "cwd": "@WT",
+  "workspaceRoot": "@WT",
+  "transcriptPath": "@HOME/.grok/agent-host/projects/private-tmp-claude-501-s-001086530310-scratchpad-g1-wt/agent-transcripts/main-1/main-1.jsonl",
+  "permissionMode": "bypassPermissions",
+  "toolName": "search_replace",
+  "toolUseId": "c5",
+  "toolInput": {
+   "new_string": "two",
+   "old_string": "one",
+   "file_path": "@WT/new.txt"
+  },
+  "toolInputTruncated": false,
+  "toolResultTruncated": false,
+  "durationMs": 15,
+  "isBackgrounded": false,
+  "hook_event_name": "PostToolUse",
+  "session_id": "main-1",
+  "transcript_path": "@HOME/.grok/agent-host/projects/private-tmp-claude-501-s-001086530310-scratchpad-g1-wt/agent-transcripts/main-1/main-1.jsonl",
+  "permission_mode": "bypassPermissions",
+  "tool_name": "search_replace",
+  "tool_input": {
+   "new_string": "two",
+   "old_string": "one",
+   "file_path": "@WT/new.txt"
+  },
+  "tool_use_id": "c5",
+  "duration_ms": 15
+ },
+ "delete": {
+  "hookEventName": "pre_tool_use",
+  "sessionId": "main-1",
+  "cwd": "@WT",
+  "workspaceRoot": "@WT",
+  "transcriptPath": "@HOME/.grok/agent-host/projects/private-tmp-claude-501-s-001086530310-scratchpad-g1-wt/agent-transcripts/main-1/main-1.jsonl",
+  "permissionMode": "bypassPermissions",
+  "toolName": "Delete",
+  "toolUseId": "c6",
+  "toolInput": {
+   "file_path": "@WT/new.txt"
+  },
+  "toolInputTruncated": false,
+  "resolvedPath": "@WT/new.txt",
+  "hook_event_name": "PreToolUse",
+  "session_id": "main-1",
+  "transcript_path": "@HOME/.grok/agent-host/projects/private-tmp-claude-501-s-001086530310-scratchpad-g1-wt/agent-transcripts/main-1/main-1.jsonl",
+  "permission_mode": "bypassPermissions",
+  "tool_name": "Delete",
+  "tool_input": {
+   "file_path": "@WT/new.txt"
+  },
+  "tool_use_id": "c6"
+ },
+ "delete-after": {
+  "hookEventName": "post_tool_use",
+  "sessionId": "main-1",
+  "cwd": "@WT",
+  "workspaceRoot": "@WT",
+  "transcriptPath": "@HOME/.grok/agent-host/projects/private-tmp-claude-501-s-001086530310-scratchpad-g1-wt/agent-transcripts/main-1/main-1.jsonl",
+  "permissionMode": "bypassPermissions",
+  "toolName": "Delete",
+  "toolUseId": "c6",
+  "toolInput": {
+   "file_path": "@WT/new.txt"
+  },
+  "toolInputTruncated": false,
+  "toolResultTruncated": false,
+  "durationMs": 5,
+  "isBackgrounded": false,
+  "hook_event_name": "PostToolUse",
+  "session_id": "main-1",
+  "transcript_path": "@HOME/.grok/agent-host/projects/private-tmp-claude-501-s-001086530310-scratchpad-g1-wt/agent-transcripts/main-1/main-1.jsonl",
+  "permission_mode": "bypassPermissions",
+  "tool_name": "Delete",
+  "tool_input": {
+   "file_path": "@WT/new.txt"
+  },
+  "tool_use_id": "c6",
+  "duration_ms": 5
+ },
+ "spawn": {
+  "hookEventName": "pre_tool_use",
+  "sessionId": "main-1",
+  "cwd": "@WT",
+  "workspaceRoot": "@WT",
+  "transcriptPath": "@HOME/.grok/agent-host/projects/private-tmp-claude-501-s-001086530310-scratchpad-g1-wt/agent-transcripts/main-1/main-1.jsonl",
+  "permissionMode": "bypassPermissions",
+  "toolName": "spawn_subagent",
+  "toolUseId": "c7",
+  "toolInput": {
+   "description": "d",
+   "prompt": "sub prompt"
+  },
+  "toolInputTruncated": false,
+  "hook_event_name": "PreToolUse",
+  "session_id": "main-1",
+  "transcript_path": "@HOME/.grok/agent-host/projects/private-tmp-claude-501-s-001086530310-scratchpad-g1-wt/agent-transcripts/main-1/main-1.jsonl",
+  "permission_mode": "bypassPermissions",
+  "tool_name": "spawn_subagent",
+  "tool_input": {
+   "description": "d",
+   "prompt": "sub prompt"
+  },
+  "tool_use_id": "c7"
+ },
+ "spawn-after": {
+  "hookEventName": "post_tool_use",
+  "sessionId": "main-1",
+  "cwd": "@WT",
+  "workspaceRoot": "@WT",
+  "transcriptPath": "@HOME/.grok/agent-host/projects/private-tmp-claude-501-s-001086530310-scratchpad-g1-wt/agent-transcripts/main-1/main-1.jsonl",
+  "permissionMode": "bypassPermissions",
+  "toolName": "spawn_subagent",
+  "toolUseId": "c7",
+  "toolInput": {
+   "description": "d",
+   "prompt": "sub prompt"
+  },
+  "toolInputTruncated": false,
+  "toolResultTruncated": false,
+  "durationMs": 2719,
+  "isBackgrounded": false,
+  "hook_event_name": "PostToolUse",
+  "session_id": "main-1",
+  "transcript_path": "@HOME/.grok/agent-host/projects/private-tmp-claude-501-s-001086530310-scratchpad-g1-wt/agent-transcripts/main-1/main-1.jsonl",
+  "permission_mode": "bypassPermissions",
+  "tool_name": "spawn_subagent",
+  "tool_input": {
+   "description": "d",
+   "prompt": "sub prompt"
+  },
+  "tool_use_id": "c7",
+  "duration_ms": 2719
+ },
+ "sub-start": {
+  "hookEventName": "subagent_start",
+  "sessionId": "main-1",
+  "cwd": "@WT",
+  "workspaceRoot": "@WT",
+  "transcriptPath": "@HOME/.grok/agent-host/projects/private-tmp-claude-501-s-001086530310-scratchpad-g1-wt/agent-transcripts/main-1/main-1.jsonl",
+  "promptId": "40968f89-10c3-4ba1-b313-0734ac5578f0",
+  "permissionMode": "bypassPermissions",
+  "subagentId": "child-1",
+  "subagentType": "general-purpose",
+  "description": "d",
+  "hook_event_name": "SubagentStart",
+  "session_id": "main-1",
+  "transcript_path": "@HOME/.grok/agent-host/projects/private-tmp-claude-501-s-001086530310-scratchpad-g1-wt/agent-transcripts/main-1/main-1.jsonl",
+  "permission_mode": "bypassPermissions",
+  "agent_id": "child-1",
+  "agent_type": "general-purpose"
+ },
+ "sub-prompt": {
+  "hookEventName": "user_prompt_submit",
+  "sessionId": "child-1",
+  "cwd": "@WT",
+  "workspaceRoot": "@WT",
+  "promptId": "c3b8ecbe-10a0-4a1b-a1ba-09c784403c32",
+  "permissionMode": "bypassPermissions",
+  "prompt": "sub prompt",
+  "subagentType": "general-purpose",
+  "hook_event_name": "UserPromptSubmit",
+  "session_id": "child-1",
+  "permission_mode": "bypassPermissions",
+  "agent_type": "general-purpose"
+ },
+ "sub-write": {
+  "hookEventName": "pre_tool_use",
+  "sessionId": "child-1",
+  "cwd": "@WT",
+  "workspaceRoot": "@WT",
+  "transcriptPath": "@HOME/.grok/agent-host/projects/private-tmp-claude-501-s-001086530310-scratchpad-g1-wt/agent-transcripts/main-1/subagents/child-1/child-1.jsonl",
+  "permissionMode": "bypassPermissions",
+  "toolName": "write",
+  "toolUseId": "c10",
+  "toolInput": {
+   "file_path": "@WT/new.txt",
+   "content": "one"
+  },
+  "toolInputTruncated": false,
+  "subagentType": "general-purpose",
+  "resolvedPath": "@WT/new.txt",
+  "hook_event_name": "PreToolUse",
+  "session_id": "child-1",
+  "transcript_path": "@HOME/.grok/agent-host/projects/private-tmp-claude-501-s-001086530310-scratchpad-g1-wt/agent-transcripts/main-1/subagents/child-1/child-1.jsonl",
+  "permission_mode": "bypassPermissions",
+  "tool_name": "write",
+  "tool_input": {
+   "file_path": "@WT/new.txt",
+   "content": "one"
+  },
+  "tool_use_id": "c10",
+  "agent_type": "general-purpose"
+ },
+ "sub-stop": {
+  "hookEventName": "subagent_stop",
+  "sessionId": "child-1",
+  "cwd": "@WT",
+  "workspaceRoot": "@WT",
+  "transcriptPath": "@HOME/.grok/agent-host/projects/private-tmp-claude-501-s-001086530310-scratchpad-g1-wt/agent-transcripts/main-1/subagents/child-1/child-1.jsonl",
+  "promptId": "c3b8ecbe-10a0-4a1b-a1ba-09c784403c32",
+  "permissionMode": "bypassPermissions",
+  "phase": "gate",
+  "subagentId": "child-1",
+  "subagentType": "general-purpose",
+  "stopHookActive": false,
+  "lastAssistantMessage": "done",
+  "hook_event_name": "SubagentStop",
+  "session_id": "child-1",
+  "transcript_path": "@HOME/.grok/agent-host/projects/private-tmp-claude-501-s-001086530310-scratchpad-g1-wt/agent-transcripts/main-1/subagents/child-1/child-1.jsonl",
+  "permission_mode": "bypassPermissions",
+  "stop_hook_active": false,
+  "last_assistant_message": "done",
+  "agent_id": "child-1",
+  "agent_type": "general-purpose"
+ },
+ "sub-end": {
+  "hookEventName": "session_end",
+  "sessionId": "child-1",
+  "cwd": "@WT",
+  "workspaceRoot": "@WT",
+  "transcriptPath": "@HOME/.grok/agent-host/projects/private-tmp-claude-501-s-001086530310-scratchpad-g1-wt/agent-transcripts/main-1/subagents/child-1/child-1.jsonl",
+  "permissionMode": "bypassPermissions",
+  "reason": "shutdown",
+  "subagentType": "general-purpose",
+  "hook_event_name": "SessionEnd",
+  "session_id": "child-1",
+  "transcript_path": "@HOME/.grok/agent-host/projects/private-tmp-claude-501-s-001086530310-scratchpad-g1-wt/agent-transcripts/main-1/subagents/child-1/child-1.jsonl",
+  "permission_mode": "bypassPermissions",
+  "agent_type": "general-purpose"
+ },
+ "sub-permission": {
+  "hookEventName": "notification",
+  "sessionId": "child-1",
+  "cwd": "@WT",
+  "workspaceRoot": "@WT",
+  "transcriptPath": "@HOME/.grok/agent-host/projects/private-tmp-claude-501-s-001086530310-scratchpad-g1-wt/agent-transcripts/main-1/subagents/child-1/child-1.jsonl",
+  "promptId": "c3b8ecbe-10a0-4a1b-a1ba-09c784403c32",
+  "permissionMode": "bypassPermissions",
+  "notificationType": "permission_prompt",
+  "message": "Tool permission requested",
+  "level": "info",
+  "hook_event_name": "Notification",
+  "session_id": "child-1",
+  "transcript_path": "@HOME/.grok/agent-host/projects/private-tmp-claude-501-s-001086530310-scratchpad-g1-wt/agent-transcripts/main-1/subagents/child-1/child-1.jsonl",
+  "permission_mode": "bypassPermissions",
+  "notification_type": "permission_prompt"
+ },
+ "stop": {
+  "hookEventName": "stop",
+  "sessionId": "main-1",
+  "cwd": "@WT",
+  "workspaceRoot": "@WT",
+  "transcriptPath": "@HOME/.grok/agent-host/projects/private-tmp-claude-501-s-001086530310-scratchpad-g1-wt/agent-transcripts/main-1/main-1.jsonl",
+  "promptId": "40968f89-10c3-4ba1-b313-0734ac5578f0",
+  "permissionMode": "bypassPermissions",
+  "reason": "end_turn",
+  "stopHookActive": false,
+  "lastAssistantMessage": "done",
+  "backgroundTasks": [],
+  "sessionCrons": [],
+  "hook_event_name": "Stop",
+  "session_id": "main-1",
+  "transcript_path": "@HOME/.grok/agent-host/projects/private-tmp-claude-501-s-001086530310-scratchpad-g1-wt/agent-transcripts/main-1/main-1.jsonl",
+  "permission_mode": "bypassPermissions",
+  "stop_hook_active": false,
+  "last_assistant_message": "done"
+ },
+ "end": {
+  "hookEventName": "session_end",
+  "sessionId": "main-1",
+  "cwd": "@WT",
+  "workspaceRoot": "@WT",
+  "transcriptPath": "@HOME/.grok/agent-host/projects/private-tmp-claude-501-s-001086530310-scratchpad-g1-wt/agent-transcripts/main-1/main-1.jsonl",
+  "permissionMode": "bypassPermissions",
+  "reason": "shutdown",
+  "hook_event_name": "SessionEnd",
+  "session_id": "main-1",
+  "transcript_path": "@HOME/.grok/agent-host/projects/private-tmp-claude-501-s-001086530310-scratchpad-g1-wt/agent-transcripts/main-1/main-1.jsonl",
+  "permission_mode": "bypassPermissions"
+ },
+ "stop-shutdown": {
+  "hookEventName": "stop",
+  "sessionId": "main-1",
+  "cwd": "@WT",
+  "workspaceRoot": "@WT",
+  "transcriptPath": "@HOME/.grok/agent-host/projects/private-tmp-claude-501-s-001086530310-scratchpad-g1-wt/agent-transcripts/main-1/main-1.jsonl",
+  "permissionMode": "bypassPermissions",
+  "reason": "shutdown",
+  "stopHookActive": false,
+  "hook_event_name": "Stop",
+  "session_id": "main-1",
+  "transcript_path": "@HOME/.grok/agent-host/projects/private-tmp-claude-501-s-001086530310-scratchpad-g1-wt/agent-transcripts/main-1/main-1.jsonl",
+  "permission_mode": "bypassPermissions",
+  "stop_hook_active": false
+ },
+ "ask": {
+  "hookEventName": "pre_tool_use",
+  "sessionId": "main-1",
+  "cwd": "@WT",
+  "workspaceRoot": "@WT",
+  "transcriptPath": "@HOME/.grok/agent-host/projects/private-tmp-claude-501-s-001086530310-scratchpad-g1-wt/agent-transcripts/main-1/main-1.jsonl",
+  "permissionMode": "bypassPermissions",
+  "toolName": "ask_user_question",
+  "toolUseId": "c2",
+  "toolInput": {
+   "title": "Q",
+   "questions": [
+    {
+     "id": "q1",
+     "prompt": "Which?",
+     "options": [
+      {
+       "id": "a",
+       "label": "A"
+      },
+      {
+       "id": "b",
+       "label": "B"
+      }
+     ]
+    }
+   ]
+  },
+  "toolInputTruncated": false,
+  "hook_event_name": "PreToolUse",
+  "session_id": "main-1",
+  "transcript_path": "@HOME/.grok/agent-host/projects/private-tmp-claude-501-s-001086530310-scratchpad-g1-wt/agent-transcripts/main-1/main-1.jsonl",
+  "permission_mode": "bypassPermissions",
+  "tool_name": "ask_user_question",
+  "tool_input": {
+   "title": "Q",
+   "questions": [
+    {
+     "id": "q1",
+     "prompt": "Which?",
+     "options": [
+      {
+       "id": "a",
+       "label": "A"
+      },
+      {
+       "id": "b",
+       "label": "B"
+      }
+     ]
+    }
+   ]
+  },
+  "tool_use_id": "c2"
+ },
+ "ask-after": {
+  "hookEventName": "post_tool_use",
+  "sessionId": "main-1",
+  "cwd": "@WT",
+  "workspaceRoot": "@WT",
+  "transcriptPath": "@HOME/.grok/agent-host/projects/private-tmp-claude-501-s-001086530310-scratchpad-g1-wt/agent-transcripts/main-1/main-1.jsonl",
+  "permissionMode": "bypassPermissions",
+  "toolName": "ask_user_question",
+  "toolUseId": "c2",
+  "toolInput": {
+   "title": "Q",
+   "questions": [
+    {
+     "id": "q1",
+     "prompt": "Which?",
+     "options": [
+      {
+       "id": "a",
+       "label": "A"
+      },
+      {
+       "id": "b",
+       "label": "B"
+      }
+     ]
+    }
+   ]
+  },
+  "toolInputTruncated": false,
+  "toolResultTruncated": false,
+  "durationMs": 8087,
+  "isBackgrounded": false,
+  "hook_event_name": "PostToolUse",
+  "session_id": "main-1",
+  "transcript_path": "@HOME/.grok/agent-host/projects/private-tmp-claude-501-s-001086530310-scratchpad-g1-wt/agent-transcripts/main-1/main-1.jsonl",
+  "permission_mode": "bypassPermissions",
+  "tool_name": "ask_user_question",
+  "tool_input": {
+   "title": "Q",
+   "questions": [
+    {
+     "id": "q1",
+     "prompt": "Which?",
+     "options": [
+      {
+       "id": "a",
+       "label": "A"
+      },
+      {
+       "id": "b",
+       "label": "B"
+      }
+     ]
+    }
+   ]
+  },
+  "tool_use_id": "c2",
+  "duration_ms": 8087
+ },
+ "ask-note": {
+  "hookEventName": "notification",
+  "sessionId": "main-1",
+  "cwd": "@WT",
+  "workspaceRoot": "@WT",
+  "transcriptPath": "@HOME/.grok/agent-host/projects/private-tmp-claude-501-s-001086530310-scratchpad-g1-wt/agent-transcripts/main-1/main-1.jsonl",
+  "promptId": "db00bb42-eb6c-410d-859d-ba3af6a8e2a9",
+  "permissionMode": "bypassPermissions",
+  "notificationType": "elicitation_dialog",
+  "message": "User question requested",
+  "level": "info",
+  "hook_event_name": "Notification",
+  "session_id": "main-1",
+  "transcript_path": "@HOME/.grok/agent-host/projects/private-tmp-claude-501-s-001086530310-scratchpad-g1-wt/agent-transcripts/main-1/main-1.jsonl",
+  "permission_mode": "bypassPermissions",
+  "notification_type": "elicitation_dialog"
+ },
+ "plan-stop": {
+  "hookEventName": "stop",
+  "sessionId": "main-1",
+  "cwd": "@WT",
+  "workspaceRoot": "@WT",
+  "transcriptPath": "@HOME/.grok/agent-host/projects/private-tmp-claude-501-s-001086530310-scratchpad-g1-wt/agent-transcripts/main-1/main-1.jsonl",
+  "promptId": "db00bb42-eb6c-410d-859d-ba3af6a8e2a9",
+  "permissionMode": "plan",
+  "reason": "end_turn",
+  "stopHookActive": false,
+  "backgroundTasks": [],
+  "sessionCrons": [],
+  "hook_event_name": "Stop",
+  "session_id": "main-1",
+  "transcript_path": "@HOME/.grok/agent-host/projects/private-tmp-claude-501-s-001086530310-scratchpad-g1-wt/agent-transcripts/main-1/main-1.jsonl",
+  "permission_mode": "plan",
+  "stop_hook_active": false
+ }
+}

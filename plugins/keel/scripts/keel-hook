@@ -2,7 +2,14 @@
 # keel hook event [<app>] — what every one of Keel's hooks runs in an app that has an entry in
 # lib/hook-apps.sh: its events, tools, files and process are named there, not here. No app
 # named: Codex (codex/hooks.json, put into ~/.codex/hooks.json by `keel setup codex`, whose
-# entries must stay as they are). The text below describes Codex. One fixed command for all:
+# entries must stay as they are). Grok Build runs `keel hook event grok` from the worktree's
+# .grok/hooks/keel.json (grok-files.mjs); what it does differently is in its entry there, and:
+#   no text at SessionStart or at a prompt (Grok drops it): the launcher gives the rules
+#   PreToolUse   also refuses a file edit in the worktree's .grok/, and, once the session ran the
+#                plan, anywhere but in the ticket's workflow folder (EDITS, phase-guard.ts edit)
+#   PreToolUse in an idle session is a new turn (WOKE); a SessionStart after the first prompt
+#                counts for nothing (LATE)
+# The text below describes Codex. One fixed command for all:
 # Codex's approval holds when an update changes what happens behind it, and a new job
 # needs no new entry, so no new approval. Claude Code doesn't use this: its hooks are the
 # plugin's own (hooks/hooks.json, hooks/register.tsx).
@@ -104,10 +111,12 @@ SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 [ "${1-}" = event ] || exit 0
 INPUT="$(cat)"
 . "$SCRIPTS/lib/hook-apps.sh" && kha_use "${2:-codex}" || exit 0
-IFS=$'\037' read -r EVENT SESSION CWD AGENT LOG KIND ACTIVE SOURCE ASKS UNTIL < <(jq -r "$KHA_JQ"'
+kha_input
+[ -n "$INPUT" ] || exit 0
+IFS=$'\037' read -r EVENT SESSION CWD AGENT LOG KIND ACTIVE SOURCE ASKS UNTIL EDITS < <(jq -r "$KHA_JQ"'
   def kind: if . == null then "" elif . == "create_plan" then "plan" else "implement" end;
   [ .hook_event_name, .session_id, .cwd, .agent_id, .transcript_path, (skill | kind),
-    (.stop_hook_active // false), .source, asks.tool, asks.until
+    (.stop_hook_active // false), .source, asks.tool, asks.until, edits
   ] | map(. // "" | tostring | gsub("[\n\u001f]"; " ")) | join("\u001f")' <<<"$INPUT" 2>/dev/null)
 [ -n "$EVENT" ] && [ -n "$CWD" ] && [ -d "$CWD" ] || exit 0
 [[ "$SESSION" =~ ^[A-Za-z0-9_-]+$ ]] || exit 0
@@ -118,20 +127,33 @@ kha_on "$CWD" || exit 0
 # Codex sets these only for a plugin's own hooks, and they would name its copy.
 unset CLAUDE_PLUGIN_ROOT CLAUDE_PLUGIN_DATA
 
+# An app that starts a turn without a prompt (KHA_WAKES) also doesn't wait for its SessionStart hook: that one can come
+# after the first prompt, and would end the turn in the time log and in the live record. The prompt says at once that it
+# was there (LATE: this SessionStart lost the race). And a tool call in an idle session is a new turn (WOKE).
+LATE="" WOKE=""
+if [ -n "$KHA_WAKES" ] && [ -z "$AGENT" ]; then
+  PROMPTED="$(kh_plugin_dir keel data)/$KHA_RECORDS/$SESSION.prompted"
+  case "$EVENT" in
+    (UserPromptSubmit) mkdir -p "$(dirname "$PROMPTED")" && : >"$PROMPTED" ;;
+    (SessionStart) [ $(($(date +%s) - $(stat -f %m "$PROMPTED" 2>/dev/null || echo 0))) -ge 10 ] || LATE=1 ;;
+    (PreToolUse) ! grep -q '"status":"idle"' "${PROMPTED%.prompted}.live.json" 2>/dev/null || WOKE=1 ;;
+  esac
+fi
+
 # ── the nested-repo guard (see the header) ──────────────────────────────────────────────────────
 GUARD="" REPORT="" ALL="" GUARD_USED="" MERGED=""
-case "$EVENT" in
-  (PostToolUse | Stop | UserPromptSubmit | SessionStart)
-    if . "$SCRIPTS/lib/gitlink-guard.sh" 2>/dev/null; then
-      GUARD="$(kgg_guard "$CWD" 2>/dev/null)"
-      case "$EVENT" in (Stop | SessionStart) REPORT="$(kgg_report "$CWD" 2>/dev/null)" ;; esac
-      ALL="$GUARD"
-      [ -z "$REPORT" ] || ALL="${ALL:+$ALL$'\n'}$REPORT"
-      [ -z "$ALL" ] || printf '%s\n' "$ALL" >&2
-    fi ;;
-esac
+tells() { case "$KHA_TELLS" in (*" $EVENT "*) return 0 ;; esac; return 1; }
+if tells; then
+  if . "$SCRIPTS/lib/gitlink-guard.sh" 2>/dev/null; then
+    GUARD="$(kgg_guard "$CWD" 2>/dev/null)"
+    case "$EVENT" in (Stop | SessionStart) REPORT="$(kgg_report "$CWD" 2>/dev/null)" ;; esac
+    ALL="$GUARD"
+    [ -z "$REPORT" ] || ALL="${ALL:+$ALL$'\n'}$REPORT"
+    [ -z "$ALL" ] || printf '%s\n' "$ALL" >&2
+  fi
+fi
 # A state.yaml that no longer parses (lib/state-check.sh), said with the guard's text.
-case "$EVENT" in
+tells && case "$EVENT" in
   (PostToolUse | UserPromptSubmit)
     BROKEN="$(cut -f2 "$(kh_time_dir)/.sessions/$SESSION" 2>/dev/null)"
     if [ -n "$BROKEN" ] && . "$SCRIPTS/lib/state-check.sh" 2>/dev/null; then
@@ -225,7 +247,9 @@ fi
 [ "$EVENT" = UserPromptSubmit ] || guard_alone
 
 # A Stop the hook blocked is no stop: the session goes on, so it is not logged and stays busy.
-if [ "$EVENT" != PreToolUse ] && [ -z "$NUDGED" ]; then
+if [ -n "$WOKE" ]; then
+  jq -c '{hook_event_name: "UserPromptSubmit", session_id, cwd}' <<<"$INPUT" 2>/dev/null | KEEL_APP="$KHA_APP" "$SCRIPTS/time-log.sh" >/dev/null
+elif [ "$EVENT" != PreToolUse ] && [ -z "$NUDGED" ] && [ -z "$LATE" ]; then
   jq -c "$KHA_JQ logged" <<<"$INPUT" 2>/dev/null | KEEL_APP="$KHA_APP" "$SCRIPTS/time-log.sh" >/dev/null
 fi
 
@@ -252,7 +276,7 @@ if [ -n "$STATE" ] && [ -f "$STATE" ] && [ -z "$AGENT" ]; then
       NOTE=""
       if [ "$KIND" = implement ]; then
         NOTE="$KHA_NOTE_IMPLEMENT"
-      elif ! ks_auto_on "$STATE"; then
+      elif [ -n "$KHA_PAGE_PLAN" ] && ! ks_auto_on "$STATE"; then
         NOTE="$(cat "$SCRIPTS/../rules/$KHA_PAGE_PLAN" 2>/dev/null)"
         kha_plan_mode "$LOG" || NOTE="Plan mode is off now."$'\n\n'"$NOTE"
       fi
@@ -268,12 +292,31 @@ if [ -n "$STATE" ] && [ -f "$STATE" ] && [ -z "$AGENT" ]; then
 fi
 [ "$EVENT" != UserPromptSubmit ] || guard_alone
 
+# A file the agent is about to change, in an app where approving a plan means "go on and build" (KHA_JQ edits): Keel's own
+# files there, and, once the session ran the plan, anything outside the ticket's workflow folder. A subagent's too.
+if [ -n "$EDITS" ]; then
+  WHY=""
+  case "$(tr '[:upper:]' '[:lower:]' <<<"$EDITS")" in
+    ("$(tr '[:upper:]' '[:lower:]' <<<"$KHA_ROOT")/.$KHA_APP/"*) WHY="Keel: the files in this checkout's .$KHA_APP folder (skills, hooks, permissions) are written by Keel at each start, and a session doesn't change them. Ask the user if one of them has to change." ;;
+    (*)
+      # A node start only until this state.yaml was found to allow it.
+      if [ -n "$STATE" ] && [ -f "$STATE" ] && AT="$(stat -f %Fm "$STATE" 2>/dev/null)" && [ "$AT" != "$(cat "$NOTED.edits.noted" 2>/dev/null)" ]; then
+        WHY="$(node --import "$SCRIPTS/node_modules/tsx/dist/loader.mjs" "$SCRIPTS/phase-guard.ts" "$SESSION" "$STATE" "$SEEN" edit "$EDITS" 2>/dev/null)"
+        case "$WHY" in
+          (free) mkdir -p "$(dirname "$NOTED")" && printf '%s\n' "$AT" >"$NOTED.edits.noted"; WHY="" ;;
+          (inside) WHY="" ;;
+        esac
+      fi ;;
+  esac
+  [ -z "$WHY" ] || jq -n --arg r "$WHY" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}}'
+fi
+
 # ── what the session waits on the person for (see the header) ───────────────────────────
 WAIT="${SEEN%.json}.wait.json"
 call_key() { jq -cS '[.tool_name, (.tool_input | if type == "object" then (.command // .) else . end)]' <<<"$INPUT" 2>/dev/null | cksum | tr -d ' '; }
 wait_on() { # tool, turn|prompt
   mkdir -p "$(dirname "$WAIT")" || return 0
-  jq -nc --arg t "$1" --arg u "$2" --arg k "$(call_key)" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{tool: $t, since: $at, until: $u, key: $k}' >"$WAIT.$$.tmp" 2>/dev/null \
+  jq -nc --arg t "$1" --arg u "$2" --arg k "$(call_key)" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson named "$([ "$EVENT" = Notification ] && echo false || echo true)" '{tool: $t, since: $at, until: $u, key: (if $named then $k else null end)}' >"$WAIT.$$.tmp" 2>/dev/null \
     && mv -f "$WAIT.$$.tmp" "$WAIT"
   rm -f "$WAIT.$$.tmp"
 }
@@ -287,7 +330,8 @@ wait_over() { # 0: this event ends the wait on file
   [ "$(jq -r .until "$WAIT" 2>/dev/null)" != prompt ] || return 1
   case "$EVENT" in
     (Stop) return 0 ;;
-    (PostToolUse) [ "$(jq -r .key "$WAIT" 2>/dev/null)" = "$(call_key)" ] ;;
+    # An app that doesn't say which call it asks about (key null): the next one that has run.
+    (PostToolUse) case "$(jq -r .key "$WAIT" 2>/dev/null)" in (null | "$(call_key)") ;; (*) return 1 ;; esac ;;
     # A call made beside the one that asks starts within the same moment; a later one means the session went on.
     (PreToolUse) [ $(($(date +%s) - $(stat -f %m "$WAIT" 2>/dev/null || echo 0))) -ge 3 ] ;;
   esac
@@ -335,18 +379,21 @@ board_check() {
   rm -rf "$d"
 }
 NAMED="${SEEN%.json}.name"
+name_session() (
+  . "$SCRIPTS/lib/keel-config.sh" && . "$SCRIPTS/lib/peer-name.sh" || exit
+  NAME="${KEEL_MASTER_LAUNCH:+${KEEL_MASTER_NAME:-}}"
+  [ -n "$NAME" ] || NAME="$(ks_peer_name_in "$CWD")"
+  [ -n "$NAME" ] && kha_set_name "$SESSION" "$NAME" && mkdir -p "$(dirname "$NAMED")" && printf '%s\n' "$NAME" >"$NAMED"
+)
+# Kept by Keel alone: at once, so that the live record below has it from the start.
+case "$EVENT" in
+  (SessionStart | UserPromptSubmit | Stop) [ -z "$KHA_KEEPS_NAME" ] || [ -n "$AGENT" ] || [ -f "$NAMED" ] || name_session </dev/null >/dev/null 2>&1 ;;
+esac
 case "$EVENT" in
   # Not at SessionStart: Codex has no such session yet that another process could name.
-  (UserPromptSubmit | Stop)
-    if [ -z "$AGENT" ] && [ ! -f "$NAMED" ]; then
-      (
-        . "$SCRIPTS/lib/keel-config.sh" && . "$SCRIPTS/lib/peer-name.sh" || exit
-        NAME="${KEEL_MASTER_LAUNCH:+${KEEL_MASTER_NAME:-}}"
-        [ -n "$NAME" ] || NAME="$(ks_peer_name_in "$CWD")"
-        [ -n "$NAME" ] && kha_set_name "$SESSION" "$NAME" && mkdir -p "$(dirname "$NAMED")" && printf '%s\n' "$NAME" >"$NAMED"
-      ) </dev/null >/dev/null 2>&1 &
-    fi ;;
+  (UserPromptSubmit | Stop) [ -n "$AGENT" ] || [ -f "$NAMED" ] || name_session </dev/null >/dev/null 2>&1 & ;;
   (SessionStart)
+   if [ -n "$KHA_PAGE" ]; then
     kha_name_lost "$SESSION" && rm -f "$NAMED"
     OUT="$("$SCRIPTS/ensure-setup.sh" <<<"$INPUT")"
     CTX="$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$OUT" 2>/dev/null)"
@@ -372,34 +419,33 @@ case "$EVENT" in
     jq -n --rawfile page "$SCRIPTS/../rules/$KHA_PAGE" --arg q "$QUEUE" --arg m "$MSG" --arg c "$CTX" --arg g "$ALL" --arg ma "$MASTER" --arg b "$(board_check)" \
       '(if $b == "" then {} else {systemMessage: $b} end) + {hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: ($page + $q + (if $m == "" then "" else "\n\n" + $m end) + (if $c == "" then "" else "\n\n" + $c end) + (if $ma == "" then "" else "\n\n" + $ma end) + (if $g == "" then "" else "\n\n" + $g end))}}'
     GUARD_USED=1
+   else
+    jq -n --arg b "$(board_check)" 'if $b == "" then empty else {systemMessage: $b} end'
+   fi
     # *.json covers the live records too
-    find "$(dirname "$SEEN")" \( -name '*.json' -o -name '*.name' -o -name '*.nudged' -o -name '*.noted' \) -mtime +30 -delete 2>/dev/null ;;
+    find "$(dirname "$SEEN")" \( -name '*.json' -o -name '*.name' -o -name '*.nudged' -o -name '*.noted' -o -name '*.prompted' -o -path '*/parents/*' \) -mtime +30 -delete 2>/dev/null ;;
 esac
 
 # ── the live record (see the header) ─────────────────────────────────────────────────────
 LIVE="${SEEN%.json}.live.json"
-# "<pid> TAB <procStart>" of the nearest process of the app above this hook, else nothing.
+# "<pid> TAB <procStart>" of the session's window, else nothing.
 app_proc() {
-  local IFS=$' \t\n' p="$PPID" n pp c ls # IFS: the caller's `IFS=tab read` would reach in here
-  for ((n = 0; n < 12; n++)); do
-    [ -n "$p" ] && [ "$p" -gt 1 ] 2>/dev/null || return 0
-    read -r pp c < <(ps -o ppid=,comm= -p "$p" 2>/dev/null) || return 0
-    if [ "${c##*/}" = "$KHA_PROC" ]; then
-      ls="$(TZ=UTC ps -o lstart= -p "$p" 2>/dev/null | tr -s ' ' | sed 's/^ //; s/ $//')"
-      [ -n "$ls" ] && printf '%s\t%s\n' "$p" "$ls"
-      return 0
-    fi
-    p="$pp"
-  done
+  local IFS=$' \t\n' p ls
+  p="$(kha_pid "$SESSION")"
+  [ -n "$p" ] || return 0
+  ls="$(TZ=UTC ps -o lstart= -p "$p" 2>/dev/null | tr -s ' ' | sed 's/^ //; s/ $//')"
+  [ -n "$ls" ] && printf '%s\t%s\n' "$p" "$ls"
 }
 live_record() {
   local want cur="" old="" name now pid="" pstart="" tmp="$LIVE.$$.tmp"
   case "$EVENT" in
-    (SessionStart | Stop | Interrupt) want=idle ;;
+    (SessionStart | Stop | Interrupt) want=idle; [ -z "$LATE" ] || want=busy ;;
     (UserPromptSubmit) want=busy ;;
+    (PreToolUse) [ -n "$WOKE" ] || return 0; want=busy ;;
     (SessionEnd) rm -f "$LIVE"; return 0 ;;
     (*) return 0 ;;
   esac
+  [ -z "$LATE" ] || [ ! -f "$LIVE" ] || return 0
   # A compaction runs SessionStart again, often in the middle of a turn: nothing began or ended.
   [ "$EVENT" != SessionStart ] || [ "$SOURCE" != compact ] || [ ! -f "$LIVE" ] || return 0
   # SessionStart always looks again: a resumed session runs in a new process.

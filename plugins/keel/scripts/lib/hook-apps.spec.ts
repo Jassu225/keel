@@ -17,13 +17,13 @@ test('every entry is an app Keel knows, and is whole', () => {
   assert.ok(APPS.includes('codex'))
   for (const app of APPS) {
     assert.ok(AGENTS.some(a => a.id === app), app)
-    const r = bash(`kha_use "$1" && printf '%s\\n' "$KHA_APP" "$KHA_RECORDS" "$KHA_PROC" "$KHA_NOTE_IMPLEMENT" "$KHA_PAGE" "$KHA_PAGE_QUEUE" "$KHA_PAGE_PLAN"`, app)
+    const r = bash(`kha_use "$1" && printf '%s\\n' "$KHA_APP" "$KHA_RECORDS" "$KHA_PAGE" "$KHA_PAGE_QUEUE" "$KHA_PAGE_PLAN"`, app)
     assert.equal(r.status, 0, r.stderr)
-    const [id, records, proc, note, ...pages] = r.stdout.trimEnd().split('\n')
+    const [id, records, ...pages] = r.stdout.trimEnd().split('\n')
     assert.equal(id, app)
-    assert.ok(records && proc && note)
-    for (const p of pages) assert.ok(existsSync(join(SCRIPTS, '../rules', p)), p)
-    for (const f of ['on', 'messaging_on', 'fill', 'plan_mode', 'name', 'name_lost', 'set_name']) assert.equal(bash(`kha_use "$1" && declare -F "kha_$2" >/dev/null`, app, f).status, 0, `${app}: kha_${f}`)
+    assert.ok(records)
+    for (const p of pages.filter(Boolean)) assert.ok(existsSync(join(SCRIPTS, '../rules', p)), p)
+    for (const f of ['input', 'pid', 'on', 'messaging_on', 'fill', 'plan_mode', 'name', 'name_lost', 'set_name']) assert.equal(bash(`kha_use "$1" && declare -F "kha_$2" >/dev/null`, app, f).status, 0, `${app}: kha_${f}`)
   }
 })
 

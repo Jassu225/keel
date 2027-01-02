@@ -1,6 +1,6 @@
 # Plan: the first Grok version of Keel
 
-**Status** (2027-01-02): approved: the user said to start once Fable approved it, and Fable did, with changes that are in the text below. Steps 1 and 2 are built and tested; step 3 is next. Background and every measurement: `grok-support.md`; each feature beside the other apps: `apps-compared.md`. "Measured" means the real Grok 2.0.31, mostly with a stand-in model.
+**Status** (2027-01-02): approved: the user said to start once Fable approved it, and Fable did, with changes that are in the text below. Steps 1 to 3 are built and tested; step 4 is next. Background and every measurement: `grok-support.md`; each feature beside the other apps: `apps-compared.md`. "Measured" means the real Grok 2.0.31, mostly with a stand-in model.
 
 ## What you get
 
@@ -180,5 +180,19 @@ From the skill's greps, 2027-01-02: 128 files know Codex, 25 hold a two-way swit
 - `keel hook event <app>` picks the entry; without an app it is Codex's, so `codex/hooks.json` is unchanged and nobody approves anything again. An app without an entry: the hook does nothing.
 - What only a master in Codex does (`codex-master.mjs`) stays in `keel-hook`: no master runs in Grok in this version.
 - Checked: 71 recorded events through the script before and after, in the same made-up worktree, gave the same output, time log lines, board notices, names and records.
+
+**Step 3 (2027-01-02), on branch `grok-v1`.**
+
+- `scripts/grok-files.mjs write <worktree>` writes `.grok/skills/<plugin>-<name>/` and `.grok/hooks/<plugin>.json` (Keel's from `plugins/keel/grok/hooks.json`). It checks everything before it changes anything; the plan's refusals are in it, and also a link in the way. What it wrote is in `keel-grok.json` in the worktree's git folder, so a plugin that goes off takes its files along. The launcher (step 4) runs it.
+- keel-messaging names its apps now (`"apps": ["claude", "codex"]`), which keeps it out of Grok. Another marketplace's plugin that lists `grok` may bring hooks as its own `grok/hooks.json`.
+- Grok's entry in `hook-apps.sh` makes each event over first: Claude Code's tool names, a subagent's event under its parent's session id with the subagent's own as `agent_id`, nothing for the `Stop` at shutdown.
+- **A race the plan didn't know:** Grok doesn't wait for the `SessionStart` hook, so it can be logged after the first prompt, which would have counted the whole first turn as the person's time. Such a `SessionStart` is left out.
+- A turn that starts without a prompt is logged as one that begins at its first tool call.
+- A nested repository and a broken `state.yaml` are said after a tool call or at a turn's end only, since text from the other hooks never arrives.
+- A permission question names no call, so any finished call ends that wait.
+- `keel session id` answers in Grok, in a subagent with its session's id.
+- The session's name (`A:KAR-123`) is in Keel's record from the start.
+
+Checked: `npm run test:grok` (the real Grok, a stand-in model, a home where Claude Code has Keel installed and off, a linked worktree of a trusted checkout): skills and hooks load in the worktree only; the plan refused in the research session, typed, read or opened in a shell; after the plan no edit outside the workflow folder, a subagent's neither; the live record and the question wait of a full-screen window. Codex: the 71 events give the same output as before step 2.
 
 **Step 1, checked** without any app: 699 tests in `scripts`, 1005 in the board's daemon (1 skipped), 258 in its pages, 112 in keel-messaging. Codex's suite (the real Codex, a stand-in model): 74 pass. Claude Code: its plugin validation and the keel module's tests, no session started. Grok itself was not run. `claude plugin test` reports one file that doesn't load, `codex-only.test.ts`, on `main` too: it is written for node.

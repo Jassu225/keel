@@ -81,9 +81,16 @@ case "$cmd" in
   (session)
     sub="${1:-}"; [ $# -gt 0 ] && shift
     case "$sub" in
-      # The app whose session this is: Codex, unless Claude Code runs inside it ($CLAUDE_PID).
+      # The app whose session this is: Codex or Grok Build, unless Claude Code runs inside it ($CLAUDE_PID).
+      # A subagent in Grok has an id of its own; the session's is the one keel-hook noted for it.
       (id)
-        if [ -n "${CODEX_THREAD_ID:-}" ] && [ -z "${CLAUDE_PID:-}" ]; then id="$CODEX_THREAD_ID"; else id="${CLAUDE_CODE_SESSION_ID:-}"; fi
+        if [ -n "${CLAUDE_PID:-}" ]; then id="${CLAUDE_CODE_SESSION_ID:-}"
+        elif [ -n "${CODEX_THREAD_ID:-}" ]; then id="$CODEX_THREAD_ID"
+        elif [[ "${GROK_SESSION_ID:-}" =~ ^[A-Za-z0-9_-]+$ ]]; then
+          id="$GROK_SESSION_ID"; . "$SCRIPTS/lib/keel-home.sh"
+          parent="$(kh_plugin_dir keel data)/grok-sessions/parents/$id"
+          [ ! -f "$parent" ] || id="$(head -1 "$parent")"
+        else id="${CLAUDE_CODE_SESSION_ID:-}"; fi
         [ -n "$id" ] || { echo "keel session id: not in an agent session" >&2; exit 1; }
         printf '%s\n' "$id" ;;
       (start)
