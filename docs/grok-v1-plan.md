@@ -1,6 +1,6 @@
 # Plan: the first Grok version of Keel
 
-**Status** (2027-01-02): approved: the user said to start once Fable approved it, and Fable did, with changes that are in the text below. Step 1 is built and tested; step 2 is next. Background and every measurement: `grok-support.md`; each feature beside the other apps: `apps-compared.md`. "Measured" means the real Grok 2.0.31, mostly with a stand-in model.
+**Status** (2027-01-02): approved: the user said to start once Fable approved it, and Fable did, with changes that are in the text below. Steps 1 and 2 are built and tested; step 3 is next. Background and every measurement: `grok-support.md`; each feature beside the other apps: `apps-compared.md`. "Measured" means the real Grok 2.0.31, mostly with a stand-in model.
 
 ## What you get
 
@@ -122,7 +122,7 @@ Each step ends with `npm test` and Codex's suite, and with a check in Claude Cod
 - **No plugin in Grok.** Keel's files are written fresh at each start, so `keel update` has nothing to bring level. Hooks are new at once after an update; an open session keeps its skills until the next start.
 - **Your permission mode stays yours.** Keel adds rules for its own and for risky commands, and doesn't change the mode (confirmed by the user, 2027-01-02: Grok may run like Claude Code does).
 - **Codex's setup script stays Codex's.** Grok needs so little there that a shared one would only add risk.
-- **The name of the session** is Keel's own record. Grok has no flag for it; you can still type `/rename`.
+- **The name of the session** is the same as in Claude Code and Codex (`A:KAR-123`, from `ks_peer_name_in`). Grok has no flag for it, so it stands in Keel's own record (step 3), the window's title, the peers list and the board, not in Grok's own list of sessions; you can still type `/rename`.
 
 ## Open until the real tries
 
@@ -174,4 +174,11 @@ From the skill's greps, 2027-01-02: 128 files know Codex, 25 hold a two-way swit
 - The project pickers offer Grok only where it is set up or already chosen. A master stays at Claude Code and Codex.
 - Left for its step: the plugin table, `keel setup sync` and Plannotator know two apps, since a Grok session's plugins are files in the worktree (steps 3 and 4); `claude-keel-restart` (step 5); publishing Grok's sessions (step 6).
 
-Checked without any app: 699 tests in `scripts`, 1005 in the board's daemon (1 skipped), 258 in its pages, 112 in keel-messaging. Codex's suite (the real Codex, a stand-in model): 74 pass. Claude Code: its plugin validation and the keel module's tests, no session started. Grok itself was not run. `claude plugin test` reports one file that doesn't load, `codex-only.test.ts`, on `main` too: it is written for node.
+**Step 2 (2027-01-02), on branch `grok-v1`.**
+
+- The table is `scripts/lib/hook-apps.sh`, with one entry, Codex's: its events and tools as three jq functions (which skill an event opens, what the session waits for, the event as the time log takes it), its session log, process, pages and record folder. `keel-hook` names none of them itself; `lib/hook-apps.spec.ts` checks that, and that each entry is whole.
+- `keel hook event <app>` picks the entry; without an app it is Codex's, so `codex/hooks.json` is unchanged and nobody approves anything again. An app without an entry: the hook does nothing.
+- What only a master in Codex does (`codex-master.mjs`) stays in `keel-hook`: no master runs in Grok in this version.
+- Checked: 71 recorded events through the script before and after, in the same made-up worktree, gave the same output, time log lines, board notices, names and records.
+
+**Step 1, checked** without any app: 699 tests in `scripts`, 1005 in the board's daemon (1 skipped), 258 in its pages, 112 in keel-messaging. Codex's suite (the real Codex, a stand-in model): 74 pass. Claude Code: its plugin validation and the keel module's tests, no session started. Grok itself was not run. `claude plugin test` reports one file that doesn't load, `codex-only.test.ts`, on `main` too: it is written for node.

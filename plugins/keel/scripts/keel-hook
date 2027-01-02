@@ -1,6 +1,8 @@
 #!/bin/bash
-# keel hook event — what every one of Keel's hooks in Codex runs (codex/hooks.json, put
-# into ~/.codex/hooks.json by `keel setup codex`). One fixed command for all of them:
+# keel hook event [<app>] — what every one of Keel's hooks runs in an app that has an entry in
+# lib/hook-apps.sh: its events, tools, files and process are named there, not here. No app
+# named: Codex (codex/hooks.json, put into ~/.codex/hooks.json by `keel setup codex`, whose
+# entries must stay as they are). The text below describes Codex. One fixed command for all:
 # Codex's approval holds when an update changes what happens behind it, and a new job
 # needs no new entry, so no new approval. Claude Code doesn't use this: its hooks are the
 # plugin's own (hooks/hooks.json, hooks/register.tsx).
@@ -101,19 +103,16 @@ trap 'exit 0' EXIT
 SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 [ "${1-}" = event ] || exit 0
 INPUT="$(cat)"
-IFS=$'\037' read -r EVENT SESSION CWD AGENT LOG KIND ACTIVE SOURCE TOOL < <(jq -r '
+. "$SCRIPTS/lib/hook-apps.sh" && kha_use "${2:-codex}" || exit 0
+IFS=$'\037' read -r EVENT SESSION CWD AGENT LOG KIND ACTIVE SOURCE ASKS UNTIL < <(jq -r "$KHA_JQ"'
   def kind: if . == null then "" elif . == "create_plan" then "plan" else "implement" end;
-  [ .hook_event_name, .session_id, .cwd, .agent_id, .transcript_path,
-    (if .hook_event_name == "UserPromptSubmit" then ((.prompt // "") | capture("\\$keel:(?<s>create_plan|implement-plan)(?![A-Za-z0-9_-])").s)? // null
-     elif .hook_event_name == "PreToolUse" and .tool_name == "Bash" then ((.tool_input.command? // "" | strings) | (capture("(^|[/\\s\"\u0027])(?<s>create_plan|implement-plan)/SKILL\\.md") // capture("(^|[;&|\\s])cd [^;&|\n]*/(?<s>create_plan|implement-plan)/?[\"\u0027]?\\s*(&&|;|\n)(.|\n)*SKILL\\.md")).s)? // null
-     else null end | kind),
-    (.stop_hook_active // false), .source, .tool_name
+  [ .hook_event_name, .session_id, .cwd, .agent_id, .transcript_path, (skill | kind),
+    (.stop_hook_active // false), .source, asks.tool, asks.until
   ] | map(. // "" | tostring | gsub("[\n\u001f]"; " ")) | join("\u001f")' <<<"$INPUT" 2>/dev/null)
 [ -n "$EVENT" ] && [ -n "$CWD" ] && [ -d "$CWD" ] || exit 0
 [[ "$SESSION" =~ ^[A-Za-z0-9_-]+$ ]] || exit 0
 
-. "$SCRIPTS/lib/codex.sh" || exit 0
-kcx_on "$CWD" || exit 0
+kha_on "$CWD" || exit 0
 . "$SCRIPTS/lib/keel-home.sh" || exit 0
 
 # Codex sets these only for a plugin's own hooks, and they would name its copy.
@@ -187,14 +186,12 @@ nudge_wanted() { # state.yaml
     END { flush(); exit (on && !open) ? 0 : 1 }
   ' "$1" 2>/dev/null
 }
-# The session's fill, as its log has it (the last token_count; its info is null before the first response).
-fill_percent() { tail -n 400 "$LOG" 2>/dev/null | grep -F '"type":"token_count"' | tail -1 | jq -r '.payload.info // empty | select((.model_context_window // 0) > 0) | (100 * .last_token_usage.total_tokens / .model_context_window | floor)' 2>/dev/null; }
 # The master's own nudge, at the fill keel-master's module uses in Claude Code (CONTEXT_RESTART_PERCENT). Only at a
 # Stop: never in the middle of a Briefing. Once per thread.
 if [ -n "${KEEL_MASTER_LAUNCH:-}" ] && [ "$EVENT" = Stop ] && [ -z "$AGENT" ] && [ "$ACTIVE" != true ] && [ -f "$LOG" ]; then
-  NGIVEN="$(kh_plugin_dir keel data)/codex-sessions/$SESSION.nudged"
+  NGIVEN="$(kh_plugin_dir keel data)/$KHA_RECORDS/$SESSION.nudged"
   if [ ! -f "$NGIVEN" ]; then
-    PCT="$(fill_percent)"
+    PCT="$(kha_fill "$LOG")"
     if [[ "$PCT" =~ ^[0-9]+$ ]] && [ "$PCT" -ge 70 ]; then
       mkdir -p "$(dirname "$NGIVEN")" && : >"$NGIVEN"
       NUDGED=stop
@@ -205,9 +202,9 @@ if [ -n "${KEEL_MASTER_LAUNCH:-}" ] && [ "$EVENT" = Stop ] && [ -z "$AGENT" ] &&
 fi
 if { [ "$EVENT" = PostToolUse ] || [ "$EVENT" = Stop ]; } && [ -z "${KEEL_MASTER_LAUNCH:-}" ] && [ -z "$AGENT" ] && [ "$ACTIVE" != true ] && [ -f "$LOG" ]; then
   NSTATE="$(cut -f2 "$(kh_time_dir)/.sessions/$SESSION" 2>/dev/null)"
-  NGIVEN="$(kh_plugin_dir keel data)/codex-sessions/$SESSION.nudged"
+  NGIVEN="$(kh_plugin_dir keel data)/$KHA_RECORDS/$SESSION.nudged"
   if [ -n "$NSTATE" ] && [ -f "$NSTATE" ] && [ ! -f "$NGIVEN" ] && nudge_wanted "$NSTATE"; then
-    PCT="$(fill_percent)"
+    PCT="$(kha_fill "$LOG")"
     THRESHOLD="$(sed -n 's/^export const THRESHOLD_PERCENT = \([0-9][0-9]*\).*/\1/p' "$SCRIPTS/../hooks/auto/nudge.ts" 2>/dev/null)"
     if [[ "$PCT" =~ ^[0-9]+$ ]] && [ "$PCT" -ge "${THRESHOLD:-50}" ]; then
       NOTE="$(node --import "$SCRIPTS/node_modules/tsx/dist/loader.mjs" "$SCRIPTS/auto-nudge.ts" "$NSTATE" "$PCT" 2>/dev/null)"
@@ -229,21 +226,17 @@ fi
 
 # A Stop the hook blocked is no stop: the session goes on, so it is not logged and stays busy.
 if [ "$EVENT" != PreToolUse ] && [ -z "$NUDGED" ]; then
-  jq -c 'if .hook_event_name == "PermissionRequest" then .hook_event_name = "Notification" | .notification_type = "permission_prompt"
-         elif .hook_event_name == "Interrupt" then .hook_event_name = "Stop"
-         else . end' <<<"$INPUT" 2>/dev/null | KEEL_APP=codex "$SCRIPTS/time-log.sh" >/dev/null
+  jq -c "$KHA_JQ logged" <<<"$INPUT" 2>/dev/null | KEEL_APP="$KHA_APP" "$SCRIPTS/time-log.sh" >/dev/null
 fi
 
 # The unit's state.yaml, as time-log.sh looked it up for this session (none: no unit).
 STATE="$(cut -f2 "$(kh_time_dir)/.sessions/$SESSION" 2>/dev/null)"
-SEEN="$(kh_plugin_dir keel data)/codex-sessions/$SESSION.json"
+SEEN="$(kh_plugin_dir keel data)/$KHA_RECORDS/$SESSION.json"
 NOTED="${SEEN%.json}"
 guard() { # [plan|implement] → the reason, or nothing
   node --import "$SCRIPTS/node_modules/tsx/dist/loader.mjs" "$SCRIPTS/phase-guard.ts" "$SESSION" "$STATE" "$SEEN" ${1:+"$1"} 2>/dev/null
 }
 . "$SCRIPTS/lib/auto.sh" || exit 0
-# Codex 0.178 never says "plan" in a hook's permission_mode; its session log has the mode of each turn.
-in_plan_mode() { [ -f "$LOG" ] && [ "$(grep -oE '"collaboration_mode_kind":"[a-z_]+"' "$LOG" | tail -1)" = '"collaboration_mode_kind":"plan"' ]; }
 if [ -n "$STATE" ] && [ -f "$STATE" ] && [ -z "$AGENT" ]; then
   # A node start only when the skill is opened or state.yaml moved on since the last look.
   if [ -n "$KIND" ]; then
@@ -255,13 +248,13 @@ if [ -n "$STATE" ] && [ -f "$STATE" ] && [ -z "$AGENT" ]; then
       REASON="$REASON Don't open the skill's file another way. Write the handoff, then switch sessions."
       jq -n --arg r "$REASON" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}}'
     elif [ ! -f "$NOTED.$KIND.noted" ]; then
-      # What differs in Codex for this phase, once per session: naming the skill and then reading its file are two events.
+      # What differs in this app for this phase, once per session: naming the skill and then reading its file are two events.
       NOTE=""
       if [ "$KIND" = implement ]; then
-        NOTE="Keel: when checks you were asked to run fail or hang because of the sandbox, ask once for all of them, as one command."
+        NOTE="$KHA_NOTE_IMPLEMENT"
       elif ! ks_auto_on "$STATE"; then
-        NOTE="$(cat "$SCRIPTS/../rules/codex-plan.md" 2>/dev/null)"
-        in_plan_mode || NOTE="Plan mode is off now."$'\n\n'"$NOTE"
+        NOTE="$(cat "$SCRIPTS/../rules/$KHA_PAGE_PLAN" 2>/dev/null)"
+        kha_plan_mode "$LOG" || NOTE="Plan mode is off now."$'\n\n'"$NOTE"
       fi
       if [ -n "$NOTE" ]; then
         mkdir -p "$(dirname "$NOTED")" && : >"$NOTED.$KIND.noted"
@@ -301,30 +294,28 @@ wait_over() { # 0: this event ends the wait on file
 }
 if [ -z "$AGENT" ]; then
   [ ! -f "$WAIT" ] || ! wait_over || rm -f "$WAIT"
-  case "$EVENT:$TOOL" in
-    (PermissionRequest:*) wait_on PermissionRequest turn ;;
-    (PreToolUse:request_user_input) wait_on AskUserQuestion turn ;;
-    (PreToolUse:request_user_input_async) wait_on AskUserQuestion prompt ;;
-    (Stop:*) if [ -z "$NUDGED" ] && in_plan_mode && ! { [ -f "$STATE" ] && ks_auto_on "$STATE"; }; then wait_on ExitPlanMode prompt; fi ;;
+  case "$EVENT:$ASKS" in
+    (*:?*) wait_on "$ASKS" "$UNTIL" ;;
+    (Stop:) if [ -z "$NUDGED" ] && kha_plan_mode "$LOG" && ! { [ -f "$STATE" ] && ks_auto_on "$STATE"; }; then wait_on ExitPlanMode prompt; fi ;;
   esac
 fi
 
 # ── keel-board's notices (see the header) ───────────────────────────────────────────────
 board_script() { # script, the hook's input
-  ( printf '%s' "$2" | KEEL_APP=codex "$BOARD/scripts/$1" ) >/dev/null 2>&1 &
+  ( printf '%s' "$2" | KEEL_APP="$KHA_APP" "$BOARD/scripts/$1" ) >/dev/null 2>&1 &
 }
 board_waiting() { board_script notify-waiting.sh "$(jq -c --arg t "$1" '.tool_name = $t' <<<"$INPUT" 2>/dev/null)"; } # Claude Code's tool name
-case "$EVENT:$TOOL" in
-  (PermissionRequest:* | PreToolUse:request_user_input | PreToolUse:request_user_input_async | Stop:* | SessionEnd:*)
+case "$EVENT:$ASKS" in
+  (*:?* | Stop: | SessionEnd:)
     if [ -z "$AGENT" ] && [ -z "$NUDGED" ] && . "$SCRIPTS/lib/keel-root.sh" 2>/dev/null \
       && BOARD="$(ksr_live_root keel-board 2>/dev/null)" && [ -f "$BOARD/scripts/notify-stop.sh" ]; then
-      case "$EVENT" in
-        (PermissionRequest) board_script notify-permission.sh "$INPUT" ;;
-        (PreToolUse) board_waiting AskUserQuestion ;;
-        (SessionEnd) board_script session-end.sh "$INPUT" ;;
-        (Stop)
+      case "$EVENT:$ASKS" in
+        (*:PermissionRequest) board_script notify-permission.sh "$INPUT" ;;
+        (*:?*) board_waiting "$ASKS" ;;
+        (SessionEnd:) board_script session-end.sh "$INPUT" ;;
+        (Stop:)
           board_script notify-stop.sh "$INPUT"
-          if in_plan_mode && ! { [ -f "$STATE" ] && ks_auto_on "$STATE"; }; then board_waiting ExitPlanMode; fi ;;
+          if kha_plan_mode "$LOG" && ! { [ -f "$STATE" ] && ks_auto_on "$STATE"; }; then board_waiting ExitPlanMode; fi ;;
       esac
     fi ;;
 esac
@@ -352,11 +343,11 @@ case "$EVENT" in
         . "$SCRIPTS/lib/keel-config.sh" && . "$SCRIPTS/lib/peer-name.sh" || exit
         NAME="${KEEL_MASTER_LAUNCH:+${KEEL_MASTER_NAME:-}}"
         [ -n "$NAME" ] || NAME="$(ks_peer_name_in "$CWD")"
-        [ -n "$NAME" ] && node "$SCRIPTS/codex-setup.mjs" name "$SESSION" "$NAME" && mkdir -p "$(dirname "$NAMED")" && printf '%s\n' "$NAME" >"$NAMED"
+        [ -n "$NAME" ] && kha_set_name "$SESSION" "$NAME" && mkdir -p "$(dirname "$NAMED")" && printf '%s\n' "$NAME" >"$NAMED"
       ) </dev/null >/dev/null 2>&1 &
     fi ;;
   (SessionStart)
-    tail -n 2000 "${CODEX_HOME:-$HOME/.codex}/session_index.jsonl" 2>/dev/null | grep -F "\"id\":\"$SESSION\"" | tail -1 | grep -qF " · ${SESSION: -4}\"" && rm -f "$NAMED"
+    kha_name_lost "$SESSION" && rm -f "$NAMED"
     OUT="$("$SCRIPTS/ensure-setup.sh" <<<"$INPUT")"
     CTX="$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$OUT" 2>/dev/null)"
     # The phases' notes may be gone from the context after a compaction: given again when the skill is opened.
@@ -368,17 +359,17 @@ case "$EVENT" in
     # keel-messaging's own rule (its rules/messaging.md), only where this worktree switches it on
     # (a grep of the toml, no process; then keel root's live lookup, no node).
     MSG=""
-    if kcx_messaging_on "$CWD" && . "$SCRIPTS/lib/keel-root.sh" 2>/dev/null; then
+    if kha_messaging_on "$CWD" && . "$SCRIPTS/lib/keel-root.sh" 2>/dev/null; then
       MR="$(ksr_live_root keel-messaging 2>/dev/null)/rules/messaging.md"
       [ -f "$MR" ] && MSG="$(cat "$MR")"
     fi
     # Without it, `codex queue`: one more bullet of the Codex page.
     QUEUE=""
-    [ -n "$MSG" ] || QUEUE="$(cat "$SCRIPTS/../rules/codex-queue.md" 2>/dev/null)"
+    [ -n "$MSG" ] || QUEUE="$(cat "$SCRIPTS/../rules/$KHA_PAGE_QUEUE" 2>/dev/null)"
     # The master's instructions, last (codex-master.mjs).
     MASTER=""
     [ -z "${KEEL_MASTER_LAUNCH:-}" ] || MASTER="$(node "$SCRIPTS/codex-master.mjs" context "$CWD" 2>/dev/null)"
-    jq -n --rawfile page "$SCRIPTS/../rules/codex.md" --arg q "$QUEUE" --arg m "$MSG" --arg c "$CTX" --arg g "$ALL" --arg ma "$MASTER" --arg b "$(board_check)" \
+    jq -n --rawfile page "$SCRIPTS/../rules/$KHA_PAGE" --arg q "$QUEUE" --arg m "$MSG" --arg c "$CTX" --arg g "$ALL" --arg ma "$MASTER" --arg b "$(board_check)" \
       '(if $b == "" then {} else {systemMessage: $b} end) + {hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: ($page + $q + (if $m == "" then "" else "\n\n" + $m end) + (if $c == "" then "" else "\n\n" + $c end) + (if $ma == "" then "" else "\n\n" + $ma end) + (if $g == "" then "" else "\n\n" + $g end))}}'
     GUARD_USED=1
     # *.json covers the live records too
@@ -387,13 +378,13 @@ esac
 
 # ── the live record (see the header) ─────────────────────────────────────────────────────
 LIVE="${SEEN%.json}.live.json"
-# "<pid> TAB <procStart>" of the nearest Codex process above this hook, else nothing.
-codex_proc() {
+# "<pid> TAB <procStart>" of the nearest process of the app above this hook, else nothing.
+app_proc() {
   local IFS=$' \t\n' p="$PPID" n pp c ls # IFS: the caller's `IFS=tab read` would reach in here
   for ((n = 0; n < 12; n++)); do
     [ -n "$p" ] && [ "$p" -gt 1 ] 2>/dev/null || return 0
     read -r pp c < <(ps -o ppid=,comm= -p "$p" 2>/dev/null) || return 0
-    if [ "${c##*/}" = codex ]; then
+    if [ "${c##*/}" = "$KHA_PROC" ]; then
       ls="$(TZ=UTC ps -o lstart= -p "$p" 2>/dev/null | tr -s ' ' | sed 's/^ //; s/ $//')"
       [ -n "$ls" ] && printf '%s\t%s\n' "$p" "$ls"
       return 0
@@ -413,7 +404,7 @@ live_record() {
   [ "$EVENT" != SessionStart ] || [ "$SOURCE" != compact ] || [ ! -f "$LIVE" ] || return 0
   # SessionStart always looks again: a resumed session runs in a new process.
   [ "$EVENT" = SessionStart ] || [ ! -f "$LIVE" ] || IFS=$'\037' read -r cur old < <(jq -r '[.status, (.name // "")] | join("\u001f")' "$LIVE" 2>/dev/null)
-  name="$(tail -n 2000 "${CODEX_HOME:-$HOME/.codex}/session_index.jsonl" 2>/dev/null | grep -F "\"id\":\"$SESSION\"" | tail -1 | jq -r '.thread_name // empty' 2>/dev/null)"
+  name="$(kha_name "$SESSION")"
   [ -n "$name" ] || name="$(head -1 "$NAMED" 2>/dev/null)"
   # A turn's start always moves statusAt: after a turn that failed (no Stop) the record still says busy.
   [ "$cur" != "$want" ] || [ "$old" != "$name" ] || [ "$EVENT" = UserPromptSubmit ] || return 0
@@ -422,7 +413,7 @@ live_record() {
   if [ -n "$cur" ]; then
     jq -c --arg s "$want" --arg at "$now" --arg n "$name" 'if .status != $s or $s == "busy" then .status = $s | .statusAt = $at else . end | .name = (if $n == "" then null else $n end)' "$LIVE" >"$tmp" 2>/dev/null && mv -f "$tmp" "$LIVE"
   else
-    IFS=$'\t' read -r pid pstart < <(codex_proc)
+    IFS=$'\t' read -r pid pstart < <(app_proc)
     [ -n "$pid" ] || { rm -f "$LIVE"; return 0; } # none found: no record, and an old one isn't this process
     jq -nc --arg id "$SESSION" --argjson pid "$pid" --arg ps "$pstart" --arg cwd "$CWD" --arg now "$now" --arg s "$want" --arg n "$name" --arg log "$LOG" \
       '{sessionId: $id, pid: $pid, procStart: $ps, cwd: $cwd, log: $log, startedAt: $now, status: $s, statusAt: $now, name: (if $n == "" then null else $n end)}' >"$tmp" 2>/dev/null && mv -f "$tmp" "$LIVE"

@@ -1444,7 +1444,7 @@ test('keel hook maps what only Codex sends, and never fails', () => {
   try {
     const fake = join(dir, 'scripts')
     mkdirSync(join(fake, 'lib'), { recursive: true })
-    for (const f of ['keel-hook', 'lib/auto.sh', 'lib/codex.sh', 'lib/keel-home.sh']) writeFileSync(join(fake, f), readFileSync(join(SCRIPTS, f)))
+    for (const f of ['keel-hook', 'lib/auto.sh', 'lib/codex.sh', 'lib/hook-apps.sh', 'lib/keel-home.sh']) writeFileSync(join(fake, f), readFileSync(join(SCRIPTS, f)))
     writeFileSync(join(fake, 'time-log.sh'), `#!/bin/bash\ncat >>"${dir}/got"\n`)
     for (const f of ['keel-hook', 'time-log.sh']) chmodSync(join(fake, f), 0o755)
     put(join(dir, 'on/.codex/config.toml'), '[plugins."keel@keel"]\nenabled = true\n'); mkdirSync(join(dir, 'on/.git'))
@@ -1465,7 +1465,7 @@ test("keel hook hands Codex's waits to keel-board's notice scripts: permission, 
   try {
     const fake = join(dir, 'scripts'), home = join(dir, 'home'), board = join(dir, 'board'), wt = join(dir, 'wt'), got = join(dir, 'got')
     mkdirSync(join(fake, 'lib'), { recursive: true }); mkdirSync(got)
-    for (const f of ['keel-hook', 'lib/auto.sh', 'lib/codex.sh', 'lib/keel-home.sh', 'lib/keel-root.sh']) writeFileSync(join(fake, f), readFileSync(join(SCRIPTS, f)))
+    for (const f of ['keel-hook', 'lib/auto.sh', 'lib/codex.sh', 'lib/hook-apps.sh', 'lib/keel-home.sh', 'lib/keel-root.sh']) writeFileSync(join(fake, f), readFileSync(join(SCRIPTS, f)))
     writeFileSync(join(fake, 'time-log.sh'), '#!/bin/bash\ncat >/dev/null\n')
     for (const f of ['keel-hook', 'time-log.sh']) chmodSync(join(fake, f), 0o755)
     for (const n of ['permission', 'stop', 'waiting']) { put(join(board, `scripts/notify-${n}.sh`), `#!/bin/bash\nexec >"${got}/$$.tmp"\necho "${n} $KEEL_APP $(jq -r '.tool_name // "-"')"\nmv "${got}/$$.tmp" "${got}/$$"\n`); chmodSync(join(board, `scripts/notify-${n}.sh`), 0o755) }
@@ -1543,7 +1543,7 @@ test('keel hook adds keel-messaging\'s lines at Codex SessionStart only where th
   try {
     const fake = join(dir, 'scripts')
     mkdirSync(join(fake, 'lib'), { recursive: true })
-    for (const f of ['keel-hook', 'lib/auto.sh', 'lib/codex.sh', 'lib/keel-home.sh', 'lib/keel-root.sh']) writeFileSync(join(fake, f), readFileSync(join(SCRIPTS, f)))
+    for (const f of ['keel-hook', 'lib/auto.sh', 'lib/codex.sh', 'lib/hook-apps.sh', 'lib/keel-home.sh', 'lib/keel-root.sh']) writeFileSync(join(fake, f), readFileSync(join(SCRIPTS, f)))
     writeFileSync(join(fake, 'time-log.sh'), '#!/bin/bash\ncat >/dev/null\n')
     writeFileSync(join(fake, 'ensure-setup.sh'), '#!/bin/bash\ncat >/dev/null\n')
     for (const f of ['keel-hook', 'time-log.sh', 'ensure-setup.sh']) chmodSync(join(fake, f), 0o755)
@@ -1585,7 +1585,7 @@ test('keel hook keeps one live record per Codex session: busy and idle around a 
   try {
     const fake = join(dir, 'scripts'), home = join(dir, 'home'), bin = join(dir, 'bin'), wt = join(dir, 'wt')
     mkdirSync(join(fake, 'lib'), { recursive: true }); mkdirSync(bin, { recursive: true })
-    for (const f of ['keel-hook', 'lib/auto.sh', 'lib/codex.sh', 'lib/keel-home.sh']) writeFileSync(join(fake, f), readFileSync(join(SCRIPTS, f)))
+    for (const f of ['keel-hook', 'lib/auto.sh', 'lib/codex.sh', 'lib/hook-apps.sh', 'lib/keel-home.sh']) writeFileSync(join(fake, f), readFileSync(join(SCRIPTS, f)))
     writeFileSync(join(fake, 'time-log.sh'), '#!/bin/bash\ncat >/dev/null\n')
     for (const f of ['keel-hook', 'time-log.sh']) chmodSync(join(fake, f), 0o755)
     put(join(wt, '.codex/config.toml'), '[plugins."keel@keel"]\nenabled = true\n'); mkdirSync(join(wt, '.git'))

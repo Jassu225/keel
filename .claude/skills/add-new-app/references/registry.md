@@ -99,7 +99,7 @@ Don't build a third copy of Codex's pieces. `codex-setup.mjs` (about 1,600 lines
 
 So for each such piece decide, in the plan: **the same mechanism with a per-app adapter** (the default), or a copy (only when the app's way is truly different). The shared shapes to aim for:
 
-- One hook script, with a per-app table of event names and of where each input field is.
+- One hook script, `scripts/keel-hook`, with an entry per app in `scripts/lib/hook-apps.sh` (built with Grok: its events and tools, session log, process, pages, record folder). The app's own hook file runs `keel hook event <app>`.
 - One live-record and wait-record format, in one folder, with `app` in the record.
 - One setup entry (`keel setup <app>`) over the `AppAdapter` verbs in `lib/apps/`.
 - New store fields keyed by app where that stays additive (`codexSessions` stays readable by older boards).
