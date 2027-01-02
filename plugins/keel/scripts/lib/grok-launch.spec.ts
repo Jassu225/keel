@@ -3,7 +3,7 @@
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { renameSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -135,6 +135,17 @@ test("its doctor lines: the version, each project's trust, Keel on twice, a comm
   assert.deepEqual(lines().map(l => l.slice(0, 3).join(' ')), ['grok:command info 1', 'grok:trust:p info 1', 'grok:keel-twice warn 0'])
   answer({ projectTrusted: false })
   assert.deepEqual(lines().map(l => l.slice(0, 3).join(' ')), ['grok:command info 1', 'grok:trust:p info 0'])
+  // Grok says "trusted" of a checkout with nothing to trust; its own list, then a scratch checkout, tell.
+  const list = join(home, '.grok/trusted_folders.toml'), trust = () => lines().find(l => l[0] === 'grok:trust:p')![2]
+  put(join(bin, 'grok-real'), readFileSync(join(bin, 'grok'), 'utf8'), 0o755)
+  put(join(bin, 'grok'), `#!/bin/bash\n[ "$1" = inspect ] && [ -f AGENTS.md ] && { echo '{"projectTrusted":false}'; exit; }\nexec "${join(bin, 'grok-real')}" "$@"\n`, 0o755)
+  answer(good())
+  assert.equal(trust(), '0')
+  put(list, `[folders."/other"]\ntrusted = true\n\n[folders."${realpathSync(main)}"]\ntrusted = true\ndecided_at = 1\n`)
+  assert.equal(trust(), '1')
+  put(list, `[folders."${realpathSync(main)}"]\ntrusted = false\n\n[folders."/other"]\ntrusted = true\n`)
+  assert.equal(trust(), '0')
+  rmSync(join(home, '.grok'), { recursive: true }); renameSync(join(bin, 'grok-real'), join(bin, 'grok'))
   const gone = spawnSync(process.execPath, [join(SCRIPTS, 'grok-setup.mjs'), 'doctor'], { env: { ...env, PATH: '/usr/bin:/bin' }, encoding: 'utf8' })
   assert.match(gone.stdout, /^grok:command\twarn\t0\t.*not on this Mac/)
 })
@@ -160,7 +171,7 @@ test('it starts nothing when Grok would leave something of Keel out, and says wh
     const r = run('keel-grok', ['hi'])
     assert.equal(r.status, 1, String(why)); assert.match(r.stderr, why); assert.ok(!existsSync(started), String(why))
   }
-  refused(x => { x.projectTrusted = false }, /doesn't trust this project yet.*cd ".*\/main" && grok/)
+  refused(x => { x.projectTrusted = false }, /doesn't trust this project yet.*cd ".*\/main" && grok --trust/)
   refused(x => { x.plugins = [{ name: 'keel', enabled: true, path: '/x' }] }, /also load the Keel that Claude Code has on for every project/)
   refused(x => { x.skills.pop() }, /doesn't load Keel's skill keel-/)
   refused(x => { x.skills[0].source.path = '/home/x/SKILL.md' }, /it takes \/home\/x\/SKILL\.md/)

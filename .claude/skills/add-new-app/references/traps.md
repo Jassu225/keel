@@ -43,6 +43,7 @@ None of these printed an error. Each was found by asking the app what it had loa
 - **Messages "worked" in one direction only.** A Codex session on the second Mac had never sent a message: every try failed on a blocked host. It looked fine because the master was reading the session's log file directly.
 - **`open`, `screen` and a terminal app all exit 0 when nothing started.** "Started" is now said only after the session itself claimed its ticket.
 - **A command that printed nothing when nothing changed** left the user unsure it had run.
+- **"Trusted" meant "nothing here to trust"** (Grok, 2027-01-02). Asked about a main checkout without any file for an agent, the app said trusted; the worktree, with Keel's files in it, was not, and the app's window never asks in such a checkout. Every test repository had been trusted by hand first. Test the refusal too, in an empty repository, and follow your own advice text once.
 
 ## 3. Found late, should have been checked early
 

@@ -14,7 +14,7 @@ import { dirname, join } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 import { appBin, commandOf } from './lib/apps.mjs'
 import { configDir } from './lib/keel-home.mjs'
-import { inspect, modeOf } from './grok-files.mjs'
+import { inspect, isTrusted, modeOf, trustCommand } from './grok-files.mjs'
 
 const HOME = process.env.HOME || homedir(), FILE = join(configDir(process.env, HOME), 'apps.json')
 /** The version everything here was measured with. */
@@ -47,7 +47,7 @@ function projects() {
     return root ? [{ id, name: p.name || id, root }] : []
   })
 }
-const trustFix = root => `in your own terminal: cd ${JSON.stringify(root)} && grok, answer yes when it asks about the folder, and quit`
+const trustFix = root => `in your own terminal: ${trustCommand(root)}, and quit`
 
 async function setup(args) {
   const bin = commandOf('grok')
@@ -85,7 +85,7 @@ function doctorLines() {
     let seen
     try { seen = inspect(p.root) } catch (e) { out.push({ id: 'grok:inspect', level: 'warn', ok: false, msg: e.message }); break }
     user ??= seen
-    out.push(seen.projectTrusted ? { id: `grok:trust:${p.id}`, level: 'info', ok: true, msg: `${p.name}: Grok Build trusts it, so its worktrees load Keel` }
+    out.push(isTrusted(seen, p.root) ? { id: `grok:trust:${p.id}`, level: 'info', ok: true, msg: `${p.name}: Grok Build trusts it, so its worktrees load Keel` }
       : { id: `grok:trust:${p.id}`, level: 'info', ok: false, msg: `${p.name}: Grok Build doesn't trust it yet, so no ticket there can start in it`, fix: trustFix(p.root) })
   }
   if (user) {

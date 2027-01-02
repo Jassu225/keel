@@ -16,8 +16,8 @@
 // `git status` by itself, so a file someone else adds to .grok/ still shows. What was written last time
 // is in keel-grok.json in the worktree's git folder; a name that is there but not in it is not touched.
 import { execFileSync } from 'node:child_process'
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { appBin } from './lib/apps.mjs'
@@ -148,11 +148,34 @@ export function writeGrokFiles(arg) {
   return { left }
 }
 
+/** Not plain `grok`, which asks only where the checkout has something to trust (measured). @param {string} root */
+export const trustCommand = root => `cd ${JSON.stringify(root)} && grok --trust`
+
+/**
+ * Whether the person trusted this main checkout in Grok, so that its worktrees load Keel. Grok also says
+ * `projectTrusted` of a checkout without anything to trust (no AGENTS.md, .claude, .grok), and then not of its
+ * worktrees, which have Keel's files. So its own list decides (its guide, page 10), one entry per repository;
+ * without one, a scratch checkout with an AGENTS.md tells whether the person switched folder trust off.
+ * @param {any} seen `inspect(root)` @param {string} root
+ */
+export function isTrusted(seen, root) {
+  if (!seen?.projectTrusted) return false
+  const list = read(join(process.env.GROK_HOME || join(process.env.HOME || homedir(), '.grok'), 'trusted_folders.toml')) ?? ''
+  const at = list.split(/^(?=\[)/m).find(t => t.startsWith(`[folders.${JSON.stringify(realpathSync(root))}]`))
+  if (at) return /^trusted\s*=\s*true\b/m.test(at)
+  const dir = mkdtempSync(join(tmpdir(), 'keel-grok-trust-'))
+  try {
+    execFileSync('git', ['init', '-q'], { cwd: dir, stdio: 'ignore' })
+    writeFileSync(join(dir, 'AGENTS.md'), 'x\n')
+    return !!inspect(dir).projectTrusted
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+}
+
 const snake = event => event.replace(/(?<=[a-z])[A-Z]/g, c => `_${c}`).toLowerCase()
 /** @param {string} dir */
 function untrusted(dir) {
   const common = git(dir, 'rev-parse', '--path-format=absolute', '--git-common-dir')
-  return `Grok Build doesn't trust this project yet, so it would load nothing of Keel. Once per project, in your own terminal: cd ${JSON.stringify(common ? dirname(common) : dir)} && grok, answer yes when it asks about the folder, and quit. Then start again`
+  return `Grok Build doesn't trust this project yet, so it would load nothing of Keel. Once per project, in your own terminal: ${trustCommand(common ? dirname(common) : dir)}, and quit. Then start again`
 }
 /**
  * What is missing in what Grok says it would load (`grok inspect --json`), or null.
@@ -223,7 +246,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
     if (cmd === 'ready') { ready(dir); process.exit(0) }
     if (cmd === 'able') {
       const top = git(resolve(dir), 'rev-parse', '--show-toplevel') ?? resolve(dir)
-      if (!inspect(top).projectTrusted) throw new Error(untrusted(top))
+      if (!isTrusted(inspect(top), top)) throw new Error(untrusted(top))
       process.exit(0)
     }
     const { left } = writeGrokFiles(dir)

@@ -6,7 +6,7 @@ Done: turns with a stand-in model; hooks, rules, skills, subagents, an MCP serve
 Answered by the user 2027-01-02 (stage 3): fix the guards now (built, keel 2.61.1); the first version is one ticket through all four phases; Codex's parts become shared as Grok needs them, Codex tested after each step; a few short turns with the real model before the plan.
 Those turns ran (below).
 The plan, `grok-v1-plan.md` (stage 4): approved 2027-01-02.
-Stage 5 (build): steps 1 to 6 of the plan are built on branch `grok-v1`. Next: step 7.
+Stage 5 (build): steps 1 to 7 of the plan are built on branch `grok-v1`. Next: step 8, the real tries.
 Waiting on the user: nothing.
 External marketplaces: asked 2027-01-01, not now.
 Not releasable yet: of Keel, only the refusals below are built for it.
@@ -54,6 +54,7 @@ Two limits hold for every result here. The guide describes two routes, a daemon 
 | A headless run stops at the first command that would ask, with exit code 0 | measured |
 | The sandbox is off by default. In the `workspace` profile `ps` is refused, and so was a write outside the project and the temp folders | docs (18); measured |
 | Trust given in the main checkout held in its linked worktree | measured |
+| A checkout with nothing to trust (no `AGENTS.md`, `.claude`, `.grok`): `projectTrusted` is true and the window asks nothing, but its worktree with `.grok/` files is not trusted; `grok --trust` in the checkout settles both, kept in `~/.grok/trusted_folders.toml` | measured |
 
 ## Settings and plugin files
 

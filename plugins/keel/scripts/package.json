@@ -7,7 +7,7 @@
     "build": "tsc",
     "test": "node --import tsx --test 'lib/**/*.spec.ts'",
     "test:codex": "node --import tsx --test codex-test/codex.test.mjs codex-test/codex-master.test.mjs codex-test/codex-only.test.ts codex-test/codex-backup.test.mjs",
-    "test:grok": "node --test grok-test/grok.test.mjs"
+    "test:grok": "node --import tsx --test grok-test/grok.test.mjs grok-test/grok-only.test.ts"
   },
   "dependencies": {
     "chalk": "^5.3.0",

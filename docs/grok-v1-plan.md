@@ -1,6 +1,6 @@
 # Plan: the first Grok version of Keel
 
-**Status** (2027-01-02): approved: the user said to start once Fable approved it, and Fable did, with changes that are in the text below. Steps 1 to 6 are built and tested; step 7 is next. Background and every measurement: `grok-support.md`; each feature beside the other apps: `apps-compared.md`. "Measured" means the real Grok 2.0.31, mostly with a stand-in model.
+**Status** (2027-01-02): approved: the user said to start once Fable approved it, and Fable did, with changes that are in the text below. Steps 1 to 7 are built and tested; step 8, the real tries, is next. Background and every measurement: `grok-support.md`; each feature beside the other apps: `apps-compared.md`. "Measured" means the real Grok 2.0.31, mostly with a stand-in model.
 
 ## What you get
 
@@ -79,7 +79,7 @@ Keel's files there stay out of `git status`, each by its own name, so a file som
 
 **A Mac that only has the `grok` command:** nothing changes. Keel counts Grok as present only after you ran `keel setup grok` there (kept in `~/.keel/config/apps.json`), now and after the release. The board's agent pickers look for the program themselves today, so they have to ask the same place.
 
-**A Mac one release behind** (read from the code; step 7 runs the previous release against these records):
+**A Mac one release behind** (read from the code, then run with 2.61.1 in step 7, except a default agent of `grok`):
 
 | Record | What the older Keel does |
 |---|---|
@@ -120,7 +120,7 @@ Each step ends with `npm test` and Codex's suite, and with a check in Claude Cod
 ## Choices made, easy to change
 
 - **Grok is used only after `keel setup grok`,** also once released. Having the command isn't a wish to use Keel with it.
-- **Keel never passes `--trust`.** Trusting a folder is yours, once per project, in Grok itself.
+- **Keel never passes `--trust`.** Trusting a folder is yours, once per project: `grok --trust` in the main checkout.
 - **No plugin in Grok.** Keel's files are written fresh at each start, so `keel update` has nothing to bring level. Hooks are new at once after an update; an open session keeps its skills until the next start.
 - **Your permission mode stays yours.** Keel adds rules for its own and for risky commands, and doesn't change the mode (confirmed by the user, 2027-01-02: Grok may run like Claude Code does).
 - **Codex's setup script stays Codex's.** Grok needs so little there that a shared one would only add risk.
@@ -230,6 +230,16 @@ Checked: 729 tests in `scripts`, `npm run test:grok` (12, twice at once), Codex'
 - **Grok's commands get `/usr/bin` first in `PATH`**, whatever Grok was started with. So a test's stand-in for a system command isn't used unless it is put first again: the first runs of the restart test opened three real windows, which stopped at "Grok Build is not set up". The test's own `keel` now puts the stand-ins first, and refuses when it can't.
 
 Checked with the real Grok: a full-screen session of Keel's replaced itself, its detached server was stopped, the next session started in the same worktree, and a Grok opened by hand beside it went on with its server. Suites: 735 tests in `scripts`, `npm run test:grok` (13), Codex's (74), the 71 recorded Codex events unchanged.
+
+**Step 7 (2027-01-02), on branch `grok-v1`.**
+
+- **A Mac with only Grok Build:** a kept test with the real Grok (`grok-test/grok-only.test.ts`): first install, `keel setup grok`, a project with a shared list, a unit, a session with the rules, the skills and the project's plugin, `keel update`. `~/.claude` and `~/.codex` are never made.
+- **It found a dead end, now fixed.** Grok says `projectTrusted` of a checkout with nothing to trust (no `AGENTS.md`, `.claude`, `.grok`), but not of its worktrees, which hold Keel's files. Keel made the worktree, refused the session, and told the person to answer a question that Grok's window never asks there. Now Keel also reads Grok's own list, `trusted_folders.toml` (in its guide, page 10), refuses before anything is made, and says `grok --trust`.
+- **All three apps on one Mac, one release behind beside it:** two throwaway Macs on one throwaway store, this branch's daemon with a running session in each app, and 2.61.1's daemon and commands. Each session was on its own card and in the peers list. 2.61.1 changed only its own device record and the settings' version, left the cards as they were, and showed Claude Code's and Codex's sessions, not Grok's. In its board the ticket has Claude's logo and no running session. It refuses to start a session in the worktree, and `start-ticket … --app grok`.
+- **As the table says, 2.61.1 can switch AUTO on for a Grok ticket.** This branch can switch it off again, and refuses on.
+- **A Mac put back to 2.61.1** runs on the newer data and writes its cards without the Grok session. Its own device record keeps `agentSessions`, so other, newer Macs list the session that was running then among the peers until that Mac is updated again.
+
+Checked by scripts that were not kept, except the first. Not run: two real Macs.
 
 **Step 6 (2027-01-02), on branch `grok-v1`.**
 
